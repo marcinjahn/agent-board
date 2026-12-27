@@ -365,6 +365,42 @@ mod pending_phase {
         }
     }
 
+    /// What the last of `phases` is told to wait for.
+    fn waits_for(phases: &Value, github: &GithubAnswers) -> Option<Value> {
+        let told = told(phases, &working(), github);
+        let last = told["phases"].as_array().unwrap().last().unwrap();
+        last.get("waitsFor").cloned()
+    }
+
+    #[test]
+    fn it_lists_the_blockers_it_waits_for() {
+        let github = pull_request(PullRequestState::Open, Checks::Passing);
+        for (blockers, gate, listed) in [
+            (json!([]), "none", json!([])),
+            (json!([3, 6, 7]), "none", json!([])),
+            (json!([6, 7]), "merged", json!([])),
+            (json!([4, 6, "x", 4]), "none", json!(["4", "x"])),
+            (json!([3, 5]), "merged", json!(["3", "5"])),
+            (json!([3]), "deployed", json!([])),
+        ] {
+            let phases = blocked(&blockers, gate);
+            assert_eq!(waits_for(&phases, &github), Some(listed), "{phases}");
+        }
+    }
+
+    #[test]
+    fn every_phase_that_is_not_completed_lists_what_it_waits_for() {
+        for status in ["pending", "in_progress", "paused"] {
+            let phases = json!([{"id": 1, "status": status, "blockedBy": [2]}]);
+            let listed = waits_for(&phases, &nothing_known());
+            assert_eq!(listed, Some(json!(["2"])), "{status}");
+        }
+        let phases = json!([{"id": 1, "blockedBy": [2]}]);
+        assert_eq!(waits_for(&phases, &nothing_known()), Some(json!(["2"])));
+        let phases = json!([{"id": 1, "status": "completed", "blockedBy": [2]}]);
+        assert_eq!(waits_for(&phases, &nothing_known()), None);
+    }
+
     #[test]
     fn it_says_that_it_is_not_split() {
         assert_says(
@@ -1314,6 +1350,7 @@ mod result {
         assert_ne!(told["stamp"], plain["stamp"]);
         told["stamp"] = Value::Null;
         plain["stamp"] = Value::Null;
+        plain["phases"][0]["waitsFor"] = json!([]);
         plain["phases"][0]["says"] = says("working: Build it", "running");
         plain["phases"][0]["tasks"][0]["says"] = says("in progress", "running");
         assert_eq!(told, plain);
@@ -1358,6 +1395,31 @@ mod result {
         assert_ne!(stamp(&working(), &open), first);
         let still_open = known(PullRequestState::Open, Checks::Failing);
         assert_eq!(stamp(&working(), &still_open), stamp(&working(), &open));
+    }
+
+    #[test]
+    fn what_a_phase_waits_for_alone_changes_the_stamp() {
+        // The task left open keeps the blocker's sentence from telling of its pull request.
+        let phases = json!([
+            {"id": 1, "status": "completed", "prUrl": PULL_REQUEST,
+             "tasks": [{"id": 1, "status": "pending"}]},
+            {"id": 2, "status": "in_progress", "blockedBy": [1], "upstreamGate": "merged"},
+        ]);
+        let told_when = |state| {
+            let github = pull_request(state, Checks::Passing);
+            told(&phases, &working(), &github)
+        };
+        let open = told_when(PullRequestState::Open);
+        let merged = told_when(PullRequestState::Merged);
+        for phase in [0, 1] {
+            assert_eq!(
+                open["phases"][phase]["says"],
+                merged["phases"][phase]["says"]
+            );
+        }
+        assert_eq!(open["phases"][1]["waitsFor"], json!(["1"]));
+        assert_eq!(merged["phases"][1]["waitsFor"], json!([]));
+        assert_ne!(open["stamp"], merged["stamp"]);
     }
 
     #[test]

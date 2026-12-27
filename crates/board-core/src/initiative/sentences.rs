@@ -202,12 +202,19 @@ pub struct ToldPlan<'a> {
 }
 
 #[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
 struct ToldPhase<'a> {
     #[serde(flatten)]
     fields: &'a PhaseFields,
     tasks: Option<Vec<ToldTask<'a>>>,
     #[serde(flatten)]
     file: &'a TasksFile,
+    /// Only for a completed phase, as the key of the order; it may be an estimate.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    ended: Option<&'a str>,
+    /// The blockers that keep a phase from starting, for every phase that is not completed.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    waits_for: Option<Vec<String>>,
     says: Says,
 }
 
@@ -298,12 +305,14 @@ impl ToldPlan<'_> {
     }
 }
 
-/// A stamp of the plan with the stamp `plan` and everything its phases and tasks say.
+/// A stamp of the plan with the stamp `plan`, everything its phases and tasks say and what its
+/// phases wait for, which an answer of GitHub alone can change.
 fn stamp(plan: &str, phases: &[ToldPhase<'_>]) -> String {
     let mut hasher = DefaultHasher::new();
     plan.hash(&mut hasher);
     for phase in phases {
         phase.says.hash(&mut hasher);
+        phase.waits_for.hash(&mut hasher);
         for task in phase.tasks.iter().flatten() {
             task.says.hash(&mut hasher);
         }
@@ -392,17 +401,21 @@ impl<'a> Facts<'a, '_> {
             ),
             waits_for: self.waits_for(&phase.fields),
         };
+        let tasks = phase.tasks.as_ref().map(|tasks| {
+            let told = |task| ToldTask {
+                task,
+                says: case.task_says(task),
+            };
+            tasks.iter().map(told).collect()
+        });
+        let says = case.phase_says();
         ToldPhase {
             fields: &phase.fields,
-            tasks: phase.tasks.as_ref().map(|tasks| {
-                let told = |task| ToldTask {
-                    task,
-                    says: case.task_says(task),
-                };
-                tasks.iter().map(told).collect()
-            }),
+            tasks,
             file: &phase.file,
-            says: case.phase_says(),
+            ended: phase.ended(),
+            waits_for: (phase.status() != Some(COMPLETED)).then_some(case.waits_for),
+            says,
         }
     }
 

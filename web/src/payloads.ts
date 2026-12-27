@@ -177,6 +177,13 @@ export type Phase = {
   problem: string | null;
   problemSince?: string;
   readAt?: string;
+  startedAt?: string | null;
+  completedAt?: string | null;
+  description?: string | null;
+  /** On a completed phase whose end is known, perhaps only roughly: for the order, not to show. */
+  ended?: string;
+  /** The ids of the phases it waits for, on a phase that is not completed. */
+  waitsFor?: string[];
   says: Says;
 };
 
@@ -189,6 +196,9 @@ export type PhaseTask = {
   blockedBy: string[];
   outcome: string | null;
   decision: string | null;
+  startedAt?: string | null;
+  completedAt?: string | null;
+  description?: string | null;
   says: Says;
 };
 

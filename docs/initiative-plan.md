@@ -33,6 +33,9 @@ The planner is the skill `plan-phases`, the coordinating session follows `implem
 | `phases[].branch`       | text, at most 300 characters, or null                        | planner: null; coordinating session: when the phase is pushed                                |
 | `phases[].prUrl`        | `http` or `https` address, at most 2,048 characters, or null | planner: null; coordinating session: when the pull request is opened                         |
 | `phases[].commitUrl`    | `https://github.com/<owner>/<repo>/commit/<sha>`; optional   | coordinating session: when a phase without a pull request is pushed                          |
+| `phases[].startedAt`    | time; optional                                               | coordinating session: with the status `in_progress`                                          |
+| `phases[].completedAt`  | time; optional                                               | coordinating session: with the status `completed`                                            |
+| `phases[].description`  | text, at most 300 characters; optional                       | planner                                                                                      |
 
 `dropped` and `reverted` are further words for a phase's `status`, written by hand.
 The board shows such a phase in no list and no count.
@@ -54,6 +57,9 @@ fields as the splitter.
 | `tasks[].status`          | word: `pending`, `in_progress`, `completed`, `dropped`                  | splitter: `pending`; coordinating session: at each start, end and drop                        |
 | `tasks[].review.outcome`  | word: `passed`, `issues_found`                                          | reviewer, when the review is finished                                                         |
 | `tasks[].review.decision` | text, at most 300 characters: `pending`, `approved`, `ignored`, or null | reviewer: `pending`, or null when passed; coordinating session: when the findings are decided |
+| `tasks[].startedAt`       | time; optional                                                          | coordinating session: with the status `in_progress`                                           |
+| `tasks[].completedAt`     | time; optional                                                          | coordinating session: with the status `completed`                                             |
+| `tasks[].description`     | text, at most 300 characters; optional                                  | splitter                                                                                      |
 
 ## The rules
 
@@ -89,7 +95,27 @@ fields as the splitter.
   show as `in_progress`.
 - No field says what a phase or a task waits for. The board derives it, so it cannot lag behind a
   status.
-- A file without the newer fields and types is valid and means what it always meant.
+- A file without the newer fields and types is valid and means what it always meant. A value that
+  cannot be used, such as a time or a `description` that is not one, is counted as left out.
+
+## Times, descriptions and the order
+
+- Times are RFC 3339 in UTC, taken from the system clock with `date -u +%Y-%m-%dT%H:%M:%SZ` in the
+  step that sets the status: `startedAt` with `in_progress`, `completedAt` with `completed`. If it
+  happens again, the time is written again. The board also reads another UTC offset.
+- They are wall-clock times of when the status was recorded. The end of a `user` task is when it was
+  recorded, a `delivery` includes the wait for CI, a verification stays started while its decision is
+  awaited, tasks side by side can share an end, and a phase's times span its waits.
+- A `description` is 1 to 3 plain sentences on what the reader gets, without file names or paths, at
+  most 300 characters, text only. Whoever reaches the page can read it, so it holds no secret.
+- The board's answer gives a completed phase `ended`, the key of its order, which is never shown. It
+  is the recorded `completedAt`, else the time the phase's `TASKS.json` last changed, else left out.
+  So it may be estimated: a later edit or a copy of an old `TASKS.json` lifts that phase in the
+  order.
+- The answer gives every phase that is not `completed` the list `waitsFor`, empty where it waits for
+  nothing: the blockers that line 7 below counts as not satisfied. The order of open phases comes
+  from these. Phases of equal depth have no recorded order, and the board cannot know whether
+  something is deployed.
 
 ## What a phase's row says
 

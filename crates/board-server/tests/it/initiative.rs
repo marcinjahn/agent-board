@@ -651,7 +651,8 @@ async fn a_manifest_without_the_newer_fields_gives_what_it_gave_and_what_is_told
     let task = |id: &str, title: &str, status: &str, says: Value| {
         json!({
             "id": id, "title": title, "type": null, "model": null, "status": status,
-            "blockedBy": [], "outcome": null, "decision": null, "says": says,
+            "blockedBy": [], "outcome": null, "decision": null, "startedAt": null,
+            "completedAt": null, "description": null, "says": says,
         })
     };
     let done = json!({"text": "done", "mark": "done"});
@@ -665,11 +666,13 @@ async fn a_manifest_without_the_newer_fields_gives_what_it_gave_and_what_is_told
                 {
                     "id": "1", "title": "First", "status": "completed", "blockedBy": [],
                     "upstreamGate": null, "branch": null, "prUrl": null, "commitUrl": null,
+                    "startedAt": null, "completedAt": null, "description": null,
                     "tasks": null, "leftOut": null, "problem": null, "says": done,
                 },
                 {
                     "id": "2", "title": "Second", "status": "in_progress", "blockedBy": [],
                     "upstreamGate": null, "branch": null, "prUrl": null, "commitUrl": null,
+                    "startedAt": null, "completedAt": null, "description": null, "waitsFor": [],
                     "changed": changed, "leftOut": null, "problem": null, "says": next,
                     "tasks": [
                         task("1", "Done", "completed", done.clone()),

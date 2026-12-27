@@ -13,6 +13,7 @@ use super::sentences::Says;
 use super::{PlanningFile, Problem};
 use crate::commit_address::CommitAddress;
 use crate::json::to_compact_text;
+use crate::time;
 
 /// The most characters kept of a title, a branch, a decision and the initiative's name.
 pub(super) const TEXT_CHARS: usize = 300;
@@ -74,6 +75,9 @@ pub(super) struct PhaseFields {
     branch: Option<String>,
     pub pr_url: Option<String>,
     pub commit_url: Option<CommitAddress>,
+    started_at: Option<String>,
+    pub completed_at: Option<String>,
+    description: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -87,6 +91,9 @@ pub(super) struct Task {
     pub blocked_by: Vec<String>,
     pub outcome: Option<String>,
     pub decision: Option<String>,
+    started_at: Option<String>,
+    completed_at: Option<String>,
+    description: Option<String>,
 }
 
 /// Why an initiative cannot be read as it is now, and since when.
@@ -241,6 +248,16 @@ impl PlannedPhase {
         self.fields.status.as_deref()
     }
 
+    /// When a completed phase ended, by the best that is known: the recorded time, else the last
+    /// change of its `TASKS.json`, which may be later than the end.
+    pub fn ended(&self) -> Option<&str> {
+        if self.status() != Some(COMPLETED) {
+            return None;
+        }
+        let recorded = self.fields.completed_at.as_deref();
+        recorded.or(self.file.changed.as_deref())
+    }
+
     fn as_current(&self) -> CurrentPhase {
         let tasks = self.tasks.as_deref().unwrap_or_default();
         CurrentPhase {
@@ -353,6 +370,14 @@ impl<'a> Entry<'a> {
         self.take(name, |value| Some(cut(value.as_str()?, max_chars)))
     }
 
+    /// A time with any UTC offset, in the form the board writes times in.
+    fn time(&mut self, name: &str) -> Option<String> {
+        self.take(name, |value| {
+            let at = time::parse(value.as_str()?).ok()?;
+            Some(time::format_seconds(at))
+        })
+    }
+
     /// The ids in `blockedBy`, at most as many as the file may have entries to be blocked by.
     fn blocked_by(&mut self, file: PlanningFile) -> Vec<String> {
         let values = self.take("blockedBy", Value::as_array);
@@ -402,6 +427,9 @@ fn phase(entry: &mut Entry<'_>) -> Option<Phase> {
                     .filter(|address| address.len() <= ADDRESS_CHARS)
                     .and_then(CommitAddress::from_url)
             }),
+            started_at: entry.time("startedAt"),
+            completed_at: entry.time("completedAt"),
+            description: entry.text("description", TEXT_CHARS),
         },
     })
 }
@@ -419,6 +447,9 @@ fn task(entry: &mut Entry<'_>) -> Option<Task> {
             review.text("decision", TEXT_CHARS),
         )
     });
+    let started_at = entry.time("startedAt");
+    let completed_at = entry.time("completedAt");
+    let description = entry.text("description", TEXT_CHARS);
     Some(Task {
         id,
         title,
@@ -428,6 +459,9 @@ fn task(entry: &mut Entry<'_>) -> Option<Task> {
         blocked_by,
         outcome,
         decision,
+        started_at,
+        completed_at,
+        description,
     })
 }
 

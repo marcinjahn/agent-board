@@ -162,7 +162,8 @@ mod reduction {
                 "id": 7, "title": "Seven", "dir": "seven", "status": "in_progress",
                 "blockedBy": [5, "6b"], "upstreamGate": "merged", "branch": "phase-7",
                 "prUrl": "https://example.org/pull/7",
-                "commitUrl": COMMIT,
+                "commitUrl": COMMIT, "startedAt": "2026-01-05T09:00:00Z",
+                "completedAt": "2026-01-06T17:30:00Z", "description": "What seven brings.",
             }]})
             .to_string(),
         );
@@ -172,6 +173,8 @@ mod reduction {
                 "id": 3, "title": "Check it", "type": "verification", "model": "opus",
                 "status": "completed", "blockedBy": [1, 2],
                 "review": {"outcome": "issues_found", "decision": "approved"},
+                "startedAt": "2026-01-05T10:00:00Z", "completedAt": "2026-01-05T11:00:00Z",
+                "description": "What the check finds.",
             }]),
         );
         fixture.date("PHASES.json", -20);
@@ -186,11 +189,16 @@ mod reduction {
                     "id": "7", "title": "Seven", "status": "in_progress",
                     "blockedBy": ["5", "6b"], "upstreamGate": "merged", "branch": "phase-7",
                     "prUrl": "https://example.org/pull/7", "commitUrl": COMMIT,
+                    "startedAt": "2026-01-05T09:00:00Z", "completedAt": "2026-01-06T17:30:00Z",
+                    "description": "What seven brings.",
                     "changed": shown(-10), "leftOut": null,
                     "tasks": [{
                         "id": "3", "title": "Check it", "type": "verification", "model": "opus",
                         "status": "completed", "blockedBy": ["1", "2"],
                         "outcome": "issues_found", "decision": "approved",
+                        "startedAt": "2026-01-05T10:00:00Z",
+                        "completedAt": "2026-01-05T11:00:00Z",
+                        "description": "What the check finds.",
                     }],
                     "problem": null,
                 }],
@@ -214,7 +222,8 @@ mod reduction {
     fn missing_and_wrongly_typed_values_are_null() {
         let empty = json!({
             "id": "1", "title": null, "status": null, "blockedBy": [], "upstreamGate": null,
-            "branch": null, "prUrl": null, "commitUrl": null, "tasks": null, "leftOut": null,
+            "branch": null, "prUrl": null, "commitUrl": null, "startedAt": null,
+            "completedAt": null, "description": null, "tasks": null, "leftOut": null,
             "problem": null,
         });
         assert_eq!(reduced_phase(&json!({"id": 1, "dir": "one"})), empty);
@@ -222,18 +231,21 @@ mod reduction {
             reduced_phase(&json!({
                 "id": 1, "dir": "one", "title": 5, "status": ["completed"], "blockedBy": "2",
                 "upstreamGate": {}, "branch": true, "prUrl": 1, "commitUrl": [],
+                "startedAt": 1, "completedAt": "yesterday", "description": {},
             })),
             empty
         );
         let empty = json!({
             "id": "1", "title": null, "type": null, "model": null, "status": null,
-            "blockedBy": [], "outcome": null, "decision": null,
+            "blockedBy": [], "outcome": null, "decision": null, "startedAt": null,
+            "completedAt": null, "description": null,
         });
         assert_eq!(reduced_task(&json!({"id": 1})), empty);
         assert_eq!(
             reduced_task(&json!({
                 "id": 1, "title": [], "type": 1, "model": {}, "status": 0, "blockedBy": {"1": 2},
-                "review": "passed",
+                "review": "passed", "startedAt": [], "completedAt": "2026-01-05",
+                "description": 7,
             })),
             empty
         );
@@ -284,7 +296,7 @@ mod reduction {
         };
         let phase = reduced_phase(&json!({
             "id": long, "dir": "one", "title": long, "status": long, "blockedBy": [long],
-            "upstreamGate": long, "branch": long,
+            "upstreamGate": long, "branch": long, "description": long,
         }));
         for (field, chars) in [
             ("id", 80),
@@ -292,13 +304,14 @@ mod reduction {
             ("status", 80),
             ("upstreamGate", 80),
             ("branch", 300),
+            ("description", 300),
         ] {
             assert_eq!(phase[field], cut(chars), "{field}");
         }
         assert_eq!(phase["blockedBy"][0], cut(80));
         let task = reduced_task(&json!({
             "id": long, "title": long, "type": long, "model": long, "status": long,
-            "review": {"outcome": long, "decision": long},
+            "review": {"outcome": long, "decision": long}, "description": long,
         }));
         for (field, chars) in [
             ("id", 80),
@@ -308,6 +321,7 @@ mod reduction {
             ("status", 80),
             ("outcome", 80),
             ("decision", 300),
+            ("description", 300),
         ] {
             assert_eq!(task[field], cut(chars), "{field}");
         }
@@ -316,6 +330,93 @@ mod reduction {
         assert_eq!(
             reduced_phase(&json!({"id": 1, "title": whole}))["title"],
             whole
+        );
+    }
+
+    #[test]
+    fn a_recorded_time_is_told_in_utc_to_the_second() {
+        for (written, told) in [
+            ("2026-01-05T09:00:00Z", "2026-01-05T09:00:00Z"),
+            ("2026-01-05T10:00:00+01:00", "2026-01-05T09:00:00Z"),
+            ("2026-01-05T04:00:00.750-05:00", "2026-01-05T09:00:00Z"),
+        ] {
+            for field in ["startedAt", "completedAt"] {
+                let entry = json!({"id": 1, field: written});
+                assert_eq!(reduced_phase(&entry)[field], told, "{field} {written}");
+                assert_eq!(reduced_task(&entry)[field], told, "{field} {written}");
+            }
+        }
+    }
+
+    #[test]
+    fn an_unusable_time_or_description_is_left_out_whatever_the_status() {
+        let left_out = json!({"entries": 0, "fields": 1});
+        for (field, value) in [
+            ("startedAt", json!("today")),
+            ("startedAt", json!("2026-01-05T09:00:00")),
+            ("completedAt", json!(1_765_782_345)),
+            ("description", json!(["text"])),
+        ] {
+            for status in ["pending", "in_progress", "completed"] {
+                let entry = json!({"id": 1, "dir": "one", "status": status, field: value});
+                let fixture = Fixture::with_phases(&json!([entry]));
+                fixture.write_tasks("one", &json!([entry]));
+                let plan = plan(&fixture.read());
+                let phase = &plan["phases"][0];
+                assert_eq!(phase[field], Value::Null, "{entry}");
+                assert_eq!(plan["leftOut"], left_out, "{entry}");
+                assert_eq!(phase["tasks"][0][field], Value::Null, "{entry}");
+                assert_eq!(phase["leftOut"], left_out, "{entry}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_time_or_description_that_is_null_is_not_left_out() {
+        let entry = json!({
+            "id": 1, "dir": "one", "startedAt": null, "completedAt": null, "description": null,
+        });
+        let fixture = Fixture::with_phases(&json!([entry]));
+        fixture.write_tasks("one", &json!([entry]));
+        let plan = plan(&fixture.read());
+        assert_eq!(plan["leftOut"], Value::Null);
+        assert_eq!(plan["phases"][0]["leftOut"], Value::Null);
+    }
+
+    #[test]
+    fn a_description_is_told_as_written() {
+        let entry = json!({"id": 1, "description": "You can sign in. Errors are told."});
+        assert_eq!(reduced_phase(&entry)["description"], entry["description"]);
+        assert_eq!(reduced_task(&entry)["description"], entry["description"]);
+    }
+
+    #[test]
+    fn a_completed_phase_ended_when_recorded_or_else_when_its_tasks_last_changed() {
+        let fixture = Fixture::with_phases(&json!([
+            {"id": 1, "dir": "one", "status": "completed",
+             "completedAt": "2026-01-05T10:00:00+01:00"},
+            {"id": 2, "dir": "two", "status": "completed"},
+            {"id": 3, "status": "completed"},
+            {"id": 4, "dir": "four", "status": "in_progress",
+             "completedAt": "2026-01-05T09:00:00Z"},
+            {"id": 5, "status": "pending", "completedAt": "2026-01-05T09:00:00Z"},
+        ]));
+        for dir in ["one", "two", "four"] {
+            fixture.write_tasks(dir, &json!([{"id": 1}]));
+            fixture.date(&format!("{dir}/TASKS.json"), -10);
+        }
+        let reading = fixture.read();
+        let told = reading
+            .plan()
+            .told(&SessionFacts::default(), &GithubAnswers::default());
+        let told = serde_json::to_value(told).unwrap();
+        let ended: Vec<_> = (0..5)
+            .map(|phase| told["phases"][phase].get("ended").cloned())
+            .collect();
+        let recorded = json!("2026-01-05T09:00:00Z");
+        assert_eq!(
+            ended,
+            [Some(recorded), Some(json!(shown(-10))), None, None, None]
         );
     }
 
@@ -393,13 +494,13 @@ mod reduction {
             {
                 "id": 1, "dir": 2, "title": 3, "status": {}, "blockedBy": [null, {}, "", "2"],
                 "upstreamGate": 4, "branch": false, "prUrl": "file:///x", "commitUrl": "x",
-                "notes": 5,
+                "startedAt": 1, "completedAt": "soon", "description": [], "notes": 5,
             },
             {"id": 2, "dir": "one", "blockedBy": 1, "branch": null},
         ]));
         fixture.write_tasks("one", &json!([{"id": 1}]));
         let plan = plan(&fixture.read());
-        assert_eq!(plan["leftOut"], json!({"entries": 4, "fields": 10}));
+        assert_eq!(plan["leftOut"], json!({"entries": 4, "fields": 13}));
         assert_eq!(plan["phases"][1]["leftOut"], Value::Null);
     }
 
@@ -411,6 +512,7 @@ mod reduction {
             &json!([
                 1, {"title": "no id"},
                 {"id": 2, "title": [], "type": 1, "model": {}, "status": 0, "blockedBy": [[], 1]},
+                {"id": 6, "startedAt": 0, "completedAt": "", "description": {}},
                 {"id": 3, "review": "passed"},
                 {"id": 4, "review": {"outcome": 1, "decision": [], "notes": 2}},
                 {"id": 5, "review": null, "model": null, "blockedBy": null},
@@ -419,7 +521,7 @@ mod reduction {
         let plan = plan(&fixture.read());
         assert_eq!(
             plan["phases"][0]["leftOut"],
-            json!({"entries": 2, "fields": 8})
+            json!({"entries": 2, "fields": 11})
         );
         assert_eq!(plan["leftOut"], Value::Null);
     }
@@ -459,10 +561,12 @@ mod reduction {
             json!({
                 "id": "3", "title": "Three", "status": "completed", "blockedBy": ["2"],
                 "upstreamGate": "none", "branch": null, "prUrl": null, "commitUrl": null,
+                "startedAt": null, "completedAt": null, "description": null,
                 "changed": shown(-10), "leftOut": null, "problem": null,
                 "tasks": [{
                     "id": "1", "title": "Build", "type": "implementation", "model": "sonnet",
                     "status": "completed", "blockedBy": [], "outcome": null, "decision": null,
+                    "startedAt": null, "completedAt": null, "description": null,
                 }],
             })
         );
@@ -479,6 +583,7 @@ mod reduction {
                 "phases": [{
                     "id": 1, "dir": format!("dir-{MARKER}"), "status": "in_progress",
                     "title": {"text": MARKER}, "repo": MARKER, "notes": MARKER,
+                    "startedAt": MARKER, "description": {"text": MARKER},
                     "deployability": {"why": MARKER}, "annotations": [MARKER], MARKER: MARKER,
                 }, {"id": 2, "dir": format!("../{MARKER}")}],
             })
@@ -1422,6 +1527,9 @@ mod stamps {
             ("commitUrl", json!("left out")),
             ("dir", json!("..")),
             ("dir", json!("not-split")),
+            ("startedAt", json!("2026-01-05T09:00:00Z")),
+            ("completedAt", json!("2026-01-05T09:00:00Z")),
+            ("description", json!("d")),
         ] {
             stamps.push(read(&with(&phase, name, value), &task));
         }
@@ -1435,6 +1543,9 @@ mod stamps {
             ("review", json!({"outcome": "o"})),
             ("review", json!({"decision": "d"})),
             ("review", json!("left out")),
+            ("startedAt", json!("2026-01-05T09:00:00Z")),
+            ("completedAt", json!("2026-01-05T09:00:00Z")),
+            ("description", json!("d")),
         ] {
             stamps.push(read(&phase, &with(&task, name, value)));
         }
