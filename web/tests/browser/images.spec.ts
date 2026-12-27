@@ -10,6 +10,7 @@ import {
   terminalShows,
 } from "./control-view";
 import type { Frame, ScriptedTerminal } from "./support/scripted-terminal";
+import { SharedSession } from "./support/shared-session";
 import { expect, test, type TestSessions } from "./support/test";
 
 const PROMPT = "\x1b[?2004hReady\r\n❯ ";
@@ -46,11 +47,14 @@ async function takeImages(page: Page, answer: (count: number) => Answer) {
  * What the page sent, bytes as text: without the size it asked for, and with a hold on the prompt,
  * which the page repeats for as long as it needs it, only where it begins.
  */
-function sent(terminal: ScriptedTerminal): (Frame | string)[] {
+function sent({
+  received,
+}: Pick<ScriptedTerminal, "received">): (Frame | string)[] {
   let held = false;
-  return terminal.received.flatMap<Frame | string>((one) => {
+  return received.flatMap<Frame | string>((one) => {
     if (Buffer.isBuffer(one)) return [one.toString()];
-    if (one.type === "fit" || (one.type === "holdPrompt" && held)) return [];
+    if (["fit", "wantSize"].includes(one.type)) return [];
+    if (one.type === "holdPrompt" && held) return [];
     if (one.type === "holdPrompt") held = true;
     if (one.type === "releasePrompt") held = false;
     return [one];
@@ -354,6 +358,65 @@ for (const { device, viewport } of TOUCH_SCREENS) {
           { type: "message", text: TEXT },
           { type: "releasePrompt" },
         ]);
+      await expect(page.locator(".pending-image")).toHaveCount(0);
+      await expect(page.locator("#message-text")).toHaveValue("");
+      await expect(page.locator(".image-status-text")).toHaveText("");
+    });
+
+    test("an image and its message are sent while a page at a desk that had the size is resized", async ({
+      openPage,
+      sessions,
+    }) => {
+      const { sid } = await sessions.add();
+      const session = new SharedSession(PROMPT);
+      const page = await openPage({ viewport, hasTouch: true });
+      await takeImages(page, (count) => ({
+        json: { path: `/images/cover-${count}.png` },
+      }));
+      const sender = await session.open(page, sid);
+      const desk = await session.open(
+        await openPage({ viewport: { width: 1400, height: 900 } }),
+        sid,
+      );
+      await addPending(page, ["red.png"]);
+
+      session.holdRequests();
+      const [before, deskBefore] = [sender, desk].map(
+        (one) => one.requests().length,
+      );
+      await resizeWindow(desk.page, -200);
+      await page.locator("#message-send").click();
+      await session.until(
+        "both pages ask for a size",
+        () =>
+          sender.requests().length > before &&
+          desk.requests().length > deskBefore,
+      );
+      expect(sender.typed()).toBe("");
+      session.readRequests([desk, sender]);
+      await session.until("the image is put into the prompt", () =>
+        sender.typed().includes(pasted("/images/cover-1.png")),
+      );
+
+      await resizeWindow(desk.page, 200);
+      await session.pass(SETTLED_MS);
+      await expectStatus(page, "Waiting for the session\u2026");
+      session.print("[Image #1] ");
+      await session.until("the message is sent", () =>
+        sent(sender).some(
+          (one) => typeof one !== "string" && one.type === "message",
+        ),
+      );
+
+      await expect
+        .poll(() => sent(sender))
+        .toEqual([
+          { type: "holdPrompt" },
+          pasted("/images/cover-1.png"),
+          { type: "message", text: TEXT },
+          { type: "releasePrompt" },
+        ]);
+      expect(desk.typed()).toBe("");
       await expect(page.locator(".pending-image")).toHaveCount(0);
       await expect(page.locator("#message-text")).toHaveValue("");
       await expect(page.locator(".image-status-text")).toHaveText("");

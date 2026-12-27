@@ -1633,6 +1633,32 @@ into its window while the program has focus reporting on.
 - **Every hand-over is a size change** that the program redraws for. With the classic renderer each
   redraw prints the screen again into the scrollback.
 
+When several pages and a terminal window ask at almost the same moment, the board decides for all of
+them and tells every page who has the size and what it is, so they do not end up with different
+ones. A page's request is answered within 3 seconds: the size is as the page wants it, something else
+came first, or it is not known yet. After "not known yet" another answer follows when the board learns
+more. The board's request to the session can wait longer than that; each wait has its own end:
+
+| What the request waits for                                                       | What ends the wait                                                                                                     |
+|----------------------------------------------------------------------------------|------------------------------------------------------------------------------------------------------------------------|
+| The page has just joined and is still being sent the screen                      | The end of that screen                                                                                                 |
+| The board has never read the session's size                                      | The first screen the session sends; there is no answer before it                                                       |
+| The connection to the session is lost                                            | The next connection. After three attempts, 1 second apart, the page is told that the session has ended                 |
+| The session has the request and is known to confirm what it did                  | Its confirmation, or the end of its connection or the page's; there is no time limit                                   |
+| The session has the request and is not known to confirm, as one started long ago | A change that shows it was done, a confirmation, or 3 seconds; a request behind one of the board's own waits 6 at most |
+| The session sends its screen again meanwhile                                     | The confirmation. What the request came to is then unknown, and the page stays at "not known yet" until it asks again  |
+| The same page has asked again                                                    | The answer to the later request, which counts for both                                                                 |
+| The page is gone                                                                 | Nothing; the request is forgotten                                                                                      |
+| Typed input is ahead of it                                                       | The session reads that input                                                                                           |
+| A message or an answer is being typed into the prompt                            | The end of that delivery, which has 5 seconds for its writes and 5 for its end                                         |
+| Earlier connections of pages that left are still being emptied                   | Their end, after 60 seconds at most                                                                                    |
+| The page fell behind and its session is joined again                             | The end of the old connection, after 10 seconds without progress or 60 in all                                          |
+| Too much input of the page is waiting, so the board has stopped reading the page | Room for more; the request is not read before, and there is no answer                                                  |
+
+So there are two exceptions to the 3 seconds: a session whose size was never read, and a page the
+board has stopped reading. A page from before an update asks in the older way, without an answer, and
+goes on working; once a page has asked in the new way, older requests on its connection are ignored.
+
 To type, tap or click the terminal and use the keyboard; what you type goes to the session as typed.
 Two inputs help on a phone:
 
@@ -1930,16 +1956,13 @@ Known limits:
   be read long enough, or something was typed meanwhile, it cannot tell whether the image was taken,
   and sending it again can attach it twice.
 - A label that shows very late still finishes a "Send" whose text stands unchanged in the box.
-- When two pages use the same session at almost the same moment, for example one on the PC and one
-  on a tablet, the terminal can keep a size that does not fit the page that holds it. One page can get
-  there too, more rarely, when its own size changes several times before the session has answered. A
-  tap, a click or a key press in the Control view ends that, and so does a change of the page's size
-  while its window has the focus. More rarely, when the board is slow to pass a page's request on to
-  the session, the page can go on waiting for an answer that does not come. A tap does not end that;
-  switching to another tab for a few seconds and back does. In either case, until it ends, the board
-  cannot read the screen: an image on its way when this happens, or one dropped on the page, may stop
-  with the board saying that it could not check whether the session took it, or that the screen kept
-  changing. Text and picture are kept.
+- A page's request that is already on its way can take the size back from a terminal window on the PC
+  that has just taken it. A key press in that window takes it again.
+- With a session started long ago, the board's answer can take up to 3 seconds. Such a session may
+  never confirm anything; a page can then stay at "not known yet" although the owner and the size
+  are right.
+- When a session's host process hangs, size changes from a page wait until the process goes on, or
+  until the session or the page connects again.
 - The resize case is held by changing the window's size in a test browser. It was not tried with a real
   tablet's keyboard, a real photo from a tablet, or a large photo in a busy session.
 - A path that arrives as plain text is not attached. The model may then read the file without asking

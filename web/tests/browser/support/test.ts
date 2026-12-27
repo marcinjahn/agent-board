@@ -1,4 +1,9 @@
-import { expect, test as base } from "@playwright/test";
+import {
+  expect,
+  test as base,
+  type BrowserContextOptions,
+  type Page,
+} from "@playwright/test";
 
 import {
   startBoard,
@@ -79,6 +84,8 @@ export class TestSessions {
 }
 
 type TestFixtures = {
+  /** Opens a page on a device of its own, next to the test's `page`. */
+  openPage: (device: BrowserContextOptions) => Promise<Page>;
   sessions: TestSessions;
   terminal: ScriptedTerminal;
   faults: void;
@@ -109,6 +116,25 @@ export const test = base.extend<TestFixtures, WorkerFixtures>({
   page: async ({ page }, use) => {
     await use(page);
     await page.unrouteAll({ behavior: "wait" });
+  },
+
+  openPage: async ({ browser, board }, use) => {
+    const opened: { page: Page; faults: string[] }[] = [];
+    await use(async (device) => {
+      const context = await browser.newContext({
+        ...device,
+        baseURL: board.address,
+      });
+      const faults = await watchForFaults(context, board.address);
+      const page = await context.newPage();
+      opened.push({ page, faults });
+      return page;
+    });
+    for (const { page, faults } of opened) {
+      await page.unrouteAll({ behavior: "wait" });
+      await page.context().close();
+      expect(faults, "what no page may do").toEqual([]);
+    }
   },
 
   sessions: async ({ board }, use, testInfo) => {

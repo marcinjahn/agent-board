@@ -56,6 +56,13 @@ impl ViewFrame {
         matches!(self, Self::Json(value) if *value == json!({"type": "size", "cols": cols, "rows": rows}))
     }
 
+    /// Whether this is a `sizeFact` that names `owner` as the size's owner and the size `cols` by
+    /// `rows`.
+    pub fn is_size_fact(&self, owner: &str, cols: u16, rows: u16) -> bool {
+        self.is("sizeFact")
+            && matches!(self, Self::Json(value) if value["owner"] == owner && value["cols"] == cols && value["rows"] == rows)
+    }
+
     /// Whether this is the `responder` frame that says `responder`.
     pub fn is_responder(&self, responder: bool) -> bool {
         matches!(self, Self::Json(value) if *value == json!({"type": "responder", "responder": responder}))
@@ -305,6 +312,14 @@ impl ControlView {
     /// Gives the size up.
     pub fn send_release(&mut self) {
         self.send_json(&json!({"type": "release"}));
+    }
+
+    /// Says what the page wants the size to be, `take`, `keep` or `release`, at the `cols` by
+    /// `rows` its terminal fits, as request number `seq` of the page.
+    pub fn send_want_size(&mut self, want: &str, seq: u64, cols: u16, rows: u16) {
+        self.send_json(
+            &json!({"type": "wantSize", "want": want, "seq": seq, "cols": cols, "rows": rows}),
+        );
     }
 
     /// Asks for the prompt to be kept for this page.

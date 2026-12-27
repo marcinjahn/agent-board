@@ -3,6 +3,7 @@ import type { Page } from "@playwright/test";
 import { openControl, resizeWindow, runUntil } from "./control-view";
 import { rectangleOf } from "./support/geometry";
 import type { ScriptedTerminal } from "./support/scripted-terminal";
+import { type SharedPage, SharedSession } from "./support/shared-session";
 import { expect, test } from "./support/test";
 
 /* Past every settle time of the page. */
@@ -152,3 +153,194 @@ test("an adjustment of the divider asks for one new size when it is over", async
   expect(Number(stored)).toBeGreaterThan(0);
   expect(Number(stored)).toBeLessThan(1);
 });
+
+const DESK = { viewport: { width: 1400, height: 900 } };
+const PAIRS = [
+  {
+    pair: "a phone and a desk",
+    small: {
+      viewport: { width: 390, height: 844 },
+      deviceScaleFactor: 2,
+      hasTouch: true,
+      isMobile: true,
+    },
+  },
+  {
+    pair: "a tablet and a desk",
+    small: { viewport: { width: 820, height: 1180 }, hasTouch: true },
+  },
+];
+
+/** Gives the page the focus or takes it, as another window of its computer does. */
+function setFocus({ page }: SharedPage, has: boolean) {
+  return page.evaluate(
+    (name) => self.dispatchEvent(new Event(name)),
+    has ? "focus" : "blur",
+  );
+}
+
+/** Shows the page's tab or hides it, and gives it the focus or takes it with that. */
+function showTab({ page }: SharedPage, shown: boolean) {
+  return page.evaluate((isShown) => {
+    Object.defineProperties(document, {
+      hidden: { configurable: true, get: () => !isShown },
+      visibilityState: {
+        configurable: true,
+        get: () => (isShown ? "visible" : "hidden"),
+      },
+    });
+    document.dispatchEvent(new Event("visibilitychange"));
+    self.dispatchEvent(new Event(isShown ? "focus" : "blur"));
+  }, shown);
+}
+
+/**
+ * Does `act` while the session host reads nothing, until both pages have asked for something. It
+ * then reads what the pages asked for in the order of `asking`.
+ */
+async function crossing(
+  session: SharedSession,
+  asking: [SharedPage, SharedPage],
+  act: () => Promise<void>,
+) {
+  const before = asking.map((one) => one.requests().length);
+  session.holdRequests();
+  await act();
+  await session.until("both pages ask for something", () =>
+    asking.every((one, index) => one.requests().length > before[index]),
+  );
+  session.readRequests(asking);
+}
+
+/** Every page has its latest request answered, is told that `owner` has the size, and shows it. */
+async function expectOwner(session: SharedSession, owner: SharedPage) {
+  const rows = ({ page }: SharedPage) =>
+    page.locator("#terminal-frame .xterm-rows > div");
+  const isTold = (one: SharedPage) =>
+    one.facts.at(-1)?.owner === (one === owner ? "you" : "page");
+  await session.until("every page is told the owner", () =>
+    session.pages.every(isTold),
+  );
+  await session.pass(SETTLED_MS);
+  const { generation } = owner.facts.at(-1)!;
+  const { cols, rows: ownRows } = owner.requests().at(-1)!;
+  expect(session.size).toEqual({ cols, rows: ownRows });
+  for (const one of session.pages) {
+    expect(one.facts.at(-1)).toMatchObject({
+      generation,
+      owner: one === owner ? "you" : "page",
+      size: session.size,
+    });
+    expect(one.requests().at(-1)).toMatchObject({
+      type: "wantSize",
+      seq: one.facts.at(-1)!.answered,
+    });
+    await expect(rows(one)).toHaveCount(session.size.rows);
+  }
+}
+
+/**
+ * A page asks for nothing when it is tapped while it knows that it has the size of its room, and
+ * for the size when it knows that another one has it.
+ */
+async function expectTapsToAgree(
+  session: SharedSession,
+  owner: SharedPage,
+  other: SharedPage,
+) {
+  const tap = async ({ page }: SharedPage) => {
+    await page.locator("#terminal-frame").click();
+    await session.pass(SETTLED_MS);
+  };
+  const before = owner.requests().length;
+  await tap(owner);
+  expect(owner.requests()).toHaveLength(before);
+  await tap(other);
+  await expectOwner(session, other);
+}
+
+for (const { pair, small } of PAIRS) {
+  test.describe(`${pair} on one session`, () => {
+    /* The windows are set here, so one project is enough. */
+    test.skip(({ isMobile }) => isMobile, "runs in the desk project only");
+
+    let session: SharedSession;
+    let touch: SharedPage;
+    let desk: SharedPage;
+
+    test.beforeEach(async ({ openPage, sessions }) => {
+      const { sid } = await sessions.add();
+      session = new SharedSession();
+      touch = await session.open(await openPage(small), sid);
+      desk = await session.open(await openPage(DESK), sid);
+      await expectOwner(session, desk);
+    });
+
+    test("agree on the size when the windows of both change at the same moment", async () => {
+      const { rows } = session.size;
+      await crossing(session, [touch, desk], async () => {
+        await resizeWindow(touch.page, -200);
+        await resizeWindow(desk.page, -200);
+      });
+
+      await expectOwner(session, desk);
+      expect(session.size.rows).toBeLessThan(rows);
+      await expectTapsToAgree(session, desk, touch);
+    });
+
+    test("agree on the size when one is typed in while the other is resized", async () => {
+      await crossing(session, [desk, touch], async () => {
+        await resizeWindow(desk.page, -200);
+        await touch.page.locator("#terminal-frame textarea").focus();
+        await touch.page.keyboard.press("x");
+      });
+      await expectOwner(session, touch);
+
+      await crossing(session, [touch, desk], async () => {
+        await resizeWindow(touch.page, -200);
+        await desk.page.locator("#terminal-frame textarea").focus();
+        await desk.page.keyboard.press("y");
+      });
+      await expectOwner(session, desk);
+
+      /* The other order: the page that owned the size when it asked is the last to be heard. */
+      await crossing(session, [touch, desk], async () => {
+        await resizeWindow(desk.page, 100);
+        await touch.page.locator("#terminal-frame textarea").focus();
+        await touch.page.keyboard.press("z");
+      });
+      await expectOwner(session, desk);
+      expect([touch.typed(), desk.typed()]).toEqual(["xz", "y"]);
+      await expectTapsToAgree(session, desk, touch);
+    });
+
+    test("agree on the size when the focus goes from one to the other", async () => {
+      await setFocus(touch, false);
+      await session.pass(SETTLED_MS);
+      await expectOwner(session, desk);
+
+      await crossing(session, [touch, desk], async () => {
+        await setFocus(desk, false);
+        await session.pass(700);
+        await setFocus(touch, true);
+      });
+      await expectOwner(session, touch);
+      await expectTapsToAgree(session, touch, desk);
+    });
+
+    test("agree on the size when the tab of one is hidden and shown again", async () => {
+      await showTab(desk, false);
+      await session.until(
+        "no page has the size",
+        () => touch.facts.at(-1)?.owner === "none",
+      );
+
+      await crossing(session, [touch, desk], async () => {
+        await resizeWindow(touch.page, -200);
+        await showTab(desk, true);
+      });
+      await expectOwner(session, desk);
+      await expectTapsToAgree(session, desk, touch);
+    });
+  });
+}

@@ -94,7 +94,13 @@ fn assert_catch_up(view: &ControlView) {
         "{}",
         frames[1]
     );
-    let (responder, snapshot) = frames[2..].split_last().expect("frames after the size");
+    let [snapshot @ .., fact, responder] = &frames[2..] else {
+        panic!("{frames:#?}");
+    };
+    assert!(
+        fact.is_size_fact("none", LAUNCH_SIZE.cols, LAUNCH_SIZE.rows),
+        "{fact}"
+    );
     assert!(responder.is("responder"), "{responder}");
     assert!(
         !snapshot.is_empty()
@@ -245,10 +251,17 @@ fn a_page_that_stops_reading_delays_no_other_and_is_resynchronised_when_it_reads
         .iter()
         .position(|frame| frame.is("responder"))
         .expect("the resynchronised page is told whether it is the responder");
+    let [snapshot @ .., fact] = &resynchronised[2..responder] else {
+        panic!("nothing between the size and the responder");
+    };
     assert!(
-        resynchronised[2..responder]
+        snapshot
             .iter()
             .all(|frame| matches!(frame, ViewFrame::Bytes(_)))
+    );
+    assert!(
+        fact.is_size_fact("none", LAUNCH_SIZE.cols, LAUNCH_SIZE.rows),
+        "{fact}"
     );
     let live: Vec<u8> = resynchronised[responder + 1..]
         .iter()

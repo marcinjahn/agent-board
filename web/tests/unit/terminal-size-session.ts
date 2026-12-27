@@ -354,7 +354,7 @@ export type HostEntry =
   /* The owner that left did not come back in time. */
   | { waited: true };
 
-type Viewer = {
+export type Viewer = {
   id: number;
   kind: "browser" | "desktop";
   joined: boolean;
@@ -365,7 +365,7 @@ type Viewer = {
 };
 
 /* The session host: one event loop, so what it handles has one order. */
-class Host {
+export class Host {
   size: Size;
   owner: Viewer | null = null;
   stalled = false;
@@ -559,10 +559,20 @@ class Host {
   }
 }
 
-type Socket = { up: (PageMessage | { type: "end" })[]; down: PageFrame[] };
+export type Socket = { up: (PageMessage | { type: "end" })[]; down: PageFrame[] };
+
+/* What is around the relays of one session. */
+export type RelayWorld = {
+  readonly host: Host;
+  readonly clock: Clock;
+  relayRule(port: RelayPort): RelayRule;
+  /* Whether a connection of an older relay, whose page is gone, is still being ended. */
+  olderFinishing(relay: Relay): boolean;
+  relayClosed(relay: Relay): void;
+};
 
 /* The board server's side of one page connection. */
-class Relay {
+export class Relay {
   readonly number: number;
   readonly page: number;
   readonly socket: Socket;
@@ -588,10 +598,10 @@ class Relay {
   private limit: unknown = null;
   private began = 0;
   private progressed = 0;
-  private readonly world: SessionWorld;
+  private readonly world: RelayWorld;
   private readonly rule: RelayRule;
 
-  constructor(world: SessionWorld, number: number, page: number, socket: Socket) {
+  constructor(world: RelayWorld, number: number, page: number, socket: Socket) {
     this.world = world;
     this.number = number;
     this.page = page;
@@ -854,7 +864,7 @@ export type SessionResult = {
   outcome: string | null;
 };
 
-class SessionWorld {
+class SessionWorld implements RelayWorld {
   readonly clock = new Clock();
   readonly host: Host;
   relayRule: (port: RelayPort) => RelayRule;

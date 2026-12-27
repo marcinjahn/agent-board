@@ -156,6 +156,22 @@ The rules are in `board-core/src/typed_delivery.rs`. Keep them:
   during the first join, or after a lost connection, is dropped as well.
 - What is given up is logged with counts only, never with typed text. A stop of the server logs
   nothing.
+- One arbiter per session decides about the size of its terminal for all its pages
+  (`terminal/size_arbiter.rs`, the rule alone, with no clock or connection of its own). A page says
+  what it wants with `wantSize`; every page is told who has the size, what it is and what its own
+  latest request came to with `sizeFact`. `terminal/sizes.rs` is the register of the arbiters: the
+  relays of one session's pages share one, which goes with the last of them. What the arbiter says
+  is done under its lock, so no page is told an older fact after a newer one.
+- The arbiter sends each session host connection one size request at a time, followed by a
+  `ConfirmHandled`. The replies do not say what they answer, so `Confirmations` in `release.rs`
+  counts those of size requests, prompt releases and progress marks together, in the order they
+  were sent. Never send a `ConfirmHandled` past it.
+- A session host is believed to confirm when it is a shell's, or once a confirmation was read on
+  that connection; the first size request goes behind a probe for that. A request to such a host is
+  waited for without a time limit. With any other the arbiter goes by the frames that come back, for
+  `SIZE_ANSWER_LIMIT` (3 s) at most. After that limit the page is told `notYet` in either case.
+- `fit` and `release` are the size messages of pages loaded before `wantSize` existed. They pass the
+  arbiter by, and are ignored on a connection that has sent `wantSize`.
 - Tests type only into stand-ins they started.
 
 ## Initiatives
@@ -492,7 +508,10 @@ keeps such a board running and needs no Playwright.
   room the terminal has into a size (`room()` from the page's measures, `fit()` from the room; the
   room has no minimum height in pixels, only the 5-row and 60-column floors of `fit()`;
   `leastHeight()` is the height on screen of those fewest rows), and the
-  rules of when the page takes the size and gives it up, with their timings. An adjustment of a
+  rules of when the page takes the size and gives it up, with their timings. It decides nothing about
+  other pages: it says what it wants (`wantSize`) and believes the latest `sizeFact`. Until the first
+  fact of a connection, which a server that tells facts sends before the first catch-up ends, it
+  uses `fit` and `release` and goes by the `size` and `responder` frames. An adjustment of a
   handle (one drag, one run of its key presses or one reset) asks for no size while it lasts and for
   at most one at its end (`adjustmentStarted()`, `adjustmentEnded()`, `adjustmentCut()`).
 - `page-layout.ts` holds the page's layout rules: how the window is
@@ -836,9 +855,29 @@ keeps such a board running and needs no Playwright.
 
   `npm run check` then tells which type has to follow. CI never sets the variable. The samples hold
   made-up data only.
+- `web/tests/unit/terminal-size-session.ts` and `terminal-size-model.ts` are a model of a session with
+  several pages, desktop terminals, relays and a session host, in which every message waits at every
+  hop. `terminal-size-arbiter.ts` is the rule of `size_arbiter.rs` in TypeScript: change both
+  together. The unit tests run the page's real rule in the model over few seeds; after a change to
+  either rule or to the model, search more, in `web/`:
+
+  ```sh
+  node tests/simulate-terminal-size.ts                        # 200,000 seeds of every setup, minutes
+  node tests/simulate-terminal-size.ts arbiter <setup> <seed> # one seed, with its shortest steps
+  ```
+
+- `web/tests/fixtures/terminal-size-sessions.json` holds sessions recorded from that model. The tests
+  of `size_arbiter.rs`, of the relay and of the session host replay them, which holds the Rust rule
+  and the model together. To write them again, after a change that is meant, in `web/`:
+
+  ```sh
+  WRITE_TERMINAL_SIZE_SESSIONS=1 npx vitest run tests/unit/terminal-size-recording.test.ts
+  ```
 - `web/tests/browser/` is the browser suite (`npm run test:browser`, Chromium only), which CI runs:
   the built page on a throwaway board of made-up sessions (`scripts/lib/throwaway-board.mjs`, which
-  the picture script uses too), with a scripted stand-in for the terminal's WebSocket. It has no
+  the picture script uses too), with a scripted stand-in for the terminal's WebSocket. For several
+  pages on one session, `openPage` opens each and `support/shared-session.ts` stands in for the
+  session, with the arbiter and the session host of the size model behind it. The suite has no
   sleeps, retries or picture comparison, and is kept under 2 minutes with four workers. It runs
   `target/debug/agent-board`, or the binary that `BROWSER_SUITE_BINARY` names.
 - `web/tests/browser/third-view.spec.ts` builds the page with one more, made-up view
