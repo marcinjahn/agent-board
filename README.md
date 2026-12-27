@@ -1964,9 +1964,11 @@ own terminal's screen, once before it hands the image to the board and once befo
 Each look lasts up to 10 seconds and goes on as soon as the prompt shows, for example after you close
 a menu. A lost connection, a resize or a screen sent anew only makes the page read on, within the same
 10 seconds; once an image is in the prompt, the page also writes nothing more unless the prompt still
-holds what it held ("The image's label showed, then the prompt changed."). A look that stops says one
-of these, or, when images of a "Send" are in the prompt already, "The message was not sent." with how
-many are:
+holds what it held ("The image's label showed, then the prompt changed."). When all images of a
+"Send" are in the prompt and a question out of view or a low terminal stops its message, the line says
+so and, with no text, to press Enter in the terminal. A look that stops otherwise says one of these,
+or, when only some images of a "Send" are in the prompt, "The message was not sent." with how many
+are:
 
 - "Looking for the session's prompt…": a look has taken more than a second. Wait, or close what is
   open in the terminal.

@@ -218,13 +218,13 @@ var COULD_NOT_CHECK =
   LOOK_FOR_LABEL +
   "The board could not check whether the session took it. ";
 var QUESTION_OUT_OF_VIEW = "The session is waiting for your answer, out of view";
-var QUESTION_BEFORE_PASTE =
-  QUESTION_OUT_OF_VIEW + ". Scroll down in the terminal and answer it, then send again.";
+var ANSWER_THEN = QUESTION_OUT_OF_VIEW + ". Scroll down in the terminal and answer it, then ";
+var QUESTION_BEFORE_PASTE = ANSWER_THEN + "send again.";
 var QUESTION_AFTER_PASTE =
   "Image not confirmed: " + LOOK_FOR_LABEL + QUESTION_OUT_OF_VIEW + ". ";
 var TOO_LOW = "The terminal is too low to show the session's prompt";
-var TOO_LOW_BEFORE_PASTE =
-  TOO_LOW + ". Close the keyboard or make the terminal taller, then send again.";
+var MAKE_ROOM_THEN = TOO_LOW + ". Close the keyboard or make the terminal taller, then ";
+var TOO_LOW_BEFORE_PASTE = MAKE_ROOM_THEN + "send again.";
 var TOO_LOW_AFTER_PASTE = "Image not confirmed: " + LOOK_FOR_LABEL + TOO_LOW + ". ";
 var GOES_OUT_UNLESS_MORE_TYPED =
   "Your message was not sent; it and your images are kept. If the label shows within " +
@@ -310,15 +310,38 @@ function isUnconfirmed(reason: string | null): boolean {
   );
 }
 
-/* Why a Send stopped after `taken` of its images were in the prompt. `reason` is one of SENTENCES
-   or the server's refusal. */
-function stoppedSendSentence(taken: number, reason: string): string {
+function imagesInPrompt(taken: number): string {
   var there = taken === 1 ? "1 image is" : taken + " images are";
+  return there + " already in the session's prompt";
+}
+
+/* Why a Send stopped after `taken` of its images were in the prompt, with others still to go.
+   `reason` is one of SENTENCES or the server's refusal. */
+function stoppedSendSentence(taken: number, reason: string): string {
   return (
     "The message was not sent. " +
-    there +
-    " already in the session's prompt; the others are kept here. " +
+    imagesInPrompt(taken) +
+    "; the others are kept here. " +
     nextImageSentence(reason)
+  );
+}
+
+/* What a Send says that stops with all its images in the prompt and only its message left.
+   `remedyThen` leads up to what sends it: without a text the message box is empty, and Send does
+   nothing. */
+function unsentMessageSentence(send: LineSend, remedyThen: string): string {
+  if (send.text) {
+    var inPrompt = imagesInPrompt(send.taken) + ". ";
+    return SENTENCES.messageKept + " " + inPrompt + remedyThen + "send again.";
+  }
+  var were = send.taken === 1 ? "was" : "were";
+  return (
+    imagesInPrompt(send.taken) +
+    ", but " +
+    were +
+    " not sent. " +
+    remedyThen +
+    "press Enter in the terminal."
   );
 }
 
@@ -1536,7 +1559,17 @@ function stopSentence<I>(steps: LineStep<I>[], reason: string): string {
 /* What the status line says of a Send that stopped for `reason`. */
 function stoppedSentence(send: LineSend, reason: string): string {
   if (reason === SENTENCES.promptChanged || reason === SENTENCES.inAgentList) return reason;
-  if (send.taken) return stoppedSendSentence(send.taken, reason);
+  if (send.taken) {
+    if (send.taken === send.total) {
+      if (reason === SENTENCES.questionBeforePaste) {
+        return unsentMessageSentence(send, ANSWER_THEN);
+      }
+      if (reason === SENTENCES.tooLowBeforePaste) {
+        return unsentMessageSentence(send, MAKE_ROOM_THEN);
+      }
+    }
+    return stoppedSendSentence(send.taken, reason);
+  }
   if (reason === SENTENCES.noLabel) return SENTENCES.noLabelInSend;
   if (reason === SENTENCES.questionAfterPaste) return SENTENCES.questionAfterPasteInSend;
   if (reason === SENTENCES.tooLowAfterPaste) return SENTENCES.tooLowAfterPasteInSend;

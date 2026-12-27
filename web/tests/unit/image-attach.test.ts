@@ -1069,9 +1069,29 @@ test("a Send stopped after some images says how many are in the prompt", functio
   );
 });
 
+/* What a Send says that stops before its message with all its images in the prompt. */
+const ALL_IN_PROMPT = {
+  questionWithText:
+    "Your message was not sent; it is kept. 1 image is already in the session's prompt. The session is waiting for your answer, out of view. Scroll down in the terminal and answer it, then send again.",
+  questionWithoutText:
+    "1 image is already in the session's prompt, but was not sent. The session is waiting for your answer, out of view. Scroll down in the terminal and answer it, then press Enter in the terminal.",
+  twoAndQuestionWithoutText:
+    "2 images are already in the session's prompt, but were not sent. The session is waiting for your answer, out of view. Scroll down in the terminal and answer it, then press Enter in the terminal.",
+  tooLowWithText:
+    "Your message was not sent; it is kept. 1 image is already in the session's prompt. The terminal is too low to show the session's prompt. Close the keyboard or make the terminal taller, then send again.",
+  twoAndTooLowWithText:
+    "Your message was not sent; it is kept. 2 images are already in the session's prompt. The terminal is too low to show the session's prompt. Close the keyboard or make the terminal taller, then send again.",
+  tooLowWithoutText:
+    "1 image is already in the session's prompt, but was not sent. The terminal is too low to show the session's prompt. Close the keyboard or make the terminal taller, then press Enter in the terminal.",
+};
+
 test("no sentence names what the session might be showing", function () {
   const reasons = Object.values(SENTENCES);
-  for (const sentence of [...reasons, ...reasons.map((reason) => stoppedSendSentence(1, reason))]) {
+  for (const sentence of [
+    ...reasons,
+    ...reasons.map((reason) => stoppedSendSentence(1, reason)),
+    ...Object.values(ALL_IN_PROMPT),
+  ]) {
     assert.doesNotMatch(sentence, /question|menu|transcript/i);
   }
 });
@@ -3163,13 +3183,56 @@ for (const [name, grows] of [
     assert.ok(world.roomAsked > 0);
     if (grows) world.type("");
     clock.advance(60000);
-    const reason = SENTENCES.tooLowBeforePaste;
     assert.deepStrictEqual(
       world.take(),
       grows
         ? ["message look", "sent", ...DONE]
-        : [status(stoppedSendSentence(1, reason)), "not sent", "idle"],
+        : [status(ALL_IN_PROMPT.tooLowWithText), "not sent", "idle"],
     );
+  });
+}
+
+for (const [name, screen, sent, text, sentence] of [
+  [
+    "a question out of view, with a text",
+    QUESTION_OUT_OF_VIEW,
+    [A],
+    "look",
+    ALL_IN_PROMPT.questionWithText,
+  ],
+  [
+    "a question out of view, without a text",
+    QUESTION_OUT_OF_VIEW,
+    [A],
+    "",
+    ALL_IN_PROMPT.questionWithoutText,
+  ],
+  [
+    "a question out of view, two images and no text",
+    QUESTION_OUT_OF_VIEW,
+    [A, B],
+    "",
+    ALL_IN_PROMPT.twoAndQuestionWithoutText,
+  ],
+  ["a terminal too low, with a text", TOO_LOW, [A], "look", ALL_IN_PROMPT.tooLowWithText],
+  [
+    "a terminal too low, two images and a text",
+    TOO_LOW,
+    [A, B],
+    "look",
+    ALL_IN_PROMPT.twoAndTooLowWithText,
+  ],
+  ["a terminal too low, without a text", TOO_LOW, [A], "", ALL_IN_PROMPT.tooLowWithoutText],
+] as const) {
+  lineTest("all images of a Send are in the prompt before " + name, function (world, line, clock) {
+    world.send([...sent], text);
+    const lastTaken = "taken " + sent[sent.length - 1].image;
+    while (!world.calls.includes(lastTaken)) clock.advance(10);
+    line.interrupted();
+    world.show(screen);
+    world.take();
+    clock.advance(60000);
+    assert.deepStrictEqual(world.take(), [status(sentence), "not sent", "idle"]);
   });
 }
 
