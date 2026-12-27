@@ -10,6 +10,10 @@
 //! writing half is closed, and then closes the connection. So the relay closes that half, reads on
 //! and waits for the close.
 //!
+//! A page whose connection broke may have sent input just before that. The relay may learn of the
+//! break first, by a write to the page that fails, so it then still reads what the page had sent,
+//! within a bound in time and one in amount, before the page counts as gone.
+//!
 //! When the page falls so far behind that the session is joined again to show it afresh, the old
 //! connection is left in the same way. What was not written to it yet, and what the page sends
 //! meanwhile, goes to the new connection, and only once the session host has closed the old one.
@@ -37,7 +41,9 @@ use tokio::time::{Instant, MissedTickBehavior};
 use tokio_util::sync::CancellationToken;
 
 use super::frames::{PageFrame, ServerFrame};
-use super::outbox::{HostStep, Outbox, SizeAsk, SizeRequest, TurnRequest};
+use super::outbox::{
+    HostStep, OUTBOX_LIMIT_BYTES, OUTBOX_LIMIT_COUNT, Outbox, SizeAsk, SizeRequest, TurnRequest,
+};
 use super::queue::{Outgoing, PAGE_QUEUE_BYTES, PageQueue, Pushed};
 use super::release::{Confirmations, Reply};
 use super::size_arbiter::{HostFrame, SizeWish};
@@ -63,6 +69,8 @@ const LOOKUP_INTERVAL: Duration = Duration::from_secs(1);
 const KEY_INPUT_EVENT_INTERVAL: Duration = Duration::from_secs(60);
 /// How long the closing frame may take to reach a page.
 const CLOSE_TIMEOUT: Duration = Duration::from_secs(1);
+/// How long a page that can no longer be written to is still read for what it had sent.
+const UNREAD_LIMIT: Duration = Duration::from_secs(1);
 /// How long the session host may still take for the page's input once the relay has to close.
 const HOST_CLOSE_TIMEOUT: Duration = Duration::from_secs(1);
 /// How long the session host may take for the input of a page that went or fell behind, whatever its
@@ -120,6 +128,7 @@ struct Settings {
     lookup_interval: Duration,
     key_input_event_interval: Duration,
     close_timeout: Duration,
+    unread_limit: Duration,
     host_close_timeout: Duration,
     finish_limit: Duration,
     stall_limit: Duration,
@@ -137,6 +146,7 @@ impl Default for Settings {
             lookup_interval: LOOKUP_INTERVAL,
             key_input_event_interval: KEY_INPUT_EVENT_INTERVAL,
             close_timeout: CLOSE_TIMEOUT,
+            unread_limit: UNREAD_LIMIT,
             host_close_timeout: HOST_CLOSE_TIMEOUT,
             finish_limit: FINISH_LIMIT,
             stall_limit: STALL_LIMIT,
@@ -255,7 +265,7 @@ impl Relay {
         let mut host = Host::joining(join_or_look_again(host, self.shared.clone()));
         let silence = tokio::time::sleep(settings.page_silence_limit);
         tokio::pin!(silence);
-        let mut writer_ended = false;
+        let mut writer_end = None;
         let mut was_reading = true;
 
         loop {
@@ -271,8 +281,8 @@ impl Relay {
             tokio::select! {
                 biased;
                 () = self.shared.closing.cancelled() => break,
-                _ = &mut writer => {
-                    writer_ended = true;
+                end = &mut writer => {
+                    writer_end = Some(end.unwrap_or(WriterEnd::Closed));
                     break;
                 }
                 () = &mut silence, if reading => break,
@@ -291,33 +301,20 @@ impl Relay {
                 }
                 // Before `host.changed()`, which borrows `host` for as long as the select runs.
                 () = host.room(), if !reading => {}
-                change = host.changed() => match change {
-                    Change::Joined | Change::Left => {}
-                    Change::Departed(Departure::Exited(exit_code)) => {
-                        self.end(Some(exit_code));
-                        host = Host::Ended;
-                    }
-                    Change::Departed(Departure::Lost) => {
-                        host.join_again(look_again(self.shared.clone()));
-                    }
-                    Change::Departed(Departure::Overflowed(reader)) => {
-                        host.leave(reader, look_again(self.shared.clone()));
-                    }
-                    Change::NotFound => {
-                        self.end(None);
-                        host = Host::Ended;
-                    }
-                },
+                change = host.changed() => self.host_changed(change, &mut host),
             }
         }
 
         // Before anything is waited for, so that a page that comes back right now finds it.
         let _finishing = self.shared.order.finish();
         self.shared.queue.abandon();
+        if writer_end == Some(WriterEnd::Failed) {
+            self.read_what_was_sent(&mut page, &mut host).await;
+        }
         self.shared.size.page_gone();
         drop(page);
         let close_page = async {
-            if !writer_ended {
+            if writer_end.is_none() {
                 // When it has to close, the writer closes the WebSocket as going away by itself,
                 // within its close timeout; otherwise the page is gone or does not answer.
                 if !self.shared.closing.is_cancelled() {
@@ -330,6 +327,68 @@ impl Relay {
         self.shared.size.close();
         self.shared.prompt.release();
         self.events.finish().await;
+    }
+
+    /// Passes on what a page that can no longer be written to had sent, until its stream ends or a
+    /// limit is reached. Nothing is read for a session that ended, or once the relay has to close.
+    async fn read_what_was_sent<P>(&mut self, page: &mut P, host: &mut Host)
+    where
+        P: Stream<Item = Result<ws::Message, axum::Error>> + Send + Unpin,
+    {
+        let limit = tokio::time::sleep(self.shared.settings.unread_limit);
+        tokio::pin!(limit);
+        let mut read = LateFrames::default();
+        while !matches!(host, Host::Ended) {
+            let reading = host.takes_page_frames();
+            tokio::select! {
+                biased;
+                () = self.shared.closing.cancelled() => return,
+                () = &mut limit => break,
+                frame = page.next(), if reading => {
+                    let Some(Ok(frame)) = frame else { return };
+                    if matches!(frame, ws::Message::Close(_)) {
+                        return;
+                    }
+                    if !read.admit(&frame) {
+                        break;
+                    }
+                    if let Some(request) = page_request(frame) {
+                        self.forward(request, host);
+                    }
+                }
+                () = host.room(), if !reading => {}
+                change = host.changed() => self.host_changed(change, host),
+            }
+        }
+        if !matches!(host, Host::Ended) {
+            tracing::warn!(
+                "stopped reading a page of session {} that cannot be written to, after {} frames \
+                 of {} bytes",
+                self.shared.target.name,
+                read.count,
+                read.bytes
+            );
+        }
+    }
+
+    fn host_changed(&self, change: Change, host: &mut Host) {
+        match change {
+            Change::Joined | Change::Left => {}
+            Change::Departed(Departure::Exited(exit_code)) => {
+                self.end(Some(exit_code));
+                *host = Host::Ended;
+            }
+            Change::Departed(Departure::Lost) => {
+                host.join_again(look_again(self.shared.clone()));
+            }
+            Change::Departed(Departure::Overflowed(reader)) => {
+                host.leave(reader, look_again(self.shared.clone()));
+            }
+            Change::NotFound => {
+                self.end(None);
+                *host = Host::Ended;
+            }
+        }
     }
 
     /// Passes what the page sent on to the session host, recording the input and messages that
@@ -377,6 +436,36 @@ impl Relay {
             self.shared.queue.push(ended);
         }
         self.shared.queue.close();
+    }
+}
+
+/// The frames read of a page that can no longer be written to.
+#[derive(Debug, Default)]
+struct LateFrames {
+    count: usize,
+    bytes: usize,
+}
+
+impl LateFrames {
+    /// Counts `frame`, unless it goes beyond what may wait for a session host.
+    fn admit(&mut self, frame: &ws::Message) -> bool {
+        let count = self.count + 1;
+        let bytes = self.bytes + payload_len(frame);
+        let fits = count <= OUTBOX_LIMIT_COUNT && bytes <= OUTBOX_LIMIT_BYTES;
+        if fits {
+            *self = Self { count, bytes };
+        }
+        fits
+    }
+}
+
+fn payload_len(frame: &ws::Message) -> usize {
+    match frame {
+        ws::Message::Text(text) => text.len(),
+        ws::Message::Binary(bytes) | ws::Message::Ping(bytes) | ws::Message::Pong(bytes) => {
+            bytes.len()
+        }
+        ws::Message::Close(_) => 0,
     }
 }
 
@@ -1334,6 +1423,15 @@ fn page_request(frame: ws::Message) -> Option<PageRequest> {
     }
 }
 
+/// How the task that writes to the page ended.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum WriterEnd {
+    /// Nothing more was to be written.
+    Closed,
+    /// The page could not be written to.
+    Failed,
+}
+
 /// Writes the page's queue and the keepalives to the WebSocket until the queue is closed and
 /// drained, `closing` is cancelled or the page cannot be written to, then closes the WebSocket
 /// with the code that says which.
@@ -1342,7 +1440,8 @@ async fn write_page<P>(
     queue: PageQueue,
     closing: CancellationToken,
     settings: Settings,
-) where
+) -> WriterEnd
+where
     P: Sink<ws::Message, Error = axum::Error> + Send + Unpin,
 {
     let mut keepalive = tokio::time::interval_at(
@@ -1370,7 +1469,7 @@ async fn write_page<P>(
                 biased;
                 () = closing.cancelled() => break 'writing close_code::AWAY,
                 sent = sink.send(message) => if sent.is_err() {
-                    return;
+                    return WriterEnd::Failed;
                 },
             }
         }
@@ -1380,6 +1479,7 @@ async fn write_page<P>(
         reason: ws::Utf8Bytes::default(),
     }));
     let _ = tokio::time::timeout(settings.close_timeout, sink.send(close)).await;
+    WriterEnd::Closed
 }
 
 fn page_message(item: Outgoing) -> ws::Message {
@@ -1491,7 +1591,8 @@ impl KeyInputThrottle {
 mod tests {
     use std::collections::BTreeSet;
     use std::net::Ipv6Addr;
-    use std::task::{Context, Poll};
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::task::{Context, Poll, Waker};
 
     use board_core::config::{Config, PushSettings, StartSettings, UsageSettings};
     use board_core::listen::ListenAddresses;
@@ -1509,7 +1610,6 @@ mod tests {
     use crate::prompt_turns::PromptTurns;
     use crate::terminal::SizeArbiters;
     use crate::terminal::frames::{SizeFact, SizeOutcome, SizeOwner};
-    use crate::terminal::outbox::OUTBOX_LIMIT_COUNT;
 
     mod sizes;
 
@@ -2276,12 +2376,16 @@ mod tests {
     struct StandInPage {
         frames: mpsc::Receiver<Result<ws::Message, axum::Error>>,
         sent: PollSender<ws::Message>,
+        /// Whether the relay is to find what the page sent only once a write to the page failed.
+        held_back: Arc<AtomicBool>,
+        reading: Option<Waker>,
     }
 
     /// The test's end of a stand-in page.
     struct PageHandle {
         frames: mpsc::Sender<Result<ws::Message, axum::Error>>,
         sent: mpsc::Receiver<ws::Message>,
+        held_back: Arc<AtomicBool>,
         answers_pings: bool,
     }
 
@@ -2289,13 +2393,17 @@ mod tests {
         fn new(capacity: usize) -> (Self, PageHandle) {
             let (frames_in, frames) = mpsc::channel(capacity);
             let (sent_in, sent) = mpsc::channel(capacity);
+            let held_back = Arc::<AtomicBool>::default();
             let page = Self {
                 frames,
                 sent: PollSender::new(sent_in),
+                held_back: Arc::clone(&held_back),
+                reading: None,
             };
             let handle = PageHandle {
                 frames: frames_in,
                 sent,
+                held_back,
                 answers_pings: false,
             };
             (page, handle)
@@ -2309,6 +2417,10 @@ mod tests {
             mut self: Pin<&mut Self>,
             context: &mut Context<'_>,
         ) -> Poll<Option<Self::Item>> {
+            if self.held_back.load(Ordering::Relaxed) {
+                self.reading = Some(context.waker().clone());
+                return Poll::Pending;
+            }
             self.frames.poll_recv(context)
         }
     }
@@ -2320,7 +2432,14 @@ mod tests {
             mut self: Pin<&mut Self>,
             context: &mut Context<'_>,
         ) -> Poll<Result<(), Self::Error>> {
-            self.sent.poll_reserve(context).map_err(axum::Error::new)
+            let ready = self.sent.poll_reserve(context).map_err(axum::Error::new);
+            if matches!(ready, Poll::Ready(Err(_))) {
+                self.held_back.store(false, Ordering::Relaxed);
+                if let Some(reading) = self.reading.take() {
+                    reading.wake();
+                }
+            }
+            ready
         }
 
         fn start_send(mut self: Pin<&mut Self>, message: ws::Message) -> Result<(), Self::Error> {
@@ -2361,6 +2480,13 @@ mod tests {
                 self.send(ws::Message::Pong(Bytes::new())).await;
             }
             Some(frame)
+        }
+
+        /// Makes the next write to the page fail. What the page sends from now on is there to read
+        /// at the moment that does.
+        fn break_off(&mut self) {
+            self.held_back.store(true, Ordering::Relaxed);
+            self.sent.close();
         }
 
         /// Waits until the relay has let go of the page: it neither reads it nor sends to it.
@@ -2617,6 +2743,16 @@ mod tests {
             send_input(&self.page, input).await;
             self.page.send(ws::Message::Close(None)).await;
             self.page.gone().await;
+        }
+
+        /// Breaks the page's connection off right after the page sent `frames`: the relay learns of
+        /// both at once. The page's stream stays open.
+        async fn break_off_after(&mut self, frames: impl IntoIterator<Item = ws::Message>) {
+            self.page.break_off();
+            for frame in frames {
+                self.page.send(frame).await;
+            }
+            send(&mut self.host, Message::Output(b"x".to_vec())).await;
         }
     }
 
@@ -3301,6 +3437,151 @@ mod tests {
         while running.page.take().await.is_some() {}
 
         assert!(!running.relay.is_finished());
+    }
+
+    /// Settings under which a page that cannot be written to is read for longer than a test takes.
+    fn reading_on() -> Settings {
+        Settings {
+            unread_limit: Duration::from_secs(3600),
+            ..Settings::default()
+        }
+    }
+
+    #[tokio::test]
+    async fn what_a_page_sent_before_a_write_to_it_failed_is_typed_in_order() {
+        let mut running = start(reading_on(), 4).await;
+        running.page.send(input(b"before")).await;
+        assert_eq!(
+            received(&mut running.host).await,
+            Some(Message::Input(b"before".to_vec()))
+        );
+
+        running
+            .break_off_after([
+                input(b"first"),
+                text(r#"{"type":"message","text":"second"}"#),
+                input(b"third"),
+            ])
+            .await;
+        drop(running.page);
+
+        for expected in [
+            Message::Input(b"first".to_vec()),
+            Message::Message {
+                text: "second".into(),
+            },
+            Message::Input(b"third".to_vec()),
+        ] {
+            assert_eq!(received(&mut running.host).await, Some(expected));
+        }
+        assert_eq!(received(&mut running.host).await, None);
+        ends_once_closed(running.relay, running.host).await;
+    }
+
+    #[tokio::test]
+    async fn a_page_that_stays_open_after_a_failed_write_is_let_go_at_the_limit() {
+        let settings = Settings {
+            unread_limit: LIMIT,
+            ..Settings::default()
+        };
+        for outbox_is_full in [false, true] {
+            let mut running = start(settings, 64).await;
+            if outbox_is_full {
+                send_input(&running.page, &more_input_than_the_outbox_holds()).await;
+                tokio::time::sleep(QUIET).await;
+                assert!(running.page.unread() > 0, "the relay kept reading the page");
+            }
+            let broke_off = Instant::now();
+            running.break_off_after([]).await;
+
+            timeout(LIMIT + MARGIN, running.page.gone())
+                .await
+                .unwrap_or_else(|_| panic!("still read, with a full outbox: {outbox_is_full}"));
+
+            assert!(
+                broke_off.elapsed() >= LIMIT,
+                "let go after {:?}",
+                broke_off.elapsed()
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn a_page_that_keeps_sending_after_a_failed_write_is_cut_off() {
+        let small = small_inputs(2);
+        let pings = vec![ws::Message::Ping(Bytes::new()); OUTBOX_LIMIT_COUNT - 1];
+        let large = vec![vec![b'x'; 64 * 1024]; OUTBOX_LIMIT_BYTES / (64 * 1024)];
+        let binary = |chunk: &Vec<u8>| ws::Message::Binary(chunk.clone().into());
+        for (sent, typed, logged) in [
+            (
+                pings
+                    .into_iter()
+                    .chain(small.iter().map(binary))
+                    .collect::<Vec<_>>(),
+                small[..1].to_vec(),
+                "after 512 frames of 7 bytes",
+            ),
+            (
+                large.iter().chain(&small).map(binary).collect(),
+                large.clone(),
+                "after 16 frames of 1048576 bytes",
+            ),
+        ] {
+            let log = Log::new();
+            let mut running = start(reading_on(), 2 * OUTBOX_LIMIT_COUNT).await;
+
+            running.break_off_after(sent).await;
+
+            read_filler(&mut running.host, typed).await;
+            assert_eq!(received(&mut running.host).await, None);
+            ends_once_closed(running.relay, running.host).await;
+            assert!(log.text().contains(logged), "{}", log.text());
+            assert!(!log.text().contains("typed"), "{}", log.text());
+        }
+    }
+
+    #[tokio::test]
+    async fn a_page_that_cannot_be_written_to_gets_nothing_more_in_once_the_relay_has_to_close() {
+        let mut running = start(reading_on(), 4).await;
+        running.break_off_after([input(b"sent")]).await;
+        assert_eq!(
+            received(&mut running.host).await,
+            Some(Message::Input(b"sent".to_vec()))
+        );
+
+        running.app.shutdown.cancel();
+        running.page.send(input(b"late")).await;
+
+        assert_eq!(received(&mut running.host).await, None);
+        ends_once_closed(running.relay, running.host).await;
+    }
+
+    #[tokio::test]
+    async fn a_page_that_comes_back_types_after_what_is_still_read_of_its_broken_connection() {
+        let mut old = start(reading_on(), 4).await;
+        old.break_off_after([input(b"old")]).await;
+        assert_eq!(
+            received(&mut old.host).await,
+            Some(Message::Input(b"old".to_vec()))
+        );
+
+        let mut new = old.another(Settings::default()).await;
+        new.page.send(input(b"new")).await;
+
+        assert_nothing_received(&mut new.host).await;
+        old.page.send(input(b"still old")).await;
+        assert_eq!(
+            received(&mut old.host).await,
+            Some(Message::Input(b"still old".to_vec()))
+        );
+        drop(old.page);
+        assert_eq!(received(&mut old.host).await, None);
+        assert_nothing_received(&mut new.host).await;
+        drop(old.host);
+        assert_eq!(
+            received(&mut new.host).await,
+            Some(Message::Input(b"new".to_vec()))
+        );
     }
 
     /// As many small inputs, each of which names itself in a log.

@@ -134,9 +134,11 @@ The rules are in `board-core/src/typed_delivery.rs`. Keep them:
   after that image's message. For that, `terminal/release.rs` lets a page's release count only once
   the session host has answered `ConfirmHandled` with `Handled`.
 - Input the relay accepted is still typed after its page went, and the page's hold on the prompt
-  lasts until then. The relay (`terminal/relay.rs`) writes what waits, closes only its writing half
-  and reads on until the session host closes the connection. Never close both halves at once: a
-  session host that cannot write to a viewer removes it and drops the input it has not handled yet.
+  lasts until then. So is input the page had already sent when a write to it failed, within
+  `UNREAD_LIMIT` (1 s) and the outbox limits. The relay (`terminal/relay.rs`) writes what waits,
+  closes only its writing half and reads on until the session host closes the connection. Never
+  close both halves at once: a session host that cannot write to a viewer removes it and drops the
+  input it has not handled yet.
 - That wait ends at `FINISH_LIMIT` at the latest, and after `STALL_LIMIT` (10 s) without progress. A
   stop of the server or a revocation cuts it to `HOST_CLOSE_TIMEOUT` (1 s), so every wait there has
   to watch `closing`. Progress shows in the writes and in the replies to progress marks, a

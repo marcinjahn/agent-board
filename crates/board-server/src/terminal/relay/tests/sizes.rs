@@ -224,6 +224,17 @@ impl Company {
         page.gone().await;
     }
 
+    /// The connection of page `number` breaks off right after the page sent `frames`: its relay
+    /// learns of both at once.
+    async fn page_breaks_off_after(&mut self, number: u64, frames: Vec<ws::Message>) {
+        self.member(number).page.break_off();
+        for frame in frames {
+            self.page_sends(number, frame).await;
+        }
+        self.tell(number, Message::Output(b"x".to_vec())).await;
+        self.page_goes(number).await;
+    }
+
     /// The session host ends the connection of a page that went, and with it the relay.
     async fn end(&mut self, number: u64) {
         assert_eq!(received(self.host(number)).await, None);
@@ -740,6 +751,48 @@ async fn a_page_that_goes_after_a_take_still_gives_the_size_up_if_it_asked_to() 
     company.assert_nothing_asked(1).await;
 
     company.page_goes(1).await;
+
+    assert_eq!(company.asked(1).await, Message::ReleaseSize);
+    company.end(1).await;
+}
+
+#[tokio::test]
+async fn a_take_read_after_a_failed_write_is_discarded_and_a_release_is_written() {
+    for (owns, want, written) in [
+        (false, "take", Vec::new()),
+        (
+            true,
+            "release",
+            vec![Message::ReleaseSize, Message::ConfirmHandled],
+        ),
+    ] {
+        let mut company = Company::new(Settings::default());
+        company.join(1, shell_session_info()).await;
+        company.catch_up(1, owns).await;
+        let filler = company.page_fills(1).await;
+        let sent = vec![wants(want, 1, BIG), input(b"last")];
+        company.page_breaks_off_after(1, sent).await;
+
+        read_filler(company.host(1), filler).await;
+        company.assert_asked(1, &written).await;
+        assert_eq!(company.asked(1).await, Message::Input(b"last".to_vec()));
+        company.end(1).await;
+    }
+}
+
+/// The release waits for the answer to the take, and nobody asks for it once the page counts as
+/// gone.
+#[tokio::test]
+async fn a_release_read_after_a_failed_write_gives_up_the_size_a_take_under_way_asked_for() {
+    let mut company = Company::of_one(shell_session_info(), Settings::default()).await;
+    company.page_sends(1, wants("take", 1, BIG)).await;
+    company
+        .assert_asked(1, &[Message::TakeSize(BIG), Message::ConfirmHandled])
+        .await;
+
+    company
+        .page_breaks_off_after(1, vec![wants("release", 2, BIG)])
+        .await;
 
     assert_eq!(company.asked(1).await, Message::ReleaseSize);
     company.end(1).await;
