@@ -92,6 +92,7 @@ function drawAll(): void {
     applyControlParts(drawParts());
     const decisions = readDecisions(session, shown);
     DrawingStore.lists.value = decisions.lists;
+    DrawingStore.hiddenLists.value = decisions.hiddenLists;
     drawDecisions(decisions);
     const layoutChanged = drawSideBySide(shown.decisions && shown.control);
     drawControlOf(controlled);
@@ -105,7 +106,7 @@ function drawAll(): void {
   if (DrawingStore.lists.value) {
     markCursor();
     askForDetails();
-  }
+  } else leaveLists();
   dropCopyAdvice();
   measureBar();
   placeStartForm();
@@ -135,14 +136,18 @@ function readDecisions(
   shown: ShownViews,
 ): DecisionsSnapshot {
   const header = readHeader(session, shown);
-  const listed =
-    session && !session.unreadable && shown.decisions ? session : null;
+  const readable = session && !session.unreadable ? session : null;
+  const listed = shown.decisions ? readable : null;
+  const before = DrawingStore.lists.value;
+  const hidden = DrawingStore.hiddenLists.value;
+  const last = before ?? hidden;
   return {
     /* The Control view alone keeps the header. */
     hidden: !shown.decisions && !header.content,
     header,
     state: listed ? null : readPageState(session),
-    lists: listed && readLists(listed, DrawingStore.lists.value),
+    lists: listed && readLists(listed, before, hidden),
+    hiddenLists: !listed && readable && last?.sid === readable.id ? last : null,
   };
 }
 
@@ -270,6 +275,18 @@ function rememberFocus(): Focus | null {
     row: row && row.id,
     item: row && keyOf(refOf(row)),
   };
+}
+
+/* An element that is hidden with its lists has the focus until the browser lays the page out, and
+   would take keys until then. */
+function leaveLists(): void {
+  const focused = document.activeElement;
+  if (
+    focused instanceof HTMLElement &&
+    isInDecisions(focused) &&
+    focused.closest("[hidden]")
+  )
+    focused.blur();
 }
 
 /* An element that stays may have been disabled, and then it does not keep the focus either. */

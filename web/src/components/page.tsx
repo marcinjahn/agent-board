@@ -177,6 +177,7 @@ function Workspace({
   snapshot,
   decisions,
   rowValues,
+  timeLabels,
   control,
   note,
   handleValues,
@@ -189,7 +190,11 @@ function Workspace({
       <div ref={scroller} class="main-scroll" id="main-scroll">
         <StartForm onClose={onCloseStartForm} onSubmit={onStart} />
         <Note text={note} />
-        <DecisionsView decisions={decisions} rowValues={rowValues} />
+        <DecisionsView
+          decisions={decisions}
+          rowValues={rowValues}
+          timeLabels={timeLabels}
+        />
       </div>
       <Handle
         id="divider"

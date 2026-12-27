@@ -9,84 +9,98 @@ import {
 import { scrollOf } from "./support/geometry";
 import { expect, test } from "./support/test";
 
-test("an action is ticked, and a tick the session takes back goes also while an answer is typed", { tag: "@any-size" }, async ({
-  page,
-  board,
-  sessions,
-}) => {
-  const { sid } = await sessions.add({
-    items: {
-      "shelf-codes": { kind: "action", title: "Apply the codes", order: 1 },
-      "loan-period": { kind: "decision", title: "How long is a loan?", order: 2 },
-    },
-  });
-  await page.clock.install();
-  await page.goto(`/#${sid}`);
-  const row = rowOf(page, "shelf-codes");
-  const tick = row.getByRole("checkbox");
-  await expect(tick).not.toBeChecked();
-  const count = page.locator("#session .needs-band .count");
-  const listed = page.locator(`[id="tab-${sid}"] .needs-band .count`);
-  await expect(count).toHaveText("2");
-  await expect(listed).toHaveText("2");
-  await expect(page).toHaveTitle("(2) agent-board");
-  const letSave = await holdSaves(page);
-  const posted = page.waitForRequest(
-    (request) => request.method() === "POST" && /\/user$/.test(request.url()),
-  );
+test(
+  "an action is ticked, and a tick the session takes back goes also while an answer is typed",
+  { tag: "@any-size" },
+  async ({ page, board, sessions }) => {
+    const { sid } = await sessions.add({
+      items: {
+        "shelf-codes": { kind: "action", title: "Apply the codes", order: 1 },
+        "loan-period": {
+          kind: "decision",
+          title: "How long is a loan?",
+          order: 2,
+        },
+      },
+    });
+    await page.clock.install();
+    await page.goto(`/#${sid}`);
+    const row = rowOf(page, "shelf-codes");
+    const tick = row.getByRole("checkbox");
+    await expect(tick).not.toBeChecked();
+    const count = page.locator("#session .needs-band .count");
+    const listed = page.locator(`[id="tab-${sid}"] .needs-band .count`);
+    await expect(count).toHaveText("2");
+    await expect(listed).toHaveText("2");
+    await expect(page).toHaveTitle("(2) agent-board");
+    const letSave = await holdSaves(page);
+    const posted = page.waitForRequest(
+      (request) => request.method() === "POST" && /\/user$/.test(request.url()),
+    );
 
-  await tick.click();
+    await tick.click();
 
-  expect((await posted).postDataJSON()).toEqual({ done: true });
-  const expectTicked = async () => {
-    await expect(tick).toBeChecked();
-    await expect(row).toContainText("Marked done. Sending.");
-    await expect(count).toHaveText("1");
-    await expect(listed).toHaveText("1");
-    await expect(page).toHaveTitle("(1) agent-board");
-  };
-  await expectTicked();
+    expect((await posted).postDataJSON()).toEqual({ done: true });
+    const expectTicked = async () => {
+      await expect(tick).toBeChecked();
+      await expect(row).toContainText("Marked done. Sending.");
+      await expect(count).toHaveText("1");
+      await expect(listed).toHaveText("1");
+      await expect(page).toHaveTitle("(1) agent-board");
+    };
+    await expectTicked();
 
-  /* The changed title shows that a board without the tick is drawn. */
-  const question = rowOf(page, "loan-period");
-  await board.cli(
-    "item",
-    "--session",
-    sid,
-    "loan-period",
-    JSON.stringify({ title: "How long may a loan be?" }),
-  );
-  await poll(page);
-  await expect(question).toContainText("How long may a loan be?");
-  await expectTicked();
+    await test.step("a second press while the tick is on its way changes and sends nothing", async () => {
+      let sentAgain = false;
+      page.on("request", (request) => {
+        if (/\/user$/.test(request.url())) sentAgain = true;
+      });
+      await tick.click();
+      await expectTicked();
+      expect(sentAgain).toBe(false);
+    });
 
-  const reread = boardRead(page);
-  await letSave();
-  await reread;
-  await expectTicked();
-
-  const answer = question.getByRole("textbox", { name: "Your answer" });
-  await answer.fill("Three weeks");
-  /* Opening an action again takes its tick back only once the action was closed. */
-  for (const change of [
-    { status: "done" },
-    { status: "open", note: "The import stopped half way." },
-  ])
+    /* The changed title shows that a board without the tick is drawn. */
+    const question = rowOf(page, "loan-period");
     await board.cli(
       "item",
       "--session",
       sid,
-      "shelf-codes",
-      JSON.stringify(change),
+      "loan-period",
+      JSON.stringify({ title: "How long may a loan be?" }),
     );
-  await poll(page);
+    await poll(page);
+    await expect(question).toContainText("How long may a loan be?");
+    await expectTicked();
 
-  await expect(tick).not.toBeChecked();
-  await expect(row).not.toContainText("Marked done.");
-  await expect(row).toContainText("The import stopped half way.");
-  await expect(answer).toBeFocused();
-  await expect(answer).toHaveValue("Three weeks");
-});
+    const reread = boardRead(page);
+    await letSave();
+    await reread;
+    await expectTicked();
+
+    const answer = question.getByRole("textbox", { name: "Your answer" });
+    await answer.fill("Three weeks");
+    /* Opening an action again takes its tick back only once the action was closed. */
+    for (const change of [
+      { status: "done" },
+      { status: "open", note: "The import stopped half way." },
+    ])
+      await board.cli(
+        "item",
+        "--session",
+        sid,
+        "shelf-codes",
+        JSON.stringify(change),
+      );
+    await poll(page);
+
+    await expect(tick).not.toBeChecked();
+    await expect(row).not.toContainText("Marked done.");
+    await expect(row).toContainText("The import stopped half way.");
+    await expect(answer).toBeFocused();
+    await expect(answer).toHaveValue("Three weeks");
+  },
+);
 
 test("an archived session is off the list once another is chosen, which comes on screen at its top", async ({
   page,

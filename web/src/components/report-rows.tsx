@@ -6,7 +6,6 @@ import { useLayoutEffect, useRef } from "preact/hooks";
 import { closeDecision, leaveReply, openReply } from "../board-changes.ts";
 import type { StoredEntry } from "../decisions-lists.ts";
 import { showWholeReport } from "../folds.ts";
-import { keyOf } from "../item-place.ts";
 import type { ItemRef } from "../item-place.ts";
 import type { Item } from "../payloads.ts";
 import { keepPlace } from "../place.ts";
@@ -15,18 +14,18 @@ import * as NotificationRules from "../rules/notification-rules.ts";
 import { heldReport } from "../rules/read-reports.ts";
 import type { ReadReport } from "../rules/read-reports.ts";
 import { AnswerForm, givenBy, GivenAnswer } from "./item-rows.tsx";
-import type { RowOf } from "./item-rows.tsx";
+import type { PartOf, RowOf } from "./item-rows.tsx";
 import { ReportBody } from "./report-body.tsx";
 import {
   DeliveryHint,
   FoldingRow,
   FreeParagraph,
   IdButton,
+  isUnfolded,
   RefusalLine,
+  refusalOf,
   Since,
-  useRefusal,
 } from "./row-parts.tsx";
-import { useRowValues } from "./row-values.ts";
 
 const str = NotificationRules.str;
 
@@ -36,45 +35,69 @@ const FIRST_LINES = 6;
 function ReportLine({ item }: { item: Item }) {
   return (
     <>
-      {item.tone === "warning" && <span class="chip warning-mark">Warning</span>}
+      {item.tone === "warning" && (
+        <span class="chip warning-mark">Warning</span>
+      )}
       <span class="title">{str(item.title)}</span>
       <Since iso={str(item.createdAt) || str(item.updatedAt)} />
     </>
   );
 }
 
-export function UnreadReportRow({ sid, entry, searching }: RowOf<StoredEntry>) {
+export function UnreadReportRow({
+  sid,
+  entry,
+  values,
+  searching,
+}: RowOf<StoredEntry>) {
   const { item, delivery } = entry;
   const of = { sid, id: item.id };
+  const part = { of, entry, values };
   return (
     <FoldingRow
       of={of}
       number={entry.number}
+      values={values}
       line={<ReportLine item={item} />}
       name={str(item.title)}
       searching={searching}
       enterOpens
     >
-      <ReportText of={of} text={str(item.body)} />
-      {delivery ? <GivenAnswer of={of} entry={entry} /> : <ReportControls of={of} entry={entry} />}
+      <ReportText
+        of={of}
+        text={str(item.body)}
+        whole={values.wholeReport}
+        unfolded={isUnfolded(values, searching)}
+      />
+      {delivery ? <GivenAnswer {...part} /> : <ReportControls {...part} />}
     </FoldingRow>
   );
 }
 
-function ReportControls({ of, entry }: { of: ItemRef; entry: StoredEntry }) {
+function ReportControls({ of, entry, values }: PartOf) {
   const { item, editing } = entry;
-  const refusal = useRefusal(entry, editing);
+  const refusal = refusalOf(entry, values, editing);
   return (
     <>
       {editing && (
         <AnswerForm
           of={of}
-          words={{ hint: "Type your reply", name: "Your reply", submit: "Send reply" }}
+          words={{
+            hint: "Type your reply",
+            name: "Your reply",
+            submit: "Send reply",
+          }}
+          draft={values.draft}
           refusal={refusal.form}
         />
       )}
       <div class="row">
-        <button class="btn" type="button" id={"got-" + of.id} onClick={() => closeDecision(of)}>
+        <button
+          class="btn"
+          type="button"
+          id={"got-" + of.id}
+          onClick={() => closeDecision(of)}
+        >
           Got it
         </button>
         <button
@@ -85,7 +108,7 @@ function ReportControls({ of, entry }: { of: ItemRef; entry: StoredEntry }) {
         >
           {editing ? "Cancel" : "Reply…"}
         </button>
-        <IdButton of={of} item={item} />
+        <IdButton of={of} item={item} copied={values.copied} />
         <RefusalLine beside text={refusal.beside} />
       </div>
     </>
@@ -94,11 +117,21 @@ function ReportControls({ of, entry }: { of: ItemRef; entry: StoredEntry }) {
 
 /* ---------- the first lines of a report ---------- */
 
-/* How much of the text is cut off depends on the width, so it is measured: at every draw, before the
-   place on the page is settled, and whenever the text changes its height by itself. What that says
-   is written to the elements at once, since another draw would come after the place is settled. */
-function ReportText({ of, text }: { of: ItemRef; text: string }) {
-  const whole = !!useRowValues().wholeReports[keyOf(of)];
+/* How much of the text is cut off depends on the width, so it is measured: where a draw changes what
+   is seen of it, before the place on the page is settled, and whenever the text changes its size by
+   itself or comes into sight with what it stands in. What that says is written to the elements at
+   once, since another draw would come after the place is settled. */
+function ReportText({
+  of,
+  text,
+  whole,
+  unfolded,
+}: {
+  of: ItemRef;
+  text: string;
+  whole: boolean;
+  unfolded: boolean;
+}) {
   const box = useRef<HTMLDivElement>(null);
   const button = useRef<HTMLButtonElement>(null);
 
@@ -107,12 +140,16 @@ function ReportText({ of, text }: { of: ItemRef; text: string }) {
       button.current.hidden = !cutOff(box.current, whole);
   }
 
-  useLayoutEffect(measure);
+  useLayoutEffect(measure, [text, whole, unfolded]);
   useLayoutEffect(() => {
     const content = box.current?.firstElementChild;
     if (!content) return undefined;
     const observer = new ResizeObserver(() => {
-      if (box.current && button.current && button.current.hidden === exceeds(box.current))
+      if (
+        box.current &&
+        button.current &&
+        button.current.hidden === exceeds(box.current)
+      )
         keepPlace(measure);
       else measure();
     });
@@ -148,7 +185,10 @@ function ReportText({ of, text }: { of: ItemRef; text: string }) {
 /* Whether the text is longer than its first lines, however much of it is shown. */
 function exceeds(box: HTMLElement): boolean {
   const content = box.firstElementChild as HTMLElement;
-  return content.offsetHeight > FIRST_LINES * parseFloat(getComputedStyle(box).lineHeight) + 1;
+  return (
+    content.offsetHeight >
+    FIRST_LINES * parseFloat(getComputedStyle(box).lineHeight) + 1
+  );
 }
 
 /* Takes what is out of sight out of the tab order, and says whether there is more than the first
@@ -157,7 +197,8 @@ function cutOff(box: HTMLElement, whole: boolean): boolean {
   const more = exceeds(box);
   const { bottom } = box.getBoundingClientRect();
   for (const part of box.querySelectorAll<HTMLElement>("a, [tabindex]"))
-    part.inert = more && !whole && part.getBoundingClientRect().top >= bottom - 1;
+    part.inert =
+      more && !whole && part.getBoundingClientRect().top >= bottom - 1;
   return more;
 }
 
@@ -165,15 +206,16 @@ function cutOff(box: HTMLElement, whole: boolean): boolean {
 
 /* One line until the user opens it. A search does not open it, since that would fetch every report
    found. */
-export function ReadReportRow({ sid, entry }: RowOf<StoredEntry>) {
+export function ReadReportRow({ sid, entry, values }: RowOf<StoredEntry>) {
   const { item, delivery } = entry;
   const of = { sid, id: item.id };
-  const held = heldReport(item, useRowValues().readReports[keyOf(of)]);
+  const held = heldReport(item, values.readReport);
   const open = !!held?.open;
   return (
     <FoldingRow
       of={of}
       number={entry.number}
+      values={values}
       class="gone brief"
       line={<ReportLine item={item} />}
       name={str(item.title)}

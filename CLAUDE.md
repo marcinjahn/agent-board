@@ -508,7 +508,17 @@ keeps such a board running and needs no Playwright.
   Control bar's place, the columns' widths, the rows' tab index, the bar's height, the start form,
   the terminal, which comes after every measure because one that opens takes its size from the room
   left, and the focus. A step draws again only where it changed what is shown, as an opened terminal
-  changes the bar. A draw outside `drawTogether()` renders at once.
+  changes the bar. A draw outside `drawTogether()` renders at once. Where the Control view comes on
+  screen alone, its terminal opens only after the browser has shown the view (`showControl()`).
+
+  A draw renders only the rows it changed. `readLists()` hands on the object of the last snapshot for
+  every entry, group and section that says the same (`rules/unchanged.ts`), and the lists' components
+  are classes of `components/drawn-on-change.ts`, which skip a draw while their props are the same. So
+  whatever a row is drawn from is one of its props, and is compared: its entry, its own values of
+  `stores/rows.ts` (`ownValues()` of `components/row-values.ts`), whether the user searches, and
+  `timeLabels` where it shows a time, which counts up every 30 seconds and when the page comes into
+  sight again. A field of an item that `rowMark()` leaves out and a row shows all the same is compared
+  in `sameItemRow()`.
 
 - What the page shows in place of a session is in `components/page-states.tsx`. A further state is
   added there alone: to `PageState`, its case in `readPageState()` and its text in `PageStateText`.
@@ -796,6 +806,9 @@ keeps such a board running and needs no Playwright.
   open items ("Needs you", "Pull requests, in merge order", "Waiting on others"), the notice of the
   start, the unread reports ("For you"), the custom views, "Closed pull requests" and "Finished
   items", and "Archive session".
+  While the Control view stands alone they stay in `main-items`, hidden and as they were drawn last
+  (`hiddenLists` of `stores/drawing.ts`), until another session comes on screen; `lists` is `null`
+  then, and whatever acts on rows goes by that.
 - A new kind of row needs a stable key (the `sid` and the item's id, `itemKey()` of
   `session-follow.ts`) and a mark of all it shows (`rowMark()` takes every field of the item except
   those `list-update.ts` names as drawing nothing). Its handlers ask `itemAt()` or `placeOf()` when

@@ -1,15 +1,20 @@
-import { rowOf } from "./decisions-view";
+import { rowOf, scrollRowTo, shelves } from "./decisions-view";
+import { rectangleOf } from "./support/geometry";
 import { expect, test } from "./support/test";
 
-/* The header has the switch only where a mouse's window is too narrow for both views side by
-   side. A phone has its own in the bar above the page. */
-test.use({ viewport: { width: 1024, height: 768 } });
-test.skip(({ isMobile }) => isMobile, "the switch in the header is a desk's");
+/* A mouse's window too narrow for both views side by side, as a phone's always is. */
+test.use({
+  viewport: async ({ isMobile, viewport }, use) => {
+    await use(isMobile ? viewport : { width: 1024, height: 768 });
+  },
+});
 
 test("the header switches between the Decisions and the Control view, and counts what waits", async ({
   page,
   sessions,
+  isMobile,
 }) => {
+  test.skip(isMobile, "a phone has the switch in the bar above the page");
   const { sid } = await sessions.add({
     items: {
       "shelf-labels": {
@@ -57,4 +62,51 @@ test("the header switches between the Decisions and the Control view, and counts
   await expect(control).toHaveAttribute("aria-pressed", "false");
   await expect(lists).toBeVisible();
   await expect(message).toBeHidden();
+});
+
+test("the row being read stands where it stood after a visit to the Control view, which leaves no focus in the lists", async ({
+  page,
+  sessions,
+  isMobile,
+}) => {
+  const { sid } = await sessions.add({ items: shelves() });
+  await page.goto(`/#${sid}`);
+  const read = rowOf(page, "shelf-10");
+  await scrollRowTo(page.locator("html"), read, 250);
+  await read.focus();
+  const { top } = await rectangleOf(read);
+
+  /* The header has scrolled away with its switch, so a desk goes by the address. */
+  const show = async (view: "Decisions" | "Control") => {
+    if (isMobile)
+      await page
+        .locator("#bar-views")
+        .getByRole("button", { name: view })
+        .click();
+    else
+      await page.evaluate(
+        (address) => {
+          location.hash = address;
+        },
+        view === "Control" ? `${sid}/control` : sid,
+      );
+  };
+  const focusInLists = () =>
+    page
+      .locator("#main-items")
+      .evaluate((lists) => lists.contains(document.activeElement));
+  expect(await focusInLists()).toBe(true);
+
+  await show("Control");
+  await expect(page.locator("#message-box")).toBeVisible();
+  await expect(read).toBeHidden();
+  await expect.poll(focusInLists).toBe(false);
+
+  await show("Decisions");
+  await expect(read).toBeVisible();
+  await expect
+    .poll(async () => Math.abs((await rectangleOf(read)).top - top), {
+      message: "how far the row is from its place",
+    })
+    .toBeLessThanOrEqual(1);
 });

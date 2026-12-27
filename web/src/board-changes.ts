@@ -72,11 +72,7 @@ export function save(of: ItemRef, patch: Patch): void {
     return;
   }
   const key = keyOf(of);
-  if (RowStore.pending.value[key]) {
-    /* The browser has ticked the box already; this puts it back. */
-    drawRowValues();
-    return;
-  }
+  if (RowStore.pending.value[key]) return;
   const endsEditing = "answer" in patch || "close" in patch;
   const wasEditing = !!RowStore.editing.value[key];
   const hadFocus = !!answerForm(of)?.contains(document.activeElement);
@@ -202,8 +198,7 @@ export function dropCopyAdvice(): void {
 }
 
 /* Says why a change was not saved, also in the row where it has a line for it, since the note may be
-   out of sight. The browser ticks a checkbox before anything is written; the draw puts it back to
-   what the row was drawn from. */
+   out of sight. */
 function showUnsaved(of: ItemRef, text: string, beside: boolean): void {
   const key = rowKeyOf(of);
   const lists = DrawingStore.lists.value;

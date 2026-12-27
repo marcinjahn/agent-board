@@ -19,6 +19,7 @@ import {
 } from "./message-box.ts";
 import {
   cutStrandedAdjustment,
+  drawBar,
   drawControl,
   drawHandleValues,
   showSessionMenu,
@@ -28,6 +29,7 @@ import * as SessionFollow from "./rules/session-follow.ts";
 import { controlLive, controlState } from "./sessions.ts";
 import type { ListedSession } from "./sessions.ts";
 import * as BoardStore from "./stores/board.ts";
+import * as DrawingStore from "./stores/drawing.ts";
 import * as ImageStore from "./stores/images.ts";
 import * as LayoutStore from "./stores/layout.ts";
 import * as SelectionStore from "./stores/selection.ts";
@@ -114,9 +116,34 @@ export function showControl(session: ListedSession | null): void {
     /* Before the terminal opens, which takes its size from the room this leaves. */
     if (state === "live" && message?.sid === sid) putMessageBack(message);
   }
-  if (sid && state === "live") TerminalStore.terminal.value = openTerminal(sid);
+  cancelAnimationFrame(opening);
+  /* Only where drawn lists have just given way to the Control view is there a switch to show first. */
+  if (shownBefore === null && DrawingStore.hiddenLists.value)
+    openOnceShown(takeOver.focus);
+  else openShown(takeOver.focus);
+}
+
+let opening = 0;
+
+/* Lets the browser show the view that was switched to before the terminal takes its time to open.
+   The callback of the first frame still runs before that frame is shown. A page out of sight gets no
+   frames, but the browser keeps the callback: the terminal opens once the page is seen again. */
+function openOnceShown(focus: boolean): void {
+  opening = requestAnimationFrame(() => {
+    opening = requestAnimationFrame(() => {
+      openShown(focus);
+      drawBar();
+    });
+  });
+}
+
+/* Opens the terminal of the session that the Control view shows, if that has one. */
+function openShown(focus: boolean): void {
+  const sid = TerminalStore.controlSid.value;
+  if (sid && TerminalStore.controlState.value === "live")
+    TerminalStore.terminal.value = openTerminal(sid);
   showTerminalKeys();
-  if (takeOver.focus) TerminalStore.terminal.value?.term.focus();
+  if (focus) TerminalStore.terminal.value?.term.focus();
 }
 
 /* The button that adds images is there for a session that takes them. */

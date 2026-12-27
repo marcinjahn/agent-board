@@ -9,7 +9,8 @@ import { changeFold } from "../folds.ts";
 import { rowId } from "../item-place.ts";
 import type { Item } from "../payloads.ts";
 import { ago } from "../rules/time-ago.ts";
-import type { Child, ViewTools } from "../views.ts";
+import type { Child, ViewModule, ViewTools } from "../views.ts";
+import { DrawnOnChange, RowDrawnOnChange } from "./drawn-on-change.ts";
 import { GroupHeader } from "./group-header.tsx";
 import { Icon, SignBeside } from "./marks.tsx";
 import { ModuleElement } from "./module-element.tsx";
@@ -23,32 +24,49 @@ import {
   Row,
   SendAgainButton,
   Since,
-  useRefusal,
+  refusalOf,
 } from "./row-parts.tsx";
+import { ownValues } from "./row-values.ts";
+import type { OwnValues, RowValues } from "./row-values.ts";
 import { useTrackedRow } from "./tracked-row.ts";
 import { ViewFrame } from "./view-frame.tsx";
 
-export function CustomViewPart({ sid, shown }: { sid: string; shown: CustomView }) {
-  const { key, view, head, headKey, empty, rows } = shown;
-  return (
-    <ViewFrame
-      frameKey={key}
-      view={view.name}
-      head={head}
-      onFold={(open, header) =>
-        changeFold(sid, view, headKey, open, header)
-      }
-      empty={empty}
-    >
-      {rows.length > 0 && (
-        <ul class="list track">
-          {rows.map((entry) => (
-            <DrawnRow key={elementKey(entry)} sid={sid} shown={shown} entry={entry} />
-          ))}
-        </ul>
-      )}
-    </ViewFrame>
-  );
+type ViewProps = {
+  sid: string;
+  shown: CustomView;
+  values: RowValues;
+  timeLabels: number;
+};
+
+export class CustomViewPart extends DrawnOnChange<ViewProps> {
+  override render({ sid, shown, values, timeLabels }: ViewProps) {
+    const { key, view, head, headKey, empty, rows, items } = shown;
+    return (
+      <ViewFrame
+        frameKey={key}
+        view={view.name}
+        head={head}
+        onFold={(open, header) => changeFold(sid, view, headKey, open, header)}
+        empty={empty}
+      >
+        {rows.length > 0 && (
+          <ul class="list track">
+            {rows.map((entry) => (
+              <DrawnRow
+                key={elementKey(entry)}
+                sid={sid}
+                view={view}
+                entry={entry}
+                items={items}
+                values={ownValues(values, entry.key)}
+                timeLabels={timeLabels}
+              />
+            ))}
+          </ul>
+        )}
+      </ViewFrame>
+    );
+  }
 }
 
 /* An item's row is replaced when its mark changes. Any other keeps its element, and with it the
@@ -57,20 +75,47 @@ function elementKey({ key, mark, row }: ViewEntry): string {
   return row.itemId === undefined ? key : JSON.stringify([key, mark]);
 }
 
-type RowPlace = { sid: string; shown: CustomView; entry: ViewEntry };
+type RowPlace = {
+  sid: string;
+  view: ViewModule;
+  entry: ViewEntry;
+  /** The items of the session, any of which the module may draw. */
+  items: Item[];
+  values: OwnValues;
+};
 
-/* `draw` runs at every redraw, also where the mark stays, so the times it shows are those of now. */
-function DrawnRow(place: RowPlace) {
-  return <>{place.shown.view.draw(place.entry.row, viewTools(place))}</>;
+type DrawnRowProps = RowPlace & { timeLabels: number };
+
+/* `draw` runs also where only the time labels are said anew, as only the module knows whether it
+   shows a time. */
+class DrawnRow extends RowDrawnOnChange<DrawnRowProps> {
+  /* The mark says nothing of an item that the module draws in the row of something else. */
+  drewOther = false;
+
+  override shouldComponentUpdate(next: DrawnRowProps): boolean {
+    return super.shouldComponentUpdate(
+      this.drewOther ? next : { ...next, items: this.props.items },
+    );
+  }
+
+  override render(place: DrawnRowProps) {
+    this.drewOther = false;
+    const tools = viewTools(place, () => {
+      this.drewOther = true;
+    });
+    return <>{place.view.draw(place.entry.row, tools)}</>;
+  }
 }
 
 /* The character that marks a warning in a chip of a view. */
 const WARN_CHARACTER = "!";
 
-/* All that a view module may draw with, for the one row at `place`. */
-function viewTools(place: RowPlace): ViewTools {
-  const { sid, shown, entry } = place;
-  const id = entry.row.itemId === undefined ? entry.key : rowId(entry.row.itemId);
+/* All that a view module may draw with, for the one row at `place`. `onOther` is told of an item that
+   is not the one of the row. */
+function viewTools(place: RowPlace, onOther: () => void): ViewTools {
+  const { sid, entry, items, values } = place;
+  const id =
+    entry.row.itemId === undefined ? entry.key : rowId(entry.row.itemId);
   let links = 0;
   return {
     element: (tag, props, ...children) => (
@@ -100,16 +145,40 @@ function viewTools(place: RowPlace): ViewTools {
       <PullRequestChips prState={prState} checks={checks} finished={finished} />
     ),
     row: (options, name, facts) => (
-      <FoldableRow place={place} id={id} options={options} name={name} facts={facts} />
+      <FoldableRow
+        place={place}
+        id={id}
+        options={options}
+        name={name}
+        facts={facts}
+      />
     ),
     group: (options, label, count) => (
-      <GroupRow place={place} id={id} options={options} label={label} count={count} />
+      <GroupRow
+        place={place}
+        id={id}
+        options={options}
+        label={label}
+        count={count}
+      />
     ),
     itemRow: (itemId, options, body) => {
       const own = entry.item?.id === itemId;
-      const item = own ? entry.item : shown.items.find((other) => other.id === itemId);
+      if (!own) onOther();
+      const item = own
+        ? entry.item
+        : items.find((other) => other.id === itemId);
       if (!item) throw new Error("the session has no item " + itemId);
-      return <ViewItemRow sid={sid} entry={entry} item={item} options={options} body={body} />;
+      return (
+        <ViewItemRow
+          sid={sid}
+          entry={entry}
+          values={values}
+          item={item}
+          options={options}
+          body={body}
+        />
+      );
     },
   };
 }
@@ -151,7 +220,13 @@ function FoldableRow({
           id={id + "/fold"}
           aria-expanded={open}
           onClick={({ currentTarget }) =>
-            changeFold(place.sid, place.shown.view, place.entry.row.key, !open, currentTarget)
+            changeFold(
+              place.sid,
+              place.view,
+              place.entry.row.key,
+              !open,
+              currentTarget,
+            )
           }
         >
           <Fragment key={place.entry.mark}>{name}</Fragment>
@@ -196,7 +271,7 @@ function GroupRow({
           onToggle: (header) =>
             changeFold(
               place.sid,
-              place.shown.view,
+              place.view,
               place.entry.row.key,
               !options.open,
               header,
@@ -208,7 +283,9 @@ function GroupRow({
 }
 
 function isNothing(child: Child | false | undefined): boolean {
-  return Array.isArray(child) ? child.every(isNothing) : child == null || child === false;
+  return Array.isArray(child)
+    ? child.every(isNothing)
+    : child == null || child === false;
 }
 
 /* The row of an item: what the module draws of it, and the controls that every item has. The number
@@ -216,26 +293,33 @@ function isNothing(child: Child | false | undefined): boolean {
 function ViewItemRow({
   sid,
   entry,
+  values,
   item,
   options,
   body,
 }: {
   sid: string;
   entry: ViewEntry;
+  values: OwnValues;
   item: Item;
   options: Parameters<ViewTools["itemRow"]>[1];
   body: Child;
 }): VNode {
   const of = { sid, id: item.id, shownIn: entry.key };
   const { delivery } = options;
-  const refusal = useRefusal(entry);
+  const refusal = refusalOf(entry, values);
   return (
-    <Row of={of} number={entry.item ? entry.row.number : options.number} class={options.gone ? "gone" : undefined}>
+    <Row
+      of={of}
+      values={values}
+      number={entry.item ? entry.row.number : options.number}
+      class={options.gone ? "gone" : undefined}
+    >
       <div class="body">
         {/* The element of a row that is no item of the model stays when its mark changes. */}
         <Fragment key={entry.mark}>
           {body}
-          <CommandBlocks of={of} item={item} />
+          <CommandBlocks of={of} item={item} copied={values.copied} />
           {delivery && (
             <div class="row">
               <DeliveryHint delivery={delivery} />
@@ -243,7 +327,7 @@ function ViewItemRow({
               <RefusalLine beside text={refusal.beside} />
             </div>
           )}
-          <IdButton of={of} item={item} />
+          <IdButton of={of} item={item} copied={values.copied} />
         </Fragment>
       </div>
     </Row>

@@ -30,13 +30,21 @@ import {
   IdButton,
   PullRequestChips,
   RefusalLine,
+  refusalOf,
   SafeLink,
   SendAgainButton,
-  useRefusal,
 } from "./row-parts.tsx";
-import { useRowValues } from "./row-values.ts";
+import type { OwnValues } from "./row-values.ts";
 
-export type RowOf<Entry> = { sid: string; entry: Entry; searching: boolean };
+export type RowOf<Entry> = {
+  sid: string;
+  entry: Entry;
+  values: OwnValues;
+  searching: boolean;
+};
+
+/* What a part of a row with controls of its own needs of the row. */
+export type PartOf = { of: ItemRef; entry: StoredEntry; values: OwnValues };
 
 const str = NotificationRules.str;
 
@@ -46,7 +54,12 @@ export function givenBy(item: Item): Record<string, unknown> {
 
 /* A dialog open in the session's terminal, or one that just ended. It is answered there, so the
    row has no controls of a stored item. */
-export function MirroredRow({ sid, entry, searching }: RowOf<MirroredEntry>) {
+export function MirroredRow({
+  sid,
+  entry,
+  values,
+  searching,
+}: RowOf<MirroredEntry>) {
   const of = { sid, id: entry.mirrored.id };
   const shown = MirroredItems.lines(entry.mirrored);
   /* A dialog without a title of its own is headed by its first question. */
@@ -55,6 +68,7 @@ export function MirroredRow({ sid, entry, searching }: RowOf<MirroredEntry>) {
     <FoldingRow
       of={of}
       number={entry.number}
+      values={values}
       class={shown.ending.length ? "gone" : "needs"}
       line={
         <>
@@ -66,7 +80,11 @@ export function MirroredRow({ sid, entry, searching }: RowOf<MirroredEntry>) {
       searching={searching}
     >
       {shown.questions.map((asked, index) => (
-        <AskedQuestion key={index} asked={asked} headed={!shown.title && index === 0} />
+        <AskedQuestion
+          key={index}
+          asked={asked}
+          headed={!shown.title && index === 0}
+        />
       ))}
       {shown.subagent && <p class="hint">{shown.subagent}</p>}
       {shown.ending.map((line, index) => (
@@ -92,7 +110,13 @@ export function MirroredRow({ sid, entry, searching }: RowOf<MirroredEntry>) {
 }
 
 /* `headed` is that the question already stands on the title line. */
-function AskedQuestion({ asked, headed }: { asked: Question; headed: boolean }) {
+function AskedQuestion({
+  asked,
+  headed,
+}: {
+  asked: Question;
+  headed: boolean;
+}) {
   return (
     <div class="asked">
       {!headed && <span class="title">{asked.question}</span>}
@@ -101,7 +125,9 @@ function AskedQuestion({ asked, headed }: { asked: Question; headed: boolean }) 
           {asked.options.map((option, index) => (
             <li key={index}>
               <span>{option.label}</span>
-              {option.description && <span class="det">{option.description}</span>}
+              {option.description && (
+                <span class="det">{option.description}</span>
+              )}
             </li>
           ))}
         </ul>
@@ -119,16 +145,24 @@ export function QueueRow(props: RowOf<StoredEntry>) {
   );
 }
 
-function ActionRow({ sid, entry, searching }: RowOf<StoredEntry>) {
+function ActionRow({ sid, entry, values, searching }: RowOf<StoredEntry>) {
   const { item, delivery } = entry;
   const of = { sid, id: item.id };
   const given = givenBy(item);
   const byAgent = given.by === "agent";
-  const refusal = useRefusal(entry);
+  const refusal = refusalOf(entry, values);
+  /* The browser has changed the box already. It goes back to what the row is drawn from, so that
+     where the press changes nothing, and no draw follows, it does not say otherwise. */
+  function tickPressed(box: HTMLInputElement): void {
+    const change = ItemRules.tick(itemAt(of), box.checked);
+    box.checked = !!given.done;
+    save(of, change);
+  }
   return (
     <FoldingRow
       of={of}
       number={entry.number}
+      values={values}
       class={given.done ? "handed" : "needs"}
       line={
         <>
@@ -139,9 +173,7 @@ function ActionRow({ sid, entry, searching }: RowOf<StoredEntry>) {
                 type="checkbox"
                 id={"chk-" + item.id}
                 checked={!!given.done}
-                onChange={(event) =>
-                  save(of, ItemRules.tick(itemAt(of), event.currentTarget.checked))
-                }
+                onChange={(event) => tickPressed(event.currentTarget)}
               />
               <Icon name="check" />
             </span>
@@ -155,7 +187,7 @@ function ActionRow({ sid, entry, searching }: RowOf<StoredEntry>) {
       <Context item={item} />
       <ClaudeNote item={item} />
       {byAgent && <FreeParagraph text={given.note} prefix="Agent: " />}
-      <CommandBlocks of={of} item={item} />
+      <CommandBlocks of={of} item={item} copied={values.copied} />
       {delivery ? (
         <>
           <div key="delivery" class="row">
@@ -166,12 +198,12 @@ function ActionRow({ sid, entry, searching }: RowOf<StoredEntry>) {
             {delivery.sendAgain && <SendAgainButton of={of} />}
             <RefusalLine beside text={refusal.beside} />
           </div>
-          <IdButton of={of} item={item} />
+          <IdButton of={of} item={item} copied={values.copied} />
         </>
       ) : (
         <div key="agent" class="row">
-          <AgentButton of={of} control={entry.agent} />
-          <IdButton of={of} item={item} />
+          <AgentButton of={of} copied={values.copied} control={entry.agent} />
+          <IdButton of={of} item={item} copied={values.copied} />
         </div>
       )}
     </FoldingRow>
@@ -182,13 +214,14 @@ function ClaudeNote({ item }: { item: Item }) {
   return <FreeParagraph text={item.note} prefix="Claude: " />;
 }
 
-function DecisionRow({ sid, entry, searching }: RowOf<StoredEntry>) {
+function DecisionRow({ sid, entry, values, searching }: RowOf<StoredEntry>) {
   const { item, delivery } = entry;
   const of = { sid, id: item.id };
   return (
     <FoldingRow
       of={of}
       number={entry.number}
+      values={values}
       class={ItemRules.handedBack(item) ? undefined : "needs"}
       line={
         <>
@@ -201,16 +234,20 @@ function DecisionRow({ sid, entry, searching }: RowOf<StoredEntry>) {
     >
       <Context item={item} />
       <ClaudeNote item={item} />
-      <CommandBlocks of={of} item={item} />
-      {delivery ? <GivenAnswer of={of} entry={entry} /> : <AnswerControls of={of} entry={entry} />}
+      <CommandBlocks of={of} item={item} copied={values.copied} />
+      {delivery ? (
+        <GivenAnswer of={of} entry={entry} values={values} />
+      ) : (
+        <AnswerControls of={of} entry={entry} values={values} />
+      )}
     </FoldingRow>
   );
 }
 
 /* What the user answered to a decision or replied to a report, until the item leaves. */
-export function GivenAnswer({ of, entry }: { of: ItemRef; entry: StoredEntry }) {
+export function GivenAnswer({ of, entry, values }: PartOf) {
   const { item, delivery, close } = entry;
-  const refusal = useRefusal(entry);
+  const refusal = refusalOf(entry, values);
   if (!delivery) return null;
   return (
     <>
@@ -220,21 +257,21 @@ export function GivenAnswer({ of, entry }: { of: ItemRef; entry: StoredEntry }) 
       </div>
       <div class="row">
         <DeliveryHint delivery={delivery} given="Saved." />
-        <AnswerButton of={of} item={item} />
+        <AnswerButton of={of} item={item} copied={values.copied} />
         <ChangeAnswerButton of={of} />
         {delivery.sendAgain && <SendAgainButton of={of} />}
         {close && <CloseButton of={of} item={item} />}
-        <IdButton of={of} item={item} />
+        <IdButton of={of} item={item} copied={values.copied} />
         <RefusalLine beside text={refusal.beside} />
       </div>
     </>
   );
 }
 
-function AnswerControls({ of, entry }: { of: ItemRef; entry: StoredEntry }) {
+function AnswerControls({ of, entry, values }: PartOf) {
   const { item, close } = entry;
   const options = ItemRules.options(item);
-  const refusal = useRefusal(entry, true);
+  const refusal = refusalOf(entry, values, true);
   return (
     <>
       {options.length > 0 && (
@@ -245,7 +282,9 @@ function AnswerControls({ of, entry }: { of: ItemRef; entry: StoredEntry }) {
               of={of}
               index={index}
               option={option}
-              recommended={!!option.label && option.label === str(item.recommended)}
+              recommended={
+                !!option.label && option.label === str(item.recommended)
+              }
             />
           ))}
         </div>
@@ -253,20 +292,24 @@ function AnswerControls({ of, entry }: { of: ItemRef; entry: StoredEntry }) {
       <AnswerForm
         of={of}
         words={{
-          hint: options.length > 0 ? "Or type a different answer" : "Type your answer",
+          hint:
+            options.length > 0
+              ? "Or type a different answer"
+              : "Type your answer",
           name: "Your answer",
           submit: "Save answer",
         }}
+        draft={values.draft}
         refusal={refusal.form}
       />
       {close ? (
         <div class="row">
           <CloseButton of={of} item={item} />
-          <IdButton of={of} item={item} />
+          <IdButton of={of} item={item} copied={values.copied} />
           <RefusalLine beside text={refusal.beside} />
         </div>
       ) : (
-        <IdButton of={of} item={item} />
+        <IdButton of={of} item={item} copied={values.copied} />
       )}
     </>
   );
@@ -286,7 +329,8 @@ function OptionButton({
   function choose(): void {
     const { item, missing } = placeOf(of);
     /* A missing item is reported as such when the answer is saved. */
-    if (missing || ItemRules.hasOption(item, index, option)) saveAnswer(of, option.label);
+    if (missing || ItemRules.hasOption(item, index, option))
+      saveAnswer(of, option.label);
   }
   return (
     <button
@@ -308,14 +352,15 @@ function OptionButton({
 export function AnswerForm({
   of,
   words,
+  draft,
   refusal,
 }: {
   of: ItemRef;
   /** `hint` stands in the empty field. */
   words: { hint: string; name: string; submit: string };
+  draft: string | undefined;
   refusal: string | null;
 }) {
-  const { drafts } = useRowValues();
   function submit(event: TargetedEvent<HTMLFormElement>): void {
     event.preventDefault();
     const text = event.currentTarget.querySelector("input")?.value.trim();
@@ -330,8 +375,10 @@ export function AnswerForm({
         data-choice=""
         placeholder={words.hint}
         aria-label={words.name}
-        defaultValue={str(drafts[keyOf(of)])}
-        onInput={(event) => put(RowStore.drafts, keyOf(of), event.currentTarget.value)}
+        defaultValue={str(draft)}
+        onInput={(event) =>
+          put(RowStore.drafts, keyOf(of), event.currentTarget.value)
+        }
       />
       <button class="btn primary" type="submit" id={"sub-" + of.id}>
         {words.submit}
@@ -341,7 +388,12 @@ export function AnswerForm({
   );
 }
 
-export function PullRequestRow({ sid, entry, searching }: RowOf<StoredEntry>) {
+export function PullRequestRow({
+  sid,
+  entry,
+  values,
+  searching,
+}: RowOf<StoredEntry>) {
   const { item } = entry;
   const of = { sid, id: item.id };
   const ref = ItemRules.pullRef(item);
@@ -350,6 +402,7 @@ export function PullRequestRow({ sid, entry, searching }: RowOf<StoredEntry>) {
     <FoldingRow
       of={of}
       number={entry.number}
+      values={values}
       class={finished ? "gone brief" : "brief"}
       line={
         <>
@@ -357,39 +410,49 @@ export function PullRequestRow({ sid, entry, searching }: RowOf<StoredEntry>) {
           <span class="ref">
             <SafeLink url={item.url} label={ref || "Open"} otherwise={ref} />
           </span>
-          <PullRequestChips prState={item.prState} checks={item.checks} finished={finished} />
+          <PullRequestChips
+            prState={item.prState}
+            checks={item.checks}
+            finished={finished}
+          />
         </>
       }
       name={str(item.title) || ref}
       searching={searching}
     >
       <FreeParagraph text={item.note} />
-      <CommandBlocks of={of} item={item} />
-      <IdButton of={of} item={item} />
+      <CommandBlocks of={of} item={item} copied={values.copied} />
+      <IdButton of={of} item={item} copied={values.copied} />
     </FoldingRow>
   );
 }
 
-export function WaitingRow({ sid, entry, searching }: RowOf<StoredEntry>) {
+export function WaitingRow({
+  sid,
+  entry,
+  values,
+  searching,
+}: RowOf<StoredEntry>) {
   const { item } = entry;
   const of = { sid, id: item.id };
   return (
     <FoldingRow
       of={of}
       number={entry.number}
+      values={values}
       class="brief"
       line={<span class="title">{str(item.title)}</span>}
       name={str(item.title)}
       searching={searching}
     >
       <Context item={item} />
-      <CommandBlocks of={of} item={item} />
-      <IdButton of={of} item={item} />
+      <CommandBlocks of={of} item={item} copied={values.copied} />
+      <IdButton of={of} item={item} copied={values.copied} />
     </FoldingRow>
   );
 }
 
-export function DoneRow({ sid, entry, searching }: RowOf<StoredEntry>) {
+export function DoneRow({ sid, entry, values, searching }: RowOf<StoredEntry>) {
   const { item, delivery } = entry;
   const of = { sid, id: item.id };
   const decision = item.kind === "decision";
@@ -400,6 +463,7 @@ export function DoneRow({ sid, entry, searching }: RowOf<StoredEntry>) {
     <FoldingRow
       of={of}
       number={entry.number}
+      values={values}
       class="gone brief"
       line={<span class="title">{str(item.title)}</span>}
       name={str(item.title)}
@@ -410,7 +474,9 @@ export function DoneRow({ sid, entry, searching }: RowOf<StoredEntry>) {
       {(delivery || answered) && (
         <div class="row">
           {delivery && <DeliveryHint delivery={delivery} />}
-          {answered && <AnswerButton of={of} item={item} />}
+          {answered && (
+            <AnswerButton of={of} item={item} copied={values.copied} />
+          )}
         </div>
       )}
       {!!item.resolvedAt && (
@@ -418,7 +484,7 @@ export function DoneRow({ sid, entry, searching }: RowOf<StoredEntry>) {
           {ago(resolvedAt)}
         </span>
       )}
-      <IdButton of={of} item={item} />
+      <IdButton of={of} item={item} copied={values.copied} />
     </FoldingRow>
   );
 }

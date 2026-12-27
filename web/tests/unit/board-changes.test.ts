@@ -76,10 +76,9 @@ async function loaded(...items: object[]) {
 
   const board = await import("../../src/stores/board.ts");
   const counts: number[] = [];
-  const drawRowValues = vi.fn();
   vi.doMock("../../src/page.tsx", () => ({
     setNote: (text: string) => void (board.note.value = text),
-    drawRowValues,
+    drawRowValues: () => {},
     drawTogether: (gather: () => void) => gather(),
   }));
   vi.doMock("../../src/needs-you.ts", () => ({
@@ -127,7 +126,6 @@ async function loaded(...items: object[]) {
     rows,
     requests,
     counts,
-    drawRowValues,
     last,
     poll,
     posts: () => requests.filter(({ path }) => path.endsWith("/user")),
@@ -260,15 +258,9 @@ test("a second press on a row whose change is on its way writes nothing", async 
   const page = await loaded(ACTION);
   const of = { sid: SID, id: ACTION.id };
   page.save(of, { done: true });
-  page.drawRowValues.mockClear();
   page.save(of, { done: false });
   assert.strictEqual(page.posts().length, 1);
   assert.strictEqual(page.given(ACTION.id)?.done, true);
-  assert.strictEqual(
-    page.drawRowValues.mock.calls.length,
-    1,
-    "the box shows the tick again",
-  );
 
   await page.last().answer({});
   await page.poll({

@@ -5,7 +5,13 @@ import { useRef } from "preact/hooks";
 
 import { changeAnswer, closeDecision, save } from "../board-changes.ts";
 import { setFold } from "../folds.ts";
-import { agentControlOf, itemAt, keyOf, rowId, rowKeyOf, safeUrl } from "../item-place.ts";
+import {
+  agentControlOf,
+  itemAt,
+  rowId,
+  rowKeyOf,
+  safeUrl,
+} from "../item-place.ts";
 import type { ItemRef } from "../item-place.ts";
 import type { Item } from "../payloads.ts";
 import { copyControl } from "../row-copying.ts";
@@ -14,7 +20,7 @@ import type { CopyControl, Delivery } from "../rules/item-rules.ts";
 import * as NotificationRules from "../rules/notification-rules.ts";
 import { ago } from "../rules/time-ago.ts";
 import { Icon } from "./marks.tsx";
-import { useRowValues } from "./row-values.ts";
+import type { OwnValues } from "./row-values.ts";
 import { useTrackedRow } from "./tracked-row.ts";
 
 const str = NotificationRules.str;
@@ -24,16 +30,17 @@ const str = NotificationRules.str;
 export function Row({
   of,
   number,
+  values,
   class: className,
   children,
 }: {
   of: ItemRef;
   number: number | string | undefined;
+  values: OwnValues;
   class?: string;
   children: ComponentChildren;
 }) {
   const ref = useRef<HTMLLIElement>(null);
-  const { pointedAt } = useRowValues();
   useTrackedRow(ref, rowKeyOf(of));
   return (
     <li
@@ -41,7 +48,7 @@ export function Row({
       id={rowId(of.id)}
       data-item={of.id}
       data-session={of.sid}
-      data-landed={pointedAt === rowKeyOf(of) ? "" : undefined}
+      data-landed={values.pointedAt ? "" : undefined}
       class={className}
       tabIndex={-1}
     >
@@ -60,6 +67,7 @@ export function Row({
 export function FoldingRow({
   of,
   number,
+  values,
   class: className,
   line,
   name,
@@ -70,6 +78,7 @@ export function FoldingRow({
 }: {
   of: ItemRef;
   number: number | string;
+  values: OwnValues;
   class?: string;
   line: ComponentChildren;
   name: string;
@@ -78,10 +87,9 @@ export function FoldingRow({
   enterOpens?: boolean;
   children: ComponentChildren;
 }) {
-  const { folded } = useRowValues();
-  const open = fold ? fold.open : searching || !folded[keyOf(of)];
+  const open = fold ? fold.open : isUnfolded(values, searching);
   return (
-    <Row of={of} number={number} class={className}>
+    <Row of={of} number={number} values={values} class={className}>
       <div class="body">
         <div class="row-line">
           <div class="row-title">{line}</div>
@@ -108,10 +116,20 @@ export function FoldingRow({
   );
 }
 
+export function isUnfolded(values: OwnValues, searching: boolean): boolean {
+  return searching || !values.folded;
+}
+
 /* ---------- texts ---------- */
 
 /* A paragraph of free text, its line breaks kept, behind an optional prefix on its first line. */
-export function FreeParagraph({ text: value, prefix }: { text: unknown; prefix?: string }) {
+export function FreeParagraph({
+  text: value,
+  prefix,
+}: {
+  text: unknown;
+  prefix?: string;
+}) {
   const text = ItemRules.freeText(value);
   if (!text) return null;
   return (
@@ -154,7 +172,15 @@ export function SafeLink({
 }
 
 /* `href` is known to be a web address. */
-export function OutsideLink({ href, label, id }: { href: string; label: string; id?: string }) {
+export function OutsideLink({
+  href,
+  label,
+  id,
+}: {
+  href: string;
+  label: string;
+  id?: string;
+}) {
   return (
     <a id={id} href={href} target="_blank" rel="noopener noreferrer">
       {label}
@@ -196,7 +222,10 @@ export function PullRequestChips({
   checks: unknown;
   finished: boolean;
 }) {
-  const [tone, text] = PR_STATE[str(prState)] ?? ["", str(prState) || "Unknown"];
+  const [tone, text] = PR_STATE[str(prState)] ?? [
+    "",
+    str(prState) || "Unknown",
+  ];
   const checked = finished ? undefined : CHECKS[str(checks)];
   return (
     <>
@@ -207,7 +236,13 @@ export function PullRequestChips({
 }
 
 /* `given` is what the user gave, said before how its delivery is doing. */
-export function DeliveryHint({ delivery, given }: { delivery: Delivery; given?: string }) {
+export function DeliveryHint({
+  delivery,
+  given,
+}: {
+  delivery: Delivery;
+  given?: string;
+}) {
   return (
     <span class={"hint " + delivery.tone}>
       {given ? given + " " + delivery.text : delivery.text}
@@ -216,9 +251,18 @@ export function DeliveryHint({ delivery, given }: { delivery: Delivery; given?: 
 }
 
 /* Where a row says why what was asked for was refused: beside its buttons, or at the answer. */
-export function RefusalLine({ text, beside }: { text: string | null; beside?: boolean }) {
+export function RefusalLine({
+  text,
+  beside,
+}: {
+  text: string | null;
+  beside?: boolean;
+}) {
   return (
-    <span class={beside ? "hint bad unsaved beside" : "hint bad unsaved"} hidden={!text}>
+    <span
+      class={beside ? "hint bad unsaved beside" : "hint bad unsaved"}
+      hidden={!text}
+    >
       {text}
     </span>
   );
@@ -226,11 +270,11 @@ export function RefusalLine({ text, beside }: { text: string | null; beside?: bo
 
 /* Why the last change of the row was not saved; null for nothing. `atForm`: the row has an answer
    field with a line of its own. */
-export function useRefusal(
-  { key, mark }: { key: string; mark: string },
+export function refusalOf(
+  { mark }: { mark: string },
+  { unsaved }: OwnValues,
   atForm = false,
 ): { beside: string | null; form: string | null } {
-  const unsaved = useRowValues().unsaved[key];
   if (!unsaved || unsaved.mark !== mark) return { beside: null, form: null };
   return unsaved.beside || !atForm
     ? { beside: unsaved.text, form: null }
@@ -239,18 +283,19 @@ export function useRefusal(
 
 /* ---------- copy controls ---------- */
 
-function useCopyLabel(of: ItemRef, control: CopyControl): { text: string; name?: string } {
-  const { copied } = useRowValues();
-  const { text, name } = ItemRules.copyLabel(
-    copied && copied.sid === of.sid ? copied.key : null,
-    control,
-  );
+/* `copied` is the control of the row copied last. */
+function copyLabel(
+  copied: string | null,
+  control: CopyControl,
+): { text: string; name?: string } {
+  const { text, name } = ItemRules.copyLabel(copied, control);
   return name ? { text, name } : { text };
 }
 
 /* A press copies what `now` gives for the item as the board has it then. */
 function CopyButton({
   of,
+  copied,
   control,
   now,
   failure,
@@ -258,13 +303,14 @@ function CopyButton({
   title,
 }: {
   of: ItemRef;
+  copied: string | null;
   control: CopyControl;
   now: (item: Item) => CopyControl | undefined;
   failure: string;
   class: string;
   title?: string;
 }) {
-  const label = useCopyLabel(of, control);
+  const label = copyLabel(copied, control);
   return (
     <button
       class={className}
@@ -286,12 +332,14 @@ function copyNow(
 ): void {
   const item = itemAt(of);
   const control = item && now(item);
-  if (control) copyControl(of.sid, control, failure);
+  if (control) copyControl(of, control, failure);
 }
 
-export function IdButton({ of, item }: { of: ItemRef; item: Item }) {
+type CopyOf = { of: ItemRef; item: Item; copied: string | null };
+
+export function IdButton({ of, item, copied }: CopyOf) {
   const control = ItemRules.idControl(item);
-  const label = useCopyLabel(of, control);
+  const label = copyLabel(copied, control);
   return (
     <button
       key={control.key}
@@ -301,7 +349,11 @@ export function IdButton({ of, item }: { of: ItemRef; item: Item }) {
       title={control.idle.name ?? undefined}
       aria-label={label.name}
       onClick={() =>
-        copyNow(of, ItemRules.idControl, "The id could not be copied to the clipboard.")
+        copyNow(
+          of,
+          ItemRules.idControl,
+          "The id could not be copied to the clipboard.",
+        )
       }
     >
       <span class="idc-text">{label.text}</span>
@@ -310,10 +362,19 @@ export function IdButton({ of, item }: { of: ItemRef; item: Item }) {
   );
 }
 
-export function AgentButton({ of, control }: { of: ItemRef; control: CopyControl }) {
+export function AgentButton({
+  of,
+  copied,
+  control,
+}: {
+  of: ItemRef;
+  copied: string | null;
+  control: CopyControl;
+}) {
   return (
     <CopyButton
       of={of}
+      copied={copied}
       control={control}
       now={(item) => agentControlOf(of.sid, item)}
       failure="The task could not be copied to the clipboard."
@@ -323,10 +384,11 @@ export function AgentButton({ of, control }: { of: ItemRef; control: CopyControl
   );
 }
 
-export function AnswerButton({ of, item }: { of: ItemRef; item: Item }) {
+export function AnswerButton({ of, item, copied }: CopyOf) {
   return (
     <CopyButton
       of={of}
+      copied={copied}
       control={ItemRules.answerControl(item)}
       now={ItemRules.answerControl}
       failure={`The ${ItemRules.givenNoun(item)} could not be copied to the clipboard.`}
@@ -335,7 +397,7 @@ export function AnswerButton({ of, item }: { of: ItemRef; item: Item }) {
   );
 }
 
-export function CommandBlocks({ of, item }: { of: ItemRef; item: Item }) {
+export function CommandBlocks({ of, item, copied }: CopyOf) {
   return (
     <>
       {ItemRules.blockControls(item).map((control, index) => (
@@ -344,6 +406,7 @@ export function CommandBlocks({ of, item }: { of: ItemRef; item: Item }) {
             {control.label && <span class="cmd-label">{control.label}</span>}
             <CopyButton
               of={of}
+              copied={copied}
               control={control}
               now={(current) => ItemRules.blockControls(current)[index]}
               failure="The command could not be copied to the clipboard."

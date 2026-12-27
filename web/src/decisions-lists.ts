@@ -15,6 +15,7 @@ import * as NotificationRules from "./rules/notification-rules.ts";
 import { searchField } from "./rules/search-field.ts";
 import type { SearchField } from "./rules/search-field.ts";
 import * as SessionFollow from "./rules/session-follow.ts";
+import { takeOver, takeOverList } from "./rules/unchanged.ts";
 import { found, matches } from "./search.ts";
 import {
   controlState,
@@ -141,13 +142,16 @@ export const REPORTS = "reports";
 
 let timesShown = 0;
 
-/* `before` are the lists on screen, if any. */
+/* `shown` are the lists on screen, if any, and `hidden` those that the page keeps out of sight. What
+   says the same as there is taken over from them. */
 export function readLists(
   session: ListedSession,
-  before: ListsSnapshot | null,
+  shown: ListsSnapshot | null,
+  hidden: ListsSnapshot | null = null,
 ): ListsSnapshot {
-  const same = before && before.sid === session.id ? before : null;
-  return {
+  const same = shown?.sid === session.id ? shown : null;
+  const before = same ?? (hidden?.sid === session.id ? hidden : null);
+  const next = {
     sid: session.id,
     shownAs: same ? same.shownAs : ++timesShown,
     ...readItems(session),
@@ -157,6 +161,103 @@ export function readLists(
     query: SelectionStore.query.value,
     confirmArchive: SelectionStore.confirmArchive.value === session.id,
   };
+  return before ? withUnchanged(before, next) : next;
+}
+
+/* ---------- what stays the same ---------- */
+
+function withUnchanged(
+  before: ListsSnapshot,
+  next: ListsSnapshot,
+): ListsSnapshot {
+  return {
+    ...next,
+    items: takeOver(before.items, {
+      ...next.items,
+      head: takeOver(before.items.head, next.items.head, sameHead),
+      groups: unchangedGroups(before.items.groups, next.items.groups),
+    }),
+    windowNotice:
+      next.windowNotice && takeOver(before.windowNotice, next.windowNotice),
+    reports: next.reports && unchangedReports(before.reports, next.reports),
+    views: takeOverList(
+      before.views,
+      next.views.map((part) =>
+        unchangedView(
+          before.views.find(({ key }) => key === part.key),
+          part,
+        ),
+      ),
+    ),
+    finished: unchangedGroups(before.finished, next.finished),
+    search: takeOver(before.search, next.search),
+  };
+}
+
+function unchangedGroups(before: ItemGroup[], next: ItemGroup[]): ItemGroup[] {
+  return takeOverList(
+    before,
+    next.map((group) => ({
+      ...group,
+      rows: takeOverList(
+        before.find(({ key }) => key === group.key)?.rows ?? [],
+        group.rows,
+        sameItemRow,
+      ),
+    })),
+  );
+}
+
+function unchangedReports(
+  before: ReportsFrame | null,
+  next: ReportsFrame,
+): ReportsFrame {
+  const [group] = unchangedGroups(before ? [before.group] : [], [next.group]);
+  return takeOver(before, {
+    head: takeOver(before?.head, next.head, sameHead),
+    group,
+  });
+}
+
+function unchangedView(
+  before: CustomView | undefined,
+  next: CustomView,
+): CustomView {
+  if (!before) return next;
+  return {
+    ...next,
+    head: takeOver(before.head, next.head, sameHead),
+    rows: takeOverList(before.rows, next.rows, sameViewRow),
+    items: takeOver(before.items, next.items),
+  };
+}
+
+/* The mark leaves out the title where that is the same in every session. */
+function sameHead(before: FrameHead, next: FrameHead): boolean {
+  return before.mark === next.mark && before.title === next.title;
+}
+
+function sameItemRow(before: ItemEntry, next: ItemEntry): boolean {
+  if (before.mark !== next.mark || before.number !== next.number) return false;
+  if (!isStored(before) || !isStored(next))
+    return isStored(before) === isStored(next);
+  return (
+    before.agent.text === next.agent.text && sameVersion(before.item, next.item)
+  );
+}
+
+/* These are outside the mark, and a report shows its time and is asked for by its version. */
+function sameVersion(before: Item, next: Item): boolean {
+  return (
+    before.seq === next.seq &&
+    before.createdAt === next.createdAt &&
+    before.updatedAt === next.updatedAt
+  );
+}
+
+/* A module may have made the mark itself, without the number. */
+function sameViewRow(before: ViewEntry, next: ViewEntry): boolean {
+  return before.mark === next.mark && before.row.number === next.row.number;
 }
 
 /* The sections in outline, as they stand from top to bottom. */
@@ -518,19 +619,21 @@ export function withItemAnew(
   const reportsHead = (wanted.reports ?? lists.reports)?.head;
   return {
     ...lists,
-    items: {
+    items: takeOver(lists.items, {
       head: wanted.items.head,
       empty: groups.some((group) => group.key === "queue")
         ? null
         : wanted.items.empty,
-      groups,
-    },
+      groups: takeOver(lists.items.groups, groups),
+    }),
     reports:
-      reports && reportsHead ? { head: reportsHead, group: reports } : null,
-    views: lists.views.map((view) =>
+      reports && reportsHead
+        ? takeOver(lists.reports, { head: reportsHead, group: reports })
+        : null,
+    views: lists.views.map((part) =>
       viewAnew(
-        view,
-        wanted.views.find((other) => other.key === view.key),
+        part,
+        wanted.views.find((other) => other.key === part.key),
         of,
       ),
     ),
@@ -548,11 +651,14 @@ function groupsAnew(
     const next = wanted.find((group) => group.key === name);
     const group = next ?? drawn.find((other) => other.key === name);
     if (!group) return [];
-    const before = drawn.find((other) => other.key === name)?.rows ?? [];
-    const rows = rowsAnew(before, next?.rows ?? [], key);
-    return rows.length
-      ? [{ ...group, count: next?.count ?? rows.length, rows }]
-      : [];
+    const before = drawn.find((other) => other.key === name);
+    const rows = takeOver(
+      before?.rows,
+      rowsAnew(before?.rows ?? [], next?.rows ?? [], key),
+    );
+    if (!rows.length) return [];
+    const count = next?.count ?? rows.length;
+    return [takeOver(before, { ...group, count, rows })];
   });
 }
 
@@ -567,7 +673,7 @@ function rowsAnew(
     .map((row) => {
       const next = wanted.find((other) => other.key === row.key);
       return next && isStored(row) && isStored(next)
-        ? { ...row, number: next.number }
+        ? takeOver(row, { ...row, number: next.number })
         : row;
     });
   const at = wanted.findIndex((row) => row.key === key);
@@ -595,15 +701,16 @@ function viewAnew(
     return row.item ? row : (next ?? row);
   });
   const item = wanted.items.find((other) => other.id === of.id);
-  return {
+  return takeOver(drawn, {
     ...drawn,
     head: wanted.head,
     empty: rows.length ? null : wanted.empty,
-    rows,
-    items: drawn.items.map((other) =>
-      item && other.id === of.id ? item : other,
+    rows: takeOver(drawn.rows, rows),
+    items: takeOver(
+      drawn.items,
+      drawn.items.map((other) => (item && other.id === of.id ? item : other)),
     ),
-  };
+  });
 }
 
 /* `lists` with only those rows of "Needs you" anew whose tick the session has taken back; null

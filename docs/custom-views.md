@@ -162,14 +162,7 @@ import type { VNode } from "preact";
 
 import type { Item } from "../payloads.ts";
 import * as Views from "../views.ts";
-import type {
-  Unmarked,
-  ViewModel,
-  ViewModule,
-  ViewRow,
-  ViewSession,
-  ViewTools,
-} from "../views.ts";
+import type { Unmarked, ViewModel, ViewModule, ViewRow, ViewSession, ViewTools } from "../views.ts";
 
 type Row = ViewRow & { itemId: string; number: number; gone: boolean; title: string };
 
@@ -276,31 +269,33 @@ to keep a trial off the board of the session you are in.
 | `search(row, terms)`            | no     | Whether a row of the model matches all the search words. `ItemRules.found(text, terms)` does this. Without `search` the view is hidden while the user searches. A view in which nothing matches is hidden too. |
 | `folds`                         | no     | The `localStorage` key under which the page remembers what was folded, such as `agent-board.reviews-folds`. Without it the choice lasts until the page is loaded again.                                        |
 | `foldScope(summary)`            | no     | What the folds are remembered for. Without it, the session's id. The last 50 scopes are kept.                                                                                                                  |
-| `itemKind`                      | no     | The `kind` of the items that are the view's rows, the same word as `item_kind` in `views.rs`. The page's own lists leave these items out. Needed when a row has an `itemId`. |
+| `itemKind`                      | no     | The `kind` of the items that are the view's rows, the same word as `item_kind` in `views.rs`. The page's own lists leave these items out. Needed when a row has an `itemId`.                                   |
 | `startsFolded`                  | no     | `true` for a view that is one line until the user unfolds it.                                                                                                                                                  |
 | `detail.url(session)`           | no     | With `detail`: the path of the detail below `api/`.                                                                                                                                                            |
 | `detail.stamp(summary)`         | no     | With `detail`: the stamp of the detail that the summary speaks of.                                                                                                                                             |
 
 ### The model
 
-| Field      | What it is                                                                                                                                                                        |
-| ---------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `title`    | The view's heading. With a `kind` it is the name of what the view shows, in the line under the heading.                                                                           |
-| `kind`     | Optional. One or two words for what the view shows, such as "Initiative". It is then the heading of the section, and `title` stands under it. Without it `title` is the heading: the page makes none up from the module's name. |
-| `count`    | A number, a text or `null`. A number stands in a box beside the heading, a text in the line under the heading.                                                                    |
+| Field      | What it is                                                                                                                                                                                                                                                |
+| ---------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `title`    | The view's heading. With a `kind` it is the name of what the view shows, in the line under the heading.                                                                                                                                                   |
+| `kind`     | Optional. One or two words for what the view shows, such as "Initiative". It is then the heading of the section, and `title` stands under it. Without it `title` is the heading: the page makes none up from the module's name.                           |
+| `count`    | A number, a text or `null`. A number stands in a box beside the heading, a text in the line under the heading.                                                                                                                                            |
 | `progress` | Optional: `{done, total}`, two numbers. The head draws them as a meter in the line under the heading, for the eye alone, so `count` still has to say them. There is no meter without it or with a `total` of 0, and no number is ever read out of a text. |
-| `empty`    | The sentence shown when there is no row. It must not be empty.                                                                                                                    |
-| `notes`    | Optional. Each is a text, or `{text, tone, since}`. The notes stand under the head, one with a tone (`warn`, `bad`) in its colour and behind the sign of that tone; each shows the time since `since` after its text. |
-| `rows`     | The rows, from top to bottom.                                                                                                                                                     |
+| `empty`    | The sentence shown when there is no row. It must not be empty.                                                                                                                                                                                            |
+| `notes`    | Optional. Each is a text, or `{text, tone, since}`. The notes stand under the head, one with a tone (`warn`, `bad`) in its colour and behind the sign of that tone; each shows the time since `since` after its text.                                     |
+| `rows`     | The rows, from top to bottom.                                                                                                                                                                                                                             |
 
 A row holds `key`, `rowMark` and whatever `draw` needs. The frame and the page read these:
 
 - `itemId`: the row is an item row. Its `number` is also read, by the keyboard cursor.
 - `foldable`, `open`, `defaultOpen`: a row that folds. `open` is `folds.open(row.key, byDefault)`,
   and `defaultOpen` is that `byDefault`. The model leaves out the rows of a folded group itself.
-- `rowMark`: a text that changes exactly when what is drawn of the row changes. The page draws a row
-  anew only then. Build the row from what is drawn and use `Views.rowMark(row)`, which takes every
-  field but `rowMark` and `defaultOpen`. Set a field that is not drawn, such as a text for the
+- `rowMark`: a text that changes exactly when what is drawn of the row changes. The page calls `draw`
+  only then, when what it adds to the row itself changes, and every 30 seconds for the times. A row
+  that draws an item other than its own `itemId` with `tools.itemRow` is also drawn when an item of
+  the session changes. Build the row from what is drawn and use `Views.rowMark(row)`, which takes
+  every field but `rowMark` and `defaultOpen`. Set a field that is not drawn, such as a text for the
   search, after the mark.
 
 A link, a button or a field that a module builds with `tools.element` alone gets no id, so it may
@@ -315,14 +310,14 @@ an element needs is said when it is made, so `const el = tools.element("span", {
 attributes and `on…` handlers, and leaves out those that are `null` or `false`. An `on…` handler must
 be a function: an object with `handleEvent` is not taken. `true` as a text or a child draws nothing.
 
-| Tool                                                | What it makes                                                                                                                                                                                                                                                                      |
-| --------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `tools.element(tag, props, ...children)`            | A node for one element. `props` are attributes, with `class` and `text`. A child is such a node, a text, an array or `null`.                                                                                                                                                       |
-| `tools.link(url, text)`                             | A link that opens in a new tab, or the text alone when `url` is no `http` or `https` address.                                                                                                                                                                                      |
-| `tools.chip(tone, text, sign)`                      | A chip. Tones: `""`, `accent`, `ok`, `warn`, `bad`, `merged`. `sign` is a mark for the eye only.                                                                                                                                                                                   |
-| `tools.pullRequestChips(prState, checks, finished)` | The chips of a pull request.                                                                                                                                                                                                                                                       |
-| `tools.time(iso)`                                   | How long ago `iso` was, kept up to date, or `null` when it is no time.                                                                                                                                                                                                             |
-| `tools.row(options, name, facts)`                   | A row that is no item. `options` is `{foldable, open, nested}`. `name`, a node or a text, names the row; the page puts it in the button that folds the row when it is `foldable`, else in a plain box. `facts` stand below the name. |
+| Tool                                                | What it makes                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
+| --------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `tools.element(tag, props, ...children)`            | A node for one element. `props` are attributes, with `class` and `text`. A child is such a node, a text, an array or `null`.                                                                                                                                                                                                                                                                                                                                        |
+| `tools.link(url, text)`                             | A link that opens in a new tab, or the text alone when `url` is no `http` or `https` address.                                                                                                                                                                                                                                                                                                                                                                       |
+| `tools.chip(tone, text, sign)`                      | A chip. Tones: `""`, `accent`, `ok`, `warn`, `bad`, `merged`. `sign` is a mark for the eye only.                                                                                                                                                                                                                                                                                                                                                                    |
+| `tools.pullRequestChips(prState, checks, finished)` | The chips of a pull request.                                                                                                                                                                                                                                                                                                                                                                                                                                        |
+| `tools.time(iso)`                                   | How long ago `iso` was, kept up to date, or `null` when it is no time.                                                                                                                                                                                                                                                                                                                                                                                              |
+| `tools.row(options, name, facts)`                   | A row that is no item. `options` is `{foldable, open, nested}`. `name`, a node or a text, names the row; the page puts it in the button that folds the row when it is `foldable`, else in a plain box. `facts` stand below the name.                                                                                                                                                                                                                                |
 | `tools.group(options, label, count)`                | A group header: a row that is no item and heads the rows after it, which stay rows of the view. `label` is a text and `count` a number, shown in a box. It is for a row that the model gave as `foldable`, and folds it as `tools.row` does. `options` is `{open, past}`: `open` is whether the group is unfolded, and with `past` the rows after the header in the view are history, drawn quieter.                                                                |
 | `tools.itemRow(itemId, options, body)`              | The row of an item. `options` is `{number, gone, delivery}`. `number` is the number or mark in front of the row, the module's choice: `web/src/views/deployments.ts` numbers its unfinished rows by their place and gives a finished one `✓`. `gone` draws it as finished. The page adds the item's commands, the id button and, when `delivery` is given, its words and "Send again". `delivery` has the shape `ItemRules.answerDelivery()` returns, or is `null`. |
 

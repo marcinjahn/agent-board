@@ -1,15 +1,13 @@
-/* What the rows of the Decisions view show that changes between redraws. */
+/* What the rows of the Decisions view show that changes between redraws: of all rows as the stores
+   have it, and of one row as it is handed to it. */
 
-import { createContext } from "preact";
-import { useContext } from "preact/hooks";
-
-import * as RowStore from "../stores/rows.ts";
 import type { ReadReport } from "../rules/read-reports.ts";
+import * as RowStore from "../stores/rows.ts";
 import type { Unsaved } from "../stores/rows.ts";
 import * as TapStore from "../stores/tap.ts";
 
 export type RowValues = {
-  copied: { sid: string; key: string } | null;
+  copied: { row: string; key: string } | null;
   folded: Record<string, true>;
   wholeReports: Record<string, true>;
   readReports: Record<string, ReadReport>;
@@ -17,6 +15,18 @@ export type RowValues = {
   unsaved: Record<string, Unsaved>;
   /** The key of the row a tapped notification was about. */
   pointedAt: string | null;
+};
+
+/* What one row shows of them. */
+export type OwnValues = {
+  /** The key of the copy control used last. */
+  copied: string | null;
+  folded: boolean;
+  wholeReport: boolean;
+  readReport: ReadReport | undefined;
+  draft: string | undefined;
+  unsaved: Unsaved | undefined;
+  pointedAt: boolean;
 };
 
 export function readRowValues(): RowValues {
@@ -31,18 +41,16 @@ export function readRowValues(): RowValues {
   };
 }
 
-const Values = createContext<RowValues>({
-  copied: null,
-  folded: {},
-  wholeReports: {},
-  readReports: {},
-  drafts: {},
-  unsaved: {},
-  pointedAt: null,
-});
-
-export const RowValuesProvider = Values.Provider;
-
-export function useRowValues(): RowValues {
-  return useContext(Values);
+/* `key` is that of the row. */
+export function ownValues(values: RowValues, key: string): OwnValues {
+  const { copied } = values;
+  return {
+    copied: copied?.row === key ? copied.key : null,
+    folded: !!values.folded[key],
+    wholeReport: !!values.wholeReports[key],
+    readReport: values.readReports[key],
+    draft: values.drafts[key],
+    unsaved: values.unsaved[key],
+    pointedAt: values.pointedAt === key,
+  };
 }

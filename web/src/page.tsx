@@ -48,6 +48,7 @@ import type {
   ControlParts,
   ShownViews,
 } from "./rules/page-layout.ts";
+import { takeOver } from "./rules/unchanged.ts";
 import * as StartForm from "./start-form.ts";
 import type { StartRequest } from "./start-form.ts";
 import * as BoardStore from "./stores/board.ts";
@@ -263,7 +264,7 @@ function draw(change: Partial<PageProps>): void {
 function renderPage(): void {
   const wrap = document.querySelector(".wrap");
   if (!wrap) throw new Error("index.html has no .wrap to mount the page in");
-  drawn = { ...drawn, rowValues: readRowValues() };
+  drawn = { ...drawn, rowValues: takeOver(drawn.rowValues, readRowValues()) };
   render(<Page {...drawn} />, wrap);
 }
 

@@ -18,8 +18,9 @@ export const drafts = signal<Record<string, string>>({});
 /* The items whose answer is being changed. */
 export const editing = signal<Record<string, true>>({});
 
-/* The copy control used last, while it reads "Copied". It is known by its identity. */
-export const copied = signal<{ sid: string; key: string } | null>(null);
+/* The copy control used last, by the key of its row and its own, while it reads "Copied". It is known
+   by its identity. */
+export const copied = signal<{ row: string; key: string } | null>(null);
 
 /* The advice to copy an answer, see dropCopyAdvice(). */
 export const copyAdvice = signal<{ of: ItemRef; text: string } | null>(null);

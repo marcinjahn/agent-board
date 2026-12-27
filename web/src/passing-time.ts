@@ -10,8 +10,15 @@ const EVERY_MS = 30000;
 
 export function followTime(): void {
   setInterval(() => {
-    if (!document.hidden) keepPlace(drawTimeLabels);
-    if (BoardStore.phase.value === "ready" && sessionStatesChanged()) requestRedraw();
+    drawTimes();
+    if (BoardStore.phase.value === "ready" && sessionStatesChanged())
+      requestRedraw();
     readAddresses();
   }, EVERY_MS);
+  /* No other draw brings the times of rows that stay as they are up to date. */
+  document.addEventListener("visibilitychange", drawTimes);
+}
+
+function drawTimes(): void {
+  if (!document.hidden) keepPlace(drawTimeLabels);
 }

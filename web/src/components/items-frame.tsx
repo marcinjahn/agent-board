@@ -23,6 +23,7 @@ import {
 } from "../folds.ts";
 import { sessionOf } from "../sessions.ts";
 import * as SelectionStore from "../stores/selection.ts";
+import { DrawnOnChange, RowDrawnOnChange } from "./drawn-on-change.ts";
 import { GroupHeader } from "./group-header.tsx";
 import {
   DoneRow,
@@ -31,7 +32,10 @@ import {
   QueueRow,
   WaitingRow,
 } from "./item-rows.tsx";
+import type { RowOf } from "./item-rows.tsx";
 import { ReadReportRow, UnreadReportRow } from "./report-rows.tsx";
+import { ownValues } from "./row-values.ts";
+import type { RowValues } from "./row-values.ts";
 import { SectionHeader } from "./section-header.tsx";
 import { ViewFrame } from "./view-frame.tsx";
 
@@ -41,66 +45,60 @@ export function searchInput(): HTMLInputElement | null {
   return searchField.current;
 }
 
-export function ItemsFrame({ lists }: { lists: ListsSnapshot }) {
-  const { sid, items, search, query } = lists;
-  return (
-    <ViewFrame
-      frameKey="items"
-      head={items.head}
-      onFold={changeItemsFold}
-      needsUser
-      tools={<Search hidden={!search.shown} query={query} />}
-      empty={items.empty}
-    >
-      {items.groups.map((group) => (
-        <OpenGroupOf
-          key={group.key}
-          sid={sid}
-          group={group}
-          searching={!!query.trim()}
-        />
-      ))}
-    </ViewFrame>
-  );
+type ItemsProps = Pick<ListsSnapshot, "sid" | "items" | "search" | "query"> & {
+  values: RowValues;
+};
+
+export class ItemsFrame extends DrawnOnChange<ItemsProps> {
+  override render({ sid, items, search, query, values }: ItemsProps) {
+    return (
+      <ViewFrame
+        frameKey="items"
+        head={items.head}
+        onFold={changeItemsFold}
+        needsUser
+        tools={<Search hidden={!search.shown} query={query} />}
+        empty={items.empty}
+      >
+        {items.groups.map((group) => (
+          <OpenGroupOf
+            key={group.key}
+            sid={sid}
+            group={group}
+            searching={!!query.trim()}
+            values={values}
+          />
+        ))}
+      </ViewFrame>
+    );
+  }
 }
+
+type ReportsProps = {
+  sid: string;
+  reports: ReportsFrame;
+  searching: boolean;
+  values: RowValues;
+  timeLabels: number;
+};
 
 /* The reports that the user has not read. */
-export function ReportsPart({
-  lists,
-  reports,
-}: {
-  lists: ListsSnapshot;
-  reports: ReportsFrame;
-}) {
-  const { head, group } = reports;
-  return (
-    <ViewFrame
-      frameKey={REPORTS}
-      head={head}
-      onFold={changeReportsFold}
-      empty={null}
-    >
-      <ul class="list track reports" aria-labelledby={REPORTS + "/title"}>
-        <Rows sid={lists.sid} group={group} searching={!!lists.query.trim()} />
-      </ul>
-    </ViewFrame>
-  );
-}
-
-/* What is finished, each group of it a section of its own below the views. */
-export function FinishedGroups({ lists }: { lists: ListsSnapshot }) {
-  return (
-    <>
-      {lists.finished.map((group) => (
-        <FinishedGroupOf
-          key={group.key}
-          sid={lists.sid}
-          group={group}
-          searching={!!lists.query.trim()}
-        />
-      ))}
-    </>
-  );
+export class ReportsPart extends DrawnOnChange<ReportsProps> {
+  override render({ reports, ...props }: ReportsProps) {
+    const { head, group } = reports;
+    return (
+      <ViewFrame
+        frameKey={REPORTS}
+        head={head}
+        onFold={changeReportsFold}
+        empty={null}
+      >
+        <ul class="list track reports" aria-labelledby={REPORTS + "/title"}>
+          <Rows {...props} group={group} />
+        </ul>
+      </ViewFrame>
+    );
+  }
 }
 
 /* It stays in the page while it is hidden, so that a key can bring it and give it the focus. */
@@ -135,59 +133,71 @@ function Search({ hidden, query }: { hidden: boolean; query: string }) {
   );
 }
 
-type GroupProps = { sid: string; group: ItemGroup; searching: boolean };
+type GroupProps = {
+  sid: string;
+  group: ItemGroup;
+  searching: boolean;
+  values: RowValues;
+  /** Of a group whose rows may show how long ago something was. */
+  timeLabels?: number;
+};
 
-function OpenGroupOf(props: GroupProps) {
-  switch (props.group.key) {
-    case "queue":
-      return (
-        <OpenGroup {...props} id="h-queue" label="Needs you" list="queue" />
-      );
-    case "prs":
-      return (
-        <OpenGroup
-          {...props}
-          id="h-prs"
-          label="Pull requests, in merge order"
-          list="track"
-        />
-      );
-    case "waiting":
-      return (
-        <OpenGroup
-          {...props}
-          id="h-wait"
-          label="Waiting on others"
-          list="track"
-        />
-      );
-    default:
-      return null;
+class OpenGroupOf extends DrawnOnChange<GroupProps> {
+  override render(props: GroupProps) {
+    switch (props.group.key) {
+      case "queue":
+        return (
+          <OpenGroup {...props} id="h-queue" label="Needs you" list="queue" />
+        );
+      case "prs":
+        return (
+          <OpenGroup
+            {...props}
+            id="h-prs"
+            label="Pull requests, in merge order"
+            list="track"
+          />
+        );
+      case "waiting":
+        return (
+          <OpenGroup
+            {...props}
+            id="h-wait"
+            label="Waiting on others"
+            list="track"
+          />
+        );
+      default:
+        return null;
+    }
   }
 }
 
-function FinishedGroupOf(props: GroupProps) {
-  switch (props.group.key) {
-    case "prs-finished":
-      return (
-        <FinishedGroup
-          {...props}
-          toggleId="finished-prs-toggle"
-          label="Closed pull requests"
-          kept={SelectionStore.finishedPrsOpen}
-        />
-      );
-    case "done":
-      return (
-        <FinishedGroup
-          {...props}
-          toggleId="done-toggle"
-          label="Finished items"
-          kept={SelectionStore.doneOpen}
-        />
-      );
-    default:
-      return null;
+/* What is finished, each group of it a section of its own below the views. */
+export class FinishedGroupOf extends DrawnOnChange<GroupProps> {
+  override render(props: GroupProps) {
+    switch (props.group.key) {
+      case "prs-finished":
+        return (
+          <FinishedGroup
+            {...props}
+            toggleId="finished-prs-toggle"
+            label="Closed pull requests"
+            kept={SelectionStore.finishedPrsOpen}
+          />
+        );
+      case "done":
+        return (
+          <FinishedGroup
+            {...props}
+            toggleId="done-toggle"
+            label="Finished items"
+            kept={SelectionStore.doneOpen}
+          />
+        );
+      default:
+        return null;
+    }
   }
 }
 
@@ -218,13 +228,14 @@ function FinishedGroup({
   kept,
   ...props
 }: GroupProps & { toggleId: string; label: string; kept: Signal<boolean> }) {
-  const { sid, group } = props;
+  const { sid, group, searching } = props;
   const details = useRef<HTMLDetailsElement>(null);
-  /* The browser may open it as well, so the state of a redraw is written once per redraw and not at
-     every draw: another draw may come before the `toggle` event that tells of it. */
+  /* The browser may open it as well, so its state is written only where a redraw changed the group and
+     not at every draw: another draw may come before the `toggle` event that tells of it. What is
+     opened or closed during a search is not remembered, so the end of one writes it again. */
   useLayoutEffect(() => {
     if (details.current) details.current.open = group.open;
-  }, [group]);
+  }, [group, searching]);
   function toggled(open: boolean): void {
     if (!SelectionStore.query.value.trim() && SelectionStore.sid.value === sid)
       rememberFinished(kept, open);
@@ -268,7 +279,11 @@ function FinishedGroup({
   );
 }
 
-function Rows({ sid, group, searching }: GroupProps) {
+/* The groups whose rows show how long ago something was. */
+const TIMED: GroupKey[] = ["reports", "done"];
+
+function Rows({ sid, group, searching, values, timeLabels }: GroupProps) {
+  const timed = TIMED.includes(group.key);
   return (
     <>
       {group.rows.map((entry) => (
@@ -277,40 +292,42 @@ function Rows({ sid, group, searching }: GroupProps) {
           sid={sid}
           group={group.key}
           entry={entry}
+          values={ownValues(values, entry.key)}
           searching={searching}
+          timeLabels={timed ? timeLabels : undefined}
         />
       ))}
     </>
   );
 }
 
-function ItemRow({
-  group,
-  entry,
-  ...props
-}: {
-  sid: string;
+type ItemRowProps = RowOf<ItemEntry> & {
   group: GroupKey;
-  entry: ItemEntry;
-  searching: boolean;
-}) {
-  if (!isStored(entry)) return <MirroredRow {...props} entry={entry} />;
-  switch (group) {
-    case "queue":
-      return <QueueRow {...props} entry={entry} />;
-    case "prs":
-    case "prs-finished":
-      return <PullRequestRow {...props} entry={entry} />;
-    case "waiting":
-      return <WaitingRow {...props} entry={entry} />;
-    case "reports":
-      return <UnreadReportRow {...props} entry={entry} />;
-    case "done":
-      return entry.item.kind === "report" ? (
-        <ReadReportRow {...props} entry={entry} />
-      ) : (
-        <DoneRow {...props} entry={entry} />
-      );
+  timeLabels: number | undefined;
+};
+
+/* All that a row is drawn from is among its props, or it would be left as it was. */
+class ItemRow extends RowDrawnOnChange<ItemRowProps> {
+  override render({ sid, group, entry, values, searching }: ItemRowProps) {
+    const props = { sid, values, searching };
+    if (!isStored(entry)) return <MirroredRow {...props} entry={entry} />;
+    switch (group) {
+      case "queue":
+        return <QueueRow {...props} entry={entry} />;
+      case "prs":
+      case "prs-finished":
+        return <PullRequestRow {...props} entry={entry} />;
+      case "waiting":
+        return <WaitingRow {...props} entry={entry} />;
+      case "reports":
+        return <UnreadReportRow {...props} entry={entry} />;
+      case "done":
+        return entry.item.kind === "report" ? (
+          <ReadReportRow {...props} entry={entry} />
+        ) : (
+          <DoneRow {...props} entry={entry} />
+        );
+    }
   }
 }
 
