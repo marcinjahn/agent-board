@@ -25,7 +25,7 @@
     --leading: 22px;
     --leading-small: 18px;
     --leading-title: 28px;
-    --terminal-font: var(--font-mono), "Symbols Nerd Font Mono";
+    --terminal-font: var(--font-mono), "Symbols Nerd Font Mono", "Symbols Nerd Font 2 Mono";
     --term-size: 13px;
     --term-leading: 18px;
     --radius: 0;

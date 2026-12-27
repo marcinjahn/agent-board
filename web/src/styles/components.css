@@ -2148,8 +2148,8 @@
   #control-hint {
     max-width: none;
     padding: var(--space-3) var(--space-4);
-    border-block: 1px solid var(--line-strong);
     background: var(--bg);
+    box-shadow: var(--shadow-1);
   }
 
   .control,
@@ -2219,8 +2219,8 @@
     align-items: center;
     gap: var(--space-3);
     padding: var(--space-2) 0;
-    border-left: 1px solid var(--line-strong);
     background: var(--bg-head);
+    box-shadow: var(--shadow-1);
   }
 
   .terminal-rail > .btn {
@@ -2321,7 +2321,7 @@
   .key-row .btn {
     min-width: 0;
     min-height: 44px;
-    padding: 0;
+    padding: 0 var(--space-1);
     color: var(--ink-2);
     line-height: 16px;
     white-space: normal;
@@ -2429,6 +2429,7 @@
     border: 0;
     border-left: 1px solid var(--line-strong);
     background: none;
+    box-shadow: none;
   }
 
   .visually-hidden {

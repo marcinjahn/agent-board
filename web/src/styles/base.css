@@ -1,16 +1,26 @@
 @layer base {
-  /* The Nerd Fonts symbols, last in the terminal's font stack for the icons that status lines and
-     prompts draw in the private use areas. The range keeps letters and ordinary symbols in the
-     device's own monospace font, and the file is only fetched once such a glyph is on screen. Its
-     glyphs are one em wide, so they are scaled to the 0.6 em of a monospace cell: the terminal
-     measures a glyph once, before this font may have arrived, and a wider one would push the text
-     after it out of its cells. */
+  /* The Nerd Fonts symbols, after the letters in the terminal's font stack, for the icons that
+     status lines and prompts draw in the private use areas. The range keeps letters and ordinary
+     symbols in the device's own monospace font, and the file is only fetched once such a glyph is
+     on screen. Its glyphs are one em wide, so they are scaled to the 0.6 em of a monospace cell: the
+     terminal measures a glyph once, before this font may have arrived, and a wider one would push
+     the text after it out of its cells. */
   @font-face {
     font-family: "Symbols Nerd Font Mono";
     src: url("/symbols.ttf") format("truetype");
     font-display: swap;
     size-adjust: 60%;
     unicode-range: U+E000-F8FF, U+F0000-FFFFD, U+23FB-23FE, U+2B58;
+  }
+
+  /* The icons that Nerd Fonts 2 had where version 3, the font above, has none. Its licences are in
+     symbols-v2-licences.txt. */
+  @font-face {
+    font-family: "Symbols Nerd Font 2 Mono";
+    src: url("/symbols-v2.ttf") format("truetype");
+    font-display: swap;
+    size-adjust: 60%;
+    unicode-range: U+F534-F8FF;
   }
 
   /* Rules that set `display` would otherwise show what the page hides. */

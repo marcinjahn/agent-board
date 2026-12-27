@@ -15,8 +15,8 @@ struct PageBuild;
 /// Served at `/` only, never under its name.
 const PAGE: &str = "index.html";
 
-/// Too large to fetch at every load, and without a hash in its name.
-const SYMBOLS_FONT: &str = "symbols.ttf";
+/// Too large to fetch at every load, and without a hash in their names.
+const SYMBOLS_FONTS: [&str; 2] = ["symbols.ttf", "symbols-v2.ttf"];
 
 /// The directory of the files that have a hash of their content in their names.
 const HASHED: &str = "assets/";
@@ -93,6 +93,7 @@ fn content_type(name: &str) -> Option<&'static str> {
         "ico" => "image/x-icon",
         "png" => "image/png",
         "ttf" => "font/ttf",
+        "txt" => "text/plain; charset=utf-8",
         "webmanifest" => "application/manifest+json",
         _ => return None,
     })
@@ -101,7 +102,7 @@ fn content_type(name: &str) -> Option<&'static str> {
 fn caching(name: &str) -> Caching {
     if name.starts_with(HASHED) {
         Caching::Forever
-    } else if name == SYMBOLS_FONT {
+    } else if SYMBOLS_FONTS.contains(&name) {
         Caching::Revalidated
     } else {
         Caching::Never

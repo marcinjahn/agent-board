@@ -181,8 +181,8 @@
   .wrap:not([data-arrangement="phone"]) .control-bar {
     box-sizing: border-box;
     min-height: var(--bar);
-    padding: var(--space-2) var(--space-2) var(--space-2) var(--space-3);
-    border-bottom: 1px solid var(--line-strong);
+    /* The last pixel is part of the height the terminal's rows are reckoned with. */
+    padding: var(--space-2) var(--space-2) calc(var(--space-2) + 1px) var(--space-3);
     background: var(--bg-head);
   }
 

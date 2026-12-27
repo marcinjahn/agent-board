@@ -58,6 +58,13 @@ async fn the_addresses_that_never_change_are_served_with_their_types_and_caching
             NO_STORE,
         ),
         ("/symbols.ttf", "symbols.ttf", "font/ttf", NO_CACHE),
+        ("/symbols-v2.ttf", "symbols-v2.ttf", "font/ttf", NO_CACHE),
+        (
+            "/symbols-v2-licences.txt",
+            "symbols-v2-licences.txt",
+            "text/plain; charset=utf-8",
+            NO_STORE,
+        ),
         (
             "/deploy-hub.user.js",
             "deploy-hub.user.js",
@@ -106,12 +113,13 @@ async fn every_file_of_the_page_build_is_served_under_its_name() {
             "ico" => "image/x-icon",
             "png" => "image/png",
             "ttf" => "font/ttf",
+            "txt" => "text/plain; charset=utf-8",
             "webmanifest" => "application/manifest+json",
             other => panic!("{name}: no content type is expected for {other}"),
         };
         let caching = if name.starts_with("assets/") {
             FOREVER
-        } else if name == "symbols.ttf" {
+        } else if ["symbols.ttf", "symbols-v2.ttf"].contains(&name.as_str()) {
             NO_CACHE
         } else {
             NO_STORE
