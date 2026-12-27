@@ -793,7 +793,7 @@ An image you pasted without sending it stays a draft, and a later answer goes ou
 
 **What you typed outlives its page.** When a page is closed or its connection dies, the board still
 types all the input it had received from it, and an answer that waits for the page is typed only
-after that. It gives up after 30 seconds, or earlier once the session has taken nothing for 10
+after that. It gives up after 60 seconds, or earlier once the session has taken nothing for 10
 seconds; what is left then is dropped, and the server's log says how much, never what. Stopping the
 board server, or revoking the page's device, cuts the wait to 1 second. A backlog too large for
 these limits and a stop of the server can therefore still lose input of that page, and an answer is
@@ -1575,7 +1575,7 @@ that lost its network or a laptop that went to sleep, is noticed too: the board 
 every 2 seconds and ends a connection it has heard nothing from for 6 seconds, so the desktop
 terminal has the size back about 10 seconds after the connection died. While input of the page is still
 being typed (see [Answers from the page](#answers-from-the-page)), the 5 seconds begin only after it,
-so the size can come back up to 30 seconds later than that. The page does not have to do
+so the size can come back up to 60 seconds later than that. The page does not have to do
 anything for this, and a page that is only slow is kept as long as it answers. With no desktop terminal attached, the size stays as it
 is when the page leaves. Typing a key in a desktop terminal takes the size back, as does clicking
 into its window while the program has focus reporting on.

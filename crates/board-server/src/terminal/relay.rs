@@ -65,7 +65,7 @@ const CLOSE_TIMEOUT: Duration = Duration::from_secs(1);
 const HOST_CLOSE_TIMEOUT: Duration = Duration::from_secs(1);
 /// How long the session host may take for the input of a page that went or fell behind, whatever its
 /// progress. A page that comes back waits for the old connection for as long at most.
-const FINISH_LIMIT: Duration = Duration::from_secs(30);
+const FINISH_LIMIT: Duration = Duration::from_secs(60);
 /// How long the session host may show no progress with the input of a page that went or fell behind.
 const STALL_LIMIT: Duration = Duration::from_secs(10);
 /// After how many inputs and messages the session host is asked to confirm them, which shows its
