@@ -11,6 +11,7 @@ import { followAddress, openTappedNotice, poll, startPolling } from "./board-rea
 import { rescaleTerminalSoon } from "./control-view.ts";
 import { followCursor } from "./cursor.ts";
 import { readStoredFolds } from "./folds.ts";
+import { followHiding } from "./hidden-scheme.ts";
 import {
   finePointer,
   followStoredWidth,
@@ -63,6 +64,7 @@ followTerminalPointer();
 window.addEventListener("resize", updateLayout);
 finePointer.addEventListener("change", updateLayout);
 followColours();
+followHiding();
 if (document.fonts) {
   document.fonts.ready.then(updateLayout);
   document.fonts.addEventListener("loadingdone", updateLayout);

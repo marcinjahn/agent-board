@@ -54,6 +54,18 @@ test("the page has one script and one stylesheet, with a hash in their names", (
   );
 });
 
+test("the colour schemes are told before the stylesheet is asked for", () => {
+  const schemes = tags("meta").find(
+    (tag) => attribute(tag, "name") === "color-scheme",
+  );
+  const stylesheet = tags("link").find(
+    (tag) => attribute(tag, "rel") === "stylesheet",
+  );
+
+  assert.ok(schemes && stylesheet);
+  assert.ok(HTML.indexOf(schemes) < HTML.indexOf(stylesheet));
+});
+
 test("the public files are in the build unchanged, and nothing else is", () => {
   const files = fs.readdirSync(PUBLIC);
   for (const file of files) {

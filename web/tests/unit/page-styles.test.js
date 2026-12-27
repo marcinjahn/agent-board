@@ -6,15 +6,12 @@ import path from "node:path";
 import { test } from "vitest";
 
 import { SCRIPTS, STYLES as STYLE_FILES } from "./page-files.js";
+import { declarations, ruleOf, withoutComments } from "./style-rules.js";
 
 const TOKENS = "tokens.css";
 
 function read(file) {
   return fs.readFileSync(file, "utf8");
-}
-
-function withoutComments(text) {
-  return text.replace(/\/\*[^]*?\*\//g, "");
 }
 
 const STYLES = fs.readdirSync(STYLE_FILES).map((file) => ({
@@ -23,13 +20,6 @@ const STYLES = fs.readdirSync(STYLE_FILES).map((file) => ({
 }));
 
 const SCRIPT = SCRIPTS.map(read).join("\n");
-
-/* Every `property: value` of a style sheet. */
-function declarations(text) {
-  return [
-    ...text.matchAll(/(?<=[{;]\s*)([a-z0-9-]+)\s*:\s*([^;{}]+)(?=[;}])/g),
-  ].map(([, property, value]) => ({ property, value: value.trim() }));
-}
 
 function names(text, pattern) {
   return [...text.matchAll(pattern)].map(([, name]) => name);
@@ -75,13 +65,8 @@ test("every custom property that is read is defined", () => {
 
 test("the chosen dark theme has the values of the system's dark theme", () => {
   const tokens = STYLES.find(({ file }) => file === TOKENS).text;
-  const block = (selector) => {
-    const start = tokens.indexOf(`${selector} {`);
-    assert.ok(start >= 0, `${TOKENS} has no rule ${selector}`);
-    return declarations(tokens.slice(start, tokens.indexOf("}", start) + 1));
-  };
   assert.deepStrictEqual(
-    block(':root[data-theme="dark"]'),
-    block(':root:not([data-theme="light"])'),
+    ruleOf(tokens, ':root[data-theme="dark"]'),
+    ruleOf(tokens, ':root:not([data-theme="light"])'),
   );
 });
