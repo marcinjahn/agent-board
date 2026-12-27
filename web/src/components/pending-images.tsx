@@ -5,7 +5,11 @@ import { useLayoutEffect, useState } from "preact/hooks";
 
 import type { DrawingName } from "../drawings.ts";
 import { removePendingImage } from "../images.ts";
-import type { PendingImage, PendingState } from "../rules/image-attach.ts";
+import {
+  isUnconfirmed,
+  type PendingImage,
+  type PendingState,
+} from "../rules/image-attach.ts";
 import { keepFocus } from "./keep-focus.ts";
 import { Icon } from "./marks.tsx";
 
@@ -50,9 +54,18 @@ export function PendingImages({
   );
 }
 
-function stateWords(entry: PendingImage<File>): string {
-  if (entry.state === "failed") return "failed: " + entry.reason;
-  return entry.state === "sending" ? "being sent" : "waiting";
+/* The card's one line has room for few words; `told` is for its title and hidden text. */
+function stateWords(entry: PendingImage<File>): { shown: string; told: string } {
+  if (entry.state === "failed" && isUnconfirmed(entry.reason)) {
+    return { shown: "not confirmed", told: "not confirmed: " + entry.reason };
+  }
+  const words =
+    entry.state === "failed"
+      ? "failed: " + entry.reason
+      : entry.state === "sending"
+        ? "being sent"
+        : "waiting";
+  return { shown: words, told: words };
 }
 
 function PendingImageCard({
@@ -69,7 +82,7 @@ function PendingImageCard({
   const mark = MARKS[entry.state];
   const name = entry.image.name || "Image " + position;
   const state = stateWords(entry);
-  const described = `Image ${position}, ${state}`;
+  const described = `Image ${position}, ${state.told}`;
   return (
     <div class="pending-image" role="listitem" data-id={entry.id} data-state={entry.state}>
       <img src={source} alt="" />
@@ -81,7 +94,7 @@ function PendingImageCard({
           <span class={mark.class}>
             <Icon key={mark.icon} name={mark.icon} />
           </span>
-          <span class="pending-state-words">{state}</span>
+          <span class="pending-state-words">{state.shown}</span>
         </span>
         <span class="visually-hidden">{described}</span>
       </span>

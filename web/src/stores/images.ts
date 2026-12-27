@@ -24,6 +24,9 @@ export const pendingPlacement = signal<PendingPlacement | null>(null);
 /* The open file chooser belongs to a session no longer shown. */
 export const pickerStale = signal(false);
 
+/* The sentence the image status was last given, without the refusals it shows with it. */
+export const statusGiven = signal<string | null>(null);
+
 /* The image status is about work that still goes on. */
 export const statusUnderWay = signal(false);
 

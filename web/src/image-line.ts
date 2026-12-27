@@ -2,7 +2,12 @@
 
 import { messageField } from "./components/message-box.tsx";
 import { inputsNow } from "./control-view.ts";
-import { holdPendingImages, showImageStatus, showPendingImages } from "./images.ts";
+import {
+  holdPendingImages,
+  replaceImageStatus,
+  showImageStatus,
+  showPendingImages,
+} from "./images.ts";
 import { resumeSend } from "./message-box.ts";
 import { drawControl } from "./page.tsx";
 import type { Refusal } from "./payloads.ts";
@@ -53,6 +58,7 @@ export function openImageLine(open: OpenTerminal): ImageAttach.ImageLine<Pending
       },
       resume: (entries, text) => resumeSend(open, entries, text),
       status: showImageStatus,
+      replaceStatus: replaceImageStatus,
       ended: (sent) => {
         ImageStore.sending.value = false;
         drawControl({ inputs: inputsNow(open) });

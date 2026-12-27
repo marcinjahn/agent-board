@@ -899,21 +899,24 @@ test("the sentences are the ones shown", function () {
     waiting: "Waiting for the session…",
     looking: "Looking for the session's prompt…",
     noPrompt:
-      "The session shows no prompt that can take an image: a menu, a question or its transcript is in front of it, or the prompt's last line is empty. Close what is open in the terminal, then send again. Nothing was sent; your message and images are kept.",
+      "The board found no prompt at the terminal's cursor that can take an image. Close what is open there, or type something if the prompt's last line is empty, then send again. Nothing was sent; your message and images are kept.",
     unsteady:
       "The session's screen kept changing for 10 seconds, so the board could not find its prompt. Send again when it is calm. Nothing was sent; your message and images are kept.",
     notConnected:
       "The terminal is not connected to the session. Send again when it shows the session. Nothing was sent; your message and images are kept.",
     noLabelInSend:
-      "The session did not take the image. It may be showing a question, a menu or its transcript. Nothing was sent; your message and images are kept. If the image's path shows in the prompt as text, delete it there. If the terminal shows [Image #N] for it after all, remove the image here before you send again.",
+      "Image not confirmed: look for [Image #N] in the terminal. The board did not see it within 10 seconds, but it may be in the session's prompt. Your message was not sent; it and your images are kept. If the label shows within a minute and nothing is typed or changed, they go out by themselves.",
     noLabel:
-      "The session did not take the image. It may be showing a question, a menu or its transcript. The image is kept at the message box. If its path shows in the prompt as text, delete it there. If the terminal shows [Image #N] for it after all, remove the image here.",
+      "Image not confirmed: look for [Image #N] in the terminal. The board did not see it within 10 seconds, but it may be in the session's prompt. The image is kept at the message box.",
     uploadTooSlow:
       "The image could not be uploaded within 90 seconds. The connection may be too slow. Nothing was sent; your message and images are kept.",
     couldNotCheckInSend:
-      "The board could not check whether the session took the image. Your message was not sent; it and your images are kept. Look at the terminal: if it shows [Image #N] for it, remove the image here before you send again.",
+      "Image not confirmed: look for [Image #N] in the terminal. The board could not check whether the session took it. Your message was not sent; it and your images are kept. If the label shows within a minute and nothing more is typed or changed, they go out by themselves.",
     couldNotCheck:
-      "The board could not check whether the session took the image. It is kept at the message box. Look at the terminal: if it shows [Image #N] for it, remove the image here.",
+      "Image not confirmed: look for [Image #N] in the terminal. The board could not check whether the session took it. It is kept at the message box; if the label is there, remove the image here.",
+    stillNotConfirmed:
+      "Image still not confirmed: look for [Image #N] in the terminal. The board stopped watching for it, so nothing goes out by itself any more. Your message was not sent; it and your images are kept.",
+    messageKept: "Your message was not sent; it is kept.",
     mayBeInPrompt:
       "This image may already be in the session's prompt: look at the terminal for [Image #N]. Nothing was sent. Send again to attach it once more, or send the text alone.",
     mayBeInPromptNoText:
@@ -934,21 +937,44 @@ test("the sentences are the ones shown", function () {
 
 test("a Send stopped after some images says how many are in the prompt", function () {
   assert.strictEqual(
-    stoppedSendSentence(2),
-    "The message was not sent. 2 images are already in the session's prompt; the others are kept here. The session did not take the next one: it may be showing a question, a menu or its transcript.",
-  );
-  assert.strictEqual(
-    stoppedSendSentence(1, "the session does not answer"),
-    "The message was not sent. 1 image is already in the session's prompt; the others are kept here. the session does not answer",
+    stoppedSendSentence(2, SENTENCES.noLabel),
+    "The message was not sent. 2 images are already in the session's prompt; the others are kept here. The next one is not confirmed: look for its [Image #N] in the terminal. The board did not see it within 10 seconds. If its label shows within a minute and nothing is typed or changed, the rest goes out by itself.",
   );
   assert.strictEqual(
     stoppedSendSentence(1, SENTENCES.couldNotCheck),
-    "The message was not sent. 1 image is already in the session's prompt; the others are kept here. The board could not check whether the session took the next one: look at the terminal for its [Image #N].",
+    "The message was not sent. 1 image is already in the session's prompt; the others are kept here. The next one is not confirmed: look for its [Image #N] in the terminal. The board could not check whether the session took it. If its label shows within a minute and nothing more is typed or changed, the rest goes out by itself.",
+  );
+  assert.strictEqual(
+    stoppedSendSentence(1, SENTENCES.stillNotConfirmed),
+    "The message was not sent. 1 image is already in the session's prompt; the others are kept here. The next one is still not confirmed: look for its [Image #N] in the terminal. The board stopped watching for it, so nothing goes out by itself any more.",
+  );
+  assert.strictEqual(
+    stoppedSendSentence(1, SENTENCES.noPrompt),
+    "The message was not sent. 1 image is already in the session's prompt; the others are kept here. The board found no prompt at the terminal's cursor for the next one.",
+  );
+  assert.strictEqual(
+    stoppedSendSentence(1, SENTENCES.unsteady),
+    "The message was not sent. 1 image is already in the session's prompt; the others are kept here. The session's screen kept changing for 10 seconds, so the board could not find its prompt for the next one.",
+  );
+  assert.strictEqual(
+    stoppedSendSentence(1, SENTENCES.notConnected),
+    "The message was not sent. 1 image is already in the session's prompt; the others are kept here. The terminal is not connected to the session.",
   );
   assert.strictEqual(
     stoppedSendSentence(2, SENTENCES.uploadTooSlow),
     "The message was not sent. 2 images are already in the session's prompt; the others are kept here. The next one could not be uploaded within 90 seconds.",
   );
+  assert.strictEqual(
+    stoppedSendSentence(1, "the session does not answer"),
+    "The message was not sent. 1 image is already in the session's prompt; the others are kept here. the session does not answer",
+  );
+});
+
+test("no sentence names what the session might be showing", function () {
+  const reasons = Object.values(SENTENCES);
+  for (const sentence of [...reasons, ...reasons.map((reason) => stoppedSendSentence(1, reason))]) {
+    assert.doesNotMatch(sentence, /question|menu|transcript/i);
+  }
 });
 
 /* A prompt that holds `text` in a terminal wide enough for it. */
@@ -1087,6 +1113,9 @@ function newWorld(): World {
     status: function (sentence, underWay) {
       record("status: " + sentence);
       world.statuses.push([sentence, !!underWay]);
+    },
+    replaceStatus: function (said, sentence) {
+      if (world.statuses.at(-1)?.[0] === said) page.status(sentence);
     },
     ended: (sent) => record(sent ? "sent" : "not sent"),
     idle: () => record("idle"),
@@ -2341,7 +2370,7 @@ lineTest("a Send with text only behind an image that gets no label", function (w
     "upload a",
     WAITING,
     "paste a",
-    ...stopped("a", SENTENCES.noLabel, SENTENCES.noLabelInSend),
+    ...stopped("a", SENTENCES.noLabel, SENTENCES.noLabel + " " + SENTENCES.messageKept),
     "not sent",
     "idle",
   ]);
@@ -2818,6 +2847,8 @@ for (const readiness of UNREADABLE) {
       "not sent",
       "idle",
     ]);
+    clock.advance(60000);
+    assert.deepStrictEqual(world.take(), [status(SENTENCES.stillNotConfirmed)]);
     assert.strictEqual(clock.pending(), 0);
   });
 }
@@ -2893,9 +2924,9 @@ const REST_OF_SEND = [
   ...DONE,
 ];
 
-lineTest("a late label finishes its Send, however late", function (world, line, clock) {
+lineTest("a label within a minute of the stop finishes its Send", function (world, line, clock) {
   missInSend(world);
-  clock.advance(3600000);
+  clock.advance(59999);
   world.showLabel();
   assert.deepStrictEqual(world.take(), [WAITING, "taken a"]);
   assert.strictEqual(line.isSending(), true);
@@ -2962,12 +2993,77 @@ for (const [name, change] of [
   });
 }
 
-lineTest("after a key a late label is looked for until 60 seconds after the stop", function (world, line, clock) {
+for (const [name, change] of [
+  ["nothing typed", () => {}],
+  ["a key typed", (world) => world.line.wrote()],
+  ["a screen that cannot be read", (world) => world.ready("wait")],
+] satisfies [string, (world: World) => unknown][]) {
+  lineTest("a minute after the stop nothing goes out any more, " + name, function (world, line, clock) {
+    missInSend(world);
+    change(world);
+    clock.advance(59999);
+    assert.deepStrictEqual(world.take(), []);
+    clock.advance(1);
+    assert.deepStrictEqual(world.take(), [status(SENTENCES.stillNotConfirmed)]);
+    assert.strictEqual(clock.pending(), 0);
+    world.readiness = "ready";
+    world.showLabel();
+    clock.advance(60000);
+    assert.deepStrictEqual(world.take(), []);
+  });
+}
+
+lineTest("a page that slept past the minute sends nothing", function (world, line, clock) {
   missInSend(world);
-  line.wrote();
+  world.screen = promptScreen("[Image #1]");
+  clock.sleep(600000);
+  assert.deepStrictEqual(world.take(), [status(SENTENCES.stillNotConfirmed)]);
+  line.changed();
+  clock.advance(60000);
+  assert.deepStrictEqual(world.take(), []);
+});
+
+lineTest("the end of the minute says how many images are in the prompt", function (world, line, clock) {
+  world.send([A, B], "look");
+  clock.advance(TO_PASTE + 40 + 500);
+  world.labelAfter = null;
+  clock.advance(TO_PASTE + 10000);
+  world.take();
+  clock.advance(60000);
+  assert.deepStrictEqual(world.take(), [
+    status(stoppedSendSentence(1, SENTENCES.stillNotConfirmed)),
+  ]);
+});
+
+lineTest("the minute ends while another image uploads", function (world, line, clock) {
+  missInSend(world);
+  world.uploads = [];
+  line.pasteImages([C]);
+  clock.advance(100);
+  assert.deepStrictEqual(world.take(), [UPLOADING, "upload c"]);
   clock.advance(60000);
   world.showLabel();
+  assert.deepStrictEqual(world.take(), []);
+  clock.advance(29999);
+  assert.deepStrictEqual(world.take(), []);
+  clock.advance(1);
+  assert.deepStrictEqual(world.cancelled, ["c"]);
+  assert.deepStrictEqual(world.take(), [...stopped("c", SENTENCES.uploadTooSlow), "idle"]);
+});
+
+lineTest("the end of the minute leaves a newer notice alone", function (world, line, clock) {
+  missInSend(world);
+  line.page.status("a newer notice");
+  world.take();
   clock.advance(60000);
+  assert.deepStrictEqual(world.take(), []);
+});
+
+lineTest("the minute of an image pasted alone ends without a word", function (world, line, clock) {
+  missOne(world);
+  clock.advance(60000);
+  assert.strictEqual(clock.pending(), 0);
+  world.showLabel();
   assert.deepStrictEqual(world.take(), []);
 });
 
@@ -3061,8 +3157,16 @@ test("images kept for another reason are not warned of", function () {
   const pending = new PendingImages<string>();
   pending.add(["a"]);
   assert.strictEqual(pending.warnBeforeSend(), false);
-  pending.keep(pending.list(), SENTENCES.noLabel);
+  pending.keep(pending.list(), SENTENCES.uploadTooSlow);
   assert.strictEqual(pending.warnBeforeSend(), false);
+});
+
+test("an image whose label did not show is warned of", function () {
+  const pending = new PendingImages<string>();
+  pending.add(["a"]);
+  pending.keep(pending.list(), SENTENCES.noLabel);
+  assert.strictEqual(pending.list()[0].mayBeInPrompt, true);
+  assert.strictEqual(pending.warnBeforeSend(), true);
 });
 
 test("images put back are still warned of", function () {

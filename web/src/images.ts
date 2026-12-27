@@ -33,6 +33,7 @@ export function showImageStatus(given: string | null, underWay = false): void {
     ? (given ?? "")
     : [...(given ? [given] : []), ...ImageStore.imageRefusals.value].join(" · ");
   const appears = !drawnControl().status.sentence !== !sentence;
+  ImageStore.statusGiven.value = given;
   ImageStore.statusUnderWay.value = !!sentence && underWay;
   drawControl({
     status: { sentence, underWay: ImageStore.statusUnderWay.value, offersTextAlone },
@@ -41,6 +42,11 @@ export function showImageStatus(given: string | null, underWay = false): void {
   fitImageStatus();
   /* In the flow, a line that comes or goes changes the terminal's room. */
   if (appears && LayoutStore.shortUpright.value) rescaleTerminalSoon();
+}
+
+/* Shows `sentence` in place of `said`, unless the status line was given something else since. */
+export function replaceImageStatus(said: string, sentence: string): void {
+  if (ImageStore.statusGiven.value === said) showImageStatus(sentence);
 }
 
 /* Keeps the status line within what is seen above its lower edge. A text that does not fit

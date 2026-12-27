@@ -82,6 +82,7 @@ type LinePage<I> = {
   kept: (images: I[], reason: string) => void;
   resume?: (images: I[], text: string) => boolean;
   status: (sentence: string | null, underWay?: boolean) => void;
+  replaceStatus: (said: string, sentence: string) => void;
   ended: (sent: boolean) => void;
   idle: () => void;
 };
@@ -135,6 +136,7 @@ type MissedImage<I> = {
   steps: LineStep<I>[];
   wrote: boolean;
   end: number;
+  said: string;
 };
 
 /* A label as it ends the prompt text, which holds no blanks. */
@@ -185,14 +187,28 @@ var REPORT =
 /* The emulator's mouse reports in SGR form: scrolling and clicking are no input to the prompt. */
 var MOUSE_REPORTS = /^(?:\x1b\[<\d+;\d+;\d+[Mm])+$/;
 
+var LABEL_LIMIT_WORDS =
+  LABEL_LIMIT_MS === 60000 ? "a minute" : LABEL_LIMIT_MS / 1000 + " seconds";
+var LOOK_FOR_LABEL = "look for [Image #N] in the terminal. ";
+var NOT_SEEN = "The board did not see it within " + LABEL_WAIT_MS / 1000 + " seconds";
+var NO_LABEL =
+  "Image not confirmed: " +
+  LOOK_FOR_LABEL +
+  NOT_SEEN +
+  ", but it may be in the session's prompt. ";
+var COULD_NOT_CHECK =
+  "Image not confirmed: " +
+  LOOK_FOR_LABEL +
+  "The board could not check whether the session took it. ";
+
 var SENTENCES = {
   uploading: "Uploading image\u2026",
   waiting: "Waiting for the session\u2026",
   looking: "Looking for the session's prompt\u2026",
   noPrompt:
-    "The session shows no prompt that can take an image: a menu, a question or its transcript " +
-    "is in front of it, or the prompt's last line is empty. Close what is open in the " +
-    "terminal, then send again. Nothing was sent; your message and images are kept.",
+    "The board found no prompt at the terminal's cursor that can take an image. Close what is " +
+    "open there, or type something if the prompt's last line is empty, then send again. " +
+    "Nothing was sent; your message and images are kept.",
   unsteady:
     "The session's screen kept changing for " +
     READY_WAIT_MS / 1000 +
@@ -202,26 +218,29 @@ var SENTENCES = {
     "The terminal is not connected to the session. Send again when it shows the session. " +
     "Nothing was sent; your message and images are kept.",
   noLabelInSend:
-    "The session did not take the image. It may be showing a question, a menu or its " +
-    "transcript. Nothing was sent; your message and images are kept. If the image's path shows " +
-    "in the prompt as text, delete it there. If the terminal shows [Image #N] for it after " +
-    "all, remove the image here before you send again.",
-  noLabel:
-    "The session did not take the image. It may be showing a question, a menu or its " +
-    "transcript. The image is kept at the message box. If its path shows in the prompt as " +
-    "text, delete it there. If the terminal shows [Image #N] for it after all, remove the " +
-    "image here.",
+    NO_LABEL +
+    "Your message was not sent; it and your images are kept. If the label shows within " +
+    LABEL_LIMIT_WORDS +
+    " and nothing is typed or changed, they go out by themselves.",
+  noLabel: NO_LABEL + "The image is kept at the message box.",
   uploadTooSlow:
     "The image could not be uploaded within " +
     UPLOAD_LIMIT_MS / 1000 +
     " seconds. The connection may be too slow. Nothing was sent; your message and images are kept.",
   couldNotCheckInSend:
-    "The board could not check whether the session took the image. Your message was not sent; it " +
-    "and your images are kept. Look at the terminal: if it shows [Image #N] for it, remove the " +
-    "image here before you send again.",
+    COULD_NOT_CHECK +
+    "Your message was not sent; it and your images are kept. If the label shows within " +
+    LABEL_LIMIT_WORDS +
+    " and nothing more is typed or changed, they go out by themselves.",
   couldNotCheck:
-    "The board could not check whether the session took the image. It is kept at the message box. " +
-    "Look at the terminal: if it shows [Image #N] for it, remove the image here.",
+    COULD_NOT_CHECK +
+    "It is kept at the message box; if the label is there, remove the image here.",
+  stillNotConfirmed:
+    "Image still not confirmed: " +
+    LOOK_FOR_LABEL +
+    "The board stopped watching for it, so nothing goes out by itself any more. Your message " +
+    "was not sent; it and your images are kept.",
+  messageKept: "Your message was not sent; it is kept.",
   mayBeInPrompt:
     "This image may already be in the session's prompt: look at the terminal for [Image #N]. " +
     "Nothing was sent. Send again to attach it once more, or send the text alone.",
@@ -247,28 +266,69 @@ function uploadingSentence(position: number, total: number): string {
   return "Uploading image " + position + " of " + total + "\u2026";
 }
 
-/* Why a Send stopped after `taken` of its images were in the prompt. `reason` is couldNotCheck or
-   uploadTooSlow of SENTENCES, the server's refusal, or nothing when the session did not take the
-   next image. */
-function stoppedSendSentence(taken: number, reason?: string | null): string {
+/* Whether a failed image's `reason` leaves open that the session has it. */
+function isUnconfirmed(reason: string | null): boolean {
+  return reason === SENTENCES.noLabel || reason === SENTENCES.couldNotCheck;
+}
+
+/* Why a Send stopped after `taken` of its images were in the prompt. `reason` is one of SENTENCES
+   or the server's refusal. */
+function stoppedSendSentence(taken: number, reason: string): string {
   var there = taken === 1 ? "1 image is" : taken + " images are";
-  var why =
-    reason ||
-    "The session did not take the next one: it may be showing a question, a menu or its " +
-      "transcript.";
-  if (reason === SENTENCES.couldNotCheck) {
-    why =
-      "The board could not check whether the session took the next one: look at the terminal for " +
-      "its [Image #N].";
-  } else if (reason === SENTENCES.uploadTooSlow) {
-    why = "The next one could not be uploaded within " + UPLOAD_LIMIT_MS / 1000 + " seconds.";
-  }
   return (
     "The message was not sent. " +
     there +
     " already in the session's prompt; the others are kept here. " +
-    why
+    nextImageSentence(reason)
   );
+}
+
+/* What `reason` says of the first image a Send did not get into the prompt. */
+function nextImageSentence(reason: string): string {
+  var lookForIts = "look for its [Image #N] in the terminal. ";
+  var ifItShows = "If its label shows within " + LABEL_LIMIT_WORDS + " and nothing ";
+  var goesOut = " typed or changed, the rest goes out by itself.";
+  switch (reason) {
+    case SENTENCES.noLabel:
+      return (
+        "The next one is not confirmed: " +
+        lookForIts +
+        NOT_SEEN +
+        ". " +
+        ifItShows +
+        "is" +
+        goesOut
+      );
+    case SENTENCES.couldNotCheck:
+      return (
+        "The next one is not confirmed: " +
+        lookForIts +
+        "The board could not check whether the session took it. " +
+        ifItShows +
+        "more is" +
+        goesOut
+      );
+    case SENTENCES.stillNotConfirmed:
+      return (
+        "The next one is still not confirmed: " +
+        lookForIts +
+        "The board stopped watching for it, so nothing goes out by itself any more."
+      );
+    case SENTENCES.noPrompt:
+      return "The board found no prompt at the terminal's cursor for the next one.";
+    case SENTENCES.unsteady:
+      return (
+        "The session's screen kept changing for " +
+        READY_WAIT_MS / 1000 +
+        " seconds, so the board could not find its prompt for the next one."
+      );
+    case SENTENCES.notConnected:
+      return "The terminal is not connected to the session.";
+    case SENTENCES.uploadTooSlow:
+      return "The next one could not be uploaded within " + UPLOAD_LIMIT_MS / 1000 + " seconds.";
+    default:
+      return reason;
+  }
 }
 
 /* What a paste, or with `dropped` a drop, holds. `handed` is `{text, files: [{type}]}`. A paste
@@ -384,7 +444,7 @@ class ImageIntake<I> {
 /* The pending images of one session, in the order they were given to the page. Each is an entry
    `{id, image, state, reason, mayBeInPrompt}`: `image` is the page's own value, `state` "waiting",
    "sending" or "failed", `reason` says why it failed, and `mayBeInPrompt` marks an image of which
-   the board could not check whether the session took it, until warnBeforeSend() or a new try. */
+   the board could not confirm that the session took it, until warnBeforeSend() or a new try. */
 class PendingImages<I> {
   entries: PendingImage<I>[];
   lastId: number;
@@ -434,7 +494,7 @@ class PendingImages<I> {
       var failed = position === 0 && !!reason;
       held.state = failed ? "failed" : "waiting";
       held.reason = failed ? reason! : null;
-      if (failed && reason === SENTENCES.couldNotCheck) held.mayBeInPrompt = true;
+      if (failed && isUnconfirmed(held.reason)) held.mayBeInPrompt = true;
     }, this);
     this.entries.sort(function (a, b) {
       return a.id - b.id;
@@ -769,6 +829,8 @@ function isReport(data: string): boolean {
      that Send, which then is under way again until `ended`;
    - `status(sentence, underWay)`, or null when there is nothing more to say; `underWay` when the
      sentence is about work that goes on;
+   - `replaceStatus(said, sentence)`: shows `sentence` if `said` is still what status() was last
+     given;
    - `ended(sent)`: the Send is over;
    - `idle()`: the line has ended. */
 class ImageLine<I extends { id: number }> {
@@ -802,9 +864,10 @@ class ImageLine<I extends { id: number }> {
     /* Whether the line holds the prompt, from before it reads it for a path to paste until it
        ends. */
     this.holding = false;
-    /* The last image whose wait ended without a label, until the line's next write: `steps` are
-       those of its `send` that were not done, `wrote` says whether something else was written to the
-       terminal since, and then it is looked for only until `end`. */
+    /* The last image whose wait ended without a label, until the line's next write and at most
+       until `end`: `steps` are those of its `send` that were not done, `wrote` says whether
+       something else was written to the terminal since, which leaves that Send unfinished, and
+       `said` is what the page was told at the stop. */
     this.missed = null;
   }
 
@@ -918,21 +981,40 @@ class ImageLine<I extends { id: number }> {
     this.wakeAt(phase.due);
   }
 
-  /* Sets the line's one timer; without `due` there is none. A browser counts whole milliseconds, so
-     its timer can be a fraction of one early, and nothing else may come to look again. */
+  /* Sets the line's one timer, for `due` or the end of the missed image, whichever comes first;
+     without either there is none. A browser counts whole milliseconds, so its timer can be a
+     fraction of one early, and nothing else may come to look again. */
   wakeAt(due?: number): void {
     if (this.timer !== null) this.clock.clearTimeout(this.timer);
     this.timer = null;
-    if (due === undefined) return;
+    var at = this.missed ? Math.min(this.missed.end, due ?? Infinity) : due;
+    if (at === undefined) return;
     var self = this;
     this.timer = this.clock.setTimeout(
       function () {
         self.timer = null;
-        if (self.clock.now() < due) self.wakeAt(due);
-        else self.look();
+        if (self.clock.now() < at!) {
+          self.wakeAt(due);
+          return;
+        }
+        if (at !== due) {
+          /* Woken for the missed image: not every phase arms its own time again. */
+          self.endWatch();
+          self.wakeAt(due);
+        }
+        self.look();
       },
-      Math.max(0, due - this.clock.now()),
+      Math.max(0, at - this.clock.now()),
     );
+  }
+
+  /* Gives up the missed image once its time is over. */
+  endWatch(): void {
+    var missed = this.missed;
+    if (!missed || this.clock.now() < missed.end) return;
+    this.missed = null;
+    if (!missed.send) return;
+    this.page.replaceStatus(missed.said, stoppedSentence(missed.send, SENTENCES.stillNotConfirmed));
   }
 
   sayUnderWay(sentence: string): void {
@@ -941,9 +1023,11 @@ class ImageLine<I extends { id: number }> {
     this.page.status(sentence, true);
   }
 
-  /* Reads the screen, if it can be read, and only then judges the time: a timer of a page asleep in
-     the background fires late, with the label there. */
+  /* Reads the screen, if it can be read, and only then judges the phase's time: a timer of a page
+     asleep in the background fires late, with the label there. The end of a missed image is judged
+     first, so that a page that slept past it sends nothing. */
   look(): void {
+    this.endWatch();
     /* The page asks at every output, and finding its readiness can mean measuring its layout. */
     if (!this.phase && !this.missed) return;
     var readiness = this.page.readiness();
@@ -1106,6 +1190,7 @@ class ImageLine<I extends { id: number }> {
       }),
       wrote: false,
       end: this.clock.now() + LABEL_LIMIT_MS,
+      said: stopSentence(this.steps, reason),
     };
     this.stop(reason);
   }
@@ -1115,10 +1200,6 @@ class ImageLine<I extends { id: number }> {
   findMissedLabel(): boolean {
     var missed = this.missed;
     if (!missed) return false;
-    if (missed.wrote && this.clock.now() >= missed.end) {
-      this.missed = null;
-      return false;
-    }
     var reading = this.page.read();
     if (!labelShown(missed.before, reading)) return false;
     this.missed = null;
@@ -1233,7 +1314,7 @@ class ImageLine<I extends { id: number }> {
     });
     this.progress = null;
     if (images.length) this.page.kept(images, reason);
-    this.page.status(last ? stoppedSentence(last.send!, reason) : reason);
+    this.page.status(stopSentence(steps, reason));
     if (last) this.page.ended(false);
     this.page.idle();
   }
@@ -1261,16 +1342,21 @@ function noSteadyScreen(readiness: Readiness): string {
   return readiness === "disconnected" ? SENTENCES.notConnected : SENTENCES.unsteady;
 }
 
+/* What the status line says when the line stops for `reason` with `steps` not done. */
+function stopSentence<I>(steps: LineStep<I>[], reason: string): string {
+  var last = steps.find(function (step) {
+    return !step.image;
+  });
+  if (!last) return reason;
+  /* A Send that waits behind an image pasted on its own does not go out by itself. */
+  if (isUnconfirmed(reason) && !steps[0].send) return reason + " " + SENTENCES.messageKept;
+  return stoppedSentence(last.send!, reason);
+}
+
 /* What the status line says of a Send that stopped for `reason`. */
 function stoppedSentence(send: LineSend, reason: string): string {
   if (reason === SENTENCES.promptChanged || reason === SENTENCES.inAgentList) return reason;
-  var notTaken = [
-    SENTENCES.noLabel,
-    SENTENCES.noPrompt,
-    SENTENCES.unsteady,
-    SENTENCES.notConnected,
-  ].includes(reason);
-  if (send.taken) return stoppedSendSentence(send.taken, notTaken ? null : reason);
+  if (send.taken) return stoppedSendSentence(send.taken, reason);
   if (reason === SENTENCES.noLabel) return SENTENCES.noLabelInSend;
   return reason === SENTENCES.couldNotCheck ? SENTENCES.couldNotCheckInSend : reason;
 }
@@ -1283,6 +1369,7 @@ export {
   SENTENCES,
   uploadingSentence,
   stoppedSendSentence,
+  isUnconfirmed,
   handedOver,
   destination,
   imageType,

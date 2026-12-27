@@ -1970,10 +1970,9 @@ many are:
 
 - "Looking for the session's prompt…": a look has taken more than a second. Wait, or close what is
   open in the terminal.
-- "The session shows no prompt that can take an image: a menu, a question or its transcript is in
-  front of it, or the prompt's last line is empty. Close what is open in the terminal, then send
-  again. Nothing was sent; your message and images are kept." The screen held still and showed no
-  usable prompt.
+- "The board found no prompt at the terminal's cursor that can take an image. Close what is open
+  there, or type something if the prompt's last line is empty, then send again. Nothing was sent; your
+  message and images are kept." The screen held still and showed no usable prompt.
 - "The session's screen kept changing for 10 seconds, so the board could not find its prompt. Send
   again when it is calm. Nothing was sent; your message and images are kept." The screen never held
   still, or the terminal was still drawing or settling its size.
@@ -1985,10 +1984,12 @@ many are:
 "Send" after such a stop looks again from the start.
 
 **The page waits for the label.** It pastes the path and waits for Claude Code to show `[Image #N]`.
-The next image, or the message, follows half a second after the label. An image leaves the message box
-once its label has shown. The status line says "Uploading image 1 of 2…" while the page uploads an
-image of a "Send" ("Uploading image…" for one that goes straight into the prompt), and "Waiting for the
-session…" after that, until the label shows.
+The page reads only the prompt at the terminal's cursor, so where the label does not show there, as
+when the session's view is scrolled up, the board cannot confirm an image. The next image, or the
+message, follows half a second after the label. An image leaves the message box once its label has
+shown. The status line says "Uploading image 1 of 2…" while the page uploads an image of a "Send"
+("Uploading image…" for one that goes straight into the prompt), and "Waiting for the session…" after
+that, until the label shows.
 
 A resize (the keyboard of a phone or tablet is one), a screen sent anew or a lost connection does not
 end a "Send". The page reads on when the screen is steady again, and writes only if the prompt still
@@ -2000,25 +2001,35 @@ holds what it held. It allows:
   uploaded within 90 seconds.").
 
 If the page stops, nothing more is sent, the message stays in the box, the images not taken stay as
-pending images, and a line over the terminal's lower edge says why ("The session did not take the
-image.", or "The message was not sent." when some images of a "Send" were taken already). A refusal by
-the board stops it the same way, with the board's reason. If the prompt changes within the half second
-after a label, nothing more is sent either ("The image's label showed, then the prompt changed."). The
-line about a stop stays until you close it, or until your next paste, drop, choice of files or "Send".
+pending images, and a line over the terminal's lower edge says why. A refusal by the board stops it
+the same way, with the board's reason. If the prompt changes within the half second after a label,
+nothing more is sent either ("The image's label showed, then the prompt changed."). The line about a
+stop stays until you close it, or until your next paste, drop, choice of files or "Send".
 
-There is a third outcome: "The board could not check whether the session took the image.", when
-something was typed into the terminal during the wait and no label showed, when the screen could not be
-read long enough within the 60 seconds, or when you leave or close the Control view while a label is
-awaited. The text and the images are kept, the awaited image as failed and the ones behind it as
-waiting. The next "Send" then sends nothing and warns that the image may already be in the session's
-prompt: look at the terminal for `[Image #N]`. "Send" once more attaches the image again; "Send the
-text alone", offered when the box holds text, sends just the text and keeps the images pending.
+**An image that is not confirmed.** The session may have it all the same. The status line says "Image
+not confirmed: look for [Image #N] in the terminal.", or, when some images of a "Send" were taken
+already, "The message was not sent." and that the next one is not confirmed. Then it says which of the
+two happened:
 
-A label that shows late still counts. It finishes the "Send", with its other images and its message, if
-the box holds the same text, the same images are pending and nothing was typed into the terminal since;
-otherwise the page only says "The session took the image after all. It is in the prompt." The page
-looks for it until it next writes into the prompt, and after something was typed into the terminal only
-for 60 seconds.
+- "The board did not see it within 10 seconds", when the screen showed no label in that time;
+- "The board could not check whether the session took it", when something was typed into the
+  terminal during the wait and no label showed, when the screen could not be read long enough within
+  the 60 seconds, or when you leave or close the Control view while a label is awaited.
+
+The text and the images are kept, the awaited image with "not confirmed" on its card and the ones
+behind it as waiting. Look at the terminal: if `[Image #N]` is there, the image is in the prompt. The
+next "Send" sends nothing and warns that the image may already be there. "Send" once more attaches the
+image again; "Send the text alone", offered when the box holds text, sends just the text and keeps the
+images pending. If the image's path shows in the prompt as text, delete it there.
+
+**For one minute after such a stop, a message may still go out by itself.** A label that shows within
+that minute still counts. It finishes the "Send", with its other images and its message, if the box
+holds the same text, the same images are pending and nothing was typed into the terminal since;
+otherwise the page only says "The session took the image after all. It is in the prompt." When the
+minute is over, the page no longer looks, and the status line, if it still says what it said at the
+stop of a "Send", says "Image still not confirmed: look for [Image #N] in the terminal. The board
+stopped watching for it, so nothing goes out by itself any more." (or the same of the next image,
+after "The message was not sent."). The page also stops looking when it next writes into the prompt.
 
 **The board types into whichever view is open.** The board types messages, answers and images into
 whichever view is open in the session's terminal, and a subagent receives a pasted image as a file
@@ -2044,7 +2055,8 @@ Known limits:
   called back with Up is taken as the page's own.
 - Typing in the terminal between the paste and its label can hide the label from the page, which then
   cannot tell whether the image was taken.
-- Enter in the terminal before the label shows loses the image.
+- Enter in the terminal sends what is in the prompt, a picture included. Before the label shows,
+  the picture may be lost.
 - A prompt whose last line is empty takes no image.
 - A prompt taller than the screen, and other colour themes, have not been measured. While the list of
   agents has the focus, a prompt whose upper line has scrolled off the screen takes no image.

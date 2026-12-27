@@ -12,6 +12,7 @@ import {
 import type { Frame, ScriptedTerminal } from "./support/scripted-terminal";
 import { SharedSession } from "./support/shared-session";
 import { expect, test, type TestSessions } from "./support/test";
+import { useWideFont } from "./support/wide-font";
 
 const PROMPT = "\x1b[?2004hReady\r\n❯ ";
 
@@ -274,26 +275,50 @@ async function sendOneImage(
   return given;
 }
 
-/** Ends the wait for the image's label without the board knowing whether the session took it. */
+const LOOK = "Image not confirmed: look for [Image #N] in the terminal.";
+
+const NOT_CHECKED =
+  `${LOOK} The board could not check whether the session took it. Your message was not sent; ` +
+  "it and your images are kept. If the label shows within a minute and nothing more is typed or " +
+  "changed, they go out by themselves.";
+
+const NOT_SEEN =
+  `${LOOK} The board did not see it within 10 seconds, but it may be in the session's prompt. ` +
+  "Your message was not sent; it and your images are kept. If the label shows within a minute " +
+  "and nothing is typed or changed, they go out by themselves.";
+
+/**
+ * Ends the wait for the image's label. With a key typed during the wait, the board cannot check
+ * whether the session took the image; without one, it did not see the label.
+ */
 async function sendWithoutAnAnswer(
   page: Page,
   sessions: TestSessions,
   terminal: ScriptedTerminal,
+  typed: string,
 ) {
   const given = await sendOneImage(page, sessions, terminal);
-  await page.locator("#terminal-frame textarea").focus();
-  await page.keyboard.press("x");
+  if (typed) {
+    await page.locator("#terminal-frame textarea").focus();
+    await page.keyboard.press(typed);
+  }
   await expect
     .poll(() => terminal.typed())
-    .toBe(pasted("/images/cover-1.png") + "x");
+    .toBe(pasted("/images/cover-1.png") + typed);
   await passTime(page, terminal, 11_000);
-  await expectStatus(
-    page,
-    "The board could not check whether the session took the image. Your message was not sent; " +
-      "it and your images are kept. Look at the terminal: if it shows [Image #N] for it, " +
-      "remove the image here before you send again.",
-  );
+  await expectStatus(page, typed ? NOT_CHECKED : NOT_SEEN);
+  await expect(page.locator(".pending-state-words")).toHaveText("not confirmed");
   return given;
+}
+
+/** How many lines the status line's `start` takes. */
+async function statusLines(page: Page, start: string): Promise<number> {
+  return page.locator(".image-status-text").evaluate((element, length) => {
+    const range = document.createRange();
+    range.setStart(element.firstChild!, 0);
+    range.setEnd(element.firstChild!, length);
+    return new Set([...range.getClientRects()].map(({ top }) => top)).size;
+  }, start.length);
 }
 
 const WARNING =
@@ -301,11 +326,12 @@ const WARNING =
   "Nothing was sent. Send again to attach it once more, or send the text alone.";
 
 const TOUCH_SCREENS = [
-  { device: "a phone", viewport: { width: 390, height: 844 } },
-  { device: "a tablet", viewport: { width: 820, height: 1180 } },
+  /* `typed` is the key typed while the label is awaited, "" for none. */
+  { device: "a phone", viewport: { width: 390, height: 844 }, typed: "x" },
+  { device: "a tablet", viewport: { width: 820, height: 1180 }, typed: "" },
 ];
 
-for (const { device, viewport } of TOUCH_SCREENS) {
+for (const { device, viewport, typed } of TOUCH_SCREENS) {
   test.describe(`on the touch screen of ${device}`, () => {
     test.use({ viewport, hasTouch: true });
     /* The sizes are set here, so one project is enough. */
@@ -467,12 +493,16 @@ for (const { device, viewport } of TOUCH_SCREENS) {
       expect(terminal.frames("message")).toEqual([]);
     });
 
-    test("after an image that could not be checked, Send warns and the text can go alone", async ({
+    test("after an image that is not confirmed, Send warns and the text can go alone", async ({
       page,
       sessions,
       terminal,
     }) => {
-      const given = await sendWithoutAnAnswer(page, sessions, terminal);
+      const given = await sendWithoutAnAnswer(page, sessions, terminal, typed);
+      if (device === "a phone") {
+        await useWideFont(page);
+        expect(await statusLines(page, LOOK)).toBeLessThanOrEqual(2);
+      }
 
       await page.locator("#message-send").click();
       await expectStatus(page, WARNING);
@@ -489,16 +519,16 @@ for (const { device, viewport } of TOUCH_SCREENS) {
         "red.png",
       ]);
       await page.clock.runFor(SETTLED_MS);
-      expect(terminal.typed()).toBe(pasted("/images/cover-1.png") + "x");
+      expect(terminal.typed()).toBe(pasted("/images/cover-1.png") + typed);
       expect(given).toHaveLength(1);
     });
 
-    test("after an image that could not be checked, a second Send attaches it once more", async ({
+    test("after an image that is not confirmed, a second Send attaches it once more", async ({
       page,
       sessions,
       terminal,
     }) => {
-      const given = await sendWithoutAnAnswer(page, sessions, terminal);
+      const given = await sendWithoutAnAnswer(page, sessions, terminal, typed);
 
       await page.locator("#message-send").click();
       await expectStatus(page, WARNING);
