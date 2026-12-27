@@ -319,7 +319,7 @@ mod tests {
     use rustix::process::Pid;
 
     use super::*;
-    use crate::protocol::Hello;
+    use crate::protocol::{Hello, SessionKind};
     use crate::test_support::{Fixture, name, session_host_hello, session_info};
 
     const TIMINGS: EndTimings = EndTimings {
@@ -335,6 +335,7 @@ mod tests {
         location: SessionLocation,
     ) -> SessionInfo {
         SessionInfo {
+            kind: SessionKind::Claude,
             location,
             program_pid,
             session_host_pids: vec![std::process::id()],

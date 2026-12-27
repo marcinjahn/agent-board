@@ -6,7 +6,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
 use board_session_host::Size;
-use board_session_host::protocol::{self, Hello, Message, Role, SessionInfo};
+use board_session_host::protocol::{self, Hello, Message, Role, SessionInfo, SessionKind};
 use jiff::Timestamp;
 use serde_json::{Value, json};
 use tempfile::TempDir;
@@ -195,6 +195,7 @@ impl Machine {
         let listener = UnixListener::bind(self.sockets().socket_path(&name)).unwrap();
         let info = SessionInfo {
             name: name.to_string(),
+            kind: SessionKind::Claude,
             location,
             directory: "/work".to_owned(),
             program_pid: program,

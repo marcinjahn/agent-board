@@ -16,7 +16,9 @@ use axum::http::header::{AUTHORIZATION, CONTENT_TYPE, HOST, ORIGIN};
 use axum::http::{Method, StatusCode};
 use board_server::test_support::PairingClockByHand;
 use board_session_host::Size;
-use board_session_host::protocol::{self, Hello, Message, Role, SessionInfo, SessionLocation};
+use board_session_host::protocol::{
+    self, Hello, Message, Role, SessionInfo, SessionKind, SessionLocation,
+};
 use board_session_host::socket_dir::{SessionName, SocketDirectory};
 use futures_util::SinkExt;
 use serde_json::{Value, json};
@@ -601,6 +603,7 @@ async fn joined_host(listener: &UnixListener) -> UnixStream {
         .expect("a handshake");
     let info = SessionInfo {
         name: "work".to_owned(),
+        kind: SessionKind::Claude,
         location: SessionLocation::Host,
         directory: "/work".to_owned(),
         program_pid: 48211,

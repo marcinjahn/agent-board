@@ -30,6 +30,7 @@ mod late_join;
 mod launch;
 mod launch_hook_set;
 mod launch_options;
+mod launch_shell;
 mod lifeline;
 mod linking;
 mod liveness;

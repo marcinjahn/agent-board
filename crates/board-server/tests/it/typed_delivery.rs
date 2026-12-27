@@ -13,7 +13,9 @@ use axum::http::StatusCode;
 use axum::http::header::{HOST, ORIGIN};
 use board_server::{DeliveryTimings, SessionHostTimings};
 use board_session_host::Size;
-use board_session_host::protocol::{self, Hello, Message, Role, SessionInfo, SessionLocation};
+use board_session_host::protocol::{
+    self, Hello, Message, Role, SessionInfo, SessionKind, SessionLocation,
+};
 use board_session_host::socket_dir::{NameClaim, SessionName, SocketDirectory};
 use futures_util::SinkExt;
 use serde_json::{Value, json};
@@ -227,6 +229,7 @@ impl Desk {
         let closing = Arc::new(Semaphore::new(0));
         let info = SessionInfo {
             name: name.to_owned(),
+            kind: SessionKind::Claude,
             location: SessionLocation::Host,
             directory: "/work".to_owned(),
             program_pid: PROGRAM_PID,

@@ -1,5 +1,5 @@
 //! The session-host commands: `launch`, `list`, `attach`, `detach`, `kill` and the internal
-//! `pty-trampoline` and `terminal-guard`.
+//! `launch-shell`, `pty-trampoline` and `terminal-guard`.
 //!
 //! They work on the control sockets in the runtime directory and never on a board server, so none
 //! of them needs a [`Context`](crate::context::Context).
@@ -23,10 +23,10 @@ use board_session_host::end::{
     self, EndError, EndTimings, Ended, EndedByForce, ForceError, ForceTimings, Podman,
 };
 use board_session_host::error_file::{self, ErrorReport};
-use board_session_host::host::{self, LaunchOptions};
+use board_session_host::host::{self, LaunchOptions, ShellOptions};
 use board_session_host::list::{self, ListError, Listed, ListedState};
 use board_session_host::protocol::{SessionLocation, ViewerKind};
-use board_session_host::pty;
+use board_session_host::pty::{self, ProgramPid};
 use board_session_host::socket_dir::{
     SessionName, SessionNaming, SocketDirectory, SocketDirectoryError,
 };
@@ -41,6 +41,9 @@ use program::NoHookSet;
 const NOT_FOUND_EXIT: u8 = 127;
 /// The exit status of a shell for a program that cannot be run.
 const NOT_RUNNABLE_EXIT: u8 = 126;
+/// Why `launch` and `launch-shell` are refused inside a cage.
+const CAGE_SESSION_UNREACHABLE: &str =
+    "a cage has its own runtime directory, so its session could not be reached from the host";
 /// Why `list`, `attach`, `detach` and `kill` are refused inside a cage.
 const CAGE_CANNOT_REACH_SESSIONS: &str = "a cage cannot reach the sessions' control sockets";
 /// What `list` says when there is no session to list.
@@ -67,10 +70,7 @@ pub fn run_launch(
     location: SessionLocation,
     args: &[OsString],
 ) -> Result<ExitCode, Failure> {
-    refuse_in_cage(
-        "launch",
-        "a cage has its own runtime directory, so its session could not be reached from the host",
-    )?;
+    refuse_in_cage("launch", CAGE_SESSION_UNREACHABLE)?;
     let socket_dir = socket_directory("launch")?;
     let name = name.map(|name| session_name("launch", name)).transpose()?;
     if let Some(name) = &name {
@@ -78,15 +78,39 @@ pub fn run_launch(
     }
 
     let hosted = host_session(&socket_dir, name.clone(), cwd, record, location, args);
-    match hosted {
-        Ok(code) => Ok(ExitCode::from(code)),
-        Err(error) => {
-            if let Some(name) = &name {
-                leave_error(&socket_dir, &ErrorReport::failed(name, error.to_string()));
-            }
-            Err(Failure::new(format!("launch: {error}")))
+    hosted.map(ExitCode::from).map_err(|error| {
+        if let Some(name) = &name {
+            leave_error(&socket_dir, &ErrorReport::failed(name, error.to_string()));
         }
-    }
+        Failure::new(format!("launch: {error}"))
+    })
+}
+
+/// Hosts the shell `program_and_args`, the program followed by its arguments, as session `name`,
+/// in the directory `cwd` or else the one the launcher runs in. It stays in the foreground, needs
+/// no terminal, and returns the program's exit status. The error file of the name is used as by
+/// [`run_launch`].
+///
+/// # Errors
+///
+/// Fails inside a cage, without a runtime directory, for a name that is not valid, when the
+/// directory cannot be entered and when the session cannot be hosted.
+pub fn run_launch_shell(
+    name: &str,
+    cwd: Option<&Path>,
+    program_and_args: Vec<OsString>,
+) -> Result<ExitCode, Failure> {
+    const COMMAND: &str = host::LAUNCH_SHELL_COMMAND;
+    refuse_in_cage(COMMAND, CAGE_SESSION_UNREACHABLE)?;
+    let socket_dir = socket_directory(COMMAND)?;
+    let name = session_name(COMMAND, name)?;
+    let _ = error_file::remove(&socket_dir, &name);
+
+    let hosted = host_shell(&socket_dir, name.clone(), cwd, program_and_args);
+    hosted.map(ExitCode::from).map_err(|error| {
+        leave_error(&socket_dir, &ErrorReport::failed(&name, error.to_string()));
+        Failure::new(format!("{COMMAND}: {error}"))
+    })
 }
 
 /// Why a launch failed, worded as the launcher reports it and as its error file gives it.
@@ -140,12 +164,7 @@ fn host_session(
                 .map_err(|source| LaunchFailure::RecordingDirectory { directory, source })
         })
         .transpose()?;
-    if let Some(directory) = cwd {
-        env::set_current_dir(directory).map_err(|source| LaunchFailure::ChangeDirectory {
-            directory: directory.to_owned(),
-            source,
-        })?;
-    }
+    change_directory(cwd)?;
     let trampoline = own_executable()?;
     let directory = env::current_dir().map_err(LaunchFailure::CurrentDirectory)?;
     let naming = match name {
@@ -167,6 +186,43 @@ fn host_session(
         directory,
         session_host_pids: procfs::self_and_ancestors(std::process::id(), procfs::parent),
     })?)
+}
+
+fn host_shell(
+    socket_dir: &SocketDirectory,
+    name: SessionName,
+    cwd: Option<&Path>,
+    program_and_args: Vec<OsString>,
+) -> Result<u8, LaunchFailure> {
+    change_directory(cwd)?;
+    let (program, args) = split_program(program_and_args);
+    Ok(host::launch_shell(ShellOptions {
+        name,
+        socket_dir: socket_dir.clone(),
+        program,
+        args,
+        trampoline: own_executable()?,
+        directory: env::current_dir().map_err(LaunchFailure::CurrentDirectory)?,
+        session_host_pids: procfs::self_and_ancestors(std::process::id(), procfs::parent),
+    })?)
+}
+
+/// Enters the directory a session is to run in, when one is given.
+fn change_directory(cwd: Option<&Path>) -> Result<(), LaunchFailure> {
+    let Some(directory) = cwd else {
+        return Ok(());
+    };
+    env::set_current_dir(directory).map_err(|source| LaunchFailure::ChangeDirectory {
+        directory: directory.to_owned(),
+        source,
+    })
+}
+
+/// The program, the first of `program_and_args`, and its arguments. The command line always names a
+/// program.
+fn split_program(program_and_args: Vec<OsString>) -> (OsString, Vec<OsString>) {
+    let mut words = program_and_args.into_iter();
+    (words.next().unwrap_or_default(), words.collect())
 }
 
 /// The path of the running binary, by which the session host and the session's hooks run it again.
@@ -385,11 +441,10 @@ impl Killer<'_> {
 pub fn run_pty_trampoline(
     slave: &Path,
     program_and_args: Vec<OsString>,
+    program_pid: ProgramPid,
 ) -> Result<ExitCode, Failure> {
-    let mut words = program_and_args.into_iter();
-    let program = words.next().unwrap_or_default();
-    let args: Vec<OsString> = words.collect();
-    let error = pty::run_trampoline(slave, &program, &args);
+    let (program, args) = split_program(program_and_args);
+    let error = pty::run_trampoline(slave, &program, &args, program_pid);
     Err(Failure::with_code(
         format!("cannot start {}: {error}", program.display()),
         trampoline_exit_code(&error),
@@ -527,7 +582,7 @@ fn viewers(kinds: impl Iterator<Item = ViewerKind>) -> String {
 #[cfg(test)]
 mod tests {
     use board_session_host::Size;
-    use board_session_host::protocol::{SessionInfo, ViewerInfo};
+    use board_session_host::protocol::{SessionInfo, SessionKind, ViewerInfo};
 
     use super::*;
 
@@ -546,6 +601,7 @@ mod tests {
             name: name(session),
             state: ListedState::Running(SessionInfo {
                 name: session.to_owned(),
+                kind: SessionKind::Claude,
                 location,
                 directory: directory.to_owned(),
                 program_pid: 4242,

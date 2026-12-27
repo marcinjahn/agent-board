@@ -211,6 +211,7 @@ mod tests {
     use std::fs;
 
     use board_session_host::Size;
+    use board_session_host::protocol::SessionKind;
 
     use super::*;
 
@@ -242,6 +243,7 @@ mod tests {
     fn info(name: SessionName) -> SessionInfo {
         SessionInfo {
             name: name.into(),
+            kind: SessionKind::Claude,
             location: SessionLocation::Host,
             directory: "/work".to_owned(),
             program_pid: PROGRAM.pid,

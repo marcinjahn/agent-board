@@ -9,7 +9,9 @@ use board_core::board::Link;
 use board_core::config::{Config, PushSettings, StartSettings, UsageSettings};
 use board_core::listen::ListenAddresses;
 use board_session_host::Size;
-use board_session_host::protocol::{self, Hello, Message, Role, SessionInfo, SessionLocation};
+use board_session_host::protocol::{
+    self, Hello, Message, Role, SessionInfo, SessionKind, SessionLocation,
+};
 use board_session_host::socket_dir::{SessionName, SocketDirectory};
 use tokio::net::{UnixListener, UnixStream};
 use tokio::task::JoinHandle;
@@ -33,6 +35,7 @@ pub(crate) async fn answer_listing(mut stream: UnixStream, location: SessionLoca
         .unwrap();
     let info = SessionInfo {
         name: "app".to_owned(),
+        kind: SessionKind::Claude,
         location,
         directory: "/work/app".to_owned(),
         program_pid: IDENTITY.program_pid,

@@ -7,7 +7,7 @@ use std::os::unix::net::UnixListener;
 
 use board_cli::running_sessions::{SessionsNotEnded, require_none};
 use board_session_host::Size;
-use board_session_host::protocol::{SessionInfo, SessionLocation};
+use board_session_host::protocol::{SessionInfo, SessionKind, SessionLocation};
 use board_session_host::socket_dir::SessionName;
 
 use crate::pty::{FakeSessionHost, Sandbox};
@@ -38,6 +38,7 @@ fn a_running_session_refuses() {
         &sandbox,
         SessionInfo {
             name: "api".to_owned(),
+            kind: SessionKind::Claude,
             location: SessionLocation::Host,
             directory: "/work/api".to_owned(),
             program_pid: 1,

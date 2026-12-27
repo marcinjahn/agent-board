@@ -1,0 +1,160 @@
+//! `launch-shell` started without a terminal, with stand-in programs in place of a shell.
+
+#![allow(clippy::expect_used, reason = "a helper that fails fails its test")]
+
+use std::fs;
+use std::process::{Output, Stdio};
+
+use board_core::config::SESSION_KEY_VARIABLE;
+use board_session_host::Size;
+use board_session_host::protocol::{Role, SessionKind};
+use rustix::process::Signal;
+use tempfile::TempDir;
+
+use crate::pty::{Peer, Running, Sandbox, path_arg, report_dir, wait_for_line};
+
+const NAME: &str = "shell";
+/// The size of a shell that no viewer has given another one.
+const SIZE: Size = Size {
+    cols: 100,
+    rows: 30,
+};
+/// The program's process id, by its name and the one it had before.
+const PROGRAM_PID_VARIABLES: [&str; 2] = [
+    "CLAUDE_AGENT_BOARD_PROGRAM_PID",
+    "CLAUDE_SESSION_BOARD_PROGRAM_PID",
+];
+
+/// Reports its environment and the size of its controlling terminal in the directory given as its
+/// first argument, then exits 7 after one line of input.
+const READS_A_LINE: &str = "#!/bin/sh\n\
+    tr '\\0' '\\n' </proc/$$/environ >\"$1/environment\"\n\
+    stty size </dev/tty >\"$1/size\"\n\
+    echo READY\n\
+    echo READY >\"$1/state\"\n\
+    read -r line\n\
+    echo \"read $line\"\n\
+    exit 7\n";
+
+/// A session host started by `launch-shell`, whose program has said that it is ready.
+struct Shell {
+    host: Running,
+    reports: TempDir,
+}
+
+/// Starts [`READS_A_LINE`] as session [`NAME`], with standard streams that are no terminal and
+/// `inherited` in the environment of the session host.
+fn launch_shell(sandbox: &Sandbox, inherited: &[(&str, &str)]) -> Shell {
+    sandbox.stand_in("stand-in-shell", READS_A_LINE);
+    let reports = report_dir();
+    let mut command = sandbox.command(["launch-shell", "--name", NAME, "--cwd"]);
+    command
+        .arg(sandbox.home())
+        .args(["--", "stand-in-shell", path_arg(reports.path())])
+        .envs(inherited.iter().copied())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
+    let host = Running::spawn(command);
+    wait_for_line(&reports.path().join("state"), "READY");
+    Shell { host, reports }
+}
+
+impl Shell {
+    fn report(&self, name: &str) -> String {
+        fs::read_to_string(self.reports.path().join(name)).expect("a report of the program")
+    }
+}
+
+fn run(sandbox: &Sandbox, args: &[&str]) -> Output {
+    sandbox.command(args).output().expect("the command runs")
+}
+
+fn assert_succeeded(output: &Output) {
+    assert_eq!(output.status.code(), Some(0), "{output:?}");
+    assert!(output.stderr.is_empty(), "{output:?}");
+}
+
+#[test]
+fn a_shell_runs_on_a_terminal_of_its_own_until_its_program_exits() {
+    let sandbox = Sandbox::new();
+    let mut shell = launch_shell(&sandbox, &[]);
+    let mut viewer = Peer::connect(&sandbox, NAME, Role::Server);
+    let info = viewer.info();
+
+    viewer.join();
+    viewer.wait_for_output(b"READY");
+    viewer.send_input(b"a line\r");
+    viewer.wait_for_output(b"read a line");
+
+    assert_eq!(shell.host.wait().code(), Some(7));
+    assert_eq!(shell.report("size"), "30 100\n");
+    assert_eq!(info.kind, SessionKind::Shell);
+    assert_eq!(info.size, SIZE);
+    assert!(info.viewers.is_empty(), "{:?}", info.viewers);
+    assert!(!sandbox.socket_path(NAME).exists());
+}
+
+#[test]
+fn a_shell_gets_neither_a_session_key_nor_the_process_id_of_a_program() {
+    let sandbox = Sandbox::new();
+    let withheld = [
+        SESSION_KEY_VARIABLE,
+        PROGRAM_PID_VARIABLES[0],
+        PROGRAM_PID_VARIABLES[1],
+    ];
+    let mut inherited = withheld.map(|variable| (variable, "inherited")).to_vec();
+    inherited.push(("OTHER_VARIABLE", "inherited"));
+
+    let shell = launch_shell(&sandbox, &inherited);
+
+    let environment = shell.report("environment");
+    let given: Vec<&str> = environment
+        .lines()
+        .filter_map(|line| line.split_once('='))
+        .map(|(variable, _)| variable)
+        .collect();
+    assert!(given.contains(&"OTHER_VARIABLE"), "{given:?}");
+    for variable in withheld {
+        assert!(!given.contains(&variable), "{variable} was given");
+    }
+}
+
+#[test]
+fn a_running_shell_is_listed() {
+    let sandbox = Sandbox::new();
+    let _shell = launch_shell(&sandbox, &[]);
+
+    let output = run(&sandbox, &["list"]);
+
+    assert_succeeded(&output);
+    let listing = String::from_utf8_lossy(&output.stdout);
+    let row = listing
+        .lines()
+        .find(|line| line.split_whitespace().next() == Some(NAME))
+        .expect("a row for the shell");
+    assert!(row.contains("100x30"), "{row}");
+}
+
+#[test]
+fn kill_ends_a_shell() {
+    let sandbox = Sandbox::new();
+    let mut shell = launch_shell(&sandbox, &[]);
+
+    let output = run(&sandbox, &["kill", NAME]);
+
+    assert_succeeded(&output);
+    assert_eq!(shell.host.wait().code(), Some(143));
+    assert!(!sandbox.socket_path(NAME).exists());
+}
+
+#[test]
+fn kill_with_force_ends_a_shell_whose_session_host_is_silent() {
+    let sandbox = Sandbox::new();
+    let mut shell = launch_shell(&sandbox, &[]);
+    shell.host.signal(Signal::STOP);
+
+    let output = run(&sandbox, &["kill", "--force", NAME]);
+
+    assert_succeeded(&output);
+    assert_eq!(shell.host.wait().code(), None);
+}

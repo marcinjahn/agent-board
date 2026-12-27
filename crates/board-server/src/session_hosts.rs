@@ -113,13 +113,14 @@ fn controlling<'a>(sessions: &'a [SessionInfo], ancestry: &[u32]) -> Option<&'a 
 #[cfg(test)]
 mod tests {
     use board_session_host::Size;
-    use board_session_host::protocol::SessionLocation;
+    use board_session_host::protocol::{SessionKind, SessionLocation};
 
     use super::*;
 
     fn session(name: &str, program_pid: u32) -> SessionInfo {
         SessionInfo {
             name: name.to_owned(),
+            kind: SessionKind::Claude,
             location: SessionLocation::Host,
             directory: "/work".to_owned(),
             program_pid,

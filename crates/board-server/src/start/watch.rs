@@ -95,7 +95,7 @@ mod tests {
 
     use board_session_host::Size;
     use board_session_host::error_file::ErrorReport;
-    use board_session_host::protocol::{self, Hello, Message, Role, SessionLocation};
+    use board_session_host::protocol::{self, Hello, Message, Role, SessionKind, SessionLocation};
     use tokio::net::UnixListener;
 
     use super::*;
@@ -133,6 +133,7 @@ mod tests {
                     .unwrap();
                 let info = SessionInfo {
                     name,
+                    kind: SessionKind::Claude,
                     location: SessionLocation::Host,
                     directory: "/work".to_owned(),
                     program_pid: 4242,

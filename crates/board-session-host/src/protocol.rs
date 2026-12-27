@@ -130,6 +130,19 @@ impl FromStr for SessionLocation {
 #[error("the session location is host or cage, not {0}")]
 pub struct InvalidSessionLocation(String);
 
+/// What a session runs.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum SessionKind {
+    /// Also a session whose session host does not say its kind: it knows no other.
+    #[default]
+    Claude,
+    Shell,
+    /// A kind this version does not know; the rest of the information stays readable.
+    #[serde(other)]
+    Unknown,
+}
+
 /// What kind of viewer is attached to a session.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -152,6 +165,8 @@ pub struct ViewerInfo {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SessionInfo {
     pub name: String,
+    #[serde(default)]
+    pub kind: SessionKind,
     pub location: SessionLocation,
     /// The directory the program was started in, as lossy UTF-8.
     pub directory: String,
@@ -619,6 +634,7 @@ mod tests {
     fn session_info() -> SessionInfo {
         SessionInfo {
             name: "api".to_owned(),
+            kind: SessionKind::Claude,
             location: SessionLocation::Cage,
             directory: "/home/user/code/api".to_owned(),
             program_pid: 4242,
@@ -816,7 +832,7 @@ mod tests {
             .await
             .unwrap();
 
-        let json = br#"{"name":"api","location":"cage","directory":"/home/user/code/api","program_pid":4242,"session_host_pids":[4240,4100,4099,1],"size":{"cols":113,"rows":53},"viewers":[{"id":0,"kind":"desktop","launching":true},{"id":3,"kind":"browser","launching":false}],"size_owner":0}"#;
+        let json = br#"{"name":"api","kind":"claude","location":"cage","directory":"/home/user/code/api","program_pid":4242,"session_host_pids":[4240,4100,4099,1],"size":{"cols":113,"rows":53},"viewers":[{"id":0,"kind":"desktop","launching":true},{"id":3,"kind":"browser","launching":false}],"size_owner":0}"#;
         assert_eq!(written, frame(9, json));
     }
 
@@ -933,6 +949,7 @@ mod tests {
                 Message::Exit { exit_code: 7 },
                 Message::SessionInfo(SessionInfo {
                     name: "api".to_owned(),
+                    kind: SessionKind::Claude,
                     location: SessionLocation::Host,
                     directory: "/d".to_owned(),
                     program_pid: 7,
@@ -960,6 +977,27 @@ mod tests {
                     text: "yes".to_owned()
                 },
             ]
+        );
+    }
+
+    #[tokio::test]
+    async fn the_kind_of_a_session_is_one_word_and_an_unknown_one_leaves_the_rest_readable() {
+        for (kind, word) in [
+            (SessionKind::Claude, r#""claude""#),
+            (SessionKind::Shell, r#""shell""#),
+        ] {
+            assert_eq!(serde_json::to_string(&kind).unwrap(), word);
+            assert_eq!(serde_json::from_str::<SessionKind>(word).unwrap(), kind);
+        }
+
+        let info = br#"{"name":"api","kind":"editor","location":"cage","directory":"/home/user/code/api","program_pid":4242,"session_host_pids":[4240,4100,4099,1],"size":{"cols":113,"rows":53},"viewers":[{"id":0,"kind":"desktop","launching":true},{"id":3,"kind":"browser","launching":false}],"size_owner":0}"#;
+
+        assert_eq!(
+            read_all(&frame(9, info)).await.unwrap(),
+            [Message::SessionInfo(SessionInfo {
+                kind: SessionKind::Unknown,
+                ..session_info()
+            })]
         );
     }
 

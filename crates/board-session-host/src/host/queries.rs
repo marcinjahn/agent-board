@@ -34,7 +34,7 @@ const SUB: u8 = 0x1a;
 const ESC: u8 = 0x1b;
 const DEL: u8 = 0x7f;
 
-/// One step of filtered output. Both fields cover the same stretch of the stream, so a viewer may
+/// One step of filtered output. Both outputs cover the same stretch of the stream, so a viewer may
 /// switch between them from one step to the next without seeing a byte twice or missing one.
 #[derive(Debug, Default, PartialEq, Eq)]
 pub(super) struct Filtered {
@@ -42,6 +42,8 @@ pub(super) struct Filtered {
     pub(super) all: Vec<u8>,
     /// The output with the terminal queries removed, for every other viewer.
     pub(super) without_queries: Vec<u8>,
+    /// How many primary device attributes queries (`CSI c`, `CSI 0 c`) ended in this step.
+    pub(super) device_attributes: usize,
 }
 
 impl Filtered {
@@ -232,8 +234,14 @@ impl QueryFilter {
         if matches!(byte, 0x00..=0x3f | DEL) {
             self.release_if_too_long(State::Sequence { first_final: 0x40 }, out);
         } else {
-            let query = ControlFunction::parse(&self.held[2..]).is_some_and(|csi| csi.is_query());
-            self.finish(query, out);
+            let csi = ControlFunction::parse(&self.held[2..]);
+            if csi
+                .as_ref()
+                .is_some_and(ControlFunction::asks_for_device_attributes)
+            {
+                out.device_attributes += 1;
+            }
+            self.finish(csi.is_some_and(|csi| csi.is_query()), out);
         }
     }
 
@@ -425,6 +433,14 @@ impl ControlFunction {
         }
     }
 
+    /// Whether this is the primary device attributes query, DA1.
+    fn asks_for_device_attributes(&self) -> bool {
+        self.prefix.is_none()
+            && self.intermediates.is_empty()
+            && self.final_byte == b'c'
+            && matches!(self.params.as_slice(), b"" | b"0")
+    }
+
     fn is_dcs_query(&self) -> bool {
         matches!(
             (self.intermediates.as_slice(), self.final_byte),
@@ -574,6 +590,7 @@ mod tests {
     fn append(out: &mut Filtered, step: Filtered) {
         out.all.extend(step.all);
         out.without_queries.extend(step.without_queries);
+        out.device_attributes += step.device_attributes;
     }
 
     /// A stream of every query and every near miss, interleaved with text, as segments that know
@@ -699,6 +716,40 @@ mod tests {
             }
             append(&mut out, filter.flush());
             assert_eq!(out.all, stream, "chunks of {size}");
+        }
+    }
+
+    #[test]
+    fn each_primary_device_attributes_query_is_counted_once_wherever_it_is_split() {
+        for query in [b"\x1b[c".as_slice(), b"\x1b[0c"] {
+            let stream = surrounded(query);
+            for position in 0..=stream.len() {
+                let (start, end) = stream.split_at(position);
+                assert_eq!(
+                    filtered_in_chunks(&[start, end]).device_attributes,
+                    1,
+                    "{} split at {position}",
+                    query.escape_ascii()
+                );
+            }
+        }
+        assert_eq!(filtered_whole(b"\x1b[c\x1b[0c").device_attributes, 2);
+    }
+
+    #[test]
+    fn no_other_sequence_counts_as_a_primary_device_attributes_query() {
+        for other in [
+            b"\x1b[>c".as_slice(),
+            b"\x1b[=c",
+            b"\x1b[?1;2c",
+            b"\x1b[1c",
+            b"\x1b[6n",
+            b"\x1bZ",
+            b"\x1bc",
+            b"\x1b_[c\x1b\\",
+        ] {
+            let counted = filtered_whole(&surrounded(other)).device_attributes;
+            assert_eq!(counted, 0, "{}", other.escape_ascii());
         }
     }
 

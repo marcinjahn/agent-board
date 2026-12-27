@@ -8,7 +8,9 @@ use crate::common::{Harness, Reply};
 use axum::body::Body;
 use axum::http::{Method, StatusCode, header};
 use board_session_host::Size;
-use board_session_host::protocol::{self, Hello, Message, Role, SessionInfo, SessionLocation};
+use board_session_host::protocol::{
+    self, Hello, Message, Role, SessionInfo, SessionKind, SessionLocation,
+};
 use board_session_host::socket_dir::SocketDirectory;
 use serde_json::{Value, json};
 use tempfile::TempDir;
@@ -660,6 +662,7 @@ impl Drop for Hosted {
 fn session_info() -> SessionInfo {
     SessionInfo {
         name: NAME.to_owned(),
+        kind: SessionKind::Claude,
         location: SessionLocation::Cage,
         directory: "/work".to_owned(),
         program_pid: std::process::id(),

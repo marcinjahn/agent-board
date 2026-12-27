@@ -15,7 +15,9 @@ use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
 use board_core::config::Config;
 use board_session_host::Size;
-use board_session_host::protocol::{self, Hello, Message, Role, SessionInfo, SessionLocation};
+use board_session_host::protocol::{
+    self, Hello, Message, Role, SessionInfo, SessionKind, SessionLocation,
+};
 use board_session_host::socket_dir::{SessionName, SocketDirectory};
 use jiff::Timestamp;
 use serde_json::{Value, json};
@@ -124,6 +126,7 @@ impl Desk {
                     .expect("a handshake");
                 let info = SessionInfo {
                     name: "work".to_owned(),
+                    kind: SessionKind::Claude,
                     location,
                     directory: "/work".to_owned(),
                     program_pid: 48211,

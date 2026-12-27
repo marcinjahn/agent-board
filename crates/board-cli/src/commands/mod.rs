@@ -294,9 +294,24 @@ pub enum Command {
         term_width = 80
     )]
     Callers,
+    /// Host a shell in the foreground, without a terminal
+    #[command(hide = true)]
+    LaunchShell {
+        #[arg(long)]
+        name: String,
+        /// The directory the program runs in
+        #[arg(long, value_name = "DIR")]
+        cwd: Option<PathBuf>,
+        /// The program, then what it is given verbatim, after a `--`
+        #[arg(required = true, last = true, allow_hyphen_values = true)]
+        program_and_args: Vec<OsString>,
+    },
     /// Make a pseudo-terminal the terminal of a program and run it, for the session host
     #[command(hide = true)]
     PtyTrampoline {
+        /// Leave the program's process id out of its environment
+        #[arg(long)]
+        without_program_pid: bool,
         slave: PathBuf,
         /// The program, then what it is given verbatim, after a `--`
         #[arg(required = true, trailing_var_arg = true, allow_hyphen_values = true)]
@@ -655,7 +670,7 @@ fn non_empty(value: Option<String>) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
-    use board_session_host::host;
+    use board_session_host::{host, pty};
 
     use super::*;
 
@@ -1460,11 +1475,63 @@ The board:
     }
 
     #[test]
-    fn the_command_that_marks_a_session_host_is_launch() {
+    fn the_commands_that_mark_a_session_host_are_launch_and_launch_shell() {
         assert!(matches!(
             parse_line(&[host::LAUNCH_COMMAND]).expect("a command"),
             Command::Launch { .. }
         ));
+        assert!(matches!(
+            parse_line(&[host::LAUNCH_SHELL_COMMAND, "--name", "sh", "--", "sh"])
+                .expect("a command"),
+            Command::LaunchShell { .. }
+        ));
+    }
+
+    #[test]
+    fn a_shell_is_launched_with_a_name_and_a_program_after_a_double_hyphen() {
+        assert_eq!(
+            parse_line(&[
+                "launch-shell",
+                "--name",
+                "sh",
+                "--cwd",
+                "/work",
+                "--",
+                "fish",
+                "-i",
+                "--",
+                "x"
+            ])
+            .expect("a command"),
+            Command::LaunchShell {
+                name: "sh".to_owned(),
+                cwd: Some(PathBuf::from("/work")),
+                program_and_args: os_strings(&["fish", "-i", "--", "x"]),
+            }
+        );
+        assert!(parse_line(&["launch-shell", "--", "fish"]).is_err());
+        assert!(parse_line(&["launch-shell", "--name", "sh"]).is_err());
+        assert!(parse_line(&["launch-shell", "--name", "sh", "fish"]).is_err());
+    }
+
+    #[test]
+    fn the_trampoline_can_be_told_to_leave_the_process_id_out() {
+        assert_eq!(
+            parse_line(&[
+                pty::TRAMPOLINE_COMMAND,
+                pty::WITHOUT_PROGRAM_PID_OPTION,
+                "/dev/pts/3",
+                "--",
+                "prog",
+                pty::WITHOUT_PROGRAM_PID_OPTION
+            ])
+            .expect("a command"),
+            Command::PtyTrampoline {
+                without_program_pid: true,
+                slave: PathBuf::from("/dev/pts/3"),
+                program_and_args: os_strings(&["prog", pty::WITHOUT_PROGRAM_PID_OPTION]),
+            }
+        );
     }
 
     #[test]
@@ -1624,7 +1691,7 @@ The board:
             let command = cli.find_subcommand(name).expect("a subcommand");
             assert!(!command.is_hide_set(), "{name}");
         }
-        for name in ["pty-trampoline", "terminal-guard"] {
+        for name in ["launch-shell", "pty-trampoline", "terminal-guard"] {
             let command = cli.find_subcommand(name).expect("a subcommand");
             assert!(command.is_hide_set(), "{name}");
         }
@@ -1653,6 +1720,7 @@ The board:
             ])
             .expect("a command"),
             Command::PtyTrampoline {
+                without_program_pid: false,
                 slave: PathBuf::from("/dev/pts/3"),
                 program_and_args: os_strings(&["prog", "-x", "--", "y"]),
             }
@@ -1671,6 +1739,7 @@ The board:
         assert_eq!(
             parse_line(&["pty-trampoline", "/dev/pts/3", "--", "prog"]).expect("a command"),
             Command::PtyTrampoline {
+                without_program_pid: false,
                 slave: PathBuf::from("/dev/pts/3"),
                 program_and_args: os_strings(&["prog"]),
             }

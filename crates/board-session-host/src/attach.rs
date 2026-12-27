@@ -398,7 +398,7 @@ mod tests {
 
     use super::*;
     use crate::Size;
-    use crate::protocol::{SessionInfo, SessionLocation};
+    use crate::protocol::{SessionInfo, SessionKind, SessionLocation};
     use crate::pty::Pty;
 
     const PATIENCE: Duration = Duration::from_secs(10);
@@ -640,6 +640,7 @@ mod tests {
         let before_the_snapshot = [
             Message::SessionInfo(SessionInfo {
                 name: "work".to_owned(),
+                kind: SessionKind::Claude,
                 location: SessionLocation::Host,
                 directory: "/".to_owned(),
                 program_pid: 1,

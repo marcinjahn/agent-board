@@ -194,7 +194,7 @@ mod tests {
 
     use super::super::process::Process;
     use super::*;
-    use crate::host::LAUNCH_COMMAND;
+    use crate::host::{LAUNCH_COMMAND, LAUNCH_SHELL_COMMAND};
     use crate::protocol::Hello;
     use crate::test_support::{Fixture, name, session_host_hello};
 
@@ -522,6 +522,23 @@ mod tests {
         assert_not_signalled(&result, "is no session host");
         assert!(holder.is_alive());
         assert!(fixture.dir.socket_path(&api).exists());
+    }
+
+    #[tokio::test]
+    async fn the_session_host_of_a_shell_is_ended() {
+        let fixture = Fixture::new();
+        let api = name("api");
+        fixture.leave_socket(&api);
+        let mut host = StandIn::agent_board(&fixture, &api, LAUNCH_SHELL_COMMAND, WAITS);
+        host.wait_for("ready");
+
+        let result = force(&fixture, &api, FORCE).await;
+
+        assert!(
+            matches!(result, Ok(EndedByForce::SessionHostEnded)),
+            "{result:?}"
+        );
+        assert_eq!(host.ending_signal(), Some(Signal::TERM.as_raw()));
     }
 
     #[tokio::test]

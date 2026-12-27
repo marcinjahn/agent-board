@@ -19,6 +19,7 @@ use board_cli::context::Context;
 use board_cli::install::{self, InstallContext};
 use board_core::config::Endpoint;
 use board_session_host::protocol::SessionLocation;
+use board_session_host::pty::ProgramPid;
 use board_session_host::socket_dir::SocketDirectory;
 
 fn main() -> ExitCode {
@@ -62,6 +63,15 @@ fn main() -> ExitCode {
                 &args,
             ))
         }
+        Command::LaunchShell {
+            name,
+            cwd,
+            program_and_args,
+        } => finish(session_host::run_launch_shell(
+            &name,
+            cwd.as_deref(),
+            program_and_args,
+        )),
         Command::List => finish(session_host::run_list()),
         Command::Attach { name } => finish(session_host::run_attach(&name)),
         Command::Detach { name } => finish(session_host::run_detach(&name)),
@@ -81,9 +91,21 @@ fn main() -> ExitCode {
         Command::Usage => finish(usage::run()),
         Command::Callers => finish(callers::run()),
         Command::PtyTrampoline {
+            without_program_pid,
             slave,
             program_and_args,
-        } => finish(session_host::run_pty_trampoline(&slave, program_and_args)),
+        } => {
+            let program_pid = if without_program_pid {
+                ProgramPid::Withheld
+            } else {
+                ProgramPid::Given
+            };
+            finish(session_host::run_pty_trampoline(
+                &slave,
+                program_and_args,
+                program_pid,
+            ))
+        }
         Command::TerminalGuard => session_host::run_terminal_guard(),
         Command::StartNote { .. } => commands::start_note::run(),
         Command::Event {

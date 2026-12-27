@@ -12,7 +12,7 @@ use tokio::runtime::Builder;
 
 use crate::Size;
 use crate::protocol::{
-    self, Hello, Message, Role, SessionInfo, SessionLocation, ViewerInfo, ViewerKind,
+    self, Hello, Message, Role, SessionInfo, SessionKind, SessionLocation, ViewerInfo, ViewerKind,
 };
 use crate::secret::SecretDigest;
 use crate::socket_dir::{RUNTIME_DIR_VARIABLE, SessionName, SocketDirectory};
@@ -117,6 +117,7 @@ pub fn session_host_hello() -> Hello {
 pub fn session_info(name: &SessionName) -> SessionInfo {
     SessionInfo {
         name: name.to_string(),
+        kind: SessionKind::Claude,
         location: SessionLocation::Cage,
         directory: "/home/user/code/api".to_owned(),
         program_pid: 4242,

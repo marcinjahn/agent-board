@@ -5,6 +5,9 @@
 //! it. Any number of desktop and browser viewers may join through the control socket, alongside the
 //! launching terminal or without it. One viewer at a time owns the session size, and only that
 //! viewer is sent the program's terminal queries.
+//!
+//! A shell is hosted without a launching terminal: it starts with no viewer and no size owner, and
+//! the session host itself answers the one query a shell waits for while no viewer does.
 
 mod connection;
 mod control_socket;
@@ -18,31 +21,42 @@ mod sizing;
 mod viewer_queue;
 mod viewers;
 
-use std::ffi::OsString;
+use std::ffi::{OsStr, OsString};
 use std::io::{self, IsTerminal};
 use std::os::fd::{AsFd, BorrowedFd};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+use std::process::Command;
 use std::sync::Arc;
 
 use board_core::config::SESSION_KEY_VARIABLE;
 use tokio::sync::mpsc;
 
+use crate::Size;
 use crate::error_file;
-use crate::protocol::SessionLocation;
+use crate::protocol::{SessionKind, SessionLocation};
 use crate::pty::Pty;
 use crate::recording::{Recorder, RecordingError};
-use crate::secret::SessionKey;
+use crate::secret::{SecretDigest, SessionKey};
 use crate::socket_dir::{SessionName, SessionNaming, SocketDirectory};
 use crate::terminal::{self, RawMode, TerminalLink};
 use guard::Guard;
 use master::Master;
-use session::{Ending, Identity, Parts, Session, Signals};
+use session::{Ending, Identity, LaunchingTerminal, Parts, Session, Signals};
 
 pub use guard::run_terminal_guard;
 pub use sizing::{OwnerReason, takes_size};
 
 /// The `agent-board` command whose process is a session host.
 pub const LAUNCH_COMMAND: &str = "launch";
+
+/// The hidden command whose process is the session host of a shell.
+pub const LAUNCH_SHELL_COMMAND: &str = "launch-shell";
+
+/// The size of a session no terminal launched, until a viewer decides it.
+const SIZE_WITHOUT_TERMINAL: Size = Size {
+    cols: 100,
+    rows: 30,
+};
 
 /// Requests from connections waiting for the session's event loop.
 const QUEUED_REQUESTS: usize = 64;
@@ -79,6 +93,21 @@ pub struct LaunchOptions {
     pub session_host_pids: Vec<u32>,
 }
 
+/// What a shell is started with. It is no session of the board: it gets no session key, no process
+/// id in its environment, no hooks and no typed deliveries.
+pub struct ShellOptions {
+    pub name: SessionName,
+    pub socket_dir: SocketDirectory,
+    pub program: OsString,
+    pub args: Vec<OsString>,
+    /// As in [`LaunchOptions`].
+    pub trampoline: PathBuf,
+    /// The directory the program is started in.
+    pub directory: PathBuf,
+    /// The launcher's own process id followed by its ancestors, nearest first.
+    pub session_host_pids: Vec<u32>,
+}
+
 #[derive(Debug, thiserror::Error)]
 pub enum LaunchError {
     #[error("needs a terminal on its standard input and output")]
@@ -103,7 +132,14 @@ pub enum LaunchError {
     Internal(io::Error),
 }
 
-/// Runs the session to its end and returns the exit code the launcher must exit with.
+/// The standard input and output of the terminal a session is launched from.
+#[derive(Clone, Copy)]
+struct LaunchingStreams<'fd> {
+    input: BorrowedFd<'fd>,
+    output: BorrowedFd<'fd>,
+}
+
+/// Runs a Claude session to its end and returns the exit code the launcher must exit with.
 ///
 /// The process stays in the foreground of the launching terminal. Nothing is printed: a failure
 /// is returned, because standard error may be a terminal that hung up.
@@ -119,11 +155,48 @@ pub fn launch(options: LaunchOptions) -> Result<u8, LaunchError> {
     if !stdin.is_terminal() || !stdout.is_terminal() {
         return Err(LaunchError::NotATerminal);
     }
+    let terminal = LaunchingStreams {
+        input: stdin.as_fd(),
+        output: stdout.as_fd(),
+    };
+    run_to_the_end(options, SessionKind::Claude, Some(terminal))
+}
+
+/// Runs a shell to its end, in the foreground and without a terminal, and returns the exit code the
+/// launcher must exit with. Nothing is printed.
+///
+/// # Errors
+///
+/// As [`launch`], but for the terminal, which is not needed.
+pub fn launch_shell(options: ShellOptions) -> Result<u8, LaunchError> {
+    let args = options.args;
+    let options = LaunchOptions {
+        naming: SessionNaming::Given(options.name),
+        socket_dir: options.socket_dir,
+        program: options.program,
+        prepare: Box::new(|_| ProgramSetup {
+            args,
+            takes_deliveries: false,
+        }),
+        trampoline: options.trampoline,
+        record: None,
+        location: SessionLocation::Host,
+        directory: options.directory,
+        session_host_pids: options.session_host_pids,
+    };
+    run_to_the_end(options, SessionKind::Shell, None)
+}
+
+fn run_to_the_end(
+    options: LaunchOptions,
+    kind: SessionKind,
+    terminal: Option<LaunchingStreams<'_>>,
+) -> Result<u8, LaunchError> {
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
         .map_err(LaunchError::Internal)?;
-    let result = runtime.block_on(run(options, stdin.as_fd(), stdout.as_fd()));
+    let result = runtime.block_on(run(options, kind, terminal));
     runtime.shutdown_background();
     result
 }
@@ -134,11 +207,16 @@ pub fn launch(options: LaunchOptions) -> Result<u8, LaunchError> {
 /// The terminal guard is released once the terminal has been restored, however the session ended.
 async fn run(
     options: LaunchOptions,
-    stdin: BorrowedFd<'_>,
-    stdout: BorrowedFd<'_>,
+    kind: SessionKind,
+    terminal: Option<LaunchingStreams<'_>>,
 ) -> Result<u8, LaunchError> {
-    let size = terminal::window_size(stdin).map_err(LaunchError::Terminal)?;
-    let settings = terminal::settings(stdin).map_err(LaunchError::Terminal)?;
+    let (size, settings) = match terminal {
+        Some(LaunchingStreams { input, .. }) => (
+            terminal::window_size(input).map_err(LaunchError::Terminal)?,
+            Some(terminal::settings(input).map_err(LaunchError::Terminal)?),
+        ),
+        None => (SIZE_WITHOUT_TERMINAL, None),
+    };
     let control_socket::Bound {
         file: socket_file,
         listener,
@@ -149,19 +227,34 @@ async fn run(
         .as_deref()
         .map(|dir| Recorder::create(dir, size))
         .transpose()?;
-    let pty = Pty::open_with_settings(size, &settings).map_err(LaunchError::Start)?;
+    let pty = match &settings {
+        Some(settings) => Pty::open_with_settings(size, settings),
+        None => Pty::open_with_default_settings(size),
+    }
+    .map_err(LaunchError::Start)?;
     let setup = (options.prepare)(&name);
-    let session_key = SessionKey::random().map_err(|error| LaunchError::Start(error.into()))?;
-    let mut command = pty.program_command(&options.trampoline, &options.program, &setup.args);
-    command.env(SESSION_KEY_VARIABLE, session_key.expose());
+    let (command, session_key) = program_command(
+        kind,
+        &pty,
+        &options.trampoline,
+        &options.program,
+        &setup.args,
+    )?;
     let master = Arc::new(Master::new(pty.into_master()).map_err(LaunchError::Start)?);
     let signals = Signals::install().map_err(LaunchError::Internal)?;
-    let guard = Guard::start(&options.trampoline, stdout)
-        .await
-        .map_err(LaunchError::Guard)?;
+    let guard = match terminal {
+        Some(LaunchingStreams { output, .. }) => Some(
+            Guard::start(&options.trampoline, output)
+                .await
+                .map_err(LaunchError::Guard)?,
+        ),
+        None => None,
+    };
     let result = async {
-        let raw_mode = RawMode::enter(stdin).map_err(LaunchError::Terminal)?;
-        let link = TerminalLink::new(stdin, stdout).map_err(LaunchError::Terminal)?;
+        let launching = terminal
+            .map(take_over)
+            .transpose()
+            .map_err(LaunchError::Terminal)?;
         let child = tokio::process::Command::from(command)
             .spawn()
             .map_err(LaunchError::Start)?;
@@ -173,21 +266,20 @@ async fn run(
         let (requests, requests_queue) = mpsc::channel(QUEUED_REQUESTS);
         let accepting = tokio::spawn(connection::accept_connections(
             listener,
-            session_key.digest(),
+            session_key,
             requests,
         ));
         let session = Session::new(Parts {
             identity: Identity {
                 name: name.clone(),
+                kind,
                 location: options.location,
                 directory: options.directory,
                 program_pid,
                 session_host_pids: options.session_host_pids,
                 takes_deliveries: setup.takes_deliveries,
             },
-            terminal: stdin,
-            raw_mode,
-            link,
+            launching,
             master,
             input,
             requests: requests_queue,
@@ -212,6 +304,38 @@ async fn run(
         }
     }
     .await;
-    guard.release().await;
+    if let Some(guard) = guard {
+        guard.release().await;
+    }
     result
+}
+
+/// The command that starts the program, and the digest of the session key it is given. A shell is
+/// given none, also when the session host itself inherited one.
+fn program_command(
+    kind: SessionKind,
+    pty: &Pty,
+    trampoline: &Path,
+    program: &OsStr,
+    args: &[OsString],
+) -> Result<(Command, Option<SecretDigest>), LaunchError> {
+    if kind == SessionKind::Shell {
+        let mut command = pty.program_command_without_pid(trampoline, program, args);
+        command.env_remove(SESSION_KEY_VARIABLE);
+        return Ok((command, None));
+    }
+    let session_key = SessionKey::random().map_err(|error| LaunchError::Start(error.into()))?;
+    let mut command = pty.program_command(trampoline, program, args);
+    command.env(SESSION_KEY_VARIABLE, session_key.expose());
+    Ok((command, Some(session_key.digest())))
+}
+
+/// Switches the launching terminal to raw mode and starts serving it.
+fn take_over(terminal: LaunchingStreams<'_>) -> io::Result<LaunchingTerminal<'_>> {
+    let LaunchingStreams { input, output } = terminal;
+    Ok(LaunchingTerminal {
+        input,
+        raw_mode: RawMode::enter(input)?,
+        link: TerminalLink::new(input, output)?,
+    })
 }

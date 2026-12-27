@@ -25,7 +25,7 @@ use super::sizing::{self, Change, GoneOwnerReview, Handover, OwnerReason, Review
 use super::viewers::{self, Connection, Delivery, LAUNCHING, Screen, ViewerId, Viewers};
 use crate::Size;
 use crate::error_file::{ErrorReport, OutputTail};
-use crate::protocol::{Message, SessionInfo, SessionLocation, ViewerInfo, ViewerKind};
+use crate::protocol::{Message, SessionInfo, SessionKind, SessionLocation, ViewerInfo, ViewerKind};
 use crate::recording::{Recorder, RecordingError};
 use crate::snapshot::Snapshotter;
 use crate::socket_dir::SessionName;
@@ -37,6 +37,9 @@ const READ_CHUNK: usize = 64 * 1024;
 const QUIET_AFTER_EXIT: Duration = Duration::from_millis(200);
 /// How long the launching terminal and the connections are given to take their last messages.
 const RELEASE_TIMEOUT: Duration = Duration::from_secs(1);
+/// The session host's own answer to a primary device attributes query: a VT100 with advanced video,
+/// which promises the program nothing that a viewer's terminal may lack.
+const DEVICE_ATTRIBUTES: &[u8] = b"\x1b[?1;2c";
 
 /// Why the session ended.
 #[derive(Debug)]
@@ -107,6 +110,7 @@ impl Signals {
 #[derive(Debug, Clone)]
 pub(super) struct Identity {
     pub(super) name: SessionName,
+    pub(super) kind: SessionKind,
     pub(super) location: SessionLocation,
     pub(super) directory: PathBuf,
     pub(super) program_pid: u32,
@@ -124,6 +128,7 @@ impl Identity {
     ) -> SessionInfo {
         SessionInfo {
             name: self.name.to_string(),
+            kind: self.kind,
             location: self.location,
             directory: self.directory.to_string_lossy().into_owned(),
             program_pid: self.program_pid,
@@ -136,13 +141,18 @@ impl Identity {
     }
 }
 
+/// The terminal a session was launched from.
+pub(super) struct LaunchingTerminal<'fd> {
+    pub(super) input: BorrowedFd<'fd>,
+    pub(super) raw_mode: RawMode,
+    pub(super) link: TerminalLink,
+}
+
 /// What the event loop is given when the program has started.
 pub(super) struct Parts<'fd> {
     pub(super) identity: Identity,
-    /// The launching terminal's standard input.
-    pub(super) terminal: BorrowedFd<'fd>,
-    pub(super) raw_mode: RawMode,
-    pub(super) link: TerminalLink,
+    /// Absent when the session was started without a terminal.
+    pub(super) launching: Option<LaunchingTerminal<'fd>>,
     pub(super) master: Arc<Master>,
     pub(super) input: mpsc::UnboundedSender<Vec<u8>>,
     pub(super) requests: mpsc::Receiver<Request>,
@@ -163,10 +173,16 @@ enum MasterOutput {
     LaunchingTerminalGone,
 }
 
+/// The launching terminal's settings and size, which stay the session host's concern after the
+/// terminal stopped being a viewer.
+struct HostTerminal<'fd> {
+    input: BorrowedFd<'fd>,
+    raw_mode: RawMode,
+}
+
 pub(super) struct Session<'fd> {
     identity: Identity,
-    terminal: BorrowedFd<'fd>,
-    raw_mode: RawMode,
+    terminal: Option<HostTerminal<'fd>>,
     viewers: Viewers,
     master: Arc<Master>,
     master_open: bool,
@@ -190,11 +206,21 @@ pub(super) struct Session<'fd> {
 
 impl<'fd> Session<'fd> {
     pub(super) fn new(parts: Parts<'fd>) -> Self {
+        let (terminal, viewers) = match parts.launching {
+            Some(LaunchingTerminal {
+                input,
+                raw_mode,
+                link,
+            }) => (
+                Some(HostTerminal { input, raw_mode }),
+                Viewers::new(link, parts.size),
+            ),
+            None => (None, Viewers::without_launching()),
+        };
         Self {
             identity: parts.identity,
-            terminal: parts.terminal,
-            raw_mode: parts.raw_mode,
-            viewers: Viewers::new(parts.link, parts.size),
+            terminal,
+            viewers,
             master: parts.master,
             master_open: true,
             buffer: vec![0; READ_CHUNK],
@@ -312,14 +338,28 @@ impl<'fd> Session<'fd> {
     /// Sends a step of the program's output to every viewer that is shown it, the launching
     /// terminal through `room`: the responder gets all of it, every other viewer the output
     /// without terminal queries.
+    ///
+    /// A shell may wait seconds for its device attributes query at every prompt, so the session
+    /// host answers it when no viewer does.
     fn deliver(&mut self, output: &Filtered, room: Option<OutputPermit>) {
         if let Some(room) = room {
             let responder = self.viewers.responder() == Some(LAUNCHING);
             self.viewers
                 .write_launching(room, viewers::share(output, responder));
         }
-        for id in self.viewers.broadcast_output(output) {
+        let overflowed = self.viewers.broadcast_output(output);
+        // Asked after the broadcast, which lets go of a viewer whose connection is closed.
+        let responder = self.viewers.responder();
+        // The snapshot an overflowed viewer gets instead of the output holds no query.
+        let answered = responder.is_some_and(|id| !overflowed.contains(&id));
+        for id in overflowed {
             self.resynchronise(id);
+        }
+        if self.identity.kind == SessionKind::Shell && !answered {
+            for _ in 0..output.device_attributes {
+                // Fails only once the program's terminal is gone, and then nothing waits for it.
+                let _ = self.input.send(DEVICE_ATTRIBUTES.to_vec());
+            }
         }
     }
 
@@ -476,15 +516,25 @@ impl<'fd> Session<'fd> {
             return;
         };
         release_terminal(link, [waiting, self.snapshotter.ledger().reset()].concat()).await;
-        let _ = self.raw_mode.restore();
+        self.restore_terminal();
+    }
+
+    /// Writes back the settings the launching terminal had. It may be gone, and then has none.
+    fn restore_terminal(&self) {
+        if let Some(terminal) = &self.terminal {
+            let _ = terminal.raw_mode.restore();
+        }
     }
 
     fn on_window_change(&mut self) -> io::Result<()> {
+        let Some(terminal) = &self.terminal else {
+            return Ok(());
+        };
         if self.viewers.launching().is_none() {
             return Ok(());
         }
         // A terminal that cannot report its size is going away, which its link reports.
-        match terminal::window_size(self.terminal) {
+        match terminal::window_size(terminal.input) {
             Ok(size) => {
                 self.viewers.set_launching_size(size);
                 self.on_viewer_size(LAUNCHING, ViewerKind::Desktop, size)
@@ -756,7 +806,7 @@ impl<'fd> Session<'fd> {
             }
         };
         tokio::join!(connections, launching);
-        let _ = self.raw_mode.restore();
+        self.restore_terminal();
         self.record_owners_left();
         if let Some(recorder) = self.recorder.take() {
             let _ = recorder.end(ending.exit_code());
@@ -915,6 +965,19 @@ mod tests {
     }
 
     fn stage(launching: &Terminal, takes_deliveries: bool) -> Stage<'_> {
+        stage_of(SessionKind::Claude, Some(launching), takes_deliveries)
+    }
+
+    /// A shell, which no terminal launched.
+    fn shell_stage() -> Stage<'static> {
+        stage_of(SessionKind::Shell, None, false)
+    }
+
+    fn stage_of(
+        kind: SessionKind,
+        launching: Option<&Terminal>,
+        takes_deliveries: bool,
+    ) -> Stage<'_> {
         let program_terminal = Terminal::open();
         let mut child = Command::new("sh")
             .args(["-c", "read -r line; exit 3"])
@@ -925,19 +988,25 @@ mod tests {
         let program = child.stdin.take().unwrap();
         let (input, written) = mpsc::unbounded_channel();
         let (requests, requests_queue) = mpsc::channel(8);
-        let terminal = launching.slave.as_fd();
+        let launching = launching.map(|launching| {
+            let terminal = launching.slave.as_fd();
+            LaunchingTerminal {
+                input: terminal,
+                raw_mode: RawMode::enter(terminal).unwrap(),
+                link: TerminalLink::new(terminal, terminal).unwrap(),
+            }
+        });
         let session = Session::new(Parts {
             identity: Identity {
                 name: "api".parse().unwrap(),
+                kind,
                 location: SessionLocation::Cage,
                 directory: PathBuf::from("/home/user/code/api"),
                 program_pid: 4242,
                 session_host_pids: vec![4240],
                 takes_deliveries,
             },
-            terminal,
-            raw_mode: RawMode::enter(terminal).unwrap(),
-            link: TerminalLink::new(terminal, terminal).unwrap(),
+            launching,
             master: Arc::new(Master::new(program_terminal.pty.into_master()).unwrap()),
             input,
             requests: requests_queue,
@@ -969,9 +1038,13 @@ mod tests {
 
         /// Opens a server connection that has not joined.
         async fn connect_server(&mut self) -> ViewerId {
+            self.connect_as(Served::Server).await
+        }
+
+        async fn connect_as(&mut self, role: Served) -> ViewerId {
             let (reply, id) = oneshot::channel();
             self.request(Request::Open(Opening {
-                role: Served::Server,
+                role,
                 queue: ViewerQueue::new(),
                 writer: tokio::spawn(async {}),
                 reply,
@@ -1013,7 +1086,7 @@ mod tests {
     async fn connect(requests: &mpsc::Sender<Request>) -> UnixStream {
         let (mut peer, host) = UnixStream::pair().unwrap();
         let session_key = SessionKey::random().unwrap().digest();
-        tokio::spawn(connection::serve(host, session_key, requests.clone()));
+        tokio::spawn(connection::serve(host, Some(session_key), requests.clone()));
         protocol::open(&mut peer, &Hello::new(Role::Server))
             .await
             .unwrap();
@@ -1085,6 +1158,89 @@ mod tests {
             );
             assert_eq!(stage.written(), b"yes\r");
         }
+    }
+
+    #[tokio::test]
+    async fn a_shell_starts_without_viewers_and_the_first_one_takes_the_size() {
+        let phone = Size { cols: 46, rows: 30 };
+        let mut desktop = shell_stage();
+        assert_eq!(
+            (desktop.info().viewers, desktop.info().size_owner),
+            (vec![], None)
+        );
+
+        let id = desktop.connect_as(Served::DesktopViewer).await;
+        desktop
+            .request(Request::ViewerSize { id, size: phone })
+            .await;
+        assert_eq!(desktop.info().size_owner, Some(id.0));
+        assert_eq!(desktop.info().size, phone);
+
+        let mut browser = shell_stage();
+        let id = browser.join_browser().await;
+        assert_eq!(browser.info().size_owner, None);
+        browser.request(Request::TakeSize { id, size: phone }).await;
+        assert_eq!(browser.info().size_owner, Some(id.0));
+        assert_eq!(browser.info().size, phone);
+    }
+
+    #[tokio::test]
+    async fn a_hang_up_and_a_window_change_leave_a_session_without_a_terminal_alone() {
+        let mut stage = shell_stage();
+        let before = stage.info();
+
+        stage.session.hang_up().await;
+        stage.session.on_window_change().unwrap();
+
+        assert_eq!(stage.info(), before);
+        assert_eq!(stage.written(), b"");
+    }
+
+    #[tokio::test]
+    async fn a_shell_is_answered_each_device_attributes_query_once_while_no_viewer_responds() {
+        let mut stage = shell_stage();
+
+        stage.session.relay_output(b"prompt\x1b[", None);
+        assert_eq!(stage.written(), b"");
+        stage.session.relay_output(b"0c", None);
+        assert_eq!(stage.written(), DEVICE_ATTRIBUTES);
+        stage.session.relay_output(b"\x1b[c\x1b[c", None);
+        assert_eq!(stage.written(), DEVICE_ATTRIBUTES.repeat(2));
+
+        let id = stage.join_browser().await;
+        stage.session.relay_output(b"\x1b[c", None);
+        assert_eq!(stage.written(), DEVICE_ATTRIBUTES, "it only looks on");
+
+        stage.request(Request::TakeSize { id, size: SIZE }).await;
+        stage.session.relay_output(b"\x1b[c", None);
+        assert_eq!(stage.written(), b"", "the viewer answers");
+
+        stage.request(Request::Closed { id }).await;
+        stage.session.relay_output(b"\x1b[c", None);
+        assert_eq!(stage.written(), DEVICE_ATTRIBUTES);
+    }
+
+    #[tokio::test]
+    async fn a_shell_is_answered_only_its_primary_device_attributes_query() {
+        let mut stage = shell_stage();
+
+        stage
+            .session
+            .relay_output(b"\x1b[6n\x1b[>c\x1b[?u\x1b]11;?\x07\x05", None);
+
+        assert_eq!(stage.written(), b"");
+    }
+
+    #[tokio::test]
+    async fn a_claude_session_is_never_answered_by_its_session_host() {
+        let launching = Terminal::open();
+        let mut stage = stage(&launching, true);
+
+        stage.session.relay_output(b"\x1b[c", None);
+        stage.session.hang_up().await;
+        stage.session.relay_output(b"\x1b[c", None);
+
+        assert_eq!(stage.written(), b"");
     }
 
     #[tokio::test]
@@ -1310,6 +1466,7 @@ mod tests {
     fn the_session_information_holds_the_identity_the_size_and_the_viewers() {
         let identity = Identity {
             name: "api".parse().unwrap(),
+            kind: SessionKind::Claude,
             location: SessionLocation::Cage,
             directory: PathBuf::from("/home/user/code/api"),
             program_pid: 4242,
@@ -1330,6 +1487,7 @@ mod tests {
             identity.info(size, viewers.clone(), Some(LAUNCHING)),
             SessionInfo {
                 name: "api".to_owned(),
+                kind: SessionKind::Claude,
                 location: SessionLocation::Cage,
                 directory: "/home/user/code/api".to_owned(),
                 program_pid: 4242,

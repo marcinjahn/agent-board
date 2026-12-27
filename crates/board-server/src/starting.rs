@@ -268,7 +268,7 @@ mod tests {
     use std::convert::Infallible;
 
     use board_session_host::Size;
-    use board_session_host::protocol::ProtocolError;
+    use board_session_host::protocol::{ProtocolError, SessionKind};
     use serde_json::json;
 
     use super::*;
@@ -294,6 +294,7 @@ mod tests {
     fn info(name: &SessionName, identity: HostIdentity) -> SessionInfo {
         SessionInfo {
             name: name.to_string(),
+            kind: SessionKind::Claude,
             location: SessionLocation::Host,
             directory: "/work".to_owned(),
             program_pid: identity.program_pid,

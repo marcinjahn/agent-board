@@ -520,12 +520,14 @@ fn unlink(locked: &mut Locked<'_>, sid: &Id) -> Result<bool, Error> {
 #[cfg(test)]
 mod tests {
     use board_session_host::Size;
+    use board_session_host::protocol::SessionKind;
 
     use super::*;
 
     fn session_host(location: SessionLocation, program_pid: u32) -> SessionInfo {
         SessionInfo {
             name: "api".to_owned(),
+            kind: SessionKind::Claude,
             location,
             directory: "/work".to_owned(),
             program_pid,

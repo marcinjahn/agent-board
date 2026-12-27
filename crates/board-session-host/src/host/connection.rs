@@ -94,10 +94,11 @@ pub(super) struct Opening {
 }
 
 /// Accepts connections for as long as it runs, serving each one that comes from this user, and
-/// hands what they ask to `requests`. `session_key` is the digest of the program's session key.
+/// hands what they ask to `requests`. `session_key` is the digest of the program's session key, if it
+/// was given one.
 pub(super) async fn accept_connections(
     listener: UnixListener,
-    session_key: SecretDigest,
+    session_key: Option<SecretDigest>,
     requests: mpsc::Sender<Request>,
 ) {
     let uid = rustix::process::getuid().as_raw();
@@ -119,7 +120,7 @@ pub(super) async fn accept_connections(
 /// Serves one connection until it ends.
 pub(super) async fn serve(
     mut stream: UnixStream,
-    session_key: SecretDigest,
+    session_key: Option<SecretDigest>,
     requests: mpsc::Sender<Request>,
 ) {
     let ours = Hello::new(Role::SessionHost);
@@ -133,8 +134,11 @@ pub(super) async fn serve(
         Role::Listing => serve_role(stream, requests, Served::Listing).await,
         Role::Detach => serve_role(stream, requests, Served::Detach).await,
         Role::SessionKey => {
-            let answer = Message::SessionKey {
-                digest: session_key,
+            let answer = match session_key {
+                Some(digest) => Message::SessionKey { digest },
+                None => Message::Refused {
+                    reason: "this session has no session key".to_owned(),
+                },
             };
             answer_and_close(stream, &answer).await;
         }
@@ -238,6 +242,8 @@ mod tests {
     use super::*;
     use crate::host::viewer_queue::Pushed;
     use crate::secret::SessionKey;
+    use crate::socket_dir::SessionName;
+    use crate::{session_key, test_support};
 
     const SIZE: Size = Size { cols: 80, rows: 24 };
 
@@ -256,7 +262,7 @@ mod tests {
             peer,
             requests: requests_queue,
             session_key,
-            serving: tokio::spawn(serve(host, session_key, requests)),
+            serving: tokio::spawn(serve(host, Some(session_key), requests)),
         }
     }
 
@@ -300,6 +306,38 @@ mod tests {
             served.serving.await.unwrap();
             assert!(served.requests.try_recv().is_err(), "{role:?}");
         }
+    }
+
+    #[tokio::test]
+    async fn the_session_key_role_is_refused_by_a_session_without_a_key() {
+        let fixture = test_support::Fixture::new();
+        let api = test_support::name("api");
+        let _claim = fixture.dir.claim(&api).unwrap();
+        let listener = fixture.bind(&api);
+        listener.set_nonblocking(true).unwrap();
+        let (requests, _requests_queue) = mpsc::channel(8);
+        let accepting = tokio::spawn(accept_connections(
+            UnixListener::from_std(listener).unwrap(),
+            None,
+            requests,
+        ));
+
+        let mut asking = UnixStream::connect(fixture.dir.socket_path(&api))
+            .await
+            .unwrap();
+        protocol::open(&mut asking, &Hello::new(Role::SessionKey))
+            .await
+            .unwrap();
+        let answer = protocol::read_message(&mut asking).await.unwrap();
+        let answers = session_key::ask_all(&fixture.dir).await.unwrap();
+
+        accepting.abort();
+        assert!(
+            matches!(answer, Some(Message::Refused { .. })),
+            "{answer:?}"
+        );
+        assert!(answers.held.is_empty());
+        assert_eq!(answers.unanswered, Vec::<SessionName>::new());
     }
 
     #[tokio::test]

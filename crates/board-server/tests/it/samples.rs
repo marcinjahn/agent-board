@@ -21,7 +21,9 @@ use std::time::Duration;
 use crate::common::{Harness, Reply};
 use axum::http::StatusCode;
 use board_session_host::Size;
-use board_session_host::protocol::{self, Hello, Message, Role, SessionInfo, SessionLocation};
+use board_session_host::protocol::{
+    self, Hello, Message, Role, SessionInfo, SessionKind, SessionLocation,
+};
 use board_session_host::socket_dir::{SessionName, SocketDirectory};
 use serde_json::{Map, Value};
 use tokio::net::UnixListener;
@@ -171,6 +173,7 @@ fn session_name(name: &str) -> SessionName {
 fn session_info(name: &str, location: SessionLocation) -> SessionInfo {
     SessionInfo {
         name: name.to_owned(),
+        kind: SessionKind::Claude,
         location,
         directory: "/work".to_owned(),
         program_pid: 4242,

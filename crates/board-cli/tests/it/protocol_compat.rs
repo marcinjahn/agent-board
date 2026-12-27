@@ -19,7 +19,8 @@ use crate::pty::{
 };
 use board_session_host::Size;
 use board_session_host::protocol::{
-    self, Hello, MAX_PAYLOAD, Message, Role, SessionInfo, SessionLocation, ViewerInfo, ViewerKind,
+    self, Hello, MAX_PAYLOAD, Message, Role, SessionInfo, SessionKind, SessionLocation, ViewerInfo,
+    ViewerKind,
 };
 use board_session_host::socket_dir::{NameClaim, SessionName};
 use serde_json::json;
@@ -412,6 +413,7 @@ fn attach_ignores_what_it_does_not_know_and_leaves_with_the_exit_status() {
     let sandbox = Sandbox::new();
     let info = SessionInfo {
         name: "scripted".to_owned(),
+        kind: SessionKind::Claude,
         location: SessionLocation::Host,
         directory: "/home/user/code/api".to_owned(),
         program_pid: 4242,

@@ -15,7 +15,9 @@ use std::time::{Duration, Instant};
 
 use board_session_host::Size;
 use board_session_host::ledger::FIXED_RESET;
-use board_session_host::protocol::{self, Hello, Message, Role, SessionInfo, SessionLocation};
+use board_session_host::protocol::{
+    self, Hello, Message, Role, SessionInfo, SessionKind, SessionLocation,
+};
 use board_session_host::socket_dir::{NameClaim, SessionName};
 use rustix::process::{Pid, Signal, kill_process, test_kill_process};
 use tempfile::TempDir;
@@ -367,6 +369,7 @@ impl ReusedPidHost {
             .expect("the listener is non-blocking");
         let info = SessionInfo {
             name: name.to_owned(),
+            kind: SessionKind::Claude,
             location: SessionLocation::Host,
             directory: "/".to_owned(),
             program_pid,

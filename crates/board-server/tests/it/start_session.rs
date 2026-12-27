@@ -14,7 +14,9 @@ use board_desktop::placement::Timings;
 use board_desktop::terminal::shell_quote;
 use board_server::StartTimings;
 use board_session_host::Size;
-use board_session_host::protocol::{self, Hello, Message, Role, SessionInfo, SessionLocation};
+use board_session_host::protocol::{
+    self, Hello, Message, Role, SessionInfo, SessionKind, SessionLocation,
+};
 use board_session_host::socket_dir::{SessionName, SessionNaming, SocketDirectory};
 use serde_json::{Value, json};
 use tempfile::TempDir;
@@ -141,6 +143,7 @@ fn serve_session_host(directory: &SocketDirectory, name: &SessionName) -> JoinHa
             }
             let info = SessionInfo {
                 name: name.clone(),
+                kind: SessionKind::Claude,
                 location: SessionLocation::Cage,
                 directory: "/work".to_owned(),
                 program_pid: 4242,

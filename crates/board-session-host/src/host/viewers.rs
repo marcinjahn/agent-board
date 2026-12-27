@@ -106,10 +106,19 @@ impl Viewers {
                 noticed: None,
                 waiting: Vec::new(),
             }),
+            owner: SizeOwner::launched(),
+            ..Self::without_launching()
+        }
+    }
+
+    /// The viewers of a session that no terminal launched: none yet.
+    pub(super) fn without_launching() -> Self {
+        Self {
+            launching: None,
             let_go: None,
             connections: BTreeMap::new(),
             next: LAUNCHING.0 + 1,
-            owner: SizeOwner::launched(),
+            owner: SizeOwner::unowned(),
             owners_left: Vec::new(),
         }
     }
@@ -616,6 +625,7 @@ mod tests {
         Filtered {
             all: b"a\x1b[cb".to_vec(),
             without_queries: b"ab".to_vec(),
+            device_attributes: 1,
         }
     }
 
@@ -1061,6 +1071,7 @@ mod tests {
         let overflowed = viewers.broadcast_output(&Filtered {
             all: vec![b'x'; 150],
             without_queries: vec![b'x'; 150],
+            device_attributes: 0,
         });
         assert_eq!(overflowed, [id]);
         viewers.catch_up(id, true, resized, Screen::Snapshot(b"screen"));

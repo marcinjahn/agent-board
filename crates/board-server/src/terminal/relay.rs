@@ -1316,7 +1316,7 @@ mod tests {
 
     use board_core::config::{Config, PushSettings, StartSettings, UsageSettings};
     use board_core::listen::ListenAddresses;
-    use board_session_host::protocol::{Hello, SessionInfo, SessionLocation};
+    use board_session_host::protocol::{Hello, SessionInfo, SessionKind, SessionLocation};
     use futures_util::FutureExt;
     use tokio::io::AsyncWriteExt;
     use tokio::net::{UnixListener, UnixStream};
@@ -1558,6 +1558,7 @@ mod tests {
     fn described(takes_deliveries: bool) -> Message {
         Message::SessionInfo(SessionInfo {
             name: "work".to_owned(),
+            kind: SessionKind::Claude,
             location: SessionLocation::Host,
             directory: "/home/user/code".to_owned(),
             program_pid: 4242,

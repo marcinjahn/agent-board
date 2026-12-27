@@ -16,7 +16,9 @@ use axum::http::StatusCode;
 use board_core::config::Config;
 use board_server::MachineSettings;
 use board_session_host::Size;
-use board_session_host::protocol::{self, Hello, Message, Role, SessionInfo, SessionLocation};
+use board_session_host::protocol::{
+    self, Hello, Message, Role, SessionInfo, SessionKind, SessionLocation,
+};
 use board_session_host::socket_dir::{SessionName, SocketDirectory};
 use rustix::process::{Pid, Signal, kill_process};
 use serde_json::{Value, json};
@@ -134,6 +136,7 @@ impl Machine {
         let listener = UnixListener::bind(sockets.socket_path(&name)).expect("a socket");
         let info = SessionInfo {
             name: name.to_string(),
+            kind: SessionKind::Claude,
             location,
             directory: "/work".to_owned(),
             program_pid: program,

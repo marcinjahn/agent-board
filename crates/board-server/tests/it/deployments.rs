@@ -8,7 +8,9 @@ use std::fs;
 use crate::common::{Harness, Reply};
 use axum::http::StatusCode;
 use board_session_host::Size;
-use board_session_host::protocol::{self, Hello, Message, Role, SessionInfo, SessionLocation};
+use board_session_host::protocol::{
+    self, Hello, Message, Role, SessionInfo, SessionKind, SessionLocation,
+};
 use board_session_host::socket_dir::SocketDirectory;
 use serde_json::{Value, json};
 use tempfile::TempDir;
@@ -433,6 +435,7 @@ impl Hosted {
         let path = sockets.path().to_owned();
         let info = SessionInfo {
             name: "work".to_owned(),
+            kind: SessionKind::Claude,
             location: SessionLocation::Cage,
             directory: "/work".to_owned(),
             program_pid: std::process::id(),

@@ -110,6 +110,15 @@ impl SizeOwner {
         }
     }
 
+    /// Nobody owns the size of a session that started without a terminal.
+    pub(super) fn unowned() -> Self {
+        Self {
+            owner: None,
+            last_desktop: None,
+            gone: None,
+        }
+    }
+
     pub(super) fn owner(self) -> Option<ViewerId> {
         self.owner
     }
