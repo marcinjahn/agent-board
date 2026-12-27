@@ -94,14 +94,18 @@ export function reportsToRead(session: ListedSession): Item[] {
 }
 
 /* How much of `session` waits for the user, as the counts show it: the stored items of
-   needsYou(), which alone are handed back and delivered, and the open mirrored items. */
-export function waitingCount(session: ListedSession): number {
-  return needsYou(session).length + MirroredItems.open(session, isEnded(session)).length;
+   needsYou(), which alone are handed back and delivered, the open mirrored items and the reports
+   to read. */
+export function waitingCount(session: ListedSession): SessionState.WaitingCount {
+  const toRead = reportsToRead(session).length;
+  const dialogs = MirroredItems.open(session, isEnded(session)).length;
+  return { count: needsYou(session).length + dialogs + toRead, toRead };
 }
 
+/* How much waits for the user in all sessions on the board. */
 export function needsYouCount(): number {
   const all: ListedSession[] = BoardStore.sessions.value;
-  return all.filter(onBoard).reduce((sum, s) => sum + waitingCount(s), 0);
+  return all.filter(onBoard).reduce((sum, s) => sum + waitingCount(s).count, 0);
 }
 
 export type EndStage = "ending" | "confirming" | "idle";
@@ -130,7 +134,7 @@ export function sessionShown(session: ListedSession): SessionState.ShownState {
     ending: underWay ? "ending" : ending === "failed" ? "failed" : null,
     over: !!startingOver(session.id),
     needsYou: needsYou(session).length,
-    count: waitingCount(session),
+    ...waitingCount(session),
     deliveries: deliveries.filter((delivery) => delivery !== null),
     now: Date.now(),
   });

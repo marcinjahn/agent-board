@@ -67,17 +67,6 @@
     text-align: start;
   }
 
-  .tab-read {
-    grid-column: 2;
-    grid-row: 3;
-    overflow-wrap: anywhere;
-    color: var(--ink-2);
-    font-size: var(--text-small);
-    font-weight: 400;
-    line-height: var(--leading-small);
-    text-align: start;
-  }
-
   /* Beside the title, though it follows the state where a row has one. */
   .tab-end {
     grid-column: 3;
@@ -96,7 +85,7 @@
   /* A line of its own below the title and the state, as wide as the row. */
   .tab > .needs-band {
     grid-column: 1 / -1;
-    grid-row: 4;
+    grid-row: 3;
     margin-top: var(--space-1);
   }
 
@@ -257,9 +246,9 @@
     color: var(--mark-turn);
   }
 
-  /* A count of what needs the user is filled with the colour kept for that, wherever it stands.
-     The edge gives it its shape on a light surface. One figure is as wide as it is high; more
-     figures get the room of a round end. */
+  /* A count of what waits for the user, reports to read included, is filled with the colour kept
+     for that, wherever it stands. The edge gives it its shape on a light surface. One figure is as
+     wide as it is high; more figures get the room of a round end. */
   .count {
     flex: none;
     box-sizing: border-box;
@@ -409,11 +398,14 @@
 
   /* The state of a session is two lines, whatever it says: the state, and under it since when. The
      end of the first line is the band's place, as wide as the band with a count of four digits and
-     the gap before it, and it is kept whether something needs the user or not. So the state's
-     words break at the same place with a count as without, and the head has one height. */
+     the gap before it, and it is kept whether something waits for the user or not. So the state's
+     words break at the same place with a count as without. The second line keeps its room with
+     nothing in it, since a state without a time can still have reports there. So the head has one
+     height. */
   .state-line:has(> :is(.state, .needs-band)) {
     display: grid;
     grid-template-columns: auto minmax(0, 1fr) max-content;
+    grid-template-rows: auto minmax(var(--leading-small), auto);
     gap: var(--space-1) 0;
   }
 
@@ -449,11 +441,18 @@
     margin-inline-end: var(--space-2);
   }
 
-  .state-line > .since {
+  .state-line > .state-time {
     grid-area: 2 / 2 / 3 / -1;
+    color: var(--ink-2);
+    font-size: var(--text-small);
     line-height: var(--leading-small);
     font-variant-numeric: tabular-nums;
-    white-space: nowrap;
+  }
+
+  /* The band beside a state has no room for the reports in a narrow header, so they follow the
+     time there. */
+  .read-in-band {
+    display: none;
   }
 
   /* A state is its mark and its words on the quiet fill of its tone. */
@@ -505,11 +504,16 @@
     white-space: nowrap;
   }
 
-  /* From about the width at which "Claude is working", a trouble sign, the time and the band stand
-     side by side, the state is one line. The time and the band have a place of their own, so what
-     is left for the state's words is the same at any minute and with any count; a longer state, or
-     one in a wider font, breaks inside its own fill. */
-  @container head (min-width: 386px) {
+  /* From about the width at which "Claude is working", a trouble sign, the widest time and the band
+     with "0000" and "Needs you · 00 to read" stand side by side, the state is one line. The time and
+     the band have a place of their own, so what is left for the state's words is the same at any
+     minute and with any count; a longer state, or one in a wider font, breaks inside its own
+     fill. */
+  @container head (min-width: 466px) {
+    .state-line:has(> :is(.state, .needs-band)) {
+      grid-template-rows: none;
+    }
+
     .state-line:has(> .state) {
       grid-template-columns:
         minmax(0, max-content) auto max-content
@@ -517,6 +521,7 @@
     }
 
     .state-line:has(> .state)::before {
+      content: "0000" attr(data-wide-band-words);
       grid-area: 1 / 5;
     }
 
@@ -539,13 +544,21 @@
       margin-inline: var(--space-2) 0;
     }
 
-    .state-line > .since {
+    .state-line > .state-time {
       grid-area: 1 / 3;
       margin-inline-start: var(--space-2);
     }
 
     .state-line > .state ~ .needs-band {
       grid-area: 1 / 5;
+    }
+
+    .read-in-band {
+      display: inline;
+    }
+
+    .read-by-time {
+      display: none;
     }
   }
 
@@ -554,13 +567,6 @@
     grid-template-columns: minmax(var(--space-12), max-content) minmax(0, 1fr);
     align-items: baseline;
     column-gap: var(--space-2);
-  }
-
-  .to-read {
-    margin: 0;
-    color: var(--ink-2);
-    font-size: var(--text-small);
-    line-height: var(--leading-small);
   }
 
   .caption {

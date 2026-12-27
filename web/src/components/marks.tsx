@@ -33,9 +33,9 @@ export function StateMark({
   );
 }
 
-/* `state` as for countAttributes(). */
-export function Count({ count, state }: { count: number; state?: string }) {
-  return <span {...Marks.countAttributes(count, state)}>{count}</span>;
+/* `alone` as for countAttributes(). */
+export function Count({ counted, alone }: { counted: Marks.Counted; alone?: boolean }) {
+  return <span {...Marks.countAttributes(counted, alone)}>{counted.count}</span>;
 }
 
 /* A single number that asks nothing of the user. */
@@ -43,13 +43,19 @@ export function NumberBox({ count }: { count: number }) {
   return <span class="number">{count}</span>;
 }
 
-/* The count of what needs the user, with `children` as its words. */
-export function NeedsBand({ count, children }: { count: number; children: ComponentChildren }) {
+/* The count of what waits for the user, with `children` as its words. */
+export function NeedsBand({
+  counted,
+  children,
+}: {
+  counted: Marks.Counted;
+  children: ComponentChildren;
+}) {
   return (
     <span class="needs-band">
-      {count > 0 && (
+      {counted.count > 0 && (
         <>
-          <Count count={count} />{" "}
+          <Count counted={counted} />{" "}
         </>
       )}
       <span class="needs-words">{children}</span>
@@ -58,8 +64,9 @@ export function NeedsBand({ count, children }: { count: number; children: Compon
 }
 
 /* The count on a button of the view switch; 0 shows none. */
-export function ViewCount({ count }: { count: number }) {
-  return count ? <span {...Marks.viewCountAttributes(count)}>{count}</span> : null;
+export function ViewCount({ counted }: { counted: Marks.Counted }) {
+  if (!counted.count) return null;
+  return <span {...Marks.viewCountAttributes(counted)}>{counted.count}</span>;
 }
 
 export function TroubleSign({ trouble }: { trouble: Trouble }) {

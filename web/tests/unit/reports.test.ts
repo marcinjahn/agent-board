@@ -87,7 +87,7 @@ test("without an unread report there is no section for reports", () => {
   assert.strictEqual(lists([report("read", { status: "done" })]).reports, null);
 });
 
-test("unread reports are no part of what needs the user", () => {
+test("unread reports are not in the number of the items that need the user", () => {
   const shown = lists([report("open")]);
   assert.strictEqual(shown.items.head.count, 0);
   assert.deepStrictEqual(shown.items.groups, []);

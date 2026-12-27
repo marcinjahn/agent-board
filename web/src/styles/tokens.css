@@ -16,8 +16,9 @@
    rows are cards. --section-room lies between any two sections, and --section-room-open more at the
    end of what an open one holds.
 
-   --needs and --needs-ink are the fill and the text of what needs the user, and nothing else is
-   filled with that colour. --tint-* are the quiet fills of the other states. */
+   --needs and --needs-ink are the fill and the text of what waits for the user, reports to read
+   included, and nothing else is filled with that colour. --tint-* are the quiet fills of the other
+   states. */
 @layer tokens {
   :root {
     color-scheme: light;

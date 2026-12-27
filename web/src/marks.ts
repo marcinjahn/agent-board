@@ -3,7 +3,7 @@
 
 import type { DrawingName } from "./drawings.ts";
 import type { View } from "./rules/page-layout.ts";
-import type { ShownState, Trouble } from "./rules/session-state.ts";
+import type { ShownState, Trouble, WaitingCount } from "./rules/session-state.ts";
 
 export type SignTone = Trouble["tone"];
 
@@ -26,32 +26,67 @@ export function markAttributes(
   };
 }
 
-export const NEEDS_YOU = "Needs you";
+const NEEDS_YOU = "Needs you";
+const TO_READ = "To read";
+const SEPARATOR = " · ";
 
-function needsYouWords(count: number): string {
-  return count + " need you";
+/* What a count is drawn from; the state is left out where the count is not of a whole session. */
+export type Counted = WaitingCount & Partial<Pick<ShownState, "state" | "label">>;
+
+function waitingLabel({ state, label }: Counted): string {
+  return state === "waiting" && label ? label : "";
 }
 
-/* The count of what needs the user. `state` is the state it stands for where no words beside it say
-   that. */
-export function countAttributes(count: number, state?: string) {
-  const needs = needsYouWords(count);
+/* The number of the reports that wait to be read; "" for none. */
+export function toReadWords(count: number): string {
+  return count > 0 ? count + " to read" : "";
+}
+
+/* What stands beside a count: `lead` says what kind of thing waits, or the state itself where it is
+   that, and `toRead` how many of them are reports, "" where `lead` says all. */
+export function countWords(counted: Counted): { lead: string; toRead: string } {
+  const { count, toRead } = counted;
+  const mixed = count > toRead;
   return {
-    class: "count count-mark",
-    role: "img" as const,
-    title: state ?? NEEDS_YOU,
-    "aria-label": state === undefined ? needs : state + ", " + needs,
+    lead: waitingLabel(counted) || (mixed ? NEEDS_YOU : TO_READ),
+    toRead: mixed ? toReadWords(toRead) : "",
   };
 }
 
-/* What stands beside the count of what needs the user: the state itself where it is that. */
-export function needsWords(shown: Pick<ShownState, "state" | "label">): string {
-  return shown.state === "waiting" ? shown.label : NEEDS_YOU;
+/* The reports among a count, as they follow other words; "" for none. */
+export function toReadAfter(toRead: string): string {
+  return toRead && SEPARATOR + toRead;
 }
 
-/* The quiet number of the reports that wait to be read; "" for none. */
-export function toReadWords(count: number): string {
-  return count > 0 ? count + " to read" : "";
+/* The widest words that keep the place of the band beside a state, without and with the reports. */
+export const WIDEST_BAND_WORDS = {
+  narrow: NEEDS_YOU,
+  wide: NEEDS_YOU + toReadAfter("00 to read"),
+};
+
+function countTitle(counted: Counted): string {
+  const { lead, toRead } = countWords(counted);
+  return lead + toReadAfter(toRead);
+}
+
+function countLabel({ count, toRead }: Counted): string {
+  const needing = count - toRead + " need you";
+  if (toRead === 0) return needing;
+  if (toRead === count) return toReadWords(toRead);
+  return count + " in all: " + needing + ", " + toReadWords(toRead);
+}
+
+/* The count of what waits for the user. `alone` says that no words beside it say the state, so its
+   label has to where the state is that the session waits. */
+export function countAttributes(counted: Counted, alone?: boolean) {
+  const state = alone ? waitingLabel(counted) : "";
+  const label = countLabel(counted);
+  return {
+    class: "count count-mark",
+    role: "img" as const,
+    title: countTitle(counted),
+    "aria-label": state ? state + ", " + label : label,
+  };
 }
 
 /* The buttons of the view switch, in their order. */
@@ -70,8 +105,8 @@ export function viewButtonAttributes(view: View, current: View) {
 }
 
 /* The count on a button of the view switch. */
-export function viewCountAttributes(count: number) {
-  return { class: "count", title: NEEDS_YOU, "aria-label": needsYouWords(count) };
+export function viewCountAttributes(counted: Counted) {
+  return { class: "count", title: countTitle(counted), "aria-label": countLabel(counted) };
 }
 
 export function troubleDrawing(tone: SignTone): DrawingName {

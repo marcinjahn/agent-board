@@ -12,9 +12,7 @@ import {
   currentSession,
   displayedTitle,
   otherSessionsWaiting,
-  reportsToRead,
   sessionShown,
-  waitingCount,
 } from "../sessions.ts";
 import type { ListedSession } from "../sessions.ts";
 import * as BoardStore from "../stores/board.ts";
@@ -31,8 +29,8 @@ export type BarTitle = {
   label: string;
   /** Null where words alone say the state. */
   mark: Pick<ShownState, "shape" | "tone"> | null;
-  /** How many things in the session need the user. */
-  count: number;
+  /** What waits for the user in the session; null for no session that can be read. */
+  counted: Marks.Counted | null;
   /** How many other sessions wait for the user. */
   others: number;
   /** The words of the number of reports to read; "" for none. */
@@ -57,7 +55,7 @@ export function readBar(): BarSnapshot {
         ? {
             sid: session.id,
             current: SelectionStore.view.value,
-            waiting: waitingCount(session),
+            waiting: sessionShown(session),
           }
         : null,
     /* The menu of a session that is not live holds nothing. */
@@ -79,9 +77,9 @@ export function readBarTitle(): BarTitle | null {
       !note && shown?.shape && shown.shape !== "count"
         ? { shape: shown.shape, tone: shown.tone }
         : null,
-    count: shown?.count ?? 0,
+    counted: shown,
     others: otherSessionsWaiting(),
-    toRead: session ? Marks.toReadWords(reportsToRead(session).length) : "",
+    toRead: Marks.toReadWords(shown?.toRead ?? 0),
   };
 }
 
@@ -157,14 +155,14 @@ export function PhoneBar({
   );
 }
 
-/* The count of what needs the user, the session's title over its state, and how many other sessions
-   wait. */
+/* The count of what waits for the user, the session's title over its state, and how many other
+   sessions wait. */
 function TitleContent({ title }: { title: BarTitle | null }) {
   const mark = title?.mark;
   return (
     <>
       <span class="bar-lead" id="bar-lead">
-        {title && title.count > 0 && <Count count={title.count} />}
+        {title?.counted && title.counted.count > 0 && <Count counted={title.counted} />}
       </span>
       <span class="bar-text">
         <span class="bar-name" id="bar-name">

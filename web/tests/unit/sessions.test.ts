@@ -60,13 +60,45 @@ test("the starting session on screen stays listed after it left the board", () =
   assert.strictEqual(Sessions.sessionOf("starting:new"), starting);
 });
 
-test("open mirrored items count with what needs the user, but are not handed back", () => {
-  const item: Item = { id: "a", kind: "action", status: "open" };
-  BoardStore.itemsBy.value = { running: [item] };
-  const running = session("running", {
-    mirroredItems: [{ id: "question", kind: "question", openedAt: "2026-01-01T00:00:00Z" }],
+const DECISION: Item = { id: "choice", kind: "decision", status: "open" };
+const REPORT: Item = { id: "news", kind: "report", status: "open" };
+const DIALOG = { id: "question", kind: "question", openedAt: "2026-01-01T00:00:00Z" } as const;
+
+test("decisions, open dialogs and reports to read count together, and only decisions are handed back", () => {
+  BoardStore.itemsBy.value = {
+    running: [
+      DECISION,
+      REPORT,
+      { ...REPORT, id: "replied", pending: true, user: { answer: "Thanks" }, typed: "sending" },
+      { ...REPORT, id: "read", status: "done" },
+    ],
+  };
+  const running = session("running", { mirroredItems: [DIALOG] });
+  assert.deepStrictEqual(Sessions.waitingCount(running), { count: 3, toRead: 1 });
+  assert.deepStrictEqual(Sessions.needsYou(running), [DECISION]);
+});
+
+test("the number of the browser tab is the sum over the sessions on the board", () => {
+  BoardStore.sessions.value = [
+    session("deciding", { mirroredItems: [DIALOG] }),
+    session("reading"),
+    session("ended", { live: false }),
+  ];
+  BoardStore.itemsBy.value = {
+    deciding: [DECISION],
+    reading: [REPORT],
+    ended: [DECISION, REPORT],
+  };
+  assert.strictEqual(Sessions.needsYouCount(), 3);
+});
+
+test("a session with only reports to read shows their number and does not wait for the user", () => {
+  const stopped = session("reading", {
+    derivedState: { state: "your_turn", since: "2026-01-01T00:00:00Z", reason: "finished" },
   });
-  BoardStore.sessions.value = [running];
-  assert.deepStrictEqual(Sessions.needsYou(running), [item]);
-  assert.strictEqual(Sessions.needsYouCount(), 2);
+  BoardStore.sessions.value = [stopped];
+  BoardStore.itemsBy.value = { reading: [REPORT] };
+  const { state, count, toRead } = Sessions.sessionShown(stopped);
+  assert.deepStrictEqual({ state, count, toRead }, { state: "your_turn", count: 1, toRead: 1 });
+  assert.strictEqual(Sessions.otherSessionsWaiting(), 0);
 });

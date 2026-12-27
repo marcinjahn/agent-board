@@ -4,7 +4,7 @@ import { Component, createRef } from "preact";
 import type { ComponentChildren } from "preact";
 import { useLayoutEffect } from "preact/hooks";
 
-import { needsWords, toReadWords } from "../marks.ts";
+import { countWords, toReadAfter } from "../marks.ts";
 import { openSession, toggleEnded } from "../open-session.ts";
 import * as PageLayout from "../rules/page-layout.ts";
 import type { Arrangement } from "../rules/page-layout.ts";
@@ -14,7 +14,6 @@ import {
   displayedTitle,
   endedSessions,
   isEnded,
-  reportsToRead,
   sessionShown,
   tabbedSessions,
   tabsWanted,
@@ -26,15 +25,14 @@ import * as SelectionStore from "../stores/selection.ts";
 import { Icon, NeedsBand, StateMark, TroubleSign } from "./marks.tsx";
 
 /* What the row of a session or of a starting session shows. */
-type Tab = Pick<ShownState, "shape" | "tone" | "label" | "count" | "trouble" | "since"> & {
+type Tab = Pick<
+  ShownState,
+  "state" | "shape" | "tone" | "label" | "count" | "toRead" | "trouble" | "since"
+> & {
   id: string;
   title: string;
   /** The row says the state in words too. */
   worded: boolean;
-  /** The words beside the count. */
-  needs: string;
-  /** The words of the number of reports to read; "" for none. */
-  toRead: string;
   waiting: boolean;
   current: boolean;
   starting: boolean;
@@ -72,14 +70,14 @@ function tabOf(session: ListedSession, arrangement: Arrangement): Tab {
   return {
     id: session.id,
     title: displayedTitle(session),
+    state: shown.state,
     shape: shown.shape,
     tone: shown.tone,
     label: shown.label,
     worded,
     since: worded ? shown.since : "",
     count: shown.count,
-    needs: needsWords(shown),
-    toRead: toReadWords(reportsToRead(session).length),
+    toRead: shown.toRead,
     trouble: shown.trouble,
     waiting: shown.state === "waiting",
     current: session.id === SelectionStore.sid.value,
@@ -164,6 +162,7 @@ class Row extends Component<RowProps> {
   }
 
   override render({ tab }: RowProps) {
+    const words = countWords(tab);
     return (
       <button
         type="button"
@@ -185,11 +184,11 @@ class Row extends Component<RowProps> {
           </span>
         )}
         <span class="tab-end">{tab.trouble && <TroubleSign trouble={tab.trouble} />}</span>
-        {tab.toRead && <span class="tab-read">{tab.toRead}</span>}
         {(tab.waiting || tab.count > 0) && (
-          <NeedsBand count={tab.count}>
-            {tab.needs}
+          <NeedsBand counted={tab}>
+            {words.lead}
             {tab.waiting && <SinceBeside since={tab.since} />}
+            {toReadAfter(words.toRead)}
           </NeedsBand>
         )}
       </button>

@@ -142,8 +142,8 @@ function needsYou<One extends StoredItem>(items: One[]): One[] {
   return openActionsAndDecisions(items).filter(isNotHandedBack);
 }
 
-/* The unread reports the user has not replied to. Nothing waits for them, so they are no part of
-   needsYou(). */
+/* The unread reports the user has not replied to. They are to be read, not decided, so they are no
+   part of needsYou(). */
 function reportsToRead<One extends StoredItem>(items: One[]): One[] {
   return items
     .filter(isUnreadReport)

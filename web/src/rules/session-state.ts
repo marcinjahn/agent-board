@@ -37,21 +37,23 @@ type Look = {
 
 type ShownDelivery = Pick<Delivery, "trouble" | "tone" | "text">;
 
-export type StateFacts = {
+/* How much of a session waits for the user: `count` is all of it, and `toRead` the reports among
+   it. */
+export type WaitingCount = { count: number; toRead: number };
+
+export type StateFacts = WaitingCount & {
   ended: boolean;
   ending: "ending" | "failed" | null;
   over: boolean;
   needsYou: number;
-  count: number;
   deliveries: ShownDelivery[];
   now: number;
 };
 
 export type Trouble = { text: string; tone: Exclude<Delivery["tone"], ""> };
 
-export type ShownState = Required<Look> & {
+export type ShownState = Required<Look> & WaitingCount & {
   state: StateName;
-  count: number;
   trouble: Trouble | null;
   since: string;
   now: string;
@@ -199,9 +201,10 @@ function sinceOf(session: StoredSession, state: StateName): string {
    `ended`: the page takes the session for ended. `ending`: "ending" while it is being ended,
    "failed" when that failed, else null. `over`: the terminal of this starting session may not be
    connected again. `needsYou`: how many decision and action items the user still owes it.
-   `count`: the number shown, which has the mirrored items too. `deliveries`: what ItemRules says
-   of the deliveries of its items, without the nulls. `now`: the time in milliseconds.
-   The answer is `{state, label, headerText, tone, shape, count, trouble, since, now}`:
+   `count`: the number shown, which has the mirrored items and the reports to read too, and
+   `toRead`: those reports alone; neither decides the state. `deliveries`: what ItemRules says of
+   the deliveries of its items, without the nulls. `now`: the time in milliseconds.
+   The answer is `{state, label, headerText, tone, shape, count, toRead, trouble, since, now}`:
    `state` is a name in STATES; `label` is its text on a tab and `headerText` the one in the
    header; `shape` is the mark drawn for it; `trouble` is `{text, tone}` or null; `since` is when
    the derived state began, or empty; `now` is the "now" line: while Claude is working what it
@@ -218,6 +221,7 @@ function shown(session: unknown, facts: StateFacts): ShownState {
     tone: look.tone,
     shape: look.shape,
     count: facts.count,
+    toRead: facts.toRead,
     trouble: troubleOf(known, facts),
     since: sinceOf(known, state),
     now: nowLine(known, facts),

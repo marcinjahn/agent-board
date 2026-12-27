@@ -6,14 +6,17 @@ import type { ShownState } from "../rules/session-state.ts";
 import { currentSession, sessionShown } from "../sessions.ts";
 import { Count, Icon, StateMark } from "./marks.tsx";
 
-export type RailSnapshot = Pick<ShownState, "shape" | "tone" | "label" | "count">;
+export type RailSnapshot = Pick<
+  ShownState,
+  "state" | "shape" | "tone" | "label" | "count" | "toRead"
+>;
 
 /* The rail of the session on screen. */
 export function readRail(): RailSnapshot | null {
   const session = currentSession();
   if (!session) return null;
-  const { shape, tone, label, count } = sessionShown(session);
-  return { shape, tone, label, count };
+  const { state, shape, tone, label, count, toRead } = sessionShown(session);
+  return { state, shape, tone, label, count, toRead };
 }
 
 const openButton = createRef<HTMLButtonElement>();
@@ -48,9 +51,7 @@ export function TerminalRail({
       </button>
       <span class="rail-state" id="rail-state">
         {state && !counted && <StateMark shown={state} />}
-        {state && state.count > 0 && (
-          <Count count={state.count} state={counted ? state.label : undefined} />
-        )}
+        {state && state.count > 0 && <Count counted={state} alone />}
       </span>
       <span class="rail-label">Terminal closed</span>
     </section>

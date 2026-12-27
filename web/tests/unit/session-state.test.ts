@@ -60,6 +60,7 @@ function facts(overrides?: Partial<StateFacts>): StateFacts {
     over: false,
     needsYou: 0,
     count: 0,
+    toRead: 0,
     deliveries: [],
     now: NOW,
     ...overrides,
@@ -262,6 +263,18 @@ test("the count is given beside every state and does not change it", () => {
     assert.strictEqual(result.count, 3, state);
   }
   assert.strictEqual(show(session("working")).count, 0);
+});
+
+test("reports to read alone do not make a session wait for the user", () => {
+  const reports = { needsYou: 0, count: 2, toRead: 2 };
+  for (const [value, expected] of [
+    [session("your_turn"), "your_turn"],
+    [session("your_turn", FINISHED), "finished"],
+    [session("working"), "working"],
+  ] as const) {
+    const { state, count, toRead } = show(value, reports);
+    assert.deepStrictEqual({ state, count, toRead }, { state: expected, count: 2, toRead: 2 });
+  }
 });
 
 test("each trouble has its text and tone, and the first that applies is shown", () => {

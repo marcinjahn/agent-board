@@ -5,7 +5,7 @@ import { openSession } from "../open-session.ts";
 import type { View } from "../rules/page-layout.ts";
 import { ViewCount } from "./marks.tsx";
 
-export type ViewSwitch = { sid: string; current: View; waiting: number };
+export type ViewSwitch = { sid: string; current: View; waiting: Marks.Counted };
 
 export function ViewButtons({ sid, current, waiting }: ViewSwitch) {
   return (
@@ -17,7 +17,7 @@ export function ViewButtons({ sid, current, waiting }: ViewSwitch) {
           onClick={() => openSession(sid, view)}
         >
           {label}
-          {view === "decisions" && <ViewCount count={waiting} />}
+          {view === "decisions" && <ViewCount counted={waiting} />}
         </button>
       ))}
     </>

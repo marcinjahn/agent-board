@@ -21,7 +21,11 @@ export function SectionHeader({ head, titleId, needsUser }: HeaderProps) {
           {title}
         </span>{" "}
         {number !== null &&
-          (needsUser && number > 0 ? <Count count={number} /> : <NumberBox count={number} />)}
+          (needsUser && number > 0 ? (
+            <Count counted={{ count: number, toRead: 0 }} />
+          ) : (
+            <NumberBox count={number} />
+          ))}
       </span>
       {summary && (
         <>

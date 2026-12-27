@@ -4,18 +4,12 @@
 import type { ComponentChildren } from "preact";
 
 import { barStands } from "../frame.ts";
-import { NEEDS_YOU, needsWords, toReadWords } from "../marks.ts";
+import { countWords, toReadAfter, WIDEST_BAND_WORDS } from "../marks.ts";
 import type { ShownViews } from "../rules/page-layout.ts";
 import * as NotificationRules from "../rules/notification-rules.ts";
 import type { ShownState } from "../rules/session-state.ts";
 import { ago, WIDEST_AGO } from "../rules/time-ago.ts";
-import {
-  displayedTitle,
-  isEnded,
-  reportsToRead,
-  sessionShown,
-  waitingCount,
-} from "../sessions.ts";
+import { displayedTitle, isEnded, sessionShown } from "../sessions.ts";
 import type { ListedSession } from "../sessions.ts";
 import * as LayoutStore from "../stores/layout.ts";
 import * as SelectionStore from "../stores/selection.ts";
@@ -29,8 +23,6 @@ type Titled = { title: string; labels: string[] };
 type SessionFacts = {
   state: ShownState;
   updatedAt: string;
-  /** The words of the number of reports to read; "" for none. */
-  toRead: string;
 };
 
 export type HeaderContent =
@@ -71,18 +63,18 @@ function readContent(
     labels: Views.labels(session, Views.registered()),
   };
   if (session.starting) return { form: "name", ...titled };
+  const state = sessionShown(session);
   const views =
     shown.switcher && !barStands()
-      ? { sid: session.id, current: SelectionStore.view.value, waiting: waitingCount(session) }
+      ? { sid: session.id, current: SelectionStore.view.value, waiting: state }
       : null;
   if (form === "line") return { form, views, ...titled };
   return {
     form,
     views,
     ...titled,
-    state: sessionShown(session),
+    state,
     updatedAt: NotificationRules.str(session.updatedAt),
-    toRead: toReadWords(reportsToRead(session).length),
   };
 }
 
@@ -131,11 +123,14 @@ function Switch({ views }: { views: ViewSwitch | null }) {
   );
 }
 
-function Full({ views, title, labels, state, updatedAt, toRead }: Titled & SessionFacts & {
+function Full({ views, title, labels, state, updatedAt }: Titled & SessionFacts & {
   views: ViewSwitch | null;
 }) {
   const since = ago(state.since);
   const waiting = state.state === "waiting";
+  const { lead, toRead } = countWords(state);
+  /* Beside a state the reports have two places, of which the header's width shows one. */
+  const placedByWidth = waiting ? "" : toRead;
   return (
     <>
       <Switch views={views} />
@@ -145,8 +140,9 @@ function Full({ views, title, labels, state, updatedAt, toRead }: Titled & Sessi
       </div>
       <StateLine>
         {waiting ? (
-          <NeedsBand count={state.count}>
-            <span class="state-label">{state.headerText}</span>
+          <NeedsBand counted={state}>
+            <span class="state-label">{lead}</span>
+            {toReadAfter(toRead)}
           </NeedsBand>
         ) : (
           <span class={("state " + state.tone).trim()}>
@@ -155,16 +151,29 @@ function Full({ views, title, labels, state, updatedAt, toRead }: Titled & Sessi
           </span>
         )}
         {state.trouble && <TroubleSign trouble={state.trouble} />}
-        {since && (
-          <span class="since" data-ts={state.since} title={new Date(state.since).toLocaleString()}>
-            {since}
+        {(since || placedByWidth) && (
+          <span class="state-time">
+            {since && (
+              <span
+                class="since"
+                data-ts={state.since}
+                title={new Date(state.since).toLocaleString()}
+              >
+                {since}
+              </span>
+            )}
+            {placedByWidth && (
+              <span class="read-by-time">{since ? toReadAfter(toRead) : toRead}</span>
+            )}
           </span>
         )}
         {!waiting && state.count > 0 && (
-          <NeedsBand count={state.count}>{needsWords(state)}</NeedsBand>
+          <NeedsBand counted={state}>
+            {lead}
+            {placedByWidth && <span class="read-in-band">{toReadAfter(toRead)}</span>}
+          </NeedsBand>
         )}
       </StateLine>
-      {toRead && <p class="to-read">{toRead}</p>}
       {state.now && (
         <div class="now-line">
           <span class="caption">Now</span>
@@ -179,7 +188,8 @@ function StateLine({ children }: { children: ComponentChildren }) {
   return (
     <div
       class="state-line"
-      data-band-words={NEEDS_YOU}
+      data-band-words={WIDEST_BAND_WORDS.narrow}
+      data-wide-band-words={WIDEST_BAND_WORDS.wide}
       data-widest-times={WIDEST_AGO.join("\n")}
     >
       {children}
