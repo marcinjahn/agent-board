@@ -1,6 +1,7 @@
 import type { Locator, Page } from "@playwright/test";
 
 import { openControl, runUntil } from "./control-view";
+import { rowOf, scrollRowTo } from "./decisions-view";
 import { PhoneKeyboard } from "./phone-keyboard";
 import { rectangleOf, scrollOf } from "./support/geometry";
 import { expect, test } from "./support/test";
@@ -193,5 +194,125 @@ test.describe("on a phone held sideways", () => {
       await expectInside(frame, area);
       await expectDocumentStill(page);
     });
+  });
+});
+
+test.describe("with the keyboard open over the Decisions view", () => {
+  const AREA = { height: 500, top: 0 };
+  /* Under the top edge, inside AREA and far above the middle of the page. */
+  const NEAR_THE_TOP = 120;
+
+  const DECISIONS = Object.fromEntries(
+    Array.from({ length: 8 }, (_, index) => [
+      `shelf-${index + 1}`,
+      {
+        kind: "decision",
+        title: `Where does shelf ${index + 1} go?`,
+        why: "The new shelves have arrived.",
+        order: index + 1,
+      },
+    ]),
+  );
+
+  function answerOf(page: Page, item: string): Locator {
+    return rowOf(page, item).getByRole("textbox", { name: "Your answer" });
+  }
+
+  async function expectOffMiddle(field: Locator) {
+    const { top, height } = await rectangleOf(field);
+    const { visibleHeight } = await scrollOf(field.page().locator("html"));
+    expect(
+      Math.abs(top + height / 2 - visibleHeight / 2),
+      "the field's distance from the middle",
+    ).toBeGreaterThan(150);
+  }
+
+  async function expectCentred(field: Locator) {
+    const shown = await rectangleOf(field);
+    await field.evaluate((element) =>
+      element.scrollIntoView({ block: "center" }),
+    );
+    const centred = await rectangleOf(field);
+    expect(
+      Math.abs(shown.top - centred.top),
+      "the field's distance from where centring puts it",
+    ).toBeLessThan(1);
+    const { top, height, visibleHeight } = await scrollOf(
+      field.page().locator("html"),
+    );
+    expect(top, "there is room above").toBeGreaterThan(0);
+    expect(top, "there is room below").toBeLessThan(height - visibleHeight);
+  }
+
+  test("the next answer field comes to the middle when it is tapped", async ({
+    page,
+    sessions,
+  }) => {
+    const keyboard = await PhoneKeyboard.of(page);
+    const { sid } = await sessions.add({ items: DECISIONS });
+    await page.goto(`/#${sid}`);
+    const first = answerOf(page, "shelf-3");
+    const second = answerOf(page, "shelf-4");
+
+    await first.tap();
+    await keyboard.leaves(AREA);
+    await scrollRowTo(page.locator("html"), second, NEAR_THE_TOP);
+    await expect(first).toBeFocused();
+    await expectInside(second, AREA);
+    await expectOffMiddle(second);
+
+    await second.tap();
+    await expect(second).toBeFocused();
+    await expectCentred(second);
+  });
+
+  test("copying leaves the page where it was scrolled to while an answer is typed", async ({
+    page,
+    sessions,
+  }) => {
+    const keyboard = await PhoneKeyboard.of(page);
+    await page.addInitScript(() => {
+      const commands: string[] = [];
+      Object.assign(window, { commands });
+      Object.defineProperty(navigator, "clipboard", {
+        configurable: true,
+        value: {
+          writeText: async () => {
+            throw new Error("refused");
+          },
+        },
+      });
+      document.execCommand = (command) => {
+        commands.push(command);
+        return true;
+      };
+    });
+    const { sid } = await sessions.add({ items: DECISIONS });
+    await page.goto(`/#${sid}`);
+    const field = answerOf(page, "shelf-4");
+
+    await field.tap();
+    await keyboard.leaves(AREA);
+    await scrollRowTo(page.locator("html"), field, NEAR_THE_TOP);
+    await expect(field).toBeFocused();
+    await expectInside(field, AREA);
+    await expectOffMiddle(field);
+    const before = await rectangleOf(field);
+
+    /* A dispatched click leaves the focus in the field, as a phone's buttons do. */
+    await rowOf(page, "shelf-4")
+      .getByRole("button", { name: /^Copy this item's id/ })
+      .dispatchEvent("click");
+    await expect
+      .poll(() =>
+        page.evaluate(
+          () => (window as unknown as { commands: string[] }).commands,
+        ),
+      )
+      .toEqual(["copy"]);
+
+    await expect(field).toBeFocused();
+    const after = await rectangleOf(field);
+    expect(Math.abs(after.top - before.top), "the field's move").toBeLessThan(1);
   });
 });

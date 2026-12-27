@@ -136,6 +136,13 @@ function updateKeyboard(): void {
 /* Follows the window, the visible viewport and the focus from here on, and first works out where
    the page stands. */
 export function followKeyboard(): void {
+  document.addEventListener("focusin", ({ relatedTarget }) => {
+    /* The focus given back after a copy is no move of the user's. */
+    if (relatedTarget instanceof Element && relatedTarget.classList.contains("clipboard-buffer"))
+      return;
+    keepFieldInView();
+  });
+  document.addEventListener("focusin", updateKeyboard);
   /* During focusout the focus has not reached the next field yet. */
   document.addEventListener("focusout", () => setTimeout(updateKeyboard, 0));
   finePointer.addEventListener("change", updateKeyboard);
