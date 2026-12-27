@@ -55,7 +55,8 @@ export function Row({
 
 /* A row of the page's own lists, which folds to its title line. `line` is what stands there and
    `name` says in the fold button's name which item it is. A search has every item open and
-   remembers nothing. */
+   remembers nothing. `fold` is of a row that keeps by itself whether it is open. With `enterOpens`
+   the Enter key on the row opens it, and closes one with a `fold`. */
 export function FoldingRow({
   of,
   number,
@@ -63,6 +64,8 @@ export function FoldingRow({
   line,
   name,
   searching,
+  fold,
+  enterOpens = false,
   children,
 }: {
   of: ItemRef;
@@ -71,9 +74,12 @@ export function FoldingRow({
   line: ComponentChildren;
   name: string;
   searching: boolean;
+  fold?: { open: boolean; turn: (open: boolean) => void };
+  enterOpens?: boolean;
   children: ComponentChildren;
 }) {
-  const open = searching || !useRowValues().folded[keyOf(of)];
+  const { folded } = useRowValues();
+  const open = fold ? fold.open : searching || !folded[keyOf(of)];
   return (
     <Row of={of} number={number} class={className}>
       <div class="body">
@@ -85,8 +91,10 @@ export function FoldingRow({
             id={"fold-" + of.id}
             aria-label={"Details of " + name}
             aria-expanded={open}
+            data-enter={enterOpens && (fold || !open) ? "" : undefined}
             onClick={() => {
-              if (!searching) setFold(of, !open);
+              if (fold) fold.turn(!open);
+              else if (!searching) setFold(of, !open);
             }}
           >
             <Icon name="fold" />

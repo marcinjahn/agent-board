@@ -4,7 +4,7 @@ import { Component, createRef } from "preact";
 import type { ComponentChildren } from "preact";
 import { useLayoutEffect } from "preact/hooks";
 
-import { needsWords } from "../marks.ts";
+import { needsWords, toReadWords } from "../marks.ts";
 import { openSession, toggleEnded } from "../open-session.ts";
 import * as PageLayout from "../rules/page-layout.ts";
 import type { Arrangement } from "../rules/page-layout.ts";
@@ -14,6 +14,7 @@ import {
   displayedTitle,
   endedSessions,
   isEnded,
+  reportsToRead,
   sessionShown,
   tabbedSessions,
   tabsWanted,
@@ -32,6 +33,8 @@ type Tab = Pick<ShownState, "shape" | "tone" | "label" | "count" | "trouble" | "
   worded: boolean;
   /** The words beside the count. */
   needs: string;
+  /** The words of the number of reports to read; "" for none. */
+  toRead: string;
   waiting: boolean;
   current: boolean;
   starting: boolean;
@@ -76,6 +79,7 @@ function tabOf(session: ListedSession, arrangement: Arrangement): Tab {
     since: worded ? shown.since : "",
     count: shown.count,
     needs: needsWords(shown),
+    toRead: toReadWords(reportsToRead(session).length),
     trouble: shown.trouble,
     waiting: shown.state === "waiting",
     current: session.id === SelectionStore.sid.value,
@@ -181,6 +185,7 @@ class Row extends Component<RowProps> {
           </span>
         )}
         <span class="tab-end">{tab.trouble && <TroubleSign trouble={tab.trouble} />}</span>
+        {tab.toRead && <span class="tab-read">{tab.toRead}</span>}
         {(tab.waiting || tab.count > 0) && (
           <NeedsBand count={tab.count}>
             {tab.needs}

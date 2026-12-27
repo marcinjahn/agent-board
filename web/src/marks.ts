@@ -49,6 +49,11 @@ export function needsWords(shown: Pick<ShownState, "state" | "label">): string {
   return shown.state === "waiting" ? shown.label : NEEDS_YOU;
 }
 
+/* The quiet number of the reports that wait to be read; "" for none. */
+export function toReadWords(count: number): string {
+  return count > 0 ? count + " to read" : "";
+}
+
 /* The buttons of the view switch, in their order. */
 export const VIEW_BUTTONS: readonly { view: View; label: string }[] = [
   { view: "decisions", label: "Decisions" },

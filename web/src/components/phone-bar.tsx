@@ -12,6 +12,7 @@ import {
   currentSession,
   displayedTitle,
   otherSessionsWaiting,
+  reportsToRead,
   sessionShown,
   waitingCount,
 } from "../sessions.ts";
@@ -34,6 +35,8 @@ export type BarTitle = {
   count: number;
   /** How many other sessions wait for the user. */
   others: number;
+  /** The words of the number of reports to read; "" for none. */
+  toRead: string;
 };
 
 export type BarSnapshot = {
@@ -78,6 +81,7 @@ export function readBarTitle(): BarTitle | null {
         : null,
     count: shown?.count ?? 0,
     others: otherSessionsWaiting(),
+    toRead: session ? Marks.toReadWords(reportsToRead(session).length) : "",
   };
 }
 
@@ -166,13 +170,16 @@ function TitleContent({ title }: { title: BarTitle | null }) {
         <span class="bar-name" id="bar-name">
           {title?.name}
         </span>
-        <span class="bar-state" id="bar-state" hidden={!title?.label}>
-          <span id="bar-mark" aria-hidden="true" class={mark ? Marks.markClass(mark) : undefined}>
-            {mark?.shape && <Icon name={mark.shape} />}
-          </span>
-          <span class="bar-label" id="bar-label">
-            {title?.label || null}
-          </span>
+        <span class="bar-state" id="bar-state" hidden={!title?.label && !title?.toRead}>
+          <span class="bar-said" hidden={!title?.label}>
+            <span id="bar-mark" aria-hidden="true" class={mark ? Marks.markClass(mark) : undefined}>
+              {mark?.shape && <Icon name={mark.shape} />}
+            </span>
+            <span class="bar-label" id="bar-label">
+              {title?.label || null}
+            </span>
+          </span>{" "}
+          {title?.toRead && <span class="bar-read">{title.toRead}</span>}
         </span>
       </span>
       <span class="bar-others" id="bar-others">

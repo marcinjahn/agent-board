@@ -157,6 +157,7 @@ function noticedOnPage(sid: string): string[] {
 
 function unfoldNoticed(sid: string): void {
   RowStore.itemsFolded.value = false;
+  RowStore.reportsFolded.value = false;
   const session = sessionOf(sid);
   if (!session) return;
   [...needsYou(session), ...reportsToRead(session), ...openMirrored(session)].forEach(({ id }) =>

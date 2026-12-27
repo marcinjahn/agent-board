@@ -6,13 +6,20 @@ import { useLayoutEffect, useRef } from "preact/hooks";
 
 import { archive, askToArchive, keepSession } from "../board-changes.ts";
 import { markCursor, searchBlurred, searchFocused, setQuery } from "../cursor.ts";
-import { isStored } from "../decisions-lists.ts";
-import type { GroupKey, ItemEntry, ItemGroup, ListsSnapshot } from "../decisions-lists.ts";
-import { changeItemsFold, rememberFinished } from "../folds.ts";
+import { isStored, REPORTS } from "../decisions-lists.ts";
+import type {
+  GroupKey,
+  ItemEntry,
+  ItemGroup,
+  ListsSnapshot,
+  ReportsFrame,
+} from "../decisions-lists.ts";
+import { changeItemsFold, changeReportsFold, rememberFinished } from "../folds.ts";
 import { sessionOf } from "../sessions.ts";
 import * as SelectionStore from "../stores/selection.ts";
 import { DoneRow, MirroredRow, PullRequestRow, QueueRow, WaitingRow } from "./item-rows.tsx";
 import { Icon } from "./marks.tsx";
+import { ReadReportRow, UnreadReportRow } from "./report-rows.tsx";
 import { ViewFrame } from "./view-frame.tsx";
 
 const searchField = createRef<HTMLInputElement>();
@@ -41,6 +48,18 @@ export function ItemsFrame({ lists }: { lists: ListsSnapshot }) {
           searching={!!query.trim()}
         />
       ))}
+    </ViewFrame>
+  );
+}
+
+/* The reports that the user has not read. */
+export function ReportsPart({ lists, reports }: { lists: ListsSnapshot; reports: ReportsFrame }) {
+  const { head, group } = reports;
+  return (
+    <ViewFrame frameKey={REPORTS} head={head} onFold={changeReportsFold} empty={null}>
+      <ul class="list track reports" hidden={!head.open} aria-labelledby={REPORTS + "/title"}>
+        <Rows sid={lists.sid} group={group} searching={!!lists.query.trim()} />
+      </ul>
     </ViewFrame>
   );
 }
@@ -221,8 +240,14 @@ function ItemRow({
       return <PullRequestRow {...props} entry={entry} />;
     case "waiting":
       return <WaitingRow {...props} entry={entry} />;
+    case "reports":
+      return <UnreadReportRow {...props} entry={entry} />;
     case "done":
-      return <DoneRow {...props} entry={entry} />;
+      return entry.item.kind === "report" ? (
+        <ReadReportRow {...props} entry={entry} />
+      ) : (
+        <DoneRow {...props} entry={entry} />
+      );
   }
 }
 

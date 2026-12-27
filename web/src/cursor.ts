@@ -93,6 +93,14 @@ function activate(row: HTMLElement): boolean {
   return false;
 }
 
+/* What Enter on a row presses: what opens the row, or its link. A link that a report's text holds is
+   none of the row's. */
+function enterControl(row: HTMLElement): HTMLElement | null {
+  const opener = row.querySelector<HTMLElement>("[data-enter]:not([hidden])");
+  if (opener || row.querySelector("[data-report]")) return opener;
+  return row.querySelector<HTMLElement>("a[href]");
+}
+
 /* ---------- search ---------- */
 
 export function setQuery(text: string): void {
@@ -152,7 +160,7 @@ export function takeDecisionsKey(event: KeyboardEvent): boolean {
   }
 
   /* In a command block the arrow keys scroll it. */
-  if (target?.matches(".cmd pre") && event.key.startsWith("Arrow")) return true;
+  if (target?.matches(".cmd pre, [data-scrolls]") && event.key.startsWith("Arrow")) return true;
 
   switch (event.key) {
     case "/":
@@ -178,9 +186,9 @@ export function takeDecisionsKey(event: KeyboardEvent): boolean {
       event.preventDefault();
       return true;
     case "Enter": {
-      const link = row && target === row ? row.querySelector<HTMLElement>("a[href]") : null;
-      link?.click();
-      return !!link;
+      const pressed = row && target === row ? enterControl(row) : null;
+      pressed?.click();
+      return !!pressed;
     }
     case "Escape":
       if (row && target !== row) row.focus();

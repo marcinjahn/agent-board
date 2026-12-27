@@ -94,13 +94,24 @@ export function saveAnswer(of: ItemRef, answer: string): void {
   });
 }
 
-/* Closes a decision without an answer. */
+/* Closes a decision without an answer, or a report as read. */
 export function closeDecision(of: ItemRef): void {
   save(of, { close: true }, () => drop(RowStore.editing, keyOf(of)));
 }
 
 export function changeAnswer(of: ItemRef): void {
   put(RowStore.editing, keyOf(of), true);
+  redraw();
+}
+
+/* The field for a reply to a report, which keeps what was typed when it is left. */
+export function openReply(of: ItemRef): void {
+  changeAnswer(of);
+  answerForm(of)?.querySelector("input")?.focus();
+}
+
+export function leaveReply(of: ItemRef): void {
+  drop(RowStore.editing, keyOf(of));
   redraw();
 }
 

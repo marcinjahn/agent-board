@@ -289,7 +289,8 @@ function pullRef(item: unknown): string {
   return repo + (number ? "#" + number : "");
 }
 
-/* All that a search looks through in an item, in lower case. */
+/* All that a search looks through in an item, in lower case. The page does not have the body of
+   every report that was read, so none of those bodies is looked through. */
 function searchText(item: unknown): string {
   var it: StoredItem = record(item);
   var parts = [
@@ -302,6 +303,7 @@ function searchText(item: unknown): string {
     it.id,
     pullRef(it),
   ];
+  if (isOpenReport(it)) parts.push(it.body);
   commandBlocks(it).forEach(function (block) {
     parts.push(block.label, block.text);
   });
@@ -338,7 +340,27 @@ function typedState(item: StoredItem): TypedState | null {
 }
 
 function takesAnswer(item: StoredItem): boolean {
-  return item.kind === "action" || item.kind === "decision";
+  return (
+    item.kind === "action" ||
+    item.kind === "decision" ||
+    item.kind === "report"
+  );
+}
+
+function isOpenReport(item: StoredItem): boolean {
+  return item.kind === "report" && !isClosed(item);
+}
+
+/* The reports that the user has not read, also those with a reply on its way. */
+function openReports<One extends StoredItem>(items: One[]): One[] {
+  return items.filter(isOpenReport).sort(byOrderThenWaitingTime);
+}
+
+/* Names one writing of the report by its session. A body that was fetched under another one is
+   not the report's body any more. */
+function reportVersion(item: unknown): string {
+  var it: StoredItem = record(item);
+  return str(it.seq) || str(it.updatedAt);
 }
 
 function handedBack(item: StoredItem): boolean {
@@ -426,21 +448,22 @@ function deliveryOf(item: StoredItem, session: unknown): Delivery {
   };
 }
 
-/* Whether the user may close the decision without answering it. `shown` is the answerDelivery()
-   the row shows, or null while it shows the answer controls. */
+/* Whether the user may close the item beside what became of the answer. `shown` is the
+   answerDelivery() the row shows, or null while it shows the answer controls, which for a report
+   have a button of their own to close it. */
 function offersClose(item: unknown, shown: Delivery | null): boolean {
   var it: StoredItem = record(item);
-  return (
-    it.kind === "decision" &&
-    !isClosed(it) &&
-    (!shown || shown.trouble)
-  );
+  if (isClosed(it)) return false;
+  if (it.kind === "report") return !!shown && shown.trouble;
+  return it.kind === "decision" && (!shown || shown.trouble);
 }
 
 export {
   answerDelivery,
   requestDelivery,
   offersClose,
+  openReports,
+  reportVersion,
   commandBlocks,
   shownBlocks,
   options,

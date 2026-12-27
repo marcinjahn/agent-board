@@ -1,5 +1,6 @@
 /* What the Decisions view is to have below the header of the session, read from the stores once per
-   redraw: the open items, the notice of its start, the custom views, then what is finished. */
+   redraw: the open items, the notice of its start, the reports to the user, the custom views, then
+   what is finished. */
 
 import { agentControlOf } from "./item-place.ts";
 import type { Item } from "./payloads.ts";
@@ -33,7 +34,9 @@ export type StoredEntry = {
   /** What is said of the user's answer; null where the row has the answer controls or nothing to
       say. */
   delivery: Delivery | null;
-  /** The row offers to close the decision. */
+  /** The user has opened the answer field. */
+  editing: boolean;
+  /** The row offers to close the item beside what became of the answer. */
   close: boolean;
   agent: CopyControl;
 };
@@ -50,7 +53,7 @@ export type MirroredEntry = {
 
 export type ItemEntry = StoredEntry | MirroredEntry;
 
-export type GroupKey = "queue" | "prs" | "prs-finished" | "waiting" | "done";
+export type GroupKey = "queue" | "prs" | "prs-finished" | "waiting" | "reports" | "done";
 
 export type ItemGroup = {
   key: GroupKey;
@@ -102,6 +105,9 @@ export type ItemsFrame = {
   groups: ItemGroup[];
 };
 
+/* The reports that the user has not read. */
+export type ReportsFrame = { head: FrameHead; group: ItemGroup };
+
 /* What the server says of the start of the session, until the user dismisses it. */
 export type WindowNotice = { key: string; mark: string; text: string };
 
@@ -111,6 +117,8 @@ export type ListsSnapshot = {
   shownAs: number;
   items: ItemsFrame;
   windowNotice: WindowNotice | null;
+  /** Null where there is none to read. */
+  reports: ReportsFrame | null;
   views: CustomView[];
   /** The groups of what is finished, which stand by themselves. */
   finished: ItemGroup[];
@@ -120,6 +128,9 @@ export type ListsSnapshot = {
   confirmArchive: boolean;
 };
 
+/* The key of the reports' frame. */
+export const REPORTS = "reports";
+
 let timesShown = 0;
 
 /* `before` are the lists on screen, if any. */
@@ -128,7 +139,7 @@ export function readLists(session: ListedSession, before: ListsSnapshot | null):
   return {
     sid: session.id,
     shownAs: same ? same.shownAs : ++timesShown,
-    ...readItems(session, same ? [...same.items.groups, ...same.finished] : []),
+    ...readItems(session, same ? drawnGroups(same) : []),
     windowNotice: readWindowNotice(session),
     views: viewsOf(session).flatMap((view) => {
       const key = viewKey(session.id, view);
@@ -141,11 +152,18 @@ export function readLists(session: ListedSession, before: ListsSnapshot | null):
   };
 }
 
+function drawnGroups({ items, reports, finished }: ListsSnapshot): ItemGroup[] {
+  return [...items.groups, ...(reports ? [reports.group] : []), ...finished];
+}
+
 /* The sections in outline, as they stand from top to bottom. */
 export function outlineOf(lists: ListsSnapshot): Outline[] {
   return [
     frameOutline("items", null, lists.items.groups.map(groupOutline)),
     ...(lists.windowNotice ? [rowOutline(lists.windowNotice)] : []),
+    ...(lists.reports
+      ? [frameOutline(REPORTS, lists.reports.head, [groupOutline(lists.reports.group)])]
+      : []),
     ...lists.views.map(({ key, head, rows }) => frameOutline(key, head, rows.map(rowOutline))),
     ...lists.finished.map(groupOutline),
   ];
@@ -247,7 +265,7 @@ function readViewRow(
 function readItems(
   session: ListedSession,
   drawn: ItemGroup[],
-): Pick<ListsSnapshot, "items" | "finished"> {
+): Pick<ListsSnapshot, "items" | "reports" | "finished"> {
   const items = SelectionStore.items.value;
   const numbered = ItemRules.numbered(NotificationRules.openActionsAndDecisions(items), matches);
   const mirrored = readMirrored(session);
@@ -256,6 +274,7 @@ function readItems(
   const waiting = items
     .filter((item) => item.kind === "waiting" && isOpen(item) && matches(item))
     .sort(ItemRules.byOrder);
+  const unread = ItemRules.openReports(items).filter(matches);
   const done = items
     .filter((item) => isDone(item) && matches(item))
     .sort((a, b) =>
@@ -265,6 +284,7 @@ function readItems(
   const queueCount = numbered.length + mirrored.filter(({ waits }) => waits).length;
   const typed = SelectionStore.query.value.trim();
   const groups: ItemGroup[] = [];
+  const reports: ItemGroup[] = [];
   const finished: ItemGroup[] = [];
 
   function add(
@@ -288,6 +308,7 @@ function readItems(
   add(groups, "queue", numbered, undefined, mirrored.map(({ entry }) => entry), queueCount);
   add(groups, "prs", prs.toMerge);
   add(groups, "waiting", waiting.map((item) => ({ item, n: "•" })));
+  add(reports, "reports", unread.map((item) => ({ item, n: "•" })));
   add(finished, "prs-finished", prs.finished, SelectionStore.finishedPrsOpen.value);
   add(
     finished,
@@ -298,7 +319,8 @@ function readItems(
 
   let empty: string | null = null;
   if (!typed && !queueCount && !mirrored.length) empty = "Nothing needs you right now.";
-  if (typed && !groups.length && !finished.length) empty = "No items match “" + typed + "”.";
+  if (typed && !groups.length && !reports.length && !finished.length)
+    empty = "No items match “" + typed + "”.";
   const open = !RowStore.itemsFolded.value || !!typed;
   const head = {
     mark: JSON.stringify([queueCount, open]),
@@ -309,7 +331,25 @@ function readItems(
     notes: [],
     open,
   };
-  return { items: { head, empty, groups }, finished };
+  return {
+    items: { head, empty, groups },
+    reports: reports.length ? reportsFrame(reports[0], !!typed) : null,
+    finished,
+  };
+}
+
+function reportsFrame(group: ItemGroup, typed: boolean): ReportsFrame {
+  const open = !RowStore.reportsFolded.value || typed;
+  const head = {
+    mark: JSON.stringify([group.count, open]),
+    title: "For you",
+    kind: null,
+    count: group.count,
+    progress: null,
+    notes: [],
+    open,
+  };
+  return { head, group };
 }
 
 /* An item of a kind that is a row of a view is done there. */
@@ -382,6 +422,7 @@ function readEntry(
     item,
     writing,
     delivery,
+    editing,
     close,
     agent: agentControlOf(session.id, item),
   };

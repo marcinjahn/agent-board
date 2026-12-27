@@ -36,11 +36,11 @@ import {
 } from "./row-parts.tsx";
 import { useRowValues } from "./row-values.ts";
 
-type RowOf<Entry> = { sid: string; entry: Entry; searching: boolean };
+export type RowOf<Entry> = { sid: string; entry: Entry; searching: boolean };
 
 const str = NotificationRules.str;
 
-function givenBy(item: Item): Record<string, unknown> {
+export function givenBy(item: Item): Record<string, unknown> {
   return item.user && typeof item.user === "object" ? { ...item.user } : {};
 }
 
@@ -208,14 +208,15 @@ function DecisionRow({ sid, entry, searching }: RowOf<StoredEntry>) {
   );
 }
 
-function GivenAnswer({ of, entry }: { of: ItemRef; entry: StoredEntry }) {
+/* What the user answered to a decision or replied to a report, until the item leaves. */
+export function GivenAnswer({ of, entry }: { of: ItemRef; entry: StoredEntry }) {
   const { item, delivery, writing, close } = entry;
   const refusal = useRefusal(entry);
   if (!delivery) return null;
   return (
     <>
       <div class="picked">
-        <b>Your answer: </b>
+        <b>{item.kind === "report" ? "Your reply: " : "Your answer: "}</b>
         {str(givenBy(item).answer)}
       </div>
       <div class="row">
@@ -251,7 +252,16 @@ function AnswerControls({ of, entry }: { of: ItemRef; entry: StoredEntry }) {
           ))}
         </div>
       )}
-      <AnswerForm of={of} withOptions={options.length > 0} busy={writing} refusal={refusal.form} />
+      <AnswerForm
+        of={of}
+        words={{
+          hint: options.length > 0 ? "Or type a different answer" : "Type your answer",
+          name: "Your answer",
+          submit: "Save answer",
+        }}
+        busy={writing}
+        refusal={refusal.form}
+      />
       {close ? (
         <div class="row">
           <CloseButton of={of} busy={writing} />
@@ -301,14 +311,15 @@ function OptionButton({
 
 /* The field keeps what is typed by itself. The draft is only what it starts with, so that no draw
    of the page writes into it. */
-function AnswerForm({
+export function AnswerForm({
   of,
-  withOptions,
+  words,
   busy,
   refusal,
 }: {
   of: ItemRef;
-  withOptions: boolean;
+  /** `hint` stands in the empty field. */
+  words: { hint: string; name: string; submit: string };
   busy: boolean;
   refusal: string | null;
 }) {
@@ -325,14 +336,14 @@ function AnswerForm({
         class="field"
         id={"ans-" + of.id}
         data-choice=""
-        placeholder={withOptions ? "Or type a different answer" : "Type your answer"}
-        aria-label="Your answer"
+        placeholder={words.hint}
+        aria-label={words.name}
         defaultValue={str(drafts[keyOf(of)])}
         disabled={busy}
         onInput={(event) => put(RowStore.drafts, keyOf(of), event.currentTarget.value)}
       />
       <button class="btn primary" type="submit" id={"sub-" + of.id} disabled={busy}>
-        Save answer
+        {words.submit}
       </button>
       <RefusalLine text={refusal} />
     </form>

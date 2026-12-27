@@ -4,6 +4,7 @@
 import { signal } from "@preact/signals";
 
 import type { ItemRef } from "../item-place.ts";
+import type { ReadReport } from "../rules/read-reports.ts";
 
 export type Unsaved = { text: string; beside: boolean; mark: string };
 
@@ -29,8 +30,17 @@ export const unsaved = signal<Record<string, Unsaved>>({});
 /* Whether the frame of the items is folded, see changeItemsFold(). */
 export const itemsFolded = signal(false);
 
+/* Whether the frame of the unread reports is folded. */
+export const reportsFolded = signal(false);
+
 /* The items folded to their title line. */
 export const folded = signal<Record<string, true>>({});
+
+/* The unread reports shown in full length. */
+export const wholeReports = signal<Record<string, true>>({});
+
+/* The reports among the finished items that the user has opened, see heldReport(). */
+export const readReports = signal<Record<string, ReadReport>>({});
 
 /* By sid, the notices of a start that the user dismissed and the board on the page may still have. */
 export const noticesDismissed = signal<Record<string, true>>({});

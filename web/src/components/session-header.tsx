@@ -4,12 +4,18 @@
 import type { ComponentChildren } from "preact";
 
 import { barStands } from "../frame.ts";
-import { NEEDS_YOU, needsWords } from "../marks.ts";
+import { NEEDS_YOU, needsWords, toReadWords } from "../marks.ts";
 import type { ShownViews } from "../rules/page-layout.ts";
 import * as NotificationRules from "../rules/notification-rules.ts";
 import type { ShownState } from "../rules/session-state.ts";
 import { ago, WIDEST_AGO } from "../rules/time-ago.ts";
-import { displayedTitle, isEnded, sessionShown, waitingCount } from "../sessions.ts";
+import {
+  displayedTitle,
+  isEnded,
+  reportsToRead,
+  sessionShown,
+  waitingCount,
+} from "../sessions.ts";
 import type { ListedSession } from "../sessions.ts";
 import * as LayoutStore from "../stores/layout.ts";
 import * as SelectionStore from "../stores/selection.ts";
@@ -23,6 +29,8 @@ type Titled = { title: string; labels: string[] };
 type SessionFacts = {
   state: ShownState;
   updatedAt: string;
+  /** The words of the number of reports to read; "" for none. */
+  toRead: string;
 };
 
 export type HeaderContent =
@@ -74,6 +82,7 @@ function readContent(
     ...titled,
     state: sessionShown(session),
     updatedAt: NotificationRules.str(session.updatedAt),
+    toRead: toReadWords(reportsToRead(session).length),
   };
 }
 
@@ -122,7 +131,7 @@ function Switch({ views }: { views: ViewSwitch | null }) {
   );
 }
 
-function Full({ views, title, labels, state, updatedAt }: Titled & SessionFacts & {
+function Full({ views, title, labels, state, updatedAt, toRead }: Titled & SessionFacts & {
   views: ViewSwitch | null;
 }) {
   const since = ago(state.since);
@@ -155,6 +164,7 @@ function Full({ views, title, labels, state, updatedAt }: Titled & SessionFacts 
           <NeedsBand count={state.count}>{needsWords(state)}</NeedsBand>
         )}
       </StateLine>
+      {toRead && <p class="to-read">{toRead}</p>}
       {state.now && (
         <div class="now-line">
           <span class="caption">Now</span>

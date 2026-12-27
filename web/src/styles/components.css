@@ -67,6 +67,17 @@
     text-align: start;
   }
 
+  .tab-read {
+    grid-column: 2;
+    grid-row: 3;
+    overflow-wrap: anywhere;
+    color: var(--ink-2);
+    font-size: var(--text-small);
+    font-weight: 400;
+    line-height: var(--leading-small);
+    text-align: start;
+  }
+
   /* Beside the title, though it follows the state where a row has one. */
   .tab-end {
     grid-column: 3;
@@ -85,7 +96,7 @@
   /* A line of its own below the title and the state, as wide as the row. */
   .tab > .needs-band {
     grid-column: 1 / -1;
-    grid-row: 3;
+    grid-row: 4;
     margin-top: var(--space-1);
   }
 
@@ -527,6 +538,13 @@
     column-gap: var(--space-2);
   }
 
+  .to-read {
+    margin: 0;
+    color: var(--ink-2);
+    font-size: var(--text-small);
+    line-height: var(--leading-small);
+  }
+
   .caption {
     color: var(--ink-3);
     font-size: var(--text-micro);
@@ -562,6 +580,24 @@
     line-height: 18px;
     white-space: nowrap;
     vertical-align: 1px;
+  }
+
+  /* The square, the frame and the word tell a warning, none of them by a colour of its own: amber
+     is for what waits for the user. */
+  .chip.warning-mark {
+    background: transparent;
+    box-shadow: inset 0 0 0 1px var(--ink);
+    color: var(--ink);
+    font-weight: 600;
+  }
+
+  .chip.warning-mark::before {
+    content: "";
+    display: inline-block;
+    width: 8px;
+    height: 8px;
+    margin-inline-end: 6px;
+    background: currentColor;
   }
 
   .chip.accent {
@@ -1431,6 +1467,101 @@
     .idc:hover {
       color: var(--ink);
     }
+  }
+
+  /* ---------- the text of a report ---------- */
+
+  /* What is cut off cannot be scrolled to, neither by hand nor by the focus. */
+  .report-text {
+    max-width: 68ch;
+    overflow: clip;
+    line-height: var(--leading);
+  }
+
+  .brief .row-detail > .report-text {
+    grid-column: 1 / -1;
+    font-size: var(--text-body);
+  }
+
+  .report-body {
+    display: flow-root;
+    overflow-wrap: anywhere;
+  }
+
+  .report-body > * + * {
+    margin-top: var(--space-2);
+  }
+
+  .report-body :is(p, ul, ol, pre) {
+    margin-bottom: 0;
+  }
+
+  .report-body > :first-child,
+  .report-body li > :is(ul, ol) {
+    margin-top: 0;
+  }
+
+  .report-body :is(p, li, h3, h4) {
+    white-space: pre-wrap;
+  }
+
+  .report-body h4 {
+    color: var(--ink-2);
+  }
+
+  .report-body :is(ul, ol) {
+    padding-inline-start: var(--space-6);
+  }
+
+  .report-body code {
+    font-family: var(--font-mono);
+    font-size: var(--text-small);
+  }
+
+  .report-body .address {
+    color: var(--ink-2);
+    font-size: var(--text-small);
+  }
+
+  .report-body pre,
+  .report-table {
+    overflow-x: auto;
+    overscroll-behavior-x: contain;
+    background: var(--well);
+    box-shadow: inset 0 0 0 1px var(--line-strong);
+  }
+
+  .report-body pre {
+    padding: 10px 12px;
+    font-family: var(--font-mono);
+    font-size: var(--text-small);
+    line-height: 1.5;
+    white-space: pre;
+    overflow-wrap: normal;
+  }
+
+  .report-table table {
+    border-collapse: collapse;
+    font-size: var(--text-small);
+    line-height: var(--leading-small);
+  }
+
+  /* Without a width to keep, every column would shrink to one letter before the table scrolls. */
+  .report-table :is(th, td) {
+    min-width: 8ch;
+    padding: var(--space-1) var(--space-2);
+    overflow-wrap: break-word;
+    text-align: start;
+    vertical-align: top;
+  }
+
+  .report-table th {
+    border-bottom: 1px solid var(--line-strong);
+    font-weight: 600;
+  }
+
+  .show-all {
+    align-self: flex-start;
   }
 
   .picked {
@@ -2850,16 +2981,32 @@
     line-clamp: 2;
   }
 
+  /* One line high. The number of reports is the last to get room: where it does not fit beside the
+     state it wraps out of sight. */
   .bar-state {
     display: flex;
-    align-items: center;
-    gap: var(--space-1);
+    flex-wrap: wrap;
+    column-gap: var(--space-2);
+    height: 14px;
+    overflow: hidden;
     color: var(--ink-2);
     font-size: var(--text-micro);
     line-height: 14px;
   }
 
-  .bar-state > .mark {
+  .bar-said {
+    display: flex;
+    align-items: center;
+    gap: var(--space-1);
+    min-width: 0;
+    max-width: 100%;
+  }
+
+  .bar-read {
+    white-space: nowrap;
+  }
+
+  .bar-said > .mark {
     width: var(--space-3);
     height: var(--space-3);
   }

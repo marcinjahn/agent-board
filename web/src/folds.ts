@@ -2,7 +2,8 @@
 
 import type { Signal } from "@preact/signals";
 
-import { keyOf } from "./item-place.ts";
+import { rowElement } from "./components/tracked-row.ts";
+import { keyOf, rowKeyOf } from "./item-place.ts";
 import type { ItemRef } from "./item-place.ts";
 import { keepPlace } from "./place.ts";
 import { redraw, requestRedraw } from "./redraw.ts";
@@ -29,6 +30,22 @@ export function setFold(of: ItemRef, open: boolean): void {
 export function changeItemsFold(open: boolean): void {
   if (!searching()) RowStore.itemsFolded.value = !open;
   redraw({ keep: false });
+}
+
+/* The frame of the unread reports, in the same way. */
+export function changeReportsFold(open: boolean): void {
+  if (!searching()) RowStore.reportsFolded.value = !open;
+  redraw({ keep: false });
+}
+
+/* An unread report, to its full length or to its first lines. */
+export function showWholeReport(of: ItemRef, whole: boolean): void {
+  keepPlace(() => {
+    if (whole) put(RowStore.wholeReports, keyOf(of), true);
+    else drop(RowStore.wholeReports, keyOf(of));
+  });
+  /* The end of a long report, where the button is, can be far below its start. */
+  if (!whole) rowElement(rowKeyOf(of))?.scrollIntoView({ block: "nearest" });
 }
 
 /* A group of finished items, by the signal that keeps it. The browser has moved the group by then;

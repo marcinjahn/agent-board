@@ -1,5 +1,6 @@
 /* The Decisions view: the header of the session, its open items, the notice of its start,
-   its custom views and what is finished, or what stands in their place. The order is the same whatever waits. */
+   the reports to the user, its custom views and what is finished, or what stands in their place. The
+   order is the same whatever waits. */
 
 import { useLayoutEffect } from "preact/hooks";
 
@@ -7,7 +8,7 @@ import type { ListsSnapshot } from "../decisions-lists.ts";
 import { settlePlace } from "../place.ts";
 import type { Place } from "../place.ts";
 import { CustomViewPart } from "./custom-view.tsx";
-import { FinishedGroups, Foot, ItemsFrame } from "./items-frame.tsx";
+import { FinishedGroups, Foot, ItemsFrame, ReportsPart } from "./items-frame.tsx";
 import { PageStateText } from "./page-states.tsx";
 import type { PageState } from "./page-states.tsx";
 import { RowValuesProvider } from "./row-values.ts";
@@ -54,6 +55,7 @@ export function DecisionsView({ decisions, rowValues, place }: Props) {
               {lists.windowNotice && (
                 <WindowNoticeLine sid={lists.sid} notice={lists.windowNotice} />
               )}
+              {lists.reports && <ReportsPart lists={lists} reports={lists.reports} />}
               {lists.views.map((shown) => (
                 <CustomViewPart key={shown.key} sid={lists.sid} shown={shown} />
               ))}
