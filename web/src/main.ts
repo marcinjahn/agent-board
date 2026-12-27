@@ -7,7 +7,12 @@ import "./styles/base.css";
 import "./styles/layout.css";
 import "./styles/components.css";
 
-import { followAddress, openTappedNotice, poll, startPolling } from "./board-reading.ts";
+import {
+  followAddress,
+  openTappedNotice,
+  poll,
+  startPolling,
+} from "./board-reading.ts";
 import { rescaleTerminalSoon } from "./control-view.ts";
 import { followCursor } from "./cursor.ts";
 import { readStoredFolds } from "./folds.ts";
@@ -42,6 +47,9 @@ import { followTerminalPointer } from "./terminal-pointer.ts";
 /* First, because all that follows looks for the page's elements. */
 mountPage();
 
+/* iOS Safari applies `:active` to a touched element only when a touch listener is present. */
+document.addEventListener("touchstart", () => {}, { passive: true });
+
 followKeyboard();
 followKeys();
 followNotifications(openTappedNotice);
@@ -70,7 +78,8 @@ if (document.fonts) {
   document.fonts.addEventListener("loadingdone", updateLayout);
 }
 window.addEventListener("resize", rescaleTerminalSoon);
-if (window.visualViewport) window.visualViewport.addEventListener("resize", rescaleTerminalSoon);
+if (window.visualViewport)
+  window.visualViewport.addEventListener("resize", rescaleTerminalSoon);
 if (document.fonts) {
   document.fonts.ready.then(rescaleTerminalSoon);
   document.fonts.addEventListener("loadingdone", drawTerminalAnew);

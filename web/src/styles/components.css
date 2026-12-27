@@ -23,9 +23,11 @@
     cursor: pointer;
   }
 
-  .tab:hover {
-    background: var(--page-hover);
-    color: var(--ink);
+  @media (hover: hover) {
+    .tab:hover {
+      background: var(--page-hover);
+      color: var(--ink);
+    }
   }
 
   .tab:active {
@@ -793,6 +795,11 @@
     content: "";
     position: absolute;
     inset: 0;
+  }
+
+  /* So the head shows the press, not only the box of the button's words. */
+  .view-head:has(.view-fold:active) {
+    background: var(--bg-selected);
   }
 
   .view-fold:focus-visible {
@@ -2616,7 +2623,6 @@
     white-space: normal;
     font-size: var(--text-micro);
     font-weight: 400;
-    touch-action: manipulation;
   }
 
   .key-row .btn + .btn {
@@ -3229,8 +3235,7 @@
 
   /* What has no box keeps off the edges. */
   @media (max-width: 700px) {
-    .wrap[data-arrangement="phone"]
-      :is(.head, .blank, #control-hint) {
+    .wrap[data-arrangement="phone"] :is(.head, .blank, #control-hint) {
       padding-inline: var(--space-3);
     }
 
@@ -3239,8 +3244,7 @@
       padding-inline-start: var(--space-3);
     }
 
-    .wrap[data-arrangement="phone"]
-      :is(.key-hints, .notify, .reach, .reach-warnings) {
+    .wrap[data-arrangement="phone"] :is(.key-hints, .notify, .reach, .reach-warnings) {
       padding-inline: var(--space-3);
     }
   }

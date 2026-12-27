@@ -46,7 +46,9 @@ test("the title of the phone's bar opens the sessions page and leads back", asyn
   await expect(title).toHaveAttribute("aria-expanded", "false");
   await expect(title).toBeFocused();
   await expect(workspace).toHaveJSProperty("inert", false);
-  expect((await scrollOf(scroller)).top, "the page keeps its place").toBe(place);
+  expect((await scrollOf(scroller)).top, "the page keeps its place").toBe(
+    place,
+  );
 
   await title.click();
   await page.keyboard.press("Escape");
@@ -59,4 +61,33 @@ test("the title of the phone's bar opens the sessions page and leads back", asyn
   await expect(title).toContainText(second.title);
   await expect(title).toBeFocused();
   await expect(rowOf(page, "loan-period")).toBeVisible();
+});
+
+test("a session's row tapped by touch takes no hover colour", async ({
+  page,
+  sessions,
+}) => {
+  const [shown, tapped, untouched] = await sessions.addAll([{}, {}, {}]);
+  /* Without the fade, a colour is the row's final one as soon as it is read. */
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await page.goto(`/#${shown.sid}`);
+  await page.locator("#sessions-switch").tap();
+  /* The click would choose the session and close the list. Held back, the tapped row stays on
+     screen, in the same state as the untouched one. */
+  await page
+    .locator("#tabs")
+    .evaluate((list) =>
+      list.addEventListener("click", (event) => event.stopPropagation(), true),
+    );
+  const row = page.locator(`#tab-${tapped.sid}`);
+  const resting = await page
+    .locator(`#tab-${untouched.sid}`)
+    .evaluate((element) => getComputedStyle(element).backgroundColor);
+
+  await row.tap();
+
+  await expect
+    .poll(() => row.evaluate((element) => element.matches(":hover")))
+    .toBe(true);
+  await expect(row).toHaveCSS("background-color", resting);
 });

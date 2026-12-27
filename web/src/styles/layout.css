@@ -259,9 +259,16 @@
     background: var(--edge);
   }
 
-  :is(.divider, .sessions-handle):is(:hover, .dragging),
-  :is(.divider, .sessions-handle):is(:hover, :focus-visible, .dragging)::after {
+  :is(.divider, .sessions-handle).dragging,
+  :is(.divider, .sessions-handle):is(:focus-visible, .dragging)::after {
     background: var(--accent);
+  }
+
+  @media (hover: hover) {
+    :is(.divider, .sessions-handle):hover,
+    :is(.divider, .sessions-handle):hover::after {
+      background: var(--accent);
+    }
   }
 
   :is(.divider, .sessions-handle).dragging {
@@ -315,22 +322,12 @@
   }
 
   /* The columns' own boxes go, so that what they hold stands in the one column of the page. */
-  .wrap[data-arrangement="phone"]
-    :is(.sessions, .sessions-foot, .workspace, .main-scroll) {
+  .wrap[data-arrangement="phone"] :is(.sessions, .sessions-foot, .workspace, .main-scroll) {
     display: contents;
   }
 
   .wrap[data-arrangement="phone"]
-    :is(
-      .note,
-      main,
-      .control,
-      .key-hints,
-      .notify,
-      .reach,
-      .phone-panel,
-      .reach-warnings
-    ) {
+    :is(.note, main, .control, .key-hints, .notify, .reach, .phone-panel, .reach-warnings) {
     box-sizing: border-box;
     width: 100%;
     max-width: var(--measure);
@@ -342,8 +339,7 @@
     max-width: none;
   }
 
-  .wrap[data-arrangement="phone"]
-    :is(.key-hints, .notify, .reach, .phone-panel, .reach-warnings) {
+  .wrap[data-arrangement="phone"] :is(.key-hints, .notify, .reach, .phone-panel, .reach-warnings) {
     order: 1;
   }
 

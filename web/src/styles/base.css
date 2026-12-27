@@ -58,8 +58,29 @@
     opacity: 1;
   }
 
-  /* A surface answers the pointer softly, and what folds turns. Nothing here moves or resizes a
-     box. */
+  /* No browser holds a tap back to see whether a second one follows. */
+  button,
+  summary,
+  label,
+  a,
+  input,
+  select,
+  textarea {
+    touch-action: manipulation;
+  }
+
+  /* Whatever is pressed shows it: a button, a summary, and a check box or option with its label.
+     Important, so that no background a component gives one of them hides the press. The primary
+     button has a pressed look of its own. */
+  button:not(.btn.primary, :disabled, [aria-disabled="true"]):active,
+  summary:active,
+  label:has(input:is([type="checkbox"], [type="radio"]):not(:disabled)):active,
+  input:is([type="checkbox"], [type="radio"]):not(:disabled):active {
+    background-color: var(--bg-selected) !important;
+  }
+
+  /* A surface answers the pointer softly, and what folds turns. A press shows at once and only
+     fades away. Nothing here moves or resizes a box. */
   @media (prefers-reduced-motion: no-preference) {
     button,
     summary,
@@ -69,6 +90,13 @@
         background-color 120ms ease-out,
         box-shadow 120ms ease-out,
         border-color 120ms ease-out;
+    }
+
+    button:active,
+    summary:active,
+    input:active,
+    textarea:active {
+      transition: none;
     }
 
     button > .icon,
