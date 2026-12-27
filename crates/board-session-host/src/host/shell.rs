@@ -66,8 +66,6 @@ pub(super) struct Shell {
     stage: Stage,
     /// When the next thing the stage calls for is due.
     timer: Pin<Box<Sleep>>,
-    /// Whether the session host has set out to end the shell.
-    ended_by_host: bool,
     /// The exit code of a session host that was told to end.
     told_to_end: Option<u8>,
 }
@@ -82,7 +80,6 @@ impl Shell {
             last_use: Instant::now(),
             stage: Stage::Running,
             timer: Box::pin(tokio::time::sleep(limits.look_interval)),
-            ended_by_host: false,
             told_to_end: None,
         }
     }
@@ -134,7 +131,6 @@ impl Shell {
     /// there is no shell to wait for.
     pub(super) fn host_told_to_end(&mut self, code: u8) -> bool {
         self.told_to_end.get_or_insert(code);
-        self.ended_by_host = true;
         self.record.ended(HowEnded::HostToldToEnd);
         match self.stage {
             Stage::Running => self.ask_to_end(),
@@ -146,11 +142,6 @@ impl Shell {
     /// The exit code of the session host, if it was told to end.
     pub(super) fn told_to_end(&self) -> Option<u8> {
         self.told_to_end
-    }
-
-    /// Whether the session host has set out to end the shell, also once the shell has exited.
-    pub(super) fn is_ended_by_host(&self) -> bool {
-        self.ended_by_host
     }
 
     pub(super) fn exited(&mut self, status: ExitStatus) {
@@ -165,7 +156,6 @@ impl Shell {
             .program()
             .is_some_and(|program| program.ask_to_end(SessionKind::Shell).unwrap_or(false));
         if asked {
-            self.ended_by_host = true;
             self.stage = Stage::AskedToEnd;
             self.wait_for(self.limits.grace);
         }

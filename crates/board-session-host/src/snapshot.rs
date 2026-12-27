@@ -461,7 +461,7 @@ mod tests {
         engine.feed(&numbered_rows(1..=30));
 
         assert_eq!(engine.parser.screen().scrollback_capacity(), 0);
-        assert!(engine.rows_above(usize::MAX).is_empty());
+        assert_eq!(engine.rows_above(usize::MAX), b"");
     }
 
     /// Rows that say their number, each ended by a line break.

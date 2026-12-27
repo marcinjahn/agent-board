@@ -76,7 +76,10 @@ impl Finished {
     pub(super) fn report(&self, name: &SessionName) -> Option<ErrorReport> {
         match self.ending {
             Ending::Exited(code) if !self.server_joined => {
-                let output = self.output_tail.as_ref().map_or(&[][..], OutputTail::as_bytes);
+                let output = self
+                    .output_tail
+                    .as_ref()
+                    .map_or(&[][..], OutputTail::as_bytes);
                 Some(ErrorReport::ended(name, code, output))
             }
             _ => None,
@@ -234,11 +237,9 @@ impl<'fd> Session<'fd> {
                     parts.shell_limits,
                 )),
             ),
-            SessionKind::Claude | SessionKind::Unknown => (
-                Snapshotter::new(parts.size),
-                Some(OutputTail::new()),
-                None,
-            ),
+            SessionKind::Claude | SessionKind::Unknown => {
+                (Snapshotter::new(parts.size), Some(OutputTail::new()), None)
+            }
         };
         Self {
             identity: parts.identity,
@@ -348,11 +349,9 @@ impl<'fd> Session<'fd> {
             Ok(length) => {
                 let chunk = self.buffer[..length].to_vec();
                 self.relay_output(&chunk, room);
-                // What a job that outlives the shell prints does not hold up an end that was asked
-                // for.
-                let ended_by_host = self.shell.as_ref().is_some_and(Shell::is_ended_by_host);
+                // A job may outlive a shell and go on printing, so the end of a shell waits for no pause.
                 if let Some(quiet) = &mut self.quiet
-                    && !ended_by_host
+                    && self.shell.is_none()
                 {
                     quiet.as_mut().reset(Instant::now() + QUIET_AFTER_EXIT);
                 }
@@ -821,10 +820,11 @@ impl<'fd> Session<'fd> {
     /// then ends as it does whenever its program has exited; any other session ends at once.
     fn on_told_to_end(&mut self, kind: SignalKind) -> Option<Ending> {
         let code = exit::signal_exit_code(kind.as_raw_value());
-        match &mut self.shell {
-            Some(shell) if shell.host_told_to_end(code) => None,
-            _ => Some(Ending::Signalled(code)),
-        }
+        let shell_goes_first = self
+            .shell
+            .as_mut()
+            .is_some_and(|shell| shell.host_told_to_end(code));
+        (!shell_goes_first).then_some(Ending::Signalled(code))
     }
 
     /// Tells the shell of the viewers that left, which happens wherever a viewer is removed.

@@ -21,6 +21,7 @@ use board_session_host::protocol::{
 };
 use board_session_host::socket_dir::{NameClaim, SessionName};
 use serde_json::{Value, json};
+use tokio::io::AsyncWriteExt;
 use tokio::net::UnixStream;
 use tokio::net::unix::{OwnedReadHalf, OwnedWriteHalf};
 use tokio::runtime::{Builder, Runtime};
@@ -41,6 +42,15 @@ pub mod frame_type {
     pub const RELEASE_SIZE: u16 = 19;
     pub const CONFIRM_HANDLED: u16 = 21;
     pub const HANDLED: u16 = 22;
+}
+
+/// One frame of `message_type` holding `payload`, as it is on the wire.
+fn frame(message_type: u16, payload: &[u8]) -> Vec<u8> {
+    let length = u32::try_from(payload.len() + size_of::<u16>()).expect("a frame that fits");
+    let mut frame = length.to_be_bytes().to_vec();
+    frame.extend_from_slice(&message_type.to_be_bytes());
+    frame.extend_from_slice(payload);
+    frame
 }
 
 /// How much of a long byte string a failure message shows: its end.
@@ -380,11 +390,7 @@ impl RawClient {
 
     /// Writes one frame of `message_type` holding `payload`.
     pub fn write_frame(&mut self, message_type: u16, payload: &[u8]) {
-        let length = u32::try_from(payload.len() + size_of::<u16>()).expect("a frame that fits");
-        let mut frame = length.to_be_bytes().to_vec();
-        frame.extend_from_slice(&message_type.to_be_bytes());
-        frame.extend_from_slice(payload);
-        self.write_bytes(&frame);
+        self.write_bytes(&frame(message_type, payload));
     }
 
     /// Writes a `Hello` offering `versions` in `role`, which may be any string.
@@ -460,6 +466,13 @@ impl RawClient {
     }
 }
 
+/// The information that the session host of session `name` tells a listing, as it is on the wire.
+pub fn session_info_on_the_wire(sandbox: &Sandbox, name: &str) -> Value {
+    let mut client = RawClient::connect(sandbox, name);
+    client.write_hello(&[1], "listing");
+    client.read_frame_of_type(frame_type::SESSION_INFO).json()
+}
+
 /// A session host that is not one: it holds a session's name and control socket like the real
 /// one, answers each connection's `Hello` with the versions it was given, and closes the
 /// connection. It lets a test see how the commands treat a session host of another protocol
@@ -498,7 +511,14 @@ impl FakeSessionHost {
     pub fn answering_listings(sandbox: &Sandbox, info: SessionInfo) -> Self {
         let name = info.name.clone();
         let claim = claim(sandbox, &name);
+        let info = serde_json::to_value(info).expect("the information is JSON");
         Self::bind(sandbox, &name, Some(claim), Answer::ListingsOnly(info))
+    }
+
+    /// Takes the control socket of the running session `name` from its session host, which keeps
+    /// the name, and tells a listing `info`, as a session host of another build words it.
+    pub fn telling_in_place_of(sandbox: &Sandbox, name: &str, info: Value) -> Self {
+        Self::bind(sandbox, name, None, Answer::ListingsOnly(info))
     }
 
     fn bind(sandbox: &Sandbox, name: &str, claim: Option<NameClaim>, answer: Answer) -> Self {
@@ -594,7 +614,7 @@ fn serve(
 enum Answer {
     /// Answers the handshake with this whether or not a version is common, then lets go.
     HandshakeOnly(Hello),
-    ListingsOnly(SessionInfo),
+    ListingsOnly(Value),
 }
 
 impl Answer {
@@ -612,7 +632,8 @@ impl Answer {
                 }
                 let ours = Message::Hello(Hello::new(Role::SessionHost));
                 if write_message(&mut stream, &ours).await.is_ok() {
-                    let _ = write_message(&mut stream, &Message::SessionInfo(info)).await;
+                    let info = frame(frame_type::SESSION_INFO, info.to_string().as_bytes());
+                    let _ = stream.write_all(&info).await;
                 }
             }
         }

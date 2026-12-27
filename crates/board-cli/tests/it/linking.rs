@@ -11,8 +11,8 @@ use std::process::{Child, Command, Stdio};
 
 use crate::common::{self, Output};
 use crate::pty::{
-    LinkedWorld, Location, PATIENCE, Running, START_SESSION, Terminal, path_arg, report_dir,
-    wait_until,
+    FakeSessionHost, LinkedWorld, Location, PATIENCE, Running, START_SESSION, Terminal, path_arg,
+    report_dir, session_info_on_the_wire, wait_until,
 };
 use board_core::json::to_file_text;
 use board_core::store::Store;
@@ -813,6 +813,29 @@ fn a_claude_in_a_shell_is_linked_to_nothing_like_one_outside_every_session_host(
     assert!(!world.linked.board.board_file(FIRST).exists());
     assert!(!world.registry_file(FIRST).exists());
     shell.end();
+}
+
+#[test]
+fn a_session_is_linked_whether_its_session_host_tells_no_kind_or_an_unknown_one() {
+    for kind in [None, Some("later")] {
+        let world = world();
+        let session = world.start("api", Location::Host);
+        let sandbox = &world.linked.sandbox;
+        let mut info = session_info_on_the_wire(sandbox, "api");
+        let fields = info.as_object_mut().expect("the information is an object");
+        fields.remove("kind").expect("the information has a kind");
+        if let Some(kind) = kind {
+            fields.insert("kind".to_owned(), json!(kind));
+        }
+        let _host = FakeSessionHost::telling_in_place_of(sandbox, "api", info);
+
+        world.register(FIRST, &session.program_pid().to_string());
+
+        assert_eq!(world.board_file(FIRST)["link"]["name"], "api", "{kind:?}");
+        let view = world.linked.board.show(FIRST);
+        assert_eq!(view["controllable"], true, "{kind:?}: {view}");
+        session.end();
+    }
 }
 
 #[test]

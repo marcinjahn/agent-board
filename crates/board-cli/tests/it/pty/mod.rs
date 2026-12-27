@@ -54,7 +54,9 @@ pub use desktop::{
 pub use hooked::{HookedSession, by_agent, hook_sample, hooked_world, hooked_world_with};
 pub use launched_program::{LaunchedArguments, NO_HOOK_SET_EXIT, START_SESSION};
 pub use linked::{LAUNCH_SIZE, LinkedSession, LinkedWorld, Location};
-pub use peer::{ConnectError, FakeSessionHost, Frame, Peer, RawClient, frame_type};
+pub use peer::{
+    ConnectError, FakeSessionHost, Frame, Peer, RawClient, frame_type, session_info_on_the_wire,
+};
 pub use podman::{Lookup, REMOVAL_FAILURE, Removal, call, lookup_and_removal, podman_stand_in};
 pub use starting::{
     QUESTION, Recorded, SECOND_OUTPUT, Starting, TERMINAL, assert_requests, canonical, focus,
@@ -321,6 +323,18 @@ pub fn wait_until(mut condition: impl FnMut() -> bool, timeout: Duration, what: 
         assert!(Instant::now() < deadline, "timed out waiting for {what}");
         thread::sleep(POLL);
     }
+}
+
+/// The kind that `list` shows for session `name`.
+pub fn kind_listed(sandbox: &Sandbox, name: &str) -> String {
+    let output = sandbox.command(["list"]).output().expect("list runs");
+    let listing = String::from_utf8_lossy(&output.stdout);
+    listing
+        .lines()
+        .map(|line| line.split_whitespace().collect::<Vec<_>>())
+        .find(|words| words.first() == Some(&name))
+        .and_then(|words| words.get(1).map(|&kind| kind.to_owned()))
+        .unwrap_or_else(|| panic!("no kind for {name}: {listing}"))
 }
 
 pub fn assert_refused(output: &std::process::Output, message: &str) {

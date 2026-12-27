@@ -88,7 +88,10 @@ fn a_session_starts_in_a_window_on_a_new_workspace_and_the_desktop_returns() {
     assert!(
         listing
             .lines()
-            .any(|line| line.split_whitespace().take(2).eq([DIRECTORY_NAME, "host"])),
+            .any(|line| line
+                .split_whitespace()
+                .take(3)
+                .eq([DIRECTORY_NAME, "claude", "host"])),
         "{listing}"
     );
     let started = board.wait_for_events("session_started", 1, PATIENCE);

@@ -97,7 +97,7 @@ pub(super) struct Viewers {
     /// The changes of the size owner made by viewers leaving, until the session takes them.
     owners_left: Vec<Handover>,
     /// The connections that were viewers and left, until the session takes them.
-    viewers_left: Vec<ViewerId>,
+    left: Vec<ViewerId>,
 }
 
 impl Viewers {
@@ -123,7 +123,7 @@ impl Viewers {
             next: LAUNCHING.0 + 1,
             owner: SizeOwner::unowned(),
             owners_left: Vec::new(),
-            viewers_left: Vec::new(),
+            left: Vec::new(),
         }
     }
 
@@ -143,7 +143,7 @@ impl Viewers {
 
     /// Takes the viewers on a connection that left since this was last called.
     pub(super) fn take_viewers_left(&mut self) -> Vec<ViewerId> {
-        std::mem::take(&mut self.viewers_left)
+        std::mem::take(&mut self.left)
     }
 
     /// The viewer sent the program's terminal queries: the size owner.
@@ -573,7 +573,7 @@ impl Viewers {
     fn connection_left(&mut self, id: ViewerId, connection: &Connection) {
         if let Some(kind) = connection.kind() {
             self.owners_left.extend(self.owner.left(id, kind));
-            self.viewers_left.push(id);
+            self.left.push(id);
         }
     }
 }

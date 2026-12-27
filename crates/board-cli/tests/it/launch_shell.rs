@@ -12,15 +12,15 @@ use board_core::config::SESSION_KEY_VARIABLE;
 use board_core::procfs;
 use board_session_host::Size;
 use board_session_host::error_file::{self, Outcome};
-use board_session_host::protocol::{Role, SessionKind};
+use board_session_host::protocol::{Message, Role, SessionKind};
 use board_session_host::shell_record::{self, AttachedRole, HowEnded, ShellRecord};
 use board_session_host::socket_dir::SessionName;
 use rustix::process::{Pid, Signal, kill_process, test_kill_process};
 use tempfile::TempDir;
 
 use crate::pty::{
-    PATIENCE, Peer, Running, Sandbox, Terminal, launch_args, path_arg, report_dir, wait_for_line,
-    wait_until,
+    PATIENCE, Peer, Running, Sandbox, Terminal, kind_listed, launch_args, path_arg, report_dir,
+    wait_for_line, wait_until,
 };
 
 const NAME: &str = "shell";
@@ -60,6 +60,29 @@ const IGNORES_SIGTERM: &str = "#!/bin/sh\n\
     trap '' TERM\n\
     echo READY >\"$1/state\"\n\
     read -r line\n";
+/// The rows [`ASKS_ITS_TERMINAL`] prints before its first prompt.
+const ROWS_BEFORE_A_PROMPT: usize = 40;
+/// Asks its terminal for its primary device attributes before each prompt and goes on only with
+/// the answer, which it adds to `answers` without the escape character. It is ready at its first
+/// prompt. After the line `later` it waits for the file `left` before it asks again.
+const ASKS_ITS_TERMINAL: &str = "#!/bin/sh\n\
+    stty -icanon -echo min 1\n\
+    i=1\n\
+    while [ \"$i\" -le 40 ]; do echo \"row $i.\"; i=$((i + 1)); done\n\
+    n=1\n\
+    while [ -d \"$1\" ]; do\n\
+      printf '\\033[c'\n\
+      { dd bs=1 count=7 2>/dev/null | tr -d '\\033'; echo; } >>\"$1/answers\"\n\
+      printf 'prompt %s>' \"$n\"\n\
+      echo READY >\"$1/state\"\n\
+      echo \"$n\" >>\"$1/prompts\"\n\
+      read -r line || exit 1\n\
+      echo \" read $line\"\n\
+      if [ \"$line\" = later ]; then\n\
+        while [ -d \"$1\" ] && [ ! -e \"$1/left\" ]; do sleep 0.02; done\n\
+      fi\n\
+      n=$((n + 1))\n\
+    done\n";
 /// Clearly less than a program is given to end before it is killed.
 const WELL_WITHIN_THE_GRACE_TIME: Duration = Duration::from_secs(5);
 /// What ends a snapshot of a screen whose program is not inside a synchronized update.
@@ -160,6 +183,73 @@ fn rows_shown_after(bytes: &[u8]) -> Vec<String> {
         })
         .chain(on_screen)
         .collect()
+}
+
+#[test]
+fn a_shell_that_asks_its_terminal_gets_one_answer_with_and_without_a_viewer_until_it_is_ended() {
+    const QUERY: &[u8] = b"\x1b[c";
+    const VIEWERS_ANSWER: &[u8] = b"\x1b[?62;c";
+    let sandbox = Sandbox::new();
+    let mut shell = launch_stand_in(&sandbox, ASKS_ITS_TERMINAL, &[]);
+
+    let mut desktop = Peer::connect(&sandbox, NAME, Role::DesktopViewer);
+    desktop.send(Message::ViewerSize(SIZE));
+    desktop.wait_for(
+        |message| matches!(message, Message::Responder { responder: true }),
+        PATIENCE,
+    );
+    desktop.send_input(b"one\n");
+    desktop.wait_for_output(QUERY);
+    desktop.send_input(VIEWERS_ANSWER);
+    desktop.wait_for_output(b"prompt 2>");
+    desktop.send_input(b"later\n");
+    desktop.wait_for_output(b"read later");
+    desktop.close();
+    wait_until(
+        || {
+            Peer::connect(&sandbox, NAME, Role::Listing)
+                .info()
+                .viewers
+                .is_empty()
+        },
+        PATIENCE,
+        "the desktop viewer to have left",
+    );
+    fs::write(shell.reports.path().join("left"), "").expect("the file is written");
+    wait_for_line(&shell.reports.path().join("prompts"), "3");
+    let mut server = Peer::connect(&sandbox, NAME, Role::Server);
+    server.join();
+    let snapshot = server.wait_for_output(END_OF_SNAPSHOT);
+
+    assert_eq!(kind_listed(&sandbox, NAME), "shell");
+    assert_succeeded(&run(&sandbox, &["kill", NAME]));
+    assert_eq!(shell.host.wait().code(), Some(129));
+
+    assert_eq!(shell.report("answers"), "[?1;2c\n[?62;c\n[?1;2c\n");
+    // An answer too many would be read as the start of the next line.
+    let printed: Vec<String> = (1..=ROWS_BEFORE_A_PROMPT)
+        .map(|number| format!("row {number}."))
+        .chain(["prompt 1> read one", "prompt 2> read later", "prompt 3>"].map(str::to_owned))
+        .collect();
+    let shown = rows_shown_after(&snapshot);
+    assert_eq!(shown[..printed.len()], printed);
+    let record = record(&sandbox);
+    let attached: Vec<_> = record
+        .attachments
+        .iter()
+        .map(|attachment| (attachment.role, attachment.left.is_some()))
+        .collect();
+    assert_eq!(
+        attached,
+        [
+            (AttachedRole::DesktopViewer, true),
+            (AttachedRole::BoardServer, true),
+        ]
+    );
+    assert_eq!(
+        record.end.expect("an end").how,
+        HowEnded::Signal(Signal::HUP.as_raw())
+    );
 }
 
 #[test]
@@ -413,7 +503,11 @@ fn nothing_typed_shown_or_titled_in_a_shell_is_in_any_file_it_leaves() {
         let path = entry.expect("an entry").path();
         let content = fs::read(&path).expect("the file is read");
         let content = String::from_utf8_lossy(&content);
-        assert!(!content.contains("marked-"), "{}: {content}", path.display());
+        assert!(
+            !content.contains("marked-"),
+            "{}: {content}",
+            path.display()
+        );
     }
 }
 
@@ -427,4 +521,28 @@ fn kill_with_force_ends_a_shell_whose_session_host_is_silent() {
 
     assert_succeeded(&output);
     assert_eq!(shell.host.wait().code(), Some(143));
+}
+
+#[test]
+fn a_shell_whose_background_job_goes_on_printing_is_ended_by_kill() {
+    let sandbox = Sandbox::new();
+    let mut shell = launch_stand_in(
+        &sandbox,
+        "#!/bin/sh\n\
+         set -m\n\
+         while [ -d \"$1\" ]; do echo printed; sleep 0.05; done &\n\
+         echo $! >\"$1/job\"\n\
+         echo READY >\"$1/state\"\n\
+         read -r line\n",
+        &[],
+    );
+    let job = Job::reported_in(&shell.reports.path().join("job"));
+    let asked = Instant::now();
+
+    let output = run(&sandbox, &["kill", NAME]);
+
+    assert_succeeded(&output);
+    assert!(asked.elapsed() < WELL_WITHIN_THE_GRACE_TIME);
+    assert_eq!(shell.host.wait().code(), Some(129));
+    assert!(test_kill_process(job.0).is_ok());
 }

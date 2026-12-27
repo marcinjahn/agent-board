@@ -366,11 +366,11 @@ fn lines_above(terminal: &mut vt100::Parser) -> Vec<String> {
         let text = screen.rows(0, cols.get()).next().expect("a row");
         (text, screen.row_wrapped(0))
     });
-    let mut lines = Vec::new();
+    let mut lines: Vec<String> = Vec::new();
     let mut continued = false;
     for (text, wraps) in rows {
         match lines.last_mut() {
-            Some(line) if continued => *line += &text,
+            Some(line) if continued => line.push_str(&text),
             _ => lines.push(text),
         }
         continued = wraps;
@@ -462,7 +462,7 @@ fn a_scroll_region_of_a_shell_does_not_disturb_the_rows_above_the_screen() {
 
     assert_eq!(fed(&snapshot).scroll_region(), Some((3, 6)));
     assert_same_screen(joined.screen(), followed.screen(), SHELL_SIZE, "region");
-    assert!(cells_above(&mut joined) == cells_above(&mut followed));
+    assert_eq!(cells_above(&mut joined), cells_above(&mut followed));
 }
 
 #[test]
@@ -631,7 +631,7 @@ fn a_shells_snapshot_leaves_the_joining_terminals_own_history_alone() {
 
     terminal.process(&snapshotter.snapshot());
 
-    assert!(!before.is_empty());
+    assert_ne!(before, Vec::<String>::new());
     assert!(lines_above(&mut terminal).starts_with(&before));
 }
 
@@ -648,12 +648,12 @@ fn a_snapshot_of_a_session_that_is_no_shell_is_its_active_screen_alone() {
          \x1b[3;1Hfive\x1b[0m\x1b[?25h\x1b[3;5H\x1b[m\x1b[?2026l"
     );
 
-    // A terminal with scrollback would bring rows back when it grows.
+    // The row that a taller screen gains is blank, where one with rows above it would bring one back.
     snapshotter.resize(Size { cols: 12, rows: 4 });
     assert_eq!(
         String::from_utf8_lossy(&snapshotter.snapshot()),
-        "\x1b[?2026h\x1b[0m\x1b[H\x1b[2J\x1b[1;1Hthree\x1b[0m\x1b[2;1H\x1b[31mfour\x1b[0m\
-         \x1b[3;1Hfive\x1b[0m\x1b[4;1H\x1b[?25h\x1b[3;5H\x1b[m\x1b[?2026l"
+        "\x1b[?2026h\x1b[0m\x1b[H\x1b[2J\x1b[1;1H\x1b[2;1Hthree\x1b[0m\x1b[3;1H\x1b[31mfour\x1b[0m\
+         \x1b[4;1Hfive\x1b[0m\x1b[?25h\x1b[4;5H\x1b[m\x1b[?2026l"
     );
 
     snapshotter.feed(b"\x1b[?1049h\x1b[2;2Hprogram");

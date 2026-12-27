@@ -86,7 +86,6 @@ pub mod optional_millis {
     /// # Errors
     ///
     /// Returns the serializer's error.
-    #[expect(clippy::ref_option, reason = "serde passes the field by reference")]
     pub fn serialize<S: Serializer>(
         at: &Option<Timestamp>,
         serializer: S,

@@ -66,10 +66,7 @@ fn a_running_shell_refuses_and_is_named_as_one() {
     let sandbox = Sandbox::new();
     let _shell = running(&sandbox, SessionKind::Shell);
 
-    assert_eq!(
-        state_in_the_refusal(&sandbox),
-        "shell running in /work/api"
-    );
+    assert_eq!(state_in_the_refusal(&sandbox), "shell running in /work/api");
 }
 
 #[test]
