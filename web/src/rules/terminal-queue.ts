@@ -1,4 +1,5 @@
 import type { Terminal } from "@xterm/xterm";
+import type { SizeFact } from "./terminal-size.ts";
 
 /* Hands a terminal's frames to xterm.js strictly in the order they arrived. xterm.js parses what
    `write` gives it later, from its own timer, and `resize` first parses everything still waiting
@@ -11,6 +12,7 @@ export type QueueSteps = {
   reset(): void;
   size(cols: number, rows: number): void;
   responder(isResponder: boolean): void;
+  fact(fact: SizeFact): void;
   output?(): void;
 };
 
@@ -18,13 +20,15 @@ type Step =
   | { kind: "output"; data: string | Uint8Array }
   | { kind: "reset" }
   | { kind: "size"; cols: number; rows: number }
-  | { kind: "responder"; responder: boolean };
+  | { kind: "responder"; responder: boolean }
+  | { kind: "fact"; fact: SizeFact };
 
 /* `term` is used only through `write(data, callback)`, `reset()` and `resize(cols, rows)`.
    `steps.reset()` runs right after the terminal has been reset, in the same turn,
    `steps.size(cols, rows)` runs after the terminal has been resized, and
-   `steps.responder(isResponder)` runs for a responder frame. `steps.output()`, which may be left
-   out, runs once xterm.js has parsed an output step, before the next step starts. */
+   `steps.responder(isResponder)` and `steps.fact(fact)` run for a responder frame and a size fact.
+   `steps.output()`, which may be left out, runs once xterm.js has parsed an output step, before
+   the next step starts. */
 class TerminalQueue {
   /* `term` and `steps` are null only once the queue is closed. */
   term: QueueTerminal | null;
@@ -58,6 +62,10 @@ class TerminalQueue {
 
   responder(isResponder: boolean) {
     this.append({ kind: "responder", responder: isResponder });
+  }
+
+  fact(fact: SizeFact) {
+    this.append({ kind: "fact", fact: fact });
   }
 
   /* The step already with xterm.js cannot be taken back: xterm.js keeps its bytes even through a
@@ -122,8 +130,10 @@ class TerminalQueue {
     } else if (step.kind === "size") {
       term.resize(step.cols, step.rows);
       this.steps!.size(step.cols, step.rows);
-    } else {
+    } else if (step.kind === "responder") {
       this.steps!.responder(step.responder);
+    } else {
+      this.steps!.fact(step.fact);
     }
   }
 }

@@ -150,6 +150,7 @@ function followOutput(term: Terminal, opened: () => OpenTerminal): TerminalQueue
       open.size.responderApplied(isResponder);
       open.line?.changed();
     },
+    fact: (fact) => opened().size.factApplied(fact),
   });
 }
 
@@ -256,6 +257,10 @@ type Frame = {
   cols?: unknown;
   rows?: unknown;
   responder?: unknown;
+  generation?: unknown;
+  owner?: unknown;
+  answered?: unknown;
+  outcome?: unknown;
   exitCode?: unknown;
 };
 
@@ -268,6 +273,26 @@ function readFrame(text: string): Frame | null {
   }
 }
 
+function oneOf<T extends string>(value: unknown, known: readonly T[]): T | null {
+  return known.find((one) => one === value) ?? null;
+}
+
+function sizeFactIn({
+  generation,
+  owner: ownerSent,
+  cols,
+  rows,
+  answered,
+  outcome: outcomeSent,
+}: Frame): TerminalSize.SizeFact | null {
+  const owner = oneOf(ownerSent, ["you", "page", "none"]);
+  const outcome = oneOf(outcomeSent, ["applied", "refused", "notYet"]);
+  if (!owner || !outcome) return null;
+  if (typeof generation !== "number" || typeof answered !== "number") return null;
+  if (typeof cols !== "number" || typeof rows !== "number") return null;
+  return { generation, owner, cols, rows, answered, outcome };
+}
+
 function takeFrame(open: OpenTerminal, text: string): void {
   const frame = readFrame(text);
   if (!frame) return;
@@ -277,7 +302,10 @@ function takeFrame(open: OpenTerminal, text: string): void {
     if (typeof cols === "number" && typeof rows === "number" && cols >= 1 && rows >= 1)
       open.queue.size(cols, rows);
   } else if (type === "responder") open.queue.responder(frame.responder === true);
-  else if (type === "ended") {
+  else if (type === "sizeFact") {
+    const fact = sizeFactIn(frame);
+    if (fact) open.queue.fact(fact);
+  } else if (type === "ended") {
     dropSocket(open);
     if (startingName(open.sid) !== null) {
       /* The terminal keeps its last screen, which may say why the program ended. */

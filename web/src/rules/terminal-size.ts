@@ -2,6 +2,8 @@
    an active page takes the size or gives the size up. An active page shows a session's Control
    view, its document is visible and its window has the focus. */
 
+import type { TerminalMessage } from "../payloads.ts";
+
 /* In CSS pixels. */
 export type Extent = { width: number; height: number };
 
@@ -17,7 +19,14 @@ export type Measures = {
 
 export type Size = { cols: number; rows: number };
 
-export type SizeFrame = { type: "fit"; cols: number; rows: number } | { type: "release" };
+export type Want = "take" | "keep" | "release";
+
+export type SizeFrame =
+  | { type: "wantSize"; want: Want; seq: number; cols: number; rows: number }
+  | { type: "fit"; cols: number; rows: number }
+  | { type: "release" };
+
+export type SizeFact = Omit<Extract<TerminalMessage, { type: "sizeFact" }>, "type">;
 
 export type FollowerPage = {
   measure(): Size | null;
@@ -140,10 +149,12 @@ function sameSize(a: Size | null, b: Size | null): boolean {
 
 /* `page.measure()` is the size the page's room holds, or null; `page.current()` the size the
    terminal has now; `page.send(frame)` sends a frame and says whether it was sent.
-   `page.mayHaveSettled()`, which may be left out, is called after a timer, an adjustment or a wait
-   that kept isSettled() from being true has ended. The first request after a catch-up waits until
-   the room has not changed for settleMs, so a page whose layout is still moving asks for the size
-   once. */
+   `page.mayHaveSettled()`, which may be left out, is called after a fact, or after a timer, an
+   adjustment or a wait that kept isSettled() from being true has ended.
+
+   The page says what it wants and believes what the server tells it in a fact. A server that knows
+   no facts is asked with `fit` and `release` instead: the first fact of a connection comes before
+   its first catch-up ends, and the page asks for nothing before that. */
 class Follower {
   /* Null only once the follower is closed. */
   page: FollowerPage | null;
@@ -155,15 +166,16 @@ class Follower {
   isVisible: boolean;
   hasFocus: boolean;
   isConnected: boolean;
-  caughtUp: boolean;
   catchingUp: boolean;
   isResponder: boolean;
-  asked: Size | null;
-  underWay: Size | null;
-  corrected: boolean;
-  firstRequestPending: boolean;
+  fact: SizeFact | null;
+  seq: number;
+  asked: { want: Want; size: Size } | null;
+  firstRequestDue: boolean;
+  fitUnderWay: Size | null;
+  fitUnanswered: boolean;
   adjusting: boolean;
-  requestHeldBack: boolean;
+  heldBack: "take" | "keep" | null;
   blurTimer: Timer | null;
   holdTimer: Timer | null;
   shownTimer: Timer | null;
@@ -189,28 +201,26 @@ class Follower {
     this.isVisible = !!options.visible;
     this.hasFocus = !!options.focused;
     this.isConnected = false;
-    /* Set once the first catch-up of the connection has ended; nothing is taken before. */
-    this.caughtUp = false;
     this.catchingUp = false;
+    /* Decides about the size only while the connection has brought no fact. */
     this.isResponder = false;
-    /* The size this page has asked for and not been answered about yet, or null. */
+    /* The latest fact of this connection, or null. */
+    this.fact = null;
+    /* The number of the latest wantSize of this connection. */
+    this.seq = 0;
+    /* What the page last wanted since the latest catch-up, or null. */
     this.asked = null;
-    /* The size last asked for until the terminal has it. It outlasts `asked`, which ends with any
-       responder frame: the one that answers comes before the size, and one for another page's
-       earlier request may come before both. Other sizes may come first, from this page's earlier
-       requests. */
-    this.underWay = null;
-    /* Whether the page has asked anew because the room had changed before its request was answered.
-       It does so once until the room changes again or the page is used, so a room that depends on
-       the terminal's size cannot keep it asking. */
-    this.corrected = false;
-    /* Set while a pending settle is to ask even when the page is not the responder: from the end of
-       a catch-up, for the first request, and from the cut of an adjustment that held a request
-       back. */
-    this.firstRequestPending = false;
-    /* Whether the user is moving the divider now, and whether a request was held back meanwhile. */
+    /* Set while a pending settle is to take the size whoever owns it: from the end of a catch-up,
+       and from the cut of an adjustment that held a take back. */
+    this.firstRequestDue = false;
+    /* The size of the latest `fit` until the terminal has it, and whether no frame has come since
+       that may be its answer. The answer comes before the size, and a frame about another page's
+       earlier request may come before both. */
+    this.fitUnderWay = null;
+    this.fitUnanswered = false;
+    /* Whether the user is moving the divider now, and what the page would have asked meanwhile. */
     this.adjusting = false;
-    this.requestHeldBack = false;
+    this.heldBack = null;
     this.blurTimer = null;
     this.holdTimer = null;
     /* Pending for focusHoldMs after the page's tab is shown again; a focus arriving meanwhile is
@@ -225,17 +235,19 @@ class Follower {
   }
 
   /* Whether the terminal has the size it is going to keep unless the user or another page does
-     something: nothing is pending that may ask for a size or give it up, and no request is
-     unanswered. The answer that makes a page the responder comes before the size itself, so a
-     responder is settled only once the terminal has the size its room holds. */
+     something: nothing is pending that may ask for a size or give it up, the latest request is
+     answered, and the terminal shows the size the page was told. Without facts nothing names the
+     request an answer is for, so there the owner and the size alone decide. */
   isSettled() {
-    if (this.closed || !this.isConnected || !this.caughtUp || this.catchingUp) return false;
-    if (this.settleTimer !== null || this.firstRequestPending) return false;
-    if (this.holdTimer !== null || this.blurTimer !== null) return false;
-    if (this.adjusting || this.asked) return false;
-    if (!this.isResponder) return true;
+    if (this.closed || !this.isConnected || this.catchingUp) return false;
+    if (this.settleTimer !== null || this.holdTimer !== null || this.blurTimer !== null)
+      return false;
+    if (this.adjusting) return false;
+    var current = this.page!.current();
+    if (this.fact && !(this.isAnswered() && sameSize(this.fact, current))) return false;
+    if (!this.isOwner()) return true;
     var size = this.page!.measure();
-    return !size || sameSize(size, this.page!.current());
+    return !size || sameSize(size, current);
   }
 
   /* Called last in whatever ends something isSettled() waits for, once any request that follows
@@ -246,72 +258,74 @@ class Follower {
 
   connected() {
     if (this.closed) return;
+    this.forgetConnection();
     this.isConnected = true;
-    this.caughtUp = false;
-    this.catchingUp = false;
-    this.isResponder = false;
-    this.asked = null;
-    this.underWay = null;
-    this.requestHeldBack = false;
+    this.catchingUp = true;
   }
 
   disconnected() {
     if (this.closed) return;
+    this.forgetConnection();
+    this.cancelSettle();
+  }
+
+  forgetConnection() {
     this.isConnected = false;
-    this.caughtUp = false;
     this.catchingUp = false;
     this.isResponder = false;
+    this.fact = null;
+    this.seq = 0;
     this.asked = null;
-    this.underWay = null;
-    this.requestHeldBack = false;
-    this.firstRequestPending = false;
-    this.cancelSettle();
+    this.fitUnderWay = null;
+    this.fitUnanswered = false;
+    this.firstRequestDue = false;
+    this.heldBack = null;
   }
 
   resetApplied() {
     if (this.closed) return;
     this.catchingUp = true;
+    this.asked = null;
+    this.fitUnderWay = null;
+    this.fitUnanswered = false;
+    this.cancelSettle();
   }
 
-  /* A responder frame outside a catch-up comes from someone else changing the size or the size
-     owner, or answers this page's own request; either way the page does not ask in answer, so two
-     active pages cannot keep taking the size from each other. No size follows when the session had
-     the one asked for already, so a page that becomes the responder with the terminal at that size
-     looks at its room here. */
+  /* A responder frame ends a catch-up. The first request after it waits until the room has not
+     changed for settleMs, so a page whose layout is still moving asks for the size once. */
   responderApplied(isResponder: boolean) {
     if (this.closed) return;
     this.isResponder = isResponder;
-    this.asked = null;
+    this.fitUnanswered = false;
     if (!this.catchingUp) {
-      if (isResponder && sameSize(this.underWay, this.page!.current())) this.correct();
+      this.endFit();
       return;
     }
-    this.underWay = null;
     this.catchingUp = false;
-    this.caughtUp = true;
-    this.firstRequestPending = true;
+    this.firstRequestDue = true;
     this.startSettle();
   }
 
-  /* The terminal has taken a size the session sent. A page that was the responder already when it
-     asked gets no other answer. */
+  /* The terminal has taken a size the session sent. */
   sizeApplied() {
-    if (this.closed || !this.isResponder) return;
-    var size = this.page!.current();
-    if (sameSize(this.asked, size)) this.asked = null;
-    if (sameSize(this.underWay, size)) this.correct();
+    if (!this.closed) this.endFit();
   }
 
-  /* The terminal has the size this page asked for. When the room has changed meanwhile, the page
-     asks for what it holds now: while the terminal still had that size there was nothing to ask
-     for. */
-  correct() {
-    this.underWay = null;
-    if (this.corrected || this.catchingUp || this.settleTimer !== null || !this.active()) return;
-    var held = this.page!.measure();
-    if (!held || sameSize(held, this.page!.current())) return;
-    this.corrected = true;
-    this.take();
+  /* The terminal may have the size of the latest `fit`. When the page has wanted another one since
+     and did not send it, as it was not the owner then, it asks for that now. */
+  endFit() {
+    if (!this.isResponder || !sameSize(this.fitUnderWay, this.page!.current())) return;
+    var wantsAnother = !sameSize(this.asked && this.asked.size, this.fitUnderWay);
+    this.fitUnderWay = null;
+    this.fitUnanswered = false;
+    if (wantsAnother && this.active() && this.settleTimer === null) this.keep();
+  }
+
+  factApplied(fact: SizeFact) {
+    if (this.closed) return;
+    if (this.fact && fact.generation < this.fact.generation) return;
+    this.fact = fact;
+    this.mayHaveSettled();
   }
 
   visible(isVisible: boolean) {
@@ -371,7 +385,6 @@ class Follower {
 
   roomChanged() {
     if (this.closed) return;
-    this.corrected = false;
     this.startSettle();
   }
 
@@ -382,7 +395,6 @@ class Follower {
     this.cancelBlur();
     this.cancelHold();
     this.hasFocus = true;
-    this.corrected = false;
     if (this.active()) this.take();
     this.mayHaveSettled();
   }
@@ -392,14 +404,17 @@ class Follower {
   adjustmentStarted() {
     if (this.closed || this.adjusting) return;
     this.adjusting = true;
-    this.requestHeldBack = false;
+    this.heldBack = null;
   }
 
   adjustmentEnded(widthChanged: boolean) {
     if (!this.adjusting) return;
-    var due = widthChanged || this.requestHeldBack;
+    var due = widthChanged ? "take" : this.heldBack;
     this.stopAdjusting();
-    if (due && this.active()) this.take();
+    if (this.active()) {
+      if (due === "take") this.take();
+      else if (due === "keep") this.keep();
+    }
     this.mayHaveSettled();
   }
 
@@ -407,82 +422,137 @@ class Follower {
      request held back is left to the settle. */
   adjustmentCut() {
     if (!this.adjusting) return;
-    var due = this.requestHeldBack;
+    var due = this.heldBack;
     this.stopAdjusting();
     if (!due) {
       this.mayHaveSettled();
       return;
     }
-    this.firstRequestPending = true;
+    if (due === "take") this.firstRequestDue = true;
     this.startSettle();
   }
 
   stopAdjusting() {
     this.adjusting = false;
-    this.requestHeldBack = false;
+    this.heldBack = null;
   }
 
   close() {
     if (this.closed) return;
-    this.giveUp();
+    this.release();
     this.cancelBlur();
     this.cancelHold();
     this.cancelShown();
     this.cancelSettle();
     this.stopAdjusting();
-    this.firstRequestPending = false;
     this.closed = true;
     this.page = null;
   }
 
   changed(wasActive: boolean) {
     var isActive = this.active();
-    if (isActive && !wasActive && !this.firstRequestPending) this.take();
-    else if (!isActive && wasActive) this.giveUp();
+    if (isActive === wasActive || (this.firstRequestDue && !this.asked)) return;
+    if (!isActive) this.release();
+    else if (!this.firstRequestDue) this.take();
   }
 
-  /* Unless firstRequestPending is set, a settled room is asked for only by the responder: another
-     page holding the size keeps it until this page is used or becomes active. */
+  /* A changed room is not a reason to take the size: another page holding it keeps it until this
+     page is used or becomes active. */
   startSettle() {
     this.cancelSettle();
+    if (!this.isConnected || this.catchingUp) return;
     var self = this;
     this.settleTimer = this.setTimer(function () {
       self.settleTimer = null;
-      var first = self.firstRequestPending;
-      self.firstRequestPending = false;
-      if (self.active() && (first || self.isResponder)) self.take();
+      var first = self.firstRequestDue || !self.asked;
+      self.firstRequestDue = false;
+      if (self.active()) {
+        if (first) self.take();
+        else self.keep();
+      } else if (!self.asked) self.release();
       self.mayHaveSettled();
     }, this.settleMs);
   }
 
-  /* Every size request is made here, so holding them back during an adjustment here covers whatever
-     asks for one. A request is held back only on a connected and caught-up page. */
   take() {
-    if (!this.isConnected || !this.caughtUp) return;
+    if (!this.isConnected || this.catchingUp) return;
     if (this.adjusting) {
-      this.requestHeldBack = true;
+      this.heldBack = "take";
       return;
     }
     var size = this.page!.measure();
     if (!size) return;
-    if (this.isResponder && sameSize(size, this.page!.current())) return;
-    if (sameSize(size, this.asked)) return;
-    var sent = this.page!.send({
-      type: "fit",
-      cols: size.cols,
-      rows: size.rows,
-    });
-    if (!sent) return;
-    this.asked = { cols: size.cols, rows: size.rows };
-    this.underWay = this.asked;
+    if (this.fact && this.asked && sameSize(this.asked.size, size)) {
+      if (!this.isAnswered() && this.asked.want === "take") return;
+      if (this.isAnswered() && this.isOwner() && sameSize(this.ownedSize(), size)) return;
+    }
+    this.ask("take", size);
   }
 
-  giveUp() {
-    this.underWay = null;
-    if (!this.isResponder && !this.asked) return;
-    if (this.isConnected) this.page!.send({ type: "release" });
-    this.isResponder = false;
-    this.asked = null;
+  keep() {
+    if (this.adjusting) {
+      if (!this.heldBack) this.heldBack = "keep";
+      return;
+    }
+    var size = this.page!.measure();
+    if (!size || (this.fact && this.asked && sameSize(this.asked.size, size))) return;
+    this.ask("keep", size);
+  }
+
+  release() {
+    if (!this.isConnected || this.catchingUp) return;
+    var size = this.page!.measure() || this.page!.current();
+    if (size) this.ask("release", size);
+  }
+
+  ask(want: Want, size: Size) {
+    if (!(this.fact ? this.sendWant(want, size) : this.sendOld(want, size))) return;
+    this.asked = { want: want, size: { cols: size.cols, rows: size.rows } };
+  }
+
+  sendWant(want: Want, size: Size): boolean {
+    var frame: SizeFrame = {
+      type: "wantSize",
+      want: want,
+      seq: this.seq + 1,
+      cols: size.cols,
+      rows: size.rows,
+    };
+    if (!this.page!.send(frame)) return false;
+    this.seq = frame.seq;
+    return true;
+  }
+
+  /* The same request for a server that knows no facts. True also when such a server need not be
+     told. */
+  sendOld(want: Want, size: Size): boolean {
+    if (want === "release") {
+      var hasClaim = this.isResponder || this.fitUnanswered;
+      if (hasClaim && !this.page!.send({ type: "release" })) return false;
+      this.isResponder = false;
+      this.fitUnderWay = null;
+      this.fitUnanswered = false;
+      return true;
+    }
+    if (want === "keep" && !this.isResponder) return true;
+    if (this.isResponder && sameSize(size, this.page!.current())) return true;
+    if (this.fitUnanswered && sameSize(size, this.fitUnderWay)) return true;
+    if (!this.page!.send({ type: "fit", cols: size.cols, rows: size.rows })) return false;
+    this.fitUnderWay = { cols: size.cols, rows: size.rows };
+    this.fitUnanswered = true;
+    return true;
+  }
+
+  isAnswered(): boolean {
+    return this.fact ? this.fact.answered >= this.seq : !this.fitUnanswered;
+  }
+
+  isOwner(): boolean {
+    return this.fact ? this.fact.owner === "you" : this.isResponder;
+  }
+
+  ownedSize(): Size | null {
+    return this.fact || this.page!.current();
   }
 
   cancelBlur() {

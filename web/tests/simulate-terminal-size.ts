@@ -4,11 +4,12 @@
      node tests/simulate-terminal-size.ts [seeds]              every setup, 200,000 seeds each
      node tests/simulate-terminal-size.ts <rule> <setup> <seed>  one seed, with its shortest steps
 
-   Rules: `pages` (pages alone), `today` and `arbiter` (pages, server and session host). */
+   Rules: `arbiter` (a server that decides about the size and tells the pages), `tells-nothing` (a
+   server that knows only the old messages) and `old-page` (the same server with pages loaded from
+   it, to compare with). */
 
-import { Follower } from "../src/rules/terminal-size.ts";
-import { ARBITER, TODAY } from "./unit/terminal-size-arbiter.ts";
-import { explainPages, PAGES_SETUPS, pagesScript, runPages } from "./unit/terminal-size-model.ts";
+import { ARBITER, TELLS_NOTHING } from "./unit/terminal-size-arbiter.ts";
+import { PAGES_SETUPS, pagesScript } from "./unit/terminal-size-model.ts";
 import {
   explain,
   type Rules,
@@ -21,8 +22,9 @@ import {
 const SEEDS = 200_000;
 const EXAMPLES = 3;
 const RULES = new Map<string, Rules>([
-  ["today", TODAY],
   ["arbiter", ARBITER],
+  ["tells-nothing", TELLS_NOTHING],
+  ["old-page", { ...TELLS_NOTHING, page: TELLS_NOTHING.oldPage }],
 ]);
 
 function scenario(key: string, seed: number) {
@@ -61,15 +63,6 @@ function report(title: string, run: () => string[]): void {
   console.error(`${title}: ${((Date.now() - began) / 1000).toFixed(1)} s`);
 }
 
-function simulatePages(key: string, seeds: number): string[] {
-  const setup = PAGES_SETUPS.get(key)!;
-  const tally = new Tally();
-  for (let seed = 1; seed <= seeds; seed++) {
-    tally.add(runPages(Follower, setup, pagesScript(seed, setup)), seed);
-  }
-  return [`pages ${key}: unsettled ${tally.total}`, ...tally.lines()];
-}
-
 function simulateSession(name: string, rules: Rules, key: string, seeds: number): string[] {
   const settled = new Tally();
   const whole = new Tally();
@@ -90,7 +83,6 @@ function simulateSession(name: string, rules: Rules, key: string, seeds: number)
 }
 
 function simulate(seeds: number): void {
-  for (const key of PAGES_SETUPS.keys()) report(`pages ${key}`, () => simulatePages(key, seeds));
   for (const [name, rules] of RULES) {
     for (const key of [...PAGES_SETUPS.keys(), ...SESSION_SETUPS.keys()]) {
       report(`${name} ${key}`, () => simulateSession(name, rules, key, seeds));
@@ -99,9 +91,8 @@ function simulate(seeds: number): void {
 }
 
 function replay(rule: string, key: string, seed: number): string {
-  if (rule === "pages" && PAGES_SETUPS.has(key)) return explainPages(Follower, key, seed);
   const rules = RULES.get(rule);
-  if (!rules) throw new Error(`rules: pages (${[...PAGES_SETUPS.keys()]}), ${[...RULES.keys()]}`);
+  if (!rules) throw new Error(`rules: ${[...RULES.keys()].join(", ")}`);
   const { setup, script } = scenario(key, seed);
   return explain(rules, `${key} seed ${seed}`, setup, script);
 }

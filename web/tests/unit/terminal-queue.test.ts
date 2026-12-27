@@ -5,6 +5,7 @@ import xterm from "@xterm/xterm/lib/xterm.js";
 import type { Terminal as XtermTerminal } from "@xterm/xterm";
 import { TerminalQueue } from "../../src/rules/terminal-queue.ts";
 import type { QueueSteps, QueueTerminal } from "../../src/rules/terminal-queue.ts";
+import type { SizeFact } from "../../src/rules/terminal-size.ts";
 
 const { Terminal } = xterm;
 
@@ -12,13 +13,28 @@ function newTerminal(cols: number, rows: number) {
   return new Terminal({ allowProposedApi: true, cols: cols, rows: rows });
 }
 
-type Calls = { reset: number; size: number[][]; responder: boolean[]; order: string[] };
+type Calls = {
+  reset: number;
+  size: number[][];
+  responder: boolean[];
+  facts: SizeFact[];
+  order: string[];
+};
+
+const FACT: SizeFact = {
+  generation: 1,
+  owner: "you",
+  cols: 97,
+  rows: 43,
+  answered: 1,
+  outcome: "applied",
+};
 
 /* What the page does after each step, recorded, with the order the steps ran in. */
 function recordingSteps(
   onResponder?: (isResponder: boolean) => void,
 ): QueueSteps & { calls: Calls } {
-  const calls: Calls = { reset: 0, size: [], responder: [], order: [] };
+  const calls: Calls = { reset: 0, size: [], responder: [], facts: [], order: [] };
   return {
     calls: calls,
     reset: function () {
@@ -33,6 +49,10 @@ function recordingSteps(
       calls.responder.push(isResponder);
       calls.order.push("responder");
       if (onResponder) onResponder(isResponder);
+    },
+    fact: function (fact) {
+      calls.facts.push(fact);
+      calls.order.push("fact");
     },
   };
 }
@@ -142,6 +162,7 @@ test("steps not started when the connection drops do not run, and nothing runs a
 
   queue.output("pending");
   queue.size(97, 43);
+  queue.fact(FACT);
   queue.responder(true);
   queue.drop();
   await parsed(dropped);
@@ -150,6 +171,7 @@ test("steps not started when the connection drops do not run, and nothing runs a
     reset: 0,
     size: [],
     responder: [],
+    facts: [],
     order: [],
   });
   assert.strictEqual(dropped.cols, 80);
@@ -194,6 +216,7 @@ test("steps not started when the connection drops do not run, and nothing runs a
     reset: 0,
     size: [],
     responder: [],
+    facts: [],
     order: [],
   });
   assert.strictEqual(real.cols, 80);
@@ -223,6 +246,7 @@ test("output that switched to the alternate screen before the connection dropped
     reset: 1,
     size: [[97, 43]],
     responder: [true],
+    facts: [],
     order: ["reset", "size", "responder"],
   });
 });
@@ -272,6 +296,28 @@ test("a responder step takes effect only after the output before it is in the bu
   await end.promise;
 
   assert.strictEqual(seen, "before the responder");
+});
+
+test("a size fact takes effect after the size and the output before it, and before the size after it", async function () {
+  const term = newTerminal(80, 24);
+  const end = finished();
+  const steps = recordingSteps(end.done);
+  const seen: { fact: SizeFact; size: number[]; text: string }[] = [];
+  steps.fact = function (fact) {
+    seen.push({ fact: fact, size: [term.cols, term.rows], text: row(term, 1) });
+  };
+  const queue = new TerminalQueue(term, steps);
+
+  queue.output("before");
+  queue.size(97, 43);
+  queue.output(" the fact");
+  queue.fact(FACT);
+  queue.size(120, 40);
+  queue.output(", after it");
+  queue.responder(true);
+  await end.promise;
+
+  assert.deepStrictEqual(seen, [{ fact: FACT, size: [97, 43], text: "before the fact" }]);
 });
 
 test("the queue is idle before a write and after it, not while a step waits or is being parsed", async function () {

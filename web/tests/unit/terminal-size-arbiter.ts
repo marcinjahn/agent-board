@@ -1,9 +1,10 @@
-/* A stand-in for one arbiter of the terminal size in the board server, and for the smaller rule the
-   page has with it. The page says what it wants and shows what it is told; each relay sends the
-   session host one size request at a time and goes by what the session host sends back. */
+/* The page's rule and a stand-in for the one arbiter of the terminal size in the board server. The
+   page says what it wants and shows what it is told; each relay sends the session host one size
+   request at a time and goes by what the session host sends back. */
 
 import { Follower, type Size } from "../../src/rules/terminal-size.ts";
 import { sameSize } from "./terminal-size-model.ts";
+import { OldFollower } from "./terminal-size-old-page.ts";
 import type {
   Fact,
   FactOwner,
@@ -13,29 +14,31 @@ import type {
   RelayPort,
   RelayRule,
   Rules,
-  Want,
 } from "./terminal-size-session.ts";
 
 export const ANSWER_LIMIT_MS = 3000;
 
-const ROOM_SETTLE_MS = 250;
-const FOCUS_HOLD_MS = 300;
-const BLUR_WAIT_MS = 1000;
+type PageSizeRule = Follower | OldFollower;
 
-class TodaysPage implements PageRule {
-  private readonly follower: Follower;
+/* A page of the model that goes by `Rule`, the page's own or that of a page loaded earlier. */
+class ModelPage<T extends PageSizeRule> implements PageRule {
+  protected readonly follower: T;
 
-  constructor(port: PagePort) {
-    this.follower = new Follower(
+  constructor(
+    Rule: new (...args: ConstructorParameters<typeof Follower>) => T,
+    port: PagePort,
+  ) {
+    this.follower = new Rule(
       {
         measure: port.measure,
         current: port.current,
         send: (frame) => {
-          port.send(
-            frame.type === "fit"
-              ? { type: "fit", size: { cols: frame.cols, rows: frame.rows } }
-              : { type: "release" },
-          );
+          if (frame.type === "release") port.send(frame);
+          else {
+            const size = { cols: frame.cols, rows: frame.rows };
+            if (frame.type === "fit") port.send({ type: "fit", size });
+            else port.send({ type: "want", want: frame.want, seq: frame.seq, size });
+          }
           return true;
         },
       },
@@ -56,12 +59,38 @@ class TodaysPage implements PageRule {
   roomChanged = () => this.follower.roomChanged();
   isSettled = () => this.follower.isSettled();
   active = () => this.follower.active();
-  owner = () => (this.follower.isResponder ? "you" : "not you");
+
+  owner(): FactOwner | "not you" {
+    return this.follower.isResponder ? "you" : "not you";
+  }
 
   received(frame: PageFrame): void {
     if (frame.type === "reset") this.follower.resetApplied();
     else if (frame.type === "size") this.follower.sizeApplied();
     else if (frame.type === "responder") this.follower.responderApplied(frame.is);
+  }
+}
+
+class ToldPage extends ModelPage<Follower> {
+  constructor(port: PagePort) {
+    super(Follower, port);
+  }
+
+  owner(): FactOwner | "not you" {
+    return this.follower.fact?.owner ?? super.owner();
+  }
+
+  received(frame: PageFrame): void {
+    if (frame.type !== "fact") return super.received(frame);
+    const { generation, owner, size, answered, applied, late } = frame;
+    this.follower.factApplied({
+      generation,
+      owner,
+      cols: size.cols,
+      rows: size.rows,
+      answered,
+      outcome: applied ? "applied" : late ? "notYet" : "refused",
+    });
   }
 }
 
@@ -73,152 +102,11 @@ const passesOn: RelayRule = {
   closed() {},
 };
 
-export const TODAY: Rules = {
-  page: (port) => new TodaysPage(port),
-  oldPage: (port) => new TodaysPage(port),
-  server: () => () => passesOn,
-};
+const page: Rules["page"] = (port) => new ToldPage(port);
+const oldPage: Rules["page"] = (port) => new ModelPage(OldFollower, port);
 
-/* The page's part: it says what it wants and believes only what it is told. */
-class AskingPage implements PageRule {
-  private readonly port: PagePort;
-  private isConnected = false;
-  private catchingUp = true;
-  private afterCatchUp = true;
-  private isVisible = false;
-  private hasFocus = false;
-  private shownAt: "now" | "earlier" = "earlier";
-  private settle: unknown = null;
-  private focusTimer: unknown = null;
-  private seq = 0;
-  private sent: { want: Want; size: Size } | null = null;
-  private fact: Fact | null = null;
-
-  constructor(port: PagePort) {
-    this.port = port;
-  }
-
-  active(): boolean {
-    return this.isVisible && this.hasFocus;
-  }
-
-  owner(): FactOwner | "not you" {
-    return this.fact?.owner ?? "not you";
-  }
-
-  isSettled(): boolean {
-    const { fact } = this;
-    if (!this.isConnected || this.catchingUp || this.settle !== null) return false;
-    if (!this.sent || !fact || !this.isAnswered()) return false;
-    if (!sameSize(fact.size, this.port.current())) return false;
-    return fact.owner !== "you" || sameSize(fact.size, this.port.measure());
-  }
-
-  connected(): void {
-    this.isConnected = true;
-    this.catchingUp = true;
-  }
-
-  disconnected(): void {
-    this.isConnected = false;
-    this.catchingUp = true;
-    this.sent = null;
-    this.fact = null;
-    this.stopSettling();
-  }
-
-  received(frame: PageFrame): void {
-    if (frame.type === "reset") {
-      this.catchingUp = true;
-      this.stopSettling();
-    } else if (frame.type === "responder" && this.catchingUp) {
-      this.catchingUp = false;
-      this.startSettling();
-    } else if (frame.type === "fact") {
-      if (!this.fact || frame.generation >= this.fact.generation) this.fact = frame;
-    }
-  }
-
-  visible(is: boolean): void {
-    if (is === this.isVisible) return;
-    this.isVisible = is;
-    if (!is) return this.ask("release");
-    this.shownAt = "now";
-    this.port.setTimeout(() => (this.shownAt = "earlier"), FOCUS_HOLD_MS);
-    if (this.hasFocus) this.take();
-  }
-
-  focused(is: boolean): void {
-    this.stopFocusTimer();
-    if (is === this.hasFocus) return;
-    const change = () => {
-      this.focusTimer = null;
-      this.hasFocus = is;
-      if (!this.isVisible) return;
-      if (is) this.take();
-      else this.ask("release");
-    };
-    if (is && this.shownAt === "now") return change();
-    this.focusTimer = this.port.setTimeout(change, is ? FOCUS_HOLD_MS : BLUR_WAIT_MS);
-  }
-
-  used(): void {
-    this.stopFocusTimer();
-    this.hasFocus = true;
-    if (this.isVisible) this.take();
-  }
-
-  roomChanged(): void {
-    if (!this.catchingUp && this.isConnected) this.startSettling();
-  }
-
-  /* Says nothing when the size is this page's already, or is being asked for. */
-  private take(): void {
-    const room = this.port.measure();
-    if (this.sent && this.sent.want !== "release" && sameSize(this.sent.size, room)) {
-      if (!this.isAnswered()) {
-        if (this.sent.want === "take") return;
-      } else if (this.fact?.owner === "you" && sameSize(this.fact.size, room)) return;
-    }
-    this.ask("take");
-  }
-
-  private ask(want: Want): void {
-    if (!this.isConnected || this.catchingUp) return;
-    if (this.settle !== null && !this.sent) return;
-    this.seq += 1;
-    this.sent = { want, size: this.port.measure() };
-    this.port.send({ type: "want", want, seq: this.seq, size: this.sent.size });
-  }
-
-  private isAnswered(): boolean {
-    return !!this.fact && this.fact.answered >= this.seq;
-  }
-
-  private startSettling(): void {
-    this.stopSettling();
-    this.settle = this.port.setTimeout(() => {
-      this.settle = null;
-      const first = this.afterCatchUp;
-      this.afterCatchUp = false;
-      if (!this.active()) {
-        if (first) this.ask("release");
-      } else if (first) this.ask("take");
-      else if (!sameSize(this.sent?.size ?? null, this.port.measure())) this.ask("keep");
-    }, ROOM_SETTLE_MS);
-  }
-
-  private stopSettling(): void {
-    if (this.settle !== null) this.port.clearTimeout(this.settle);
-    this.settle = null;
-    if (this.catchingUp) this.afterCatchUp = true;
-  }
-
-  private stopFocusTimer(): void {
-    if (this.focusTimer !== null) this.port.clearTimeout(this.focusTimer);
-    this.focusTimer = null;
-  }
-}
+/* A server without the arbiter: it passes `fit` and `release` on and tells no facts. */
+export const TELLS_NOTHING: Rules = { page, oldPage, server: () => () => passesOn };
 
 /* What the relays of one session know together. Each relay reads its own connection, and nothing
    orders what two of them read. So the owner is the last relay told that it is, among those not
@@ -578,8 +466,8 @@ class RelayArbiter implements RelayRule {
 }
 
 export const ARBITER: Rules = {
-  page: (port) => new AskingPage(port),
-  oldPage: (port) => new TodaysPage(port),
+  page,
+  oldPage,
   server: () => {
     const register = new SizeRegister();
     return (port) => new RelayArbiter(port, register);

@@ -34,6 +34,8 @@ import type {
   TerminalKey,
   Timer,
 } from "../../src/rules/image-attach.ts";
+import { Follower } from "../../src/rules/terminal-size.ts";
+import type { Size, SizeFact } from "../../src/rules/terminal-size.ts";
 import screens from "../fixtures/prompt-screens.json";
 
 const { Terminal } = xterm;
@@ -3079,4 +3081,103 @@ test("an image removed or sent again is not warned of", function () {
   const sent = uncheckedImages();
   sent.sending(sent.list()[0].id);
   assert.strictEqual(sent.warnBeforeSend(), false);
+});
+
+const ROOM: Size = { cols: 100, rows: 30 };
+const OTHER_ROOM: Size = { cols: 120, rows: 40 };
+
+/* The world's readiness as the terminal's size decides it: an active page that owns the size.
+   `told` is a fact that answers all the page has asked, with the terminal at its size. */
+function sizeDecides(world: World) {
+  const terminal = { room: ROOM, size: ROOM };
+  let generation = 0;
+  const follower = new Follower(
+    {
+      measure: () => terminal.room,
+      current: () => terminal.size,
+      send: () => true,
+      mayHaveSettled: () => world.line.changed(),
+    },
+    {
+      visible: true,
+      focused: true,
+      setTimeout: world.clock.setTimeout,
+      clearTimeout: world.clock.clearTimeout,
+    },
+  );
+  Object.defineProperty(world, "readiness", {
+    get: (): Readiness => (follower.isSettled() ? "ready" : "wait"),
+  });
+  function told(owner: SizeFact["owner"], size: Size, outcome: SizeFact["outcome"] = "applied") {
+    terminal.size = size;
+    generation += 1;
+    follower.factApplied({ generation, owner, ...size, answered: follower.seq, outcome });
+  }
+  follower.connected();
+  follower.resetApplied();
+  told("you", ROOM);
+  follower.responderApplied(true);
+  world.clock.advance(250);
+  told("you", ROOM);
+  return {
+    told: told,
+    changeRoom: function (room: Size) {
+      terminal.room = room;
+      follower.roomChanged();
+      world.clock.advance(250);
+    },
+  };
+}
+
+type DecidingSize = ReturnType<typeof sizeDecides>;
+
+for (const [name, change] of [
+  ["another page's room changes", (size) => size.told("page", OTHER_ROOM)],
+  [
+    "its page's request for a new room is under way",
+    function (size, clock) {
+      size.changeRoom(OTHER_ROOM);
+      clock.advance(2000);
+      size.told("you", OTHER_ROOM);
+    },
+  ],
+  [
+    "its page's request is refused",
+    function (size, clock) {
+      size.changeRoom(OTHER_ROOM);
+      clock.advance(2000);
+      size.told("page", ROOM, "refused");
+    },
+  ],
+  [
+    "its page's request is answered with not yet and nothing after it",
+    function (size, clock) {
+      size.changeRoom(OTHER_ROOM);
+      clock.advance(3000);
+      size.told("you", OTHER_ROOM, "notYet");
+    },
+  ],
+] satisfies [string, (size: DecidingSize, clock: TestClock) => void][]) {
+  lineTest("a Send goes through while " + name, function (world, line, clock) {
+    const size = sizeDecides(world);
+    world.send([A], "look");
+    clock.advance(TO_PASTE);
+    change(size, clock);
+    clock.advance(20000);
+    assert.deepStrictEqual(world.take().slice(-5), [
+      "taken a",
+      "message look",
+      "sent",
+      ...DONE,
+    ]);
+  });
+}
+
+lineTest("a Send whose page is never answered about its size ends with the image unchecked", function (world, line, clock) {
+  const size = sizeDecides(world);
+  world.send([A], "look");
+  clock.advance(TO_PASTE);
+  size.changeRoom(OTHER_ROOM);
+  clock.advance(60000);
+  assert.ok(world.take().includes(status(SENTENCES.couldNotCheckInSend)));
 });

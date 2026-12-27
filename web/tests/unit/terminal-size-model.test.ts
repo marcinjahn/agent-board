@@ -1,9 +1,8 @@
 import assert from "node:assert";
 import { describe, test } from "vitest";
 
-import { Follower } from "../../src/rules/terminal-size.ts";
-import { ANSWER_LIMIT_MS, ARBITER, TODAY } from "./terminal-size-arbiter.ts";
-import { PAGES_SETUPS, pagesScript, runPages } from "./terminal-size-model.ts";
+import { ANSWER_LIMIT_MS, ARBITER, TELLS_NOTHING } from "./terminal-size-arbiter.ts";
+import { PAGES_SETUPS, pagesScript } from "./terminal-size-model.ts";
 import {
   explain,
   explainSession,
@@ -19,8 +18,7 @@ import {
   type SessionStep,
 } from "./terminal-size-session.ts";
 
-const SEEDS = 5000;
-const SEEDS_TOLD = 1500;
+const SEEDS = 1500;
 const A = 0;
 const B = 1;
 /* Indexes of SIZES. */
@@ -65,17 +63,11 @@ const fromPages = (key: string, seed: number) => {
   return sessionFromPages(setup, pagesScript(seed, setup));
 };
 
-const WRONG_OWNER = "a page is wrong about the owner";
-const WRONG_SIZE = "the size is not that of its owner's room";
-const UNUSED_OWNER = "a page nobody uses owns the size";
-
 type Case = {
   name: string;
   setup: SessionSetup;
   script: SessionScript;
-  /* How it ends while each page works out by itself what became of its requests. */
-  inferred: string | null;
-  /* What has to happen on the way with either rule. */
+  /* What has to happen on the way. */
   shows?: RegExp;
 };
 
@@ -107,7 +99,6 @@ const CASES: Case[] = [
       tap(A),
       settle,
     ]),
-    inferred: WRONG_OWNER,
   },
   {
     name: "a page hidden after it lost the size and before its own request is handled",
@@ -123,19 +114,16 @@ const CASES: Case[] = [
       ...move(A, "relay", "down"),
       hide(A),
     ]),
-    inferred: UNUSED_OWNER,
   },
   {
     name: "a tap while the terminal briefly has the room's size and another is on its way",
     setup: ONE_PAGE,
     script: script(SMALL, [LARGE], [...requestsWhileTheRoomGoesBackAndForth, tap(A), wait(260)]),
-    inferred: WRONG_SIZE,
   },
   {
     name: "a key typed on one page crosses the other page's request",
     setup: TWO_PAGES,
     script: script(SMALL, [SMALL, LARGE], [settle, tap(A), settle, type(A), tap(B), up(B), up(A)]),
-    inferred: WRONG_SIZE,
   },
   {
     name: "the screen is sent again between a request and its answer",
@@ -148,18 +136,15 @@ const CASES: Case[] = [
       ...times(4, down(A)),
       hide(A),
     ]),
-    inferred: UNUSED_OWNER,
   },
   {
     name: "several requests are on their way while the room goes back and forth",
     setup: ONE_PAGE,
     script: script(SMALL, [LARGE], [...requestsWhileTheRoomGoesBackAndForth, wait(260)]),
-    inferred: WRONG_SIZE,
   },
   {
     name: "a focus change crosses a request of the only page",
     ...fromPages("one2", 146024),
-    inferred: WRONG_SIZE,
   },
   {
     name: "a key typed while the last desktop terminal leaves",
@@ -170,7 +155,6 @@ const CASES: Case[] = [
       [type(A), { do: "desktop", act: "leave", desktop: 0 }, hide(A)],
       6159,
     ),
-    inferred: WRONG_SIZE,
   },
   {
     name: "a desktop terminal attaches, takes the size, resizes and leaves",
@@ -184,18 +168,15 @@ const CASES: Case[] = [
       settle,
       { do: "desktop", act: "leave", desktop: 1 },
     ]),
-    inferred: null,
     shows: /owner and size: desktop 3 80x24 -> desktop 3 100x30/,
   },
   {
     name: "a room change of one page finds an equal size the other page asked for",
     ...fromPages("two1", 18144),
-    inferred: WRONG_SIZE,
   },
   {
     name: "a key typed on a page whose release was replaced crosses the other page's request",
     ...fromPages("two4", 131672),
-    inferred: WRONG_SIZE,
   },
   {
     name: "a connection still owns the size after its page went",
@@ -210,7 +191,6 @@ const CASES: Case[] = [
       wait(5200),
       stall(false),
     ]),
-    inferred: null,
     shows: /drop A[^]*wait ms 5200[^]*owner and size: A#1 120x40 -> nobody[^]*\(5000 ms pass\)/,
   },
   {
@@ -225,7 +205,6 @@ const CASES: Case[] = [
       ...times(3, down(A)),
       hide(A),
     ]),
-    inferred: UNUSED_OWNER,
   },
   {
     name: "a page that comes back asks behind its old connection",
@@ -243,12 +222,11 @@ const CASES: Case[] = [
       up(A),
       down(A),
       up(A),
-      ...times(3, down(A)),
+      ...times(4, down(A)),
       wait(260),
       up(A),
     ]),
-    inferred: null,
-    shows: /relay A#3 takes fit[^]*handles A#1's close[^]*relay A#3 writes take/,
+    shows: /relay A#3 takes take[^]*handles A#1's close[^]*relay A#3 writes take/,
   },
   {
     name: "a page that comes back asks before the server misses its old connection",
@@ -259,7 +237,6 @@ const CASES: Case[] = [
       settle,
       { do: "drop", page: A, noticed: false, back: true },
     ]),
-    inferred: null,
     shows: /owner and size: A#1 120x40 -> A#3 120x40/,
   },
   {
@@ -276,7 +253,6 @@ const CASES: Case[] = [
       ...times(3, down(B)),
       hide(B),
     ]),
-    inferred: UNUSED_OWNER,
   },
   {
     name: "a shell's page comes back while the other page takes the size",
@@ -291,7 +267,6 @@ const CASES: Case[] = [
       up(B),
       room(B, SMALL),
     ]),
-    inferred: null,
     shows: /owner and size: A#1 120x40 -> B#2 100x30[^]*A#3/,
   },
 ];
@@ -518,13 +493,13 @@ const TOLD: Told[] = [
 const RARE: [string, number, string][] = [
   ["return", 3691, "the connection that read the size last is gone"],
   ["mute", 81252, "typing makes the owner before a host that confirms nothing does the request"],
-  ["alone", 15341, "a request is granted on a connection that is replaced"],
-  ["alone", 50396, "the screen is sent again twice within one round trip"],
+  ["alone", 255, "a request is granted on a connection that is replaced"],
+  ["alone", 2448, "the screen is sent again twice within one round trip"],
   ["all", 936, "a request is confirmed before the screen that is sent again is read"],
   ["allshell", 5771, "the screen is sent again with a request on its way"],
   ["mute", 4, "a page that has the size asks for it again and loses it later"],
   ["mute", 483454, "a page that has the size loses it before the limit of its next request"],
-  ["page", 1919, "a session host does a request only after the limit"],
+  ["page", 111, "a session host does a request only after the limit"],
   ["alone", 12269370, "a request follows one whose outcome is left unknown"],
   ["oldpage", 2339081, "a request is so already while the outcome of the one before is unknown"],
   ["oldpage", 1085996, "a request follows one whose outcome is left unknown, beside an old page"],
@@ -533,56 +508,34 @@ const RARE: [string, number, string][] = [
   ["claims", 1526500, "a page loses a size that it had when it asked, long after its request"],
 ];
 
-describe("a page that works out by itself what became of its requests", () => {
-  const FAILURES: Record<string, number> = {
-    two1: 13,
-    two2: 13,
-    two3: 181,
-    two4: 200,
-    one1: 6,
-    one2: 6,
-    one3: 7,
-    one4: 92,
-    turns1: 0,
-    turns2: 0,
-    turns3: 10,
-    turns4: 16,
-  };
-
-  test.each([...PAGES_SETUPS])("does not settle for a known count of seeds of %s", (key, setup) => {
-    let failures = 0;
-    for (let seed = 1; seed <= SEEDS; seed++) {
-      if (runPages(Follower, setup, pagesScript(seed, setup))) failures += 1;
-    }
-    assert.equal(failures, FAILURES[key]);
-  });
-
-  test.each(CASES)("ends as known: $name", ({ setup, script, inferred, shows }) => {
-    const { whole, log } = play(TODAY, setup, script);
-    assert.equal(whole, inferred, log);
-    if (shows) assert.match(log, shows);
-  });
-});
-
 describe("a page that is told what became of its requests", () => {
   test.each([...SESSION_SETUPS])("every viewer agrees for every seed of %s", (key, setup) => {
-    for (let seed = 1; seed <= SEEDS_TOLD; seed++) {
+    for (let seed = 1; seed <= SEEDS; seed++) {
       const failure = failureOf(runSession(ARBITER, setup, sessionScript(seed, setup)));
       if (failure) assert.fail(explainSession(ARBITER, key, seed));
     }
   });
 
+  test("never asks with fit or the release that carries no number", () => {
+    for (let seed = 1; seed <= SEEDS / 5; seed++) {
+      const setup = SESSION_SETUPS.get("all")!;
+      const { log } = play(ARBITER, setup, sessionScript(seed, setup));
+      assert.doesNotMatch(log, /[AB] sends (fit|release)( \d+x\d+)?$/m);
+    }
+  });
+
   test.each([...PAGES_SETUPS.keys()])("every viewer agrees for every seed of %s", (key) => {
-    for (let seed = 1; seed <= SEEDS_TOLD; seed++) {
+    for (let seed = 1; seed <= SEEDS; seed++) {
       const { setup, script } = fromPages(key, seed);
       if (failureOf(runSession(ARBITER, setup, script)))
         assert.fail(explain(ARBITER, `${key} seed ${seed}`, setup, script));
     }
   });
 
-  test.each(CASES)("every viewer agrees after: $name", ({ setup, script }) => {
+  test.each(CASES)("every viewer agrees after: $name", ({ setup, script, shows }) => {
     const { log, ...result } = play(ARBITER, setup, script);
     assert.equal(failureOf(result), null, log);
+    if (shows) assert.match(log, shows);
   });
 
   test.each(TOLD)("$name", ({ setup, script, shows }) => {
@@ -595,5 +548,53 @@ describe("a page that is told what became of its requests", () => {
     const setup = SESSION_SETUPS.get(key)!;
     if (failureOf(runSession(ARBITER, setup, sessionScript(seed, setup))))
       assert.fail(explainSession(ARBITER, key, seed));
+  });
+});
+
+/* The relays of a server that is replaced with each restart, in turn by the next of `versions`. */
+const replacedBy = (...versions: Rules[]): Rules => {
+  let started = 0;
+  return { ...versions[0], server: () => versions[started++ % versions.length].server() };
+};
+
+const RESTARTED: SessionStep[] = [settle, room(A, MIDDLE), settle, { do: "restart" }, settle];
+
+describe("a page whose server tells it nothing about its requests", () => {
+  test.each(["turns1", "turns2"])("settles for every seed of %s", (key) => {
+    for (let seed = 1; seed <= SEEDS; seed++) {
+      const { setup, script } = fromPages(key, seed);
+      if (failureOf(runSession(TELLS_NOTHING, setup, script)))
+        assert.fail(explain(TELLS_NOTHING, `${key} seed ${seed}`, setup, script));
+    }
+  });
+
+  test("takes the size with fit after a server that told it", () => {
+    const steps = [...RESTARTED, room(A, SMALL), settle];
+    const { log, ...result } = play(
+      replacedBy(ARBITER, TELLS_NOTHING),
+      ONE_PAGE,
+      script(SMALL, [LARGE], steps),
+    );
+    assert.equal(failureOf(result), null, log);
+    const [before, after] = log.split("restart\n");
+    assert.match(before, /A sends take 120x40 \(1\)[^]*A sends keep 100x30 \(2\)/);
+    assert.doesNotMatch(before, /A sends (fit|release)/);
+    assert.match(after, /A sends fit 100x30[^]*A gets responder true[^]*A sends fit 80x24/);
+    assert.doesNotMatch(after, /A sends (take|keep)/);
+  });
+
+  test("is told again once a server that can tell it takes its place", () => {
+    const steps = [...RESTARTED, room(A, SMALL), settle];
+    const { log, ...result } = play(
+      replacedBy(TELLS_NOTHING, ARBITER),
+      ONE_PAGE,
+      script(SMALL, [LARGE], steps),
+    );
+    assert.equal(failureOf(result), null, log);
+    const [before, after] = log.split("restart\n");
+    assert.match(before, /A sends fit 120x40[^]*A sends fit 100x30/);
+    assert.doesNotMatch(before, /A sends (take|keep)/);
+    assert.match(after, /A sends take 100x30 \(1\)[^]*A sends keep 80x24 \(2\)/);
+    assert.doesNotMatch(after, /A sends (fit|release)/);
   });
 });
