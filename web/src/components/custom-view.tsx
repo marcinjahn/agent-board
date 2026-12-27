@@ -1,5 +1,6 @@
 /* A custom view in its frame, and all that its module may draw with. */
 
+import { Fragment } from "preact";
 import type { VNode } from "preact";
 import { useRef } from "preact/hooks";
 
@@ -38,9 +39,8 @@ export function CustomViewPart({ sid, shown }: { sid: string; shown: CustomView 
     >
       {rows.length > 0 && (
         <ul class="list track" hidden={!head.open}>
-          {/* By the contract of the views a row is drawn anew when its mark changes, and only then. */}
           {rows.map((entry) => (
-            <DrawnRow key={JSON.stringify([entry.key, entry.mark])} sid={sid} shown={shown} entry={entry} />
+            <DrawnRow key={elementKey(entry)} sid={sid} shown={shown} entry={entry} />
           ))}
         </ul>
       )}
@@ -48,9 +48,15 @@ export function CustomViewPart({ sid, shown }: { sid: string; shown: CustomView 
   );
 }
 
+/* An item's row is replaced when its mark changes. Any other keeps its element, and with it the
+   focus and a press that has begun on its button; only what stands inside is built anew. */
+function elementKey({ key, mark, row }: ViewEntry): string {
+  return row.itemId === undefined ? key : JSON.stringify([key, mark]);
+}
+
 type RowPlace = { sid: string; shown: CustomView; entry: ViewEntry };
 
-/* The module draws anew each time, so the times it shows are those of now. */
+/* `draw` runs at every redraw, also where the mark stays, so the times it shows are those of now. */
 function DrawnRow(place: RowPlace) {
   return <>{place.shown.view.draw(place.entry.row, viewTools(place))}</>;
 }
@@ -143,14 +149,18 @@ function FoldableRow({
           aria-expanded={open}
           onClick={() => changeFold(place.sid, place.shown.view, place.entry.row.key, !open)}
         >
-          {name}
-          <Icon name="fold" />
+          <Fragment key={place.entry.mark}>
+            {name}
+            <Icon name="fold" />
+          </Fragment>
         </button>
       ) : (
-        <div class="fold">{name}</div>
+        <div class="fold">
+          <Fragment key={place.entry.mark}>{name}</Fragment>
+        </div>
       )}
       <div class="row" hidden={isNothing(facts)}>
-        {facts}
+        <Fragment key={place.entry.mark}>{facts}</Fragment>
       </div>
     </li>
   );
@@ -183,16 +193,19 @@ function ViewItemRow({
   return (
     <Row of={of} number={entry.item ? entry.row.number : options.number} class={options.gone ? "gone" : undefined}>
       <div class="body">
-        {body}
-        <CommandBlocks of={of} item={item} />
-        {delivery && (
-          <div class="row">
-            <DeliveryHint delivery={delivery} />
-            {delivery.sendAgain && <SendAgainButton of={of} busy={busy} />}
-            <RefusalLine beside text={refusal.beside} />
-          </div>
-        )}
-        <IdButton of={of} item={item} />
+        {/* The element of a row that is no item of the model stays when its mark changes. */}
+        <Fragment key={entry.mark}>
+          {body}
+          <CommandBlocks of={of} item={item} />
+          {delivery && (
+            <div class="row">
+              <DeliveryHint delivery={delivery} />
+              {delivery.sendAgain && <SendAgainButton of={of} busy={busy} />}
+              <RefusalLine beside text={refusal.beside} />
+            </div>
+          )}
+          <IdButton of={of} item={item} />
+        </Fragment>
       </div>
     </Row>
   );

@@ -305,7 +305,8 @@ What a tool returns is a node of Preact, a description of what to draw. A module
 child or as the result of `draw`, and never touches it: there is no DOM element behind it yet. What
 an element needs is said when it is made, so `const el = tools.element("span", {}); el.className =
 "x";` becomes `tools.element("span", { class: "x" })`. Beside `class` and `text`, `props` takes
-attributes and `on…` handlers, and leaves out those that are `null` or `false`.
+attributes and `on…` handlers, and leaves out those that are `null` or `false`. An `on…` handler must
+be a function: an object with `handleEvent` is not taken. `true` as a text or a child draws nothing.
 
 | Tool                                                | What it makes                                                                                                                                                                                                                                                                      |
 | --------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |

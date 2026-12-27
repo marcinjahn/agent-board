@@ -669,8 +669,9 @@ keeps such a board running and needs no Playwright.
   `components/custom-view.tsx` fills it, folds through `folds.ts` and hands `draw()` its `tools`,
   which are all a module may draw with; `view-details.ts` asks for a module's `detail`.
   A module's row without `itemId` is keyed `<sid>/view/<name>/<row key>`; one with `itemId` is that
-  item's row, with the item's key and controls, drawn through `tools.itemRow()`. A row is drawn anew
-  when its mark changes, and only then. The keys in `Views.FRAME_KEYS` are the frame's own.
+  item's row, with the item's key and controls, drawn through `tools.itemRow()`. When its mark
+  changes, a row without `itemId` keeps its element and its button and has its content built anew,
+  while one with `itemId` is replaced. The keys in `Views.FRAME_KEYS` are the frame's own.
 - A view module is `web/src/views/<name>.ts`, a module whose default export is its declaration.
   `web/src/registered-views.ts` registers every file of that directory, so a new module needs no
   line elsewhere. It imports what it uses and touches no browser global and no DOM of the page.
@@ -679,7 +680,8 @@ keeps such a board running and needs no Playwright.
   `smallest`, the smallest session.
 - The lists are never emptied and filled while they stay on screen: `readLists()` of
   `decisions-lists.ts` says which frames, groups and rows there are to be, and the components render
-  them by key, so a row whose key stays keeps its element. They stand in two containers of `#app`,
+  them by key, so a row whose key stays keeps its element, except an item's row in a view, which is
+  replaced when its mark changes. They stand in two containers of `#app`,
   `main-views` (the header and the custom views) and `main-items` (the items and "Archive session"),
   which stay the same whether they stand under or beside one another.
 - A new kind of row needs a stable key (the `sid` and the item's id, `itemKey()` of

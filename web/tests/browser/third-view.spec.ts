@@ -432,3 +432,40 @@ test("a view may draw any item of the session, and a field keeps what is typed",
   await expect(second.locator(".unsaved")).toHaveText("That change was not saved. Try again.");
   await expect(first.locator(".unsaved")).toBeHidden();
 });
+
+test("a row that is no item keeps its button, and the focus on it, when its mark changes", async ({
+  page,
+  sessions,
+}) => {
+  const { sid } = await sessions.add();
+  const replies = await BoardReplies.of(page);
+  replies.change((reply) => changeSession(reply, sid, { views: ["reading-list"] }));
+  const returnBook = async (id: string) => {
+    const reply = await page.request.patch(`/api/sessions/${sid}/items/${id}`, {
+      data: { kind: "book", title: id, status: "done" },
+    });
+    expect(reply.ok(), `${id}: ${await reply.text()}`).toBe(true);
+  };
+  await returnBook("first");
+  await page.goto(`/#${sid}`);
+
+  const group = page.locator('[data-view="reading-list"] li:not([data-item]) button.fold');
+  await expect(group).toHaveText("1 returned");
+  await group.focus();
+  const button = await group.elementHandle();
+  const isStillFocused = () =>
+    button!.evaluate((element) => element.isConnected && element === document.activeElement);
+
+  await returnBook("second");
+  await replies.read();
+  await expect(group).toHaveText("2 returned");
+  expect(await isStillFocused(), "after the label has changed").toBe(true);
+
+  await page.keyboard.press("Enter");
+  await expect(group).toHaveAttribute("aria-expanded", "true");
+  expect(await isStillFocused(), "after unfolding").toBe(true);
+
+  await page.keyboard.press("Enter");
+  await expect(group).toHaveAttribute("aria-expanded", "false");
+  expect(await isStillFocused(), "after folding").toBe(true);
+});
