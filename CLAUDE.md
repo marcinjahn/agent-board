@@ -181,8 +181,9 @@ The rules are in `board-core/src/typed_delivery.rs`. Keep them:
 A report is an item of kind `report`, something a session wrote for the user to read; what a write
 of one must hold is checked in `board_core::reports`. Keep these rules:
 
-- A report never awaits the user: it counts nowhere in what needs them, on the icon or in the state
-  of its session.
+- An unread report is in the count the page shows for its session and on the icon
+  (`waitingCount()`), but never in what is handed back or delivered (`needsYou()`), and it changes no
+  session's state.
 - Its body is Markdown that becomes elements and text, never HTML, and nothing in it runs or loads.
   `web/src/rules/report-text.ts` reads the subset and `components/report-body.tsx` draws it; there is
   no Markdown library.
@@ -510,7 +511,8 @@ keeps such a board running and needs no Playwright.
   reads and writes the page's hash, the item a notification names included.
 - `web/src/hidden-scheme.ts` holds the page's scheme, light or dark, in `data-theme` while the board
   is hidden as an app of its own, so that the Home Screen app's switcher card keeps its colours.
-- `web/src/needs-you.ts` writes the count that needs the user into the title and the icon.
+- `web/src/needs-you.ts` writes the count of what waits for the user, unread reports included, into
+  the title and the icon.
   `web/src/notices.ts` raises the notifications of a hidden page and opens what one was about, or
   what a tap on a push notification was.
   `web/src/page-keys.ts` has the page's one `keydown` listener on the document: it offers a key to the
@@ -665,7 +667,7 @@ keeps such a board running and needs no Playwright.
   session: which are open or just ended (`open()`, `listed()`), what a row shows of one (`lines()`),
   its one line for a notification (`summary()`) and what the search looks through (`searchText()`).
   No field is taken to be well formed, and every text is inserted as text. No other code reads
-  `session.mirroredItems`. Open ones count with the items that need the user in what the page shows
+  `session.mirroredItems`. Open ones count with what waits for the user in what the page shows
   (`waitingCount()`), never in what is handed back or delivered (`needsYou()`).
 - `notification-rules.ts` holds the rules of which browser notifications
   are due, in four kinds: items that need the user, reports to read, a blocked session and an ended
@@ -759,7 +761,8 @@ keeps such a board running and needs no Playwright.
   section's header is `SectionHeader` (`components/section-header.tsx`, its parts decided by
   `rules/section-header.ts`) and every group's is `GroupHeader` (`components/group-header.tsx`); a
   view module makes a group with `tools.group`, never with `tools.row`. A header's number stands in a
-  neutral box (`NumberBox`); only a number of what needs the user is the amber `Count`. The history,
+  neutral box (`NumberBox`); only a number of what needs the user, which in a session's count takes
+  in its unread reports, is the amber `Count`. The history,
   "Closed pull requests" and "Finished items", is two sections that are each a `<details>`.
 - The view frame is `ViewFrame` of `components/view-frame.tsx`. `CustomViewPart` of
   `components/custom-view.tsx` fills it, folds through `folds.ts` and hands `draw()` its `tools`,

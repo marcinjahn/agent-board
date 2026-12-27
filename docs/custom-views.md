@@ -145,8 +145,9 @@ Only open `action` and `decision` items, and dialogs open in a terminal, count i
 of a custom view counts, whatever its chip says. To ask the user for something, add an `action` or
 `decision` item beside the view.
 
-A `report`, an item with something for the user to read, counts neither: the page draws it in its own
-lists, so it is no view's `item_kind`.
+A `report`, an item with something for the user to read, is in the number the page shows for its
+session while it is unread, but changes no session's state and is nothing a phase waits for. The page
+draws it in its own lists, so it is no view's `item_kind`.
 
 ## The view contract
 

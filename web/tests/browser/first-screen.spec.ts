@@ -155,41 +155,98 @@ test("the header is as high with any number of things waiting", async ({
   await expect(header(page).locator(".state")).toBeVisible();
   const band = header(page).locator(".needs-band");
 
-  const show = async (state: string, count: number, age = 0) => {
+  type Waiting = { actions: number; reports: number };
+  const NOTHING = { actions: 0, reports: 0 };
+  const REPORTS = { actions: 0, reports: 12 };
+  const BOTH = { actions: 1, reports: 12 };
+  const actionsAlone = [0, 1, 12, 1234].map((actions) => ({
+    actions,
+    reports: 0,
+  }));
+
+  const show = async (
+    state: string,
+    { actions, reports }: Waiting,
+    age = 0,
+  ) => {
     const now = await page.evaluate(() => Date.now());
-    const items = Array.from({ length: count }, (_, index) => ({
-      id: `shelf-${index}`,
-      kind: "action",
-      title: `Label shelf ${index}`,
-      status: "open",
-    }));
+    const items = [
+      ...Array.from({ length: actions }, (_, index) => ({
+        id: `shelf-${index}`,
+        kind: "action",
+        title: `Label shelf ${index}`,
+        status: "open",
+      })),
+      ...Array.from({ length: reports }, (_, index) => ({
+        id: `note-${index}`,
+        kind: "report",
+        title: `Note ${index}`,
+        body: "Nothing to add.",
+        status: "open",
+      })),
+    ];
     replies.change((reply) =>
       changeSession(reply, sid, {
         items,
-        needsYou: count,
+        needsYou: actions,
         derivedState: { state, since: new Date(now - age).toISOString() },
       }),
     );
     await replies.read();
     const shown = band.locator(".count");
+    const count = actions + reports;
     if (count) await expect(shown).toHaveText(String(count));
     else await expect(shown).toHaveCount(0);
   };
 
+  /* Leaves the last of `all` on the page. */
+  const expectOneHeight = async (
+    state: string,
+    all: Waiting[],
+    message: string,
+  ) => {
+    const heights: Record<string, number> = {};
+    for (const waiting of all) {
+      await show(state, waiting);
+      heights[`${waiting.actions}+${waiting.reports}`] = (
+        await rectangleOf(header(page))
+      ).height;
+    }
+    expect(
+      new Set(Object.values(heights)).size,
+      `heights by count, ${state} ${message}: ${JSON.stringify(heights)}`,
+    ).toBe(1);
+    await expectWholeBand(band, message);
+  };
+
+  const words = header(page).locator(".needs-words");
+  const inBand = header(page).locator(".read-in-band");
+  const byTime = header(page).locator(".read-by-time");
+  /* A state the page does not know is shown as idle, which has no time. An action makes a session
+     at your turn wait for the user. */
+  const STATES = ["working", "your_turn", "idle"];
+  const wordsWithBoth = (state: string) =>
+    state === "your_turn" ? "Waiting for you" : "Needs you";
+
   for (const font of ["the page's own font", "a wide font"]) {
     if (font === "a wide font") await useWideFont(page);
 
-    for (const state of ["working", "your_turn"]) {
-      const heights: Record<number, number> = {};
-      for (const count of [0, 1, 12, 1234]) {
-        await show(state, count);
-        heights[count] = (await rectangleOf(header(page))).height;
+    for (const state of STATES) {
+      /* Idle has no number of actions to vary, and no band with nothing waiting. */
+      if (state !== "idle")
+        await expectOneHeight(state, actionsAlone, `in ${font}`);
+      await expectOneHeight(state, [NOTHING, REPORTS], `in ${font}`);
+      await expect(words).toHaveText("To read", { useInnerText: true });
+      await expectOneHeight(state, [NOTHING, BOTH], `in ${font}`);
+      if (state === "your_turn")
+        await expect(words).toHaveText("Waiting for you · 12 to read");
+      else if (project.name === "phone") {
+        await expect(words).toHaveText("Needs you", { useInnerText: true });
+        await expect(byTime).toBeVisible();
+        await expect(byTime).toHaveText(
+          state === "idle" ? "12 to read" : "· 12 to read",
+        );
       }
-      expect(
-        new Set(Object.values(heights)).size,
-        `heights by count, ${state} in ${font}: ${JSON.stringify(heights)}`,
-      ).toBe(1);
-      await expectWholeBand(band, `in ${font}`);
     }
 
     /* Only the desk's header has the time on the band's line. */
@@ -201,7 +258,7 @@ test("the header is as high with any number of things waiting", async ({
       ["23 h ago", 23 * HOUR],
       ["120 d ago", 120 * DAY],
     ] as const) {
-      await show("working", 1, age);
+      await show("working", { actions: 1, reports: 0 }, age);
       await expect(header(page).locator(".since")).toHaveText(time);
       const { height } = await rectangleOf(header(page));
       const { left, top } = await rectangleOf(band);
@@ -209,5 +266,18 @@ test("the header is as high with any number of things waiting", async ({
     }
     for (const [time, place] of Object.entries(places))
       expect(place, `the band beside "${time}" in ${font}`).toEqual(places["just now"]);
+  }
+
+  if (project.name !== "desk") return;
+  /* One view takes this window's width, so the header has room to be one line, in the wide font
+     still. */
+  await page.setViewportSize({ width: 1024, height: 768 });
+  for (const state of STATES) {
+    await expectOneHeight(state, [NOTHING, REPORTS, BOTH], "in a wide header");
+    await expect(words).toHaveText(`${wordsWithBoth(state)} · 12 to read`, {
+      useInnerText: true,
+    });
+    if (state !== "your_turn") await expect(inBand).toBeVisible();
+    await expect(byTime).toBeHidden();
   }
 });

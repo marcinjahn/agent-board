@@ -18,6 +18,11 @@ test("the header switches between the Decisions and the Control view, and counts
         why: "The new labels are printed.",
       },
       "loan-period": { kind: "decision", title: "How long is a loan?" },
+      "shelf-count": {
+        kind: "report",
+        title: "The shelves are counted",
+        body: "Nothing is missing.",
+      },
     },
   });
   await page.goto(`/#${sid}`);
@@ -34,14 +39,16 @@ test("the header switches between the Decisions and the Control view, and counts
 
   await expect(decisions).toHaveAttribute("aria-pressed", "true");
   await expect(control).toHaveAttribute("aria-pressed", "false");
-  await expect(decisions.getByLabel("2 need you")).toHaveText("2");
+  const counted = decisions.getByLabel("3 in all: 2 need you, 1 to read");
+  await expect(counted).toHaveText("3");
+  await expect(counted).toHaveAttribute("title", "Needs you · 1 to read");
   await expect(lists).toBeVisible();
   await expect(message).toBeHidden();
 
   await control.click();
   await expect(control).toHaveAttribute("aria-pressed", "true");
   await expect(decisions).toHaveAttribute("aria-pressed", "false");
-  await expect(decisions.getByLabel("2 need you")).toHaveText("2");
+  await expect(counted).toHaveText("3");
   await expect(message).toBeVisible();
   await expect(lists).toBeHidden();
 

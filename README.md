@@ -745,8 +745,8 @@ the title says it. A group inside a section has a smaller header with its label 
 
 The order is the same whatever waits and at every window size. Within "Needs you", the dialogs come
 first, then the items in the order the session gave them, and among equals the one that has waited
-longest first. The label of an item that needs you is amber. The count of what needs you stands in the
-session's header beside every state.
+longest first. The label of an item that needs you is amber. The session's header has its
+[count](#the-count-of-a-session) beside every state.
 
 The search field is there when something is open. With nothing open, `/` still brings it when there
 is finished work or a block of the second kind to search, and so does opening one of the two history sections.
@@ -764,8 +764,8 @@ A pull request is under "Closed pull requests" when it is merged, closed, done o
 
 The items that stand for [dialogs open in a session's terminal](#dialogs-on-the-board) come first
 under "Needs you", marked `•` instead of a number. While open they count like the items that need
-you: on the session's tab, on the "Decisions" button, in the needs-you count, on the badge and in
-the title. The session does not write them and they are not stored, so they are not in
+you: on the session's tab, on the "Decisions" button, in the count of the session, on the badge and
+in the title. The session does not write them and they are not stored, so they are not in
 `agent-board show`. They have none of the controls of the session's own items, and nothing is
 delivered for them.
 
@@ -778,8 +778,9 @@ folding lasts until the page is loaded again.
 A report is an item of kind `report`: something a session wrote for you to read, such as an answer to
 what you typed, the result of work you asked for or what it decided without asking. It has a title of
 one line, a body of at most 8,000 characters in Markdown and, if it is a warning, the tone
-`warning`. A question is a decision, never a report. A report never waits for you: it is not counted
-in "needs you", on the icon or in the state of its session.
+`warning`. A question is a decision, never a report. An unread report is in [the count of its
+session](#the-count-of-a-session) and changes no session's state: with reports alone a session is not
+"Waiting for you".
 
 An unread report stands under "For you" with the first six lines of its text, and "Show all" shows
 the rest. It has two buttons:
@@ -792,8 +793,24 @@ A read report is a line under "Finished items", which opens to show its text. A 
 open again makes it unread: a reply that was already sent is dropped, and one that was never sent is
 kept.
 
-How many reports there are to read is shown as "N to read" on the session's tab, in its header and on
-the phone's bar, and nowhere when there are none.
+##### The count of a session
+
+One amber number says what a session has for you: its open decisions and actions that are not handed
+back, its open [dialogs](#dialogs-on-the-board) and its unread reports, except those with a reply
+already sent. It stands on the session's tab, in its header, on the "Decisions" button and on the
+phone's bar, and the number on the icon and in the browser tab's title adds up the sessions on the
+board. The number of the "Items" section holds no report. The words beside the number, on a tab and
+in the header, and its tooltip say what it holds:
+
+| What it holds              | Words                                                      |
+| -------------------------- | ---------------------------------------------------------- |
+| Reports alone              | To read                                                    |
+| No report                  | Needs you, or Waiting for you in a session that is waiting |
+| Reports and something else | Needs you · 2 to read, or Waiting for you · 2 to read      |
+
+With both, the narrow header of a session that is not waiting, as on a phone, says "Needs you"
+beside the whole number and "2 to read" on the line of the time. The phone's bar says "2 to read"
+under the title whenever there are unread reports.
 
 The text is drawn from a subset of Markdown: headings, bold, italic, inline and fenced code, bulleted
 and numbered lists, tables of at most 20 columns and `https` links, whose address stands beside their
@@ -1427,7 +1444,7 @@ on a phone](#on-a-desk-and-on-a-phone)). The first line that applies wins:
 | Blocked in the terminal     | A dialog is open in the terminal: a question, a plan to approve or a permission prompt, of the session or of one of its subagents.                        | Red diamond                 |                                              |
 | Working, no word for 30 min | A turn runs as in the next line, and nothing has been heard of the session for more than 30 minutes: no change of its board, its state or its "now" line. | Amber half-filled circle    |                                              |
 | Claude is working           | A turn is running, or it ended while a background task still runs.                                                                                        | Green filled circle         |                                              |
-| Waiting for you             | It is your turn, and open decisions or actions on the board wait for you, not yet handed back.                                                            | The count of what needs you |                                              |
+| Waiting for you             | It is your turn, and open decisions or actions on the board wait for you, not yet handed back.                                                            | The session's count         |                                              |
 | Finished                    | It is your turn, and the session reported its work finished (`agent-board finished`) and has begun no new turn since.                                     | Green check mark            |                                              |
 | Stopped on an error         | It is your turn, and the turn ended on an error.                                                                                                          | Red cross                   | Your turn: the last turn stopped on an error |
 | Your turn                   | The turn finished or was interrupted, or the session has just started, was cleared or was resumed.                                                        | Purple chevron              |                                              |
@@ -1438,8 +1455,9 @@ The header says "may be out of date" in "Working, no word for 30 min" only, and 
 board that cannot be read has a header of its own. A state that time alone changes shows within 30
 seconds, also while no board changes.
 
-Beside the mark, a tab has the count of what needs you when there is any: a working session with open
-items stays "Claude is working". In "Waiting for you" the count is the mark, one element.
+Beside the mark, a tab has the [count of the session](#the-count-of-a-session) when there is any: a
+working session with open items stays "Claude is working", and a finished one with unread reports
+stays "Finished". In "Waiting for you" the count is the mark, one element.
 
 After the title, a tab has at most one trouble sign, a triangle, for the first of these that applies:
 
@@ -1449,8 +1467,10 @@ After the title, a tab has at most one trouble sign, a triangle, for the first o
 4. the board reports that the session could not be ended: "Could not be ended".
 
 Only the first also shows on an ended session. A failed ending is a trouble sign, not a state, so it
-never hides the state. The name and tooltip of a mark and of the trouble sign say its label; a count
-that is the mark is named "Waiting for you, N need you", and any other count "N need you".
+never hides the state. The name and tooltip of a mark and of the trouble sign say its label. The
+tooltip of a count says the [words](#the-count-of-a-session) of its tab, and its name is "N need
+you", "N to read" with reports alone, or "C in all: N need you, M to read" with both. A count that is
+the mark has the state in front: "Waiting for you, N need you".
 
 "Blocked in the terminal" ends when the dialog is seen to be over:
 
@@ -1662,7 +1682,7 @@ and screen together take at most 500,000 bytes, unless the screen alone takes mo
 The board page can show a controllable session's terminal, live, and type into it. Every session has
 two views, chosen with the "Decisions" and "Control" buttons at the top of the session's header: the
 Decisions view is the board's items, as always, and the Control view is the terminal. The "Decisions" button
-shows how many items need you, so the count stays in sight in the Control view, where the sessions
+shows the [count of the session](#the-count-of-a-session), so the count stays in sight in the Control view, where the sessions
 listed at the side keep their counts too (on a phone or tablet and in a window of 700 px or less the
 switch is in the bar at the top of the page). The Control view has no search, and the page's keyboard
 shortcuts are off while
@@ -1815,9 +1835,9 @@ pointer) in a window wider than 700 px:
 On a phone or tablet, and in a window of 700 px or less, **a bar** stands at the top in both views
 and stays there while the page scrolls:
 
-- It has the count of what waits for you, the session's displayed title on two lines at most with
-  the state mark and its label under it, the Decisions/Control switch with the count of items that
-  need you, and a menu button `⋯`. `+N` beside the title says that N other sessions wait for you.
+- It has the [count of the session](#the-count-of-a-session), the session's displayed title on two
+  lines at most with the state mark, its label and "N to read" under it, the Decisions/Control switch
+  with the same count, and a menu button `⋯`. `+N` beside the title says that N other sessions wait for you.
   "Waiting for you" is marked with its count alone; a label too long ends in an ellipsis, and a
   session without a state shows the title alone. While the terminal of the open Control view is not
   connected, the state of the connection stands in place of the state.
