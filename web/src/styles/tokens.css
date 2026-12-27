@@ -1,8 +1,17 @@
 @layer tokens, base, layout, components;
 
 /* Custom properties only. Light is the default; data-theme on <html> wins over the system setting.
-   --radius is the one source of every corner of boxes, fields, buttons, cards and images; raised,
-   it rounds only the outer corners of a group, while rows and joined buttons stay square. */
+   Everything is square but a count that stands alone. --radius is the one source of every corner
+   of boxes, fields, buttons, cards and images; raised, it rounds only the outer corners of a
+   group, while rows and joined buttons stay square. --radius-round gives the count its round ends.
+
+   The page is built of layers, told apart by tone and shadow instead of lines. From the back:
+   --page, the ground everything lies on; --bg-sunken, a well pressed into a surface; --bg, a
+   surface; --bg-head, the tinted head of a surface. --shadow-1 lifts a surface off the ground,
+   --shadow-2 what lies over the page, --shadow-key a control that can be pressed.
+
+   --needs and --needs-ink are the fill and the text of what needs the user, and nothing else is
+   filled with that colour. --tint-* are the quiet fills of the other states. */
 @layer tokens {
   :root {
     color-scheme: light;
@@ -12,15 +21,16 @@
     --text-small: 13px;
     --text-body: 15px;
     --text-field: 15px;
-    --text-title: 18px;
+    --text-title: 20px;
     --leading: 22px;
     --leading-small: 18px;
-    --leading-title: 26px;
+    --leading-title: 28px;
     --terminal-font: var(--font-mono), "Symbols Nerd Font Mono";
     --term-size: 13px;
     --term-leading: 18px;
     --radius: 0;
-    --radius-round: 999px;
+    --radius-round: calc(var(--band) / 2);
+    --band: 28px;
     --row: 32px;
     --control: 32px;
     --control-small: 28px;
@@ -43,30 +53,51 @@
     --space-10: 40px;
     --space-12: 48px;
     --pending-height: 60px;
-    --page: #eceff2;
-    --page-hover: #dfe3e8;
+    --shadow-1: 0 0 0 1px var(--shade-ring), 0 1px 2px var(--shade-near), inset 0 1px 0 var(--shine);
+    --shadow-2: 0 0 0 1px var(--shade-ring), 0 2px 4px var(--shade-near), 0 8px 20px var(--shade-far), inset 0 1px 0 var(--shine);
+    --shadow-key: 0 0 0 1px var(--shade-key), 0 1px 1px var(--shade-near);
+    --shadow-field: inset 0 1px 2px rgb(0 0 0 / 0.07);
+    --shadow-primary: 0 1px 2px rgb(0 0 0 / 0.25);
+    --page: #e6e9ee;
+    --page-hover: #d9dee5;
     --bg: #ffffff;
-    --bg-head: #f5f6f8;
-    --bg-hover: #eef0f3;
-    --bg-selected: #e6ecfb;
-    --bg-needs: #fff5e0;
-    --ink: #1a1c1f;
-    --ink-2: #454a52;
-    --ink-3: #5c616a;
-    --line: #dde0e5;
-    --line-strong: #bfc4cc;
-    --edge: #7b818a;
-    --accent: #2f56c8;
-    --accent-hover: #2647a8;
+    --bg-head: #eaeef6;
+    --bg-sunken: #f2f4f8;
+    --well: rgb(23 26 31 / 0.05);
+    --bg-hover: #dfe5f0;
+    --bg-selected: #dfe7fb;
+    --ink: #171a1f;
+    --ink-2: #414650;
+    --ink-3: #565b65;
+    --line: #e2e5ea;
+    --line-strong: #c6cbd3;
+    --edge: #777d87;
+    --accent: #2c52c2;
+    --accent-hover: #2445a6;
     --accent-ink: #ffffff;
-    --focus: #2f56c8;
+    --focus: #2c52c2;
+    --needs: #f4b740;
+    --needs-ink: #2a1a00;
+    --needs-count: #2a1a00;
+    --needs-count-ink: #ffe6ad;
+    --needs-edge: #8a5700;
     --mark-idle: #666b74;
-    --mark-good: #1a7f37;
-    --mark-warn: #a94d07;
-    --mark-warn-ink: #ffffff;
-    --mark-bad: #c62828;
-    --mark-turn: #7c3aed;
-    --danger: #c62828;
+    --mark-good: #177433;
+    --mark-warn: #9c4606;
+    --mark-bad: #b42323;
+    --mark-turn: #6d2fd6;
+    --danger: #b42323;
+    --tint-neutral: #e6e9ee;
+    --tint-ok: #dff2e4;
+    --tint-warn: #fbe9c6;
+    --tint-bad: #fbe1de;
+    --tint-turn: #ebe3fc;
+    --tint-accent: #dfe7fb;
+    --shade-ring: rgb(23 26 31 / 0.05);
+    --shade-near: rgb(23 26 31 / 0.1);
+    --shade-far: rgb(23 26 31 / 0.14);
+    --shade-key: rgb(23 26 31 / 0.16);
+    --shine: transparent;
     --qr-bg: #ffffff;
     --term-bg: #1b1f26;
     --term-fg: #dfe2e6;
@@ -93,30 +124,46 @@
   @media (prefers-color-scheme: dark) {
     :root:not([data-theme="light"]) {
       color-scheme: dark;
-      --page: #111317;
-      --page-hover: #23272e;
-      --bg: #1a1d22;
-      --bg-head: #282d35;
-      --bg-hover: #2d323a;
-      --bg-selected: #1f2a47;
-      --bg-needs: #2b2413;
+      --page: #0e1013;
+      --page-hover: #1e2228;
+      --bg: #1b1e24;
+      --bg-head: #262b34;
+      --bg-sunken: #14171b;
+      --well: rgb(0 0 0 / 0.28);
+      --bg-hover: #2e343f;
+      --bg-selected: #223057;
       --ink: #e7e9ec;
-      --ink-2: #b6bbc3;
-      --ink-3: #979da7;
-      --line: #2c3038;
-      --line-strong: #3f444d;
-      --edge: #7a808b;
+      --ink-2: #b8bdc5;
+      --ink-3: #9da3ad;
+      --line: #2a2e36;
+      --line-strong: #3d424b;
+      --edge: #7f8590;
       --accent: #8aa9ff;
       --accent-hover: #a5bdff;
       --accent-ink: #10131a;
       --focus: #8aa9ff;
+      --needs: #f0a020;
+      --needs-ink: #1a1205;
+      --needs-count: #1a1205;
+      --needs-count-ink: #ffd88a;
+      --needs-edge: #f0a020;
       --mark-idle: #959ba6;
       --mark-good: #4cc26a;
       --mark-warn: #f0a020;
-      --mark-warn-ink: #1a1205;
       --mark-bad: #ff6b63;
       --mark-turn: #b794ff;
       --danger: #ff6b63;
+      --tint-neutral: #2a2f38;
+      --tint-ok: #173221;
+      --tint-warn: #3a2c10;
+      --tint-bad: #401d1b;
+      --tint-turn: #2c2450;
+      --tint-accent: #223057;
+      --shade-ring: rgb(0 0 0 / 0.5);
+      --shade-near: rgb(0 0 0 / 0.5);
+      --shade-far: rgb(0 0 0 / 0.6);
+      --shade-key: rgb(255 255 255 / 0.14);
+      --shine: rgb(255 255 255 / 0.04);
       --qr-bg: #ffffff;
       --term-bg: #0b0d10;
       --term-fg: #dfe2e6;
@@ -142,30 +189,46 @@
 
   :root[data-theme="dark"] {
     color-scheme: dark;
-    --page: #111317;
-    --page-hover: #23272e;
-    --bg: #1a1d22;
-    --bg-head: #282d35;
-    --bg-hover: #2d323a;
-    --bg-selected: #1f2a47;
-    --bg-needs: #2b2413;
+    --page: #0e1013;
+    --page-hover: #1e2228;
+    --bg: #1b1e24;
+    --bg-head: #262b34;
+    --bg-sunken: #14171b;
+    --well: rgb(0 0 0 / 0.28);
+    --bg-hover: #2e343f;
+    --bg-selected: #223057;
     --ink: #e7e9ec;
-    --ink-2: #b6bbc3;
-    --ink-3: #979da7;
-    --line: #2c3038;
-    --line-strong: #3f444d;
-    --edge: #7a808b;
+    --ink-2: #b8bdc5;
+    --ink-3: #9da3ad;
+    --line: #2a2e36;
+    --line-strong: #3d424b;
+    --edge: #7f8590;
     --accent: #8aa9ff;
     --accent-hover: #a5bdff;
     --accent-ink: #10131a;
     --focus: #8aa9ff;
+    --needs: #f0a020;
+    --needs-ink: #1a1205;
+    --needs-count: #1a1205;
+    --needs-count-ink: #ffd88a;
+    --needs-edge: #f0a020;
     --mark-idle: #959ba6;
     --mark-good: #4cc26a;
     --mark-warn: #f0a020;
-    --mark-warn-ink: #1a1205;
     --mark-bad: #ff6b63;
     --mark-turn: #b794ff;
     --danger: #ff6b63;
+    --tint-neutral: #2a2f38;
+    --tint-ok: #173221;
+    --tint-warn: #3a2c10;
+    --tint-bad: #401d1b;
+    --tint-turn: #2c2450;
+    --tint-accent: #223057;
+    --shade-ring: rgb(0 0 0 / 0.5);
+    --shade-near: rgb(0 0 0 / 0.5);
+    --shade-far: rgb(0 0 0 / 0.6);
+    --shade-key: rgb(255 255 255 / 0.14);
+    --shine: rgb(255 255 255 / 0.04);
     --qr-bg: #ffffff;
     --term-bg: #0b0d10;
     --term-fg: #dfe2e6;

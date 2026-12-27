@@ -68,7 +68,7 @@
     justify-content: space-between;
     gap: var(--space-2);
     min-height: var(--bar);
-    padding: 0 var(--space-2) 0 var(--space-3);
+    padding: 0 var(--space-2) 0 var(--space-4);
   }
 
   .wrap:not([data-arrangement="phone"]) .sessions > .tabs {
@@ -79,7 +79,6 @@
     overflow-y: auto;
     overscroll-behavior: contain;
     scroll-padding-bottom: var(--more-reserve, 0px);
-    border-top: 1px solid var(--line-strong);
   }
 
   .tabs > * {
@@ -101,8 +100,8 @@
     flex-direction: column;
     gap: var(--space-3);
     margin-top: auto;
-    padding: var(--space-3);
-    border-top: 1px solid var(--line-strong);
+    padding: var(--space-3) var(--space-4);
+    box-shadow: 0 -1px 0 var(--line-strong);
   }
 
   .wrap:not([data-arrangement="phone"]) .key-hints {
@@ -226,7 +225,7 @@
     box-sizing: border-box;
     width: var(--handle);
     border-inline: 4px solid var(--page);
-    background: var(--line-strong);
+    background: var(--line);
     cursor: col-resize;
     touch-action: none;
   }
@@ -376,6 +375,13 @@
     margin-inline: auto;
   }
 
+  @media (max-height: 480px) {
+    .wrap[data-arrangement="phone"],
+    .wrap[data-arrangement="phone"] :is(main, .main-column) {
+      gap: var(--space-1);
+    }
+  }
+
   /* The page behind keeps its place. */
   html:has(.wrap[data-sessions-open]) {
     overflow: hidden;
@@ -431,10 +437,6 @@
   @media (max-width: 700px) {
     .wrap[data-arrangement="phone"] .start-panel.over {
       padding-block: 0;
-    }
-
-    .wrap[data-arrangement="phone"] .start-panel > .pane {
-      border-inline: 0;
     }
   }
 

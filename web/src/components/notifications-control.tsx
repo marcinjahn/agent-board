@@ -1,6 +1,8 @@
 /* The switches of the notifications and what is said about push notifications. The control draws
    itself again whenever its store changes. */
 
+import { Fragment } from "preact";
+
 import { switchNotifications } from "../push.ts";
 import * as PushRules from "../rules/push-rules.ts";
 import type { Switches } from "../rules/push-rules.ts";
@@ -30,7 +32,8 @@ export function NotificationsControl() {
   const facts = NotificationStore.switchFacts.value;
   return (
     <div class="notify" id="notify" hidden={!facts}>
-      {facts && (facts.unavailable || <SwitchLines on={facts.on} />)}
+      {facts &&
+        (facts.unavailable ? <Said text={facts.unavailable} /> : <SwitchLines on={facts.on} />)}
     </div>
   );
 }
@@ -42,8 +45,22 @@ function SwitchLines({ on }: { on: Switches }) {
       {SWITCHES.map((toggle) => (
         <SwitchLine key={toggle.name} toggle={toggle} on={on[toggle.name]} />
       ))}
-      {line !== "" && <div>{line}</div>}
+      {line !== "" && <Said text={line} />}
     </>
+  );
+}
+
+/* The name of a setting may be wider than the column, and breaks after an underscore. */
+function Said({ text }: { text: string }) {
+  return (
+    <p>
+      {text.split(/(?<=_)/).map((part, index) => (
+        <Fragment key={index}>
+          {index > 0 && <wbr />}
+          {part}
+        </Fragment>
+      ))}
+    </p>
   );
 }
 
