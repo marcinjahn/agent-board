@@ -1682,7 +1682,10 @@ mod stamps {
             fixture.write("one/TASKS.json", &tasks.to_string());
             fixture.date("PHASES.json", 0);
             fixture.date("one/TASKS.json", 0);
-            told(&fixture.read(), 0)["stamp"].as_str().unwrap().to_owned()
+            told(&fixture.read(), 0)["stamp"]
+                .as_str()
+                .unwrap()
+                .to_owned()
         };
         stamps.push(told_stamp("2025-12-15T06:00:00Z"));
         stamps.push(told_stamp("2025-12-15T06:30:00Z"));

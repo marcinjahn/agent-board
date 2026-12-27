@@ -1355,7 +1355,10 @@ mod being_split {
     const STARTS: [(&str, &str); 3] = [
         (JUST_STARTED, ", being split into tasks"),
         (A_DAY_AGO, ", being split into tasks"),
-        (MORE_THAN_A_DAY_AGO, ", its split into tasks is not finished"),
+        (
+            MORE_THAN_A_DAY_AGO,
+            ", its split into tasks is not finished",
+        ),
     ];
 
     /// Phase 5, which is not done, and after it Phase 9 without tasks, whose split began `since`.

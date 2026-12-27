@@ -171,6 +171,7 @@ export default {
         "2"
       ],
       "branch": null,
+      "changed": "2026-03-02T09:30:00Z",
       "commitUrl": null,
       "completedAt": null,
       "description": null,
@@ -180,11 +181,12 @@ export default {
       "problem": null,
       "says": {
         "mark": "waiting",
-        "text": "waiting for Phase 2, not split into tasks yet"
+        "text": "waiting for Phase 2, its split into tasks is not finished"
       },
+      "splitStartedAt": "2026-03-02T09:00:00Z",
       "startedAt": null,
       "status": "pending",
-      "tasks": null,
+      "tasks": [],
       "title": "Log-out",
       "upstreamGate": null,
       "waitsFor": [
