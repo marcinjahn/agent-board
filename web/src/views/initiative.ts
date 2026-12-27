@@ -60,7 +60,9 @@ function model(
   var plan = planOf(summary, detail);
   return {
     title: line.slug,
+    kind: "Initiative",
     count: line.phases,
+    progress: line.progress,
     empty: "No phases in the plan",
     notes: notesOf(line, plan),
     rows: InitiativeSection.rows(plan, folds, summary.items).map(function (

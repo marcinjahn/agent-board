@@ -230,6 +230,30 @@ for (const file of moduleFiles) {
   });
 }
 
+const HEADS: [name: string, kind: string | null, progress: Views.Progress | null][] = [
+  ["initiative", "Initiative", { done: 1, total: 5 }],
+  ["deployments", null, null],
+];
+
+for (const [name, kind, progress] of HEADS) {
+  test(`the head of the view ${name} has the kind and the progress of its model`, async () => {
+    const { session, detail }: Sample = JSON.parse(
+      fs.readFileSync(path.join(SAMPLES, `${name}.json`), "utf8"),
+    );
+    const { default: module } = await import(path.join(VIEW_MODULES, `${name}.ts`));
+
+    const frame = Views.framed(module, {
+      session: session as ViewSession,
+      detail: detail ?? null,
+      memory: [],
+      terms: [],
+    });
+    assert.ok(frame);
+    assert.strictEqual(frame.rows[0].kind, kind);
+    assert.deepStrictEqual(frame.rows[0].progress, progress);
+  });
+}
+
 /* A made-up module and its sample, which hold to the contract, and ways to break it. */
 
 type Entry = { id: string; label: string; state: string };

@@ -18,7 +18,7 @@
     --pad-right: max(16px, env(safe-area-inset-right, 0px));
   }
 
-  /* The Decisions view: the column of the header and the custom views, then that of the items. */
+  /* The Decisions view: the header, then everything below it. */
   main,
   .main-column {
     display: flex;

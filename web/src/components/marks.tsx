@@ -33,17 +33,23 @@ export function StateMark({
   );
 }
 
-/* `isMark` and `worded` as for countAttributes(). */
-export function Count({
-  shown,
-  isMark,
-  worded,
-}: {
-  shown: Pick<ShownState, "count" | "label">;
-  isMark: boolean;
-  worded?: boolean;
-}) {
-  return <span {...Marks.countAttributes(shown, isMark, worded)}>{shown.count}</span>;
+/* `state` as for countAttributes(). */
+export function Count({ count, state }: { count: number; state?: string }) {
+  return <span {...Marks.countAttributes(count, state)}>{count}</span>;
+}
+
+/* The count of what needs the user, with `children` as its words. */
+export function NeedsBand({ count, children }: { count: number; children: ComponentChildren }) {
+  return (
+    <span class="needs-band">
+      {count > 0 && (
+        <>
+          <Count count={count} />{" "}
+        </>
+      )}
+      <span class="needs-words">{children}</span>
+    </span>
+  );
 }
 
 /* The count on a button of the view switch; 0 shows none. */

@@ -9,6 +9,7 @@ import {
   labels,
   itemKinds,
   framed,
+  canBeSearched,
   rowMark,
   folds,
   readFolds,
@@ -23,6 +24,7 @@ import type {
   FoldMemory,
   Frame,
   Shown,
+  ViewModel,
   ViewModule,
   ViewRow,
   ViewSession,
@@ -245,6 +247,29 @@ test("a view's head is the first row of its frame", () => {
   assert.strictEqual(frame.rows[0].count, 2);
   assert.strictEqual(frame.rows[0].open, true);
   assert.strictEqual(typeof frame.rows[0].rowMark, "string");
+});
+
+test("a view's head has a kind and a progress only where the model gives them", () => {
+  const headOf = (more: Partial<ViewModel>) =>
+    frameOf({ ...listing, model: (...args) => ({ ...listing.model(...args), ...more }) })!.rows[0];
+
+  const neither = headOf({ count: "1 of 2 read" });
+  assert.strictEqual(neither.kind, null);
+  assert.strictEqual(neither.progress, null);
+  const both = headOf({ kind: "Reading list", progress: { done: 1, total: 2 } });
+  assert.strictEqual(both.kind, "Reading list");
+  assert.deepStrictEqual(both.progress, { done: 1, total: 2 });
+  assert.notStrictEqual(both.rowMark, headOf({ kind: "Reading list" }).rowMark);
+  assert.strictEqual(headOf({ progress: { done: 0, total: 0 } }).progress, null);
+});
+
+test("a view can be searched while it has rows, folded or not", () => {
+  const session: Words = { id: "sid", words: ["one"] };
+
+  assert.strictEqual(canBeSearched({ ...listing, startsFolded: true }, session, null), true);
+  assert.strictEqual(canBeSearched(listing, { ...session, words: [] } as Words, null), false);
+  assert.strictEqual(canBeSearched(listing, { id: "sid" }, null), false);
+  assert.strictEqual(canBeSearched({ ...listing, search: undefined }, session, null), false);
 });
 
 test("a view that does not know what the session holds has no frame", () => {

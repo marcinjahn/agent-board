@@ -30,21 +30,21 @@ function needsYouWords(count: number): string {
   return count + " need you";
 }
 
-/* The count of a tab; `isMark` says that it stands for the state too, and `worded` that words
-   beside it say that state, which leaves it the number alone to name. */
-export function countAttributes(
-  shown: Pick<ShownState, "count" | "label">,
-  isMark: boolean,
-  worded?: boolean,
-) {
-  const needs = needsYouWords(shown.count);
-  const namesState = isMark && !worded;
+/* The count of what needs the user. `state` is the state it stands for where no words beside it say
+   that. */
+export function countAttributes(count: number, state?: string) {
+  const needs = needsYouWords(count);
   return {
-    class: isMark ? "count count-mark" : "count",
+    class: "count count-mark",
     role: "img" as const,
-    title: namesState ? shown.label : "Needs you",
-    "aria-label": namesState ? shown.label + ", " + needs : needs,
+    title: state ?? "Needs you",
+    "aria-label": state === undefined ? needs : state + ", " + needs,
   };
+}
+
+/* What stands beside the count of what needs the user: the state itself where it is that. */
+export function needsWords(shown: Pick<ShownState, "state" | "label">): string {
+  return shown.state === "waiting" ? shown.label : "Needs you";
 }
 
 /* The buttons of the view switch, in their order. */

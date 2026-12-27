@@ -1,3 +1,4 @@
+import { itemRows } from "./decisions-view";
 import { expect, test } from "./support/test";
 
 test("the page shows a session and its items", async ({
@@ -5,7 +6,7 @@ test("the page shows a session and its items", async ({
   sessions,
 }, testInfo) => {
   const { sid, title } = await sessions.add({
-    turn: { state: "stopped", minutes: 4, excerpt: "Two things need you." },
+    turn: { state: "stopped", minutes: 4 },
     items: {
       "loan-period": {
         kind: "decision",
@@ -28,7 +29,7 @@ test("the page shows a session and its items", async ({
     testInfo.project.name,
   );
   await expect(page.locator("#session h1")).toContainText(title);
-  const rows = page.locator("#main-items [data-item]");
+  const rows = itemRows(page);
   await expect(rows).toHaveCount(2);
   await expect(rows.nth(0)).toBeVisible();
   await expect(rows.nth(0)).toContainText(

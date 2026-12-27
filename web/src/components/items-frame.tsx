@@ -1,14 +1,14 @@
-/* The items of the session in their groups, with the search field and what stands below them. */
+/* The items of the session in their groups, with the search field, and the foot of the view. */
 
 import { createRef } from "preact";
 import type { ComponentChildren } from "preact";
 import { useLayoutEffect, useRef } from "preact/hooks";
 
 import { archive, askToArchive, keepSession } from "../board-changes.ts";
-import { markCursor, setQuery } from "../cursor.ts";
+import { markCursor, searchBlurred, searchFocused, setQuery } from "../cursor.ts";
 import { isStored } from "../decisions-lists.ts";
 import type { GroupKey, ItemEntry, ItemGroup, ListsSnapshot } from "../decisions-lists.ts";
-import { changeItemsFold } from "../folds.ts";
+import { changeItemsFold, rememberFinished } from "../folds.ts";
 import { sessionOf } from "../sessions.ts";
 import * as SelectionStore from "../stores/selection.ts";
 import { DoneRow, MirroredRow, PullRequestRow, QueueRow, WaitingRow } from "./item-rows.tsx";
@@ -22,17 +22,18 @@ export function searchInput(): HTMLInputElement | null {
 }
 
 export function ItemsFrame({ lists }: { lists: ListsSnapshot }) {
-  const { sid, items, query } = lists;
+  const { sid, items, search, query } = lists;
   return (
     <ViewFrame
       frameKey="items"
       head={items.head}
       onFold={changeItemsFold}
-      tools={<Search query={query} />}
+      needsUser
+      tools={<Search hidden={!search.shown} query={query} />}
       empty={items.empty}
     >
       {items.groups.map((group) => (
-        <Group
+        <OpenGroupOf
           key={group.key}
           sid={sid}
           group={group}
@@ -44,9 +45,33 @@ export function ItemsFrame({ lists }: { lists: ListsSnapshot }) {
   );
 }
 
-function Search({ query }: { query: string }) {
+/* What is finished, each group of it a section of its own below the views. */
+export function FinishedGroups({ lists }: { lists: ListsSnapshot }) {
   return (
-    <div class="view-tools">
+    <>
+      {lists.finished.map((group) => (
+        <FinishedGroupOf
+          key={group.key}
+          sid={lists.sid}
+          group={group}
+          searching={!!lists.query.trim()}
+        />
+      ))}
+    </>
+  );
+}
+
+/* It stays in the page while it is hidden, so that a key can bring it and give it the focus. */
+function Search({ hidden, query }: { hidden: boolean; query: string }) {
+  /* A focused field that leaves the page is not sure to be told that it lost the focus. */
+  useLayoutEffect(
+    () => () => {
+      SelectionStore.searchFocused.value = false;
+    },
+    [],
+  );
+  return (
+    <div class="view-tools" hidden={hidden}>
       <div class="search">
         <input
           ref={searchField}
@@ -59,6 +84,8 @@ function Search({ query }: { query: string }) {
           spellcheck={false}
           value={query}
           onInput={(event) => setQuery(event.currentTarget.value)}
+          onFocus={searchFocused}
+          onBlur={(event) => searchBlurred(event.currentTarget)}
         />
         <kbd aria-hidden="true">/</kbd>
       </div>
@@ -66,38 +93,43 @@ function Search({ query }: { query: string }) {
   );
 }
 
-type GroupProps = { sid: string; group: ItemGroup; hidden: boolean; searching: boolean };
+type GroupProps = { sid: string; group: ItemGroup; searching: boolean };
 
-function Group(props: GroupProps) {
+function OpenGroupOf(props: GroupProps & { hidden: boolean }) {
   switch (props.group.key) {
     case "queue":
       return <OpenGroup {...props} id="h-queue" label="Needs you" list="queue" />;
     case "prs":
       return <OpenGroup {...props} id="h-prs" label="Pull requests, in merge order" list="track" />;
+    case "waiting":
+      return <OpenGroup {...props} id="h-wait" label="Waiting on others" list="track" />;
+    default:
+      return null;
+  }
+}
+
+function FinishedGroupOf(props: GroupProps) {
+  switch (props.group.key) {
     case "prs-finished":
       return (
-        <ClosedGroup
+        <FinishedGroup
           {...props}
           toggleId="finished-prs-toggle"
           label="Merged and closed"
-          remember={(open) => {
-            SelectionStore.finishedPrsOpen.value = open;
-          }}
+          remember={(open) => rememberFinished(SelectionStore.finishedPrsOpen, open)}
         />
       );
-    case "waiting":
-      return <OpenGroup {...props} id="h-wait" label="Waiting on others" list="track" />;
     case "done":
       return (
-        <ClosedGroup
+        <FinishedGroup
           {...props}
           toggleId="done-toggle"
           label="Done"
-          remember={(open) => {
-            SelectionStore.doneOpen.value = open;
-          }}
+          remember={(open) => rememberFinished(SelectionStore.doneOpen, open)}
         />
       );
+    default:
+      return null;
   }
 }
 
@@ -106,7 +138,7 @@ function OpenGroup({
   label,
   list,
   ...props
-}: GroupProps & { id: string; label: string; list: "queue" | "track" }) {
+}: GroupProps & { hidden: boolean; id: string; label: string; list: "queue" | "track" }) {
   const rows = <Rows {...props} />;
   return (
     <section class="group" aria-labelledby={id} hidden={props.hidden}>
@@ -125,7 +157,7 @@ function OpenGroup({
 
 /* A group that is closed until the user opens it, which `remember` keeps. A search opens it without
    that being remembered. */
-function ClosedGroup({
+function FinishedGroup({
   toggleId,
   label,
   remember,
@@ -145,12 +177,11 @@ function ClosedGroup({
   return (
     <details
       ref={details}
-      class="group"
-      hidden={props.hidden}
+      class="group view finished"
       onToggle={(event) => toggled(event.currentTarget.open)}
     >
       <summary class="group-head" id={toggleId}>
-        <h3>{label}</h3>
+        <h2>{label}</h2>
         <span class="n">{group.count}</span>
         <Icon name="fold" />
       </summary>

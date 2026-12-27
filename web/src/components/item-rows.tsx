@@ -131,21 +131,24 @@ function ActionRow({ sid, entry, searching }: RowOf<StoredEntry>) {
       number={entry.number}
       class={given.done ? "handed" : "needs"}
       line={
-        <label class="check">
-          <span class="tick">
-            <input
-              type="checkbox"
-              id={"chk-" + item.id}
-              checked={!!given.done}
-              disabled={writing}
-              onChange={(event) =>
-                save(of, ItemRules.tick(itemAt(of), event.currentTarget.checked))
-              }
-            />
-            <Icon name="check" />
-          </span>
-          <span class="title">{str(item.title)}</span>
-        </label>
+        <>
+          <span class="chip">Action</span>
+          <label class="check">
+            <span class="tick">
+              <input
+                type="checkbox"
+                id={"chk-" + item.id}
+                checked={!!given.done}
+                disabled={writing}
+                onChange={(event) =>
+                  save(of, ItemRules.tick(itemAt(of), event.currentTarget.checked))
+                }
+              />
+              <Icon name="check" />
+            </span>
+            <span class="title">{str(item.title)}</span>
+          </label>
+        </>
       }
       name={str(item.title)}
       searching={searching}

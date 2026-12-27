@@ -24,8 +24,17 @@ export function withItems(session: ViewSession): ViewSession {
 export function framedView(session: ViewSession, view: ViewModule): Frame | null {
   return Views.framed(view, {
     session: withItems(session),
-    detail: BoardStore.details.value[viewKey(session.id, view)]?.detail ?? null,
+    detail: detailOf(session, view),
     memory: Remembered.folds.value[view.name] ?? [],
     terms: searchTerms(),
   });
+}
+
+/* Whether a search could find a row of the view, folded or not. */
+export function canBeSearched(session: ViewSession, view: ViewModule): boolean {
+  return Views.canBeSearched(view, withItems(session), detailOf(session, view));
+}
+
+function detailOf(session: ViewSession, view: ViewModule): unknown {
+  return BoardStore.details.value[viewKey(session.id, view)]?.detail ?? null;
 }

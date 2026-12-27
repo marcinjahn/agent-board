@@ -205,7 +205,8 @@ test("a plan's shape", () => {
 test("the line names the phases done and the phase in progress", () => {
   assert.deepStrictEqual(lineOf(summary()), {
     slug: "slug",
-    phases: "40 of 52 phases",
+    phases: "40 of 52 phases done",
+    progress: { done: 40, total: 52 },
     current: {
       text: "Phase 45: The Initiative Section, 5 of 12 tasks",
       tone: null,
@@ -246,7 +247,7 @@ test("the line with a single phase, not split, without a title", () => {
       },
     }),
   );
-  assert.strictEqual(line.phases, "0 of 1 phase");
+  assert.strictEqual(line.phases, "0 of 1 phase done");
   assert.strictEqual(
     line.current!.text,
     "Phase 1, in progress, not split into tasks yet",
@@ -280,9 +281,10 @@ test("the line with a problem, with and without phases", () => {
     }),
   );
   assert.strictEqual(without.phases, null);
+  assert.strictEqual(without.progress, null);
   assert.deepStrictEqual(without.problem, problem);
   const held = lineOf(summary({ problem }));
-  assert.strictEqual(held.phases, "40 of 52 phases");
+  assert.strictEqual(held.phases, "40 of 52 phases done");
   assert.deepStrictEqual(held.problem, problem);
 });
 

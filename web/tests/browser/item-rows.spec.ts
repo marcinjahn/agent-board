@@ -1,7 +1,7 @@
 import type { Page } from "@playwright/test";
 
 import { leaveControl, terminalFocused } from "./control-view";
-import { poll, rowOf } from "./decisions-view";
+import { itemRows, poll, rowOf } from "./decisions-view";
 import { expect, test } from "./support/test";
 
 /** Keeps what the page copies inside the page, away from the machine's clipboard. */
@@ -76,9 +76,7 @@ test("what a session asks in its terminal leads to the Control view, by its butt
     callId: "call-1",
   });
   await page.goto(`/#${sid}`);
-  const row = page
-    .locator("#main-items [data-item]")
-    .filter({ hasText: "Bash wants to run: Count the returned books" });
+  const row = itemRows(page).filter({ hasText: "Bash wants to run: Count the returned books" });
   const open = row.getByRole("button", { name: "Open Control view" });
   const message = page.locator("#message-box");
 

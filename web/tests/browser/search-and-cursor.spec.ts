@@ -1,4 +1,4 @@
-import { rowOf } from "./decisions-view";
+import { itemRows, rowOf } from "./decisions-view";
 import { expect, test } from "./support/test";
 
 const ITEMS = {
@@ -40,7 +40,7 @@ test("the search shows the items that hold every word, also closed ones", async 
   const { sid } = await sessions.add({ items: ITEMS });
   await page.goto(`/#${sid}`);
   const search = page.getByRole("searchbox", { name: "Search items" });
-  const rows = page.locator("#main-items [data-item]:visible");
+  const rows = itemRows(page).filter({ visible: true });
   const found = (...ids: string[]) =>
     expect
       .poll(() =>
@@ -86,7 +86,7 @@ test("the keys move one cursor through the rows and into the search and back", a
   const hasCursor = async (id: string) => {
     await expect(row(id)).toBeFocused();
     await expect(
-      page.locator('#main-items [data-item][tabindex="0"]'),
+      itemRows(page).and(page.locator('[tabindex="0"]')),
       "one row is reached with Tab",
     ).toHaveCount(1);
     await expect(row(id)).toHaveAttribute("tabindex", "0");
@@ -126,4 +126,43 @@ test("the keys move one cursor through the rows and into the search and back", a
   await expect(page.locator("#session h1")).toContainText(other.title);
   await page.keyboard.press("h");
   await expect(row("loan-period")).toBeVisible();
+});
+
+test("what is finished stands below the views, and folding the items hides none of it", async ({
+  page,
+  sessions,
+}) => {
+  const { sid } = await sessions.add({
+    items: ITEMS,
+    deployments: [{ number: 12, title: "Print shelf labels", state: "queued" }],
+  });
+  await page.goto(`/#${sid}`);
+  const lists = page.locator("#main-items");
+  await expect(
+    lists.locator(".view-name, .group.finished h2"),
+    "one order from top to bottom",
+  ).toHaveText(["Items", "Deployments", "Done"]);
+
+  await lists.getByRole("button", { name: /^Items/ }).click();
+  await expect(rowOf(page, "loan-period")).toBeHidden();
+  await page.locator("#done-toggle").click();
+  await expect(rowOf(page, "fine-table")).toBeVisible();
+});
+
+test("with nothing open the search field comes for its key and leaves after it", async ({
+  page,
+  sessions,
+}) => {
+  const { sid } = await sessions.add({ items: { "fine-table": ITEMS["fine-table"] } });
+  await page.goto(`/#${sid}`);
+  const search = page.locator("#q");
+  await expect(page.locator("#done-toggle")).toBeVisible();
+  await expect(search).toBeHidden();
+
+  await page.keyboard.press("/");
+  await expect(search).toBeFocused();
+  await page.keyboard.type("fine");
+  await expect(rowOf(page, "fine-table")).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(search).toBeHidden();
 });

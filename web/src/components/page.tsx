@@ -105,6 +105,7 @@ export function observeStartBar(observer: ResizeObserver): void {
    at the side with the button at its head. */
 function SessionsColumn({
   snapshot,
+  decisions,
   startFormShown,
   timeLabels,
   moreBelow,
@@ -132,16 +133,20 @@ function SessionsColumn({
       >
         {paged && startButton}
       </SessionsList>
-      <SessionsFoot snapshot={snapshot} />
+      <SessionsFoot snapshot={snapshot} search={!!decisions?.lists?.search.canCome} />
     </div>
   );
 }
 
 /* Nothing behind the sessions page takes the focus. */
-function SessionsFoot({ snapshot }: { snapshot: PageSnapshot | null }) {
+function SessionsFoot({ snapshot, search }: { snapshot: PageSnapshot | null; search: boolean }) {
   return (
     <div class="sessions-foot" inert={!!snapshot?.pageOpen}>
-      <KeyHints hidden={!snapshot?.ready} terminal={!!snapshot?.besideTerminal} />
+      <KeyHints
+        hidden={!snapshot?.ready}
+        search={search}
+        terminal={!!snapshot?.besideTerminal}
+      />
       <NotificationsControl />
       <OpenOnPhone />
     </div>

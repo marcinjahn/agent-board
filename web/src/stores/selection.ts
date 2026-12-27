@@ -35,6 +35,9 @@ export const handOver = signal<string | null>(null);
 
 export const query = signal("");
 
+/* The search field has the focus, or is about to be given it once it is drawn. */
+export const searchFocused = signal(false);
+
 /* The row the keyboard cursor is on, by rowKey(). */
 export const cursor = signal<string | null>(null);
 

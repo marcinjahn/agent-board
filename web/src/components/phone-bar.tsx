@@ -28,9 +28,10 @@ export type BarTitle = {
   name: string;
   /** The state in words, or what the terminal says while it is not connected. */
   label: string;
-  /** Null where a count or words alone say the state. */
+  /** Null where words alone say the state. */
   mark: Pick<ShownState, "shape" | "tone"> | null;
-  count: (Pick<ShownState, "count" | "label"> & { isMark: boolean }) | null;
+  /** How many things in the session need the user. */
+  count: number;
   /** How many other sessions wait for the user. */
   others: number;
 };
@@ -67,12 +68,15 @@ export function readBarTitle(): BarTitle | null {
   const session = BoardStore.phase.value === "ready" ? currentSession() : undefined;
   const shown = session && !session.unreadable ? sessionShown(session) : null;
   const note = session ? terminalNote(session) : "";
-  const isMark = shown?.shape === "count";
   return {
     name: session ? displayedTitle(session) : "Sessions",
     label: note || (shown?.label ?? ""),
-    mark: !note && shown?.shape && !isMark ? { shape: shown.shape, tone: shown.tone } : null,
-    count: shown && shown.count > 0 ? { count: shown.count, label: shown.label, isMark } : null,
+    /* The shape "count" is the count itself, which stands in the lead. */
+    mark:
+      !note && shown?.shape && shown.shape !== "count"
+        ? { shape: shown.shape, tone: shown.tone }
+        : null,
+    count: shown?.count ?? 0,
     others: otherSessionsWaiting(),
   };
 }
@@ -123,7 +127,7 @@ export function PhoneBar({
         aria-expanded={pageOpen ? "true" : "false"}
         aria-controls="tabs"
         aria-labelledby="bar-name"
-        aria-describedby="bar-state bar-others"
+        aria-describedby="bar-state bar-lead bar-others"
         onClick={onTitle}
       >
         <TitleContent title={title} />
@@ -149,14 +153,14 @@ export function PhoneBar({
   );
 }
 
-/* The count of what waits, the session's title over its state, and how many other sessions wait. A
-   count that is the mark of the state stands in the lead like any other. */
+/* The count of what needs the user, the session's title over its state, and how many other sessions
+   wait. */
 function TitleContent({ title }: { title: BarTitle | null }) {
   const mark = title?.mark;
   return (
     <>
       <span class="bar-lead" id="bar-lead">
-        {title?.count && <Count shown={title.count} isMark={title.count.isMark} />}
+        {title && title.count > 0 && <Count count={title.count} />}
       </span>
       <span class="bar-text">
         <span class="bar-name" id="bar-name">

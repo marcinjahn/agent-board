@@ -278,13 +278,15 @@ to keep a trial off the board of the session you are in.
 
 ### The model
 
-| Field   | What it is                                                                                                                                                                        |
-| ------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `title` | The view's heading.                                                                                                                                                               |
-| `count` | A number or text on the title line, or `null`.                                                                                                                                    |
-| `empty` | The sentence shown when there is no row. It must not be empty.                                                                                                                    |
-| `notes` | Optional. Each is a text, or `{text, tone, since}`. The notes stand under the title, one with a tone (`warn`, `bad`) in its colour and behind the sign of that tone; each shows the time since `since` after its text. |
-| `rows`  | The rows, from top to bottom.                                                                                                                                                     |
+| Field      | What it is                                                                                                                                                                        |
+| ---------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `title`    | The view's heading.                                                                                                                                                               |
+| `kind`     | Optional. One or two words for what the view shows, drawn before the title. Without it nothing stands there: the page makes none up from the module's name.                       |
+| `count`    | A number or text on the title line, or `null`.                                                                                                                                    |
+| `progress` | Optional: `{done, total}`, two numbers. The head draws them as a meter beside the count, for the eye alone, so `count` still has to say them. There is no meter without it or with a `total` of 0, and no number is ever read out of a text. |
+| `empty`    | The sentence shown when there is no row. It must not be empty.                                                                                                                    |
+| `notes`    | Optional. Each is a text, or `{text, tone, since}`. The notes stand under the title, one with a tone (`warn`, `bad`) in its colour and behind the sign of that tone; each shows the time since `since` after its text. |
+| `rows`     | The rows, from top to bottom.                                                                                                                                                     |
 
 A row holds `key`, `rowMark` and whatever `draw` needs. The frame and the page read these:
 
@@ -330,8 +332,9 @@ as wide as the row.
 The frame is `framed()` in `web/src/views.ts` with `web/src/view-frames.ts`, drawn by
 `web/src/components/custom-view.tsx`. Every view gets from it, without a line in the module:
 
-- a part of its own above the items, with a head row (`section`) that folds the whole view and
-  shows its title, its count and its notes,
+- a part of its own below the open items and above the finished ones, with a head row (`section`)
+  that folds the whole view and shows its kind, its title, its count with the meter of its progress,
+  and its notes,
 - the sentence `model.empty` (`empty`) when there is no row and no note with a tone,
 - the folds and their memory, which a search opens without changing,
 - the hiding of rows that do not match a search,
@@ -339,8 +342,7 @@ The frame is `framed()` in `web/src/views.ts` with `web/src/view-frames.ts`, dra
 - the label in the header,
 - its items left out of the page's own lists,
 - updates of single rows by key, which keep the reader's place and focus,
-- its place on the page at every window size: with the header above the items, and beside them where
-  the closed terminal leaves room for two columns.
+- its place on the page, which is the same at every window size and whatever waits for the user.
 
 A new view therefore needs no layout code. `web/tests/browser/third-view.spec.ts` checks that in a
 browser: it builds the page with two more, made-up views, `reading-list.js` and `loans.js` of
@@ -504,6 +506,8 @@ How it uses the contract:
 
 - `startsFolded` is true: the view is one line, the initiative's name, its count of phases and, as
   notes, the phase in progress with its sentence and the time its files last changed.
+- `kind` is "Initiative". `count` says "2 of 11 phases done", and `progress` holds the same two
+  numbers. Both are left out where the files could not be read and nothing is known of the phases.
 - `foldScope` is the slug, so the folds survive a new session id.
 - `summary` returns `null` until there is a valid summary.
 - A detail with another slug is of a directory named before, and is ignored. Until the detail is
@@ -557,6 +561,7 @@ How `web/src/views/deployments.ts` uses the contract:
 - `itemKind` is `deploy`.
 - `summary` takes the items of kind `deploy` that are not `dropped`.
 - Unfinished rows stand first, numbered in their `order`. The count on the title line is theirs.
+  There is no `kind` and no `progress`.
 - Finished rows (`succeeded`, or `done`) stand newest first under one group row, `<n> deployed`,
   which is open until the user folds it. It is the only row that is no item.
 - A row shows the pull request, a chip for its state, the title, its runs and the note. An unknown

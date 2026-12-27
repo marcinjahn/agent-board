@@ -10,7 +10,16 @@ import { listOverflows } from "./sessions-list.tsx";
 const details = createRef<HTMLDetailsElement>();
 
 /* `open` is not an attribute of the component: the browser changes it when the user does. */
-export function KeyHints({ hidden, terminal }: { hidden: boolean; terminal: boolean }) {
+export function KeyHints({
+  hidden,
+  search,
+  terminal,
+}: {
+  hidden: boolean;
+  /** The search field is there or can come. */
+  search: boolean;
+  terminal: boolean;
+}) {
   return (
     <details ref={details} class="key-hints" id="key-hints" hidden={hidden}>
       <summary id="key-hints-summary" onClick={keepChoice}>
@@ -18,7 +27,7 @@ export function KeyHints({ hidden, terminal }: { hidden: boolean; terminal: bool
         <Icon name="fold" />
       </summary>
       <p class="keys" id="key-list">
-        <KeyHint keys={["/"]} label="search" />
+        {search && <KeyHint keys={["/"]} label="search" />}
         <KeyHint keys={["j", "k"]} label="move" />
         <KeyHint keys={["h", "l"]} label="switch session" />
         <KeyHint keys={["space"]} label="check or answer" />

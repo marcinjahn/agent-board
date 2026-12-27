@@ -1,5 +1,5 @@
-/* What the two columns of the Decisions view are to have, read from the stores once per redraw: the
-   custom views, then the items with what stands below them. */
+/* What the Decisions view is to have below the header of the session, read from the stores once per
+   redraw: the open items, the custom views, then what is finished. */
 
 import { agentControlOf } from "./item-place.ts";
 import type { Item } from "./payloads.ts";
@@ -10,6 +10,8 @@ import * as ListUpdate from "./rules/list-update.ts";
 import * as MirroredItems from "./rules/mirrored-items.ts";
 import type { ListedItem } from "./rules/mirrored-items.ts";
 import * as NotificationRules from "./rules/notification-rules.ts";
+import { searchField } from "./rules/search-field.ts";
+import type { SearchField } from "./rules/search-field.ts";
 import * as SessionFollow from "./rules/session-follow.ts";
 import { found, matches } from "./search.ts";
 import { controlState, isEnded } from "./sessions.ts";
@@ -17,9 +19,9 @@ import type { ListedSession } from "./sessions.ts";
 import * as BoardStore from "./stores/board.ts";
 import * as RowStore from "./stores/rows.ts";
 import * as SelectionStore from "./stores/selection.ts";
-import { framedView, viewKey, viewsOf } from "./view-frames.ts";
+import { canBeSearched, framedView, viewKey, viewsOf } from "./view-frames.ts";
 import * as Views from "./views.ts";
-import type { HeadRow, ShownNote, ViewModule, ViewRow } from "./views.ts";
+import type { HeadRow, Progress, ShownNote, ViewModule, ViewRow } from "./views.ts";
 
 export type StoredEntry = {
   key: string;
@@ -71,7 +73,10 @@ export type ViewEntry = {
 export type FrameHead = {
   mark: string;
   title: string;
+  /** One or two words before the title. */
+  kind: string | null;
   count: number | string | null;
+  progress: Progress | null;
   notes: ShownNote[];
   open: boolean;
 };
@@ -93,6 +98,7 @@ export type CustomView = {
 export type ItemsFrame = {
   head: FrameHead;
   empty: string | null;
+  /** What waits, for the user or for others. */
   groups: ItemGroup[];
 };
 
@@ -100,8 +106,11 @@ export type ListsSnapshot = {
   sid: string;
   /** Another number each time lists come on screen. */
   shownAs: number;
-  views: CustomView[];
   items: ItemsFrame;
+  views: CustomView[];
+  /** The groups of what is finished, which stand by themselves. */
+  finished: ItemGroup[];
+  search: SearchField;
   query: string;
   /** Archiving the session asks to be confirmed. */
   confirmArchive: boolean;
@@ -115,42 +124,24 @@ export function readLists(session: ListedSession, before: ListsSnapshot | null):
   return {
     sid: session.id,
     shownAs: same ? same.shownAs : ++timesShown,
+    ...readItems(session, same ? [...same.items.groups, ...same.finished] : []),
     views: viewsOf(session).flatMap((view) => {
       const key = viewKey(session.id, view);
       const drawn = same?.views.find((other) => other.key === key);
       return readView(session, view, key, drawn?.rows ?? []) ?? [];
     }),
-    items: readItemsFrame(session, same?.items.groups ?? []),
+    search: readSearch(session),
     query: SelectionStore.query.value,
     confirmArchive: SelectionStore.confirmArchive.value === session.id,
   };
 }
 
-/* The two columns in outline. */
+/* The sections in outline, as they stand from top to bottom. */
 export function outlineOf(lists: ListsSnapshot): Outline[] {
   return [
-    {
-      key: "views",
-      mark: "",
-      children: lists.views.map(({ key, head, rows }) =>
-        frameOutline(key, head, rows.map(rowOutline)),
-      ),
-    },
-    {
-      key: "main-items",
-      mark: "",
-      children: [
-        frameOutline(
-          "items",
-          null,
-          lists.items.groups.map((group) => ({
-            key: group.key,
-            mark: "",
-            children: group.rows.map(rowOutline),
-          })),
-        ),
-      ],
-    },
+    frameOutline("items", null, lists.items.groups.map(groupOutline)),
+    ...lists.views.map(({ key, head, rows }) => frameOutline(key, head, rows.map(rowOutline))),
+    ...lists.finished.map(groupOutline),
   ];
 }
 
@@ -162,6 +153,10 @@ export function headRowKey(frameKey: string): string {
 function frameOutline(key: string, head: FrameHead | null, body: Outline[]): Outline {
   const rows = head ? [{ key: headRowKey(key), mark: head.mark, isRow: true }] : [];
   return { key, mark: "", children: [...rows, ...body] };
+}
+
+function groupOutline({ key, rows }: ItemGroup): Outline {
+  return { key, mark: "", children: rows.map(rowOutline) };
 }
 
 function rowOutline({ key, mark }: { key: string; mark: string }): Outline {
@@ -203,8 +198,8 @@ function readView(
   };
 }
 
-function headOf({ rowMark, title, count, notes, open }: HeadRow): FrameHead {
-  return { mark: rowMark, title, count, notes, open };
+function headOf({ rowMark, title, kind, count, progress, notes, open }: HeadRow): FrameHead {
+  return { mark: rowMark, title, kind, count, progress, notes, open };
 }
 
 /* The mark of an item's row is also of the item, because the page adds controls of its own to what
@@ -236,7 +231,11 @@ function readViewRow(
 
 /* ---------- the items ---------- */
 
-function readItemsFrame(session: ListedSession, drawn: ItemGroup[]): ItemsFrame {
+/* The items in their groups. `drawn` are the groups on screen. */
+function readItems(
+  session: ListedSession,
+  drawn: ItemGroup[],
+): Pick<ListsSnapshot, "items" | "finished"> {
   const items = SelectionStore.items.value;
   const numbered = ItemRules.numbered(NotificationRules.openActionsAndDecisions(items), matches);
   const mirrored = readMirrored(session);
@@ -245,12 +244,8 @@ function readItemsFrame(session: ListedSession, drawn: ItemGroup[]): ItemsFrame 
   const waiting = items
     .filter((item) => item.kind === "waiting" && isOpen(item) && matches(item))
     .sort(ItemRules.byOrder);
-  const rowsOfViews: unknown[] = Views.itemKinds(Views.registered());
   const done = items
-    .filter(
-      (item) =>
-        item.kind !== "pr" && !rowsOfViews.includes(item.kind) && !isOpen(item) && matches(item),
-    )
+    .filter((item) => isDone(item) && matches(item))
     .sort((a, b) =>
       NotificationRules.str(b.resolvedAt).localeCompare(NotificationRules.str(a.resolvedAt)),
     );
@@ -258,8 +253,10 @@ function readItemsFrame(session: ListedSession, drawn: ItemGroup[]): ItemsFrame 
   const queueCount = numbered.length + mirrored.filter(({ waits }) => waits).length;
   const typed = SelectionStore.query.value.trim();
   const groups: ItemGroup[] = [];
+  const finished: ItemGroup[] = [];
 
   function add(
+    to: ItemGroup[],
     key: GroupKey,
     entries: { item: Item; n: number | string }[],
     opened?: boolean,
@@ -268,7 +265,7 @@ function readItemsFrame(session: ListedSession, drawn: ItemGroup[]): ItemsFrame 
   ): void {
     if (!before.length && !entries.length) return;
     const rows = drawn.find((group) => group.key === key)?.rows ?? [];
-    groups.push({
+    to.push({
       key,
       count,
       open: opened === undefined || opened || !!typed,
@@ -276,11 +273,12 @@ function readItemsFrame(session: ListedSession, drawn: ItemGroup[]): ItemsFrame 
     });
   }
 
-  add("queue", numbered, undefined, mirrored.map(({ entry }) => entry), queueCount);
-  add("prs", prs.toMerge);
-  add("prs-finished", prs.finished, SelectionStore.finishedPrsOpen.value);
-  add("waiting", waiting.map((item) => ({ item, n: "•" })));
+  add(groups, "queue", numbered, undefined, mirrored.map(({ entry }) => entry), queueCount);
+  add(groups, "prs", prs.toMerge);
+  add(groups, "waiting", waiting.map((item) => ({ item, n: "•" })));
+  add(finished, "prs-finished", prs.finished, SelectionStore.finishedPrsOpen.value);
   add(
+    finished,
     "done",
     done.map((item) => ({ item, n: item.status === "dropped" ? "×" : "✓" })),
     SelectionStore.doneOpen.value,
@@ -288,19 +286,46 @@ function readItemsFrame(session: ListedSession, drawn: ItemGroup[]): ItemsFrame 
 
   let empty: string | null = null;
   if (!typed && !queueCount && !mirrored.length) empty = "Nothing needs you right now.";
-  if (typed && !groups.length) empty = "No items match “" + typed + "”.";
+  if (typed && !groups.length && !finished.length) empty = "No items match “" + typed + "”.";
   const open = !RowStore.itemsFolded.value || !!typed;
-  return {
-    head: {
-      mark: JSON.stringify([queueCount, open]),
-      title: "Items",
-      count: queueCount,
-      notes: [],
-      open,
-    },
-    empty,
-    groups,
+  const head = {
+    mark: JSON.stringify([queueCount, open]),
+    title: "Items",
+    kind: null,
+    count: queueCount,
+    progress: null,
+    notes: [],
+    open,
   };
+  return { items: { head, empty, groups }, finished };
+}
+
+/* An item of a kind that is a row of a view is done there. */
+function isDone(item: Item): boolean {
+  const rowsOfViews: unknown[] = Views.itemKinds(Views.registered());
+  return (
+    item.kind !== "pr" && !rowsOfViews.includes(item.kind) && !NotificationRules.isOpen(item)
+  );
+}
+
+function readSearch(session: ListedSession): SearchField {
+  const items = SelectionStore.items.value;
+  const prs = ItemRules.pullRequests(items, () => true);
+  const others = items.filter((item) => item.kind !== "pr" && NotificationRules.isOpen(item));
+  const done = items.some(isDone);
+  return searchField({
+    open:
+      others.length + prs.toMerge.length + MirroredItems.open(session, isEnded(session)).length,
+    text: SelectionStore.query.value,
+    focused: SelectionStore.searchFocused.value,
+    unfolded:
+      (done && SelectionStore.doneOpen.value) ||
+      (prs.finished.length > 0 && SelectionStore.finishedPrsOpen.value),
+    findable:
+      done ||
+      prs.finished.length > 0 ||
+      viewsOf(session).some((view) => canBeSearched(session, view)),
+  });
 }
 
 /* The mirrored items of the session that the search finds, as entries of "Needs you". */

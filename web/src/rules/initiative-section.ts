@@ -99,9 +99,12 @@ export type CurrentLine = {
   changed: string | null;
 };
 
+export type Progress = { done: number; total: number };
+
 export type Line = {
   slug: string;
   phases: string | null;
+  progress: Progress | null;
   current: CurrentLine | null;
   more: string | null;
   problem: {
@@ -395,16 +398,18 @@ function lineOf(summary: Summary): Line {
   var line: Line = {
     slug: summary.slug,
     phases: null,
+    progress: null,
     current: null,
     more: null,
     problem: problem,
   };
   if (problem && empty) return line;
-  line.phases = progress(
-    summary.counts.completed || 0,
-    summary.total,
-    "phase",
-  );
+  line.progress = {
+    done: summary.counts.completed || 0,
+    total: summary.total,
+  };
+  line.phases =
+    progress(line.progress.done, line.progress.total, "phase") + " done";
   if (!summary.current) return line;
   line.current = currentOf(summary.current);
   if (summary.currentCount > 1)

@@ -16,7 +16,6 @@ const SINCE = "2026-03-01T10:05:00.500Z";
 const LONG_AGO = "2026-03-01T08:00:00Z";
 const OUTCOME = "The report is written";
 const DOING = "Running the tests";
-const EXCERPT = "\u2026the last words\nof the message";
 const FINISHED = {
   finishedAt: "2026-03-01T10:05:00Z",
   finishedNote: OUTCOME,
@@ -343,70 +342,67 @@ test("a failed ending changes nothing but the trouble", () => {
   }
 });
 
-test("each state has its time, now line and excerpt", () => {
+test("each state has its time and now line", () => {
   const told = {
     derivedNow: { text: DOING, at: SINCE },
-    excerpt: EXCERPT,
   };
   const done = { ...told, ...FINISHED };
   const ending: Partial<StateFacts> = { ending: "ending" };
-  const cases: [
-    StateName,
-    Fields,
-    Partial<StateFacts>,
-    string,
-    string,
-    string,
-  ][] = [
-    ["ended", session("your_turn", done), { ended: true }, "", OUTCOME, ""],
-    ["ended", session("working", done), { ended: true }, "", OUTCOME, ""],
-    ["ended", session("working", told), { ended: true }, "", "", ""],
-    ["ending", session("working", told), ending, "", DOING, ""],
-    ["ending", session("blocked", told), ending, "", "", ""],
-    ["ending", session("your_turn", told), ending, "", "", EXCERPT],
-    ["ending", session("your_turn", done), ending, "", OUTCOME, EXCERPT],
-    ["ending", session("your_turn", { ...told, ...ERROR }), ending, "", "", ""],
-    ["starting", STARTING, {}, "", "", ""],
-    ["blocked", session("blocked", told), {}, SINCE, "", ""],
-    ["quiet", session("working", told), { now: NOW + 60 * MINUTE }, SINCE, DOING, ""],
-    ["working", session("working", told), {}, SINCE, DOING, ""],
-    ["working", session("working", done), {}, SINCE, DOING, ""],
-    ["waiting", session("your_turn", told), { needsYou: 1 }, SINCE, "", EXCERPT],
-    ["waiting", session("your_turn", done), { needsYou: 1 }, SINCE, OUTCOME, EXCERPT],
+  const cases: [StateName, Fields, Partial<StateFacts>, string, string][] = [
+    ["ended", session("your_turn", done), { ended: true }, "", OUTCOME],
+    ["ended", session("working", done), { ended: true }, "", OUTCOME],
+    ["ended", session("working", told), { ended: true }, "", ""],
+    ["ending", session("working", told), ending, "", DOING],
+    ["ending", session("blocked", told), ending, "", ""],
+    ["ending", session("your_turn", told), ending, "", ""],
+    ["ending", session("your_turn", done), ending, "", OUTCOME],
+    ["ending", session("your_turn", { ...told, ...ERROR }), ending, "", ""],
+    ["starting", STARTING, {}, "", ""],
+    ["blocked", session("blocked", told), {}, SINCE, ""],
+    ["quiet", session("working", told), { now: NOW + 60 * MINUTE }, SINCE, DOING],
+    ["working", session("working", told), {}, SINCE, DOING],
+    ["working", session("working", done), {}, SINCE, DOING],
+    ["waiting", session("your_turn", told), { needsYou: 1 }, SINCE, ""],
+    ["waiting", session("your_turn", done), { needsYou: 1 }, SINCE, OUTCOME],
     [
       "waiting",
       session("your_turn", { ...told, ...ERROR }),
       { needsYou: 1 },
       SINCE,
       "",
-      EXCERPT,
     ],
-    ["finished", session("your_turn", done), {}, SINCE, OUTCOME, EXCERPT],
+    ["finished", session("your_turn", done), {}, SINCE, OUTCOME],
     [
       "finished",
       session("your_turn", { ...done, ...ERROR }),
       {},
       SINCE,
       OUTCOME,
-      EXCERPT,
     ],
-    ["error", session("your_turn", { ...told, ...ERROR }), {}, SINCE, "", ""],
-    ["your_turn", session("your_turn", told), {}, SINCE, "", EXCERPT],
-    ["none", { ...done, derivedState: null }, {}, "", OUTCOME, ""],
-    ["none", session("paused", told), {}, "", "", ""],
+    ["error", session("your_turn", { ...told, ...ERROR }), {}, SINCE, ""],
+    ["your_turn", session("your_turn", told), {}, SINCE, ""],
+    ["none", { ...done, derivedState: null }, {}, "", OUTCOME],
+    ["none", session("paused", told), {}, "", ""],
   ];
   assert.deepStrictEqual(
     [...new Set(cases.map(([state]) => state))],
     Object.keys(EXAMPLES),
   );
-  cases.forEach(([state, value, own, since, now, excerpt], index) => {
+  cases.forEach(([state, value, own, since, now], index) => {
     const result = show(value, own);
     assert.deepStrictEqual(
-      [result.state, result.since, result.now, result.excerpt],
-      [state, since, now, excerpt],
+      [result.state, result.since, result.now],
+      [state, since, now],
       `${state}, case ${index}`,
     );
   });
+});
+
+test("the last message of a session is not among what is shown of it", () => {
+  const said = show(session("your_turn", { excerpt: "Words of the last message" }));
+
+  assert.strictEqual(said.state, "your_turn");
+  assert.ok(!JSON.stringify(said).includes("Words of the last message"));
 });
 
 test("a state, now and goal in the session's own words change nothing", () => {
@@ -450,7 +446,6 @@ test("a malformed field reads as absent", () => {
     ["updatedAt", "working"],
     ["derivedNow", "working"],
     ["finishedAt", "your_turn"],
-    ["excerpt", "your_turn"],
     ["starting", "your_turn"],
     ["unreadable", "your_turn"],
   ];

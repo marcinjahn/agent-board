@@ -4,6 +4,7 @@
 import type { ComponentChildren } from "preact";
 
 import { barStands } from "../frame.ts";
+import { needsWords } from "../marks.ts";
 import type { ShownViews } from "../rules/page-layout.ts";
 import * as NotificationRules from "../rules/notification-rules.ts";
 import type { ShownState } from "../rules/session-state.ts";
@@ -13,7 +14,7 @@ import type { ListedSession } from "../sessions.ts";
 import * as LayoutStore from "../stores/layout.ts";
 import * as SelectionStore from "../stores/selection.ts";
 import * as Views from "../views.ts";
-import { Count, SignBeside, StateMark, TroubleSign } from "./marks.tsx";
+import { NeedsBand, SignBeside, StateMark, TroubleSign } from "./marks.tsx";
 import { ViewButtons } from "./view-buttons.tsx";
 import type { ViewSwitch } from "./view-buttons.tsx";
 
@@ -21,8 +22,6 @@ type Titled = { title: string; labels: string[] };
 
 type SessionFacts = {
   state: ShownState;
-  /** Whether the message of the session stands here; the Control view shows it itself. */
-  excerpt: boolean;
   updatedAt: string;
 };
 
@@ -74,7 +73,6 @@ function readContent(
     views,
     ...titled,
     state: sessionShown(session),
-    excerpt: shown.decisions,
     updatedAt: NotificationRules.str(session.updatedAt),
   };
 }
@@ -124,10 +122,11 @@ function Switch({ views }: { views: ViewSwitch | null }) {
   );
 }
 
-function Full({ views, title, labels, state, excerpt, updatedAt }: Titled & SessionFacts & {
+function Full({ views, title, labels, state, updatedAt }: Titled & SessionFacts & {
   views: ViewSwitch | null;
 }) {
   const since = ago(state.since);
+  const waiting = state.state === "waiting";
   return (
     <>
       <Switch views={views} />
@@ -136,14 +135,24 @@ function Full({ views, title, labels, state, excerpt, updatedAt }: Titled & Sess
         <UpdatedLabel at={updatedAt} stale={state.state === "quiet"} />
       </div>
       <StateLine>
-        {/* Only the mark that is the count itself shows it. */}
-        {state.shape === "count" ? <Count shown={state} isMark /> : <StateMark shown={state} />}
-        <span class="state-label">{state.headerText}</span>
+        {waiting ? (
+          <NeedsBand count={state.count}>
+            <span class="state-label">{state.headerText}</span>
+          </NeedsBand>
+        ) : (
+          <span class={("state " + state.tone).trim()}>
+            <StateMark shown={state} worded />
+            <span class="state-label">{state.headerText}</span>
+          </span>
+        )}
         {state.trouble && <TroubleSign trouble={state.trouble} />}
         {since && (
           <span class="since" data-ts={state.since} title={new Date(state.since).toLocaleString()}>
             {since}
           </span>
+        )}
+        {!waiting && state.count > 0 && (
+          <NeedsBand count={state.count}>{needsWords(state)}</NeedsBand>
         )}
       </StateLine>
       {state.now && (
@@ -152,7 +161,6 @@ function Full({ views, title, labels, state, excerpt, updatedAt }: Titled & Sess
           <span class="now">{state.now}</span>
         </div>
       )}
-      {excerpt && state.excerpt && <p class="why excerpt">{state.excerpt}</p>}
     </>
   );
 }
@@ -173,7 +181,6 @@ function UpdatedLabel({ at, stale }: { at: string; stale: boolean }) {
 function Unreadable({ why, ended }: { why: string; ended: boolean }) {
   return (
     <>
-      <h1></h1>
       <StateLine>
         <SignBeside tone="bad" />
         <span class="state-label">This board could not be read</span>

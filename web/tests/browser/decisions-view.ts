@@ -15,6 +15,11 @@ export function rowOf(page: Page, item: string): Locator {
   return page.locator(`#main-items [data-item="${item}"]`);
 }
 
+/** The rows of the page's own lists, open and finished, without those of a custom view. */
+export function itemRows(page: Page): Locator {
+  return page.locator("#main-items [data-item]:not(.custom-view *)");
+}
+
 /** Actions `shelf-01`, `shelf-02`, ..., enough of them to scroll through at any size. */
 export function shelves(count = 20): NonNullable<Session["items"]> {
   return Object.fromEntries(

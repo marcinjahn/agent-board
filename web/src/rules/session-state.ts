@@ -55,7 +55,6 @@ export type ShownState = Required<Look> & {
   trouble: Trouble | null;
   since: string;
   now: string;
-  excerpt: string;
 };
 
 var QUIET_AFTER_MIN = 30;
@@ -189,15 +188,6 @@ function nowLine(session: StoredSession, facts: StateFacts): string {
   return text(session.finishedAt) ? text(session.finishedNote) : "";
 }
 
-/* Taken from the derived state, so a session being ended keeps it. */
-function excerptOf(session: StoredSession, facts: StateFacts): string {
-  var over =
-    ["waiting", "finished", "your_turn"].indexOf(
-      derivedStateOf(session, facts),
-    ) !== -1;
-  return over && !facts.ended ? text(session.excerpt) : "";
-}
-
 function sinceOf(session: StoredSession, state: StateName): string {
   return ["ended", "ending", "starting", "none"].indexOf(state) === -1
     ? text(derivedOf(session).since)
@@ -211,14 +201,12 @@ function sinceOf(session: StoredSession, state: StateName): string {
    connected again. `needsYou`: how many decision and action items the user still owes it.
    `count`: the number shown, which has the mirrored items too. `deliveries`: what ItemRules says
    of the deliveries of its items, without the nulls. `now`: the time in milliseconds.
-   The answer is `{state, label, headerText, tone, shape, count, trouble, since, now, excerpt}`:
+   The answer is `{state, label, headerText, tone, shape, count, trouble, since, now}`:
    `state` is a name in STATES; `label` is its text on a tab and `headerText` the one in the
    header; `shape` is the mark drawn for it; `trouble` is `{text, tone}` or null; `since` is when
    the derived state began, or empty; `now` is the "now" line: while Claude is working what it
-   does, else the outcome of finished work, empty when there is none; `excerpt` is the end of the
-   session's last message, several lines, or empty.
-   `now` may come from the session's tool calls and `excerpt` is Claude's words, so both are
-   inserted as text, never as HTML. */
+   does, else the outcome of finished work, empty when there is none. It may come from the
+   session's tool calls, so it is inserted as text, never as HTML. */
 function shown(session: unknown, facts: StateFacts): ShownState {
   var known: StoredSession = object(session);
   var state = stateOf(known, facts);
@@ -233,7 +221,6 @@ function shown(session: unknown, facts: StateFacts): ShownState {
     trouble: troubleOf(known, facts),
     since: sinceOf(known, state),
     now: nowLine(known, facts),
-    excerpt: excerptOf(known, facts),
   };
 }
 

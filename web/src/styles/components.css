@@ -76,6 +76,15 @@
     display: none;
   }
 
+  /* A line of its own below the title and the state. */
+  .tab > .needs-band {
+    grid-column: 2 / -1;
+    justify-self: start;
+    font-size: var(--text-small);
+    line-height: var(--leading-small);
+    text-align: start;
+  }
+
   .tab[aria-current="true"] {
     background: var(--bg);
     color: var(--ink);
@@ -97,11 +106,6 @@
 
   .tab.more[aria-expanded="true"] > .icon {
     transform: rotate(90deg);
-  }
-
-  .tabs .count:not(.count-mark) {
-    border-color: var(--line-strong);
-    color: var(--ink-3);
   }
 
   .tabs-more {
@@ -260,6 +264,14 @@
     font-weight: 700;
   }
 
+  /* The count of what needs the user, with words. */
+  .needs-band {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--space-2);
+    min-width: 0;
+  }
+
   /* The session's header, boxed as a view is. */
   .head {
     display: flex;
@@ -327,10 +339,17 @@
     min-height: var(--leading-title);
   }
 
-  .state-line > .count.count-mark {
+  .state-line .count.count-mark {
     min-width: var(--space-5);
     font-size: var(--text-small);
     line-height: var(--space-5);
+  }
+
+  .state {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--space-2);
+    min-width: 0;
   }
 
   .state-label {
@@ -471,8 +490,8 @@
     display: none;
   }
 
-  /* The frame of a view: the head with title, count, notes and fold control, the tools row, and
-     the groups and rows. No rule here knows a kind of view. */
+  /* The frame of a view: the head with title, count, fold control, tools and notes, and the
+     groups and rows. No rule here knows a kind of view. */
   .view {
     gap: 0;
     min-width: 0;
@@ -502,9 +521,23 @@
     border-bottom: 1px solid var(--line-strong);
   }
 
+  /* As high as a control, so that the tools come and go without moving what is below. */
+  .view-bar {
+    display: flex;
+    align-items: center;
+    gap: var(--space-3);
+    min-height: var(--control);
+  }
+
+  .view-bar > h2 {
+    flex: 1;
+    min-width: 0;
+  }
+
   .view-fold {
     display: flex;
     flex: 1;
+    width: 100%;
     align-items: flex-start;
     gap: var(--space-3);
     min-width: 0;
@@ -561,16 +594,16 @@
     z-index: 1;
   }
 
+  /* Above what folds the view, which covers the whole head. */
   .view-tools {
-    padding: var(--space-2) var(--space-4);
+    position: relative;
+    z-index: 1;
+    flex: 0 1 240px;
+    min-width: 0;
   }
 
   .view-empty {
     padding: var(--space-3) var(--space-4);
-  }
-
-  .view-tools + .view-empty {
-    border-top: 1px solid var(--line);
   }
 
   /* A group of rows inside a view, with a small head of its own. */
@@ -589,6 +622,15 @@
     background: var(--bg-head);
     color: var(--ink-2);
     font-size: var(--text-small);
+  }
+
+  .group.finished > .group-head {
+    border-top: 0;
+  }
+
+  .group-head h2 {
+    font-size: inherit;
+    line-height: inherit;
   }
 
   .group-head > .n {
@@ -2484,7 +2526,7 @@
     }
 
     .wrap[data-arrangement="phone"]
-      :is(.head, .view-head, .view-tools, .view-empty, .blank, #control-hint) {
+      :is(.head, .view-head, .view-empty, .blank, #control-hint) {
       padding-inline: var(--space-3);
     }
 

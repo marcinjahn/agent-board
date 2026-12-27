@@ -1,6 +1,6 @@
 import type { Page } from "@playwright/test";
 
-import { rowOf, shelves, storedValue } from "./decisions-view";
+import { itemRows, rowOf, shelves, storedValue } from "./decisions-view";
 import { expect, test } from "./support/test";
 
 /* The control is the same at every size, so most cases run at the desk alone. */
@@ -512,8 +512,8 @@ test("a switch keeps the focus, and the keys of the page work from it", async ({
   }));
   const { sid } = await sessions.add({ items: shelves(3) });
   await page.goto(`/#${sid}`);
-  const rows = page.locator("#main-items [data-item]");
-  const focusedRow = page.locator("#main-items [data-item]:focus");
+  const rows = itemRows(page);
+  const focusedRow = itemRows(page).and(page.locator(":focus"));
   const ticks = page.locator("#main-items input[type=checkbox]");
   const [first] = await buttons(page).all();
   await expect(rows).toHaveCount(3);

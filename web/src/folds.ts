@@ -1,9 +1,11 @@
 /* What the user folds and unfolds in the Decisions view. */
 
+import type { Signal } from "@preact/signals";
+
 import { keyOf } from "./item-place.ts";
 import type { ItemRef } from "./item-place.ts";
 import { keepPlace } from "./place.ts";
-import { redraw } from "./redraw.ts";
+import { redraw, requestRedraw } from "./redraw.ts";
 import { searching } from "./search.ts";
 import { sessionOf } from "./sessions.ts";
 import * as DrawingStore from "./stores/drawing.ts";
@@ -27,6 +29,15 @@ export function setFold(of: ItemRef, open: boolean): void {
 export function changeItemsFold(open: boolean): void {
   if (!searching()) RowStore.itemsFolded.value = !open;
   redraw({ keep: false });
+}
+
+/* A group of finished items, by the signal that keeps it. The browser has moved the group by then;
+   the redraw is for the search field, which an open group brings. A group that the page opened or
+   closed itself is told of here too, with nothing to change. */
+export function rememberFinished(group: Signal<boolean>, open: boolean): void {
+  if (group.value === open) return;
+  group.value = open;
+  requestRedraw();
 }
 
 export function openItems(): void {

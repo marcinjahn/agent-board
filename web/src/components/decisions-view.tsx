@@ -1,5 +1,5 @@
-/* The Decisions view: the header of the session, its custom views and its items, or what stands in
-   their place. */
+/* The Decisions view: the header of the session, its open items, its custom views and what is
+   finished, or what stands in their place. The order is the same whatever waits. */
 
 import { useLayoutEffect } from "preact/hooks";
 
@@ -7,7 +7,7 @@ import type { ListsSnapshot } from "../decisions-lists.ts";
 import { settlePlace } from "../place.ts";
 import type { Place } from "../place.ts";
 import { CustomViewPart } from "./custom-view.tsx";
-import { Foot, ItemsFrame } from "./items-frame.tsx";
+import { FinishedGroups, Foot, ItemsFrame } from "./items-frame.tsx";
 import { PageStateText } from "./page-states.tsx";
 import type { PageState } from "./page-states.tsx";
 import { RowValuesProvider } from "./row-values.ts";
@@ -45,14 +45,15 @@ export function DecisionsView({ decisions, rowValues, place }: Props) {
         <div class="main-column" id="main-views">
           <SessionHeader header={decisions && decisions.header} />
           {decisions?.state && <PageStateText state={decisions.state} />}
-          {lists?.views.map((shown) => (
-            <CustomViewPart key={shown.key} sid={lists.sid} shown={shown} />
-          ))}
         </div>
         <div class="main-column" id="main-items" hidden={!lists}>
           {lists && (
             <>
               <ItemsFrame lists={lists} />
+              {lists.views.map((shown) => (
+                <CustomViewPart key={shown.key} sid={lists.sid} shown={shown} />
+              ))}
+              <FinishedGroups lists={lists} />
               <Foot sid={lists.sid} confirming={lists.confirmArchive} />
             </>
           )}

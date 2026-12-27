@@ -9,6 +9,7 @@ import { keyOf, placeOf, refOf, rowOf } from "./item-place.ts";
 import { areaSeen, isInSight } from "./place.ts";
 import { redraw } from "./redraw.ts";
 import * as NotificationRules from "./rules/notification-rules.ts";
+import * as DrawingStore from "./stores/drawing.ts";
 import * as SelectionStore from "./stores/selection.ts";
 
 export function isInDecisions(element: Element | null): boolean {
@@ -99,10 +100,27 @@ export function setQuery(text: string): void {
   redraw();
 }
 
+export function searchFocused(): void {
+  SelectionStore.searchFocused.value = true;
+}
+
+/* A window that loses the focus leaves the field the page's focused element. The field may go once
+   the focus has reached what takes it, which is when a redraw that waits is made up for. */
+export function searchBlurred(field: HTMLInputElement): void {
+  if (document.activeElement === field) return;
+  SelectionStore.searchFocused.value = false;
+  DrawingStore.renderDeferred.value = true;
+}
+
+/* A hidden field takes no focus, so it is drawn first. */
 function searchFor(): void {
+  const field = searchInput();
+  if (!field || !DrawingStore.lists.value?.search.canCome) return;
+  searchFocused();
   openItems();
-  searchInput()?.focus();
-  searchInput()?.select();
+  redraw();
+  field.focus();
+  field.select();
 }
 
 function takeSearchKey(event: KeyboardEvent): void {
@@ -110,6 +128,8 @@ function takeSearchKey(event: KeyboardEvent): void {
     event.preventDefault();
     if (SelectionStore.query.value) setQuery("");
     focusCursor();
+    /* There may be no row to go to. */
+    if (document.activeElement === searchInput()) searchInput()?.blur();
   } else if (event.key === "ArrowDown" || event.key === "Enter") {
     event.preventDefault();
     const first = reachableRows()[0];

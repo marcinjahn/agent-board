@@ -4,6 +4,7 @@ import { Component, createRef } from "preact";
 import type { ComponentChildren } from "preact";
 import { useLayoutEffect } from "preact/hooks";
 
+import { needsWords } from "../marks.ts";
 import { openSession, toggleEnded } from "../open-session.ts";
 import * as PageLayout from "../rules/page-layout.ts";
 import type { Arrangement } from "../rules/page-layout.ts";
@@ -21,7 +22,7 @@ import type { ListedSession } from "../sessions.ts";
 import * as DrawingStore from "../stores/drawing.ts";
 import * as LayoutStore from "../stores/layout.ts";
 import * as SelectionStore from "../stores/selection.ts";
-import { Count, Icon, StateMark, TroubleSign } from "./marks.tsx";
+import { Icon, NeedsBand, StateMark, TroubleSign } from "./marks.tsx";
 
 /* What the row of a session or of a starting session shows. */
 type Tab = Pick<ShownState, "shape" | "tone" | "label" | "count" | "trouble" | "since"> & {
@@ -29,6 +30,8 @@ type Tab = Pick<ShownState, "shape" | "tone" | "label" | "count" | "trouble" | "
   title: string;
   /** The row says the state in words too. */
   worded: boolean;
+  /** The words beside the count. */
+  needs: string;
   waiting: boolean;
   current: boolean;
   starting: boolean;
@@ -72,6 +75,7 @@ function tabOf(session: ListedSession, arrangement: Arrangement): Tab {
     worded,
     since: worded ? shown.since : "",
     count: shown.count,
+    needs: needsWords(shown),
     trouble: shown.trouble,
     waiting: shown.state === "waiting",
     current: session.id === SelectionStore.sid.value,
@@ -156,9 +160,6 @@ class Row extends Component<RowProps> {
   }
 
   override render({ tab }: RowProps) {
-    /* The shape `count` is the count itself and stands where the mark does; any other count
-       stands at the end. */
-    const counted = tab.shape === "count";
     return (
       <button
         type="button"
@@ -170,36 +171,36 @@ class Row extends Component<RowProps> {
         onClick={() => openSession(tab.id)}
       >
         <span class="tab-lead">
-          {counted ? (
-            <Count shown={tab} isMark worded={tab.worded} />
-          ) : (
-            <StateMark shown={tab} worded={tab.worded} />
-          )}
+          {!tab.waiting && <StateMark shown={tab} worded={tab.worded} />}
         </span>
         <span class="tab-title">{tab.title}</span>
-        {tab.worded && <StateWords label={tab.label} since={tab.since} />}
-        <span class="tab-end">
-          {!counted && tab.count > 0 && <Count shown={tab} isMark={false} />}
-          {tab.trouble && <TroubleSign trouble={tab.trouble} />}
-        </span>
+        {tab.worded && !tab.waiting && (
+          <span class="tab-state">
+            {tab.label}
+            <SinceBeside since={tab.since} />
+          </span>
+        )}
+        <span class="tab-end">{tab.trouble && <TroubleSign trouble={tab.trouble} />}</span>
+        {(tab.waiting || tab.count > 0) && (
+          <NeedsBand count={tab.count}>
+            {tab.needs}
+            {tab.waiting && <SinceBeside since={tab.since} />}
+          </NeedsBand>
+        )}
       </button>
     );
   }
 }
 
-/* The state in words, with since when where that is known. */
-function StateWords({ label, since }: { label: string; since: string }) {
+/* How long the state named before it has lasted, where that is known. */
+function SinceBeside({ since }: { since: string }) {
   const time = ago(since);
+  if (time === "") return null;
   return (
-    <span class="tab-state">
-      {label}
-      {time !== "" && (
-        <>
-          {" · "}
-          <span data-ts={since}>{time}</span>
-        </>
-      )}
-    </span>
+    <>
+      {" · "}
+      <span data-ts={since}>{time}</span>
+    </>
   );
 }
 

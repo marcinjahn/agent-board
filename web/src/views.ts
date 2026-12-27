@@ -38,9 +38,14 @@ export type ViewModule<
   };
 };
 
+/* How much of what a view shows is done. */
+export type Progress = { done: number; total: number };
+
 export type ViewModel<Row extends ViewRow = ViewRow> = {
   title: string;
+  kind?: string;
   count: number | string | null;
+  progress?: Progress | null;
   empty: string;
   notes?: Note[];
   rows: Row[];
@@ -117,7 +122,9 @@ export type HeadRow = {
   open: boolean;
   defaultOpen: boolean;
   title: string;
+  kind: string | null;
   count: number | string | null;
+  progress: Progress | null;
   notes: ShownNote[];
 };
 
@@ -282,10 +289,25 @@ function framed<Summary, Detail, Row extends ViewRow>(
     open: open,
     defaultOpen: defaultOpen,
     title: model.title,
+    kind: model.kind || null,
     count: model.count,
+    progress: model.progress && model.progress.total ? model.progress : null,
     notes: notes,
   });
   return { scope: scope, rows: [head, ...rows] };
+}
+
+/* Whether a search could find anything in the view, with nothing of it folded. */
+function canBeSearched<Summary, Detail, Row extends ViewRow>(
+  view: ViewModule<Summary, Detail, Row>,
+  session: ViewSession,
+  detail: Detail | null,
+): boolean {
+  if (!view.search) return false;
+  var summary = view.summary(session);
+  return (
+    summary !== null && view.model(summary, detail, ALL_OPEN).rows.length > 0
+  );
 }
 
 /* A note is a text, or a text with a `tone` and the time it holds `since`. */
@@ -398,6 +420,7 @@ export {
   itemKinds,
   FRAME_KEYS,
   framed,
+  canBeSearched,
   rowMark,
   folds,
   readFolds,

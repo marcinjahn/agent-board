@@ -26,6 +26,7 @@ export function TerminalRail({
   state: RailSnapshot | null;
   onOpen: () => void;
 }) {
+  /* The shape of a state that is the count itself, which then says that state too. */
   const counted = state?.shape === "count";
   return (
     <section
@@ -47,7 +48,9 @@ export function TerminalRail({
       </button>
       <span class="rail-state" id="rail-state">
         {state && !counted && <StateMark shown={state} />}
-        {state && (counted || state.count > 0) && <Count shown={state} isMark={counted} />}
+        {state && state.count > 0 && (
+          <Count count={state.count} state={counted ? state.label : undefined} />
+        )}
       </span>
       <span class="rail-label">Terminal closed</span>
     </section>
