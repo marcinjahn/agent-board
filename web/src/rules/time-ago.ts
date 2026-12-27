@@ -9,3 +9,30 @@ export function ago(iso: string): string {
   if (hours < 24) return hours + " h ago";
   return Math.round(hours / 24) + " d ago";
 }
+
+type Time = string | null | undefined;
+
+/* `time` as a number to compare, or null where there is none or it cannot be parsed. */
+export function instant(time: Time): number | null {
+  const parsed = Date.parse(time ?? "");
+  return isNaN(parsed) ? null : parsed;
+}
+
+/* How long it took from `start` to `end`, rounded down to the minute and in two units at most;
+   null where that cannot be told. Finer than `ago()`, because it is a measurement. */
+export function duration(start: Time, end: Time): string | null {
+  const from = instant(start);
+  const to = instant(end);
+  if (from === null || to === null || to < from) return null;
+  const minutes = Math.floor((to - from) / 60000);
+  if (minutes < 1) return "under 1 min";
+  const hours = Math.floor(minutes / 60);
+  if (hours < 1) return minutes + " min";
+  if (hours < 24) return inUnits(hours, "h", minutes % 60, "min");
+  return inUnits(Math.floor(hours / 24), "d", hours % 24, "h");
+}
+
+function inUnits(large: number, largeUnit: string, small: number, smallUnit: string): string {
+  const rest = small ? " " + small + " " + smallUnit : "";
+  return large + " " + largeUnit + rest;
+}

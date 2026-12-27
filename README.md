@@ -53,8 +53,8 @@ This repository holds the server and the tools that build and install it.
       goes and in what form, which wait at the message box, what becomes of Ctrl+V, how a new image
       label is read from the terminal's screen, and the order in which images and a Send go into the
       prompt).
-    - `initiative-section.ts`: the initiative section (its line, the grouping, counting and marks of
-      phases and tasks, and the rows).
+    - `initiative-section.ts`: the initiative section (its line, the grouping, order, counting and
+      marks of phases and tasks, and the rows).
   - `web/src/views.ts`: the page's rules for custom views, the blocks of the Decisions view that only
     some sessions have (which are drawn, their rows and their folds).
   - `web/src/registered-views.ts`: registers every view module.
@@ -918,8 +918,8 @@ its task count and what it is doing, then when its files last changed, for examp
 and `Phase 45: The Initiative Section, 5 of 12 tasks, waits for CI: running`. Further phases in
 progress are counted, and a problem with the files is named.
 
-Unfolded, it lists the phases that are not completed, in the order of the file, then the completed
-ones, folded into one row; a completed phase whose row warns stays with the others. A phase shows
+Unfolded, it lists the phases that are not completed, in the order they will be done in, then the
+completed ones, folded into one row, the latest first. A phase shows
 its title, what it is doing, its task count, and its pull request or else its branch and a link to
 its commit. The pull request shows the state and checks of the session's `pr` item with the same
 address. A row also says how much of the phase's files could not be read, since when a file has been
@@ -929,6 +929,20 @@ files last changed. A phase unfolds to its tasks, each with what it is doing, it
 The browser remembers what you folded and unfolded, for the 50 initiatives used last. The rows are
 not items: they have no numbers, the keyboard cursor passes them and the section is left out while
 you search.
+
+The order of the phases that are not completed: first the completed ones whose row warns, which stay
+here, then those in progress, then the others, each behind the phases it waits for. A phase that
+waits for one the plan does not have, or in a circle, comes last. Phases that this leaves equal stay
+in the order of the file. The completed ones are ordered by when they ended. Where that is not
+recorded, the time the phase's `TASKS.json` last changed stands in for it, for the order only.
+
+A phase or a task in progress says when it started (`started 12 min ago`), a completed one when it
+finished and how long it ran (`finished 3 h ago, ran 1 h 20 min`). That is the time from start to
+finish on the clock, waits included, rounded down to the minute. Only recorded times are shown, and a
+completed phase whose row warns shows no finish.
+
+A phase or a task that has a description shows it once you unfold its row, as text. A task without
+one does not unfold.
 
 A phase or a task with the status `reverted` or `dropped` is not shown at all, in no list and no
 count. Only `completed` counts as done.
@@ -992,10 +1006,13 @@ Only these fields are read, and anything else in the files is ignored:
 
 - `<directory>/PHASES.json`: `initiative` (the name shown; without it the directory's name) and
   `phases`, each with `id`, `title`, `dir`, `status`, `blockedBy`, `upstreamGate`, `branch`,
-  `prUrl` and `commitUrl`.
+  `prUrl`, `commitUrl`, `startedAt`, `completedAt` and `description`.
 - `<directory>/<dir>/TASKS.json`: `tasks`, each with `id`, `title`, `type`, `model`, `status`,
-  `blockedBy` and `review` with `outcome` and `decision`. A phase without the file is not split
-  into tasks yet.
+  `blockedBy`, `startedAt`, `completedAt`, `description` and `review` with `outcome` and
+  `decision`. A phase without the file is not split into tasks yet.
+
+`startedAt` and `completedAt` are times such as `2026-01-01T10:00:00Z`. A `description` is free text
+of at most 300 characters. Whoever reaches the page can read it, so it must hold no secret.
 
 A phase or task without an `id`, and a value that cannot be used, is left out, and the page says
 how many entries and fields could not be read.

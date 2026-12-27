@@ -22,6 +22,7 @@ import type {
 import type { Folds } from "../views.ts";
 import * as ItemRules from "./item-rules.ts";
 import type { StoredItem } from "./item-rules.ts";
+import { duration, instant } from "./time-ago.ts";
 
 type Fields = Record<string, unknown>;
 
@@ -48,7 +49,15 @@ export type Task = Told &
   Checked<
     PhaseTask,
     "id",
-    "title" | "status" | "type" | "model" | "outcome" | "decision"
+    | "title"
+    | "status"
+    | "type"
+    | "model"
+    | "outcome"
+    | "decision"
+    | "startedAt"
+    | "completedAt"
+    | "description"
   >;
 
 export type Phase = Told &
@@ -65,9 +74,19 @@ export type Phase = Told &
     | "readAt"
     | "changed"
     | "leftOut"
+    | "startedAt"
+    | "completedAt"
+    | "description"
+    | "ended"
+    | "waitsFor"
   > & { tasks?: Task[] | null };
 
-type Step = Told & Checked<PhaseTask, "id", "title" | "status">;
+type Step = Told &
+  Checked<
+    PhaseTask,
+    "id",
+    "title" | "status" | "startedAt" | "completedAt" | "description"
+  >;
 
 export type Plan = Checked<InitiativeDetail, "slug" | "stamp", "leftOut"> & {
   problem?: Problem | null;
@@ -112,6 +131,13 @@ export type PullRequest = {
 
 export type CommitLink = { label: string; href: string };
 
+/* When a step in progress started, or when a finished one finished and how long it `ran`. */
+export type Times = {
+  started: string | null;
+  finished: string | null;
+  ran: string | null;
+};
+
 export type LoadingRow = { key: string; kind: "loading"; text: string };
 
 export type CompletedRow = {
@@ -123,7 +149,7 @@ export type CompletedRow = {
   label: string;
 };
 
-export type PhaseRow = {
+export type PhaseRow = Times & {
   key: string;
   kind: "phase";
   foldable: boolean;
@@ -141,11 +167,15 @@ export type PhaseRow = {
   problemSince: string | null;
   readAt: string | null;
   changed: string | null;
+  description: string | null;
 };
 
-export type TaskRow = {
+export type TaskRow = Times & {
   key: string;
   kind: "task";
+  foldable: boolean;
+  open: boolean;
+  defaultOpen: boolean;
   mark: Mark;
   id: string;
   title: string;
@@ -153,6 +183,7 @@ export type TaskRow = {
   model: string | null;
   outcome: string | null;
   decision: string | null;
+  description: string | null;
 };
 
 export type Row = LoadingRow | CompletedRow | PhaseRow | TaskRow;
@@ -253,7 +284,12 @@ function isStep(value: unknown): value is Fields & Step {
     isRecord(value) &&
     isText(value.id) &&
     isOptionalText(value.title) &&
-    isOptionalText(value.status) &&
+    [
+      value.status,
+      value.startedAt,
+      value.completedAt,
+      value.description,
+    ].every(isOptionalText) &&
     isSays(value.says)
   );
 }
@@ -278,7 +314,10 @@ function isPhase(value: unknown): value is Phase {
       value.problemSince,
       value.readAt,
       value.changed,
+      value.ended,
     ].every(isOptionalText) &&
+    (isAbsent(value.waitsFor) ||
+      (Array.isArray(value.waitsFor) && value.waitsFor.every(isText))) &&
     isLeftOut(value.leftOut) &&
     (isAbsent(value.tasks) ||
       (Array.isArray(value.tasks) && value.tasks.every(isTask)))
@@ -377,17 +416,99 @@ function isCompleted(step: Step): boolean {
   return step.status === "completed";
 }
 
+function isInProgress(step: Step): boolean {
+  return step.status === "in_progress";
+}
+
 /* A completed phase that warns is not put away with the finished ones. */
 function isFinished(phase: Phase): boolean {
   return isCompleted(phase) && !(phase.says && phase.says.mark === "warn");
 }
 
+/* A sorted copy, the lowest `rank` first. Equal ones stay as they stand. */
+function sorted(phases: Phase[], rank: (phase: Phase) => number): Phase[] {
+  return phases.slice().sort(function (one, other) {
+    var a = rank(one);
+    var b = rank(other);
+    return a === b ? 0 : a < b ? -1 : 1;
+  });
+}
+
+/* Those without a known end come last, and of equal ones the later in the file is first. */
+function latestFirst(phases: Phase[]): Phase[] {
+  return sorted(phases.slice().reverse(), function (phase) {
+    var ended = instant(phase.ended);
+    return ended === null ? Infinity : -ended;
+  });
+}
+
+/* Gives the depth of a phase of `phases`: how long the longest chain of phases is that it still
+   waits for, or Infinity where a chain is a cycle or names no phase of these. */
+function depths(phases: Phase[]): (phase: Phase) => number {
+  var named = new Map<string, Phase[]>();
+  phases.forEach(function (phase) {
+    var sharing = named.get(phase.id);
+    if (sharing) sharing.push(phase);
+    else named.set(phase.id, [phase]);
+  });
+  var ofPhases = new Map<Phase, number>();
+  var ofIds = new Map<string, number>();
+
+  function once<Key>(
+    known: Map<Key, number>,
+    key: Key,
+    depth: () => number,
+  ): number {
+    var found = known.get(key);
+    if (found !== undefined) return found;
+    /* What is reached again while it is worked out is in a cycle. */
+    known.set(key, Infinity);
+    var value = depth();
+    known.set(key, value);
+    return value;
+  }
+
+  function ofPhase(phase: Phase): number {
+    return once(ofPhases, phase, function () {
+      if (isCompleted(phase) || isInProgress(phase)) return 0;
+      var chains = (phase.waitsFor || []).map(function (id) {
+        return 1 + ofId(id);
+      });
+      return Math.max(0, ...chains);
+    });
+  }
+
+  function ofId(id: string): number {
+    return once(ofIds, id, function () {
+      var sharing = named.get(id);
+      return sharing ? Math.max(...sharing.map(ofPhase)) : Infinity;
+    });
+  }
+
+  return ofPhase;
+}
+
+/* The `open` phases of `plan` in the order they will be done in. An earlier server does not say
+   what they wait for, and then they stay in the file's order. */
+function nextFirst(open: Phase[], plan: Plan): Phase[] {
+  var told = open.every(function (phase) {
+    return isCompleted(phase) || !!phase.waitsFor;
+  });
+  if (!told) return open;
+  var depth = depths(plan.phases);
+  return sorted(open, function (phase) {
+    if (isCompleted(phase)) return -2;
+    return isInProgress(phase) ? -1 : depth(phase);
+  });
+}
+
 function groups(plan: Plan): Groups {
-  var completed = plan.phases.filter(isFinished);
+  var completed = latestFirst(plan.phases.filter(isFinished));
+  var open = plan.phases.filter(function (phase) {
+    return !isFinished(phase);
+  });
   return {
-    open: plan.phases.filter(function (phase) {
-      return !isFinished(phase);
-    }),
+    open: nextFirst(open, plan),
     completed: completed,
     completedLabel: counted(completed.length, "completed phase"),
   };
@@ -470,12 +591,30 @@ function keyParts(): (id: string) => string {
   };
 }
 
-function taskRows(phaseKey: string, tasks: Task[]): TaskRow[] {
+/* A time that cannot be parsed counts as none. */
+function timesOf(step: Step, finished: boolean): Times {
+  function shown(time: string | null | undefined, when: boolean) {
+    return when && time && instant(time) !== null ? time : null;
+  }
+  return {
+    started: shown(step.startedAt, isInProgress(step)),
+    finished: shown(step.completedAt, finished),
+    ran: finished ? duration(step.startedAt, step.completedAt) : null,
+  };
+}
+
+function taskRows(phaseKey: string, tasks: Task[], folds: Folds): TaskRow[] {
   var keyPart = keyParts();
   return tasks.map(function (task) {
+    var key = phaseKey + "/task/" + keyPart(task.id);
+    var foldable = !!task.description;
+    var open = foldable && folds.open(key, false);
     return {
-      key: phaseKey + "/task/" + keyPart(task.id),
+      key: key,
       kind: "task",
+      foldable: foldable,
+      open: open,
+      defaultOpen: false,
       mark: stepMark(task),
       id: task.id,
       title: task.title || "",
@@ -483,6 +622,8 @@ function taskRows(phaseKey: string, tasks: Task[]): TaskRow[] {
       model: task.model || null,
       outcome: task.outcome ? task.outcome.replace(/_/g, " ") : null,
       decision: task.decision || null,
+      ...timesOf(task, isCompleted(task)),
+      description: open ? task.description || null : null,
     };
   });
 }
@@ -501,14 +642,12 @@ function rows(plan: Plan | null, folds: Folds, items: unknown): Row[] {
       return [phase, "phase/" + keyPart(phase.id)];
     }),
   );
-  var first = plan.phases.find(function (phase) {
-    return phase.status === "in_progress";
-  });
+  var first = plan.phases.find(isInProgress);
 
   function phaseRows(phase: Phase): Row[] {
     var key = keys.get(phase) as string;
     var tasks = phase.tasks || [];
-    var foldable = tasks.length > 0;
+    var foldable = tasks.length > 0 || !!phase.description;
     var defaultOpen = phase === first;
     var open = foldable && folds.open(key, defaultOpen);
     var pr = pullRequest(phase, items);
@@ -530,9 +669,11 @@ function rows(plan: Plan | null, folds: Folds, items: unknown): Row[] {
       problem: phase.says ? null : phase.problem || null,
       problemSince: phase.problemSince || null,
       readAt: phase.readAt || null,
-      changed: phase.status === "in_progress" ? phase.changed || null : null,
+      ...timesOf(phase, isFinished(phase)),
+      changed: isInProgress(phase) ? phase.changed || null : null,
+      description: open ? phase.description || null : null,
     };
-    return open ? [row, ...taskRows(key, tasks)] : [row];
+    return open ? [row, ...taskRows(key, tasks, folds)] : [row];
   }
 
   var grouped = groups(plan);

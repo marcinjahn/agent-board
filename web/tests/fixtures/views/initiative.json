@@ -70,7 +70,10 @@
             "says": {
               "text": "done",
               "mark": "done"
-            }
+            },
+            "startedAt": "2026-01-01T06:10:00Z",
+            "completedAt": "2026-01-01T07:10:00Z",
+            "description": "All of the groundwork."
           }
         ],
         "problem": null,
@@ -79,7 +82,11 @@
         "says": {
           "text": "done",
           "mark": "done"
-        }
+        },
+        "startedAt": "2026-01-01T06:00:00Z",
+        "completedAt": "2026-01-01T07:20:00Z",
+        "description": "The groundwork, which nobody sees.",
+        "ended": "2026-01-01T07:20:00Z"
       },
       {
         "id": "2",
@@ -102,7 +109,10 @@
             "says": {
               "text": "done",
               "mark": "done"
-            }
+            },
+            "startedAt": "2026-01-01T08:00:00Z",
+            "completedAt": "2026-01-01T08:42:00Z",
+            "description": "It works on the desk."
           },
           {
             "id": "2",
@@ -116,7 +126,10 @@
             "says": {
               "text": "in progress",
               "mark": "running"
-            }
+            },
+            "startedAt": "2026-01-01T09:00:00Z",
+            "completedAt": null,
+            "description": "A second look at what was built."
           },
           {
             "id": "3",
@@ -132,7 +145,10 @@
             "says": {
               "text": "waiting for Task 2",
               "mark": "waiting"
-            }
+            },
+            "startedAt": null,
+            "completedAt": null,
+            "description": null
           },
           {
             "id": "4",
@@ -148,7 +164,10 @@
             "says": {
               "text": "waiting for Task 3",
               "mark": "waiting"
-            }
+            },
+            "startedAt": null,
+            "completedAt": null,
+            "description": "It runs where it is needed."
           }
         ],
         "problem": null,
@@ -161,7 +180,11 @@
         "says": {
           "text": "working: Check It",
           "mark": "running"
-        }
+        },
+        "startedAt": "2026-01-01T08:00:00Z",
+        "completedAt": null,
+        "description": "What was promised can be tried out.",
+        "waitsFor": []
       },
       {
         "id": "3",
@@ -178,7 +201,11 @@
         "says": {
           "text": "in progress, not split into tasks yet",
           "mark": "running"
-        }
+        },
+        "startedAt": "2026-01-01T09:10:00Z",
+        "completedAt": null,
+        "description": "A side road, taken at the same time.",
+        "waitsFor": []
       },
       {
         "id": "4",
@@ -198,7 +225,14 @@
         "says": {
           "text": "waiting for Phase 2 and 3 to be merged",
           "mark": "waiting"
-        }
+        },
+        "startedAt": null,
+        "completedAt": null,
+        "description": "Everything comes together.",
+        "waitsFor": [
+          "2",
+          "3"
+        ]
       },
       {
         "id": "5",
@@ -217,7 +251,11 @@
           "mark": "warn"
         },
         "problemSince": "2026-01-01T10:00:00Z",
-        "readAt": "2026-01-01T09:45:00Z"
+        "readAt": "2026-01-01T09:45:00Z",
+        "startedAt": null,
+        "completedAt": null,
+        "description": null,
+        "waitsFor": []
       }
     ],
     "changed": "2026-01-01T09:00:00Z",

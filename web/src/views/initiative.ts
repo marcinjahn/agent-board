@@ -13,6 +13,7 @@ import type {
   Plan,
   PullRequest,
   TaskRow,
+  Times,
 } from "../rules/initiative-section.ts";
 import * as Views from "../views.ts";
 import type {
@@ -110,7 +111,7 @@ function draw(row: Row, tools: ViewTools): VNode {
       phaseFacts(row, tools),
     );
   return tools.row(
-    { nested: true },
+    { ...foldOf(row), nested: true },
     title(titled("Task " + row.id, row.title), tools),
     taskFacts(row, tools),
   );
@@ -132,19 +133,32 @@ function hint(text: string | null, tools: ViewTools): VNode | null {
   return text ? tools.element("span", { class: "hint", text: text }) : null;
 }
 
-/* A hint that ends in a time. */
+/* A hint that ends in a time, or in what stands `after` it. */
 function timed(
   text: string,
   time: string | null,
   tools: ViewTools,
+  after: string | null = null,
 ): VNode | null {
   return time
     ? tools.element(
         "span",
         { class: "hint", text: text + " " },
         tools.time(time),
+        after,
       )
     : null;
+}
+
+function times(row: Times, tools: ViewTools): Child[] {
+  return [
+    timed("started", row.started, tools),
+    timed("finished", row.finished, tools, row.ran && ", ran " + row.ran),
+  ];
+}
+
+function description(text: string | null, tools: ViewTools): VNode | null {
+  return text ? tools.element("p", { class: "hint", text: text }) : null;
 }
 
 function phaseFacts(row: PhaseRow, tools: ViewTools): Child[] {
@@ -162,7 +176,9 @@ function phaseFacts(row: PhaseRow, tools: ViewTools): Child[] {
       : null,
     timed("first seen", row.problemSince, tools),
     timed("shows the reading of", row.readAt, tools),
+    times(row, tools),
     timed("files last changed", row.changed, tools),
+    description(row.description, tools),
   ];
 }
 
@@ -171,6 +187,8 @@ function taskFacts(row: TaskRow, tools: ViewTools): Child[] {
   return [
     stepChip(row.mark, tools),
     hint(about.filter(Boolean).join(", "), tools),
+    times(row, tools),
+    description(row.description, tools),
   ];
 }
 

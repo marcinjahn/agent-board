@@ -1256,6 +1256,10 @@
     line-height: var(--leading-small);
   }
 
+  .fold + .row > p {
+    flex-basis: 100%;
+  }
+
   /* A state is words with their mark, in the colour of its tone and whole however long. */
   .custom-view .chip {
     min-width: 0;

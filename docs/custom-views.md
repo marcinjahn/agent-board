@@ -449,8 +449,8 @@ runs `agent-board initiative <absolute directory>` once, and `--none` takes it b
   `board_core::initiative` reads them. The stored path, `initiativeDir`, is in `SESSION_PRIVATE`.
 - Summary: the session's `initiative`, with the fields below.
 - Detail: `GET /api/sessions/<sid>/initiative`, with the fields below.
-- Module: `web/src/views/initiative.ts`. Its rules (the line, grouping, counting, the signs of the
-  marks, rows) are in `web/src/rules/initiative-section.ts`.
+- Module: `web/src/views/initiative.ts`. Its rules (the line, grouping, order, counting, the signs of
+  the marks, times, rows) are in `web/src/rules/initiative-section.ts`.
 
 What a phase or a task is doing is decided in the server, by `Plan::told` in the `sentences` module
 of `board_core::initiative`, from the files, the answers of GitHub and the facts of the session. It
@@ -481,14 +481,21 @@ The detail has `slug`, `stamp`, `problem` as above, `changed` (when `PHASES.json
 `leftOut` (null, or `entries` and `fields`, the numbers that could not be used) and `phases`. Each
 phase has:
 
-- from `PHASES.json`: `id`, `title`, `status`, `blockedBy`, `upstreamGate`, `branch`, `prUrl` and
-  `commitUrl`;
+- from `PHASES.json`: `id`, `title`, `status`, `blockedBy`, `upstreamGate`, `branch`, `prUrl`,
+  `commitUrl`, `startedAt`, `completedAt` and `description`;
 - of its `TASKS.json`: `tasks` (the list without the dropped and reverted ones, or null), `changed`, `leftOut`, `problem` (a text, or null),
   `problemSince` and `readAt`;
+- `ended`, only on a completed phase: when it ended, the key of the order. It is the recorded
+  `completedAt`, else the time its `TASKS.json` last changed, so it may be an estimate and is never
+  shown;
+- `waitsFor`, only on a phase that is not completed, and always there: the ids of the phases it still
+  waits for, empty where it waits for none;
 - `says`.
 
-Each task has `id`, `title`, `type`, `model`, `status`, `blockedBy`, `outcome`, `decision` and
-`says`. `changed`, `readAt` and `problemSince` are left out where there is no time to give.
+Each task has `id`, `title`, `type`, `model`, `status`, `blockedBy`, `outcome`, `decision`,
+`startedAt`, `completedAt`, `description` and `says`. `startedAt`, `completedAt` and `description` are
+null where the file has none. `changed`, `readAt`, `problemSince` and `ended` are left out where
+there is no time to give.
 
 The stamp is made over the sentences as well as the files, so that the page asks for the detail
 again when only an answer of GitHub or the state of the session has changed what a row says.
@@ -504,12 +511,19 @@ How it uses the contract:
 - A problem with the files is a note with the tone `warn` and the time `since`, with `readAt` a
   second one. What was left out of `PHASES.json` is a further note, once the detail is there.
 - What the page still decides is how the plan is laid out: the text of the line, which phases are
-  folded away (the completed ones whose mark is not `warn`), the task counts, the sign of a mark,
-  the `pr` item of a phase, and the rows' keys and folds. A step without `says`, from an earlier
-  server, shows its status as written.
+  folded away (the completed ones whose mark is not `warn`), the order of both groups, which times a
+  row shows and how long a step ran, the task counts, the sign of a mark, the `pr` item of a phase,
+  and the rows' keys and folds. A step without `says`, from an earlier server, shows its status as
+  written.
+- The completed phases are ordered by `ended`, the latest first. The others are ordered by the
+  longest chain of phases they wait for, behind the completed ones that warn and those in progress.
+  Where a phase that is not completed has no `waitsFor`, as from an earlier server, they stay in the
+  file's order. The keys always come from the file's order.
+- A description is in the row's model only while the row is open.
 - No row is an item: there is no `search`, so a search hides the view, and there is no `label`.
-- Its rows are built with `tools.row`: phases fold their tasks, completed phases fold into one row,
-  and tasks are `nested`.
+- Its rows are built with `tools.row`: phases fold their tasks and their description, completed
+  phases fold into one row, and tasks are `nested`. A task with a description folds it and is closed
+  by default; one without does not fold.
 
 ## The `deployments` view
 

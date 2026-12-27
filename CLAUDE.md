@@ -655,11 +655,16 @@ keeps such a board running and needs no Playwright.
   shifted (`lookedAt()`) and the `correction`, the one scroll by a difference after an update
   (`correction()`, `restAfter()`).
 - `initiative-section.ts` holds the rules of the initiative section: which shapes of a session's
-  `initiative` and of its plan the page knows, the section's line, the grouping, the count of the
-  tasks it lists (the server leaves out the dropped ones), the signs of the marks, the `pr` item of a
-  phase, and the flat list of rows below the line. `web/src/views/initiative.ts` draws from it. The
+  `initiative` and of its plan the page knows, the section's line, the grouping, the order of both
+  groups (from the server's `ended` and `waitsFor`; the rows' keys keep the file's order), the times
+  of a row, the count of the tasks it lists (the server leaves out the dropped ones), the signs of
+  the marks, the `pr` item of a phase, and the flat list of rows below the line. `ended` may be an
+  estimate and is never shown, and a closed row's model holds no description.
+  `web/src/views/initiative.ts` draws from it. The
   plan's texts come from files, so they are inserted as text. A plan's pull request address may be
   `http`, which `safeUrl` refuses, so the row carries its own `href`.
+- `time-ago.ts` holds the words for how long ago a time was (`ago()`) and for how long something took
+  (`duration()`, finer on purpose).
 - `web/src/views.ts` holds the page's rules for custom views, the blocks of the Decisions view that
   only some sessions have: the registry of view modules, which of them a session draws (`compose()`),
   the words they add to its title (`labels()`), the rows of a view with its head first, as they are
