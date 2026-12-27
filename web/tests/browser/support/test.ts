@@ -112,13 +112,16 @@ export const test = base.extend<TestFixtures, WorkerFixtures>({
     await use(board.address);
   },
 
-  /* The page keeps asking for the board, so a test can end while one of its routes still answers. */
-  page: async ({ page }, use) => {
+  /* The page keeps asking for the board, so a test can end while one of its routes still answers,
+     and a route may expect the test's sessions in the reply. Playwright takes fixtures down in
+     reverse, so depending on `sessions`, here and in `openPage`, ends the routes before the sessions
+     are removed. */
+  page: async ({ page, sessions: _outlivesThePage }, use) => {
     await use(page);
     await page.unrouteAll({ behavior: "wait" });
   },
 
-  openPage: async ({ browser, board }, use) => {
+  openPage: async ({ browser, board, sessions: _outlivesThePages }, use) => {
     const opened: { page: Page; faults: string[] }[] = [];
     await use(async (device) => {
       const context = await browser.newContext({

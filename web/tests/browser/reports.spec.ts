@@ -205,13 +205,31 @@ async function expectBarState(
   );
 }
 
-/** For words the bar has room for. */
+/** The state's words are whole where the bar's title has room for them, and otherwise they have all
+ * the room there is. How wide they are depends on the machine's fonts. */
 async function expectBarWordsInSight(page: Page): Promise<void> {
-  const label = page.locator("#bar-label");
-  const { width, visibleWidth } = await scrollOf(label);
-  expect(width, "px of the state's words in the bar").toBeLessThanOrEqual(
-    visibleWidth,
-  );
+  const { need, visible, room } = await page
+    .locator("#bar-label")
+    .evaluate((label) => {
+      const title = label.closest("#sessions-switch")!;
+      /* The "+N" chip, which takes no place with nobody to count, or else the fold icon. */
+      const next = [
+        ...title.querySelectorAll(":scope > :is(#bar-others, .icon)"),
+      ].find((part) => part.getClientRects().length > 0)!;
+      return {
+        need: label.scrollWidth,
+        visible: label.clientWidth,
+        /* Measured up to the neighbour, so that whatever narrows the label shows. */
+        room:
+          next.getBoundingClientRect().left -
+          parseFloat(getComputedStyle(title).columnGap) -
+          label.getBoundingClientRect().left,
+      };
+    });
+  expect(
+    visible,
+    `px in sight of the state's words, which need ${need} and have room for ${room}`,
+  ).toBeGreaterThanOrEqual(Math.min(need, room) - 1);
 }
 
 test("reports to read count with what waits, and a read one is a finished item whose text is fetched when it is opened", async ({
@@ -454,10 +472,9 @@ test("a count with reports to read among it shows its words whole, in a wide fon
     await expectHeaderWhole();
     if (project.name === "phone") {
       await expectBarState(page, 13, "Waiting for you");
-      /* With no other session there is no "+N" chip to take the words' room, which is enough for
-         them in the page's own font and not in a wide one. */
+      /* With no other session there is no "+N" chip to take the words' room. */
       await expect(page.locator("#bar-others")).toBeEmpty();
-      if (font === "the page's own font") await expectBarWordsInSight(page);
+      await expectBarWordsInSight(page);
       await expect(page.locator("#bar-lead .count")).toHaveAttribute(
         "aria-label",
         "13 in all: 1 need you, 12 to read",

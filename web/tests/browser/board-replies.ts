@@ -50,5 +50,8 @@ export function changeSession(
   sid: string,
   fields: Record<string, unknown>,
 ): void {
-  Object.assign(reply.sessions.find(({ id }) => id === sid)!, fields);
+  const session = reply.sessions.find(({ id }) => id === sid);
+  if (!session)
+    throw new Error(`The board's reply lists no session with the id ${sid}.`);
+  Object.assign(session, fields);
 }
