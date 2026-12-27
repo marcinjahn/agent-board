@@ -3,7 +3,7 @@
 A custom view is a named block of a session's Decisions view that only some sessions have. It has its
 own rows. The board has two: `initiative`, the plan a session works through, and `deployments`, the
 rows of a deploy hub. The views stand below the page's own open items and unread reports ("For you")
-and above the finished items.
+and above the history sections, "Closed pull requests" and "Finished items".
 
 A custom view has up to four parts:
 
@@ -39,7 +39,7 @@ The first four steps give a view that works. Its rows are written with `agent-bo
    that are its rows). Change the length in the type of `VIEWS`.
 2. `web/src/views/<name>.ts`: the view module, typed with the types of `web/src/views.ts`. The
    file name is the view's name. Its `itemKind` is the same word as `item_kind`: the page leaves
-   items of that kind out of its own lists, such as "Done". The file is registered by being there:
+   items of that kind out of its own lists, such as "Finished items". The file is registered by being there:
    it needs no line elsewhere and no route. Rules of the view that are a module of their own go in
    `web/src/rules/`, and the view module imports them.
 3. `web/tests/fixtures/views/<name>.json`: the sample of the module, see [Tests](#tests).
@@ -289,7 +289,7 @@ to keep a trial off the board of the session you are in.
 | `count`    | A number, a text or `null`. A number stands in a box beside the heading, a text in the line under the heading.                                                                    |
 | `progress` | Optional: `{done, total}`, two numbers. The head draws them as a meter in the line under the heading, for the eye alone, so `count` still has to say them. There is no meter without it or with a `total` of 0, and no number is ever read out of a text. |
 | `empty`    | The sentence shown when there is no row. It must not be empty.                                                                                                                    |
-| `notes`    | Optional. Each is a text, or `{text, tone, since}`. The notes stand under the title, one with a tone (`warn`, `bad`) in its colour and behind the sign of that tone; each shows the time since `since` after its text. |
+| `notes`    | Optional. Each is a text, or `{text, tone, since}`. The notes stand under the head, one with a tone (`warn`, `bad`) in its colour and behind the sign of that tone; each shows the time since `since` after its text. |
 | `rows`     | The rows, from top to bottom.                                                                                                                                                     |
 
 A row holds `key`, `rowMark` and whatever `draw` needs. The frame and the page read these:
@@ -340,7 +340,7 @@ as wide as the row.
 The frame is `framed()` in `web/src/views.ts` with `web/src/view-frames.ts`, drawn by
 `web/src/components/custom-view.tsx`. Every view gets from it, without a line in the module:
 
-- a part of its own below the open items and above the finished ones, with a head row (`section`)
+- a part of its own below the open items and above the history, with a head row (`section`)
   that folds the whole view. Its heading is the `kind`, else the `title`, with a number `count` in a
   box beside it. The line under it holds the `title` where there is a `kind`, a text `count` and the
   meter of the progress, and of that line only the name is cut where it does not fit. The notes
@@ -516,8 +516,8 @@ again when only an answer of GitHub or the state of the session has changed what
 
 How it uses the contract:
 
-- `startsFolded` is true: the view is one line, the initiative's name, its count of phases and, as
-  notes, the phase in progress with its sentence and the time its files last changed.
+- `startsFolded` is true: the view is its head, with the initiative's name and its count of phases,
+  and, as notes, the phase in progress with its sentence and the time its files last changed.
 - `kind` is "Initiative", so that is the heading, with the slug (the `title`) under it. `count` says
   "2 of 11 phases done", and `progress` holds the same two numbers. Both are left out where the files
   could not be read and nothing is known of the phases.

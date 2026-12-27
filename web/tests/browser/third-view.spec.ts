@@ -144,9 +144,9 @@ for (const { name, viewport, arrangement, closed = false } of ARRANGEMENTS)
 
       const view = page.locator('.custom-view[data-view="reading-list"]');
       const head = view.locator(".view-fold");
-      const count = view.locator(".view-count");
+      const count = view.locator(".view-title > .number");
       const rows = view.locator("li[data-item]");
-      const group = view.locator("li:not([data-item]) button.fold");
+      const group = view.locator("li:not([data-item]) button.group-head");
       const rowOf = (number: number) => view.locator(`#it-${book(number)}`);
       const showsBooks = (numbers: number[], message: string) =>
         expect
@@ -176,9 +176,8 @@ for (const { name, viewport, arrangement, closed = false } of ARRANGEMENTS)
       });
 
       await test.step("the frame, the label and the empty sentence", async () => {
-        await expect(view.locator(".view-title > :first-child")).toHaveText(
-          "Reading list",
-        );
+        await expect(view.locator(".view-name")).toHaveText("Reading list");
+        await expect(view.locator(".view-subject")).toHaveText("Summer reading");
         await expect(count).toHaveText("0");
         await expect(head).toHaveAttribute("aria-expanded", "true");
         await expect(view.locator(".view-empty")).toHaveText(
@@ -220,7 +219,7 @@ for (const { name, viewport, arrangement, closed = false } of ARRANGEMENTS)
         await replies.read();
 
         await expect(count).toHaveText("20");
-        await expect(group).toHaveText("3 returned");
+        await expect(group).toHaveAccessibleName("Returned 3");
         await expect(group).toHaveAttribute("aria-expanded", "false");
         await showsBooks(current, "the books that are not returned");
         await expect(view.locator(".view-empty")).toHaveCount(0);
@@ -366,6 +365,11 @@ test("what an extra view draws with the tools is on the page", { tag: "@any-size
   }
   await page.goto(`/#${sid}`);
 
+  const view = page.locator('[data-view="reading-list"]');
+  await expect(view.locator(".view-name")).toHaveText("Reading list");
+  await expect(view.locator(".view-subject")).toHaveText("Summer reading");
+  await expect(view.locator(".view-title > .number")).toHaveText("2");
+
   const lent = page.locator("#it-lent .body");
   await expect(lent.locator(":scope > *")).toHaveCount(4);
   await expect(lent.locator(":scope > :nth-child(1)")).toHaveClass("row");
@@ -384,8 +388,9 @@ test("what an extra view draws with the tools is on the page", { tag: "@any-size
     "what the view leaves out as null is not there",
   ).toHaveCount(2);
 
-  const group = page.getByRole("button", { name: "1 returned" });
+  const group = page.getByRole("button", { name: "Returned 1" });
   await expect(group).toHaveAttribute("aria-expanded", "false");
+  await expect(group, "a group is no card").toHaveCSS("box-shadow", "none");
   await expect(page.locator("#it-returned")).toHaveCount(0);
   await group.click();
   await expect(group).toHaveAttribute("aria-expanded", "true");
@@ -411,7 +416,16 @@ test("a view may draw any item of the session, and a field keeps what is typed",
   const rows = page.locator('[data-view="loans"] li');
   const first = page.locator("#it-loan-first");
   const second = page.locator("#it-loan-second");
-  await expect(rows).toHaveCount(2);
+  await expect(rows).toHaveCount(3);
+  const loans = page.locator('[data-view="loans"]');
+  await expect(loans.locator(".view-name"), "a view without a kind").toHaveText("Loans");
+  await expect(loans.locator(".view-summary")).toHaveCount(0);
+  await expect(loans.locator(".view-title > .number")).toHaveText("3");
+  const plain = rows.filter({ hasText: "Due this week" });
+  await expect(plain.locator(".title")).toHaveText("Due this week");
+  await expect(plain.getByRole("button")).toHaveCount(0);
+  await expect(plain, "a row is a card").not.toHaveCSS("box-shadow", "none");
+  await expect(loans.locator(".group-head")).toHaveCount(0);
   await expect(first.locator(".ord"), "the number of the row's own item").toHaveText("7");
   await expect(second.locator(".ord"), "the number the module gives").toHaveText("L");
   await expect(first.locator("button.idc")).toContainText("loan-first");
@@ -424,7 +438,7 @@ test("a view may draw any item of the session, and a field keeps what is typed",
   await days.blur();
   await write("loan-fourth", "Another loan");
   await replies.read();
-  await expect(page.locator('[data-view="loans"] .view-count')).toHaveText("4");
+  await expect(loans.locator(".view-title > .number")).toHaveText("4");
   await expect(days).toHaveValue("21");
 
   await page.route(`**/items/loan-second/user`, (route) => route.fulfill({ status: 500 }));
@@ -449,8 +463,8 @@ test("a row that is no item keeps its button, and the focus on it, when its mark
   await returnBook("first");
   await page.goto(`/#${sid}`);
 
-  const group = page.locator('[data-view="reading-list"] li:not([data-item]) button.fold');
-  await expect(group).toHaveText("1 returned");
+  const group = page.locator('[data-view="reading-list"] li:not([data-item]) button.group-head');
+  await expect(group).toHaveAccessibleName("Returned 1");
   await group.focus();
   const button = await group.elementHandle();
   const isStillFocused = () =>
@@ -458,7 +472,7 @@ test("a row that is no item keeps its button, and the focus on it, when its mark
 
   await returnBook("second");
   await replies.read();
-  await expect(group).toHaveText("2 returned");
+  await expect(group).toHaveAccessibleName("Returned 2");
   expect(await isStillFocused(), "after the label has changed").toBe(true);
 
   await page.keyboard.press("Enter");

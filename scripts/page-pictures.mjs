@@ -813,7 +813,7 @@ async function takePicture(browser, job) {
           .all())
           await summary.click();
       } else if (step.unfold) {
-        const folds = "#app button:is(.view-fold, .fold)";
+        const folds = "#app button:is(.view-fold, .fold, .group-head)";
         const folded = tab.locator(`${folds}[aria-expanded="false"]`);
         await find(folds);
         // Unfolding one row can bring further folded rows, some only after the server's answer.

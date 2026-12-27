@@ -9,6 +9,9 @@ import type { Session } from "../../../scripts/lib/throwaway-board.mjs";
 type Plan = NonNullable<Session["initiative"]>;
 
 const NAME = "catalogue-migration";
+/** Longer than a section header has room for, at any size. */
+const LONG_NAME = `${"card-catalogue-".repeat(16)}migration`;
+const COMMIT = `https://github.com/example-library/lending-library/commit/${"3f9a0c2d".repeat(5)}`;
 
 const minutesAgo = (minutes: number) =>
   new Date(Date.now() - minutes * 60000).toISOString();
@@ -21,11 +24,14 @@ const rowOf = (page: Page, name: string) =>
     .getByRole("listitem")
     .filter({ has: page.locator(".step-number", { hasText: new RegExp(`^${name}$`) }) });
 
-/** The row that folds the completed phases, such as "2 completed phases". */
-const completedRow = (page: Page, name: string) =>
+/** The row of the group of completed phases. */
+const completedRow = (page: Page) =>
   section(page)
     .getByRole("listitem")
-    .filter({ has: page.locator(".title", { hasText: new RegExp(`^${name}$`) }) });
+    .filter({ has: page.locator(".group-label", { hasText: /^Completed phases$/ }) });
+
+const completedGroup = (page: Page) =>
+  completedRow(page).locator("button.group-head");
 
 const foldOf = (row: Locator) => row.locator("button.fold");
 
@@ -47,6 +53,34 @@ async function expectTitlesInOneColumn(page: Page): Promise<void> {
   const titleStart = async (name: string) =>
     (await rectangleOf(rowOf(page, name).locator(".title"))).left;
   expect(await titleStart("Phase 128")).toBeCloseTo(await titleStart("Phase 1"), 0);
+}
+
+/** The long name is cut, and the rest of the header stands whole, the chevron beside the title. */
+async function expectHeaderAroundLongName(page: Page): Promise<void> {
+  const header = section(page).locator(".view-fold");
+  const subject = header.locator(".view-subject");
+  await expect(header).toHaveAccessibleName(new RegExp(LONG_NAME));
+  await expect(subject).toHaveAttribute("title", LONG_NAME);
+  expect(
+    await subject.evaluate((name) => name.scrollWidth - name.clientWidth),
+    "how much of the name is cut",
+  ).toBeGreaterThan(0);
+
+  const { right } = await rectangleOf(header);
+  const progress = header.locator(".view-progress");
+  expect(
+    await progress.evaluate((words) => words.scrollWidth - words.clientWidth),
+    "how much of the progress words is cut",
+  ).toBeLessThanOrEqual(0);
+  expect((await rectangleOf(progress)).right).toBeLessThanOrEqual(right);
+  const meter = await rectangleOf(header.locator(".meter"));
+  expect(meter.width).toBeCloseTo(40, 0);
+  expect(meter.right).toBeLessThanOrEqual(right);
+
+  const title = await rectangleOf(header.locator(".view-name"));
+  const chevron = await rectangleOf(section(page).locator(".view-head .icon"));
+  expect(chevron.left).toBeGreaterThanOrEqual(title.right);
+  expect(chevron.top).toBeLessThan(title.bottom);
 }
 
 /** Under everything that is written in the row, as wide as the row is. */
@@ -72,7 +106,7 @@ test("rows say when a step started, or when it finished and how long it ran", as
 }) => {
   const split = { title: "Loan history", status: "pending", splitStartedAt: minutesAgo(33.2) };
   const plan: Plan = {
-    name: NAME,
+    name: LONG_NAME,
     phases: [
       {
         title: "Card index",
@@ -101,6 +135,7 @@ test("rows say when a step started, or when it finished and how long it ran", as
         status: "completed",
         startedAt: minutesAgo(3 * 1440 + 200.4),
         completedAt: minutesAgo(3 * 1440 + 10.2),
+        commitUrl: COMMIT,
       },
       split,
     ],
@@ -108,7 +143,8 @@ test("rows say when a step started, or when it finished and how long it ran", as
   const { sid } = await sessions.add({ initiative: plan });
   await page.clock.install();
   await openSection(page, sid);
-  await foldOf(completedRow(page, "1 completed phase")).click();
+  await expect(completedRow(page).locator(".number")).toHaveText("1");
+  await completedGroup(page).click();
 
   const running = rowOf(page, "Task 2");
   await expect(rowOf(page, "Phase 1")).toContainText("started 5 h ago");
@@ -124,6 +160,10 @@ test("rows say when a step started, or when it finished and how long it ran", as
   await expect(splitting).toContainText("not started, being split into tasks");
   await expect(splitting).toContainText("split started 33 min ago");
   await expectTitlesInOneColumn(page);
+  await expectHeaderAroundLongName(page);
+  const completed = rowOf(page, "Phase 128");
+  await expect(completed.locator(".chip.ok")).toBeVisible();
+  await expect(completed.getByRole("link")).toHaveAttribute("href", COMMIT);
   const seen = await section(page)
     .getByRole("listitem")
     .evaluateAll((items) =>
@@ -168,6 +208,11 @@ test("rows say when a step started, or when it finished and how long it ran", as
 
   await useWideFont(page);
   await expectTitlesInOneColumn(page);
+  await expectHeaderAroundLongName(page);
+
+  await completedGroup(page).click();
+  await expect(completedGroup(page)).toHaveAttribute("aria-expanded", "false");
+  await expect(completed).toHaveCount(0);
 });
 
 test("a description is in the page only while its row is open, and stays open over a reload", async ({
@@ -191,6 +236,7 @@ test("a description is in the page only while its row is open, and stays open ov
             { id: 2, title: "Import", status: "pending" },
           ],
         },
+        { title: "Old ledger", status: "completed" },
       ],
     },
   });
@@ -228,6 +274,22 @@ test("a description is in the page only while its row is open, and stays open ov
   await expect(task.getByRole("paragraph")).toHaveCount(0);
   await foldOf(phase).click();
   await expect(described).toHaveCount(0);
+
+  /* What a browser may already hold: the plan's name, and each fold chosen against its default. */
+  await page.evaluate(
+    (name) =>
+      localStorage.setItem(
+        "agent-board.initiative-folds",
+        JSON.stringify([
+          [name, { section: true, completed: true, "phase/1": true }],
+        ]),
+      ),
+    NAME,
+  );
+  await page.reload();
+  await expect(phase.getByRole("paragraph")).toHaveText(ofPhase.trim());
+  await expect(completedGroup(page)).toHaveAttribute("aria-expanded", "true");
+  await expect(rowOf(page, "Phase 2")).toBeVisible();
 });
 
 const DESCRIPTION =
@@ -269,8 +331,8 @@ async function rowsBelow(page: Page, row: Locator) {
     const element = (await locator.elementHandle())!;
     const box = await element.evaluate((item: Element) => {
       const { top, bottom } = item.getBoundingClientRect();
-      /* The row of the completed phases has a title alone. */
-      const name = item.querySelector(".step-name, .title")!.textContent;
+      /* The row of the completed phases has its label alone. */
+      const name = item.querySelector(".step-name, .group-label")!.textContent;
       return { top, bottom, name };
     });
     if (box.top >= bottom - 1 && box.bottom <= height)
@@ -298,7 +360,7 @@ const CHANGES = [
       completedAt: minutesAgo(12.2),
     },
     async arrived(page: Page) {
-      await expect(completedRow(page, "2 completed phases")).toHaveCount(1);
+      await expect(completedRow(page).locator(".number")).toHaveText("2");
       await expect(rowOf(page, "Phase 10")).toHaveCount(0);
     },
   },

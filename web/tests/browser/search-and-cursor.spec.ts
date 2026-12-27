@@ -138,10 +138,11 @@ test("what is finished stands below the views, and folding the items hides none 
   });
   await page.goto(`/#${sid}`);
   const lists = page.locator("#main-items");
-  await expect(
-    lists.locator(".view-name, .group.finished h2"),
-    "one order from top to bottom",
-  ).toHaveText(["Items", "Deployments", "Done"]);
+  await expect(lists.locator(".view-name"), "one order from top to bottom").toHaveText([
+    "Items",
+    "Deployments",
+    "Finished items",
+  ]);
 
   await lists.getByRole("button", { name: /^Items/ }).click();
   await expect(rowOf(page, "loan-period")).toBeHidden();
@@ -153,16 +154,31 @@ test("with nothing open the search field comes for its key and leaves after it",
   page,
   sessions,
 }) => {
-  const { sid } = await sessions.add({ items: { "fine-table": ITEMS["fine-table"] } });
+  const { sid } = await sessions.add({
+    items: {
+      "fine-table": ITEMS["fine-table"],
+      "fines-pr": {
+        kind: "pr",
+        title: "Count the fines per day",
+        url: "https://github.com/example-library/lending-library/pull/38",
+        status: "done",
+      },
+    },
+  });
   await page.goto(`/#${sid}`);
   const search = page.locator("#q");
   await expect(page.locator("#done-toggle")).toBeVisible();
   await expect(search).toBeHidden();
+  await expect(rowOf(page, "fine-table")).toBeHidden();
+  await expect(rowOf(page, "fines-pr")).toBeHidden();
 
   await page.keyboard.press("/");
   await expect(search).toBeFocused();
   await page.keyboard.type("fine");
   await expect(rowOf(page, "fine-table")).toBeVisible();
+  await expect(rowOf(page, "fines-pr")).toBeVisible();
   await page.keyboard.press("Escape");
   await expect(search).toBeHidden();
+  await expect(rowOf(page, "fine-table"), "the history closes with the search").toBeHidden();
+  await expect(rowOf(page, "fines-pr")).toBeHidden();
 });

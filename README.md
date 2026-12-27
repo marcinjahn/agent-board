@@ -730,12 +730,18 @@ renames and nothing else changes.
 
 Below the session's header, the Decisions view has in this order:
 
-1. the open items, under "Needs you", "Pull requests, in merge order" and "Waiting on others";
-2. the unread [reports](#reports), under "For you";
-3. the [initiative section](#initiative-section) and any other block of that kind that the session
+1. the section "Items": the open items, in the groups "Needs you", "Pull requests, in merge order"
+   and "Waiting on others";
+2. the unread [reports](#reports), in the section "For you";
+3. the [initiative section](#initiative-section) and any other section of that kind that the session
    has;
-4. "Merged and closed" (finished pull requests) and "Done", each closed until you open it;
+4. the history: the sections "Closed pull requests" and "Finished items", each closed until you open
+   it;
 5. "Archive session".
+
+A section's header shows its title and, in a box, a number. That of "Items" is what needs you, amber
+when there is any. Where there is more to say, such as how far a plan has got, a second line under
+the title says it. A group inside a section has a smaller header with its label and number.
 
 The order is the same whatever waits and at every window size. Within "Needs you", the dialogs come
 first, then the items in the order the session gave them, and among equals the one that has waited
@@ -743,7 +749,7 @@ longest first. The label of an item that needs you is amber. The count of what n
 session's header beside every state.
 
 The search field is there when something is open. With nothing open, `/` still brings it when there
-is finished work or a block of the second kind to search, and so does opening a finished group.
+is finished work or a block of the second kind to search, and so does opening one of the two history sections.
 
 The Decisions view has three copy controls, which work over plain HTTP too:
 
@@ -754,7 +760,7 @@ The Decisions view has three copy controls, which work over plain HTTP too:
 - "Copy for agent" on an action copies the task, with its commands, as a prompt for any agent, which
   then marks the action done on the board.
 
-A pull request is under "Merged and closed" when it is merged, closed, done or dropped.
+A pull request is under "Closed pull requests" when it is merged, closed, done or dropped.
 
 The items that stand for [dialogs open in a session's terminal](#dialogs-on-the-board) come first
 under "Needs you", marked `•` instead of a number. While open they count like the items that need
@@ -782,7 +788,7 @@ the rest. It has two buttons:
 - "Reply…" opens a field. "Send reply" types what you wrote into the session, see [Answers from the
   page](#answers-from-the-page), and the session takes it as your next message and acts on it.
 
-A read report is a line under "Done", which opens to show its text. A session that writes a report
+A read report is a line under "Finished items", which opens to show its text. A session that writes a report
 open again makes it unread: a reply that was already sent is dropped, and one that was never sent is
 kept.
 
@@ -1002,15 +1008,17 @@ under another id), it runs the command again.
 
 #### What the section shows
 
-It stands below the open items and above the finished ones in the Decisions view, and is folded to
-one line: the label "Initiative", the initiative's name, how many phases are done, with a meter, and
-the first phase in progress with its title, its task count and what it is doing, then when its files
-last changed, for example `40 of 52 phases done`
-and `Phase 45: The Initiative Section, 5 of 12 tasks, waits for CI: running`. Further phases in
+It stands below the open items and above the history in the Decisions view, and is folded at first.
+Its header has the title "Initiative" and, in the line under it, the initiative's name, which is cut
+where it does not fit, how many phases are done and a meter. Below the header stands the first phase
+in progress with its title, its task count and what it is doing, then when its files last changed,
+for example `40 of 52 phases done` and
+`Phase 45: The Initiative Section, 5 of 12 tasks, waits for CI: running`. Further phases in
 progress are counted, and a problem with the files is named.
 
 Unfolded, it lists the phases that are not completed, in the order they will be done in, then the
-completed ones, folded into one row, the latest first. A phase and a task show their number, in a
+group "Completed phases" with their number, closed until you open it, which holds the completed
+ones, the latest first. A phase and a task show their number, in a
 small box, and their title. A phase also shows what it is doing, its task count, and its pull
 request or else its branch and a link to its commit. The pull request shows the state and checks of the session's `pr` item with the same
 address. A row also says how much of the phase's files could not be read, since when a file has been

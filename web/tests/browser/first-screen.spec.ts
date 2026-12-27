@@ -54,16 +54,17 @@ test("what is open stands above the initiative, and what is finished below it", 
   await page.goto(`/#${sid}`);
 
   const headings = page.locator(
-    "#main-items :is(.view-name, .group h3, .group.finished h2)",
+    "#main-items :is(.view-name, .view-subject, .group-label)",
   );
   await expect(headings).toHaveText([
     "Items",
     "Needs you",
     "Pull requests, in merge order",
     "Waiting on others",
+    "Initiative",
     "catalogue-migration",
-    "Merged and closed",
-    "Done",
+    "Closed pull requests",
+    "Finished items",
   ]);
   await expectBelowOneAnother(headings);
 });

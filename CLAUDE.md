@@ -231,7 +231,7 @@ them; the route for items refuses them. All share the step after a write, `board
 On the page `components/view-frame.tsx` is the frame of every custom view, and
 `components/custom-view.tsx` draws each view in it. Neither knows a view by name: what a view shows is
 decided in its module alone. The rows of a read view are no items: they have no `item`, number or
-`data-item`, and the frame shows no count, so code that walks the lists' frames and rows must not
+`data-item`, and no frame counts them, so code that walks the lists' frames and rows must not
 expect them. The items stand in the same frame (`components/items-frame.tsx`), but are the page's own
 and no registered view; their fold (`itemsFolded` of `stores/rows.ts`) is kept in memory only. So is
 the fold of one item to its title line (`folded` there, drawn by `FoldingRow` of
@@ -716,7 +716,7 @@ keeps such a board running and needs no Playwright.
   or page shortcut) and never moves the focus into it: what the program asks there may be a
   folder-trust question. Only what the user types or presses on the key row reaches it.
 - `search-field.ts` says when the search field is there: while something is open, holds text or has
-  the focus, or while a finished group is open and a search could find something.
+  the focus, or while a history section is open and a search could find something.
 - `tapped-notice.ts` says where a tap on a notification takes the reader (`landingOf()`): to its item
   if that still waits, or is a report still to be read, and is on the page, else to the top of the
   lists, and nowhere once the reader has scrolled or typed.
@@ -754,6 +754,13 @@ keeps such a board running and needs no Playwright.
   the words they add to its title (`labels()`), the rows of a view with its head first, as they are
   now or in a search (`framed()`), the mark of a view's row (`rowMark()`) and the memory of folds,
   also as several tabs share it (`mergedFolds()`).
+- Below a session's header there are three levels, a section, a group inside it and a row, each with
+  a look of its own, set by the `--section-*` and `--group-*` tokens of `styles/tokens.css`. Every
+  section's header is `SectionHeader` (`components/section-header.tsx`, its parts decided by
+  `rules/section-header.ts`) and every group's is `GroupHeader` (`components/group-header.tsx`); a
+  view module makes a group with `tools.group`, never with `tools.row`. A header's number stands in a
+  neutral box (`NumberBox`); only a number of what needs the user is the amber `Count`. The history,
+  "Closed pull requests" and "Finished items", is two sections that are each a `<details>`.
 - The view frame is `ViewFrame` of `components/view-frame.tsx`. `CustomViewPart` of
   `components/custom-view.tsx` fills it, folds through `folds.ts` and hands `draw()` its `tools`,
   which are all a module may draw with; `view-details.ts` asks for a module's `detail`.
@@ -774,8 +781,8 @@ keeps such a board running and needs no Playwright.
   `main-views` (the header, or what stands in its place) and `main-items`, which stay the same
   whether they stand under or beside one another. `main-items` has, in this order whatever waits: the
   open items ("Needs you", "Pull requests, in merge order", "Waiting on others"), the notice of the
-  start, the unread reports ("For you"), the custom views, "Merged and closed" and "Done", and
-  "Archive session".
+  start, the unread reports ("For you"), the custom views, "Closed pull requests" and "Finished
+  items", and "Archive session".
 - A new kind of row needs a stable key (the `sid` and the item's id, `itemKey()` of
   `session-follow.ts`) and a mark of all it shows (`rowMark()` takes every field of the item except
   those `list-update.ts` names as drawing nothing): a row whose change is on its way stays as it was

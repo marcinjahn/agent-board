@@ -38,7 +38,8 @@ function groupRow(count, folds) {
     foldable: true,
     defaultOpen: false,
     open: folds.open("returned", false),
-    title: count + " returned",
+    label: "Returned",
+    count: count,
   };
   row.rowMark = Views.rowMark(row);
   return row;
@@ -63,7 +64,8 @@ function model(items, detail, folds) {
       });
   }
   return {
-    title: "Reading list",
+    kind: "Reading list",
+    title: "Summer reading",
     count: current.length,
     empty: "No books on the list",
     rows: rows,
@@ -75,12 +77,7 @@ function search(row, terms) {
 }
 
 function draw(row, tools) {
-  if (!row.itemId)
-    return tools.row(
-      { foldable: true, open: row.open },
-      tools.element("span", { class: "title", text: row.title }),
-      null,
-    );
+  if (!row.itemId) return tools.group({ open: row.open }, row.label, row.count);
   var state = STATES[row.state] || { tone: "", text: row.state };
   return tools.itemRow(row.itemId, { number: row.number, gone: row.gone }, [
     tools.element(

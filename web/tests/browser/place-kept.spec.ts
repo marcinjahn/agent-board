@@ -1,4 +1,4 @@
-import type { Page } from "@playwright/test";
+import type { Locator, Page } from "@playwright/test";
 
 import { BoardReplies, changeSession } from "./board-replies";
 import {
@@ -106,17 +106,36 @@ test("at the very top of the page new rows push the others down", async ({
   expect((await scrollOf(scroller)).top).toBe(0);
 });
 
+/** Opens or folds what `button` folds: the button and what stands above it keep their places. */
+async function pressedStays(button: Locator, above: Locator) {
+  await button.scrollIntoViewIfNeeded();
+  const places = async () => [
+    (await rectangleOf(above)).top,
+    (await rectangleOf(button)).top,
+  ];
+  const before = await places();
+  const open = (await button.getAttribute("aria-expanded")) === "true";
+  await button.click();
+  await expect(button).toHaveAttribute("aria-expanded", String(!open));
+  (await places()).forEach((top, index) =>
+    expect(Math.abs(top - before[index])).toBeLessThanOrEqual(1),
+  );
+}
+
 /** A session whose plan is longer than the window, and a row in the middle of the plan. */
 async function readPlan(page: Page, sessions: TestSessions, project: string) {
   const { sid } = await sessions.add({
     items: { "fine-table": { kind: "action", title: "Fines", status: "done" } },
     initiative: {
       name: "catalogue-migration",
-      phases: Array.from({ length: 40 }, (_, index) => ({
-        title: `Shelf ${index + 1}`,
-        status: "pending",
-        description: "Members find a book by what is written on its shelf.",
-      })),
+      phases: [
+        ...Array.from({ length: 40 }, (_, index) => ({
+          title: `Shelf ${index + 1}`,
+          status: "pending",
+          description: "Members find a book by what is written on its shelf.",
+        })),
+        { title: "Old ledger", status: "completed" },
+      ],
     },
   });
   const read = page
@@ -199,6 +218,20 @@ test("the row being read stays in place while a motion runs, and nothing moves w
   const fold = read.locator("button.fold");
 
   await page.emulateMedia({ reducedMotion: "reduce" });
+  await page.goto(`/#${sid}`);
+  const initiative = page.locator('[data-view="initiative"]');
+  const header = initiative.locator(".view-fold");
+  const group = initiative.locator("button.group-head");
+  const firstHeader = page.locator("#main-items .view-head").first();
+  const lastPhase = initiative
+    .getByRole("listitem")
+    .filter({ has: page.locator(".step-number", { hasText: /^Phase 40$/ }) });
+  await pressedStays(header, firstHeader);
+  await pressedStays(group, lastPhase);
+  await pressedStays(group, lastPhase);
+  await listsScroller(page, project).evaluate((lists) => (lists.scrollTop = 0));
+  await pressedStays(header, firstHeader);
+
   await open();
   await fold.click();
   await expect(read.getByRole("paragraph")).toBeVisible();

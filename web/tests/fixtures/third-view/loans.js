@@ -1,5 +1,5 @@
 /* A made-up view module whose rows draw another item than their own, or an item without having one,
-   and which builds a field by its attributes. */
+   which builds a field by its attributes, and which has a row that is no item. */
 
 import * as Views from "../../../src/views.ts";
 
@@ -10,6 +10,11 @@ function loanRow(fields) {
 }
 
 function draw(row, tools) {
+  if (!row.shows)
+    return tools.row(
+      { foldable: false, open: false },
+      tools.element("span", { class: "title", text: row.title }),
+    );
   return tools.itemRow(
     row.shows,
     {
@@ -35,6 +40,7 @@ export default {
     rows: [
       loanRow({ key: "item/card", itemId: "loan-card", number: 7, shows: "loan-first" }),
       loanRow({ key: "summary", shows: "loan-second" }),
+      loanRow({ key: "due", title: "Due this week" }),
     ],
   }),
   draw,
