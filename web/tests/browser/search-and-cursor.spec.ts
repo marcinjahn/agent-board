@@ -33,7 +33,7 @@ const ITEMS = {
   },
 };
 
-test("the search shows the items that hold every word, also closed ones", async ({
+test("the search shows the items that hold every word, also closed ones", { tag: "@any-size" }, async ({
   page,
   sessions,
 }) => {
@@ -128,7 +128,7 @@ test("the keys move one cursor through the rows and into the search and back", a
   await expect(row("loan-period")).toBeVisible();
 });
 
-test("what is finished stands below the views, and folding the items hides none of it", async ({
+test("what is finished stands below the views, and folding the items hides none of it", { tag: "@any-size" }, async ({
   page,
   sessions,
 }) => {

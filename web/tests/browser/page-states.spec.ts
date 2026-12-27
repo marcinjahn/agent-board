@@ -14,7 +14,7 @@ async function expectNoLists(page: Page) {
   await expect(page.getByRole("searchbox")).toBeHidden();
 }
 
-test("a board that cannot be read says so in the header and lists nothing", async ({
+test("a board that cannot be read says so in the header and lists nothing", { tag: "@any-size" }, async ({
   page,
   board,
 }, testInfo) => {
@@ -36,7 +36,7 @@ test("a board that cannot be read says so in the header and lists nothing", asyn
   }
 });
 
-test("until the board is first read, the page says that it loads the sessions", async ({
+test("until the board is first read, the page says that it loads the sessions", { tag: "@any-size" }, async ({
   page,
   sessions,
 }) => {
@@ -59,7 +59,7 @@ test("until the board is first read, the page says that it loads the sessions", 
   await expect(loading).toHaveCount(0);
 });
 
-test("a board without sessions says how to start one, until a session arrives", async ({
+test("a board without sessions says how to start one, until a session arrives", { tag: "@any-size" }, async ({
   page,
   sessions,
 }) => {
@@ -83,7 +83,7 @@ test("a board without sessions says how to start one, until a session arrives", 
   await expect(heading).toHaveCount(0);
 });
 
-test("a board whose sessions have all ended says so, until an open session arrives", async ({
+test("a board whose sessions have all ended says so, until an open session arrives", { tag: "@any-size" }, async ({
   page,
   sessions,
 }) => {

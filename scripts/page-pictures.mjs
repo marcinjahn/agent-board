@@ -70,6 +70,23 @@ const action = {
   order: 2,
 };
 
+const report = {
+  kind: "report",
+  title: "What the renewal form will ask of a member",
+  body: [
+    "The form asks for the **member number** and nothing else; the loans come with it.",
+    "",
+    "- A book that another member has reserved is not offered for renewal.",
+    "- A loan can be renewed twice.",
+    "",
+    "| Loan | Renewable until |",
+    "| --- | --- |",
+    "| Books | the due date |",
+    "| Films | two days before it |",
+  ].join("\n"),
+  order: 8,
+};
+
 const LOAN_ITEMS = {
   "loan-period": decision,
   "shelf-codes": action,
@@ -429,7 +446,7 @@ const BOARDS = {
         minutes: 2,
         description: "Writing the renewal form",
       },
-      items: { "loan-period": decision },
+      items: { "loan-period": decision, "renewal-notes": report },
     },
   },
   none: {},

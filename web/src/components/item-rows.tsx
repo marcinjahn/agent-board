@@ -224,7 +224,7 @@ export function GivenAnswer({ of, entry }: { of: ItemRef; entry: StoredEntry }) 
         <AnswerButton of={of} item={item} />
         <ChangeAnswerButton of={of} />
         {delivery.sendAgain && <SendAgainButton of={of} busy={writing} />}
-        {close && <CloseButton of={of} busy={writing} />}
+        {close && <CloseButton of={of} busy={writing} item={item} />}
         <IdButton of={of} item={item} />
         <RefusalLine beside text={refusal.beside} />
       </div>
@@ -264,7 +264,7 @@ function AnswerControls({ of, entry }: { of: ItemRef; entry: StoredEntry }) {
       />
       {close ? (
         <div class="row">
-          <CloseButton of={of} busy={writing} />
+          <CloseButton of={of} busy={writing} item={item} />
           <IdButton of={of} item={item} />
           <RefusalLine beside text={refusal.beside} />
         </div>

@@ -30,7 +30,7 @@ async function scriptDelivery(page: Page, item: string) {
   return (next: string) => (state = next);
 }
 
-test("a chosen option is saved, and its row says how far its delivery got", async ({
+test("a chosen option is saved, and its row says how far its delivery got", { tag: "@any-size" }, async ({
   page,
   board,
   sessions,
@@ -77,7 +77,7 @@ test("a chosen option is saved, and its row says how far its delivery got", asyn
   await expect(again).toHaveCount(0);
 });
 
-test("an answer in the user's own words is saved, and is decided once the session closes it", async ({
+test("an answer in the user's own words is saved, and is decided once the session closes it", { tag: "@any-size" }, async ({
   page,
   board,
   sessions,
@@ -104,7 +104,7 @@ test("an answer in the user's own words is saved, and is decided once the sessio
   await expect(row).toContainText("Decided: Five weeks");
 });
 
-test("a typed answer stays through polls until it is saved", async ({
+test("a typed answer stays through polls until it is saved", { tag: "@any-size" }, async ({
   page,
   board,
   sessions,

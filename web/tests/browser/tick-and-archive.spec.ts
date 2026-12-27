@@ -2,7 +2,7 @@ import { listsScroller, poll, rowOf, shelves } from "./decisions-view";
 import { scrollOf } from "./support/geometry";
 import { expect, test } from "./support/test";
 
-test("an action is ticked, and a tick the session takes back goes also while an answer is typed", async ({
+test("an action is ticked, and a tick the session takes back goes also while an answer is typed", { tag: "@any-size" }, async ({
   page,
   board,
   sessions,

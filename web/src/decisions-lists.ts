@@ -15,7 +15,7 @@ import { searchField } from "./rules/search-field.ts";
 import type { SearchField } from "./rules/search-field.ts";
 import * as SessionFollow from "./rules/session-follow.ts";
 import { found, matches } from "./search.ts";
-import { controlState, isEnded } from "./sessions.ts";
+import { controlState, isEnded, reportsToRead } from "./sessions.ts";
 import type { ListedSession } from "./sessions.ts";
 import * as BoardStore from "./stores/board.ts";
 import * as RowStore from "./stores/rows.ts";
@@ -318,7 +318,10 @@ function readItems(
   );
 
   let empty: string | null = null;
-  if (!typed && !queueCount && !mirrored.length) empty = "Nothing needs you right now.";
+  if (!typed && !queueCount && !mirrored.length)
+    empty = reportsToRead(session).length
+      ? "No decision or action needs you, but there is something to read under “For you”."
+      : "Nothing needs you right now.";
   if (typed && !groups.length && !reports.length && !finished.length)
     empty = "No items match “" + typed + "”.";
   const open = !RowStore.itemsFolded.value || !!typed;

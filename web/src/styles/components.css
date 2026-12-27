@@ -2981,11 +2981,9 @@
     line-clamp: 2;
   }
 
-  /* One line high. The number of reports is the last to get room: where it does not fit beside the
-     state it wraps out of sight. */
+  /* One line high. The number of reports is always whole: the state gives way to it. */
   .bar-state {
     display: flex;
-    flex-wrap: wrap;
     column-gap: var(--space-2);
     height: 14px;
     overflow: hidden;
@@ -3003,6 +3001,7 @@
   }
 
   .bar-read {
+    flex: none;
     white-space: nowrap;
   }
 

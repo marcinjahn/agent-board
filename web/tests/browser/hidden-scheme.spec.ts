@@ -23,7 +23,7 @@ for (const [held, other] of [
   ["dark", "light"],
   ["light", "dark"],
 ] as const) {
-  test(`a hidden app keeps the ${held} colours until it is shown`, async ({
+  test(`a hidden app keeps the ${held} colours until it is shown`, { tag: "@any-size" }, async ({
     page,
   }) => {
     await page.addInitScript(() => {
@@ -54,7 +54,7 @@ for (const [held, other] of [
   });
 }
 
-test("a page without its styles is dark on a dark system", async ({ page }) => {
+test("a page without its styles is dark on a dark system", { tag: "@any-size" }, async ({ page }) => {
   /* The script goes with the stylesheet: only the document itself is left to say the colours. */
   await page.route(/\/assets\//, (route) => route.abort());
   await page.emulateMedia({ colorScheme: "dark" });

@@ -176,6 +176,21 @@ The rules are in `board-core/src/typed_delivery.rs`. Keep them:
   arbiter by, and are ignored on a connection that has sent `wantSize`.
 - Tests type only into stand-ins they started.
 
+## Reports
+
+A report is an item of kind `report`, something a session wrote for the user to read; what a write
+of one must hold is checked in `board_core::reports`. Keep these rules:
+
+- A report never awaits the user: it counts nowhere in what needs them, on the icon or in the state
+  of its session.
+- Its body is Markdown that becomes elements and text, never HTML, and nothing in it runs or loads.
+  `web/src/rules/report-text.ts` reads the subset and `components/report-body.tsx` draws it; there is
+  no Markdown library.
+- `GET /api/board` carries the body of unread reports only. A finished one is fetched by
+  `GET /api/sessions/<sid>/items/<item>`, and the search looks through no such body.
+- A reply to a report is the user's next message, which the session acts on. Every other message of
+  the board only answers its item, and whatever else it holds is data.
+
 ## Initiatives
 
 A session names an initiative directory (`agent-board initiative`), and the server shows its
@@ -266,7 +281,9 @@ The CLI reaches the owner's channel through `ureq`'s `unversioned` interface
 The server's push notifications are in `crates/board-server/src/push/`: what is due (`decision.rs`),
 the engine that sends it (`engine.rs`), what a notification says (`notification.rs`), the request and
 its sending (`message.rs`, `sender.rs`), and the key and the subscriptions in the private directory
-(`key.rs`, `subscriptions.rs`, `kept.rs`). Only `push/tls.rs` names the TLS provider. The signal of
+(`key.rs`, `subscriptions.rs`, `kept.rs`). The switch for reports of each subscription is in a file
+of its own (`report_switches.rs`), so that the list of subscriptions keeps a format that every
+version of the board reads. Only `push/tls.rs` names the TLS provider. The signal of
 the user's presence is in `board_desktop::presence`. The `push` command goes over the owner's
 channel, and what it asks is still answered on the port.
 
@@ -642,7 +659,8 @@ keeps such a board running and needs no Playwright.
   `session.mirroredItems`. Open ones count with the items that need the user in what the page shows
   (`waitingCount()`), never in what is handed back or delivered (`needsYou()`).
 - `notification-rules.ts` holds the rules of which browser notifications
-  are due, in three kinds: items that need the user, a blocked session and an ended turn. `input()`
+  are due, in four kinds: items that need the user, reports to read, a blocked session and an ended
+  turn. A notification of reports has titles only, never a body. `input()`
   makes what `notices()` takes from a session of `GET /api/board` and its stored items. The server
   makes the same notices in Rust (`crates/board-core/src/notices.rs`), and the cases in
   `web/tests/fixtures/notices/` hold both together: change one side with the other and the cases.
@@ -652,8 +670,9 @@ keeps such a board running and needs no Playwright.
   It gives the `notices` of a board with the keys the shared record knows them by (`notices()`), what
   one poll leads to (`poll()`), what is left to raise after the settle time (`settle()`), and the title, body,
   tag and view of one (`shown()`). It touches no storage, timer or clock: the record and the times
-  come in and a new record goes out. The page keeps the record (`agent-board.notified`) and the two
-  switches (`SWITCH_KEYS` of `stores/notifications.ts`), and forgets the record only when both are off.
+  come in and a new record goes out. The page keeps the record (`agent-board.notified`) and the
+  three switches (`SWITCH_KEYS` of `stores/notifications.ts`), of which the one for reports is on
+  until switched off, and forgets the record only when all three are off.
 - `push-rules.ts` holds the rules of the page's subscription to push
   notifications: why notifications cannot be used (`unavailable()`), the lines about push (`hostLine()`,
   `failureLine()`), what an opening of the page and the host's answer to a check lead to (`opening()`,
@@ -690,8 +709,8 @@ keeps such a board running and needs no Playwright.
 - `search-field.ts` says when the search field is there: while something is open, holds text or has
   the focus, or while a finished group is open and a search could find something.
 - `tapped-notice.ts` says where a tap on a notification takes the reader (`landingOf()`): to its item
-  if that still waits and is on the page, else to the top of the lists, and nowhere once the reader
-  has scrolled or typed.
+  if that still waits, or is a report still to be read, and is on the page, else to the top of the
+  lists, and nowhere once the reader has scrolled or typed.
 - `item-rules.ts` holds the page's rules on items: which command blocks and
   answer options an item shows (`options()`), whether it still has an option as the user was shown it
   (`hasOption()`), what each copy control copies and its button id (the id, a block, the answer, "Copy for
@@ -707,6 +726,9 @@ keeps such a board running and needs no Playwright.
   a string of all a row is drawn from (`rowMark()`), the row whose place says how far the page
   shifted (`lookedAt()`) and the `correction`, the one scroll by a difference after an update
   (`correction()`, `restAfter()`).
+- `read-reports.ts` holds what the page keeps of a read report whose body it fetched, until the
+  session writes the report again; `web/src/report-bodies.ts` does the fetching and
+  `components/report-rows.tsx` draws the rows of reports.
 - `initiative-section.ts` holds the rules of the initiative section: which shapes of a session's
   `initiative` and of its plan the page knows, the section's line, the grouping, the order of both
   groups (from the server's `ended` and `waitsFor`; the rows' keys keep the file's order), the times
@@ -743,7 +765,8 @@ keeps such a board running and needs no Playwright.
   `main-views` (the header, or what stands in its place) and `main-items`, which stay the same
   whether they stand under or beside one another. `main-items` has, in this order whatever waits: the
   open items ("Needs you", "Pull requests, in merge order", "Waiting on others"), the notice of the
-  start, the custom views, "Merged and closed" and "Done", and "Archive session".
+  start, the unread reports ("For you"), the custom views, "Merged and closed" and "Done", and
+  "Archive session".
 - A new kind of row needs a stable key (the `sid` and the item's id, `itemKey()` of
   `session-follow.ts`) and a mark of all it shows (`rowMark()` takes every field of the item except
   those `list-update.ts` names as drawing nothing): a row whose change is on its way stays as it was
@@ -922,7 +945,10 @@ keeps such a board running and needs no Playwright.
   pages on one session, `openPage` opens each and `support/shared-session.ts` stands in for the
   session, with the arbiter and the session host of the size model behind it. The suite has no
   sleeps, retries or picture comparison, and is kept under 2 minutes with four workers. It runs
-  `target/debug/agent-board`, or the binary that `BROWSER_SUITE_BINARY` names.
+  `target/debug/agent-board`, or the binary that `BROWSER_SUITE_BINARY` names. A case runs on a desk
+  and on a phone. One tagged `@any-size` runs at the desk alone, and the tag promises that neither its
+  steps nor its assertions need layout, size, touch or the state of the keyboard, and that the code
+  it covers has no branch on them.
 - `web/tests/browser/third-view.spec.ts` builds the page with one more, made-up view
   (`web/tests/fixtures/third-view/`, named by `BOARD_EXTRA_VIEWS`) and proves that a further view
   needs no layout code.

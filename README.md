@@ -1,8 +1,9 @@
 # agent-board
 
 agent-board is a live page that shows what you owe each Claude Code session: pull requests to
-merge, decisions to make, things only you can do. One local server holds the boards of all sessions,
-and agents read and write them through the `agent-board` command.
+merge, decisions to make, things only you can do. It also shows what a session wrote to you to read,
+its [reports](#reports). One local server holds the boards of all sessions, and agents read and write
+them through the `agent-board` command.
 This repository holds the server and the tools that build and install it.
 
 ## Repository layout
@@ -38,6 +39,9 @@ This repository holds the server and the tools that build and install it.
       once its session registers, or report that it ended or was forgotten).
     - `item-rules.ts`: items (which command blocks an item shows, what its copy controls copy, what
       a search looks through, and which pull requests are finished).
+    - `report-text.ts`: the subset of Markdown a report is written in.
+    - `read-reports.ts`: the bodies of reports that were read, which the page fetches when one is
+      opened.
     - `search-field.ts`: when the search field over the items is there.
     - `tapped-notice.ts`: where a tap on a notification takes the reader.
     - `session-state.ts`: which state a session is in and what its tab, its header and the phone's
@@ -239,7 +243,7 @@ and shells first.
 - `AGENT_BOARD_AWAY_AFTER_SECONDS`: after how many seconds without input you count as away, for push
   notifications: a whole number from 1 to 86400, 120 by default.
 - `AGENT_BOARD_PRIVATE_DIR`: the absolute path of the private directory, with the push key, the
-  subscriptions and the list of paired devices, `~/.local/state/agent-board` by default. A server
+  subscriptions, their switches for reports and the list of paired devices, `~/.local/state/agent-board` by default. A server
   with its own `AGENT_BOARD_STATE` needs its own `AGENT_BOARD_PRIVATE_DIR` for push notifications
   and pairing; without it push notifications stay off, and the routes of paired devices answer 409
   naming the variable.
@@ -526,7 +530,7 @@ name.
 
 ### Browser notifications
 
-The board page can raise a browser notification about a live session that is not archived, for three
+The board page can raise a browser notification about a live session that is not archived, for four
 things:
 
 - an item starts needing you: an open action or decision that is not handed back;
@@ -535,19 +539,23 @@ things:
   tool it is about, or "Blocked in the terminal" when the board does not know what it asks. A click
   opens the session's Control view when it has one;
 - a turn ends: "Its turn ended", or "Its turn stopped on an error". Not for a turn you interrupted or
-  a session that has just started.
+  a session that has just started;
+- a session writes a [report](#reports): the session and the report's title, or how many reports
+  there are to read, never a report's text.
 
-The last two need the [hook set](#what-a-launched-session-reports). There are two switches at the
-foot of the sessions list, both off until you turn them on: "Browser notifications" for items and
-blocked sessions, and "When a turn ends" for ended turns. Where a bar stands at the top of the page
+Blocked sessions and ended turns need the [hook set](#what-a-launched-session-reports). There are
+three switches at the foot of the sessions list: "Browser notifications" for items and blocked
+sessions and "When a turn ends" for ended turns, both off until you turn them on, and "Reports to
+read", which is on until you turn it off, also on a device that already had notifications. It raises
+nothing until the browser has given its permission. Where a bar stands at the top of the page
 (see [On a desk and on a phone](#on-a-desk-and-on-a-phone)), they are at the foot of the page. The
 browser asks for permission when a switch needs it. The choices are remembered in that browser. Switching off stops them without changing the
 browser's permission. Where [push notifications](#push-notifications) can reach the device, the same
 switches subscribe it to them.
 
-- What was already so when the page loads does not notify. Each item notifies once, and again if it
-  is done and later opened again. Several items of one session arriving together give one
-  notification with their number.
+- What was already so when the page loads does not notify. Each item and report notifies once, and
+  again if it is done and later opened again. Several items, or several reports, of one session
+  arriving together give one notification with their number.
 - Nothing is notified while a board tab is visible, in any window. With several board tabs open,
   each thing notifies once. Clicking a notification brings up the board [where it
   points](#what-a-tap-on-a-notification-opens). There is no sound.
@@ -588,14 +596,15 @@ Tailscale; opening the board from it needs it.
 - **Android:** open the https address in Chrome and press "Turn on" at the foot of the page. This has
   not been tried on a real Android phone yet.
 
-Either of the two switches subscribes the device, and each chooses [what it is told
-of](#when-one-is-sent). A switch that already reads on has not subscribed it: turn it off and on.
+Any of the three switches subscribes the device, and each chooses [what it is told
+of](#when-one-is-sent). A switch that already reads on, as "Reports to read" does from the start, has
+not subscribed it: turn it off and on.
 
 To try it, run `agent-board push test` on the PC. The text of the test notification ends with "(shown
 by the app)" when the board's service worker showed it, and has no such words when the phone's system
 did. An old notification stays until you clear it, and there is no number on the icon.
 
-To switch it off, press "Turn off" at both switches, or run `agent-board push remove <id>` on the PC.
+To switch it off, press "Turn off" at all three switches, or run `agent-board push remove <id>` on the PC.
 A device with a switch still on undoes `remove` when it next opens the board, by subscribing again.
 
 Below the switches the page can show one of two lines:
@@ -613,6 +622,7 @@ Below the switches the page can show one of two lines:
   a moment. Of several items it goes to the one that has waited longest. An item that no longer waits
   for you leaves you at the top of the lists instead, as does one that your search hides. If you
   have scrolled, touched, clicked or typed since the tap, the page is not scrolled.
+- One about reports goes to its report as one about items goes to its item.
 - One about a blocked session opens its Control view, where it has one.
 - One about an ended turn opens the session in the view you last used there.
 
@@ -622,8 +632,9 @@ A click on a [browser notification](#browser-notifications) does the same.
 
 - A device is told of what [browser notifications](#browser-notifications) tell of, in live sessions
   that are not archived: items that need you and blocked sessions, unless that switch of its
-  subscription is off, and ended turns, only when that switch is on. Blocked sessions and ended turns
-  need the hook set.
+  subscription is off, ended turns, only when that switch is on, and reports, unless that switch is
+  off. Blocked sessions and ended turns need the hook set. A report's notification has the session
+  and the report's title, never its text.
 - Only while you are away: nobody gave the PC keyboard or mouse input for 120 s
   (`AGENT_BOARD_AWAY_AFTER_SECONDS`), as the compositor's idle signal tells it. **A locked screen
   alone does not count as away.** With no signal from the compositor you count as away, and every
@@ -657,7 +668,8 @@ push service, Apple's or Google's. That service gets:
   public internet address.
 
 Inside the encryption are the text shown (for a session its title and what waits, such as an item's
-title, a dialog's question, or the tool and description of a permission prompt), the board's https
+title or a report's title, a dialog's question, or the tool and description of a permission prompt),
+the board's https
 address, and for a session its id, the id of the item to open at, the view to open and a tag that
 names it. No contact address is
 sent, there is no relay and no account, and nothing goes to GitHub.
@@ -719,10 +731,11 @@ renames and nothing else changes.
 Below the session's header, the Decisions view has in this order:
 
 1. the open items, under "Needs you", "Pull requests, in merge order" and "Waiting on others";
-2. the [initiative section](#initiative-section) and any other block of that kind that the session
+2. the unread [reports](#reports), under "For you";
+3. the [initiative section](#initiative-section) and any other block of that kind that the session
    has;
-3. "Merged and closed" (finished pull requests) and "Done", each closed until you open it;
-4. "Archive session".
+4. "Merged and closed" (finished pull requests) and "Done", each closed until you open it;
+5. "Archive session".
 
 The order is the same whatever waits and at every window size. Within "Needs you", the dialogs come
 first, then the items in the order the session gave them, and among equals the one that has waited
@@ -734,7 +747,7 @@ is finished work or a block of the second kind to search, and so does opening a 
 
 The Decisions view has three copy controls, which work over plain HTTP too:
 
-- An item's id, shown with a copy glyph on every item, copies the bare id, to name the item to its
+- An item's id, shown with a copy glyph on every item and report, copies the bare id, to name the item to its
   session.
 - "Copy" on a command block (a command the session wants you to run, on an open item) copies that
   block's text exactly.
@@ -754,6 +767,43 @@ An item of the page's lists folds to its title line with the button at the end o
 "Items" heading folds the open items. A search opens what is folded without changing it. The
 folding lasts until the page is loaded again.
 
+#### Reports
+
+A report is an item of kind `report`: something a session wrote for you to read, such as an answer to
+what you typed, the result of work you asked for or what it decided without asking. It has a title of
+one line, a body of at most 8,000 characters in Markdown and, if it is a warning, the tone
+`warning`. A question is a decision, never a report. A report never waits for you: it is not counted
+in "needs you", on the icon or in the state of its session.
+
+An unread report stands under "For you" with the first six lines of its text, and "Show all" shows
+the rest. It has two buttons:
+
+- "Got it" marks it read. Nothing is typed into the session.
+- "Reply…" opens a field. "Send reply" types what you wrote into the session, see [Answers from the
+  page](#answers-from-the-page), and the session takes it as your next message and acts on it.
+
+A read report is a line under "Done", which opens to show its text. A session that writes a report
+open again makes it unread: a reply that was already sent is dropped, and one that was never sent is
+kept.
+
+How many reports there are to read is shown as "N to read" on the session's tab, in its header and on
+the phone's bar, and nowhere when there are none.
+
+The text is drawn from a subset of Markdown: headings, bold, italic, inline and fenced code, bulleted
+and numbered lists, tables of at most 20 columns and `https` links, whose address stands beside their
+words. Everything else, HTML and images among it, shows as the text it is, so nothing in a report
+runs or loads.
+
+The board's poll carries the text of the unread reports only. The page asks for a read one with
+`GET /api/sessions/<sid>/items/<id>`, which is meant for a paired device or you and not for a session,
+though like the poll it is not yet refused to anyone who can reach the board.
+
+Known limits:
+
+- A search looks through the text of unread reports, but finds read ones by their title and the
+  other fields of their line, not by their text.
+- Markdown outside the subset above is not rendered.
+
 ### Answers from the page
 
 In a session with the hook set (see [What a launched session
@@ -771,18 +821,24 @@ note, confirms nothing.
 A deploy request is typed into a deploy hub in the same way, and its row stays open until the hub
 takes it up.
 
+A reply to a [report](#reports) is typed the same way, and the report is read once the message
+reaches Claude Code. Unlike every other message of the board, which only answers its item and is
+data beyond that, a reply to a report is your next message to the session, which acts on it.
+
 The messages name their item by the id that `agent-board item <id>` takes. An item without a title
 shows its id as the title too:
 
 ```text
 Board: my answer to "<title>" (item <id>): <answer> [[board:...]]
+Board: my reply to "<title>" (item <id>): <text> [[board:...]]
 Board: I have done "<title>" (item <id>). [[board:...]]
 Board: an agent marked "<title>" (item <id>) as done. [[board:...]]
 Board: an agent marked "<title>" (item <id>) as done: <note> [[board:...]]
 Board: deploy requested: <PR URL> (deployment <id>) [[board:...]]
 ```
 
-The item shows how far your answer got, with "Copy answer" to copy it:
+The item shows how far your answer got, with "Copy answer" to copy it, or "Copy reply" on a
+report:
 
 | Shown                | Meaning                                                                               |
 |----------------------|---------------------------------------------------------------------------------------|
@@ -1282,7 +1338,8 @@ page shows the session as "Finished", with the line.
 The launcher tells the session all this in the start note, which a hook of the hook set adds to its
 context. The hook runs at every start, resume, `/clear` and compaction. On a resume Claude Code adds
 the note only if the conversation does not already hold the same text. The text is the same for every
-session: it holds no session id. It also has the session ask its decisions in plain text (an open
+session: it holds no session id. It has the session record as a [report](#reports) what you are to
+read, and act on your reply to one. It also has the session ask its decisions in plain text (an open
 question dialog would take a typed answer as its own), put the commands you must run on the item, and
 never put secrets on the board. Only the main session writes to the board; a subagent does so only
 for a row a skill hands it. You see nothing of the note in the terminal.
@@ -1322,8 +1379,9 @@ nothing, and that items reach the right board after `/clear` and after `/compact
 run each, on sonnet only: that is not enough to rely on. The sessions rarely ran `--help`, so a field
 the note does not name was mostly left out.
 
-The note costs 528 input tokens at every start, measured in one run on each of the two models. A
-resume of a conversation that already holds the note adds none.
+The note is 1,912 characters long with the command on the `PATH`. It cost 528 input tokens at every
+start, measured in one run on each of the two models before the note told of reports; the present
+text has not been measured. A resume of a conversation that already holds the note adds none.
 
 ### What a launched session reports
 
@@ -2567,6 +2625,7 @@ something is written there.
 | Settings and the unit | `~/.config/agent-board/`, `~/.config/systemd/user/`                                                                      | One file each.                                                                                                          | No.                                                  |
 | Push key              | `<private>/push-key.json`                                                                                                | One file, made on first use and never replaced.                                                                         | No.                                                  |
 | Push subscriptions    | `<private>/push-subscriptions.json`                                                                                      | At most 8; see [Push notifications](#push-notifications).                                                               | No.                                                  |
+| Switches for reports  | `<private>/report-notifications.json`                                                                                    | At most one entry a subscription.                                                                                       | No.                                                  |
 | Paired devices        | `<private>/paired-devices.json`                                                                                          | One entry a device, until `devices revoke`.                                                                             | No.                                                  |
 | Owner's channel       | `<runtime>/owner-<port>.channel`                                                                                         | One a port; the next start replaces a left one.                                                                         | No.                                                  |
 | Recordings            | the directory given to `launch --record`                                                                                 | Nothing.                                                                                                                | No.                                                  |
@@ -2908,9 +2967,9 @@ header at all and the origin `null` are refused. This keeps web pages out; like 
 checks, it does not stop a program that sends any `Origin` it likes.
 
 Typed delivery is recorded in the event log too, as `typed_sent`, `typed_failed`, `sent_again`,
-`closed_by_user` and `confirmed` (with `seen` set to `typed`, or to `null` when a write ended an
-input that was never typed), each with the session, the item and the number of the input, never the
-message.
+`closed_by_user`, `report_read` (you pressed "Got it" on a report) and `confirmed` (with `seen` set
+to `typed`, or to `null` when a write ended an input that was never typed), each with the session,
+the item and the number of the input, never the message.
 
 Messages and key input from the Control view are recorded in `events.jsonl` in the state directory
 (the log moves to `events.jsonl.1` when it grows past 4 MiB). A `message` event holds the

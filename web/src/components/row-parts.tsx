@@ -329,7 +329,7 @@ export function AnswerButton({ of, item }: { of: ItemRef; item: Item }) {
       of={of}
       control={ItemRules.answerControl(item)}
       now={ItemRules.answerControl}
-      failure="The answer could not be copied to the clipboard."
+      failure={`The ${ItemRules.givenNoun(item)} could not be copied to the clipboard.`}
       class="btn quiet"
     />
   );
@@ -378,14 +378,14 @@ export function SendAgainButton({ of, busy }: ChangeButton) {
   );
 }
 
-export function CloseButton({ of, busy }: ChangeButton) {
+export function CloseButton({ of, busy, item }: ChangeButton & { item: Item }) {
   return (
     <button
       class="btn quiet"
       type="button"
       id={"cls-" + of.id}
       disabled={busy}
-      aria-label="Close without answering"
+      aria-label={ItemRules.closeName(item)}
       onClick={() => closeDecision(of)}
     >
       Close

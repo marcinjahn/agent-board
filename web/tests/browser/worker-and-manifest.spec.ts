@@ -1,6 +1,6 @@
 import { expect, test } from "./support/test";
 
-test("the service worker and the manifest load from their fixed addresses", async ({
+test("the service worker and the manifest load from their fixed addresses", { tag: "@any-size" }, async ({
   page,
   request,
 }) => {
@@ -26,7 +26,7 @@ test("the service worker and the manifest load from their fixed addresses", asyn
   }
 });
 
-test("the page registers the service worker for everything below its root", async ({
+test("the page registers the service worker for everything below its root", { tag: "@any-size" }, async ({
   page,
   context,
   board,

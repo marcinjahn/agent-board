@@ -16,7 +16,7 @@ const DEVICE_KEY = "agent-board.push-device";
 
 const FAILURE = "This device is notified only while the board is open here: ";
 
-type Switches = { needsYou: boolean; turnEnded: boolean };
+type Switches = { needsYou: boolean; turnEnded: boolean; reports: boolean };
 type HostAnswer = Record<string, unknown>;
 
 const HOST_WITH_PUSH = {
@@ -24,6 +24,12 @@ const HOST_WITH_PUSH = {
   maySubscribe: true,
   publicKey: PUBLIC_KEY,
 };
+
+const switchesOf = ({ needsYou, turnEnded, reports }: Switches): Switches => ({
+  needsYou,
+  turnEnded,
+  reports,
+});
 
 /**
  * Answers for the host's `api/push`: `host` is what it says of itself, and a subscription sent to
@@ -41,13 +47,12 @@ async function standInHost(page: Page, host: () => HostAnswer) {
     const body = request.postDataJSON();
     posted.push([path, body]);
     if (path === "/subscriptions") {
-      held = { needsYou: body.needsYou, turnEnded: body.turnEnded };
+      held = switchesOf(body);
       return route.fulfill({ json: { id: "made-up-id" } });
     }
     if (path === "/subscriptions/check") {
       if (!held) return route.fulfill({ json: { held: false } });
-      if ("needsYou" in body)
-        held = { needsYou: body.needsYou, turnEnded: body.turnEnded };
+      if ("needsYou" in body) held = switchesOf(body);
       return route.fulfill({
         json: { held: true, id: "made-up-id", ...held },
       });
@@ -205,7 +210,7 @@ const boardRequest = (page: Page, query: string) =>
     return url.pathname === "/api/board" && url.search === query;
   });
 
-test("the switches subscribe this browser, keep the subscription over a reload and end it", async ({
+test("the switches subscribe this browser, keep the subscription over a reload and end it", { tag: "@any-size" }, async ({
   page,
 }) => {
   await standInPermission(page);
@@ -216,17 +221,19 @@ test("the switches subscribe this browser, keep the subscription over a reload a
   await expect(lines(page)).toHaveText([
     "Browser notifications are off.",
     "When a turn ends: off.",
+    "Reports to read: off.",
   ]);
-  await expect(buttons(page)).toHaveText(["Turn on", "Turn on"]);
+  await expect(buttons(page)).toHaveText(["Turn on", "Turn on", "Turn on"]);
 
   await button(page, "Turn on browser notifications").click();
 
   await expect(lines(page)).toHaveText([
     "Browser notifications are on.",
     "When a turn ends: off.",
+    "Reports to read: on.",
   ]);
   await expect(button(page, "Turn off browser notifications")).toBeEnabled();
-  const first = { needsYou: true, turnEnded: false };
+  const first = { needsYou: true, turnEnded: false, reports: true };
   expect(posted()).toEqual([
     ["/subscriptions/check", { endpoint: ENDPOINT, ...first }],
     ["/subscriptions", { endpoint: ENDPOINT, keys: KEYS, ...first }],
@@ -243,16 +250,24 @@ test("the switches subscribe this browser, keep the subscription over a reload a
   await expect(lines(page)).toHaveText([
     "Browser notifications are on.",
     "When a turn ends: on.",
+    "Reports to read: on.",
   ]);
-  await expect(buttons(page)).toHaveText(["Turn off", "Turn off"]);
+  await expect(buttons(page)).toHaveText(["Turn off", "Turn off", "Turn off"]);
   await expect(
     button(page, "Turn off notifications when a turn ends"),
   ).toBeEnabled();
+  const all = { needsYou: true, turnEnded: true, reports: true };
   expect(posted()).toEqual([
-    [
-      "/subscriptions/check",
-      { endpoint: ENDPOINT, needsYou: true, turnEnded: true },
-    ],
+    ["/subscriptions/check", { endpoint: ENDPOINT, ...all }],
+  ]);
+
+  await button(page, "Turn off notifications of reports to read").click();
+
+  await expect(
+    button(page, "Turn on notifications of reports to read"),
+  ).toBeEnabled();
+  expect(posted()).toEqual([
+    ["/subscriptions/check", { endpoint: ENDPOINT, ...all, reports: false }],
   ]);
 
   const seen = boardRequest(page, "?visibleTo=made-up-id");
@@ -262,36 +277,56 @@ test("the switches subscribe this browser, keep the subscription over a reload a
   await expect(lines(page)).toHaveText([
     "Browser notifications are on.",
     "When a turn ends: on.",
+    "Reports to read: off.",
   ]);
   await expect
     .poll(posted, { message: "the opening compares, and sends nothing again" })
     .toEqual([["/subscriptions/check", { endpoint: ENDPOINT }]]);
 
+  await button(page, "Turn on notifications of reports to read").click();
+
+  await expect(
+    button(page, "Turn off notifications of reports to read"),
+  ).toBeEnabled();
+  expect(posted()).toEqual([
+    ["/subscriptions/check", { endpoint: ENDPOINT, ...all }],
+  ]);
+
   await button(page, "Turn off browser notifications").click();
 
   await expect(button(page, "Turn on browser notifications")).toBeEnabled();
   expect(posted()).toEqual([
-    [
-      "/subscriptions/check",
-      { endpoint: ENDPOINT, needsYou: false, turnEnded: true },
-    ],
+    ["/subscriptions/check", { endpoint: ENDPOINT, ...all, needsYou: false }],
   ]);
 
-  const unseen = boardRequest(page, "");
   await button(page, "Turn off notifications when a turn ends").click();
 
   await expect(
     button(page, "Turn on notifications when a turn ends"),
   ).toBeEnabled();
+  expect(posted()).toEqual([
+    [
+      "/subscriptions/check",
+      { endpoint: ENDPOINT, needsYou: false, turnEnded: false, reports: true },
+    ],
+  ]);
+
+  const unseen = boardRequest(page, "");
+  await button(page, "Turn off notifications of reports to read").click();
+
+  await expect(
+    button(page, "Turn on notifications of reports to read"),
+  ).toBeEnabled();
   await expect(lines(page)).toHaveText([
     "Browser notifications are off.",
     "When a turn ends: off.",
+    "Reports to read: off.",
   ]);
   expect(posted()).toEqual([["/subscriptions/forget", { endpoint: ENDPOINT }]]);
   await unseen;
 });
 
-test("without a host that takes a subscription the switches work and nothing is sent", async ({
+test("without a host that takes a subscription the switches work and nothing is sent", { tag: "@any-size" }, async ({
   page,
 }) => {
   await standInPermission(page);
@@ -315,6 +350,7 @@ test("without a host that takes a subscription the switches work and nothing is 
   await expect(lines(page)).toHaveText([
     "Browser notifications are on.",
     "When a turn ends: off.",
+    "Reports to read: on.",
   ]);
   await expect(pushOff).toBeVisible();
 
@@ -332,16 +368,17 @@ test("without a host that takes a subscription the switches work and nothing is 
   await expect(lines(page)).toHaveText([
     "Browser notifications are on.",
     "When a turn ends: on.",
+    "Reports to read: on.",
   ]);
   await expect(
     button(page, "Turn off notifications when a turn ends"),
   ).toBeEnabled();
-  /* Only the two switches: the caller is told of no reason. */
-  await expect(control(page).locator("> div")).toHaveCount(2);
+  /* Only the three switches: the caller is told of no reason. */
+  await expect(control(page).locator("> div")).toHaveCount(3);
   expect(posted()).toEqual([]);
 });
 
-test("a refused subscription is said when the buttons are enabled again", async ({
+test("a refused subscription is said when the buttons are enabled again", { tag: "@any-size" }, async ({
   page,
 }) => {
   let unsubscribing = false;
@@ -360,7 +397,7 @@ test("a refused subscription is said when the buttons are enabled again", async 
     }),
   );
   await page.goto("/");
-  await expect(buttons(page)).toHaveText(["Turn on", "Turn on"]);
+  await expect(buttons(page)).toHaveText(["Turn on", "Turn on", "Turn on"]);
   await control(page).evaluate((notify, failure) => {
     const steps: { failure: boolean; enabled: boolean }[] = [];
     Object.assign(window, { notifySteps: steps });
@@ -382,7 +419,7 @@ test("a refused subscription is said when the buttons are enabled again", async 
   await button(page, "Turn on browser notifications").click();
 
   await expect.poll(() => unsubscribing).toBe(true);
-  await expect(disabledButtons(page)).toHaveCount(2);
+  await expect(disabledButtons(page)).toHaveCount(3);
   await expect(failureLine(page)).toHaveCount(0);
 
   letUnsubscribe();
@@ -390,7 +427,7 @@ test("a refused subscription is said when the buttons are enabled again", async 
   await expect(failureLine(page)).toHaveText(
     FAILURE + "there are too many devices.",
   );
-  await expect(buttons(page)).toHaveCount(2);
+  await expect(buttons(page)).toHaveCount(3);
   await expect(disabledButtons(page)).toHaveCount(0);
   const steps = await page.evaluate(
     () =>
@@ -408,7 +445,7 @@ test("a refused subscription is said when the buttons are enabled again", async 
   ).toEqual([]);
 });
 
-test("a refusal at the opening of the page ends the subscription and is said", async ({
+test("a refusal at the opening of the page ends the subscription and is said", { tag: "@any-size" }, async ({
   page,
 }) => {
   await standInPermission(page);
@@ -430,11 +467,11 @@ test("a refusal at the opening of the page ends the subscription and is said", a
   );
   await expect.poll(() => heldSubscription(page)).toBeNull();
   await expect.poll(() => storedValue(page, DEVICE_KEY)).toBeNull();
-  await expect(buttons(page)).toHaveCount(2);
+  await expect(buttons(page)).toHaveCount(3);
   await expect(disabledButtons(page)).toHaveCount(0);
 });
 
-test("the failure line goes when the next opening finds the subscription held", async ({
+test("the failure line goes when the next opening finds the subscription held", { tag: "@any-size" }, async ({
   page,
 }) => {
   await standInPermission(page);
@@ -456,7 +493,7 @@ test("the failure line goes when the next opening finds the subscription held", 
   expect(await storedValue(page, DEVICE_KEY)).toBe("made-up-id");
 });
 
-test("the failure line goes when the next opening drops the subscription", async ({
+test("the failure line goes when the next opening drops the subscription", { tag: "@any-size" }, async ({
   page,
 }) => {
   await standInPermission(page);
@@ -466,10 +503,11 @@ test("the failure line goes when the next opening drops the subscription", async
   await page.goto("/");
   await failAtOpening(page);
   await restoreSubscription(page);
-  /* Another tab switches both off. */
+  /* Another tab switches all of them off. */
   await page.evaluate(() => {
     localStorage.removeItem("agent-board.browser-notifications");
     localStorage.removeItem("agent-board.turn-notifications");
+    localStorage.setItem("agent-board.report-notifications", "off");
   });
   posted();
 
@@ -509,6 +547,7 @@ test("a switch keeps the focus, and the keys of the page work from it", async ({
   await expect(lines(page)).toHaveText([
     "Browser notifications are on.",
     "When a turn ends: off.",
+    "Reports to read: on.",
   ]);
   await expect(first).toBeFocused();
 
@@ -517,6 +556,7 @@ test("a switch keeps the focus, and the keys of the page work from it", async ({
   await expect(lines(page)).toHaveText([
     "Browser notifications are off.",
     "When a turn ends: off.",
+    "Reports to read: on.",
   ]);
   await expect(first).toBeFocused();
   await expect(ticks).toHaveCount(3);

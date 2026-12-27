@@ -224,8 +224,20 @@ function answerControl(item: unknown): CopyControl {
   return {
     key: "cpa-" + str(it.id),
     text: str(record(it.user).answer),
-    idle: { text: "Copy answer", name: null },
+    idle: { text: "Copy " + givenNoun(it), name: null },
   };
+}
+
+/* What the text the user gave on the item is called. */
+function givenNoun(item: unknown): "reply" | "answer" {
+  return record(item).kind === "report" ? "reply" : "answer";
+}
+
+/* What the control that closes the item beside what was given says it does, to a screen reader. */
+function closeName(item: unknown): string {
+  return record(item).kind === "report"
+    ? "Close as read without sending the reply again"
+    : "Close without answering";
 }
 
 /* `text` as one word of a shell command, quoted only when it holds more than a path needs. */
@@ -470,6 +482,8 @@ export {
   hasOption,
   idControl,
   answerControl,
+  givenNoun,
+  closeName,
   handedBack,
   tick,
   tickTakenBack,

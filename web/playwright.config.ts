@@ -20,6 +20,10 @@ export default defineConfig({
     },
     {
       name: "phone",
+      /* A case tagged `@any-size` runs at the desk alone. The tag promises that neither its steps
+         nor its assertions need layout, size, touch or the state of the keyboard, and that the code
+         it covers has no branch on them. */
+      grepInvert: /@any-size/,
       use: {
         viewport: { width: 390, height: 844 },
         deviceScaleFactor: 2,

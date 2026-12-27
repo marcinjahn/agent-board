@@ -28,6 +28,8 @@ const {
   finishedAt,
   numbered,
   answerControl,
+  closeName,
+  givenNoun,
   answerDelivery,
   requestDelivery,
   handedBack,
@@ -851,6 +853,20 @@ test("the answer's copy control copies the answer as it was given", () => {
     idle: { text: "Copy answer", name: null },
   });
   assert.strictEqual(answerControl({ id: "pick" }).text, "");
+});
+
+test("what the user gave is a reply on a report, and an answer on any other item", () => {
+  const wordsOf = (kind: string) => [
+    answerControl({ id: "pick", kind }).idle.text,
+    givenNoun({ kind }),
+    closeName({ kind }),
+  ];
+  assert.deepStrictEqual(wordsOf("report"), [
+    "Copy reply",
+    "reply",
+    "Close as read without sending the reply again",
+  ]);
+  assert.deepStrictEqual(wordsOf("decision"), ["Copy answer", "answer", "Close without answering"]);
 });
 
 test("a decision is handed back with an answer, an action with its tick", () => {

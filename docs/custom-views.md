@@ -2,7 +2,8 @@
 
 A custom view is a named block of a session's Decisions view that only some sessions have. It has its
 own rows. The board has two: `initiative`, the plan a session works through, and `deployments`, the
-rows of a deploy hub.
+rows of a deploy hub. The views stand below the page's own open items and unread reports ("For you")
+and above the finished items.
 
 A custom view has up to four parts:
 
@@ -143,6 +144,9 @@ A row with the status `dropped` is not shown.
 Only open `action` and `decision` items, and dialogs open in a terminal, count in "needs you". No row
 of a custom view counts, whatever its chip says. To ask the user for something, add an `action` or
 `decision` item beside the view.
+
+A `report`, an item with something for the user to read, counts neither: the page draws it in its own
+lists, so it is no view's `item_kind`.
 
 ## The view contract
 

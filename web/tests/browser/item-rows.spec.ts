@@ -24,7 +24,7 @@ async function standInForClipboard(
     page.evaluate(() => (window as unknown as { copied: string[] }).copied);
 }
 
-test("an item's id is copied, and its control says so for a moment", async ({
+test("an item's id is copied, and its control says so for a moment", { tag: "@any-size" }, async ({
   page,
   sessions,
 }) => {

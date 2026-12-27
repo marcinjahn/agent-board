@@ -341,7 +341,7 @@ for (const { name, viewport, arrangement, closed = false } of ARRANGEMENTS)
     });
   });
 
-test("what an extra view draws with the tools is on the page", async ({
+test("what an extra view draws with the tools is on the page", { tag: "@any-size" }, async ({
   page,
   sessions,
 }) => {
@@ -392,7 +392,7 @@ test("what an extra view draws with the tools is on the page", async ({
   await expect(page.locator("#it-returned")).toHaveClass("gone");
 });
 
-test("a view may draw any item of the session, and a field keeps what is typed", async ({
+test("a view may draw any item of the session, and a field keeps what is typed", { tag: "@any-size" }, async ({
   page,
   sessions,
 }) => {
@@ -433,7 +433,7 @@ test("a view may draw any item of the session, and a field keeps what is typed",
   await expect(first.locator(".unsaved")).toBeHidden();
 });
 
-test("a row that is no item keeps its button, and the focus on it, when its mark changes", async ({
+test("a row that is no item keeps its button, and the focus on it, when its mark changes", { tag: "@any-size" }, async ({
   page,
   sessions,
 }) => {
