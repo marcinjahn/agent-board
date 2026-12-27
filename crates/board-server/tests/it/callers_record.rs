@@ -462,3 +462,39 @@ async fn a_request_to_another_host_name_is_not_counted() {
     assert_eq!(reply.status, StatusCode::FORBIDDEN);
     assert_eq!(rows(&board).await, []);
 }
+
+#[tokio::test]
+async fn one_item_is_for_a_device_and_the_owner() {
+    let desk = Desk::new();
+    let token = desk.pair().await;
+    desk.board.write_board(
+        "s",
+        &json!({
+            "version": 1,
+            "seq": 1,
+            "session": {},
+            "items": {"r": {"kind": "report", "status": "done", "title": "T", "body": "Text"}},
+            "deliveries": {},
+        }),
+    );
+    let path = "/api/sessions/s/items/r";
+
+    let to_device = get(&desk.board, path, Some(&token), OTHER).await;
+    let to_owner = get_as_owner(&desk.board, path, COMMAND_LINE).await;
+    let unknown = get(&desk.board, "/api/sessions/s/items/x", Some(&token), OTHER).await;
+
+    for reply in [to_device, to_owner] {
+        assert_eq!(reply.status, StatusCode::OK, "{}", reply.text());
+        assert_eq!(reply.json()["body"], "Text");
+    }
+    assert_eq!(unknown.status, StatusCode::NOT_FOUND);
+    let route = "GET /api/sessions/<sid>/items/<item>";
+    rows_with(
+        &desk.board,
+        &[
+            row(route, "device token", "other", "no", 2),
+            row(route, "owner's channel", "command line", "no", 1),
+        ],
+    )
+    .await;
+}

@@ -1,0 +1,65 @@
+{
+  "name": "reports are told of after the items that need the user, in a notice of their own",
+  "sessions": [
+    {
+      "id": "s1",
+      "displayedTitle": "Paint the fence",
+      "live": true,
+      "items": [
+        {
+          "id": "paint",
+          "kind": "report",
+          "status": "open",
+          "title": "The paint is dry",
+          "body": "The body of paint."
+        },
+        {
+          "id": "colour",
+          "kind": "decision",
+          "status": "open",
+          "title": "Pick a colour"
+        }
+      ]
+    }
+  ],
+  "notices": [
+    {
+      "sid": "s1",
+      "title": "Paint the fence",
+      "kind": "items",
+      "keys": [
+        "s1/colour"
+      ],
+      "entries": [
+        {
+          "key": "s1/colour",
+          "id": "colour",
+          "text": "Pick a colour"
+        }
+      ],
+      "body": "Pick a colour",
+      "tag": "agent-board s1 colour",
+      "view": null,
+      "item": "colour"
+    },
+    {
+      "sid": "s1",
+      "title": "Paint the fence",
+      "kind": "reports",
+      "keys": [
+        "s1/paint"
+      ],
+      "entries": [
+        {
+          "key": "s1/paint",
+          "id": "paint",
+          "text": "The paint is dry"
+        }
+      ],
+      "body": "The paint is dry",
+      "tag": "agent-board s1 reports paint",
+      "view": null,
+      "item": "paint"
+    }
+  ]
+}

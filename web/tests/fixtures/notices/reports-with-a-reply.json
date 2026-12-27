@@ -1,0 +1,23 @@
+{
+  "name": "a report with a reply waits for the session, so it makes no notice",
+  "sessions": [
+    {
+      "id": "s1",
+      "displayedTitle": "Paint the fence",
+      "live": true,
+      "items": [
+        {
+          "id": "paint",
+          "kind": "report",
+          "status": "open",
+          "title": "The paint is dry",
+          "body": "The body of paint.",
+          "user": {
+            "answer": "Paint it again"
+          }
+        }
+      ]
+    }
+  ],
+  "notices": []
+}

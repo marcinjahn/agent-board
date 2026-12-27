@@ -6,6 +6,7 @@ pub(crate) mod kept;
 pub(crate) mod key;
 pub(crate) mod message;
 pub(crate) mod notification;
+mod report_switches;
 pub(crate) mod sender;
 pub(crate) mod subscriptions;
 mod tls;

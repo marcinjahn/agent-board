@@ -708,3 +708,159 @@ async fn an_agent_cannot_mark_what_is_no_open_action_done() {
     assert_eq!(missing.error(), "no item ghost on this board");
     assert_eq!(board.events().len(), 0);
 }
+
+fn report() -> Value {
+    json!({
+        "kind": "report",
+        "status": "open",
+        "title": "Tests are green",
+        "body": "All **412** pass.",
+        "seq": 9,
+    })
+}
+
+#[tokio::test]
+async fn a_report_is_stored_as_written_and_says_that_it_is_a_warning() {
+    let board = harness_with(&json!({}));
+    let body = "# Done\n\n| a | b |\n|---|---|\n| 1 | 2 |\n";
+
+    let reply = board
+        .patch(
+            "/api/sessions/s/items/r",
+            &json!({"kind": "report", "title": "Done", "body": body, "tone": "warning"}),
+        )
+        .await;
+
+    assert_eq!(reply.status, StatusCode::OK, "{}", reply.text());
+    let stored = &board.read_board("s")["items"]["r"];
+    assert_eq!(stored["status"], "open");
+    assert_eq!(stored["body"], body);
+    assert_eq!(stored["tone"], "warning");
+}
+
+#[tokio::test]
+async fn a_report_that_breaks_the_rule_is_refused_and_nothing_is_written() {
+    let board = harness_with(&json!({"old": report()}));
+    let before = board.read_board("s");
+    for (item, fields, reason) in [
+        (
+            "new",
+            json!({"kind": "report", "title": "Done"}),
+            "the body is a string",
+        ),
+        (
+            "new",
+            json!({"kind": "report", "title": "Two\nlines", "body": "Text"}),
+            "the title is one line",
+        ),
+        (
+            "old",
+            json!({"body": " \n"}),
+            "the body is not only white space",
+        ),
+        (
+            "old",
+            json!({"body": "x".repeat(8001)}),
+            "the body is at most 8000 characters",
+        ),
+        (
+            "old",
+            json!({"tone": "loud"}),
+            "the tone, when given, is \"warning\" or null",
+        ),
+    ] {
+        let path = format!("/api/sessions/s/items/{item}");
+        let reply = board.patch(&path, &fields).await;
+        assert_eq!(reply.status, StatusCode::BAD_REQUEST, "{reason}");
+        assert!(reply.error().ends_with(reason), "{}", reply.error());
+    }
+    assert_eq!(board.read_board("s"), before);
+}
+
+#[tokio::test]
+async fn a_report_takes_a_reply_and_the_user_can_take_an_unsent_one_back() {
+    let board = harness_with(&json!({"r": report()}));
+    let path = "/api/sessions/s/items/r/user";
+
+    let replied = board.post(path, &json!({"answer": "Ship it"})).await;
+    assert_eq!(replied.status, StatusCode::OK, "{}", replied.text());
+    assert_eq!(replied.json()["user"]["answer"], "Ship it");
+    assert_eq!(replied.json()["pending"], true);
+    assert_eq!(replied.json()["status"], "open");
+
+    let taken_back = board.post(path, &json!({"answer": null})).await;
+    assert_eq!(taken_back.status, StatusCode::OK, "{}", taken_back.text());
+    assert!(taken_back.json().get("pending").is_none());
+    assert_eq!(taken_back.json()["status"], "open");
+}
+
+#[tokio::test]
+async fn a_report_cannot_be_ticked_and_a_finished_one_takes_no_reply() {
+    let mut finished = report();
+    finished["status"] = json!("done");
+    let board = harness_with(&json!({"r": report(), "finished": finished}));
+    let before = board.read_board("s");
+    for (item, given, reason) in [
+        (
+            "r",
+            json!({"done": true}),
+            "item r is a report, so it cannot be marked done",
+        ),
+        (
+            "r",
+            json!({"done": true, "answer": "Ship it"}),
+            "item r is a report, so it cannot be marked done",
+        ),
+        (
+            "finished",
+            json!({"answer": "Ship it"}),
+            "item finished is no open report, so it takes no reply",
+        ),
+    ] {
+        let path = format!("/api/sessions/s/items/{item}/user");
+        let reply = board.post(&path, &given).await;
+        assert_eq!(reply.status, StatusCode::CONFLICT, "{given}");
+        assert_eq!(reply.error(), reason);
+    }
+    assert_eq!(board.read_board("s"), before);
+    assert_eq!(board.events().len(), 0);
+}
+
+#[tokio::test]
+async fn closing_a_report_records_that_it_was_read_without_its_body() {
+    let board = harness_with(&json!({"r": report()}));
+
+    let reply = board
+        .post("/api/sessions/s/items/r/user", &json!({"close": true}))
+        .await;
+
+    assert_eq!(reply.status, StatusCode::OK, "{}", reply.text());
+    let closed = reply.json();
+    assert_eq!(closed["status"], "done");
+    assert!(closed["resolvedAt"].is_string());
+    assert!(closed.get("note").is_none());
+    assert!(closed.get("user").is_none());
+    let events = board.events();
+    assert_eq!(events.len(), 1);
+    assert_eq!(events[0]["event"], "report_read");
+    assert_eq!(events[0]["item"], "r");
+    assert!(!json!(events).to_string().contains("412"));
+}
+
+#[tokio::test]
+async fn one_item_is_read_whole_and_an_unknown_one_is_a_404() {
+    let mut finished = report();
+    finished["status"] = json!("done");
+    let board = harness_with(&json!({"r": finished}));
+
+    let reply = board.get("/api/sessions/s/items/r").await;
+    assert_eq!(reply.status, StatusCode::OK, "{}", reply.text());
+    assert_eq!(reply.json()["id"], "r");
+    assert_eq!(reply.json()["body"], "All **412** pass.");
+
+    let unknown = board.get("/api/sessions/s/items/ghost").await;
+    assert_eq!(unknown.status, StatusCode::NOT_FOUND);
+    assert_eq!(unknown.error(), "no item ghost on this board");
+    let no_session = board.get("/api/sessions/ghost/items/r").await;
+    assert_eq!(no_session.status, StatusCode::NOT_FOUND);
+}

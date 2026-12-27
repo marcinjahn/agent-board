@@ -243,7 +243,7 @@ impl LockedRoute {
             Self::PullDeployments(_) => Row::SESSION.of_own_tab(),
             // A session archives its own tab.
             Self::GetDeployRequest | Self::SetArchived(_) => Row::SESSION_OR_DEVICE,
-            Self::DismissWindowNotice(_) => Row::DEVICE_OR_OWNER,
+            Self::Item(..) | Self::DismissWindowNotice(_) => Row::DEVICE_OR_OWNER,
             Self::Shutdown => Row::OWNER,
         }
     }
@@ -416,6 +416,7 @@ mod tests {
                 Row::DEVICE_OR_OWNER,
                 &[
                     (&get, "/api/usage"),
+                    (&get, "/api/sessions/s/items/i"),
                     (&post, "/api/sessions/s/window-notice"),
                 ],
             ),

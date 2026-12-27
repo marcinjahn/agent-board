@@ -25,6 +25,7 @@ const MAX_ITEM_BYTES: usize = 400;
 
 const HOUR: Duration = Duration::from_hours(1);
 const NEEDS_YOU_LIFETIME: Duration = Duration::from_hours(24);
+const REPORT_LIFETIME: Duration = Duration::from_hours(24);
 const TURN_LIFETIME: Duration = Duration::from_hours(4);
 
 /// What is sent at once, wherever the user is.
@@ -67,6 +68,7 @@ impl Notification {
         let shown = notice.shown();
         let (urgency, lifetime) = match notice.kind {
             Kind::Items | Kind::Blocked => (Urgency::High, NEEDS_YOU_LIFETIME),
+            Kind::Reports => (Urgency::Normal, REPORT_LIFETIME),
             Kind::Turn => (Urgency::Normal, TURN_LIFETIME),
         };
         let tag = if shown.tag.len() > MAX_TAG_BYTES {
@@ -216,7 +218,7 @@ mod tests {
                 key: format!("s 1/{id}"),
                 id: (*id).to_owned(),
                 text: format!("About {id}"),
-                waiting: (kind == Kind::Items).then(Waiting::default),
+                waiting: matches!(kind, Kind::Items | Kind::Reports).then(Waiting::default),
             })
             .collect();
         Notice {
@@ -249,6 +251,26 @@ mod tests {
                 "sid": "s 1",
                 "view": null,
                 "tag": "agent-board s 1 a",
+                "item": "a",
+            })
+        );
+    }
+
+    #[test]
+    fn the_message_of_a_report_has_its_title_and_opens_it() {
+        assert_eq!(
+            message(&notice(Kind::Reports, "Fix the build", &["a"])),
+            json!({
+                "web_push": 8030,
+                "notification": {
+                    "title": "Fix the build",
+                    "body": "About a",
+                    "navigate": "https://mypc.tail1234.ts.net/#s%201/item/a",
+                    "tag": "agent-board s 1 reports a",
+                },
+                "sid": "s 1",
+                "view": null,
+                "tag": "agent-board s 1 reports a",
                 "item": "a",
             })
         );

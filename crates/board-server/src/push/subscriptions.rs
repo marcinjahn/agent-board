@@ -3,7 +3,7 @@
 //! directory holds them, and no `Debug` output or error shows more than the endpoint's host.
 
 use std::fmt;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use axum::http::Uri;
@@ -15,7 +15,10 @@ use board_core::time;
 use jiff::Timestamp;
 use p256::PublicKey;
 use p256::elliptic_curve::sec1::ToSec1Point;
+use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
+
+use super::report_switches::ReportSwitches;
 
 /// The push services a subscription may be at. No setting widens this list: the board sends
 /// requests to whatever endpoint it holds.
@@ -165,6 +168,7 @@ impl fmt::Debug for BrowserKeys {
 pub(crate) struct Switches {
     pub needs_you: bool,
     pub turn_ended: bool,
+    pub reports: bool,
 }
 
 impl Default for Switches {
@@ -172,6 +176,7 @@ impl Default for Switches {
         Self {
             needs_you: true,
             turn_ended: false,
+            reports: true,
         }
     }
 }
@@ -181,6 +186,7 @@ impl Default for Switches {
 pub(crate) struct SwitchChange {
     pub needs_you: Option<bool>,
     pub turn_ended: Option<bool>,
+    pub reports: Option<bool>,
 }
 
 impl SwitchChange {
@@ -188,6 +194,7 @@ impl SwitchChange {
         Switches {
             needs_you: self.needs_you.unwrap_or(switches.needs_you),
             turn_ended: self.turn_ended.unwrap_or(switches.turn_ended),
+            reports: self.reports.unwrap_or(switches.reports),
         }
     }
 }
@@ -229,7 +236,7 @@ impl Browser {
 
 /// What a subscription is known by outside the store. It is random, so it says nothing about the
 /// endpoint.
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub(crate) struct SubscriptionId(String);
 
 impl SubscriptionId {
@@ -310,12 +317,14 @@ pub(crate) enum SubscriptionStoreError {
     Directory(#[from] PrivateDirectoryError),
     /// The parser's own message is not kept: it can quote what the file holds.
     #[error(
-        "{} is not a list of push subscriptions this board can read (line {line}, column \
-         {column}); it is left as it is",
+        "{} is not a list of {of} this board can read (line {line}, column {column}); it is left \
+         as it is",
         path.display()
     )]
     Unreadable {
         path: PathBuf,
+        /// What the file lists.
+        of: &'static str,
         line: usize,
         column: usize,
     },
@@ -327,24 +336,42 @@ pub(crate) enum SubscriptionStoreError {
     Serialize(#[from] serde_json::Error),
 }
 
+/// What is held of the devices.
+#[derive(Clone)]
+struct Held {
+    /// Each with the switch for reports that `report_switches` has for it.
+    subscriptions: Vec<Subscription>,
+    report_switches: ReportSwitches,
+}
+
 /// The subscriptions, read once from the private directory and written there before a change is
 /// answered. Its methods that change something block on the disk.
 pub(crate) struct SubscriptionStore {
     directory: PrivateDirectory,
     /// Held over each write, as the directory takes one writer at a time.
-    subscriptions: Mutex<Vec<Subscription>>,
+    held: Mutex<Held>,
 }
 
 impl SubscriptionStore {
     /// The store of the subscriptions in `directory`, which is not made until one is stored.
     pub fn open(directory: PrivateDirectory) -> Result<Self, SubscriptionStoreError> {
-        let subscriptions = match directory.read(FILE_NAME)? {
+        let mut subscriptions = match directory.read(FILE_NAME)? {
             Some(content) => decode(&directory, &content)?,
             None => Vec::new(),
         };
+        let mut report_switches = ReportSwitches::read(&directory)?;
+        report_switches.retain(|id| subscriptions.iter().any(|each| each.id == *id));
+        for subscription in &mut subscriptions {
+            if let Some(reports) = report_switches.get(&subscription.id) {
+                subscription.switches.reports = reports;
+            }
+        }
         Ok(Self {
             directory,
-            subscriptions: Mutex::new(subscriptions),
+            held: Mutex::new(Held {
+                subscriptions,
+                report_switches,
+            }),
         })
     }
 
@@ -357,12 +384,15 @@ impl SubscriptionStore {
     ) -> Result<SubscriptionId, SubscriptionStoreError> {
         let mut held = self.lock();
         let mut changed = held.clone();
-        let renewed = changed
+        let subscriptions = &mut changed.subscriptions;
+        let renewed = subscriptions
             .iter()
             .position(|each| each.endpoint.address() == new.endpoint.address());
         let id = match renewed {
-            Some(index) => changed[index].id.clone(),
-            None if changed.len() >= MAX_SUBSCRIPTIONS => return Err(SubscriptionStoreError::Full),
+            Some(index) => subscriptions[index].id.clone(),
+            None if subscriptions.len() >= MAX_SUBSCRIPTIONS => {
+                return Err(SubscriptionStoreError::Full);
+            }
             None => SubscriptionId::random()?,
         };
         let subscription = Subscription {
@@ -375,15 +405,17 @@ impl SubscriptionStore {
             browser: new.browser,
         };
         match renewed {
-            Some(index) => changed[index] = subscription,
-            None => changed.push(subscription),
+            Some(index) => subscriptions[index] = subscription,
+            None => subscriptions.push(subscription),
         }
+        changed.report_switches.set(&id, new.switches.reports);
         self.commit(&mut held, changed)?;
         Ok(id)
     }
 
     pub fn find_by_endpoint(&self, endpoint: &str) -> Option<Subscription> {
         self.lock()
+            .subscriptions
             .iter()
             .find(|each| each.endpoint.address() == endpoint)
             .cloned()
@@ -399,6 +431,7 @@ impl SubscriptionStore {
         let mut held = self.lock();
         let mut changed = held.clone();
         let Some(subscription) = changed
+            .subscriptions
             .iter_mut()
             .find(|each| each.endpoint.address() == endpoint)
         else {
@@ -406,6 +439,11 @@ impl SubscriptionStore {
         };
         subscription.switches = change.applied_to(subscription.switches);
         let subscription = subscription.clone();
+        if change.reports.is_some() {
+            changed
+                .report_switches
+                .set(&subscription.id, change.reports);
+        }
         self.commit(&mut held, changed)?;
         Ok(Some(subscription))
     }
@@ -422,7 +460,7 @@ impl SubscriptionStore {
 
     /// Every subscription, the longest held endpoint first.
     pub fn list(&self) -> Vec<Subscription> {
-        self.lock().clone()
+        self.lock().subscriptions.clone()
     }
 
     fn remove(
@@ -431,30 +469,45 @@ impl SubscriptionStore {
     ) -> Result<bool, SubscriptionStoreError> {
         let mut held = self.lock();
         let mut changed = held.clone();
-        changed.retain(|subscription| !removed(subscription));
-        if changed.len() == held.len() {
+        changed
+            .subscriptions
+            .retain(|subscription| !removed(subscription));
+        if changed.subscriptions.len() == held.subscriptions.len() {
             return Ok(false);
+        }
+        for gone in held.subscriptions.iter().filter(|each| removed(each)) {
+            changed.report_switches.set(&gone.id, None);
         }
         self.commit(&mut held, changed)?;
         Ok(true)
     }
 
-    /// Writes `changed` and only then takes it for what is held.
-    fn commit(
-        &self,
-        held: &mut Vec<Subscription>,
-        changed: Vec<Subscription>,
-    ) -> Result<(), SubscriptionStoreError> {
-        self.directory.write(FILE_NAME, &encode(&changed)?)?;
+    /// Writes what `changed` changes, to each file only when it is about that file, and only then
+    /// takes it for what is held.
+    fn commit(&self, held: &mut Held, changed: Held) -> Result<(), SubscriptionStoreError> {
+        let subscriptions = encode(&changed.subscriptions)?;
+        let subscriptions_change = subscriptions != encode(&held.subscriptions)?;
+        let switches_change = changed.report_switches != held.report_switches;
+        // The switches go first: one of a device that is not held says nothing, while a device
+        // without the switch it asked for would be sent what it does not want.
+        if switches_change {
+            changed.report_switches.write(&self.directory)?;
+        }
+        if subscriptions_change
+            && let Err(error) = self.directory.write(FILE_NAME, &subscriptions)
+        {
+            if switches_change && let Err(error) = held.report_switches.write(&self.directory) {
+                tracing::warn!("a refused change of the report switches stays stored: {error}");
+            }
+            return Err(error.into());
+        }
         *held = changed;
         Ok(())
     }
 
-    fn lock(&self) -> MutexGuard<'_, Vec<Subscription>> {
+    fn lock(&self) -> MutexGuard<'_, Held> {
         // What is held is only ever replaced whole, so a panic cannot leave it half changed.
-        self.subscriptions
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
+        self.held.lock().unwrap_or_else(PoisonError::into_inner)
     }
 }
 
@@ -508,6 +561,7 @@ impl StoredSubscription {
             switches: Switches {
                 needs_you: self.needs_you,
                 turn_ended: self.turn_ended,
+                ..Switches::default()
             },
             origin: self.origin,
             created_at: time::parse(&self.created_at).map_err(|_| "a time that is none")?,
@@ -523,19 +577,28 @@ fn encode(subscriptions: &[Subscription]) -> Result<Vec<u8>, serde_json::Error> 
     })
 }
 
+/// The content of the file at `path`, which is a list `of` something.
+pub(super) fn parse_stored<T: DeserializeOwned>(
+    path: &Path,
+    of: &'static str,
+    content: &[u8],
+) -> Result<T, SubscriptionStoreError> {
+    serde_json::from_slice(content).map_err(|error| SubscriptionStoreError::Unreadable {
+        path: path.to_owned(),
+        of,
+        line: error.line(),
+        column: error.column(),
+    })
+}
+
 fn decode(
     directory: &PrivateDirectory,
     content: &[u8],
 ) -> Result<Vec<Subscription>, SubscriptionStoreError> {
-    let path = || directory.path().join(FILE_NAME);
-    let file: StoredFile =
-        serde_json::from_slice(content).map_err(|error| SubscriptionStoreError::Unreadable {
-            path: path(),
-            line: error.line(),
-            column: error.column(),
-        })?;
+    let path = directory.path().join(FILE_NAME);
+    let file: StoredFile = parse_stored(&path, "push subscriptions", content)?;
     let refused = |reason: &'static str| SubscriptionStoreError::Refused {
-        path: path(),
+        path: path.clone(),
         reason,
     };
     if file.version != FORMAT_VERSION {
@@ -691,7 +754,7 @@ mod tests {
     }
 
     #[test]
-    fn a_device_asks_for_what_needs_the_user_unless_it_says_otherwise() {
+    fn a_device_asks_for_what_needs_the_user_and_for_reports_unless_it_says_otherwise() {
         let (_root, directory) = private();
         let store = open(&directory);
 
@@ -700,6 +763,7 @@ mod tests {
         told.switches = SwitchChange {
             needs_you: Some(false),
             turn_ended: Some(true),
+            reports: Some(false),
         };
         store.store(told, at(0)).expect("stored");
 
@@ -709,18 +773,20 @@ mod tests {
             [
                 Switches {
                     needs_you: true,
-                    turn_ended: false
+                    turn_ended: false,
+                    reports: true,
                 },
                 Switches {
                     needs_you: false,
-                    turn_ended: true
+                    turn_ended: true,
+                    reports: false,
                 },
             ]
         );
     }
 
     #[test]
-    fn a_change_of_one_switch_leaves_the_other() {
+    fn a_change_of_one_switch_leaves_the_others() {
         let (_root, directory) = private();
         let store = open(&directory);
         store.store(device(1), at(0)).expect("stored");
@@ -734,7 +800,12 @@ mod tests {
             .expect("changed")
             .expect("held");
 
-        assert!(changed.switches.needs_you && changed.switches.turn_ended);
+        let switches = Switches {
+            needs_you: true,
+            turn_ended: true,
+            reports: true,
+        };
+        assert_eq!(changed.switches, switches);
         assert_eq!(
             open(&directory).find_by_endpoint(&address(1)),
             Some(changed)
@@ -836,6 +907,186 @@ mod tests {
         store.store(device(1), at(0)).expect_err("not written");
 
         assert_eq!(store.list(), []);
+    }
+
+    /// The list of subscriptions as it has been since before the switch for reports.
+    fn list_of(id: &str) -> String {
+        format!(
+            r#"{{
+  "version": 1,
+  "subscriptions": [
+    {{
+      "id": "{id}",
+      "endpoint": "{}",
+      "p256dh": "{}",
+      "auth": "{}",
+      "needsYou": true,
+      "turnEnded": false,
+      "origin": "{ORIGIN}",
+      "createdAt": "2026-01-02T03:04:05.000Z",
+      "browser": "safari"
+    }}
+  ]
+}}"#,
+            address(1),
+            encoded(&point()),
+            encoded(&AUTH),
+        )
+    }
+
+    const ID: &str = "AAAAAAAAAAAAAAAAAAAAAA";
+    const REPORT_SWITCHES: &str = "report-notifications.json";
+
+    /// A directory with a list of one subscription, [`ID`], and nothing on reports.
+    fn private_with_a_list() -> (TempDir, PrivateDirectory) {
+        let (root, directory) = private();
+        directory
+            .write(FILE_NAME, list_of(ID).as_bytes())
+            .expect("written");
+        (root, directory)
+    }
+
+    fn reports(on: bool) -> SwitchChange {
+        SwitchChange {
+            reports: Some(on),
+            ..SwitchChange::default()
+        }
+    }
+
+    fn stored_text(directory: &PrivateDirectory, name: &str) -> Option<String> {
+        let content = directory.read(name).expect("read")?;
+        Some(String::from_utf8(content).expect("text"))
+    }
+
+    #[test]
+    fn a_device_without_an_entry_is_told_of_reports() {
+        let (_root, directory) = private_with_a_list();
+
+        let held = open(&directory).list();
+
+        assert_eq!(held.len(), 1);
+        assert_eq!(held[0].switches, Switches::default());
+        assert_eq!(stored_text(&directory, REPORT_SWITCHES), None);
+    }
+
+    #[test]
+    fn the_switch_for_reports_is_stored_beside_the_list_and_leaves_it_unchanged() {
+        let (_root, directory) = private_with_a_list();
+        let store = open(&directory);
+
+        for on in [false, true] {
+            store
+                .change_switches(&address(1), reports(on))
+                .expect("changed")
+                .expect("held");
+
+            assert_eq!(open(&directory).list()[0].switches.reports, on);
+            let switches = stored_text(&directory, REPORT_SWITCHES).expect("stored");
+            assert!(switches.contains(ID), "{switches}");
+            assert_eq!(stored_text(&directory, FILE_NAME), Some(list_of(ID)));
+        }
+    }
+
+    #[test]
+    fn a_change_of_another_switch_keeps_the_list_in_its_format() {
+        let (_root, directory) = private_with_a_list();
+        let turn_ended = SwitchChange {
+            turn_ended: Some(true),
+            ..SwitchChange::default()
+        };
+
+        open(&directory)
+            .change_switches(&address(1), turn_ended)
+            .expect("changed")
+            .expect("held");
+
+        let changed = list_of(ID).replace(r#""turnEnded": false"#, r#""turnEnded": true"#);
+        assert_eq!(stored_text(&directory, FILE_NAME), Some(changed));
+        assert_eq!(stored_text(&directory, REPORT_SWITCHES), None);
+    }
+
+    #[test]
+    fn a_switch_for_reports_goes_with_its_subscription() {
+        let removals: [fn(&SubscriptionStore) -> Result<bool, SubscriptionStoreError>; 2] = [
+            |store| store.remove_by_endpoint(&address(1)),
+            |store| store.remove_by_id(ID),
+        ];
+        for remove in removals {
+            let (_root, directory) = private_with_a_list();
+            let store = open(&directory);
+            store
+                .change_switches(&address(1), reports(false))
+                .expect("changed");
+
+            assert!(remove(&store).expect("removed"));
+
+            let switches = stored_text(&directory, REPORT_SWITCHES).expect("stored");
+            assert!(!switches.contains(ID), "{switches}");
+        }
+    }
+
+    #[test]
+    fn a_device_that_subscribes_again_without_naming_the_switch_is_told_of_reports() {
+        let (_root, directory) = private_with_a_list();
+        let store = open(&directory);
+        store
+            .change_switches(&address(1), reports(false))
+            .expect("changed");
+
+        store.store(device(1), at(0)).expect("stored again");
+
+        assert!(store.list()[0].switches.reports);
+        assert!(open(&directory).list()[0].switches.reports);
+    }
+
+    #[test]
+    fn a_switch_of_a_subscription_that_is_gone_is_dropped_when_the_store_opens() {
+        const GONE: &str = "AQEBAQEBAQEBAQEBAQEBAQ";
+        let (_root, directory) = private_with_a_list();
+        let switches =
+            format!(r#"{{"version":1,"switches":[{{"id":"{GONE}","reports":false}}]}}"#);
+        directory
+            .write(REPORT_SWITCHES, switches.as_bytes())
+            .expect("written");
+
+        let store = open(&directory);
+        store
+            .change_switches(&address(1), reports(false))
+            .expect("changed");
+
+        let switches = stored_text(&directory, REPORT_SWITCHES).expect("stored");
+        assert!(switches.contains(ID), "{switches}");
+        assert!(!switches.contains(GONE), "{switches}");
+    }
+
+    #[test]
+    fn a_change_that_either_file_refuses_changes_nothing() {
+        let both = SwitchChange {
+            turn_ended: Some(true),
+            ..reports(false)
+        };
+        for in_the_way in [FILE_NAME, REPORT_SWITCHES] {
+            let (_root, directory) = private_with_a_list();
+            let store = open(&directory);
+            let before = store.list();
+            let file = directory.path().join(in_the_way);
+            if file.exists() {
+                fs::remove_file(&file).expect("removed");
+            }
+            fs::create_dir(&file).expect("a directory");
+
+            store
+                .change_switches(&address(1), both)
+                .expect_err("not written");
+
+            assert_eq!(store.list(), before);
+            if in_the_way == FILE_NAME {
+                let switches = stored_text(&directory, REPORT_SWITCHES).expect("stored");
+                assert!(!switches.contains(ID), "{switches}");
+            } else {
+                assert_eq!(stored_text(&directory, FILE_NAME), Some(list_of(ID)));
+            }
+        }
     }
 
     #[test]

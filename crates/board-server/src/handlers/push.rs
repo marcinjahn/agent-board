@@ -91,6 +91,7 @@ struct SubscribeRequest {
     keys: RequestKeys,
     needs_you: Option<bool>,
     turn_ended: Option<bool>,
+    reports: Option<bool>,
 }
 
 #[derive(Deserialize)]
@@ -125,6 +126,7 @@ pub(crate) async fn subscribe(
         switches: SwitchChange {
             needs_you: request.needs_you,
             turn_ended: request.turn_ended,
+            reports: request.reports,
         },
         origin,
         browser: Browser::from_user_agent(single(headers, &USER_AGENT)),
@@ -140,6 +142,7 @@ struct EndpointRequest {
     endpoint: String,
     needs_you: Option<bool>,
     turn_ended: Option<bool>,
+    reports: Option<bool>,
 }
 
 const NOT_AN_ENDPOINT_REQUEST: &str = "send the endpoint as text, and any switch as true or false";
@@ -150,6 +153,7 @@ pub(crate) async fn check(app: Arc<AppState>, input: Fields) -> Result<Value, Er
     let change = SwitchChange {
         needs_you: request.needs_you,
         turn_ended: request.turn_ended,
+        reports: request.reports,
     };
     let held = tokio::task::spawn_blocking(move || -> Result<Option<Subscription>, Error> {
         let Some(store) = stored(&app)? else {
@@ -170,6 +174,7 @@ pub(crate) async fn check(app: Arc<AppState>, input: Fields) -> Result<Value, Er
                 "id": subscription.id.as_str(),
                 "needsYou": subscription.switches.needs_you,
                 "turnEnded": subscription.switches.turn_ended,
+                "reports": subscription.switches.reports,
             })
         },
     ))
@@ -245,6 +250,7 @@ fn listed(subscription: &Subscription, engine: Option<&PushEngine>) -> Value {
         "createdAt": format_millis(subscription.created_at),
         "needsYou": subscription.switches.needs_you,
         "turnEnded": subscription.switches.turn_ended,
+        "reports": subscription.switches.reports,
         "lastSend": last_send,
     })
 }

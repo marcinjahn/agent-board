@@ -192,6 +192,7 @@ async fn a_device_subscribes_and_this_machine_sees_it_without_its_secrets() {
     assert_eq!(listed["origin"], ORIGIN);
     assert_eq!(listed["needsYou"], true);
     assert_eq!(listed["turnEnded"], false);
+    assert_eq!(listed["reports"], true);
     assert_eq!(listed["lastSend"], Value::Null);
     assert!(listed["createdAt"].is_string());
 }
@@ -362,13 +363,14 @@ async fn a_device_checks_its_subscription_and_changes_its_switches() {
     let unchanged = from_device(&harness, CHECK, &named).await;
     assert_eq!(
         unchanged.json(),
-        json!({"held": true, "id": id, "needsYou": true, "turnEnded": false})
+        json!({"held": true, "id": id, "needsYou": true, "turnEnded": false, "reports": true})
     );
 
     let change = json!({"endpoint": endpoint(1), "turnEnded": true});
     let changed = from_device(&harness, CHECK, &change).await;
     assert_eq!(changed.json()["needsYou"], true);
     assert_eq!(changed.json()["turnEnded"], true);
+    assert_eq!(changed.json()["reports"], true);
     assert_eq!(
         from_device(&harness, CHECK, &named).await.json(),
         changed.json()
@@ -378,6 +380,23 @@ async fn a_device_checks_its_subscription_and_changes_its_switches() {
     let unknown = json!({"endpoint": endpoint(2), "needsYou": false});
     let reply = from_device(&harness, CHECK, &unknown).await;
     assert_eq!(reply.json(), json!({"held": false}));
+}
+
+#[tokio::test]
+async fn a_device_switches_reports_off_when_it_subscribes_and_on_later() {
+    let harness = board(&PushStandIn::new());
+    let mut body = subscription(1);
+    body["reports"] = json!(false);
+    from_device(&harness, SUBSCRIPTIONS, &body).await;
+    assert_eq!(held(&harness).await[0]["reports"], false);
+
+    let change = json!({"endpoint": endpoint(1), "reports": true});
+    let changed = from_device(&harness, CHECK, &change).await.json();
+
+    assert_eq!(changed["reports"], true);
+    assert_eq!(changed["needsYou"], true);
+    assert_eq!(changed["turnEnded"], false);
+    assert_eq!(held(&harness).await[0]["reports"], true);
 }
 
 #[tokio::test]

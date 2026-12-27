@@ -265,6 +265,7 @@ Kinds (kind):
   action       the user does it
   pr           a pull request
   waiting      blocked on someone else
+  report       something for the user to read
 
 Fields:
   title        imperative and specific
@@ -281,6 +282,8 @@ Fields:
   note         merge conditions, or why the item is still open
   repo         of a pull request: "owner/name"
   number       of a pull request, as a number: 412
+  body         of a report: Markdown, up to 8000 characters
+  tone         of a report: "warning" for a warning, else left out
 
 A pull request opened with gh pr create lists itself. Add one opened another
 way with kind pr and its url.
@@ -289,6 +292,9 @@ Rules:
   Close an item of your own board yourself: status done.
   Set status dropped when something became unnecessary.
   An action that turns out not done is set to open again, with a note.
+  A report is an answer to something the user typed, the result of work they
+  asked for, what you decided without asking, or a warning. Write one per
+  finished piece of work. A question is a decision, never a report.
 
 Silent on success. A refusal prints the reason and exits with status 1.
 Deployments are rows of their own: agent-board deployment --help.
@@ -305,8 +311,8 @@ pub const SHOW_USAGE: &str = "agent-board show";
 pub const SHOW_AFTER_HELP: &str = "  --session <SID>  another session than the one this runs in
 
 An item holds the fields written to it and those the server adds. Among them,
-user is what the user handed back: the answer to a decision, or the done mark
-on an action.
+user is what the user handed back: the answer to a decision, the reply to a
+report, or the done mark on an action.
 
 A refusal prints the reason and exits with status 1.
 

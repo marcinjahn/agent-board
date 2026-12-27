@@ -242,6 +242,7 @@ impl Key {
 const fn is_on(switches: Switches, kind: Kind) -> bool {
     match kind {
         Kind::Items | Kind::Blocked => switches.needs_you,
+        Kind::Reports => switches.reports,
         Kind::Turn => switches.turn_ended,
     }
 }
@@ -423,5 +424,22 @@ mod tests {
         let due = decisions.take_due(true, start + HOLD);
         assert_eq!(due.len(), 1);
         assert_eq!(due[0].notice.keys, ["work/b"]);
+    }
+
+    #[test]
+    fn a_report_is_sent_to_the_devices_with_reports_on_whatever_else_they_have_on() {
+        let mut devices = devices(2);
+        devices[0].switches.needs_you = false;
+        devices[1].switches.reports = false;
+        let start = Instant::now();
+        let mut reports = items(&["a"]);
+        reports.notices[0].kind = Kind::Reports;
+        let mut decisions = Decisions::default();
+        decisions.observe(&devices, Waiting::default(), start);
+
+        decisions.observe(&devices, reports, start);
+
+        let due = decisions.take_due(true, start + HOLD);
+        assert_eq!(receivers(&due), [&devices[0].id]);
     }
 }

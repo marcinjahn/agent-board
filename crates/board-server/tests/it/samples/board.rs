@@ -166,6 +166,22 @@ fn checkout_items() -> Value {
             "kind": "waiting", "status": "done", "title": "Review of the texts",
             "resolvedAt": NOW, "seq": 1, "updatedAt": NOW,
         },
+        "slow-tests": {
+            "kind": "report", "status": "open", "title": "The tests take twice as long",
+            "body": "The new page adds **40** tests.\n\n- 4 minutes before\n- 8 minutes now\n",
+            "tone": "warning", "seq": 9, "createdAt": NOW, "updatedAt": NOW,
+        },
+        "browsers": {
+            "kind": "report", "status": "open", "title": "The page works in every browser",
+            "body": "Tried in `Firefox`, `Chrome` and `Safari`.",
+            "user": {"answer": "Try it on a phone too", "seq": 9}, "seq": 8,
+            "createdAt": NOW, "updatedAt": NOW,
+        },
+        "prices": {
+            "kind": "report", "status": "done", "title": "Prices are shown with tax",
+            "body": "The old page did so as well.", "resolvedAt": NOW, "seq": 1,
+            "createdAt": NOW, "updatedAt": NOW,
+        },
     })
 }
 

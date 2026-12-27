@@ -121,6 +121,7 @@ pub(crate) enum DeviceRoute {
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum LockedRoute {
     Session(Id),
+    Item(Id, Id),
     PatchItem(Id, Id),
     SetUserInput(Id, Id),
     MarkDoneByAgent(Id, Id),
@@ -201,6 +202,9 @@ impl Route {
                 return Some(Self::Devices(DeviceRoute::MakeTicket));
             }
             ("GET", ["sessions", sid]) => LockedRoute::Session(Id::parse(sid)?),
+            ("GET", ["sessions", sid, "items", item]) => {
+                LockedRoute::Item(Id::parse(sid)?, Id::parse(item)?)
+            }
             ("PATCH", ["sessions", sid, "items", item]) => {
                 LockedRoute::PatchItem(Id::parse(sid)?, Id::parse(item)?)
             }
@@ -390,6 +394,7 @@ impl LockedRoute {
     const fn pattern(&self) -> &'static str {
         match self {
             Self::Session(_) => "GET /api/sessions/<sid>",
+            Self::Item(..) => "GET /api/sessions/<sid>/items/<item>",
             Self::PatchItem(..) => "PATCH /api/sessions/<sid>/items/<item>",
             Self::SetUserInput(..) => "POST /api/sessions/<sid>/items/<item>/user",
             Self::MarkDoneByAgent(..) => "POST /api/sessions/<sid>/items/<item>/done",
@@ -425,7 +430,8 @@ impl LockedRoute {
             | Self::ReportDeploymentRun(sid, _)
             | Self::SetDeploymentNote(sid, _)
             | Self::TakeEvent(sid) => Some(sid),
-            Self::SetUserInput(..)
+            Self::Item(..)
+            | Self::SetUserInput(..)
             | Self::DismissWindowNotice(_)
             | Self::GetDeployRequest
             | Self::Shutdown
@@ -444,6 +450,7 @@ impl LockedRoute {
     fn run(self, locked: &mut Locked<'_>, input: &Fields) -> Result<Value, Error> {
         match self {
             Self::Session(sid) => handlers::sessions::get(locked, &sid),
+            Self::Item(sid, item) => handlers::items::get(locked, &sid, &item),
             Self::SetArchived(sid) => handlers::sessions::set_archived(locked, &sid, input),
             Self::DismissWindowNotice(sid) => {
                 handlers::sessions::dismiss_window_notice(locked, &sid, input)
@@ -528,6 +535,10 @@ mod tests {
         assert_eq!(
             parse(&Method::PATCH, "/api/sessions/s/items/i"),
             Some(Route::Locked(LockedRoute::PatchItem(id("s"), id("i"))))
+        );
+        assert_eq!(
+            parse(&Method::GET, "/api/sessions/s/items/i"),
+            Some(Route::Locked(LockedRoute::Item(id("s"), id("i"))))
         );
         assert_eq!(parse(&Method::GET, "/api/board"), Some(Route::Board));
         assert_eq!(parse(&Method::POST, "/api/cleanup"), Some(Route::Cleanup));

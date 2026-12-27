@@ -156,9 +156,11 @@ fn hand_back_text(item_id: &str, item: &Item<&Fields>) -> Option<String> {
         .filter(|title| !title.is_empty())
         .unwrap_or_else(|| item_id.to_owned());
     let named = format!("\"{title}\" (item {item_id})");
+    let answer = || user.get("answer").map_or_default(typed_text);
     Some(if item.kind() == Some("decision") {
-        let answer = user.get("answer").map_or_default(typed_text);
-        format!("Board: my answer to {named}: {answer}")
+        format!("Board: my answer to {named}: {}", answer())
+    } else if item.kind() == Some("report") {
+        format!("Board: my reply to {named}: {}", answer())
     } else if user.get("by").and_then(Value::as_str) == Some("agent") {
         let note = user.get("note").map_or_default(typed_text);
         if note.trim().is_empty() {
@@ -279,18 +281,19 @@ fn close(board: &mut Board, item_id: &str, at: &str, seq: i64) {
 pub enum CloseError {
     #[error(transparent)]
     NoSuchItem(#[from] NoSuchItem),
-    #[error("item {0} is no open decision, so it cannot be closed")]
-    NoOpenDecision(String),
+    #[error("item {0} is no open decision or report, so it cannot be closed")]
+    NotClosable(String),
 }
 
-/// Closes a decision for the user, who gives no answer: its session is told nothing. `at` is the
-/// ISO time of the write and `seq` the number `Store::touch` gave it. It is recorded as
-/// `closed_by_user`, with the `ref` of the answer the decision held, if any.
+/// Closes a decision the user gives no answer to, or a report they have read: its session is told
+/// nothing. `at` is the ISO time of the write and `seq` the number `Store::touch` gave it. It is
+/// recorded as `closed_by_user` or `report_read`, with the `ref` of the answer the item held, if
+/// any. Only the decision is given a note, since a report is meant to end this way.
 ///
 /// # Errors
 ///
-/// Returns [`CloseError`] unless the board holds the item and it is an open decision.
-pub fn close_decision(
+/// Returns [`CloseError`] unless the board holds the item and it is an open decision or report.
+pub fn close_by_user(
     board: &mut Board,
     sid: &str,
     item_id: &str,
@@ -300,19 +303,21 @@ pub fn close_decision(
     let item = board
         .item(item_id)
         .ok_or_else(|| NoSuchItem(item_id.to_owned()))?;
-    if item.kind() != Some("decision") || !item.is_open() {
-        return Err(CloseError::NoOpenDecision(item_id.to_owned()));
-    }
+    let (recorded_as, note) = match item.kind() {
+        Some("decision") if item.is_open() => ("closed_by_user", Some(CLOSED_BY_USER)),
+        Some("report") if item.is_open() => ("report_read", None),
+        _ => return Err(CloseError::NotClosable(item_id.to_owned())),
+    };
     let input = Input {
         item: item_id.to_owned(),
         kind: InputKind::HandBack,
         reference: item.user().and_then(|user| user.seq()),
     };
     close(board, item_id, at, seq);
-    if let Some(mut item) = board.item_mut(item_id) {
-        item.set("note", CLOSED_BY_USER);
+    if let Some((mut item, note)) = board.item_mut(item_id).zip(note) {
+        item.set("note", note);
     }
-    Ok(Applied::changed(event("closed_by_user", sid, &input)))
+    Ok(Applied::changed(event(recorded_as, sid, &input)))
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -646,7 +651,7 @@ mod tests {
     fn a_closed_item_tells_only_of_a_message_that_arrived() {
         let mut board = board();
         send(&mut board, &pick());
-        let _ = close_decision(&mut board, SID, "pick", STAMP, SEQ).expect("an open decision");
+        let _ = close_by_user(&mut board, SID, "pick", STAMP, SEQ).expect("an open decision");
         assert_eq!(typed(&board, "pick", NOW), None);
     }
 
@@ -871,6 +876,12 @@ mod tests {
                 "user": {"answer": answer, "seq": 12},
             })
         };
+        let report = |title: &str, reply: &str| {
+            json!({
+                "kind": "report", "status": "open", "title": title, "body": "All of them.",
+                "user": {"answer": reply, "seq": 12},
+            })
+        };
         let action = |user: Value| {
             let mut user = object(user);
             user.insert("done".to_owned(), true.into());
@@ -918,6 +929,14 @@ mod tests {
                 r#"Board: my answer to "it" (item it): 7"#,
             ),
             (
+                report("Tests are green", "Thanks, ship it"),
+                r#"Board: my reply to "Tests are green" (item it): Thanks, ship it"#,
+            ),
+            (
+                report("Tests\nare \u{1b}green", "one\r\n\ttwo\u{1b}[201~\u{7f}\nthree"),
+                "Board: my reply to \"Tests are green\" (item it): one\n\ttwo[201~\nthree",
+            ),
+            (
                 action(json!({})),
                 r#"Board: I have done "Log in" (item it)."#,
             ),
@@ -950,14 +969,16 @@ mod tests {
     #[test]
     fn a_very_long_title_is_typed_whole_with_the_id_and_the_mark_after_it() {
         let title = "long ".repeat(4000) + "title";
-        let item = json!({
-            "kind": "decision", "status": "open", "title": title,
-            "user": {"answer": "A", "seq": 12},
-        });
-        assert_eq!(
-            message_of(&item),
-            format!("Board: my answer to \"{title}\" (item it): A [[board:7d1f2c3e-12]]")
-        );
+        for (kind, input) in [("decision", "answer"), ("report", "reply")] {
+            let item = json!({
+                "kind": kind, "status": "open", "title": title,
+                "user": {"answer": "A", "seq": 12},
+            });
+            assert_eq!(
+                message_of(&item),
+                format!("Board: my {input} to \"{title}\" (item it): A [[board:7d1f2c3e-12]]")
+            );
+        }
     }
 
     #[test]
@@ -984,7 +1005,7 @@ mod tests {
         let mut board = board();
 
         let applied =
-            close_decision(&mut board, SID, "waiting", STAMP, SEQ).expect("an open decision");
+            close_by_user(&mut board, SID, "waiting", STAMP, SEQ).expect("an open decision");
 
         assert!(applied.changed);
         assert_eq!(
@@ -1004,19 +1025,94 @@ mod tests {
         assert!(board.stored_delivery("waiting").is_none());
     }
 
+    /// A report the user replied to and one they did not.
+    fn reports() -> Board {
+        board_with(&json!({
+            "replied": {
+                "kind": "report", "status": "open", "title": "Green", "body": "All of them.",
+                "user": {"answer": "Ship it", "at": "2026-12-15T10:00:00Z", "seq": 5},
+            },
+            "unread": {
+                "kind": "report", "status": "open", "title": "Careful", "body": "It is slow.",
+            },
+        }))
+    }
+
     #[test]
-    fn only_an_open_decision_can_be_closed() {
+    fn a_read_report_is_closed_without_a_note_and_nothing_is_due() {
+        let mut board = reports();
+        for (item, reference) in [("unread", json!(null)), ("replied", json!(5))] {
+            let applied = close_by_user(&mut board, SID, item, STAMP, SEQ).expect("an open report");
+            assert_eq!(
+                told(&applied),
+                [(
+                    "report_read",
+                    json!({"session": SID, "item": item, "ref": reference})
+                )]
+            );
+        }
+        assert_eq!(due(&board), Ok(vec![]));
+        assert_eq!(
+            Value::Object(board.item("unread").expect("item").fields().clone()),
+            json!({
+                "kind": "report", "status": "done", "title": "Careful", "body": "It is slow.",
+                "resolvedAt": STAMP, "updatedAt": STAMP, "seq": SEQ,
+            })
+        );
+        assert_eq!(
+            close_by_user(&mut board, SID, "unread", STAMP, SEQ),
+            Err(CloseError::NotClosable("unread".to_owned()))
+        );
+    }
+
+    #[test]
+    fn the_mark_of_a_reply_closes_its_report() {
+        let mut board = reports();
+        let reply = hand_back_input("replied", 5);
+        assert_eq!(due(&board), Ok(vec![reply.clone()]));
+        send(&mut board, &reply);
+
+        let applied = give_mark(&mut board, 5);
+
+        assert_eq!(told(&applied)[0].0, "confirmed");
+        let report = board.item("replied").expect("item");
+        assert_eq!(report.status(), Some("done"));
+        assert_eq!(report.get("resolvedAt"), Some(&json!(STAMP)));
+    }
+
+    #[test]
+    fn a_report_written_again_is_unread_and_keeps_only_a_reply_that_was_not_sent() {
+        let reply = hand_back_input("replied", 5);
+        let mut unsent = reports();
+        let mut sent = reports();
+        send(&mut sent, &reply);
+        let mut read = sent.clone();
+        assert!(give_mark(&mut read, 5).changed);
+
+        for board in [&mut sent, &mut read] {
+            let fields = json!({"status": "open", "body": "Two of them failed."});
+            let _ = write(board, "replied", 21, fields);
+            assert_asks_anew(board, "replied");
+        }
+
+        let fields = json!({"status": "open", "body": "Two of them failed."});
+        let _ = write(&mut unsent, "replied", 21, fields);
+        assert_eq!(due(&unsent), Ok(vec![reply]));
+    }
+
+    #[test]
+    fn nothing_but_an_open_decision_or_report_can_be_closed() {
         let mut board = board();
-        let _ = close_decision(&mut board, SID, "waiting", STAMP, SEQ).expect("an open decision");
+        let _ = close_by_user(&mut board, SID, "waiting", STAMP, SEQ).expect("an open decision");
         let before = board.clone();
         for item in ["waiting", "todo", "deploy"] {
             assert_eq!(
-                close_decision(&mut board, SID, item, STAMP, SEQ),
-                Err(CloseError::NoOpenDecision(item.to_owned()))
+                close_by_user(&mut board, SID, item, STAMP, SEQ),
+                Err(CloseError::NotClosable(item.to_owned()))
             );
         }
         assert_eq!(
-            close_decision(&mut board, SID, "absent", STAMP, SEQ),
+            close_by_user(&mut board, SID, "absent", STAMP, SEQ),
             Err(NoSuchItem("absent".to_owned()).into())
         );
         assert_eq!(board, before);

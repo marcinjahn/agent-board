@@ -103,7 +103,7 @@ impl Error {
             | Self::SendAgain(SendAgainError::NoSuchItem(_)) => {
                 Some((StatusCode::NOT_FOUND, self.to_string()))
             }
-            Self::Close(CloseError::NoOpenDecision(_))
+            Self::Close(CloseError::NotClosable(_))
             | Self::Deployment(DeploymentError::IdTaken(_))
             | Self::SendAgain(SendAgainError::NothingToSendAgain(_))
             | Self::PushSubscriptions(SubscriptionStoreError::Full) => {

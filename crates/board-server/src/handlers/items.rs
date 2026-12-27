@@ -4,6 +4,7 @@ use board_core::delivery;
 use board_core::deployments::ITEM_WRITE_REFUSAL;
 use board_core::item_write::{self, Write};
 use board_core::json::{is_truthy, python_repr};
+use board_core::reports;
 use board_core::time::epoch_seconds;
 use board_core::typed_delivery;
 use board_core::views::DEPLOYMENTS;
@@ -23,6 +24,12 @@ const PLAN_ID_FIELDS: [(&str, &str); 2] = [("phase", "a phase"), ("task", "a tas
 /// The longest phase or task id an item can name, in characters.
 const PLAN_ID_MAX_CHARS: usize = 80;
 
+/// The item with everything the board stores of it.
+pub(crate) fn get(locked: &mut Locked<'_>, sid: &Id, item_id: &Id) -> Result<Value, Error> {
+    let board = locked.load(sid)?;
+    item_view(locked, &board, item_id)
+}
+
 /// Writes the fields of an item that the server does not derive, on an item that is created if
 /// the board has none by this id. The write confirms the input the item held, if it ends it. An
 /// item that is or would become a row of the deployments view is refused.
@@ -41,7 +48,9 @@ pub(crate) fn patch(
     let plan_ids = plan_ids_to_store(body)?;
     let mut board = locked.load(sid)?;
     check_is_no_deployment(&board, item_id, body)?;
-    check_link_is_named(&board, item_id, body)?;
+    let written = item_as_written(&board, item_id, body);
+    check_link_is_named(&written, body)?;
+    reports::check(&written).map_err(|error| Error::bad_request(error.to_string()))?;
 
     let stamp = locked.stamp();
     let write = Write {
@@ -66,9 +75,10 @@ pub(crate) fn patch(
 
 /// What the user asks of an item on their route.
 enum UserRequest {
-    /// An answer to a decision or a done mark on an action, or either taken back.
+    /// An answer to a decision, a reply to a report or a done mark on an action, or one of them
+    /// taken back.
     HandBack(Fields),
-    /// To close a decision without answering it.
+    /// To close a decision without answering it, or a report as read.
     Close,
     /// To type an input again whose message failed or was not confirmed.
     SendAgain,
@@ -109,8 +119,8 @@ impl UserRequest {
     }
 }
 
-/// Takes what the user asks of an item: what they hand back on it, the closing of a decision, or
-/// that its input be typed again.
+/// Takes what the user asks of an item: what they hand back on it, the closing of a decision or a
+/// report, or that its input be typed again.
 pub(crate) fn set_user_input(
     locked: &mut Locked<'_>,
     sid: &Id,
@@ -119,12 +129,32 @@ pub(crate) fn set_user_input(
 ) -> Result<Value, Error> {
     let request = UserRequest::from_body(body)?;
     let mut board = locked.load(sid)?;
-    ensure_item(&board, item_id)?;
+    let item = ensure_item(&board, item_id)?;
     match request {
-        UserRequest::HandBack(given) => hand_back(locked, sid, &mut board, item_id, given),
+        UserRequest::HandBack(given) => {
+            if item.kind() == Some("report") {
+                check_is_reply(&item, item_id, &given)?;
+            }
+            hand_back(locked, sid, &mut board, item_id, given)
+        }
         UserRequest::Close => close(locked, sid, &mut board, item_id),
         UserRequest::SendAgain => send_again(locked, sid, &mut board, item_id),
     }
+}
+
+/// Refuses what a report cannot be handed back with: all it takes is a reply, while it is open.
+fn check_is_reply(report: &Item<&Fields>, item_id: &Id, given: &Fields) -> Result<(), Error> {
+    if !report.is_open() {
+        return Err(Error::conflict(format!(
+            "item {item_id} is no open report, so it takes no reply"
+        )));
+    }
+    if given.contains_key("done") {
+        return Err(Error::conflict(format!(
+            "item {item_id} is a report, so it cannot be marked done"
+        )));
+    }
+    Ok(())
 }
 
 fn close(
@@ -134,7 +164,7 @@ fn close(
     item_id: &Id,
 ) -> Result<Value, Error> {
     let seq = locked.store().touch(board)?;
-    let closed = typed_delivery::close_decision(
+    let closed = typed_delivery::close_by_user(
         board,
         sid.as_str(),
         item_id.as_str(),
@@ -310,13 +340,19 @@ fn check_is_no_deployment(board: &Board, item_id: &Id, written: &Fields) -> Resu
     Ok(())
 }
 
-/// Refuses a write that gives an item a link without saying what it leads to. The link of a pull
-/// request needs no name: the page calls it by the pull request.
-fn check_link_is_named(board: &Board, item_id: &Id, written: &Fields) -> Result<(), Error> {
+/// The fields of an item with those of a write over them.
+fn item_as_written(board: &Board, item_id: &Id, written: &Fields) -> Fields {
     let mut item = board
         .item(item_id.as_str())
         .map_or_default(|item| item.fields().clone());
     item.extend(written.clone());
+    item
+}
+
+/// Refuses a write that gives an item a link without saying what it leads to. The link of a pull
+/// request needs no name: the page calls it by the pull request. `item` is the item as the write
+/// leaves it.
+fn check_link_is_named(item: &Fields, written: &Fields) -> Result<(), Error> {
     let named = item.get("linkLabel").is_some_and(is_truthy);
     let exempt = item.get("kind").and_then(Value::as_str) == Some("pr");
     if written.get("url").is_some_and(is_truthy) && !named && !exempt {

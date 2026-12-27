@@ -68,6 +68,7 @@ struct Device {
     origin: String,
     needs_you: bool,
     turn_ended: bool,
+    reports: bool,
     last_send: Option<LastSend>,
 }
 
@@ -216,6 +217,7 @@ fn device_line(device: &Device) -> String {
         printable(&device.browser),
         format!("needs you: {}", switch(device.needs_you)),
         format!("turn ended: {}", switch(device.turn_ended)),
+        format!("reports: {}", switch(device.reports)),
         format!("last send: {}", printable(&last_send)),
     ]
     .join("  ")

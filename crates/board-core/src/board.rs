@@ -237,10 +237,10 @@ pub fn displayed_title<'a>(custom: Option<&'a str>, automatic: Option<&'a str>) 
 }
 
 impl<F: Borrow<Fields>> User<F> {
-    /// Whether it answers a decision or, for an item of any other kind, marks it done.
+    /// Whether it answers a decision or a report or, for an item of any other kind, marks it done.
     #[must_use]
     pub fn completes(&self, kind: Option<&str>) -> bool {
-        let field = if kind == Some("decision") {
+        let field = if matches!(kind, Some("decision" | "report")) {
             "answer"
         } else {
             "done"
@@ -360,12 +360,20 @@ impl<F: Borrow<Fields>> Item<F> {
         !matches!(self.status(), Some("done" | "dropped"))
     }
 
+    /// Whether it is a report the user has not read. It is something to read and may be answered,
+    /// but its session does not wait for that.
+    #[must_use]
+    pub fn is_unread_report(&self) -> bool {
+        self.is_open() && self.kind() == Some("report")
+    }
+
     #[must_use]
     pub fn awaits_user(&self) -> bool {
         self.is_open() && matches!(self.kind(), Some("action" | "decision"))
     }
 
-    /// Whether the user answered a decision or marked an action done, on the item of that id.
+    /// Whether the user answered a decision or a report or marked an action done, on the item of
+    /// that id.
     ///
     /// # Errors
     ///
@@ -382,8 +390,8 @@ impl<F: Borrow<Fields>> Item<F> {
     ///
     /// # Errors
     ///
-    /// Returns [`MalformedItem`] when the item awaits the user and holds a `user` that is set but
-    /// no object.
+    /// Returns [`MalformedItem`] when the item awaits the user or is an unread report, and holds a
+    /// `user` that is set but no object.
     pub fn held_input(&self, item_id: &str) -> Result<Option<Input>, MalformedItem> {
         if self.is_open() && self.kind() == Some("deploy") && self.deploy_state() == Some(REQUESTED)
         {
@@ -394,13 +402,20 @@ impl<F: Borrow<Fields>> Item<F> {
             }));
         }
         if self.awaits_user() && self.handed_back(item_id)? {
-            return Ok(Some(Input {
-                item: item_id.to_owned(),
-                kind: InputKind::HandBack,
-                reference: self.user().and_then(|user| user.seq()),
-            }));
+            return Ok(Some(self.hand_back_input(item_id)));
+        }
+        if self.is_unread_report() && self.handed_back(item_id)? {
+            return Ok(Some(self.hand_back_input(item_id)));
         }
         Ok(None)
+    }
+
+    fn hand_back_input(&self, item_id: &str) -> Input {
+        Input {
+            item: item_id.to_owned(),
+            kind: InputKind::HandBack,
+            reference: self.user().and_then(|user| user.seq()),
+        }
     }
 }
 
@@ -427,7 +442,7 @@ impl<F: BorrowMut<Fields>> Item<F> {
 pub enum InputKind {
     /// A deploy the user requested.
     Request,
-    /// An answer or a done mark the user handed back.
+    /// An answer, a reply to a report or a done mark the user handed back.
     HandBack,
 }
 
@@ -1136,6 +1151,51 @@ mod tests {
         ));
         assert!(!handed_back(json!({"kind": "action"})));
         assert!(handed_back(json!({"user": {"done": 1}})));
+    }
+
+    #[test]
+    fn a_report_is_handed_back_by_a_reply() {
+        let held = |item: Value| {
+            Item::new(object(item))
+                .held_input("i")
+                .expect("the user is an object or not set")
+        };
+        assert_eq!(
+            held(json!({"kind": "report", "status": "open", "user": {"answer": "A", "seq": 4}})),
+            Some(Input {
+                item: "i".into(),
+                kind: InputKind::HandBack,
+                reference: Some(4),
+            })
+        );
+        for nothing in [
+            json!({"kind": "report", "status": "open"}),
+            json!({"kind": "report", "status": "open", "user": {"answer": null, "seq": 4}}),
+            json!({"kind": "report", "status": "open", "user": {"done": true, "seq": 4}}),
+            json!({"kind": "report", "status": "done", "user": {"answer": "A", "seq": 4}}),
+        ] {
+            assert_eq!(held(nothing.clone()), None, "{nothing}");
+        }
+    }
+
+    #[test]
+    fn a_report_never_awaits_the_user() {
+        let board = board(json!({
+            "session": {},
+            "items": {
+                "unread": {"kind": "report", "status": "open", "title": "R", "body": "B"},
+                "replied": {
+                    "kind": "report", "status": "open", "title": "R", "body": "B",
+                    "user": {"answer": "A", "seq": 4},
+                },
+                "read": {"kind": "report", "status": "done", "title": "R", "body": "B"},
+            },
+        }));
+        for id in ["unread", "replied", "read"] {
+            assert!(!board.item(id).expect("item").awaits_user(), "{id}");
+        }
+        let view = board.view("s", false, 0.0).expect("well-formed items");
+        assert_eq!(view["needsYou"], 0);
     }
 
     #[test]

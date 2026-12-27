@@ -217,6 +217,8 @@ fn an_item_takes_every_field_that_its_help_names() {
         "note": "After the release",
         "repo": "example-org/shop",
         "number": 412,
+        "body": "The release is **ready**.",
+        "tone": "warning",
     });
 
     let help = board.sb_ok(&["item", "--help"]);

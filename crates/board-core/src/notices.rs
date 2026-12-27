@@ -28,6 +28,8 @@ const UNTITLED_ITEM: &str = "Untitled item";
 pub enum Kind {
     /// Items that need the user.
     Items,
+    /// Reports the user has not read.
+    Reports,
     /// A dialog that blocks the session in its terminal.
     Blocked,
     /// A turn that ended.
@@ -38,6 +40,7 @@ impl Kind {
     const fn as_str(self) -> &'static str {
         match self {
             Self::Items => "items",
+            Self::Reports => "reports",
             Self::Blocked => "blocked",
             Self::Turn => "turn",
         }
@@ -150,16 +153,17 @@ impl Notice {
         let ids = ids.join(",");
         let tag = match self.kind {
             Kind::Items => format!("agent-board {} {ids}", self.sid),
-            Kind::Blocked | Kind::Turn => {
+            Kind::Reports | Kind::Blocked | Kind::Turn => {
                 format!("agent-board {} {} {ids}", self.sid, self.kind.as_str())
             }
         };
-        let body = if self.kind == Kind::Items && self.entries.len() > 1 {
-            format!("{} items need you", self.entries.len())
-        } else {
-            self.entries
+        let body = match (self.kind, self.entries.len()) {
+            (Kind::Items, count @ 2..) => format!("{count} items need you"),
+            (Kind::Reports, count @ 2..) => format!("{count} reports to read"),
+            _ => self
+                .entries
                 .last()
-                .map_or_default(|entry| entry.text.clone())
+                .map_or_default(|entry| entry.text.clone()),
         };
         Shown {
             title: self.title.clone(),
@@ -180,8 +184,8 @@ impl Notice {
     }
 }
 
-/// The notices of one session of the board's payload: of its items, its block and its ended turn,
-/// in that order. A session that is archived or not live has none.
+/// The notices of one session of the board's payload: of its items, its reports, its block and its
+/// ended turn, in that order. A session that is archived or not live has none.
 #[must_use]
 pub fn notices(session: &Value) -> Vec<Notice> {
     let Some(fields) = session.as_object() else {
@@ -196,7 +200,8 @@ pub fn notices(session: &Value) -> Vec<Notice> {
         fields,
     };
     [
-        session.items_notice(),
+        session.notice_of_items(Kind::Items, Item::awaits_user),
+        session.notice_of_items(Kind::Reports, Item::is_unread_report),
         session.blocked_notice(),
         session.turn_notice(),
     ]
@@ -238,24 +243,29 @@ impl Session<'_> {
         )
     }
 
-    fn items_notice(&self) -> Option<Notice> {
-        let mut needing: Vec<(&str, Item<&Fields>, Waiting)> = self
+    /// The notice of the items that `concern` the user and that they handed nothing back on.
+    fn notice_of_items<'a>(
+        &'a self,
+        kind: Kind,
+        concern: impl Fn(&Item<&'a Fields>) -> bool,
+    ) -> Option<Notice> {
+        let mut found: Vec<(&str, Item<&Fields>, Waiting)> = self
             .list("items")
             .map(|fields| (str_of(fields.get("id")), Item::new(fields)))
-            .filter(|(id, item)| item.awaits_user() && !matches!(item.handed_back(id), Ok(true)))
+            .filter(|(id, item)| concern(item) && !matches!(item.handed_back(id), Ok(true)))
             .map(|(id, item)| {
                 let waiting = Waiting::of(&item);
                 (id, item, waiting)
             })
             .collect();
-        needing.sort_by(|(a_id, a, a_waiting), (b_id, b, b_waiting)| {
+        found.sort_by(|(a_id, a, a_waiting), (b_id, b, b_waiting)| {
             order_of(a)
                 .partial_cmp(&order_of(b))
                 .unwrap_or(Ordering::Equal)
                 .then_with(|| a_waiting.compare(b_waiting))
                 .then_with(|| compare_ids(a_id, b_id))
         });
-        let entries: Vec<Entry> = needing
+        let entries: Vec<Entry> = found
             .into_iter()
             .map(|(id, item, waiting)| Entry {
                 key: self.key(id),
@@ -264,7 +274,7 @@ impl Session<'_> {
                 waiting: Some(waiting),
             })
             .collect();
-        (!entries.is_empty()).then(|| Notice::new(self, Kind::Items, entries))
+        (!entries.is_empty()).then(|| Notice::new(self, kind, entries))
     }
 
     /// The key of the block itself is known together with those of its mirrored items, so a block

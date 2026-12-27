@@ -26,6 +26,7 @@ pub mod private_directory;
 pub mod procfs;
 pub mod pull_request;
 pub mod recent;
+pub mod reports;
 pub mod session_event;
 pub mod settings;
 pub mod state_directory;

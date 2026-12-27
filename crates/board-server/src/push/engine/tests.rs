@@ -418,6 +418,7 @@ async fn each_device_is_sent_the_kinds_it_has_on() {
     let turns_alone = SwitchChange {
         needs_you: Some(false),
         turn_ended: Some(true),
+        ..SwitchChange::default()
     };
     stage.subscribe_with(2, ORIGIN, turns_alone);
     stage.run().await;
@@ -434,6 +435,38 @@ async fn each_device_is_sent_the_kinds_it_has_on() {
     assert_eq!(
         (sent[1].time_to_live, sent[1].urgency.as_str()),
         (4 * 60 * 60, "normal")
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_report_is_sent_by_its_title_to_the_devices_that_have_reports_on() {
+    let stage = Stage::new(Presence::Away);
+    stage.subscribe(1);
+    let no_reports = SwitchChange {
+        reports: Some(false),
+        ..SwitchChange::default()
+    };
+    stage.subscribe_with(2, ORIGIN, no_reports);
+    stage.run().await;
+
+    let report = json!({
+        "kind": "report",
+        "title": "Why the build broke",
+        "body": "The cache was stale.",
+        "status": "open",
+    });
+    stage.write(&json!({"archived": false}), &json!({"why": report}));
+    seconds(60).await;
+
+    let sent = stage.sent();
+    assert_eq!(sent.len(), 1);
+    assert_eq!(sent[0].address, address(1));
+    assert_eq!(sent[0].body["notification"]["body"], "Why the build broke");
+    assert_eq!(sent[0].body["item"], "why");
+    assert!(!sent[0].body.to_string().contains("The cache was stale."));
+    assert_eq!(
+        (sent[0].time_to_live, sent[0].urgency.as_str()),
+        (86_400, "normal")
     );
 }
 
@@ -618,8 +651,8 @@ async fn nothing_is_sent_to_a_device_before_the_time_its_push_service_names() {
 async fn a_push_is_given_up_when_the_named_time_is_after_its_end() {
     let stage = Stage::new(Presence::Away);
     let turns = SwitchChange {
-        needs_you: None,
         turn_ended: Some(true),
+        ..SwitchChange::default()
     };
     stage.subscribe_with(1, ORIGIN, turns);
     stage.run().await;

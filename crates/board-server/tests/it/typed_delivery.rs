@@ -1068,6 +1068,53 @@ async fn a_reported_mark_confirms_its_input_and_closes_the_item() {
 }
 
 #[tokio::test]
+async fn a_reply_to_a_report_is_typed_and_its_mark_closes_the_report() {
+    let desk = Desk::new();
+    let host = desk.host("work", Manner::Takes);
+    let report = json!({
+        "kind": "report", "status": "open", "title": "Tests are green", "body": "All of them.",
+    });
+    desk.board
+        .write_board("s", &linked("work", &json!({"tests": report})));
+    let _live = desk.live("s");
+
+    desk.hand_back("s", "tests", &json!({"answer": "Now ship it"}))
+        .await;
+    let text = "Board: my reply to \"Tests are green\" (item tests): Now ship it [[board:s-11]]";
+    host.until_typed(&[text]).await;
+    desk.until_recorded("s", "tests", "sent").await;
+    assert_eq!(desk.shown("s", "tests").await["status"], "open");
+
+    assert_eq!(desk.prompt("s", "work", &["[[board:s-11]]"]).await, "taken");
+
+    let shown = desk.shown("s", "tests").await;
+    assert_eq!(shown["status"], "done");
+    assert_eq!(shown["typed"], "delivered");
+    assert_eq!(shown["user"]["answer"], "Now ship it");
+    assert!(shown["resolvedAt"].is_string());
+    let events = desk.board.events();
+    assert!(events.iter().any(|event| event["event"] == "confirmed"));
+    assert!(!json!(events).to_string().contains("All of them."));
+}
+
+#[tokio::test]
+async fn acknowledging_a_report_types_nothing() {
+    let desk = Desk::new();
+    let host = desk.host("work", Manner::Takes);
+    let report = json!({"kind": "report", "status": "open", "title": "Done", "body": "Text"});
+    desk.board
+        .write_board("s", &linked("work", &json!({"r": report})));
+    let _live = desk.live("s");
+
+    let reply = desk.call("s", "r", &json!({"close": true})).await;
+    tokio::time::sleep(QUIET).await;
+
+    assert_eq!(reply.status, StatusCode::OK, "{}", reply.text());
+    assert_eq!(reply.json()["status"], "done");
+    assert_eq!(host.typed(), Vec::<String>::new());
+}
+
+#[tokio::test]
 async fn an_action_reopened_after_its_mark_shows_no_tick_and_one_tick_is_typed_anew() {
     let desk = Desk::new();
     let host = desk.host("work", Manner::Takes);

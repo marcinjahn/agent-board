@@ -1,0 +1,55 @@
+{
+  "name": "several reports make one notice that opens the one that has waited longest",
+  "sessions": [
+    {
+      "id": "s1",
+      "displayedTitle": "Paint the fence",
+      "live": true,
+      "items": [
+        {
+          "id": "rain",
+          "kind": "report",
+          "status": "open",
+          "title": "Rain is coming",
+          "body": "The body of rain.",
+          "createdAt": "2026-03-02T10:00:00.000Z"
+        },
+        {
+          "id": "paint",
+          "kind": "report",
+          "status": "open",
+          "title": "The paint is dry",
+          "body": "The body of paint.",
+          "createdAt": "2026-03-01T10:00:00.000Z"
+        }
+      ]
+    }
+  ],
+  "notices": [
+    {
+      "sid": "s1",
+      "title": "Paint the fence",
+      "kind": "reports",
+      "keys": [
+        "s1/paint",
+        "s1/rain"
+      ],
+      "entries": [
+        {
+          "key": "s1/paint",
+          "id": "paint",
+          "text": "The paint is dry"
+        },
+        {
+          "key": "s1/rain",
+          "id": "rain",
+          "text": "Rain is coming"
+        }
+      ],
+      "body": "2 reports to read",
+      "tag": "agent-board s1 reports paint,rain",
+      "view": null,
+      "item": "paint"
+    }
+  ]
+}

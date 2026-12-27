@@ -78,11 +78,9 @@ fn check_text(text: &str) -> Result<(), CommandsError> {
     if text.chars().count() > MAX_TEXT_CHARS {
         return Err(CommandsError::TextTooLong);
     }
-    text.chars()
-        .find(|&character| !matches!(character, '\n' | '\t') && is_refused(character))
-        .map_or(Ok(()), |character| {
-            Err(CommandsError::RefusedInText(character))
-        })
+    refused_in_text(text).map_or(Ok(()), |character| {
+        Err(CommandsError::RefusedInText(character))
+    })
 }
 
 fn check_label(label: &str) -> Result<(), CommandsError> {
@@ -95,16 +93,25 @@ fn check_label(label: &str) -> Result<(), CommandsError> {
     if label.contains('\n') {
         return Err(CommandsError::LabelOfSeveralLines);
     }
-    label
-        .chars()
-        .find(|&character| character != '\t' && is_refused(character))
-        .map_or(Ok(()), |character| {
-            Err(CommandsError::RefusedInLabel(character))
-        })
+    refused_in_line(label).map_or(Ok(()), |character| {
+        Err(CommandsError::RefusedInLabel(character))
+    })
 }
 
-fn is_blank(value: &str) -> bool {
+pub(crate) fn is_blank(value: &str) -> bool {
     value.chars().all(char::is_whitespace)
+}
+
+/// The first character that a text of several lines cannot contain.
+pub(crate) fn refused_in_text(text: &str) -> Option<char> {
+    text.chars()
+        .find(|&character| !matches!(character, '\n' | '\t') && is_refused(character))
+}
+
+/// The first character that a text of one line cannot contain, a line break included.
+pub(crate) fn refused_in_line(line: &str) -> Option<char> {
+    line.chars()
+        .find(|&character| character != '\t' && is_refused(character))
 }
 
 /// Whether a character could make what is pasted differ from what the reader sees: control

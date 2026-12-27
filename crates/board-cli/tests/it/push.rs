@@ -82,6 +82,7 @@ fn device(id: &str, last_send: &Value) -> Value {
         "createdAt": "2026-12-01T10:00:00.000Z",
         "needsYou": false,
         "turnEnded": true,
+        "reports": false,
         "lastSend": last_send,
     })
 }
@@ -141,7 +142,7 @@ fn a_stored_subscription_is_shown_without_its_secrets_and_can_be_removed() {
     store_subscription(&board);
     let line = format!(
         "{ID}  web.push.apple.com  safari  needs you: on  turn ended: off  \
-         last send: none since the server started"
+         reports: on  last send: none since the server started"
     );
 
     let list = board.sb(&["push", "list"]);
@@ -228,7 +229,7 @@ fn status_and_list_show_the_presence_and_the_last_send_of_each_device_also_in_a_
     let _server = FakeServer::start(board.port, vec![host(&devices), host(&devices)]);
     let line = format!(
         "{ID}  fcm.googleapis.com  chrome  needs you: off  turn ended: on  \
-         last send: 2026-12-02T08:30:00.000Z accepted"
+         reports: off  last send: 2026-12-02T08:30:00.000Z accepted"
     );
 
     assert_eq!(

@@ -1,0 +1,41 @@
+{
+  "name": "a report with a warning makes the same notice as any other",
+  "sessions": [
+    {
+      "id": "s1",
+      "displayedTitle": "Paint the fence",
+      "live": true,
+      "items": [
+        {
+          "id": "rain",
+          "kind": "report",
+          "status": "open",
+          "title": "Rain is coming",
+          "body": "The body of rain.",
+          "tone": "warning"
+        }
+      ]
+    }
+  ],
+  "notices": [
+    {
+      "sid": "s1",
+      "title": "Paint the fence",
+      "kind": "reports",
+      "keys": [
+        "s1/rain"
+      ],
+      "entries": [
+        {
+          "key": "s1/rain",
+          "id": "rain",
+          "text": "Rain is coming"
+        }
+      ],
+      "body": "Rain is coming",
+      "tag": "agent-board s1 reports rain",
+      "view": null,
+      "item": "rain"
+    }
+  ]
+}

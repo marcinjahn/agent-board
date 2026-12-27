@@ -1,0 +1,27 @@
+{
+  "name": "a report that was read or dropped makes no notice",
+  "sessions": [
+    {
+      "id": "s1",
+      "displayedTitle": "Paint the fence",
+      "live": true,
+      "items": [
+        {
+          "id": "paint",
+          "kind": "report",
+          "status": "done",
+          "title": "The paint is dry",
+          "body": "The body of paint."
+        },
+        {
+          "id": "rain",
+          "kind": "report",
+          "status": "dropped",
+          "title": "Rain is coming",
+          "body": "The body of rain."
+        }
+      ]
+    }
+  ],
+  "notices": []
+}

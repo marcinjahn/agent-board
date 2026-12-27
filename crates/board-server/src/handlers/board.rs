@@ -3,7 +3,7 @@ use std::path::Path;
 use std::sync::Arc;
 use std::time::Instant;
 
-use board_core::board::{Board, Fields};
+use board_core::board::{Board, Fields, Item};
 use board_core::config::BOARD_NAME;
 use board_core::derived_state::ShownActivity;
 use board_core::notices::{Notice, notices};
@@ -71,7 +71,8 @@ fn payload(locked: &mut Locked<'_>, answering: &Answering) -> Result<Value, Erro
     for (sid, board) in locked.all_boards()? {
         let reason = match board {
             Ok(board) => match session(locked, &sid, &board) {
-                Ok(session) => {
+                Ok(mut session) => {
+                    leave_out_read_reports(&mut session);
                     sessions.push(session);
                     continue;
                 }
@@ -100,8 +101,20 @@ fn payload(locked: &mut Locked<'_>, answering: &Answering) -> Result<Value, Erro
     }))
 }
 
-/// The session as the payload has it. Why one cannot be shown is logged, once until the reason
-/// changes.
+/// Takes the bodies of the reports the user is done with off a session of the payload, which every
+/// poll would carry again. Each is on the route of its item.
+fn leave_out_read_reports(session: &mut Value) {
+    let items = session.get_mut("items").and_then(Value::as_array_mut);
+    for item in items.into_iter().flatten().filter_map(Value::as_object_mut) {
+        let view = Item::new(&*item);
+        if view.kind() == Some("report") && !view.is_open() {
+            item.shift_remove("body");
+        }
+    }
+}
+
+/// A session as the payload has it, but with the body of every report. Why one cannot be shown is
+/// logged, once until the reason changes.
 pub(crate) fn session(locked: &mut Locked<'_>, sid: &str, board: &Board) -> Result<Value, Error> {
     let shown = locked.view(sid, board).and_then(|mut view| {
         let activity = locked.activities().shown(sid, locked.at());

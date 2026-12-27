@@ -184,3 +184,37 @@ async fn a_board_whose_hand_back_cannot_be_told_is_listed_apart_and_a_request_ab
         "the board server failed on GET /api/sessions/unknown-hand-back; see its log"
     );
 }
+
+#[tokio::test]
+async fn the_board_leaves_out_the_body_of_a_finished_report_and_its_session_keeps_it() {
+    let board = Harness::new();
+    let mut sessions = empty_board();
+    let item = |kind: &str, status: &str| {
+        json!({"kind": kind, "status": status, "title": "T", "body": "Text", "seq": 1})
+    };
+    sessions["items"] = json!({
+        "open": item("report", "open"),
+        "done": item("report", "done"),
+        "dropped": item("report", "dropped"),
+        "note": item("note", "done"),
+    });
+    board.write_board("s", &sessions);
+    let with_body = |session: &serde_json::Value| -> Vec<String> {
+        let mut ids: Vec<_> = session["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|item| item["body"] == "Text")
+            .map(|item| item["id"].as_str().unwrap().to_owned())
+            .collect();
+        ids.sort();
+        ids
+    };
+
+    let polled = board.get("/api/board").await.json();
+    let session = board.get("/api/sessions/s").await.json();
+
+    assert_eq!(polled["sessions"][0]["items"].as_array().unwrap().len(), 4);
+    assert_eq!(with_body(&polled["sessions"][0]), ["note", "open"]);
+    assert_eq!(with_body(&session), ["done", "dropped", "note", "open"]);
+}
