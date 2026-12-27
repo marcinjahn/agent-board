@@ -1,0 +1,48 @@
+import assert from "node:assert";
+import { afterEach, describe, test, vi } from "vitest";
+
+import { hashTarget, takeAddressedItem } from "../../src/address.ts";
+
+afterEach(() => vi.unstubAllGlobals());
+
+function at(hash: string) {
+  const location = { hash };
+  vi.stubGlobal("location", location);
+  vi.stubGlobal("history", {
+    replaceState: (_state: unknown, _title: string, address: string) => {
+      location.hash = address;
+    },
+  });
+  return location;
+}
+
+describe("what the address names", () => {
+  test.each([
+    ["", { sid: "", view: "decisions", item: null }],
+    ["#s%201", { sid: "s 1", view: "decisions", item: null }],
+    ["#s%2F1/control", { sid: "s/1", view: "control", item: null }],
+    ["#s%201/item/loan%2Fperiod%20%C5%BC", { sid: "s 1", view: "decisions", item: "loan/period ż" }],
+    ["#s/item/control", { sid: "s", view: "decisions", item: "control" }],
+    ["#s/item/", { sid: "s", view: "decisions", item: null }],
+    ["#s/item", { sid: "s", view: "decisions", item: null }],
+    ["#s/item/%E0%A4", { sid: "s", view: "decisions", item: null }],
+    ["#s/other", { sid: "s", view: "decisions", item: null }],
+    ["#starting:made%20up", { sid: "starting:made up", view: "control", item: null }],
+  ])("%s", (hash, target) => {
+    at(hash);
+    assert.deepStrictEqual(hashTarget(), target);
+  });
+});
+
+test("an item is taken out of the address, which keeps the session", () => {
+  const location = at("#s%201/item/one");
+  assert.deepStrictEqual(takeAddressedItem(), { sid: "s 1", view: "decisions", item: "one" });
+  assert.strictEqual(location.hash, "#s%201");
+  assert.strictEqual(takeAddressedItem(), null);
+});
+
+test("an address without an item is left alone", () => {
+  const location = at("#s/control");
+  assert.strictEqual(takeAddressedItem(), null);
+  assert.strictEqual(location.hash, "#s/control");
+});

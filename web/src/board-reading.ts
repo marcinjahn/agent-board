@@ -1,15 +1,17 @@
 /* Reading the board from the server, again and again, and taking what it says into the stores. */
 
+import { hashTarget, takeAddressedItem } from "./address.ts";
+import type { AddressTarget } from "./address.ts";
 import { showNeedsYouCount } from "./needs-you.ts";
-import { notifyOfBoard, openNotified } from "./notices.ts";
+import { expectTap, landTap, notifyOfBoard } from "./notices.ts";
 import { setNote } from "./page.tsx";
 import type { BoardReply, UnreadableBoard } from "./payloads.ts";
 import { str } from "./rules/notification-rules.ts";
-import type { View } from "./rules/page-layout.ts";
 import { keepPlace } from "./place.ts";
 import { requestRedraw } from "./redraw.ts";
 import { askForDetails, reviewDetails } from "./view-details.ts";
 import * as PushRules from "./rules/push-rules.ts";
+import type { TappedNotice } from "./rules/tapped-notice.ts";
 import {
   addressKnown,
   chooseSession,
@@ -31,6 +33,7 @@ import * as NotificationStore from "./stores/notifications.ts";
 import * as Remembered from "./stores/remembered.ts";
 import * as SelectionStore from "./stores/selection.ts";
 import * as StartFormStore from "./stores/start-form.ts";
+import * as TapStore from "./stores/tap.ts";
 import * as TerminalStore from "./stores/terminal.ts";
 
 /* ---------- asking ---------- */
@@ -78,7 +81,10 @@ export function refresh(settle?: () => void): Promise<void> {
       /* An answer overtaken by that of a later read is out of date. */
       const overtaken = read < BoardStore.shownRead.value;
       if (!overtaken) BoardStore.shownRead.value = read;
+      const opening = BoardStore.phase.value === "loading";
+      if (opening) takeAddressedItem();
       showBoard(overtaken ? BoardStore.shownBoard.value : answer, settle);
+      if (opening) landAddressed();
       followStarting(null);
       showNeedsYouCount(needsYouCount());
       notifyOfBoard(startedAt);
@@ -105,24 +111,44 @@ function showBoard(text: string, settle?: () => void): void {
 /* Follows the address when the user or the system changes it. The system can open a notification's
    address in a page that was suspended before the session began. */
 export function followAddress(): void {
+  expectAddressed(hashTarget());
   window.addEventListener("hashchange", () => {
-    if (BoardStore.phase.value !== "ready") return;
-    if (addressKnown()) {
-      showAddressed();
+    if (BoardStore.phase.value !== "ready") {
+      expectAddressed(hashTarget());
       return;
     }
+    const tapped = takeAddressedItem();
+    expectAddressed(tapped);
+    const known = addressKnown();
+    if (known) showAddressed();
+    if (known && !tapped) return;
     refresh()
       .catch(() => {})
-      .then(showAddressed);
+      .then(() => {
+        if (!known) showAddressed();
+        landAddressed();
+      });
   });
+}
+
+/* Awaits the item of an address; an address without one ends the wait for any other. */
+function expectAddressed(target: AddressTarget | null): void {
+  if (target && target.item !== null) expectTap(target, true);
+  else TapStore.awaited.value = null;
+}
+
+function landAddressed(): void {
+  const tap = TapStore.awaited.value;
+  if (tap?.byAddress) landTap(tap.notice);
 }
 
 /* Opens what a tapped push notification names. A page that was suspended may not know the session
    yet, so the board is read first. */
-export function openTappedNotice(notice: { sid: string; view: View | null }): void {
+export function openTappedNotice(notice: TappedNotice): void {
+  expectTap(notice);
   refresh()
     .catch(() => {})
-    .then(() => openNotified(notice));
+    .then(() => landTap(notice));
 }
 
 /* ---------- taking a board in ---------- */

@@ -20,6 +20,7 @@ import {
 } from "./layout.ts";
 import { followKeyboard } from "./on-screen-keyboard.ts";
 import { followKeys } from "./page-keys.ts";
+import { followReader } from "./notices.ts";
 import { mountPage } from "./page.tsx";
 import { followTime } from "./passing-time.ts";
 import { followNotifications, openPush } from "./push.ts";
@@ -55,6 +56,7 @@ window.addEventListener("storage", function (e) {
 followHolds();
 followCursor();
 followAddress();
+followReader();
 followTime();
 followTerminalPointer();
 

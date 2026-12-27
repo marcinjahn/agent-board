@@ -7,7 +7,6 @@ import {
   closeSessionsPage,
   closeStartForm,
   hideStartForm,
-  setNote,
   showSessionMenu,
 } from "./page.tsx";
 import { redraw } from "./redraw.ts";
@@ -17,9 +16,11 @@ import { STARTING } from "./server.ts";
 import { put } from "./stores/keyed.ts";
 import * as SelectionStore from "./stores/selection.ts";
 import * as StartFormStore from "./stores/start-form.ts";
+import * as TapStore from "./stores/tap.ts";
 
 /* Without a view the one remembered for the session applies. */
 export function openSession(sid: string, view?: View): void {
+  TapStore.awaited.value = null;
   hideStartForm();
   if (view) rememberView(sid, view);
   const shown = view || rememberedView(sid);
@@ -41,7 +42,6 @@ type StartedSession = {
   name: string;
   /** The directory asked for. */
   asked: string;
-  warning: string;
   generation: number;
 };
 
@@ -60,9 +60,8 @@ export function openStartingSession(started: StartedSession): void {
         selectSession(null, "decisions");
         redraw();
       }
-      put(StartFormStore.startsMade, id, { asked: started.asked, warning: started.warning });
+      put(StartFormStore.startsMade, id, { asked: started.asked });
       openSession(id);
-      if (started.warning) setNote(started.warning);
       followStarting(null);
     });
 }

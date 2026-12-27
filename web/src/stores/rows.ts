@@ -31,3 +31,6 @@ export const itemsFolded = signal(false);
 
 /* The items folded to their title line. */
 export const folded = signal<Record<string, true>>({});
+
+/* By sid, the notices of a start that the user dismissed and the board on the page may still have. */
+export const noticesDismissed = signal<Record<string, true>>({});

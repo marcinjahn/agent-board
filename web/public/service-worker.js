@@ -30,7 +30,7 @@ function shownFor(message) {
         body: "Something on the board may need you.",
         tag: BOARD_NAME,
         renotify: true,
-        data: { sid: null, view: null, navigate: null },
+        data: { sid: null, view: null, item: null, navigate: null },
       },
     };
   var body = filled(notification.body) ? notification.body : "";
@@ -47,6 +47,7 @@ function shownFor(message) {
       data: {
         sid: message.sid,
         view: message.view,
+        item: filled(message.item) ? message.item : null,
         navigate: notification.navigate,
       },
     },
@@ -88,7 +89,12 @@ function openBoard(data) {
         return self.clients.openWindow(addressToOpen(data.navigate, scope));
       /* The window is told even where the browser does not let it be focused. */
       var focus = board.focus().catch(function () {});
-      board.postMessage({ type: CLICKED, sid: data.sid, view: data.view });
+      board.postMessage({
+        type: CLICKED,
+        sid: data.sid,
+        view: data.view,
+        item: data.item || null,
+      });
       return focus;
     });
 }

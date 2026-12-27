@@ -4,9 +4,9 @@
 
 import type { PushCheckReply, PushReply, PushSubscriptionReply, Refusal } from "./payloads.ts";
 import { str } from "./rules/notification-rules.ts";
-import type { View } from "./rules/page-layout.ts";
 import * as PushRules from "./rules/push-rules.ts";
 import type { Switches } from "./rules/push-rules.ts";
+import type { TappedNotice } from "./rules/tapped-notice.ts";
 import { getJson, sendForReply, serverAddress } from "./server.ts";
 import type { Reply } from "./server.ts";
 import * as NotificationStore from "./stores/notifications.ts";
@@ -29,8 +29,6 @@ class PushRefusal extends Error {
   }
 }
 
-type TappedNotice = { sid: string; view: View | null };
-
 /* Follows the taps on push notifications while the board is open and the switches of other tabs. */
 export function followNotifications(openTapped: (notice: TappedNotice) => void): void {
   if ("serviceWorker" in navigator)
@@ -46,8 +44,10 @@ export function followNotifications(openTapped: (notice: TappedNotice) => void):
 
 /* The notification a message of the worker says was tapped; null for any other message. */
 function tappedNotice(message: unknown): TappedNotice | null {
-  const { type, sid, view } = (message || {}) as Partial<TappedNotice> & { type?: unknown };
-  return type === NOTIFICATION_TAPPED && sid ? { sid, view: view ?? null } : null;
+  const { type, sid, view, item } = (message || {}) as Partial<TappedNotice> & { type?: unknown };
+  return type === NOTIFICATION_TAPPED && sid
+    ? { sid, view: view ?? null, item: str(item) || null }
+    : null;
 }
 
 /* ---------- a tap on a switch ---------- */

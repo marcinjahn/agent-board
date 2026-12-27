@@ -855,6 +855,12 @@
     outline-offset: -1px;
   }
 
+  /* The look of the focus, on the row a tapped notification was about. */
+  .list > li[data-landed] {
+    outline: 2px solid var(--focus);
+    outline-offset: -1px;
+  }
+
   .ord {
     font-family: var(--font-mono);
     font-size: var(--text-small);
@@ -1239,7 +1245,7 @@
   }
 
   /* A quiet button on the ground itself has no surface of its own. */
-  .foot .btn.quiet:not(.danger) {
+  :is(.foot, .window-notice) .btn.quiet:not(.danger) {
     background: transparent;
   }
 
@@ -1366,7 +1372,7 @@
     }
 
     .btn:where(:not(:disabled, [aria-disabled="true"])):hover,
-    .foot .btn.quiet:where(:not(:disabled, [aria-disabled="true"])):hover,
+    :is(.foot, .window-notice) .btn.quiet:where(:not(:disabled, [aria-disabled="true"])):hover,
     .row-fold:hover,
     button.fold:hover {
       background: var(--bg-hover);
@@ -2044,6 +2050,27 @@
 
   .notify[hidden] {
     display: none;
+  }
+
+  .window-notice {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-3);
+    color: var(--ink-3);
+    font-size: var(--text-small);
+    line-height: var(--leading-small);
+  }
+
+  .window-notice p {
+    margin: 0;
+    max-width: 68ch;
+    min-width: 0;
+    overflow-wrap: anywhere;
+  }
+
+  .window-notice .btn {
+    flex: none;
   }
 
   .foot {
@@ -2948,7 +2975,8 @@
       padding-inline-start: var(--space-3);
     }
 
-    .wrap[data-arrangement="phone"] :is(.foot, .key-hints, .notify, .reach, .reach-warnings) {
+    .wrap[data-arrangement="phone"]
+      :is(.foot, .window-notice, .key-hints, .notify, .reach, .reach-warnings) {
       padding-inline: var(--space-3);
     }
   }

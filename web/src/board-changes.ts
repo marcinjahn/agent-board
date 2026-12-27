@@ -1,4 +1,5 @@
-/* What the user changes on the board: the items of the rows, and the session archived. */
+/* What the user changes on the board: the items of the rows, the session archived and the
+   notice of its start dismissed. */
 
 import { refresh } from "./board-reading.ts";
 import { outlineOf } from "./decisions-lists.ts";
@@ -17,6 +18,8 @@ import * as DrawingStore from "./stores/drawing.ts";
 import { drop, put } from "./stores/keyed.ts";
 import * as RowStore from "./stores/rows.ts";
 import * as SelectionStore from "./stores/selection.ts";
+
+const NOT_SAVED = "That change was not saved. Try again.";
 
 type Patch =
   | { done: boolean }
@@ -71,8 +74,7 @@ export function save(of: ItemRef, patch: Patch, saved?: () => void): void {
       else
         showUnsaved(
           of,
-          (refusal?.status === 409 && refusal.sentence) ||
-            "That change was not saved. Try again.",
+          (refusal?.status === 409 && refusal.sentence) || NOT_SAVED,
           beside,
         );
     });
@@ -145,6 +147,24 @@ function showUnsaved(of: ItemRef, text: string, beside: boolean): void {
   keepPlace(() => {
     setNote(text);
     if (row) put(RowStore.unsaved, key, { text, beside, mark: row.mark });
+  });
+}
+
+/* ---------- the notice of a start ---------- */
+
+/* It goes at once, and stays away from boards read before the server knew. */
+export function dismissWindowNotice(sid: string): void {
+  put(RowStore.noticesDismissed, sid, true);
+  redraw();
+  send("sessions/" + sid + "/window-notice", { dismissed: true }, () => {
+    drop(RowStore.noticesDismissed, sid);
+    setNote("");
+  }).catch(() => {
+    keepPlace(() => {
+      drop(RowStore.noticesDismissed, sid);
+      setNote(NOT_SAVED);
+      requestRedraw();
+    });
   });
 }
 

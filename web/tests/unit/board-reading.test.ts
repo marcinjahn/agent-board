@@ -2,6 +2,8 @@ import type { Signal } from "@preact/signals";
 import assert from "node:assert";
 import { afterEach, beforeEach, test, vi } from "vitest";
 
+import type { TappedNotice } from "../../src/rules/tapped-notice.ts";
+
 beforeEach(() => vi.resetModules());
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -48,7 +50,16 @@ async function loaded(hash = "") {
   };
   const location = { hash };
   const pushState = vi.fn();
-  vi.stubGlobal("window", { localStorage });
+  let hashChanged = () => {};
+  const addEventListener = (type: string, listener: () => void) => {
+    if (type === "hashchange") hashChanged = listener;
+  };
+  /* The user or the system gives the open page another address. */
+  function goTo(fragment: string) {
+    location.hash = fragment;
+    hashChanged();
+  }
+  vi.stubGlobal("window", { localStorage, addEventListener });
   vi.stubGlobal("location", location);
   vi.stubGlobal("document", { visibilityState: "visible" });
   vi.stubGlobal("history", {
@@ -58,6 +69,7 @@ async function loaded(hash = "") {
       log.push("address " + address);
     },
   });
+  const tap = await import("../../src/stores/tap.ts");
   vi.doMock("../../src/page.tsx", () => ({
     setNote: (text: string) => void log.push("note " + text.slice(0, 35)),
   }));
@@ -66,8 +78,14 @@ async function loaded(hash = "") {
   }));
   vi.doMock("../../src/notices.ts", () => ({
     notifyOfBoard: () => void log.push("notices"),
-    openNotified: ({ sid, view }: { sid: string; view: string | null }) =>
-      void log.push(`opened ${sid} ${view}`),
+    expectTap: (notice: TappedNotice, byAddress = false) => {
+      tap.awaited.value = { notice, byAddress, readerMoved: false };
+    },
+    landTap: (notice: TappedNotice) => {
+      if (tap.awaited.value?.notice !== notice) return;
+      tap.awaited.value = null;
+      log.push(`opened ${notice.sid} ${notice.view} ${notice.item}`);
+    },
   }));
 
   const doing =
@@ -117,6 +135,7 @@ async function loaded(hash = "") {
     log,
     stored,
     location,
+    goTo,
     pushState,
     watch,
   };
@@ -133,7 +152,7 @@ test("a board is taken in: sessions, the move, what is forgotten, the choice, it
   page.selection.view.value = "control";
   page.terminal.terminalEnded.value = "old";
   page.ending.endRequests.value = { "starting:gone": { stage: "asking" } } as never;
-  page.starts.startsMade.value = { "starting:gone": { asked: "/work", warning: "" } } as never;
+  page.starts.startsMade.value = { "starting:gone": { asked: "/work" } } as never;
   page.watch({
     sessions: page.board.sessions,
     starting: page.board.starting,
@@ -291,12 +310,59 @@ test("a lost server is said once and asked again, until it answers", async () =>
 test("a tapped notification opens its session once the board is read, and without a server too", async () => {
   const page = await loaded();
 
-  page.reading.openTappedNotice({ sid: "a", view: "control" });
-  assert.ok(!page.log.includes("opened a control"));
+  page.reading.openTappedNotice({ sid: "a", view: "control", item: null });
+  assert.ok(!page.log.includes("opened a control null"));
   await page.requests[0]?.answer({ sessions: [session("a")] });
-  assert.strictEqual(page.log.at(-1), "opened a control");
+  assert.strictEqual(page.log.at(-1), "opened a control null");
 
-  page.reading.openTappedNotice({ sid: "b", view: null });
+  page.reading.openTappedNotice({ sid: "b", view: null, item: "one" });
   await page.requests[1]?.fail();
-  assert.strictEqual(page.log.at(-1), "opened b null");
+  assert.strictEqual(page.log.at(-1), "opened b null one");
+});
+
+const openings = (log: string[]) => log.filter((entry) => entry.startsWith("opened"));
+
+test("the item in the address is opened with the first board, and no later one opens it again", async () => {
+  const page = await loaded("#a/item/one");
+  page.reading.followAddress();
+  const read = page.reading.refresh();
+  await page.requests[0]?.answer({ sessions: [session("a")] });
+  await read;
+  assert.deepStrictEqual(openings(page.log), ["opened a decisions one"]);
+  assert.strictEqual(page.location.hash, "#a");
+
+  const next = page.reading.refresh();
+  await page.requests[1]?.answer({ sessions: [session("a", { needsYou: 1 })] });
+  await next;
+  assert.strictEqual(openings(page.log).length, 1);
+});
+
+test("an item in the address of an open page is opened once the board is read", async () => {
+  const page = await loaded("#a");
+  page.reading.followAddress();
+  const read = page.reading.refresh();
+  await page.requests[0]?.answer({ sessions: [session("a"), session("b")] });
+  await read;
+
+  page.goTo("#b/item/one%2Ftwo");
+  assert.strictEqual(page.selection.sid.value, "b");
+  assert.deepStrictEqual(openings(page.log), []);
+  await page.requests[1]?.answer({ sessions: [session("a"), session("b")] });
+  assert.deepStrictEqual(openings(page.log), ["opened b decisions one/two"]);
+  assert.strictEqual(page.location.hash, "#b");
+});
+
+test("an address that names another session ends the wait for an item", async () => {
+  const page = await loaded("#a");
+  page.reading.followAddress();
+  const read = page.reading.refresh();
+  const sessions = [session("a"), session("b")];
+  await page.requests[0]?.answer({ sessions });
+  await read;
+
+  page.goTo("#b/item/one");
+  page.goTo("#a");
+  await page.requests[1]?.answer({ sessions });
+  assert.deepStrictEqual(openings(page.log), []);
+  assert.strictEqual(page.selection.sid.value, "a");
 });

@@ -113,12 +113,13 @@ function worker(windows = []) {
 }
 
 /* A message as the server writes it. */
-function message({ title, body, tag, sid, view, navigate }) {
+function message({ title, body, tag, sid, view, item, navigate }) {
   return JSON.stringify({
     web_push: 8030,
     notification: { title, body, navigate, tag },
     sid,
     view,
+    item,
     tag,
   });
 }
@@ -129,14 +130,21 @@ const ITEM = {
   tag: "agent-board s 1 a",
   sid: "s 1",
   view: null,
-  navigate: ORIGIN + "/#s%201",
+  item: "a",
+  navigate: ORIGIN + "/#s%201/item/a",
 };
 
-const TAPPED = { sid: "s 1", view: "control", navigate: ORIGIN + "/#s%201" };
+const TAPPED = {
+  sid: "s 1",
+  view: null,
+  item: "a",
+  navigate: ORIGIN + "/#s%201/item/a",
+};
 const POSTED = {
   type: "agent-board-notification",
   sid: "s 1",
-  view: "control",
+  view: null,
+  item: "a",
 };
 
 async function shownFor(text) {
@@ -152,16 +160,26 @@ test("a session's notice is shown as it was sent", async () => {
     body: "About a",
     tag: "agent-board s 1 a",
     renotify: true,
-    data: { sid: "s 1", view: null, navigate: ORIGIN + "/#s%201" },
+    data: {
+      sid: "s 1",
+      view: null,
+      item: "a",
+      navigate: ORIGIN + "/#s%201/item/a",
+    },
   });
 });
 
-test("a block's notice keeps the view a tap opens", async () => {
+test("a block's notice keeps the view a tap opens and names no item", async () => {
   const navigate = ORIGIN + "/#s%201/control";
 
-  const shown = await shownFor(message({ ...ITEM, view: "control", navigate }));
+  const shown = await shownFor(message({ ...ITEM, view: "control", item: undefined, navigate }));
 
-  assert.deepStrictEqual(shown.data, { sid: "s 1", view: "control", navigate });
+  assert.deepStrictEqual(shown.data, {
+    sid: "s 1",
+    view: "control",
+    item: null,
+    navigate,
+  });
 });
 
 test("the test message says that the app showed it", async () => {
@@ -192,7 +210,7 @@ for (const [name, text] of [
       body: "Something on the board may need you.",
       tag: "agent-board",
       renotify: true,
-      data: { sid: null, view: null, navigate: null },
+      data: { sid: null, view: null, item: null, navigate: null },
     });
   });
 }
@@ -219,6 +237,16 @@ test("a tap closes the notification and tells the focused window", async () => {
   assert.deepStrictEqual(focused.messages, [POSTED]);
   assert.deepStrictEqual(visible.messages, []);
   assert.deepStrictEqual(run.calls.opened, []);
+});
+
+test("a tap on a notice without an item names none to the window", async () => {
+  const board = windowClient(SCOPE, { focused: true });
+
+  await worker([board]).tap({ sid: "s 1", view: "control", navigate: null });
+
+  assert.deepStrictEqual(board.messages, [
+    { ...POSTED, view: "control", item: null },
+  ]);
 });
 
 test("without a focused window a tap takes a visible one", async () => {

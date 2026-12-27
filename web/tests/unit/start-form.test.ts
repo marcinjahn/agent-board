@@ -123,7 +123,7 @@ test("a start goes on to the starting session and leaves the form locked", async
   assert.strictEqual(await failed, false);
   assert.deepStrictEqual(requests[1]?.body, REQUEST);
   assert.deepStrictEqual(started, [
-    { name: "made-up", asked: "/work/made-up", warning: "Slow", generation: 1 },
+    { name: "made-up", asked: "/work/made-up", generation: 1 },
   ]);
   assert.strictEqual(store.course.value, "running");
 });

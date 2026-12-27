@@ -10,6 +10,7 @@ import * as ListUpdate from "./rules/list-update.ts";
 import type { Area, PlacedRow } from "./rules/list-update.ts";
 import * as DrawingStore from "./stores/drawing.ts";
 import * as SelectionStore from "./stores/selection.ts";
+import * as TapStore from "./stores/tap.ts";
 
 type Seen = { rows: PlacedRow[]; area: Area; scroll: number };
 
@@ -111,7 +112,9 @@ export function settlePlace({ lists, seen, redrawn }: Place): void {
     if (!now) leave(lists.sid, seen);
     else if (now.shownAs === lists.shownAs) correct(seen, lists, now);
   }
-  if (redrawn) startAtTop(lists, now);
+  if (!redrawn) return;
+  startAtTop(lists, now);
+  if (now) land(now.sid);
 }
 
 function correct({ rows, area, scroll }: Seen, before: ListsSnapshot, now: ListsSnapshot): void {
@@ -171,4 +174,14 @@ function startAtTop(before: ListsSnapshot | null, now: ListsSnapshot | null): vo
   if (arrived) DrawingStore.placeLeft.value = null;
   if (arrived || (shownAgain && !goBack()))
     decisionsScroller().scrollTo({ top: 0, behavior: "instant" });
+}
+
+/* Takes the reader to what a tapped notification was about. The row's own scroll margin keeps it
+   clear of what stands at the top. */
+function land(sid: string): void {
+  const landing = TapStore.landing.value;
+  if (landing?.sid !== sid) return;
+  const row = landing.key === null ? null : rowElement(landing.key);
+  if (row && isInSight(row)) row.scrollIntoView({ block: "start", behavior: "instant" });
+  else decisionsScroller().scrollTo({ top: 0, behavior: "instant" });
 }

@@ -5,12 +5,15 @@ import { useContext } from "preact/hooks";
 
 import * as RowStore from "../stores/rows.ts";
 import type { Unsaved } from "../stores/rows.ts";
+import * as TapStore from "../stores/tap.ts";
 
 export type RowValues = {
   copied: { sid: string; key: string } | null;
   folded: Record<string, true>;
   drafts: Record<string, string>;
   unsaved: Record<string, Unsaved>;
+  /** The key of the row a tapped notification was about. */
+  pointedAt: string | null;
 };
 
 export function readRowValues(): RowValues {
@@ -19,10 +22,17 @@ export function readRowValues(): RowValues {
     folded: RowStore.folded.value,
     drafts: RowStore.drafts.value,
     unsaved: RowStore.unsaved.value,
+    pointedAt: TapStore.pointedAt.value?.key ?? null,
   };
 }
 
-const Values = createContext<RowValues>({ copied: null, folded: {}, drafts: {}, unsaved: {} });
+const Values = createContext<RowValues>({
+  copied: null,
+  folded: {},
+  drafts: {},
+  unsaved: {},
+  pointedAt: null,
+});
 
 export const RowValuesProvider = Values.Provider;
 

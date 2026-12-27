@@ -1,24 +1,30 @@
 /* Raising the browser's notifications of a hidden page and opening what one was about.
-   `rules/notification-rules.ts` decides which are due. */
+   `rules/notification-rules.ts` decides which are due, `rules/tapped-notice.ts` where a tap
+   leads. */
 
 import { openSession } from "./open-session.ts";
-import { setNote } from "./page.tsx";
+import { drawRowValues, setNote } from "./page.tsx";
 import * as MirroredItems from "./rules/mirrored-items.ts";
 import * as NotificationRules from "./rules/notification-rules.ts";
 import type { Notice, ShownNotice } from "./rules/notification-rules.ts";
-import type { View } from "./rules/page-layout.ts";
 import * as SessionFollow from "./rules/session-follow.ts";
+import { landingOf } from "./rules/tapped-notice.ts";
+import type { TappedNotice } from "./rules/tapped-notice.ts";
+import { found, matches } from "./search.ts";
 import { POLL_MS } from "./server.ts";
-import { controlState, isEnded, needsYou, sessionOf } from "./sessions.ts";
+import { controlState, isEnded, needsYou, sessionOf, startingSessions } from "./sessions.ts";
+import type { ListedSession } from "./sessions.ts";
 import * as BoardStore from "./stores/board.ts";
 import { drop } from "./stores/keyed.ts";
 import * as NotificationStore from "./stores/notifications.ts";
 import * as Remembered from "./stores/remembered.ts";
 import * as RowStore from "./stores/rows.ts";
+import * as TapStore from "./stores/tap.ts";
 
 export const SESSION_GONE = "Not opened: this session is no longer on the board.";
 /* Longer than a poll, so that a visible page in another window has recorded what it shows. */
 const SETTLE_MS = POLL_MS + 1000;
+const POINTED_MS = 2000;
 
 /* `startedAt` is when the fetch of the board on screen began. */
 export function notifyOfBoard(startedAt: number): void {
@@ -70,20 +76,93 @@ function raiseNotification(notice: ShownNotice): void {
   } catch (e) {}
 }
 
-/* The session a notification was about, which may have a new sid since. */
-export function openNotified({ sid, view }: { sid: string; view: View | null }): void {
-  const session =
-    sessionOf(sid) ??
-    sessionOf(SessionFollow.target(sid, BoardStore.sessions.value, BoardStore.moved.value));
-  if (!session) {
-    setNote(SESSION_GONE);
+/* ---------- a tap on a notification ---------- */
+
+/* Notes a tap whose session the board on the page may not have yet. Only the last one counts. */
+export function expectTap(notice: TappedNotice, byAddress = false): void {
+  TapStore.awaited.value = { notice, byAddress, readerMoved: false };
+}
+
+/* A reader who has begun to do something else is not scrolled away from it. */
+export function followReader(): void {
+  const moved = () => {
+    const tap = TapStore.awaited.value;
+    if (tap) TapStore.awaited.value = { ...tap, readerMoved: true };
+  };
+  for (const type of ["wheel", "touchmove", "pointerdown", "keydown"])
+    window.addEventListener(type, moved, { capture: true, passive: true });
+}
+
+export function openNotified(notice: TappedNotice): void {
+  expectTap(notice);
+  landTap(notice);
+}
+
+/* Opens what the notification was about, unless the tap is no longer awaited. Every tap ends here,
+   and only once. */
+export function landTap(notice: TappedNotice): void {
+  const tap = TapStore.awaited.value;
+  if (tap?.notice !== notice) return;
+  TapStore.awaited.value = null;
+  const landing = landingOf({
+    notice,
+    readerMoved: tap.readerMoved,
+    sessions: [...BoardStore.sessions.value, ...startingSessions()],
+    moved: BoardStore.moved.value,
+    waiting: waitingOnPage,
+    hasControl: (sid) => {
+      const session = sessionOf(sid);
+      return !!session && controlState(session) === "live";
+    },
+  });
+  if (!landing) {
+    if (!tap.byAddress) setNote(SESSION_GONE);
     return;
   }
+  const { sid, view, jump } = landing;
+  unfoldWaiting(sid);
+  if (jump) {
+    const key = jump.item === null ? null : SessionFollow.itemKey(sid, jump.item);
+    TapStore.landing.value = { sid, key };
+    if (key !== null) pointAt(key);
+  }
+  try {
+    openSession(sid, view ?? undefined);
+  } finally {
+    TapStore.landing.value = null;
+  }
+}
+
+function openMirrored(session: ListedSession) {
+  return MirroredItems.open(session, isEnded(session));
+}
+
+/* What waits for the user in the session and is not hidden by the search. */
+function waitingOnPage(sid: string): string[] {
+  const session = sessionOf(sid);
+  if (!session) return [];
+  return [
+    ...needsYou(session).filter(matches),
+    ...openMirrored(session).filter((item) => found(MirroredItems.searchText(item))),
+  ].map(({ id }) => id);
+}
+
+function unfoldWaiting(sid: string): void {
   RowStore.itemsFolded.value = false;
-  [...needsYou(session), ...MirroredItems.open(session, isEnded(session))].forEach(({ id }) =>
-    drop(RowStore.folded, SessionFollow.itemKey(session.id, id)),
+  const session = sessionOf(sid);
+  if (!session) return;
+  [...needsYou(session), ...openMirrored(session)].forEach(({ id }) =>
+    drop(RowStore.folded, SessionFollow.itemKey(sid, id)),
   );
-  /* A session that cannot be controlled has no Control view to go to. */
-  const shown = controlState(session) === "live" ? view : null;
-  openSession(session.id, shown ?? undefined);
+}
+
+/* Marks a row for a moment. */
+function pointAt(key: string): void {
+  const pointed = { key };
+  TapStore.pointedAt.value = pointed;
+  setTimeout(() => {
+    if (TapStore.pointedAt.value !== pointed) return;
+    TapStore.pointedAt.value = null;
+    drawRowValues();
+  }, POINTED_MS);
 }

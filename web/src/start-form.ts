@@ -129,7 +129,6 @@ export async function submitStart(request: StartRequest): Promise<boolean> {
     openStartingSession({
       name,
       asked: request.directory,
-      warning: str(body.warning),
       generation,
     });
     return false;

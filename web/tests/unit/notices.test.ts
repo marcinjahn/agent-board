@@ -1,6 +1,8 @@
 import assert from "node:assert";
 import { afterEach, beforeEach, test, vi } from "vitest";
 
+import { itemKey } from "../../src/rules/session-follow.ts";
+
 const NOTIFIED = "agent-board.notified";
 const SETTLED_MS = 3_000;
 
@@ -38,7 +40,9 @@ async function loaded({ refusing = false } = {}) {
   vi.stubGlobal("Notification", Notification);
   vi.stubGlobal("document", { hidden: true });
   vi.stubGlobal("navigator", {});
+  const listeners = new Map<string, () => void>();
   vi.stubGlobal("window", {
+    addEventListener: (type: string, listener: () => void) => listeners.set(type, listener),
     isSecureContext: true,
     Notification,
     focus: () => log.push("window"),
@@ -48,11 +52,19 @@ async function loaded({ refusing = false } = {}) {
       removeItem: (key: string) => values.delete(key),
     },
   });
-  vi.doMock("../../src/page.tsx", () => ({ setNote: (text: string) => log.push(text) }));
+  vi.doMock("../../src/page.tsx", () => ({
+    setNote: (text: string) => log.push(text),
+    drawRowValues: () => {},
+  }));
 
   vi.doMock("../../src/open-session.ts", () => ({
-    openSession: (sid: string, view?: string) => log.push(`open ${sid} ${view}`),
+    openSession: (sid: string, view?: string) => {
+      log.push(`open ${sid} ${view}`);
+      landings.push(TapStore.landing.value);
+    },
   }));
+  const TapStore = await import("../../src/stores/tap.ts");
+  const landings: unknown[] = [];
   const Notices = await import("../../src/notices.ts");
   const BoardStore = await import("../../src/stores/board.ts");
   const { lastNotices } = await import("../../src/stores/notifications.ts");
@@ -64,11 +76,22 @@ async function loaded({ refusing = false } = {}) {
     BoardStore.itemsBy.value = { a: items };
     Notices.notifyOfBoard(Date.now());
   }
-  return { raised, log, values, read, Notices, BoardStore, lastNotices };
+  return {
+    raised,
+    log,
+    values,
+    read,
+    Notices,
+    BoardStore,
+    TapStore,
+    lastNotices,
+    landings,
+    listeners,
+  };
 }
 
-test("a new item is notified of after the settle time, and a click opens its session", async () => {
-  const { raised, log, read } = await loaded();
+test("a new item is notified of after the settle time, and a click goes to it", async () => {
+  const { raised, log, landings, read } = await loaded();
   read();
   read("Which one?");
   await vi.advanceTimersByTimeAsync(SETTLED_MS - 1);
@@ -77,7 +100,8 @@ test("a new item is notified of after the settle time, and a click opens its ses
   assert.strictEqual(raised.length, 1);
 
   raised[0]?.onclick?.();
-  assert.deepStrictEqual(log, ["window", "open a undefined", "closed"]);
+  assert.deepStrictEqual(log, ["window", "open a decisions", "closed"]);
+  assert.deepStrictEqual(landings, [{ sid: "a", key: itemKey("a", "Which one?") }]);
 });
 
 test("nothing is raised for an item that was closed or shown elsewhere before it settled", async () => {
@@ -107,7 +131,47 @@ test("a session that has left the board is said to be gone", async () => {
   const { log, read, Notices, BoardStore } = await loaded();
   read();
   BoardStore.moved.value = { old: "a" };
-  Notices.openNotified({ sid: "old", view: "control" });
-  Notices.openNotified({ sid: "gone", view: "control" });
+  Notices.openNotified({ sid: "old", view: "control", item: null });
+  Notices.openNotified({ sid: "gone", view: "control", item: null });
   assert.deepStrictEqual(log, ["open a control", Notices.SESSION_GONE]);
+});
+
+test("a tap is used once: nothing of it is left for a later redraw or a second landing", async () => {
+  const { log, read, Notices, TapStore } = await loaded();
+  read("one");
+  const notice = { sid: "a", view: null, item: "one" };
+  Notices.expectTap(notice);
+  Notices.landTap(notice);
+  assert.strictEqual(TapStore.landing.value, null);
+  Notices.landTap(notice);
+  assert.deepStrictEqual(log, ["open a decisions"]);
+});
+
+test("the row a tap leads to is marked for a moment", async () => {
+  const { read, Notices, TapStore } = await loaded();
+  read("one");
+  Notices.openNotified({ sid: "a", view: null, item: "one" });
+  assert.deepStrictEqual(TapStore.pointedAt.value, { key: itemKey("a", "one") });
+  await vi.advanceTimersByTimeAsync(10_000);
+  assert.strictEqual(TapStore.pointedAt.value, null);
+});
+
+test("a reader who scrolled before the items came is not taken away", async () => {
+  const { landings, listeners, read, Notices } = await loaded();
+  read("one");
+  Notices.followReader();
+  const notice = { sid: "a", view: null, item: "one" };
+  Notices.expectTap(notice);
+  listeners.get("wheel")?.();
+  Notices.landTap(notice);
+  assert.deepStrictEqual(landings, [null]);
+});
+
+test("a session gone from the board is not spoken of where the address named it", async () => {
+  const { log, read, Notices } = await loaded();
+  read();
+  const notice = { sid: "gone", view: null, item: "one" };
+  Notices.expectTap(notice, true);
+  Notices.landTap(notice);
+  assert.deepStrictEqual(log, []);
 });

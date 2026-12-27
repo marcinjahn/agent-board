@@ -1,5 +1,5 @@
 /* What the Decisions view is to have below the header of the session, read from the stores once per
-   redraw: the open items, the custom views, then what is finished. */
+   redraw: the open items, the notice of its start, the custom views, then what is finished. */
 
 import { agentControlOf } from "./item-place.ts";
 import type { Item } from "./payloads.ts";
@@ -102,11 +102,15 @@ export type ItemsFrame = {
   groups: ItemGroup[];
 };
 
+/* What the server says of the start of the session, until the user dismisses it. */
+export type WindowNotice = { key: string; mark: string; text: string };
+
 export type ListsSnapshot = {
   sid: string;
   /** Another number each time lists come on screen. */
   shownAs: number;
   items: ItemsFrame;
+  windowNotice: WindowNotice | null;
   views: CustomView[];
   /** The groups of what is finished, which stand by themselves. */
   finished: ItemGroup[];
@@ -125,6 +129,7 @@ export function readLists(session: ListedSession, before: ListsSnapshot | null):
     sid: session.id,
     shownAs: same ? same.shownAs : ++timesShown,
     ...readItems(session, same ? [...same.items.groups, ...same.finished] : []),
+    windowNotice: readWindowNotice(session),
     views: viewsOf(session).flatMap((view) => {
       const key = viewKey(session.id, view);
       const drawn = same?.views.find((other) => other.key === key);
@@ -140,6 +145,7 @@ export function readLists(session: ListedSession, before: ListsSnapshot | null):
 export function outlineOf(lists: ListsSnapshot): Outline[] {
   return [
     frameOutline("items", null, lists.items.groups.map(groupOutline)),
+    ...(lists.windowNotice ? [rowOutline(lists.windowNotice)] : []),
     ...lists.views.map(({ key, head, rows }) => frameOutline(key, head, rows.map(rowOutline))),
     ...lists.finished.map(groupOutline),
   ];
@@ -161,6 +167,12 @@ function groupOutline({ key, rows }: ItemGroup): Outline {
 
 function rowOutline({ key, mark }: { key: string; mark: string }): Outline {
   return { key, mark, isRow: true };
+}
+
+function readWindowNotice({ id, windowNotice }: ListedSession): WindowNotice | null {
+  const text = NotificationRules.str(windowNotice);
+  if (!text || RowStore.noticesDismissed.value[id]) return null;
+  return { key: "window-notice/" + id, mark: text, text };
 }
 
 /* A row whose change is on its way stays as it is, whatever becomes of its item meanwhile. */

@@ -33,6 +33,7 @@ export function Row({
   children: ComponentChildren;
 }) {
   const ref = useRef<HTMLLIElement>(null);
+  const { pointedAt } = useRowValues();
   useTrackedRow(ref, rowKeyOf(of));
   return (
     <li
@@ -40,6 +41,7 @@ export function Row({
       id={rowId(of.id)}
       data-item={of.id}
       data-session={of.sid}
+      data-landed={pointedAt === rowKeyOf(of) ? "" : undefined}
       class={className}
       tabIndex={-1}
     >

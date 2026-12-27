@@ -55,5 +55,5 @@ export const browser = signal<DirectoryBrowser>({
   requests: 0,
 });
 
-/* By id, the directory asked for and the warning. */
-export const startsMade = signal<Record<string, { asked: string; warning: string }>>({});
+/* By id, the directory asked for. */
+export const startsMade = signal<Record<string, { asked: string }>>({});

@@ -1,5 +1,5 @@
-/* The Decisions view: the header of the session, its open items, its custom views and what is
-   finished, or what stands in their place. The order is the same whatever waits. */
+/* The Decisions view: the header of the session, its open items, the notice of its start,
+   its custom views and what is finished, or what stands in their place. The order is the same whatever waits. */
 
 import { useLayoutEffect } from "preact/hooks";
 
@@ -14,6 +14,7 @@ import { RowValuesProvider } from "./row-values.ts";
 import type { RowValues } from "./row-values.ts";
 import { SessionHeader } from "./session-header.tsx";
 import type { HeaderSnapshot } from "./session-header.tsx";
+import { WindowNoticeLine } from "./window-notice.tsx";
 
 export type DecisionsSnapshot = {
   /** The Control view stands alone, and without the header. */
@@ -50,6 +51,9 @@ export function DecisionsView({ decisions, rowValues, place }: Props) {
           {lists && (
             <>
               <ItemsFrame lists={lists} />
+              {lists.windowNotice && (
+                <WindowNoticeLine sid={lists.sid} notice={lists.windowNotice} />
+              )}
               {lists.views.map((shown) => (
                 <CustomViewPart key={shown.key} sid={lists.sid} shown={shown} />
               ))}

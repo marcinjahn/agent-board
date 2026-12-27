@@ -243,7 +243,6 @@ export function followStarting(lookup: StartingSessionReply | null): void {
       name,
       made ? made.asked : shown.session.directory,
       lookup?.directory ?? "",
-      made ? made.warning : "",
     );
   } else if (decision.action === "ended") {
     changeStartingShown({ ended: { exitCode: decision.exitCode } });
@@ -305,9 +304,6 @@ function showStartingOver(over: StartingShown["over"]): void {
 }
 
 /* What the user should know about a started session once it has registered. */
-function noteStarted(name: string, asked: string, directory: string, warning: string): void {
-  const notes: string[] = [];
-  if (warning) notes.push(warning);
-  if (directory && directory !== asked) notes.push(name + " runs in " + directory);
-  if (notes.length) setNote(notes.join("; "));
+function noteStarted(name: string, asked: string, directory: string): void {
+  if (directory && directory !== asked) setNote(name + " runs in " + directory);
 }
