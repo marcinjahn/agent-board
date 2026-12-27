@@ -1,3 +1,6 @@
+import type { Page } from "@playwright/test";
+
+import { BoardReplies, changeSession } from "./board-replies";
 import {
   listsScroller,
   poll,
@@ -6,7 +9,7 @@ import {
   shelves,
 } from "./decisions-view";
 import { rectangleOf, scrollOf } from "./support/geometry";
-import { expect, test } from "./support/test";
+import { expect, test, type TestSessions } from "./support/test";
 
 const LAYOUTS = [
   { layout: "beside the Control view", project: "desk", closed: false },
@@ -101,4 +104,124 @@ test("at the very top of the page new rows push the others down", async ({
   expect((await rectangleOf(first)).top).toBeGreaterThan(top + 10);
   const scroller = listsScroller(page, testInfo.project.name);
   expect((await scrollOf(scroller)).top).toBe(0);
+});
+
+/** A session whose plan is longer than the window, and a row in the middle of the plan. */
+async function readPlan(page: Page, sessions: TestSessions, project: string) {
+  const { sid } = await sessions.add({
+    items: { "fine-table": { kind: "action", title: "Fines", status: "done" } },
+    initiative: {
+      name: "catalogue-migration",
+      phases: Array.from({ length: 40 }, (_, index) => ({
+        title: `Shelf ${index + 1}`,
+        status: "pending",
+        description: "Members find a book by what is written on its shelf.",
+      })),
+    },
+  });
+  const read = page
+    .locator('[data-view="initiative"]')
+    .getByRole("listitem")
+    .filter({ hasText: "Phase 20:" });
+  const open = async () => {
+    await page.goto(`/#${sid}`);
+    await page.locator('[data-view="initiative"] .view-fold').click();
+    await scrollRowTo(listsScroller(page, project), read, 300);
+    return (await rectangleOf(read)).top;
+  };
+  return { sid, read, open };
+}
+
+for (const anchoring of [true, false])
+  test(`the row being read stays in place while the notice of a start and the search field come and go, ${
+    anchoring ? "with" : "without"
+  } the browser's scroll anchoring`, async ({ page, sessions }, { project }) => {
+    const { sid, read, open } = await readPlan(page, sessions, project.name);
+    await page.clock.install();
+    const replies = await BoardReplies.of(page);
+    const top = await open();
+    if (!anchoring)
+      await page.addStyleTag({ content: "* { overflow-anchor: none }" });
+    const stays = async (after: string) =>
+      expect(
+        Math.abs((await rectangleOf(read)).top - top),
+        `how far the row is from its place after ${after}`,
+      ).toBeLessThanOrEqual(1);
+    const notice = page.locator(".window-notice");
+    const search = page.locator("#q");
+    await expect(search).toBeHidden();
+
+    replies.change((reply) =>
+      changeSession(reply, sid, { windowNotice: "Started without monitors." }),
+    );
+    await replies.read();
+    await expect(notice).toBeAttached();
+    await stays("the notice came");
+
+    replies.change((reply) =>
+      changeSession(reply, sid, {
+        needsYou: 1,
+        items: [
+          { id: "new-shelf", kind: "action", title: "Clear it", status: "open" },
+        ],
+      }),
+    );
+    await replies.read();
+    await expect(notice).toHaveCount(0);
+    await expect(search).toBeVisible();
+    await stays("the notice went and the search field came");
+
+    replies.change(() => {});
+    await replies.read();
+    await expect(search).toBeHidden();
+    await stays("the search field went");
+  });
+
+test("the row being read stays in place while a motion runs, and nothing moves where that is not wanted", async ({
+  page,
+  context,
+  board,
+  sessions,
+}, { project }) => {
+  const { sid, read, open } = await readPlan(page, sessions, project.name);
+  await page.clock.install();
+  const devtools = await context.newCDPSession(page);
+  await devtools.send("Animation.enable");
+  /* What moves stands still in the middle of it. */
+  await devtools.send("Animation.setPlaybackRate", { playbackRate: 0 });
+  const moving = () =>
+    page.evaluate(
+      () =>
+        document
+          .getAnimations()
+          .filter((motion) => motion.playState === "running").length,
+    );
+  const fold = read.locator("button.fold");
+
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await open();
+  await fold.click();
+  await expect(read.getByRole("paragraph")).toBeVisible();
+  expect(await moving()).toBe(0);
+  await fold.click();
+  await expect(read.getByRole("paragraph")).toHaveCount(0);
+  expect(await moving()).toBe(0);
+
+  await page.emulateMedia({ reducedMotion: "no-preference" });
+  const { top } = await rectangleOf(read);
+  await fold.click();
+  await expect(read.getByRole("paragraph")).toBeVisible();
+  expect(await moving()).toBeGreaterThan(0);
+
+  await board.cli(
+    "item",
+    "--session",
+    sid,
+    "new-shelf",
+    JSON.stringify({ kind: "action", title: "Clear the shelf by the door" }),
+  );
+  await poll(page);
+  await expect(rowOf(page, "new-shelf")).toHaveCount(1);
+  expect(await moving()).toBeGreaterThan(0);
+  expect(Math.abs((await rectangleOf(read)).top - top)).toBeLessThanOrEqual(1);
 });

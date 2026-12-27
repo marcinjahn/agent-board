@@ -433,7 +433,7 @@ class ThrowawayBoard {
       await send("Stop", turn.minutes);
     else
       await send("PreToolUse", turn.minutes, {
-        tool: "Read",
+        tool: "Bash",
         description: turn.description,
       });
   }

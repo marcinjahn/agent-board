@@ -14,6 +14,7 @@ exit: 0
   "items": [
     {
       "status": "open",
+      "createdAt": "[time]",
       "kind": "decision",
       "title": "Pick a TTL",
       "options": [

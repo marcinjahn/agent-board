@@ -1868,6 +1868,8 @@
   .start-browser .path-list {
     max-height: 16rem;
     overflow-y: auto;
+    border-bottom-left-radius: var(--radius);
+    border-bottom-right-radius: var(--radius);
   }
 
   .start-browser .path-list .path {

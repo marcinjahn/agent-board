@@ -149,10 +149,8 @@ function FoldableRow({
           aria-expanded={open}
           onClick={() => changeFold(place.sid, place.shown.view, place.entry.row.key, !open)}
         >
-          <Fragment key={place.entry.mark}>
-            {name}
-            <Icon name="fold" />
-          </Fragment>
+          <Fragment key={place.entry.mark}>{name}</Fragment>
+          <Icon name="fold" />
         </button>
       ) : (
         <div class="fold">

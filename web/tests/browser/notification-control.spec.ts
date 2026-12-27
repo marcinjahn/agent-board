@@ -3,9 +3,6 @@ import type { Page } from "@playwright/test";
 import { itemRows, rowOf, shelves, storedValue } from "./decisions-view";
 import { expect, test } from "./support/test";
 
-/* The control is the same at every size, so most cases run at the desk alone. */
-const ANY_SIZE = "the size of the window does not matter here";
-
 /* Base64url, as the host names its key. */
 const PUBLIC_KEY = "BAECAwQF";
 const PUBLIC_KEY_BYTES = [4, 1, 2, 3, 4, 5];
@@ -210,9 +207,7 @@ const boardRequest = (page: Page, query: string) =>
 
 test("the switches subscribe this browser, keep the subscription over a reload and end it", async ({
   page,
-  isMobile,
 }) => {
-  test.skip(isMobile, ANY_SIZE);
   await standInPermission(page);
   await standInPushService(page);
   const posted = await standInHost(page, () => HOST_WITH_PUSH);
@@ -298,9 +293,7 @@ test("the switches subscribe this browser, keep the subscription over a reload a
 
 test("without a host that takes a subscription the switches work and nothing is sent", async ({
   page,
-  isMobile,
 }) => {
-  test.skip(isMobile, ANY_SIZE);
   await standInPermission(page);
   await standInPushService(page);
   let host: HostAnswer = {
@@ -350,9 +343,7 @@ test("without a host that takes a subscription the switches work and nothing is 
 
 test("a refused subscription is said when the buttons are enabled again", async ({
   page,
-  isMobile,
 }) => {
-  test.skip(isMobile, ANY_SIZE);
   let unsubscribing = false;
   let letUnsubscribe = () => {};
   const allowed = new Promise<void>((resolve) => (letUnsubscribe = resolve));
@@ -419,9 +410,7 @@ test("a refused subscription is said when the buttons are enabled again", async 
 
 test("a refusal at the opening of the page ends the subscription and is said", async ({
   page,
-  isMobile,
 }) => {
-  test.skip(isMobile, ANY_SIZE);
   await standInPermission(page);
   await standInPushService(page);
   await standInHost(page, () => HOST_WITH_PUSH);
@@ -447,9 +436,7 @@ test("a refusal at the opening of the page ends the subscription and is said", a
 
 test("the failure line goes when the next opening finds the subscription held", async ({
   page,
-  isMobile,
 }) => {
-  test.skip(isMobile, ANY_SIZE);
   await standInPermission(page);
   await standInPushService(page);
   await standInFailingPushService(page);
@@ -471,9 +458,7 @@ test("the failure line goes when the next opening finds the subscription held", 
 
 test("the failure line goes when the next opening drops the subscription", async ({
   page,
-  isMobile,
 }) => {
-  test.skip(isMobile, ANY_SIZE);
   await standInPermission(page);
   await standInPushService(page);
   await standInFailingPushService(page);
@@ -499,9 +484,7 @@ test("the failure line goes when the next opening drops the subscription", async
 test("a switch keeps the focus, and the keys of the page work from it", async ({
   page,
   sessions,
-  isMobile,
 }) => {
-  test.skip(isMobile, ANY_SIZE);
   await standInPermission(page);
   await standInPushService(page);
   const posted = await standInHost(page, () => ({

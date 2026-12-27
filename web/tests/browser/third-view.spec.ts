@@ -260,12 +260,12 @@ for (const { name, viewport, arrangement, closed = false } of ARRANGEMENTS)
         await page.evaluate(() =>
           (document.activeElement as HTMLElement | null)?.blur(),
         );
-        for (const row of [...current.map(rowOf), card]) {
+        for (const row of [card, ...current.map(rowOf)]) {
           await page.keyboard.press("j");
           await expect(row).toBeFocused();
         }
         await page.keyboard.press("k");
-        await expect(rowOf(20)).toBeFocused();
+        await expect(rowOf(19)).toBeFocused();
       });
 
       await test.step("the group's fold", async () => {

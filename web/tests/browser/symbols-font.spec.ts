@@ -127,9 +127,16 @@ test("the symbols take one cell each and leave the terminal's grid as it is", as
   /* The cursor ends in a third row, as it would widen the text of its own. */
   terminal.screen = `${letters}\r\n${letters}\r\nend`;
   await page.goto(`/#${sid}/control`);
-  await expect(page.locator("#terminal-frame .xterm-rows")).toContainText(
-    "end",
-  );
+  const screen = page.locator("#terminal-frame .xterm-rows");
+  await expect(screen).toContainText("end");
+  await expect
+    .poll(
+      async () =>
+        (await screen.locator("> div").count()) ===
+        terminal.frames("fit").at(-1)?.rows,
+      { message: "the terminal has the size asked for" },
+    )
+    .toBe(true);
   const before = await gridOf(page);
 
   terminal.send(`\x1b[2;1H${OLDER_SYMBOLS}\x1b[3;4H`);
