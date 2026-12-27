@@ -243,10 +243,6 @@ const DEPLOYMENTS = [
   { number: 35, title: "Export the loan statistics", state: "queued" },
 ];
 
-const EXCERPT =
-  "The reminder e-mail now lists every book that is due, oldest first.\n\n" +
-  "Shall I also send it to members who only have reservations?";
-
 /* What the server says of a session with open dialogs and with answers on their way. */
 const DIALOGS = {
   mirroredItems: [
@@ -319,6 +315,12 @@ const START_ANSWERS = {
   },
 };
 
+/* A start of a real session is what gives one a notice about its window. */
+const START_NOTICE = {
+  windowNotice:
+    "This session's window opened on workspace 3 of DP-1, not on a new workspace; it was left there",
+};
+
 const QR_CODE =
   '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10"><rect width="10" height="10" ' +
   'fill="#fff"/><path d="M1 1h3v3h-3zM6 1h3v3h-3zM1 6h3v3h-3zM6 6h1v1h-1zM8 8h1v1h-1z"/></svg>';
@@ -356,11 +358,7 @@ const BOARDS = {
   main: {
     loans: {
       title: "Lending desk: renewals",
-      turn: {
-        state: "stopped",
-        minutes: 4,
-        excerpt: "Two things need you before I go on.",
-      },
+      turn: { state: "stopped", minutes: 4 },
       items: LOAN_ITEMS,
     },
     catalogue: {
@@ -374,16 +372,12 @@ const BOARDS = {
     },
     releases: {
       title: "Library releases",
-      turn: {
-        state: "stopped",
-        minutes: 25,
-        excerpt: "Watching the deployment of the search.",
-      },
+      turn: { state: "stopped", minutes: 25 },
       deployments: DEPLOYMENTS,
     },
     reminders: {
       title: "Reminder e-mails",
-      turn: { state: "stopped", minutes: 7, excerpt: EXCERPT },
+      turn: { state: "stopped", minutes: 7 },
     },
     inventory: {
       title: "Yearly inventory",
@@ -406,11 +400,7 @@ const BOARDS = {
   busy: {
     everything: {
       title: "Catalogue and lending desk",
-      turn: {
-        state: "stopped",
-        minutes: 6,
-        excerpt: "The import waits for the shelf codes.",
-      },
+      turn: { state: "stopped", minutes: 6 },
       items: {
         ...LOAN_ITEMS,
         "scanner-repair": {
@@ -426,6 +416,17 @@ const BOARDS = {
         },
       },
       initiative: { name: "catalogue-migration", phases: PHASES },
+    },
+  },
+  working: {
+    loans: {
+      title: "Lending desk: renewals",
+      turn: {
+        state: "working",
+        minutes: 2,
+        description: "Writing the renewal form",
+      },
+      items: { "loan-period": decision },
     },
   },
   none: {},
@@ -538,6 +539,19 @@ const SCENES = [
     ready: "#session h1",
   },
   { name: "your-turn", board: "main", hash: "reminders", ready: "#session h1" },
+  {
+    name: "working-waiting",
+    board: "working",
+    hash: "loans",
+    ready: "#session h1",
+  },
+  {
+    name: "start-notice",
+    board: "main",
+    hash: "newsletter",
+    ready: ".window-notice",
+    added: { sessions: { newsletter: START_NOTICE } },
+  },
   { name: "ended", board: "main", hash: "inventory", ready: "#session h1" },
   { name: "empty", board: "main", hash: "newsletter", ready: "#session h1" },
   {
@@ -569,6 +583,7 @@ const SCENES = [
     ready: "#session h1",
     answers: START_ANSWERS,
     steps: [{ click: "#sessions-switch", ifShown: true }, { click: "#start-open" }],
+    window: true,
   },
   {
     name: "start-browse",
@@ -581,6 +596,7 @@ const SCENES = [
       { click: "#start-open" },
       { click: ".start-directory button" },
     ],
+    window: true,
   },
   {
     name: "start-failed",
@@ -594,6 +610,7 @@ const SCENES = [
       { fill: "#start-directory", text: "/srv/reading-room" },
       { click: "#start-submit" },
     ],
+    window: true,
   },
   {
     name: "phone-panel",

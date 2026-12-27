@@ -274,6 +274,13 @@ what the reply shows. `handlers/board.rs` works out the notices of the reply and
 released: the engine takes the board lock while it holds `decisions`, so `decisions` is never waited
 for while the board lock is held.
 
+A notification about items says which one a tap opens at: `item` in the message, and `navigate`,
+`<origin>/#<sid>/item/<id>` (`notification.rs`; an id too long for the message is left out). Without
+an item the address is `#<sid>`, and `#<sid>/control` for a blocked session. The service worker
+hands a board window that is already open `sid`, `view` and `item`, and otherwise opens `navigate`.
+The page takes the item out of its address once read, and lands on it once
+(`web/src/rules/tapped-notice.ts`).
+
 A test never sends a push and never contacts Apple's or Google's push hosts, not even for a plain
 request. Tests of the server use `board_server::test_support::PushStandIn` in place of the push
 services and the presence signal. The binary has the real sender, so a test that starts it never
@@ -429,6 +436,7 @@ keeps such a board running and needs no Playwright.
   | `rows.ts`          | what the user has begun, copied or folded in the rows                          |
   | `selection.ts`     | the selected session and what of it is shown                                   |
   | `start-form.ts`    | the form that starts a session, and the starts this page made                  |
+  | `tap.ts`           | a tap on a notification: awaited, where it lands and the row it points at      |
   | `terminal.ts`      | the terminal of the open Control view and its connection                       |
 
   `stores/keyed.ts` is no store: its `put()` and `drop()` change a signal that holds a record by
@@ -446,7 +454,8 @@ keeps such a board running and needs no Playwright.
   (`phone-bar.tsx`), the sessions column (the start button, `start-button.tsx`; the list,
   `sessions-list.tsx`; at its foot `key-hints.tsx`, `notifications-control.tsx` and
   `open-on-phone.tsx`), the two handles (`handle.tsx`), `#main-scroll` (the start form,
-  `start-form.tsx` with `directory-browser.tsx`; the note, `note.tsx`; `#app`, `decisions-view.tsx`),
+  `start-form.tsx` with `directory-browser.tsx`; the note, `note.tsx`; `#app`, `decisions-view.tsx`
+  with `items-frame.tsx`, `window-notice.tsx` and `custom-view.tsx`),
   `#control` (`control-view.tsx`), its bar `#control-bar` (`control-bar.tsx`), and the rail of a
   closed terminal (`terminal-rail.tsx`), all in `components/`. `components/marks.tsx` has
   the marks, counts and notices they share. Beside them, `web/src/frame.ts` alone writes the
@@ -479,9 +488,12 @@ keeps such a board running and needs no Playwright.
 - `web/src/board-reading.ts` reads the board (`poll()`, `refresh()`) and takes it into the stores
   (`applyBoard()`, whose order of steps matters). `web/src/selected-session.ts` chooses the session on
   screen, follows it to another id and holds what becomes of a starting one; `web/src/address.ts`
-  reads and writes the page's hash.
+  reads and writes the page's hash, the item a notification names included.
+- `web/src/hidden-scheme.ts` holds the page's scheme, light or dark, in `data-theme` while the board
+  is hidden as an app of its own, so that the Home Screen app's switcher card keeps its colours.
 - `web/src/needs-you.ts` writes the count that needs the user into the title and the icon.
-  `web/src/notices.ts` raises the notifications of a hidden page and opens what one was about.
+  `web/src/notices.ts` raises the notifications of a hidden page and opens what one was about, or
+  what a tap on a push notification was.
   `web/src/page-keys.ts` has the page's one `keydown` listener on the document: it offers a key to the
   open menus, panels and forms in turn, then to the Decisions view (`takeDecisionsKey()` of
   `cursor.ts`). `web/src/passing-time.ts` has the page's 30-second timer.
@@ -494,6 +506,11 @@ keeps such a board running and needs no Playwright.
   `server.ts` only, and the browser's storage is used through `storedValue` and `storeValue` of
   `stores/remembered.ts`. `web/tests/unit/page-sources.test.js` and `page-styles.test.js` hold these
   rules.
+- `tokens.css` follows the system's scheme, and `data-theme` on `<html>` wins over it; a
+  `color-scheme` meta before the stylesheet in `index.html` names both. Every corner is square
+  (`--radius: 0`) but the round ends of a count that stands alone (`--radius-round`). `--needs`, the
+  amber, fills only what waits for the user. Text keeps a contrast of at least 4.92:1 in light and
+  4.63:1 in dark against what it stands on; no test holds it.
 - `npm run build` in `web/` makes `web/dist`: `index.html`, the files of `web/public/` at its root,
   and one script and one stylesheet with a content hash in their names under `assets/`. The server
   serves every file of it under its name, `/` being `index.html`, so a new file needs no line there.
@@ -605,14 +622,14 @@ keeps such a board running and needs no Playwright.
     `readable_from` in `images.rs` decides both what the route takes and `images` in the board payload.
 - `session-state.ts` holds the one rule for the state of a session and for
   what its row, the header and the phone's bar show of it: the first state that applies, its texts,
-  tone and shape (a drawing of `drawings.ts`), the count, the one trouble sign, since when, the "now" line
-  (`derivedNow` while Claude works, else the `finishedNote` of finished work) and the `excerpt`
-  while the turn is over. "Finished" is told only by `finishedAt`. `shown()` is all it exports and
-  reads no DOM or clock; `sessions.ts`, which holds what the stores say of the sessions, gathers
-  its facts in one place (`sessionShown()`), and the page only draws. Time alone can make a session quiet, so the page's 30-second timer redraws when a tab's
-  state changed (`sessionStatesChanged()` of `page.tsx`). `derivedNow`
-  can hold a tool call's words and `excerpt` is Claude's, so both are inserted as text. No other
-  code reads `session.excerpt`.
+  tone and shape (a drawing of `drawings.ts`), the count, the one trouble sign, since when and the
+  "now" line (`derivedNow` while Claude works, else the `finishedNote` of finished work). "Finished"
+  is told only by `finishedAt`. `shown()` is all it exports and reads no DOM or clock;
+  `sessions.ts`, which holds what the stores say of the sessions, gathers its facts in one place
+  (`sessionShown()`), and the page only draws. Time alone can make a session quiet, so the page's
+  30-second timer redraws when a tab's state changed (`sessionStatesChanged()` of `page.tsx`).
+  `derivedNow` can hold a tool call's words, so it is inserted as text. The page shows no `excerpt`,
+  though the server sends it.
 - The drawings are in `drawings.ts`, and the classes and words of a state mark, a count and a
   notice in `marks.ts`. Each has a JSX form in `components/marks.tsx`.
 - `mirrored-items.ts` holds the page's rules on the `mirroredItems` of a
@@ -626,6 +643,9 @@ keeps such a board running and needs no Playwright.
   makes what `notices()` takes from a session of `GET /api/board` and its stored items. The server
   makes the same notices in Rust (`crates/board-core/src/notices.rs`), and the cases in
   `web/tests/fixtures/notices/` hold both together: change one side with the other and the cases.
+  Both list a session's items by `order`, then by how long they have waited (`createdAt`, which the
+  board sets), and give a notification about items the `item` a click opens at, the one that has
+  waited longest.
   It gives the `notices` of a board with the keys the shared record knows them by (`notices()`), what
   one poll leads to (`poll()`), what is left to raise after the settle time (`settle()`), and the title, body,
   tag and view of one (`shown()`). It touches no storage, timer or clock: the record and the times
@@ -640,11 +660,11 @@ keeps such a board running and needs no Playwright.
   id the host gave under `agent-board.push-device`, the only sign that it was ever subscribed. The
   permission and the stored switches are no signals, so `readSwitchFacts()` of
   `stores/notifications.ts` is called wherever one may have changed.
-- `web/public/service-worker.js` has two jobs: it shows the notification of a push, and on a tap it focuses the
-  board and tells it the session, or opens a window. It keeps no cache and has no `fetch` handler. It
-  shows something for every push, also for one it cannot read, as a browser may withdraw the
-  permission of a worker that does not. It is served at the root under this fixed name, which
-  installed devices have registered and which gives it the page's scope.
+- `web/public/service-worker.js` has two jobs: it shows the notification of a push, and on a tap it
+  focuses the board and tells it the session and the item, or opens a window. It keeps no cache and
+  has no `fetch` handler. It shows something for every push, also for one it cannot read, as a
+  browser may withdraw the permission of a worker that does not. It is served at the root under this
+  fixed name, which installed devices have registered and which gives it the page's scope.
 - `web/public/manifest.webmanifest`, served at the root too, makes a board added to the Home Screen from a secure
   address an app of its own.
 - The server remembers each start that succeeded (`crates/board-server/src/starting.rs`): the
@@ -654,10 +674,21 @@ keeps such a board running and needs no Playwright.
   live session is linked is not starting. They are listed in `starting` of `GET /api/board`, and
   reached by name through `GET /api/start/<name>/terminal` and `POST /api/start/<name>/ending`,
   which must never reach a session host the board did not start.
+- What a start has to tell about its window (`window_notice()` in `start.rs`) is kept with the start,
+  in memory only, and is `windowNotice` of the session linked to it in `GET /api/board`.
+  `POST /api/sessions/<sid>/window-notice` with `{"dismissed": true}` dismisses it, for a paired
+  device or the owner. The page shows it in that session's Decisions view below the items; a starting
+  session shows none. The reply of `POST /api/start` still has `warning`, which the page does not
+  read.
 - The page's view of a starting session is the Control view with no Decisions view, switcher or
   message box. It never sends anything to the terminal by itself (no Enter, message, start-form text
   or page shortcut) and never moves the focus into it: what the program asks there may be a
   folder-trust question. Only what the user types or presses on the key row reaches it.
+- `search-field.ts` says when the search field is there: while something is open, holds text or has
+  the focus, or while a finished group is open and a search could find something.
+- `tapped-notice.ts` says where a tap on a notification takes the reader (`landingOf()`): to its item
+  if that still waits and is on the page, else to the top of the lists, and nowhere once the reader
+  has scrolled or typed.
 - `item-rules.ts` holds the page's rules on items: which command blocks and
   answer options an item shows (`options()`), whether it still has an option as the user was shown it
   (`hasOption()`), what each copy control copies and its button id (the id, a block, the answer, "Copy for
@@ -706,8 +737,10 @@ keeps such a board running and needs no Playwright.
   `decisions-lists.ts` says which frames, groups and rows there are to be, and the components render
   them by key, so a row whose key stays keeps its element, except an item's row in a view, which is
   replaced when its mark changes. They stand in two containers of `#app`,
-  `main-views` (the header and the custom views) and `main-items` (the items and "Archive session"),
-  which stay the same whether they stand under or beside one another.
+  `main-views` (the header, or what stands in its place) and `main-items`, which stay the same
+  whether they stand under or beside one another. `main-items` has, in this order whatever waits: the
+  open items ("Needs you", "Pull requests, in merge order", "Waiting on others"), the notice of the
+  start, the custom views, "Merged and closed" and "Done", and "Archive session".
 - A new kind of row needs a stable key (the `sid` and the item's id, `itemKey()` of
   `session-follow.ts`) and a mark of all it shows (`rowMark()` takes every field of the item except
   those `list-update.ts` names as drawing nothing): a row whose change is on its way stays as it was
@@ -725,7 +758,8 @@ keeps such a board running and needs no Playwright.
 - The browser's scroll anchoring stays on: nothing sets `overflow-anchor`, and an update sets no
   margin, padding, width, height or position on the lists' containers. `keepPlace()` of `place.ts`
   runs a change and then corrects what anchoring left, in the one layout effect of
-  `components/decisions-view.tsx`, once all is drawn. A change made outside a redraw that can change a
+  `components/decisions-view.tsx`, once all is drawn; the same effect takes the reader to what a
+  tapped notification named (`settlePlace()`). A change made outside a redraw that can change a
   height above or in the lists goes through it: `setNote()`, `showCopied()`, `showBoard()` of
   `board-reading.ts`, the rewrite of the time labels every 30 seconds, `sizeColumns()` of
   `layout.ts`, through which every change of the columns' widths passes, and `showPendingRow()`, when
@@ -746,7 +780,7 @@ keeps such a board running and needs no Playwright.
   has it at its root and the server sends it at `/symbols.ttf`. The `@font-face` in
   `web/src/styles/base.css` names it from the root (`url("/symbols.ttf")`), as "Symbols Nerd Font
   Mono" with a `unicode-range` of the Nerd Font code points, and `--terminal-font` in `tokens.css`
-  lists that family last, after `var(--font-mono)`. Never edit or reformat the font, keep `jj fix`
+  lists that family after `var(--font-mono)`. Never edit or reformat the font, keep `jj fix`
   away from it, and check the checksums in `vendor/nerd-fonts/README.md` after a commit. To update
   it, fetch the release asset with
   `gh release download <version> -R ryanoasis/nerd-fonts -p NerdFontsSymbolsOnly.tar.xz`, extract
@@ -754,10 +788,16 @@ keeps such a board running and needs no Playwright.
   version, checksums and the licence table of the glyph sets in that README. The font is 2.6 MB, over
   jj's default size limit for new files: `jj --config snapshot.max-new-file-size=<bytes>` lets one
   command snapshot it.
+- `vendor/nerd-fonts-2/` holds a subset of the symbols font of Nerd Fonts 2.3.3, U+F534 to U+F8FF,
+  from Material Design Icons, for the symbols the older Nerd Fonts 2 had there. It is served and
+  declared like the font above, as `/symbols-v2.ttf` and "Symbols Nerd Font 2 Mono", which
+  `--terminal-font` lists last; its notices are at `/symbols-v2-licences.txt`
+  (`web/public/symbols-v2-licences.txt`, a link). Never edit or reformat it either; its README has
+  the checksums and how it is made.
 - Caching: the files under `assets/`, whose names change with their content, are sent with
-  `Cache-Control: public, max-age=31536000, immutable`; `/symbols.ttf` with an `ETag` of its content
-  and `Cache-Control: no-cache`, and an empty 304 answers a matching `If-None-Match`; every other
-  response is `Cache-Control: no-store`.
+  `Cache-Control: public, max-age=31536000, immutable`; `/symbols.ttf` and `/symbols-v2.ttf` with an
+  `ETag` of their content and `Cache-Control: no-cache`, and an empty 304 answers a matching
+  `If-None-Match`; every other response is `Cache-Control: no-store`.
 
 ## Tests
 

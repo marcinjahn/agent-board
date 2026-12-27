@@ -38,6 +38,8 @@ This repository holds the server and the tools that build and install it.
       once its session registers, or report that it ended or was forgotten).
     - `item-rules.ts`: items (which command blocks an item shows, what its copy controls copy, what
       a search looks through, and which pull requests are finished).
+    - `search-field.ts`: when the search field over the items is there.
+    - `tapped-notice.ts`: where a tap on a notification takes the reader.
     - `session-state.ts`: which state a session is in and what its tab, its header and the phone's
       bar show of it.
     - `mirrored-items.ts`: the items that stand for dialogs open in a session's terminal (which are
@@ -61,12 +63,14 @@ This repository holds the server and the tools that build and install it.
   - `web/src/views/`: one file for each custom view, which says what the view shows and draws its
     rows.
   - `web/public/`: the files served under their own names as they are: `service-worker.js` (shows
-    the notification a push describes and, on a tap, brings the board up on its session),
+    the notification a push describes and, on a tap, brings the board up where it points),
     `manifest.webmanifest` (with which a board added to the Home Screen from a secure address opens
     as an app of its own), `deploy-hub.user.js` (the userscript that adds a "Send to deploy-hub"
     button to GitHub pull requests), the favicon in plain and badged form as SVG with the rasters
     generated from it by `scripts/render-rasters` (the ICO that browsers request unasked, and the
-    phone home-screen icon), and `symbols.ttf`, a link to the font in `vendor/nerd-fonts/`.
+    phone home-screen icon), `symbols.ttf` and `symbols-v2.ttf`, links to the fonts in
+    `vendor/nerd-fonts/` and `vendor/nerd-fonts-2/`, and `symbols-v2-licences.txt`, a link to the
+    licences of the second.
   - `web/build/`: the two plugins of the page build (the development server, and further views for
     a test), the comment that puts a package's licence into the page, and the licence check of the
     page's packages.
@@ -91,10 +95,14 @@ This repository holds the server and the tools that build and install it.
   `main_cursor_position_formatted`), which a shell's snapshot is made from. It is removed once an
   upstream release has both.
 - `vendor/nerd-fonts/`: the Nerd Fonts symbols-only font (v3.5.1, "Symbols Nerd Font Mono"), unmodified
-  and served to the page as the last font of the terminal's font stack, so the icons of a status line
-  or prompt show on a device that has no Nerd Font. Its README has the version, the checksums, the
+  and served to the page as a fallback font of the terminal, so the icons of a status line or prompt
+  show on a device that has no Nerd Font. Its README has the version, the checksums, the
   rule for updating it and the licence of every glyph set it bundles (a mix of MIT, Apache 2.0,
   CC BY 4.0 and OFL 1.1, and one set that upstream lists as unlicensed).
+- `vendor/nerd-fonts-2/`: a subset of the symbols-only font of Nerd Fonts 2.3.3, U+F534 to U+F8FF,
+  from Material Design Icons. The page serves it after the font above, so the padlocks and other
+  symbols of the older Nerd Fonts 2 show too. Its README has the version, the checksums and how it was
+  made; its notices are served at `/symbols-v2-licences.txt`.
 - `scripts/build`: builds the page and the binary and places the binary at `.bin/agent-board`.
 - `scripts/page-pictures.mjs`: takes pictures of the page on a throwaway board of made-up sessions;
   `scripts/lib/` starts that board, for this script and the browser tests.
@@ -134,13 +142,13 @@ The script first checks that `rustup`, npm and a new enough Node are there. It t
 page's packages (`npm ci --ignore-scripts`) and builds the page (`npm run build`) in `web/`, builds a
 static (musl) release binary with the pinned toolchain and places it atomically at `.bin/agent-board`
 in the checkout the script lives in. `bin/agent-board` runs that file, and the built page, with the
-userscript and the symbols font, is embedded in it, so rebuild after changing any of them.
+userscript and the symbols fonts, is embedded in it, so rebuild after changing any of them.
 
 The board tells browsers not to keep what it serves (`Cache-Control: no-store`), with two exceptions.
 The page's script and stylesheet, under `/assets/`, have a hash of their content in their names and
-are kept for good, so a new build is picked up by the new names. The symbols font (`/symbols.ttf`) is
-sent with an `ETag` of its content and `Cache-Control: no-cache`, so a device downloads it once and
-afterwards only revalidates it.
+are kept for good, so a new build is picked up by the new names. The symbols fonts (`/symbols.ttf`
+and `/symbols-v2.ttf`) are each sent with an `ETag` of its content and `Cache-Control: no-cache`, so a
+device downloads a font once and afterwards only revalidates it.
 
 To build the sources of one checkout and place the binary into another, for example from a separate
 workspace into the default checkout, pass `--into`:
@@ -541,8 +549,8 @@ switches subscribe it to them.
   is done and later opened again. Several items of one session arriving together give one
   notification with their number.
 - Nothing is notified while a board tab is visible, in any window. With several board tabs open,
-  each thing notifies once. Clicking a notification brings up the board on that session. There is no
-  sound.
+  each thing notifies once. Clicking a notification brings up the board [where it
+  points](#what-a-tap-on-a-notification-opens). There is no sound.
 - They need a secure origin: they work at `http://127.0.0.1:7433/` or `http://localhost:7433/` on the
   computer that runs the board, and at an https address (see [Over tailscale
   serve](#over-tailscale-serve)), not over plain HTTP from elsewhere, where the control says why.
@@ -585,8 +593,7 @@ of](#when-one-is-sent). A switch that already reads on has not subscribed it: tu
 
 To try it, run `agent-board push test` on the PC. The text of the test notification ends with "(shown
 by the app)" when the board's service worker showed it, and has no such words when the phone's system
-did. A tap on a notification opens the board, on the session it is about. An old notification stays
-until you clear it, and there is no number on the icon.
+did. An old notification stays until you clear it, and there is no number on the icon.
 
 To switch it off, press "Turn off" at both switches, or run `agent-board push remove <id>` on the PC.
 A device with a switch still on undoes `remove` when it next opens the board, by subscribing again.
@@ -599,6 +606,17 @@ Below the switches the page can show one of two lines:
   switches stay on; turn one off and on to try again. A device that is already subscribed stays so
   when its browser fails to subscribe again, or while the server is only unreachable or failing, and
   tries again when the board is next opened.
+
+#### What a tap on a notification opens
+
+- One about items opens the session's Decisions view, scrolls once to the item and marks its row for
+  a moment. Of several items it goes to the one that has waited longest. An item that no longer waits
+  for you leaves you at the top of the lists instead, as does one that your search hides. If you
+  have scrolled, touched, clicked or typed since the tap, the page is not scrolled.
+- One about a blocked session opens its Control view, where it has one.
+- One about an ended turn opens the session in the view you last used there.
+
+A click on a [browser notification](#browser-notifications) does the same.
 
 #### When one is sent
 
@@ -640,7 +658,8 @@ push service, Apple's or Google's. That service gets:
 
 Inside the encryption are the text shown (for a session its title and what waits, such as an item's
 title, a dialog's question, or the tool and description of a permission prompt), the board's https
-address, and for a session its id, the view to open and a tag that names it. No contact address is
+address, and for a session its id, the id of the item to open at, the view to open and a tag that
+names it. No contact address is
 sent, there is no relay and no account, and nothing goes to GitHub.
 
 #### Who can subscribe and manage
@@ -697,6 +716,22 @@ renames and nothing else changes.
 
 ### Items on the page
 
+Below the session's header, the Decisions view has in this order:
+
+1. the open items, under "Needs you", "Pull requests, in merge order" and "Waiting on others";
+2. the [initiative section](#initiative-section) and any other block of that kind that the session
+   has;
+3. "Merged and closed" (finished pull requests) and "Done", each closed until you open it;
+4. "Archive session".
+
+The order is the same whatever waits and at every window size. Within "Needs you", the dialogs come
+first, then the items in the order the session gave them, and among equals the one that has waited
+longest first. The label of an item that needs you is amber. The count of what needs you stands in the
+session's header beside every state.
+
+The search field is there when something is open. With nothing open, `/` still brings it when there
+is finished work or a block of the second kind to search, and so does opening a finished group.
+
 The Decisions view has three copy controls, which work over plain HTTP too:
 
 - An item's id, shown with a copy glyph on every item, copies the bare id, to name the item to its
@@ -706,8 +741,7 @@ The Decisions view has three copy controls, which work over plain HTTP too:
 - "Copy for agent" on an action copies the task, with its commands, as a prompt for any agent, which
   then marks the action done on the board.
 
-Pull requests that are merged, closed, done or dropped are under "Merged and closed", which is
-collapsed until you open it.
+A pull request is under "Merged and closed" when it is merged, closed, done or dropped.
 
 The items that stand for [dialogs open in a session's terminal](#dialogs-on-the-board) come first
 under "Needs you", marked `•` instead of a number. While open they count like the items that need
@@ -717,7 +751,7 @@ the title. The session does not write them and they are not stored, so they are 
 delivered for them.
 
 An item of the page's lists folds to its title line with the button at the end of that line, and the
-"Items" heading folds the whole section. A search opens what is folded without changing it. The
+"Items" heading folds the open items. A search opens what is folded without changing it. The
 folding lasts until the page is loaded again.
 
 ### Answers from the page
@@ -912,9 +946,10 @@ under another id), it runs the command again.
 
 #### What the section shows
 
-It stands under the session's header in the Decisions view and is folded to one line: the
-initiative's name, how many phases are completed, and the first phase in progress with its title,
-its task count and what it is doing, then when its files last changed, for example `40 of 52 phases`
+It stands below the open items and above the finished ones in the Decisions view, and is folded to
+one line: the label "Initiative", the initiative's name, how many phases are done, with a meter, and
+the first phase in progress with its title, its task count and what it is doing, then when its files
+last changed, for example `40 of 52 phases done`
 and `Phase 45: The Initiative Section, 5 of 12 tasks, waits for CI: running`. Further phases in
 progress are counted, and a problem with the files is named.
 
@@ -1386,11 +1421,11 @@ items are gone, though the session still shows as blocked.
 
 #### The end of the last message
 
-When a turn has finished, the Decisions view shows the end of Claude's last message below the state:
-its last 5 lines that are not blank, at most 400 characters, with `…` in front when something was
-cut. It goes when the next turn starts. A turn that stopped on an error, one that you interrupted and
-one that ended while a background task still runs show none. A restart of the board server forgets
-it.
+The page does not show it. When a turn has finished, the board server keeps the end of Claude's last
+message and sends it in `GET /api/board`: its last 5 lines that are not blank, at most 400 characters,
+with `…` in front when something was cut. It goes when the next turn starts. A turn that stopped on an
+error, one that you interrupted and one that ended while a background task still runs have none. A
+restart of the board server forgets it.
 
 #### The "now" line
 
@@ -1583,6 +1618,9 @@ side-by-side layout both addresses show both views.
 - **A live session** shows its terminal and the message box, and on a phone or tablet
   the key row too, under the bar at the top of the page, which shows the state of the connection
   while there is none (see [On a desk and on a phone](#on-a-desk-and-on-a-phone)).
+
+The terminal brings its own symbols fonts, so the icons of a status line or prompt show on a device
+that has no Nerd Font, the padlocks and other symbols of the older Nerd Fonts 2 among them.
 
 The terminal shows the session as it is now, at the session size, scaled down to fit the width of
 the screen. A session that was started before you opened the page shows its current screen, with no
@@ -2087,7 +2125,9 @@ session is linked.
 
 The page shows its terminal at once after Start, under the line "`<name>` has not registered yet; if
 it asks something, answer it here", with the key row where the Control view has one (on a phone or
-tablet) and no message box. A warning of the start is shown in the note above it. Answer the
+tablet) and no message box. What the start has to tell about the window is not shown there, but in
+the session's Decisions view once it has registered (see [Where the window
+opens](#where-the-window-opens)). Answer the
 question there with the keyboard or the key row; click or tap the terminal first, because the page
 does not move the focus into it. The board never answers for you: it sends nothing to a starting
 session by itself (no Enter, no message, and no page shortcut is typed into it), it never trusts a
@@ -2143,8 +2183,12 @@ nothing of it. The board only switches workspaces and focuses the window that ha
 never moves, resizes or closes a window.
 
 If the window turns out to be on another workspace than the new one, the session runs, the page shows
-a warning that names the workspace and the monitor, and shows the session's terminal all the same.
-The window is left where it is.
+its terminal all the same, and a notice names the workspace and the monitor. The window is left where
+it is.
+
+A notice of a start is a quiet line in the session's own Decisions view, below the open items, with a
+"Dismiss" button. It is there once the session has registered, and dismissing it removes it on every
+device. The board server keeps it in memory only, so a restart of the server loses it.
 
 With the `plain` integration the terminal is started with `systemd-run --user`, and the desktop puts
 the window wherever it wants: the board changes nothing on the desktop and reports no placement. Use
@@ -2174,14 +2218,14 @@ The window the terminal opens has no workspace of its own. When the monitors com
 workspace a monitor shows then, next to whatever is there; several such starts leave several such
 windows. The session runs from the start, and the page shows its terminal at once, which is then the
 only place to see and answer a question it asks (see [When the session asks something
-first](#when-the-session-asks-something-first)), with this warning in the note above it (`<name>` is
-the session's name):
+first](#when-the-session-asks-something-first)). Once it has registered, its Decisions view has this
+notice:
 
-> the session `<name>` runs, but the monitors are powered off, so its window has no workspace of its
-> own; it will appear on the workspace a monitor shows when the monitors come on
+> This session's window has no workspace of its own, because the monitors are powered off; it will
+> appear on the workspace a monitor shows when the monitors come on
 
 The board never moves the window afterwards, neither when the monitors come on nor later. If umbriel
-did put the window on a workspace after all, the warning is the one of a window on another workspace
+did put the window on a workspace after all, the notice is the one of a window on another workspace
 (see [Where the window opens](#where-the-window-opens)).
 
 This is how umbriel 1.1.0 behaved in a recorded check on the user's host with both monitors powered
@@ -2293,11 +2337,11 @@ works too, and survives a replug that gives the monitor another connector name: 
 `AGENT_BOARD_SESSION_OUTPUT=LG Electronics LG ULTRAGEAR 000000000000`, written without quotes.
 Either is matched without regard to case, and an identity wins over another monitor's connector
 name. The setting is checked at every start, so a monitor that is unplugged does not stop starts:
-the focused monitor is used, and the start's reply warns that the session output is not connected
-and names the monitor used, which the page shows. A monitor that is connected but powered off, while
-another one is powered, is handled the same way, and the warning says: "the session output <monitor>
-is powered off, so the window opened on <monitor used>", with the monitor's identity in parentheses
-after the monitor used when it has one. When every monitor is powered off, the session output plays no
+the focused monitor is used, and the session's [notice](#where-the-window-opens) says "This session's
+window opened on <monitor used>, because the session output <monitor> is not connected". A monitor
+that is connected but powered off, while another one is powered, is handled the same way, and the
+notice ends "is powered off". The monitor used is followed by its identity in parentheses when it has
+one. When every monitor is powered off, the session output plays no
 part (see [While the monitors are powered
 off](#while-the-monitors-are-powered-off)).
 
@@ -2608,8 +2652,9 @@ The earlier binary reads boards that the newer one saved.
 The page's colours, spaces, type sizes and fixed sizes are custom properties in
 `web/src/styles/tokens.css`, the dark theme's colours among them; the other stylesheets take them
 from there.
-`--radius` is the one source of every rounded corner: raise it, and boxes, fields, buttons, cards and
-images round, a group only at its outer corners.
+`--radius` is the one source of the corners of boxes, fields, buttons, cards and images. It is 0, so
+they are square; raised, it rounds them, a group only at its outer corners. `--radius-round` gives a
+count that stands alone its round ends.
 
 The order of the layers is declared at the top of `tokens.css`: `tokens`, `base`, `layout`,
 `components`. A rule of a later layer wins over one of an earlier layer whatever their selectors.

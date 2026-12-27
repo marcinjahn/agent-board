@@ -29,7 +29,7 @@ const FAILING_PROGRAMS = [
  * @typedef {object} Session
  * @property {string} title
  * @property {Record<string, object>} [items]
- * @property {{state: "stopped" | "working", minutes: number, excerpt?: string, description?: string}} [turn]
+ * @property {{state: "stopped" | "working", minutes: number, description?: string}} [turn]
  * @property {object[]} [deployments]
  * @property {{name: string, phases: object[]}} [initiative]
  * @property {boolean} [ended]
@@ -430,7 +430,7 @@ class ThrowawayBoard {
     };
     await send("UserPromptSubmit", turn.minutes + 1);
     if (turn.state === "stopped")
-      await send("Stop", turn.minutes, { excerpt: turn.excerpt });
+      await send("Stop", turn.minutes);
     else
       await send("PreToolUse", turn.minutes, {
         tool: "Read",
