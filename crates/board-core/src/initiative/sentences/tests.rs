@@ -1,3 +1,4 @@
+use jiff::{SignedDuration, Timestamp};
 use serde_json::{Value, json};
 
 use super::super::plan;
@@ -7,6 +8,11 @@ use crate::derived_state::{DialogKind, WorkingReason, YourTurnReason};
 const COMMIT: &str =
     "https://github.com/made-up/walks/commit/0123456789abcdef0123456789abcdef01234567";
 const PULL_REQUEST: &str = "https://github.com/made-up/walks/pull/4";
+
+/// The time every plan here is read and told at.
+fn now() -> Timestamp {
+    "2026-03-02T12:00:00Z".parse().unwrap()
+}
 
 /// A plan of `phases`, each written as in the planning file and with its tasks, if any, in `tasks`.
 fn plan_of(phases: &Value) -> Plan {
@@ -21,7 +27,10 @@ fn plan_of(phases: &Value) -> Plan {
         .into_iter()
         .zip(written)
         .map(|(phase, written)| {
-            let reduced = written.get("tasks").map(|_| plan::tasks(written).unwrap());
+            let reduced = written
+                .get("tasks")
+                .map(|_| plan::tasks(written, now()).unwrap());
+            let split_started_at = reduced.as_ref().and_then(|tasks| tasks.split_started_at);
             let (tasks, dropped) = reduced.map_or_else(
                 || (None, Vec::new()),
                 |reduced| (Some(reduced.listed), reduced.dropped),
@@ -30,6 +39,7 @@ fn plan_of(phases: &Value) -> Plan {
                 fields: phase.shown,
                 tasks,
                 dropped,
+                split_started_at,
                 file: TasksFile {
                     changed: None,
                     left_out: None,
@@ -103,7 +113,7 @@ fn commit(checks: Checks) -> GithubAnswers {
 }
 
 fn told(phases: &Value, session: &SessionFacts, github: &GithubAnswers) -> Value {
-    serde_json::to_value(plan_of(phases).told(session, github)).unwrap()
+    serde_json::to_value(plan_of(phases).told(session, github, now())).unwrap()
 }
 
 fn says(text: &str, mark: &str) -> Value {
@@ -1334,12 +1344,136 @@ mod dropped_task {
     }
 }
 
+mod being_split {
+    use super::*;
+
+    const JUST_STARTED: &str = "2026-03-02T11:00:00Z";
+    const A_DAY_AGO: &str = "2026-03-01T12:00:00Z";
+    const MORE_THAN_A_DAY_AGO: &str = "2026-03-01T11:59:59Z";
+
+    /// Each start with what a phase without tasks then says of its split.
+    const STARTS: [(&str, &str); 3] = [
+        (JUST_STARTED, ", being split into tasks"),
+        (A_DAY_AGO, ", being split into tasks"),
+        (MORE_THAN_A_DAY_AGO, ", its split into tasks is not finished"),
+    ];
+
+    /// Phase 5, which is not done, and after it Phase 9 without tasks, whose split began `since`.
+    fn split_since(since: &str, status: &str, blockers: &Value, gate: Option<&str>) -> Value {
+        json!([
+            {"id": 5, "status": "in_progress"},
+            {
+                "id": 9, "status": status, "blockedBy": blockers, "upstreamGate": gate,
+                "tasks": [], "splitStartedAt": since,
+            },
+        ])
+    }
+
+    /// What is told of the last of `phases`.
+    fn last_told(phases: &Value) -> Value {
+        let told = told(phases, &working(), &nothing_known());
+        told["phases"].as_array().unwrap().last().unwrap().clone()
+    }
+
+    #[track_caller]
+    fn assert_split_told(phases: &Value, since: &str, text: &str, mark: &str) {
+        let phase = last_told(phases);
+        assert_eq!(phase["says"], says(text, mark), "{phases}");
+        assert_eq!(phase["splitStartedAt"], since, "{phases}");
+    }
+
+    #[test]
+    fn a_pending_phase_says_so_with_and_without_blockers() {
+        for (since, split) in STARTS {
+            let phases = split_since(since, "pending", &json!([]), None);
+            assert_split_told(&phases, since, &format!("not started{split}"), "open");
+            for (gate, until) in [
+                (None, ""),
+                (Some(MERGED), " to be merged"),
+                (Some(DEPLOYED), " to be deployed"),
+            ] {
+                let phases = split_since(since, "pending", &json!([5]), gate);
+                let text = format!("waiting for Phase 5{until}{split}");
+                assert_split_told(&phases, since, &text, "waiting");
+            }
+        }
+    }
+
+    #[test]
+    fn a_phase_in_progress_says_so() {
+        for (since, split) in STARTS {
+            let phases = split_since(since, "in_progress", &json!([]), None);
+            assert_split_told(&phases, since, &format!("in progress{split}"), "running");
+        }
+    }
+
+    #[test]
+    fn its_start_is_told_beside_another_sentence() {
+        let blocked = split_since(JUST_STARTED, "in_progress", &json!([5]), None);
+        let text = "in progress, but Phase 5 is not done";
+        assert_split_told(&blocked, JUST_STARTED, text, "warn");
+
+        let mut broken = split_since(JUST_STARTED, "pending", &json!([]), None);
+        broken[1]["problem"] = json!("TASKS.json is missing");
+        assert_split_told(&broken, JUST_STARTED, "TASKS.json is missing", "warn");
+    }
+
+    #[test]
+    fn a_completed_phase_and_one_of_another_status_are_not_being_split() {
+        for (status, text, mark) in [
+            (json!("completed"), "done", "done"),
+            (json!("on_hold"), "on hold", "other"),
+            (Value::Null, "no status", "other"),
+        ] {
+            let mut phases = split_since(JUST_STARTED, "pending", &json!([]), None);
+            phases[1]["status"] = status;
+            let phase = last_told(&phases);
+            assert_eq!(phase["says"], says(text, mark), "{phases}");
+            assert_eq!(phase.get("splitStartedAt"), None, "{phases}");
+        }
+    }
+
+    #[test]
+    fn a_phase_with_tasks_even_dropped_ones_is_not_being_split() {
+        for (status, task, text, mark) in [
+            ("pending", "pending", "not started", "open"),
+            ("pending", "dropped", "not started", "open"),
+            ("in_progress", "pending", "next: Task 1", "open"),
+            ("in_progress", "dropped", EVERY_TASK_DONE, "warn"),
+        ] {
+            let mut phases = split_since(JUST_STARTED, status, &json!([]), None);
+            phases[1]["tasks"] = json!([{"id": 1, "status": task}]);
+            let phase = last_told(&phases);
+            assert_eq!(phase["says"], says(text, mark), "{phases}");
+            assert_eq!(phase.get("splitStartedAt"), None, "{phases}");
+        }
+    }
+
+    #[test]
+    fn the_stamp_changes_only_when_the_split_becomes_late() {
+        let phases = split_since(JUST_STARTED, "pending", &json!([]), None);
+        let plan = plan_of(&phases);
+        let stamp_after = |seconds| {
+            let at = now() + SignedDuration::from_secs(seconds);
+            let told = plan.told(&working(), &nothing_known(), at);
+            serde_json::to_value(told).unwrap()["stamp"].clone()
+        };
+        let a_day_after_the_start = 23 * 60 * 60;
+        assert_eq!(stamp_after(a_day_after_the_start), stamp_after(0));
+        assert_ne!(stamp_after(a_day_after_the_start + 1), stamp_after(0));
+        assert_eq!(
+            stamp_after(a_day_after_the_start + 1),
+            stamp_after(a_day_after_the_start + 1000)
+        );
+    }
+}
+
 mod result {
     use super::*;
 
     fn summary(phases: &Value, session: &SessionFacts) -> Value {
         let plan = plan_of(phases);
-        serde_json::to_value(plan.told(session, &nothing_known()).summary()).unwrap()
+        serde_json::to_value(plan.told(session, &nothing_known(), now()).summary()).unwrap()
     }
 
     #[test]

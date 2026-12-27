@@ -6,6 +6,7 @@
 use std::collections::{HashMap, HashSet};
 use std::hash::{DefaultHasher, Hash, Hasher};
 
+use jiff::{SignedDuration, Timestamp};
 use serde::Serialize;
 
 use super::plan::{
@@ -15,6 +16,10 @@ use super::plan::{
 use crate::commit_address::CommitAddress;
 use crate::derived_state::Condition;
 use crate::pull_request::PullRequest;
+use crate::time::format_seconds;
+
+/// A split into tasks that is older than this is taken to have stopped unfinished.
+const SPLIT_IS_LATE_AFTER: SignedDuration = SignedDuration::from_hours(24);
 
 const PENDING: &str = "pending";
 const VERIFICATION: &str = "verification";
@@ -215,6 +220,9 @@ struct ToldPhase<'a> {
     /// The blockers that keep a phase from starting, for every phase that is not completed.
     #[serde(skip_serializing_if = "Option::is_none")]
     waits_for: Option<Vec<String>>,
+    /// Since when the phase is being split into tasks, only while it is.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    split_started_at: Option<String>,
     says: Says,
 }
 
@@ -226,12 +234,18 @@ struct ToldTask<'a> {
 }
 
 impl Plan {
-    /// The plan with what is true of its phases and tasks, for the session that named it.
+    /// The plan with what is true of its phases and tasks at `now`, for the session that named it.
     #[must_use]
-    pub fn told<'a>(&'a self, session: &SessionFacts, github: &GithubAnswers) -> ToldPlan<'a> {
+    pub fn told<'a>(
+        &'a self,
+        session: &SessionFacts,
+        github: &GithubAnswers,
+        now: Timestamp,
+    ) -> ToldPlan<'a> {
         let facts = Facts {
             session,
             github,
+            now,
             phases: Standings::of(
                 self.phases
                     .iter()
@@ -305,14 +319,16 @@ impl ToldPlan<'_> {
     }
 }
 
-/// A stamp of the plan with the stamp `plan`, everything its phases and tasks say and what its
-/// phases wait for, which an answer of GitHub alone can change.
+/// A stamp of the plan with the stamp `plan`, everything its phases and tasks say, what its
+/// phases wait for, which an answer of GitHub alone can change, and since when they are being
+/// split.
 fn stamp(plan: &str, phases: &[ToldPhase<'_>]) -> String {
     let mut hasher = DefaultHasher::new();
     plan.hash(&mut hasher);
     for phase in phases {
         phase.says.hash(&mut hasher);
         phase.waits_for.hash(&mut hasher);
+        phase.split_started_at.hash(&mut hasher);
         for task in phase.tasks.iter().flatten() {
             task.says.hash(&mut hasher);
         }
@@ -376,6 +392,8 @@ impl<'a> Standings<'a> {
 struct Facts<'a, 'f> {
     session: &'f SessionFacts,
     github: &'f GithubAnswers,
+    /// The time the plan is told at.
+    now: Timestamp,
     phases: Standings<'a>,
     /// The ids of the phases whose pull request GitHub says is not merged.
     unmerged: HashSet<&'a str>,
@@ -409,12 +427,14 @@ impl<'a> Facts<'a, '_> {
             tasks.iter().map(told).collect()
         });
         let says = case.phase_says();
+        let split_started_at = case.being_split_since().map(format_seconds);
         ToldPhase {
             fields: &phase.fields,
             tasks,
             file: &phase.file,
             ended: phase.ended(),
             waits_for: (phase.status() != Some(COMPLETED)).then_some(case.waits_for),
+            split_started_at,
             says,
         }
     }
@@ -727,11 +747,24 @@ impl Case<'_, '_> {
         !self.tasks.is_empty() || !self.phase.dropped.is_empty()
     }
 
+    /// Since when the phase is being split into tasks, if it is.
+    fn being_split_since(&self) -> Option<Timestamp> {
+        let can_be_split = matches!(self.phase.status(), Some(PENDING | IN_PROGRESS));
+        self.phase
+            .split_started_at
+            .filter(|_| can_be_split && !self.is_split())
+    }
+
     fn words_about_split(&self) -> &'static str {
         if self.is_split() {
-            ""
-        } else {
-            ", not split into tasks yet"
+            return "";
+        }
+        match self.being_split_since() {
+            None => ", not split into tasks yet",
+            Some(since) if self.facts.now.duration_since(since) > SPLIT_IS_LATE_AFTER => {
+                ", its split into tasks is not finished"
+            }
+            Some(_) => ", being split into tasks",
         }
     }
 

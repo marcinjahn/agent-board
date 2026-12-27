@@ -6,6 +6,7 @@
 use std::collections::BTreeMap;
 use std::hash::{DefaultHasher, Hasher};
 
+use jiff::{SignedDuration, Timestamp};
 use serde::Serialize;
 use serde_json::{Map, Value};
 
@@ -21,6 +22,8 @@ pub(super) const TEXT_CHARS: usize = 300;
 const WORD_CHARS: usize = 80;
 /// The longest address of a pull request or a commit that is kept; a longer one is none.
 const ADDRESS_CHARS: usize = 2048;
+/// How far ahead of the time of a look the clock of who writes a file may be.
+const CLOCK_TOLERANCE: SignedDuration = SignedDuration::from_mins(5);
 
 pub(super) const COMPLETED: &str = "completed";
 pub(super) const IN_PROGRESS: &str = "in_progress";
@@ -54,6 +57,8 @@ pub(super) struct Tasks {
     pub listed: Vec<Task>,
     /// The tasks no longer part of the plan.
     pub dropped: Vec<Task>,
+    /// Since when the file says that the phase is being split into tasks.
+    pub split_started_at: Option<Timestamp>,
     pub left_out: Option<LeftOut>,
 }
 
@@ -116,6 +121,9 @@ pub(super) struct PlannedPhase {
     /// The tasks no longer part of the plan: known to the rule, never sent.
     #[serde(skip)]
     pub dropped: Vec<Task>,
+    /// As the `TASKS.json` has it, whatever has become of the split.
+    #[serde(skip)]
+    pub split_started_at: Option<Timestamp>,
     #[serde(flatten)]
     pub file: TasksFile,
 }
@@ -282,7 +290,8 @@ fn is_left_out(status: Option<&str>) -> bool {
 
 /// Reduces the content of a `PHASES.json`.
 pub(super) fn phases(document: &Value) -> Result<ReducedPhases, Problem> {
-    let (entries, left_out) = reduce_entries(document, PlanningFile::Phases, phase)?;
+    let (entries, left_out) =
+        reduce_entries(document, PlanningFile::Phases, phase, LeftOut::default())?;
     let (dropped, phases): (Vec<_>, Vec<_>) = entries
         .into_iter()
         .partition(|phase: &Phase| is_left_out(phase.shown.status.as_deref()));
@@ -298,15 +307,27 @@ pub(super) fn phases(document: &Value) -> Result<ReducedPhases, Problem> {
     })
 }
 
-/// Reduces the content of a `TASKS.json`.
-pub(super) fn tasks(document: &Value) -> Result<Tasks, Problem> {
-    let (entries, left_out) = reduce_entries(document, PlanningFile::Tasks, task)?;
+/// Reduces the content of a `TASKS.json` that is looked at `now`.
+pub(super) fn tasks(document: &Value, now: Timestamp) -> Result<Tasks, Problem> {
+    let mut left_out = LeftOut::default();
+    let split_started_at = document.as_object().and_then(|fields| {
+        let mut file = Entry {
+            fields,
+            unusable: &mut left_out.fields,
+        };
+        file.take("splitStartedAt", |value| {
+            let at = time::parse(value.as_str()?).ok()?;
+            (at.duration_since(now) <= CLOCK_TOLERANCE).then_some(at)
+        })
+    });
+    let (entries, left_out) = reduce_entries(document, PlanningFile::Tasks, task, left_out)?;
     let (dropped, listed) = entries
         .into_iter()
         .partition(|task: &Task| is_left_out(task.status()));
     Ok(Tasks {
         listed,
         dropped,
+        split_started_at,
         left_out,
     })
 }
@@ -317,11 +338,12 @@ pub(super) fn name_of_directory(last_part: &str) -> String {
 }
 
 /// Reduces the entries of `file` with `reduce`, which gives `None` for one without a usable id,
-/// and counts what had to be left out.
+/// and adds what had to be left out of them to `left_out`.
 fn reduce_entries<T>(
     document: &Value,
     file: PlanningFile,
     reduce: fn(&mut Entry<'_>) -> Option<T>,
+    mut left_out: LeftOut,
 ) -> Result<(Vec<T>, Option<LeftOut>), Problem> {
     let entries = document
         .get(file.list())
@@ -330,7 +352,6 @@ fn reduce_entries<T>(
     if entries.len() > file.max_entries() {
         return Err(Problem::TooMany(file));
     }
-    let mut left_out = LeftOut::default();
     let mut kept = Vec::new();
     for entry in entries {
         let reduced = entry.as_object().and_then(|fields| {

@@ -426,7 +426,7 @@ impl<'a> Locked<'a> {
     /// What the plan of the session's initiative is told with. `live` says whether the session
     /// runs right now.
     pub fn plan_facts(&self, board: &Board, live: bool) -> PlanFacts {
-        PlanFacts::gather(board, live, &self.app.plan_answers)
+        PlanFacts::gather(board, live, &self.app.plan_answers, self.at)
     }
 
     /// Whether the session is controllable and runs where the images directory can be read.

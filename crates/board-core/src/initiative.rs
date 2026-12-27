@@ -293,6 +293,7 @@ impl Reading {
                     fields: phase.shown.clone(),
                     tasks: good.map(|good| good.content.listed.clone()),
                     dropped: good.map_or_else(Vec::new, |good| good.content.dropped.clone()),
+                    split_started_at: good.and_then(|good| good.content.split_started_at),
                     file: TasksFile {
                         changed: good.and_then(Good::changed),
                         left_out: good.and_then(|good| good.content.left_out),
@@ -348,7 +349,8 @@ fn look_at_tasks_of(
     *bytes_left = bytes_left
         .checked_sub(file.size())
         .ok_or(Problem::TasksTooLargeTogether)?;
-    read_if_changed(file, PlanningFile::Tasks, good, plan::tasks, now)
+    let reduce = |document: &Value| plan::tasks(document, now);
+    read_if_changed(file, PlanningFile::Tasks, good, reduce, now)
 }
 
 /// Puts the reduced content of `file` in `good`, unless that was read from the same file. `good`
@@ -357,7 +359,7 @@ fn read_if_changed<T>(
     file: OpenFile,
     name: PlanningFile,
     good: &mut Option<Good<T>>,
-    reduce: fn(&Value) -> Result<T, Problem>,
+    reduce: impl FnOnce(&Value) -> Result<T, Problem>,
     now: Timestamp,
 ) -> Result<(), Problem> {
     let identity = file.identity();

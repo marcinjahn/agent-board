@@ -61,6 +61,8 @@ pub(super) fn write_plan(directory: &Path) {
     write(&directory.join("two/TASKS.json"), &tasks.to_string());
     let tasks = json!({"tasks": [{"id": 1, "title": "Sweep", "status": "pending"}]});
     write(&directory.join("five/TASKS.json"), &tasks.to_string());
+    let tasks = json!({"splitStartedAt": "2026-03-02T09:00:00Z", "tasks": []});
+    write(&directory.join("three/TASKS.json"), &tasks.to_string());
 }
 
 /// Breaks the tasks of the second phase and then the phases, each after it was read whole, and

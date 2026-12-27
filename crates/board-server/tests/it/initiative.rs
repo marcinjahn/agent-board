@@ -421,6 +421,25 @@ async fn each_session_is_told_the_plan_by_its_own_state() {
 }
 
 #[tokio::test]
+async fn a_split_under_way_is_told_by_the_summary_and_the_plan() {
+    let desk = Desk::new(&["s"]);
+    let directory = desk.initiative("walk");
+    write_json(
+        &directory.join("two/TASKS.json"),
+        &json!({"splitStartedAt": "2026-03-02T09:00:00Z", "tasks": []}),
+    );
+    desk.name("s", &directory).await;
+
+    let (summary, plan) = desk.told("s").await;
+
+    let text = "in progress, its split into tasks is not finished";
+    let says = json!({"text": text, "mark": "running"});
+    assert_eq!(summary["current"]["says"], says);
+    assert_eq!(plan["phases"][1]["says"], says);
+    assert_eq!(plan["phases"][1]["splitStartedAt"], "2026-03-02T09:00:00Z");
+}
+
+#[tokio::test]
 async fn an_open_item_that_names_the_phase_is_told_until_it_is_answered() {
     let desk = Desk::new(&["s"]);
     desk.name("s", &desk.initiative("walk")).await;

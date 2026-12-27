@@ -113,6 +113,13 @@ fn summary(reading: &Reading) -> Value {
     serde_json::to_value(reading.plan().summary()).unwrap()
 }
 
+/// What is told of the plan at `at(second)`, for a session that has ended.
+fn told(reading: &Reading, second: i64) -> Value {
+    let session = SessionFacts::default();
+    let github = GithubAnswers::default();
+    serde_json::to_value(reading.plan().told(&session, &github, at(second))).unwrap()
+}
+
 /// The time `at(second)` as the plan has it.
 fn shown(second: i64) -> String {
     format_seconds(at(second))
@@ -406,10 +413,7 @@ mod reduction {
             fixture.date(&format!("{dir}/TASKS.json"), -10);
         }
         let reading = fixture.read();
-        let told = reading
-            .plan()
-            .told(&SessionFacts::default(), &GithubAnswers::default());
-        let told = serde_json::to_value(told).unwrap();
+        let told = told(&reading, 0);
         let ended: Vec<_> = (0..5)
             .map(|phase| told["phases"][phase].get("ended").cloned())
             .collect();
@@ -683,6 +687,126 @@ mod reduction {
         assert_eq!(phase["blockedBy"].as_array().unwrap().len(), 500);
         let task = reduced_task(&json!({"id": 1, "blockedBy": many}));
         assert_eq!(task["blockedBy"].as_array().unwrap().len(), 200);
+    }
+}
+
+mod split {
+    use super::*;
+
+    const STARTED: &str = "2025-12-15T06:00:00Z";
+
+    /// An initiative with one pending phase, whose `TASKS.json` is `tasks_file`.
+    fn pending_with(tasks_file: &Value) -> Fixture {
+        let phases = json!([{"id": 1, "dir": "one", "status": "pending"}]);
+        let fixture = Fixture::with_phases(&phases);
+        fixture.write("one/TASKS.json", &tasks_file.to_string());
+        fixture
+    }
+
+    /// The phase as told at `at(0)`, read from a `TASKS.json` without tasks that says `value`.
+    fn phase_started(value: &Value) -> Value {
+        let tasks_file = json!({"splitStartedAt": value, "tasks": []});
+        told(&pending_with(&tasks_file).read(), 0)["phases"][0].clone()
+    }
+
+    #[test]
+    fn a_start_with_any_offset_is_told_in_utc_to_the_second() {
+        for written in [STARTED, "2025-12-15T08:00:00.75+02:00"] {
+            let phase = phase_started(&json!(written));
+            assert_eq!(phase["splitStartedAt"], STARTED, "{written}");
+            assert_eq!(phase["leftOut"], Value::Null, "{written}");
+        }
+    }
+
+    #[test]
+    fn what_is_no_time_is_left_out_and_counted() {
+        for value in [
+            json!(5),
+            json!({}),
+            json!(""),
+            json!("soon"),
+            json!("2025-12-15"),
+        ] {
+            let phase = phase_started(&value);
+            assert_eq!(phase.get("splitStartedAt"), None, "{value}");
+            assert_eq!(
+                phase["leftOut"],
+                json!({"entries": 0, "fields": 1}),
+                "{value}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_start_more_than_five_minutes_ahead_is_left_out_and_counted() {
+        let usable = phase_started(&json!(shown(300)));
+        assert_eq!(usable["splitStartedAt"], shown(300));
+        assert_eq!(usable["leftOut"], Value::Null);
+
+        let ahead = phase_started(&json!(shown(301)));
+        assert_eq!(ahead.get("splitStartedAt"), None);
+        assert_eq!(ahead["leftOut"], json!({"entries": 0, "fields": 1}));
+    }
+
+    #[test]
+    fn a_start_is_judged_when_its_file_is_read() {
+        let tasks_file = json!({"splitStartedAt": shown(600), "tasks": []});
+        let fixture = pending_with(&tasks_file);
+        let mut reading = fixture.read();
+        reading.look(at(1000));
+        let phase = &told(&reading, 1000)["phases"][0];
+        assert_eq!(phase.get("splitStartedAt"), None);
+        assert_eq!(phase["leftOut"], json!({"entries": 0, "fields": 1}));
+    }
+
+    #[test]
+    fn a_missing_or_null_start_is_not_left_out() {
+        for tasks_file in [
+            json!({"tasks": []}),
+            json!({"splitStartedAt": null, "tasks": []}),
+        ] {
+            let phase = &told(&pending_with(&tasks_file).read(), 0)["phases"][0];
+            assert_eq!(phase.get("splitStartedAt"), None, "{tasks_file}");
+            assert_eq!(phase["leftOut"], Value::Null, "{tasks_file}");
+        }
+    }
+
+    #[test]
+    fn an_unusable_start_counts_with_the_unusable_fields_of_the_tasks() {
+        let tasks_file = json!({"splitStartedAt": "soon", "tasks": [{"id": 1, "title": 5}]});
+        let phase = &told(&pending_with(&tasks_file).read(), 0)["phases"][0];
+        assert_eq!(phase["leftOut"], json!({"entries": 0, "fields": 2}));
+    }
+
+    #[test]
+    fn a_start_beside_tasks_means_nothing() {
+        let tasks_file = json!({"splitStartedAt": STARTED, "tasks": [{"id": 1}]});
+        let phase = &told(&pending_with(&tasks_file).read(), 0)["phases"][0];
+        assert_eq!(phase.get("splitStartedAt"), None);
+        assert_eq!(phase["leftOut"], Value::Null);
+        assert_eq!(phase["says"]["text"], "not started");
+    }
+
+    #[test]
+    fn a_split_that_is_given_up_is_no_problem_and_can_start_again() {
+        let split = json!({"splitStartedAt": STARTED, "tasks": []}).to_string();
+        let fixture = pending_with(&json!({"splitStartedAt": STARTED, "tasks": []}));
+        let mut reading = fixture.read();
+        let phase = |reading: &Reading| told(reading, 0)["phases"][0].clone();
+        let being_split = "not started, being split into tasks";
+        assert_eq!(phase(&reading)["says"]["text"], being_split);
+
+        fixture.write_tasks("one", &json!([]));
+        reading.look(at(1));
+        let given_up = phase(&reading);
+        assert_eq!(given_up["problem"], Value::Null);
+        assert_eq!(given_up.get("splitStartedAt"), None);
+        let not_split = "not started, not split into tasks yet";
+        assert_eq!(given_up["says"]["text"], not_split);
+
+        fixture.write("one/TASKS.json", &split);
+        reading.look(at(2));
+        assert_eq!(phase(&reading)["says"]["text"], being_split);
     }
 }
 
@@ -1549,6 +1673,19 @@ mod stamps {
         ] {
             stamps.push(read(&phase, &with(&task, name, value)));
         }
+        // A blocked phase says the same whenever its split began.
+        let told_stamp = |split_started_at: &str| {
+            let fixture = Fixture::with_phases(&json!([
+                {"id": 1, "dir": "one", "status": "in_progress", "blockedBy": [2]},
+            ]));
+            let tasks = json!({"tasks": [], "splitStartedAt": split_started_at});
+            fixture.write("one/TASKS.json", &tasks.to_string());
+            fixture.date("PHASES.json", 0);
+            fixture.date("one/TASKS.json", 0);
+            told(&fixture.read(), 0)["stamp"].as_str().unwrap().to_owned()
+        };
+        stamps.push(told_stamp("2025-12-15T06:00:00Z"));
+        stamps.push(told_stamp("2025-12-15T06:30:00Z"));
         let count = stamps.len();
         stamps.sort();
         stamps.dedup();

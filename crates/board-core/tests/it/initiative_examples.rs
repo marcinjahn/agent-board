@@ -29,10 +29,11 @@ fn parsed(file: &Path) -> Value {
 /// GitHub has answered. Nothing in the files may have been left out.
 fn told(directory: PathBuf) -> Value {
     let mut reading = Reading::new(directory);
-    reading.look(Timestamp::now());
+    let now = Timestamp::now();
+    reading.look(now);
     let plan = reading
         .plan()
-        .told(&SessionFacts::default(), &GithubAnswers::default());
+        .told(&SessionFacts::default(), &GithubAnswers::default(), now);
     let told = serde_json::to_value(plan).expect("serializes");
     let phase = &told["phases"][0];
     for unusable in [

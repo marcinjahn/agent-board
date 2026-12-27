@@ -5,6 +5,7 @@ use board_core::derived_state::DerivedState;
 use board_core::initiative::{
     GithubAnswers, HandedBackItem, OpenItem, Plan, SessionFacts, ToldPlan, UserAct,
 };
+use jiff::Timestamp;
 use serde::Deserialize;
 
 use crate::handlers::events::DERIVED_STATE;
@@ -16,11 +17,12 @@ use crate::python;
 pub(crate) struct PlanFacts {
     session: SessionFacts,
     github: GithubAnswers,
+    at: Timestamp,
 }
 
 impl PlanFacts {
-    /// `live` says whether the session of the board runs right now.
-    pub fn gather(board: &Board, live: bool, answers: &PlanAnswers) -> Self {
+    /// `live` says whether the session of the board runs right now, which is `at`.
+    pub fn gather(board: &Board, live: bool, answers: &PlanAnswers, at: Timestamp) -> Self {
         let condition = board
             .session()
             .get(DERIVED_STATE)
@@ -42,11 +44,12 @@ impl PlanFacts {
                 handed_back,
             },
             github: answers.known(),
+            at,
         }
     }
 
     pub fn tell<'a>(&self, plan: &'a Plan) -> ToldPlan<'a> {
-        plan.told(&self.session, &self.github)
+        plan.told(&self.session, &self.github, self.at)
     }
 }
 
@@ -102,7 +105,8 @@ mod tests {
     fn facts(session: &Value, items: &Value) -> SessionFacts {
         let board = json!({"session": session, "items": items});
         let board = Board::from_value(board).unwrap();
-        PlanFacts::gather(&board, true, &PlanAnswers::default()).session
+        let answers = PlanAnswers::default();
+        PlanFacts::gather(&board, true, &answers, Timestamp::UNIX_EPOCH).session
     }
 
     #[test]
