@@ -36,6 +36,7 @@ var UNDRAWN = [
   "seq",
   "requestSeq",
   "requestedAt",
+  "createdAt",
   "updatedAt",
   "order",
   "pending",

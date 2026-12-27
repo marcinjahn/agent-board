@@ -61,6 +61,7 @@ mod board_writes {
                 "id": "b",
                 "user": {"done": true},
                 "pending": true,
+                "createdAt": "2000-01-01T00:00:00Z",
                 "updatedAt": "2000-01-01T00:00:00Z",
                 "prState": "merged",
                 "checks": "passing",
@@ -73,7 +74,9 @@ mod board_writes {
         for derived in ["user", "pending", "prState", "checks"] {
             assert!(item.get(derived).is_none(), "{derived}: {item}");
         }
-        assert_ne!(item["updatedAt"], "2000-01-01T00:00:00Z");
+        for time in ["createdAt", "updatedAt"] {
+            assert_ne!(item[time], "2000-01-01T00:00:00Z", "{time}");
+        }
     }
 
     #[test]

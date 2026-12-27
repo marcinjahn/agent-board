@@ -295,7 +295,7 @@ pub fn add(
             &address.title(),
             &address.url(),
         );
-        board.insert_item(&row_id, row);
+        board.add_item(&row_id, row, write.at);
     }
 
     let events = item_write::write(board, write, &row_id, |row| {
@@ -730,7 +730,7 @@ mod tests {
             json!({
                 "kind": "deploy", "repo": "shop", "number": 42, "title": "shop#42", "url": PULL,
                 "runs": [], "order": 5, "status": "open", "deployState": "queued",
-                "updatedAt": WRITE.at, "seq": 8,
+                "createdAt": WRITE.at, "updatedAt": WRITE.at, "seq": 8,
             })
         );
         assert_eq!(board.session().updated_at(), Some(WRITE.at));

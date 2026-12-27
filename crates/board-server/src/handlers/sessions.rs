@@ -64,6 +64,24 @@ pub(crate) fn set_archived(
     view(locked, sid, &board)
 }
 
+/// Drops what the board says of the session's window, for every device.
+pub(crate) fn dismiss_window_notice(
+    locked: &mut Locked<'_>,
+    sid: &Id,
+    body: &Fields,
+) -> Result<Value, Error> {
+    if body.len() != 1 || body.get("dismissed") != Some(&Value::Bool(true)) {
+        return Err(Error::bad_request(
+            "the request must be {\"dismissed\": true}",
+        ));
+    }
+    let board = locked.load(sid)?;
+    if let Some(link) = board.link() {
+        locked.app().starting.dismiss_window_notice(&link);
+    }
+    view(locked, sid, &board)
+}
+
 pub(super) fn view(locked: &Locked<'_>, sid: &Id, board: &Board) -> Result<Value, Error> {
     Ok(Value::Object(locked.view(sid.as_str(), board)?))
 }

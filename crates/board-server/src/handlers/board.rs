@@ -142,7 +142,35 @@ fn show_dialogs_and_excerpt(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::handlers::sessions::dismiss_window_notice;
+    use crate::routes::Id;
     use crate::starting_fixture::{Fixture, app_name};
+
+    const WINDOW_NOTICE: &str = "This session's window waits";
+
+    async fn board_of(fixture: &Fixture) -> Value {
+        get(Arc::clone(&fixture.app), &Fields::new()).await.unwrap()
+    }
+
+    fn dismiss(fixture: &Fixture, sid: &str, body: &Value) -> Result<Value, Error> {
+        let sid = Id::parse(sid).unwrap();
+        dismiss_window_notice(&mut fixture.app.lock(), &sid, body.as_object().unwrap())
+    }
+
+    /// The sessions of the board that have a window notice, each with its text.
+    fn window_notices(board: &Value) -> Vec<(&str, &str)> {
+        board["sessions"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|session| {
+                Some((
+                    session["id"].as_str()?,
+                    session.get("windowNotice")?.as_str()?,
+                ))
+            })
+            .collect()
+    }
 
     #[tokio::test]
     async fn with_no_start_remembered_nothing_is_starting() {
@@ -195,6 +223,100 @@ mod tests {
         let board = get(Arc::clone(&fixture.app), &Fields::new()).await.unwrap();
 
         assert_eq!(board["starting"][0]["name"], json!("app"));
+        host.abort();
+    }
+
+    #[tokio::test]
+    async fn a_window_notice_is_on_the_starting_session_and_then_on_the_one_linked_to_it() {
+        let fixture = Fixture::new();
+        fixture.remember_app_with(Some(WINDOW_NOTICE));
+        let host = fixture.serve_app();
+        let mut other = crate::handlers::new_board();
+        other.session_mut().set("windowNotice", "stored");
+        fixture.app.lock().store().save("other", &other).unwrap();
+        let _other_lifeline = fixture.hold_lifeline("other");
+
+        let before = board_of(&fixture).await;
+        assert_eq!(before["starting"][0]["windowNotice"], WINDOW_NOTICE);
+        assert_eq!(window_notices(&before), []);
+
+        fixture.link_board_to_app("s");
+        let _lifeline = fixture.hold_lifeline("s");
+
+        let after = board_of(&fixture).await;
+        assert_eq!(after["starting"], json!([]));
+        assert_eq!(window_notices(&after), [("s", WINDOW_NOTICE)]);
+        host.abort();
+    }
+
+    #[tokio::test]
+    async fn a_dismissed_window_notice_is_gone_and_can_be_dismissed_again() {
+        let fixture = Fixture::new();
+        fixture.remember_app_with(Some(WINDOW_NOTICE));
+        let host = fixture.serve_app();
+        fixture.link_board_to_app("s");
+        let _lifeline = fixture.hold_lifeline("s");
+
+        for _ in 0..2 {
+            let session = dismiss(&fixture, "s", &json!({"dismissed": true})).unwrap();
+
+            assert_eq!(session["id"], "s");
+            assert_eq!(session.get("windowNotice"), None);
+            assert_eq!(window_notices(&board_of(&fixture).await), []);
+        }
+        host.abort();
+    }
+
+    #[tokio::test]
+    async fn a_window_notice_stays_unless_the_request_dismisses_it() {
+        let fixture = Fixture::new();
+        fixture.remember_app_with(Some(WINDOW_NOTICE));
+        let host = fixture.serve_app();
+        fixture.link_board_to_app("s");
+        let _lifeline = fixture.hold_lifeline("s");
+
+        for body in [
+            json!({}),
+            json!({"dismissed": false}),
+            json!({"dismissed": "true"}),
+            json!({"dismissed": true, "note": "seen"}),
+        ] {
+            let refused = dismiss(&fixture, "s", &body).unwrap_err();
+            assert_eq!(
+                refused.to_string(),
+                "the request must be {\"dismissed\": true}"
+            );
+        }
+
+        assert_eq!(
+            window_notices(&board_of(&fixture).await),
+            [("s", WINDOW_NOTICE)]
+        );
+        host.abort();
+    }
+
+    #[tokio::test]
+    async fn a_window_notice_goes_with_the_program_to_its_next_session_and_ends_with_it() {
+        let fixture = Fixture::new();
+        fixture.remember_app_with(Some(WINDOW_NOTICE));
+        let host = fixture.serve_app();
+        fixture.link_board_to_app("first");
+        let first = fixture.hold_lifeline("first");
+        assert_eq!(
+            window_notices(&board_of(&fixture).await),
+            [("first", WINDOW_NOTICE)]
+        );
+
+        drop(first);
+        fixture.link_board_to_app("cleared");
+        let cleared = fixture.hold_lifeline("cleared");
+        assert_eq!(
+            window_notices(&board_of(&fixture).await),
+            [("cleared", WINDOW_NOTICE)]
+        );
+
+        drop(cleared);
+        assert_eq!(window_notices(&board_of(&fixture).await), []);
         host.abort();
     }
 

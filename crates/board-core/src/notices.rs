@@ -18,7 +18,8 @@ use crate::json::is_truthy;
 const BLOCKED_TEXT: &str = "Blocked in the terminal";
 const TURN_ENDED_TEXT: &str = "Its turn ended";
 const TURN_FAILED_TEXT: &str = "Its turn stopped on an error";
-const UNTITLED_SESSION: &str = "Untitled session";
+/// What the board calls a session it shows no title for.
+pub const UNTITLED_SESSION: &str = "Untitled session";
 const UNTITLED_ITEM: &str = "Untitled item";
 
 /// What a notice is of.
@@ -49,6 +50,35 @@ pub struct Entry {
     pub key: String,
     pub id: String,
     pub text: String,
+    /// How long the item waits, `None` for an entry that is of no item.
+    #[serde(skip)]
+    pub waiting: Option<Waiting>,
+}
+
+/// What tells how long an item waits for the user.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Waiting {
+    created_at: Option<String>,
+    seq: i64,
+}
+
+impl Waiting {
+    fn of(item: &Item<&Fields>) -> Self {
+        Self {
+            created_at: item.created_at().map(str::to_owned),
+            seq: item.seq(),
+        }
+    }
+
+    /// Orders what waits longer first. An item without a creation time was written before items
+    /// had one, so it is older than any that has; the number of its last write is all that tells
+    /// its age.
+    fn compare(&self, other: &Self) -> Ordering {
+        match (&self.created_at, &other.created_at) {
+            (None, None) => self.seq.cmp(&other.seq),
+            (own, others) => own.cmp(others),
+        }
+    }
 }
 
 /// What one session may notify of in one kind.
@@ -72,6 +102,8 @@ pub struct Shown {
     pub sid: String,
     /// The view a click opens, `None` for the one remembered for the session.
     pub view: Option<&'static str>,
+    /// The item a click opens: of several, the one that has waited longest.
+    pub item: Option<String>,
 }
 
 impl Notice {
@@ -135,7 +167,16 @@ impl Notice {
             tag,
             sid: self.sid.clone(),
             view: (self.kind == Kind::Blocked).then_some("control"),
+            item: self.longest_waiting().map(str::to_owned),
         }
+    }
+
+    fn longest_waiting(&self) -> Option<&str> {
+        self.entries
+            .iter()
+            .filter_map(|entry| Some((entry.waiting.as_ref()?, entry.id.as_str())))
+            .min_by(|(a, a_id), (b, b_id)| a.compare(b).then_with(|| compare_ids(a_id, b_id)))
+            .map(|(_, id)| id)
     }
 }
 
@@ -198,23 +239,29 @@ impl Session<'_> {
     }
 
     fn items_notice(&self) -> Option<Notice> {
-        let mut needing: Vec<(&str, Item<&Fields>)> = self
+        let mut needing: Vec<(&str, Item<&Fields>, Waiting)> = self
             .list("items")
             .map(|fields| (str_of(fields.get("id")), Item::new(fields)))
             .filter(|(id, item)| item.awaits_user() && !matches!(item.handed_back(id), Ok(true)))
+            .map(|(id, item)| {
+                let waiting = Waiting::of(&item);
+                (id, item, waiting)
+            })
             .collect();
-        needing.sort_by(|(a_id, a), (b_id, b)| {
+        needing.sort_by(|(a_id, a, a_waiting), (b_id, b, b_waiting)| {
             order_of(a)
                 .partial_cmp(&order_of(b))
                 .unwrap_or(Ordering::Equal)
+                .then_with(|| a_waiting.compare(b_waiting))
                 .then_with(|| compare_ids(a_id, b_id))
         });
         let entries: Vec<Entry> = needing
             .into_iter()
-            .map(|(id, item)| Entry {
+            .map(|(id, item, waiting)| Entry {
                 key: self.key(id),
                 id: id.to_owned(),
                 text: non_empty_or(written(item.get("title")), UNTITLED_ITEM),
+                waiting: Some(waiting),
             })
             .collect();
         (!entries.is_empty()).then(|| Notice::new(self, Kind::Items, entries))
@@ -237,6 +284,7 @@ impl Session<'_> {
                 key,
                 id: since.to_owned(),
                 text: BLOCKED_TEXT.to_owned(),
+                waiting: None,
             };
             return Some(Notice::new(self, Kind::Blocked, vec![block]));
         }
@@ -256,6 +304,7 @@ impl Session<'_> {
             key: self.key(id),
             id: id.to_owned(),
             text: non_empty_or(one_line(&waits_for(item, kind)), BLOCKED_TEXT),
+            waiting: None,
         })
     }
 
@@ -273,6 +322,7 @@ impl Session<'_> {
             key: self.key(&format!("turn/{since}")),
             id: since.to_owned(),
             text: text.to_owned(),
+            waiting: None,
         };
         Some(Notice::new(self, Kind::Turn, vec![turn]))
     }

@@ -71,7 +71,8 @@
       ],
       "body": "Blocked in the terminal",
       "tag": "agent-board s1 blocked 2026-03-01T10:00:00.000Z",
-      "view": "control"
+      "view": "control",
+      "item": null
     },
     {
       "sid": "s2",
@@ -89,7 +90,8 @@
       ],
       "body": "Blocked in the terminal",
       "tag": "agent-board s2 blocked 2026-03-01T10:05:00.000Z",
-      "view": "control"
+      "view": "control",
+      "item": null
     }
   ]
 }

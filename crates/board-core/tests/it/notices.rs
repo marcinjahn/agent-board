@@ -16,6 +16,7 @@ fn told(notice: &Notice) -> Value {
     told["body"] = json!(shown.body);
     told["tag"] = json!(shown.tag);
     told["view"] = json!(shown.view);
+    told["item"] = json!(shown.item);
     told
 }
 

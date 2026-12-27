@@ -336,12 +336,12 @@ impl<'a, P: Fn(&str, &Board) -> bool> Deploys<'a, P> {
         pull: &Pull,
         at: Timestamp,
     ) -> Result<(), StoreError> {
+        let stamp = format_seconds(at);
         if board.item(&pull.item_id).is_none() {
             let title = deployments::pull_request_title(&pull.repo, pull.number);
             let row = deployments::new_row(board, &pull.repo, Some(pull.number), &title, &pull.url);
-            board.insert_item(&pull.item_id, row);
+            board.add_item(&pull.item_id, row, &stamp);
         }
-        let stamp = format_seconds(at);
         if let Some(mut item) = board.item_mut(&pull.item_id) {
             if item.url().is_none() {
                 item.set("url", pull.url.as_str());
@@ -762,7 +762,7 @@ mod tests {
                 "kind": "deploy", "repo": "shop", "number": 42, "title": "shop#42", "url": PULL,
                 "runs": [], "order": 1, "status": "open", "deployState": "requested",
                 "note": "Requested from the pull request page",
-                "requestedAt": AT, "updatedAt": AT, "requestSeq": 6, "seq": 6,
+                "createdAt": AT, "requestedAt": AT, "updatedAt": AT, "requestSeq": 6, "seq": 6,
             })
         );
         assert_eq!(
@@ -775,6 +775,7 @@ mod tests {
                 "url",
                 "runs",
                 "order",
+                "createdAt",
                 "status",
                 "deployState",
                 "note",

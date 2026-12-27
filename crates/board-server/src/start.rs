@@ -93,39 +93,78 @@ pub(crate) struct Started {
 }
 
 impl Started {
-    /// What the user is told besides the name, when the window did not open where it should.
-    pub fn warning(&self) -> Option<String> {
+    /// What the user is told of the session, which the board shows as `title`, when its window
+    /// did not open where it should.
+    pub fn warning(&self, title: &str) -> Option<String> {
         let fallback = self.fallback.as_ref().map(|fallback| {
-            let identity = fallback
-                .used_identity
-                .as_ref()
-                .map_or_else(String::new, |identity| format!(" ({identity})"));
-            let state = match fallback.reason {
-                FallbackReason::NotConnected => "not connected",
-                FallbackReason::PoweredOff => "powered off",
-            };
             format!(
-                "the session output {} is {state}, so the window opened on {}{identity}",
-                fallback.configured, fallback.used
+                "the session output {} is {}, so the window opened on {}",
+                fallback.configured,
+                state_of(fallback),
+                used_output(fallback)
             )
         });
         let placed = match &self.placed {
             Placed::Elsewhere { output, workspace } => Some(format!(
-                "the session {} runs, but its window opened on workspace {workspace} of \
-                 {output}, not on a new workspace; it was left there",
-                self.name
+                "the session {title} runs, but its window opened on workspace {workspace} of \
+                 {output}, not on a new workspace; it was left there"
             )),
             Placed::Waiting => Some(format!(
-                "the session {} runs, but the monitors are powered off, so its window has no \
+                "the session {title} runs, but the monitors are powered off, so its window has no \
                  workspace of its own; it will appear on the workspace a monitor shows when the \
-                 monitors come on",
-                self.name
+                 monitors come on"
             )),
             Placed::OnNewWorkspace { .. } | Placed::Unplaced => None,
         };
-        let sentences: Vec<String> = fallback.into_iter().chain(placed).collect();
-        (!sentences.is_empty()).then(|| sentences.join("; "))
+        joined(fallback, placed)
     }
+
+    /// What [`Self::warning`] tells, for the session's own page, where it needs no name.
+    pub fn window_notice(&self) -> Option<String> {
+        let fallback = self.fallback.as_ref().map(|fallback| {
+            format!(
+                "This session's window opened on {}, because the session output {} is {}",
+                used_output(fallback),
+                fallback.configured,
+                state_of(fallback)
+            )
+        });
+        let placed = match &self.placed {
+            Placed::Elsewhere { output, workspace } => Some(format!(
+                "This session's window opened on workspace {workspace} of {output}, not on a new \
+                 workspace; it was left there"
+            )),
+            Placed::Waiting => Some(
+                "This session's window has no workspace of its own, because the monitors are \
+                 powered off; it will appear on the workspace a monitor shows when the monitors \
+                 come on"
+                    .to_owned(),
+            ),
+            Placed::OnNewWorkspace { .. } | Placed::Unplaced => None,
+        };
+        joined(fallback, placed)
+    }
+}
+
+/// The output a window opened on instead of the session output, with its identity if it has one.
+fn used_output(fallback: &OutputFallback) -> String {
+    match &fallback.used_identity {
+        Some(identity) => format!("{} ({identity})", fallback.used),
+        None => fallback.used.clone(),
+    }
+}
+
+/// What kept the session output from being used.
+const fn state_of(fallback: &OutputFallback) -> &'static str {
+    match fallback.reason {
+        FallbackReason::NotConnected => "not connected",
+        FallbackReason::PoweredOff => "powered off",
+    }
+}
+
+fn joined(fallback: Option<String>, placed: Option<String>) -> Option<String> {
+    let sentences: Vec<String> = fallback.into_iter().chain(placed).collect();
+    (!sentences.is_empty()).then(|| sentences.join("; "))
 }
 
 /// Checks, in this order, that the server knows its launcher, that the user manager can be asked

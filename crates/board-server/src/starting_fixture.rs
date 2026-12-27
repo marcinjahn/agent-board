@@ -90,12 +90,18 @@ impl Fixture {
     }
 
     pub fn remember_app(&self) {
+        self.remember_app_with(None);
+    }
+
+    /// As [`Self::remember_app`], with something to say of the window of `app`.
+    pub fn remember_app_with(&self, window_notice: Option<&str>) {
         self.app.starting.remember(
             app_name(),
             RememberedStart {
                 identity: IDENTITY,
                 location: SessionLocation::Cage,
                 directory: "/work/app".to_owned(),
+                window_notice: window_notice.map(str::to_owned),
             },
         );
     }

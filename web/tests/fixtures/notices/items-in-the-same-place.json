@@ -105,7 +105,8 @@
       ],
       "body": "7 items need you",
       "tag": "agent-board s1 A,a,a-1,a1,a_1,b,z",
-      "view": null
+      "view": null,
+      "item": "a"
     }
   ]
 }

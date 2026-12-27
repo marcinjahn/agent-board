@@ -245,6 +245,9 @@ impl World {
     }
 }
 
+/// The title the board shows for the session that was started.
+const TITLE: &str = "Fix the build";
+
 fn on_new_workspace() -> Placed {
     Placed::OnNewWorkspace {
         output: "DP-3".to_owned(),
@@ -267,7 +270,8 @@ fn a_start_opens_the_launcher_named_after_the_directory() {
 
     assert_eq!(started.name, world.name());
     assert_eq!(started.placed, on_new_workspace());
-    assert_eq!(started.warning(), None);
+    assert_eq!(started.warning(TITLE), None);
+    assert_eq!(started.window_notice(), None);
     assert_eq!(
         *asked.lock().unwrap(),
         [Asked {
@@ -352,12 +356,18 @@ fn a_window_elsewhere_is_a_warning() {
         .unwrap();
 
     assert_eq!(
-        started.warning(),
-        Some(format!(
-            "the session {} runs, but its window opened on workspace 2 of eDP-1, not on a new \
-             workspace; it was left there",
-            world.name()
-        ))
+        started.warning(TITLE).as_deref(),
+        Some(
+            "the session Fix the build runs, but its window opened on workspace 2 of eDP-1, not \
+             on a new workspace; it was left there"
+        )
+    );
+    assert_eq!(
+        started.window_notice().as_deref(),
+        Some(
+            "This session's window opened on workspace 2 of eDP-1, not on a new workspace; it was \
+             left there"
+        )
     );
 }
 
@@ -380,10 +390,17 @@ fn a_fallback_from_the_session_output_is_a_warning_naming_both_outputs() {
         .unwrap();
 
     assert_eq!(
-        started.warning().as_deref(),
+        started.warning(TITLE).as_deref(),
         Some(
             "the session output DP-4 is not connected, so the window opened on DP-3 \
              (LG Electronics LG ULTRAGEAR 000000000000)"
+        )
+    );
+    assert_eq!(
+        started.window_notice().as_deref(),
+        Some(
+            "This session's window opened on DP-3 (LG Electronics LG ULTRAGEAR 000000000000), \
+             because the session output DP-4 is not connected"
         )
     );
 }
@@ -407,10 +424,17 @@ fn a_powered_off_session_output_is_a_warning_naming_both_outputs() {
         .unwrap();
 
     assert_eq!(
-        started.warning().as_deref(),
+        started.warning(TITLE).as_deref(),
         Some(
             "the session output DP-3 is powered off, so the window opened on eDP-1 \
              (Lenovo Group Limited 0x40A9 Unknown)"
+        )
+    );
+    assert_eq!(
+        started.window_notice().as_deref(),
+        Some(
+            "This session's window opened on eDP-1 (Lenovo Group Limited 0x40A9 Unknown), because \
+             the session output DP-3 is powered off"
         )
     );
 }
@@ -423,13 +447,19 @@ fn a_waiting_window_is_a_warning() {
 
     assert_eq!(started.placed, Placed::Waiting);
     assert_eq!(
-        started.warning(),
-        Some(format!(
-            "the session {} runs, but the monitors are powered off, so its window has no \
-             workspace of its own; it will appear on the workspace a monitor shows when the \
-             monitors come on",
-            world.name()
-        ))
+        started.warning(TITLE).as_deref(),
+        Some(
+            "the session Fix the build runs, but the monitors are powered off, so its window has \
+             no workspace of its own; it will appear on the workspace a monitor shows when the \
+             monitors come on"
+        )
+    );
+    assert_eq!(
+        started.window_notice().as_deref(),
+        Some(
+            "This session's window has no workspace of its own, because the monitors are powered \
+             off; it will appear on the workspace a monitor shows when the monitors come on"
+        )
     );
 }
 
@@ -448,7 +478,7 @@ fn a_fallback_to_an_output_without_an_identity_names_its_connector_only() {
     };
 
     assert_eq!(
-        started.warning().as_deref(),
+        started.warning(TITLE).as_deref(),
         Some(
             "the session output LG Electronics LG ULTRAGEAR 000000000000 is not connected, so \
              the window opened on eDP-1"
@@ -474,10 +504,18 @@ fn a_fallback_and_a_window_elsewhere_are_one_warning_fallback_first() {
     };
 
     assert_eq!(
-        started.warning().as_deref(),
+        started.warning(TITLE).as_deref(),
         Some(
             "the session output DP-4 is not connected, so the window opened on eDP-1; the \
-             session app runs, but its window opened on workspace 2 of eDP-1, not on a new \
+             session Fix the build runs, but its window opened on workspace 2 of eDP-1, not on a \
+             new workspace; it was left there"
+        )
+    );
+    assert_eq!(
+        started.window_notice().as_deref(),
+        Some(
+            "This session's window opened on eDP-1, because the session output DP-4 is not \
+             connected; This session's window opened on workspace 2 of eDP-1, not on a new \
              workspace; it was left there"
         )
     );

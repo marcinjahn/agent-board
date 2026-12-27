@@ -59,6 +59,27 @@ function byOrder(a: StoredItem, b: StoredItem): number {
   return orderOf(a) - orderOf(b) || str(a.id).localeCompare(str(b.id));
 }
 
+/* What waits longer first. An item without a creation time was written before items had one, so it
+   is older than any that has; the number of its last write is all that tells its age. */
+function byWaitingTime(a: StoredItem, b: StoredItem): number {
+  var aTime = typeof a.createdAt === "string" ? a.createdAt : null;
+  var bTime = typeof b.createdAt === "string" ? b.createdAt : null;
+  var byTime = 0;
+  if (aTime === null && bTime === null) byTime = seqOf(a) - seqOf(b);
+  else if (aTime === null) byTime = -1;
+  else if (bTime === null) byTime = 1;
+  else if (aTime !== bTime) byTime = aTime < bTime ? -1 : 1;
+  return byTime || str(a.id).localeCompare(str(b.id));
+}
+
+function byOrderThenWaitingTime(a: StoredItem, b: StoredItem): number {
+  return orderOf(a) - orderOf(b) || byWaitingTime(a, b);
+}
+
+function seqOf(item: StoredItem): number {
+  return Number.isInteger(item.seq) ? Number(item.seq) : 0;
+}
+
 function finishedAt(item: StoredItem): string {
   return str(item.resolvedAt) || str(item.updatedAt);
 }
@@ -439,6 +460,8 @@ export {
   isFinishedPr,
   pullRequests,
   byOrder,
+  byOrderThenWaitingTime,
+  byWaitingTime,
   finishedAt,
   numbered,
 };

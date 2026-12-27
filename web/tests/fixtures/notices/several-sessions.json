@@ -55,7 +55,8 @@
       ],
       "body": "Oil the hinge",
       "tag": "agent-board s2 a",
-      "view": null
+      "view": null,
+      "item": "a"
     },
     {
       "sid": "s2",
@@ -73,7 +74,8 @@
       ],
       "body": "Its turn ended",
       "tag": "agent-board s2 turn 2026-03-01T10:00:00.000Z",
-      "view": null
+      "view": null,
+      "item": null
     },
     {
       "sid": "s1",
@@ -91,7 +93,8 @@
       ],
       "body": "Pick a hinge",
       "tag": "agent-board s1 a",
-      "view": null
+      "view": null,
+      "item": "a"
     },
     {
       "sid": "s1",
@@ -109,7 +112,8 @@
       ],
       "body": "Blocked in the terminal",
       "tag": "agent-board s1 blocked 2026-03-01T10:05:00.000Z",
-      "view": "control"
+      "view": "control",
+      "item": null
     }
   ]
 }

@@ -82,6 +82,7 @@ export default {
       },
       "items": [
         {
+          "createdAt": "2026-03-02T10:00:00.000Z",
           "id": "colour",
           "kind": "decision",
           "options": [
@@ -371,6 +372,17 @@ export default {
     },
     {
       "controllable": true,
+      "cwd": "/work/payments",
+      "id": "payments",
+      "images": true,
+      "items": [],
+      "live": true,
+      "location": "host",
+      "needsYou": 0,
+      "windowNotice": "This session's window has no workspace of its own, because the monitors are powered off; it will appear on the workspace a monitor shows when the monitors come on"
+    },
+    {
+      "controllable": true,
       "cwd": "/work/reports",
       "derivedState": {
         "reason": "interrupted",
@@ -444,12 +456,14 @@ export default {
     {
       "directory": "/home/user/harbor-cage",
       "location": "cage",
-      "name": "harbor-cage"
+      "name": "harbor-cage",
+      "windowNotice": "This session's window has no workspace of its own, because the monitors are powered off; it will appear on the workspace a monitor shows when the monitors come on"
     },
     {
       "directory": "/home/user/harbor-host",
       "location": "host",
-      "name": "harbor-host"
+      "name": "harbor-host",
+      "windowNotice": "This session's window has no workspace of its own, because the monitors are powered off; it will appear on the workspace a monitor shows when the monitors come on"
     }
   ],
   "unreadable": [

@@ -51,13 +51,9 @@ fn umbriel_program(desktop: &Desktop) -> String {
 }
 
 /// The sentence of a start whose window waits for a monitor.
-fn waiting_warning(name: &str) -> String {
-    format!(
-        "the session {name} runs, but the monitors are powered off, so its window has no \
-         workspace of its own; it will appear on the workspace a monitor shows when the monitors \
-         come on"
-    )
-}
+const WAITING_WARNING: &str = "the session Untitled session runs, but the monitors are powered \
+                               off, so its window has no workspace of its own; it will appear on \
+                               the workspace a monitor shows when the monitors come on";
 
 /// What a desktop is before a start, to compare with what it is after.
 #[derive(Debug, PartialEq, Eq)]
@@ -144,7 +140,7 @@ mod monitors_off {
         let reply = starting.start(request);
 
         let (name, warning) = started_with_warning(&reply);
-        assert_eq!(warning, waiting_warning(name));
+        assert_eq!(warning, WAITING_WARNING);
         assert_requests(
             &starting.desktop,
             &starting.terminal_words(),
@@ -267,13 +263,11 @@ mod monitors_off {
 
         let reply = starting.start(&host_request(&directory));
 
-        let (name, warning) = started_with_warning(&reply);
+        let (_, warning) = started_with_warning(&reply);
         assert_eq!(
             warning,
-            format!(
-                "the session {name} runs, but its window opened on workspace 2 of DP-3, not on a \
-                 new workspace; it was left there"
-            )
+            "the session Untitled session runs, but its window opened on workspace 2 of DP-3, not \
+             on a new workspace; it was left there"
         );
         assert_only_spawned(&starting);
         let spawned = desktop.wait_for_spawns(1);
@@ -333,8 +327,8 @@ mod monitors_off_with_a_window_focused {
 
         let reply = starting.start(&host_request(&directory));
 
-        let (name, warning) = started_with_warning(&reply);
-        assert_eq!(warning, waiting_warning(name));
+        let (_, warning) = started_with_warning(&reply);
+        assert_eq!(warning, WAITING_WARNING);
         assert_requests(
             desktop,
             &starting.terminal_words(),
@@ -354,8 +348,8 @@ mod monitors_off_with_a_window_focused {
 
         let reply = starting.start(&host_request(&directory));
 
-        let (name, warning) = started_with_warning(&reply);
-        assert_eq!(warning, waiting_warning(name));
+        let (_, warning) = started_with_warning(&reply);
+        assert_eq!(warning, WAITING_WARNING);
         assert_requests(
             desktop,
             &starting.terminal_words(),

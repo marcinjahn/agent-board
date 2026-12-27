@@ -56,7 +56,8 @@
       ],
       "body": "Untitled item",
       "tag": "agent-board s1 a",
-      "view": null
+      "view": null,
+      "item": "a"
     },
     {
       "sid": "s2",
@@ -74,7 +75,8 @@
       ],
       "body": "Untitled item",
       "tag": "agent-board s2 b",
-      "view": null
+      "view": null,
+      "item": "b"
     },
     {
       "sid": "s3",
@@ -92,7 +94,8 @@
       ],
       "body": "12",
       "tag": "agent-board s3 c",
-      "view": null
+      "view": null,
+      "item": "c"
     }
   ]
 }

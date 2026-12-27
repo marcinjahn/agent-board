@@ -282,6 +282,7 @@ mod tests {
                 key: format!("work/{id}"),
                 id: (*id).to_owned(),
                 text: (*id).to_owned(),
+                waiting: None,
             })
             .collect();
         Waiting {

@@ -5,8 +5,8 @@ use crate::board::{Board, Fields, Item};
 use crate::pull_request::PullRequest;
 
 /// Lists a pull request, unless the board has a `pr` item of it, open or closed. Returns the id
-/// of the item made, which has yet to be stamped as every written item is.
-pub fn list(board: &mut Board, pull_request: &PullRequest) -> Option<String> {
+/// of the item made at `at`, which has yet to be stamped as every written item is.
+pub fn list(board: &mut Board, pull_request: &PullRequest, at: &str) -> Option<String> {
     let listed = board
         .items()
         .any(|(_, item)| item.pull_request().as_ref() == Some(pull_request));
@@ -21,7 +21,7 @@ pub fn list(board: &mut Board, pull_request: &PullRequest) -> Option<String> {
     item.set("repo", pull_request.full_name());
     item.set("number", pull_request.number());
     item.set("automatic", true);
-    board.insert_item(&item_id, item);
+    board.add_item(&item_id, item, at);
     Some(item_id)
 }
 
@@ -71,6 +71,7 @@ mod tests {
     use super::*;
 
     const URL: &str = "https://github.com/example-owner/example-repo/pull/42";
+    const AT: &str = "2026-12-15T10:00:00Z";
     const ID: &str = "pr-example-owner-example-repo-42";
 
     fn address() -> PullRequest {
@@ -93,7 +94,7 @@ mod tests {
     fn a_pull_request_the_board_does_not_hold_is_listed_as_an_open_item() {
         let mut board = board(&json!({}));
 
-        assert_eq!(list(&mut board, &address()).as_deref(), Some(ID));
+        assert_eq!(list(&mut board, &address(), AT).as_deref(), Some(ID));
 
         let item = board.item(ID).expect("the item");
         assert_eq!(
@@ -105,6 +106,7 @@ mod tests {
                 "repo": "example-owner/example-repo",
                 "number": 42,
                 "automatic": true,
+                "createdAt": AT,
             })
         );
     }
@@ -122,7 +124,7 @@ mod tests {
         ] {
             let mut board = board(&json!({"own": item}));
 
-            assert_eq!(list(&mut board, &address()), None, "{item}");
+            assert_eq!(list(&mut board, &address(), AT), None, "{item}");
             assert_eq!(ids(&board), ["own"], "{item}");
         }
     }
@@ -139,7 +141,11 @@ mod tests {
         ] {
             let mut board = board(&json!({"own": item}));
 
-            assert_eq!(list(&mut board, &address()).as_deref(), Some(ID), "{item}");
+            assert_eq!(
+                list(&mut board, &address(), AT).as_deref(),
+                Some(ID),
+                "{item}"
+            );
         }
     }
 
@@ -150,7 +156,7 @@ mod tests {
             format!("{ID}-2"): {"kind": "note"},
         }));
 
-        assert_eq!(list(&mut board, &address()), Some(format!("{ID}-3")));
+        assert_eq!(list(&mut board, &address(), AT), Some(format!("{ID}-3")));
     }
 
     #[test]

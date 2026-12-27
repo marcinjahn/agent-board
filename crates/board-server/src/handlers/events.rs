@@ -91,12 +91,13 @@ fn apply(locked: &mut Locked<'_>, sid: &Id, event: &SessionEvent) -> Result<Even
 /// Makes the automatic PR item of a pull request the board does not list, and says whether it
 /// did. The session's own `updatedAt` stays: the session wrote nothing.
 fn list(locked: &Locked<'_>, board: &mut Board, pull_request: &PullRequest) -> Result<bool, Error> {
-    let Some(item_id) = automatic_pr::list(board, pull_request) else {
+    let stamp = locked.stamp();
+    let Some(item_id) = automatic_pr::list(board, pull_request, &stamp) else {
         return Ok(false);
     };
     let seq = locked.store().touch(board)?;
     if let Some(mut item) = board.item_mut(&item_id) {
-        item.set_updated_at(&locked.stamp());
+        item.set_updated_at(&stamp);
         item.set_seq(seq);
     }
     Ok(true)

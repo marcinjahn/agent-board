@@ -172,6 +172,7 @@ test("an item that newly needs the user notifies once", () => {
       tag: "agent-board s1 a",
       sid: "s1",
       view: null,
+      item: "a",
     },
   ]);
   assert.deepStrictEqual(tab.see(session({ items: [item("a")] })), []);
@@ -366,6 +367,7 @@ test("a session that becomes blocked with a mirrored item gives one notice, of t
         tag: "agent-board s1 blocked dialog:1-1",
         sid: "s1",
         view: "control",
+        item: null,
       },
     ],
   );
@@ -420,6 +422,7 @@ test("a block without a mirrored item gives one notice", () => {
       tag: "agent-board s1 blocked " + T2,
       sid: "s1",
       view: "control",
+      item: null,
     },
   ]);
   assert.deepStrictEqual(tab.see(blocked(T2, [])), []);
@@ -497,6 +500,7 @@ test("an ended turn opens the session in the view remembered for it", () => {
       tag: "agent-board s1 turn " + T2,
       sid: "s1",
       view: null,
+      item: null,
     },
   ]);
 });
@@ -622,7 +626,11 @@ test("the sessions of a board's payload give the notices of every case", () => {
     );
     const made = NotificationRules.notices(
       sessions.map((one) => NotificationRules.input(one, one.items)),
-    ).map((one) => ({ ...one, ...NotificationRules.shown(one) }));
+    ).map((one) => ({
+      ...one,
+      entries: one.entries.map(({ key, id, text }) => ({ key, id, text })),
+      ...NotificationRules.shown(one),
+    }));
     assert.deepStrictEqual(made, notices, `${file}: ${name}`);
   }
 });

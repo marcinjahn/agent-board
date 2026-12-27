@@ -19,6 +19,9 @@ const DECLARATIVE: u16 = 8030;
 const TOPIC_CHARS: usize = 32;
 /// The tag of many items at once grows with their ids, and it is in the message twice.
 const MAX_TAG_BYTES: usize = 400;
+/// The id of an item has no longest length, and it is in the message twice. An item with a longer
+/// one is not named, so a click opens its session alone.
+const MAX_ITEM_BYTES: usize = 400;
 
 const HOUR: Duration = Duration::from_hours(1);
 const NEEDS_YOU_LIFETIME: Duration = Duration::from_hours(24);
@@ -53,6 +56,8 @@ pub(super) struct Notification {
     /// The session a click opens, `None` for the board's first page.
     sid: Option<String>,
     view: Option<&'static str>,
+    /// The item of the session a click opens.
+    item: Option<String>,
     pub urgency: Urgency,
     pub lifetime: Duration,
 }
@@ -75,6 +80,7 @@ impl Notification {
             tag,
             sid: Some(shown.sid),
             view: shown.view,
+            item: shown.item.filter(|item| item.len() <= MAX_ITEM_BYTES),
             urgency,
             lifetime,
         }
@@ -87,6 +93,7 @@ impl Notification {
             tag: kind.tag().to_owned(),
             sid: None,
             view: None,
+            item: None,
             urgency: Urgency::High,
             lifetime: kind.lifetime(),
         }
@@ -108,7 +115,7 @@ impl Notification {
     }
 
     fn json(&self, origin: &str, title: &str, text: &str) -> String {
-        json!({
+        let mut message = json!({
             "web_push": DECLARATIVE,
             "notification": {
                 "title": title,
@@ -119,16 +126,23 @@ impl Notification {
             "sid": self.sid,
             "view": self.view,
             "tag": self.tag,
-        })
-        .to_string()
+        });
+        if let Some(item) = &self.item {
+            message["item"] = item.as_str().into();
+        }
+        message.to_string()
     }
 
     fn address(&self, origin: &str) -> String {
         let Some(sid) = &self.sid else {
             return format!("{origin}/");
         };
-        let view = self.view.map_or_default(|view| format!("/{view}"));
-        format!("{origin}/#{}{view}", encode_uri_component(sid))
+        let within = match (&self.item, self.view) {
+            (Some(item), _) => format!("/item/{}", encode_uri_component(item)),
+            (None, Some(view)) => format!("/{view}"),
+            (None, None) => String::new(),
+        };
+        format!("{origin}/#{}{within}", encode_uri_component(sid))
     }
 }
 
@@ -188,7 +202,7 @@ const fn written_char_length(character: char) -> usize {
 
 #[cfg(test)]
 mod tests {
-    use board_core::notices::Entry;
+    use board_core::notices::{Entry, Waiting, notices};
     use serde_json::Value;
 
     use super::*;
@@ -202,6 +216,7 @@ mod tests {
                 key: format!("s 1/{id}"),
                 id: (*id).to_owned(),
                 text: format!("About {id}"),
+                waiting: (kind == Kind::Items).then(Waiting::default),
             })
             .collect();
         Notice {
@@ -220,7 +235,7 @@ mod tests {
     }
 
     #[test]
-    fn the_message_of_an_item_opens_its_session() {
+    fn the_message_of_an_item_opens_it_and_a_page_that_knows_no_items_opens_its_session() {
         assert_eq!(
             message(&notice(Kind::Items, "Fix the build", &["a"])),
             json!({
@@ -228,14 +243,69 @@ mod tests {
                 "notification": {
                     "title": "Fix the build",
                     "body": "About a",
-                    "navigate": "https://mypc.tail1234.ts.net/#s%201",
+                    "navigate": "https://mypc.tail1234.ts.net/#s%201/item/a",
                     "tag": "agent-board s 1 a",
                 },
                 "sid": "s 1",
                 "view": null,
                 "tag": "agent-board s 1 a",
+                "item": "a",
             })
         );
+    }
+
+    #[test]
+    fn the_message_of_several_items_opens_the_one_that_has_waited_longest() {
+        let decision = |id: &str, created_at: &str| {
+            json!({
+                "id": id, "kind": "decision", "status": "open", "title": "Which one?",
+                "createdAt": created_at,
+            })
+        };
+        let session = json!({
+            "id": "s",
+            "live": true,
+            "items": [
+                decision("newer", "2026-03-02T10:00:00Z"),
+                decision("older", "2026-03-02T09:00:00Z"),
+            ],
+        });
+        let notices = notices(&session);
+        let [notice] = notices.as_slice() else {
+            panic!("one notice: {notices:?}");
+        };
+
+        let message = message(notice);
+
+        assert_eq!(message["notification"]["body"], "2 items need you");
+        assert_eq!(
+            message["notification"]["navigate"],
+            "https://mypc.tail1234.ts.net/#s/item/older"
+        );
+        assert_eq!(message["item"], "older");
+    }
+
+    #[test]
+    fn the_message_of_an_ended_turn_opens_the_session_and_names_no_item() {
+        let message = message(&notice(Kind::Turn, "Fix the build", &["a"]));
+
+        assert_eq!(
+            message["notification"]["navigate"],
+            "https://mypc.tail1234.ts.net/#s%201"
+        );
+        assert_eq!(message.get("item"), None);
+    }
+
+    #[test]
+    fn an_announcement_opens_the_first_page_and_names_no_item() {
+        let message = Notification::of_announcement(Announcement::Test, "It works").message(ORIGIN);
+        let message: Value = serde_json::from_slice(&message).expect("JSON");
+
+        assert_eq!(
+            message["notification"]["navigate"],
+            "https://mypc.tail1234.ts.net/"
+        );
+        assert_eq!(message.get("item"), None);
     }
 
     #[test]
@@ -247,6 +317,7 @@ mod tests {
             "https://mypc.tail1234.ts.net/#s%201/control"
         );
         assert_eq!(message["view"], "control");
+        assert_eq!(message.get("item"), None);
     }
 
     #[test]
@@ -277,6 +348,32 @@ mod tests {
 
         assert_eq!(message["notification"]["title"], "Fix the build");
         assert_eq!(message["notification"]["body"], "60 items need you");
+    }
+
+    #[test]
+    fn an_item_is_named_unless_its_id_leaves_too_little_room_for_the_texts() {
+        // The longest that is still the name of a board file.
+        let sid = "s".repeat(250);
+        let of_item = |item: &str| {
+            let mut notice = notice(Kind::Items, "Fix the build", &[item]);
+            notice.sid.clone_from(&sid);
+            message(&notice)
+        };
+        let session = format!("{ORIGIN}/#{sid}");
+        let longest = "x".repeat(MAX_ITEM_BYTES);
+
+        let named = of_item(&longest);
+        assert_eq!(named["item"], longest.as_str());
+        assert_eq!(
+            named["notification"]["navigate"],
+            format!("{session}/item/{longest}")
+        );
+        assert_eq!(named["notification"]["title"], "Fix the build");
+
+        let unnamed = of_item(&"x".repeat(5000));
+        assert_eq!(unnamed.get("item"), None);
+        assert_eq!(unnamed["notification"]["navigate"], session);
+        assert_eq!(unnamed["notification"]["title"], "Fix the build");
     }
 
     #[test]

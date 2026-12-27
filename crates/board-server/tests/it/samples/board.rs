@@ -137,7 +137,7 @@ fn checkout_items() -> Value {
             "kind": "decision", "status": "open", "title": "Which colour has the button?",
             "why": "The design has two.", "unblocks": "The checkout page", "recommended": "Blue",
             "options": [{"label": "Blue", "detail": "As the logo"}, {"label": "Green"}],
-            "order": 1, "seq": 2, "updatedAt": NOW,
+            "order": 1, "seq": 2, "createdAt": NOW, "updatedAt": NOW,
         },
         "restart": {
             "kind": "action", "status": "open", "title": "Restart the service",
@@ -310,10 +310,13 @@ async fn full_board() {
         let name = format!("harbor-{location}");
         answered(&desk.start(&name, location).await);
     }
+    answered(&desk.start("payments", SessionLocation::Host).await);
 
-    let sids = ["checkout", "login", "search", "reports", "audit"];
+    let sids = [
+        "checkout", "login", "search", "reports", "audit", "payments",
+    ];
     let _lifelines = sids.map(|sid| live(board, sid));
-    for sid in ["checkout", "search", "reports", "audit"] {
+    for sid in ["checkout", "search", "reports", "audit", "payments"] {
         board.write_board(sid, &linked(sid, "host", 4242, &json!({}), &json!({})));
     }
     show_title(board, "checkout").await;

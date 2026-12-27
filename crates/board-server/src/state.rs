@@ -389,6 +389,14 @@ impl<'a> Locked<'a> {
         } else {
             view.remove("images");
         }
+        let window_notice = board
+            .link()
+            .filter(|_| live)
+            .and_then(|link| self.app.starting.window_notice(&link));
+        match window_notice {
+            Some(notice) => view.insert("windowNotice".to_owned(), Value::String(notice)),
+            None => view.remove("windowNotice"),
+        };
         let plan = board
             .initiative_dir()
             .and_then(|directory| self.app.initiatives.plan(directory));
@@ -430,7 +438,7 @@ impl<'a> Locked<'a> {
     }
 
     /// The title the board shows for the session.
-    fn displayed_title(&self, sid: &str) -> Option<String> {
+    pub fn displayed_title(&self, sid: &str) -> Option<String> {
         let titles = self.app.titles.get(sid);
         displayed_title(titles.custom.as_deref(), titles.automatic.as_deref()).map(str::to_owned)
     }

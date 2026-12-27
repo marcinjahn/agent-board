@@ -323,7 +323,7 @@ async fn what_begins_while_the_user_is_away_is_sent_after_it_held_ten_seconds() 
         assert_eq!(sent.body["notification"]["title"], TITLE);
         assert_eq!(
             sent.body["notification"]["navigate"],
-            format!("{ORIGIN}/#{SID}")
+            format!("{ORIGIN}/#{SID}/item/a")
         );
         assert_eq!((sent.time_to_live, sent.urgency.as_str()), (86_400, "high"));
         assert_eq!(sent.topic.len(), 32);

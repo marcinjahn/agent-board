@@ -70,13 +70,13 @@ fn settle(
     says_open: bool,
     change: impl FnOnce(&mut Item<&mut Fields>),
 ) -> Result<PendingEvents, MalformedItem> {
-    let before = item_or_new(board, item_id);
+    let before = item_or_new(board, item_id, write.at);
     let was_open = before.is_open();
     let held = before.held_input(item_id)?;
     let opened_again =
         !was_open || (says_open && held.as_ref().is_some_and(|held| went_out(board, held)));
 
-    let mut item = item_or_new(board, item_id);
+    let mut item = item_or_new(board, item_id, write.at);
     change(&mut item);
     if item.is_open() {
         item.remove("resolvedAt");
@@ -103,11 +103,11 @@ fn went_out(board: &Board, input: &Input) -> bool {
     delivery.confirmed() || delivery.how_seen().is_some()
 }
 
-fn item_or_new<'a>(board: &'a mut Board, item_id: &str) -> Item<&'a mut Fields> {
+fn item_or_new<'a>(board: &'a mut Board, item_id: &str, at: &str) -> Item<&'a mut Fields> {
     if board.item(item_id).is_none() {
         let mut fresh = Item::new(Fields::new());
         fresh.set_status("open");
-        board.insert_item(item_id, fresh);
+        board.add_item(item_id, fresh, at);
     }
     board
         .item_mut(item_id)

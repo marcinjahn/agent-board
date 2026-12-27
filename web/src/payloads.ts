@@ -19,7 +19,12 @@ export type BoardReply = {
 
 export type UnreadableBoard = { id: string; error: string; live: boolean };
 
-export type StartingSession = { name: string; location: SessionLocation; directory: string };
+export type StartingSession = {
+  name: string;
+  location: SessionLocation;
+  directory: string;
+  windowNotice?: string;
+};
 
 export type ViewName = "initiative" | "deployments";
 
@@ -43,6 +48,8 @@ export type Session = {
   initiative?: InitiativeSummary;
   mirroredItems?: MirroredItem[];
   excerpt?: string;
+  /** What the start had to tell about the session's window, until the user dismisses it. */
+  windowNotice?: string;
 
   derivedState?: unknown;
   archived?: unknown;
@@ -75,6 +82,8 @@ export type Item = {
   options?: unknown;
   commands?: unknown;
   user?: unknown;
+  /** Left out of an item written before items had it. */
+  createdAt?: unknown;
   updatedAt?: unknown;
   resolvedAt?: unknown;
   seq?: unknown;

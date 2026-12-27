@@ -91,7 +91,8 @@
       ],
       "body": "Its turn ended",
       "tag": "agent-board s1 turn 2026-03-01T10:00:00.000Z",
-      "view": null
+      "view": null,
+      "item": null
     },
     {
       "sid": "s2",
@@ -109,7 +110,8 @@
       ],
       "body": "Its turn stopped on an error",
       "tag": "agent-board s2 turn 2026-03-01T10:05:00.000Z",
-      "view": null
+      "view": null,
+      "item": null
     }
   ]
 }

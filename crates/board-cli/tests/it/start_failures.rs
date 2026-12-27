@@ -590,10 +590,8 @@ fn a_window_that_opens_on_another_workspace_is_reported_and_left_there() {
     let name = reply["name"].as_str().expect("a name");
     assert_eq!(
         reply["warning"],
-        format!(
-            "the session {name} runs, but its window opened on workspace 1 of DP-1, not on a new \
-             workspace; it was left there"
-        )
+        "the session Untitled session runs, but its window opened on workspace 1 of DP-1, not on a \
+         new workspace; it was left there"
     );
     assert_eq!(
         reply.as_object().map(serde_json::Map::len),

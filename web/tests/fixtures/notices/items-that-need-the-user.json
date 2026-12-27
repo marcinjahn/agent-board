@@ -120,7 +120,8 @@
       ],
       "body": "4 items need you",
       "tag": "agent-board s1 brush,colour,day,sand",
-      "view": null
+      "view": null,
+      "item": "brush"
     }
   ]
 }

@@ -47,7 +47,8 @@
       ],
       "body": "Print labels",
       "tag": "agent-board s1 a",
-      "view": null
+      "view": null,
+      "item": "a"
     },
     {
       "sid": "s1",
@@ -63,7 +64,8 @@
       ],
       "body": "Its turn ended",
       "tag": "agent-board s1 turn 2026-03-01T10:00:00.000Z",
-      "view": null
+      "view": null,
+      "item": null
     }
   ]
 }

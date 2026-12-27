@@ -1,0 +1,72 @@
+{
+  "name": "the order a session gave wins over the creation time, and the item of the notice is still the one that waited longest",
+  "sessions": [
+    {
+      "id": "s1",
+      "displayedTitle": "Bake the bread",
+      "live": true,
+      "items": [
+        {
+          "id": "a",
+          "kind": "action",
+          "status": "open",
+          "title": "Item a",
+          "createdAt": "2026-12-15T09:00:00Z",
+          "seq": 1,
+          "order": 2
+        },
+        {
+          "id": "b",
+          "kind": "action",
+          "status": "open",
+          "title": "Item b",
+          "createdAt": "2026-12-15T11:00:00Z",
+          "seq": 3,
+          "order": 1
+        },
+        {
+          "id": "c",
+          "kind": "decision",
+          "status": "open",
+          "title": "Item c",
+          "createdAt": "2026-12-15T10:00:00Z",
+          "seq": 2,
+          "order": 1
+        }
+      ]
+    }
+  ],
+  "notices": [
+    {
+      "sid": "s1",
+      "title": "Bake the bread",
+      "kind": "items",
+      "keys": [
+        "s1/c",
+        "s1/b",
+        "s1/a"
+      ],
+      "entries": [
+        {
+          "key": "s1/c",
+          "id": "c",
+          "text": "Item c"
+        },
+        {
+          "key": "s1/b",
+          "id": "b",
+          "text": "Item b"
+        },
+        {
+          "key": "s1/a",
+          "id": "a",
+          "text": "Item a"
+        }
+      ],
+      "body": "3 items need you",
+      "tag": "agent-board s1 a,b,c",
+      "view": null,
+      "item": "a"
+    }
+  ]
+}

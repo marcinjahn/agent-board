@@ -48,9 +48,10 @@ const SESSION_PRIVATE: [&str; 1] = [INITIATIVE_DIR];
 const SESSION_UNREAD: [&str; 4] = ["title", "goal", "state", "now"];
 
 /// Fields of an item the server derives, so a session may not write them.
-pub const ITEM_DERIVED: [&str; 11] = [
+pub const ITEM_DERIVED: [&str; 12] = [
     "id",
     "user",
+    "createdAt",
     "updatedAt",
     "seq",
     "requestSeq",
@@ -337,6 +338,12 @@ impl<F: Borrow<Fields>> Item<F> {
         self.fields().int_field("seq").unwrap_or(UNNUMBERED)
     }
 
+    /// When the item was first written, `None` for one written before boards kept the time.
+    #[must_use]
+    pub fn created_at(&self) -> Option<&str> {
+        self.fields().str_field("createdAt")
+    }
+
     #[must_use]
     pub fn updated_at(&self) -> Option<&str> {
         self.fields().str_field("updatedAt")
@@ -404,6 +411,10 @@ impl<F: BorrowMut<Fields>> Item<F> {
 
     pub fn set_seq(&mut self, seq: i64) {
         self.set("seq", seq);
+    }
+
+    pub fn set_created_at(&mut self, at: &str) {
+        self.set("createdAt", at);
     }
 
     pub fn set_updated_at(&mut self, at: &str) {
@@ -715,11 +726,11 @@ impl Board {
             .map(|item| Item::new(as_object_mut(item)))
     }
 
-    /// Adds an item, or replaces the one of the same id in its place. Returns the one replaced.
-    pub fn insert_item(&mut self, item_id: &str, item: Item) -> Option<Item> {
+    /// Adds an item the board does not have yet, first written at `at`.
+    pub fn add_item(&mut self, item_id: &str, mut item: Item, at: &str) {
+        item.set_created_at(at);
         object_mut(&mut self.0, "items")
-            .insert(item_id.to_owned(), Value::Object(item.into_fields()))
-            .map(|replaced| Item::new(into_object(replaced)))
+            .insert(item_id.to_owned(), Value::Object(item.into_fields()));
     }
 
     /// Removes an item, which leaves the others in their order. Returns the one removed.
@@ -897,7 +908,7 @@ impl Board {
         self.delivery(&last).typed_state(now)
     }
 
-    // `from_value` and `insert_item` keep these two members objects, so they are always found.
+    // `from_value` and `add_item` keep these two members objects, so they are always found.
     fn object(&self, key: &str) -> &Fields {
         self.0
             .get(key)
@@ -1486,14 +1497,25 @@ mod tests {
     }
 
     #[test]
-    fn inserting_an_item_replaces_in_place_and_appends_otherwise() {
-        let mut board = board(json!({"session": {}, "items": {"a": {"n": 1}, "b": {"n": 2}}}));
-        let replaced = board.insert_item("a", Item::new(object(json!({"n": 3}))));
-        assert_eq!(replaced, Some(Item::new(object(json!({"n": 1})))));
-        assert!(board.insert_item("c", Item::new(Fields::new())).is_none());
-        let ids: Vec<_> = board.items().map(|(id, _)| id).collect();
-        assert_eq!(ids, ["a", "b", "c"]);
-        assert_eq!(board.item("a").expect("item").get("n"), Some(&json!(3)));
+    fn an_added_item_comes_last_and_has_the_time_of_its_first_write() {
+        let mut board = board(json!({"session": {}, "items": {"b": {"n": 1}, "a": {"n": 2}}}));
+        board.add_item(
+            "c",
+            Item::new(object(json!({"n": 3}))),
+            "2026-12-15T10:00:00Z",
+        );
+        let items: Vec<_> = board
+            .items()
+            .map(|(id, item)| (id, item.created_at().map(str::to_owned)))
+            .collect();
+        assert_eq!(
+            items,
+            [
+                ("b", None),
+                ("a", None),
+                ("c", Some("2026-12-15T10:00:00Z".to_owned()))
+            ]
+        );
     }
 
     fn api_link() -> Link {

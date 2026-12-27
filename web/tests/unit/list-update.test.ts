@@ -223,6 +223,7 @@ test("fields that draw nothing leave the mark as it is", () => {
     "seq",
     "requestSeq",
     "requestedAt",
+    "createdAt",
     "updatedAt",
     "order",
     "pending",

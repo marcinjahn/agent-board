@@ -8,6 +8,7 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
+use board_core::board::Link;
 use board_session_host::client::ClientError;
 use board_session_host::protocol::{SessionInfo, SessionLocation};
 use board_session_host::socket_dir::{SessionName, SocketDirectory};
@@ -42,14 +43,19 @@ pub(crate) struct RememberedStart {
     pub location: SessionLocation,
     /// The directory the start asked for.
     pub directory: String,
+    /// What the session's own page says of its window, until the user dismisses it.
+    pub window_notice: Option<String>,
 }
 
 /// A starting session as `GET /api/board` lists it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub(crate) struct ListedStart {
     pub name: SessionName,
     pub location: SessionLocation,
     pub directory: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub window_notice: Option<String>,
 }
 
 /// The remembered starts whose session hosts answered with the identity remembered for them, by
@@ -87,6 +93,31 @@ impl StartingSessions {
             .is_some_and(|start| start.identity == identity)
         {
             remembered.remove(name);
+        }
+    }
+
+    /// What there is to say of the window of the session `link` leads to, if this server started
+    /// it.
+    pub fn window_notice(&self, link: &Link) -> Option<String> {
+        let name: SessionName = link.name.parse().ok()?;
+        self.remembered()
+            .get(&name)
+            .filter(|start| start.identity.program_pid == link.program_pid)?
+            .window_notice
+            .clone()
+    }
+
+    /// Drops what [`Self::window_notice`] tells for `link`.
+    pub fn dismiss_window_notice(&self, link: &Link) {
+        let Ok(name) = link.name.parse::<SessionName>() else {
+            return;
+        };
+        if let Some(start) = self
+            .remembered()
+            .get_mut(&name)
+            .filter(|start| start.identity.program_pid == link.program_pid)
+        {
+            start.window_notice = None;
         }
     }
 
@@ -190,6 +221,7 @@ impl StartingSessions {
                         name: name.clone(),
                         location: start.location,
                         directory: start.directory.clone(),
+                        window_notice: start.window_notice.clone(),
                     })
                 })
                 .collect()
@@ -288,6 +320,7 @@ mod tests {
             identity: STARTED,
             location,
             directory: directory.to_owned(),
+            window_notice: None,
         }
     }
 
@@ -337,6 +370,7 @@ mod tests {
                 name: name("app"),
                 location: SessionLocation::Cage,
                 directory: "/work/app".to_owned(),
+                window_notice: None,
             }]
         );
         assert!(is_remembered(&starting, "app"));
@@ -521,6 +555,7 @@ mod tests {
                         identity: newer,
                         location: SessionLocation::Host,
                         directory: "/work/app".to_owned(),
+                        window_notice: None,
                     },
                 );
                 std::future::ready(Err(ClientError::NoSuchSession(name)))

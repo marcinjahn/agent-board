@@ -1,0 +1,83 @@
+{
+  "name": "items with a creation time are ordered by it, those of one time by their ids",
+  "sessions": [
+    {
+      "id": "s1",
+      "displayedTitle": "Plan the trip",
+      "live": true,
+      "items": [
+        {
+          "id": "a",
+          "kind": "action",
+          "status": "open",
+          "title": "Item a",
+          "createdAt": "2026-12-15T11:00:00Z",
+          "seq": 1
+        },
+        {
+          "id": "d",
+          "kind": "decision",
+          "status": "open",
+          "title": "Item d",
+          "createdAt": "2026-12-15T10:00:00Z",
+          "seq": 2
+        },
+        {
+          "id": "b",
+          "kind": "action",
+          "status": "open",
+          "title": "Item b",
+          "createdAt": "2026-12-15T09:00:00Z",
+          "seq": 4
+        },
+        {
+          "id": "c",
+          "kind": "action",
+          "status": "open",
+          "title": "Item c",
+          "createdAt": "2026-12-15T10:00:00Z",
+          "seq": 3
+        }
+      ]
+    }
+  ],
+  "notices": [
+    {
+      "sid": "s1",
+      "title": "Plan the trip",
+      "kind": "items",
+      "keys": [
+        "s1/b",
+        "s1/c",
+        "s1/d",
+        "s1/a"
+      ],
+      "entries": [
+        {
+          "key": "s1/b",
+          "id": "b",
+          "text": "Item b"
+        },
+        {
+          "key": "s1/c",
+          "id": "c",
+          "text": "Item c"
+        },
+        {
+          "key": "s1/d",
+          "id": "d",
+          "text": "Item d"
+        },
+        {
+          "key": "s1/a",
+          "id": "a",
+          "text": "Item a"
+        }
+      ],
+      "body": "4 items need you",
+      "tag": "agent-board s1 a,b,c,d",
+      "view": null,
+      "item": "b"
+    }
+  ]
+}

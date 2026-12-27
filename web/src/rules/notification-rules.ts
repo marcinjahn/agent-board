@@ -5,9 +5,10 @@
    hold both to them.
 
    A notice is what one session may notify of in one kind: `{sid, title, kind, keys, entries}`.
-   `entries` are what can make it new, `{key, id, text}` each, and `keys` are all the keys it is
-   known by. The record holds, for every tab of the origin, each key a tab has shown or notified of
-   and when. A key is known when the tab saw it at its previous poll or the record holds it. */
+   `entries` are what can make it new, `{key, id, text}` each, one of an item also with its
+   `createdAt` and `seq`, and `keys` are all the keys it is known by. The record holds, for every
+   tab of the origin, each key a tab has shown or notified of and when. A key is known when the tab
+   saw it at its previous poll or the record holds it. */
 
 import * as ItemRules from "./item-rules.ts";
 import * as MirroredItems from "./mirrored-items.ts";
@@ -17,7 +18,10 @@ import type { Switches } from "./push-rules.ts";
 
 export type NoticeKind = "items" | "blocked" | "turn";
 
-type Entry = { key: string; id: string; text: string };
+/* What tells how long an item waits. */
+type WaitingFacts = Pick<StoredItem, "createdAt" | "seq">;
+
+type Entry = { key: string; id: string; text: string } & WaitingFacts;
 
 export type Notice = {
   sid: string;
@@ -31,7 +35,7 @@ export type NoticeSession = {
   id: string;
   title: string;
   ended?: boolean;
-  items: { id: string; title: string }[];
+  items: ({ id: string; title: string } & WaitingFacts)[];
   derivedState?: unknown;
   mirrored: { id: string; text: string }[];
 };
@@ -67,6 +71,7 @@ export type ShownNotice = {
   tag: string;
   sid: string;
   view: "control" | null;
+  item: string | null;
 };
 
 var ITEMS: NoticeKind = "items";
@@ -117,7 +122,7 @@ function isOpenActionOrDecision(item: StoredItem): boolean {
 }
 
 function openActionsAndDecisions<One extends StoredItem>(items: One[]): One[] {
-  return items.filter(isOpenActionOrDecision).sort(ItemRules.byOrder);
+  return items.filter(isOpenActionOrDecision).sort(ItemRules.byOrderThenWaitingTime);
 }
 
 /* What needs the user: open actions and decisions not yet handed back. */
@@ -138,7 +143,12 @@ function noticeInput(
     title: displayedTitle(session),
     ended: ended,
     items: needsYou(items || []).map(function (item) {
-      return { id: item.id, title: str(item.title) };
+      return {
+        id: item.id,
+        title: str(item.title),
+        createdAt: item.createdAt,
+        seq: item.seq,
+      };
     }),
     derivedState: session.derivedState,
     mirrored: MirroredItems.open(session, ended).map(function (item) {
@@ -172,6 +182,8 @@ function itemsNotice(session: NoticeSession): Notice | null {
       key: session.id + "/" + item.id,
       id: item.id,
       text: item.title || "Untitled item",
+      createdAt: item.createdAt,
+      seq: item.seq,
     };
   });
   return entries.length ? notice(session, ITEMS, entries, []) : null;
@@ -221,8 +233,8 @@ function turnNotice(
 
 /* The notices of a board, in the order of its sessions. A session is what input() makes of one:
    `{id, title, ended, items, derivedState, mirrored}`: `items` are the stored items that need the
-   user, `{id, title}`; `derivedState` is the payload's, if any; `mirrored` are the open mirrored
-   items, oldest first, `{id, text}` with the one line that says what waits. */
+   user, `{id, title, createdAt, seq}`; `derivedState` is the payload's, if any; `mirrored` are the
+   open mirrored items, oldest first, `{id, text}` with the one line that says what waits. */
 function notices(sessions: NoticeSession[]): Notice[] {
   var all: (Notice | null)[] = [];
   sessions.forEach(function (session) {
@@ -361,9 +373,16 @@ function body(one: Notice): string {
   return one.entries[one.entries.length - 1].text;
 }
 
-/* What the browser is given for a notice to raise: `{title, body, tag, sid, view}`. The tag lets a
-   second tab that raises the same notification replace the first one. `view` is the view a click
-   opens, null for the one remembered for the session. */
+/* The item a notice is about: of several, the one that has waited longest. */
+function longestWaiting(one: Notice): string | null {
+  if (one.kind !== ITEMS) return null;
+  return one.entries.slice().sort(ItemRules.byWaitingTime)[0].id;
+}
+
+/* What the browser is given for a notice to raise: `{title, body, tag, sid, view, item}`. The tag
+   lets a second tab that raises the same notification replace the first one. `view` is the view a
+   click opens, null for the one remembered for the session, and `item` the item it is about, null
+   for a notice that is of none. */
 function shown(one: Notice): ShownNotice {
   var ids = one.entries
     .map(function (entry) {
@@ -381,6 +400,7 @@ function shown(one: Notice): ShownNotice {
       (one.kind === ITEMS ? ids : one.kind + " " + ids),
     sid: one.sid,
     view: one.kind === BLOCKED ? "control" : null,
+    item: longestWaiting(one),
   };
 }
 

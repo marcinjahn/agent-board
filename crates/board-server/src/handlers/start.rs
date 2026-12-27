@@ -7,6 +7,7 @@ use std::sync::Arc;
 
 use board_core::board::Fields;
 use board_core::config::WindowManager;
+use board_core::notices::UNTITLED_SESSION;
 use board_core::recent::RecentDirectories;
 use board_desktop::placement::StartKind;
 use board_session_host::socket_dir::{InvalidSessionName, SessionName, SocketDirectory};
@@ -35,16 +36,27 @@ pub(crate) async fn start(
             .await??;
     // The start runs in a task of its own: a client that leaves drops this future, and the start
     // must still finish, hold the lock until then and be recorded.
-    let started = tokio::spawn(run_and_record(app, request, remote)).await??;
-    Ok(reply_of(&started))
+    let started = tokio::spawn(run_and_record(Arc::clone(&app), request, remote)).await??;
+    let mut reply = json!({"name": started.name.as_str()});
+    if started.window_notice().is_some() {
+        let name = started.name.clone();
+        let title = app.with_lock(move |locked| title_of(locked, &name)).await;
+        // The session runs, so a board that cannot be read must not make the start a failed one.
+        let title = title.unwrap_or_else(|error| {
+            tracing::warn!("cannot read the title of session {}: {error}", started.name);
+            None
+        });
+        reply["warning"] = started
+            .warning(title.as_deref().unwrap_or(UNTITLED_SESSION))
+            .into();
+    }
+    Ok(reply)
 }
 
-fn reply_of(started: &Started) -> Value {
-    let mut reply = json!({"name": started.name.as_str()});
-    if let Some(warning) = started.warning() {
-        reply["warning"] = warning.into();
-    }
-    reply
+/// The title the board shows for the live session linked to the session host `name`.
+fn title_of(locked: &mut Locked<'_>, name: &SessionName) -> Result<Option<String>, Error> {
+    let session = locked.linked_session(name)?;
+    Ok(session.and_then(|session| locked.displayed_title(&session.sid)))
 }
 
 /// Runs the start under the start lock, remembers it when it succeeded and records it, the lock
@@ -88,6 +100,7 @@ fn remember_start(app: &AppState, started: &Started, request: &StartRequest) {
             identity,
             location: request.location.session_location(),
             directory: request.directory.clone(),
+            window_notice: started.window_notice(),
         },
     );
 }

@@ -29,6 +29,7 @@ async fn patching_an_item_creates_it_open_and_ignores_what_the_server_derives() 
                 "title": "Hello",
                 "id": "other",
                 "user": {"done": true},
+                "createdAt": "then",
                 "updatedAt": "then",
                 "seq": 99,
                 "requestSeq": 98,
@@ -56,9 +57,40 @@ async fn patching_an_item_creates_it_open_and_ignores_what_the_server_derives() 
         stored["items"]["i"]["updatedAt"],
         stored["session"]["updatedAt"]
     );
+    assert_eq!(
+        stored["items"]["i"]["createdAt"],
+        stored["items"]["i"]["updatedAt"]
+    );
     assert_ne!(stored["session"]["updatedAt"], "2026-12-15T10:00:00Z");
     let keys: Vec<_> = stored["items"]["i"].as_object().unwrap().keys().collect();
-    assert_eq!(keys, ["status", "kind", "title", "updatedAt", "seq"]);
+    assert_eq!(
+        keys,
+        ["status", "createdAt", "kind", "title", "updatedAt", "seq"]
+    );
+}
+
+#[tokio::test]
+async fn an_item_keeps_the_time_it_was_created_and_one_without_never_gets_it() {
+    const CREATED: &str = "2026-12-15T09:00:00Z";
+    let board = harness_with(&json!({
+        "timed": {"kind": "action", "status": "open", "createdAt": CREATED},
+        "untimed": {"kind": "action", "status": "open"},
+    }));
+
+    for change in [
+        json!({"title": "x", "createdAt": "then"}),
+        json!({"status": "done"}),
+        json!({"status": "open"}),
+    ] {
+        for (id, created) in [("timed", json!(CREATED)), ("untimed", json!(null))] {
+            let path = format!("/api/sessions/s/items/{id}");
+            let reply = board.patch(&path, &change).await;
+            assert_eq!(reply.status, StatusCode::OK, "{}", reply.text());
+            assert_eq!(reply.json()["createdAt"], created, "{id} {change}");
+            let stored = board.read_board("s");
+            assert_eq!(stored["items"][id]["createdAt"], created, "{id} {change}");
+        }
+    }
 }
 
 #[tokio::test]

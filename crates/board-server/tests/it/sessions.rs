@@ -81,6 +81,32 @@ async fn a_session_without_a_board_is_a_404() {
 }
 
 #[tokio::test]
+async fn a_window_notice_can_be_dismissed_of_any_session_with_a_board() {
+    let board = Harness::new();
+    board.write_board("s1", &plain_board());
+    let file = board.path("boards/s1.json");
+    let before = std::fs::read(&file).unwrap();
+    let dismissal = json!({"dismissed": true});
+
+    let without_notice = board
+        .post("/api/sessions/s1/window-notice", &dismissal)
+        .await;
+    assert_eq!(without_notice.status, StatusCode::OK);
+    assert_eq!(without_notice.json()["id"], "s1");
+    assert_eq!(std::fs::read(&file).unwrap(), before);
+
+    let refused = board
+        .post("/api/sessions/s1/window-notice", &json!({}))
+        .await;
+    assert_eq!(refused.status, StatusCode::BAD_REQUEST);
+
+    let unknown = board
+        .post("/api/sessions/none/window-notice", &dismissal)
+        .await;
+    assert_eq!(unknown.status, StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
 async fn a_session_cannot_be_patched() {
     let board = Harness::new();
     board.write_board("s1", &board_with_non_ascii_text());

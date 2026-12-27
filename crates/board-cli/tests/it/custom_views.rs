@@ -49,7 +49,9 @@ fn settled(mut value: Value) -> Value {
     if let Some(object) = value.as_object_mut() {
         for (key, field) in object {
             match key.as_str() {
-                "updatedAt" | "resolvedAt" | "requestedAt" => *field = json!("<time>"),
+                "createdAt" | "updatedAt" | "resolvedAt" | "requestedAt" => {
+                    *field = json!("<time>");
+                }
                 "seq" | "requestSeq" => *field = json!("<number>"),
                 "item" => *field = settled(field.take()),
                 _ => {}
@@ -246,7 +248,8 @@ fn a_request_and_its_status_are_answered_with_the_stored_row() {
     let row = json!({
         "kind": "deploy", "repo": "shop", "number": 42, "title": "shop#42", "url": PULL,
         "runs": [], "order": 1, "status": "open", "deployState": "requested",
-        "note": "Requested from the pull request page", "requestedAt": "<time>",
+        "note": "Requested from the pull request page", "createdAt": "<time>",
+        "requestedAt": "<time>",
         "updatedAt": "<time>", "requestSeq": "<number>", "seq": "<number>",
     });
     assert_eq!(settled(stored_row(&board, "hub")), row);
