@@ -36,7 +36,11 @@ const {
 
 /* A row of any kind. */
 type AnyRow = { key: string; kind: Row["kind"] } & Partial<
-  Omit<PhaseRow & Omit<TaskRow, "kind">, "key" | "kind"> & { text: string; label: string }
+  Omit<PhaseRow & Omit<TaskRow, "kind">, "key" | "kind"> & {
+    text: string;
+    label: string;
+    count: number;
+  }
 >;
 
 const rows = (

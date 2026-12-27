@@ -12,7 +12,14 @@ import * as DrawingStore from "./stores/drawing.ts";
 import * as SelectionStore from "./stores/selection.ts";
 import * as TapStore from "./stores/tap.ts";
 
-type Seen = { rows: PlacedRow[]; area: Area; scroll: number };
+/* What a change is made up for by: the rows in sight, the header of the fold that the user pressed,
+   or nothing. */
+export type Keep = boolean | Element;
+
+/* Found again by its id, as a draw may give it another element. */
+type Header = { id: string; top: number };
+
+type Seen = { rows: PlacedRow[]; area: Area; scroll: number; header: Header | null };
 
 /* What the page showed before a change, for the layout effect that settles it. */
 export type Place = {
@@ -23,25 +30,31 @@ export type Place = {
   redrawn: boolean;
 };
 
+type Moved = { before: number; after: number };
+
 let keeping: Place | null = null;
 
 /* Runs `change`, which may change the height of anything on the page, and keeps what is on screen
    where it was. Browsers with scroll anchoring mostly do so themselves; the correction makes up for
    what is left, which is all of it in a browser without. Within another call it only runs, and the
-   outer call corrects once for everything. */
-export function keepPlace(change: () => void): void {
-  settleAfter(change, true);
+   outer call corrects once for everything.
+
+   With `header`, what folds or unfolds what stands below it, it is that header that stays, whatever
+   is in sight above or below. Only where the page gets too short to be scrolled so far does it move,
+   by what is missing. */
+export function keepPlace(change: () => void, header?: Element): void {
+  settleAfter(change, header ?? true);
 }
 
 /* Runs `change` as keepPlace() does, or leaves the page as the change moves it. */
-export function settleAfter(change: () => void, keep: boolean): void {
+export function settleAfter(change: () => void, keep: Keep): void {
   if (keeping) {
     change();
     return;
   }
   const place: Place = {
     lists: DrawingStore.lists.value,
-    seen: keep ? whatIsSeen() : null,
+    seen: keep ? whatIsSeen(keep === true ? null : keep) : null,
     redrawn: false,
   };
   keeping = place;
@@ -82,8 +95,13 @@ export function areaSeen(): Area {
   };
 }
 
-function whatIsSeen(): Seen {
-  return { rows: shownRows(), area: areaSeen(), scroll: decisionsScroller().scrollTop };
+function whatIsSeen(header: Element | null): Seen {
+  return {
+    rows: shownRows(),
+    area: areaSeen(),
+    scroll: decisionsScroller().scrollTop,
+    header: header && { id: header.id, top: header.getBoundingClientRect().top },
+  };
 }
 
 /* Whether a row is on the page to be seen, neither folded away nor in a closed group. A browser may
@@ -117,16 +135,29 @@ export function settlePlace({ lists, seen, redrawn }: Place): void {
   if (now) land(now.sid);
 }
 
-function correct({ rows, area, scroll }: Seen, before: ListsSnapshot, now: ListsSnapshot): void {
+/* Where the top of a pressed header was and is now; null where there is none, or it is gone. */
+function headerMoved({ header }: Seen): Moved | null {
+  const element = header && document.getElementById(header.id);
+  return element ? { before: header.top, after: element.getBoundingClientRect().top } : null;
+}
+
+/* The same for the row that was being looked at. */
+function rowMoved({ rows, area }: Seen, before: ListsSnapshot, now: ListsSnapshot): Moved | null {
   const after = new Map(shownRows().map((row) => [row.key, row.top]));
   const still = rows.filter((row) => after.has(row.key));
   const key = ListUpdate.lookedAt(still, area, stepsBetween(outlineOf(before), outlineOf(now)));
   const lookedAt = still.find((row) => row.key === key);
-  if (!lookedAt) return;
+  if (!lookedAt) return null;
+  return { before: lookedAt.top, after: after.get(lookedAt.key) ?? lookedAt.top };
+}
+
+function correct(seen: Seen, before: ListsSnapshot, now: ListsSnapshot): void {
+  const moved = headerMoved(seen) ?? rowMoved(seen, before, now);
+  if (!moved) return;
+  const { scroll } = seen;
   const last = DrawingStore.placeRest.value;
   const correction = ListUpdate.correction({
-    before: lookedAt.top,
-    after: after.get(lookedAt.key) ?? lookedAt.top,
+    ...moved,
     scroll,
     rest: last.shownAs === now.shownAs && last.scroll === scroll ? last.distance : 0,
   });

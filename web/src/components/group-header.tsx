@@ -3,7 +3,7 @@
 
 import { Icon, NumberBox } from "./marks.tsx";
 
-type Fold = { id: string; open: boolean; onToggle: () => void };
+type Fold = { id: string; open: boolean; onToggle: (header: Element) => void };
 
 type GroupHeaderProps = {
   label: string;
@@ -39,7 +39,7 @@ export function GroupHeader({
       type="button"
       id={fold.id}
       aria-expanded={fold.open}
-      onClick={fold.onToggle}
+      onClick={(event) => fold.onToggle(event.currentTarget)}
     >
       {content}
       <Icon name="fold" />

@@ -1718,6 +1718,14 @@
     box-shadow: inset 0 0 0 1px var(--past-edge);
   }
 
+  /* The row above draws the edge that the two share. */
+  .custom-view .list.track > li.past ~ li.nested {
+    box-shadow:
+      inset 1px 0 0 var(--past-edge),
+      inset -1px 0 0 var(--past-edge),
+      inset 0 -1px 0 var(--past-edge);
+  }
+
   .custom-view .list.track > li.past ~ li :is(.title, .hint:not(.warn, .bad)) {
     color: var(--past-ink);
   }

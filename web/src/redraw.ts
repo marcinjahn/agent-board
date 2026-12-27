@@ -30,6 +30,7 @@ import {
   settleSessionList,
 } from "./page.tsx";
 import { keepPlace, noteRedraw, settleAfter } from "./place.ts";
+import type { Keep } from "./place.ts";
 import * as PageLayout from "./rules/page-layout.ts";
 import type { ShownViews } from "./rules/page-layout.ts";
 import * as SessionFollow from "./rules/session-follow.ts";
@@ -44,9 +45,9 @@ import * as SelectionStore from "./stores/selection.ts";
 import { askForDetails } from "./view-details.ts";
 
 /* Draws the page again now. The list of sessions keeps its scroll, which is put back once the page
-   is complete, and moves only to show the row of a newly selected session. Without `keep` the rows
-   may move, for a change that the user makes to them. */
-export function redraw({ keep }: { keep: boolean } = { keep: true }): void {
+   is complete, and moves only to show the row of a newly selected session. `keep` says what of the
+   Decisions view keeps its place, see keepPlace(). */
+export function redraw({ keep }: { keep: Keep } = { keep: true }): void {
   const top = listScroll();
   settleAfter(() => {
     noteRedraw();

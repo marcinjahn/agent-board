@@ -805,9 +805,13 @@ keeps such a board running and needs no Playwright.
   height above or in the lists goes through it: `setNote()`, `showCopied()`, `showBoard()` of
   `board-reading.ts`, the rewrite of the time labels every 30 seconds, `sizeColumns()` of
   `layout.ts`, through which every change of the columns' widths passes, and `showPendingRow()`, when
-  the row of pending images comes, goes or moves. The user's own opening of a closed section or of the
-  start form does not. At its very top and end the page does what every web page does, on purpose:
-  there is no correction at the top, and what the end of the page leaves of one is dropped.
+  the row of pending images comes, goes or moves. What is corrected by is the row being looked at, or,
+  where the user folds or unfolds a part of a view or a whole section, the header they pressed:
+  `redraw()` and `keepPlace()` take it, and `pressFinished()` of `folds.ts` opens a `<details>`
+  section itself, so that the header is seen before it opens. The user's own opening of the start form
+  does not go through it. At its very top and end the page does what every web page does, on purpose:
+  there is no correction at the top, and what the end of the page leaves of one is dropped, so a
+  header moves down where folding leaves the page too short to be scrolled as far as before.
   `startAtTop()` goes to the top when another session comes on screen; lists that were off the page
   meanwhile go back to where `leave()` found them.
 - xterm.js, which the Control view uses, is the npm package `@xterm/xterm` at an exact version. The

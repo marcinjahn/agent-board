@@ -14,7 +14,12 @@ import type {
   ListsSnapshot,
   ReportsFrame,
 } from "../decisions-lists.ts";
-import { changeItemsFold, changeReportsFold, rememberFinished } from "../folds.ts";
+import {
+  changeItemsFold,
+  changeReportsFold,
+  pressFinished,
+  rememberFinished,
+} from "../folds.ts";
 import { sessionOf } from "../sessions.ts";
 import * as SelectionStore from "../stores/selection.ts";
 import { GroupHeader } from "./group-header.tsx";
@@ -181,8 +186,8 @@ function FinishedGroup({
 }: GroupProps & { toggleId: string; label: string; remember: (open: boolean) => void }) {
   const { sid, group } = props;
   const details = useRef<HTMLDetailsElement>(null);
-  /* The browser opens and closes it as well, so the state of a redraw is written once per redraw
-     and not at every draw: another draw may come before the `toggle` event of a press. */
+  /* A press opens and closes it as well, so the state of a redraw is written once per redraw and
+     not at every draw: another draw may come before the `toggle` event of a press. */
   useLayoutEffect(() => {
     if (details.current) details.current.open = group.open;
   }, [group]);
@@ -196,7 +201,14 @@ function FinishedGroup({
       class="view finished"
       onToggle={(event) => toggled(event.currentTarget.open)}
     >
-      <summary class="view-head" id={toggleId}>
+      <summary
+        class="view-head"
+        id={toggleId}
+        onClick={(event) => {
+          event.preventDefault();
+          if (details.current) pressFinished(event.currentTarget, details.current);
+        }}
+      >
         <h2>
           <SectionHeader head={{ title: label, kind: null, count: group.count, progress: null }} />
         </h2>

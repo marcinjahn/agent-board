@@ -25,17 +25,17 @@ export function setFold(of: ItemRef, open: boolean): void {
   });
 }
 
-/* The frame of the items. It lasts as long as the page, and the place is not kept, as in
-   changeFold(). */
-export function changeItemsFold(open: boolean): void {
+/* The frame of the items. It lasts as long as the page. `header` is the one the user pressed; where
+   the page opens the frame itself, there is none and the place is not kept. */
+export function changeItemsFold(open: boolean, header?: Element): void {
   if (!searching()) RowStore.itemsFolded.value = !open;
-  redraw({ keep: false });
+  redraw({ keep: header ?? false });
 }
 
 /* The frame of the unread reports, in the same way. */
-export function changeReportsFold(open: boolean): void {
+export function changeReportsFold(open: boolean, header: Element): void {
   if (!searching()) RowStore.reportsFolded.value = !open;
-  redraw({ keep: false });
+  redraw({ keep: header });
 }
 
 /* An unread report, to its full length or to its first lines. */
@@ -48,7 +48,15 @@ export function showWholeReport(of: ItemRef, whole: boolean): void {
   if (!whole) rowElement(rowKeyOf(of))?.scrollIntoView({ block: "nearest" });
 }
 
-/* A group of finished items, by the signal that keeps it. The browser has moved the group by then;
+/* A section of finished items, at a press of its header. The page opens and closes it, not the
+   browser after the press, so that keepPlace() sees the header where it was. */
+export function pressFinished(header: Element, section: HTMLDetailsElement): void {
+  keepPlace(() => {
+    section.open = !section.open;
+  }, header);
+}
+
+/* A group of finished items, by the signal that keeps it. The section is open or closed by then;
    the redraw is for the search field, which an open group brings. A group that the page opened or
    closed itself is told of here too, with nothing to change. */
 export function rememberFinished(group: Signal<boolean>, open: boolean): void {
@@ -61,11 +69,16 @@ export function openItems(): void {
   if (DrawingStore.lists.value && RowStore.itemsFolded.value) changeItemsFold(true);
 }
 
-/* A part of a custom view. The pressed row stays and what is below it moves, so the place is not
-   kept. `sid` is the session the row was drawn from, which may no longer be the selected one, and
-   `open` the opposite of what the button showed. A search has every fold open and remembers
-   nothing. */
-export function changeFold(sid: string, view: ViewModule, key: string, open: boolean): void {
+/* A part of a custom view. `sid` is the session the row was drawn from, which may no longer be the
+   selected one, `open` the opposite of what `header`, the pressed button, showed. A search has every
+   fold open and remembers nothing. */
+export function changeFold(
+  sid: string,
+  view: ViewModule,
+  key: string,
+  open: boolean,
+  header: Element,
+): void {
   const session = sessionOf(sid);
   const frame = session && !searching() ? framedView(session, view) : null;
   const row = frame?.rows.find((candidate) => candidate.key === key);
@@ -77,7 +90,7 @@ export function changeFold(sid: string, view: ViewModule, key: string, open: boo
     );
     storeFolds(view, frame.scope);
   }
-  redraw({ keep: false });
+  redraw({ keep: header });
 }
 
 function memoryOf(view: ViewModule): Views.FoldMemory {

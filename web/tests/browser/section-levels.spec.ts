@@ -176,6 +176,8 @@ test("sections, groups and rows each have a look of their own", async ({
   replies.change((reply) =>
     changeSession(reply, sid, { windowNotice: "Started without monitors." }),
   );
+  /* Without motion no colour is read on its way to another one. */
+  await page.emulateMedia({ reducedMotion: "reduce" });
   await page.goto(`/#${sid}`);
   await expect(page.locator(".window-notice")).toBeVisible();
   const initiative = page.locator('[data-view="initiative"]');
@@ -195,7 +197,13 @@ test("sections, groups and rows each have a look of their own", async ({
   await initiative.getByRole("button", { name: /^Completed phases/ }).click();
   const completed = initiative.locator("li.past ~ li");
   await expect(completed).toHaveCount(1);
-  await expect(rowOf(page, "fine-table")).toBeVisible();
+  /* A row of one line: its details are folded away. */
+  const oneLine = rowOf(page, "fine-table");
+  await oneLine.getByRole("button", { name: "Details of Fines" }).click();
+  await expect(oneLine.locator(".row-detail")).toBeHidden();
+
+  /* A header under the pointer has a ground of its own. */
+  await page.mouse.move(0, 0);
 
   const expectThreeLevels = async (size: string) => {
     const headers = await sectionHeaders(page);
@@ -233,7 +241,6 @@ test("sections, groups and rows each have a look of their own", async ({
     if (await page.evaluate(() => matchMedia("(pointer: coarse)").matches))
       expect(plain[0]).toBeGreaterThanOrEqual(44);
 
-    const oneLine = rowOf(page, "fine-table");
     const row = await rectangleOf(oneLine);
     const rowTitle = await oneLine
       .locator(".title")

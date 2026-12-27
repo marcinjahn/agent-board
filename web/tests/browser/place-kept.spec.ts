@@ -107,20 +107,88 @@ test("at the very top of the page new rows push the others down", async ({
 });
 
 /** Opens or folds what `button` folds: the button and what stands above it keep their places. */
-async function pressedStays(button: Locator, above: Locator) {
+async function pressedStays(
+  button: Locator,
+  above: Locator,
+  press = () => button.click(),
+) {
   await button.scrollIntoViewIfNeeded();
   const places = async () => [
     (await rectangleOf(above)).top,
     (await rectangleOf(button)).top,
   ];
   const before = await places();
-  const open = (await button.getAttribute("aria-expanded")) === "true";
-  await button.click();
-  await expect(button).toHaveAttribute("aria-expanded", String(!open));
+  /* The `<summary>` of a section says so by the `<details>` around it. */
+  const expanded = () =>
+    button.evaluate(
+      (element) =>
+        element.ariaExpanded ??
+        String((element.parentElement as HTMLDetailsElement).open),
+    );
+  const open = (await expanded()) === "true";
+  await press();
+  await expect.poll(expanded).toBe(String(!open));
   (await places()).forEach((top, index) =>
     expect(Math.abs(top - before[index])).toBeLessThanOrEqual(1),
   );
 }
+
+test("a section's header keeps its place when the section is opened or closed, also at the end of the page", async ({
+  page,
+  sessions,
+}, { project }) => {
+  const { sid } = await sessions.add({
+    items: {
+      ...Object.fromEntries(
+        Array.from({ length: 30 }, (_, index) => [
+          `shelf-${index}`,
+          { kind: "action", title: `Clear shelf ${index + 1}` },
+        ]),
+      ),
+      ...Object.fromEntries(
+        Array.from({ length: 30 }, (_, index) => [
+          `fine-${index}`,
+          { kind: "action", title: `Fine ${index + 1}`, status: "done" },
+        ]),
+      ),
+      "fines-pr": { kind: "pr", title: "Count the fines", status: "done" },
+    },
+    initiative: {
+      name: "catalogue-migration",
+      phases: Array.from({ length: 5 }, (_, index) => ({
+        title: `Shelf ${index + 1}`,
+        status: "pending",
+      })),
+    },
+  });
+  await page.goto(`/#${sid}`);
+  const scroller = listsScroller(page, project.name);
+  const view = page.locator('[data-view="initiative"] .view-fold');
+  const sections = page.locator("details.finished > summary");
+  const closed = sections.filter({ hasText: "Closed pull requests" });
+  const history = sections.filter({ hasText: "Finished items" });
+  await expect(view).toBeVisible();
+  for (const header of [view, history]) {
+    await scroller.evaluate((lists) => (lists.scrollTop = lists.scrollHeight));
+    expect((await scrollOf(scroller)).top).toBeGreaterThan(0);
+    await pressedStays(header, view);
+    await pressedStays(header, view);
+  }
+  const byKeyboard = () => history.press("Enter");
+  await pressedStays(history, view, byKeyboard);
+  await pressedStays(history, view, byKeyboard);
+
+  /* With nothing in sight above the header, and rows in sight below what it opens. */
+  await history.click();
+  await expect(rowOf(page, "fine-0")).toBeVisible();
+  const windowTop =
+    project.name === "desk"
+      ? (await rectangleOf(scroller)).top
+      : (await rectangleOf(page.locator("#phone-bar"))).bottom;
+  await scrollRowTo(scroller, closed, windowTop);
+  await pressedStays(closed, closed);
+  await pressedStays(closed, closed);
+});
 
 /** A session whose plan is longer than the window, and a row in the middle of the plan. */
 async function readPlan(page: Page, sessions: TestSessions, project: string) {
@@ -229,7 +297,9 @@ test("the row being read stays in place while a motion runs, and nothing moves w
   await pressedStays(header, firstHeader);
   await pressedStays(group, lastPhase);
   await pressedStays(group, lastPhase);
-  await listsScroller(page, project).evaluate((lists) => (lists.scrollTop = 0));
+  await listsScroller(page, project.name).evaluate(
+    (lists) => (lists.scrollTop = 0),
+  );
   await pressedStays(header, firstHeader);
 
   await open();

@@ -35,7 +35,9 @@ export function CustomViewPart({ sid, shown }: { sid: string; shown: CustomView 
       frameKey={key}
       view={view.name}
       head={head}
-      onFold={(open) => changeFold(sid, view, headKey, open)}
+      onFold={(open, header) =>
+        changeFold(sid, view, headKey, open, header)
+      }
       empty={empty}
     >
       {rows.length > 0 && (
@@ -151,7 +153,9 @@ function FoldableRow({
           type="button"
           id={id + "/fold"}
           aria-expanded={open}
-          onClick={() => changeFold(place.sid, place.shown.view, place.entry.row.key, !open)}
+          onClick={({ currentTarget }) =>
+            changeFold(place.sid, place.shown.view, place.entry.row.key, !open, currentTarget)
+          }
         >
           <Fragment key={place.entry.mark}>{name}</Fragment>
           <Icon name="fold" />
@@ -192,7 +196,14 @@ function GroupRow({
         fold={{
           id: id + "/fold",
           open: options.open,
-          onToggle: () => changeFold(place.sid, place.shown.view, place.entry.row.key, !options.open),
+          onToggle: (header) =>
+            changeFold(
+              place.sid,
+              place.shown.view,
+              place.entry.row.key,
+              !options.open,
+              header,
+            ),
         }}
       />
     </li>

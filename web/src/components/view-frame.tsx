@@ -14,7 +14,7 @@ import { useTrackedRow } from "./tracked-row.ts";
 type FrameProps = {
   frameKey: string;
   head: FrameHead;
-  onFold: (open: boolean) => void;
+  onFold: (open: boolean, header: Element) => void;
   /** The count is of what needs the user. */
   needsUser?: boolean;
   /** What stands in the head, folded or not. */
@@ -52,7 +52,7 @@ export function ViewFrame({
             type="button"
             id={frameKey + "/fold"}
             aria-expanded={head.open}
-            onClick={() => onFold(!head.open)}
+            onClick={(event) => onFold(!head.open, event.currentTarget)}
           >
             <SectionHeader head={head} titleId={titleId} needsUser={needsUser} />
           </button>
