@@ -82,6 +82,12 @@ impl ModeLedger {
         self.modes.bracketed_paste
     }
 
+    /// Whether the program is on the alternate screen.
+    #[must_use]
+    pub fn on_alternate_screen(&self) -> bool {
+        self.modes.alternate_screen.is_some()
+    }
+
     /// The kitty keyboard flags in effect on the active screen; 0 when none are set.
     #[must_use]
     pub fn kitty_flags(&self) -> u32 {

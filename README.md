@@ -86,8 +86,11 @@ This repository holds the server and the tools that build and install it.
   as well as `serve`, `install` and `cleanup`).
 - `vendor/vt100/`: a patched copy of the `vt100` crate 0.18.1, used through `[patch.crates-io]` in
   `Cargo.toml` and kept out of the workspace. It fixes the cursor after a scroll region is set
-  (DECSTBM homes it, and an invalid region is ignored). It is removed once upstream releases the fix
-  (https://github.com/doy/vt100-rust/pull/60).
+  (DECSTBM homes it, and an invalid region is ignored;
+  https://github.com/doy/vt100-rust/pull/60), and it adds read access to the main screen's
+  scrollback, rows and cursor (`Screen::main_scrollback_rows_formatted`, `main_rows_formatted` and
+  `main_cursor_position_formatted`), which a shell's snapshot is made from. It is removed once an
+  upstream release has both.
 - `vendor/nerd-fonts/`: the Nerd Fonts symbols-only font (v3.5.1, "Symbols Nerd Font Mono"), unmodified
   and served to the page as the last font of the terminal's font stack, so the icons of a status line
   or prompt show on a device that has no Nerd Font. Its README has the version, the checksums, the

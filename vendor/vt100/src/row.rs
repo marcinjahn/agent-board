@@ -171,6 +171,16 @@ impl Row {
         self.wrapped
     }
 
+    /// Returns whether the row wrapped and still has text in the last of
+    /// `cols` columns, so that text printed after it wraps as well.
+    pub fn wraps_at(&self, cols: u16) -> bool {
+        self.wrapped
+            && self.cells.len() == usize::from(cols)
+            && self.cells.last().is_some_and(|cell| {
+                cell.has_contents() || cell.is_wide_continuation()
+            })
+    }
+
     pub fn clear_wide(&mut self, col: u16) {
         let col_idx = usize::from(col);
         let cell = &self.cells[col_idx];

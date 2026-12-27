@@ -318,6 +318,39 @@ fn a_browser_viewers_snapshot_reproduces_the_screen_and_the_modes() {
 }
 
 #[test]
+fn a_snapshot_of_a_claude_session_has_no_row_above_the_screen() {
+    let sandbox = Sandbox::new();
+    let reports = report_dir();
+    let (launching, mut launcher) = launch(
+        &sandbox,
+        "scrolled",
+        "#!/bin/sh\n\
+         i=1\n\
+         while [ \"$i\" -le 60 ]; do echo \"row $i.\"; i=$((i + 1)); done\n\
+         printf DONE\n\
+         read -r line\n",
+        reports.path(),
+    );
+    launching.wait_for(b"DONE");
+
+    let (_browser, caught_up) = join_browser(&sandbox, "scrolled");
+
+    // The last row of the screen is the one `DONE` is on.
+    let first_on_screen = 60 - usize::from(SIZE.rows) + 2;
+    let snapshot = snapshot_bytes(&caught_up);
+    for number in 1..=60 {
+        assert_eq!(
+            contains(&snapshot, format!("row {number}.").as_bytes()),
+            number >= first_on_screen,
+            "row {number} in {}",
+            snapshot.escape_ascii()
+        );
+    }
+    launching.write(b"\r");
+    assert_eq!(launcher.wait().code(), Some(0));
+}
+
+#[test]
 fn a_resynchronised_viewer_gets_the_screen_back() {
     const LINE: usize = 1024;
     // Half as much again as a viewer's queue holds, so that the stalled viewer's queue overflows.

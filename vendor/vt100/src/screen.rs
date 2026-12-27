@@ -425,6 +425,40 @@ impl Screen {
         })
     }
 
+    /// Returns the rows in the scrollback of the main screen, oldest first,
+    /// also while the alternate screen is in use.
+    ///
+    /// Each row is formatted when the iterator reaches it.
+    pub fn main_scrollback_rows_formatted(
+        &self,
+    ) -> impl DoubleEndedIterator<Item = crate::ScrollbackRow> + '_ {
+        self.grid.scrollback_rows_formatted()
+    }
+
+    /// Returns the formatted contents of the rows of the main screen, also
+    /// while the alternate screen is in use and regardless of the scrollback
+    /// position.
+    ///
+    /// As with [`rows_formatted`](Self::rows_formatted), you are responsible
+    /// for positioning the cursor and resetting the drawing attributes before
+    /// printing each row.
+    pub fn main_rows_formatted(&self) -> impl Iterator<Item = String> + '_ {
+        self.grid.drawing_rows_formatted()
+    }
+
+    /// Returns terminal escape sequences sufficient to put the cursor where
+    /// it is on the main screen, also while the alternate screen is in use.
+    ///
+    /// As with [`cursor_state_formatted`](Self::cursor_state_formatted), the
+    /// active drawing attributes may be altered.
+    #[must_use]
+    pub fn main_cursor_position_formatted(&self) -> String {
+        let mut contents = String::new();
+        self.grid
+            .write_cursor_position_formatted(&mut contents, None, None);
+        contents
+    }
+
     /// Returns a string containing escape sequences sufficient to turn the
     /// visible contents of the screen described by `prev` into the visible
     /// contents of the screen described by `self`.

@@ -30,6 +30,20 @@ pub enum Scrollback {
     Enabled { capacity: usize },
 }
 
+/// A row of the scrollback, formatted for being printed below the row before
+/// it.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct ScrollbackRow {
+    /// The contents and formatting of the row, cut to the width of the
+    /// screen. Cursor movement in it is relative.
+    pub contents: String,
+
+    /// Whether the next row continues this one: printed without a line break
+    /// in between, it wraps to the next line of a terminal as wide as the
+    /// screen.
+    pub wraps: bool,
+}
+
 impl Grid {
     pub fn new(size: Size, scrollback: Scrollback) -> Self {
         let scrollback = match scrollback {
@@ -254,6 +268,62 @@ impl Grid {
 
     pub fn scrollback_len(&self) -> usize {
         self.scrollback.as_ref().map_or(0, |s| s.rows.len())
+    }
+
+    pub fn scrollback_rows_formatted(
+        &self,
+    ) -> impl DoubleEndedIterator<Item = ScrollbackRow> + '_ {
+        let cols = self.size.cols();
+        let rows = self.scrollback.as_ref().map(|s| &s.rows);
+        (0..self.scrollback_len()).filter_map(move |i| {
+            let rows = rows?;
+            let row = rows.get(i)?;
+            let wrapping = i
+                .checked_sub(1)
+                .and_then(|prev| rows.get(prev))
+                .is_some_and(|prev| prev.wraps_at(cols));
+
+            // rows in the scrollback are trimmed, and keep their width when
+            // the screen is resized
+            let mut full_width = row.clone();
+            full_width.resize(cols, crate::Cell::new());
+
+            let mut contents = String::new();
+            // the row number only has to have a row before it to wrap from
+            full_width.write_contents_formatted(
+                &mut contents,
+                0,
+                cols,
+                1,
+                wrapping,
+                None,
+                None,
+            );
+            Some(ScrollbackRow {
+                contents,
+                wraps: row.wraps_at(cols),
+            })
+        })
+    }
+
+    pub fn drawing_rows_formatted(
+        &self,
+    ) -> impl Iterator<Item = String> + '_ {
+        let mut wrapping = false;
+        self.drawing_rows().zip(0..).map(move |(row, i)| {
+            let mut contents = String::new();
+            row.write_contents_formatted(
+                &mut contents,
+                0,
+                self.size.cols(),
+                i,
+                wrapping,
+                None,
+                None,
+            );
+            wrapping = row.wrapped();
+            contents
+        })
     }
 
     pub fn scrollback(&self) -> usize {

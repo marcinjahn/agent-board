@@ -3,6 +3,7 @@
 #![allow(clippy::expect_used, reason = "a helper that fails fails its test")]
 
 use std::fs;
+use std::num::NonZeroU16;
 use std::process::{Output, Stdio};
 
 use board_core::config::SESSION_KEY_VARIABLE;
@@ -36,16 +37,34 @@ const READS_A_LINE: &str = "#!/bin/sh\n\
     echo \"read $line\"\n\
     exit 7\n";
 
+/// The rows [`PRINTS_ROWS`] prints, which are many more than the terminal has.
+const PRINTED_ROWS: usize = 300;
+/// Prints `row 1.` to `row 300.` and `PRINTED`, and exits 0 after one line of input.
+const PRINTS_ROWS: &str = "#!/bin/sh\n\
+    i=1\n\
+    while [ \"$i\" -le 300 ]; do echo \"row $i.\"; i=$((i + 1)); done\n\
+    echo PRINTED\n\
+    echo READY >\"$1/state\"\n\
+    read -r line\n";
+/// What ends a snapshot of a screen whose program is not inside a synchronized update.
+const END_OF_SNAPSHOT: &[u8] = b"\x1b[?2026l";
+
 /// A session host started by `launch-shell`, whose program has said that it is ready.
 struct Shell {
     host: Running,
     reports: TempDir,
 }
 
-/// Starts [`READS_A_LINE`] as session [`NAME`], with standard streams that are no terminal and
-/// `inherited` in the environment of the session host.
+/// Starts [`READS_A_LINE`] as session [`NAME`], with `inherited` in the environment of the session
+/// host.
 fn launch_shell(sandbox: &Sandbox, inherited: &[(&str, &str)]) -> Shell {
-    sandbox.stand_in("stand-in-shell", READS_A_LINE);
+    launch_stand_in(sandbox, READS_A_LINE, inherited)
+}
+
+/// Starts `script` as session [`NAME`], with standard streams that are no terminal and `inherited`
+/// in the environment of the session host.
+fn launch_stand_in(sandbox: &Sandbox, script: &str, inherited: &[(&str, &str)]) -> Shell {
+    sandbox.stand_in("stand-in-shell", script);
     let reports = report_dir();
     let mut command = sandbox.command(["launch-shell", "--name", NAME, "--cwd"]);
     command
@@ -92,6 +111,52 @@ fn a_shell_runs_on_a_terminal_of_its_own_until_its_program_exits() {
     assert_eq!(info.size, SIZE);
     assert!(info.viewers.is_empty(), "{:?}", info.viewers);
     assert!(!sandbox.socket_path(NAME).exists());
+}
+
+/// The text of every row a terminal of [`SIZE`] has, above its screen and on it, after it was
+/// written `bytes`.
+fn rows_shown_after(bytes: &[u8]) -> Vec<String> {
+    let count = |count| NonZeroU16::new(count).expect("a terminal has rows and columns");
+    let mut terminal = vt100::Parser::new(count(SIZE.rows), count(SIZE.cols), 2 * PRINTED_ROWS);
+    terminal.process(bytes);
+    let screen = terminal.screen_mut();
+    let on_screen: Vec<String> = screen.rows(0, SIZE.cols).collect();
+    (1..=screen.scrollback_len())
+        .rev()
+        .map(|offset| {
+            screen.set_scrollback(offset);
+            screen.rows(0, SIZE.cols).next().expect("a row")
+        })
+        .chain(on_screen)
+        .collect()
+}
+
+#[test]
+fn a_viewer_gets_the_rows_above_a_shells_screen_each_time_it_joins() {
+    let sandbox = Sandbox::new();
+    let mut shell = launch_stand_in(&sandbox, PRINTS_ROWS, &[]);
+    // The session host has followed all of the output once it has passed it on.
+    let mut watcher = Peer::connect(&sandbox, NAME, Role::Server);
+    watcher.join();
+    watcher.wait_for_output(b"PRINTED");
+    let printed: Vec<String> = (1..=PRINTED_ROWS)
+        .map(|number| format!("row {number}."))
+        .chain(["PRINTED".to_owned()])
+        .collect();
+
+    for _ in 0..2 {
+        let mut viewer = Peer::connect(&sandbox, NAME, Role::Server);
+        viewer.join();
+        let snapshot = viewer.wait_for_output(END_OF_SNAPSHOT);
+        viewer.close();
+
+        let shown = rows_shown_after(&snapshot);
+        assert_eq!(shown[..printed.len()], printed);
+        assert!(shown[printed.len()..].iter().all(String::is_empty));
+    }
+
+    watcher.send_input(b"done\r");
+    assert_eq!(shell.host.wait().code(), Some(0));
 }
 
 #[test]

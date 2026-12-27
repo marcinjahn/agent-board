@@ -217,6 +217,10 @@ impl<'fd> Session<'fd> {
             ),
             None => (None, Viewers::without_launching()),
         };
+        let snapshotter = match parts.identity.kind {
+            SessionKind::Shell => Snapshotter::for_shell(parts.size),
+            SessionKind::Claude | SessionKind::Unknown => Snapshotter::new(parts.size),
+        };
         Self {
             identity: parts.identity,
             terminal,
@@ -231,7 +235,7 @@ impl<'fd> Session<'fd> {
             quiet: None,
             gone_owner_wait: None,
             signals: parts.signals,
-            snapshotter: Snapshotter::new(parts.size),
+            snapshotter,
             filter: QueryFilter::new(),
             recorder: parts.recorder,
             output_tail: OutputTail::new(),
