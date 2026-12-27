@@ -231,6 +231,23 @@ fn a_confirmation_read_before_the_screen_is_sent_again_waits_for_the_size_in_it(
 }
 
 #[test]
+fn a_confirmation_read_before_a_screen_without_the_size_ends_the_request_as_refused() {
+    let mut arbiter = Arbiter::of(1, true);
+    arbiter.wants(1, Want::Take, 1, ROOM);
+
+    arbiter.read(1, HostFrame::Resync);
+    arbiter.read(1, HostFrame::Handled(1));
+    let caught_up = arbiter.catch_up(1, OLD, false);
+    let next = arbiter.wants(1, Want::Take, 2, ROOM);
+
+    assert_eq!(
+        told(1, &caught_up).last(),
+        Some(&(SizeOwner::None, OLD, 1, SizeOutcome::Refused))
+    );
+    assert_eq!(asks(&next), [SizeRequest::Take(ROOM)]);
+}
+
+#[test]
 fn the_late_word_that_a_page_lost_the_size_does_not_take_it_from_the_new_owner() {
     let mut arbiter = Arbiter::of(2, true);
     arbiter.read(1, HostFrame::Responder(true));
@@ -421,4 +438,47 @@ fn a_page_connection_that_is_removed_is_not_the_owner_any_more() {
         told(2, &removed)[..],
         [(SizeOwner::None, OLD, 0, _)]
     ));
+}
+
+#[test]
+fn a_request_sent_at_the_limit_to_a_session_host_that_never_confirms_has_a_limit_of_its_own() {
+    let mut arbiter = Arbiter::of(1, false);
+    arbiter.wants(1, Want::Take, 1, ROOM);
+    arbiter.wants(1, Want::Take, 2, OTHER);
+
+    let at_the_limit = arbiter.wait(1);
+
+    assert_eq!(asks(&at_the_limit), [SizeRequest::Take(OTHER)]);
+    assert_eq!(arbiter.arbiter.limit(1), Some(arbiter.now + LIMIT));
+    arbiter.wait(1);
+    let next = arbiter.wants(1, Want::Take, 3, ROOM);
+    assert_eq!(asks(&next), [SizeRequest::Take(ROOM)]);
+}
+
+#[test]
+fn a_take_followed_by_a_keep_is_asked_again_after_a_lost_connection() {
+    let mut arbiter = Arbiter::of(1, true);
+    arbiter.wants(1, Want::Take, 1, ROOM);
+    arbiter.wants(1, Want::Keep, 2, OTHER);
+
+    arbiter.arbiter.left(1);
+    arbiter.read(1, HostFrame::Info { shell: true });
+    let caught_up = arbiter.catch_up(1, OLD, false);
+
+    assert_eq!(asks(&caught_up), [SizeRequest::Take(OTHER)]);
+}
+
+#[test]
+fn a_request_still_to_be_made_at_the_limit_is_answered_as_not_yet() {
+    let mut arbiter = Arbiter::of(1, false);
+    arbiter.catch_up(1, ROOM, true);
+    arbiter.wants(1, Want::Take, 1, ROOM);
+    arbiter.wants(1, Want::Take, 2, OTHER);
+
+    let at_the_limit = arbiter.wait(1);
+
+    assert_eq!(
+        told(1, &at_the_limit),
+        [(SizeOwner::You, ROOM, 2, SizeOutcome::NotYet)]
+    );
 }
