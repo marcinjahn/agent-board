@@ -88,7 +88,10 @@ async function expectWithin(inner: Locator, outer: Locator): Promise<void> {
   expect(part.bottom).toBeLessThanOrEqual(room.bottom + 1);
 }
 
-async function expectFingerSize(row: Locator, ...buttons: string[]): Promise<void> {
+async function expectFingerSize(
+  row: Locator,
+  ...buttons: string[]
+): Promise<void> {
   for (const name of buttons) {
     const { height } = await rectangleOf(row.getByRole("button", { name }));
     expect(height, `the height of ${name}`).toBeGreaterThanOrEqual(44);
@@ -188,6 +191,29 @@ test("an unread report shows its first lines, and all of its blocks where it sta
   expect((await rectangleOf(text)).height).toBeCloseTo(cut.height, 0);
 });
 
+/** The phone's bar shows the number of what waits, and its title is described by the words of the
+ * state, which the bar may cut in sight. */
+async function expectBarState(
+  page: Page,
+  count: number,
+  words: string,
+): Promise<void> {
+  await expect(page.locator("#bar-lead .count")).toHaveText(String(count));
+  await expect(page.locator("#bar-label")).toHaveText(words);
+  await expect(page.locator("#sessions-switch")).toHaveAccessibleDescription(
+    new RegExp(words),
+  );
+}
+
+/** For words the bar has room for. */
+async function expectBarWordsInSight(page: Page): Promise<void> {
+  const label = page.locator("#bar-label");
+  const { width, visibleWidth } = await scrollOf(label);
+  expect(width, "px of the state's words in the bar").toBeLessThanOrEqual(
+    visibleWidth,
+  );
+}
+
 test("reports to read count with what waits, and a read one is a finished item whose text is fetched when it is opened", async ({
   page,
   sessions,
@@ -222,7 +248,10 @@ test("reports to read count with what waits, and a read one is a finished item w
   /* Reports alone make a count, and change nothing of the state. */
   const other = tabOf(page, onlyReports);
   await expect(other.locator(".needs-band")).toHaveText("1 To read");
-  await expect(other.locator(".count-mark")).toHaveAttribute("title", "To read");
+  await expect(other.locator(".count-mark")).toHaveAttribute(
+    "title",
+    "To read",
+  );
   await expect(other.locator(".count-mark")).toHaveAttribute(
     "aria-label",
     "1 to read",
@@ -230,8 +259,13 @@ test("reports to read count with what waits, and a read one is a finished item w
   await expect(other.locator(".mark")).toHaveAttribute("title", "Your turn");
   /* The list's line of what is below counts the rows marked so. */
   await expect(other).not.toHaveAttribute("data-waiting");
-  if (project.name === "phone")
+  if (project.name === "phone") {
     await expect(page.locator("#bar-others")).toBeEmpty();
+    await page.goto(`/#${onlyReports}`);
+    await expectBarState(page, 1, "Your turn");
+    await expectBarWordsInSight(page);
+    await page.goto(`/#${sid}`);
+  }
 
   const amber = listed.locator(".needs-band .count");
   await expect(amber).toHaveAttribute("title", "Needs you · 2 to read");
@@ -246,18 +280,26 @@ test("reports to read count with what waits, and a read one is a finished item w
     );
     await expect(head.locator(".needs-band .count")).toHaveText(String(count));
     await expect(head.locator(".needs-words")).toContainText("Needs you");
-    /* The header's width decides where its reports stand, so the whole line is read. */
     const line = head.locator(".state-line");
-    if (read) await expect(line).toContainText(read, { useInnerText: true });
-    else await expect(line).not.toContainText("to read");
+    if (!read) await expect(line).not.toContainText("to read");
+    else {
+      /* The number's name says its parts in a header of any width. */
+      await expect(head.locator(".needs-band .count")).toHaveAttribute(
+        "aria-label",
+        `${count} in all: ${count - toRead} need you, ${toRead} to read`,
+      );
+      /* A phone's header names the reports after the time; the desk's, of one line in this
+         window, leaves them to the number. */
+      if (project.name === "phone")
+        await expect(line).toContainText(read, { useInnerText: true });
+      else
+        await expect(line).not.toContainText("to read", { useInnerText: true });
+    }
     await expect(head.locator(".state")).toHaveText("Claude is working");
     /* The title adds up both sessions. */
     await expect(page).toHaveTitle(`(${count + 1}) agent-board`);
-    if (project.name !== "phone") return;
-    await expect(page.locator("#bar-lead .count")).toHaveText(String(count));
-    const inBar = page.locator(".bar-read");
-    if (read) await expect(inBar).toHaveText(read);
-    else await expect(inBar).toHaveCount(0);
+    if (project.name === "phone")
+      await expectBarState(page, count, "Claude is working");
   };
   await expectNumbers(3, 2);
 
@@ -411,15 +453,20 @@ test("a count with reports to read among it shows its words whole, in a wide fon
     if (font === "a wide font") await useWideFont(page);
     await expectHeaderWhole();
     if (project.name === "phone") {
-      await expect(page.locator("#bar-lead .count")).toHaveText("13");
+      await expectBarState(page, 13, "Waiting for you");
+      /* With no other session there is no "+N" chip to take the words' room, which is enough for
+         them in the page's own font and not in a wide one. */
+      await expect(page.locator("#bar-others")).toBeEmpty();
+      if (font === "the page's own font") await expectBarWordsInSight(page);
+      await expect(page.locator("#bar-lead .count")).toHaveAttribute(
+        "aria-label",
+        "13 in all: 1 need you, 12 to read",
+      );
       await expectWithin(
         page.locator("#bar-lead .count"),
         page.locator("#phone-bar"),
       );
-      await expect(state.locator(".bar-read")).toHaveText("12 to read");
       await expectWithin(state, page.locator("#phone-bar"));
-      /* The state gives way to the number. */
-      await expectWithin(state.locator(".bar-read"), state);
       await page.locator("#sessions-switch").click();
       await expectRowWhole();
       await page.locator("#sessions-switch").click();
@@ -435,7 +482,7 @@ test("a count with reports to read among it shows its words whole, in a wide fon
     const views = page.locator("#bar-views");
     await views.getByRole("button", { name: "Control" }).click();
     await expect(head).toBeHidden();
-    await expectWithin(state.locator(".bar-read"), state);
+    await expect(page.locator("#bar-lead .count")).toHaveText("13");
   } else {
     /* One view takes this window's width, so the header has room to be one line. */
     await page.setViewportSize({ width: 1024, height: 768 });

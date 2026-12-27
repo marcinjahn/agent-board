@@ -449,8 +449,9 @@
     font-variant-numeric: tabular-nums;
   }
 
-  /* The band beside a state has no room for the reports in a narrow header, so they follow the
-     time there. */
+  /* The band beside a state names the reports in a wide header only. In a narrow one, of two
+     lines, they follow the time; between the two, in one line, they stand in the count's tooltip
+     and label alone. */
   .read-in-band {
     display: none;
   }
@@ -505,11 +506,10 @@
   }
 
   /* From about the width at which "Claude is working", a trouble sign, the widest time and the band
-     with "0000" and "Needs you · 00 to read" stand side by side, the state is one line. The time and
-     the band have a place of their own, so what is left for the state's words is the same at any
-     minute and with any count; a longer state, or one in a wider font, breaks inside its own
-     fill. */
-  @container head (min-width: 466px) {
+     with "0000" and "Needs you" stand side by side, the state is one line. The time and the band
+     have a place of their own, so what is left for the state's words is the same at any minute and
+     with any count; a longer state, or one in a wider font, breaks inside its own fill. */
+  @container head (min-width: 386px) {
     .state-line:has(> :is(.state, .needs-band)) {
       grid-template-rows: none;
     }
@@ -521,7 +521,6 @@
     }
 
     .state-line:has(> .state)::before {
-      content: "0000" attr(data-wide-band-words);
       grid-area: 1 / 5;
     }
 
@@ -553,12 +552,19 @@
       grid-area: 1 / 5;
     }
 
-    .read-in-band {
-      display: inline;
-    }
-
     .read-by-time {
       display: none;
+    }
+  }
+
+  /* From about the width at which the line has room for the band with "Needs you · 00 to read". */
+  @container head (min-width: 466px) {
+    .state-line:has(> .state)::before {
+      content: "0000" attr(data-wide-band-words);
+    }
+
+    .read-in-band {
+      display: inline;
     }
   }
 
@@ -3050,10 +3056,11 @@
     line-clamp: 2;
   }
 
-  /* One line high. The number of reports is always whole: the state gives way to it. */
+  /* One line high. */
   .bar-state {
     display: flex;
-    column-gap: var(--space-2);
+    align-items: center;
+    gap: var(--space-1);
     height: 14px;
     overflow: hidden;
     color: var(--ink-2);
@@ -3061,20 +3068,7 @@
     line-height: 14px;
   }
 
-  .bar-said {
-    display: flex;
-    align-items: center;
-    gap: var(--space-1);
-    min-width: 0;
-    max-width: 100%;
-  }
-
-  .bar-read {
-    flex: none;
-    white-space: nowrap;
-  }
-
-  .bar-said > .mark {
+  .bar-state > .mark {
     width: var(--space-3);
     height: var(--space-3);
   }

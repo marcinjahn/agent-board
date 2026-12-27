@@ -808,9 +808,12 @@ in the header, and its tooltip say what it holds:
 | No report                  | Needs you, or Waiting for you in a session that is waiting |
 | Reports and something else | Needs you · 2 to read, or Waiting for you · 2 to read      |
 
-With both, the narrow header of a session that is not waiting, as on a phone, says "Needs you"
-beside the whole number and "2 to read" on the line of the time. The phone's bar says "2 to read"
-under the title whenever there are unread reports.
+With both, the header of a session that is not waiting says how many are reports where its width
+allows: a wide header as in the table, and a narrow one of two lines, as on a phone, "Needs you"
+beside the whole number and "2 to read" on the line of the time. A header between the two, of one
+line, as on a desk with two views side by side, says "Needs you" alone, and the number's tooltip and
+name say the parts. The phone's bar shows the whole number without words; its tooltip and name say
+the parts there too.
 
 The text is drawn from a subset of Markdown: headings, bold, italic, inline and fenced code, bulleted
 and numbered lists, tables of at most 20 columns and `https` links, whose address stands beside their
@@ -1836,7 +1839,7 @@ On a phone or tablet, and in a window of 700 px or less, **a bar** stands at the
 and stays there while the page scrolls:
 
 - It has the [count of the session](#the-count-of-a-session), the session's displayed title on two
-  lines at most with the state mark, its label and "N to read" under it, the Decisions/Control switch
+  lines at most with the state mark and its label under it, the Decisions/Control switch
   with the same count, and a menu button `⋯`. `+N` beside the title says that N other sessions wait for you.
   "Waiting for you" is marked with its count alone; a label too long ends in an ellipsis, and a
   session without a state shows the title alone. While the terminal of the open Control view is not

@@ -129,7 +129,7 @@ function Full({ views, title, labels, state, updatedAt }: Titled & SessionFacts 
   const since = ago(state.since);
   const waiting = state.state === "waiting";
   const { lead, toRead } = countWords(state);
-  /* Beside a state the reports have two places, of which the header's width shows one. */
+  /* Beside a state the reports have two places, of which the header's width shows one or none. */
   const placedByWidth = waiting ? "" : toRead;
   return (
     <>

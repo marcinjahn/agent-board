@@ -199,11 +199,22 @@ test("the header is as high with any number of things waiting", async ({
     else await expect(shown).toHaveCount(0);
   };
 
+  /* The line is as high as the fill of the state, or the band, that heads it. */
+  const expectOneLine = async (message: string) => {
+    const line = header(page).locator(".state-line");
+    const first = line.locator("> :is(.state, .needs-band)").first();
+    expect((await rectangleOf(line)).height, message).toBeCloseTo(
+      (await rectangleOf(first)).height,
+      0,
+    );
+  };
+
   /* Leaves the last of `all` on the page. */
   const expectOneHeight = async (
     state: string,
     all: Waiting[],
     message: string,
+    expectForm?: (message: string) => Promise<void>,
   ) => {
     const heights: Record<string, number> = {};
     for (const waiting of all) {
@@ -211,6 +222,9 @@ test("the header is as high with any number of things waiting", async ({
       heights[`${waiting.actions}+${waiting.reports}`] = (
         await rectangleOf(header(page))
       ).height;
+      await expectForm?.(
+        `${state} ${message} with ${waiting.actions}+${waiting.reports}`,
+      );
     }
     expect(
       new Set(Object.values(heights)).size,
@@ -247,6 +261,21 @@ test("the header is as high with any number of things waiting", async ({
           state === "idle" ? "12 to read" : "· 12 to read",
         );
       }
+      if (project.name !== "desk") continue;
+      /* The two views side by side leave the header one line, without the room to name the reports
+         beside a state. */
+      await expectOneHeight(
+        state,
+        [NOTHING, REPORTS, BOTH],
+        `in one line in ${font}`,
+        expectOneLine,
+      );
+      await expect(words).toHaveText(
+        state === "your_turn" ? "Waiting for you · 12 to read" : "Needs you",
+        { useInnerText: true },
+      );
+      if (state !== "your_turn") await expect(inBand).toBeHidden();
+      await expect(byTime).toBeHidden();
     }
 
     /* Only the desk's header has the time on the band's line. */
