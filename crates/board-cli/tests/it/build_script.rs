@@ -27,7 +27,7 @@ const OLD_BINARY: &str = "#!/bin/sh\nprintf '  start  stop  serve  toggle  relin
 const NEW_BINARY: &str = "#!/bin/sh\nprintf '  start  stop  serve  relink\\n'\n";
 /// A build whose listing names a running session, whatever it is asked.
 const BUILD_THAT_LISTS_A_SESSION: &str = "#!/bin/sh\necho older\n";
-const REFUSAL: &str = "scripts/build: sessions are still running, so ";
+const REFUSAL: &str = "scripts/build: sessions or shells are still running, so ";
 
 /// A sandbox with a source checkout whose "build" links `product` to where `cargo` puts the
 /// binary.

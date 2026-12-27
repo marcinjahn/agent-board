@@ -85,8 +85,29 @@ impl World {
             .start(name, location, reports.path(), &program_args);
         let launched = Launched {
             reports,
-            _terminal: terminal,
+            _terminal: Some(terminal),
             launcher: process,
+        };
+        launched.report("pid");
+        launched
+    }
+
+    /// Starts a session host whose program is a shell, without a terminal. The shell is
+    /// [`program`] too, so it has a child of its own.
+    fn start_shell(&self, name: &str) -> Launched {
+        let sandbox = &self.linked.sandbox;
+        sandbox.stand_in("stand-in-shell", &program());
+        let reports = report_dir();
+        let mut command = sandbox.command(["launch-shell", "--name", name, "--cwd"]);
+        command
+            .arg(reports.path())
+            .args(["--", "stand-in-shell", path_arg(reports.path())])
+            .stdout(Stdio::null())
+            .stderr(Stdio::null());
+        let launched = Launched {
+            launcher: Running::spawn(command),
+            reports,
+            _terminal: None,
         };
         launched.report("pid");
         launched
@@ -344,11 +365,11 @@ impl Drop for HeldLifeline {
     }
 }
 
-/// A controllable session started on a terminal of its own.
+/// A session started on a terminal of its own, or a shell, which has none.
 struct Launched {
     /// What the program wrote about itself, one file each.
     reports: TempDir,
-    _terminal: Terminal,
+    _terminal: Option<Terminal>,
     launcher: Running,
 }
 
@@ -769,6 +790,29 @@ fn a_report_from_outside_every_session_host_changes_nothing_visible() {
         before
     );
     session.end();
+}
+
+#[test]
+fn a_claude_in_a_shell_is_linked_to_nothing_like_one_outside_every_session_host() {
+    let world = world();
+    let shell = world.start_shell("shell");
+    let claude = shell.descendant_pid();
+
+    world.register(FIRST, &claude.to_string());
+
+    assert_eq!(
+        world.registrations().last().expect("an entry"),
+        &json!({
+            "event": "registration",
+            "session": FIRST,
+            "pid": claude,
+            "outcome": "no_session_host",
+            "link_removed": false,
+        })
+    );
+    assert!(!world.linked.board.board_file(FIRST).exists());
+    assert!(!world.registry_file(FIRST).exists());
+    shell.end();
 }
 
 #[test]

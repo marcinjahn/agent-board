@@ -77,13 +77,13 @@ This repository holds the server and the tools that build and install it.
   call.
 - `crates/`: the Cargo workspace that builds the `agent-board` binary: `board-core` (the board's
   model and storage), `board-server` (the HTTP server), `board-session-host` (the session host:
-  runs a program on a pseudo-terminal, passes the launching terminal through to it, keeps what a
-  terminal that joins later needs to show the screen (a mode ledger and a snapshot) and serves the
-  session's control socket to several viewers), `board-desktop` (the desktop the board opens session
-  windows on: the umbriel client, running a program with a deadline, the user manager's environment,
-  the terminal command, the placement of a window and the signal of the user's presence) and
-  `board-cli` (the executable: it builds the one `agent-board` binary, with the commands of sessions
-  as well as `serve`, `install` and `cleanup`).
+  runs a program on a pseudo-terminal, passes the launching terminal, where there is one, through to
+  it, keeps what a terminal that joins later needs to show the screen (a mode ledger and a snapshot)
+  and serves the session's control socket to several viewers), `board-desktop` (the desktop the board
+  opens session windows on: the umbriel client, running a program with a deadline, the user manager's
+  environment, the terminal command, the placement of a window and the signal of the user's presence)
+  and `board-cli` (the executable: it builds the one `agent-board` binary, with the commands of
+  sessions as well as `serve`, `install` and `cleanup`).
 - `vendor/vt100/`: a patched copy of the `vt100` crate 0.18.1, used through `[patch.crates-io]` in
   `Cargo.toml` and kept out of the workspace. It fixes the cursor after a scroll region is set
   (DECSTBM homes it, and an invalid region is ignored;
@@ -154,9 +154,9 @@ Replacing the binary never restarts anything. The running service keeps running 
 it is restarted: `install` restarts it, or run `systemctl --user restart agent-board.service`.
 
 A binary from before (one whose `--help` still lists `toggle`) is not replaced while a controllable
-session runs. The script builds, then names each session with its state, leaves the old binary in
-place and exits with a failure. End each with the commands it prints, which name the newly built
-binary, and run it again. Any later binary is replaced whether sessions run or not.
+session or a shell runs. The script builds, then names each of them with its state, leaves the old
+binary in place and exits with a failure. End each with the commands it prints, which name the newly
+built binary, and run it again. Any later binary is replaced whether sessions run or not.
 
 ## Installing
 
@@ -197,7 +197,8 @@ An install made under the name `session-board` is carried over by `install`: it 
 the environment file with its settings and the state directory (one you put elsewhere stays where it
 is), and keeps copies of the old environment file and unit in
 `~/.claude/agent-board-before-<date and time>`. The old command, the old names of the settings and
-the old state path go on working for now. As before every `install`, end the running sessions first.
+the old state path go on working for now. As before every `install`, end the running sessions
+and shells first.
 
 ### The board service
 
@@ -1423,8 +1424,10 @@ Closing the terminal does not end the session. List the running sessions with:
 agent-board list
 ```
 
-It shows each session's name, where it runs (host or cage), its size, the desktop viewers (terminals)
-and browser viewers (Control views in a browser) showing it, and its directory. Join one from any terminal on the host:
+It shows each session's name, its kind (`claude` or `shell`), where it runs (host or cage), its size,
+the desktop viewers (terminals) and browser viewers (Control views in a browser) showing it, and its
+directory. A `shell` is a session host that runs a shell and was started without a launching
+terminal; nothing starts a shell yet. Join a session from any terminal on the host:
 
 ```sh
 agent-board attach api
@@ -1461,9 +1464,14 @@ first, so none is left behind; `podman` must be on `PATH` for that.
 `kill` returns when the sessions are gone. It prints one line per session ended and one line on
 standard error per session it could not end, and its status is 0 only when every session ended. An
 unknown name fails as in `attach`, and the other names are still ended. A session that is already
-ending is waited for. `--all` ends every running session at once, without asking, and with no
-running session it says so and succeeds. Names together with `--all`, or neither, are usage errors
-and nothing is ended.
+ending is waited for. `--all` ends every running session at once, Claude sessions and shells alike,
+without asking, and with no running session it says so and succeeds. Names together with `--all`, or
+neither, are usage errors and nothing is ended.
+
+A shell is ended as if its terminal had been closed: it is sent SIGHUP (and SIGCONT) instead of
+SIGTERM, which an interactive shell ignores, and is killed if it has not ended after the same 10
+seconds. A job the shell leaves running in the background is not ended with it. A shell also ends by
+itself when it has been unused for long (see [Where it runs](#where-it-runs)).
 
 The program is not asked about unsaved work. To end a session politely instead, attach to it and
 exit the program. `kill` needs neither the board server nor a terminal.
@@ -1474,9 +1482,9 @@ first tries the ordinary way, so a session that answers ends exactly as without 
 fails for one of those reasons does it end the session host itself: SIGTERM and SIGCONT, and SIGKILL
 if it still holds the session's name after 5 seconds. The program loses its terminal then and
 normally ends with it, but `kill` does not check that, and the container of a cage session may keep
-running. The only process it ever signals is the `agent-board launch` that holds the session's
-name in this runtime directory; if that name is held by anything else, it signals nothing and says
-what it found.
+running. The only process it ever signals is the `agent-board launch` or `agent-board launch-shell`
+that holds the session's name in this runtime directory; if that name is held by anything else, it
+signals nothing and says what it found.
 
 The Control view of the board page can end a controllable session the same way (see [The Control
 view](#the-control-view)).
@@ -1497,7 +1505,8 @@ session](#recording-a-session)).
 The commands run on the host only; inside a cage they refuse. The control sockets are in
 `$XDG_RUNTIME_DIR/agent-board/`, a directory private to the user that no cage can reach, so
 `$XDG_RUNTIME_DIR` must be set. If the launcher is killed outright, a guard process restores the
-terminal, but the session is lost.
+terminal, but the session is lost. The session host of a shell has no launching terminal and no such
+guard.
 
 A launcher given a `--name` that fails, or whose program ends before a board server joined the
 session, leaves `<name>.error` next to the control sockets, for the board's own use. A program ended
@@ -1510,15 +1519,17 @@ holds nothing that was typed or shown, and it stays until another shell of the n
 [`cleanup`](#cleaning-up) removes it. A record without an end belongs to a shell that still runs, or
 whose session host was killed.
 
-A shell that has been unused for 12 hours in one stretch is ended as if its terminal had been closed.
-It is in use while a viewer is attached or any other process of its terminal session is there: a job
-in the foreground, in the background, stopped or disowned. A command built into the shell, such as a
-waiting `read`, and a half-typed line do not count. Time in which the machine is suspended does not
-count either. A Claude session has no such limit and leaves no record.
+A shell that has been unused for 12 hours in one stretch is ended as if its terminal had been closed:
+SIGHUP (and SIGCONT), then SIGKILL if it has not ended after 10 seconds. The session host looks once a
+minute. It is in use while a viewer is attached or any other process of its terminal session is there:
+a job in the foreground, in the background, stopped or disowned. A command built into the shell, such
+as a waiting `read`, and a half-typed line do not count. Time in which the machine is suspended does
+not count either. A Claude session has no such limit and leaves no record.
 
 A terminal that joins later sees the session's current screen. This is polished for Claude Code's
 fullscreen renderer; with the classic renderer a terminal that joins later sees the visible screen
-only.
+only. A viewer that joins a shell also gets the newest rows above the screen, up to 2,000 of them; rows
+and screen together take at most 500,000 bytes, unless the screen alone takes more.
 
 ### Warnings
 
@@ -2427,6 +2438,8 @@ from the last change of its board file, not from the moment the session ended:
 Whatever the age asked for, nothing changed within the last 60 seconds goes, as it may be being
 written.
 
+The record of a shell that has ended goes by age too, counted from its last change.
+
 A dead session goes with its board, registration record, lifeline and images, so its ended tab
 disappears from the board. Leftovers of the same age go too: files and directories of the board that
 belong to nothing any more (the table below).
@@ -2470,6 +2483,9 @@ something is written there.
 | Paired devices        | `<private>/paired-devices.json`                                                                                          | One entry a device, until `devices revoke`.                                                                             | No.                                                  |
 | Owner's channel       | `<runtime>/owner-<port>.channel`                                                                                         | One a port; the next start replaces a left one.                                                                         | No.                                                  |
 | Recordings            | the directory given to `launch --record`                                                                                 | Nothing.                                                                                                                | No.                                                  |
+
+The record of a shell (`.record`) never holds a keystroke, anything the shell or its programs
+printed, or a title.
 
 The list of paired devices holds a digest of each device token, not the token. Pairing codes and
 terminal tickets are kept in memory only.

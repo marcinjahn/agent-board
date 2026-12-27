@@ -6,8 +6,8 @@ List the running sessions started with agent-board launch.
 
 Usage: agent-board list
 
-For each session: its name, where it runs (host or cage), its size, the
-terminals and browsers showing it, and its directory.
+For each session: its name, its kind (claude or shell), where it runs (host or
+cage), its size, the terminals and browsers showing it, and its directory.
 
 Options:
   -h, --help  Print this help

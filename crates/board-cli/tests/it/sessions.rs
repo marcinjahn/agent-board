@@ -96,6 +96,7 @@ impl Launched {
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct Row {
     name: String,
+    kind: String,
     location: String,
     size: String,
     viewers: String,
@@ -106,6 +107,7 @@ impl Row {
     fn running(name: &str, location: &str, size: Size, viewers: &str, directory: &str) -> Self {
         Self {
             name: name.to_owned(),
+            kind: "claude".to_owned(),
             location: location.to_owned(),
             size: format!("{}x{}", size.cols, size.rows),
             viewers: viewers.to_owned(),
@@ -117,6 +119,7 @@ impl Row {
     fn unavailable(name: &str, reason: &str) -> Self {
         Self {
             name: name.to_owned(),
+            kind: "-".to_owned(),
             location: "-".to_owned(),
             size: "-".to_owned(),
             viewers: "-".to_owned(),
@@ -132,8 +135,8 @@ fn rows(listing: &str) -> Vec<Row> {
     }
     let mut lines = listing.lines();
     let header = lines.next().expect("a header");
-    let [name, location, size, viewers, directory] =
-        ["NAME", "WHERE", "SIZE", "VIEWERS", "DIRECTORY"].map(|column| {
+    let [name, kind, location, size, viewers, directory] =
+        ["NAME", "KIND", "WHERE", "SIZE", "VIEWERS", "DIRECTORY"].map(|column| {
             header
                 .find(column)
                 .unwrap_or_else(|| panic!("no {column} column in {header:?}"))
@@ -142,7 +145,8 @@ fn rows(listing: &str) -> Vec<Row> {
         .map(|line| {
             let cell = |from: usize, to: usize| line[from..to].trim_end().to_owned();
             Row {
-                name: cell(name, location),
+                name: cell(name, kind),
+                kind: cell(kind, location),
                 location: cell(location, size),
                 size: cell(size, viewers),
                 viewers: cell(viewers, directory),

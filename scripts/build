@@ -76,7 +76,7 @@ require_no_sessions() {
     [[ $listing != "no controllable sessions are running" ]] || return 0
     printf -v command '%q' "$(readlink -f -- "$built")"
     printf '%s\n' "$listing" >&2
-    echo "scripts/build: sessions are still running, so $program was left as it is" >&2
+    echo "scripts/build: sessions or shells are still running, so $program was left as it is" >&2
     echo "End each with \`$command kill <name>\`; one that does not answer with \`$command kill --force <name>\`." >&2
     exit 1
 }

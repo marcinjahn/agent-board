@@ -20,7 +20,7 @@ fn state_in_the_refusal(sandbox: &Sandbox) -> String {
         .expect_err("a session runs")
         .to_string();
     refusal
-        .strip_prefix("sessions are still running, so nothing was changed:\n  api: ")
+        .strip_prefix("sessions or shells are still running, so nothing was changed:\n  api: ")
         .and_then(|rest| {
             rest.strip_suffix(
                 "\nEnd each with `agent-board kill <name>`; one that does not answer with \
@@ -31,14 +31,13 @@ fn state_in_the_refusal(sandbox: &Sandbox) -> String {
         .to_owned()
 }
 
-#[test]
-fn a_running_session_refuses() {
-    let sandbox = Sandbox::new();
-    let _session = FakeSessionHost::answering_listings(
-        &sandbox,
+/// A session host of `sandbox` that says it runs a `kind` in `/work/api`.
+fn running(sandbox: &Sandbox, kind: SessionKind) -> FakeSessionHost {
+    FakeSessionHost::answering_listings(
+        sandbox,
         SessionInfo {
             name: "api".to_owned(),
-            kind: SessionKind::Claude,
+            kind,
             location: SessionLocation::Host,
             directory: "/work/api".to_owned(),
             program_pid: 1,
@@ -48,9 +47,29 @@ fn a_running_session_refuses() {
             size_owner: None,
             takes_deliveries: false,
         },
-    );
+    )
+}
 
-    assert_eq!(state_in_the_refusal(&sandbox), "running in /work/api");
+#[test]
+fn a_running_session_refuses() {
+    let sandbox = Sandbox::new();
+    let _session = running(&sandbox, SessionKind::Claude);
+
+    assert_eq!(
+        state_in_the_refusal(&sandbox),
+        "Claude session running in /work/api"
+    );
+}
+
+#[test]
+fn a_running_shell_refuses_and_is_named_as_one() {
+    let sandbox = Sandbox::new();
+    let _shell = running(&sandbox, SessionKind::Shell);
+
+    assert_eq!(
+        state_in_the_refusal(&sandbox),
+        "shell running in /work/api"
+    );
 }
 
 #[test]

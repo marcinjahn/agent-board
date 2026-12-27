@@ -89,8 +89,8 @@ pub const LIST_TEMPLATE: &str = "{about}
 
 {usage-heading} {usage}
 
-For each session: its name, where it runs (host or cage), its size, the
-terminals and browsers showing it, and its directory.
+For each session: its name, its kind (claude or shell), where it runs (host or
+cage), its size, the terminals and browsers showing it, and its directory.
 
 {all-args}{after-help}";
 
@@ -156,12 +156,14 @@ pub const KILL_TEMPLATE: &str = "{about}
 
 Each session named ends for every terminal and viewer showing it, the one it
 was launched from included, and each gets its prompt back as when the program
-exits on its own. The program is asked to terminate first, and is killed if it
-has not ended after 10 seconds. For a cage session the container is removed.
+exits on its own. The program is asked to terminate first (a shell is hung up
+instead), and is killed if it has not ended after 10 seconds. For a cage
+session the container is removed.
 
 The program is not asked about unsaved work. To end one session politely
 instead, attach to it and exit the program: agent-board attach <NAME>.
---all ends every running session at once, without asking.
+--all ends every running session at once, Claude sessions and shells alike,
+without asking.
 
 Use --force when kill says that it could not reach a session or that the
 session has not ended. The way above is tried first. Only when it fails is the
@@ -190,7 +192,7 @@ pub const SESSION_NAME_HELP: &str = "The session's name, as agent-board list sho
 
 pub const KILL_NAMES_HELP: &str = "The sessions' names, as agent-board list shows them";
 
-pub const KILL_ALL_HELP: &str = "End every running session";
+pub const KILL_ALL_HELP: &str = "End every running session, shells too";
 
 pub const KILL_FORCE_HELP: &str = "Also end a session that cannot be reached or does not go";
 

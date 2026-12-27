@@ -8,7 +8,7 @@ use board_core::procfs;
 use board_session_host::client::{self, ClientError};
 use board_session_host::end::EndTimings;
 use board_session_host::list::{self, ListedState};
-use board_session_host::protocol::{self, Message, Role, SessionInfo};
+use board_session_host::protocol::{self, Message, Role, SessionInfo, SessionKind};
 use board_session_host::socket_dir::{SessionName, SocketDirectory};
 use tokio::task::JoinError;
 
@@ -25,8 +25,10 @@ pub struct SessionHostTimings {
     pub delivery: DeliveryTimings,
 }
 
-/// The session host whose program is `pid` or the nearest of its ancestors, if any. Every call
-/// asks the session hosts afresh; one that does not answer as a running session takes no part.
+/// The session host whose program is `pid` or the nearest of its ancestors, if any. Where that
+/// program is a shell there is none: what runs in a shell is not that session, nor part of a
+/// session the shell may itself run in. Every call asks the session hosts afresh; one that does not
+/// answer as a running session takes no part.
 pub(crate) async fn find(config: &Config, pid: u32) -> Result<Option<SessionInfo>, JoinError> {
     let Some(path) = config.control_sockets.clone() else {
         return Ok(None);
@@ -103,17 +105,18 @@ async fn running(dir: &SocketDirectory) -> Vec<SessionInfo> {
 }
 
 /// The session whose program is the nearest process of `ancestry`, a process followed by its
-/// ancestors.
+/// ancestors, unless that program is a shell.
 fn controlling<'a>(sessions: &'a [SessionInfo], ancestry: &[u32]) -> Option<&'a SessionInfo> {
     ancestry
         .iter()
         .find_map(|&pid| sessions.iter().find(|session| session.program_pid == pid))
+        .filter(|session| session.kind != SessionKind::Shell)
 }
 
 #[cfg(test)]
 mod tests {
     use board_session_host::Size;
-    use board_session_host::protocol::{SessionKind, SessionLocation};
+    use board_session_host::protocol::SessionLocation;
 
     use super::*;
 
@@ -129,6 +132,13 @@ mod tests {
             viewers: Vec::new(),
             size_owner: None,
             takes_deliveries: false,
+        }
+    }
+
+    fn shell(name: &str, program_pid: u32) -> SessionInfo {
+        SessionInfo {
+            kind: SessionKind::Shell,
+            ..session(name, program_pid)
         }
     }
 
@@ -162,5 +172,26 @@ mod tests {
         let sessions = [session("api", 300)];
         assert_eq!(name(controlling(&sessions, &[200, 150, 1])), None);
         assert_eq!(name(controlling(&[], &[200, 1])), None);
+    }
+
+    #[test]
+    fn a_process_in_a_shell_has_no_session_host() {
+        let sessions = [shell("shell", 150)];
+        assert_eq!(name(controlling(&sessions, &[200, 150, 1])), None);
+    }
+
+    #[test]
+    fn a_process_in_a_shell_inside_a_session_has_no_session_host() {
+        let sessions = [session("outer", 100), shell("inner", 150)];
+        assert_eq!(name(controlling(&sessions, &[200, 150, 100, 1])), None);
+    }
+
+    #[test]
+    fn a_session_inside_a_shell_controls_its_processes() {
+        let sessions = [shell("outer", 100), session("inner", 150)];
+        assert_eq!(
+            name(controlling(&sessions, &[200, 150, 100, 1])),
+            Some("inner")
+        );
     }
 }

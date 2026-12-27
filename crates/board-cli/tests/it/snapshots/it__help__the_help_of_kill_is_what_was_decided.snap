@@ -11,18 +11,20 @@ Arguments:
   [NAME]...  The sessions' names, as agent-board list shows them
 
 Options:
-      --all    End every running session
+      --all    End every running session, shells too
       --force  Also end a session that cannot be reached or does not go
   -h, --help   Print this help
 
 Each session named ends for every terminal and viewer showing it, the one it
 was launched from included, and each gets its prompt back as when the program
-exits on its own. The program is asked to terminate first, and is killed if it
-has not ended after 10 seconds. For a cage session the container is removed.
+exits on its own. The program is asked to terminate first (a shell is hung up
+instead), and is killed if it has not ended after 10 seconds. For a cage
+session the container is removed.
 
 The program is not asked about unsaved work. To end one session politely
 instead, attach to it and exit the program: agent-board attach <NAME>.
---all ends every running session at once, without asking.
+--all ends every running session at once, Claude sessions and shells alike,
+without asking.
 
 Use --force when kill says that it could not reach a session or that the
 session has not ended. The way above is tried first. Only when it fails is the

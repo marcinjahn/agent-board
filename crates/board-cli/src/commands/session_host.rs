@@ -517,11 +517,11 @@ fn listing(listed: &[Listed]) -> String {
     if listed.is_empty() {
         return NO_SESSIONS.to_owned();
     }
-    let header = ["NAME", "WHERE", "SIZE", "VIEWERS", "DIRECTORY"].map(str::to_owned);
-    let rows: Vec<[String; 5]> = std::iter::once(header)
+    let header = ["NAME", "KIND", "WHERE", "SIZE", "VIEWERS", "DIRECTORY"].map(str::to_owned);
+    let rows: Vec<[String; 6]> = std::iter::once(header)
         .chain(listed.iter().map(row))
         .collect();
-    let widths: [usize; 4] = std::array::from_fn(|column| {
+    let widths: [usize; 5] = std::array::from_fn(|column| {
         rows.iter()
             .map(|row| row[column].chars().count())
             .max()
@@ -534,7 +534,7 @@ fn listing(listed: &[Listed]) -> String {
                 .zip(widths)
                 .map(|(cell, width)| format!("{cell:<width$}"));
             padded
-                .chain(std::iter::once(row[4].clone()))
+                .chain(std::iter::once(row[5].clone()))
                 .collect::<Vec<_>>()
                 .join(COLUMN_GAP)
         })
@@ -543,11 +543,12 @@ fn listing(listed: &[Listed]) -> String {
 }
 
 /// The cells of one session; a session that cannot be described says why in the last one.
-fn row(listed: &Listed) -> [String; 5] {
+fn row(listed: &Listed) -> [String; 6] {
     let name = listed.name.to_string();
     match &listed.state {
         ListedState::Running(info) => [
             name,
+            info.kind.to_string(),
             info.location.to_string(),
             format!("{}x{}", info.size.cols, info.size.rows),
             viewers(info.viewers.iter().map(|viewer| viewer.kind)),
@@ -557,8 +558,9 @@ fn row(listed: &Listed) -> [String; 5] {
     }
 }
 
-fn unavailable(name: String, reason: String) -> [String; 5] {
-    [name, "-".to_owned(), "-".to_owned(), "-".to_owned(), reason]
+fn unavailable(name: String, reason: String) -> [String; 6] {
+    let [kind, location, size, viewers] = std::array::from_fn(|_| "-".to_owned());
+    [name, kind, location, size, viewers, reason]
 }
 
 /// `none`, or the number of desktop viewers and of browser viewers that there are.
@@ -667,12 +669,12 @@ mod tests {
         ];
 
         let expected = "\
-NAME   WHERE  SIZE    VIEWERS               DIRECTORY
-api    cage   113x53  1 desktop             /home/user/code/api
-docs   host   98x53   2 desktop, 1 browser  /home/user/code/docs
-old    -      -       -                     cannot be reached: started by an agent-board that speaks protocol version 0; this one speaks 1
-stuck  -      -       -                     not answering
-odd    -      -       -                     cannot be read: it closed without describing the session";
+NAME   KIND    WHERE  SIZE    VIEWERS               DIRECTORY
+api    claude  cage   113x53  1 desktop             /home/user/code/api
+docs   claude  host   98x53   2 desktop, 1 browser  /home/user/code/docs
+old    -       -      -       -                     cannot be reached: started by an agent-board that speaks protocol version 0; this one speaks 1
+stuck  -       -      -       -                     not answering
+odd    -       -      -       -                     cannot be read: it closed without describing the session";
         assert_eq!(listing(&listed), expected);
     }
 
@@ -686,7 +688,7 @@ odd    -      -       -                     cannot be read: it closed without de
         ));
 
         assert_eq!(
-            row[4],
+            row[5],
             "cannot be reached: started by an agent-board that speaks protocol versions 2, 3; \
              this one speaks 1"
         );

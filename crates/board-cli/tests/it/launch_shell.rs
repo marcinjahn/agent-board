@@ -9,6 +9,7 @@ use std::process::{Output, Stdio};
 use std::time::{Duration, Instant};
 
 use board_core::config::SESSION_KEY_VARIABLE;
+use board_core::procfs;
 use board_session_host::Size;
 use board_session_host::error_file::{self, Outcome};
 use board_session_host::protocol::{Role, SessionKind};
@@ -18,7 +19,8 @@ use rustix::process::{Pid, Signal, kill_process, test_kill_process};
 use tempfile::TempDir;
 
 use crate::pty::{
-    PATIENCE, Peer, Running, Sandbox, path_arg, report_dir, wait_for_line, wait_until,
+    PATIENCE, Peer, Running, Sandbox, Terminal, launch_args, path_arg, report_dir, wait_for_line,
+    wait_until,
 };
 
 const NAME: &str = "shell";
@@ -226,7 +228,36 @@ fn a_running_shell_is_listed() {
         .lines()
         .find(|line| line.split_whitespace().next() == Some(NAME))
         .expect("a row for the shell");
+    assert_eq!(row.split_whitespace().nth(1), Some("shell"), "{row}");
     assert!(row.contains("100x30"), "{row}");
+}
+
+/// That the session host `host` says it is `session_host_pids[0]`, and is the parent of the program
+/// of session `name`.
+#[track_caller]
+fn assert_program_is_a_direct_child(sandbox: &Sandbox, name: &str, host: &Running) {
+    let info = Peer::connect(sandbox, name, Role::Listing).info();
+    let host = u32::try_from(host.pid().as_raw_nonzero().get()).expect("a process id");
+    assert_eq!(info.session_host_pids.first(), Some(&host), "{name}");
+    assert_eq!(procfs::parent(info.program_pid), Some(host), "{name}");
+}
+
+#[test]
+fn the_program_of_either_kind_is_a_direct_child_of_its_session_host_in_the_process_tree() {
+    let sandbox = Sandbox::new();
+    sandbox.stand_in("claude", "#!/bin/sh\nprintf READY\nread -r line\n");
+    let terminal = Terminal::new(SIZE);
+    let mut launcher = sandbox.start(&terminal, launch_args("api", &[]));
+    terminal.wait_for(b"READY");
+    let mut shell = launch_shell(&sandbox, &[]);
+
+    assert_program_is_a_direct_child(&sandbox, "api", &launcher);
+    assert_program_is_a_direct_child(&sandbox, NAME, &shell.host);
+
+    terminal.write(b"\r");
+    assert_eq!(launcher.wait().code(), Some(0));
+    assert_succeeded(&run(&sandbox, &["kill", NAME]));
+    shell.host.wait();
 }
 
 #[test]

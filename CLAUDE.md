@@ -63,6 +63,20 @@ prefix is what lets agent-cage pass it into a cage, so do not rename it to anoth
   start note").
 - `board-session-host`: `ProgramSetup` in `host.rs` carries the arguments to the program, and
   whether the session takes `Deliver` messages.
+- `board-session-host`, shells: a session is of the kind `claude` or `shell` (`SessionKind`; a
+  session host that says none is a `claude`). Nothing that only a Claude session is takes a shell for
+  one: `board-server/src/session_hosts.rs` links no session to the nearest program when that is a
+  shell, and never goes on to an outer one. The hidden `launch-shell` starts a shell's session host
+  without a launching terminal, at 100x30; nothing starts one yet. The session host answers a primary
+  device attributes query (DA1) of a shell itself while no viewer is the one to answer. A snapshot of
+  a shell carries up to 2,000 rows above the screen, in at most 500,000 bytes unless the screen alone
+  takes more (`snapshot.rs`). `host/shell.rs` looks every minute whether the shell is in use (a
+  viewer, a foreground job or any other process of its terminal session; what cannot be told counts
+  as in use) and ends one unused for 12 hours with SIGHUP, then SIGKILL after 10 seconds. It keeps
+  `<name>.record` (`shell_record.rs`): who attached and left and how the shell ended, never anything
+  typed, shown or titled. Tests start a shell with `launch_stand_in` of
+  `crates/board-cli/tests/it/launch_shell.rs`, which runs `launch-shell` on a stand-in program with no
+  terminal.
 - `board-server`: `handlers/events.rs` takes an event, `activity.rs` keeps each session's
   activity in memory, `handlers/board.rs` puts `mirroredItems` and `excerpt` into the payload (not
   into the session route, so not into `agent-board show`), `github.rs` runs `gh`, and

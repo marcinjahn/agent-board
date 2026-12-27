@@ -143,6 +143,16 @@ pub enum SessionKind {
     Unknown,
 }
 
+impl fmt::Display for SessionKind {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str(match self {
+            Self::Claude => "claude",
+            Self::Shell => "shell",
+            Self::Unknown => "unknown",
+        })
+    }
+}
+
 /// What kind of viewer is attached to a session.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]

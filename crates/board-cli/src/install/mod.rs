@@ -763,7 +763,7 @@ mod tests {
         assert!(matches!(error, InstallError::Sessions(_)), "{error}");
         assert_eq!(
             error.to_string(),
-            "sessions are still running, so nothing was changed:\n  api: not answering\n\
+            "sessions or shells are still running, so nothing was changed:\n  api: not answering\n\
              End each with `agent-board kill <name>`; one that does not answer with \
              `agent-board kill --force <name>`."
         );

@@ -1,4 +1,5 @@
-//! The controllable sessions that still run, for changes that must not be made under one.
+//! The controllable sessions and shells that still run, for changes that must not be made under
+//! them.
 
 use std::fmt::Write as _;
 
@@ -6,7 +7,7 @@ use board_core::config::BOARD_NAME;
 use board_core::forwarding::OLD_BOARD_NAME;
 use board_session_host::client;
 use board_session_host::list::{self, ListError, Listed, ListedState};
-use board_session_host::protocol::SUPPORTED_VERSIONS;
+use board_session_host::protocol::{SUPPORTED_VERSIONS, SessionKind};
 use board_session_host::socket_dir::SocketDirectory;
 
 const HOW_TO_END: &str = "End each with `agent-board kill <name>`; one that does not answer with \
@@ -18,7 +19,7 @@ pub enum SessionsNotEnded {
     #[error("cannot tell whether sessions are running, so nothing was changed: {0}")]
     Unknown(#[from] ListError),
     #[error(
-        "sessions are still running, so nothing was changed:{}\n{HOW_TO_END}",
+        "sessions or shells are still running, so nothing was changed:{}\n{HOW_TO_END}",
         lines(.0)
     )]
     Running(Vec<Listed>),
@@ -86,7 +87,14 @@ fn lines(listed: &[Listed]) -> String {
     let mut lines = String::new();
     for session in listed {
         let state = match &session.state {
-            ListedState::Running(info) => format!("running in {}", info.directory),
+            ListedState::Running(info) => {
+                let what = match info.kind {
+                    SessionKind::Claude => "Claude session",
+                    SessionKind::Shell => "shell",
+                    SessionKind::Unknown => "session of an unknown kind",
+                };
+                format!("{what} running in {}", info.directory)
+            }
             state => unavailable_reason(state).unwrap_or_default(),
         };
         let _ = write!(lines, "\n  {}: {state}", session.name);
