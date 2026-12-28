@@ -28,6 +28,7 @@ mod pull_request_refresh;
 mod push;
 mod python;
 mod refused_names;
+mod repository_reads;
 mod routes;
 mod session_hosts;
 mod session_keys;
