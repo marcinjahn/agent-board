@@ -3127,6 +3127,10 @@ dialogs and the answers they got, the tool and description of a permission promp
 its last message. The texts among these are yours or Claude's, and can mention anything the session
 works on, quoting files and command output included.
 
+Of a session that works on an initiative they can also see the calls of each task's agents, with
+their descriptions, the paths of the edited files and the command text. With
+`AGENT_BOARD_TASK_ACTIVITY=off` the paths and the command text are left out.
+
 That comes from session events (see [What a launched session
 reports](#what-a-launched-session-reports)), posted to `POST /api/sessions/<sid>/events`. An event
 holds only the session's name, the hook event's name and time and, where they apply:

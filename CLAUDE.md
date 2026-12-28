@@ -99,9 +99,9 @@ hook's input. Of each tool call that includes the jj workspaces it names, the pa
 or writes, and a command's text as one line of at most 500 characters; it includes no content of a
 file, no text of a plan, and of a command's output only the address of a pull request and the mark
 that a jj workspace was entered. The session's timeline file in the private directory holds each
-call's tool, description, times and marks, a line for each agent with its task and the agent that
-launched it, and with them the paths and the command text, which are shown on a task's sheet;
-neither the paths nor the command text is in a log or a notification. With
+call's tool, description, times and marks, a line for each agent with the jj workspaces it used and
+the agent that launched it, and with them the paths and the command text, which are shown on a
+task's sheet; neither the paths nor the command text is in a log or a notification. With
 `AGENT_BOARD_TASK_ACTIVITY=off` the hook sends the same, the server drops the paths and the command
 text on arrival, and no timeline file is kept. Beyond the timeline file, only the address of a pull
 request is stored in a board file and no text is logged; the server holds the rest in memory at most.
