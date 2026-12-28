@@ -238,9 +238,8 @@ async function timePresses(tab, address) {
       ),
     );
 
-  // The page asks for the plan when its section is first unfolded, which is not what is timed.
+  // The section starts unfolded, and is folded once the plan is there, so that opening it is timed.
   await tab.goto(`${address}#${MEASURED}/initiative`);
-  await section.tap();
   await group.waitFor();
   await section.tap();
   await tab.waitForTimeout(SETTLE_MS);

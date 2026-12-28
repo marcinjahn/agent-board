@@ -1041,7 +1041,9 @@ under another id), it runs the command again.
 
 #### What the section shows
 
-It is the session's place Initiative, beside Items, and is folded at first.
+It is the session's place Initiative, beside Items. On a phone or tablet, and in a window of 700 px
+or less, it is unfolded at first, elsewhere folded. Once you fold or unfold it yourself, the browser
+remembers that, and it applies at every window size.
 Its header has the title "Initiative" and, in the line under it, the initiative's name, which is cut
 where it does not fit, how many phases are done and a meter. Below the header stands the first phase
 in progress with its title, its task count and what it is doing, then when its files last changed,

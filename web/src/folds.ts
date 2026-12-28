@@ -93,7 +93,13 @@ export function changeFold(
     put(
       Remembered.folds,
       view.name,
-      Views.toggled(memoryOf(view), frame.scope, key, !!row.defaultOpen),
+      Views.toggled(
+        memoryOf(view),
+        frame.scope,
+        key,
+        !!row.defaultOpen,
+        "keepsChoice" in row && row.keepsChoice === true,
+      ),
     );
     storeFolds(view, frame.scope);
   }

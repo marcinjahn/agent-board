@@ -125,6 +125,8 @@ export type HeadRow = {
   foldable: boolean;
   open: boolean;
   defaultOpen: boolean;
+  /** A choice is remembered also where it is the default, which can change. */
+  keepsChoice: boolean;
   title: string;
   kind: string | null;
   count: number | string | null;
@@ -139,7 +141,8 @@ export type Frame<Row extends ViewRow = ViewRow> = {
   rows: [HeadRow, ...(Row | EmptyRow)[]];
 };
 
-/* The folds chosen against their default, by key. */
+/* Whether each fold the user chose is open, by key. One set back to its default is left out, unless
+   that default can change. */
 export type ChosenFolds = Record<string, boolean>;
 
 export type FoldMemory = [scope: string, chosen: ChosenFolds][];
@@ -149,6 +152,9 @@ export type Shown<Detail = unknown> = {
   detail: Detail | null;
   memory: FoldMemory;
   terms: string[];
+  /** Of a view that is a place of its own: whether it starts open there now. It wins over the
+      module's `startsFolded`. */
+  startsOpen?: boolean;
 };
 
 /* A newer server may name views that this page does not know. */
@@ -244,11 +250,13 @@ function itemKinds(views: ViewModule[]): string[] {
 }
 
 /* A row of a view's model holds exactly what is drawn of it, so the mark is made of all of it but
-   the mark itself and `defaultOpen`, which only says what folding the row is remembered as. */
+   the mark itself, `defaultOpen` and `keepsChoice`, which only say what folding the row is
+   remembered as. */
 function rowMark(row: object): string {
-  var drawn: Partial<ViewRow> = Object.assign({}, row);
+  var drawn: Partial<HeadRow> = Object.assign({}, row);
   delete drawn.rowMark;
   delete drawn.defaultOpen;
+  delete drawn.keepsChoice;
   return JSON.stringify(drawn);
 }
 
@@ -262,7 +270,8 @@ function marked<Row extends object>(
 /* A view in its frame: its `rows` from top to bottom, the head first, and the `scope` its folds
    are remembered under. Null where the view is not drawn: it does not know what the session holds,
    or a search finds nothing in it. `shown` has the `session` with its items, the `detail` held (or
-   null), the view's `memory` of folds and the `terms` of the search. */
+   null), the view's `memory` of folds, the `terms` of the search and, for a view that is a place of
+   its own, whether it `startsOpen`. */
 function framed<Summary, Detail, Row extends ViewRow>(
   view: ViewModule<Summary, Detail, Row>,
   shown: Shown<Detail>,
@@ -273,7 +282,7 @@ function framed<Summary, Detail, Row extends ViewRow>(
   if (summary === null) return null;
   var scope = view.foldScope ? view.foldScope(summary) : shown.session.id;
   var unfolded = searching ? ALL_OPEN : folds(chosenFolds(shown.memory, scope));
-  var defaultOpen = !view.startsFolded;
+  var defaultOpen = shown.startsOpen ?? !view.startsFolded;
   var open = unfolded.open(FRAME_KEYS.head, defaultOpen);
   var model = view.model(summary, shown.detail, unfolded);
   var notes = (model.notes || []).map(noteOf);
@@ -292,6 +301,7 @@ function framed<Summary, Detail, Row extends ViewRow>(
     foldable: true,
     open: open,
     defaultOpen: defaultOpen,
+    keepsChoice: shown.startsOpen !== undefined,
     title: model.title,
     kind: model.kind || null,
     count: model.count,
@@ -325,7 +335,7 @@ function hasTone(note: ShownNote): boolean {
   return note.tone !== null;
 }
 
-/* What was chosen against the default, else the default. */
+/* What was chosen, else the default. */
 function folds(chosen: ChosenFolds): Folds {
   return {
     open: function (key, byDefault) {
@@ -379,16 +389,17 @@ function chosenFolds(memory: FoldMemory, scope: string): ChosenFolds {
 }
 
 /* The memory after the user folded or unfolded `fold`: only what differs from the default is
-   kept, for the scopes used last. */
+   kept, or any choice where `keepsChoice`, for the scopes used last. */
 function toggled(
   memory: FoldMemory,
   scope: string,
   fold: string,
   defaultOpen: boolean,
+  keepsChoice = false,
 ): FoldMemory {
   var chosen = Object.assign({}, chosenFolds(memory, scope));
   var open = !folds(chosen).open(fold, defaultOpen);
-  if (open === defaultOpen) delete chosen[fold];
+  if (open === defaultOpen && !keepsChoice) delete chosen[fold];
   else chosen[fold] = open;
   var others = memory.filter(function (entry) {
     return entry[0] !== scope;

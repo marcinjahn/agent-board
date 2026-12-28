@@ -39,9 +39,14 @@ const completedGroup = (page: Page) =>
 
 const foldOf = (row: Locator) => row.locator("button.fold");
 
-async function openSection(page: Page, sid: string): Promise<void> {
+/** Goes to the plan, which a phone shows unfolded and a desk as its header alone. */
+async function openSection(
+  page: Page,
+  sid: string,
+  isMobile: boolean,
+): Promise<void> {
   await page.goto(`/#${sid}/initiative`);
-  await section(page).locator(".view-fold").click();
+  if (!isMobile) await section(page).locator(".view-fold").click();
   await expect(rowOf(page, "Phase \\d+").first()).toBeVisible();
 }
 
@@ -112,6 +117,7 @@ test("rows say when a step started, or when it finished and how long it ran", as
   page,
   sessions,
   board,
+  isMobile,
 }) => {
   const split = {
     title: "Loan history",
@@ -155,7 +161,7 @@ test("rows say when a step started, or when it finished and how long it ran", as
   };
   const { sid } = await sessions.add({ initiative: plan });
   await page.clock.install();
-  await openSection(page, sid);
+  await openSection(page, sid, isMobile);
   await expect(completedRow(page).locator(".number")).toHaveText("1");
   await completedGroup(page).click();
 
@@ -264,7 +270,7 @@ test("a description is in the page only while its row is open, and stays open ov
       ],
     },
   });
-  await openSection(page, sid);
+  await openSection(page, sid, isMobile);
   const phase = rowOf(page, "Phase 1");
   const task = rowOf(page, "Task 1");
   const described = section(page).getByText(/due date|named card-index/);
@@ -300,7 +306,7 @@ test("a description is in the page only while its row is open, and stays open ov
   await foldOf(phase).click();
   await expect(described).toHaveCount(0);
 
-  /* What a browser may already hold: the plan's name, and each fold chosen against its default. */
+  /* What a browser may already hold: the plan's name, and each fold the user chose. */
   await page.evaluate(
     (name) =>
       localStorage.setItem(
@@ -395,12 +401,15 @@ const CHANGES = [
 for (const anchoring of [true, false])
   test(`rows stay in place while a description is opened and closed and while the phase being read changes, ${
     anchoring ? "with" : "without"
-  } the browser's scroll anchoring`, async ({ page, board, sessions }, {
-    project,
-  }) => {
+  } the browser's scroll anchoring`, async ({
+    page,
+    board,
+    sessions,
+    isMobile,
+  }, { project }) => {
     const { sid } = await sessions.add({ initiative: longPlan() });
     await page.clock.install();
-    await openSection(page, sid);
+    await openSection(page, sid, isMobile);
     if (!anchoring)
       await page.addStyleTag({ content: "* { overflow-anchor: none }" });
     const scroller = listsScroller(page, project.name);

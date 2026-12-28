@@ -309,6 +309,9 @@ test("the row being read stays in place while a motion runs, and nothing moves w
   const lastPhase = initiative
     .getByRole("listitem")
     .filter({ has: page.locator(".step-number", { hasText: /^Phase 40$/ }) });
+  /* A phone shows the plan unfolded. */
+  if (project.name === "phone") await header.click();
+  await expect(header).toHaveAttribute("aria-expanded", "false");
   await pressedStays(header, header);
   await pressedStays(group, lastPhase);
   await pressedStays(group, lastPhase);

@@ -111,6 +111,7 @@ only a summary there. `initiative` puts it in the session's `initiative` field.
 What is larger is the detail. The module says where it is (`detail.url`) and which one the summary
 speaks of (`detail.stamp`). The reply must be a JSON object with a text `stamp`. The page asks for it
 only while the view is unfolded, the page is visible and nothing is searched, one request at a time.
+Where one pane is in sight, it asks for the initiative's only while the place Initiative is that pane.
 It asks again when the summary's stamp changes, and after a failed request with the next poll. So a
 stamp has to change exactly when the content of the detail does.
 
@@ -272,7 +273,7 @@ to keep a trial off the board of the session you are in.
 | `folds`                         | no     | The `localStorage` key under which the page remembers what was folded, such as `agent-board.reviews-folds`. Without it the choice lasts until the page is loaded again.                                        |
 | `foldScope(summary)`            | no     | What the folds are remembered for. Without it, the session's id. The last 50 scopes are kept.                                                                                                                  |
 | `itemKind`                      | no     | The `kind` of the items that are the view's rows, the same word as `item_kind` in `views.rs`. The page's own lists leave these items out. Needed when a row has an `itemId`.                                   |
-| `startsFolded`                  | no     | `true` for a view that is one line until the user unfolds it.                                                                                                                                                  |
+| `startsFolded`                  | no     | `true` for a view that is one line until the user unfolds it. The page opens the initiative unfolded all the same where one pane is in sight.                                                                  |
 | `detail.url(session)`           | no     | With `detail`: the path of the detail below `api/`.                                                                                                                                                            |
 | `detail.stamp(summary)`         | no     | With `detail`: the stamp of the detail that the summary speaks of.                                                                                                                                             |
 
@@ -344,7 +345,9 @@ The frame is `framed()` in `web/src/views.ts` with `web/src/view-frames.ts`, dra
   meter of the progress, and of that line only the name is cut where it does not fit. The notes
   stand below,
 - the sentence `model.empty` (`empty`) when there is no row and no note with a tone,
-- the folds and their memory, which a search opens without changing,
+- the folds and their memory, which a search opens without changing. A fold set back to its default is
+  forgotten, except that of the initiative's head, whose default depends on the arrangement of the
+  page: there the user's choice is kept whichever it is,
 - the hiding of rows that do not match a search,
 - the loading of the detail,
 - the label in the header,
@@ -515,7 +518,9 @@ again when only an answer of GitHub or the state of the session has changed what
 How it uses the contract:
 
 - `startsFolded` is true: the view is its head, with the initiative's name and its count of phases,
-  and, as notes, the phase in progress with its sentence and the time its files last changed.
+  and, as notes, the phase in progress with its sentence and the time its files last changed. Where
+  one pane is in sight (the arrangement `phone`), `view-frames.ts` has it start unfolded instead. The
+  user's own choice wins in every arrangement.
 - `kind` is "Initiative", so that is the heading, with the slug (the `title`) under it. `count` says
   "2 of 11 phases done", and `progress` holds the same two numbers. Both are left out where the files
   could not be read and nothing is known of the phases.

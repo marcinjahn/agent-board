@@ -9,6 +9,7 @@ import * as DrawingStore from "./stores/drawing.ts";
 import { drop, put } from "./stores/keyed.ts";
 import * as SelectionStore from "./stores/selection.ts";
 import {
+  awaitsReader,
   framedView,
   termsFor,
   viewKey,
@@ -26,10 +27,10 @@ function detailStamp(sid: string, view: ViewModule): string | null {
   return summary === null ? null : view.detail.stamp(summary);
 }
 
-/* Whether the view is unfolded, by the user and not by a search, and the detail held is not the one
-   the board speaks of. */
+/* Whether the view is unfolded for the reader and not by a search, and the detail held is not the
+   one the board speaks of. */
 function lacksDetail(session: ListedSession, view: ViewModule): boolean {
-  if (termsFor(view).length) return false;
+  if (termsFor(view).length || awaitsReader(view)) return false;
   const key = viewKey(session.id, view);
   const stamp = detailStamp(session.id, view);
   if (stamp === null || BoardStore.detailsFailed.value[key]) return false;

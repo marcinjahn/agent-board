@@ -202,7 +202,8 @@ test("sections, groups and rows each have a look of their own", async ({
   await oneLine.getByRole("button", { name: "Details of Fines" }).click();
   await expect(oneLine.locator(".row-detail")).toBeHidden();
   await openPlace(page, "initiative");
-  await initiative.locator(".view-fold").click();
+  /* A phone shows the plan unfolded. */
+  if (project.name === "desk") await initiative.locator(".view-fold").click();
   await initiative.getByRole("button", { name: /^Completed phases/ }).click();
   const completed = initiative.locator("li.past ~ li");
   await expect(completed).toHaveCount(1);

@@ -74,7 +74,11 @@ test("a module without a required member is refused, naming the member", () => {
     const module: Partial<ViewModule> = view(`lacks-${member}`);
     delete module[member];
 
-    assert.throws(() => register(malformed(module)), new RegExp(`'${member}'`), member);
+    assert.throws(
+      () => register(malformed(module)),
+      new RegExp(`'${member}'`),
+      member,
+    );
     assert.ok(!registered().includes(malformed(module)), member);
   }
   assert.throws(() => register(view("")), /'name'/);
@@ -161,6 +165,17 @@ test("only what differs from the default is remembered", () => {
   assert.deepStrictEqual(toggled(folded, "scope", "phase/1", true), []);
 });
 
+test("a fold that keeps its choice is remembered open and closed, whatever its default", () => {
+  for (const byDefault of [true, false]) {
+    const once = toggled([], "scope", "section", byDefault, true);
+    const twice = toggled(once, "scope", "section", byDefault, true);
+
+    assert.deepStrictEqual(chosenFolds(once, "scope"), { section: !byDefault });
+    assert.deepStrictEqual(chosenFolds(twice, "scope"), { section: byDefault });
+    assert.deepStrictEqual(readFolds(foldsText(twice)), twice);
+  }
+});
+
 test("the 50 scopes used last are remembered", () => {
   let memory: FoldMemory = [];
   for (let n = 1; n <= 50; n++) {
@@ -221,7 +236,8 @@ const listing = view("listing", {
         : [],
     };
   },
-  search: (row: ViewRow & { word?: string }, terms) => terms.every((term) => (row.word || "").includes(term)),
+  search: (row: ViewRow & { word?: string }, terms) =>
+    terms.every((term) => (row.word || "").includes(term)),
 });
 
 function frameOf(
@@ -251,25 +267,43 @@ test("a view's head is the first row of its frame", () => {
 
 test("a view's head has a kind and a progress only where the model gives them", () => {
   const headOf = (more: Partial<ViewModel>) =>
-    frameOf({ ...listing, model: (...args) => ({ ...listing.model(...args), ...more }) })!.rows[0];
+    frameOf({
+      ...listing,
+      model: (...args) => ({ ...listing.model(...args), ...more }),
+    })!.rows[0];
 
   const neither = headOf({ count: "1 of 2 read" });
   assert.strictEqual(neither.kind, null);
   assert.strictEqual(neither.progress, null);
-  const both = headOf({ kind: "Reading list", progress: { done: 1, total: 2 } });
+  const both = headOf({
+    kind: "Reading list",
+    progress: { done: 1, total: 2 },
+  });
   assert.strictEqual(both.kind, "Reading list");
   assert.deepStrictEqual(both.progress, { done: 1, total: 2 });
   assert.notStrictEqual(both.rowMark, headOf({ kind: "Reading list" }).rowMark);
-  assert.strictEqual(headOf({ progress: { done: 0, total: 0 } }).progress, null);
+  assert.strictEqual(
+    headOf({ progress: { done: 0, total: 0 } }).progress,
+    null,
+  );
 });
 
 test("a view can be searched while it has rows, folded or not", () => {
   const session: Words = { id: "sid", words: ["one"] };
 
-  assert.strictEqual(canBeSearched({ ...listing, startsFolded: true }, session, null), true);
-  assert.strictEqual(canBeSearched(listing, { ...session, words: [] } as Words, null), false);
+  assert.strictEqual(
+    canBeSearched({ ...listing, startsFolded: true }, session, null),
+    true,
+  );
+  assert.strictEqual(
+    canBeSearched(listing, { ...session, words: [] } as Words, null),
+    false,
+  );
   assert.strictEqual(canBeSearched(listing, { id: "sid" }, null), false);
-  assert.strictEqual(canBeSearched({ ...listing, search: undefined }, session, null), false);
+  assert.strictEqual(
+    canBeSearched({ ...listing, search: undefined }, session, null),
+    false,
+  );
 });
 
 test("a view that does not know what the session holds has no frame", () => {
@@ -285,6 +319,28 @@ test("a view that starts folded shows its head alone until it is opened", () => 
     "section",
     "group",
   ]);
+});
+
+test("a view that is a place of its own starts as it is told, and the user's choice wins", () => {
+  const folded = { ...listing, startsFolded: true };
+  const headOf = (more: Partial<Shown>) => frameOf(folded, more)!.rows[0];
+
+  assert.strictEqual(headOf({ startsOpen: true }).open, true);
+  assert.strictEqual(headOf({ startsOpen: false }).open, false);
+  for (const startsOpen of [true, false])
+    for (const section of [true, false]) {
+      const memory: FoldMemory = [["sid", { section }]];
+      assert.strictEqual(headOf({ startsOpen, memory }).open, section);
+    }
+});
+
+test("only the head of a view that is a place of its own keeps every choice", () => {
+  const plain = frameOf(listing)!.rows[0];
+  const place = frameOf(listing, { startsOpen: true })!.rows[0];
+
+  assert.strictEqual(plain.keepsChoice, false);
+  assert.strictEqual(place.keepsChoice, true);
+  assert.strictEqual(place.rowMark, plain.rowMark);
 });
 
 test("folds are remembered under the view's scope, else the session", () => {

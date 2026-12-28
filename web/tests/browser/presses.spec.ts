@@ -46,12 +46,11 @@ test("every press is drawn while the server does not answer", async ({
   await expect(itemsHead.locator(".count")).toHaveText("2");
   await expect(page).toHaveTitle(`(2) ${title} - agent-board`);
 
-  /* The page asks for the plan when its section is first unfolded, and keeps it. */
+  /* The page asks for the plan at its place, and keeps it. */
   const initiative = page.locator('[data-view="initiative"]');
   const fold = initiative.locator(".view-fold");
   const group = initiative.getByRole("button", { name: /^Completed phases/ });
   await openPlace(page, "initiative");
-  await fold.click();
   await expect(group).toBeVisible();
   await fold.click();
   await expect(group).toBeHidden();
