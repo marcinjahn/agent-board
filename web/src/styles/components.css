@@ -1606,7 +1606,8 @@
     cursor: pointer;
   }
 
-  /* Of joined buttons only the outer corners are rounded, and none of what lies against an edge. */
+  /* Joined buttons get only their outer corners rounded, below; the directory browser's path rows
+     get none. */
   :where(.btn:not(.places > .btn, .key-row > .btn, .path)) {
     border-radius: var(--r-s);
   }

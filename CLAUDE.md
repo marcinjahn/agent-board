@@ -414,7 +414,8 @@ and builds the page in `rust` too.
 throwaway board of made-up sessions. It runs a built board (`target/debug/agent-board` unless
 `--binary` names another) and takes Playwright and its browser from `web/` (`npm ci --ignore-scripts`
 and `npx playwright install --only-shell chromium` there). `--help` lists the options; `--serve` only
-keeps such a board running and needs no Playwright.
+keeps such a board running and needs no Playwright. Its scenes are taken in the arrangements
+`phone` and `desk`, the rails, a starting session and a session without a terminal among them.
 
 `node scripts/press-speed.mjs`, not part of CI either and with the same needs, measures how soon the
 page shows a press: on a phone's size with a slowed processor and a delayed network, from the
@@ -464,7 +465,7 @@ else.
   | `drawing.ts`       | what was drawn last, which only the page's own drawing reads                    |
   | `ending.ts`        | ending a session: the confirmation, requests and each session's last failure    |
   | `images.ts`        | the images given to the shown session that are not in its prompt yet            |
-  | `layout.ts`        | arrangement, keyboard, column handles, the open menu, settings and shortcuts    |
+  | `layout.ts`        | arrangement, keyboard, panes, handles, the open menu, settings and shortcuts    |
   | `notifications.ts` | the notification switches and the subscription to push notifications            |
   | `remembered.ts`    | what the browser remembers from one visit to the next, and its storage          |
   | `rows.ts`          | what the user has begun, changed, copied or folded in the rows                  |
@@ -489,7 +490,9 @@ else.
   (`phone-bar.tsx`), its bar of places (`places-bar.tsx`), the foot of its sessions list, the session
   menu (`session-menu.tsx` with `end-control.tsx`: a panel in the session's header, a sheet on a
   phone), the sheet of keyboard shortcuts, the sessions column (the start button, `start-button.tsx`; the settings button,
-  `settings-button.tsx`; the list, `sessions-list.tsx`; the warnings, `board-warnings.tsx`), the
+  `settings-button.tsx`; the list, `sessions-list.tsx`; the warnings, `board-warnings.tsx`; side by
+  side also the button that closes the column, and in its place when closed the sessions rail,
+  `sessions-rail.tsx`, with the warnings folded at the head of `#main-scroll`), the
   board's settings (`board-settings.tsx`, with `appearance-settings.tsx`,
   `notifications-control.tsx` and `this-board.tsx`, which has the addresses, the panel of
   `open-on-phone.tsx` and the way to the shortcuts) in a sheet (`sheet.tsx`, which knows nothing of
@@ -506,7 +509,7 @@ else.
   `index.html` writes). Beside them, `web/src/frame.ts` alone writes the
   attributes, classes and style properties of `.wrap` and says how the page is drawn,
   `web/src/layout.ts` chooses the arrangement, the parts around the terminal and the
-  column widths, `web/src/addresses.ts` reads the board's addresses, `web/src/clipboard.ts` copies
+  column widths and remembers which panes are closed, `web/src/addresses.ts` reads the board's addresses, `web/src/clipboard.ts` copies
   (`copyText()`) and `web/src/css-values.ts` reads the style sheets' values.
 - Every element of the page has one owner, the component that renders it. A module outside
   `components/` looks such an element up only to read, focus or move it, or to set what no component
@@ -517,15 +520,16 @@ else.
   TypeScript only and that nothing is put on `window` or `globalThis`.
 - The page is drawn in two ways:
   - A redraw is drawn before the call returns, from values passed as props: `redraw()` of `redraw.ts`
-    reads one snapshot from the stores and draws the frame, the sessions list, the top bar, the bar
-    of places, the rail, the Overview, the Control view and the Control bar through `page.tsx`, which also
+    reads one snapshot from the stores and draws the frame, the sessions list or its rail, the top
+    bar, the bar of places, the Overview, the Control view, the Control bar and the rail of a closed
+    terminal through `page.tsx`, which also
     draws a single change (such as `setNote()`). These components do not subscribe to signals: a
     redraw waits while the user types or holds the mouse on a control, or the page is hidden
     (`requestRedraw()`). So one of them reads no `signal.value` while rendering.
-  - The board's settings and their parts, the warnings, the notifications control among them, the
-    panel with the page's address for a phone and the start form, which stand outside the lists,
-    subscribe to the signals they read and redraw themselves. So does the session menu, which
-    follows `LayoutStore.menuOpen`.
+  - The parts of the board's settings (the appearance, the notifications control and this board's
+    addresses, with the panel that brings one to a phone), the warnings and the start form stand
+    outside the lists, subscribe to the signals they read and redraw themselves. So does the session
+    menu, which follows `LayoutStore.menuOpen`.
 
   A redraw renders the page once. `drawAll()` of `redraw.ts` gathers all snapshots within
   `drawTogether()` of `page.tsx`, which renders when it ends; what is gathered there neither measures
@@ -578,7 +582,7 @@ else.
   the shortcuts are open no other key is taken. `n` starts a session or moves the focus into an open
   form, `?` opens the shortcuts (not on a phone), and `1`, `2` and `3` go to the places Items,
   Initiative and Control, where the session has them; beside the Overview `3` moves the focus to the
-  terminal.
+  terminal. Side by side, `[` closes and opens the sessions and `]` the Control view.
   `web/src/pane-scroll.ts` scrolls `#page-pane` where the browser does not: by the scroll keys while
   nothing has the focus or a button of the phone's bars or of the list's foot has it (Space and Enter
   press that button), also by Ctrl+Home, Ctrl+End and Meta with the up and down arrows, and by the
@@ -620,7 +624,8 @@ else.
   reacts to a terminal frame goes through it.
 - `terminal-size.ts` holds the page's side of the terminal size: the arithmetic that turns the
   room the terminal has into a size (`room()` from the page's measures, `fit()` from the room; the
-  room has no minimum height in pixels, only the 5-row and 60-column floors of `fit()`;
+  room has no minimum height in pixels, only the floors of `fit()`: 5 rows, and 60 columns unless
+  the caller asks for more, as `terminal-room.ts` does side by side, for 80 (`leastColumns()`);
   `leastHeight()` is the height on screen of those fewest rows), and the
   rules of when the page takes the size and gives it up, with their timings. It decides nothing about
   other pages: it says what it wants (`wantSize`) and believes the latest `sizeFact`. Until the first
@@ -629,10 +634,13 @@ else.
   handle (one drag, one run of its key presses or one reset) asks for no size while it lasts and for
   at most one at its end (`adjustmentStarted()`, `adjustmentEnded()`, `adjustmentCut()`).
 - `page-layout.ts` holds the page's layout rules: how the window is
-  arranged (`arrangement()`: `desk`, `narrow` or `phone`) and the width from which it is `desk`, the choice of what to show for a session, which parts of the page
+  arranged (`arrangement()`: `desk`, the side-by-side layout, from 900 px of width, by touch as
+  with a mouse, and `phone` below), which panes are shown and which are rails (`views()`), whether
+  the window has room for all three (`allPanesFit()`), what a press that closes or opens a pane
+  leaves closed (`paneChange()`, read back by `readClosed()`), which parts of the page
   surround the terminal (`controlParts()`: header, bar, terminal frame, key row, message box, by
   pointer, arrangement and view; its `form` field says whether the start form opens over the page, as
-  it does under the bar and beside a terminal, or is a part of it), when a phone's keyboard leaves room only for the part being typed in (`squeezed()`, under
+  it does under the bar and beside a terminal, or is a part of it), when an on-screen keyboard leaves room only for the part being typed in (`squeezed()`, under
   `SQUEEZED_HEIGHT`) or too little for the bar (`lowWithKeyboard()`), where the terminal stands (`terminalPlace()`, the measures `terminalRoom()`
   gives to `terminal-size.ts`; the compact view is measured by its own box and never by
   `visualViewport.offsetTop`, which Safari on iOS has already taken off every box), how high the
@@ -647,14 +655,15 @@ else.
   recognition of the `` Alt+` `` chord, the status line's greatest height (`statusRoom()`, applied by
   `fitImageStatus()`) and what counts as a short upright screen (`shortUpright()`, the class
   `short-upright` on `.wrap`). The layout's CSS is
-  keyed on attributes of `.wrap`, which only `frame.ts` writes, first of all `data-arrangement` and `data-view`
-  (`both`, `overview` or `control`). The selected place of the session (`items`, `initiative` or
+  keyed on attributes of `.wrap`, which only `frame.ts` writes, first of all `data-arrangement`, `data-view`
+  (`both`, `overview` or `control`) and `data-rails` (the panes closed to a rail, `sessions` and
+  `control`, set apart by a space; absent with none). The selected place of the session (`items`, `initiative` or
   `control`) is `place` of `stores/selection.ts`; `rules/places.ts` says which places a session has
   and which view shows each (`viewOf()`). What scrolls depends on the arrangement: in `desk` the
-  sessions list, `#main-scroll` and `#control` each by themselves, in `phone` the pane
-  `#page-pane`, and in `narrow` the document. In `desk` and `phone` the document does not scroll.
+  sessions list or rail, `#main-scroll` and `#control` each by themselves, in `phone` the pane
+  `#page-pane`. The document does not scroll.
   `scrollerOf()` of `place.ts` is the only code that names what scrolls a view: take
-  `overviewScroller()` and `areaSeen()` (that element's box, or the window in `narrow`), never the
+  `overviewScroller()` and `areaSeen()` (that element's box), never the
   window's scroll. `#page-pane` stands around the sessions column, the handle and the workspace and
   has a box only in `phone` (`display: contents` otherwise). There `.wrap` is the page frame, fixed
   in the window with the top bar at its head, the pane below and at the lower edge the bar of places
@@ -666,16 +675,24 @@ else.
   values has ended (`frameInUse()`), and only then does it follow the visible viewport
   (`framePlace()`); while the page is pinched larger it keeps the window's size. At rest neither
   variable is set, because iOS may go on reporting the visible part of a keyboard that has closed.
+  Side by side on a touch screen (`touchPanes()`) `.wrap` is a frame of the same kind, with the
+  panes in it; with a fine pointer the panes stand in the whole window and the frame does not
+  follow the viewport (`frameFollows()`).
   The compact Control view takes the two from `--visible-top` and `--visible-height`, by the same
   rule (`compactPlace()`), but it follows the visible part of a pinched page, also at rest.
   `on-screen-keyboard.ts` writes all four in `readViewport()`, the one way for every event, timer
   and focus change; it reads again after a wait until two readings are the same, as iOS changes the
   values late or without an event. The keyboard is open for the session (the message box
   or the terminal) or for the page (any other text field): `keyboardUse()`, held in
-  `LayoutStore.keyboardUse` and as `data-keyboard` on `.wrap`. Only the session's use changes the
-  parts around the terminal and resizes it; either use takes the bar of places away. On a touch screen a focused field of the page is
-  scrolled to the centre at every step of the keyboard until the reader scrolls, and no input
-  sticks to the pane's edge over it. With a coarse pointer what is pressed as a whole (buttons,
+  `LayoutStore.keyboardUse` and as `data-keyboard` on `.wrap`. In `phone` only the session's use
+  changes the parts around the terminal and resizes it, and either use takes the bar of places
+  away. On a touch screen with panes either use does, as the keyboard takes from the height of all
+  of them: the class `low-panes` of `.wrap` takes the bars of all panes away together where little
+  is left, the key row shows only while the Control pane has the focus
+  (`LayoutStore.controlFocused`), and what is read in the Overview keeps its place (`keepPlace()`).
+  On a touch screen a focused field of the page is
+  scrolled to the centre, of its own pane where there are panes, at every step of the keyboard
+  until the reader scrolls, and no input sticks to the pane's edge over it. With a coarse pointer what is pressed as a whole (buttons,
   summaries, labels of checkboxes and radios, the phone's bar and the bar of places) is not selected
   by a long press, and what is read is, an item's title in the label of its checkbox included.
   `phone` drops the columns' boxes with
@@ -683,30 +700,40 @@ else.
   the sessions list, a page of its own (`listInSight()` of `sessions.ts`) drawn by the component
   that draws the list at the side, and above it the session with its places, which the bar of places
   switches; elsewhere a switch in the session's header does (`place-switch.tsx`). `components/page.tsx`
-  renders the start button at the foot of the list's page or at the head of the list, and the session
-  menu, which every arrangement has, so each exists once. In the Control view alone `#app` stays, because it holds the header.
-  In `desk` the user can close the Control view for every session (`closeControlView()` and
-  `readTerminalClosed()` of `layout.ts`, `closed` or no key at all under `agent-board.terminal`). `data-rail` is
-  then on `.wrap`, `#terminal-rail` (`components/terminal-rail.tsx`) stands in the place of `#control`, `data-view` is `overview`, and
-  `#app` puts its two columns side by side by a container query. Closing goes through
-  `showControl(null)`, like leaving the view, and `messageLeft` of `stores/terminal.ts` keeps the
-  text and the pending images.
-  It also holds the rule of the split, the Overview half's share of the width of the two halves,
-  which the divider sets (`halves()`, `readSplit()`, `splitText()`, `overviewWidth()`): without one
-  the Overview half has its default width, with one it is held between 400 px and what leaves the
-  terminal half 80 columns, and a limit never rewrites the stored split. It holds the divider's keys
+  renders the start button at the foot of the list's page, at the head of the list or in the
+  sessions rail, and the session
+  menu, which both arrangements have, so each exists once. In the Control view alone `#app` stays, because it holds the header.
+  In `desk` the user can close the sessions pane and the Control pane, each to a rail 48 px wide
+  and for every session (`closeSessions()`, `closeControlView()` and `readClosedPanes()` of
+  `layout.ts`, `closed` or no key at all under `agent-board.sessions-pane` and
+  `agent-board.terminal`). `#sessions-rail` (`components/sessions-rail.tsx`, by the rules of
+  `sessions-rail.ts`) then stands in the place of the list, or `#terminal-rail`
+  (`components/terminal-rail.tsx`) in the place of `#control`, with `data-view` `overview` and the
+  Overview centred in its pane, at most `--measure-alone` wide. Where the window lacks the room for
+  all three panes and neither is closed, the sessions show as their rail and nothing is stored;
+  opening them there stores the terminal as closed. A session without a terminal has no Control
+  pane and no rail of it. A session started from the page opens the Control pane
+  (`openControlPane()`). Closing it goes through `showControl(null)`, like leaving the view, and
+  `messageLeft` of `stores/terminal.ts` keeps the text and the pending images. In `phone` nothing
+  closes, and what is stored is left as it is.
+  It also holds the rule of the split, the Overview's share of the width it has with the Control
+  pane, which the divider sets (`halves()`, `readSplit()`, `splitText()`, `overviewWidth()`): the
+  Overview is from 380 px to 500 px wide, from a window of 1300 px to 560 px, and leaves the
+  Control pane its least (`leastControlWidth()`: 375 px, or what 80 columns take where that is
+  less). Without a split it is as wide as it gets without the terminal being scaled down for it,
+  and a limit never rewrites the stored split. It holds the divider's keys
   too (`dividerKey()`: Left and Right move it by 16 px, with Shift by 80 px, Home and End go to the
   limits, Enter resets; a double click resets as well). The page keeps the split in `localStorage`
-  under `agent-board.split`. The sessions list has a handle of its own, with the same keys
-  (`sessionsRoom()`, `sessionsWidth()`, `sessionsKey()`), in `desk` and `narrow`; its width is kept in
-  whole px under `agent-board.sessions`. `SESSIONS_HANDLE` and `DIVIDER` in `layout.ts` hold what
+  under `agent-board.split`. The sessions pane has a handle of its own, with the same keys
+  (`sessionsRoom()`, `sessionsWidth()`, `sessionsKey()`), in `desk` while it is no rail; it is
+  236 px by default, 264 px from a window of 1300 px, and from 184 to 360 px, and its width is kept
+  in whole px under `agent-board.sessions`. `SESSIONS_HANDLE` and `DIVIDER` in `layout.ts` hold what
   differs between the two, and the pointer, key and adjustment code of `components/handle.tsx` serves
-  both. `--main-width`, `--sessions-width` and `--handle` in
-  `tokens.css` are the default widths of the columns, and the threshold (`sideBySideWidth()`)
-  depends neither on them nor on the split, apart from the handles; the terminal frame's side margins
-  (`--term-inset`) are part of it. `sizeColumns()` sets
-  the first two on `.wrap` only where the width in use differs. The content of the Overview half must hold at 400 px in a wide
-  window, where the narrow-window CSS does not apply.
+  both. Whether all three panes fit (`allPanesFit()`) goes by the default sessions width, so no
+  drag closes a pane; the terminal frame's side margins (`--term-inset`) are part of what 80
+  columns take. `sizeColumns()` sets `--sessions-width` and `--main-width` on `.wrap` only where
+  the width in use differs from the style sheet's own. The content of the Overview must hold at
+  380 px in a wide window.
 - `session-follow.ts` holds the rule by which a page follows a session to
   its new `sid` after `/clear` or a resume: which `sid` the page wants, where `moved` (the top-level
   object of `GET /api/board`, old `sid` to new `sid`) leads, whether a kept board without its link is
@@ -756,8 +783,8 @@ else.
     `board_server::cleanup` removes there, the directories of session hosts that are gone.
     `readable_from` in `images.rs` decides both what the route takes and `images` in the board payload.
 - `session-groups.ts` holds the rule of how a session stands in the sessions list (`sessionRow()`):
-  its group (Waiting for you, Running or Ended), its mark, the words of its second line and the time
-  that ends it. Reports alone do not put a session into "Waiting for you". `sessionRows()` of
+  its group (Waiting for you, Running or Ended), its mark and its second line: the words, the time
+  that follows them and, on a row with a count, the state that may end the line. Reports alone do not put a session into "Waiting for you". `sessionRows()` of
   `sessions.ts` puts the rows group by group, the order the list draws and the keys for the previous
   and next session follow, and `otherSessionsWaiting()` counts its rows of the group "Waiting for
   you", without the selected session, for the phone's back arrow.
@@ -1118,7 +1145,8 @@ else.
   `target/debug/agent-board`, or the binary that `BROWSER_SUITE_BINARY` names. A case runs on a desk
   and on a phone. One tagged `@any-size` runs at the desk alone, and the tag promises that neither its
   steps nor its assertions need layout, size, touch or the state of the keyboard, and that the code
-  it covers has no branch on them.
+  it covers has no branch on them. `web/tests/browser/panes.spec.ts` holds the side-by-side panes,
+  their rails and the on-screen keyboard in them.
 - `web/tests/browser/third-view.spec.ts` builds the page with one more, made-up view
   (`web/tests/fixtures/third-view/`, named by `BOARD_EXTRA_VIEWS`) and proves that a further view
   needs no layout code.
