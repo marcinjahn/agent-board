@@ -31,6 +31,7 @@ pub mod session_event;
 pub mod settings;
 pub mod state_directory;
 pub mod store;
+pub mod task_activity;
 pub mod time;
 pub mod tool_call;
 /// The titles of a session read from its Claude Code transcript.
