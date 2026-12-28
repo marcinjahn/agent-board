@@ -15,7 +15,6 @@ import {
   MOUNT_SCRIPT,
   OPEN_SESSION,
   PAGE,
-  PLACE_KEEPER,
   REMEMBERED_STORE,
   SCRIPTS,
   SERVER_SCRIPT,
@@ -120,10 +119,8 @@ test("only a tap, a key and the opening of the page add an entry", () => {
   assertOnlyInside(/^ +"entered",$/gm, OPEN_SESSION, ["openFromList"]);
 });
 
-test("what scrolls a view is named in one function", () => {
-  assertOnlyInside(/\bdocument\.scrollingElement\b/g, PLACE_KEEPER, [
-    "scrollerOf",
-  ]);
+test("no code takes the document for what scrolls a view", () => {
+  assert.deepStrictEqual(filesWith(/\bscrollingElement\b/g), []);
   assert.deepStrictEqual(
     filesWith(/\bwindow\.(scroll(X|Y|By|To)?|page[XY]Offset)\b/g),
     [],

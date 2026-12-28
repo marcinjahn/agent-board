@@ -855,8 +855,9 @@ else.
   device or the owner. The page shows it in that session's Overview below the items; a starting
   session shows none. The reply of `POST /api/start` still has `warning`, which the page does not
   read.
-- The page's view of a starting session is the Control view with no Overview, place switch or
-  message box. It never sends anything to the terminal by itself (no Enter, message, start-form text
+- A starting session has the Control view, with no place switch or message box: alone in `phone`, and
+  in `desk` beside the Overview pane, which holds the session's head over one sentence that says it
+  is starting. The page never sends anything to the terminal by itself (no Enter, message, start-form text
   or page shortcut) and never moves the focus into it: what the program asks there may be a
   folder-trust question. Only what the user types or presses on the key row reaches it.
 - `search-field.ts` says when the search field is there: while something is open, holds text or has

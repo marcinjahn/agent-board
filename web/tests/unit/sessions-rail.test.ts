@@ -23,7 +23,7 @@ test("the rail lists the sessions that have not ended, in the list's order, and 
   const rail = sessionsRail([
     row("a", "waiting"),
     row("b", "waiting"),
-    row("c", "working"),
+    row("c", "running"),
     row("d", "ended"),
   ]);
   assert.deepStrictEqual(
@@ -35,8 +35,8 @@ test("the rail lists the sessions that have not ended, in the list's order, and 
 
 test("a session of the rail says its state with what follows the state on its row", () => {
   const rail = sessionsRail([
-    { ...row("a", "working"), words: "Working", stateAfter: "2 reports" },
-    { ...row("b", "working"), words: "Working" },
+    { ...row("a", "running"), words: "Working", stateAfter: "2 reports" },
+    { ...row("b", "running"), words: "Working" },
   ]);
   assert.deepStrictEqual(
     rail.sessions.map((session) => session.state),
