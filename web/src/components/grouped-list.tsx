@@ -2,7 +2,7 @@
    what they are given and read no store. */
 
 import { toChildArray } from "preact";
-import type { ComponentChildren, HTMLAttributes } from "preact";
+import type { ButtonHTMLAttributes, ComponentChildren } from "preact";
 
 import type { DrawingName } from "../drawings.ts";
 import { Icon } from "./marks.tsx";
@@ -93,7 +93,7 @@ export function ListRow({
   count,
   chevron,
   ...attributes
-}: Omit<HTMLAttributes<HTMLButtonElement>, "class" | "title"> & {
+}: Omit<ButtonHTMLAttributes, "class" | "title"> & {
   class?: string;
   mark?: ListMark;
   title: string;
