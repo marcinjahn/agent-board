@@ -22,6 +22,17 @@ const nextFrame = (page: Page) =>
       ),
   );
 
+/** Waits until the document has stood still for two frames. */
+async function scrollSettled(page: Page): Promise<void> {
+  await expect
+    .poll(async () => {
+      const { top } = await documentOf(page);
+      await nextFrame(page);
+      return (await documentOf(page)).top - top;
+    }, "the document stands still")
+    .toBe(0);
+}
+
 test("on a phone the content scrolls under the bar, and the document has nothing to scroll", async ({
   page,
   sessions,
@@ -88,12 +99,19 @@ test("in a narrow window the document scrolls, and the open settings hold it", a
   await expect(rowOf(page, "shelf-01")).toBeVisible();
   const whole = await documentOf(page);
   expect(whole.height).toBeGreaterThan(whole.visibleHeight);
+  /* Over the Overview, beside where the settings open: the sessions column keeps a wheel. */
+  const overOverview = { x: 950, y: 350 };
+  await page.mouse.move(overOverview.x, overOverview.y);
+  await page.mouse.wheel(0, 100);
+  await expect
+    .poll(async () => (await documentOf(page)).top, "without the settings")
+    .toBeGreaterThan(0);
+  await scrollSettled(page);
   await openSettings(page, isMobile);
   await expect(settingsSheet(page)).toBeVisible();
   const { top } = await documentOf(page);
 
-  /* The dimmed page, well beside the panel. */
-  await page.mouse.move(20, 350);
+  await page.mouse.move(overOverview.x, overOverview.y);
   await page.mouse.wheel(0, 300);
   await nextFrame(page);
 
@@ -107,6 +125,58 @@ test("in a narrow window the document scrolls, and the open settings hold it", a
   await expect
     .poll(async () => (await documentOf(page)).top, "once they are closed")
     .toBeGreaterThan(top);
+});
+
+test("in a window as narrow as a phone the scroll keys and the wheel over the bar scroll the pane, but not under a cover", async ({
+  page,
+  sessions,
+  isMobile,
+}) => {
+  test.skip(isMobile, "a phone has neither keys nor a wheel");
+  await page.setViewportSize({ width: 600, height: 800 });
+  const { sid } = await sessions.add({ items: shelves(40) });
+  await page.goto(`/#${sid}`);
+  await expect(page.locator(".wrap")).toHaveAttribute(
+    "data-arrangement",
+    "phone",
+  );
+  await expect(rowOf(page, "shelf-01")).toBeVisible();
+  const paneTop = async () => (await scrollOf(page.locator("#page-pane"))).top;
+  const bodyHasFocus = () =>
+    page.evaluate(() => document.activeElement === document.body);
+  const bar = await rectangleOf(page.locator("#phone-bar"));
+  await page.mouse.move(300, (bar.top + bar.bottom) / 2);
+  expect(await paneTop()).toBe(0);
+  expect(await bodyHasFocus()).toBe(true);
+
+  await page.keyboard.press("PageDown");
+  await expect.poll(paneTop, "after the key").toBeGreaterThan(0);
+  const afterKey = await paneTop();
+  await page.mouse.wheel(0, 100);
+  await expect.poll(paneTop, "after the wheel").toBe(afterKey + 100);
+
+  const viewButton = page.locator("#view-overview");
+  await viewButton.click();
+  await expect(viewButton).toBeFocused();
+  const pressed = await paneTop();
+  await page.keyboard.press("PageDown");
+  await expect
+    .poll(paneTop, "after the key on a button of the bar")
+    .toBeGreaterThan(pressed);
+  const beforeSpace = await paneTop();
+  await page.keyboard.press("Space");
+  await nextFrame(page);
+  expect(await paneTop(), "after Space on the button").toBe(beforeSpace);
+
+  await page.locator("#sessions-switch").click();
+  await expect(page.locator("#tabs")).toBeVisible();
+  await page.evaluate(() => (document.activeElement as HTMLElement).blur());
+  expect(await bodyHasFocus()).toBe(true);
+  const covered = await paneTop();
+  await page.keyboard.press("PageDown");
+  await page.mouse.wheel(0, 100);
+  await nextFrame(page);
+  expect(await paneTop(), "under the sessions page").toBe(covered);
 });
 
 test("a long press selects the words that are read, not what is pressed as a whole", async ({

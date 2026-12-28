@@ -3,8 +3,8 @@
    layout), the width of the sessions list, the split between the two views and what the keys and
    values of the two dividers are, what to show for a session, which parts of the page surround the
    terminal, what a low screen or an open on-screen keyboard leaves of them, how high the terminal's
-   frame, the message box and the status line are, where the wheel goes over the start form, and
-   which key chord leaves the terminal. */
+   frame, the message box and the status line are, where the wheel goes over the start form, how far
+   a key or the wheel scrolls a box, and which key chord leaves the terminal. */
 
 /* The page's own measures, in CSS pixels; what each one is stands at the functions that take
    them. */
@@ -175,6 +175,10 @@ type ScrollBox = {
   scrollHeight: number;
 };
 
+type ScrollKey = { key: string; shiftKey: boolean };
+
+type WheelTurn = { deltaY: number; deltaMode: number };
+
 type ChordKey = {
   altKey: boolean;
   ctrlKey: boolean;
@@ -235,6 +239,14 @@ var KEYBOARD_SETTLE_MS = 150;
 
 /* Scroll positions are fractional, so a box this close to an end is at that end. */
 var SCROLL_END_SLACK = 1;
+
+/* What Chromium scrolls by: one line, in CSS pixels, and one page, as a share of what is seen. */
+var SCROLL_LINE = 40;
+var SCROLL_PAGE_SHARE = 0.875;
+
+/* The units of `WheelEvent.deltaMode` besides pixels. */
+var WHEEL_IN_LINES = 1;
+var WHEEL_IN_PAGES = 2;
 
 /* What surrounds the sessions list and the main view at any width, and what the side-by-side
    layout needs besides. */
@@ -917,6 +929,43 @@ function scrollsWithin(boxes: ScrollBox[], deltaY: number): boolean {
   });
 }
 
+/* How far a key scrolls a box, as a browser scrolls a document by it; null for a key that does
+   not scroll. */
+function keyScroll(box: ScrollBox, event: ScrollKey): number | null {
+  if (event.shiftKey && event.key !== " ") return null;
+  var page = box.clientHeight * SCROLL_PAGE_SHARE;
+  switch (event.key) {
+    case "ArrowUp":
+      return -SCROLL_LINE;
+    case "ArrowDown":
+      return SCROLL_LINE;
+    case "PageUp":
+      return -page;
+    case "PageDown":
+      return page;
+    case " ":
+      return event.shiftKey ? -page : page;
+    case "Home":
+      return -box.scrollTop;
+    case "End":
+      return box.scrollHeight - box.clientHeight - box.scrollTop;
+  }
+  return null;
+}
+
+/* Whether a key presses the button that has the focus, so that it scrolls nothing. */
+function pressesButton(event: Pick<ScrollKey, "key">): boolean {
+  return event.key === " " || event.key === "Enter";
+}
+
+/* How far a turn of the wheel scrolls a box, in CSS pixels whatever unit the browser gives. */
+function wheelScroll(box: ScrollBox, event: WheelTurn): number {
+  if (event.deltaMode === WHEEL_IN_LINES) return event.deltaY * SCROLL_LINE;
+  if (event.deltaMode === WHEEL_IN_PAGES)
+    return event.deltaY * box.clientHeight;
+  return event.deltaY;
+}
+
 /* The chord that moves the focus out of the terminal. It reads the physical key, so the keyboard
    layout does not matter. */
 function leavesTerminal(event: ChordKey): boolean {
@@ -974,6 +1023,8 @@ export type {
   PendingInput,
   PendingPlacement,
   ScrollBox,
+  ScrollKey,
+  WheelTurn,
   ChordKey,
   ListedRow,
 };
@@ -1020,5 +1071,8 @@ export {
   pendingRow,
   belowEdge,
   scrollsWithin,
+  keyScroll,
+  pressesButton,
+  wheelScroll,
   leavesTerminal,
 };

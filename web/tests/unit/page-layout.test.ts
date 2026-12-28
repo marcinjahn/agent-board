@@ -59,6 +59,9 @@ const {
   pendingRow,
   belowEdge,
   scrollsWithin,
+  keyScroll,
+  pressesButton,
+  wheelScroll,
   leavesTerminal,
 } = PageLayout;
 
@@ -1292,6 +1295,54 @@ test("an outer box scrolls on when the inner one is at its end", function () {
   assert.strictEqual(scrollsWithin([box(200), box(50)], 100), true);
   assert.strictEqual(scrollsWithin([box(0), box(50)], -100), true);
   assert.strictEqual(scrollsWithin([box(200), box(200)], 100), false);
+});
+
+test("a key scrolls a box as far as it scrolls a document", function () {
+  const by = (key: string, shiftKey = false) =>
+    keyScroll(box(50), { key, shiftKey });
+  assert.strictEqual(by("ArrowDown"), 40);
+  assert.strictEqual(by("ArrowUp"), -40);
+  assert.strictEqual(by("PageDown"), 87.5);
+  assert.strictEqual(by("PageUp"), -87.5);
+  assert.strictEqual(by(" "), 87.5);
+  assert.strictEqual(by(" ", true), -87.5);
+  assert.strictEqual(by("Home"), -50);
+  assert.strictEqual(by("End"), 150);
+});
+
+test("no other key scrolls, nor one with Shift but Space", function () {
+  assert.strictEqual(keyScroll(box(50), { key: "x", shiftKey: false }), null);
+  for (const key of [
+    "ArrowDown",
+    "ArrowUp",
+    "PageDown",
+    "PageUp",
+    "Home",
+    "End",
+  ])
+    assert.strictEqual(keyScroll(box(50), { key, shiftKey: true }), null, key);
+});
+
+test("Space and Enter press a button, the other scroll keys do not", function () {
+  for (const key of [" ", "Enter"])
+    assert.strictEqual(pressesButton({ key }), true, key);
+  for (const key of [
+    "ArrowDown",
+    "ArrowUp",
+    "PageDown",
+    "PageUp",
+    "Home",
+    "End",
+  ])
+    assert.strictEqual(pressesButton({ key }), false, key);
+});
+
+test("the wheel scrolls a box by pixels, lines or pages", function () {
+  const by = (deltaMode: number) =>
+    wheelScroll(box(50), { deltaY: -3, deltaMode });
+  assert.strictEqual(by(0), -3);
+  assert.strictEqual(by(1), -120);
+  assert.strictEqual(by(2), -300);
 });
 
 function keyboard(changes: Partial<KeyboardHeights>) {

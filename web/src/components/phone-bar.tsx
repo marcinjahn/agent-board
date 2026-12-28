@@ -109,6 +109,7 @@ export function PhoneBar({
   pageOpen,
   menuOpen,
   onTitle,
+  onWheel,
   onMenuButton,
 }: BarSnapshot & {
   hidden: boolean;
@@ -116,10 +117,17 @@ export function PhoneBar({
   pageOpen: boolean;
   menuOpen: boolean;
   onTitle: () => void;
+  onWheel: (event: WheelEvent) => void;
   onMenuButton: () => void;
 }) {
   return (
-    <div ref={bar} class="phone-bar" id="phone-bar" hidden={hidden}>
+    <div
+      ref={bar}
+      class="phone-bar"
+      id="phone-bar"
+      hidden={hidden}
+      onWheel={onWheel}
+    >
       <button
         ref={titleButton}
         type="button"

@@ -61,6 +61,7 @@ export type PageProps = {
   onListScroll: () => void;
   onListResize: () => void;
   onBarTitle: () => void;
+  onBarWheel: (event: WheelEvent) => void;
   onMenuButton: () => void;
   onSettingsEscape: () => void;
   onCloseSettings: () => void;
@@ -80,6 +81,7 @@ export function Page(props: PageProps) {
         pageOpen={!!props.snapshot?.pageOpen}
         menuOpen={props.menuOpen}
         onTitle={props.onBarTitle}
+        onWheel={props.onBarWheel}
         onMenuButton={props.onMenuButton}
       />
       <div ref={pane} class="page-pane" id="page-pane">
@@ -108,7 +110,7 @@ export function Page(props: PageProps) {
   );
 }
 
-/* Null until the board is ready, because no key does anything before. */
+/* Null until the board is ready, because no shortcut does anything before. */
 function usableShortcuts({ snapshot, overview }: PageProps) {
   if (!snapshot?.ready) return null;
   return {

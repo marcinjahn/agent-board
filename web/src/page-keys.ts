@@ -11,6 +11,7 @@ import {
   isInStartForm,
   leaveSessionMenu,
 } from "./page.tsx";
+import { scrollPaneByKey } from "./pane-scroll.ts";
 import { tabbedSessions } from "./sessions.ts";
 import * as AddressStore from "./stores/addresses.ts";
 import * as BoardStore from "./stores/board.ts";
@@ -43,12 +44,19 @@ function offerKey(event: KeyboardEvent): void {
     return take(event, closeStartForm);
   if (isInStartForm(target)) return;
   if (event.ctrlKey || event.metaKey || event.altKey) return;
-  if (BoardStore.phase.value !== "ready") return;
-  if (takeOverviewKey(event)) return;
+  if (BoardStore.phase.value === "ready" && takeBoardKey(event)) return;
+  scrollPaneByKey(event);
+}
+
+/* Offers a key to what the board holds, and says whether it is done with. */
+function takeBoardKey(event: KeyboardEvent): boolean {
+  if (takeOverviewKey(event)) return true;
   if (event.key === "h" || event.key === "ArrowLeft")
     take(event, () => stepSession(-1));
   else if (event.key === "l" || event.key === "ArrowRight")
     take(event, () => stepSession(1));
+  else return false;
+  return true;
 }
 
 /* One step out of the settings, for Escape and for a browser that asks to close them without a key. */

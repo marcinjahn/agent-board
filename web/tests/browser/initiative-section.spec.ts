@@ -239,6 +239,7 @@ test("rows say when a step started, or when it finished and how long it ran", as
 test("a description is in the page only while its row is open, and stays open over a reload", async ({
   page,
   sessions,
+  isMobile,
 }) => {
   const ofPhase =
     "Members see <b>every</b> loan & its due date. " +
@@ -276,7 +277,8 @@ test("a description is in the page only while its row is open, and stays open ov
     getSelection()!.removeAllRanges();
     return text;
   });
-  expect(copied).toBe("Phase 1 Card index");
+  /* By touch the name is pressed as a whole, so none of it is selected. */
+  expect(copied).toBe(isMobile ? "" : "Phase 1 Card index");
 
   await foldOf(phase).click();
   await expectFullWidth(phase, ofPhase.trim());

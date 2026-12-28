@@ -120,38 +120,38 @@ test(
   },
 );
 
-test(
-  "the symbols take one cell each and leave the terminal's grid as it is",
-  { tag: "@any-size" },
-  async ({ page, sessions, terminal }) => {
-    const { sid } = await sessions.add();
-    const letters = "x".repeat(OLDER_SYMBOLS.length);
-    /* The cursor ends in a third row, as it would widen the text of its own. */
-    terminal.screen = `${letters}\r\n${letters}\r\nend`;
-    await page.goto(`/#${sid}/control`);
-    const screen = page.locator("#terminal-frame .xterm-rows");
-    await expect(screen).toContainText("end");
-    await expect
-      .poll(
-        async () =>
-          (await screen.locator("> div").count()) ===
-          terminal.frames("fit").at(-1)?.rows,
-        { message: "the terminal has the size asked for" },
-      )
-      .toBe(true);
-    const before = await gridOf(page);
+test("the symbols take one cell each and leave the terminal's grid as it is", async ({
+  page,
+  sessions,
+  terminal,
+}) => {
+  const { sid } = await sessions.add();
+  const letters = "x".repeat(OLDER_SYMBOLS.length);
+  /* The cursor ends in a third row, as it would widen the text of its own. */
+  terminal.screen = `${letters}\r\n${letters}\r\nend`;
+  await page.goto(`/#${sid}/control`);
+  const screen = page.locator("#terminal-frame .xterm-rows");
+  await expect(screen).toContainText("end");
+  await expect
+    .poll(
+      async () =>
+        (await screen.locator("> div").count()) ===
+        terminal.frames("fit").at(-1)?.rows,
+      { message: "the terminal has the size asked for" },
+    )
+    .toBe(true);
+  const before = await gridOf(page);
 
-    terminal.send(`\x1b[2;1H${OLDER_SYMBOLS}\x1b[3;4H`);
-    await expect
-      .poll(() => pageFontsOfRow(page, 2))
-      .toEqual({ [SECOND_FONT]: OLDER_SYMBOLS.length });
+  terminal.send(`\x1b[2;1H${OLDER_SYMBOLS}\x1b[3;4H`);
+  await expect
+    .poll(() => pageFontsOfRow(page, 2))
+    .toEqual({ [SECOND_FONT]: OLDER_SYMBOLS.length });
 
-    const { sizes, textWidths } = await gridOf(page);
-    expect(sizes).toEqual(before.sizes);
-    const [lettersWidth, symbolsWidth] = textWidths;
-    /* The browser may round the width of a glyph, by a quarter of a pixel at these sizes. */
-    expect(Math.abs(symbolsWidth - lettersWidth)).toBeLessThan(
-      OLDER_SYMBOLS.length / 4,
-    );
-  },
-);
+  const { sizes, textWidths } = await gridOf(page);
+  expect(sizes).toEqual(before.sizes);
+  const [lettersWidth, symbolsWidth] = textWidths;
+  /* The browser may round the width of a glyph, by a quarter of a pixel at these sizes. */
+  expect(Math.abs(symbolsWidth - lettersWidth)).toBeLessThan(
+    OLDER_SYMBOLS.length / 4,
+  );
+});

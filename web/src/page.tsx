@@ -41,6 +41,7 @@ import {
   leaveControlView,
 } from "./layout.ts";
 import { leaveSettings } from "./page-keys.ts";
+import { scrollPaneByWheel } from "./pane-scroll.ts";
 import { keepPlace } from "./place.ts";
 import { redraw } from "./redraw.ts";
 import { hasBesideTerminal } from "./sessions.ts";
@@ -105,6 +106,7 @@ let drawn: PageProps = {
   onListScroll: showRowsBelow,
   onListResize: showRowsBelow,
   onBarTitle: toggleSessionsPage,
+  onBarWheel: (event) => scrollPaneByWheel(event),
   onMenuButton: () => showSessionMenu(!LayoutStore.menuOpen.value),
   onSettingsEscape: () => leaveSettings(),
   onCloseSettings: closeSettings,

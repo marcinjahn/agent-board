@@ -36,6 +36,7 @@ async function loaded({ taken = [] as string[] } = {}) {
     closeSessionsPage: doing("sessions page closed"),
     closeStartForm: doing("form closed"),
     isInStartForm: (element: Element | null) => element?.inside === "form",
+    barHasFocus: () => false,
   }));
   vi.doMock("../../src/open-session.ts", () => ({
     openSession: (sid: string) => void log.push("open " + sid),

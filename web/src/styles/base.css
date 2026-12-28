@@ -92,6 +92,13 @@
       -webkit-user-select: none;
       user-select: none;
     }
+
+    /* The title of an item is read as well as pressed. */
+    label.check .title {
+      -webkit-touch-callout: default;
+      -webkit-user-select: text;
+      user-select: text;
+    }
   }
 
   /* A surface answers the pointer softly, and what folds turns. A press shows at once and only
