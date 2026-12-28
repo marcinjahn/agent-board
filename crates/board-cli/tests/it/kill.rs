@@ -31,29 +31,33 @@ const NO_SESSIONS: &str = "no controllable sessions are running\n";
 const COMMAND_PATIENCE: Duration = Duration::from_secs(30);
 
 /// Writes its process ID into the directory given as its first argument, turns bracketed paste on
-/// and prints `READY`.
+/// and prints `READY`. A trap is given as the argument and set before all that, so a program that
+/// said it is ready already handles the signals a test sends it.
 macro_rules! announce {
-    () => {
-        "#!/bin/sh\necho $$ >\"$1/pid\"\nprintf '\\033[?2004hREADY'\n"
+    ($($trap:literal)?) => {
+        concat!(
+            "#!/bin/sh\n",
+            $($trap, "\n",)?
+            "echo $$ >\"$1/pid\"\nprintf '\\033[?2004hREADY'\n"
+        )
     };
 }
 
 /// Ends on SIGTERM; its process ID is the one of the `sleep` it becomes.
 const ENDS_ON_TERM: &str = concat!(announce!(), "exec sleep 300\n");
 /// Ignores SIGTERM, so only the forced stage ends it.
-const IGNORES_TERM: &str = concat!(announce!(), "trap '' TERM\nwhile :; do sleep 0.05; done\n");
+const IGNORES_TERM: &str = concat!(announce!("trap '' TERM"), "while :; do sleep 0.05; done\n");
 /// Ends on SIGTERM only after a second, so two callers both find it still running.
 const SLOW_TO_END: &str = concat!(
-    announce!(),
-    "trap 'sleep 1; exit 143' TERM\nwhile :; do sleep 0.05; done\n"
+    announce!("trap 'sleep 1; exit 143' TERM"),
+    "while :; do sleep 0.05; done\n"
 );
 /// Exits 0 once a file `go` appears in the directory it is given, and leaves a background job
 /// printing for three seconds: the program has gone, and the session has not finished. The job
 /// ignores the hangup that the program's exit sends to its terminal's foreground processes.
 const EXITS_LEAVING_OUTPUT: &str = concat!(
-    announce!(),
-    "trap '' HUP\n\
-     while [ ! -e \"$1/go\" ]; do sleep 0.05; done\n\
+    announce!("trap '' HUP"),
+    "while [ ! -e \"$1/go\" ]; do sleep 0.05; done\n\
      ( i=0; while [ $i -lt 60 ]; do printf .; sleep 0.05; i=$((i+1)); done ) &\n\
      exit 0\n"
 );

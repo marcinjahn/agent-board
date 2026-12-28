@@ -31,17 +31,22 @@ const ENDED_BY_SIGTERM: i32 = 143;
 const ENDED_BY_SIGKILL: i32 = 137;
 
 /// Writes its process ID into the directory given as its first argument, turns bracketed paste on
-/// and prints `READY`.
+/// and prints `READY`. A trap is given as the argument and set before all that, so a program that
+/// said it is ready already handles the signals a test sends it.
 macro_rules! announce {
-    () => {
-        "#!/bin/sh\necho $$ >\"$1/pid\"\nprintf '\\033[?2004hREADY'\n"
+    ($($trap:literal)?) => {
+        concat!(
+            "#!/bin/sh\n",
+            $($trap, "\n",)?
+            "echo $$ >\"$1/pid\"\nprintf '\\033[?2004hREADY'\n"
+        )
     };
 }
 
 /// Ends on SIGTERM; its process ID is the one of the `sleep` it becomes.
 const ENDS_ON_TERM: &str = concat!(announce!(), "exec sleep 300\n");
 /// Ignores SIGTERM, so only the forced stage ends it.
-const IGNORES_TERM: &str = concat!(announce!(), "trap '' TERM\nwhile :; do sleep 0.05; done\n");
+const IGNORES_TERM: &str = concat!(announce!("trap '' TERM"), "while :; do sleep 0.05; done\n");
 
 /// A cage session on a launching terminal of its own, whose program has said `READY`.
 struct Launched {
