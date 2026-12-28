@@ -440,6 +440,10 @@ else.
   `web/public/` the files that are served under their own names with their bytes unchanged,
   `web/build/` the Vite plugins and the licence check, and `web/tests/` the tests. The modules named
   below without a directory are in `web/src/rules/`.
+- The head of `web/index.html` has one script written into it, which sets `data-theme` and
+  `data-corners` on `<html>` from `agent-board.theme` and `agent-board.corners`, so that the choice
+  is there before the first paint. The page's modules are not loaded yet at that point, so it reads
+  the browser's storage itself.
 - The modules of `web/src/` are TypeScript, `strict`, and an import names a file with its ending
   (`./rules/page-layout.ts`). `web/src/payloads.ts` has the types of what the server sends. A field of
   a session or an item is `unknown` when it is passed on as a board file holds it, so the code that
@@ -455,6 +459,7 @@ else.
   | Store              | What it owns                                                                    |
   | ------------------ | ------------------------------------------------------------------------------- |
   | `addresses.ts`     | the board's addresses and the panel that brings one to a phone                  |
+  | `appearance.ts`    | the chosen theme and corners                                                    |
   | `board.ts`         | what was last read from the server about its sessions, and how the reading goes |
   | `drawing.ts`       | what was drawn last, which only the page's own drawing reads                    |
   | `ending.ts`        | ending a session: the confirmation, requests and each session's last failure    |
@@ -485,14 +490,20 @@ else.
   menu (`session-menu.tsx` with `end-control.tsx`: a panel in the session's header, a sheet on a
   phone), the sheet of keyboard shortcuts, the sessions column (the start button, `start-button.tsx`; the settings button,
   `settings-button.tsx`; the list, `sessions-list.tsx`; the warnings, `board-warnings.tsx`), the
-  board's settings (`board-settings.tsx`, with `key-hints.tsx`, `notifications-control.tsx` and
-  `open-on-phone.tsx`) in a sheet (`sheet.tsx`, which knows nothing of what it shows), the two
+  board's settings (`board-settings.tsx`, with `appearance-settings.tsx`,
+  `notifications-control.tsx` and `this-board.tsx`, which has the addresses, the panel of
+  `open-on-phone.tsx` and the way to the shortcuts) in a sheet (`sheet.tsx`, which knows nothing of
+  what it shows), the two
   handles (`handle.tsx`), `#main-scroll` (the start form,
   `start-form.tsx` with `directory-browser.tsx`; the note, `note.tsx`; `#app`, `overview.tsx`
   with `items-frame.tsx`, `window-notice.tsx` and `custom-view.tsx`),
   `#control` (`control-view.tsx`), its bar `#control-bar` (`control-bar.tsx`), and the rail of a
   closed terminal (`terminal-rail.tsx`), all in `components/`. `components/marks.tsx` has
-  the marks, counts and notices they share. Beside them, `web/src/frame.ts` alone writes the
+  the marks, counts and notices they share, and `components/grouped-list.tsx` the building stones of
+  a list drawn as groups of rows (groups, rows, switches and choices), which the sessions list and
+  the three parts of the settings use. `web/src/appearance.ts` alone writes `data-theme` and
+  `data-corners` of `<html>` and the colour of the browser's bars (the `theme-color` metas, which
+  `index.html` writes). Beside them, `web/src/frame.ts` alone writes the
   attributes, classes and style properties of `.wrap` and says how the page is drawn,
   `web/src/layout.ts` chooses the arrangement, the parts around the terminal and the
   column widths, `web/src/addresses.ts` reads the board's addresses, `web/src/clipboard.ts` copies
@@ -511,9 +522,10 @@ else.
     draws a single change (such as `setNote()`). These components do not subscribe to signals: a
     redraw waits while the user types or holds the mouse on a control, or the page is hidden
     (`requestRedraw()`). So one of them reads no `signal.value` while rendering.
-  - The board's settings, the warnings, the notifications control, the panel with the page's address
-    for a phone and the start form, which stand outside the lists, subscribe to the signals they read
-    and redraw themselves. So does the session menu, which follows `LayoutStore.menuOpen`.
+  - The board's settings and their parts, the warnings, the notifications control among them, the
+    panel with the page's address for a phone and the start form, which stand outside the lists,
+    subscribe to the signals they read and redraw themselves. So does the session menu, which
+    follows `LayoutStore.menuOpen`.
 
   A redraw renders the page once. `drawAll()` of `redraw.ts` gathers all snapshots within
   `drawTogether()` of `page.tsx`, which renders when it ends; what is gathered there neither measures
@@ -549,8 +561,11 @@ else.
   `rules/page-history.ts` decides. Each entry holds its position in `history.state`, which tells
   going back from going forward, and one entry from another made for the same. `popstate` and
   `hashchange` both lead to `arrive()` of `board-reading.ts`, which can be run again without harm.
-- `web/src/hidden-scheme.ts` holds the page's scheme, light or dark, in `data-theme` while the board
-  is hidden as an app of its own, so that the Home Screen app's switcher card keeps its colours.
+- `web/src/hidden-scheme.ts` holds the page's scheme, light or dark, through `appearance.ts` while
+  the board is hidden as an app of its own, so that the Home Screen app's switcher card keeps its
+  colours. A chosen theme wins over the held scheme.
+- `appearance.ts` of the rules says which values the theme and the corners can have, how a stored one
+  is read and which scheme the page shows.
 - `web/src/needs-you.ts` writes the count of what waits for the user, unread reports included, into
   the title and the icon. The title is `(n) <session name> - agent-board`, without the name where
   the sessions list is the page.
@@ -580,9 +595,13 @@ else.
   `stores/remembered.ts`. `web/tests/unit/page-sources.test.js` and `page-styles.test.js` hold these
   rules.
 - `tokens.css` follows the system's scheme, and `data-theme` on `<html>` wins over it; a
-  `color-scheme` meta before the stylesheet in `index.html` names both. Every corner is square
-  (`--radius: 0`) but the round ends of a count that stands alone and of the number of a phase or
-  task (`--radius-round`). `--needs`, the amber, fills only what waits for the user. Text keeps a
+  `color-scheme` meta before the stylesheet in `index.html` names both. Every corner is one of four
+  tokens, `--r` (a surface), `--r-s` (a control or a box inside one), `--r-x` (a small label or a
+  bar) and `--r-pill` (the message field, its send button and a switch), which
+  `data-corners="square"` makes zero; `--radius-round` is for what is round either way, such as a
+  count that stands alone and the number of a phase or task. Sizes for a finger go by
+  `pointer: coarse` alone, at any window size; only the terminal's text size goes by the window.
+  `--needs`, the amber, fills only what waits for the user. Text keeps a
   contrast of at least 4.92:1 in light and 4.63:1 in dark against what it stands on; no test holds
   it.
 - `npm run build` in `web/` makes `web/dist`: `index.html`, the files of `web/public/` at its root,
@@ -732,11 +751,16 @@ else.
     limits, under a lock of its own and without following links; beside it only
     `board_server::cleanup` removes there, the directories of session hosts that are gone.
     `readable_from` in `images.rs` decides both what the route takes and `images` in the board payload.
+- `session-groups.ts` holds the rule of how a session stands in the sessions list (`sessionRow()`):
+  its group (Waiting for you, Running or Ended), its mark, the words of its second line and the time
+  that ends it. `sessionRows()` of `sessions.ts` puts the rows group by group, the order the list
+  draws and the keys for the previous and next session follow.
 - `session-state.ts` holds the one rule for the state of a session and for
-  what its row, the header and the phone's bar show of it: the first state that applies, its texts,
+  what the header and the phone's bar show of it, which `session-groups.ts` draws on for its row:
+  the first state that applies, its texts,
   tone and shape (a drawing of `drawings.ts`), the count, the one trouble sign, since when and the
   "now" line (`derivedNow` while Claude works, else the `finishedNote` of finished work). "Finished"
-  is told only by `finishedAt`. `shown()` is all it exports and reads no DOM or clock;
+  is told only by `finishedAt`. It exports `shown()` and `stateWords()` and reads no DOM or clock;
   `sessions.ts`, which holds what the stores say of the sessions, gathers its facts in one place
   (`sessionShown()`), and the page only draws. Time alone can make a session quiet, so the page's
   30-second timer redraws when a tab's state changed (`sessionStatesChanged()` of `page.tsx`).
@@ -773,7 +797,9 @@ else.
   or request: `web/src/push.ts` gathers the facts and carries out the answers. The browser keeps the
   id the host gave under `agent-board.push-device`, the only sign that it was ever subscribed. The
   permission and the stored switches are no signals, so `readSwitchFacts()` of
-  `stores/notifications.ts` is called wherever one may have changed.
+  `stores/notifications.ts` is called wherever one may have changed. While a press on a switch is
+  carried out, `pendingSwitch` of that store shows the switch as pressed and the switches take no
+  other press; if the work fails, `push.ts` stores the switch as it was.
 - `web/public/service-worker.js` has two jobs: it shows the notification of a push, and on a tap it
   focuses the board and tells it the session and the item, or opens a window. It keeps no cache and
   has no `fetch` handler. It shows something for every push, also for one it cannot read, as a
@@ -856,7 +882,9 @@ else.
   view module makes a group with `tools.group`, never with `tools.row`. A header's number stands in a
   neutral box (`NumberBox`); only a number of what needs the user, which in a session's count takes
   in its unread reports, is the amber `Count`. The history,
-  "Closed pull requests" and "Finished items", is two sections that are each a `<details>`.
+  "Closed pull requests" and "Finished items", is two sections that are each a `<details>`. The
+  groups of the sessions list and of the settings are `ListGroup` of `components/grouped-list.tsx`
+  and not these.
 - The view frame is `ViewFrame` of `components/view-frame.tsx`. `CustomViewPart` of
   `components/custom-view.tsx` fills it, folds through `folds.ts` and hands `draw()` its `tools`,
   which are all a module may draw with; `view-details.ts` asks for a module's `detail`.

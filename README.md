@@ -12,7 +12,10 @@ This repository holds the server and the tools that build and install it.
 - `web/`: the page and its npm package. Its build, `web/dist`, is what the server serves; the
   binary carries it. The terminal emulator of the Control view is xterm.js (MIT), the package
   `@xterm/xterm` at an exact version.
-  - `web/index.html`: the page's head and the empty element the page is mounted in.
+  - `web/index.html`: the page's head, with the one script that sets the chosen theme and corners
+    before the page is painted, and the empty element the page is mounted in.
+  - `web/src/appearance.ts`: the one writer of the theme and corners on `<html>` and of the colour of
+    the browser's bars.
   - `web/src/page.tsx` and `web/src/components/`: the page's frame and its parts, Preact
     components.
   - `web/src/main.ts`: the page's entry. It and the other modules of `web/src/` are TypeScript.
@@ -50,8 +53,11 @@ This repository holds the server and the tools that build and install it.
       opened.
     - `search-field.ts`: when the search field over the items is there.
     - `tapped-notice.ts`: where a tap on a notification takes the reader.
-    - `session-state.ts`: which state a session is in and what its tab, its header and a phone's
-      top bar show of it.
+    - `session-state.ts`: which state a session is in and what its header and a phone's top bar
+      show of it.
+    - `session-groups.ts`: how a session stands in the sessions list (its group, its mark and what
+      its second line says).
+    - `appearance.ts`: the chosen theme and corners, and which colour scheme the page shows.
     - `mirrored-items.ts`: the items that stand for dialogs open in a session's terminal (which are
       open or just ended, and what is written and searched for each).
     - `notification-rules.ts`: browser notifications (which are due, once across tabs, and what each
@@ -312,9 +318,9 @@ Then run `systemctl --user restart agent-board.service` and open `http://192.168
 phone. If the host runs a firewall, it may need to allow the port.
 
 To see the result, check the journal (`journalctl --user -u agent-board.service`), which shows
-`listening on http://<address>:7433/` for each address that is up. The board page also shows a
-"Reachable at ..." line in the board's settings (see [On a desk and on a
-phone](#on-a-desk-and-on-a-phone)), with each address and whether it is listening yet.
+`listening on http://<address>:7433/` for each address that is up. The board page also lists the
+addresses under "This board" in its settings (see [On a desk and on a
+phone](#on-a-desk-and-on-a-phone)), a row each, and says which is not listening yet.
 `GET /api/addresses` returns the same as JSON. Each entry has a `class` (`private`, `tailnet` or
 `public`), and the top level has `publicAddressesAllowed` and `wildcardConfigured`. The entry for
 the local name has a `nameCheck`, an entry that can go on a phone has a `qrCode`, and at most one
@@ -429,8 +435,9 @@ private address that is neither loopback nor a tailnet address, otherwise the fi
 tailnet address, otherwise there is none. The local name is never used for a tailnet address. At
 most one entry has `phoneLink: true`.
 
-On a computer with a mouse or trackpad, the "Reachable at ..." line in the settings ends with "Open on phone" when
-there is a phone link; with loopback only there is none, and a touch screen never shows it. It opens
+On a computer with a mouse or trackpad, the label "This board" in the settings ends with "Open on
+phone" when there is a phone link; with loopback only there is none, and a touch screen never shows
+it. It opens
 a panel with the QR code and the link as text, with a Copy button. With more than one link, buttons
 switch between the local name, each listening private address and each configured host name. Under
 the local name the panel says "If this does not open on your phone, use the address instead." When
@@ -552,10 +559,11 @@ things:
   there are to read, never a report's text.
 
 Blocked sessions and ended turns need the [hook set](#what-a-launched-session-reports). There are
-three switches in the board's settings, which the Settings button opens (see [On a desk and on a
-phone](#on-a-desk-and-on-a-phone)): "Browser notifications" for items and blocked sessions and
-"When a turn ends" for ended turns, both off until you turn them on, and "Reports to read", which is
-on until you turn it off, also on a device that already had notifications. It raises nothing until
+three switches under "Notifications on this device" in the board's settings, which the Settings
+button opens (see [On a desk and on a phone](#on-a-desk-and-on-a-phone)): "Something needs you" for
+items and blocked sessions and "A turn ends" for ended turns, both off until you turn them on, and
+"A report to read", which is on until you turn it off, also on a device that already had
+notifications. It raises nothing until
 the browser has given its permission. The browser asks for permission when a switch needs it. The
 choices are remembered in that browser. Switching off stops them without changing the
 browser's permission. Where [push notifications](#push-notifications) can reach the device, the same
@@ -599,31 +607,36 @@ Tailscale; opening the board from it needs it.
 
 - **iPhone:** open the https address in Safari, choose Share, then "Add to Home Screen", and open the
   board from that icon. Go to the list of sessions (the back arrow, when a session is open), press
-  the Settings button, then "Turn on", and allow notifications. A Safari tab is not enough: there the settings say "Add to Home Screen,
-  then open the board from there." An icon added before the board had notifications is removed and
-  added again.
+  the Settings button, switch on a switch under "Notifications on this device", and allow
+  notifications. A Safari tab is not enough: there the settings say "Add to Home Screen, then open
+  the board from there." An icon added before the board had notifications is removed and added
+  again.
 - **Android:** open the https address in Chrome, go to the list of sessions, press the Settings
-  button, then "Turn on". This has not been tried on a real Android phone yet.
+  button, then switch on a switch. This has not been tried on a real Android phone yet.
 
 Any of the three switches subscribes the device, and each chooses [what it is told
-of](#when-one-is-sent). A switch that already reads on, as "Reports to read" does from the start, has
+of](#when-one-is-sent). A switch that already reads on, as "A report to read" does from the start, has
 not subscribed it: turn it off and on.
 
 To try it, run `agent-board push test` on the PC. The text of the test notification ends with "(shown
 by the app)" when the board's service worker showed it, and has no such words when the phone's system
 did. An old notification stays until you clear it, and there is no number on the icon.
 
-To switch it off, press "Turn off" at all three switches, or run `agent-board push remove <id>` on the PC.
+To switch it off, switch all three switches off, or run `agent-board push remove <id>` on the PC.
 A device with a switch still on undoes `remove` when it next opens the board, by subscribing again.
 
 Below the switches the page can show one of two lines:
 
 - "Push notifications are off on the board's computer (AGENT_BOARD_PUSH_NOTIFICATIONS): …", with the
   reason: the setting is not on, or the server cannot use push notifications.
-- "This device is notified only while the board is open here: …", with why subscribing failed. The
-  switches stay on; turn one off and on to try again. A device that is already subscribed stays so
-  when its browser fails to subscribe again, or while the server is only unreachable or failing, and
-  tries again when the board is next opened.
+- "This device is notified only while the board is open here: …", with why subscribing failed.
+
+A press shows on a switch at once, and the switches take no other press until it has been carried
+out. When it cannot be carried out, the switch goes back to what it was; press it again to retry. No
+line says why when the server does not answer whether it can push, or when it is unreachable or
+failing for a device that is already subscribed. Such a device stays subscribed, also when its
+browser fails to subscribe again. What fails as the board is opened leaves the switches as they are
+and is tried again at the next opening.
 
 When subscribing failed as the board was opened, the page also says so with the settings closed (on
 a phone, on the list of sessions), and the button "Open Settings" with that line opens them.
@@ -812,8 +825,9 @@ One amber number says what a session has for you: its open decisions and actions
 back, its open [dialogs](#dialogs-on-the-board) and its unread reports, except those with a reply
 already sent. It stands on the session's tab, in its header and on the "Items" button, which a phone
 has in its bottom bar, and the number on the icon and in the browser tab's title adds up the sessions on the
-board. The number of the "Items" section holds no report. The words beside the number, on a tab and
-in the header, and its tooltip say what it holds:
+board. The number of the "Items" section holds no report. A row of [the sessions
+list](#the-sessions-list) says what the number holds in its second line, such as "2 need you, 1 to
+read". The words beside the number in the header, and its tooltip, say it so:
 
 | What it holds              | Words                                                      |
 | -------------------------- | ---------------------------------------------------------- |
@@ -1450,11 +1464,12 @@ while the server is not running is not reported later.
 
 #### The states
 
-The page shows the state on the session's tab as a state mark, in the session's header as text, with
-how long ago it began, and on a phone or tablet in the bar at the top of the page (see [On a desk and
-on a phone](#on-a-desk-and-on-a-phone)). The first line that applies wins:
+The page shows the state on the session's tab, its row in [the sessions list](#the-sessions-list),
+in the session's header as a state mark and text, with how long ago it began, and on a phone or
+tablet in the bar at the top of the page (see [On a desk and on a phone](#on-a-desk-and-on-a-phone)).
+The first line that applies wins:
 
-| State                       | Meaning                                                                                                                                                   | Mark on the tab          | Header, where it differs                     |
+| State                       | Meaning                                                                                                                                                   | State mark               | Header, where it differs                     |
 | --------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------ | -------------------------------------------- |
 | Ended                       | The session has ended.                                                                                                                                    | Dash                     | Session ended                                |
 | Ending                      | The session is being ended.                                                                                                                               | Circle with a bar        |                                              |
@@ -1473,22 +1488,26 @@ The header says "may be out of date" in "Working, no word for 30 min" only, and 
 board that cannot be read has a header of its own. A state that time alone changes shows within 30
 seconds, also while no board changes.
 
-Beside the mark, a tab has the [count of the session](#the-count-of-a-session) when there is any: a
+A row has the [count of the session](#the-count-of-a-session) at its end when there is any: a
 working session with open items stays "Claude is working", and a finished one with unread reports
-stays "Finished". In "Waiting for you" the count is the mark, one element.
+stays "Finished". The header shows a session in "Waiting for you" by its count, which there is the
+mark.
 
-After the title, a tab has at most one trouble sign, a triangle, for the first of these that applies:
+A session has at most one trouble, the first of these that applies. Its row says it in the second
+line, in place of the counts and the state, and its header shows a triangle:
 
 1. the board could not be read: "This board could not be read";
 2. an answer or a deploy request could not be delivered: "Could not deliver.";
 3. one was sent and not confirmed: "Sent, not confirmed.";
 4. the board reports that the session could not be ended: "Could not be ended".
 
-Only the first also shows on an ended session. A failed ending is a trouble sign, not a state, so it
-never hides the state. The name and tooltip of a mark and of the trouble sign say its label. The
-tooltip of a count says the [words](#the-count-of-a-session) of its tab, and its name is "N need
-you", "N to read" with reports alone, or "C in all: N need you, M to read" with both. A count that is
-the mark has the state in front: "Waiting for you, N need you".
+Only the first also shows on an ended session. A failed ending is a trouble, not a state, so the
+header never hides the state for it. The name and tooltip of a state mark and of the trouble sign say
+its label. The mark of a row has no name, as the row's words say what it shows, and the tooltip of a
+row is its title. The tooltip of a count says the [words](#the-count-of-a-session) of the table
+there, and its name is "1 needs you" or "N need you", "N to read" with reports alone, or "C in all:
+N need you, M to read" with both. A count that stands alone for a waiting session, with no words
+beside it, has the state in front: "Waiting for you, N need you".
 
 "Blocked in the terminal" ends when the dialog is seen to be over:
 
@@ -1848,15 +1867,13 @@ What the page sends and the session shows is recorded as described under [Securi
 The page is arranged by the window's width and the pointer. With a mouse or trackpad (a fine
 pointer) in a window wider than 700 px:
 
-- **The sessions** stand in a list at the side, headed by the "New session" button and the Settings
-  button. A title takes at most two lines and shows whole as a tooltip, with the state mark before
-  it and the count and trouble sign after it. When not all rows fit, a line at the lower edge of the
-  list says how many are below and how many of those wait for you; a press on it scrolls on. Below
+- **The sessions** stand in [a list](#the-sessions-list) at the side, headed by the "New session"
+  button and the Settings button. When not all rows fit, a line at the lower edge of the list says
+  how many are below and how many of those are in "Waiting for you"; a press on it scrolls on. Below
   the list stand the warnings, when there are any.
 - **The settings** open over the page from the Settings button, which shows a drawing alone and is
-  named "Board settings". They hold the notification switches, the "Reachable at ..." line with
-  "Open on phone", and the keyboard shortcuts (not on a touch screen). "Close", Escape, going back
-  and a press beside them close them.
+  named "Board settings". They hold [these groups](#the-settings). "Close", Escape, going back and a
+  press beside them close them.
 - **The handle at the list's edge** changes its width, 248 px at first and from 184 to 360 px, by
   dragging or with the keys of the [divider](#both-views-side-by-side). A double click or Enter
   resets it. The browser keeps the width, under `agent-board.sessions`, like the split.
@@ -1866,10 +1883,8 @@ sessions, and above it one session. **A bar** stands at the top of both. It stay
 below it scrolls; the page as a whole does not move.
 
 - **The list of sessions** is a page of its own. Its bar says "Sessions" and has the Settings
-  button, and "New session" stands at the foot. It has the same rows as the list at the side, and "N
-  ended". Under its title each row also says the session's state in words and since when, such as
-  "Your turn · 5 min ago"; an ended, ending or starting session has no time there, and a session
-  without a state has no such line. The warnings are here, at the end of the page.
+  button, and "New session" stands at the foot. It has the same rows as the list at the side, each
+  ending in a chevron. The warnings are here, at the end of the page.
 - **A session's bar** has a back arrow with the number of other sessions that wait for you, the
   session's displayed title on one line with its state under it, and a menu button `⋯`. While the
   terminal of the open Control view is not connected, the state of the connection stands in place of
@@ -1894,6 +1909,45 @@ and the terminal, such as the search, an answer or a field of the start form, wh
 takes the height above the keyboard, and the field is brought to the middle of it until you scroll.
 A long press there selects what you read, such as an item's text, a report or a command, not the
 buttons, the bar or the headings that fold.
+
+Sizes go by the input alone. With a finger (a coarse pointer), at any window width, rows, buttons and
+the choices in the settings are larger: a row is at least 60 px high against 50, a button 44 against 34.
+With a mouse or trackpad they stay small, also in a narrow window. Only the terminal's smaller text
+goes by the window, one of 700 px or less in width or 480 px or less in height.
+
+#### The sessions list
+
+The rows lie in three groups, each headed by its name and number. A group with no session is left
+out.
+
+| Group           | Which sessions                                                                                                    | Mark                                                                                              |
+| --------------- | ----------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------- |
+| Waiting for you | With something in its count, blocked in the terminal, stopped on an error, waiting, or with a board not readable. | Amber square                                                                                      |
+| Running         | Every other session that has not ended, starting ones among them.                                                 | Green check mark when finished, grey ring in "Your turn" and without a state, else an accent dot. |
+| Ended           | The session has ended.                                                                                            | Faint ring                                                                                        |
+
+A row has its mark, the title in at most two lines (whole as a tooltip), a second line and, when
+there is any, the [count](#the-count-of-a-session). The second line says the trouble if there is one.
+Else it says what the count holds, followed by the state where the session is blocked, stopped on an
+error, working, quiet, starting, ending or finished; without a count it says the state, "Idle" when
+there is none. Where it is known, the time follows, such as "Your turn · 5 min ago".
+
+"Ended" is folded until you press its label; an ended session on screen keeps its row. The keys for
+the previous and the next session follow the order of the list.
+
+The back arrow of a phone's session bar counts only the other sessions in the state "Waiting for
+you", so its number can be lower than that of the group.
+
+#### The settings
+
+- **Appearance on this device:** "Theme" is System, Dark or Light, and "Corners" is Soft or Square.
+  A choice applies at once. This browser keeps them under `agent-board.theme` and
+  `agent-board.corners`, and stores nothing for System and Soft. An earlier version of the page
+  ignores both.
+- **Notifications on this device:** the [three switches](#push-notifications).
+- **This board:** a row for each of the board's other addresses, with "Open on phone" at the end of
+  the label when there is a phone link, and "Keyboard shortcuts", which opens the list of shortcuts
+  in place of the settings (not on a touch screen).
 
 With a fine pointer the Control view is also:
 
@@ -1941,6 +1995,9 @@ Nothing below was tried on a phone or tablet. What you might see:
 - The bar at the bottom may come back a moment late after the keyboard closes, or show above the
   keyboard for a moment.
 - Its labels may sit close to the line that the phone draws for going home.
+- An iPhone may give no tick when you press a switch. The switch works either way.
+- In the board opened from the Home Screen, iOS may not draw its own switch as Safari does. You then
+  see the browser's drawing or the page's own, and the switch works.
 
 ### Both views side by side
 
@@ -2319,10 +2376,11 @@ session by itself (no Enter, no message, and no page shortcut is typed into it),
 folder, and it does not recognise what is asked. A first prompt from the form goes to the program as
 its argument, not through the terminal.
 
-- **The tab.** Every open page shows a tab for each starting session, after the session tabs, with
-  the name and the "Starting" mark. It has no count. While it is being ended the "Ending" mark stands
-  instead, and once its terminal may not be connected again, it
-  has neither. Its address is `#starting:<name>`, which survives a reload. On a phone or tablet the
+- **The tab.** Every open page shows a row for each starting session in the "Running" group of the
+  sessions list, after the sessions there, with the name and "Starting" in its second line. It has no
+  count. While it is being ended it says "Ending…" instead, and once its terminal may not be
+  connected again, "Idle". Its address is `#starting:<name>`, which survives a reload. On a phone or
+  tablet the
   page of a starting session shows its terminal alone, with no switch and no bar of places, and the
   top bar shows a shorter form of the line above the terminal, with the whole line in the session
   menu.
@@ -2839,9 +2897,14 @@ The earlier binary reads boards that the newer one saved.
 The page's colours, spaces, type sizes and fixed sizes are custom properties in
 `web/src/styles/tokens.css`, the dark theme's colours among them; the other stylesheets take them
 from there.
-`--radius` is the one source of the corners of boxes, fields, buttons, cards and images. It is 0, so
-they are square; raised, it rounds them, a group only at its outer corners. `--radius-round` gives a
-count that stands alone its round ends.
+Every corner comes from one of four properties: `--r` (12 px) rounds a surface, `--r-s` (10 px) a
+control or a box inside one, `--r-x` (6 px) a small label or a bar, and `--r-pill` (22 px) the
+message field, its send button and a switch. With "Corners" set to Square, `data-corners="square"` on
+`<html>` makes all four zero. `--radius-round` gives its round ends to what is round in both: a count
+that stands alone, a number in its box and a phase's number. The state dots are drawn round.
+
+The colours follow the system's scheme until "Theme" is set to Dark or Light, which `data-theme` on
+`<html>` says. The larger sizes for a finger stand under `@media (pointer: coarse)` alone.
 
 The order of the layers is declared at the top of `tokens.css`: `tokens`, `base`, `layout`,
 `components`. A rule of a later layer wins over one of an earlier layer whatever their selectors.
@@ -2896,8 +2959,9 @@ of `web/src/rules/` and `web/src/views.ts`, the view modules, the requests of `w
 the remembered values and records of `web/src/stores/`, the service worker, the userscript, the
 development server, the licence check, the version of xterm.js, the page build, and rules about the
 page's sources, such as that the server is asked, the WebSocket opened and the browser's storage read
-and written each in one place, and that no stylesheet but `tokens.css` writes a colour, a corner or a
-type size of its own. `npm run check` type-checks the TypeScript, also against the samples of what
+and written each in one place, that no stylesheet but `tokens.css` writes a colour or a type size of
+its own, that every corner comes from the corner properties, the round one only for what is round,
+and that `index.html` holds one script of its own, which sets the chosen look. `npm run check` type-checks the TypeScript, also against the samples of what
 the server sends in `web/tests/fixtures/payloads/`, which a test of `board-server` keeps equal to its
 answers.
 
