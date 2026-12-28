@@ -50,6 +50,26 @@ function isTextEntry(element: Element): boolean {
   );
 }
 
+const TYPED_INPUTS = [
+  "text",
+  "search",
+  "email",
+  "url",
+  "tel",
+  "number",
+  "password",
+];
+
+/* Any field a phone opens its keyboard for, wherever it stands. The hidden field that a copy goes
+   through does not count. */
+function opensKeyboard(element: EventTarget | null): boolean {
+  if (element instanceof HTMLTextAreaElement)
+    return !element.classList.contains("clipboard-buffer");
+  if (element instanceof HTMLInputElement)
+    return TYPED_INPUTS.includes(element.type);
+  return element instanceof HTMLElement && element.isContentEditable;
+}
+
 /* The focused field that is brought back into sight whenever the keyboard changes what is seen.
    Null once the reader has scrolled, as their place then counts. */
 let followed: Element | null = null;
@@ -74,40 +94,93 @@ function showFollowedField(): void {
   followed.scrollIntoView({ block: "center" });
 }
 
-/* The page frame of a phone and the compact Control view stand on the visible viewport. */
-function followVisibleViewport(): void {
+function writeProperty(name: string, pixels: number | null | undefined): void {
   const root = document.documentElement.style;
-  root.setProperty(
-    "--visible-top",
-    (window.visualViewport?.offsetTop ?? 0) + "px",
-  );
-  root.setProperty("--visible-height", visibleHeight() + "px");
-  const frame = PageLayout.framePlace(
-    window.visualViewport,
-    window.innerHeight,
-  );
-  root.setProperty("--frame-top", frame.top + "px");
-  if (frame.height === null) root.removeProperty("--frame-height");
-  else root.setProperty("--frame-height", frame.height + "px");
+  if (pixels === null || pixels === undefined) root.removeProperty(name);
+  else root.setProperty(name, pixels + "px");
+}
+
+/* Without a place of their own the style sheet gives the page frame and the compact Control view
+   the whole window. */
+function writePlaces(inUse: boolean): void {
+  const { visualViewport, innerWidth, innerHeight } = window;
+  const frame = PageLayout.framePlace(inUse, visualViewport, innerHeight);
+  writeProperty("--frame-top", frame?.top);
+  writeProperty("--frame-height", frame?.height);
+  const compact = PageLayout.compactPlace(inUse, visualViewport, innerHeight);
+  writeProperty("--visible-top", compact?.top);
+  writeProperty("--visible-height", compact?.height);
   LayoutStore.shortUpright.value = PageLayout.shortUpright({
-    width: window.innerWidth,
-    height: visibleHeight(),
+    width: innerWidth,
+    height: compact?.height ?? innerHeight,
   });
   writeCompactView();
 }
 
-/* Starts the settle time afresh when the window's width or the visible viewport's height is not
-   what it was. No event says that they have stopped changing, so the timer's end works out the
-   keyboard again. The first measures count as settled. */
-function followViewportSize(width: number, height: number): void {
-  const seen = LayoutStore.viewportSeen.value;
-  LayoutStore.viewportSeen.value = { width, height };
-  if (!seen || (seen.width === width && seen.height === height)) return;
+/* No event says that the width and the height have stopped changing, so the timer's end reads them
+   again. */
+function startSettling(): void {
   clearTimeout(LayoutStore.viewportSettling.value ?? undefined);
   LayoutStore.viewportSettling.value = window.setTimeout(() => {
     LayoutStore.viewportSettling.value = null;
-    updateKeyboard();
+    readViewport();
   }, PageLayout.KEYBOARD_SETTLE_MS);
+}
+
+function readAgainLater(): void {
+  clearTimeout(LayoutStore.viewportRereading.value ?? undefined);
+  LayoutStore.viewportRereading.value = window.setTimeout(() => {
+    LayoutStore.viewportRereading.value = null;
+    readViewport({ waited: true });
+  }, PageLayout.KEYBOARD_SETTLE_MS);
+}
+
+/* The one way in which the page takes up what the browser says of the visible viewport and the
+   focus. iOS changes the measures late, without an event or not at all, so they are read again
+   after a wait: when they are new, when the caller expects them to be late (`again`), and once the
+   focus has left the last field. The readings end with one that finds nothing new. `waited` is for
+   the reading at the end of that wait. The first measures count as settled. */
+function readViewport({ again = false, waited = false } = {}): void {
+  const seen = LayoutStore.viewportSeen.value;
+  const measures: LayoutStore.ViewportMeasures = {
+    width: window.innerWidth,
+    height: visibleHeight(),
+    top: window.visualViewport?.offsetTop ?? 0,
+    scale: window.visualViewport?.scale ?? 1,
+  };
+  const resized =
+    !!seen &&
+    (seen.width !== measures.width || seen.height !== measures.height);
+  const changed =
+    resized ||
+    (!!seen && (seen.top !== measures.top || seen.scale !== measures.scale));
+  LayoutStore.viewportSeen.value = measures;
+  if (resized) startSettling();
+
+  const wasInUse = LayoutStore.frameInUse.value;
+  const fieldFocused = opensKeyboard(document.activeElement);
+  const inUse = PageLayout.frameInUse(wasInUse, {
+    fieldFocused,
+    waitOver: waited && !changed,
+  });
+  LayoutStore.frameInUse.value = inUse;
+  const leaving = inUse && !fieldFocused;
+  if (
+    changed ||
+    again ||
+    (leaving && LayoutStore.viewportRereading.value === null)
+  )
+    readAgainLater();
+
+  writePlaces(inUse);
+  updateKeyboard(measures);
+  if (changed) showFollowedField();
+  /* Coming to rest, or into use again, moves the page only where the visible viewport is not the
+     whole window. */
+  const moved =
+    inUse !== wasInUse &&
+    (measures.top !== 0 || measures.height !== window.innerHeight);
+  if (changed || moved) rescaleTerminalSoon();
 }
 
 /* Works out again whether the on-screen keyboard is open and what for. When it opens or closes for
@@ -115,10 +188,7 @@ function followViewportSize(width: number, height: number): void {
    session is resized to the room left once that has settled. The same goes for a keyboard that
    leaves too little for the bar or for more than the part being typed in, and for which part that
    is. A keyboard that is open for another field changes none of this. */
-function updateKeyboard(): void {
-  const width = window.innerWidth;
-  const height = visibleHeight();
-  followViewportSize(width, height);
+function updateKeyboard({ width, height }: LayoutStore.ViewportMeasures): void {
   const field = document.activeElement;
   const inMessage = field === messageField();
   const wasOpen = LayoutStore.keyboardUse.value === "session";
@@ -166,16 +236,19 @@ function updateKeyboard(): void {
 /* A keyboard may come in several steps, so each of them brings the field into sight again, once the
    frame has its new height. */
 function followSize(): void {
-  followVisibleViewport();
-  updateKeyboard();
+  readViewport({ again: true });
   showFollowedField();
+}
+
+function readNowAndLater(): void {
+  readViewport({ again: true });
 }
 
 /* Follows the window, the visible viewport and the focus from here on, and first works out where
    the page stands. */
 export function followKeyboard(): void {
   document.addEventListener("focusin", ({ relatedTarget }) => {
-    updateKeyboard();
+    readViewport();
     /* The focus given back after a copy is no move of the user's. */
     if (
       relatedTarget instanceof Element &&
@@ -186,7 +259,10 @@ export function followKeyboard(): void {
     showFollowedField();
   });
   /* During focusout the focus has not reached the next field yet. */
-  document.addEventListener("focusout", () => setTimeout(updateKeyboard, 0));
+  document.addEventListener("focusout", ({ target }) => {
+    const again = opensKeyboard(target);
+    setTimeout(() => readViewport({ again }), 0);
+  });
   /* A press on the field that has the focus can open the keyboard again without a focusin. */
   document.addEventListener("pointerdown", ({ target }) => {
     if (target instanceof Element && target === document.activeElement)
@@ -195,10 +271,14 @@ export function followKeyboard(): void {
   const byReader = { capture: true, passive: true };
   document.addEventListener("touchmove", leaveField, byReader);
   document.addEventListener("wheel", leaveField, byReader);
-  finePointer.addEventListener("change", updateKeyboard);
+  finePointer.addEventListener("change", () => readViewport());
   window.addEventListener("resize", followSize);
   window.visualViewport?.addEventListener("resize", followSize);
-  window.visualViewport?.addEventListener("scroll", followVisibleViewport);
-  followVisibleViewport();
-  updateKeyboard();
+  window.visualViewport?.addEventListener("scroll", readNowAndLater);
+  window.addEventListener("pageshow", readNowAndLater);
+  window.addEventListener("orientationchange", readNowAndLater);
+  document.addEventListener("visibilitychange", () => {
+    if (!document.hidden) readNowAndLater();
+  });
+  readViewport();
 }

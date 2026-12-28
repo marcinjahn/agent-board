@@ -294,8 +294,8 @@
 
   /* ---------- phone ---------- */
 
-  /* The frame is the visible part of the window, above an on-screen keyboard. The window itself does
-     not scroll. */
+  /* The frame is the visible part of the window, above an on-screen keyboard, while a field is typed
+     in, and the whole window otherwise. The window itself does not scroll. */
   .wrap[data-arrangement="phone"] {
     /* What is left of the safe area where no bar takes it. --bar-height is the bar's height, safe
        area included, and 0 without a bar. */
@@ -441,6 +441,8 @@
   .start-panel > .start-browser {
     flex: 1 1 320px;
     max-width: var(--pane-width);
+    /* The browser gives a fieldset a margin. */
+    margin: 0;
   }
 
   /* Over the page the panel covers the workspace, so that the terminal under it keeps its size. */
@@ -575,12 +577,13 @@
     }
   }
 
-  /* The compact Control view, without a fine pointer: the view fills the visible viewport, also
-     while the page is pinched, with the bar at the top, the message box and the key row at the
-     bottom, and the terminal in the height between. */
+  /* The compact Control view, without a fine pointer: the view fills the visible viewport while a
+     field is typed in and while the page is pinched, and the whole window otherwise, with the bar at
+     the top, the message box and the key row at the bottom, and the terminal in the height
+     between. */
   .wrap.compact {
-    --frame-top: var(--visible-top);
-    --frame-height: var(--visible-height);
+    --frame-top: var(--visible-top, 0px);
+    --frame-height: var(--visible-height, 100dvh);
   }
 
   .wrap.compact .start-panel.over {
@@ -589,12 +592,12 @@
 
   .wrap.compact .control {
     position: fixed;
-    top: calc(var(--visible-top, 0px) + var(--bar-height, 0px));
+    top: calc(var(--frame-top) + var(--bar-height, 0px));
     left: 0;
     right: 0;
     z-index: 6;
     width: auto;
-    height: calc(var(--visible-height, 100%) - var(--bar-height, 0px));
+    height: calc(var(--frame-height) - var(--bar-height, 0px));
     padding: var(--safe-above) var(--pad-right) 0 var(--pad-left);
     background: var(--bg);
   }

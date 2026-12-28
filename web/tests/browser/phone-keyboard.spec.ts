@@ -123,6 +123,46 @@ test("the on-screen keyboard leaves the message box in sight and resizes the ses
     await expectFrameOn(page, wholeOf(page));
     await expectDocumentStill(page);
   });
+
+  /* Opens the keyboard, takes the focus away, and expects the whole view and one new size. */
+  const expectWholeAfterLeaving = async (closes?: () => Promise<void>) => {
+    const field = page.locator("#message-text");
+    const asked = terminal.frames("fit").length;
+    await field.tap();
+    await keyboard.leaves(area);
+    await runUntil(
+      page,
+      "the page asks for the size that is left",
+      () => terminal.frames("fit").length > asked,
+    );
+    await page.clock.runFor(SETTLED_MS);
+    expect(terminal.frames("fit")).toHaveLength(asked + 1);
+
+    await field.blur();
+    await page.clock.runFor(100);
+    await closes?.();
+    await runUntil(
+      page,
+      "the page asks for the whole size",
+      () => terminal.frames("fit").length > asked + 1,
+    );
+    await page.clock.runFor(SETTLED_MS);
+    const fits = terminal.frames("fit");
+    expect(fits).toHaveLength(asked + 2);
+    expect(fits.at(-1)).toEqual(before);
+    const whole = wholeOf(page);
+    await expectFrameOn(page, whole);
+    const bar = await rectangleOf(page.locator("#phone-bar"));
+    expect(bar.top, "the bar's top").toBeCloseTo(0, 0);
+    const inputs = await rectangleOf(page.locator(".control-input"));
+    expect(inputs.bottom, "the inputs' end").toBeCloseTo(whole.height, 0);
+  };
+
+  await test.step("so does one that closes late and without an event, after the focus has left", () =>
+    expectWholeAfterLeaving(() => keyboard.closesSilently()));
+
+  await test.step("so does one whose visible area never comes back", () =>
+    expectWholeAfterLeaving());
 });
 
 test("the message box stays in sight with nothing over it, however the keyboard comes", async ({
@@ -371,10 +411,36 @@ test.describe("with the keyboard open over the Overview", () => {
       await expectInSight(last, moved);
     });
 
+    const above = answerOf(page, "shelf-7");
     await test.step("tapped while the keyboard is open", async () => {
-      const above = answerOf(page, "shelf-7");
       await above.tap();
       await settle();
+      await expect(above).toBeFocused();
+      await expectInSight(above, moved);
+    });
+
+    await test.step("with a visible area that changes late and without an event", async () => {
+      const late = { height: 420, top: 60 };
+      await keyboard.leavesLate({ height: 560, top: 0 }, late);
+      await settle();
+      await expect(above).toBeFocused();
+      await expectInSight(above, late);
+      await keyboard.leaves(moved);
+      await settle();
+    });
+
+    await test.step("without a focused field the page is whole, though the visible area never comes back", async () => {
+      await above.blur();
+      await settle();
+      await expectFrameOn(page, wholeOf(page));
+      await keyboard.leaves(moved);
+      await expectFrameOn(page, wholeOf(page));
+      await settle();
+      await expectFrameOn(page, wholeOf(page));
+    });
+
+    await test.step("a field focused again has the page on the visible area again", async () => {
+      await above.tap();
       await expect(above).toBeFocused();
       await expectInSight(above, moved);
     });

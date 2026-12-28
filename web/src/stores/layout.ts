@@ -124,13 +124,26 @@ export const keyboard = signal<Keyboard | null>(null);
 /* What the keyboard is open for, null while it is closed. */
 export const keyboardUse = signal<KeyboardUse | null>(null);
 
-/* The size updateKeyboard() saw last. */
-export const viewportSeen = signal<{ width: number; height: number } | null>(
-  null,
-);
+/* The window's width, and the height, the offset from the top and the scale of the visible
+   viewport. */
+export type ViewportMeasures = {
+  width: number;
+  height: number;
+  top: number;
+  scale: number;
+};
 
-/* The timer pending while that size is still changing. */
+/* What readViewport() found last. */
+export const viewportSeen = signal<ViewportMeasures | null>(null);
+
+/* The timer pending while the width or the height is still changing. */
 export const viewportSettling = signal<number | null>(null);
+
+/* The timer pending until the measures are read again without an event. */
+export const viewportRereading = signal<number | null>(null);
+
+/* See PageLayout.frameInUse(). */
+export const frameInUse = signal(false);
 
 /* The window width the side-by-side layout needs. */
 export const needed = signal<number | null>(null);

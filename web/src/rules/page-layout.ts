@@ -702,17 +702,44 @@ function keyboardUse(input: {
   return input.sessionFocused ? "session" : "page";
 }
 
-/* Where the page frame of a phone stands in the window: on its visible part, which ends above an
-   on-screen keyboard and which the browser may have moved down. A pinch shows a part of the page
-   larger, so the frame then keeps the size of the window. `viewport` is null in a browser without a
-   visual viewport. */
+/* Whether the page frame of a phone is in use, that is whether it follows the visible viewport, or is
+   at rest. Only the focus of a field that opens the keyboard (`fieldFocused`) brings it into use. It
+   then stays so until the wait after the focus has left is over (`waitOver`), as the focus may be on
+   its way to the next field and the keyboard still closing. */
+function frameInUse(
+  previous: boolean,
+  input: { fieldFocused: boolean; waitOver: boolean },
+): boolean {
+  return input.fieldFocused || (previous && !input.waitOver);
+}
+
+/* Where the page frame of a phone stands in the window. In use it stands on the visible part, which
+   ends above an on-screen keyboard and which the browser may have moved down. A pinch shows a part
+   of the page larger, so the frame then keeps the size of the window. At rest it has no place of
+   its own (null) and the style sheet gives it the whole window: iOS may go on reporting the visible
+   part of an open keyboard after that has closed. `viewport` is null in a browser without a visual
+   viewport. */
 function framePlace(
+  inUse: boolean,
   viewport: VisibleViewport | null,
   windowHeight: number,
-): FramePlace {
+): FramePlace | null {
+  if (!inUse) return null;
   if (!viewport) return { top: 0, height: windowHeight };
   if (viewport.scale > 1) return { top: 0, height: null };
   return { top: viewport.offsetTop, height: viewport.height };
+}
+
+/* Where the compact Control view stands: as the page frame does, except that it fills the visible
+   part of a pinched page too, in use and at rest. */
+function compactPlace(
+  inUse: boolean,
+  viewport: VisibleViewport | null,
+  windowHeight: number,
+): FramePlace | null {
+  if (viewport && viewport.scale > 1)
+    return { top: viewport.offsetTop, height: viewport.height };
+  return framePlace(inUse, viewport, windowHeight);
 }
 
 /* Whether the on-screen keyboard leaves so little that only the part being typed in fits. */
@@ -1057,7 +1084,9 @@ export {
   keyboardOpen,
   nextKeyboard,
   keyboardUse,
+  frameInUse,
   framePlace,
+  compactPlace,
   SQUEEZED_HEIGHT,
   squeezed,
   LOW_WITH_KEYBOARD_HEIGHT,

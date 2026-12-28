@@ -45,7 +45,9 @@ const {
   keyboardOpen,
   nextKeyboard,
   keyboardUse,
+  frameInUse,
   framePlace,
+  compactPlace,
   squeezed,
   SQUEEZED_HEIGHT,
   LOW_WITH_KEYBOARD_HEIGHT,
@@ -1764,26 +1766,97 @@ test("the keyboard is open for the session only while one of the session's field
   assert.strictEqual(use(settled(width, closed), true), null);
 });
 
-test("the page frame stands on the visible part of the window, wherever that has moved", function () {
-  assert.deepStrictEqual(
-    framePlace({ height: 544, offsetTop: 0, scale: 1 }, 844),
-    { top: 0, height: 544 },
-  );
-  assert.deepStrictEqual(
-    framePlace({ height: 544, offsetTop: 120, scale: 1 }, 844),
-    { top: 120, height: 544 },
-  );
+const OVER_KEYBOARD = { height: 544, offsetTop: 120, scale: 1 };
+const PINCHED = { height: 422, offsetTop: 200, scale: 2 };
+
+test("in use, the page frame and the compact view stand on the visible part of the window, wherever that has moved", function () {
+  for (const place of [framePlace, compactPlace]) {
+    assert.deepStrictEqual(
+      place(true, { height: 544, offsetTop: 0, scale: 1 }, 844),
+      { top: 0, height: 544 },
+    );
+    assert.deepStrictEqual(place(true, OVER_KEYBOARD, 844), {
+      top: 120,
+      height: 544,
+    });
+  }
 });
 
 test("a pinch neither moves nor shrinks the page frame", function () {
+  assert.deepStrictEqual(framePlace(true, PINCHED, 844), {
+    top: 0,
+    height: null,
+  });
+  assert.strictEqual(framePlace(false, PINCHED, 844), null);
+});
+
+test("the compact view fills the visible part of a pinched page, in use and at rest", function () {
+  for (const inUse of [true, false])
+    assert.deepStrictEqual(compactPlace(inUse, PINCHED, 844), {
+      top: 200,
+      height: 422,
+    });
+});
+
+test("without a visual viewport the page frame in use has the height of the window", function () {
+  for (const place of [framePlace, compactPlace])
+    assert.deepStrictEqual(place(true, null, 844), { top: 0, height: 844 });
+});
+
+test("at rest the page frame and the compact view have no place of their own, whatever the visible viewport is", function () {
+  for (const place of [framePlace, compactPlace])
+    for (const viewport of [
+      { height: 844, offsetTop: 0, scale: 1 },
+      OVER_KEYBOARD,
+      null,
+    ])
+      assert.strictEqual(
+        place(false, viewport, 844),
+        null,
+        JSON.stringify(viewport),
+      );
+});
+
+/* Where the frame stands over an open keyboard after each step, from rest. */
+function framePlaces(steps: Parameters<typeof frameInUse>[1][]) {
+  let inUse = false;
+  return steps.map((step) => {
+    inUse = frameInUse(inUse, step);
+    return framePlace(inUse, OVER_KEYBOARD, 844);
+  });
+}
+
+const FOLLOWING = { top: 120, height: 544 };
+const FOCUSED = { fieldFocused: true, waitOver: false };
+const LEFT = { fieldFocused: false, waitOver: false };
+const WAITED = { fieldFocused: false, waitOver: true };
+
+test("the page frame follows as soon as a field has the focus, until the wait after the focus has left is over", function () {
+  assert.deepStrictEqual(framePlaces([FOCUSED, LEFT, LEFT, WAITED]), [
+    FOLLOWING,
+    FOLLOWING,
+    FOLLOWING,
+    null,
+  ]);
+});
+
+test("the page frame goes on following while the focus moves to the next field", function () {
   assert.deepStrictEqual(
-    framePlace({ height: 422, offsetTop: 200, scale: 2 }, 844),
-    { top: 0, height: null },
+    framePlaces([
+      FOCUSED,
+      LEFT,
+      FOCUSED,
+      { fieldFocused: true, waitOver: true },
+    ]),
+    [FOLLOWING, FOLLOWING, FOLLOWING, FOLLOWING],
   );
 });
 
-test("without a visual viewport the page frame has the height of the window", function () {
-  assert.deepStrictEqual(framePlace(null, 844), { top: 0, height: 844 });
+test("only the focus of a field brings the page frame back from rest", function () {
+  assert.deepStrictEqual(
+    framePlaces([LEFT, WAITED, FOCUSED, WAITED, LEFT, WAITED, FOCUSED]),
+    [null, null, FOLLOWING, null, null, null, FOLLOWING],
+  );
 });
 
 test("a frame with room for the whole terminal is as high as the terminal and does not move it", function () {

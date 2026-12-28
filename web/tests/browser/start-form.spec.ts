@@ -129,6 +129,18 @@ test("a start leads to the starting session's terminal, to which the page types 
   await page.goto(`/#${sid}`);
   await openForm(page, testInfo.project.name);
 
+  if (testInfo.project.name === "phone")
+    await test.step("on a tablet the form stands in the middle", async () => {
+      const phone = page.viewportSize()!;
+      await page.setViewportSize({ width: 744, height: 1133 });
+      const panel = await rectangleOf(page.locator("#start-panel"));
+      const card = await rectangleOf(page.locator("#start-panel .start-form"));
+      const left = card.left - panel.left;
+      expect(left, "the form is narrower than the panel").toBeGreaterThan(1);
+      expect(Math.abs(left - (panel.right - card.right))).toBeLessThan(1);
+      await page.setViewportSize(phone);
+    });
+
   await page.getByRole("button", { name: `${HOME}/opening-hours` }).click();
   await expect(page.locator("#start-directory")).toHaveValue(
     `${HOME}/opening-hours`,
