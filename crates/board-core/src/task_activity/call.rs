@@ -9,6 +9,7 @@ use jiff::Timestamp;
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::Value;
 
+use super::FilesAndCommands;
 use super::workspace::UsedWorkspace;
 use crate::session_event::{BatchCall, HookEvent, Line, SessionEvent};
 use crate::time;
@@ -118,6 +119,9 @@ pub(super) struct Call {
     /// Of the workspaces only those it was to enter or edit in.
     #[serde(default, deserialize_with = "details")]
     pub details: CallDetails,
+    /// Those workspaces when their paths may not be kept; `details` has none then.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pathless_workspaces: Vec<UsedWorkspace>,
     #[serde(
         default,
         with = "time::optional_millis",
@@ -154,6 +158,7 @@ impl Call {
             agent: agent.map(str::to_owned),
             tool: None,
             details: CallDetails::default(),
+            pathless_workspaces: Vec::new(),
             began: None,
             ended: None,
             duration_ms: None,
@@ -165,10 +170,16 @@ impl Call {
     }
 
     /// Takes in its `PreToolUse`.
-    pub fn begin(&mut self, event: &SessionEvent, details: CallDetails, at: Timestamp) {
+    pub fn begin(
+        &mut self,
+        event: &SessionEvent,
+        details: CallDetails,
+        keeps: FilesAndCommands,
+        at: Timestamp,
+    ) {
         self.began = Some(self.began.map_or(at, |began| began.min(at)));
         self.set_tool(event.tool.as_deref());
-        self.fill_in(details);
+        self.fill_in(details, keeps);
     }
 
     /// Takes in its `PostToolUse` or `PostToolUseFailure`. A call can have several, each of a hook
@@ -193,9 +204,9 @@ impl Call {
     }
 
     /// Takes in what the batch at `at` says of it.
-    pub fn name(&mut self, call: &BatchCall, details: CallDetails, named: Named) {
+    pub fn name(&mut self, call: &BatchCall, keeps: FilesAndCommands, named: Named) {
         self.set_tool(Some(call.tool()));
-        self.fill_in(details);
+        self.fill_in(call.details.clone(), keeps);
         for (is_set, mark) in [
             (call.failed, Mark::Failed),
             (call.denied, Mark::Denied),
@@ -216,16 +227,31 @@ impl Call {
         }
     }
 
-    fn fill_in(&mut self, mut details: CallDetails) {
+    fn fill_in(&mut self, mut details: CallDetails, keeps: FilesAndCommands) {
         let own = &mut self.details;
+        let has_workspaces = !own.workspaces.is_empty() || !self.pathless_workspaces.is_empty();
+        details
+            .workspaces
+            .retain(|mention| mention.how() != WorkspaceUse::Named);
         own.description = own.description.take().or(details.description);
-        own.file = own.file.take().or(details.file);
-        own.command = own.command.take().or(details.command);
-        if own.workspaces.is_empty() {
-            details
-                .workspaces
-                .retain(|mention| mention.how() != WorkspaceUse::Named);
-            own.workspaces = details.workspaces;
+        match keeps {
+            FilesAndCommands::Keep => {
+                own.file = own.file.take().or(details.file);
+                own.command = own.command.take().or(details.command);
+                if !has_workspaces {
+                    own.workspaces = details.workspaces;
+                }
+            }
+            FilesAndCommands::Drop if !has_workspaces => {
+                self.pathless_workspaces = details
+                    .workspaces
+                    .iter()
+                    .map(|mention| {
+                        UsedWorkspace::new(mention.directory(), mention.how()).without_directory()
+                    })
+                    .collect();
+            }
+            FilesAndCommands::Drop => {}
         }
     }
 
@@ -287,15 +313,19 @@ impl Call {
         let is_over = self.ended.is_some() || self.named.is_some();
         let has_edited = self.kind() == CallKind::Edit && is_over && !went_wrong;
         let has_entered = self.marks.contains(&Mark::Entered);
+        // Of those that were only named none is kept.
         self.details
             .workspaces
             .iter()
-            .filter(move |mention| match mention.how() {
-                WorkspaceUse::Entered => has_entered,
-                WorkspaceUse::Edited => has_edited,
-                WorkspaceUse::Named => false,
-            })
             .map(|mention| UsedWorkspace::new(mention.directory(), mention.how()))
+            .chain(self.pathless_workspaces.iter().cloned())
+            .filter(move |workspace| {
+                if workspace.is_entered() {
+                    has_entered
+                } else {
+                    has_edited
+                }
+            })
     }
 
     pub fn counts(&self) -> Counts {

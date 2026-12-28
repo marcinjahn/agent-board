@@ -47,6 +47,9 @@ fn apply(locked: &mut Locked<'_>, sid: &Id, event: &SessionEvent) -> Result<Even
     if link.name != event.name {
         return Ok(EventResult::Dropped);
     }
+    if board.initiative_dir().is_some() {
+        locked.task_activities().record(sid.as_str(), event);
+    }
     // Every call of a tool sends such events: too many for the event log, and the state, the board
     // and its file have nothing of them.
     if event.tells_only_of_task_activity() {
@@ -125,7 +128,7 @@ fn confirm(
     Ok(Some(confirmed))
 }
 
-/// The entry of a taken event, without the texts it carries: those are in memory only.
+/// The entry of a taken event, without the texts it carries, which no log may hold.
 fn log_entry(sid: &Id, event: &SessionEvent) -> PendingEvent {
     let mut fields = vec![
         ("session", sid.as_str().into()),

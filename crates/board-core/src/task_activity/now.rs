@@ -1,7 +1,5 @@
 //! What the agents of a task do at a moment.
 
-use std::collections::HashSet;
-
 use jiff::{SignedDuration, Timestamp};
 
 use super::agent::Agent;
@@ -32,62 +30,86 @@ pub enum Doing {
     NothingKnown,
 }
 
+/// What a task's agents do, as of the events so far. Only the moment of the question is open.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LatestDoing {
+    doing: Doing,
+    /// Their latest event, where a silence since then would be the answer instead.
+    may_be_silent_since: Option<Timestamp>,
+}
+
+impl LatestDoing {
+    const fn whenever(doing: Doing) -> Self {
+        Self {
+            doing,
+            may_be_silent_since: None,
+        }
+    }
+
+    /// The answer at `now`.
+    #[must_use]
+    pub fn at(&self, now: Timestamp) -> Doing {
+        self.may_be_silent_since
+            .filter(|since| now.duration_since(*since) >= SILENT_AFTER)
+            .map_or_else(|| self.doing.clone(), |since| Doing::Silent { since })
+    }
+}
+
 impl PlannedActivity<'_> {
     /// What the agents of `task` do at `now`.
     #[must_use]
     pub fn doing(&self, task: &TaskId, now: Timestamp) -> Doing {
+        self.latest_doing(task).at(now)
+    }
+
+    /// What the agents of `task` do, to be asked at any moment until the next event.
+    #[must_use]
+    pub fn latest_doing(&self, task: &TaskId) -> LatestDoing {
         let agents = self.tied_to(task);
         let Some(current) = self.current(task) else {
-            return Doing::NothingKnown;
+            return LatestDoing::whenever(Doing::NothingKnown);
         };
         if let Some(waiting) = waits(&agents, current) {
-            return waiting;
+            return LatestDoing::whenever(waiting);
         }
         if let Some(since) = current.ended() {
-            return Doing::Reported {
+            return LatestDoing::whenever(Doing::Reported {
                 agent: current.record.id.clone(),
                 since,
-            };
+            });
         }
         if let Some(call) = self.running_call(&agents, current) {
-            return Doing::Runs(call);
+            return LatestDoing::whenever(Doing::Runs(call));
         }
-        let latest = agents.iter().filter_map(|agent| agent.latest()).max();
-        if let Some(since) = latest.filter(|since| now.duration_since(*since) >= SILENT_AFTER) {
-            return Doing::Silent { since };
+        LatestDoing {
+            doing: self.last_call(&agents),
+            may_be_silent_since: agents.iter().filter_map(|agent| agent.latest()).max(),
         }
-        self.last_call(&agents)
     }
 
     fn running_call(&self, agents: &[&Agent], current: &Agent) -> Option<ShownCall> {
-        let ids: HashSet<&str> = agents
-            .iter()
-            .map(|agent| agent.record.id.as_str())
-            .collect();
         let activity = self.activity;
-        activity
-            .entries
+        agents
             .iter()
+            .flat_map(|agent| self.entries_of(agent))
             .filter_map(|(number, entry)| match entry {
-                Entry::Call(call) => Some((number, call)),
+                Entry::Call(call) => Some((*number, call)),
                 _ => None,
             })
             .filter(|(_, call)| {
-                call.agent.as_deref().is_some_and(|id| ids.contains(id))
-                    && matches!(call.kind(), CallKind::Command | CallKind::Launch)
+                matches!(call.kind(), CallKind::Command | CallKind::Launch)
                     && call.launched.is_none()
                     && activity.outcome(call) == Outcome::Running
             })
             .max_by_key(|(number, call)| {
                 let is_current = call.agent.as_ref() == Some(&current.record.id);
-                (is_current, call.began, **number)
+                (is_current, call.began, *number)
             })
             .and_then(|(_, call)| activity.shown(call))
     }
 
     fn last_call(&self, agents: &[&Agent]) -> Doing {
         let last = self
-            .activity
             .folded(agents)
             .into_iter()
             .max_by_key(|line| line.last);

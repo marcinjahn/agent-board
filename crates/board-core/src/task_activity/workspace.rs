@@ -35,6 +35,18 @@ impl UsedWorkspace {
         }
     }
 
+    /// The same without its path.
+    pub fn without_directory(self) -> Self {
+        Self {
+            directory: None,
+            ..self
+        }
+    }
+
+    pub const fn is_entered(&self) -> bool {
+        self.is_entered
+    }
+
     /// Whether this is the workspace a plan recorded.
     pub fn is_recorded_as(&self, recorded: &Self) -> bool {
         self.path_mark == recorded.path_mark

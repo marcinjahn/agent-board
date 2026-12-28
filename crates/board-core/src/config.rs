@@ -46,6 +46,7 @@ const TERMINAL: &str = "AGENT_BOARD_TERMINAL";
 const WINDOW_MANAGER: &str = "AGENT_BOARD_WINDOW_MANAGER";
 const SESSION_OUTPUT: &str = "AGENT_BOARD_SESSION_OUTPUT";
 const CAGE_WORK_ROOTS: &str = "AGENT_BOARD_CAGE_WORK_ROOTS";
+const TASK_ACTIVITY: &str = "AGENT_BOARD_TASK_ACTIVITY";
 
 const DEFAULT_PORT: u16 = 7433;
 const DEFAULT_DEPLOY_OWNERS: &str = "acmegroup";
@@ -72,6 +73,8 @@ pub enum ConfigError {
     InvalidSwitch { variable: String, value: String },
     #[error("{variable} must be umbriel or plain, got {value:?}")]
     InvalidWindowManager { variable: String, value: String },
+    #[error("{variable} must be full or off, got {value:?}")]
+    InvalidTaskActivity { variable: String, value: String },
     #[error("{variable} must list absolute directories, got {value:?}")]
     InvalidWorkRoot { variable: String, value: String },
     #[error(
@@ -169,6 +172,8 @@ pub struct Config {
     pub push: PushSettings,
     /// Reading the usage of the Claude subscriptions.
     pub usage: UsageSettings,
+    /// What is kept of the work on the tasks of an initiative.
+    pub task_activity: TaskActivitySetting,
 }
 
 /// Why push notifications are off.
@@ -316,6 +321,17 @@ impl UsageSettings {
             adjustment,
         })
     }
+}
+
+/// How much is kept of what the agents of a session do.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum TaskActivitySetting {
+    /// Everything the events tell, with the paths and the command text, also in the private
+    /// directory.
+    #[default]
+    Full,
+    /// No path, no command text and no file.
+    Off,
 }
 
 /// How a window manager integration places the window of a session started from the page.
@@ -475,6 +491,9 @@ impl Config {
             start: StartSettings::read(settings, home)?,
             push: PushSettings::read(settings, home)?,
             usage: UsageSettings::read(settings)?,
+            task_activity: settings
+                .get(TASK_ACTIVITY)
+                .map_or(Ok(TaskActivitySetting::default()), parse_task_activity)?,
         })
     }
 }
@@ -611,6 +630,16 @@ fn parse_window_manager(
     }
 }
 
+fn parse_task_activity(
+    Setting { variable, value }: Setting<String>,
+) -> Result<TaskActivitySetting, ConfigError> {
+    match value.as_str() {
+        "full" => Ok(TaskActivitySetting::Full),
+        "off" => Ok(TaskActivitySetting::Off),
+        _ => Err(ConfigError::InvalidTaskActivity { variable, value }),
+    }
+}
+
 /// `text` as a path, with a leading `~` or `~/` standing for the home directory. `None` when it
 /// names the home directory and that is unknown, or names another user's (`~user`).
 #[must_use]
@@ -726,6 +755,7 @@ mod tests {
                     "/home/tester/.local/state/agent-board"
                 ))),
                 usage: UsageSettings::defaults(),
+                task_activity: TaskActivitySetting::Full,
             }
         );
     }
@@ -825,6 +855,7 @@ mod tests {
             (USAGE, ""),
             (USAGE_COMMAND, ""),
             (USAGE_REFRESH_MINUTES, ""),
+            (TASK_ACTIVITY, ""),
         ])
         .expect("empty values fall back to the defaults");
         assert_eq!(config, load(&[]).expect("defaults are valid"));
@@ -1261,6 +1292,25 @@ mod tests {
     }
 
     #[test]
+    fn the_task_activity_is_full_or_off() {
+        for (value, setting) in [
+            ("full", TaskActivitySetting::Full),
+            ("off", TaskActivitySetting::Off),
+        ] {
+            let config = load(&[(TASK_ACTIVITY, value)]).expect("valid");
+            assert_eq!(config.task_activity, setting);
+        }
+
+        for bad in ["Full", "OFF", "0", "no", " off"] {
+            let error = load(&[(TASK_ACTIVITY, bad)]).expect_err("neither of the two");
+            assert_eq!(
+                error.to_string(),
+                format!("AGENT_BOARD_TASK_ACTIVITY must be full or off, got {bad:?}")
+            );
+        }
+    }
+
+    #[test]
     fn whitespace_only_terminal_and_output_count_as_unset() {
         let start = load(&[
             (TERMINAL, "  "),
@@ -1594,6 +1644,7 @@ mod tests {
             ("SESSION_BOARD_WINDOW_MANAGER", "plain"),
             ("SESSION_BOARD_SESSION_OUTPUT", "DP-3"),
             ("SESSION_BOARD_CAGE_WORK_ROOTS", "/work"),
+            ("SESSION_BOARD_TASK_ACTIVITY", "off"),
         ];
 
         let config = load_in(home.path(), &old).expect("valid");
@@ -1618,6 +1669,7 @@ mod tests {
                 },
                 push: PushSettings::defaults(None),
                 usage: UsageSettings::defaults(),
+                task_activity: TaskActivitySetting::Off,
             }
         );
     }

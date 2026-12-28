@@ -45,6 +45,7 @@ use crate::session_hosts::SessionHostTimings;
 use crate::session_keys::SessionKeys;
 use crate::start::StartTimings;
 use crate::starting::StartingSessions;
+use crate::task_activities::TaskActivities;
 use crate::terminal::SizeArbiters;
 use crate::titles::Titles;
 use crate::typed_delivery::TypedDeliveries;
@@ -96,6 +97,7 @@ pub(crate) struct AppState {
     endings: Endings,
     moves: Moves,
     activities: Activities,
+    task_activities: TaskActivities,
     page_connections: AtomicU64,
 }
 
@@ -108,10 +110,16 @@ struct Boards {
 impl AppState {
     /// The state of a server that cannot start sessions until it is given a launcher.
     pub fn new(config: Config, shutdown: CancellationToken, name_check: NameCheckSettings) -> Self {
+        let store = Store::new(&config.state_dir);
         Self {
             events: EventLog::new(&config.state_dir),
+            task_activities: TaskActivities::open(
+                config.push.private_directory.as_deref(),
+                config.task_activity,
+                &store,
+            ),
             boards: Mutex::new(Boards {
-                store: Store::new(&config.state_dir),
+                store,
                 unreadable: UnreadableLog::default(),
             }),
             endings: Endings::default(),
@@ -241,6 +249,10 @@ impl<'a> Locked<'a> {
         &self.app.activities
     }
 
+    pub(crate) fn task_activities(&self) -> &TaskActivities {
+        &self.app.task_activities
+    }
+
     /// The moment as the boards store it.
     pub fn stamp(&self) -> String {
         format_seconds(self.at)
@@ -330,9 +342,11 @@ impl<'a> Locked<'a> {
         Ok(())
     }
 
-    /// Forgets what the events of a session told, whose board has been deleted.
+    /// Forgets what the events of a session told, whose board has been deleted, and removes what is
+    /// stored of it.
     pub fn session_deleted(&self, sid: &str) {
         self.app.activities.forget(sid);
+        self.app.task_activities.remove(sid);
     }
 
     pub fn record(&self, events: PendingEvents) {
@@ -509,7 +523,7 @@ impl UnreadableLog {
 mod tests {
     use std::collections::BTreeSet;
 
-    use board_core::config::{PushSettings, StartSettings, UsageSettings};
+    use board_core::config::{PushSettings, StartSettings, TaskActivitySetting, UsageSettings};
     use board_core::listen::ListenAddresses;
     use board_core::transcript::TranscriptTitles;
     use serde_json::json;
@@ -530,6 +544,7 @@ mod tests {
             start: StartSettings::defaults(None),
             push: PushSettings::defaults(Some(state.path().join("private"))),
             usage: UsageSettings::defaults(),
+            task_activity: TaskActivitySetting::default(),
         };
         AppState::new(
             config,

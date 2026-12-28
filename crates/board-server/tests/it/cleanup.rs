@@ -442,6 +442,9 @@ async fn a_session_that_comes_into_use_after_the_listing_stays() {
 async fn a_removed_session_is_gone_from_the_board_with_what_its_events_told() {
     let desk = Desk::new();
     desk.dead_and_linked("s1", "gone");
+    let mut board = desk.board.read_board("s1");
+    board["session"]["initiativeDir"] = json!("/made/plan");
+    desk.board_of("s1", &board);
     let reply = desk
         .board
         .post(
@@ -450,6 +453,7 @@ async fn a_removed_session_is_gone_from_the_board_with_what_its_events_told() {
                 "name": "gone",
                 "event": "PreToolUse",
                 "tool": "Bash",
+                "callId": "call-1",
                 "description": "Run the made-up tests",
                 "at": "2023-11-14T22:13:20Z",
             }),
@@ -458,11 +462,27 @@ async fn a_removed_session_is_gone_from_the_board_with_what_its_events_told() {
     assert_eq!(reply.json()["result"], "taken", "{}", reply.text());
     let session = desk.board.get("/api/sessions/s1").await.json();
     assert!(!session["derivedNow"].is_null(), "{session}");
+    let reply = desk
+        .board
+        .post(
+            "/api/sessions/s1/events",
+            &json!({
+                "name": "gone",
+                "event": "SubagentStart",
+                "agentId": "agent-1",
+                "at": "2023-11-14T22:13:20Z",
+            }),
+        )
+        .await;
+    assert_eq!(reply.json()["result"], "taken", "{}", reply.text());
+    let timeline = desk.board.path("private/timelines/s1.jsonl");
+    assert!(timeline.exists());
     age(&desk.board.path("boards/s1.json"));
 
     let report = desk.remove(&["session/s1"]).await;
 
     assert_eq!(ids(&report["removed"]), ["session/s1"]);
+    assert!(!timeline.exists());
     let board = desk.board.get("/api/board").await.json();
     assert_eq!(board["sessions"], json!([]));
     desk.board.write_board("s1", &board_titled("again"));

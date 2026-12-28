@@ -6,7 +6,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc;
 
 use board_core::board::Board;
-use board_core::config::{PushSettings, StartSettings, UsageSettings};
+use board_core::config::{PushSettings, StartSettings, TaskActivitySetting, UsageSettings};
 use board_core::store::BOARD_VERSION;
 use board_core::transcript::TranscriptTitles;
 use board_desktop::presence::test_support::PresenceByHand;
@@ -94,6 +94,7 @@ fn config(root: &TempDir, notifications: PushNotifications) -> Config {
             ..PushSettings::defaults(Some(private(root)))
         },
         usage: UsageSettings::defaults(),
+        task_activity: TaskActivitySetting::default(),
         state_dir,
     }
 }
@@ -339,7 +340,7 @@ async fn a_push_holds_neither_the_command_nor_a_path_of_the_calls_before_it() {
     stage.subscribe(1);
     let board = Board::from_value(json!({
         "version": BOARD_VERSION,
-        "session": {"archived": false},
+        "session": {"archived": false, "initiativeDir": "/work/plan"},
         "items": {},
         "deliveries": {},
         "link": {

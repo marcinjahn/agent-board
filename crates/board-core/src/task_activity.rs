@@ -11,6 +11,7 @@ mod call;
 mod count;
 mod lines;
 mod now;
+mod summary;
 mod tie;
 mod timeline;
 mod workspace;
@@ -30,28 +31,17 @@ pub use agent::PermissionDialog;
 pub use bounds::{MAX_AGENT_ENTRIES, MAX_AGENTS, MAX_ENTRIES};
 pub use call::{Outcome, ReadRun, ShownCall};
 pub use count::{AtLeast, CallCounts, PhaseAgents, TaskAgents};
-pub use now::{Doing, SILENT_AFTER};
+pub use now::{Doing, LatestDoing, SILENT_AFTER};
+pub use summary::{PlanSummary, TaskSummary};
 pub use tie::{ActivityPhase, ActivityPlan, ActivityTask, PlannedActivity, TaskId, Tie};
 pub use timeline::{Cursor, InvalidCursor, MAX_LINES, Timeline, TimelineEvent, TimelineLine};
 
-/// Whether the file and the command of a call may be kept.
+/// Whether the file, the command and the paths of the workspaces of a call may be kept.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum FilesAndCommands {
     Keep,
+    /// Of a workspace only its name and a mark of its path stay.
     Drop,
-}
-
-impl FilesAndCommands {
-    fn of(self, details: CallDetails) -> CallDetails {
-        match self {
-            Self::Keep => details,
-            Self::Drop => CallDetails {
-                file: None,
-                command: None,
-                ..details
-            },
-        }
-    }
 }
 
 /// Why agents of the session can be unknown.
@@ -168,6 +158,12 @@ impl TaskActivity {
         self.reports_every_call
     }
 
+    /// How many agents and entries are kept, each of which is about one line.
+    #[must_use]
+    pub fn kept(&self) -> usize {
+        self.agents.len() + self.entries.len()
+    }
+
     /// Takes in an event of the session.
     pub fn record(&mut self, event: &SessionEvent, keeps: FilesAndCommands) {
         // As the lines write it, so that reading them back changes nothing.
@@ -228,7 +224,7 @@ impl TaskActivity {
                     file: event.file.clone(),
                     command: event.command.clone(),
                 };
-                call.begin(event, keeps.of(details), at);
+                call.begin(event, details, keeps, at);
             } else {
                 call.end(event, at);
             }
@@ -246,7 +242,7 @@ impl TaskActivity {
             if let Some(id) = named.call_id() {
                 let place = index + 1;
                 self.change_call(id, agent, agent.is_some(), |call| {
-                    call.name(named, keeps.of(named.details.clone()), Named { at, place });
+                    call.name(named, keeps, Named { at, place });
                 });
             }
         }
@@ -324,15 +320,15 @@ impl TaskActivity {
         workspaces
     }
 
-    fn counts_of(&self, agent: &Agent) -> Counts {
-        let id = agent.record.id.as_str();
-        let mut counts = agent.gone;
-        for entry in self.entries.values() {
-            if entry.agent() == Some(id) {
-                counts.add(entry.counts());
+    /// The entries of each agent with their numbers, by agent id.
+    fn entries_by_agent(&self) -> HashMap<&str, Vec<(u64, &Entry)>> {
+        let mut entries: HashMap<&str, Vec<(u64, &Entry)>> = HashMap::new();
+        for (number, entry) in &self.entries {
+            if let Some(agent) = entry.agent() {
+                entries.entry(agent).or_default().push((*number, entry));
             }
         }
-        counts
+        entries
     }
 }
 

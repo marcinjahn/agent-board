@@ -817,6 +817,33 @@ async fn a_session_whose_link_moved_takes_its_initiative_along_and_no_dialog_or_
     }
 }
 
+#[tokio::test]
+async fn the_calls_told_of_before_a_link_moved_stay_with_the_old_session() {
+    let hosted = Hosted::new();
+    let session = json!({"title": "Work", "initiativeDir": "/work/plan"});
+    hosted
+        .board
+        .write_board("old", &linked(&session, &json!({})));
+    let started = |agent: &str, second| {
+        event_with("SubagentStart", second, &json!({"agentId": agent}))
+    };
+    let timeline = |sid: &str| {
+        let file = hosted.board.path(&format!("private/timelines/{sid}.jsonl"));
+        fs::read_to_string(file).expect("a timeline file")
+    };
+    assert_eq!(hosted.result("old", &started("first", 1)).await, "taken");
+    let kept = timeline("old");
+
+    hosted.register("new").await;
+
+    assert_eq!(hosted.result("old", &started("late", 2)).await, "dropped");
+    assert_eq!(hosted.result("new", &started("second", 3)).await, "taken");
+    assert_eq!(timeline("old"), kept);
+    let of_new = timeline("new");
+    assert!(of_new.contains("second"), "{of_new}");
+    assert!(!of_new.contains("first"), "{of_new}");
+}
+
 const PULL_URL: &str = "https://github.com/example-owner/example-repo/pull/42";
 const PULL_ITEM: &str = "pr-example-owner-example-repo-42";
 

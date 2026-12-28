@@ -36,6 +36,7 @@ mod starting;
 #[cfg(test)]
 mod starting_fixture;
 mod state;
+mod task_activities;
 mod terminal;
 #[cfg(feature = "test-support")]
 pub mod test_support;
@@ -331,7 +332,7 @@ impl App {
 mod tests {
     use std::collections::BTreeSet;
 
-    use board_core::config::{PushSettings, StartSettings, UsageSettings};
+    use board_core::config::{PushSettings, StartSettings, TaskActivitySetting, UsageSettings};
     use board_core::listen::ListenAddresses;
     use board_session_host::end::EndTimings;
 
@@ -349,6 +350,7 @@ mod tests {
             start: StartSettings::defaults(None),
             push: PushSettings::defaults(None),
             usage: UsageSettings::defaults(),
+            task_activity: TaskActivitySetting::default(),
         })
     }
 

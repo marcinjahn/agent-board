@@ -311,8 +311,12 @@ impl Store {
             .unwrap_or(0))
     }
 
-    /// The ids of all board files, sorted.
-    fn board_sids(&self) -> Result<Vec<String>, StoreError> {
+    /// The ids of all board files, sorted, also of those that cannot be read.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError`] when the boards directory cannot be listed.
+    pub fn board_sids(&self) -> Result<Vec<String>, StoreError> {
         let mut sids: Vec<String> = self
             .file_names_ending_with(BOARD_SUFFIX)?
             .into_iter()

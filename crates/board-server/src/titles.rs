@@ -235,7 +235,9 @@ mod tests {
     use axum::body::Body;
     use axum::extract::ConnectInfo;
     use axum::http::{Method, Request, StatusCode, header};
-    use board_core::config::{Config, PushSettings, StartSettings, UsageSettings};
+    use board_core::config::{
+        Config, PushSettings, StartSettings, TaskActivitySetting, UsageSettings,
+    };
     use board_core::json::to_file_text;
     use board_core::listen::ListenAddresses;
     use tower::ServiceExt;
@@ -477,6 +479,7 @@ mod tests {
             start: StartSettings::defaults(None),
             push: PushSettings::defaults(Some(projects.dir.path().join("private"))),
             usage: UsageSettings::defaults(),
+            task_activity: TaskActivitySetting::default(),
         });
         let (held, is_held) = mpsc::channel();
         let (release, released) = mpsc::channel();

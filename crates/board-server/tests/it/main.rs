@@ -27,6 +27,7 @@ mod sessions;
 mod shutdown;
 mod start_information;
 mod start_session;
+mod task_activity;
 mod terminal_handshake;
 mod titles;
 mod typed_delivery;

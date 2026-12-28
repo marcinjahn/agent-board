@@ -155,7 +155,9 @@ mod tests {
     use std::os::unix::net::UnixListener;
 
     use board_core::board::Link;
-    use board_core::config::{Config, PushSettings, StartSettings, UsageSettings};
+    use board_core::config::{
+        Config, PushSettings, StartSettings, TaskActivitySetting, UsageSettings,
+    };
     use board_core::listen::ListenAddresses;
     use board_core::store::{LoadError, Store};
     use tokio_util::sync::CancellationToken;
@@ -184,6 +186,7 @@ mod tests {
             start: StartSettings::defaults(None),
             push: PushSettings::defaults(Some(state.path().join("private"))),
             usage: UsageSettings::defaults(),
+            task_activity: TaskActivitySetting::default(),
         };
         let app = Arc::new(AppState::new(
             config,

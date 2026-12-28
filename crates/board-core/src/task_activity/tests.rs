@@ -1123,10 +1123,35 @@ fn without_files_and_commands_everything_else_is_kept() {
     };
     assert_eq!(call.command, None);
     assert!(call.description.is_some());
-    assert!(activity.entries.values().all(|entry| match entry {
-        Entry::Call(call) => call.details.file.is_none() && call.details.command.is_none(),
-        _ => true,
-    }));
+    // Also what no answer shows.
+    let held = format!("{activity:?}");
+    assert!(!held.contains(ROOT), "{held}");
+    assert!(!held.contains("secret-file"), "{held}");
+    assert_eq!(activity.with_plan(&plan()).workspace(&task("5")), None);
+}
+
+#[test]
+fn a_summary_says_the_same_as_the_single_questions_at_any_moment() {
+    let mut events = with_helper();
+    events.extend(agent_in("b", "sample-phase-2-task-6", 20));
+    events.extend([command("b", "c1", "x", 22), end("b", "Bash", "c1", 23)]);
+    let activity = activity(events);
+    let plan = plan();
+    let planned = activity.with_plan(&plan);
+
+    let summary = planned.summary();
+
+    assert_eq!(summary.tasks.len(), 4);
+    for (id, task) in &summary.tasks {
+        for second in [24, 5_000] {
+            assert_eq!(task.doing.at(at(second)), planned.doing(id, at(second)));
+        }
+        assert_eq!(task.agents, planned.task_agents(id));
+        assert_eq!(task.calls, planned.calls(id));
+        assert_eq!(task.workspace.as_deref(), planned.workspace(id));
+    }
+    assert_eq!(summary.phases["2"], planned.phase_agents("2"));
+    assert_eq!(summary.tasks[&task("6")].agents.total(), 1);
 }
 
 #[test]

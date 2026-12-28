@@ -2,7 +2,7 @@
 //! file in it is that user's alone.
 
 use std::fs::{self, DirBuilder, File, OpenOptions, Permissions};
-use std::io::{self, Read};
+use std::io::{self, Read, Write};
 use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 
@@ -44,13 +44,27 @@ impl PrivateDirectoryError {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PrivateDirectory {
     path: PathBuf,
+    /// The private directory it is in, which is made and checked before it.
+    parent: Option<Box<Self>>,
 }
 
 impl PrivateDirectory {
     /// Touches nothing on disk.
     #[must_use]
     pub fn new(path: impl Into<PathBuf>) -> Self {
-        Self { path: path.into() }
+        Self {
+            path: path.into(),
+            parent: None,
+        }
+    }
+
+    /// The private directory `name` in this one. Touches nothing on disk.
+    #[must_use]
+    pub fn subdirectory(&self, name: &str) -> Self {
+        Self {
+            path: self.path.join(name),
+            parent: Some(Box::new(self.clone())),
+        }
     }
 
     #[must_use]
@@ -66,6 +80,9 @@ impl PrivateDirectory {
     /// Returns [`PrivateDirectoryError`] when what is there is no directory, belongs to another
     /// user or is open to others, or when the directory cannot be made.
     pub fn ensure(&self) -> Result<(), PrivateDirectoryError> {
+        if let Some(parent) = &self.parent {
+            parent.ensure()?;
+        }
         if self.check()? {
             return Ok(());
         }
@@ -90,6 +107,67 @@ impl PrivateDirectory {
         self.ensure()?;
         let file = self.path.join(name);
         write_private(&file, content).map_err(PrivateDirectoryError::io("write", &file))
+    }
+
+    /// Adds `content` to the end of the file `name`, making both the file and the directory if they
+    /// are missing. It is not made durable, and a failure or a crash can leave a part of it. One
+    /// writer at a time.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`PrivateDirectoryError`] when the directory is refused, see
+    /// [`PrivateDirectory::ensure`], when the file belongs to another user or is open to others, or
+    /// when it cannot be written.
+    pub fn append(&self, name: &str, content: &[u8]) -> Result<(), PrivateDirectoryError> {
+        self.ensure()?;
+        let path = self.path.join(name);
+        let mut file = open_to_append(&path).map_err(PrivateDirectoryError::io("open", &path))?;
+        let metadata = file
+            .metadata()
+            .map_err(PrivateDirectoryError::io("inspect", &path))?;
+        check_private(&path, &metadata)?;
+        file.write_all(content)
+            .map_err(PrivateDirectoryError::io("write", &path))
+    }
+
+    /// Removes the file `name`. One that is not there is not an error.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`PrivateDirectoryError`] when the directory belongs to another user or is open to
+    /// others, or when the file cannot be removed.
+    pub fn remove(&self, name: &str) -> Result<(), PrivateDirectoryError> {
+        if !self.check()? {
+            return Ok(());
+        }
+        let path = self.path.join(name);
+        match fs::remove_file(&path) {
+            Err(error) if error.kind() != io::ErrorKind::NotFound => {
+                Err(PrivateDirectoryError::io("remove", &path)(error))
+            }
+            _ => Ok(()),
+        }
+    }
+
+    /// The names of what is in the directory, unordered; none when there is no directory. A name
+    /// that is not UTF-8 is left out, as no file written here has one.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`PrivateDirectoryError`] when the directory belongs to another user or is open to
+    /// others, or cannot be listed.
+    pub fn names(&self) -> Result<Vec<String>, PrivateDirectoryError> {
+        if !self.check()? {
+            return Ok(Vec::new());
+        }
+        let entries =
+            fs::read_dir(&self.path).map_err(PrivateDirectoryError::io("list", &self.path))?;
+        let mut names = Vec::new();
+        for entry in entries {
+            let entry = entry.map_err(PrivateDirectoryError::io("list", &self.path))?;
+            names.extend(entry.file_name().into_string().ok());
+        }
+        Ok(names)
     }
 
     /// The content of the file `name`; `None` when there is no such file or no directory, which
@@ -121,6 +199,11 @@ impl PrivateDirectory {
 
     /// Whether the directory is there; one that is there and not private is an error.
     fn check(&self) -> Result<bool, PrivateDirectoryError> {
+        if let Some(parent) = &self.parent
+            && !parent.check()?
+        {
+            return Ok(false);
+        }
         match fs::metadata(&self.path) {
             Ok(metadata) if !metadata.is_dir() => {
                 Err(PrivateDirectoryError::NotADirectory(self.path.clone()))
@@ -161,6 +244,20 @@ fn check_private(path: &Path, metadata: &fs::Metadata) -> Result<(), PrivateDire
         });
     }
     Ok(())
+}
+
+fn open_to_append(file: &Path) -> io::Result<File> {
+    let mut options = OpenOptions::new();
+    options.append(true);
+    match options.open(file) {
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {
+            let new = options.create_new(true).mode(FILE_MODE).open(file)?;
+            // The umask may have cut the creation mode.
+            new.set_permissions(Permissions::from_mode(FILE_MODE))?;
+            Ok(new)
+        }
+        opened => opened,
+    }
 }
 
 fn write_private(file: &Path, content: &[u8]) -> io::Result<()> {
@@ -251,6 +348,78 @@ mod tests {
         assert_eq!(mode(&root.path().join("state")), 0o700);
         assert_eq!(mode(directory.path()), 0o700);
         assert_eq!(mode(&directory.path().join(NAME)), 0o600);
+    }
+
+    #[test]
+    fn a_file_grows_by_what_is_appended_and_can_be_replaced_and_removed() {
+        let (_root, directory) = private();
+        let lines = directory.subdirectory("lines");
+
+        lines.append(NAME, b"one\n").expect("made");
+        lines.append(NAME, b"two\n").expect("appended");
+        assert_eq!(
+            lines.read(NAME).expect("read"),
+            Some(b"one\ntwo\n".to_vec())
+        );
+        lines.write(NAME, b"all\n").expect("replaced");
+        lines.append(NAME, b"three\n").expect("appended");
+        assert_eq!(
+            lines.read(NAME).expect("read"),
+            Some(b"all\nthree\n".to_vec())
+        );
+        assert_eq!(lines.names().expect("listed"), [NAME]);
+        assert_eq!(directory.names().expect("listed"), ["lines"]);
+
+        lines.remove(NAME).expect("removed");
+        lines.remove(NAME).expect("nothing to remove");
+        assert!(lines.names().expect("listed").is_empty());
+    }
+
+    #[test]
+    fn a_subdirectory_that_is_not_there_is_not_made_by_a_look_or_a_removal() {
+        let (root, directory) = private();
+        let lines = directory.subdirectory("lines");
+
+        assert!(lines.names().expect("no directory").is_empty());
+        lines.remove(NAME).expect("no directory");
+        assert_eq!(lines.read(NAME).expect("no directory"), None);
+
+        assert!(!root.path().join("state").exists());
+    }
+
+    #[test]
+    fn a_subdirectory_and_an_appended_file_are_the_users_alone_under_a_loose_umask() {
+        let (_root, directory) = private();
+        let lines = directory.subdirectory("lines");
+        let _umask = Umask::loose();
+
+        lines.append(NAME, b"secret").expect("written");
+
+        assert_eq!(mode(directory.path()), 0o700);
+        assert_eq!(mode(lines.path()), 0o700);
+        assert_eq!(mode(&lines.path().join(NAME)), 0o600);
+    }
+
+    #[test]
+    fn nothing_is_appended_where_others_can_read_it() {
+        let (_root, directory) = private();
+        let lines = directory.subdirectory("lines");
+        lines.append(NAME, b"one").expect("written");
+        let file = lines.path().join(NAME);
+
+        for open in [file.as_path(), lines.path(), directory.path()] {
+            let own_mode = mode(open);
+            set_mode(open, own_mode | 0o040);
+
+            let error = lines.append(NAME, b"two").expect_err("refused");
+
+            assert!(
+                matches!(&error, PrivateDirectoryError::OpenToOthers { path, .. } if path == open),
+                "{error}"
+            );
+            set_mode(open, own_mode);
+        }
+        assert_eq!(lines.read(NAME).expect("read"), Some(b"one".to_vec()));
     }
 
     #[test]

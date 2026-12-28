@@ -129,46 +129,6 @@ impl TaskActivity {
         call.shown(agent.settled)
     }
 
-    /// The calls of `agents`, in the order of their beginnings.
-    pub(super) fn folded(&self, agents: &[&Agent]) -> Vec<FoldedLine> {
-        // By agent, where its latest line is in `lines`.
-        let mut latest: HashMap<&str, Option<usize>> = agents
-            .iter()
-            .map(|agent| (agent.record.id.as_str(), None))
-            .collect();
-        let mut entries: Vec<(Cursor, &Entry)> = self
-            .entries
-            .iter()
-            .filter(|(_, entry)| entry.agent().is_some_and(|id| latest.contains_key(id)))
-            .map(|(number, entry)| (entry.cursor(*number), entry))
-            .collect();
-        entries.sort_by_key(|(at, _)| *at);
-
-        let mut lines: Vec<FoldedLine> = Vec::new();
-        for (at, entry) in entries {
-            let event = match (read_run(entry), entry) {
-                (Some(run), _) => Some(TimelineEvent::Reads(run)),
-                (None, Entry::Call(call)) => self.shown(call).map(TimelineEvent::Call),
-                (None, _) => None,
-            };
-            let (Some(event), Some(place)) =
-                (event, entry.agent().and_then(|id| latest.get_mut(id)))
-            else {
-                continue;
-            };
-            let line = FoldedLine::new(at, event);
-            let own_line = match *place {
-                Some(place) => lines[place].add(line),
-                None => Some(line),
-            };
-            if let Some(line) = own_line {
-                *place = Some(lines.len());
-                lines.push(line);
-            }
-        }
-        lines
-    }
-
     /// What the call that launched each agent was for.
     fn launch_descriptions(&self) -> HashMap<&str, &Line> {
         self.entries
@@ -189,7 +149,7 @@ impl PlannedActivity<'_> {
     #[must_use]
     pub fn timeline(&self, task: &TaskId, before: Option<Cursor>) -> Timeline {
         let agents = self.tied_to(task);
-        let mut lines = self.activity.folded(&agents);
+        let mut lines = self.folded(&agents);
         lines.extend(self.beginnings(&agents));
         lines.extend(self.unreadable_batches(&agents));
         lines.sort_by_key(|line| line.first);
@@ -212,6 +172,40 @@ impl PlannedActivity<'_> {
                 .collect(),
             calls_not_kept: agents.iter().map(|agent| agent.gone.calls()).sum(),
         }
+    }
+
+    /// The calls of `agents`, in the order of their beginnings.
+    pub(super) fn folded(&self, agents: &[&Agent]) -> Vec<FoldedLine> {
+        let mut entries: Vec<(Cursor, &Entry)> = agents
+            .iter()
+            .flat_map(|agent| self.entries_of(agent))
+            .map(|(number, entry)| (entry.cursor(*number), *entry))
+            .collect();
+        entries.sort_by_key(|(at, _)| *at);
+
+        // By agent, where its latest line is in `lines`.
+        let mut latest: HashMap<&str, usize> = HashMap::new();
+        let mut lines: Vec<FoldedLine> = Vec::new();
+        for (at, entry) in entries {
+            let event = match (read_run(entry), entry) {
+                (Some(run), _) => Some(TimelineEvent::Reads(run)),
+                (None, Entry::Call(call)) => self.activity.shown(call).map(TimelineEvent::Call),
+                (None, _) => None,
+            };
+            let (Some(event), Some(agent)) = (event, entry.agent()) else {
+                continue;
+            };
+            let line = FoldedLine::new(at, event);
+            let own_line = match latest.get(agent) {
+                Some(&place) => lines[place].add(line),
+                None => Some(line),
+            };
+            if let Some(line) = own_line {
+                latest.insert(agent, lines.len());
+                lines.push(line);
+            }
+        }
+        lines
     }
 
     fn beginnings(&self, agents: &[&Agent]) -> Vec<FoldedLine> {

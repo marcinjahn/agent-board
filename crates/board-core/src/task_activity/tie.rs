@@ -4,7 +4,7 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 
 use super::agent::Agent;
 use super::workspace::UsedWorkspace;
-use super::TaskActivity;
+use super::{Entry, TaskActivity};
 use crate::tool_call::WorkspaceUse;
 
 /// What of a plan the ties are found with.
@@ -138,6 +138,8 @@ pub struct PlannedActivity<'a> {
     plan: &'a ActivityPlan,
     ties: HashMap<&'a str, Tie>,
     workspaces: HashMap<&'a str, Vec<UsedWorkspace>>,
+    /// The entries of each agent, so that a question about a few agents looks at theirs alone.
+    entries: HashMap<&'a str, Vec<(u64, &'a Entry)>>,
 }
 
 impl TaskActivity {
@@ -167,6 +169,7 @@ impl TaskActivity {
             plan,
             ties,
             workspaces,
+            entries: self.entries_by_agent(),
         }
     }
 
@@ -230,6 +233,17 @@ impl<'a> PlannedActivity<'a> {
                 .filter(|workspace| workspace.name == name)
                 .find_map(|workspace| workspace.directory.as_deref())
         })
+    }
+
+    pub(super) const fn plan(&self) -> &'a ActivityPlan {
+        self.plan
+    }
+
+    /// The entries of `agent` with their numbers, in the order of the numbers.
+    pub(super) fn entries_of(&self, agent: &Agent) -> &[(u64, &'a Entry)] {
+        self.entries
+            .get(agent.record.id.as_str())
+            .map_or(&[], Vec::as_slice)
     }
 
     pub(super) fn current(&self, task: &TaskId) -> Option<&'a Agent> {

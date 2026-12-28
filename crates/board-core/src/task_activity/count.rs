@@ -101,7 +101,10 @@ impl PlannedActivity<'_> {
     pub fn calls(&self, task: &TaskId) -> CallCounts {
         let mut counts = Counts::default();
         for agent in self.tied_to(task) {
-            counts.add(self.activity.counts_of(agent));
+            counts.add(agent.gone);
+            for (_, entry) in self.entries_of(agent) {
+                counts.add(entry.counts());
+            }
         }
         CallCounts {
             edits: counts.edits,
@@ -124,7 +127,8 @@ impl PlannedActivity<'_> {
 
     fn at_least(&self, agents: &[&Agent]) -> BTreeSet<AtLeast> {
         let activity = self.activity;
-        let has_open_launch = activity.entries.values().any(|entry| {
+        let mut entries = agents.iter().flat_map(|agent| self.entries_of(agent));
+        let has_open_launch = entries.any(|(_, entry)| {
             let Entry::Call(call) = entry else {
                 return false;
             };
@@ -134,9 +138,6 @@ impl PlannedActivity<'_> {
                     activity.outcome(call),
                     Outcome::Running | Outcome::Unknown
                 )
-                && agents
-                    .iter()
-                    .any(|agent| call.agent.as_ref() == Some(&agent.record.id))
         });
         let is_start_missing = agents.iter().any(|agent| agent.record.starts.is_empty());
         [

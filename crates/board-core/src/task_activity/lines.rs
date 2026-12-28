@@ -74,6 +74,11 @@ impl TaskActivity {
         self.write(unwritten)
     }
 
+    /// Takes the lines to add for said, for an activity that is kept in memory alone.
+    pub fn skip_lines(&mut self) {
+        self.unwritten = Unwritten::default();
+    }
+
     /// The fewest lines that say everything, to take the place of all lines before.
     #[must_use]
     pub fn all_lines(&mut self) -> Vec<String> {

@@ -1594,7 +1594,9 @@ mod tests {
     use std::sync::atomic::{AtomicBool, Ordering};
     use std::task::{Context, Poll, Waker};
 
-    use board_core::config::{Config, PushSettings, StartSettings, UsageSettings};
+    use board_core::config::{
+        Config, PushSettings, StartSettings, TaskActivitySetting, UsageSettings,
+    };
     use board_core::listen::ListenAddresses;
     use board_session_host::protocol::{Hello, SessionInfo, SessionKind, SessionLocation};
     use futures_util::FutureExt;
@@ -2524,6 +2526,7 @@ mod tests {
             start: StartSettings::defaults(None),
             push: PushSettings::defaults(Some(state.path().join("private"))),
             usage: UsageSettings::defaults(),
+            task_activity: TaskActivitySetting::default(),
         };
         let app = Arc::new(AppState::new(
             config,
