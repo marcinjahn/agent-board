@@ -187,6 +187,22 @@ impl Company {
         timeout(SOON, reading).await.expect("the page is read");
     }
 
+    /// Has page `number` send `frame` and the relay read it at the present time of a [`Clock`]. A
+    /// timer would not end while that stands still, and would move it afterwards, so this counts
+    /// the turns it gives the relay instead.
+    async fn page_sends_and_is_read(&mut self, number: u64, frame: ws::Message) {
+        const TURNS: usize = 100;
+        self.page_sends(number, frame).await;
+        let page = &self.member(number).page;
+        for _ in 0..TURNS {
+            if page.unread() == 0 {
+                return;
+            }
+            tokio::task::yield_now().await;
+        }
+        panic!("the relay did not read the request of page {number} in {TURNS} turns");
+    }
+
     /// The next frame page `number` is sent.
     async fn shown(&mut self, number: u64) -> ws::Message {
         self.member(number).page.take().await.unwrap()
@@ -377,8 +393,8 @@ impl Clock {
     /// Lets the relays do all they can do at this time.
     async fn settle() {
         for _ in 0..3 {
-            // The runtime looks at its sockets while it waits.
-            tokio::task::spawn_blocking(|| ()).await.unwrap();
+            // The relays have their turn and the runtime looks at its sockets before this goes on.
+            tokio::task::yield_now().await;
         }
     }
 }
@@ -451,10 +467,12 @@ async fn replay(session: &Recorded) {
                 };
                 own.splice(at..at, page_frame);
             }
-            Event::Asked { asked, .. } => now.page_sends(number, asked.frame()).await,
+            Event::Asked { asked, .. } => {
+                now.page_sends_and_is_read(number, asked.frame()).await;
+            }
             Event::PassedOn { message, .. } => {
                 let (frame, message) = message.both_ways();
-                now.page_sends(number, frame).await;
+                now.page_sends_and_is_read(number, frame).await;
                 if joined.contains(&number) {
                     asked.push(message);
                 } else if !matches!(message, Message::Input(_)) {
