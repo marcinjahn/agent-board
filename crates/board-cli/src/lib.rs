@@ -24,5 +24,7 @@ mod registration;
 pub mod running_sessions;
 pub mod serve;
 pub mod service;
+mod shell_words;
 mod sockets;
 pub mod state_lock;
+mod workspace_call;

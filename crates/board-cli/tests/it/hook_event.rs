@@ -13,6 +13,7 @@ use board_cli::hook_event::{self, HookReport};
 use board_core::dialog::{Answer, Question, QuestionOption};
 use board_core::pull_request::PullRequest;
 use board_core::session_event::{BatchCall, Line, Passage, SessionEvent};
+use board_core::tool_call::{CallDetails, CommandLine};
 use jiff::Timestamp;
 use serde_json::{Value, json};
 
@@ -46,7 +47,8 @@ fn samples() -> Vec<Sample> {
                 .expect("a file")
                 .to_string_lossy()
                 .into_owned();
-            let report = hook_event::read(&bytes[..], NAME, None, Timestamp::UNIX_EPOCH, || None)
+            let at = Timestamp::UNIX_EPOCH;
+            let report = hook_event::read(&bytes[..], NAME, None, at, None, || None)
                 .unwrap_or_else(|| panic!("{file} gives no report"));
             Sample {
                 input: serde_json::from_slice(&bytes).expect("a JSON sample"),
@@ -91,30 +93,42 @@ fn numbered(number: u64) -> PullRequest {
 
 #[test]
 fn a_call_that_opens_a_pull_request_sends_its_address() {
-    let succeeded = |number| SessionEvent {
+    let succeeded = |call_id, duration_ms, number| SessionEvent {
         pull_request: Some(numbered(number)),
-        ..event("PostToolUse")
+        ..finished("PostToolUse", "Bash", call_id, duration_ms)
     };
-    let failed = |pull_request| SessionEvent {
+    let failed = |call_id, duration_ms, pull_request| SessionEvent {
         pull_request,
-        ..event("PostToolUseFailure")
+        ..finished("PostToolUseFailure", "Bash", call_id, duration_ms)
     };
     let expected = [
-        ("PostToolUse--gh-pr-create.json", succeeded(1)),
-        ("PostToolUse--gh-pr-create-after-cd.json", succeeded(3)),
-        ("PostToolUse--gh-pr-create-heredoc.json", succeeded(4)),
+        (
+            "PostToolUse--gh-pr-create.json",
+            succeeded("toolu_01Y7x1ghSAddn85UoFJXKpY6", 211, 1),
+        ),
+        (
+            "PostToolUse--gh-pr-create-after-cd.json",
+            succeeded("toolu_01Vvd1Vqzn35ZwBuQy843YXJ", 38, 3),
+        ),
+        (
+            "PostToolUse--gh-pr-create-heredoc.json",
+            succeeded("toolu_01CoarkBPsiC8jDszKCq6KVL", 2048, 4),
+        ),
         (
             "PostToolUse--gh-pr-create--subagent.json",
             SessionEvent {
                 agent_id: Some("ab1c007c381270076".to_owned()),
-                ..succeeded(5)
+                ..succeeded("toolu_014vde4fAVH4ztLmD3druPaR", 38, 5)
             },
         ),
         (
             "PostToolUseFailure--gh-pr-create-exists.json",
-            failed(Some(numbered(7))),
+            failed("toolu_01GLBRisPECUoe54SFPU3Bx3", 38, Some(numbered(7))),
         ),
-        ("PostToolUseFailure--gh-pr-create-fail.json", failed(None)),
+        (
+            "PostToolUseFailure--gh-pr-create-fail.json",
+            failed("toolu_01C9ReabHkb9skgUz6nQvnLr", 41, None),
+        ),
     ];
 
     assert_samples(expected);
@@ -134,6 +148,13 @@ fn of_call(name: &str, tool: &str, call_id: &str) -> SessionEvent {
     }
 }
 
+fn finished(name: &str, tool: &str, call_id: &str, duration_ms: u64) -> SessionEvent {
+    SessionEvent {
+        duration_ms: Some(duration_ms),
+        ..of_call(name, tool, call_id)
+    }
+}
+
 fn red_or_blue() -> Vec<Question> {
     let options = [("Red", "Choose red"), ("Blue", "Choose blue")]
         .into_iter()
@@ -145,7 +166,7 @@ fn red_or_blue() -> Vec<Question> {
 fn answered(call_id: &str, answer: &str) -> SessionEvent {
     SessionEvent {
         answers: Answer::new("Red or blue?", answer).into_iter().collect(),
-        ..of_call("PostToolUse", "AskUserQuestion", call_id)
+        ..finished("PostToolUse", "AskUserQuestion", call_id, 0)
     }
 }
 
@@ -163,15 +184,26 @@ fn interrupted(reason: &str) -> SessionEvent {
     }
 }
 
-/// A finished batch of `calls`, each its tool, its call id and whether the user refused it.
-fn batch(calls: &[(&str, &str, bool)]) -> SessionEvent {
+fn batch(calls: impl IntoIterator<Item = BatchCall>) -> SessionEvent {
     SessionEvent {
-        batch: calls
-            .iter()
-            .filter_map(|(tool, call_id, refused)| BatchCall::new(tool, Some(call_id), *refused))
-            .collect(),
+        batch: calls.into_iter().collect(),
         ..event("PostToolBatch")
     }
+}
+
+/// A call of a batch by its tool, its id and whether the user refused it.
+fn batch_call(tool: &str, call_id: &str, refused: bool) -> BatchCall {
+    BatchCall::new(tool, Some(call_id), refused).expect("a call")
+}
+
+fn batch_command(call_id: &str, refused: bool, description: &str, command: &str) -> BatchCall {
+    let mut call = batch_call("Bash", call_id, refused);
+    call.details = CallDetails {
+        description: Line::new(description),
+        command: CommandLine::new(command),
+        ..CallDetails::default()
+    };
+    call
 }
 
 fn stopped(background_running: bool, excerpt: Option<&str>) -> SessionEvent {
@@ -223,7 +255,7 @@ fn dialogs_and_ended_turns_are_reduced_to_what_the_board_shows() {
         ),
         (
             "PostToolUse--exit-plan-mode-approved-no-write.json",
-            of_call("PostToolUse", "ExitPlanMode", plan),
+            finished("PostToolUse", "ExitPlanMode", plan, 1),
         ),
         (
             "Interrupt--plan-rejected-no-write.json",
@@ -273,7 +305,7 @@ fn dialogs_and_ended_turns_are_reduced_to_what_the_board_shows() {
 }
 
 #[test]
-fn a_batch_is_reduced_to_which_of_its_calls_the_user_refused() {
+fn a_batch_is_reduced_to_its_calls_and_which_the_user_refused() {
     let by_agent = |agent_id: &str, event| SessionEvent {
         agent_id: Some(agent_id.to_owned()),
         ..event
@@ -281,35 +313,67 @@ fn a_batch_is_reduced_to_which_of_its_calls_the_user_refused() {
     let expected = [
         (
             "PostToolBatch--plan-rejected-with-feedback.json",
-            batch(&[("ExitPlanMode", "toolu_01NGUohNNEbHcTebKRNGRuNX", true)]),
+            batch([batch_call(
+                "ExitPlanMode",
+                "toolu_01NGUohNNEbHcTebKRNGRuNX",
+                true,
+            )]),
         ),
         (
             "PostToolBatch--plan-approved.json",
-            batch(&[("ExitPlanMode", "toolu_017nesY7mX1gwbLcCt81rB7M", false)]),
+            batch([batch_call(
+                "ExitPlanMode",
+                "toolu_017nesY7mX1gwbLcCt81rB7M",
+                false,
+            )]),
         ),
         (
             "PostToolBatch--ask-user-question-answered-with-text.json",
-            batch(&[("AskUserQuestion", "toolu_01MGC6qxdADFjFyPFc6A2rnT", false)]),
+            batch([batch_call(
+                "AskUserQuestion",
+                "toolu_01MGC6qxdADFjFyPFc6A2rnT",
+                false,
+            )]),
         ),
         (
             "PostToolBatch--bash-failed-then-denied-with-feedback.json",
-            batch(&[
-                ("Bash", "toolu_01AmUbuJYkLEvb9UL4qHSoxX", false),
-                ("Bash", "toolu_016JsrLUywo4BFDfTTV81Bro", true),
+            batch([
+                batch_command(
+                    "toolu_01AmUbuJYkLEvb9UL4qHSoxX",
+                    false,
+                    "marker two",
+                    "touch m2; false",
+                ),
+                batch_command(
+                    "toolu_016JsrLUywo4BFDfTTV81Bro",
+                    true,
+                    "marker three",
+                    "touch m3",
+                ),
             ]),
         ),
         (
             "PostToolBatch--bash-denied--subagent.json",
             by_agent(
                 "ade6150416aca27bf",
-                batch(&[("Bash", "toolu_01FY3ADxP5bkif7KW4EMC186", true)]),
+                batch([batch_command(
+                    "toolu_01FY3ADxP5bkif7KW4EMC186",
+                    true,
+                    "sub marker two",
+                    "touch s2",
+                )]),
             ),
         ),
         (
             "PostToolBatch--bash-denied-with-feedback--subagent.json",
             by_agent(
                 "ab736785ca8823bbd",
-                batch(&[("Bash", "toolu_01PEnJXUDwbjhTbaJEE8qWWz", true)]),
+                batch([batch_command(
+                    "toolu_01PEnJXUDwbjhTbaJEE8qWWz",
+                    true,
+                    "sub marker four",
+                    "touch s4",
+                )]),
             ),
         ),
     ];
@@ -427,6 +491,7 @@ fn reduced(input: &Value, further_command: Option<&str>) -> SessionEvent {
         NAME,
         further_command,
         Timestamp::UNIX_EPOCH,
+        None,
         || None,
     )
     .expect("a report")
@@ -450,7 +515,7 @@ fn a_call_of_a_further_command_sends_the_address_it_printed() {
             sent,
             SessionEvent {
                 pull_request,
-                ..event(name)
+                ..of_tool(name, "Bash")
             },
             "{label}"
         );
@@ -513,9 +578,7 @@ fn assert_holds_nothing_private(label: &str, input: &Value, event: &SessionEvent
     let mut private = Vec::new();
     for pointer in [
         "/prompt",
-        "/tool_input/command",
-        "/tool_input/plan",
-        "/tool_input/questions",
+        "/tool_input",
         "/tool_response",
         "/error",
         "/last_assistant_message",
@@ -542,6 +605,17 @@ fn assert_holds_nothing_private(label: &str, input: &Value, event: &SessionEvent
     for (field, allowed) in allowed_text(input) {
         if let Some(sent) = fields.remove(field) {
             assert_eq!(Some(sent), allowed, "{label} sends {field}");
+        }
+    }
+    // What a call of a batch may tell is asked of the call, not of the input it stands in.
+    let batch = fields.get_mut("batch").and_then(Value::as_array_mut);
+    let calls = input["tool_calls"].as_array().into_iter().flatten();
+    for (sent, call) in batch.into_iter().flatten().zip(calls) {
+        let sent = sent.as_object_mut().expect("an object");
+        for (field, allowed) in named_call(call).into_iter().chain(call_text(call)) {
+            if let Some(sent) = sent.remove(field) {
+                assert_eq!(Some(sent), allowed, "{label} sends {field} of a batch");
+            }
         }
     }
     // Of a command's output, the address alone.
@@ -572,18 +646,47 @@ fn assert_holds_nothing_private(label: &str, input: &Value, event: &SessionEvent
     }
 }
 
-/// What each field of free text may hold for `input`, `None` when it may not be sent at all.
-fn allowed_text(input: &Value) -> [(&'static str, Option<Value>); 5] {
+/// A field of an event with what it may hold, `None` when it may not be sent at all.
+type Allowed = (&'static str, Option<Value>);
+
+fn named_call(call: &Value) -> [Allowed; 2] {
+    [
+        ("tool", call.get("tool_name").cloned()),
+        ("callId", call.get("tool_use_id").cloned()),
+    ]
+}
+
+/// What the input of a call may tell of it.
+fn call_text(call: &Value) -> [Allowed; 2] {
+    let text = |pointer: &str| call.pointer(pointer).and_then(Value::as_str);
+    let tool = text("/tool_name").unwrap_or_default();
+    let description = text("/tool_input/description")
+        .filter(|_| ["Bash", "Agent"].contains(&tool))
+        .and_then(Line::new);
+    let command = text("/tool_input/command")
+        .filter(|_| tool == "Bash")
+        .and_then(CommandLine::new);
+    [
+        ("description", description.map(|line| json!(line))),
+        ("command", command.map(|command| json!(command))),
+    ]
+}
+
+/// What each field with text of the input may hold for `input`.
+fn allowed_text(input: &Value) -> Vec<Allowed> {
     let text = |pointer: &str| input.pointer(pointer).and_then(Value::as_str);
     let event = text("/hook_event_name").unwrap_or_default();
     let tool = text("/tool_name").unwrap_or_default();
     let asks = tool == "AskUserQuestion";
 
-    let described =
-        ["PreToolUse", "PermissionRequest"].contains(&event) && ["Bash", "Agent"].contains(&tool);
-    let description = text("/tool_input/description")
-        .filter(|_| described)
-        .and_then(Line::new);
+    let [description, command] = call_text(input);
+    let tells = |(field, allowed): Allowed, events: &[&str]| {
+        (field, allowed.filter(|_| events.contains(&event)))
+    };
+    let launched = input
+        .get("tool_response")
+        .filter(|_| tool == "Agent" && event == "PostToolUse")
+        .map(|response| json!({"agentId": response["agentId"], "status": response["status"]}));
     let subject = text("/task_subject").and_then(Line::new);
     let questions = input
         .pointer("/tool_input/questions")
@@ -606,13 +709,18 @@ fn allowed_text(input: &Value) -> [(&'static str, Option<Value>); 5] {
         .filter(|_| event == "Stop" && input.get("agent_id").is_none() && !running)
         .and_then(Passage::excerpt);
 
-    [
-        ("description", description.map(|line| json!(line))),
+    let mut allowed = vec![
+        ("agentId", input.get("agent_id").cloned()),
+        tells(description, &["PreToolUse", "PermissionRequest"]),
+        tells(command, &["PreToolUse"]),
+        ("launched", launched),
         ("subject", subject.map(|line| json!(line))),
         ("questions", questions.map(|list| json!(list))),
         ("answers", answers.map(|list| json!(list))),
         ("excerpt", excerpt.map(|passage| json!(passage))),
-    ]
+    ];
+    allowed.extend(named_call(input));
+    allowed
 }
 
 fn collect_strings<'a>(value: &'a Value, strings: &mut Vec<&'a str>) {

@@ -183,7 +183,9 @@ fn a_script_lists_its_pull_request_only_when_the_setting_names_it(location: Loca
     let gh = Gh::install(&world);
     gh.answers(FIRST, &json!({"state": "OPEN"}));
     let unnamed = HookedSession::launch(&world, "unnamed", location);
-    assert!(!unnamed.hears(&script_call()));
+    unnamed.start();
+    unnamed.fire(script_call());
+    assert_eq!(item_ids(&world, &unnamed), [""; 0]);
     unnamed.quit();
 
     world

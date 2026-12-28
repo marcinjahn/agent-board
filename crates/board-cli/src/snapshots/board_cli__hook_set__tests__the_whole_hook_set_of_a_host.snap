@@ -112,6 +112,17 @@ expression: "pretty(&host_command())"
         ]
       }
     ],
+    "SubagentStart": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "'/opt/board/bin/agent-board' event 'work-1' >/dev/null 2>&1 || true",
+            "async": true
+          }
+        ]
+      }
+    ],
     "SubagentStop": [
       {
         "hooks": [
@@ -137,17 +148,6 @@ expression: "pretty(&host_command())"
     ],
     "PreToolUse": [
       {
-        "matcher": "Bash|Agent",
-        "hooks": [
-          {
-            "type": "command",
-            "command": "'/opt/board/bin/agent-board' event 'work-1' >/dev/null 2>&1 || true",
-            "async": true
-          }
-        ]
-      },
-      {
-        "matcher": "AskUserQuestion|ExitPlanMode",
         "hooks": [
           {
             "type": "command",
@@ -159,7 +159,6 @@ expression: "pretty(&host_command())"
     ],
     "PostToolUse": [
       {
-        "matcher": "AskUserQuestion|ExitPlanMode",
         "hooks": [
           {
             "type": "command",
@@ -167,28 +166,15 @@ expression: "pretty(&host_command())"
             "async": true
           }
         ]
-      },
-      {
-        "matcher": "Bash",
-        "hooks": [
-          {
-            "type": "command",
-            "command": "'/opt/board/bin/agent-board' event 'work-1' >/dev/null 2>&1 || true",
-            "async": true,
-            "if": "Bash(gh pr create *)"
-          }
-        ]
       }
     ],
     "PostToolUseFailure": [
       {
-        "matcher": "Bash",
         "hooks": [
           {
             "type": "command",
             "command": "'/opt/board/bin/agent-board' event 'work-1' >/dev/null 2>&1 || true",
-            "async": true,
-            "if": "Bash(gh pr create *)"
+            "async": true
           }
         ]
       }

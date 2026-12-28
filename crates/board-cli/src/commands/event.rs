@@ -15,7 +15,7 @@ use serde_json::json;
 use crate::client::Client;
 use crate::context::Context;
 use crate::hook_event;
-use crate::hook_input::current_dir;
+use crate::hook_input::{current_dir, real_home_dir};
 use crate::liveness;
 use crate::registration::{REPORT_TIMEOUT, Report, send_registration};
 
@@ -68,6 +68,7 @@ fn report(name: Option<&OsStr>, further_command: Option<&OsStr>, started: Stamp)
         name.as_str(),
         further_command.as_deref(),
         started.at,
+        real_home_dir().as_deref(),
         current_dir,
     )?;
     let program_pid = liveness::program_pid();
@@ -84,8 +85,9 @@ fn report(name: Option<&OsStr>, further_command: Option<&OsStr>, started: Stamp)
     };
     let post = || post(&ctx, &report.sid, event, deadline);
 
-    // A subagent's event says nothing about the processes the session runs in.
-    if event.agent_id.is_some() {
+    // A subagent's event says nothing about the processes the session runs in, and an input that
+    // could not be read to its end may be a subagent's.
+    if event.agent_id.is_some() || event.unreadable {
         post()?;
         return Some(());
     }

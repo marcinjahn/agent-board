@@ -27,7 +27,7 @@ const NO_PR_COMMANDS: &str = "launch: no further pull request commands for this 
 /// What the recording program prints first.
 const STARTED: &str = "READY";
 /// The events the hook set has entries for.
-const EVENTS: [&str; 15] = [
+const EVENTS: [&str; 16] = [
     "Interrupt",
     "Notification",
     "PermissionRequest",
@@ -39,6 +39,7 @@ const EVENTS: [&str; 15] = [
     "SessionStart",
     "Stop",
     "StopFailure",
+    "SubagentStart",
     "SubagentStop",
     "TaskCompleted",
     "TaskCreated",
@@ -256,11 +257,9 @@ fn every_session_gets_the_one_hook_set_and_takes_deliveries() {
 
         let settings = started.given().settings;
         assert_eq!(events(&settings), EVENTS, "{location}");
-        assert_eq!(
-            matchers(&settings, "PreToolUse"),
-            ["Bash|Agent", "AskUserQuestion|ExitPlanMode"],
-            "{location}"
-        );
+        for event in ["PreToolUse", "PostToolUse", "PostToolUseFailure"] {
+            assert_eq!(matchers(&settings, event), [""], "{location} {event}");
+        }
         assert!(started.takes_deliveries, "{location}");
         assert_eq!(started.shown_before, "");
     }
@@ -285,7 +284,6 @@ fn bash_entries<'a>(settings: &'a Value, event: &str) -> Vec<(&'a str, &'a str)>
 
 #[test]
 fn further_commands_get_their_entries() {
-    const GH: (&str, &str) = ("Bash(gh pr create *)", "'api' >/dev/null 2>&1 || true");
     const PLAIN: (&str, &str) = (
         "Bash(create-pr *)",
         "'api' 'create-pr' >/dev/null 2>&1 || true",
@@ -308,7 +306,7 @@ fn further_commands_get_their_entries() {
         for event in ["PostToolUse", "PostToolUseFailure"] {
             assert_eq!(
                 bash_entries(&settings, event),
-                [GH, PLAIN, PATHED],
+                [PLAIN, PATHED],
                 "{location} {event}"
             );
         }
@@ -327,7 +325,7 @@ fn further_commands_of_another_form_are_left_out_behind_one_line() {
         let settings = started.given().settings;
         assert_eq!(events(&settings), EVENTS, "{location}");
         assert!(hook_command(&settings).contains("event 'api' "));
-        assert_eq!(bash_entries(&settings, "PostToolUse").len(), 1);
+        assert_eq!(bash_entries(&settings, "PostToolUse"), []);
         let reason = started.reason_after(NO_PR_COMMANDS);
         assert!(reason.starts_with("AGENT_BOARD_PR_COMMANDS "), "{reason}");
         assert!(reason.contains("Bash(<command> *)"), "{reason}");

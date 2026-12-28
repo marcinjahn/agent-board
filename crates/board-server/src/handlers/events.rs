@@ -47,6 +47,11 @@ fn apply(locked: &mut Locked<'_>, sid: &Id, event: &SessionEvent) -> Result<Even
     if link.name != event.name {
         return Ok(EventResult::Dropped);
     }
+    // Every call of a tool sends such events: too many for the event log, and the state, the board
+    // and its file have nothing of them.
+    if event.tells_only_of_task_activity() {
+        return Ok(EventResult::Taken);
+    }
 
     let stored = board.session().get(DERIVED_STATE).cloned();
     let derived = locked

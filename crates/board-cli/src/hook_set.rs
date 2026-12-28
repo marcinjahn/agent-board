@@ -197,14 +197,12 @@ impl<'a> Entry<'a> {
     }
 }
 
-const CREATE_PULL_REQUEST: &str = "Bash(gh pr create *)";
-const WAITING_TOOLS: &str = "AskUserQuestion|ExitPlanMode";
 /// The events that follow a call, whether it succeeded or not.
 const AFTER_A_CALL: [&str; 2] = ["PostToolUse", "PostToolUseFailure"];
 
 /// The entries every launched session is given. The further pull request commands of the user add
 /// theirs behind them, for the same events.
-const ENTRIES: [Entry<'static>; 18] = [
+const ENTRIES: [Entry<'static>; 17] = [
     // A session's first prompt must not overtake its registration, and what a hook that is not
     // waited for still has to do at the end of a session may be lost with it.
     Entry::of("SessionStart")
@@ -225,17 +223,12 @@ const ENTRIES: [Entry<'static>; 18] = [
     Entry::of("Notification"),
     Entry::of("TaskCreated"),
     Entry::of("TaskCompleted"),
+    Entry::of("SubagentStart"),
     Entry::of("SubagentStop"),
     Entry::of("Interrupt").with_timeout(INTERRUPT_TIMEOUT_SECONDS),
-    Entry::of("PreToolUse").matching("Bash|Agent"),
-    Entry::of("PreToolUse").matching(WAITING_TOOLS),
-    Entry::of("PostToolUse").matching(WAITING_TOOLS),
-    Entry::of("PostToolUse")
-        .matching("Bash")
-        .only_if(CREATE_PULL_REQUEST),
-    Entry::of("PostToolUseFailure")
-        .matching("Bash")
-        .only_if(CREATE_PULL_REQUEST),
+    Entry::of("PreToolUse"),
+    Entry::of("PostToolUse"),
+    Entry::of("PostToolUseFailure"),
     Entry::of("PostToolBatch"),
 ];
 
@@ -402,7 +395,6 @@ mod tests {
         let further =
             pr_commands("Bash(*/create-pr *), Bash(hub pull-request *), Bash(*/create-pr *)");
         for command in [host_command(), cage_command()] {
-            let plain = command.plain();
             let create_pr = command.naming("create-pr");
             let hub = command.naming("hub pull-request");
 
@@ -412,7 +404,6 @@ mod tests {
                 assert_eq!(
                     bash_entries(&hooks, event),
                     [
-                        (CREATE_PULL_REQUEST, plain.as_str()),
                         ("Bash(*/create-pr *)", create_pr.as_str()),
                         ("Bash(hub pull-request *)", hub.as_str()),
                     ],

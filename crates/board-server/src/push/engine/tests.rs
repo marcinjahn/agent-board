@@ -19,7 +19,9 @@ use super::super::message::tests::{AUTH, browser};
 use super::super::sender::Failure;
 use super::super::subscriptions::{Browser, Endpoint, NewSubscription, SwitchChange};
 use super::*;
+use crate::handlers::events;
 use crate::name_check::NameCheckSettings;
+use crate::routes::Id;
 use crate::{App, Options};
 
 const ORIGIN: &str = "https://mypc.tail1234.ts.net";
@@ -328,6 +330,66 @@ async fn what_begins_while_the_user_is_away_is_sent_after_it_held_ten_seconds() 
         assert_eq!((sent.time_to_live, sent.urgency.as_str()), (86_400, "high"));
         assert_eq!(sent.topic.len(), 32);
         assert!(!sent.topic.contains(SID));
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_push_holds_neither_the_command_nor_a_path_of_the_calls_before_it() {
+    let stage = Stage::new(Presence::Away);
+    stage.subscribe(1);
+    let board = Board::from_value(json!({
+        "version": BOARD_VERSION,
+        "session": {"archived": false},
+        "items": {},
+        "deliveries": {},
+        "link": {
+            "name": "api",
+            "programPid": std::process::id(),
+            "location": "host",
+            "cwd": "/work",
+        },
+    }))
+    .expect("a board");
+    stage.state.lock().save(SID, &board).expect("saved");
+    stage.run().await;
+
+    let sid = Id::parse(SID).expect("an id");
+    let of_a_call = |event: &str, tool: &str| {
+        json!({
+            "name": "api",
+            "event": event,
+            "at": SINCE,
+            "tool": tool,
+            "command": {"text": "quokka --fast"},
+            "file": {"inWorkspace": {"directory": "/work/wombat", "path": "src/numbat.rs"}},
+            "workspaces": [{"directory": "/work/wombat", "how": "named"}],
+        })
+    };
+    let mut opened = of_a_call("PostToolUse", "Bash");
+    opened["pullRequest"] = json!({
+        "url": "https://github.com/example-owner/example-repo/pull/42",
+        "repo": "example-owner/example-repo",
+        "number": 42,
+    });
+    for event in [
+        of_a_call("PreToolUse", "Bash"),
+        opened,
+        of_a_call("PostToolUse", "Edit"),
+        of_a_call("PermissionRequest", "Bash"),
+    ] {
+        let fields = event.as_object().expect("an object");
+        let reply = events::take(&mut stage.state.lock(), &sid, fields);
+        assert_eq!(reply.expect("a reply"), json!({"result": "taken"}));
+    }
+    seconds(60).await;
+
+    let sent = stage.sent();
+    assert!(!sent.is_empty());
+    for push in sent {
+        let payload = push.body.to_string();
+        for private in ["quokka", "wombat", "numbat"] {
+            assert!(!payload.contains(private), "{private} in {payload}");
+        }
     }
 }
 

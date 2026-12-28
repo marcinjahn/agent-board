@@ -260,11 +260,6 @@ impl<'a> HookedSession<'a> {
         assert_eq!(&self.typed()[self.taken.get()..], "");
     }
 
-    /// Whether any entry of the session's hook set hears `input`.
-    pub fn hears(&self, input: &Value) -> bool {
-        !self.commands_for(input).is_empty()
-    }
-
     /// Runs the session's hooks for `input`, and returns once they have ended.
     pub fn fire(&self, input: Value) {
         self.fire_for(input, &self.sid);
@@ -379,7 +374,8 @@ impl<'a> HookedSession<'a> {
     fn hooks_for(&self, input: Value, sid: &str) -> Vec<Hook> {
         let input = with_sid(input, sid);
         let commands = self.commands_for(&input);
-        assert_eq!(commands.len(), 1, "one entry hears {input}");
+        // The call of a further pull request command is heard by the entry that names it as well.
+        assert!(!commands.is_empty(), "no entry hears {input}");
         commands
             .into_iter()
             .map(|command| Hook {

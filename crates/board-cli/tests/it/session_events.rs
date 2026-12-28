@@ -256,6 +256,72 @@ fn a_subagents_prompt_blocks_while_the_main_session_goes_on() {
     session.quit();
 }
 
+/// Fires what tells only of the work of the main session and of a subagent, and asserts that the
+/// session is shown as before and that nothing of it is logged.
+#[track_caller]
+fn assert_task_activity_changes_nothing(world: &LinkedWorld, session: &HookedSession<'_>) {
+    let state = || {
+        let shown = shown(world, session);
+        (shown["derivedState"].clone(), shown["derivedNow"].clone())
+    };
+    let before = state();
+    let logged = logged_events(world);
+    let call = |event: &str, tool: &str, input: Value| {
+        json!({
+            "hook_event_name": event,
+            "tool_name": tool,
+            "tool_input": input,
+            "tool_use_id": "toolu_1",
+            "duration_ms": 12,
+        })
+    };
+    let read = json!({"file_path": "/p/notes.md"});
+    let command = json!({"command": "ls /p"});
+
+    for input in [
+        call("PreToolUse", "Read", read.clone()),
+        call("PreToolUse", "Edit", read.clone()),
+        call("PostToolUse", "Edit", read),
+        call("PostToolUse", "Bash", command.clone()),
+        call("PostToolUseFailure", "Bash", command),
+    ] {
+        session.fire(input.clone());
+        session.fire(by_agent(input, AGENT));
+    }
+    session.fire(by_agent(json!({"hook_event_name": "SubagentStart"}), AGENT));
+
+    assert_eq!(state(), before);
+    assert_eq!(logged_events(world), logged);
+}
+
+#[test]
+fn what_tells_only_of_task_activity_leaves_the_state_the_dialogs_and_the_log() {
+    let world = hooked_world();
+    let session = HookedSession::launch(&world, "api", Location::Host);
+    session.start();
+    assert_task_activity_changes_nothing(&world, &session);
+
+    session.fire(hook_sample("UserPromptSubmit--plain"));
+    session.fire(hook_sample("PreToolUse--bash-description"));
+    assert_state(&world, &session, "working", "prompt");
+    assert_task_activity_changes_nothing(&world, &session);
+
+    session.fire(hook_sample("PermissionRequest--bash"));
+    assert_state(&world, &session, "blocked", "permission");
+    assert_task_activity_changes_nothing(&world, &session);
+    session.fire(hook_sample("PreToolUse--bash-description"));
+
+    session.fire(hook_sample("PreToolUse--ask-user-question"));
+    assert_state(&world, &session, "blocked", "question");
+    assert_task_activity_changes_nothing(&world, &session);
+    session.fire(hook_sample("PostToolUse--ask-user-question-answered"));
+
+    session.fire(hook_sample("Stop--plain"));
+    assert_state(&world, &session, "your_turn", "finished");
+    assert_task_activity_changes_nothing(&world, &session);
+    session.quit();
+}
+
 #[test]
 fn a_nested_run_inside_the_session_sends_nothing() {
     const OTHER_SID: &str = "00000017-0000-4000-8000-000000000017";

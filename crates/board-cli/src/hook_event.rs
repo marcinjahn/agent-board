@@ -1,39 +1,125 @@
-//! Reducing the JSON a hook receives on stdin to the session event posted to the server, which
-//! holds nothing private beyond what the board shows. Of the free text in an input only these
-//! are taken, each within its limit:
+//! Reducing the JSON a hook receives on stdin to the session event posted to the server. This is
+//! all that leaves the session of what a hook is told.
 //!
-//! - what a `Bash` or `Agent` call says it is for and the subject of a created task, each as one
-//!   short line;
-//! - the questions and options a question dialog asks, and the answers it got;
-//! - the end of the main session's last message, when its turn ends with no background task
-//!   running;
-//! - of a command and its output, only the address of a pull request it opened or found open;
-//! - of a submitted prompt, only the delivery marks in it.
+//! Of every input the session's id, its working directory, the event's name and the id of the
+//! subagent it belongs to are taken, and by event, each text within its limit:
 //!
-//! Of a finished batch of tool calls each call's tool, its id and whether the user refused it are
-//! taken, the last from how its result begins, and no text of an input or a result.
+//! - `PreToolUse`: the tool, the call's id, and of the call's input its details (below) and the
+//!   questions and options a question dialog asks;
+//! - `PermissionRequest`: the tool, and what a `Bash` or `Agent` call says it is for;
+//! - `PostToolUse`: the tool, the call's id, how long the call took, the answers a question dialog
+//!   got, the address of a pull request a command opened or found open, the id of an agent the
+//!   call launched with whether it runs on or is done, and the mark that a command entered a jj
+//!   workspace;
+//! - `PostToolUseFailure`: the tool, the call's id, how long the call took, whether it was
+//!   interrupted, and the address of a pull request a command found open;
+//! - `PostToolBatch`: of each call the tool, its id, the details of its input, and from how its
+//!   result reads whether the user refused it, the permission rules denied it or the tool failed;
+//! - `UserPromptSubmit`: whether the prompt is the report of a background task, and the delivery
+//!   marks in it;
+//! - `Stop`: whether a background task still runs, and if none does, the end of the main session's
+//!   last message;
+//! - `Interrupt`: the reason;
+//! - `SessionStart`: how the session started;
+//! - `TaskCreated`: the subject of the task, as one short line;
+//! - any other event: nothing more.
 //!
-//! The rest of a prompt, any other input of a tool call, a tool's result and the text of a plan
-//! are never taken.
+//! The details of a call's input are:
+//!
+//! - what a `Bash` or `Agent` call says it is for, as one short line;
+//! - the jj workspaces that a path of the call or in a command's text lies in;
+//! - of the file an `Edit`, `Write` or `NotebookEdit` call changes, its workspace and its path
+//!   there, or only that it lies in none;
+//! - the text of a `Bash` command, as one line of at most 500 characters.
+//!
+//! Never taken are the content of a file, before or after an edit, any other path a call reads or
+//! searches, the pattern of a search, the text of a plan, the rest of a prompt or a message, any
+//! other input of a call and anything else of a call's result.
+//!
+//! An input that breaks off or is damaged after the session's id and the event's name gives an
+//! event that says so and nothing else.
 
 use std::io::Read;
 
 use board_core::delivery_mark;
 use board_core::dialog::{Answer, MAX_QUESTIONS, Question};
-use board_core::session_event::{BatchCall, HookEvent, Line, Passage, SessionEvent};
+use board_core::session_event::{
+    BatchCall, DESCRIBED_TOOLS, HookEvent, Line, Passage, SessionEvent,
+};
+use board_core::tool_call::{CallDetails, CommandLine, LaunchStatus, LaunchedAgent};
 use jiff::Timestamp;
 use serde_json::{Map, Value};
 
-use crate::{hook_input, pull_request_call};
+use crate::hook_input::{self, Kept};
+use crate::{pull_request_call, workspace_call};
 
 /// How the prompt that reports a finished background task begins.
 const TASK_REPORT_PREFIX: &str = "<task-notification>";
 /// The tool that asks the user questions.
 const QUESTION_TOOL: &str = "AskUserQuestion";
-/// The tools that wait for the user: the board tells their calls apart.
-const ASKING_TOOLS: [&str; 2] = [QUESTION_TOOL, "ExitPlanMode"];
-/// The tools whose calls say what they are for.
-const DESCRIBED_TOOLS: [&str; 2] = ["Bash", "Agent"];
+
+/// How the result of a call begins that ended in an error of the tool itself.
+const TOOL_ERROR_PREFIX: &str = "<tool_use_error>";
+
+/// The fields of an input the reduction reads. All others are passed over unread.
+const KEPT: &[(&str, Kept)] = &[
+    ("session_id", Kept::PLAIN),
+    ("cwd", Kept::PLAIN),
+    ("hook_event_name", Kept::PLAIN),
+    ("agent_id", Kept::PLAIN),
+    ("tool_name", Kept::PLAIN),
+    ("tool_use_id", Kept::PLAIN),
+    ("tool_input", TOOL_INPUT),
+    ("tool_response", TOOL_RESPONSE),
+    ("error", Kept::PLAIN),
+    ("duration_ms", Kept::PLAIN),
+    ("is_interrupt", Kept::PLAIN),
+    (
+        "tool_calls",
+        Kept::items(&Kept::fields(&[
+            ("tool_name", Kept::PLAIN),
+            ("tool_use_id", Kept::PLAIN),
+            ("tool_input", TOOL_INPUT),
+            ("tool_response", TOOL_RESPONSE),
+        ])),
+    ),
+    ("prompt", Kept::PLAIN),
+    (
+        "background_tasks",
+        Kept::items(&Kept::fields(&[("status", Kept::PLAIN)])),
+    ),
+    ("last_assistant_message", Kept::PLAIN),
+    ("reason", Kept::PLAIN),
+    ("source", Kept::PLAIN),
+    ("task_subject", Kept::PLAIN),
+];
+
+const TOOL_INPUT: Kept = Kept::fields(&[
+    ("command", Kept::PLAIN),
+    ("description", Kept::PLAIN),
+    ("questions", Kept::Whole),
+    ("file_path", Kept::PLAIN),
+    ("notebook_path", Kept::PLAIN),
+    ("path", Kept::PLAIN),
+]);
+
+/// An object after a single call; in a batch a text or a list of blocks.
+const TOOL_RESPONSE: Kept = Kept::Parts {
+    fields: &[
+        ("answers", Kept::Whole),
+        ("stdout", Kept::PLAIN),
+        (
+            "gitOperation",
+            Kept::fields(&[("pr", Kept::fields(&[("url", Kept::PLAIN)]))]),
+        ),
+        ("agentId", Kept::PLAIN),
+        ("status", Kept::PLAIN),
+    ],
+    items: Some(&Kept::fields(&[
+        ("type", Kept::PLAIN),
+        ("text", Kept::PLAIN),
+    ])),
+};
 
 /// How the result of a call begins that the user refused in its dialog, in the main session and in
 /// a subagent. What the user typed with the refusal follows.
@@ -55,22 +141,32 @@ pub struct HookReport {
 
 /// Reads the hook input of the session called `name`, whose hook started at `at`. The working
 /// directory is the input's, or else the one `current_dir` gives. `further_command` is the
-/// command a hook entry of a further command names, `None` for any other entry.
+/// command a hook entry of a further command names, `None` for any other entry. `home` is the real
+/// path of the user's home directory.
 ///
-/// `None` for input that is too long, is not a JSON object, or lacks a valid `session_id` or the
-/// name of its event.
+/// `None` for input that is not a JSON object, or that gives no valid `session_id` or no name of
+/// its event before it ends or cannot be read any further.
 #[must_use]
 pub fn read(
     stdin: impl Read,
     name: &str,
     further_command: Option<&str>,
     at: Timestamp,
+    home: Option<&str>,
     current_dir: impl FnOnce() -> Option<String>,
 ) -> Option<HookReport> {
-    let mut fields = hook_input::read_fields(stdin)?;
-    let sid = hook_input::valid_session_id(&mut fields)?;
-    let event = reduce(&fields, name, further_command, at)?;
-    let cwd = hook_input::working_directory(&mut fields, current_dir);
+    let mut input = hook_input::read(stdin, KEPT);
+    let sid = hook_input::valid_session_id(&mut input.fields)?;
+    let event = if input.is_whole {
+        reduce(&input.fields, name, further_command, at, home)?
+    } else {
+        let event = input.fields.get("hook_event_name")?.as_str()?;
+        SessionEvent {
+            unreadable: true,
+            ..SessionEvent::new(name, event, at)
+        }
+    };
+    let cwd = hook_input::working_directory(&mut input.fields, current_dir);
     Some(HookReport { sid, cwd, event })
 }
 
@@ -79,6 +175,7 @@ fn reduce(
     name: &str,
     further_command: Option<&str>,
     at: Timestamp,
+    home: Option<&str>,
 ) -> Option<SessionEvent> {
     let text = |field: &str| fields.get(field).and_then(Value::as_str);
     let token = |field: &str| {
@@ -90,36 +187,44 @@ fn reduce(
     event.agent_id = token("agent_id");
 
     let tool = text("tool_name");
-    let asking_tool = tool.filter(|tool| ASKING_TOOLS.contains(tool));
+    let tool_name = || tool.map(str::to_owned);
+    let duration_ms = || fields.get("duration_ms").and_then(Value::as_u64);
     match event.kind() {
         Some(HookEvent::PreToolUse) => {
-            event.tool = tool.map(str::to_owned);
-            event.description = call_description(fields, tool);
-            if asking_tool.is_some() {
-                event.call_id = token("tool_use_id");
-            }
+            event.tool = tool_name();
+            event.call_id = token("tool_use_id");
+            let details = call_details(tool, fields.get("tool_input"), home);
+            event.description = details.description;
+            event.workspaces = details.workspaces;
+            event.file = details.file;
+            event.command = details.command;
             if tool == Some(QUESTION_TOOL) {
                 event.questions = questions_asked(fields);
             }
         }
         Some(HookEvent::PermissionRequest) => {
-            event.tool = tool.map(str::to_owned);
-            event.description = call_description(fields, tool);
+            event.tool = tool_name();
+            event.description = call_description(tool, fields.get("tool_input"));
         }
         Some(HookEvent::PostToolUse) => {
-            event.tool = asking_tool.map(str::to_owned);
-            if asking_tool.is_some() {
-                event.call_id = token("tool_use_id");
-            }
+            event.tool = tool_name();
+            event.call_id = token("tool_use_id");
+            event.duration_ms = duration_ms();
             if tool == Some(QUESTION_TOOL) {
                 event.answers = answers_given(fields);
             }
             event.pull_request = pull_request_call::of_a_successful_call(fields, further_command);
+            event.launched = agent_launched(fields);
+            event.entered = has_entered_workspace(fields);
         }
         Some(HookEvent::PostToolUseFailure) => {
+            event.tool = tool_name();
+            event.call_id = token("tool_use_id");
+            event.duration_ms = duration_ms();
+            event.interrupted = fields.get("is_interrupt") == Some(&Value::Bool(true));
             event.pull_request = pull_request_call::of_a_failed_call(fields, further_command);
         }
-        Some(HookEvent::PostToolBatch) => event.batch = calls_of_batch(fields),
+        Some(HookEvent::PostToolBatch) => event.batch = calls_of_batch(fields, home),
         Some(HookEvent::UserPromptSubmit) => {
             let prompt = text("prompt").unwrap_or_default();
             event.report = Some(prompt.starts_with(TASK_REPORT_PREFIX));
@@ -140,6 +245,7 @@ fn reduce(
         Some(
             HookEvent::SessionEnd
             | HookEvent::StopFailure
+            | HookEvent::SubagentStart
             | HookEvent::SubagentStop
             | HookEvent::Notification
             | HookEvent::TaskCompleted,
@@ -149,14 +255,44 @@ fn reduce(
     Some(event)
 }
 
+/// What the input of a call of `tool` tells of it.
+fn call_details(tool: Option<&str>, input: Option<&Value>, home: Option<&str>) -> CallDetails {
+    let (Some(tool), Some(input)) = (tool, input) else {
+        return CallDetails::default();
+    };
+    let command = input.get("command").filter(|_| tool == "Bash");
+    CallDetails {
+        description: call_description(Some(tool), Some(input)),
+        workspaces: workspace_call::workspaces(tool, input, home),
+        file: workspace_call::edited_file(tool, input, home),
+        command: command.and_then(Value::as_str).and_then(CommandLine::new),
+    }
+}
+
 /// What the call says it is for. Of a tool other than these, `description` could be content.
-fn call_description(fields: &Map<String, Value>, tool: Option<&str>) -> Option<Line> {
+fn call_description(tool: Option<&str>, input: Option<&Value>) -> Option<Line> {
     tool.filter(|tool| DESCRIBED_TOOLS.contains(tool))?;
-    fields
-        .get("tool_input")?
-        .get("description")?
-        .as_str()
-        .and_then(Line::new)
+    input?.get("description")?.as_str().and_then(Line::new)
+}
+
+fn agent_launched(fields: &Map<String, Value>) -> Option<LaunchedAgent> {
+    fields.get("tool_name").filter(|tool| *tool == "Agent")?;
+    let response = fields.get("tool_response")?;
+    LaunchedAgent::new(
+        response.get("agentId")?.as_str()?,
+        LaunchStatus::from_name(response.get("status")?.as_str()?)?,
+    )
+}
+
+fn has_entered_workspace(fields: &Map<String, Value>) -> bool {
+    let call = || {
+        Some((
+            fields.get("tool_name")?.as_str()?,
+            fields.get("tool_input")?,
+            fields.get("tool_response")?,
+        ))
+    };
+    call().is_some_and(|(tool, input, response)| workspace_call::has_entered(tool, input, response))
 }
 
 fn questions_asked(fields: &Map<String, Value>) -> Vec<Question> {
@@ -179,28 +315,53 @@ fn answers_given(fields: &Map<String, Value>) -> Vec<Answer> {
         .collect()
 }
 
-fn calls_of_batch(fields: &Map<String, Value>) -> Vec<BatchCall> {
+fn calls_of_batch(fields: &Map<String, Value>, home: Option<&str>) -> Vec<BatchCall> {
     let calls = fields.get("tool_calls").and_then(Value::as_array);
     BatchCall::latest(calls.into_iter().flatten().filter_map(|call| {
-        BatchCall::new(
-            call.get("tool_name")?.as_str()?,
+        let tool = call.get("tool_name")?.as_str()?;
+        let result = call.get("tool_response").and_then(result_text);
+        let result = result.unwrap_or_default();
+        let mut batch_call = BatchCall::new(
+            tool,
             call.get("tool_use_id").and_then(Value::as_str),
-            call.get("tool_response").is_some_and(is_refusal),
-        )
+            is_refusal(result),
+        )?;
+        batch_call.failed = result.starts_with(TOOL_ERROR_PREFIX);
+        batch_call.denied = is_denial(tool, result);
+        batch_call.details = call_details(Some(tool), call.get("tool_input"), home);
+        Some(batch_call)
     }))
 }
 
-/// Whether a call's result says that the user refused the call. Only its beginning counts: the
-/// output of a command may quote the same words.
-fn is_refusal(response: &Value) -> bool {
-    let text = match response {
+/// The text a call of a batch gave back, the first if there are several.
+fn result_text(response: &Value) -> Option<&str> {
+    match response {
         Value::Array(blocks) => blocks
             .iter()
             .find(|block| block["type"] == "text")
             .and_then(|block| block["text"].as_str()),
         _ => response.as_str(),
-    };
-    text.is_some_and(|text| REFUSALS.iter().any(|refusal| text.starts_with(refusal)))
+    }
+}
+
+/// Whether a call's result says that the user refused the call. Only its beginning counts: the
+/// output of a command may quote the same words.
+fn is_refusal(result: &str) -> bool {
+    REFUSALS.iter().any(|refusal| result.starts_with(refusal))
+}
+
+/// Whether the result of a call of `tool` says that the call was denied without the user having
+/// refused it: by a rule, or because nobody could be asked.
+fn is_denial(tool: &str, result: &str) -> bool {
+    let by_rule = result
+        .strip_prefix("Permission to use ")
+        .and_then(|rest| rest.strip_prefix(tool))
+        .is_some_and(|rest| {
+            rest.starts_with(" with command ") && rest.ends_with(" has been denied.")
+        });
+    let unanswered = result.starts_with("Claude requested permissions to ")
+        && result.contains(" but you haven't granted it yet.");
+    by_rule || unanswered
 }
 
 fn has_running_task(tasks: Option<&Value>) -> bool {
@@ -224,6 +385,7 @@ mod tests {
             "work",
             None,
             Timestamp::UNIX_EPOCH,
+            None,
             || Some("/here".to_owned()),
         )
     }
@@ -261,6 +423,7 @@ mod tests {
             "work",
             None,
             Timestamp::UNIX_EPOCH,
+            None,
             || None,
         );
 
@@ -383,7 +546,6 @@ mod tests {
                 let calls = json!([{
                     "tool_name": "Bash",
                     "tool_use_id": "toolu_1",
-                    "tool_input": {"command": "private"},
                     "tool_response": response,
                 }]);
 
@@ -391,6 +553,50 @@ mod tests {
                     batch_of(&calls),
                     [BatchCall::new("Bash", Some("toolu_1"), refused).expect("a call")],
                     "{response}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_call_of_a_batch_failed_or_was_denied_as_its_result_reads() {
+        for (tool, result, failed, denied) in [
+            (
+                "Edit",
+                "<tool_use_error>Not found.</tool_use_error>",
+                true,
+                false,
+            ),
+            (
+                "Bash",
+                "Permission to use Bash with command touch a b.txt has been denied.",
+                false,
+                true,
+            ),
+            (
+                "Write",
+                "Claude requested permissions to write to /x/y.txt, but you haven't granted it yet.",
+                false,
+                true,
+            ),
+            ("Bash", "Exit code 2\nls: no such file", false, false),
+            ("Bash", "see <tool_use_error>", false, false),
+            (
+                "Bash",
+                "Permission to use Read with command a has been denied.",
+                false,
+                false,
+            ),
+            ("Bash", "Permission to use Bash is needed", false, false),
+            ("Bash", "Claude requested permissions to x", false, false),
+        ] {
+            for response in [json!(result), json!([{"type": "text", "text": result}])] {
+                let batch = batch_of(&json!([{"tool_name": tool, "tool_response": response}]));
+
+                assert_eq!(
+                    (batch[0].failed, batch[0].denied, batch[0].is_refused()),
+                    (failed, denied, false),
+                    "{result}"
                 );
             }
         }
@@ -514,15 +720,18 @@ mod tests {
     }
 
     #[test]
-    fn a_finished_call_names_its_tool_only_when_it_waited_for_the_user() {
-        for (tool, named) in [
-            ("AskUserQuestion", true),
-            ("ExitPlanMode", true),
-            ("Bash", false),
-        ] {
-            let event = event_of(json!({"hook_event_name": "PostToolUse", "tool_name": tool}));
+    fn a_call_is_named_with_its_id_before_and_after_it_runs() {
+        for name in ["PreToolUse", "PostToolUse", "PostToolUseFailure"] {
+            for tool in ["AskUserQuestion", "ExitPlanMode", "Bash", "mcp__x__y"] {
+                let event = event_of(json!({
+                    "hook_event_name": name,
+                    "tool_name": tool,
+                    "tool_use_id": "toolu_1",
+                }));
 
-            assert_eq!(event.tool.as_deref(), named.then_some(tool), "{tool}");
+                assert_eq!(event.tool.as_deref(), Some(tool), "{name}");
+                assert_eq!(event.call_id.as_deref(), Some("toolu_1"), "{name} {tool}");
+            }
         }
     }
 
@@ -554,12 +763,6 @@ mod tests {
 
     #[test]
     fn input_that_is_not_a_report_of_a_session_is_given_up() {
-        let oversized = json!({
-            "session_id": SID,
-            "hook_event_name": "Stop",
-            "pad": "x".repeat(2 * 1024 * 1024),
-        })
-        .to_string();
         for input in [
             "",
             "nope",
@@ -568,9 +771,45 @@ mod tests {
             r#"{"hook_event_name": "Stop"}"#,
             r#"{"session_id": "../x", "hook_event_name": "Stop"}"#,
             &format!(r#"{{"session_id": "{SID}"}}"#),
-            &oversized,
+            &format!(r#"{{"session_id": "{SID}", "cwd": "#),
+            r#"{"hook_event_name": "Stop", "session_id": "7d1f"#,
         ] {
-            assert_eq!(read_text(input), None, "{input:.80}");
+            assert_eq!(read_text(input), None, "{input}");
+        }
+    }
+
+    #[test]
+    fn an_input_of_any_length_is_reduced() {
+        let input = json!({
+            "session_id": SID,
+            "pad": "x".repeat(2 * 1024 * 1024),
+            "hook_event_name": "Stop",
+        });
+
+        let event = read_text(&input.to_string()).expect("a report").event;
+
+        assert_eq!(event.background_running, Some(false));
+        assert!(!event.unreadable);
+    }
+
+    #[test]
+    fn an_input_damaged_after_its_event_is_named_tells_only_that() {
+        let head = format!(
+            r#"{{"session_id": "{SID}", "cwd": "/work", "agent_id": "a1", "hook_event_name": "PostToolUse", "tool_name": "Bash""#
+        );
+        for end in ["", ", ", r#", "tool_response": {"stdout": "br"#, "} x"] {
+            assert_eq!(
+                read_text(&format!("{head}{end}")),
+                Some(HookReport {
+                    sid: SID.to_owned(),
+                    cwd: Some("/work".to_owned()),
+                    event: SessionEvent {
+                        unreadable: true,
+                        ..plain("PostToolUse")
+                    },
+                }),
+                "{end}"
+            );
         }
     }
 }

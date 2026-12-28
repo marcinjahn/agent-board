@@ -94,10 +94,17 @@ them. `finished` means that the session's own part is done: items for the user c
 The facts of dialogs and ended turns are read in one place on each side: `SessionActivity::shown_at`
 in the server, `MirroredItems` and `SessionState.shown` on the page.
 
-Only reduced events leave the session: the module doc of `hook_event.rs` lists all that is taken of
-the free text in a hook's input. Never add more of a prompt, a command, tool input or tool output, or
-the text of a plan. Of what is taken, only the address of a pull request is stored in a board file,
-and none of it is logged; the server holds the rest in memory at most.
+Only reduced events leave the session: the module doc of `hook_event.rs` lists all that is taken of a
+hook's input. Of each tool call that includes the jj workspaces it names, the path of a file it edits
+or writes, and a command's text as one line of at most 500 characters; it includes no content of a
+file, no text of a plan, and of a command's output only the address of a pull request and the mark
+that a jj workspace was entered. The session's timeline file in the private directory holds each
+call's tool, description, times and marks, a line for each agent with its task and the agent that
+launched it, and with them the paths and the command text, which are shown on a task's sheet; none of
+it is in a log or a notification. With `AGENT_BOARD_TASK_ACTIVITY=off` the hook sends the same, the
+server drops the paths and the command text on arrival, and no timeline file is kept. Beyond the
+timeline file, only the address of a pull request is stored in a board file and no text is logged;
+the server holds the rest in memory at most.
 
 Lock order: the lock of the activities (`activity.rs`) is never held across an await and never takes
 the board-write lock, so it may be taken while the board-write lock is held, never the other way

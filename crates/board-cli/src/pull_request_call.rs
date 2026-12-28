@@ -4,7 +4,9 @@
 use board_core::pull_request::PullRequest;
 use serde_json::{Map, Value};
 
-/// The command that opens a pull request, whose calls the hook set always reports.
+use crate::shell_words::{is_program, words};
+
+/// The command that opens a pull request, looked for unless a hook entry names another.
 const CREATE_COMMAND: &str = "gh pr create";
 
 /// The pull request of a call that succeeded. `further_command` is the command the hook entry
@@ -38,8 +40,9 @@ pub(crate) fn of_a_failed_call(
     PullRequest::find_in(existing)
 }
 
-/// Whether the call is a `Bash` call that runs the command. The condition of a hook entry lets
-/// some calls through that do not, such as one too complex for Claude Code to take apart.
+/// Whether the call is a `Bash` call that runs the command. Hook entries report other calls too:
+/// one without a condition every call, and the condition of one for a further command lets some
+/// through that do not run it, such as one too complex for Claude Code to take apart.
 fn ran(fields: &Map<String, Value>, further_command: Option<&str>) -> bool {
     fields.get("tool_name").and_then(Value::as_str) == Some("Bash")
         && fields
@@ -58,21 +61,9 @@ fn holds(line: &str, command: &str) -> bool {
     };
     let arguments: Vec<&str> = wanted.collect();
     let line: Vec<&str> = words(line).collect();
-    line.iter().enumerate().any(|(at, word)| {
-        let is_program = *word == program
-            || word
-                .rsplit_once('/')
-                .is_some_and(|(_, file_name)| file_name == program);
-        is_program && line[at + 1..].starts_with(&arguments)
-    })
-}
-
-/// The words of a shell command line, without telling quoted text from the rest.
-fn words(line: &str) -> impl Iterator<Item = &str> {
-    line.split(|c: char| {
-        c.is_whitespace() || matches!(c, '\'' | '"' | ';' | '&' | '|' | '(' | ')' | '`')
-    })
-    .filter(|word| !word.is_empty())
+    line.iter()
+        .enumerate()
+        .any(|(at, word)| is_program(word, program) && line[at + 1..].starts_with(&arguments))
 }
 
 #[cfg(test)]

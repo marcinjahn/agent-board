@@ -4,9 +4,10 @@
 
 use std::fs;
 
-use crate::common::{Harness, Reply};
+use crate::common::{Harness, Reply, capture_logs, logged};
 use axum::body::Body;
 use axum::http::{Method, StatusCode, header};
+use board_core::session_event::SessionEvent;
 use board_session_host::Size;
 use board_session_host::protocol::{
     self, Hello, Message, Role, SessionInfo, SessionKind, SessionLocation,
@@ -478,7 +479,11 @@ async fn a_restarted_server_continues_from_the_stored_state() {
         assert_eq!(blocked.state().await["state"], "blocked", "{unmoving}");
     }
     blocked
-        .take(&event_with("PostToolUse", 12, &json!({"agentId": "a1"})))
+        .take(&event_with(
+            "PreToolUse",
+            12,
+            &json!({"tool": "Bash", "agentId": "a1"}),
+        ))
         .await;
     assert_eq!(blocked.state().await["state"], "working");
 }
@@ -882,6 +887,57 @@ async fn an_event_with_an_address_lists_the_pull_request() {
     let log = desk.log_text();
     assert!(log.contains("session_event"), "{log}");
     assert!(!log.contains("example-repo"), "{log}");
+}
+
+#[tokio::test]
+async fn a_call_that_opened_a_pull_request_reaches_the_state_and_the_log() {
+    let desk = Desk::restarted("blocked", "permission");
+    let mut opened = opened(12);
+    opened["callId"] = "toolu_1".into();
+    opened["durationMs"] = 40.into();
+
+    desk.take(&opened).await;
+
+    assert_eq!(desk.state().await["state"], "working");
+    assert_eq!(desk.item_ids().await, [PULL_ITEM]);
+    let logged = desk.board.events();
+    assert_eq!(logged.len(), 1, "{logged:?}");
+    assert_eq!(logged[0]["hook_event"], "PostToolUse");
+    assert_eq!(logged[0]["tool"], "Bash");
+}
+
+#[tokio::test]
+async fn the_command_and_the_paths_of_a_call_are_in_no_log() {
+    capture_logs();
+    let desk = Desk::new();
+    let command = json!({"text": "quokka --fast"});
+    let workspaces = json!([{"directory": "/work/wombat", "how": "named"}]);
+    let file = json!({"inWorkspace": {"directory": "/work/wombat", "path": "src/numbat.rs"}});
+    let mut opened = opened(5);
+    opened["command"] = command.clone();
+    opened["workspaces"] = workspaces.clone();
+    let of_a_command = json!({"tool": "Bash", "command": command, "workspaces": workspaces});
+    let of_an_edit = json!({"tool": "Edit", "file": file, "workspaces": workspaces});
+
+    for (event, private) in [
+        (event_with("PreToolUse", 1, &of_a_command), "quokka"),
+        (event_with("PermissionRequest", 2, &of_a_command), "quokka"),
+        (event_with("PreToolUse", 3, &of_an_edit), "numbat"),
+        (event_with("PostToolUse", 4, &of_an_edit), "numbat"),
+        (opened, "quokka"),
+    ] {
+        let read: SessionEvent = serde_json::from_value(event.clone()).expect("an event");
+        let read = serde_json::to_string(&read).expect("JSON");
+        assert!(read.contains(private) && read.contains("wombat"), "{read}");
+        desk.take(&event).await;
+    }
+
+    assert_eq!(desk.board.events().len(), 3);
+    for text in [desk.log_text(), logged(), desk.stored_text()] {
+        for private in ["quokka", "wombat", "numbat"] {
+            assert!(!text.contains(private), "{private} in {text}");
+        }
+    }
 }
 
 #[tokio::test]

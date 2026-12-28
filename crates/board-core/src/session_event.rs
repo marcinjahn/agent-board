@@ -10,6 +10,7 @@ use serde_json::Value;
 
 use crate::dialog::{Answer, Question};
 use crate::pull_request::PullRequest;
+use crate::tool_call::{CallDetails, CommandLine, EditedFile, LaunchedAgent, WorkspaceMention};
 use crate::{delivery_mark, time};
 
 /// The longest [`Line`], in characters.
@@ -37,6 +38,12 @@ pub const TOKEN_MAX_CHARS: usize = 200;
 /// keeps the latest calls, is not expected to lose one that had a dialog.
 pub const MAX_BATCH_CALLS: usize = 100;
 
+/// The tools whose calls wait for the user.
+pub const DIALOG_TOOLS: [&str; 2] = ["AskUserQuestion", "ExitPlanMode"];
+
+/// The tools whose calls say in a description what they are for.
+pub const DESCRIBED_TOOLS: [&str; 2] = ["Bash", "Agent"];
+
 /// Stands where a [`Passage`] was cut.
 const ELLIPSIS: char = '…';
 
@@ -48,6 +55,7 @@ pub enum HookEvent {
     UserPromptSubmit,
     Stop,
     StopFailure,
+    SubagentStart,
     SubagentStop,
     Interrupt,
     Notification,
@@ -61,12 +69,13 @@ pub enum HookEvent {
 }
 
 impl HookEvent {
-    const ALL: [Self; 15] = [
+    const ALL: [Self; 16] = [
         Self::SessionStart,
         Self::SessionEnd,
         Self::UserPromptSubmit,
         Self::Stop,
         Self::StopFailure,
+        Self::SubagentStart,
         Self::SubagentStop,
         Self::Interrupt,
         Self::Notification,
@@ -94,6 +103,7 @@ impl HookEvent {
             Self::UserPromptSubmit => "UserPromptSubmit",
             Self::Stop => "Stop",
             Self::StopFailure => "StopFailure",
+            Self::SubagentStart => "SubagentStart",
             Self::SubagentStop => "SubagentStop",
             Self::Interrupt => "Interrupt",
             Self::Notification => "Notification",
@@ -119,13 +129,7 @@ impl Line {
     /// characters. `None` when nothing is left.
     #[must_use]
     pub fn new(text: &str) -> Option<Self> {
-        let words: Vec<&str> = text
-            .split(|c: char| c.is_whitespace() || c.is_control())
-            .filter(|word| !word.is_empty())
-            .collect();
-        let mut line: String = words.join(" ").chars().take(LINE_MAX_CHARS).collect();
-        // The cut can fall right after a space.
-        line.truncate(line.trim_end().len());
+        let (line, _) = one_line(text, LINE_MAX_CHARS);
         (!line.is_empty()).then_some(Self(line))
     }
 
@@ -133,6 +137,23 @@ impl Line {
     pub fn as_str(&self) -> &str {
         &self.0
     }
+}
+
+/// `text` as one line of at most `max_chars` characters, every run of whitespace and control
+/// characters as one space and none at the ends, and whether anything was cut.
+pub(crate) fn one_line(text: &str, max_chars: usize) -> (String, bool) {
+    let words: Vec<&str> = text
+        .split(|c: char| c.is_whitespace() || c.is_control())
+        .filter(|word| !word.is_empty())
+        .collect();
+    let mut line = words.join(" ");
+    let end = line.char_indices().nth(max_chars).map(|(end, _)| end);
+    if let Some(end) = end {
+        line.truncate(end);
+        // The cut can fall right after a space.
+        line.truncate(line.trim_end().len());
+    }
+    (line, end.is_some())
 }
 
 /// Text of several lines that is safe to send and show: its lines end in `\n`, it has no other
@@ -236,6 +257,14 @@ pub struct BatchCall {
     call_id: Option<String>,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     refused: bool,
+    /// Whether the call ended in an error of the tool itself.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub failed: bool,
+    /// Whether the permission rules denied the call, without the user being asked.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub denied: bool,
+    #[serde(flatten)]
+    pub details: CallDetails,
 }
 
 impl BatchCall {
@@ -247,6 +276,9 @@ impl BatchCall {
             tool: token(tool)?,
             call_id: call_id.and_then(token),
             refused,
+            failed: false,
+            denied: false,
+            details: CallDetails::default(),
         })
     }
 
@@ -259,11 +291,18 @@ impl BatchCall {
     }
 
     fn from_value(value: &Value) -> Option<Self> {
-        Self::new(
+        let is_set = |mark: &str| value.get(mark) == Some(&Value::Bool(true));
+        let call = Self::new(
             value.get("tool")?.as_str()?,
             value.get("callId").and_then(Value::as_str),
-            value.get("refused") == Some(&Value::Bool(true)),
-        )
+            is_set("refused"),
+        )?;
+        Some(Self {
+            failed: is_set("failed"),
+            denied: is_set("denied"),
+            details: CallDetails::from_value(value),
+            ..call
+        })
     }
 
     #[must_use]
@@ -336,7 +375,7 @@ pub struct SessionEvent {
         skip_serializing_if = "Vec::is_empty"
     )]
     pub marks: Vec<String>,
-    /// The id of the call that opens or closes a dialog.
+    /// The id of the call the event is about.
     #[serde(
         default,
         deserialize_with = "optional_token",
@@ -378,6 +417,62 @@ pub struct SessionEvent {
         skip_serializing_if = "Vec::is_empty"
     )]
     pub batch: Vec<BatchCall>,
+    /// The jj workspaces a call names.
+    #[serde(
+        default,
+        deserialize_with = "workspaces",
+        skip_serializing_if = "Vec::is_empty"
+    )]
+    pub workspaces: Vec<WorkspaceMention>,
+    /// The file a call edits or writes.
+    #[serde(
+        default,
+        deserialize_with = "optional_file",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub file: Option<EditedFile>,
+    /// The command a call runs.
+    #[serde(
+        default,
+        deserialize_with = "optional_command",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub command: Option<CommandLine>,
+    /// How long a call took, in milliseconds.
+    #[serde(
+        default,
+        deserialize_with = "optional_number",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub duration_ms: Option<u64>,
+    /// Whether a failed call was interrupted.
+    #[serde(
+        default,
+        deserialize_with = "mark",
+        skip_serializing_if = "std::ops::Not::not"
+    )]
+    pub interrupted: bool,
+    /// The agent a call launched.
+    #[serde(
+        default,
+        deserialize_with = "optional_launched",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub launched: Option<LaunchedAgent>,
+    /// Whether the call entered a jj workspace.
+    #[serde(
+        default,
+        deserialize_with = "mark",
+        skip_serializing_if = "std::ops::Not::not"
+    )]
+    pub entered: bool,
+    /// Whether the hook's input broke off or was damaged, so that nothing else is known of it.
+    #[serde(
+        default,
+        deserialize_with = "mark",
+        skip_serializing_if = "std::ops::Not::not"
+    )]
+    pub unreadable: bool,
 }
 
 impl SessionEvent {
@@ -403,6 +498,14 @@ impl SessionEvent {
             reason: None,
             excerpt: None,
             batch: Vec::new(),
+            workspaces: Vec::new(),
+            file: None,
+            command: None,
+            duration_ms: None,
+            interrupted: false,
+            launched: None,
+            entered: false,
+            unreadable: false,
         }
     }
 
@@ -410,6 +513,24 @@ impl SessionEvent {
     #[must_use]
     pub fn kind(&self) -> Option<HookEvent> {
         HookEvent::from_name(&self.event)
+    }
+
+    /// Whether the event tells only what an agent of the session does, and nothing of the
+    /// session's state, its dialogs or its pull requests.
+    #[must_use]
+    pub fn tells_only_of_task_activity(&self) -> bool {
+        let tool = self.tool.as_deref();
+        let is_dialog = tool.is_some_and(|tool| DIALOG_TOOLS.contains(&tool));
+        self.unreadable
+            || match self.kind() {
+                Some(HookEvent::SubagentStart) => true,
+                Some(HookEvent::PreToolUse) => {
+                    !is_dialog && !tool.is_some_and(|tool| DESCRIBED_TOOLS.contains(&tool))
+                }
+                Some(HookEvent::PostToolUse) => !is_dialog && self.pull_request.is_none(),
+                Some(HookEvent::PostToolUseFailure) => self.pull_request.is_none(),
+                _ => false,
+            }
     }
 }
 
@@ -450,7 +571,7 @@ fn optional_pull_request<'de, D: Deserializer<'de>>(
 }
 
 /// `text` when it has 1 to [`TOKEN_MAX_CHARS`] characters: cut short, it would name something else.
-fn token(text: &str) -> Option<String> {
+pub(crate) fn token(text: &str) -> Option<String> {
     (!text.is_empty() && text.chars().nth(TOKEN_MAX_CHARS).is_none()).then(|| text.to_owned())
 }
 
@@ -475,6 +596,39 @@ fn batch_calls<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Vec<BatchCa
     Ok(BatchCall::latest(calls.filter_map(BatchCall::from_value)))
 }
 
+fn workspaces<'de, D: Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Vec<WorkspaceMention>, D::Error> {
+    Value::deserialize(deserializer).map(|value| WorkspaceMention::list_from(&value))
+}
+
+fn optional_file<'de, D: Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Option<EditedFile>, D::Error> {
+    Value::deserialize(deserializer).map(|value| EditedFile::from_value(&value))
+}
+
+fn optional_command<'de, D: Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Option<CommandLine>, D::Error> {
+    Value::deserialize(deserializer).map(|value| CommandLine::from_value(&value))
+}
+
+fn optional_launched<'de, D: Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Option<LaunchedAgent>, D::Error> {
+    Value::deserialize(deserializer).map(|value| LaunchedAgent::from_value(&value))
+}
+
+fn optional_number<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Option<u64>, D::Error> {
+    Value::deserialize(deserializer).map(|value| value.as_u64())
+}
+
+/// Set by `true` alone.
+fn mark<'de, D: Deserializer<'de>>(deserializer: D) -> Result<bool, D::Error> {
+    Value::deserialize(deserializer).map(|value| value == Value::Bool(true))
+}
+
 fn optional_excerpt<'de, D: Deserializer<'de>>(
     deserializer: D,
 ) -> Result<Option<Passage>, D::Error> {
@@ -488,6 +642,9 @@ mod tests {
 
     use super::*;
     use crate::dialog::QuestionOption;
+    use crate::tool_call::{
+        COMMAND_MAX_CHARS, LaunchStatus, MAX_WORKSPACES, PATH_MAX_CHARS, WorkspaceUse,
+    };
 
     const MINIMAL: &str = r#"{"name":"work","event":"Stop","at":"2025-12-15T07:05:45.123Z"}"#;
 
@@ -971,6 +1128,172 @@ mod tests {
             assert_eq!(event_with("callId", json!(value)).call_id.as_ref(), read);
             assert_eq!(event_with("reason", json!(value)).reason.as_ref(), read);
         }
+    }
+
+    fn mention(directory: &str, how: WorkspaceUse) -> WorkspaceMention {
+        WorkspaceMention::new(directory, how).expect("a workspace")
+    }
+
+    #[test]
+    fn an_event_of_a_call_round_trips() {
+        const CALL: &str = concat!(
+            r#"{"name":"work","event":"PostToolUse","at":"2025-12-15T07:05:45.123Z","#,
+            r#""workspaces":[{"directory":"/w/one","how":"entered"},"#,
+            r#"{"directory":"/w/two","how":"edited"},{"directory":"/w/three","how":"named"}],"#,
+            r#""file":{"inWorkspace":{"directory":"/w/two","path":"src/a.rs"}},"#,
+            r#""command":{"text":"cargo test"},"durationMs":12,"interrupted":true,"#,
+            r#""launched":{"agentId":"b1","status":"async_launched"},"#,
+            r#""entered":true,"unreadable":true}"#
+        );
+        let event = SessionEvent {
+            workspaces: vec![
+                mention("/w/one", WorkspaceUse::Entered),
+                mention("/w/two", WorkspaceUse::Edited),
+                mention("/w/three", WorkspaceUse::Named),
+            ],
+            file: EditedFile::in_workspace("/w/two", "src/a.rs"),
+            command: CommandLine::new("cargo test"),
+            duration_ms: Some(12),
+            interrupted: true,
+            launched: LaunchedAgent::new("b1", LaunchStatus::AsyncLaunched),
+            entered: true,
+            unreadable: true,
+            ..SessionEvent::new("work", "PostToolUse", instant())
+        };
+
+        assert_eq!(serde_json::to_string(&event).expect("serialises"), CALL);
+        assert_eq!(
+            serde_json::from_str::<SessionEvent>(CALL).expect("parses"),
+            event
+        );
+    }
+
+    #[test]
+    fn what_a_batch_tells_of_its_calls_round_trips() {
+        let calls = json!([
+            {
+                "tool": "Edit",
+                "failed": true,
+                "workspaces": [{"directory": "/w/one", "how": "edited"}],
+                "file": "outside",
+            },
+            {
+                "tool": "Bash",
+                "denied": true,
+                "description": "Run the tests",
+                "command": {"text": "cargo test", "cut": true},
+            },
+        ]);
+
+        let batch = event_with("batch", calls.clone()).batch;
+
+        assert!(batch[0].failed && !batch[0].denied);
+        assert_eq!(batch[0].details.file, Some(EditedFile::Outside));
+        assert!(batch[1].denied && !batch[1].failed);
+        assert_eq!(serde_json::to_value(&batch).expect("serialises"), calls);
+    }
+
+    #[test]
+    fn a_field_of_a_call_with_the_wrong_shape_reads_as_absent() {
+        let wrong = [
+            json!(null),
+            json!("text"),
+            json!(-1),
+            json!({}),
+            json!([]),
+            json!([null, 7, "text", {}]),
+            json!({"text": 7, "agentId": "b1", "status": "later", "inWorkspace": 7}),
+        ];
+        for field in [
+            "workspaces",
+            "file",
+            "command",
+            "durationMs",
+            "interrupted",
+            "launched",
+            "entered",
+            "unreadable",
+        ] {
+            for value in &wrong {
+                assert_eq!(event_with(field, value.clone()), full(), "{field}: {value}");
+            }
+        }
+    }
+
+    #[test]
+    fn what_is_received_of_a_call_is_limited_again() {
+        let too_long = format!("/{}", "x".repeat(PATH_MAX_CHARS));
+        let mut workspaces: Vec<_> = (0..MAX_WORKSPACES + 2)
+            .map(|n| json!({"directory": format!("/w/{n}"), "how": "named"}))
+            .collect();
+        workspaces.push(json!({"directory": "/w/0", "how": "edited"}));
+        workspaces.push(json!({"directory": "w/one", "how": "entered"}));
+        workspaces.push(json!({"directory": too_long, "how": "entered"}));
+
+        let read = event_with("workspaces", json!(workspaces)).workspaces;
+
+        assert_eq!(read.len(), MAX_WORKSPACES);
+        assert_eq!(read[0], mention("/w/0", WorkspaceUse::Edited));
+        assert_eq!(read[1], mention("/w/1", WorkspaceUse::Named));
+
+        for file in [
+            json!({"inWorkspace": {"directory": "w/one", "path": "a"}}),
+            json!({"inWorkspace": {"directory": "/w/one", "path": too_long}}),
+        ] {
+            assert_eq!(event_with("file", file).file, None);
+        }
+
+        let longest = "é".repeat(COMMAND_MAX_CHARS);
+        for (sent, text, is_cut) in [
+            (json!({"text": "a\n b"}), "a b", false),
+            (json!({"text": "a", "cut": true}), "a", true),
+            (json!({"text": format!("{longest}é")}), &*longest, true),
+        ] {
+            let command = event_with("command", sent).command.expect("a command");
+            assert_eq!((command.text(), command.is_cut()), (text, is_cut));
+        }
+    }
+
+    #[test]
+    fn an_event_that_tells_only_of_task_activity_is_told_from_the_others() {
+        let of = |event: &str, tool: Option<&str>| SessionEvent {
+            tool: tool.map(str::to_owned),
+            ..SessionEvent::new("work", event, instant())
+        };
+        for (event, tool, only) in [
+            ("SubagentStart", None, true),
+            ("PreToolUse", Some("Read"), true),
+            ("PreToolUse", Some("Edit"), true),
+            ("PreToolUse", Some("Bash"), false),
+            ("PreToolUse", Some("Agent"), false),
+            ("PreToolUse", Some("AskUserQuestion"), false),
+            ("PreToolUse", Some("ExitPlanMode"), false),
+            ("PostToolUse", Some("Bash"), true),
+            ("PostToolUse", None, true),
+            ("PostToolUse", Some("AskUserQuestion"), false),
+            ("PostToolUse", Some("ExitPlanMode"), false),
+            ("PostToolUseFailure", Some("Bash"), true),
+            ("PostToolBatch", None, false),
+            ("PermissionRequest", Some("Read"), false),
+            ("SubagentStop", None, false),
+            ("Stop", None, false),
+            ("Later", Some("Read"), false),
+        ] {
+            let event = of(event, tool);
+            assert_eq!(event.tells_only_of_task_activity(), only, "{event:?}");
+        }
+        for event in ["PostToolUse", "PostToolUseFailure"] {
+            let opened = SessionEvent {
+                pull_request: full().pull_request,
+                ..of(event, Some("Bash"))
+            };
+            assert!(!opened.tells_only_of_task_activity(), "{event}");
+        }
+        let unreadable = SessionEvent {
+            unreadable: true,
+            ..of("Stop", None)
+        };
+        assert!(unreadable.tells_only_of_task_activity());
     }
 
     #[test]

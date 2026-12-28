@@ -355,7 +355,7 @@ fn an_event_is_posted_from_the_host_and_from_a_cage() {
         assert_eq!(
             without_stamp(request.body.clone(), since),
             json!({"name": NAME, "event": "PreToolUse", "tool": "Bash",
-                "description": "Run the tests"})
+                "description": "Run the tests", "command": {"text": "cargo test"}})
         );
     }
 }
@@ -435,17 +435,8 @@ fn unusable_input_and_an_invalid_name_post_nothing() {
     let invalid_id = json!({"session_id": "../etc", "hook_event_name": "Stop"}).to_string();
     let no_id = json!({"cwd": CWD, "hook_event_name": "Stop"}).to_string();
     let no_event = json!({"session_id": SID, "cwd": CWD}).to_string();
-    let too_long = input("Stop", &json!({"pad": "x".repeat(1 << 20)}));
 
-    for stdin in [
-        "",
-        "not json",
-        "[]",
-        &invalid_id,
-        &no_id,
-        &no_event,
-        &too_long,
-    ] {
+    for stdin in ["", "not json", "[]", &invalid_id, &no_id, &no_event] {
         event(&board, stdin);
     }
     for args in [
@@ -628,6 +619,25 @@ fn the_end_of_a_session_and_a_subagents_event_register_nothing() {
         event(&board, &stdin);
 
         assert_eq!(server.paths(), [EVENTS], "{stdin}");
+    }
+}
+
+#[test]
+fn an_input_that_cannot_be_read_to_its_end_is_posted_and_does_nothing_else() {
+    for name in ["SessionStart", "PreToolUse", "Stop", "SessionEnd"] {
+        let whole = json!({"session_id": SID, "cwd": CWD, "hook_event_name": name}).to_string();
+        let cut = format!("{}, \"tool_input\": {{", whole.trim_end_matches('}'));
+        let board = Board::without_service();
+        let lifeline = lifeline_in(&board, SID);
+        let server = StandInServer::start(&board, &[NO_LINK], CONTROLLABLE);
+
+        event(&board, &cut);
+
+        let requests = server.requests();
+        assert_eq!(server.paths(), [EVENTS], "{name}");
+        assert_eq!(requests[0].body["event"], name);
+        assert_eq!(requests[0].body["unreadable"], true, "{name}");
+        assert!(lifeline.exists(), "{name}");
     }
 }
 

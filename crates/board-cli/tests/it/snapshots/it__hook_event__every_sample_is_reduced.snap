@@ -51,79 +51,79 @@ PostModelSwitch--plan-exit.json
 PostToolBatch--ask-user-question-answered-with-text.json
   {"name":"work","event":"PostToolBatch","at":"1970-01-01T00:00:00.000Z","batch":[{"tool":"AskUserQuestion","callId":"toolu_01MGC6qxdADFjFyPFc6A2rnT"}]}
 PostToolBatch--bash-allowed.json
-  {"name":"work","event":"PostToolBatch","at":"1970-01-01T00:00:00.000Z","batch":[{"tool":"Bash","callId":"toolu_016v2G28WPFijg6obGXH9uAf"}]}
+  {"name":"work","event":"PostToolBatch","at":"1970-01-01T00:00:00.000Z","batch":[{"tool":"Bash","callId":"toolu_016v2G28WPFijg6obGXH9uAf","description":"first marker","command":{"text":"touch m1 && sleep 20"}}]}
 PostToolBatch--bash-background.json
-  {"name":"work","event":"PostToolBatch","at":"1970-01-01T00:00:00.000Z","batch":[{"tool":"Bash","callId":"toolu_01JAroNYJzeMPj5iBQ3Rp7Jn"}]}
+  {"name":"work","event":"PostToolBatch","at":"1970-01-01T00:00:00.000Z","batch":[{"tool":"Bash","callId":"toolu_01JAroNYJzeMPj5iBQ3Rp7Jn","description":"Sleep for 30 seconds in background","command":{"text":"sleep 30"}}]}
 PostToolBatch--bash-denied--subagent.json
-  {"name":"work","event":"PostToolBatch","at":"1970-01-01T00:00:00.000Z","agentId":"ade6150416aca27bf","batch":[{"tool":"Bash","callId":"toolu_01FY3ADxP5bkif7KW4EMC186","refused":true}]}
+  {"name":"work","event":"PostToolBatch","at":"1970-01-01T00:00:00.000Z","agentId":"ade6150416aca27bf","batch":[{"tool":"Bash","callId":"toolu_01FY3ADxP5bkif7KW4EMC186","refused":true,"description":"sub marker two","command":{"text":"touch s2"}}]}
 PostToolBatch--bash-denied-with-feedback--subagent.json
-  {"name":"work","event":"PostToolBatch","at":"1970-01-01T00:00:00.000Z","agentId":"ab736785ca8823bbd","batch":[{"tool":"Bash","callId":"toolu_01PEnJXUDwbjhTbaJEE8qWWz","refused":true}]}
+  {"name":"work","event":"PostToolBatch","at":"1970-01-01T00:00:00.000Z","agentId":"ab736785ca8823bbd","batch":[{"tool":"Bash","callId":"toolu_01PEnJXUDwbjhTbaJEE8qWWz","refused":true,"description":"sub marker four","command":{"text":"touch s4"}}]}
 PostToolBatch--bash-failed-then-denied-with-feedback.json
-  {"name":"work","event":"PostToolBatch","at":"1970-01-01T00:00:00.000Z","batch":[{"tool":"Bash","callId":"toolu_01AmUbuJYkLEvb9UL4qHSoxX"},{"tool":"Bash","callId":"toolu_016JsrLUywo4BFDfTTV81Bro","refused":true}]}
+  {"name":"work","event":"PostToolBatch","at":"1970-01-01T00:00:00.000Z","batch":[{"tool":"Bash","callId":"toolu_01AmUbuJYkLEvb9UL4qHSoxX","description":"marker two","command":{"text":"touch m2; false"}},{"tool":"Bash","callId":"toolu_016JsrLUywo4BFDfTTV81Bro","refused":true,"description":"marker three","command":{"text":"touch m3"}}]}
 PostToolBatch--parallel-10--cage.json
-  {"name":"work","event":"PostToolBatch","at":"1970-01-01T00:00:00.000Z","batch":[{"tool":"Bash","callId":"toolu_01Uy1YNLLEPedoK5EszUuG8g"},{"tool":"Bash","callId":"toolu_017bAZmv1LsvW7wAFYUkADzR"},{"tool":"Bash","callId":"toolu_018kjw2DqSBGgC9gycrditNi"},{"tool":"Bash","callId":"toolu_01Xovkt8k8qMYPjjr4GbUrGs"},{"tool":"Bash","callId":"toolu_01THqaR6QGDvvg1SEN1ubs8v"},{"tool":"Bash","callId":"toolu_01PomqgeVzuUE6wPeW77zRow"},{"tool":"Bash","callId":"toolu_016i4CdW3YRQ954JSbT3aRy2"},{"tool":"Bash","callId":"toolu_01EtUiE7EDv9yWedD5xhn9yn"},{"tool":"Bash","callId":"toolu_011Tm51arZK8cHHm82pR7SLy"},{"tool":"Bash","callId":"toolu_01WT5GAC9mRXbE5pQGYqDyRX"}]}
+  {"name":"work","event":"PostToolBatch","at":"1970-01-01T00:00:00.000Z","batch":[{"tool":"Bash","callId":"toolu_01Uy1YNLLEPedoK5EszUuG8g","description":"Run true (1 of 10)","command":{"text":"true"}},{"tool":"Bash","callId":"toolu_017bAZmv1LsvW7wAFYUkADzR","description":"Run true (2 of 10)","command":{"text":"true"}},{"tool":"Bash","callId":"toolu_018kjw2DqSBGgC9gycrditNi","description":"Run true (3 of 10)","command":{"text":"true"}},{"tool":"Bash","callId":"toolu_01Xovkt8k8qMYPjjr4GbUrGs","description":"Run true (4 of 10)","command":{"text":"true"}},{"tool":"Bash","callId":"toolu_01THqaR6QGDvvg1SEN1ubs8v","description":"Run true (5 of 10)","command":{"text":"true"}},{"tool":"Bash","callId":"toolu_01PomqgeVzuUE6wPeW77zRow","description":"Run true (6 of 10)","command":{"text":"true"}},{"tool":"Bash","callId":"toolu_016i4CdW3YRQ954JSbT3aRy2","description":"Run true (7 of 10)","command":{"text":"true"}},{"tool":"Bash","callId":"toolu_01EtUiE7EDv9yWedD5xhn9yn","description":"Run true (8 of 10)","command":{"text":"true"}},{"tool":"Bash","callId":"toolu_011Tm51arZK8cHHm82pR7SLy","description":"Run true (9 of 10)","command":{"text":"true"}},{"tool":"Bash","callId":"toolu_01WT5GAC9mRXbE5pQGYqDyRX","description":"Run true (10 of 10)","command":{"text":"true"}}]}
 PostToolBatch--plan-approved.json
   {"name":"work","event":"PostToolBatch","at":"1970-01-01T00:00:00.000Z","batch":[{"tool":"ExitPlanMode","callId":"toolu_017nesY7mX1gwbLcCt81rB7M"}]}
 PostToolBatch--plan-rejected-with-feedback.json
   {"name":"work","event":"PostToolBatch","at":"1970-01-01T00:00:00.000Z","batch":[{"tool":"ExitPlanMode","callId":"toolu_01NGUohNNEbHcTebKRNGRuNX","refused":true}]}
 PostToolUse--agent-async-launched.json
-  {"name":"work","event":"PostToolUse","at":"1970-01-01T00:00:00.000Z"}
+  {"name":"work","event":"PostToolUse","at":"1970-01-01T00:00:00.000Z","tool":"Agent","callId":"toolu_01VtbJyeSV8XCX6cNErJgdSH","durationMs":3,"launched":{"agentId":"a9ed25fbb53bda512","status":"async_launched"}}
 PostToolUse--ask-user-question-answered-by-hook.json
-  {"name":"work","event":"PostToolUse","at":"1970-01-01T00:00:00.000Z","tool":"AskUserQuestion","callId":"toolu_01Vfy33mH7Lb7wiHmPgZ1DiT","answers":[{"question":"Red or blue?","answer":"Blue"}]}
+  {"name":"work","event":"PostToolUse","at":"1970-01-01T00:00:00.000Z","tool":"AskUserQuestion","callId":"toolu_01Vfy33mH7Lb7wiHmPgZ1DiT","answers":[{"question":"Red or blue?","answer":"Blue"}],"durationMs":1}
 PostToolUse--ask-user-question-answered.json
-  {"name":"work","event":"PostToolUse","at":"1970-01-01T00:00:00.000Z","tool":"AskUserQuestion","callId":"toolu_01Gqd1awg6e78BWTuWE85X9g","answers":[{"question":"Red or blue?","answer":"Blue"}]}
+  {"name":"work","event":"PostToolUse","at":"1970-01-01T00:00:00.000Z","tool":"AskUserQuestion","callId":"toolu_01Gqd1awg6e78BWTuWE85X9g","answers":[{"question":"Red or blue?","answer":"Blue"}],"durationMs":0}
 PostToolUse--askuserquestion-answered-by-message.json
-  {"name":"work","event":"PostToolUse","at":"1970-01-01T00:00:00.000Z","tool":"AskUserQuestion","callId":"toolu_01NaKRDFGDeatRBmfN3UktAx","answers":[{"question":"Red or blue?","answer":"Reply with the single word ok. [[run-mark-enter]]"}]}
+  {"name":"work","event":"PostToolUse","at":"1970-01-01T00:00:00.000Z","tool":"AskUserQuestion","callId":"toolu_01NaKRDFGDeatRBmfN3UktAx","answers":[{"question":"Red or blue?","answer":"Reply with the single word ok. [[run-mark-enter]]"}],"durationMs":0}
 PostToolUse--backgrounded-to-deliver-message.json
-  {"name":"work","event":"PostToolUse","at":"1970-01-01T00:00:00.000Z"}
+  {"name":"work","event":"PostToolUse","at":"1970-01-01T00:00:00.000Z","tool":"Bash","callId":"toolu_01GGr72ED14YihV7fjtJ8Vrm","durationMs":4183}
 PostToolUse--bash--subagent.json
-  {"name":"work","event":"PostToolUse","at":"1970-01-01T00:00:00.000Z","agentId":"a9ed25fbb53bda512"}
+  {"name":"work","event":"PostToolUse","at":"1970-01-01T00:00:00.000Z","agentId":"a9ed25fbb53bda512","tool":"Bash","callId":"toolu_01FVhXPFbXdV1BdeQm4zQvyk","durationMs":13}
 PostToolUse--bash-allowed-by-permission-hook.json
-  {"name":"work","event":"PostToolUse","at":"1970-01-01T00:00:00.000Z"}
+  {"name":"work","event":"PostToolUse","at":"1970-01-01T00:00:00.000Z","tool":"Bash","callId":"toolu_01Tus3DjKHWKw5R4GxdVr1T7","durationMs":1017}
 PostToolUse--bash-background.json
-  {"name":"work","event":"PostToolUse","at":"1970-01-01T00:00:00.000Z"}
+  {"name":"work","event":"PostToolUse","at":"1970-01-01T00:00:00.000Z","tool":"Bash","callId":"toolu_01JAroNYJzeMPj5iBQ3Rp7Jn","durationMs":878}
 PostToolUse--bash-true--cage.json
-  {"name":"work","event":"PostToolUse","at":"1970-01-01T00:00:00.000Z"}
+  {"name":"work","event":"PostToolUse","at":"1970-01-01T00:00:00.000Z","tool":"Bash","callId":"toolu_01DQipANxN8Z9VLBnvtvT6s2","durationMs":48}
 PostToolUse--exit-plan-mode-approved-no-write.json
-  {"name":"work","event":"PostToolUse","at":"1970-01-01T00:00:00.000Z","tool":"ExitPlanMode","callId":"toolu_01NGUohNNEbHcTebKRNGRuNX"}
+  {"name":"work","event":"PostToolUse","at":"1970-01-01T00:00:00.000Z","tool":"ExitPlanMode","callId":"toolu_01NGUohNNEbHcTebKRNGRuNX","durationMs":1}
 PostToolUse--gh-pr-create--subagent.json
-  {"name":"work","event":"PostToolUse","at":"1970-01-01T00:00:00.000Z","agentId":"ab1c007c381270076","pullRequest":{"url":"https://github.com/example-owner/example-repo/pull/5","repo":"example-owner/example-repo","number":5}}
+  {"name":"work","event":"PostToolUse","at":"1970-01-01T00:00:00.000Z","agentId":"ab1c007c381270076","tool":"Bash","pullRequest":{"url":"https://github.com/example-owner/example-repo/pull/5","repo":"example-owner/example-repo","number":5},"callId":"toolu_014vde4fAVH4ztLmD3druPaR","durationMs":38}
 PostToolUse--gh-pr-create-after-cd.json
-  {"name":"work","event":"PostToolUse","at":"1970-01-01T00:00:00.000Z","pullRequest":{"url":"https://github.com/example-owner/example-repo/pull/3","repo":"example-owner/example-repo","number":3}}
+  {"name":"work","event":"PostToolUse","at":"1970-01-01T00:00:00.000Z","tool":"Bash","pullRequest":{"url":"https://github.com/example-owner/example-repo/pull/3","repo":"example-owner/example-repo","number":3},"callId":"toolu_01Vvd1Vqzn35ZwBuQy843YXJ","durationMs":38}
 PostToolUse--gh-pr-create-heredoc.json
-  {"name":"work","event":"PostToolUse","at":"1970-01-01T00:00:00.000Z","pullRequest":{"url":"https://github.com/example-owner/example-repo/pull/4","repo":"example-owner/example-repo","number":4}}
+  {"name":"work","event":"PostToolUse","at":"1970-01-01T00:00:00.000Z","tool":"Bash","pullRequest":{"url":"https://github.com/example-owner/example-repo/pull/4","repo":"example-owner/example-repo","number":4},"callId":"toolu_01CoarkBPsiC8jDszKCq6KVL","durationMs":2048}
 PostToolUse--gh-pr-create.json
-  {"name":"work","event":"PostToolUse","at":"1970-01-01T00:00:00.000Z","pullRequest":{"url":"https://github.com/example-owner/example-repo/pull/1","repo":"example-owner/example-repo","number":1}}
+  {"name":"work","event":"PostToolUse","at":"1970-01-01T00:00:00.000Z","tool":"Bash","pullRequest":{"url":"https://github.com/example-owner/example-repo/pull/1","repo":"example-owner/example-repo","number":1},"callId":"toolu_01Y7x1ghSAddn85UoFJXKpY6","durationMs":211}
 PostToolUse--task-create.json
-  {"name":"work","event":"PostToolUse","at":"1970-01-01T00:00:00.000Z"}
+  {"name":"work","event":"PostToolUse","at":"1970-01-01T00:00:00.000Z","tool":"TaskCreate","callId":"toolu_01MkcLps9BfMbX6hU83ftcYQ","durationMs":12}
 PostToolUse--task-update-completed.json
-  {"name":"work","event":"PostToolUse","at":"1970-01-01T00:00:00.000Z"}
+  {"name":"work","event":"PostToolUse","at":"1970-01-01T00:00:00.000Z","tool":"TaskUpdate","callId":"toolu_018Dss8Uoq9D4nsLUm6oXE51","durationMs":18}
 PostToolUseFailure--gh-pr-create-exists.json
-  {"name":"work","event":"PostToolUseFailure","at":"1970-01-01T00:00:00.000Z","pullRequest":{"url":"https://github.com/example-owner/example-repo/pull/7","repo":"example-owner/example-repo","number":7}}
+  {"name":"work","event":"PostToolUseFailure","at":"1970-01-01T00:00:00.000Z","tool":"Bash","pullRequest":{"url":"https://github.com/example-owner/example-repo/pull/7","repo":"example-owner/example-repo","number":7},"callId":"toolu_01GLBRisPECUoe54SFPU3Bx3","durationMs":38}
 PostToolUseFailure--gh-pr-create-fail.json
-  {"name":"work","event":"PostToolUseFailure","at":"1970-01-01T00:00:00.000Z"}
+  {"name":"work","event":"PostToolUseFailure","at":"1970-01-01T00:00:00.000Z","tool":"Bash","callId":"toolu_01C9ReabHkb9skgUz6nQvnLr","durationMs":41}
 PreCompact--manual.json
   {"name":"work","event":"PreCompact","at":"1970-01-01T00:00:00.000Z"}
 PreToolUse--agent-description.json
-  {"name":"work","event":"PreToolUse","at":"1970-01-01T00:00:00.000Z","tool":"Agent","description":"Run true in Bash"}
+  {"name":"work","event":"PreToolUse","at":"1970-01-01T00:00:00.000Z","tool":"Agent","description":"Run true in Bash","callId":"toolu_01VtbJyeSV8XCX6cNErJgdSH"}
 PreToolUse--ask-user-question-answering-hook.json
   {"name":"work","event":"PreToolUse","at":"1970-01-01T00:00:00.000Z","tool":"AskUserQuestion","callId":"toolu_01Vfy33mH7Lb7wiHmPgZ1DiT","questions":[{"question":"Red or blue?","options":[{"label":"Red","description":"Choose red"},{"label":"Blue","description":"Choose blue"}]}]}
 PreToolUse--ask-user-question.json
   {"name":"work","event":"PreToolUse","at":"1970-01-01T00:00:00.000Z","tool":"AskUserQuestion","callId":"toolu_01Gqd1awg6e78BWTuWE85X9g","questions":[{"question":"Red or blue?","options":[{"label":"Red","description":"Choose red"},{"label":"Blue","description":"Choose blue"}]}]}
 PreToolUse--bash--subagent.json
-  {"name":"work","event":"PreToolUse","at":"1970-01-01T00:00:00.000Z","agentId":"a9ed25fbb53bda512","tool":"Bash","description":"Run true command once"}
+  {"name":"work","event":"PreToolUse","at":"1970-01-01T00:00:00.000Z","agentId":"a9ed25fbb53bda512","tool":"Bash","description":"Run true command once","callId":"toolu_01FVhXPFbXdV1BdeQm4zQvyk","command":{"text":"true"}}
 PreToolUse--bash-background.json
-  {"name":"work","event":"PreToolUse","at":"1970-01-01T00:00:00.000Z","tool":"Bash","description":"Sleep for 30 seconds in background"}
+  {"name":"work","event":"PreToolUse","at":"1970-01-01T00:00:00.000Z","tool":"Bash","description":"Sleep for 30 seconds in background","callId":"toolu_01JAroNYJzeMPj5iBQ3Rp7Jn","command":{"text":"sleep 30"}}
 PreToolUse--bash-description.json
-  {"name":"work","event":"PreToolUse","at":"1970-01-01T00:00:00.000Z","tool":"Bash","description":"Print current date and time"}
+  {"name":"work","event":"PreToolUse","at":"1970-01-01T00:00:00.000Z","tool":"Bash","description":"Print current date and time","callId":"toolu_01RT8XEa1Qrh1VFY23KDQqXJ","command":{"text":"date"}}
 PreToolUse--bash-true--cage.json
-  {"name":"work","event":"PreToolUse","at":"1970-01-01T00:00:00.000Z","tool":"Bash","description":"Run true"}
+  {"name":"work","event":"PreToolUse","at":"1970-01-01T00:00:00.000Z","tool":"Bash","description":"Run true","callId":"toolu_01DQipANxN8Z9VLBnvtvT6s2","command":{"text":"true"}}
 PreToolUse--exit-plan-mode-no-write.json
   {"name":"work","event":"PreToolUse","at":"1970-01-01T00:00:00.000Z","tool":"ExitPlanMode","callId":"toolu_01NGUohNNEbHcTebKRNGRuNX"}
 PreToolUse--task-create.json
-  {"name":"work","event":"PreToolUse","at":"1970-01-01T00:00:00.000Z","tool":"TaskCreate"}
+  {"name":"work","event":"PreToolUse","at":"1970-01-01T00:00:00.000Z","tool":"TaskCreate","callId":"toolu_01MkcLps9BfMbX6hU83ftcYQ"}
 PreToolUse--task-update-completed.json
-  {"name":"work","event":"PreToolUse","at":"1970-01-01T00:00:00.000Z","tool":"TaskUpdate"}
+  {"name":"work","event":"PreToolUse","at":"1970-01-01T00:00:00.000Z","tool":"TaskUpdate","callId":"toolu_018Dss8Uoq9D4nsLUm6oXE51"}
 SessionEnd--clear.json
   {"name":"work","event":"SessionEnd","at":"1970-01-01T00:00:00.000Z"}
 SessionEnd--exit--cage.json

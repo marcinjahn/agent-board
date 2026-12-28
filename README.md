@@ -3118,9 +3118,17 @@ holds only the session's name, the hook event's name and time and, where they ap
 
 - the subagent's id, the tool's name, whether a prompt is the report of a background task, whether a
   background task still runs, how the session started and why a turn was interrupted;
-- the id of a question's or a plan's call;
-- of a finished batch of calls, for each of at most its last 100 calls the tool's name, the call's id
-  and whether you refused it;
+- of each tool call its id, how long it took, whether it was interrupted, the id of an agent it
+  launched with whether that one runs on or is done, and the mark that it entered a jj workspace;
+- the jj workspaces a call names in its paths or its command, at most 8 of them, each with whether
+  the call enters it, edits in it or only names it;
+- the path of a file that a call edits or writes, within its jj workspace; of a file outside of one
+  only that it is outside;
+- the text of a `Bash` command, as one line of at most 500 characters, with a mark when it was cut;
+- of a finished batch of calls, for each of at most its last 100 calls the tool's name, the call's
+  id, its description, jj workspaces, file and command as above, and whether you refused it, the
+  permission rules denied it or the tool failed;
+- the mark that the hook could not read its input to the end, and then nothing else;
 - the description of a `Bash` or `Agent` call, also when it asks for permission, or the subject of a
   created task, as one line of at most 200 characters;
 - of a question dialog, at most 8 questions (1000 characters each) with at most 8 options each (a
@@ -3132,17 +3140,25 @@ holds only the session's name, the hook event's name and time and, where they ap
   call of a command in `AGENT_BOARD_PR_COMMANDS`, opened or found open;
 - of a submitted prompt, only the delivery marks in it.
 
-The rest of a prompt, the command or any other input of a call beyond what is listed here, the rest
-of a tool's output, the text of a plan and any other part of Claude's messages are never sent.
+The rest of a prompt, the content of a file before or after an edit, the path of a file that is only
+read, the pattern of a search, any other input of a call beyond what is listed here, the rest of a
+tool's output, the text of a plan and any other part of Claude's messages are never sent.
 
-The questions, options, answers, the prompt's tool and description, the end of the message, the
-description and the subject are kept in the server's memory only, and so are the turn and the open
-dialogs. None of those texts is stored in a board file or written to a log; with [push
+A timeline file for each session, in the private directory, holds the calls of each of its agents
+with their descriptions, paths and command text, which are shown on a task's sheet. With
+`AGENT_BOARD_TASK_ACTIVITY=off` the hook sends the same, but the server drops the paths and the
+command text on arrival and keeps no timeline file.
+
+The questions, options, answers, the prompt's tool and description, the end of the message and the
+subject are kept in the server's memory only, and so are the turn and the open dialogs. None of
+those texts, and no description, path or command text of a call, is stored in a board file or
+written to a log; with [push
 notifications](#push-notifications) on, what a blocked session asks is also sent, encrypted, to the
 push services of the subscribed devices. The board file stores the
 derived state (the state, its reason, when it began and when the turn started) and, from the address
 of a pull request, its `pr` item. The event log records each event taken as a `session_event` with
-the `session`, the `hook_event` and, when there is one, the `tool`. The line of `agent-board
+the `session`, the `hook_event` and, when there is one, the `tool`, but not those that tell only what
+an agent does and change nothing of the session's state. The line of `agent-board
 finished`, posted to `POST /api/sessions/<sid>/finished`, is stored in the board file too, and anyone
 who can reach the board can post one. These entries are frequent, so
 the log moves to `events.jsonl.1` sooner and reaches less far back. An event is accepted

@@ -20,6 +20,7 @@ mod finished;
 mod harness;
 mod help;
 mod hook_event;
+mod hook_tool_calls;
 mod images;
 mod initiative;
 mod install_cli;
