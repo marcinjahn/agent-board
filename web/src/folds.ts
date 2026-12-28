@@ -14,7 +14,7 @@ import * as DrawingStore from "./stores/drawing.ts";
 import { drop, put } from "./stores/keyed.ts";
 import * as Remembered from "./stores/remembered.ts";
 import * as RowStore from "./stores/rows.ts";
-import { framedView } from "./view-frames.ts";
+import { framedView, termsFor } from "./view-frames.ts";
 import * as Views from "./views.ts";
 import type { ViewModule } from "./views.ts";
 
@@ -86,7 +86,8 @@ export function changeFold(
   header: Element,
 ): void {
   const session = sessionOf(sid);
-  const frame = session && !searching() ? framedView(session, view) : null;
+  const searched = termsFor(view).length > 0;
+  const frame = session && !searched ? framedView(session, view) : null;
   const row = frame?.rows.find((candidate) => candidate.key === key);
   if (frame && row && "open" in row && row.open !== open) {
     put(

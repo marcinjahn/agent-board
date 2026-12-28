@@ -6,11 +6,15 @@ import {
   countWords,
   markAttributes,
   noticeClass,
-  viewCountAttributes,
+  placeCountAttributes,
 } from "../../src/marks.ts";
 import type { Counted } from "../../src/marks.ts";
 
-const WAITING = { shape: "count", tone: "warn", label: "Waiting for you" } as const;
+const WAITING = {
+  shape: "count",
+  tone: "warn",
+  label: "Waiting for you",
+} as const;
 
 test("a mark is named to a screen reader unless words beside it say the state", () => {
   assert.deepStrictEqual(markAttributes(WAITING), {
@@ -75,7 +79,10 @@ test("the words, tooltip and label of a count tell deciding from reading", () =>
   for (const { counted, words, title, label } of COUNTS) {
     const name = `${counted.state}, ${label}`;
     assert.deepStrictEqual(countWords(counted), words, name);
-    for (const attributes of [countAttributes(counted), viewCountAttributes(counted)]) {
+    for (const attributes of [
+      countAttributes(counted),
+      placeCountAttributes(counted),
+    ]) {
       assert.strictEqual(attributes.title, title, name);
       assert.strictEqual(attributes["aria-label"], label, name);
     }
@@ -83,7 +90,9 @@ test("the words, tooltip and label of a count tell deciding from reading", () =>
 });
 
 test("a count that stands alone names the state in front only while the session waits", () => {
-  const labels = COUNTS.map(({ counted }) => countAttributes(counted, true)["aria-label"]);
+  const labels = COUNTS.map(
+    ({ counted }) => countAttributes(counted, true)["aria-label"],
+  );
   assert.deepStrictEqual(labels, [
     "2 need you",
     "Waiting for you, 2 need you",

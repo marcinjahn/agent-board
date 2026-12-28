@@ -4,6 +4,9 @@ import type { View } from "./page-layout.ts";
 
 export type Place = "items" | "initiative" | "control";
 
+/** The places that the Overview is parted into. */
+export type OverviewPlace = Exclude<Place, "control">;
+
 export type PlaceFacts = {
   /** Started from the board and not registered yet. */
   starting: boolean;
@@ -18,10 +21,10 @@ export type Landing = {
   corrected: boolean;
 };
 
-const KEYS: Partial<Record<string, Place>> = {
-  "1": "items",
-  "2": "initiative",
-  "3": "control",
+const KEYS: Record<Place, string> = {
+  items: "1",
+  initiative: "2",
+  control: "3",
 };
 
 /* In the order they are shown in. */
@@ -38,6 +41,16 @@ export function viewOf(place: Place): View {
   return place === "control" ? "control" : "overview";
 }
 
+/* The initiative is never remembered, so the Overview by itself means the items. */
+export function placeOfView(view: View): Place {
+  return view === "control" ? "control" : "items";
+}
+
+/* What the Overview shows while the reader is at `place`: the items where that is the terminal. */
+export function overviewPlace(place: Place): OverviewPlace {
+  return place === "initiative" ? "initiative" : "items";
+}
+
 /* Where a session entered from the sessions list opens, whatever is remembered for it. */
 export function placeOnEntering({
   starting,
@@ -48,7 +61,7 @@ export function placeOnEntering({
 /* Where the reader lands who asked for no place: after a change of the arrangement or a switch of
    the open session beside the list. */
 export function placeRemembered(view: View, facts: PlaceFacts): Place {
-  return landingAt(view === "control" ? "control" : "items", facts).place;
+  return landingAt(placeOfView(view), facts).place;
 }
 
 /* Where an address that names `place` leads, and what becomes of the open place when the session
@@ -61,6 +74,9 @@ export function landingAt(place: Place, facts: PlaceFacts): Landing {
 
 /* Null for a key that means no place, or one the session lacks. */
 export function placeOfKey(key: string, facts: PlaceFacts): Place | null {
-  const place = Object.hasOwn(KEYS, key) ? KEYS[key] : undefined;
-  return place && placesOf(facts).includes(place) ? place : null;
+  return placesOf(facts).find((place) => KEYS[place] === key) ?? null;
+}
+
+export function keyOfPlace(place: Place): string {
+  return KEYS[place];
 }

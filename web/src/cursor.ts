@@ -6,6 +6,7 @@ import { searchInput } from "./components/items-frame.tsx";
 import { focusBesideTerminal } from "./control-opening.ts";
 import { openItems, setFold } from "./folds.ts";
 import { keyOf, placeOf, refOf, rowOf } from "./item-place.ts";
+import { openSession } from "./open-session.ts";
 import { areaSeen, openRows } from "./place.ts";
 import { redraw } from "./redraw.ts";
 import * as NotificationRules from "./rules/notification-rules.ts";
@@ -48,9 +49,11 @@ export function markCursor(): void {
   }
 }
 
-/* The rows to step onto from elsewhere. Folded items are opened when there is no other. */
+/* The rows to step onto from elsewhere. Folded items are opened when there is no other, unless
+   another place than theirs is on screen. */
 function reachableRows(): HTMLElement[] {
-  if (!rowsInSight().length) openItems();
+  if (!rowsInSight().length && DrawingStore.lists.value?.place === "items")
+    openItems();
   return rowsInSight();
 }
 
@@ -62,17 +65,21 @@ function focusRow(row: HTMLElement): void {
     row.scrollIntoView({ block: "start" });
 }
 
-export function focusCursor(): void {
+/* Says whether there is a row to focus. */
+export function focusCursor(): boolean {
   const rows = reachableRows();
   const target = rows.find((row) => row.tabIndex === 0) ?? rows[0];
   if (target) focusRow(target);
+  return !!target;
 }
 
-function moveCursor(delta: 1 | -1, from: HTMLElement | null): void {
+/* Says whether there are rows to move among. */
+function moveCursor(delta: 1 | -1, from: HTMLElement | null): boolean {
   if (!from) return focusCursor();
   const rows = rowsInSight();
   const next = rows[rows.indexOf(from) + delta];
   if (next) focusRow(next);
+  return true;
 }
 
 /* Space on a row: tick an action, step into a decision's choices, or open the Control view from a
@@ -126,10 +133,12 @@ export function searchBlurred(field: HTMLInputElement): void {
   DrawingStore.renderDeferred.value = true;
 }
 
-/* A hidden field takes no focus, so it is drawn first. */
+/* The field stands among the items. A hidden one takes no focus, so it is drawn first. */
 function searchFor(): void {
   const field = searchInput();
-  if (!field || !DrawingStore.lists.value?.search.canCome) return;
+  const lists = DrawingStore.lists.value;
+  if (!field || !lists?.search.canCome) return;
+  if (lists.place !== "items") openSession(lists.sid, "items");
   searchFocused();
   openItems();
   redraw();
@@ -179,13 +188,13 @@ export function takeOverviewKey(event: KeyboardEvent): boolean {
       return true;
     case "j":
     case "ArrowDown":
+      if (!moveCursor(1, row)) return false;
       event.preventDefault();
-      moveCursor(1, row);
       return true;
     case "k":
     case "ArrowUp":
+      if (!moveCursor(-1, row)) return false;
       event.preventDefault();
-      moveCursor(-1, row);
       return true;
     case " ":
       if (!row || target !== row || !activate(row)) return false;

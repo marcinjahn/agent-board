@@ -8,6 +8,7 @@ import { mainScroll, pagePane } from "./page.tsx";
 import { openRowsOf, stepsBetween } from "./rules/list-outline.ts";
 import * as ListUpdate from "./rules/list-update.ts";
 import type { Area, PlacedRow } from "./rules/list-update.ts";
+import type { OverviewPlace } from "./rules/places.ts";
 import * as DrawingStore from "./stores/drawing.ts";
 import * as SelectionStore from "./stores/selection.ts";
 import * as TapStore from "./stores/tap.ts";
@@ -140,8 +141,8 @@ function placed({ key, element }: OpenRow): PlacedRow {
 function settlePlace({ lists, seen, redrawn }: Place): void {
   const now = DrawingStore.lists.value;
   if (seen && lists) {
-    if (!now) leave(lists.sid, seen);
-    else if (now.shownAs === lists.shownAs) correct(seen, lists, now);
+    if (now?.shownAs === lists.shownAs) correct(seen, lists, now);
+    else leave(lists.place, seen);
   }
   if (!redrawn) return;
   startAtTop(lists, now);
@@ -201,20 +202,20 @@ function correct(seen: Seen, before: ListsSnapshot, now: ListsSnapshot): void {
   };
 }
 
-/* Remembers what was looked at in lists that are off the page now, for goBack(). */
-function leave(sid: string, { rows, area, scroll }: Seen): void {
+/* Remembers what was looked at in a place that is off the page now, for goBack(). */
+function leave(place: OverviewPlace, { rows, area, scroll }: Seen): void {
   const key = scroll > 0 ? ListUpdate.lookedAt(rows, area, []) : null;
   const row = rows.find((shown) => shown.key === key);
-  DrawingStore.placeLeft.value = row
-    ? { sid, key: row.key, offset: row.top - area.top }
-    : null;
+  DrawingStore.placeLeft.value = {
+    ...DrawingStore.placeLeft.value,
+    [place]: row ? { key: row.key, offset: row.top - area.top } : null,
+  };
 }
 
-/* Scrolls lists that are on the page again to where they were left; says whether it could. */
-function goBack(): boolean {
-  const left = DrawingStore.placeLeft.value;
-  DrawingStore.placeLeft.value = null;
-  if (!left || left.sid !== SelectionStore.sid.value) return false;
+/* Scrolls a place that is on the page again to where it was left; says whether it could. */
+function goBack(place: OverviewPlace): boolean {
+  const left = DrawingStore.placeLeft.value[place];
+  if (!left) return false;
   const row = openRows().find((shown) => shown.key === left.key);
   if (!row) return false;
   overviewScroller().scrollBy({
@@ -224,8 +225,8 @@ function goBack(): boolean {
   return true;
 }
 
-/* The Overview starts at its top when another session comes on screen, and lists that are
-   shown again after they were not go back to where they were. */
+/* The Overview starts at its top when another session comes on screen, and a place that is shown
+   again after it was not goes back to where it was. */
 function startAtTop(
   before: ListsSnapshot | null,
   now: ListsSnapshot | null,
@@ -233,8 +234,8 @@ function startAtTop(
   const arrived = DrawingStore.drawnSid.value !== SelectionStore.sid.value;
   const shownAgain = !!now && now.shownAs !== before?.shownAs;
   DrawingStore.drawnSid.value = SelectionStore.sid.value;
-  if (arrived) DrawingStore.placeLeft.value = null;
-  if (arrived || (shownAgain && !goBack()))
+  if (arrived) DrawingStore.placeLeft.value = {};
+  if (arrived || (shownAgain && !goBack(now.place)))
     overviewScroller().scrollTo({ top: 0, behavior: "instant" });
 }
 

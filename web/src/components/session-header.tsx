@@ -1,22 +1,22 @@
-/* The header above the views: which session is on screen, how it is doing and, where the page has no
-   bar, the switch between its views and the session's menu. */
+/* The header above the places: which session is on screen, how it is doing and, where the page has no
+   bar, the switch between its places and the session's menu. */
 
 import type { ComponentChildren } from "preact";
 
-import { barStands } from "../frame.ts";
+import { barStands, drawnAs } from "../frame.ts";
 import { countWords, toReadAfter, WIDEST_BAND_WORDS } from "../marks.ts";
-import type { ShownViews } from "../rules/page-layout.ts";
 import * as NotificationRules from "../rules/notification-rules.ts";
+import { overviewPlace } from "../rules/places.ts";
 import type { ShownState } from "../rules/session-state.ts";
 import { ago, WIDEST_AGO } from "../rules/time-ago.ts";
+import { placesOnScreen } from "../session-places.ts";
+import type { PlacesOnScreen } from "../session-places.ts";
 import { displayedTitle, isEnded, sessionShown } from "../sessions.ts";
 import type { ListedSession } from "../sessions.ts";
 import * as LayoutStore from "../stores/layout.ts";
-import * as SelectionStore from "../stores/selection.ts";
 import * as Views from "../views.ts";
 import { NeedsBand, SignBeside, StateMark, TroubleSign } from "./marks.tsx";
-import { ViewButtons } from "./view-buttons.tsx";
-import type { ViewSwitch } from "./view-buttons.tsx";
+import { PlaceSwitch } from "./place-switch.tsx";
 
 type Titled = { title: string; labels: string[] };
 
@@ -28,6 +28,11 @@ type SessionFacts = {
   updatedAt: string;
 };
 
+type Places = {
+  /** Null where there is nothing to switch between. */
+  places: PlacesOnScreen | null;
+};
+
 /* The session's menu with its button, which stands at the end of a row of the header. */
 type WithMenu = { menu: ComponentChildren };
 
@@ -35,8 +40,14 @@ export type HeaderContent =
   | { form: "unreadable"; why: string; ended: boolean }
   /* A starting session has reported nothing yet, so its header is its name. */
   | ({ form: "name" } & Titled & EndingFact)
-  | ({ form: "line"; views: ViewSwitch | null } & Titled & EndingFact)
-  | ({ form: "full"; views: ViewSwitch | null } & Titled & SessionFacts);
+  | ({ form: "line" } & Places & Titled & EndingFact)
+  | ({
+      form: "full";
+      /** The switch stands under the header's rows rather than above them. */
+      switchBelow: boolean;
+    } & Places &
+      Titled &
+      SessionFacts);
 
 export type HeaderSnapshot = {
   /** The header stands in one line, as the room asks for. */
@@ -46,21 +57,16 @@ export type HeaderSnapshot = {
 };
 
 /* The parts around the terminal are to be chosen before, since they say what form the header has. */
-export function readHeader(
-  session: ListedSession | null,
-  shown: ShownViews,
-): HeaderSnapshot {
+export function readHeader(session: ListedSession | null): HeaderSnapshot {
   const form = LayoutStore.parts.value?.header ?? "none";
   return {
     inLine: form === "line",
-    content:
-      session && form !== "none" ? readContent(session, shown, form) : null,
+    content: session && form !== "none" ? readContent(session, form) : null,
   };
 }
 
 function readContent(
   session: ListedSession,
-  shown: ShownViews,
   form: "full" | "line",
 ): HeaderContent {
   if (session.unreadable)
@@ -76,18 +82,30 @@ function readContent(
   const state = sessionShown(session);
   const ending = state.state === "ending";
   if (session.starting) return { form: "name", ending, ...titled };
-  const views =
-    shown.switcher && !barStands()
-      ? { sid: session.id, current: SelectionStore.view.value, waiting: state }
-      : null;
-  if (form === "line") return { form, views, ending, ...titled };
+  const places = switchedPlaces(session);
+  if (form === "line") return { form, places, ending, ...titled };
   return {
     form,
-    views,
+    places,
+    switchBelow: drawnAs("desk"),
     ...titled,
     state,
     updatedAt: NotificationRules.str(session.updatedAt),
   };
+}
+
+/* Where the terminal stands beside the Overview, only the places of the Overview take turns. */
+function switchedPlaces(session: ListedSession): PlacesOnScreen | null {
+  if (barStands()) return null;
+  const all = placesOnScreen(session);
+  const switched = drawnAs("desk")
+    ? {
+        ...all,
+        places: all.places.filter((place) => place !== "control"),
+        current: overviewPlace(all.current),
+      }
+    : all;
+  return switched.places.length > 1 ? switched : null;
 }
 
 export function SessionHeader({
@@ -123,7 +141,7 @@ function Content({ content, menu }: { content: HeaderContent } & WithMenu) {
       <>
         <Title {...content} />
         <EndingLabel ending={content.ending} />
-        <Switch views={content.views} />
+        {content.places && <PlaceSwitch {...content.places} />}
         {menu}
       </>
     );
@@ -161,41 +179,30 @@ function Title({ title, labels }: Titled) {
   );
 }
 
-function Switch({ views }: { views: ViewSwitch | null }) {
-  if (!views) return null;
-  return (
-    <div class="views" role="group" aria-label="View">
-      <ViewButtons {...views} />
-    </div>
-  );
-}
-
 function Full({
-  views,
+  places,
+  switchBelow,
   title,
   labels,
   state,
   updatedAt,
   menu,
-}: Titled &
-  SessionFacts &
-  WithMenu & {
-    views: ViewSwitch | null;
-  }) {
+}: { switchBelow: boolean } & Places & Titled & SessionFacts & WithMenu) {
   const since = ago(state.since);
   const waiting = state.state === "waiting";
   const { lead, toRead } = countWords(state);
   /* Beside a state the reports have two places, of which the header's width shows one or none. */
   const placedByWidth = waiting ? "" : toRead;
+  const switchAbove = !!places && !switchBelow;
   return (
     <>
-      {views && (
-        <div class="view-row">
-          <Switch views={views} />
+      {switchAbove && (
+        <div class="place-row">
+          <PlaceSwitch {...places} />
           {menu}
         </div>
       )}
-      <HeadTop menu={!views && menu}>
+      <HeadTop menu={!switchAbove && menu}>
         <div class="session-top">
           <Title title={title} labels={labels} />
           <UpdatedLabel at={updatedAt} stale={state.state === "quiet"} />
@@ -247,6 +254,7 @@ function Full({
           <span class="now">{state.now}</span>
         </div>
       )}
+      {places && switchBelow && <PlaceSwitch {...places} />}
     </>
   );
 }

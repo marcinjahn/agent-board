@@ -71,10 +71,10 @@ export function NeedsBand({
   );
 }
 
-/* The count on a button of the view switch; 0 shows none. */
-export function ViewCount({ counted }: { counted: Marks.Counted }) {
+/* The count on a button that leads to a place; 0 shows none. */
+export function PlaceCount({ counted }: { counted: Marks.Counted }) {
   if (!counted.count) return null;
-  return <span {...Marks.viewCountAttributes(counted)}>{counted.count}</span>;
+  return <span {...Marks.placeCountAttributes(counted)}>{counted.count}</span>;
 }
 
 export function TroubleSign({ trouble }: { trouble: Trouble }) {

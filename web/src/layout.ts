@@ -9,7 +9,9 @@ import { keepPlace } from "./place.ts";
 import { redraw } from "./redraw.ts";
 import * as PageLayout from "./rules/page-layout.ts";
 import type { ControlParts, DividerValues, View } from "./rules/page-layout.ts";
-import { chooseSession, rememberView } from "./selected-session.ts";
+import { overviewPlace } from "./rules/places.ts";
+import type { Place } from "./rules/places.ts";
+import { chooseSession, rememberPlace } from "./selected-session.ts";
 import { controlLive, currentSession } from "./sessions.ts";
 import * as BoardStore from "./stores/board.ts";
 import * as DrawingStore from "./stores/drawing.ts";
@@ -82,21 +84,22 @@ function openFirstBesideList(): void {
    one that was open. */
 function goOnInFocusedView(): void {
   const focused = document.activeElement;
-  const view: View = focused?.closest("#control")
+  const before = SelectionStore.place.value;
+  const place: Place = focused?.closest("#control")
     ? "control"
     : LayoutStore.shown.value.rail || focused?.closest("#app")
-      ? "overview"
-      : SelectionStore.view.value;
+      ? overviewPlace(before)
+      : before;
   const sid = SelectionStore.sid.value;
-  if (!sid || view === SelectionStore.view.value) return;
-  goOnIn(sid, view);
+  if (!sid || place === before) return;
+  goOnAt(sid, place);
 }
 
-/* Goes on in one of the two views of the selected session, without a redraw. */
-function goOnIn(sid: string, view: View): void {
-  rememberView(sid, view);
-  showFragment(sid, view);
-  SelectionStore.view.value = view;
+/* Goes on at a place of the selected session, without a redraw. */
+function goOnAt(sid: string, place: Place): void {
+  rememberPlace(sid, place);
+  showFragment(sid, place);
+  SelectionStore.place.value = place;
 }
 
 /* The focus stays in what now covers the Control view. */

@@ -88,7 +88,6 @@ export const shown = signal<ShownViews>({
   overview: true,
   control: false,
   rail: false,
-  switcher: false,
 });
 
 /* Which parts of the page surround the terminal, set by render(). */
@@ -102,6 +101,9 @@ export const menuOpen = signal(false);
 
 /* Whether the board's settings are open over the page. */
 export const settingsOpen = signal(false);
+
+/* Whether the keyboard shortcuts are open over the page. */
+export const shortcutsOpen = signal(false);
 
 /* Whether the keyboard leaves too little for the bar. */
 export const low = signal(false);

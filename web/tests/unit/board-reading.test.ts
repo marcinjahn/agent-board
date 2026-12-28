@@ -76,7 +76,7 @@ async function loaded(hash = "") {
   const tap = await import("../../src/stores/tap.ts");
   vi.doMock("../../src/page.tsx", () => ({
     setNote: (text: string) => void log.push("note " + text.slice(0, 35)),
-    closeSettings: () => void log.push("settings closed"),
+    closeSheets: () => void log.push("sheets closed"),
   }));
   vi.doMock("../../src/needs-you.ts", () => ({
     showNeedsYouCount: (count: number) => void log.push("count " + count),
@@ -170,7 +170,7 @@ test("a board is taken in: sessions, the move, what is forgotten, the choice, it
     JSON.stringify({ old: "control", gone: "control" }),
   );
   page.selection.sid.value = "old";
-  page.selection.view.value = "control";
+  page.selection.place.value = "control";
   page.terminal.terminalEnded.value = "old";
   page.ending.endRequests.value = {
     "starting:gone": { stage: "asking" },
@@ -222,7 +222,7 @@ test("a board is taken in: sessions, the move, what is forgotten, the choice, it
     "count 0",
     "notices",
   ]);
-  assert.strictEqual(page.selection.view.value, "control");
+  assert.strictEqual(page.selection.place.value, "control");
   assert.deepStrictEqual(
     JSON.parse(page.stored.get("agent-board.views") ?? ""),
     {
@@ -385,14 +385,14 @@ test("a new address of an open page closes the settings before its session shows
   const read = page.reading.refresh();
   await page.requests[0]?.answer({ sessions: [session("a"), session("b")] });
   await read;
-  assert.ok(!page.log.includes("settings closed"));
+  assert.ok(!page.log.includes("sheets closed"));
 
   page.log.length = 0;
   page.watch({ sid: page.selection.sid });
   page.goTo("#b");
   assert.deepStrictEqual(
-    page.log.filter((entry) => entry === "settings closed" || entry === "sid"),
-    ["settings closed", "sid"],
+    page.log.filter((entry) => entry === "sheets closed" || entry === "sid"),
+    ["sheets closed", "sid"],
   );
 });
 

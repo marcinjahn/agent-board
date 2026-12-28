@@ -48,7 +48,7 @@ export function ControlBar({ state, keys, beside }: ControlBarProps) {
       </span>
       <span class="control-keys" id="control-keys" hidden={!keys}>
         {keys === "leave" && (
-          <KeyHint keys={["Alt", "`"]} label="back to Overview" />
+          <KeyHint keys={["Alt", "`"]} label="back to Items" />
         )}
         {keys === "reach" && (
           <KeyHint keys={["i"]} label="or click to type here" />

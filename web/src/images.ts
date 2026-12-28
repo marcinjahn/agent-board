@@ -8,7 +8,13 @@ import { inputsNow, rescaleTerminalSoon } from "./control-view.ts";
 import { cssValue } from "./css-values.ts";
 import { growMessageBox } from "./message-box.ts";
 import { visibleHeight } from "./on-screen-keyboard.ts";
-import { barBottom, barHeight, drawControl, drawnControl } from "./page.tsx";
+import {
+  barBottom,
+  barHeight,
+  drawControl,
+  drawnControl,
+  placesBarHeight,
+} from "./page.tsx";
 import { keepPlace } from "./place.ts";
 import * as ImageAttach from "./rules/image-attach.ts";
 import * as PageLayout from "./rules/page-layout.ts";
@@ -31,12 +37,18 @@ export function showImageStatus(given: string | null, underWay = false): void {
   const offersTextAlone = given === ImageAttach.SENTENCES.mayBeInPrompt;
   const sentence = underWay
     ? (given ?? "")
-    : [...(given ? [given] : []), ...ImageStore.imageRefusals.value].join(" · ");
+    : [...(given ? [given] : []), ...ImageStore.imageRefusals.value].join(
+        " · ",
+      );
   const appears = !drawnControl().status.sentence !== !sentence;
   ImageStore.statusGiven.value = given;
   ImageStore.statusUnderWay.value = !!sentence && underWay;
   drawControl({
-    status: { sentence, underWay: ImageStore.statusUnderWay.value, offersTextAlone },
+    status: {
+      sentence,
+      underWay: ImageStore.statusUnderWay.value,
+      offersTextAlone,
+    },
   });
   statusElements().text.scrollTop = 0;
   fitImageStatus();
@@ -63,7 +75,9 @@ export function fitImageStatus(): void {
       }) + "px"
     : "";
   if (line.style.maxHeight !== room) line.style.maxHeight = room;
-  drawControl({ statusScrolls: shown && text.scrollHeight > text.clientHeight });
+  drawControl({
+    statusScrolls: shown && text.scrollHeight > text.clientHeight,
+  });
 }
 
 export function clearFinishedStatus(): void {
@@ -83,7 +97,9 @@ export function withdrawTextAlone(): void {
 export function showPendingImages(): void {
   const had = drawnControl().pending.length > 0;
   /* Copies, because the entries are changed in place. */
-  const pending = ImageStore.pending.value.list().map((entry) => ({ ...entry }));
+  const pending = ImageStore.pending.value
+    .list()
+    .map((entry) => ({ ...entry }));
   drawControl({ pending, inputs: inputsNow() });
   if (had !== pending.length > 0) rescaleTerminalSoon();
 }
@@ -116,7 +132,11 @@ export function holdPendingImages(held: boolean): void {
 /* Whether the row was last placed in the viewport as it is now. */
 export function placedInThisViewport(): boolean {
   const placed = ImageStore.pendingPlacement.value;
-  return !!placed && placed.width === window.innerWidth && placed.height === visibleHeight();
+  return (
+    !!placed &&
+    placed.width === window.innerWidth &&
+    placed.height === visibleHeight()
+  );
 }
 
 export function placePendingImages(): void {
@@ -126,7 +146,10 @@ export function placePendingImages(): void {
 /* Shows the row where `placement` says and then runs `sizeInputs`, if given. A row that comes,
    goes or moves can change the page's height. One that stays does not, so the lists are not
    measured at every key typed. */
-export function showPendingRow(placement: PendingPlacement, sizeInputs?: () => void): void {
+export function showPendingRow(
+  placement: PendingPlacement,
+  sizeInputs?: () => void,
+): void {
   const hidden = placement.place === "none";
   const over = placement.place === "over";
   ImageStore.pendingPlacement.value = placement;
@@ -159,11 +182,13 @@ export function pendingPlacement(): PendingPlacement {
       frame.getBoundingClientRect().top -
       view.getBoundingClientRect().top +
       barHeight() +
+      placesBarHeight() +
       (frame.offsetHeight - frame.clientHeight) +
       parseFloat(style.paddingTop) +
       parseFloat(style.paddingBottom),
     inputs:
-      input.getBoundingClientRect().height - (inFlow ? pendingRow().offsetHeight + gap : 0),
+      input.getBoundingClientRect().height -
+      (inFlow ? pendingRow().offsetHeight + gap : 0),
     row: parseFloat(cssValue("--pending-height")) + gap,
   });
 }

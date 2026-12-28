@@ -1,0 +1,57 @@
+/* Which places the sessions have now. */
+
+import type { Counted } from "./marks.ts";
+import { placesOf } from "./rules/places.ts";
+import type { Place, PlaceFacts } from "./rules/places.ts";
+import { startingName } from "./server.ts";
+import { controlState, sessionOf, sessionShown } from "./sessions.ts";
+import type { ListedSession } from "./sessions.ts";
+import * as SelectionStore from "./stores/selection.ts";
+import { isInitiative, viewsOf } from "./view-frames.ts";
+import type { ViewModule, ViewSession } from "./views.ts";
+
+export function placeFacts(sid: string): PlaceFacts {
+  const session = sessionOf(sid);
+  const readable = session && !session.unreadable ? session : null;
+  return {
+    starting: startingName(sid) !== null,
+    hasInitiative: !!readable && initiativeView(readable) !== null,
+    hasTerminal: !!readable && controlState(readable) === "live",
+  };
+}
+
+export function sessionPlaces(sid: string): Place[] {
+  return placesOf(placeFacts(sid));
+}
+
+export type PlacesOnScreen = {
+  sid: string;
+  places: Place[];
+  /** The place the reader is at. */
+  current: Place;
+  /** What waits for the user among the items. */
+  waiting: Counted;
+};
+
+/* What leads to the places of `session`, which is the one on screen. */
+export function placesOnScreen(session: ListedSession): PlacesOnScreen {
+  return {
+    sid: session.id,
+    places: sessionPlaces(session.id),
+    current: SelectionStore.place.value,
+    waiting: session.unreadable
+      ? { count: 0, toRead: 0 }
+      : sessionShown(session),
+  };
+}
+
+/* The view with the initiative of `session`, null where it has none. */
+export function initiativeView(session: ViewSession): ViewModule | null {
+  const view = viewsOf(session).find(isInitiative);
+  return view && view.summary(session) !== null ? view : null;
+}
+
+/* The views that stand among the items of `session`, from top to bottom. */
+export function itemViewsOf(session: ViewSession): ViewModule[] {
+  return viewsOf(session).filter((view) => !isInitiative(view));
+}

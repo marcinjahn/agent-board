@@ -4,8 +4,10 @@ import { afterEach, describe, test, vi } from "vitest";
 import {
   hashTarget,
   showFragment,
+  showListAddress,
   takeAddressedItem,
 } from "../../src/address.ts";
+import type { Place } from "../../src/rules/places.ts";
 
 afterEach(() => vi.unstubAllGlobals());
 
@@ -20,27 +22,22 @@ function at(hash: string) {
   return location;
 }
 
-describe("what the address names", () => {
-  test.each([
-    ["", { sid: "", view: "overview", item: null }],
-    ["#s%201", { sid: "s 1", view: "overview", item: null }],
-    ["#s%2F1/control", { sid: "s/1", view: "control", item: null }],
-    [
-      "#s%201/item/loan%2Fperiod%20%C5%BC",
-      { sid: "s 1", view: "overview", item: "loan/period ż" },
-    ],
-    ["#s/item/control", { sid: "s", view: "overview", item: "control" }],
-    ["#s/item/", { sid: "s", view: "overview", item: null }],
-    ["#s/item", { sid: "s", view: "overview", item: null }],
-    ["#s/item/%E0%A4", { sid: "s", view: "overview", item: null }],
-    ["#s/other", { sid: "s", view: "overview", item: null }],
-    [
-      "#starting:made%20up",
-      { sid: "starting:made up", view: "control", item: null },
-    ],
-  ])("%s", (hash, target) => {
-    at(hash);
-    assert.deepStrictEqual(hashTarget(), target);
+test("an address without a session names the sessions list", () => {
+  at("");
+  assert.strictEqual(hashTarget(), null);
+});
+
+describe("a place is named in the address and read back from it", () => {
+  test.each<[string, string, Place]>([
+    ["#s%201", "s 1", "items"],
+    ["#s%2F1/initiative", "s/1", "initiative"],
+    ["#s/control", "s", "control"],
+    ["#starting:made%20up", "starting:made up", "control"],
+  ])("%s", (hash, sid, place) => {
+    const location = at("");
+    showFragment(sid, place);
+    assert.strictEqual(location.hash, hash);
+    assert.deepStrictEqual(hashTarget(), { sid, place, item: null });
   });
 });
 
@@ -48,7 +45,7 @@ test("an item is taken out of the address, which keeps the session", () => {
   const location = at("#s%201/item/one");
   assert.deepStrictEqual(takeAddressedItem(), {
     sid: "s 1",
-    view: "overview",
+    place: "items",
     item: "one",
   });
   assert.strictEqual(location.hash, "#s%201");
@@ -63,7 +60,7 @@ test("the address of the sessions list is the page's own, with its query and wit
     hash: "#s/control",
   });
   vi.stubGlobal("history", { replaceState });
-  showFragment(null, "overview");
+  showListAddress();
   assert.deepStrictEqual(replaceState.mock.calls, [
     [null, "", "/board/?theme=dark"],
   ]);

@@ -3,10 +3,11 @@
    leads. */
 
 import { openSession } from "./open-session.ts";
-import { closeSettings, drawRowValues, setNote } from "./page.tsx";
+import { closeSheets, drawRowValues, setNote } from "./page.tsx";
 import * as MirroredItems from "./rules/mirrored-items.ts";
 import * as NotificationRules from "./rules/notification-rules.ts";
 import type { Notice, ShownNotice } from "./rules/notification-rules.ts";
+import { placeOfView } from "./rules/places.ts";
 import * as SessionFollow from "./rules/session-follow.ts";
 import { landingOf } from "./rules/tapped-notice.ts";
 import type { TappedNotice } from "./rules/tapped-notice.ts";
@@ -126,7 +127,7 @@ export function landTap(notice: TappedNotice): void {
   });
   if (!landing) {
     if (!tap.byAddress) {
-      closeSettings();
+      closeSheets();
       setNote(SESSION_GONE);
     }
     return;
@@ -140,8 +141,8 @@ export function landTap(notice: TappedNotice): void {
     if (key !== null) pointAt(key);
   }
   try {
-    closeSettings();
-    openSession(sid, view ?? undefined);
+    closeSheets();
+    openSession(sid, view ? placeOfView(view) : undefined);
   } finally {
     TapStore.landing.value = null;
   }

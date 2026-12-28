@@ -4,6 +4,7 @@
 import * as AddressStore from "../stores/addresses.ts";
 import * as NotificationStore from "../stores/notifications.ts";
 import { KeyHints } from "./key-hints.tsx";
+import type { UsableShortcuts } from "./key-hints.tsx";
 import { NotificationsControl } from "./notifications-control.tsx";
 import { OpenOnPhone } from "./open-on-phone.tsx";
 
@@ -12,7 +13,7 @@ import { OpenOnPhone } from "./open-on-phone.tsx";
 export function BoardSettings({
   shortcuts,
 }: {
-  shortcuts: { search: boolean; terminal: boolean } | null;
+  shortcuts: UsableShortcuts | null;
 }) {
   const switchesKnown = NotificationStore.switchFacts.value !== null;
   const reachable = !!AddressStore.addressReading.value?.others.length;

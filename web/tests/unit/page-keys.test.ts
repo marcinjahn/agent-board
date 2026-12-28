@@ -6,6 +6,8 @@ afterEach(() => {
   vi.unstubAllGlobals();
   vi.doUnmock("../../src/page.tsx");
   vi.doUnmock("../../src/open-session.ts");
+  vi.doUnmock("../../src/pane-scroll.ts");
+  vi.doUnmock("../../src/control-opening.ts");
   vi.doUnmock("../../src/cursor.ts");
   vi.doUnmock("../../src/components/open-on-phone.tsx");
 });
@@ -22,7 +24,15 @@ async function loaded({ taken = [] as string[] } = {}) {
     }
   }
   let offer: (event: object) => void = () => {};
+  class HTMLInputElement extends Element {
+    type = "text";
+  }
+  class HTMLTextAreaElement extends Element {}
+  class HTMLSelectElement extends Element {}
   vi.stubGlobal("Element", Element);
+  vi.stubGlobal("HTMLInputElement", HTMLInputElement);
+  vi.stubGlobal("HTMLTextAreaElement", HTMLTextAreaElement);
+  vi.stubGlobal("HTMLSelectElement", HTMLSelectElement);
   vi.stubGlobal("document", {
     addEventListener: (_type: string, listener: typeof offer) =>
       (offer = listener),
@@ -33,12 +43,24 @@ async function loaded({ taken = [] as string[] } = {}) {
   vi.doMock("../../src/page.tsx", () => ({
     closeSessionMenu: doing("menu closed"),
     closeSettings: doing("settings closed"),
+    closeShortcuts: doing("shortcuts closed"),
     closeStartForm: doing("form closed"),
+    openShortcuts: doing("shortcuts"),
+    showStartForm: doing("form"),
     isInStartForm: (element: Element | null) => element?.inside === "form",
     barHasFocus: () => false,
   }));
+  vi.doMock("../../src/pane-scroll.ts", () => ({
+    scrollPaneByKey: ({ key, ctrlKey, metaKey }: KeyboardEvent) => {
+      if (ctrlKey || metaKey) log.push("pane " + key);
+    },
+  }));
+  vi.doMock("../../src/control-opening.ts", () => ({
+    focusBesideTerminal: doing("terminal"),
+  }));
   vi.doMock("../../src/open-session.ts", () => ({
-    openSession: (sid: string) => void log.push("open " + sid),
+    openSession: (sid: string, place?: string) =>
+      void log.push(["open", sid, place].filter(Boolean).join(" ")),
   }));
   vi.doMock("../../src/cursor.ts", () => ({
     takeOverviewKey: ({ key }: KeyboardEvent) => {
@@ -57,7 +79,7 @@ async function loaded({ taken = [] as string[] } = {}) {
     id,
     needsYou: 0,
     live: true,
-    controllable: false,
+    controllable: true,
     items: [],
   }));
   Selection.sid.value = "b";
@@ -66,7 +88,9 @@ async function loaded({ taken = [] as string[] } = {}) {
   /* What a key does, and whether the browser is kept from its own. */
   function press(
     key: string,
-    given: { inside?: string } & Partial<KeyboardEvent> = {},
+    given: { inside?: string; target?: object } & Partial<
+      Omit<KeyboardEvent, "target">
+    > = {},
   ) {
     const { inside, ...more } = given;
     log.length = 0;
@@ -79,7 +103,22 @@ async function loaded({ taken = [] as string[] } = {}) {
     });
     return [...log, ...(prevented ? ["prevented"] : [])];
   }
-  return { press, leaveSettings, log, Address, Board, Layout, Selection, Form };
+  const fields = [
+    new HTMLInputElement(),
+    new HTMLTextAreaElement(),
+    new HTMLSelectElement(),
+  ];
+  return {
+    press,
+    fields,
+    leaveSettings,
+    log,
+    Address,
+    Board,
+    Layout,
+    Selection,
+    Form,
+  };
 }
 
 test("Escape closes one thing at a time, from the menu down to the start form", async () => {
@@ -120,11 +159,15 @@ test("leaving the settings without a key closes the phone panel first, then the 
   assert.deepStrictEqual(log, ["phone panel closed", "settings closed"]);
 });
 
-test("every key but Escape is left to the settings and to the session's menu while they are open", async () => {
+test("every key but Escape is left to the settings, the shortcuts and the session's menu while they are open", async () => {
   const { press, Layout } = await loaded({ taken: ["j", "k", " ", "Enter"] });
-  for (const open of [Layout.settingsOpen, Layout.menuOpen]) {
+  for (const open of [
+    Layout.settingsOpen,
+    Layout.shortcutsOpen,
+    Layout.menuOpen,
+  ]) {
     open.value = true;
-    for (const key of ["j", "k", "h", "l", " ", "Enter", "/"])
+    for (const key of ["j", "k", "h", "l", " ", "Enter", "/", "1", "n", "?"])
       assert.deepStrictEqual(press(key), []);
     open.value = false;
   }
@@ -142,6 +185,69 @@ test("no single key acts while the sessions list is the page, in the Control vie
     assert.deepStrictEqual(press("l", { [modifier]: true }), []);
   Board.phase.value = "loading";
   assert.deepStrictEqual(press("l"), []);
+});
+
+test("Escape closes the keyboard shortcuts", async () => {
+  const { press, Layout } = await loaded();
+  Layout.shortcutsOpen.value = true;
+  assert.deepStrictEqual(press("Escape"), ["shortcuts closed", "prevented"]);
+});
+
+test("1 and 3 go to the items and the terminal of the session, and 2 does nothing without an initiative", async () => {
+  const { press } = await loaded();
+  assert.deepStrictEqual(press("1"), [
+    "offered 1",
+    "open b items",
+    "prevented",
+  ]);
+  assert.deepStrictEqual(press("2"), ["offered 2"]);
+  assert.deepStrictEqual(press("3"), [
+    "offered 3",
+    "open b control",
+    "prevented",
+  ]);
+});
+
+test("beside the Overview 3 gives the keyboard to the terminal, open or closed", async () => {
+  const { press, Layout } = await loaded();
+  for (const rail of [false, true]) {
+    Layout.shown.value = { overview: true, control: !rail, rail };
+    assert.deepStrictEqual(press("3"), ["offered 3", "terminal", "prevented"]);
+  }
+});
+
+test("n opens the start form, also from the sessions list, and ? the shortcuts where there is more than one pane", async () => {
+  const { press, Layout, Selection } = await loaded();
+  Layout.arrangement.value = "phone";
+  assert.deepStrictEqual(press("?"), ["offered ?"]);
+  for (const arrangement of ["narrow", "desk"] as const) {
+    Layout.arrangement.value = arrangement;
+    assert.deepStrictEqual(press("?", { shiftKey: true }), [
+      "offered ?",
+      "shortcuts",
+      "prevented",
+    ]);
+  }
+  Layout.arrangement.value = "phone";
+  Selection.sid.value = null;
+  assert.deepStrictEqual(press("n"), ["form", "prevented"]);
+});
+
+test("a field keeps the characters typed in it", async () => {
+  const { press, fields } = await loaded();
+  for (const target of fields)
+    for (const key of ["1", "3", "n", "?"])
+      assert.deepStrictEqual(press(key, { target }), ["offered " + key]);
+});
+
+test("the chords for the ends of a document reach the pane, and no other chord does", async () => {
+  const { press } = await loaded();
+  assert.deepStrictEqual(press("Home", { ctrlKey: true }), ["pane Home"]);
+  assert.deepStrictEqual(press("ArrowDown", { metaKey: true }), [
+    "pane ArrowDown",
+  ]);
+  assert.deepStrictEqual(press("PageDown", { ctrlKey: true }), []);
+  assert.deepStrictEqual(press("1", { ctrlKey: true }), []);
 });
 
 test("h, l and the arrows step round the sessions unless the Overview takes the key", async () => {

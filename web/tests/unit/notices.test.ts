@@ -57,12 +57,12 @@ async function loaded({ refusing = false } = {}) {
   vi.doMock("../../src/page.tsx", () => ({
     setNote: (text: string) => log.push(text),
     drawRowValues: () => {},
-    closeSettings: () => log.push("settings closed"),
+    closeSheets: () => log.push("sheets closed"),
   }));
 
   vi.doMock("../../src/open-session.ts", () => ({
-    openSession: (sid: string, view?: string) => {
-      log.push(`open ${sid} ${view}`);
+    openSession: (sid: string, place?: string) => {
+      log.push(`open ${sid} ${place}`);
       landings.push(TapStore.landing.value);
     },
   }));
@@ -118,8 +118,8 @@ test("a new item is notified of after the settle time, and a click goes to it", 
   raised[0]?.onclick?.();
   assert.deepStrictEqual(log, [
     "window",
-    "settings closed",
-    "open a overview",
+    "sheets closed",
+    "open a items",
     "closed",
   ]);
   assert.deepStrictEqual(landings, [
@@ -155,16 +155,16 @@ test("a browser that refuses the notification breaks nothing", async () => {
   await vi.advanceTimersByTimeAsync(SETTLED_MS);
 });
 
-test("a session that has left the board is said to be gone, with the settings closed", async () => {
+test("a session that has left the board is said to be gone, with the sheets closed", async () => {
   const { log, read, Notices, BoardStore } = await loaded();
   read();
   BoardStore.moved.value = { old: "a" };
   Notices.openNotified({ sid: "old", view: "control", item: null });
   Notices.openNotified({ sid: "gone", view: "control", item: null });
   assert.deepStrictEqual(log, [
-    "settings closed",
+    "sheets closed",
     "open a control",
-    "settings closed",
+    "sheets closed",
     Notices.SESSION_GONE,
   ]);
 });
@@ -177,7 +177,7 @@ test("a tap is used once: nothing of it is left for a later redraw or a second l
   Notices.landTap(notice);
   assert.strictEqual(TapStore.landing.value, null);
   Notices.landTap(notice);
-  assert.deepStrictEqual(log, ["settings closed", "open a overview"]);
+  assert.deepStrictEqual(log, ["sheets closed", "open a items"]);
 });
 
 test("the row a tap leads to is marked for a moment", async () => {

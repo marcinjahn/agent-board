@@ -22,6 +22,7 @@ export const VIEWS_SCRIPT = path.join(SOURCES, "views.ts");
 export const VIEW_READERS = [
   "components/custom-view.tsx",
   "overview-lists.ts",
+  "session-places.ts",
   "folds.ts",
   "view-details.ts",
   "view-frames.ts",

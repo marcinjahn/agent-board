@@ -1,14 +1,30 @@
-/* What the lists say again as the very same object, by which a draw leaves a row as it is. */
+/* What the lists say again as the very same object, by which a draw leaves a row as it is, and how the
+   places of the Overview are told apart. */
 
 import assert from "node:assert";
 import { beforeEach, test } from "vitest";
 
-import { readLists } from "../../src/overview-lists.ts";
+import { outlineOf, readLists } from "../../src/overview-lists.ts";
 import type { ItemEntry, ListsSnapshot } from "../../src/overview-lists.ts";
-import type { Item, Session } from "../../src/payloads.ts";
+import type { InitiativeSummary, Item, Session } from "../../src/payloads.ts";
+import { rowsOf } from "../../src/rules/list-outline.ts";
 import * as BoardStore from "../../src/stores/board.ts";
 import * as RowStore from "../../src/stores/rows.ts";
 import * as SelectionStore from "../../src/stores/selection.ts";
+import initiativeView from "../../src/views/initiative.ts";
+import { register } from "../../src/views.ts";
+
+register(initiativeView);
+
+const INITIATIVE: InitiativeSummary = {
+  slug: "made-up",
+  stamp: "1",
+  total: 2,
+  counts: { completed: 1, pending: 1 },
+  current: null,
+  currentCount: 0,
+  problem: null,
+};
 
 const ITEMS: Item[] = [
   { id: "first", kind: "action", status: "open", title: "First" },
@@ -33,12 +49,28 @@ type Before = { shown?: ListsSnapshot; hidden?: ListsSnapshot };
 
 /* The lists of a board that was read anew, so none of its objects is one of an earlier board. */
 function lists(items: Item[], before: Before = {}, sid = "s"): ListsSnapshot {
+  return listsOf(session(sid), items, before);
+}
+
+function listsOf(
+  shown: Session,
+  items: Item[],
+  before: Before = {},
+): ListsSnapshot {
   const read = structuredClone(items);
-  BoardStore.sessions.value = [session(sid)];
-  BoardStore.itemsBy.value = { [sid]: read };
-  SelectionStore.sid.value = sid;
+  BoardStore.sessions.value = [shown];
+  BoardStore.itemsBy.value = { [shown.id]: read };
+  SelectionStore.sid.value = shown.id;
   SelectionStore.items.value = read;
-  return readLists(session(sid), before.shown ?? null, before.hidden ?? null);
+  return readLists(shown, before.shown ?? null, before.hidden ?? null);
+}
+
+function withInitiative(change: Partial<InitiativeSummary> = {}): Session {
+  return {
+    ...session("s"),
+    views: ["initiative"],
+    initiative: { ...INITIATIVE, ...change },
+  };
 }
 
 function withChanged(id: string, change: Partial<Item>): Item[] {
@@ -63,6 +95,7 @@ function same(before: ListsSnapshot, after: ListsSnapshot): string[] {
 
 beforeEach(() => {
   SelectionStore.query.value = "";
+  SelectionStore.place.value = "items";
   RowStore.editing.value = {};
 });
 
@@ -109,6 +142,58 @@ test("hidden lists come back with their rows, as lists that come on screen", () 
   const after = lists(ITEMS, { hidden });
   assert.notStrictEqual(after.shownAs, hidden.shownAs);
   assert.strictEqual(after.items, hidden.items);
+});
+
+test("a change of the initiative leaves everything of the items the same", () => {
+  const before = listsOf(withInitiative(), ITEMS);
+  const after = listsOf(
+    withInitiative({ stamp: "2", counts: { completed: 2 } }),
+    ITEMS,
+    { shown: before },
+  );
+  assert.notStrictEqual(after.initiative, before.initiative);
+  assert.strictEqual(after.items, before.items);
+  assert.strictEqual(after.reports, before.reports);
+  assert.strictEqual(after.finished, before.finished);
+  assert.strictEqual(after.views, before.views);
+  assert.strictEqual(after.search, before.search);
+});
+
+test("a change of an item leaves the initiative the same", () => {
+  const before = listsOf(withInitiative(), ITEMS);
+  const after = listsOf(
+    withInitiative(),
+    withChanged("second", { title: "Second, reworded" }),
+    { shown: before },
+  );
+  assert.notStrictEqual(after.items, before.items);
+  assert.ok(after.initiative);
+  assert.strictEqual(after.initiative, before.initiative);
+});
+
+test("another place comes on screen anew, with the content of both the same", () => {
+  const items = listsOf(withInitiative(), ITEMS);
+  SelectionStore.place.value = "initiative";
+  const initiative = listsOf(withInitiative(), ITEMS, { shown: items });
+  assert.notStrictEqual(initiative.shownAs, items.shownAs);
+  assert.strictEqual(initiative.items, items.items);
+  assert.strictEqual(initiative.initiative, items.initiative);
+});
+
+test("the outline has the rows of the place on screen alone", () => {
+  const keysAt = (place: "items" | "initiative") => {
+    SelectionStore.place.value = place;
+    const outline = outlineOf(listsOf(withInitiative(), ITEMS));
+    return rowsOf(outline).map(({ key }) => key);
+  };
+  const items = keysAt("items");
+  const initiative = keysAt("initiative");
+  assert.ok(items.length > 0);
+  assert.ok(initiative.length > 0);
+  assert.deepStrictEqual(
+    items.filter((key) => initiative.includes(key)),
+    [],
+  );
 });
 
 test("nothing is taken over from the lists of another session", () => {

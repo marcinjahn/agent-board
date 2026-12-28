@@ -1,6 +1,6 @@
 /* What the Overview is to have below the header of the session, read from the stores once per
-   redraw: the open items, the notice of its start, the reports to the user, the custom views, then
-   what is finished. */
+   redraw. Its place for the items has the open ones, the notice of the session's start, the reports
+   to the user, the custom views, then what is finished. The initiative is a place of its own. */
 
 import { agentControlOf, keyOf, rowKeyOf } from "./item-place.ts";
 import type { ItemRef } from "./item-place.ts";
@@ -12,11 +12,14 @@ import * as ListUpdate from "./rules/list-update.ts";
 import * as MirroredItems from "./rules/mirrored-items.ts";
 import type { ListedItem } from "./rules/mirrored-items.ts";
 import * as NotificationRules from "./rules/notification-rules.ts";
+import { overviewPlace } from "./rules/places.ts";
+import type { OverviewPlace } from "./rules/places.ts";
 import { searchField } from "./rules/search-field.ts";
 import type { SearchField } from "./rules/search-field.ts";
 import * as SessionFollow from "./rules/session-follow.ts";
 import { takeOver, takeOverList } from "./rules/unchanged.ts";
 import { found, matches } from "./search.ts";
+import { initiativeView, itemViewsOf } from "./session-places.ts";
 import {
   controlState,
   isEnded,
@@ -26,7 +29,7 @@ import {
 import type { ListedSession } from "./sessions.ts";
 import * as RowStore from "./stores/rows.ts";
 import * as SelectionStore from "./stores/selection.ts";
-import { canBeSearched, framedView, viewKey, viewsOf } from "./view-frames.ts";
+import { canBeSearched, framedView, viewKey } from "./view-frames.ts";
 import * as Views from "./views.ts";
 import type {
   HeadRow,
@@ -103,7 +106,7 @@ export type CustomView = {
   /** The sentence where there is nothing to show. */
   empty: string | null;
   rows: ViewEntry[];
-  /** The items of the session, any of which a row may draw. */
+  /** Those that a row may draw. */
   items: Item[];
 };
 
@@ -122,12 +125,17 @@ export type WindowNotice = { key: string; mark: string; text: string };
 
 export type ListsSnapshot = {
   sid: string;
-  /** Another number each time lists come on screen. */
+  /** The one whose content is on screen; the other's is there out of sight. */
+  place: OverviewPlace;
+  /** Another number each time the lists of a place come on screen. */
   shownAs: number;
+  /** Null where the session has none. */
+  initiative: CustomView | null;
   items: ItemsFrame;
   windowNotice: WindowNotice | null;
   /** Null where there is none to read. */
   reports: ReportsFrame | null;
+  /** Those that stand among the items. */
   views: CustomView[];
   /** The groups of what is finished, which stand by themselves. */
   finished: ItemGroup[];
@@ -149,14 +157,21 @@ export function readLists(
   shown: ListsSnapshot | null,
   hidden: ListsSnapshot | null = null,
 ): ListsSnapshot {
+  const place = overviewPlace(SelectionStore.place.value);
   const same = shown?.sid === session.id ? shown : null;
   const before = same ?? (hidden?.sid === session.id ? hidden : null);
+  const initiative = initiativeView(session);
   const next = {
     sid: session.id,
-    shownAs: same ? same.shownAs : ++timesShown,
+    place,
+    shownAs: same?.place === place ? same.shownAs : ++timesShown,
+    /* Its rows are of no items, so a change of one is no change of it. */
+    initiative: initiative && readView(session, initiative, []),
     ...readItems(session),
     windowNotice: readWindowNotice(session),
-    views: viewsOf(session).flatMap((view) => readView(session, view) ?? []),
+    views: itemViewsOf(session).flatMap(
+      (view) => readView(session, view, itemsShown(session.id)) ?? [],
+    ),
     search: readSearch(session),
     query: SelectionStore.query.value,
     confirmArchive: SelectionStore.confirmArchive.value === session.id,
@@ -172,6 +187,12 @@ function withUnchanged(
 ): ListsSnapshot {
   return {
     ...next,
+    initiative:
+      next.initiative &&
+      takeOver(
+        before.initiative,
+        unchangedView(before.initiative, next.initiative),
+      ),
     items: takeOver(before.items, {
       ...next.items,
       head: takeOver(before.items.head, next.items.head, sameHead),
@@ -220,7 +241,7 @@ function unchangedReports(
 }
 
 function unchangedView(
-  before: CustomView | undefined,
+  before: CustomView | null | undefined,
   next: CustomView,
 ): CustomView {
   if (!before) return next;
@@ -260,8 +281,13 @@ function sameViewRow(before: ViewEntry, next: ViewEntry): boolean {
   return before.mark === next.mark && before.row.number === next.row.number;
 }
 
-/* The sections in outline, as they stand from top to bottom. */
+/* The sections of the place on screen in outline, as they stand from top to bottom. */
 export function outlineOf(lists: ListsSnapshot): Outline[] {
+  if (lists.place === "items") return itemsOutline(lists);
+  return lists.initiative ? [viewOutline(lists.initiative)] : [];
+}
+
+function itemsOutline(lists: ListsSnapshot): Outline[] {
   return [
     /* The head of the items is no row that the page is kept in place by. */
     partOutline(
@@ -276,11 +302,13 @@ export function outlineOf(lists: ListsSnapshot): Outline[] {
           ]),
         ]
       : []),
-    ...lists.views.map(({ key, head, rows }) =>
-      frameOutline(key, head, rows.map(rowOutline)),
-    ),
+    ...lists.views.map(viewOutline),
     ...lists.finished.map(groupOutline),
   ];
+}
+
+function viewOutline({ key, head, rows }: CustomView): Outline {
+  return frameOutline(key, head, rows.map(rowOutline));
 }
 
 export function headRowKey(frameKey: string): string {
@@ -320,11 +348,15 @@ function readWindowNotice({
 
 /* ---------- custom views ---------- */
 
-function readView(session: ListedSession, view: ViewModule): CustomView | null {
+/* `items` are those that its rows may draw. */
+function readView(
+  session: ListedSession,
+  view: ViewModule,
+  items: Item[],
+): CustomView | null {
   const frame = framedView(session, view);
   if (!frame) return null;
   const key = viewKey(session.id, view);
-  const items = itemsShown(session.id);
   const [head, ...rows] = frame.rows;
   const empty = rows.find((row) => row.key === Views.FRAME_KEYS.empty);
   return {
@@ -533,7 +565,7 @@ function readSearch(session: ListedSession): SearchField {
     findable:
       done ||
       prs.finished.length > 0 ||
-      viewsOf(session).some((view) => canBeSearched(session, view)),
+      itemViewsOf(session).some((view) => canBeSearched(session, view)),
   });
 }
 
@@ -619,6 +651,9 @@ export function withItemAnew(
   const reportsHead = (wanted.reports ?? lists.reports)?.head;
   return {
     ...lists,
+    initiative:
+      lists.initiative &&
+      viewAnew(lists.initiative, wanted.initiative ?? undefined, of),
     items: takeOver(lists.items, {
       head: wanted.items.head,
       empty: groups.some((group) => group.key === "queue")

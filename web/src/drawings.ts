@@ -56,6 +56,12 @@ const DRAWINGS = {
     ["M6.7 8a1.3 1.3 0 1 0 2.6 0a1.3 1.3 0 1 0-2.6 0z", "solid"],
     ["M11.7 8a1.3 1.3 0 1 0 2.6 0a1.3 1.3 0 1 0-2.6 0z", "solid"],
   ],
+  /* Rows with a box each */
+  items: ["M2 3h3v3H2zM2 10h3v3H2z", "M8 4.5h6M8 11.5h6"],
+  /* A flag to reach */
+  initiative: ["M3.5 14.5V2", "M3.5 2.5h9l-2.5 3 2.5 3h-9"],
+  /* A window with a prompt */
+  terminal: ["M1.5 2.5h13v11h-13z", "M4.5 6l2 2-2 2M8.5 10.5h3"],
 } satisfies Record<string, readonly Part[]>;
 
 export type DrawingName = keyof typeof DRAWINGS;

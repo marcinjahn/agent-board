@@ -61,6 +61,7 @@ const {
   pendingRow,
   belowEdge,
   scrollsWithin,
+  endChord,
   keyScroll,
   pressesButton,
   wheelScroll,
@@ -704,7 +705,7 @@ test("side by side every session is shown in both views whatever view is selecte
     for (const view of ["overview", "control"] as const) {
       assert.deepStrictEqual(
         views({ wide: true, state, view, terminalClosed: false }),
-        { overview: true, control: true, rail: false, switcher: false },
+        { overview: true, control: true, rail: false },
         state + " " + view,
       );
     }
@@ -716,7 +717,7 @@ test("side by side a closed Control view leaves the Overview and the rail, for e
     for (const view of ["overview", "control"] as const) {
       assert.deepStrictEqual(
         views({ wide: true, state, view, terminalClosed: true }),
-        { overview: true, control: false, rail: true, switcher: false },
+        { overview: true, control: false, rail: true },
         state + " " + view,
       );
     }
@@ -749,33 +750,33 @@ test('only the stored text "closed" closes the Control view', function () {
   }
 });
 
-test("a narrow window shows the Control view with the switch when the Control view is selected", function () {
+test("a narrow window shows the Control view alone when the Control view is selected", function () {
   for (const state of ["live", "ended", "unlinked"]) {
     assert.deepStrictEqual(
       views({ wide: false, state: state, view: "control" }),
-      { overview: false, control: true, rail: false, switcher: true },
+      { overview: false, control: true, rail: false },
       state,
     );
   }
 });
 
-test("a narrow window shows the Overview with the switch when the Overview is selected", function () {
+test("a narrow window shows the Overview alone when the Overview is selected", function () {
   for (const state of ["live", "ended", "unlinked"]) {
     assert.deepStrictEqual(
       views({ wide: false, state: state, view: "overview" }),
-      { overview: true, control: false, rail: false, switcher: true },
+      { overview: true, control: false, rail: false },
       state,
     );
   }
 });
 
-test("a starting session has the Control view alone, with no switcher, at every width", function () {
+test("a starting session has the Control view alone at every width", function () {
   for (const wideWindow of [false, true]) {
     for (const view of ["overview", "control"] as const) {
       for (const state of ["live", "ended", "unlinked"]) {
         assert.deepStrictEqual(
           views({ wide: wideWindow, state: state, view: view, starting: true }),
-          { overview: false, control: true, rail: false, switcher: false },
+          { overview: false, control: true, rail: false },
           [wideWindow, view, state].join(" "),
         );
       }
@@ -1299,9 +1300,16 @@ test("an outer box scrolls on when the inner one is at its end", function () {
   assert.strictEqual(scrollsWithin([box(200), box(200)], 100), false);
 });
 
+const NO_MODIFIER = {
+  altKey: false,
+  ctrlKey: false,
+  metaKey: false,
+  shiftKey: false,
+};
+
 test("a key scrolls a box as far as it scrolls a document", function () {
   const by = (key: string, shiftKey = false) =>
-    keyScroll(box(50), { key, shiftKey });
+    keyScroll(box(50), { ...NO_MODIFIER, key, shiftKey });
   assert.strictEqual(by("ArrowDown"), 40);
   assert.strictEqual(by("ArrowUp"), -40);
   assert.strictEqual(by("PageDown"), 87.5);
@@ -1313,7 +1321,9 @@ test("a key scrolls a box as far as it scrolls a document", function () {
 });
 
 test("no other key scrolls, nor one with Shift but Space", function () {
-  assert.strictEqual(keyScroll(box(50), { key: "x", shiftKey: false }), null);
+  const by = (key: string, shiftKey: boolean) =>
+    keyScroll(box(50), { ...NO_MODIFIER, key, shiftKey });
+  assert.strictEqual(by("x", false), null);
   for (const key of [
     "ArrowDown",
     "ArrowUp",
@@ -1322,7 +1332,31 @@ test("no other key scrolls, nor one with Shift but Space", function () {
     "Home",
     "End",
   ])
-    assert.strictEqual(keyScroll(box(50), { key, shiftKey: true }), null, key);
+    assert.strictEqual(by(key, true), null, key);
+});
+
+test("only Ctrl with Home or End and Cmd with an arrow up or down scroll with a modifier, to an end", function () {
+  const modifiers = ["altKey", "ctrlKey", "metaKey", "shiftKey"] as const;
+  const keys = ["Home", "End", "ArrowUp", "ArrowDown", "PageDown", " ", "x"];
+  const scrolling = [];
+  /* Every set of modifiers with one that is more than Shift. */
+  for (let held = 1; held < 2 ** modifiers.length; held++) {
+    const names = modifiers.filter((_, at) => held & (1 << at));
+    if (names.join() === "shiftKey") continue;
+    const down = Object.fromEntries(names.map((name) => [name, true]));
+    for (const key of keys) {
+      const event = { ...NO_MODIFIER, ...down, key };
+      const distance = keyScroll(box(50), event);
+      assert.strictEqual(endChord(event) === null, distance === null);
+      if (distance !== null) scrolling.push([...names, key, distance]);
+    }
+  }
+  assert.deepStrictEqual(scrolling, [
+    ["ctrlKey", "Home", -50],
+    ["ctrlKey", "End", 150],
+    ["metaKey", "ArrowUp", -50],
+    ["metaKey", "ArrowDown", 150],
+  ]);
 });
 
 test("Space and Enter press a button, the other scroll keys do not", function () {

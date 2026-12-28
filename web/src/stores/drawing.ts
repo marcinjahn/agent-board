@@ -4,6 +4,7 @@
 import { signal } from "@preact/signals";
 
 import type { ListsSnapshot } from "../overview-lists.ts";
+import type { OverviewPlace } from "../rules/places.ts";
 
 /* The lists on the page to be seen; null without any. */
 export const lists = signal<ListsSnapshot | null>(null);
@@ -25,12 +26,11 @@ export const placeRest = signal<{
   shownAs: 0,
 });
 
-/* Where the lists were when they went off the page, see settlePlace(). */
-export const placeLeft = signal<{
-  sid: string;
-  key: string;
-  offset: number;
-} | null>(null);
+/* Where each place of the Overview was when it went off the page, for as long as its session is on
+   screen, see settlePlace(). */
+export const placeLeft = signal<
+  Partial<Record<OverviewPlace, { key: string; offset: number } | null>>
+>({});
 
 /* A redraw was put off, see requestRedraw(). */
 export const renderDeferred = signal(false);

@@ -8,6 +8,7 @@ import type { OverviewSnapshot } from "./components/overview.tsx";
 import { Page, observeStartBar } from "./components/page.tsx";
 import type { PageProps } from "./components/page.tsx";
 import * as PhoneBar from "./components/phone-bar.tsx";
+import { placesBarHasFocus } from "./components/places-bar.tsx";
 import { readRowValues } from "./components/row-values.ts";
 import type { MenuSnapshot } from "./components/session-menu.tsx";
 import * as SessionsList from "./components/sessions-list.tsx";
@@ -35,13 +36,15 @@ import { leaveSession } from "./open-session.ts";
 import { leaveSettings } from "./page-keys.ts";
 import { scrollPaneByWheel, scrollPaneToTop } from "./pane-scroll.ts";
 import { keepPlace } from "./place.ts";
-import { hasBesideTerminal, listInSight } from "./sessions.ts";
+import { currentSession, hasBesideTerminal, listInSight } from "./sessions.ts";
 import type {
   Arrangement,
   ControlParts,
   ShownViews,
 } from "./rules/page-layout.ts";
 import { takeOver } from "./rules/unchanged.ts";
+import { placesOnScreen } from "./session-places.ts";
+import type { PlacesOnScreen } from "./session-places.ts";
 import * as StartForm from "./start-form.ts";
 import type { StartRequest } from "./start-form.ts";
 import * as AddressStore from "./stores/addresses.ts";
@@ -56,6 +59,7 @@ export {
   barHeight,
   focusBackButton,
 } from "./components/phone-bar.tsx";
+export { placesBarHeight } from "./components/places-bar.tsx";
 export {
   listScroll,
   revealNewCurrentTab,
@@ -94,6 +98,7 @@ let drawn: PageProps = {
   menu: null,
   compact: false,
   settingsOpen: false,
+  shortcutsOpen: false,
   startFormShown: false,
   timeLabels: 0,
   moreBelow: { overflows: false, below: null },
@@ -108,6 +113,7 @@ let drawn: PageProps = {
   onCloseMenu: closeSessionMenu,
   onSettingsEscape: () => leaveSettings(),
   onCloseSettings: closeSettings,
+  onCloseShortcuts: closeShortcuts,
   onOpenSettings: openSettings,
   onOpenTerminal: openTerminal,
   onStartButton: pressStartButton,
@@ -143,8 +149,15 @@ export function drawPage(chosen: {
       besideTerminal: hasBesideTerminal(),
       listInSight: listInSight(),
       rail: chosen.shown.rail ? readRail() : null,
+      places: readPlaces(),
     },
   });
+}
+
+function readPlaces(): PlacesOnScreen | null {
+  const session =
+    BoardStore.phase.value === "ready" ? currentSession() : undefined;
+  return session ? placesOnScreen(session) : null;
 }
 
 /* The header with the custom views and the items, or what stands in their place. */
@@ -315,6 +328,33 @@ export function closeSettings(): void {
   if (barStands()) PhoneBar.focusBackButton(options);
 }
 
+/* ---------- the keyboard shortcuts ---------- */
+
+/* What had the focus when a key opened them. */
+let shortcutsOpener: Element | null = null;
+
+export function openShortcuts(): void {
+  shortcutsOpener = document.activeElement;
+  LayoutStore.shortcutsOpen.value = true;
+  draw({ shortcutsOpen: true });
+}
+
+export function closeShortcuts(): void {
+  if (!LayoutStore.shortcutsOpen.value) return;
+  LayoutStore.shortcutsOpen.value = false;
+  draw({ shortcutsOpen: false });
+  const opener = shortcutsOpener;
+  shortcutsOpener = null;
+  if (opener instanceof HTMLElement)
+    focusIfSeen(opener, { preventScroll: true });
+}
+
+/* Closes whatever lies over the page, for something that is to be seen on it. */
+export function closeSheets(): void {
+  closeSettings();
+  closeShortcuts();
+}
+
 /* ---------- the start form ---------- */
 
 function pressStartButton(): void {
@@ -323,7 +363,7 @@ function pressStartButton(): void {
 }
 
 /* A form that was put aside comes back as it is; only a closed one is made anew. */
-function showStartForm(): void {
+export function showStartForm(): void {
   if (StartFormStore.start.value.form === "closed") {
     StartForm.openForm();
     drawStartForm();
@@ -394,7 +434,11 @@ export function focusSessionList(sid: string | null): void {
 
 /* Whether a button of the bar or of the frame below the pane has the focus. */
 export function barHasFocus(): boolean {
-  return PhoneBar.barHasFocus() || (barStands() && startButtonHasFocus());
+  return (
+    PhoneBar.barHasFocus() ||
+    placesBarHasFocus() ||
+    (barStands() && startButtonHasFocus())
+  );
 }
 
 export function sessionListHasFocus(): boolean {

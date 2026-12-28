@@ -1,15 +1,16 @@
 /* Reading the board from the server, again and again, and taking what it says into the stores. */
 
 import { hashTarget, takeAddressedItem } from "./address.ts";
-import type { AddressTarget } from "./address.ts";
 import { showNeedsYouCount } from "./needs-you.ts";
 import { expectTap, landTap, notifyOfBoard } from "./notices.ts";
-import { closeSettings, setNote } from "./page.tsx";
+import { closeSheets, setNote } from "./page.tsx";
 import type { BoardReply, UnreadableBoard } from "./payloads.ts";
-import { str } from "./rules/notification-rules.ts";
 import { keepPlace } from "./place.ts";
 import { requestRedraw } from "./redraw.ts";
+import type { Address } from "./rules/fragment.ts";
+import { str } from "./rules/notification-rules.ts";
 import { endedBy } from "./rules/pending-change.ts";
+import { viewOf } from "./rules/places.ts";
 import { askForDetails, reviewDetails } from "./view-details.ts";
 import * as PushRules from "./rules/push-rules.ts";
 import type { TappedNotice } from "./rules/tapped-notice.ts";
@@ -120,7 +121,7 @@ function showBoard(text: string, settle?: () => void): void {
 export function followAddress(): void {
   expectAddressed(hashTarget());
   window.addEventListener("hashchange", () => {
-    closeSettings();
+    closeSheets();
     if (BoardStore.phase.value !== "ready") {
       expectAddressed(hashTarget());
       return;
@@ -140,8 +141,12 @@ export function followAddress(): void {
 }
 
 /* Awaits the item of an address; an address without one ends the wait for any other. */
-function expectAddressed(target: AddressTarget | null): void {
-  if (target && target.item !== null) expectTap(target, true);
+function expectAddressed(target: Address | null): void {
+  if (target && target.item !== null)
+    expectTap(
+      { sid: target.sid, view: viewOf(target.place), item: target.item },
+      true,
+    );
   else TapStore.awaited.value = null;
 }
 

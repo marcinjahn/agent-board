@@ -35,7 +35,7 @@ function session(id: string, state: State) {
 function input(overrides: Partial<FollowInput>): FollowInput {
   return {
     sid: "A",
-    view: "control",
+    place: "control",
     sessions: [],
     moved: {},
     terminalShown: true,
@@ -51,17 +51,17 @@ test("exports the limits", () => {
   assert.strictEqual(WAIT_POLLS, 2);
 });
 
-for (const view of ["control", "overview"]) {
-  test(`a session that is gone and moved is followed, keeping the ${view} view`, () => {
+for (const place of ["control", "initiative", "items"] as const) {
+  test(`a session that is gone and moved is followed, keeping the place ${place}`, () => {
     assert.deepStrictEqual(
       decide(
         input({
-          view,
+          place,
           sessions: [session("B", LIVE)],
           moved: { A: "B" },
         }),
       ),
-      { action: "follow", sid: "B", view },
+      { action: "follow", sid: "B", place },
     );
   });
 }
@@ -97,7 +97,7 @@ test("a kept session with its terminal on screen is followed", () => {
         terminalShown: true,
       }),
     ),
-    { action: "follow", sid: "B", view: "control" },
+    { action: "follow", sid: "B", place: "control" },
   );
 });
 
@@ -105,7 +105,7 @@ test("a kept session with only the Overview shown stays", () => {
   assert.deepStrictEqual(
     decide(
       input({
-        view: "overview",
+        place: "items",
         sessions: [session("A", KEPT), session("B", LIVE)],
         moved: { A: "B" },
         terminalShown: false,
@@ -123,7 +123,7 @@ test("a chain A to B to C with B kept is followed to C", () => {
         moved: { A: "B", B: "C" },
       }),
     ),
-    { action: "follow", sid: "C", view: "control" },
+    { action: "follow", sid: "C", place: "control" },
   );
 });
 
@@ -132,7 +132,7 @@ test("a circle A to B to A is followed to B and terminates", () => {
   assert.strictEqual(target("A", sessions, { A: "B", B: "A" }), "B");
   assert.deepStrictEqual(
     decide(input({ sessions, moved: { A: "B", B: "A" } })),
-    { action: "follow", sid: "B", view: "control" },
+    { action: "follow", sid: "B", place: "control" },
   );
 });
 
@@ -165,7 +165,7 @@ test("a target that has itself ended is followed", () => {
   assert.deepStrictEqual(decide(input({ sessions, moved: { A: "B" } })), {
     action: "follow",
     sid: "B",
-    view: "control",
+    place: "control",
   });
 });
 
@@ -203,7 +203,7 @@ test("after a hold, the move with the session gone is followed", () => {
         heldPolls: 1,
       }),
     ),
-    { action: "follow", sid: "B", view: "control" },
+    { action: "follow", sid: "B", place: "control" },
   );
 });
 
@@ -217,7 +217,7 @@ test("after a hold, the move with the session kept is followed", () => {
         terminalShown: true,
       }),
     ),
-    { action: "follow", sid: "B", view: "control" },
+    { action: "follow", sid: "B", place: "control" },
   );
 });
 

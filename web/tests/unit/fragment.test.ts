@@ -1,13 +1,8 @@
 import assert from "node:assert";
 import { describe, test } from "vitest";
 
-import {
-  STARTING,
-  readFragment,
-  writeFragment,
-} from "../../src/rules/fragment.ts";
+import { readFragment, writeFragment } from "../../src/rules/fragment.ts";
 import type { Address } from "../../src/rules/fragment.ts";
-import * as Server from "../../src/server.ts";
 
 function address(sid: string, changes: Partial<Address> = {}): Address {
   return { sid, place: "items", item: null, ...changes };
@@ -44,7 +39,3 @@ test.each(["#", "#/control", "#%E0%A4", "#starting:"])(
     assert.strictEqual(readFragment(fragment), null);
   },
 );
-
-test("the id of a starting session begins as everywhere on the page", () => {
-  assert.strictEqual(STARTING, Server.STARTING);
-});

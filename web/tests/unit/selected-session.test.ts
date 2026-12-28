@@ -46,7 +46,7 @@ async function loaded(arrangement: Arrangement, hash = "") {
     showTerminalState: () => {},
     terminalConnection: () => null,
   }));
-  const { chooseSession, followSession } =
+  const { chooseSession, followSession, leaveLostPlace } =
     await import("../../src/selected-session.ts");
   const Board = await import("../../src/stores/board.ts");
   const Layout = await import("../../src/stores/layout.ts");
@@ -62,13 +62,21 @@ async function loaded(arrangement: Arrangement, hash = "") {
   }));
   const onScreen = () => ({
     sid: Selection.sid.value,
-    view: Selection.view.value,
+    place: Selection.place.value,
     hash: location.hash,
   });
-  return { chooseSession, followSession, onScreen, location, Board, Selection };
+  return {
+    chooseSession,
+    followSession,
+    leaveLostPlace,
+    onScreen,
+    location,
+    Board,
+    Selection,
+  };
 }
 
-const LIST = { sid: null, view: "overview", hash: "" };
+const LIST = { sid: null, place: "items", hash: "" };
 
 describe("with one pane in sight", () => {
   test("an address without a session is the sessions list", async () => {
@@ -104,13 +112,13 @@ describe("with one pane in sight", () => {
 describe.each(["narrow", "desk"] as const)(
   "with the list beside the session, as %s",
   (arrangement) => {
-    test("an address without a session opens the first one in its remembered view", async () => {
+    test("an address without a session opens the first one at its remembered place", async () => {
       const { chooseSession, onScreen, Board } = await loaded(arrangement);
       Board.sessions.value = [...Board.sessions.value].reverse();
       chooseSession();
       assert.deepStrictEqual(onScreen(), {
         sid: "b",
-        view: "control",
+        place: "control",
         hash: "#b/control",
       });
     });
@@ -127,21 +135,51 @@ describe.each(["narrow", "desk"] as const)(
       chooseSession();
       assert.deepStrictEqual(onScreen(), {
         sid: "a",
-        view: "overview",
+        place: "items",
         hash: "#a",
       });
     });
   },
 );
 
+describe("a place that the session does not have", () => {
+  test("leads to its items, in the address as well", async () => {
+    const page = await loaded("phone", "#a/initiative");
+    page.chooseSession();
+    page.leaveLostPlace();
+    assert.deepStrictEqual(page.onScreen(), {
+      sid: "a",
+      place: "items",
+      hash: "#a",
+    });
+  });
+
+  test("is left when the session loses it while it is open", async () => {
+    const page = await loaded("phone", "#b/control");
+    page.chooseSession();
+    page.leaveLostPlace();
+    assert.strictEqual(page.onScreen().place, "control");
+    page.Board.sessions.value = page.Board.sessions.value.map((session) => ({
+      ...session,
+      controllable: false,
+    }));
+    page.leaveLostPlace();
+    assert.deepStrictEqual(page.onScreen(), {
+      sid: "b",
+      place: "items",
+      hash: "#b",
+    });
+  });
+});
+
 test.each(["phone", "narrow", "desk"] as const)(
-  "the session and the view in the address win over what is remembered, as %s",
+  "the session and the place in the address win over what is remembered, as %s",
   async (arrangement) => {
     const { chooseSession, onScreen } = await loaded(arrangement, "#b");
     chooseSession();
     assert.deepStrictEqual(onScreen(), {
       sid: "b",
-      view: "overview",
+      place: "items",
       hash: "#b",
     });
   },

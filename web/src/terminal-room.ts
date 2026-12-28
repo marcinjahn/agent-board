@@ -1,6 +1,7 @@
 /* The room the terminal has on the page, and its scale and place in it. */
 
 import { controlBox } from "./components/control-view.tsx";
+import { placesBarHeight } from "./components/places-bar.tsx";
 import { setFrameHeight, terminalFrame } from "./components/terminal-frame.tsx";
 import { visibleHeight } from "./on-screen-keyboard.ts";
 import { scrollerOf } from "./place.ts";
@@ -26,16 +27,20 @@ function terminalRoom(): TerminalSize.Extent | null {
     frame: frame.getBoundingClientRect(),
     inputsHeight: input.getBoundingClientRect().height,
     contentBottom: live.getBoundingClientRect().bottom,
-    bottomGap: BOTTOM_GAP,
+    bottomGap: BOTTOM_GAP + placesBarHeight(),
   });
   return TerminalSize.room({
-    width: frame.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight),
+    width:
+      frame.clientWidth -
+      parseFloat(style.paddingLeft) -
+      parseFloat(style.paddingRight),
     viewportTop: place.viewportTop,
     viewportHeight: place.viewportHeight,
     frameTop: place.frameTop,
     below: place.below,
     frameBorders: frame.offsetHeight - frame.clientHeight,
-    framePadding: parseFloat(style.paddingTop) + parseFloat(style.paddingBottom),
+    framePadding:
+      parseFloat(style.paddingTop) + parseFloat(style.paddingBottom),
   });
 }
 
@@ -47,8 +52,14 @@ export function screenOf(open: OpenTerminal): HTMLElement {
 }
 
 /* One cell of the terminal at scale 1, or null while it has no size. */
-function terminalCell({ term }: OpenTerminal, screen: HTMLElement): TerminalSize.Extent | null {
-  const width = cellWidth(term.options.fontSize ?? 0, term.options.fontFamily ?? "");
+function terminalCell(
+  { term }: OpenTerminal,
+  screen: HTMLElement,
+): TerminalSize.Extent | null {
+  const width = cellWidth(
+    term.options.fontSize ?? 0,
+    term.options.fontFamily ?? "",
+  );
   const height = screen.offsetHeight / term.rows;
   return width && height ? { width, height } : null;
 }
@@ -63,7 +74,10 @@ export function leastRows(): { room: number; rows: number } | null {
   const open = TerminalStore.terminal.value;
   const room = open && terminalRoom();
   if (!open || !room) return null;
-  const rows = TerminalSize.leastHeight(room, terminalCell(open, screenOf(open)));
+  const rows = TerminalSize.leastHeight(
+    room,
+    terminalCell(open, screenOf(open)),
+  );
   return rows ? { room: room.height, rows } : null;
 }
 
@@ -80,7 +94,8 @@ export function terminalColumns(): number | null {
 export function rescaleTerminal(open: OpenTerminal): void {
   const rendered = open.term.element;
   const room = terminalRoom();
-  if (!room || !rendered || !rendered.offsetWidth || !rendered.offsetHeight) return;
+  if (!room || !rendered || !rendered.offsetWidth || !rendered.offsetHeight)
+    return;
   const height = Math.max(
     room.height,
     (TerminalSize.MIN_ROWS * rendered.offsetHeight) / open.term.rows,
@@ -110,6 +125,7 @@ export function placeTerminal(open: OpenTerminal): void {
   });
   open.cut = frame.height < drawn;
   open.scaled.style.transform =
-    (frame.shift ? `translateY(${-frame.shift}px) ` : "") + `scale(${open.scale})`;
+    (frame.shift ? `translateY(${-frame.shift}px) ` : "") +
+    `scale(${open.scale})`;
   setFrameHeight(frame.height + "px");
 }

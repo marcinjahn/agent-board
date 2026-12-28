@@ -19,6 +19,7 @@ import { isInOverview, markCursor } from "./cursor.ts";
 import { drawEndControl } from "./end-session.ts";
 import { keyOf, refOf, rowKeyOf, rowOf } from "./item-place.ts";
 import type { ItemRef } from "./item-place.ts";
+import { nameWindow } from "./needs-you.ts";
 import { readLists, withItemAnew, withTakenBack } from "./overview-lists.ts";
 import {
   barHasFocus,
@@ -37,11 +38,14 @@ import { keepPlace, noteRedraw, settleAfter } from "./place.ts";
 import type { Keep } from "./place.ts";
 import * as PageLayout from "./rules/page-layout.ts";
 import type { ShownViews } from "./rules/page-layout.ts";
+import { viewOf } from "./rules/places.ts";
 import * as SessionFollow from "./rules/session-follow.ts";
 import type { HadFocus } from "./rules/session-follow.ts";
+import { leaveLostPlace } from "./selected-session.ts";
 import {
   controlState,
   currentSession,
+  displayedTitle,
   itemsShown,
   listInSight,
 } from "./sessions.ts";
@@ -80,9 +84,11 @@ export function requestRedraw(): void {
    comes last, because one that opens takes its size from the room the measures leave it. */
 function drawAll(): void {
   DrawingStore.renderDeferred.value = false;
+  leaveLostPlace();
   const focus = rememberFocus();
   const session =
     (BoardStore.phase.value === "ready" && currentSession()) || null;
+  nameWindow(session && displayedTitle(session));
   const shown = viewsShown(session);
   const controlled = shown.control ? session : null;
   LayoutStore.shown.value = shown;
@@ -101,10 +107,11 @@ function drawAll(): void {
     return { layoutChanged, settleEndControl };
   });
   const resized = fitColumns();
+  leaveHidden();
   if (DrawingStore.lists.value) {
     markCursor();
     askForDetails();
-  } else leaveLists();
+  }
   dropCopyAdvice();
   measureBar();
   if (layoutChanged || resized) rescaleTerminalSoon();
@@ -117,11 +124,11 @@ function drawAll(): void {
 
 function viewsShown(session: ListedSession | null): ShownViews {
   if (!session || "unreadable" in session)
-    return { overview: true, control: false, rail: false, switcher: false };
+    return { overview: true, control: false, rail: false };
   return PageLayout.views({
     wide: LayoutStore.arrangement.value === "desk",
     state: controlState(session),
-    view: SelectionStore.view.value,
+    view: viewOf(SelectionStore.place.value),
     starting: !!session.starting,
     terminalClosed: Remembered.terminalClosed.value,
   });
@@ -132,7 +139,7 @@ function readOverview(
   session: ListedSession | null,
   shown: ShownViews,
 ): OverviewSnapshot {
-  const header = readHeader(session, shown);
+  const header = readHeader(session);
   const readable = session && !session.unreadable ? session : null;
   const listed = shown.overview ? readable : null;
   const before = DrawingStore.lists.value;
@@ -185,7 +192,7 @@ export function redrawItem(of: ItemRef): void {
     const anew = withItemAnew(lists, session, of);
     DrawingStore.lists.value = anew;
     drawTogether(() => {
-      changeOverview({ header: readHeader(session, shown), lists: anew });
+      changeOverview({ header: readHeader(session), lists: anew });
       drawPage({ arrangement: LayoutStore.arrangement.value, shown });
       drawBar();
     });
@@ -276,9 +283,9 @@ function rememberFocus(): Focus | null {
   };
 }
 
-/* An element that is hidden with its lists has the focus until the browser lays the page out, and
+/* An element that is hidden with its place has the focus until the browser lays the page out, and
    would take keys until then. */
-function leaveLists(): void {
+function leaveHidden(): void {
   const focused = document.activeElement;
   if (
     focused instanceof HTMLElement &&

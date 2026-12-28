@@ -1,15 +1,19 @@
-/* Which session is on screen and in which view: choosing it by the address, following it when it
+/* Which session is on screen and at which place: choosing it by the address, following it when it
    goes on under another id, and what becomes of a starting one. */
 
-import { hashTarget, showFragment } from "./address.ts";
+import { hashTarget, showFragment, showListAddress } from "./address.ts";
 import { setNote } from "./page.tsx";
 import type { StartingSession, StartingSessionReply } from "./payloads.ts";
+import { redraw, requestRedraw } from "./redraw.ts";
+import { STARTING } from "./rules/fragment.ts";
 import { str } from "./rules/notification-rules.ts";
 import type { View } from "./rules/page-layout.ts";
-import { redraw, requestRedraw } from "./redraw.ts";
+import { landingAt, placeRemembered, viewOf } from "./rules/places.ts";
+import type { Place } from "./rules/places.ts";
 import * as SessionFollow from "./rules/session-follow.ts";
 import * as SessionStarting from "./rules/session-starting.ts";
-import { STARTING, getJson, startingName } from "./server.ts";
+import { getJson, startingName } from "./server.ts";
+import { placeFacts } from "./session-places.ts";
 import {
   currentSession,
   itemsShown,
@@ -34,14 +38,20 @@ import {
 
 /* ---------- the remembered views ---------- */
 
-export function rememberedView(sid: string): View {
+function rememberedView(sid: string): View {
   if (startingName(sid) !== null) return "control";
   return Remembered.rememberedViews()[sid] === "control"
     ? "control"
     : "overview";
 }
 
-export function rememberView(sid: string, view: View): void {
+/* Where the session opens when nothing says at which place. */
+export function rememberedPlace(sid: string): Place {
+  return placeRemembered(rememberedView(sid), placeFacts(sid));
+}
+
+export function rememberPlace(sid: string, place: Place): void {
+  const view = viewOf(place);
   if (rememberedView(sid) === view) return;
   const views = Remembered.rememberedViews();
   if (view === "control") views[sid] = "control";
@@ -61,48 +71,67 @@ export function forgetViewsOfOtherSessions(): void {
 /* ---------- choosing ---------- */
 
 /* The address wins and its view is remembered. With one pane in sight an address without a session
-   is the sessions list; elsewhere the session on screen stays, else the first one opens in the view
+   is the sessions list; elsewhere the session on screen stays, else the first one opens at the place
    remembered for it. A starting session in the address is shown even when the board does not list
    it: followStarting() finds out what became of it. */
 export function chooseSession(): void {
   const wanted = hashTarget();
   const phone = LayoutStore.arrangement.value === "phone";
-  if (phone && !wanted.sid) {
-    selectSession(null, "overview");
+  if (phone && !wanted) {
+    selectNone();
     return;
   }
-  if (startingName(wanted.sid)) {
-    selectSession(wanted.sid, "control");
+  if (wanted && startingName(wanted.sid)) {
+    selectSession(wanted.sid, wanted.place);
     return;
   }
-  const addressed = sessionOf(wanted.sid);
-  if (addressed) {
-    rememberView(addressed.id, wanted.view);
-    selectSession(addressed.id, wanted.view);
+  if (wanted && sessionOf(wanted.sid)) {
+    rememberPlace(wanted.sid, wanted.place);
+    selectSession(wanted.sid, wanted.place);
     return;
   }
   const current = currentSession();
-  if (current && !current.archived) {
-    selectSession(current.id, SelectionStore.view.value);
-    return;
-  }
+  if (current && !current.archived) return;
   if (phone) {
-    showFragment(null, "overview");
-    selectSession(null, "overview");
+    showListAddress();
+    selectNone();
     return;
   }
   const first = BoardStore.sessions.value.find(onBoard);
   if (!first) {
-    selectSession(null, "overview");
+    selectNone();
     return;
   }
-  const view = rememberedView(first.id);
-  showFragment(first.id, view);
-  selectSession(first.id, view);
+  const place = rememberedPlace(first.id);
+  showFragment(first.id, place);
+  selectSession(first.id, place);
 }
 
-export function selectSession(sid: string | null, view: View): void {
-  SelectionStore.view.value = view;
+/* Takes the reader off a place that the session on screen has no longer, or never had, though the
+   address names it. */
+export function leaveLostPlace(): void {
+  const sid = SelectionStore.sid.value;
+  if (sid === null || !sessionOf(sid)) return;
+  const { place, corrected } = landingAt(
+    SelectionStore.place.value,
+    placeFacts(sid),
+  );
+  if (!corrected) return;
+  SelectionStore.place.value = place;
+  if (hashTarget()?.sid === sid) showFragment(sid, place);
+}
+
+export function selectNone(): void {
+  SelectionStore.place.value = "items";
+  select(null);
+}
+
+export function selectSession(sid: string, place: Place): void {
+  SelectionStore.place.value = place;
+  select(sid);
+}
+
+function select(sid: string | null): void {
   if (sid === SelectionStore.sid.value) return;
   SelectionStore.startingShown.value =
     sid && startingName(sid) ? shownStarting(sid) : null;
@@ -122,9 +151,10 @@ export function readItems(): void {
 
 /* Whether the board on the page has what the address names, if it names anything. */
 export function addressKnown(): boolean {
-  const { sid } = hashTarget();
+  const target = hashTarget();
+  if (!target) return true;
+  const { sid } = target;
   return (
-    !sid ||
     startingName(sid) !== null ||
     !!sessionOf(sid) ||
     SessionFollow.target(
@@ -148,7 +178,7 @@ export function showAddressed(): void {
    while the session is between the old sid's end and the new one's start. */
 export function followSession(fromPoll: boolean): void {
   const address = hashTarget();
-  const sid = address.sid || SelectionStore.sid.value;
+  const sid = address?.sid ?? SelectionStore.sid.value;
   if (!sid) {
     SelectionStore.held.value = null;
     return;
@@ -159,14 +189,14 @@ export function followSession(fromPoll: boolean): void {
   const heldPolls = held?.sid === sid ? held.polls : 0;
   const decision = SessionFollow.decide({
     sid,
-    view: address.sid ? address.view : SelectionStore.view.value,
+    place: address?.place ?? SelectionStore.place.value,
     sessions: BoardStore.sessions.value,
     moved: BoardStore.moved.value,
     terminalShown:
       (!!terminal &&
         TerminalStore.controlSid.value === sid &&
         TerminalStore.controlState.value === "live") ||
-      (address.sid === sid && address.view === "control"),
+      address?.place === "control",
     connectionOpen: !!terminal && terminal.connected,
     endedByConnection: TerminalStore.terminalEnded.value === sid,
     heldPolls,
@@ -183,15 +213,15 @@ export function followSession(fromPoll: boolean): void {
     delete views[sid];
     Remembered.storeViews(views);
   }
-  handOverSession(sid, decision.sid, decision.view);
+  handOverSession(sid, decision.sid, decision.place);
 }
 
 /* Puts `to` on screen in the place of `from`, the id the same session host had until now: the
    address follows, and the terminal of `from` closes without giving the session size up. */
-function handOverSession(from: string, to: string, view: View): void {
-  if (hashTarget().sid === from) showFragment(to, view);
+function handOverSession(from: string, to: string, place: Place): void {
+  if (hashTarget()?.sid === from) showFragment(to, place);
   handOverTerminal(from, to);
-  selectSession(to, view);
+  selectSession(to, place);
 }
 
 /* ---------- a starting session ---------- */
@@ -271,7 +301,7 @@ export function followStarting(lookup: StartingSessionReply | null): void {
     lookUpStarting(shown);
   } else if (decision.action === "follow") {
     const made = StartFormStore.startsMade.value[id];
-    rememberView(decision.sid, "control");
+    rememberPlace(decision.sid, "control");
     handOverSession(id, decision.sid, "control");
     requestRedraw();
     noteStarted(

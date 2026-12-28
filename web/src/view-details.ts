@@ -8,7 +8,13 @@ import * as BoardStore from "./stores/board.ts";
 import * as DrawingStore from "./stores/drawing.ts";
 import { drop, put } from "./stores/keyed.ts";
 import * as SelectionStore from "./stores/selection.ts";
-import { framedView, viewKey, viewsOf, withItems } from "./view-frames.ts";
+import {
+  framedView,
+  termsFor,
+  viewKey,
+  viewsOf,
+  withItems,
+} from "./view-frames.ts";
 import type { ViewModule } from "./views.ts";
 
 /* The stamp of the detail that the board speaks of for a view of session `sid`, or null where there
@@ -20,13 +26,16 @@ function detailStamp(sid: string, view: ViewModule): string | null {
   return summary === null ? null : view.detail.stamp(summary);
 }
 
-/* Whether the view is unfolded and the detail held is not the one the board speaks of. */
+/* Whether the view is unfolded, by the user and not by a search, and the detail held is not the one
+   the board speaks of. */
 function lacksDetail(session: ListedSession, view: ViewModule): boolean {
+  if (termsFor(view).length) return false;
   const key = viewKey(session.id, view);
   const stamp = detailStamp(session.id, view);
   if (stamp === null || BoardStore.detailsFailed.value[key]) return false;
   const held = BoardStore.details.value[key];
-  if (held && (held.detail.stamp === stamp || held.askedFor === stamp)) return false;
+  if (held && (held.detail.stamp === stamp || held.askedFor === stamp))
+    return false;
   return !!framedView(session, view)?.rows[0].open;
 }
 
@@ -38,14 +47,19 @@ export function askForDetails(): void {
     BoardStore.detailRequest.value ||
     !session ||
     !DrawingStore.lists.value ||
-    document.hidden ||
-    SelectionStore.query.value.trim()
+    document.hidden
   )
     return;
-  const view = viewsOf(session).find((candidate) => lacksDetail(session, candidate));
+  const view = viewsOf(session).find((candidate) =>
+    lacksDetail(session, candidate),
+  );
   if (!view?.detail) return;
   const key = viewKey(session.id, view);
-  const asked = { sid: session.id, view, askedFor: detailStamp(session.id, view) };
+  const asked = {
+    sid: session.id,
+    view,
+    askedFor: detailStamp(session.id, view),
+  };
   BoardStore.detailRequest.value = asked;
   getJson(view.detail.url(session))
     .then((detail) => {
@@ -57,7 +71,10 @@ export function askForDetails(): void {
     .catch(() => put(BoardStore.detailsFailed, key, true))
     .then(() => {
       BoardStore.detailRequest.value = null;
-      if (asked.sid === SelectionStore.sid.value && !BoardStore.detailsFailed.value[key])
+      if (
+        asked.sid === SelectionStore.sid.value &&
+        !BoardStore.detailsFailed.value[key]
+      )
         requestRedraw();
       askForDetails();
     });
@@ -71,14 +88,23 @@ function isDetail(reply: unknown): reply is { stamp: string } {
    that changes: `askedFor` is the stamp of the summary while it does, else null. */
 export function reviewDetails(): void {
   for (const [key, held] of Object.entries(BoardStore.details.value)) {
-    if (detailStamp(held.sid, held.view) === null) drop(BoardStore.details, key);
-    else if (outdated(held)) put(BoardStore.details, key, { ...held, askedFor: null });
+    if (detailStamp(held.sid, held.view) === null)
+      drop(BoardStore.details, key);
+    else if (outdated(held))
+      put(BoardStore.details, key, { ...held, askedFor: null });
   }
   const request = BoardStore.detailRequest.value;
   if (request && outdated(request))
     BoardStore.detailRequest.value = { ...request, askedFor: null };
 }
 
-function outdated(asked: { sid: string; view: ViewModule; askedFor: string | null }): boolean {
-  return asked.askedFor !== null && detailStamp(asked.sid, asked.view) !== asked.askedFor;
+function outdated(asked: {
+  sid: string;
+  view: ViewModule;
+  askedFor: string | null;
+}): boolean {
+  return (
+    asked.askedFor !== null &&
+    detailStamp(asked.sid, asked.view) !== asked.askedFor
+  );
 }

@@ -2,6 +2,8 @@ import assert from "node:assert";
 import { afterEach, beforeEach, test, vi } from "vitest";
 
 import type { ListsSnapshot } from "../../src/overview-lists.ts";
+import type { Item } from "../../src/payloads.ts";
+import type { Place } from "../../src/rules/places.ts";
 
 const MOCKED = [
   "../../src/page.tsx",
@@ -94,6 +96,83 @@ async function overviewIn(arrangement: string) {
     area: areaSeen(),
   };
 }
+
+/* The Overview of sessions with items 100 high one below the other, in a column 800 high. `draw` is
+   what a redraw does once the reader is at `place` of `sid`. */
+async function scrolledPlaces() {
+  const column = {
+    scrollTop: 0,
+    getBoundingClientRect: () => ({ top: 0, bottom: 800 }),
+    scrollBy({ top }: { top: number }) {
+      column.scrollTop += top;
+    },
+    scrollTo({ top }: { top: number }) {
+      column.scrollTop = top;
+    },
+  };
+  vi.doMock("../../src/page.tsx", () => ({
+    mainScroll: () => column,
+    pagePane: () => null,
+  }));
+  vi.doMock("../../src/frame.ts", () => ({
+    drawnAs: (arrangement: string) => arrangement === "desk",
+  }));
+  vi.doMock("../../src/components/tracked-row.ts", () => ({
+    rowElement(key: string) {
+      const number = /item-(\d+)$/.exec(key)?.[1];
+      if (number === undefined) return null;
+      const box = () => {
+        const top = Number(number) * 100 - column.scrollTop;
+        return { top, bottom: top + 100 };
+      };
+      return { getBoundingClientRect: box };
+    },
+  }));
+  const { noteRedraw, settleAfter } = await import("../../src/place.ts");
+  const Board = await import("../../src/stores/board.ts");
+  const Drawing = await import("../../src/stores/drawing.ts");
+  const Selection = await import("../../src/stores/selection.ts");
+  const { readLists } = await import("../../src/overview-lists.ts");
+  const items = Array.from({ length: 30 }, (_, number): Item => ({
+    id: "item-" + number,
+    kind: "action",
+    status: "open",
+    title: "Made up",
+  }));
+  const draw = (sid: string, place: Place) =>
+    settleAfter(() => {
+      noteRedraw();
+      Board.itemsBy.value = { [sid]: items };
+      Selection.sid.value = sid;
+      Selection.items.value = items;
+      Selection.place.value = place;
+      Drawing.lists.value = readLists(
+        { id: sid, live: true },
+        Drawing.lists.value,
+      );
+    }, true);
+  return { column, draw };
+}
+
+test("each place of the Overview keeps its own scroll while its session is on screen", async () => {
+  const { column, draw } = await scrolledPlaces();
+  draw("a", "items");
+  column.scrollTop = 350;
+  draw("a", "initiative");
+  assert.strictEqual(column.scrollTop, 0);
+  draw("a", "items");
+  assert.strictEqual(column.scrollTop, 350);
+});
+
+test("a session that comes on screen starts at its top", async () => {
+  const { column, draw } = await scrolledPlaces();
+  draw("a", "items");
+  column.scrollTop = 350;
+  draw("b", "items");
+  assert.strictEqual(column.scrollTop, 0);
+  draw("a", "items");
+  assert.strictEqual(column.scrollTop, 0);
+});
 
 test("on a phone the pane scrolls, and the lists are seen in its box", async () => {
   assert.deepStrictEqual(await overviewIn("phone"), {

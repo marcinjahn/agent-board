@@ -2,7 +2,7 @@
    undefined is left out. */
 
 import type { DrawingName } from "./drawings.ts";
-import type { View } from "./rules/page-layout.ts";
+import type { Place } from "./rules/places.ts";
 import type {
   ShownState,
   Trouble,
@@ -94,23 +94,26 @@ export function countAttributes(counted: Counted, alone?: boolean) {
   };
 }
 
-/* The buttons of the view switch, in their order. */
-export const VIEW_BUTTONS: readonly { view: View; label: string }[] = [
-  { view: "overview", label: "Overview" },
-  { view: "control", label: "Control" },
-];
+export const PLACE_LABELS: Record<Place, string> = {
+  items: "Items",
+  initiative: "Initiative",
+  control: "Control",
+};
 
-export function viewButtonAttributes(view: View, current: View) {
+/* What names the buttons that lead to the places of the session on screen. */
+export const PLACES_LABEL = "Places of the session";
+
+/* A button that leads to a place, wherever it stands. */
+export function placeAttributes(place: Place, current: Place) {
   return {
     type: "button" as const,
-    class: "btn view",
-    id: "view-" + view,
-    "aria-pressed": view === current ? ("true" as const) : ("false" as const),
+    id: "place-" + place,
+    "aria-current": place === current ? ("true" as const) : undefined,
   };
 }
 
-/* The count on a button of the view switch. */
-export function viewCountAttributes(counted: Counted) {
+/* The count on such a button. */
+export function placeCountAttributes(counted: Counted) {
   return {
     class: "count",
     title: countTitle(counted),

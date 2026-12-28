@@ -1,12 +1,13 @@
-/* The Overview: the header of the session, its open items, the notice of its start,
-   the reports to the user, its custom views and what is finished, or what stands in their place. The
-   order is the same whatever waits. */
+/* The Overview: the header of the session, then the content of one of its places, or what stands in
+   its stead. The items' place has the open items, the notice of the session's start, the reports to
+   the user, its custom views and what is finished, in the same order whatever waits; the
+   initiative's has that alone. */
 
-import { Component } from "preact";
 import type { ComponentChildren } from "preact";
 
-import type { ListsSnapshot } from "../overview-lists.ts";
+import type { CustomView, ListsSnapshot } from "../overview-lists.ts";
 import { CustomViewPart } from "./custom-view.tsx";
+import { DrawnOnChange } from "./drawn-on-change.ts";
 import {
   FinishedGroupOf,
   Foot,
@@ -41,21 +42,35 @@ type Props = {
 };
 
 export function Overview({ overview, menu, rowValues, timeLabels }: Props) {
-  const shown = overview?.lists;
-  const lists = shown ?? overview?.hiddenLists;
+  const lists = overview?.lists ?? overview?.hiddenLists;
+  const place = overview?.lists?.place;
+  const drawn = { rowValues, timeLabels };
   return (
     <main id="app" hidden={!!overview?.hidden}>
       <div class="main-column" id="main-views">
         <SessionHeader header={overview && overview.header} menu={menu} />
         {overview?.state && <PageStateText state={overview.state} />}
       </div>
-      <div class="main-column" id="main-items" hidden={!shown}>
+      <div class="main-column" id="main-items" hidden={place !== "items"}>
         {lists && (
-          <Lists
-            lists={lists}
-            hidden={!shown}
-            rowValues={rowValues}
-            timeLabels={timeLabels}
+          <ItemsContent
+            {...itemsOf(lists)}
+            hidden={place !== "items"}
+            {...drawn}
+          />
+        )}
+      </div>
+      <div
+        class="main-column"
+        id="main-initiative"
+        hidden={place !== "initiative"}
+      >
+        {lists?.initiative && (
+          <InitiativeContent
+            sid={lists.sid}
+            initiative={lists.initiative}
+            hidden={place !== "initiative"}
+            {...drawn}
           />
         )}
       </div>
@@ -63,21 +78,47 @@ export function Overview({ overview, menu, rowValues, timeLabels }: Props) {
   );
 }
 
-type ListsProps = {
-  lists: ListsSnapshot;
+type ItemsLists = Omit<ListsSnapshot, "initiative" | "place" | "shownAs">;
+
+/* What the items' place draws, which a change of anything else leaves alone. */
+function itemsOf(lists: ListsSnapshot): ItemsLists {
+  const { sid, items, windowNotice, reports, views, finished } = lists;
+  const { search, query, confirmArchive } = lists;
+  return {
+    sid,
+    items,
+    windowNotice,
+    reports,
+    views,
+    finished,
+    search,
+    query,
+    confirmArchive,
+  };
+}
+
+type ContentProps = {
+  sid: string;
   hidden: boolean;
   rowValues: RowValues;
   timeLabels: number;
 };
 
-/* Out of sight they stay as they were drawn last, and coming back brings them up to date. */
-class Lists extends Component<ListsProps> {
-  override shouldComponentUpdate(next: ListsProps): boolean {
-    return !next.hidden;
+/* Out of sight a place stays as it was drawn last, and coming back brings it up to date. Only the
+   content of another session does not stay, since its rows would keep their ids. */
+abstract class PlaceContent<
+  Props extends ContentProps,
+> extends DrawnOnChange<Props> {
+  override shouldComponentUpdate(next: Props): boolean {
+    return next.hidden
+      ? next.sid !== this.props.sid
+      : super.shouldComponentUpdate(next);
   }
+}
 
-  override render({ lists, rowValues, timeLabels }: ListsProps) {
-    const { sid, query, reports } = lists;
+class ItemsContent extends PlaceContent<ContentProps & ItemsLists> {
+  override render(lists: ContentProps & ItemsLists) {
+    const { sid, query, reports, rowValues, timeLabels } = lists;
     const searching = !!query.trim();
     return (
       <>
@@ -121,6 +162,27 @@ class Lists extends Component<ListsProps> {
         ))}
         <Foot sid={sid} confirming={lists.confirmArchive} />
       </>
+    );
+  }
+}
+
+class InitiativeContent extends PlaceContent<
+  ContentProps & { initiative: CustomView }
+> {
+  override render({
+    sid,
+    initiative,
+    rowValues,
+    timeLabels,
+  }: ContentProps & { initiative: CustomView }) {
+    return (
+      <CustomViewPart
+        key={initiative.key}
+        sid={sid}
+        shown={initiative}
+        values={rowValues}
+        timeLabels={timeLabels}
+      />
     );
   }
 }

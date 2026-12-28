@@ -1,18 +1,39 @@
-/* How much waits for the user, in the title and on the icon of the page. */
+/* The window's title, with the session on screen and how much waits for the user, which the icon of
+   the page says as well. */
 
-const PLAIN_TITLE = "agent-board";
+const BOARD_NAME = "agent-board";
 
+let shownTitle = BOARD_NAME;
 let shownCount = 0;
+let shownSession: string | null = null;
 
-/* The title and the icon are written only when the count changes, and the icon's link is replaced
-   rather than edited because some browsers only notice a newly inserted one. */
 export function showNeedsYouCount(count: number): void {
-  if (count === shownCount) return;
+  const badged = shownCount > 0;
   shownCount = count;
-  document.title = count > 0 ? "(" + count + ") " + PLAIN_TITLE : PLAIN_TITLE;
+  writeTitle();
+  if (count > 0 !== badged) writeIcon(count > 0);
+}
+
+/* `name` is that of the session on screen, null where the sessions list is the page. */
+export function nameWindow(name: string | null): void {
+  shownSession = name;
+  writeTitle();
+}
+
+function writeTitle(): void {
+  const count = shownCount > 0 ? "(" + shownCount + ") " : "";
+  const session = shownSession ? shownSession + " - " : "";
+  const title = count + session + BOARD_NAME;
+  if (title === shownTitle) return;
+  shownTitle = title;
+  document.title = title;
+}
+
+/* The link is replaced rather than edited because some browsers only notice a newly inserted one. */
+function writeIcon(badged: boolean): void {
   const icon = document.createElement("link");
   icon.setAttribute("rel", "icon");
   icon.setAttribute("type", "image/svg+xml");
-  icon.setAttribute("href", count > 0 ? "favicon-badge.svg" : "favicon.svg");
+  icon.setAttribute("href", badged ? "favicon-badge.svg" : "favicon.svg");
   document.querySelector('link[rel="icon"]')?.replaceWith(icon);
 }

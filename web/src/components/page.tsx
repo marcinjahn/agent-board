@@ -5,6 +5,7 @@ import type {
   DividerValues,
   ShownViews,
 } from "../rules/page-layout.ts";
+import type { PlacesOnScreen } from "../session-places.ts";
 import type { StartRequest } from "../start-form.ts";
 import type { HandleId } from "../stores/layout.ts";
 import { BoardSettings } from "./board-settings.tsx";
@@ -12,11 +13,14 @@ import { BoardWarnings } from "./board-warnings.tsx";
 import { ControlView } from "./control-view.tsx";
 import type { ControlSnapshot } from "./control-view.tsx";
 import { Handle } from "./handle.tsx";
+import { KeyHints } from "./key-hints.tsx";
+import type { UsableShortcuts } from "./key-hints.tsx";
 import { EndNote, Note } from "./note.tsx";
 import { Overview } from "./overview.tsx";
 import type { OverviewSnapshot } from "./overview.tsx";
 import { PhoneBar } from "./phone-bar.tsx";
 import type { BarTitle } from "./phone-bar.tsx";
+import { PlacesBar } from "./places-bar.tsx";
 import type { RowValues } from "./row-values.ts";
 import {
   SessionMenu,
@@ -34,6 +38,7 @@ import { TerminalRail } from "./terminal-rail.tsx";
 import type { RailSnapshot } from "./terminal-rail.tsx";
 
 const SETTINGS_WIDTH = 480;
+const SHORTCUTS_WIDTH = 480;
 
 /* What one redraw shows, read from the stores once for all parts. */
 export type PageSnapshot = {
@@ -48,6 +53,8 @@ export type PageSnapshot = {
   listInSight: boolean;
   /** Null while the Control view is not closed. */
   rail: RailSnapshot | null;
+  /** Null without a session on screen. */
+  places: PlacesOnScreen | null;
 };
 
 /* `snapshot` is null until the first redraw. The others change between redraws as well. */
@@ -64,6 +71,7 @@ export type PageProps = {
   /** The Control view covers the workspace and all its notes. */
   compact: boolean;
   settingsOpen: boolean;
+  shortcutsOpen: boolean;
   startFormShown: boolean;
   timeLabels: number;
   moreBelow: MoreBelow;
@@ -79,6 +87,7 @@ export type PageProps = {
   onCloseMenu: () => void;
   onSettingsEscape: () => void;
   onCloseSettings: () => void;
+  onCloseShortcuts: () => void;
   onOpenSettings: (opener: HTMLElement) => void;
   onOpenTerminal: () => void;
   onStartButton: () => void;
@@ -90,6 +99,8 @@ export function Page(props: PageProps) {
   const { menu } = props;
   const onPhone = props.snapshot?.arrangement === "phone";
   const listInSight = !!props.snapshot?.listInSight;
+  const places = onPhone ? props.snapshot?.places : null;
+  const shortcuts = usableShortcuts(props);
   return (
     <>
       <PhoneBar
@@ -121,6 +132,7 @@ export function Page(props: PageProps) {
         />
         <Workspace {...props} />
       </div>
+      {places && <PlacesBar {...places} onWheel={props.onBarWheel} />}
       {listInSight && props.snapshot?.ready && (
         <div class="list-foot" id="list-foot" onWheel={props.onBarWheel}>
           <StartButton
@@ -139,7 +151,16 @@ export function Page(props: PageProps) {
         onEscape={props.onSettingsEscape}
         onClose={props.onCloseSettings}
       >
-        <BoardSettings shortcuts={usableShortcuts(props)} />
+        <BoardSettings shortcuts={shortcuts} />
+      </Sheet>
+      <Sheet
+        id="shortcuts"
+        label="Keyboard shortcuts"
+        width={SHORTCUTS_WIDTH}
+        open={props.shortcutsOpen}
+        onClose={props.onCloseShortcuts}
+      >
+        {shortcuts && <KeyHints {...shortcuts} />}
       </Sheet>
       {onPhone && (
         <SessionMenuSheet
@@ -153,11 +174,16 @@ export function Page(props: PageProps) {
 }
 
 /* Null until the board is ready, because no shortcut does anything before. */
-function usableShortcuts({ snapshot, overview }: PageProps) {
+function usableShortcuts({
+  snapshot,
+  overview,
+}: PageProps): UsableShortcuts | null {
   if (!snapshot?.ready) return null;
   return {
     search: !!overview?.lists?.search.canCome,
-    terminal: snapshot.besideTerminal,
+    places: snapshot.places?.places ?? [],
+    besideTerminal: snapshot.besideTerminal,
+    list: snapshot.arrangement !== "phone",
   };
 }
 

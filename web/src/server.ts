@@ -1,6 +1,7 @@
 /* What the page asks of the board server goes through here: every request, and the address of a
    terminal's WebSocket. */
 
+import { STARTING } from "./rules/fragment.ts";
 import { str } from "./rules/notification-rules.ts";
 import type { Refusal } from "./payloads.ts";
 
@@ -10,16 +11,16 @@ export const POLL_MS = 2000;
 /* The status and the JSON body of an answer, null where the body is no JSON. */
 export type Reply = { ok: boolean; status: number; body: unknown };
 
-/* What the id of a starting session begins with; no sid holds a colon. */
-export const STARTING = "starting:";
-
 /* The address of something the server serves. It is relative, so the page also works below a
    path prefix. */
 export function serverAddress(path: string): string {
   return path;
 }
 
-export function request(path: string, options?: RequestInit): Promise<Response> {
+export function request(
+  path: string,
+  options?: RequestInit,
+): Promise<Response> {
   return fetch(serverAddress(path), options);
 }
 
@@ -45,7 +46,11 @@ export function terminalUrl(sid: string): string {
   );
 }
 
-export function postJson(path: string, body: unknown, signal?: AbortSignal): Promise<Response> {
+export function postJson(
+  path: string,
+  body: unknown,
+  signal?: AbortSignal,
+): Promise<Response> {
   return request("api/" + path, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
@@ -63,7 +68,8 @@ export function getJson(path: string): Promise<unknown> {
         return {};
       })
       .then(function (body: Partial<Refusal>) {
-        if (!response.ok) throw new Error(str(body.error) || "HTTP " + response.status);
+        if (!response.ok)
+          throw new Error(str(body.error) || "HTTP " + response.status);
         return body;
       });
   });
@@ -71,7 +77,11 @@ export function getJson(path: string): Promise<unknown> {
 
 /* Keeps the status and the JSON body of a refusal; it rejects only
    when the board cannot be reached. */
-export function sendForReply(path: string, body: unknown, signal?: AbortSignal): Promise<Reply> {
+export function sendForReply(
+  path: string,
+  body: unknown,
+  signal?: AbortSignal,
+): Promise<Reply> {
   return postJson(path, body, signal).then(function (response) {
     return response.text().then(function (text) {
       let parsed: unknown = null;

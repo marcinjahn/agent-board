@@ -70,7 +70,6 @@ type ShownViews = {
   overview: boolean;
   control: boolean;
   rail: boolean;
-  switcher: boolean;
 };
 
 type KeyboardHeights = {
@@ -175,7 +174,13 @@ type ScrollBox = {
   scrollHeight: number;
 };
 
-type ScrollKey = { key: string; shiftKey: boolean };
+type ScrollKey = {
+  key: string;
+  altKey: boolean;
+  ctrlKey: boolean;
+  metaKey: boolean;
+  shiftKey: boolean;
+};
 
 type WheelTurn = { deltaY: number; deltaMode: number };
 
@@ -529,31 +534,19 @@ function readTerminalClosed(text: string | null): boolean {
   return text === "closed";
 }
 
-/* What to show for the selected, readable session. `view` is the view the address or the remembered
-   view names. Side by side every session has its Overview, and beside it the Control view or,
-   with `terminalClosed`, the `rail` that opens it again; one view at a time, `terminalClosed` has
-   no effect. A starting session (`starting`) has only the Control view, with no switcher, at every
-   width and whatever is closed. */
+/* What to show for the selected, readable session. `view` is the view of the place the reader is at.
+   Side by side every session has its Overview, and beside it the Control view or, with
+   `terminalClosed`, the `rail` that opens it again; one view at a time, `terminalClosed` has no
+   effect. A starting session (`starting`) has only the Control view, at every width and whatever is
+   closed. */
 function views(input: ViewsInput): ShownViews {
-  if (input.starting) {
-    return { overview: false, control: true, rail: false, switcher: false };
-  }
+  if (input.starting) return { overview: false, control: true, rail: false };
   if (input.wide) {
     var closed = input.terminalClosed === true;
-    return {
-      overview: true,
-      control: !closed,
-      rail: closed,
-      switcher: false,
-    };
+    return { overview: true, control: !closed, rail: closed };
   }
   var control = input.view === "control";
-  return {
-    overview: !control,
-    control: control,
-    rail: false,
-    switcher: true,
-  };
+  return { overview: !control, control: control, rail: false };
 }
 
 /* Whether the on-screen keyboard is open: only without a fine pointer, while a text field has the
@@ -956,12 +949,25 @@ function scrollsWithin(boxes: ScrollBox[], deltaY: number): boolean {
   });
 }
 
+/* The end of a document that a browser goes to for a key with a modifier: Ctrl with Home or End,
+   and Cmd with an arrow. Null for any other chord, and without a modifier. */
+function endChord(event: ScrollKey): "Home" | "End" | null {
+  if (event.altKey || event.shiftKey || event.ctrlKey === event.metaKey)
+    return null;
+  if (event.metaKey) {
+    if (event.key === "ArrowUp") return "Home";
+    return event.key === "ArrowDown" ? "End" : null;
+  }
+  return event.key === "Home" || event.key === "End" ? event.key : null;
+}
+
 /* How far a key scrolls a box, as a browser scrolls a document by it; null for a key that does
    not scroll. */
 function keyScroll(box: ScrollBox, event: ScrollKey): number | null {
+  var modified = event.ctrlKey || event.metaKey || event.altKey;
   if (event.shiftKey && event.key !== " ") return null;
   var page = box.clientHeight * SCROLL_PAGE_SHARE;
-  switch (event.key) {
+  switch (modified ? endChord(event) : event.key) {
     case "ArrowUp":
       return -SCROLL_LINE;
     case "ArrowDown":
@@ -1100,6 +1106,7 @@ export {
   pendingRow,
   belowEdge,
   scrollsWithin,
+  endChord,
   keyScroll,
   pressesButton,
   wheelScroll,

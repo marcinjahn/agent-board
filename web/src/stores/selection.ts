@@ -3,7 +3,7 @@
 import { signal } from "@preact/signals";
 
 import type { Item } from "../payloads.ts";
-import type { View } from "../rules/page-layout.ts";
+import type { Place } from "../rules/places.ts";
 import type { ShownStartingSession } from "./board.ts";
 
 /* What the page keeps of a starting session from when it is selected until it is left. */
@@ -20,7 +20,9 @@ export type StartingShown = {
 
 export const sid = signal<string | null>(null);
 
-export const view = signal<View>("overview");
+/* The place the reader is at. Beside the terminal the Overview shows what overviewPlace() makes of
+   it. */
+export const place = signal<Place>("items");
 
 export const items = signal<Item[]>([]);
 

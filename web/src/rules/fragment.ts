@@ -12,6 +12,7 @@ export type Address = {
   item: string | null;
 };
 
+/* No sid holds a colon. */
 export const STARTING = "starting:";
 
 const ITEM = "item/";

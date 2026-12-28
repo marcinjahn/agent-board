@@ -322,7 +322,7 @@
     container: head / inline-size;
   }
 
-  /* The title and the view switch on one line. */
+  /* The title and the switch between the places on one line. */
   .head.line {
     flex-direction: row;
     align-items: center;
@@ -352,7 +352,7 @@
     white-space: nowrap;
   }
 
-  .head.line :is(.views, .end-status) {
+  .head.line :is(.places, .end-status) {
     flex: none;
   }
 
@@ -385,7 +385,7 @@
     flex-wrap: nowrap;
   }
 
-  .view-row {
+  .place-row {
     display: flex;
     align-items: center;
     justify-content: space-between;
@@ -679,22 +679,22 @@
     color: var(--mark-turn);
   }
 
-  /* Overview / Control switch: joined buttons. */
-  .views {
+  /* The switch between the places of a session: joined buttons. */
+  .places {
     display: flex;
     flex-wrap: wrap;
   }
 
-  .btn.view {
+  .btn.place {
     color: var(--ink-2);
     font-weight: 400;
   }
 
-  .btn.view + .btn.view {
+  .btn.place + .btn.place {
     margin-left: -1px;
   }
 
-  .btn.view[aria-pressed="true"] {
+  .btn.place[aria-current="true"] {
     position: relative;
     border-color: var(--accent);
     background: var(--bg-selected);
@@ -703,7 +703,7 @@
     font-weight: 600;
   }
 
-  .btn.view > .count {
+  .btn.place > .count {
     margin-inline-start: var(--space-1);
   }
 
@@ -1382,16 +1382,16 @@
   }
 
   /* Of joined buttons only the outer corners are rounded, and none of what lies against an edge. */
-  :where(.btn:not(.views > .btn, .key-row > .btn, .phone-bar > .btn, .path)) {
+  :where(.btn:not(.places > .btn, .key-row > .btn, .phone-bar > .btn, .path)) {
     border-radius: var(--radius);
   }
 
-  :where(.views > .btn, .key-row > .btn):where(:first-child) {
+  :where(.places > .btn, .key-row > .btn):where(:first-child) {
     border-top-left-radius: var(--radius);
     border-bottom-left-radius: var(--radius);
   }
 
-  :where(.views > .btn, .key-row > .btn):where(:last-child) {
+  :where(.places > .btn, .key-row > .btn):where(:last-child) {
     border-top-right-radius: var(--radius);
     border-bottom-right-radius: var(--radius);
   }
@@ -1546,7 +1546,7 @@
       background: var(--accent-hover);
     }
 
-    .btn.view:hover {
+    .btn.place:hover {
       color: var(--ink);
     }
 
@@ -2998,7 +2998,7 @@
     flex: none;
     margin-top: auto;
     padding: var(--space-1) max(var(--space-1), env(safe-area-inset-right, 0px))
-      calc(var(--space-1) + env(safe-area-inset-bottom, 0px))
+      calc(var(--space-1) + var(--safe-below, env(safe-area-inset-bottom, 0px)))
       max(var(--space-1), env(safe-area-inset-left, 0px));
     box-shadow: 0 -1px 0 var(--line-strong);
   }
@@ -3132,6 +3132,50 @@
 
   .phone-bar > .btn[aria-expanded="true"] {
     background: var(--bg-selected);
+  }
+
+  /* The bar below the page, whose buttons are as high as it is without the safe area. */
+  .places-bar {
+    background: var(--bg);
+    box-shadow: inset 0 1px 0 var(--line-strong);
+  }
+
+  .place-button {
+    display: flex;
+    flex: 1 1 0;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 2px;
+    min-width: 0;
+    max-width: 168px;
+    padding: 0;
+    border: 0;
+    background: transparent;
+    color: var(--ink-2);
+    font-size: var(--text-place);
+    font-weight: 600;
+    line-height: 14px;
+    cursor: pointer;
+  }
+
+  .place-button[aria-current="true"] {
+    color: var(--accent);
+  }
+
+  .place-drawing {
+    position: relative;
+  }
+
+  .place-drawing > .icon {
+    width: var(--space-6);
+    height: var(--space-6);
+  }
+
+  .place-drawing > .count {
+    position: absolute;
+    bottom: calc(100% - var(--space-4));
+    left: calc(100% - var(--space-2));
   }
 
   /* The bar's state line and the session's menu say what it would. */

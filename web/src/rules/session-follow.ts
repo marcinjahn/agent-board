@@ -4,13 +4,15 @@
    goes, which never follows a session, and how long a press there holds a redraw back. */
 
 import type { Session } from "../payloads.ts";
+import type { Place } from "./places.ts";
 
 type Named = { id: string };
 
-export type FollowInput<View extends string = string> = {
+export type FollowInput = {
   sid: string;
-  view: View;
-  sessions: (Pick<Session, "id" | "live"> & Partial<Pick<Session, "controllable">>)[];
+  place: Place;
+  sessions: (Pick<Session, "id" | "live"> &
+    Partial<Pick<Session, "controllable">>)[];
   moved: unknown;
   terminalShown: boolean;
   connectionOpen: boolean;
@@ -18,10 +20,10 @@ export type FollowInput<View extends string = string> = {
   heldPolls: number;
 };
 
-export type FollowDecision<View extends string = string> =
+export type FollowDecision =
   | { action: "stay" }
   | { action: "hold" }
-  | { action: "follow"; sid: string; view: View };
+  | { action: "follow"; sid: string; place: Place };
 
 export type SwitchInput = {
   state: string | null;
@@ -109,25 +111,25 @@ function target(sid: string, sessions: Named[], moved: unknown): string | null {
 }
 
 /* What the page does with the session `sid` it shows, on one board poll: follow it to its new sid
-   (keeping `view`), hold (keep the terminal and do not act on this poll), or stay with the usual
+   (keeping `place`), hold (keep the terminal and do not act on this poll), or stay with the usual
    handling. Claude Code runs the SessionEnd hook for the old sid first, so the old sid shows as
    not live while still controllable; only the SessionStart hook of the new sid then moves the link.
    `hold` covers the moment between the two hooks.
-   `terminalShown`: the terminal of `sid` was on screen before this poll, or the address names `sid`
-   in the Control form. `connectionOpen`: the terminal connection for `sid` is open.
+   `terminalShown`: the terminal of `sid` was on screen before this poll, or the address names the
+   place Control of `sid`. `connectionOpen`: the terminal connection for `sid` is open.
    `endedByConnection`: the server said over that connection that the session ended. `heldPolls`:
    how many polls in a row have already been held for `sid`. */
-function decide<View extends string>(input: FollowInput<View>): FollowDecision<View> {
+function decide(input: FollowInput): FollowDecision {
   var wanted = find(input.sessions, input.sid);
   var next = target(input.sid, input.sessions, input.moved);
   if (!wanted) {
     return next === null
       ? { action: "stay" }
-      : { action: "follow", sid: next, view: input.view };
+      : { action: "follow", sid: next, place: input.place };
   }
   if (!wanted.live && !wanted.controllable && next !== null) {
     return input.terminalShown
-      ? { action: "follow", sid: next, view: input.view }
+      ? { action: "follow", sid: next, place: input.place }
       : { action: "stay" };
   }
   if (
@@ -151,9 +153,7 @@ function decide<View extends string>(input: FollowInput<View>): FollowDecision<V
    session; otherwise it is emptied, so that a draft never reaches another one. */
 function terminalSwitch(input: SwitchInput): TakeOver {
   var followed =
-    input.state === "live" &&
-    input.from !== null &&
-    input.from === input.shown;
+    input.state === "live" && input.from !== null && input.from === input.shown;
   return {
     keepSize: followed,
     focus: followed && input.focusInTerminal,
@@ -171,7 +171,8 @@ function itemKey(sid: string, itemId: string): string {
    either missing nothing may be written. `moved` has no say: a move takes only the link to the new
    sid, never the items, so an item of the same id there is another one. */
 function itemPlace<One extends Named>(input: PlaceInput<One>): ItemPlace<One> {
-  if (!find(input.sessions, input.sid)) return { item: null, missing: "session" };
+  if (!find(input.sessions, input.sid))
+    return { item: null, missing: "session" };
   var items = own(input.itemsBy, input.sid) ? input.itemsBy[input.sid] : [];
   var item = find(items, input.itemId);
   return { item: item, missing: item ? null : "item" };

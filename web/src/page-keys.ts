@@ -2,16 +2,23 @@
    that takes it is the last. */
 
 import { closePhonePanel } from "./components/open-on-phone.tsx";
+import { focusBesideTerminal } from "./control-opening.ts";
 import { takeOverviewKey } from "./cursor.ts";
 import { openSession } from "./open-session.ts";
 import {
   closeSessionMenu,
   closeSettings,
+  closeShortcuts,
   closeStartForm,
   isInStartForm,
+  openShortcuts,
+  showStartForm,
 } from "./page.tsx";
 import { scrollPaneByKey } from "./pane-scroll.ts";
-import { listInSight, tabbedSessions } from "./sessions.ts";
+import { endChord } from "./rules/page-layout.ts";
+import { placeOfKey } from "./rules/places.ts";
+import { placeFacts } from "./session-places.ts";
+import { hasBesideTerminal, listInSight, tabbedSessions } from "./sessions.ts";
 import * as AddressStore from "./stores/addresses.ts";
 import * as BoardStore from "./stores/board.ts";
 import * as LayoutStore from "./stores/layout.ts";
@@ -36,18 +43,31 @@ function offerKey(event: KeyboardEvent): void {
     /* The other keys are for the settings' own controls. */
     return;
   }
+  if (LayoutStore.shortcutsOpen.value) {
+    if (escape) take(event, closeShortcuts);
+    return;
+  }
   if (target?.closest("#control")) return;
   if (escape && StartFormStore.start.value.form === "shown")
     return take(event, closeStartForm);
   if (isInStartForm(target)) return;
-  if (event.ctrlKey || event.metaKey || event.altKey) return;
-  if (
-    BoardStore.phase.value === "ready" &&
-    !listInSight() &&
-    takeBoardKey(event)
-  )
+  if (event.ctrlKey || event.metaKey || event.altKey) {
+    if (endChord(event)) scrollPaneByKey(event);
     return;
+  }
+  if (BoardStore.phase.value === "ready") {
+    if (!listInSight() && takeBoardKey(event)) return;
+    if (!isTypedIn(target) && takePageKey(event)) return;
+  }
   scrollPaneByKey(event);
+}
+
+function isTypedIn(target: Element | null): boolean {
+  return (
+    (target instanceof HTMLInputElement && target.type !== "checkbox") ||
+    target instanceof HTMLTextAreaElement ||
+    target instanceof HTMLSelectElement
+  );
 }
 
 /* Offers a key to what is on screen of a session, and says whether it is done with. */
@@ -58,6 +78,28 @@ function takeBoardKey(event: KeyboardEvent): boolean {
   else if (event.key === "l" || event.key === "ArrowRight")
     take(event, () => stepSession(1));
   else return false;
+  return true;
+}
+
+/* Offers a key to what the page has whether or not a session is on screen, and to the places of the
+   one that is. Says whether it is done with. */
+function takePageKey(event: KeyboardEvent): boolean {
+  if (event.key === "n") take(event, showStartForm);
+  else if (event.key === "?" && LayoutStore.arrangement.value !== "phone")
+    take(event, openShortcuts);
+  else return takePlaceKey(event);
+  return true;
+}
+
+function takePlaceKey(event: KeyboardEvent): boolean {
+  const sid = SelectionStore.sid.value;
+  const place = sid === null ? null : placeOfKey(event.key, placeFacts(sid));
+  if (sid === null || place === null) return false;
+  take(event, () => {
+    /* Beside the Overview the terminal is in view already, so its key goes there. */
+    if (place === "control" && hasBesideTerminal()) focusBesideTerminal();
+    else openSession(sid, place);
+  });
   return true;
 }
 

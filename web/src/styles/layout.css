@@ -29,7 +29,7 @@
 
   /* The room between the sections. It is the same whether they are open or not, so that a fold moves
      nothing above it: an open section has its further room at the end of what it holds. */
-  #main-items {
+  :is(#main-items, #main-initiative) {
     gap: var(--section-room);
   }
 
@@ -305,6 +305,10 @@
     /* What is left of the safe area where no bar takes it. --bar-height is the bar's height, safe
        area included, and 0 without a bar. */
     --safe-above: max(0px, env(safe-area-inset-top, 0px) - var(--bar-height, 0px));
+    /* The same below, where the bar of the places takes it while it stands. --places-height is that
+       bar's height, safe area included. */
+    --safe-below: env(safe-area-inset-bottom, 0px);
+    --places-height: 0px;
     position: fixed;
     top: var(--frame-top, 0px);
     right: 0;
@@ -313,6 +317,11 @@
     display: flex;
     flex-direction: column;
     background: var(--page);
+  }
+
+  .wrap[data-arrangement="phone"]:not([data-keyboard]):has(> .places-bar) {
+    --safe-below: 0px;
+    --places-height: calc(var(--places) + env(safe-area-inset-bottom, 0px));
   }
 
   html:has(.wrap[data-arrangement="phone"]) {
@@ -328,7 +337,7 @@
     display: flex;
     flex-direction: column;
     gap: var(--space-2);
-    padding: var(--space-2) var(--pad-right) calc(var(--space-6) + env(safe-area-inset-bottom, 0px))
+    padding: var(--space-2) var(--pad-right) calc(var(--space-6) + var(--safe-below))
       var(--pad-left);
     overflow-y: auto;
     overscroll-behavior: contain;
@@ -346,7 +355,7 @@
     }
 
     /* The sections have no box that would keep them off the edges. */
-    .wrap[data-arrangement="phone"] #main-items {
+    .wrap[data-arrangement="phone"] :is(#main-items, #main-initiative) {
       box-sizing: border-box;
       padding-inline: var(--space-3);
     }
@@ -401,7 +410,22 @@
       env(safe-area-inset-left, 0px);
   }
 
-  /* The foot of the sessions list stands on the frame's lower edge, below what scrolls. */
+  /* The bar of the places stands on the frame's lower edge, below what scrolls. */
+  .places-bar {
+    flex: none;
+    display: flex;
+    justify-content: center;
+    box-sizing: border-box;
+    height: var(--places-height);
+    padding: 0 env(safe-area-inset-right, 0px) env(safe-area-inset-bottom, 0px)
+      env(safe-area-inset-left, 0px);
+  }
+
+  .wrap[data-keyboard] .places-bar {
+    display: none;
+  }
+
+  /* The foot of the sessions list stands there likewise. */
   .list-foot {
     flex: none;
     display: flex;
@@ -598,7 +622,8 @@
       bottom: 0;
       z-index: 5;
       margin-inline: calc(-1 * var(--pad-left)) calc(-1 * var(--pad-right));
-      padding: 8px var(--pad-right) calc(8px + env(safe-area-inset-bottom, 0px)) var(--pad-left);
+      padding: 8px var(--pad-right) calc(8px + var(--safe-below, env(safe-area-inset-bottom, 0px)))
+        var(--pad-left);
       background: var(--bg);
       box-shadow: 0 -1px 0 var(--line);
     }
@@ -629,7 +654,7 @@
     right: 0;
     z-index: 6;
     width: auto;
-    height: calc(var(--frame-height) - var(--bar-height, 0px));
+    height: calc(var(--frame-height) - var(--bar-height, 0px) - var(--places-height, 0px));
     padding: var(--safe-above) var(--pad-right) 0 var(--pad-left);
     background: var(--bg);
   }

@@ -9,7 +9,7 @@ import type { Arrangement } from "../../src/rules/page-layout.ts";
 beforeEach(() => vi.resetModules());
 afterEach(() => {
   vi.unstubAllGlobals();
-  vi.doUnmock("../../src/components/view-buttons.tsx");
+  vi.doUnmock("../../src/components/place-switch.tsx");
 });
 
 const starting = {
@@ -30,15 +30,13 @@ const ending: Session = {
   ending: { state: "ending" },
 };
 
-const BOTH = { overview: true, control: true, rail: false, switcher: false };
-
 /* The page drawn as `arrangement`, whose board has a session that is ending and a starting one. */
 async function loaded(arrangement: Arrangement) {
   vi.stubGlobal("document", {
     querySelector: () => ({ getAttribute: () => arrangement }),
   });
-  vi.doMock("../../src/components/view-buttons.tsx", () => ({
-    ViewButtons: () => null,
+  vi.doMock("../../src/components/place-switch.tsx", () => ({
+    PlaceSwitch: () => null,
   }));
   const Board = await import("../../src/stores/board.ts");
   const Layout = await import("../../src/stores/layout.ts");
@@ -71,7 +69,7 @@ test("the header says that the session is ending in each of its forms", async ()
       messageGrows: "focus-or-text",
       form: "block",
     };
-    return readHeader(ending, BOTH).content;
+    return readHeader(ending).content;
   };
   const full = contentIn("full");
   assert.strictEqual(full?.form === "full" && full.state.headerText, "Ending…");
