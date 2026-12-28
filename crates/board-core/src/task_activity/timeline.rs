@@ -159,10 +159,7 @@ impl PlannedActivity<'_> {
         let earlier = lines.len().saturating_sub(MAX_LINES);
         lines.drain(..earlier);
         Timeline {
-            earlier: lines
-                .first()
-                .filter(|_| earlier > 0)
-                .map(|line| line.first),
+            earlier: lines.first().filter(|_| earlier > 0).map(|line| line.first),
             lines: lines
                 .into_iter()
                 .map(|line| TimelineLine {

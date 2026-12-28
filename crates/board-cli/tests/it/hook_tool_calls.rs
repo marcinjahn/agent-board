@@ -190,7 +190,6 @@ fn calls_that_end() -> Vec<Case> {
         sent: sent("PostToolUse", tool, &with(json!({"durationMs": 12}), &more)),
     };
     let secret_file = json!({"file_path": "/home/user/secret.rs", "content": "secret"});
-    let launch = json!({"description": "secret", "prompt": "secret", "subagent_type": "secret"});
     vec![
         case(
             "a command's end",
@@ -270,21 +269,32 @@ fn calls_that_end() -> Vec<Case> {
             json!({"success": true, "message": "secret", "resumedAgentId": "secret"}),
             json!({}),
         ),
+    ]
+}
+
+fn launches_that_end() -> Vec<Case> {
+    let launch = json!({"description": "secret", "prompt": "secret", "subagent_type": "secret"});
+    let case = |label, response: Value, status: &str| Case {
+        label,
+        input: after("Agent", &launch, &response),
+        sent: sent(
+            "PostToolUse",
+            "Agent",
+            &json!({"durationMs": 12, "launched": {"agentId": LAUNCHED, "status": status}}),
+        ),
+    };
+    vec![
         case(
             "an agent that runs on",
-            "Agent",
-            launch.clone(),
             json!({"isAsync": true, "status": "async_launched", "agentId": LAUNCHED, "description": "secret",
                 "resolvedModel": "secret", "prompt": "secret", "outputFile": "/tmp/secret"}),
-            json!({"launched": {"agentId": LAUNCHED, "status": "async_launched"}}),
+            "async_launched",
         ),
         case(
             "an agent that is done",
-            "Agent",
-            launch,
             json!({"status": "completed", "prompt": "secret", "agentId": LAUNCHED, "agentType": "secret", "toolsUsed": ["secret"],
                 "content": [{"type": "text", "text": "secret"}], "usage": {"tier": "secret"}}),
-            json!({"launched": {"agentId": LAUNCHED, "status": "completed"}}),
+            "completed",
         ),
     ]
 }
@@ -414,6 +424,7 @@ fn cases() -> impl Iterator<Item = Case> {
     calls_that_begin()
         .into_iter()
         .chain(calls_that_end())
+        .chain(launches_that_end())
         .chain(other_events())
 }
 
@@ -631,7 +642,8 @@ fn the_workspaces_with_the_strongest_use_come_first_and_are_limited() {
 
 #[test]
 fn an_edited_file_is_named_only_within_a_workspace() {
-    let file_at = |path: &str| reduced(&before("Edit", &json!({"file_path": path})))["file"].clone();
+    let file_at =
+        |path: &str| reduced(&before("Edit", &json!({"file_path": path})))["file"].clone();
 
     assert_eq!(
         file_at("/p/.jj-workspaces/r/one/src/a.rs"),
@@ -648,9 +660,8 @@ fn an_edited_file_is_named_only_within_a_workspace() {
 
 #[test]
 fn a_command_is_sent_as_one_line_within_the_limit() {
-    let sent = |command: &str| {
-        reduced(&before("Bash", &json!({"command": command})))["command"].clone()
-    };
+    let sent =
+        |command: &str| reduced(&before("Bash", &json!({"command": command})))["command"].clone();
     let longest = "é".repeat(COMMAND_MAX_CHARS);
 
     assert_eq!(sent(" a \\\n\tb\n"), json!({"text": "a \\ b"}));

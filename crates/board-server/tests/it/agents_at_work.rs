@@ -194,7 +194,7 @@ impl Work {
     /// Another server on the same directories.
     fn restarted(mut self, setting: TaskActivitySetting) -> (Self, Harness) {
         let next = Harness::with_config(|config| {
-            config.state_dir = self.board.dir.path().to_owned();
+            config.state_dir = self.board.dir.path().into();
             config.push.private_directory = Some(self.board.path("private"));
             config.task_activity = setting;
         });
@@ -254,7 +254,10 @@ async fn tasks_at_work_at_once_say_each_what_their_agent_does() {
     );
     assert_eq!(
         phases[1]["tasks"][1]["says"],
-        says("its agent has reported, not recorded yet · 3 min", "running")
+        says(
+            "its agent has reported, not recorded yet · 3 min",
+            "running"
+        )
     );
     assert_eq!(phases[1]["says"], says("working: 2 tasks", "running"));
     assert_ne!(plan["stamp"], before["stamp"]);
@@ -286,10 +289,7 @@ async fn the_timeline_of_a_task_tells_its_agents_calls() {
     assert_eq!(timeline["reports"], true);
     assert_eq!(timeline["setting"], "full");
     assert_eq!(timeline["tied"], true);
-    assert_eq!(
-        timeline["now"]["text"],
-        "Run the page's unit tests · 6 min"
-    );
+    assert_eq!(timeline["now"]["text"], "Run the page's unit tests · 6 min");
     assert!(timeline["now"]["since"].is_string(), "{timeline}");
     assert!(timeline["lastEventAt"].is_string(), "{timeline}");
     assert_eq!(timeline["waitsOn"], Value::Null);

@@ -1444,7 +1444,12 @@ mod agents_at_work {
         let (task, phase) = told_after(vec![
             begin("a", "11:50:00", "c", "Bash", Some("Serve the page")),
             event("SubagentStop", "a", "11:56:30", json!({})),
-            event("PermissionRequest", "a", "11:57:00", json!({"tool": "Bash"})),
+            event(
+                "PermissionRequest",
+                "a",
+                "11:57:00",
+                json!({"tool": "Bash"}),
+            ),
         ]);
 
         let waits = says("waits for you: a permission in the terminal", "waiting");
@@ -1474,7 +1479,12 @@ mod agents_at_work {
         assert_eq!(tasks[1], says("Build the index · 6 min", "running"));
         assert_eq!(tasks[2], says("in progress", "running"));
 
-        events.push(event("PermissionRequest", "b", "11:59:00", json!({"tool": "Bash"})));
+        events.push(event(
+            "PermissionRequest",
+            "b",
+            "11:59:00",
+            json!({"tool": "Bash"}),
+        ));
         let (phase, _) = phase_and_tasks(&events);
         assert_eq!(
             phase,

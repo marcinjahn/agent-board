@@ -300,9 +300,7 @@ fn of_agents(summary: &TaskSummary, now: Timestamp) -> Row {
             let text = format!("nothing heard for {minutes} min");
             (running(text), heard(Some(since)))
         }
-        Doing::ReadAndSearched { calls, .. } => {
-            (running(read_words(calls)), heard(summary.heard))
-        }
+        Doing::ReadAndSearched { calls, .. } => (running(read_words(calls)), heard(summary.heard)),
         Doing::Called(call) => {
             let text = call_words(&call).unwrap_or_else(|| IN_PROGRESS_WORDS.to_owned());
             (running(text), heard(summary.heard))
@@ -363,9 +361,7 @@ pub(super) fn timeline_words(event: &TimelineEvent) -> String {
             described(description, "launched again")
         }
         TimelineEvent::Resumed { .. } => "an agent went on".to_owned(),
-        TimelineEvent::HelperBegan { description, .. } => {
-            described(description, "a helper began")
-        }
+        TimelineEvent::HelperBegan { description, .. } => described(description, "a helper began"),
         TimelineEvent::BatchUnreadable => "a message could not be read".to_owned(),
     }
 }
@@ -724,8 +720,7 @@ impl Case<'_, '_> {
             at_work: None,
         };
         if let Some(step) = self.unrecorded_step(task) {
-            let mark = self
-                .mark_of_unrecorded(step.is_closed);
+            let mark = self.mark_of_unrecorded(step.is_closed);
             return says(mark.says(match step.act {
                 UserAct::Did => "done by you, not recorded",
                 UserAct::Answered => "answered by you, not recorded",
@@ -748,15 +743,13 @@ impl Case<'_, '_> {
 
     /// The row of a task in progress that its agents work on.
     fn in_progress_row(&self, task: &Task) -> Row {
-        match self.agents_at_work(task) {
-            Some(summary) => of_agents(summary, self.facts.now),
-            None => {
-                let session = self.words_about_session();
-                Row {
-                    says: Mark::Running.says(format!("{IN_PROGRESS_WORDS}{session}")),
-                    at_work: None,
-                }
-            }
+        if let Some(summary) = self.agents_at_work(task) {
+            return of_agents(summary, self.facts.now);
+        }
+        let session = self.words_about_session();
+        Row {
+            says: Mark::Running.says(format!("{IN_PROGRESS_WORDS}{session}")),
+            at_work: None,
         }
     }
 

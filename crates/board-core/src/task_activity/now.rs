@@ -109,10 +109,7 @@ impl PlannedActivity<'_> {
     }
 
     fn last_call(&self, agents: &[&Agent]) -> Doing {
-        let last = self
-            .folded(agents)
-            .into_iter()
-            .max_by_key(|line| line.last);
+        let last = self.folded(agents).into_iter().max_by_key(|line| line.last);
         match last.map(|line| line.event) {
             Some(TimelineEvent::Reads(run)) => Doing::ReadAndSearched {
                 calls: run.reads + run.searches,

@@ -302,14 +302,9 @@ impl Call {
 
     /// The workspaces it surely entered or edited in.
     pub fn used_workspaces(&self) -> impl Iterator<Item = UsedWorkspace> {
-        let went_wrong = [
-            Mark::Failed,
-            Mark::Interrupted,
-            Mark::Denied,
-            Mark::Refused,
-        ]
-        .iter()
-        .any(|mark| self.marks.contains(mark));
+        let went_wrong = [Mark::Failed, Mark::Interrupted, Mark::Denied, Mark::Refused]
+            .iter()
+            .any(|mark| self.marks.contains(mark));
         let is_over = self.ended.is_some() || self.named.is_some();
         let has_edited = self.kind() == CallKind::Edit && is_over && !went_wrong;
         let has_entered = self.marks.contains(&Mark::Entered);

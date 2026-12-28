@@ -144,7 +144,7 @@ impl TaskActivity {
                 let agent = self.agents.get_mut(&id);
                 contents.extend(
                     agent
-                        .and_then(|agent| agent.to_write(used))
+                        .and_then(|agent| agent.take_unwritten(used))
                         .map(Content::Agent),
                 );
             }
@@ -154,7 +154,7 @@ impl TaskActivity {
         for (agent, entries) in unwritten.gone {
             let known = agent.as_ref().and_then(|id| self.agents.get(id));
             contents.push(Content::NotKept(NotKept {
-                counts: known.map(|agent| agent.gone).unwrap_or_default(),
+                counts: known.map_or_default(|agent| agent.gone),
                 agents: None,
                 agent,
                 entries,

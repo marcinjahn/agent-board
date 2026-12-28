@@ -293,7 +293,10 @@ fn file_name(sid: &str) -> String {
 }
 
 fn text_of(lines: &[String]) -> String {
-    lines.iter().flat_map(|line| [line.as_str(), "\n"]).collect()
+    lines
+        .iter()
+        .flat_map(|line| [line.as_str(), "\n"])
+        .collect()
 }
 
 fn remove_files(directory: &PrivateDirectory, is_unneeded: impl Fn(&str) -> bool) {

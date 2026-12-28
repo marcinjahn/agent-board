@@ -136,7 +136,9 @@ fn workspace_of<'a>(path: &'a str, home: Option<&str>) -> Option<&'a str> {
         .and_then(|start| through_parts(path, start, 2))
         .or_else(|| {
             let start = after_part(path, WORKTREES)?;
-            let repository = path[..start].trim_end_matches('/').strip_suffix(WORKTREES)?;
+            let repository = path[..start]
+                .trim_end_matches('/')
+                .strip_suffix(WORKTREES)?;
             (!repository.trim_matches('/').is_empty())
                 .then(|| through_parts(path, start, 1))
                 .flatten()

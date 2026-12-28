@@ -372,7 +372,7 @@ mod tests {
 
         lines.remove(NAME).expect("removed");
         lines.remove(NAME).expect("nothing to remove");
-        assert!(lines.names().expect("listed").is_empty());
+        assert_eq!(lines.names().expect("listed"), [""; 0]);
     }
 
     #[test]
@@ -380,7 +380,7 @@ mod tests {
         let (root, directory) = private();
         let lines = directory.subdirectory("lines");
 
-        assert!(lines.names().expect("no directory").is_empty());
+        assert_eq!(lines.names().expect("no directory"), [""; 0]);
         lines.remove(NAME).expect("no directory");
         assert_eq!(lines.read(NAME).expect("no directory"), None);
 

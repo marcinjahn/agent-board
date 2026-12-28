@@ -104,13 +104,7 @@ fn launch(by: &str, call: &str, second: i64) -> SessionEvent {
     }
 }
 
-fn launched(
-    by: &str,
-    call: &str,
-    agent: &str,
-    status: LaunchStatus,
-    second: i64,
-) -> SessionEvent {
+fn launched(by: &str, call: &str, agent: &str, status: LaunchStatus, second: i64) -> SessionEvent {
     SessionEvent {
         launched: LaunchedAgent::new(agent, status),
         ..end(by, "Agent", call, second)
@@ -187,10 +181,10 @@ fn assert_reads_back(events: &[SessionEvent]) {
         whole.record(event, FilesAndCommands::Keep);
         lines.extend(whole.new_lines());
     }
-    assert!(whole.new_lines().is_empty());
+    assert_eq!(whole.new_lines(), [""; 0]);
     assert_eq!(seen(&read_back(&lines)), seen(&whole), "line by line");
     let lines = whole.all_lines();
-    assert!(whole.new_lines().is_empty());
+    assert_eq!(whole.new_lines(), [""; 0]);
     assert_eq!(seen(&read_back(&lines)), seen(&whole), "all at once");
 }
 
@@ -576,7 +570,9 @@ fn the_events_of_a_call_come_to_the_same_in_every_order_and_twice() {
     ];
     let expected = seen(&activity(begins.iter().chain(&call).cloned()));
     for order in orders(&call) {
-        let twice = order.iter().flat_map(|event| [event.clone(), event.clone()]);
+        let twice = order
+            .iter()
+            .flat_map(|event| [event.clone(), event.clone()]);
         let again = order.iter().chain(&order).cloned();
         for events in [twice.collect::<Vec<_>>(), again.collect()] {
             let activity = activity(begins.iter().cloned().chain(events));
@@ -703,7 +699,10 @@ fn the_first_answer_that_applies_says_what_the_agents_do() {
         }
     );
     // 10 minutes after the last event, at 14.
-    assert!(matches!(then(Vec::new(), 613), Doing::ReadAndSearched { .. }));
+    assert!(matches!(
+        then(Vec::new(), 613),
+        Doing::ReadAndSearched { .. }
+    ));
     assert_eq!(then(Vec::new(), 614), Doing::Silent { since: at(14) });
     // The current agent's command goes before one that began later, and a silence after both.
     let own = then(vec![command("a", "c1", "tests", 20)], 21);
@@ -934,11 +933,8 @@ fn earlier_lines_are_reached_page_by_page_while_new_ones_come_in() {
     assert_eq!(first.lines.len(), MAX_LINES);
     let cursor = first.earlier.expect("more lines");
     let cursor: Cursor = cursor.to_string().parse().expect("a cursor");
-    let earlier = |activity: &TaskActivity| {
-        activity
-            .with_plan(&plan)
-            .timeline(&task("5"), Some(cursor))
-    };
+    let earlier =
+        |activity: &TaskActivity| activity.with_plan(&plan).timeline(&task("5"), Some(cursor));
     let before = earlier(&activity);
 
     for event in commands("a", 699..750, 10) {
@@ -959,10 +955,7 @@ fn over_the_bound_of_an_agent_reads_become_one_entry_and_then_the_oldest_go() {
     let mut events = agent_in("a", "sample-phase-2-task-5", 0);
     for n in 0..20 {
         let call = format!("r{n}");
-        events.extend([
-            begin("a", "Read", &call, 5),
-            end("a", "Read", &call, 5),
-        ]);
+        events.extend([begin("a", "Read", &call, 5), end("a", "Read", &call, 5)]);
     }
     events.extend(commands("a", 0..MAX_AGENT_ENTRIES - 10, 10));
     assert_reads_back(&events);

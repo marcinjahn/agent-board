@@ -173,23 +173,8 @@ impl Route {
             ("POST", ["sessions", sid, "images"]) => {
                 return Some(Self::TakeImage(Id::parse(sid)?));
             }
-            ("GET", ["sessions", sid, "initiative"]) => {
-                return Some(Self::Initiative(Id::parse(sid)?));
-            }
-            ("GET", ["sessions", sid, "initiative", "phases", phase, "tasks", task, "timeline"]) => {
-                return Some(Self::TaskTimeline {
-                    sid: Id::parse(sid)?,
-                    task: TaskId::new(*phase, *task),
-                });
-            }
-            ("GET", ["sessions", sid, "initiative", "phases", phase, "agents"]) => {
-                return Some(Self::PhaseAgents {
-                    sid: Id::parse(sid)?,
-                    phase: (*phase).to_owned(),
-                });
-            }
-            ("POST", ["sessions", sid, "initiative"]) => {
-                return Some(Self::NameInitiative(Id::parse(sid)?));
+            (method, ["sessions", sid, "initiative", rest @ ..]) => {
+                return Self::parse_initiative(method, Id::parse(sid)?, rest);
             }
             ("POST", ["start"]) => return Some(Self::Start),
             ("POST", ["start", name, "ending"]) => {
@@ -268,6 +253,23 @@ impl Route {
             _ => return None,
         };
         Some(Self::Locked(locked))
+    }
+
+    /// The route for the `rest` of a path below the initiative of the session `sid`.
+    fn parse_initiative(method: &str, sid: Id, rest: &[&str]) -> Option<Self> {
+        match (method, rest) {
+            ("GET", []) => Some(Self::Initiative(sid)),
+            ("POST", []) => Some(Self::NameInitiative(sid)),
+            ("GET", ["phases", phase, "tasks", task, "timeline"]) => Some(Self::TaskTimeline {
+                sid,
+                task: TaskId::new(*phase, *task),
+            }),
+            ("GET", ["phases", phase, "agents"]) => Some(Self::PhaseAgents {
+                sid,
+                phase: (*phase).to_owned(),
+            }),
+            _ => None,
+        }
     }
 
     /// The route as its method and its path, with a placeholder for each thing a path names.

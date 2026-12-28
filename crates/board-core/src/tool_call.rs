@@ -123,7 +123,10 @@ impl EditedFile {
             return Some(Self::Outside);
         }
         let file = value.get("inWorkspace")?;
-        Self::in_workspace(file.get("directory")?.as_str()?, file.get("path")?.as_str()?)
+        Self::in_workspace(
+            file.get("directory")?.as_str()?,
+            file.get("path")?.as_str()?,
+        )
     }
 }
 
@@ -265,8 +268,7 @@ impl CallDetails {
                 .and_then(Line::new),
             workspaces: value
                 .get("workspaces")
-                .map(WorkspaceMention::list_from)
-                .unwrap_or_default(),
+                .map_or_default(WorkspaceMention::list_from),
             file: value.get("file").and_then(EditedFile::from_value),
             command: value.get("command").and_then(CommandLine::from_value),
         }

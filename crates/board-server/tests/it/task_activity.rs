@@ -93,7 +93,7 @@ async fn take_all(board: &Harness, sid: &str, events: &[Value]) {
 /// Another server on the directories of `first`.
 fn restarted(first: &Harness, setting: TaskActivitySetting) -> Harness {
     Harness::with_config(|config| {
-        config.state_dir = first.dir.path().to_owned();
+        config.state_dir = first.dir.path().into();
         config.push.private_directory = Some(first.path("private"));
         config.task_activity = setting;
     })
@@ -261,7 +261,10 @@ async fn a_file_that_cannot_be_written_fails_no_event_and_is_logged_once() {
     let log = logged();
     let told: Vec<_> = log.lines().filter(|line| line.contains(SID)).collect();
     assert_eq!(told.len(), 1, "{told:?}");
-    assert!(told[0].contains("cannot keep the task activity"), "{told:?}");
+    assert!(
+        told[0].contains("cannot keep the task activity"),
+        "{told:?}"
+    );
     for word in PRIVATE.iter().chain(&["Enter the workspace"]) {
         assert!(!told[0].contains(word), "{word} in {told:?}");
     }

@@ -205,7 +205,11 @@ impl Agent {
     /// Since when its turn is over.
     pub fn ended(&self) -> Option<Timestamp> {
         let stop = self.record.last_stop?;
-        let is_resumed = self.record.starts.last().is_some_and(|start| start.0 > stop);
+        let is_resumed = self
+            .record
+            .starts
+            .last()
+            .is_some_and(|start| start.0 > stop);
         (!is_resumed).then_some(stop)
     }
 
@@ -243,7 +247,7 @@ impl Agent {
 
     /// What a line has to say of it now, where `workspaces` are all it used, or `None` when the
     /// lines say it already.
-    pub fn to_write(&mut self, workspaces: Vec<UsedWorkspace>) -> Option<AgentRecord> {
+    pub fn take_unwritten(&mut self, workspaces: Vec<UsedWorkspace>) -> Option<AgentRecord> {
         let record = AgentRecord {
             workspaces,
             ..self.record.clone()
