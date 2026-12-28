@@ -248,7 +248,8 @@ impl RepositoryReads {
                 return Err(refused());
             }
             let neutral = NeutralDirectory::in_private(&private, format, &common)?;
-            let workspace = open_workspace(workspace, common, tree, &found.index, handed, user_list)?;
+            let workspace =
+                open_workspace(workspace, common, tree, &found.index, handed, user_list)?;
             Ok((neutral, workspace))
         })
         .await?;
@@ -401,7 +402,10 @@ impl Shared {
         let Some(output) = self.git.read_or_none(call).await? else {
             return Ok(handed);
         };
-        for entry in output.split(|byte| *byte == 0).filter(|entry| !entry.is_empty()) {
+        for entry in output
+            .split(|byte| *byte == 0)
+            .filter(|entry| !entry.is_empty())
+        {
             let (name, value) = match entry.iter().position(|byte| *byte == b'\n') {
                 Some(end) => (&entry[..end], &entry[end + 1..]),
                 // A name alone switches the setting on.

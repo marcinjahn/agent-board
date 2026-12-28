@@ -11,9 +11,9 @@ pub fn count_lines(content: &[u8]) -> u64 {
 /// The patch that adds the file at `path` with `mode` and the text `content`.
 pub fn patch(path: &[u8], mode: &str, content: &[u8]) -> String {
     let (old, new) = (quoted("a/", path), quoted("b/", path));
-    let mut patch = format!("diff --git {old} {new}\nnew file mode {mode}\n");
+    let mut text = format!("diff --git {old} {new}\nnew file mode {mode}\n");
     if content.is_empty() {
-        return patch;
+        return text;
     }
     // Without it, a name with a space would not have a clear end.
     let end = if new.contains(' ') && !new.starts_with('"') {
@@ -25,15 +25,15 @@ pub fn patch(path: &[u8], mode: &str, content: &[u8]) -> String {
         1 => String::new(),
         lines => format!(",{lines}"),
     };
-    let _ = writeln!(patch, "--- /dev/null\n+++ {new}{end}\n@@ -0,0 +1{count} @@");
+    let _ = writeln!(text, "--- /dev/null\n+++ {new}{end}\n@@ -0,0 +1{count} @@");
     for line in String::from_utf8_lossy(content).split_inclusive('\n') {
-        patch.push('+');
-        patch.push_str(line);
+        text.push('+');
+        text.push_str(line);
     }
     if !content.ends_with(b"\n") {
-        patch.push_str("\n\\ No newline at end of file\n");
+        text.push_str("\n\\ No newline at end of file\n");
     }
-    patch
+    text
 }
 
 /// A name as `git` writes it: in quotes when it holds anything but plain characters.
@@ -61,5 +61,9 @@ fn quoted(prefix: &str, path: &[u8]) -> String {
             }
         }
     }
-    if is_plain { name } else { format!("\"{name}\"") }
+    if is_plain {
+        name
+    } else {
+        format!("\"{name}\"")
+    }
 }

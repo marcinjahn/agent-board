@@ -111,7 +111,10 @@ async fn git_opens_no_working_file_by_its_path() {
     assert!(calm.contains("+inside"));
     let seen = fs::read_to_string(fixture.path("seen")).expect("the links were in place");
     let calls = seen.lines().count() / (2 * LINES_OUTSIDE);
-    assert!(calls > 5 && seen.lines().all(|line| line == OUTSIDE), "{calls}");
+    assert!(
+        calls > 5 && seen.lines().all(|line| line == OUTSIDE),
+        "{calls}"
+    );
 }
 
 /// Keeps exchanging the files with the links until told to stop, then puts the files back.
@@ -191,19 +194,31 @@ async fn the_rules_behind_a_link_do_not_count() {
     let fixture = with_links_aside();
     let new_files_and_filter = async || {
         let reads = fixture.workspace().await;
-        let attributes = reads.attributes(&[path("fresh.txt")]).await.expect("attributes");
+        let attributes = reads
+            .attributes(&[path("fresh.txt")])
+            .await
+            .expect("attributes");
         let new_files = reads.new_files().await.expect("the new files");
-        (new_files.contains(&path("fresh.txt")), attributes[0].filter.is_some())
+        (
+            new_files.contains(&path("fresh.txt")),
+            attributes[0].filter.is_some(),
+        )
     };
     for name in [".gitignore", ".gitattributes"] {
-        fs::rename(fixture.path("aside").join(name), fixture.path("workspace").join(name))
-            .expect("a link");
+        fs::rename(
+            fixture.path("aside").join(name),
+            fixture.path("workspace").join(name),
+        )
+        .expect("a link");
     }
     assert_eq!(new_files_and_filter().await, (true, false));
 
     for name in [".gitignore", ".gitattributes"] {
-        fs::rename(fixture.path("elsewhere").join(name), fixture.path("workspace").join(name))
-            .expect("a file");
+        fs::rename(
+            fixture.path("elsewhere").join(name),
+            fixture.path("workspace").join(name),
+        )
+        .expect("a file");
     }
     assert_eq!(new_files_and_filter().await, (false, true));
 }

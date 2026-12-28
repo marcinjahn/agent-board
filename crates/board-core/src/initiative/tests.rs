@@ -1631,7 +1631,10 @@ mod recorded_changes {
             entry.extend(extra.as_object().unwrap().clone());
             Value::Object(entry)
         };
-        let phase = with(json!({"id": 1, "dir": "one", "status": "in_progress"}), phase);
+        let phase = with(
+            json!({"id": 1, "dir": "one", "status": "in_progress"}),
+            phase,
+        );
         let task = with(
             json!({"id": 1, "type": "implementation", "status": "completed"}),
             task,

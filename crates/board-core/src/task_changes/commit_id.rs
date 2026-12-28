@@ -9,8 +9,7 @@ impl CommitId {
     #[must_use]
     pub fn from_text(text: &str) -> Option<Self> {
         let is_digit = |byte: u8| matches!(byte, b'0'..=b'9' | b'a'..=b'f');
-        (matches!(text.len(), 40 | 64) && text.bytes().all(is_digit))
-            .then(|| Self(text.to_owned()))
+        (matches!(text.len(), 40 | 64) && text.bytes().all(is_digit)).then(|| Self(text.to_owned()))
     }
 
     #[must_use]

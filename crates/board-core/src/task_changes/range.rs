@@ -231,14 +231,15 @@ mod tests {
         };
 
         assert_eq!(twice.commit_of(&task("one")), None);
-        let found = twice.commit_of(&recorded('2')).expect("a commit");
+        let second = recorded('2');
+        let found = twice.commit_of(&second).expect("a commit");
         assert_eq!(found.id, id('2'));
 
-        let reworded = RecordedTask {
+        let renamed = RecordedTask {
             message: Some("reworded".to_owned()),
             ..recorded('1')
         };
-        let found = twice.commit_of(&reworded).expect("a commit");
+        let found = twice.commit_of(&renamed).expect("a commit");
         assert_eq!(found.id, id('1'));
     }
 

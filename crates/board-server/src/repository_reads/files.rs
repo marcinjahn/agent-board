@@ -20,9 +20,9 @@ pub struct RepositoryPath(Vec<u8>);
 impl RepositoryPath {
     #[must_use]
     pub fn new(path: &[u8]) -> Option<Self> {
-        let leads_down = path.split(|byte| *byte == b'/').all(|part| {
-            !matches!(part, b"" | b"." | b"..") && !part.eq_ignore_ascii_case(b".git")
-        });
+        let leads_down = path
+            .split(|byte| *byte == b'/')
+            .all(|part| !matches!(part, b"" | b"." | b"..") && !part.eq_ignore_ascii_case(b".git"));
         (leads_down && !path.contains(&0)).then(|| Self(path.to_owned()))
     }
 
@@ -69,7 +69,11 @@ impl Tree {
 
     /// The directory at `path` below this one, whose own path is empty.
     pub fn below(&self, path: &OsStr) -> io::Result<Self> {
-        let path = if path.is_empty() { OsStr::new(".") } else { path };
+        let path = if path.is_empty() {
+            OsStr::new(".")
+        } else {
+            path
+        };
         self.open_below(path, OFlags::RDONLY | OFlags::DIRECTORY)
             .map(Self)
     }
@@ -189,8 +193,10 @@ pub(super) fn read_up_to(file: File, limit: u64) -> io::Result<Option<Vec<u8>>> 
 }
 
 /// Whether there is nothing at a path, or a link or a file stands where a directory was.
+///
+/// `XDEV` is the answer below a [`Tree`] when what was there is moved out of it while it is opened.
 pub(super) fn is_absent(error: &io::Error) -> bool {
-    [Errno::NOENT, Errno::NOTDIR, Errno::LOOP]
+    [Errno::NOENT, Errno::NOTDIR, Errno::LOOP, Errno::XDEV]
         .iter()
         .any(|absent| error.raw_os_error() == Some(absent.raw_os_error()))
 }

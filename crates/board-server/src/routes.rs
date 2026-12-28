@@ -699,7 +699,10 @@ mod tests {
             Some(Route::TaskTimeline { sid: id("s"), task })
         );
         assert_eq!(
-            parse(&Method::GET, "/api/sessions/s/initiative/phases/%c5%BC+/agents"),
+            parse(
+                &Method::GET,
+                "/api/sessions/s/initiative/phases/%c5%BC+/agents"
+            ),
             Some(Route::PhaseAgents {
                 sid: id("s"),
                 phase: "ż+".to_owned()

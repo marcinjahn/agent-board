@@ -75,11 +75,7 @@ impl NeutralDirectory {
     }
 
     /// For the repository whose canonical common directory is `common`.
-    pub fn in_directory(
-        directory: &Path,
-        format: ObjectFormat,
-        common: &Path,
-    ) -> io::Result<Self> {
+    pub fn in_directory(directory: &Path, format: ObjectFormat, common: &Path) -> io::Result<Self> {
         let path = directory.canonicalize()?.join(unique_name()?);
         create_directory(&path)?;
         let mut neutral = Self {
@@ -126,7 +122,12 @@ impl NeutralDirectory {
 
     /// Removes the indexes and the contents, which a read that was dropped halfway has left.
     pub fn clear(&self) -> io::Result<()> {
-        for name in ["index", "index.lock", "attribute-index", "attribute-index.lock"] {
+        for name in [
+            "index",
+            "index.lock",
+            "attribute-index",
+            "attribute-index.lock",
+        ] {
             match fs::remove_file(self.path.join(name)) {
                 Err(error) if error.kind() != io::ErrorKind::NotFound => return Err(error),
                 _ => {}

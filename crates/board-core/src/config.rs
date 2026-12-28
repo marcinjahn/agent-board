@@ -1352,9 +1352,7 @@ mod tests {
         for bad in ["src/key", "/", "*.vault,a/b"] {
             let error = load(&[(CHANGES_DENY, bad)]).expect_err("no pattern of a name");
             assert!(
-                error
-                    .to_string()
-                    .starts_with("AGENT_BOARD_CHANGES_DENY: "),
+                error.to_string().starts_with("AGENT_BOARD_CHANGES_DENY: "),
                 "{error}"
             );
         }

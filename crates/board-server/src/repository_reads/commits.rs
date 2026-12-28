@@ -307,11 +307,15 @@ impl CommitReads {
         if contents.is_empty() {
             return Ok(Vec::new());
         }
-        let asked: String = contents.iter().map(|id| format!("{id}\n")).collect();
+        let asked = contents
+            .iter()
+            .flat_map(|id| [id.as_str(), "\n"])
+            .flat_map(str::bytes)
+            .collect();
         let call = self
             .call()
             .arguments(["cat-file", "--batch-check=%(objectsize)"])
-            .input(asked.into_bytes());
+            .input(asked);
         let output = self.git().read(call).await?;
         let sizes: Option<Vec<u64>> = std::str::from_utf8(&output)
             .ok()
@@ -398,7 +402,13 @@ pub(super) async fn attribute_values<const N: usize>(
 /// The arguments that list the files of the index, or a file's patch, against a commit.
 pub(super) fn comparison_with(commit: &ObjectId, as_list: bool) -> Vec<&str> {
     let form = if as_list { &AS_LIST[..] } else { &AS_PATCH[..] };
-    [&["diff", "--cached"][..], &COMPARE, form, &[commit.as_str(), "--"]].concat()
+    [
+        &["diff", "--cached"][..],
+        &COMPARE,
+        form,
+        &[commit.as_str(), "--"],
+    ]
+    .concat()
 }
 
 /// The names that a file has in a comparison.

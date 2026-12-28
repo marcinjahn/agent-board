@@ -64,7 +64,11 @@ pub(super) fn pack(contents: &BTreeMap<ObjectId, Vec<u8>>) -> io::Result<(Vec<u8
     index.extend(PACK_VERSION.to_be_bytes());
     for first in 0..=u8::MAX {
         let up_to = ids.partition_point(|id| id.first().is_some_and(|byte| *byte <= first));
-        index.extend(u32::try_from(up_to).map_err(io::Error::other)?.to_be_bytes());
+        index.extend(
+            u32::try_from(up_to)
+                .map_err(io::Error::other)?
+                .to_be_bytes(),
+        );
     }
     index.extend(ids.iter().flatten());
     index.extend(ids.iter().flat_map(|_| [0; 4]));

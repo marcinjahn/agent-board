@@ -105,11 +105,7 @@ async fn a_file_system_monitor_does_not_run() {
 async fn a_hook_of_a_configured_directory_does_not_run() {
     let fixture = Fixture::new();
     fs::create_dir(fixture.path("hooks")).expect("a directory");
-    fs::copy(
-        fixture.trap(""),
-        fixture.path("hooks/post-index-change"),
-    )
-    .expect("a hook");
+    fs::copy(fixture.trap(""), fixture.path("hooks/post-index-change")).expect("a hook");
     let hooks = fixture.path("hooks");
     fixture.configure("core.hooksPath", hooks.to_str().expect("text"));
 
@@ -150,9 +146,22 @@ async fn an_alias_does_not_run() {
     let fixture = Fixture::new();
     let trap = format!("!{}", fixture.trap(""));
     for command in [
-        "trap", "diff", "show", "log", "ls-files", "ls-tree", "cat-file", "check-attr",
-        "merge-base", "rev-parse", "config", "remote", "for-each-ref", "hash-object",
-        "update-index", "write-tree",
+        "trap",
+        "diff",
+        "show",
+        "log",
+        "ls-files",
+        "ls-tree",
+        "cat-file",
+        "check-attr",
+        "merge-base",
+        "rev-parse",
+        "config",
+        "remote",
+        "for-each-ref",
+        "hash-object",
+        "update-index",
+        "write-tree",
     ] {
         fixture.configure(&format!("alias.{command}"), &trap);
     }
@@ -358,7 +367,11 @@ exec git "$@""#,
     let patch = read.patch(&path("changed.txt"), None).await;
 
     assert!(fixture.path("set").exists());
-    assert!(changes.iter().any(|change| change.path == path("changed.txt")));
+    assert!(
+        changes
+            .iter()
+            .any(|change| change.path == path("changed.txt"))
+    );
     assert_ne!(patch.expect("a patch"), b"");
     assert!(!fixture.has_run());
     fixture.try_git("workspace", &["diff", "HEAD"]);

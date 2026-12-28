@@ -207,7 +207,12 @@ mod tests {
 
     #[test]
     fn a_text_does_not_resemble_another_one() {
-        for other in ["", "\n", "fn main() {}\n", "a list of the users of a host\n"] {
+        for other in [
+            "",
+            "\n",
+            "fn main() {}\n",
+            "a list of the users of a host\n",
+        ] {
             assert!(!resembles(SECRET, other), "{other}");
         }
     }

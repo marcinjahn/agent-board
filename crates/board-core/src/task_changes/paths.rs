@@ -107,10 +107,7 @@ fn folded_case(name: &[u8]) -> Vec<u8> {
 
 /// `path` with each of its names in folded case, so that one that is not UTF-8 costs no other.
 fn folded_path(path: &[u8]) -> Vec<u8> {
-    let names: Vec<Vec<u8>> = path
-        .split(|byte| *byte == b'/')
-        .map(folded_case)
-        .collect();
+    let names: Vec<Vec<u8>> = path.split(|byte| *byte == b'/').map(folded_case).collect();
     names.join(&b'/')
 }
 

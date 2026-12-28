@@ -146,7 +146,10 @@ enum Part {
     Byte(u8),
     /// `?`
     Any,
-    Class { negated: bool, items: Vec<Item> },
+    Class {
+        negated: bool,
+        items: Vec<Item>,
+    },
     /// `*`, which stays in one name.
     Star,
     /// `**` between slashes, which spans directories.
@@ -242,7 +245,8 @@ impl Pattern {
     fn is_one(&self, part: &Part, byte: u8) -> bool {
         let is_either = |is: &dyn Fn(u8) -> bool| {
             is(byte)
-                || self.ignore_case && (is(byte.to_ascii_lowercase()) || is(byte.to_ascii_uppercase()))
+                || self.ignore_case
+                    && (is(byte.to_ascii_lowercase()) || is(byte.to_ascii_uppercase()))
         };
         match part {
             Part::Byte(expected) => is_either(&|byte| byte == *expected),

@@ -106,7 +106,10 @@ impl Project {
 
         let add = ["worktree", "add", "-q", "--detach", "../workspace", "phase"];
         self.git("repository", &add);
-        self.write("workspace/src/a.rs", &format!("{WRITTEN}\n{WRITTEN} more\n"));
+        self.write(
+            "workspace/src/a.rs",
+            &format!("{WRITTEN}\n{WRITTEN} more\n"),
+        );
         self.write("workspace/notes.txt", &format!("{WRITTEN} notes\n"));
     }
 
@@ -286,7 +289,10 @@ async fn a_released_task_is_told_from_its_commit() {
         json!({"files": 4, "added": 4, "removed": 1, "uncounted": 0})
     );
     assert_eq!(file(changes, ".env")["diff"], denied());
-    assert_eq!(file(changes, "Cargo.lock")["diff"], json!({"state": "folded"}));
+    assert_eq!(
+        file(changes, "Cargo.lock")["diff"],
+        json!({"state": "folded"})
+    );
     assert_written(&file(changes, "src/a.rs")["diff"]);
 
     let below = "phases/1/tasks/1/changes/file?path=";
@@ -421,7 +427,11 @@ async fn without_git_no_changes_are_told_and_the_board_still_is() {
 
     for below in QUESTIONS {
         let reply = project.told(below).await;
-        assert_eq!(reply["unavailable"], json!({"kind": "notStarted"}), "{below}");
+        assert_eq!(
+            reply["unavailable"],
+            json!({"kind": "notStarted"}),
+            "{below}"
+        );
     }
     for path in ["/api/board", INITIATIVE] {
         let reply = project.board.get(path).await;
@@ -442,7 +452,11 @@ async fn with_task_activity_off_no_git_is_started() {
 
     for below in QUESTIONS {
         let reply = project.told(below).await;
-        assert_eq!(reply["unavailable"], json!({"kind": "switchedOff"}), "{below}");
+        assert_eq!(
+            reply["unavailable"],
+            json!({"kind": "switchedOff"}),
+            "{below}"
+        );
     }
     assert!(!project.path("started").exists());
 }

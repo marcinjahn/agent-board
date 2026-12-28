@@ -334,7 +334,11 @@ async fn range_between(
         .map(|commit| {
             Some(Commit {
                 id: commit_id(&commit.id)?,
-                parents: commit.parents.iter().map(commit_id).collect::<Option<_>>()?,
+                parents: commit
+                    .parents
+                    .iter()
+                    .map(commit_id)
+                    .collect::<Option<_>>()?,
                 subject: commit.subject,
             })
         })
@@ -383,7 +387,12 @@ async fn held(commits: &CommitReads, id: &CommitId) -> Result<Option<ObjectId>, 
 
 /// The two commits that the changes of `commit` lie between; one for the first of all.
 fn with_first_parent(commit: &repository_reads::Commit) -> Vec<&ObjectId> {
-    commit.parents.first().into_iter().chain([&commit.id]).collect()
+    commit
+        .parents
+        .first()
+        .into_iter()
+        .chain([&commit.id])
+        .collect()
 }
 
 async fn refuse_conflict(commits: &CommitReads, ids: &[&ObjectId]) -> Result<(), ChangesFailure> {

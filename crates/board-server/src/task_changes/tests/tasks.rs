@@ -51,7 +51,10 @@ async fn a_task_in_work_shows_its_working_files() {
     };
     assert_eq!(answer.changes.sums, sums);
     assert_eq!(answer.changes.more, 0);
-    assert_eq!((answer.subject, answer.commit, answer.link), (None, None, None));
+    assert_eq!(
+        (answer.subject, answer.commit, answer.link),
+        (None, None, None)
+    );
     assert!(text(named(&answer.changes, "changed.txt")).contains("\n-changed.txt\n+changed\n"));
     assert_eq!(
         text(named(&answer.changes, "new.txt")),
@@ -177,7 +180,10 @@ async fn a_workspace_for_a_fix_is_not_taken_for_that_of_the_task() {
     let fixture = Fixture::new();
     let phase = with_two_commits(&fixture);
     for name in ["../task", "../task-fix-1"] {
-        fixture.git("repository", &["worktree", "add", "-q", "--detach", name, "main"]);
+        fixture.git(
+            "repository",
+            &["worktree", "add", "-q", "--detach", name, "main"],
+        );
     }
     fixture.write("task/of the task.txt", "task\n");
     fixture.write("task-fix-1/of the fix.txt", "fix\n");

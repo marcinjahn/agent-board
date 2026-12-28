@@ -108,12 +108,8 @@ async fn gather(
             return Ok(None);
         }
         let id = task.map(|task| TaskId::new(phase.as_str(), task));
-        let workspaces = activities.workspaces(
-            session.as_str(),
-            &plan.activity_plan(),
-            &phase,
-            id.as_ref(),
-        );
+        let workspaces =
+            activities.workspaces(session.as_str(), &plan.activity_plan(), &phase, id.as_ref());
         let pull_request_head = recorded
             .pr_url
             .as_deref()

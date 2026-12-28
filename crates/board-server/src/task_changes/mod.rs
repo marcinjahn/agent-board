@@ -18,8 +18,8 @@ use std::path::PathBuf;
 
 use board_core::task_changes::{CommitId, DenyList, NotRecorded, RecordedPhase};
 
-use self::answer::{FileList, ShownFrom, TaskFiles};
 pub use self::answer::{Answer, ChangedFile, PhaseAnswer, TaskAnswer, Unavailable};
+use self::answer::{FileList, ShownFrom, TaskFiles};
 use self::budget::Budget;
 use self::comparison::Comparison;
 use self::gone_secrets::GoneSecrets;
@@ -118,7 +118,9 @@ impl TaskChanges {
             changes: FileList::without_files(&described),
         };
         budget.spend(&answer);
-        let sources = answer.changes.fill(described, self.limits.files, &mut budget);
+        let sources = answer
+            .changes
+            .fill(described, self.limits.files, &mut budget);
         let files = &mut answer.changes.files;
         self.add_diffs(comparison, files, sources, &secrets, &mut budget)
             .await?;
@@ -161,7 +163,9 @@ impl TaskChanges {
                 .collect(),
         };
         budget.spend(&answer);
-        let sources = answer.changes.fill(described, self.limits.files, &mut budget);
+        let sources = answer
+            .changes
+            .fill(described, self.limits.files, &mut budget);
         for (task, described) in answer.tasks.iter_mut().zip(of_commits) {
             task.changes.fill(described, self.limits.files, &mut budget);
         }

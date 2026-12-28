@@ -26,13 +26,25 @@ async fn the_changes_of_a_workspace_are_listed_with_their_lines() {
 
         let listed: Vec<_> = changes
             .iter()
-            .map(|change| (change.kind, change.path.clone(), change.old_path.clone(), change.lines))
+            .map(|change| {
+                (
+                    change.kind,
+                    change.path.clone(),
+                    change.old_path.clone(),
+                    change.lines,
+                )
+            })
             .collect();
         let counted = |added, removed| Some(Lines::Counted { added, removed });
         assert_eq!(
             listed,
             [
-                (ChangeKind::Modified, path("changed.txt"), None, counted(1, 1)),
+                (
+                    ChangeKind::Modified,
+                    path("changed.txt"),
+                    None,
+                    counted(1, 1)
+                ),
                 (ChangeKind::Deleted, path("gone.txt"), None, counted(0, 5)),
                 (
                     ChangeKind::Renamed,
@@ -74,7 +86,11 @@ async fn new_files_are_listed_under_any_name_and_read_without_following_a_link()
     let mut listed = reads.new_files().await.expect("the new files");
 
     listed.sort();
-    let mut expected: Vec<_> = names.iter().chain(&["link", "new.txt"]).map(|name| path(name)).collect();
+    let mut expected: Vec<_> = names
+        .iter()
+        .chain(&["link", "new.txt"])
+        .map(|name| path(name))
+        .collect();
     expected.sort();
     assert_eq!(listed, expected);
     for name in names {
@@ -157,14 +173,20 @@ async fn a_changed_file_with_an_unusual_name_has_its_own_patch() {
     }
     fixture.commit("workspace", "names");
     for name in names {
-        fixture.write(&format!("workspace/{name}"), &format!("after {}\n", name.len()));
+        fixture.write(
+            &format!("workspace/{name}"),
+            &format!("after {}\n", name.len()),
+        );
     }
     let reads = fixture.workspace().await;
 
     for name in names {
         let patch = reads.patch(&path(name), None).await.expect("a patch");
         let patch = text(&patch);
-        assert!(patch.ends_with(&format!("-before\n+after {}\n", name.len())), "{patch}");
+        assert!(
+            patch.ends_with(&format!("-before\n+after {}\n", name.len())),
+            "{patch}"
+        );
         assert_eq!(patch.matches("diff --git").count(), 1);
     }
 }
@@ -203,7 +225,10 @@ async fn a_read_shows_the_files_as_they_were_at_its_first_call() {
     fixture.write("workspace/later.txt", "later\n");
 
     assert_eq!(reads.changes().await.expect("the changes"), before);
-    let patch = reads.patch(&path("changed.txt"), None).await.expect("a patch");
+    let patch = reads
+        .patch(&path("changed.txt"), None)
+        .await
+        .expect("a patch");
     assert!(!text(&patch).contains("later"));
     assert_eq!(reads.new_files().await, Ok(vec![path("new.txt")]));
 }
@@ -257,7 +282,10 @@ async fn a_file_in_conflict_is_told_as_such() {
         .map(|change| (change.kind, change.path.clone(), change.lines))
         .collect();
     assert_eq!(told, [(ChangeKind::Unmerged, path("changed.txt"), None)]);
-    let patch = reads.patch(&path("changed.txt"), None).await.expect("a patch");
+    let patch = reads
+        .patch(&path("changed.txt"), None)
+        .await
+        .expect("a patch");
     assert!(text(&patch).contains("\n+<<<<<<< HEAD\n"));
 }
 
@@ -268,8 +296,15 @@ async fn a_changed_mode_counts_only_where_modes_are_trusted() {
 
     for (trusted, is_told) in [("true", true), ("false", false)] {
         fixture.git("repository", &["config", "core.fileMode", trusted]);
-        let changes = fixture.workspace().await.changes().await.expect("the changes");
-        let told = changes.iter().any(|change| change.path == path("second.txt"));
+        let changes = fixture
+            .workspace()
+            .await
+            .changes()
+            .await
+            .expect("the changes");
+        let told = changes
+            .iter()
+            .any(|change| change.path == path("second.txt"));
         assert_eq!(told, is_told, "{trusted}");
     }
 }
@@ -277,13 +312,24 @@ async fn a_changed_mode_counts_only_where_modes_are_trusted() {
 #[test]
 fn a_path_leads_down_from_the_root_and_not_into_a_git_directory() {
     for refused in [
-        "", "/etc/passwd", "../outside", "a/../../outside", "a//b", "a/", "./a", ".git/config",
-        "module/.GIT/config", "a\0b",
+        "",
+        "/etc/passwd",
+        "../outside",
+        "a/../../outside",
+        "a//b",
+        "a/",
+        "./a",
+        ".git/config",
+        "module/.GIT/config",
+        "a\0b",
     ] {
         assert_eq!(RepositoryPath::new(refused.as_bytes()), None, "{refused:?}");
     }
     for accepted in ["a", "a/b", "..a", ".gitignore", ":(top)", "-dash", "a\nb"] {
-        assert!(RepositoryPath::new(accepted.as_bytes()).is_some(), "{accepted:?}");
+        assert!(
+            RepositoryPath::new(accepted.as_bytes()).is_some(),
+            "{accepted:?}"
+        );
     }
 }
 
@@ -302,14 +348,24 @@ fn an_object_id_has_40_or_64_lower_case_hexadecimal_digits() {
 async fn a_file_that_only_differs_by_the_configured_line_endings_is_unchanged() {
     let fixture = Fixture::new();
     fixture.git("repository", &["config", "core.autocrlf", "true"]);
-    fixture.write("workspace/changed.txt", "changed.txt\r\none\r\ntwo\r\nthree\r\nfour\r\n");
+    fixture.write(
+        "workspace/changed.txt",
+        "changed.txt\r\none\r\ntwo\r\nthree\r\nfour\r\n",
+    );
     let reads = fixture.workspace().await;
 
     let changes = reads.changes().await.expect("the changes");
-    assert!(changes.iter().all(|change| change.path != path("changed.txt")));
+    assert!(
+        changes
+            .iter()
+            .all(|change| change.path != path("changed.txt"))
+    );
 
     drop(reads);
-    fixture.write("workspace/changed.txt", "changed.txt\r\n1\r\ntwo\r\nthree\r\nfour\r\n");
+    fixture.write(
+        "workspace/changed.txt",
+        "changed.txt\r\n1\r\ntwo\r\nthree\r\nfour\r\n",
+    );
     let reads = fixture.workspace().await;
     let patch = reads.patch(&path("changed.txt"), None).await;
     assert!(text(&patch.expect("a patch")).contains("-one\n+1\n two\n"));
@@ -351,7 +407,11 @@ async fn the_ignore_list_a_repository_names_counts_only_when_it_is_its_own() {
     let outside = fixture.path("outside");
     fixture.git(
         "repository",
-        &["config", "core.excludesFile", outside.to_str().expect("text")],
+        &[
+            "config",
+            "core.excludesFile",
+            outside.to_str().expect("text"),
+        ],
     );
     let foreign = fixture.workspace().await.new_files().await;
 
@@ -405,7 +465,10 @@ async fn commits_are_read_with_their_order_and_their_changes() {
 
     assert_eq!(reads.is_ancestor(&first, &second).await, Ok(true));
     assert_eq!(reads.is_ancestor(&second, &first).await, Ok(false));
-    assert_eq!(reads.merge_base(&first, &second).await, Ok(Some(first.clone())));
+    assert_eq!(
+        reads.merge_base(&first, &second).await,
+        Ok(Some(first.clone()))
+    );
 
     let between = reads.changes(&first, &second).await.expect("changes");
     assert_eq!(between, reads.changes_of(&second).await.expect("changes"));
@@ -414,7 +477,9 @@ async fn commits_are_read_with_their_order_and_their_changes() {
     let content = between[0].new.as_ref().and_then(|side| side.id.clone());
     let content = content.expect("the id of the content");
     let changed = fixture.id("main:changed.txt");
-    let sizes = reads.sizes(&[content.clone(), changed, content.clone()]).await;
+    let sizes = reads
+        .sizes(&[content.clone(), changed, content.clone()])
+        .await;
     assert_eq!(sizes, Ok(vec![7, 31, 7]));
     let missing = ObjectId::new(&"1".repeat(40)).expect("an id");
     let sizes = reads.sizes(&[content.clone(), missing]).await;
@@ -441,7 +506,15 @@ async fn the_subject_of_a_commit_is_the_first_line_of_its_message() {
     ] {
         fixture.git(
             "repository",
-            &["commit", "-q", "--allow-empty", "--allow-empty-message", "--cleanup=verbatim", "-m", message],
+            &[
+                "commit",
+                "-q",
+                "--allow-empty",
+                "--allow-empty-message",
+                "--cleanup=verbatim",
+                "-m",
+                message,
+            ],
         );
         let commit = fixture.commits().await.commit(&fixture.id("main")).await;
         assert_eq!(commit.expect("a commit").subject, subject);
@@ -455,7 +528,9 @@ async fn commits_without_a_common_ancestor_have_no_merge_base() {
     fixture.git("repository", &["commit", "-q", "-m", "other"]);
     let reads = fixture.commits().await;
 
-    let base = reads.merge_base(&fixture.id("main"), &fixture.id("other")).await;
+    let base = reads
+        .merge_base(&fixture.id("main"), &fixture.id("other"))
+        .await;
 
     assert_eq!(base, Ok(None));
 }
@@ -468,7 +543,10 @@ async fn the_head_of_origin_or_of_the_only_remote_is_told() {
     assert_eq!(reads.remote_head().await, Ok(None));
 
     let add = |name: &str, revision: &str| {
-        fixture.git("repository", &["remote", "add", name, "https://example.invalid/r"]);
+        fixture.git(
+            "repository",
+            &["remote", "add", name, "https://example.invalid/r"],
+        );
         let branch = format!("refs/remotes/{name}/main");
         fixture.git("repository", &["update-ref", &branch, revision]);
         let head = format!("refs/remotes/{name}/HEAD");
@@ -485,7 +563,10 @@ async fn the_head_of_origin_or_of_the_only_remote_is_told() {
 #[tokio::test]
 async fn objects_that_the_repository_borrows_are_read() {
     let fixture = Fixture::new();
-    fixture.git("", &["clone", "-q", "--shared", "repository", "borrower: \"a\""]);
+    fixture.git(
+        "",
+        &["clone", "-q", "--shared", "repository", "borrower: \"a\""],
+    );
     let reads = RepositoryReads::open(fixture.settings());
 
     let commits = reads
@@ -517,11 +598,21 @@ async fn a_directory_that_is_no_workspace_of_the_repository_cannot_be_read() {
     fixture.git("", &["init", "-q", "other"]);
     fixture.write("other/file", "");
     fixture.commit("other", "other");
-    fixture.git("other", &["worktree", "add", "-q", "--detach", "../foreign"]);
+    fixture.git(
+        "other",
+        &["worktree", "add", "-q", "--detach", "../foreign"],
+    );
     fs::create_dir(fixture.path("workspace/below")).expect("a directory");
     let reads = RepositoryReads::open(fixture.settings());
 
-    for name in ["foreign", "workspace/below", "missing", "home", "workspace/new.txt", "repository"] {
+    for name in [
+        "foreign",
+        "workspace/below",
+        "missing",
+        "home",
+        "workspace/new.txt",
+        "repository",
+    ] {
         let read = reads
             .workspace(&fixture.path("repository"), &fixture.path(name))
             .await;
@@ -537,11 +628,19 @@ async fn a_directory_that_is_no_workspace_of_the_repository_cannot_be_read() {
 #[tokio::test]
 async fn a_workspace_whose_files_are_configured_elsewhere_cannot_be_read() {
     let fixture = Fixture::new();
-    fixture.git("repository", &["config", "extensions.worktreeConfig", "true"]);
+    fixture.git(
+        "repository",
+        &["config", "extensions.worktreeConfig", "true"],
+    );
     let elsewhere = fixture.path("home");
     fixture.git(
         "workspace",
-        &["config", "--worktree", "core.worktree", elsewhere.to_str().expect("text")],
+        &[
+            "config",
+            "--worktree",
+            "core.worktree",
+            elsewhere.to_str().expect("text"),
+        ],
     );
 
     let read = RepositoryReads::open(fixture.settings())
@@ -567,7 +666,10 @@ async fn without_a_usable_private_directory_only_commits_are_read() {
             .await;
         assert_eq!(read.err(), Some(ReadFailure::CannotBeRead));
         let commits = reads.commits(&fixture.path("repository")).await;
-        let commit = commits.expect("the repository").commit(&fixture.id("main")).await;
+        let commit = commits
+            .expect("the repository")
+            .commit(&fixture.id("main"))
+            .await;
         assert_eq!(commit.expect("a commit").subject, "second");
     }
 }
@@ -702,5 +804,8 @@ async fn a_dropped_read_removes_its_directory_and_gives_its_turn_back() {
     assert!(read.await.expect_err("aborted").is_cancelled());
 
     assert_eq!(fixture.left(), 0);
-    reads.workspace(&root, &workspace).await.expect("a free turn");
+    reads
+        .workspace(&root, &workspace)
+        .await
+        .expect("a free turn");
 }

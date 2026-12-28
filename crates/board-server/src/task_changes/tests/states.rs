@@ -27,7 +27,10 @@ fn calls(fixture: &Fixture) -> Vec<String> {
 fn with_commit(fixture: &Fixture, before: impl FnOnce(), change: impl FnOnce()) -> Asked {
     before();
     fixture.git("repository", &["add", "-A"]);
-    fixture.git("repository", &["commit", "-q", "--allow-empty", "-m", "before"]);
+    fixture.git(
+        "repository",
+        &["commit", "-q", "--allow-empty", "-m", "before"],
+    );
     fixture.git("repository", &["switch", "-q", "-c", "phase"]);
     change();
     fixture.commit("repository", "Add all");
@@ -310,10 +313,16 @@ async fn new_working_files_are_told_by_their_content() {
     let answer = changes(&fixture).task(&asked).await.expect("the changes");
     let file = |name| named(&answer.changes, name);
     assert_eq!(file(".env").diff, not_shown(Withheld::DenyList));
-    assert_eq!((file(".env").kind, file(".env").added), (FileKind::Added, None));
+    assert_eq!(
+        (file(".env").kind, file(".env").added),
+        (FileKind::Added, None)
+    );
     let (before, after) = (None, Some(4));
     assert_eq!(file("image").diff, Diff::Binary { before, after });
-    assert_eq!((&file("huge.txt").diff, file("huge.txt").added), (&Diff::TooLarge, None));
+    assert_eq!(
+        (&file("huge.txt").diff, file("huge.txt").added),
+        (&Diff::TooLarge, None)
+    );
     assert_eq!(file("yarn.lock").diff, Diff::Folded);
     assert_eq!(file("empty.txt").added, Some(0));
     assert!(text(file("run")).contains("\nnew file mode 100755\n"));

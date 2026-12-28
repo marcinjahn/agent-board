@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::{MetadataExt, PermissionsExt};
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::process::{Command, Output, Stdio};
 
 use tempfile::TempDir;
@@ -180,7 +180,11 @@ impl Fixture {
         let (first, second) = (self.id("main^{/first}"), self.id("main^{/second}"));
         let reads = self.workspace().await;
         let changes = reads.changes().await.expect("the changes");
-        assert!(changes.iter().any(|change| change.path == path("changed.txt")));
+        assert!(
+            changes
+                .iter()
+                .any(|change| change.path == path("changed.txt"))
+        );
         for change in &changes {
             reads
                 .patch(&change.path, change.old_path.as_ref())
@@ -214,6 +218,9 @@ impl Fixture {
         let sizes = commits.sizes(std::slice::from_ref(&content)).await;
         sizes.expect("a size");
         commits.content(&content).await.expect("content");
-        commits.attributes(&second, &paths).await.expect("attributes");
+        commits
+            .attributes(&second, &paths)
+            .await
+            .expect("attributes");
     }
 }

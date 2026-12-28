@@ -40,7 +40,11 @@ struct KnownStat {
 impl IndexEntry {
     /// Whether the file is as the index has it, by what the system tells of it. `false` says only
     /// that its content has to be compared.
-    pub fn is_unchanged(&self, stat: impl FnOnce() -> Option<Stat>, index_time: SystemTime) -> bool {
+    pub fn is_unchanged(
+        &self,
+        stat: impl FnOnce() -> Option<Stat>,
+        index_time: SystemTime,
+    ) -> bool {
         if self.id.is_none() {
             return false;
         }
@@ -133,8 +137,24 @@ fn known(lines: &str) -> Option<(KnownStat, u32)> {
         .filter(|word| !word.is_empty())
         .collect();
     let [
-        "ctime", changed, changed_part, "mtime", modified, modified_part, "dev", _, "ino", inode,
-        "uid", user, "gid", group, "size", size, "flags", flags,
+        "ctime",
+        changed,
+        changed_part,
+        "mtime",
+        modified,
+        modified_part,
+        "dev",
+        _,
+        "ino",
+        inode,
+        "uid",
+        user,
+        "gid",
+        group,
+        "size",
+        size,
+        "flags",
+        flags,
     ] = words[..]
     else {
         return None;

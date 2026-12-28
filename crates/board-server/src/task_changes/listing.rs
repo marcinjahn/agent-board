@@ -310,9 +310,7 @@ async fn state(
 
 fn changed_file(change: Change, marks: &Marks, diff: Diff) -> Described {
     let counts = match change.lines {
-        Some(Lines::Counted { added, removed })
-            if !marks.is_filtered && !change.is_submodule() =>
-        {
+        Some(Lines::Counted { added, removed }) if !marks.is_filtered && !change.is_submodule() => {
             Some((added, removed))
         }
         _ => None,

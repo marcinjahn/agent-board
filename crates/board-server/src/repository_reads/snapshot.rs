@@ -123,9 +123,7 @@ impl Snapshot {
             .print_up_to(MAX_INDEX_BYTES)
             .arguments(["ls-files", "--stage", "--debug", "-z"]);
         let output = commits.git().read(call).await?;
-        let entries: Arc<[IndexEntry]> = entries(&output)
-            .ok_or(ReadFailure::CannotBeRead)?
-            .into();
+        let entries: Arc<[IndexEntry]> = entries(&output).ok_or(ReadFailure::CannotBeRead)?.into();
 
         let (new_files, untracked_attributes) =
             look_beside(commits, workspace, Arc::clone(&entries)).await?;
@@ -142,7 +140,12 @@ impl Snapshot {
             taking.store(id, data);
         }
         for file in &files {
-            let name = file.entry.path.as_bytes().rsplit(|byte| *byte == b'/').next();
+            let name = file
+                .entry
+                .path
+                .as_bytes()
+                .rsplit(|byte| *byte == b'/')
+                .next();
             if name == Some(ATTRIBUTES) && matches!(file.mode, FILE | EXECUTABLE) {
                 rules.push((&file.entry.path, file.id.clone()));
             }
@@ -324,14 +327,19 @@ impl<'a> Taking<'a> {
                         None => continue,
                     },
                     Now::CannotBeRead => {
-                        let mode = if entry.mode == SUBMODULE { FILE } else { entry.mode };
+                        let mode = if entry.mode == SUBMODULE {
+                            FILE
+                        } else {
+                            entry.mode
+                        };
                         (mode, self.hide(entry))
                     }
                 };
                 files.push(TrackedFile { entry, mode, id });
             }
             let (named, data): (Vec<_>, Vec<_>) = to_hash.into_iter().unzip();
-            for ((entry, mode), (id, data)) in named.into_iter().zip(hash(self.commits, data).await?)
+            for ((entry, mode), (id, data)) in
+                named.into_iter().zip(hash(self.commits, data).await?)
             {
                 let is_known = entry.id.as_ref() == Some(&id);
                 let id = if is_known || self.store(id.clone(), data) {
@@ -531,8 +539,7 @@ fn look_at(workspace: &Workspace, entry: &IndexEntry, limit: u64) -> io::Result<
             });
         }
         Ok(Found::Directory) if entry.mode == SUBMODULE => {
-            let commit =
-                submodules::commit(tree, &workspace.path, &workspace.common, &entry.path);
+            let commit = submodules::commit(tree, &workspace.path, &workspace.common, &entry.path);
             return Ok(match commit.ok().flatten().or_else(|| entry.id.clone()) {
                 Some(id) => Now::Commit(id),
                 None => Now::CannotBeRead,
@@ -553,7 +560,11 @@ fn look_at(workspace: &Workspace, entry: &IndexEntry, limit: u64) -> io::Result<
     let mode = if entry.mode == LINK && !settings.has_links {
         LINK
     } else if !settings.trusts_modes {
-        if entry.mode == EXECUTABLE { EXECUTABLE } else { FILE }
+        if entry.mode == EXECUTABLE {
+            EXECUTABLE
+        } else {
+            FILE
+        }
     } else if is_executable {
         EXECUTABLE
     } else {

@@ -501,7 +501,10 @@ mod tests {
     #[tokio::test]
     async fn the_head_of_a_pull_request_is_the_commit_its_answer_names() {
         for (named, head) in [
-            (format!(r#","headRefOid":"{SHA}""#), CommitId::from_text(SHA)),
+            (
+                format!(r#","headRefOid":"{SHA}""#),
+                CommitId::from_text(SHA),
+            ),
             (String::new(), None),
             (r#","headRefOid":null"#.to_owned(), None),
             (r#","headRefOid":"--output=/x""#.to_owned(), None),

@@ -16,16 +16,21 @@ impl HostedRepository {
     /// one.
     #[must_use]
     pub fn of(commit_url: Option<&CommitAddress>, pr_url: Option<&str>) -> Option<Self> {
-        let of_commit = commit_url.map(|address| Self {
-            owner: address.owner().to_owned(),
-            name: address.repository().to_owned(),
-        });
-        of_commit.or_else(|| {
-            let address = PullRequest::from_url(pr_url?)?;
-            Some(Self {
-                owner: address.owner().to_owned(),
-                name: address.repository().to_owned(),
+        commit_url
+            .and_then(|address| Self::named(address.owner(), address.repository()))
+            .or_else(|| {
+                let address = PullRequest::from_url(pr_url?)?;
+                Self::named(address.owner(), address.repository())
             })
+    }
+
+    /// `None` for a name that a browser would take for a step in the path, which would lead to
+    /// another page.
+    fn named(owner: &str, name: &str) -> Option<Self> {
+        let is_step = |name: &str| matches!(name, "." | "..");
+        (!is_step(owner) && !is_step(name)).then(|| Self {
+            owner: owner.to_owned(),
+            name: name.to_owned(),
         })
     }
 
@@ -87,6 +92,33 @@ mod tests {
         assert_eq!(
             HostedRepository::of(None, Some("https://example.org/owner/repo/pull/7")),
             None
+        );
+    }
+
+    #[test]
+    fn a_step_in_a_path_is_no_name_of_an_owner() {
+        for step in [".", ".."] {
+            assert_no_repository(step, "repo");
+        }
+    }
+
+    #[test]
+    fn a_step_in_a_path_is_no_name_of_a_repository() {
+        for step in [".", ".."] {
+            assert_no_repository("owner", step);
+        }
+    }
+
+    fn assert_no_repository(owner: &str, name: &str) {
+        let page = format!("https://github.com/{owner}/{name}");
+        let commit = CommitAddress::from_url(&format!("{page}/commit/{}", id('a')));
+        let pull_request = format!("{page}/pull/7");
+
+        assert_eq!(HostedRepository::of(commit.as_ref(), None), None, "{page}");
+        assert_eq!(
+            HostedRepository::of(None, Some(&pull_request)),
+            None,
+            "{page}"
         );
     }
 }

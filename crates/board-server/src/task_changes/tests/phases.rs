@@ -84,7 +84,14 @@ async fn a_phase_is_read_up_to_the_head_of_its_pull_request() {
 async fn a_phase_in_work_is_read_up_to_the_head_of_its_workspace() {
     let fixture = Fixture::new();
     let mut asked = with_three_commits(&fixture);
-    let add = ["worktree", "add", "-q", "--detach", "../of the phase", "phase"];
+    let add = [
+        "worktree",
+        "add",
+        "-q",
+        "--detach",
+        "../of the phase",
+        "phase",
+    ];
     fixture.git("repository", &add);
     asked.phase.base = Some(commit_id(&fixture, "main"));
     asked.phase.pr_url = Some(PULL_REQUEST.to_owned());
@@ -106,7 +113,10 @@ async fn a_head_that_the_repository_does_not_hold_cannot_be_read() {
     asked.phase.base = Some(commit_id(&fixture, "main"));
     asked.pull_request_head = CommitId::from_text(&"a".repeat(40));
     let failure = failure(&fixture, &asked).await;
-    assert!(matches!(failure, ChangesFailure::CannotBeRead(_)), "{failure}");
+    assert!(
+        matches!(failure, ChangesFailure::CannotBeRead(_)),
+        "{failure}"
+    );
 }
 
 #[tokio::test]
@@ -206,7 +216,10 @@ async fn a_commit_with_a_conflict_is_told_without_files() {
 
     let changes = changes(&fixture);
     let of_task = changes.task(&task_of(&asked, &fixture, "4", None)).await;
-    assert_eq!(of_task.expect_err("a conflict"), ChangesFailure::HasConflict);
+    assert_eq!(
+        of_task.expect_err("a conflict"),
+        ChangesFailure::HasConflict
+    );
     let of_task = changes.task(&task_of(&asked, &fixture, "1", None)).await;
     assert_eq!(names(&of_task.expect("the changes").changes), ["one.txt"]);
 }
@@ -220,7 +233,10 @@ async fn a_phase_needs_a_repository() {
     let home = fixture.path("home");
     asked.phase.repository = Some(home.to_str().expect("text").to_owned());
     let unread = failure(&fixture, &asked).await;
-    assert!(matches!(unread, ChangesFailure::CannotBeRead(_)), "{unread}");
+    assert!(
+        matches!(unread, ChangesFailure::CannotBeRead(_)),
+        "{unread}"
+    );
 
     asked.phase.repository = None;
     let unknown = ChangesFailure::NotRecorded(NotRecorded::NothingKnown);

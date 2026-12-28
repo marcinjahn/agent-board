@@ -14,7 +14,10 @@ use crate::repository_reads::RepositoryReads;
 use crate::repository_reads::tests::fixture::Fixture;
 
 fn changes(fixture: &Fixture) -> TaskChanges {
-    TaskChanges::new(RepositoryReads::open(fixture.settings()), DenyList::default())
+    TaskChanges::new(
+        RepositoryReads::open(fixture.settings()),
+        DenyList::default(),
+    )
 }
 
 fn changes_within(fixture: &Fixture, limits: Limits) -> TaskChanges {
@@ -90,8 +93,10 @@ fn names(list: &FileList) -> Vec<&str> {
     list.files.iter().map(|file| file.path.as_str()).collect()
 }
 
-/// The path, the old path, the kind and the counts of each file.
-fn rows(list: &FileList) -> Vec<(&str, Option<&str>, FileKind, Option<u64>, Option<u64>)> {
+/// The path, the old path, the kind and the counts of a file.
+type Row<'a> = (&'a str, Option<&'a str>, FileKind, Option<u64>, Option<u64>);
+
+fn rows(list: &FileList) -> Vec<Row<'_>> {
     list.files
         .iter()
         .map(|file| {
