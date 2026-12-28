@@ -248,7 +248,15 @@ test.each<[string, Fields, number, SessionRow["mark"], string, string]>([
     "1 to read",
     "Finished",
   ],
-  ["an idle one", {}, 3, RING, "3 to read", ""],
+  ["an idle one", {}, 3, RING, "3 to read", "Idle"],
+  [
+    "one where it is the user's turn",
+    derived("your_turn"),
+    1,
+    RING,
+    "1 to read",
+    "Your turn",
+  ],
 ])(
   "%s with reports alone does not wait for the user and says how many there are",
   (_, fields, toRead, mark, words, stateAfter) => {

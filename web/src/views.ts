@@ -6,7 +6,7 @@
    The view contract, what a module of `views/` gives and is given, is defined in
    `docs/custom-views.md`. */
 
-import type { VNode } from "preact";
+import type { JSX, VNode } from "preact";
 
 import type { Session } from "./payloads.ts";
 import type { Delivery } from "./rules/item-rules.ts";
@@ -24,7 +24,8 @@ export type ViewModule<
   name: string;
   summary(session: ViewSession): Summary | null;
   model(summary: Summary, detail: Detail | null, folds: Folds): ViewModel<Row>;
-  draw(row: Row, tools: ViewTools): VNode;
+  /** An element of the `tools`, or a component of the page's own. */
+  draw(row: Row, tools: ViewTools): JSX.Element;
   label?: string;
   search?(row: Row, terms: string[]): boolean;
   /** Where the browser's storage remembers the folds. */

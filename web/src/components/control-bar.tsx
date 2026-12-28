@@ -4,9 +4,8 @@
 import { createRef } from "preact";
 
 import { closeControlView } from "../layout.ts";
-import * as Marks from "../marks.ts";
-import type { ControlMark } from "../control-view.ts";
-import { Icon, KeyHint } from "./marks.tsx";
+import type { RowMark } from "../rules/row-marks.ts";
+import { Icon, KeyHint, Mark } from "./marks.tsx";
 import { focusRailButton } from "./terminal-rail.tsx";
 
 const close = createRef<HTMLButtonElement>();
@@ -23,7 +22,7 @@ function closeTerminalBeside(): void {
 
 export type ControlBarProps = {
   /** `mark` is null until the bar first says something. */
-  state: { text: string; mark: ControlMark | null };
+  state: { text: string; mark: RowMark | null };
   /** Whether the next chord leaves the terminal or reaches it; null without a hint. */
   keys: "leave" | "reach" | null;
   /** The terminal stands beside the Overview. */
@@ -35,13 +34,7 @@ export function ControlBar({ state, keys, beside }: ControlBarProps) {
   return (
     <div class="control-bar" id="control-bar">
       <span class="control-said">
-        <span
-          id="control-mark"
-          class={mark ? Marks.markClass(mark) : undefined}
-          aria-hidden="true"
-        >
-          {mark && <Icon key={mark.shape} name={mark.shape} />}
-        </span>
+        {mark && <Mark id="control-mark" mark={mark} />}
         <span
           class="control-state"
           id="control-state"

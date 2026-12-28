@@ -182,7 +182,8 @@ test("a fold set back to its default is no longer stored", () => {
 });
 
 test("the plan is asked for at the place Initiative alone, whatever is stored of its folds", () => {
-  for (const folds of [{}, { section: false }]) {
+  const chosen: Record<string, boolean>[] = [{}, { section: false }];
+  for (const folds of chosen) {
     store(folds);
     for (const arrangement of ARRANGEMENTS) {
       assert.strictEqual(asksAt(arrangement, "items"), false, arrangement);

@@ -344,9 +344,7 @@
 
     /* The controls that reach to the edge of their pane stay above it. */
     .wrap[data-arrangement="desk"] .sessions :is(.start-bar, .grouped-head),
-    .wrap[data-arrangement="desk"]
-      .main-scroll
-      :is(.places, .view-head, .group-head, button.fold, button.grouped-label) {
+    .wrap[data-arrangement="desk"] .main-scroll :is(.places, button.fold, button.grouped-label) {
       position: relative;
       z-index: 4;
     }

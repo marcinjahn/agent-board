@@ -704,7 +704,7 @@
     stroke-dasharray: 0.1 4.2;
   }
 
-  /* The state marks and the trouble sign, all of one size. A mark's tone is its `color`. */
+  /* The sign beside words and the trouble sign, of one size. A sign's tone is its `color`. */
   .mark,
   .trouble {
     display: inline-flex;
@@ -730,7 +730,6 @@
     color: var(--mark-good);
   }
 
-  .mark.warn,
   .trouble.warn {
     color: var(--mark-warn);
   }
@@ -738,10 +737,6 @@
   .mark.bad,
   .trouble.bad {
     color: var(--mark-bad);
-  }
-
-  .mark.turn {
-    color: var(--mark-turn);
   }
 
   /* A count of what waits for the user, reports to read included, is filled with the colour kept
@@ -760,74 +755,19 @@
     line-height: var(--space-5);
     text-align: center;
     font-variant-numeric: tabular-nums;
-  }
-
-  .count:not(.needs-band > .count) {
     border-radius: var(--radius-round);
   }
 
-  /* A single number that asks nothing of the user, in the same shape without the colour. */
-  .number {
-    flex: none;
-    box-sizing: border-box;
-    min-width: 22px;
-    padding: 0 6px;
-    border: 1px solid var(--figure-edge);
-    border-radius: var(--radius-round);
-    background: var(--figure-ground);
-    color: var(--ink-2);
-    font-size: var(--text-small);
-    font-weight: 600;
-    line-height: 20px;
-    letter-spacing: 0;
-    text-align: center;
-    font-variant-numeric: tabular-nums;
-  }
-
-  /* The band: the count, solid, and beside it what it says. */
-  .needs-band {
-    display: flex;
-    align-items: stretch;
-    box-sizing: border-box;
-    min-width: 0;
-    min-height: var(--band);
-    overflow: clip;
-    border-radius: var(--r-x);
-    background: var(--needs);
-    color: var(--needs-ink);
-    font-size: var(--text-small);
-    font-weight: 600;
-    line-height: var(--leading-small);
-    text-align: start;
-  }
-
-  .needs-band > .count {
-    display: grid;
-    place-items: center;
-    min-width: var(--band);
-    padding: 0 2px;
-    background: var(--needs-count);
-    box-shadow: none;
-    color: var(--needs-count-ink);
-  }
-
-  .needs-words {
-    align-self: center;
-    min-width: 0;
-    padding: calc((var(--band) - var(--leading-small)) / 2) var(--space-2);
-    overflow-wrap: anywhere;
-  }
-
-  /* The session's header, a surface as a view is. */
+  /* The session's header, which stands on the page itself. */
   .head {
     display: flex;
     flex-direction: column;
     gap: var(--space-2);
-    padding: var(--space-3) var(--space-4) var(--space-4);
-    border-radius: var(--r);
-    background: var(--bg);
-    box-shadow: var(--shadow-1);
-    container: head / inline-size;
+    padding: var(--space-2) var(--space-4);
+  }
+
+  .head:empty {
+    display: none;
   }
 
   .head h1 {
@@ -889,103 +829,6 @@
     flex-wrap: wrap;
     align-items: center;
     gap: var(--space-2);
-    min-height: var(--band);
-  }
-
-  /* The state of a session is two lines, whatever it says: the state, and under it since when. The
-     end of the first line is the band's place, as wide as the band with a count of four digits and
-     the gap before it, and it is kept whether something waits for the user or not. So the state's
-     words break at the same place with a count as without. The second line keeps its room with
-     nothing in it, since a state without a time can still have reports there. So the head has one
-     height. */
-  .state-line:has(> :is(.state, .needs-band)) {
-    display: grid;
-    grid-template-columns: auto minmax(0, 1fr) max-content;
-    grid-template-rows: auto minmax(var(--leading-small), auto);
-    gap: var(--space-1) 0;
-  }
-
-  /* What keeps a place is an unseen copy of the widest text that can stand there, so the place is
-     wide enough in any font. A copy has no height. */
-  .state-line:has(> .state)::before,
-  .state-line:has(> .state)::after,
-  .ago::after {
-    height: 0;
-    overflow: clip;
-    visibility: hidden;
-    font-size: var(--text-small);
-    font-variant-numeric: tabular-nums;
-    white-space: pre;
-  }
-
-  .state-line:has(> .state)::before,
-  .state-line:has(> .state)::after {
-    margin-inline-start: var(--space-2);
-  }
-
-  /* The band as one text: the weight is the count's, the heavier of the two, and the padding is
-     that of the count and of the words together. */
-  .state-line:has(> .state)::before {
-    content: "0000" attr(data-band-words);
-    grid-area: 1 / 3;
-    padding-inline: calc(var(--space-2) + 2px);
-    font-weight: 700;
-  }
-
-  .state-line > .state {
-    grid-area: 1 / 1 / 2 / 3;
-    justify-self: start;
-  }
-
-  .state-line:has(> :is(.state, .needs-band)) > .trouble {
-    grid-area: 2 / 1;
-    margin-inline-end: var(--space-2);
-  }
-
-  .state-line > .state-time {
-    grid-area: 2 / 2 / 3 / -1;
-    color: var(--ink-2);
-    font-size: var(--text-small);
-    line-height: var(--leading-small);
-    font-variant-numeric: tabular-nums;
-  }
-
-  /* The band beside a state names the reports in a wide header only. In a narrow one, of two
-     lines, they follow the time; between the two, in one line, they stand in the count's tooltip
-     and label alone. */
-  .read-in-band {
-    display: none;
-  }
-
-  /* A state is its mark and its words on the quiet fill of its tone. */
-  .state {
-    display: inline-flex;
-    align-items: center;
-    gap: var(--space-2);
-    box-sizing: border-box;
-    min-width: 0;
-    min-height: var(--band);
-    padding: calc((var(--band) - var(--leading-small)) / 2) var(--space-2);
-    border-radius: var(--r-x);
-    background: var(--tint-neutral);
-    font-size: var(--text-small);
-    line-height: var(--leading-small);
-  }
-
-  .state.ok {
-    background: var(--tint-ok);
-  }
-
-  .state.warn {
-    background: var(--tint-warn);
-  }
-
-  .state.bad {
-    background: var(--tint-bad);
-  }
-
-  .state.turn {
-    background: var(--tint-turn);
   }
 
   .state-label {
@@ -993,80 +836,26 @@
     overflow-wrap: anywhere;
   }
 
-  /* The band of a state that is "Waiting for you" is the first line from end to end. Beside another
-     state the band stands in its place at the end of the line, as wide as its words. */
-  .state-line > .needs-band {
-    grid-area: 1 / 1 / 2 / -1;
+  /* What the header says under the bar of a phone. */
+  .head-quiet {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--space-1) var(--space-2);
+    color: var(--ink-2);
+    font-size: var(--text-small);
+    line-height: var(--leading-small);
   }
 
-  .state-line > .state ~ .needs-band {
-    grid-area: 1 / 3;
-    justify-self: end;
-    margin-inline-start: var(--space-2);
-    white-space: nowrap;
-  }
-
-  /* From about the width at which "Claude is working", a trouble sign, the widest time and the band
-     with "0000" and "Needs you" stand side by side, the state is one line. The time and the band
-     have a place of their own, so what is left for the state's words is the same at any minute and
-     with any count; a longer state, or one in a wider font, breaks inside its own fill. */
-  @container head (min-width: 386px) {
-    .state-line:has(> :is(.state, .needs-band)) {
-      grid-template-rows: none;
-    }
-
-    .state-line:has(> .state) {
-      grid-template-columns:
-        minmax(0, max-content) auto max-content
-        minmax(0, 1fr) max-content;
-    }
-
-    .state-line:has(> .state)::before {
-      grid-area: 1 / 5;
-    }
-
-    .state-line:has(> .state)::after {
-      content: attr(data-widest-times);
-      grid-area: 1 / 3;
-    }
-
-    .state-line:has(> .needs-band:first-child) {
-      grid-template-columns: minmax(0, 1fr) auto auto;
-    }
-
-    .state-line > .state,
-    .state-line > .needs-band:first-child {
-      grid-area: 1 / 1;
-    }
-
-    .state-line:has(> :is(.state, .needs-band)) > .trouble {
-      grid-area: 1 / 2;
-      margin-inline: var(--space-2) 0;
-    }
-
-    .state-line > .state-time {
-      grid-area: 1 / 3;
-      margin-inline-start: var(--space-2);
-    }
-
-    .state-line > .state ~ .needs-band {
-      grid-area: 1 / 5;
-    }
-
-    .read-by-time {
-      display: none;
-    }
-  }
-
-  /* From about the width at which the line has room for the band with "Needs you · 00 to read". */
-  @container head (min-width: 466px) {
-    .state-line:has(> .state)::before {
-      content: "0000" attr(data-wide-band-words);
-    }
-
-    .read-in-band {
-      display: inline;
-    }
+  /* What keeps a place is an unseen copy of the widest text that can stand there, so the place is
+     wide enough in any font. A copy has no height. */
+  .ago::after {
+    height: 0;
+    overflow: clip;
+    visibility: hidden;
+    font-size: var(--text-small);
+    font-variant-numeric: tabular-nums;
+    white-space: pre;
   }
 
   .now-line {
@@ -1108,7 +897,8 @@
   }
 
   .ago.stale {
-    color: var(--mark-warn);
+    color: var(--ink);
+    font-weight: 600;
   }
 
   /* A chip is a word on the quiet fill of its tone, without a frame. */
@@ -1250,123 +1040,11 @@
     display: none;
   }
 
-  /* A main section of the page: a heavy line, its head, what the head says further, and the body.
-     The items, the reports, every custom view and the history are such sections, and no rule here
-     knows a kind of view. */
-  .view {
-    gap: 0;
-    min-width: 0;
-    border-top: var(--section-line) solid var(--section-line-ink);
-  }
-
-  /* One of two heights, without and with a summary, whatever stands in it. */
-  .view-head {
-    position: relative;
-    display: flex;
-    align-items: center;
-    gap: var(--space-4);
-    box-sizing: border-box;
-    height: var(--section-head);
-    padding: 0 calc(var(--section-chevron) + var(--space-4) + var(--space-3)) 0 0;
-  }
-
-  .view-head:has(.view-summary) {
-    height: var(--section-head-summary);
-  }
-
-  .view-head > h2 {
-    flex: 1 1 auto;
-    font-size: var(--text-section);
-    font-weight: var(--section-weight);
-    line-height: var(--section-leading);
-    letter-spacing: -0.005em;
-  }
-
-  /* Beside a tool the title takes the room of its words, and the tool the rest. */
-  .view-head > h2:has(+ .view-tools:not([hidden])) {
-    flex: 0 1 auto;
-  }
-
-  /* The title and the summary under it stand in the heading, or in the button that it holds. */
-  .view-head > h2,
-  .view-fold {
-    display: flex;
-    flex-direction: column;
-    align-items: stretch;
-    gap: 2px;
-    min-width: 0;
-  }
-
-  .view-fold {
-    padding: 0;
-    border: 0;
-    background: transparent;
-    font: inherit;
-    letter-spacing: inherit;
-    text-align: start;
-    cursor: pointer;
-    scroll-margin: 84px 0 24px;
-  }
-
-  /* The whole head folds the view. */
-  .view-fold::after {
-    content: "";
-    position: absolute;
-    inset: 0;
-  }
-
-  /* So the head shows the press, not only the box of the button's words. */
-  .view-head:has(.view-fold:active) {
-    background: var(--bg-selected);
-  }
-
-  .view-fold:focus-visible {
-    outline: none;
-  }
-
-  .view-fold:focus-visible::after {
-    outline: 2px solid var(--focus);
-    outline-offset: -2px;
-  }
-
-  .view-head > h2 .icon {
-    position: absolute;
-    top: calc(50% - var(--space-4) / 2);
-    right: var(--section-chevron);
-    color: var(--ink-2);
-  }
-
-  .view-title {
-    display: flex;
-    align-items: center;
-    gap: var(--space-2);
-    min-width: 0;
-  }
-
-  .view-name {
-    min-width: 0;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-
-  /* As large as the neutral number, whose edge adds to its size. */
-  .view-title > .count {
-    min-width: 22px;
-    line-height: 22px;
-    letter-spacing: 0;
-  }
-
   .view-summary {
     display: flex;
     align-items: center;
     gap: var(--space-2);
     min-width: 0;
-    color: var(--ink-2);
-    font-size: var(--text-small);
-    font-weight: 400;
-    line-height: var(--section-summary-leading);
-    letter-spacing: 0;
     white-space: nowrap;
   }
 
@@ -1374,11 +1052,8 @@
     flex: none;
   }
 
-  /* The one part of the summary that is cut. It lies above what folds the view, for the whole name
-     that shows on hover. */
+  /* The one part of the summary that is cut; the whole name shows on hover. */
   .view-summary > .view-subject {
-    position: relative;
-    z-index: 1;
     flex: 0 1 auto;
     min-width: 0;
     overflow: hidden;
@@ -1400,91 +1075,6 @@
       var(--mark-good) calc(var(--share) * 100%),
       var(--figure-ground) 0
     );
-  }
-
-  /* What the view says of itself, whether it is open or not. */
-  .view-notes {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 0 var(--space-3);
-    padding-bottom: var(--space-3);
-    color: var(--ink-2);
-    font-size: var(--text-small);
-    overflow-wrap: anywhere;
-  }
-
-  /* Above what folds the view, which covers the whole head. */
-  .view-tools {
-    position: relative;
-    z-index: 1;
-    flex: 1 1 0;
-    min-width: 0;
-    max-width: 260px;
-    margin-inline-start: auto;
-  }
-
-  .view-body {
-    display: flex;
-    flex-direction: column;
-    gap: var(--group-room);
-    min-width: 0;
-    padding-bottom: var(--section-room-open);
-  }
-
-  /* The history: the same section, a step quieter. */
-  .view.finished {
-    border-top-color: var(--section-line-ink-quiet);
-  }
-
-  .view.finished > .view-head {
-    color: var(--section-ink-quiet);
-  }
-
-  /* A group of rows inside a view. Its header stands on the page's own ground, lower and lighter than
-     the header of a section, with a line from its number to where the rows end. */
-  .group {
-    gap: 0;
-  }
-
-  .group-head {
-    display: flex;
-    align-items: center;
-    gap: var(--space-2);
-    box-sizing: border-box;
-    width: 100%;
-    min-height: var(--group-head);
-    padding: 0 var(--space-3) 0 var(--space-4);
-    border: 0;
-    background: transparent;
-    color: var(--ink-2);
-    font-size: var(--text-group);
-    font-weight: var(--group-weight);
-    line-height: var(--leading-small);
-    text-align: left;
-    scroll-margin: 84px 0 24px;
-  }
-
-  button.group-head {
-    cursor: pointer;
-  }
-
-  .group-head > .group-label {
-    min-width: 0;
-    margin: 0;
-    font: inherit;
-    overflow-wrap: anywhere;
-  }
-
-  .group-head > .number {
-    min-width: 20px;
-    font-size: var(--text-micro);
-    line-height: var(--leading-small);
-  }
-
-  .group-line {
-    flex: 1;
-    height: 1px;
-    background: var(--group-line);
   }
 
   .empty {
@@ -1525,143 +1115,6 @@
     text-align: right;
   }
 
-  .view .list > li:where(:not(.group-row)) {
-    padding: 14px var(--space-3) 14px var(--space-4);
-    border-top: 1px solid var(--line);
-  }
-
-  .view .list > li:first-child {
-    border-top: 0;
-  }
-
-  .view .list > li[data-item] {
-    padding-block: var(--space-2);
-  }
-
-  /* The rows of a list share one sheet, except those that are cards of their own: what the user is
-     asked, and the rows of a custom view. */
-  .view:not(.custom-view) .list.track {
-    border-radius: var(--r);
-    background: var(--bg);
-    box-shadow: var(--shadow-1);
-  }
-
-  .view .list.queue {
-    gap: var(--space-2);
-  }
-
-  .view .list.queue > li {
-    padding-inline: var(--space-3);
-    border-top: 0;
-    border-radius: var(--r);
-    background: var(--bg);
-    box-shadow: var(--shadow-1);
-  }
-
-  /* What kind of thing waits for the user is the one amber part of its row. */
-  .list > li.needs .row-title > .chip {
-    background: var(--needs);
-    color: var(--needs-ink);
-    font-weight: 600;
-  }
-
-  /* An item's title line, which stays when the item is folded. */
-  .row-line {
-    display: flex;
-    align-items: flex-start;
-    gap: var(--space-3);
-  }
-
-  .row-title {
-    flex: 1;
-    min-width: 0;
-    overflow-wrap: anywhere;
-  }
-
-  .row-title > :not(:last-child) {
-    margin-inline-end: var(--space-2);
-  }
-
-  /* A check box with its title stands beside the label where the row has the room, and else below
-     it. */
-  .row-title:has(> .check) {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: flex-start;
-  }
-
-  .row-title > .check {
-    flex: 1 1 240px;
-    min-width: 0;
-  }
-
-  .row-title:has(> .check) > .chip {
-    margin-top: 2px;
-  }
-
-  .list > li:not(.needs) .row-title .title {
-    font-weight: 400;
-  }
-
-  .row-fold {
-    display: inline-flex;
-    flex: none;
-    align-items: center;
-    justify-content: center;
-    width: var(--control-small);
-    height: var(--control-small);
-    padding: 0;
-    border: 0;
-    border-radius: var(--r-s);
-    background: transparent;
-    color: var(--ink-2);
-    cursor: pointer;
-  }
-
-  .row-fold[aria-expanded="true"] > .icon {
-    transform: rotate(90deg);
-  }
-
-  .row-detail {
-    display: flex;
-    flex-direction: column;
-    gap: var(--space-2);
-    min-width: 0;
-  }
-
-  .row-detail > .idc {
-    align-self: flex-start;
-  }
-
-  /* A row without controls: small muted text, and the id at the right end of its first line. */
-  .brief .row-detail {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr) fit-content(45%);
-    gap: 0 var(--space-3);
-    margin-top: calc(-1 * var(--space-2));
-    font-size: var(--text-small);
-    line-height: var(--leading-small);
-  }
-
-  .brief .row-detail > * {
-    grid-column: 1;
-    padding-block: 3px;
-  }
-
-  .brief .row-detail > .idc {
-    grid-area: 1 / 2;
-    padding-block: 0;
-  }
-
-  .brief .row-detail > .cmd {
-    grid-column: 1 / -1;
-  }
-
-  /* The id stands at the end of the line of an item's controls. */
-  .row-detail .row > .idc {
-    margin-inline-start: auto;
-  }
-
   .body {
     display: flex;
     flex-direction: column;
@@ -1674,71 +1127,6 @@
     font-weight: 600;
     line-height: 1.5;
     overflow-wrap: anywhere;
-  }
-
-  .check {
-    display: flex;
-    align-items: flex-start;
-    gap: 12px;
-    cursor: pointer;
-  }
-
-  /* A check box and, over it, the drawn check of a ticked one. */
-  .tick {
-    display: grid;
-    flex: none;
-    place-items: center;
-    margin-top: 2px;
-  }
-
-  .tick > * {
-    grid-area: 1 / 1;
-  }
-
-  .tick input {
-    appearance: none;
-    width: 18px;
-    height: 18px;
-    margin: 0;
-    border: 1px solid var(--edge);
-    border-radius: var(--r-x);
-    background: var(--bg);
-    cursor: pointer;
-  }
-
-  .tick input:checked {
-    border: 2px solid var(--accent);
-  }
-
-  .tick input:focus-visible {
-    outline-offset: 2px;
-  }
-
-  .tick input:disabled {
-    border-color: var(--line-strong);
-    cursor: default;
-  }
-
-  .tick > .icon {
-    width: var(--space-3);
-    height: var(--space-3);
-    color: var(--accent);
-    stroke-width: 2;
-    visibility: hidden;
-    pointer-events: none;
-  }
-
-  .tick input:checked + .icon {
-    visibility: visible;
-  }
-
-  .tick input:disabled + .icon {
-    color: var(--ink-3);
-  }
-
-  .handed .title {
-    text-decoration: line-through;
-    color: var(--ink-2);
   }
 
   .why {
@@ -2054,15 +1442,9 @@
 
   /* Only a pointer that hovers leaves no hover behind after a press. */
   @media (hover: hover) {
-    .view-head:hover {
-      background: var(--page-hover);
-    }
-
     .btn:where(:not(:disabled, [aria-disabled="true"])):hover,
     :is(.foot, .window-notice) .btn.quiet:where(:not(:disabled, [aria-disabled="true"])):hover,
-    .row-fold:hover,
-    button.fold:hover,
-    button.group-head:hover {
+    button.fold:hover {
       background: var(--bg-hover);
     }
 
@@ -2076,7 +1458,6 @@
     }
 
     .field:where(:not(:disabled)):hover,
-    .tick input:where(:not(:disabled)):hover,
     .segment input:where(:not(:disabled, :checked)):hover {
       border-color: var(--ink);
     }
@@ -2097,11 +1478,6 @@
     max-width: 68ch;
     overflow: clip;
     line-height: var(--leading);
-  }
-
-  .brief .row-detail > .report-text {
-    grid-column: 1 / -1;
-    font-size: var(--text-body);
   }
 
   .report-body {
@@ -2195,16 +1571,7 @@
     font-size: var(--text-small);
   }
 
-  .track .title {
-    font-size: var(--text-body);
-    font-weight: 500;
-  }
-
   .gone .title {
-    color: var(--ink-2);
-  }
-
-  .queue > li.gone {
     color: var(--ink-2);
   }
 
@@ -2246,72 +1613,6 @@
     overflow-wrap: anywhere;
   }
 
-  /* A row of a custom view is a card, and what belongs to the row above is the lower part of the same
-     card, a step of tone below it. */
-  .custom-view .list.track > li:where(:not(.group-row)) {
-    border-top: 0;
-    background: var(--bg);
-    box-shadow: var(--shadow-1);
-  }
-
-  /* The corners where a row and what belongs to it meet stay square. */
-  .custom-view .list.track > li:not(.group-row, .nested) {
-    border-top-left-radius: var(--r);
-    border-top-right-radius: var(--r);
-  }
-
-  .custom-view .list.track > li:not(.group-row):not(:has(+ .nested)) {
-    border-bottom-left-radius: var(--r);
-    border-bottom-right-radius: var(--r);
-  }
-
-  .custom-view .list.track > li:has(> .row) {
-    padding-bottom: var(--space-2);
-  }
-
-  .custom-view .list.track > li:not(.nested, .group-row, :first-child) {
-    margin-top: var(--space-2);
-  }
-
-  .custom-view .list.track > li.nested {
-    padding-left: calc(var(--space-4) + var(--lead));
-    background: var(--bg-head);
-    box-shadow:
-      var(--shadow-1),
-      inset 0 1px 0 var(--line);
-  }
-
-  .custom-view .list.track > li.group-row:not(:first-child) {
-    margin-top: var(--group-room);
-  }
-
-  /* What is past is outlined on the page's ground, its text a step quieter. */
-  .custom-view .list.track > li.past ~ li:where(:not(.group-row)) {
-    background: transparent;
-    box-shadow: inset 0 0 0 1px var(--past-edge);
-  }
-
-  /* The row above draws the edge that the two share. */
-  .custom-view .list.track > li.past ~ li.nested {
-    box-shadow:
-      inset 1px 0 0 var(--past-edge),
-      inset -1px 0 0 var(--past-edge),
-      inset 0 -1px 0 var(--past-edge);
-  }
-
-  .custom-view .list.track > li.past ~ li :is(.title, .hint:not(.warn, .bad)) {
-    color: var(--past-ink);
-  }
-
-  .custom-view .list.track > li.past ~ li .ref a {
-    color: var(--past-link);
-  }
-
-  .custom-view .list.track > li.past ~ li .step-number {
-    background: transparent;
-    color: var(--past-ink);
-  }
-
   /* As a group of the items the rows share one surface, with a line between two that begins where
      their text does. */
   .custom-view .list.grouped-rows {
@@ -2341,18 +1642,16 @@
   }
 
   /* A label inside the surface, which folds the rows after it. */
-  .custom-view .list.grouped-rows .group-head {
+  .custom-view .list.grouped-rows .grouped-label {
+    width: 100%;
     min-height: var(--row-plain);
     padding: 0 var(--space-3) 0 14px;
-    color: var(--ink-3);
-    font-weight: 600;
+    overflow-wrap: anywhere;
+    scroll-margin: 84px 0 24px;
   }
 
-  .custom-view .list.grouped-rows .group-line {
-    background: none;
-  }
-
-  .custom-view .list.grouped-rows > li.past ~ li :is(.title, .step-number, .hint:not(.warn, .bad)) {
+  /* What is past is a step quieter. */
+  .custom-view .list.grouped-rows > li.past ~ li :is(.title, .hint:not(.warn, .bad)) {
     color: var(--past-ink);
   }
 
@@ -2380,39 +1679,6 @@
 
   .custom-view .body {
     gap: var(--space-1);
-  }
-
-  /* A phase's or a task's number and title, on the line that what folds ends. */
-  .fold > .step-name {
-    flex: 1;
-  }
-
-  /* The number has room for three figures, so that titles begin in one column; a longer one widens
-     its box, and breaks only past half the row. */
-  .step-number {
-    position: relative;
-    display: inline-block;
-    box-sizing: border-box;
-    min-width: calc(3ch + var(--space-3));
-    max-width: 50%;
-    margin-inline-end: var(--space-1);
-    padding: 0 6px;
-    border-radius: var(--radius-round);
-    background: var(--tint-neutral);
-    color: var(--ink-2);
-    font-size: var(--text-small);
-    line-height: var(--leading-small);
-    text-align: center;
-  }
-
-  /* The neutral tone is all but the ground of a nested row, which is darkened instead. */
-  .nested .step-number {
-    background: var(--well);
-  }
-
-  /* Keeps the space after the word, so that a copied row reads with it. */
-  .step-number > .visually-hidden {
-    white-space: pre;
   }
 
   .fold {
@@ -2448,10 +1714,7 @@
     color: var(--ink-2);
   }
 
-  button.fold[aria-expanded="true"] > .icon,
-  button.group-head[aria-expanded="true"] > .icon,
-  .view-fold[aria-expanded="true"] > .icon,
-  details[open] > .view-head .icon {
+  button.fold[aria-expanded="true"] > .icon {
     transform: rotate(90deg);
   }
 
@@ -2489,7 +1752,7 @@
   }
 
   .chip > .trouble,
-  :is(.view-notes, .view-line, .plan-notes) .trouble {
+  :is(.view-line, .plan-notes) .trouble {
     margin-inline-end: var(--space-1);
     vertical-align: top;
   }
@@ -3259,7 +2522,7 @@
     white-space: nowrap;
   }
 
-  .control-said:has(> .control-state:empty) > .mark {
+  .control-said:has(> .control-state:empty) > .grouped-mark {
     display: none;
   }
 
@@ -3707,25 +2970,6 @@
   @media (pointer: coarse) {
     /* Fingers need bigger targets than a mouse, and long words must wrap rather than
        widen the page. */
-    .check {
-      min-height: 44px;
-      box-sizing: border-box;
-      padding-block: 10px;
-    }
-    /* What a finger can hit begins above the title, which stays in line with the label. */
-    .row-title:has(> .check) {
-      row-gap: var(--space-2);
-    }
-    .row-title > .check {
-      margin-top: -10px;
-    }
-    .tick {
-      margin-top: 0;
-    }
-    .tick input {
-      width: 24px;
-      height: 24px;
-    }
     .opt {
       min-height: 52px;
     }
@@ -3746,8 +2990,7 @@
     .grouped-title a,
     .ref a,
     .runs a,
-    .body > a,
-    .row-detail > a {
+    .body > a {
       display: inline-flex;
       align-items: center;
       min-width: 44px;
@@ -3894,11 +3137,6 @@
     white-space: nowrap;
   }
 
-  .bar-state > .mark {
-    width: var(--space-3);
-    height: var(--space-3);
-  }
-
   .bar-label {
     flex: none;
   }
@@ -3971,7 +3209,7 @@
   }
 
   /* What scrolls begins below the bar, so none of these keeps clear of the bar itself. */
-  .wrap[data-arrangement="phone"] :is(.view-fold, .group-head, .fold) {
+  .wrap[data-arrangement="phone"] .fold {
     scroll-margin-top: calc(84px - var(--bar));
   }
 
@@ -3980,79 +3218,16 @@
     scroll-margin-top: var(--space-3);
   }
 
-  /* A window as low as a phone with its keyboard out. The bar above names the session, so the
-     header is two lines: the title with the time, and the state with the band beside it. The first
-     group of the items has no head of its own to see: their count stands in the head above. */
+  /* A window as low as a phone with its keyboard out. */
   @media (max-height: 480px) {
     .wrap[data-arrangement="phone"] .head {
-      --band: 24px;
       gap: var(--space-1);
       padding-block: var(--space-1);
-    }
-
-    .wrap[data-arrangement="phone"] .state {
-      gap: var(--space-1);
-    }
-
-    .wrap[data-arrangement="phone"] .session-top {
-      display: flex;
-      flex-wrap: nowrap;
-    }
-
-    .wrap[data-arrangement="phone"] .head h1 {
-      flex: 1 1 auto;
-      overflow: hidden;
-      font-size: var(--text-field);
-      line-height: var(--leading);
-      letter-spacing: 0;
-      text-overflow: ellipsis;
-      white-space: nowrap;
-    }
-
-    .wrap[data-arrangement="phone"] .ago {
-      flex: none;
-      white-space: nowrap;
     }
 
     .wrap[data-arrangement="phone"] .note {
       padding-block: 2px;
       font-size: var(--text-small);
-      line-height: var(--leading-small);
-    }
-
-    .wrap[data-arrangement="phone"] .group[aria-labelledby="h-queue"] > .group-head {
-      position: absolute;
-      width: 1px;
-      height: 1px;
-      min-height: 0;
-      padding: 0;
-      overflow: hidden;
-      clip-path: inset(50%);
-      white-space: nowrap;
-    }
-
-    .wrap[data-arrangement="phone"] .queue > li {
-      padding-top: var(--space-1);
-    }
-
-    .wrap[data-arrangement="phone"] .queue :is(.body, .row-detail) {
-      gap: 2px;
-    }
-
-    .wrap[data-arrangement="phone"] .queue .title {
-      line-height: var(--leading);
-    }
-
-    .wrap[data-arrangement="phone"] .queue .why {
-      font-size: var(--text-small);
-      line-height: var(--leading-small);
-    }
-
-    .wrap[data-arrangement="phone"] .queue .opt {
-      padding-top: var(--space-1);
-    }
-
-    .wrap[data-arrangement="phone"] .queue .opt .lab {
       line-height: var(--leading-small);
     }
   }
@@ -4065,11 +3240,6 @@
 
     .wrap[data-arrangement="phone"] .blank {
       margin: var(--space-3);
-    }
-
-    .wrap[data-arrangement="phone"] .group-head,
-    .wrap[data-arrangement="phone"] .view .list > li:not(.nested, .group-row) {
-      padding-inline-start: var(--space-3);
     }
 
     .wrap[data-arrangement="phone"] .board-warnings {

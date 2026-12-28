@@ -5,7 +5,7 @@ import { toChildArray } from "preact";
 import type { ButtonHTMLAttributes, ComponentChildren, Ref } from "preact";
 
 import type { RowMark } from "../rules/row-marks.ts";
-import { Icon } from "./marks.tsx";
+import { Icon, Mark } from "./marks.tsx";
 
 /* Opens and closes a group by its label. */
 export type Fold = {
@@ -372,17 +372,6 @@ function NumberText({ number: { word, value } }: { number: RowNumber }) {
       {word && <span class="visually-hidden">{word + " "}</span>}
       {value}
     </>
-  );
-}
-
-/* For the eye alone: the words of the row say what it means. */
-export function Mark({ mark }: { mark: RowMark }) {
-  return (
-    <span
-      class={"grouped-mark " + mark.tone + (mark.square ? " on-square" : "")}
-    >
-      <Icon name={mark.drawing} />
-    </span>
   );
 }
 

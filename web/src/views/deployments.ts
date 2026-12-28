@@ -59,7 +59,7 @@ var DEPLOY_STATE: Record<string, Chip> = {
   requested: ["", "Requested"],
   queued: ["", "Queued"],
   merging: ["accent", "Merging"],
-  deploying: ["warn", "Deploying"],
+  deploying: ["accent", "Deploying"],
   needs_you: ["bad", "Needs you"],
   succeeded: ["ok", "Deployed"],
   failed: ["bad", "Failed"],
@@ -67,7 +67,7 @@ var DEPLOY_STATE: Record<string, Chip> = {
 };
 var RUN_STATE: Record<string, Chip> = {
   queued: ["", "Queued"],
-  running: ["warn", "Running"],
+  running: ["accent", "Running"],
   waiting_approval: ["accent", "Awaiting approval"],
   succeeded: ["ok", "Succeeded"],
   failed: ["bad", "Failed"],

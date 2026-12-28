@@ -101,7 +101,6 @@
     }
 
     /* A title is read as well as pressed. */
-    label.check .title,
     .head-top h1 {
       -webkit-touch-callout: default;
       -webkit-user-select: text;

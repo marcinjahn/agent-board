@@ -11,7 +11,7 @@ import type { Item } from "../payloads.ts";
 import { ago } from "../rules/time-ago.ts";
 import type { Child, ViewModule, ViewTools } from "../views.ts";
 import { DrawnOnChange, RowDrawnOnChange } from "./drawn-on-change.ts";
-import { GroupHeader } from "./group-header.tsx";
+import { GroupLabel } from "./grouped-list.tsx";
 import { Icon, SignBeside } from "./marks.tsx";
 import { ModuleElement } from "./module-element.tsx";
 import {
@@ -270,9 +270,10 @@ function GroupRow({
   useTrackedRow(ref, place.entry.key);
   return (
     <li ref={ref} id={id} class={options.past ? "group-row past" : "group-row"}>
-      <GroupHeader
+      <GroupLabel
+        id={id + "/label"}
         label={label}
-        count={count}
+        number={count}
         fold={{
           id: id + "/fold",
           open: options.open,

@@ -5,17 +5,10 @@ type Part = string | readonly [path: string, className: string];
 
 /* On a 16 by 16 grid. */
 const DRAWINGS = {
-  /* The marks of the states, by the shape SessionState.shown() names. */
-  dash: ["M3.5 8h9"],
+  /* The marks of states. */
   minus: ["M2.5 8a5.5 5.5 0 1 0 11 0a5.5 5.5 0 1 0-11 0z", "M5.5 8h5"],
   dotted: [["M2.5 8a5.5 5.5 0 1 0 11 0a5.5 5.5 0 1 0-11 0z", "dotted"]],
-  diamond: [["M8 1.5L14.5 8 8 14.5 1.5 8z", "solid"]],
-  half: [
-    "M2.5 8a5.5 5.5 0 1 0 11 0a5.5 5.5 0 1 0-11 0z",
-    ["M8 2.5a5.5 5.5 0 0 0 0 11z", "solid"],
-  ],
   disc: [["M3 8a5 5 0 1 0 10 0a5 5 0 1 0-10 0z", "solid"]],
-  count: ["M2.5 2.5h11v11h-11z"],
   check: ["M2.5 8.5l3.5 3.5 7.5-8"],
   cross: ["M3.5 3.5l9 9M12.5 3.5l-9 9"],
   chevron: ["M5 2.5L11 8l-6 5.5"],

@@ -10,7 +10,7 @@ import type {
   RailSession,
   SessionsRailSnapshot,
 } from "../rules/sessions-rail.ts";
-import { Icon } from "./marks.tsx";
+import { Icon, Mark } from "./marks.tsx";
 import { SettingsButton } from "./settings-button.tsx";
 import { StartButton } from "./start-button.tsx";
 
@@ -142,9 +142,7 @@ function RailButton({ session, buttonRef }: RailButtonProps) {
       title={title + "\n" + state}
       onClick={() => openFromList(id)}
     >
-      <span class={"grouped-mark " + mark.tone}>
-        <Icon name={mark.drawing} />
-      </span>
+      <Mark mark={mark} />
     </button>
   );
 }

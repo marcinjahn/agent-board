@@ -38,7 +38,8 @@ export const SESSION_GROUPS: readonly { name: SessionGroup; label: string }[] =
 const WAITING: readonly StateName[] = ["waiting", "blocked", "error"];
 
 /* The states that the words of a count leave to be said. Of the others, waiting is what the count
-   says, ended is said by the group, and your turn and no state add nothing to what is counted. */
+   says, ended is said by the group, and your turn and no state add nothing to a count with
+   something that needs the user. */
 const SAID_BESIDE_COUNT: readonly StateName[] = [
   "blocked",
   "error",
@@ -48,6 +49,9 @@ const SAID_BESIDE_COUNT: readonly StateName[] = [
   "ending",
   "finished",
 ];
+
+/* Reports ask nothing of the user, so a row that counts only them says these states as well. */
+const SAID_BESIDE_REPORTS: readonly StateName[] = ["your_turn", "none"];
 
 /* The states that go on since the session was last heard of. */
 const DATED_BY_UPDATE: readonly StateName[] = [
@@ -70,12 +74,10 @@ function wordsOf(facts: RowFacts): Pick<SessionRow, "words" | "stateAfter"> {
   if (facts.trouble) return { words: facts.trouble.text, stateAfter: "" };
   const waiting = waitingWords(facts);
   if (!waiting) return { words: stateWords(facts), stateAfter: "" };
-  return {
-    words: waiting,
-    stateAfter: SAID_BESIDE_COUNT.includes(facts.state)
-      ? stateWords(facts)
-      : "",
-  };
+  const said =
+    SAID_BESIDE_COUNT.includes(facts.state) ||
+    (facts.count === facts.toRead && SAID_BESIDE_REPORTS.includes(facts.state));
+  return { words: waiting, stateAfter: said ? stateWords(facts) : "" };
 }
 
 export function sessionRow(facts: RowFacts): SessionRow {

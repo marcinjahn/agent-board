@@ -38,7 +38,7 @@ const PR_STATE: Partial<Record<string, Words>> = {
 const CHECKS: Partial<Record<string, Words>> = {
   passing: ["ok", "Checks passing"],
   failing: ["bad", "Checks failing"],
-  running: ["warn", "Checks running"],
+  running: ["accent", "Checks running"],
 };
 
 export function pullStateWords(prState: unknown): Words {

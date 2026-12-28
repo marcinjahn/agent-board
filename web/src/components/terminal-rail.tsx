@@ -3,8 +3,7 @@
 import { createRef } from "preact";
 
 import { CONTROL_MARKS } from "../control-view.ts";
-import { markClass } from "../marks.ts";
-import { Icon } from "./marks.tsx";
+import { Icon, Mark } from "./marks.tsx";
 
 const openButton = createRef<HTMLButtonElement>();
 
@@ -34,15 +33,7 @@ export function TerminalRail({
         <Icon name="terminal-open" />
       </button>
       {/* A closed Control view has no connection. */}
-      <span
-        class={markClass(CONTROL_MARKS.none)}
-        id="rail-mark"
-        role="img"
-        aria-label="Not connected"
-        title="Not connected"
-      >
-        <Icon name={CONTROL_MARKS.none.shape} />
-      </span>
+      <Mark id="rail-mark" mark={CONTROL_MARKS.none} label="Not connected" />
     </section>
   );
 }

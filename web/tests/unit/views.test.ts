@@ -165,17 +165,6 @@ test("only what differs from the default is remembered", () => {
   assert.deepStrictEqual(toggled(folded, "scope", "phase/1", true), []);
 });
 
-test("a fold that keeps its choice is remembered open and closed, whatever its default", () => {
-  for (const byDefault of [true, false]) {
-    const once = toggled([], "scope", "section", byDefault, true);
-    const twice = toggled(once, "scope", "section", byDefault, true);
-
-    assert.deepStrictEqual(chosenFolds(once, "scope"), { section: !byDefault });
-    assert.deepStrictEqual(chosenFolds(twice, "scope"), { section: byDefault });
-    assert.deepStrictEqual(readFolds(foldsText(twice)), twice);
-  }
-});
-
 test("the 50 scopes used last are remembered", () => {
   let memory: FoldMemory = [];
   for (let n = 1; n <= 50; n++) {

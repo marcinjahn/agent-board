@@ -1,5 +1,5 @@
-/* The classes and words of the state marks, the counts and the notices. An attribute that is
-   undefined is left out. */
+/* The classes and words of the counts, the trouble signs, the places and the notices. An attribute
+   that is undefined is left out. */
 
 import type { DrawingName } from "./drawings.ts";
 import type { Place } from "./rules/places.ts";
@@ -10,25 +10,6 @@ import type {
 } from "./rules/session-state.ts";
 
 export type SignTone = Trouble["tone"];
-
-export function markClass(shown: { shape: string; tone: string }): string {
-  return "mark mark-" + shown.shape + " " + shown.tone;
-}
-
-/* The mark of a state, as SessionState.shown() gives it. `worded` says that words beside it say
-   the state, so a screen reader is not to hear the mark as well. */
-export function markAttributes(
-  shown: Pick<ShownState, "shape" | "tone" | "label">,
-  worded?: boolean,
-) {
-  return {
-    class: markClass(shown),
-    role: worded ? undefined : ("img" as const),
-    title: shown.label,
-    "aria-label": worded ? undefined : shown.label,
-    "aria-hidden": worded ? ("true" as const) : undefined,
-  };
-}
 
 const NEEDS_YOU = "Needs you";
 const TO_READ = "To read";
@@ -48,31 +29,13 @@ export function toReadWords(count: number): string {
   return count > 0 ? count + " to read" : "";
 }
 
-/* What stands beside a count: `lead` says what kind of thing waits, or the state itself where it is
-   that, and `toRead` how many of them are reports, "" where `lead` says all. */
-export function countWords(counted: Counted): { lead: string; toRead: string } {
+/* What kind of thing waits, or the state itself where it is that, and how many of them are reports
+   where not all are. */
+function countTitle(counted: Counted): string {
   const { count, toRead } = counted;
   const mixed = count > toRead;
-  return {
-    lead: waitingLabel(counted) || (mixed ? NEEDS_YOU : TO_READ),
-    toRead: mixed ? toReadWords(toRead) : "",
-  };
-}
-
-/* The reports among a count, as they follow other words; "" for none. */
-export function toReadAfter(toRead: string): string {
-  return toRead && SEPARATOR + toRead;
-}
-
-/* The widest words that keep the place of the band beside a state, without and with the reports. */
-export const WIDEST_BAND_WORDS = {
-  narrow: NEEDS_YOU,
-  wide: NEEDS_YOU + toReadAfter("00 to read"),
-};
-
-function countTitle(counted: Counted): string {
-  const { lead, toRead } = countWords(counted);
-  return lead + toReadAfter(toRead);
+  const lead = waitingLabel(counted) || (mixed ? NEEDS_YOU : TO_READ);
+  return mixed && toRead > 0 ? lead + SEPARATOR + toReadWords(toRead) : lead;
 }
 
 /* How much needs the user and how much is to read, each only where there is any; "" for none. */

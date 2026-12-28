@@ -6,7 +6,7 @@ import type { ComponentChildren } from "preact";
 import type { Fact, StepSheet } from "../rules/initiative-step.ts";
 import { stepMark } from "../rules/row-marks.ts";
 import { ago } from "../rules/time-ago.ts";
-import { Mark } from "./grouped-list.tsx";
+import { Mark } from "./marks.tsx";
 import {
   FreeParagraph,
   OutsideLink,

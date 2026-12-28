@@ -612,8 +612,10 @@ function readPart(
 ): ItemsPart[] {
   if (part.part === "notice")
     return notice ? [{ kind: "notice", key: notice.key, notice }] : [];
-  if (part.part === "view")
-    return [{ kind: "view", key: part.view.key, view: part.view }];
+  if (part.part === "view") {
+    const drawn = part.view;
+    return [{ kind: "view", key: drawn.key, view: drawn }];
+  }
   if (part.part === "group") {
     const entryOf = (member: Member<Item, MirroredEntry>) =>
       "item" in member ? readEntry(session, member.item) : member.dialog;

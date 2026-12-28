@@ -38,7 +38,7 @@ const RUNS = 5;
 const SETTLE_MS = 700;
 /* In milliseconds, higher for the presses that draw more rows. A switch to another place, to the
    sessions list or to a session has none. */
-const LIMITS = { tick: 70, section: 80, phase: 70, group: 130 };
+const LIMITS = { tick: 70, phase: 70, group: 130 };
 
 /* ---------- the made-up sessions ---------- */
 
@@ -224,35 +224,28 @@ async function timeOpenings(tab, button) {
 async function timePresses(tab, address) {
   const results = {};
   const plan = tab.locator('[data-view="initiative"]');
-  const section = plan.locator(".view-fold");
-  const group = plan.locator("button.group-head");
+  const group = plan.locator("#initiative-completed-toggle");
 
-  // Each tick is of another action, as a ticked one waits for the session to take it.
+  // Each tick is of another action, as a ticked one waits for the session to take it. It is pressed
+  // in the action's sheet, which closes with it.
   results.tick = [];
-  for (let number = 1; number <= RUNS; number += 1)
+  for (let number = 1; number <= RUNS; number += 1) {
+    await tab.locator(`#it-action-${number}`).tap();
     results.tick.push(
       await timePress(
         tab,
         tab.locator(`#chk-action-${number}`),
-        `#it-action-${number}.handed`,
+        `body:not(:has(#chk-action-${number}))`,
       ),
     );
+  }
 
-  // The section starts unfolded, and is folded once the plan is there, so that opening it is timed.
   await tab.goto(`${address}#${MEASURED}/initiative`);
   await group.waitFor();
-  await section.tap();
-  await tab.waitForTimeout(SETTLE_MS);
-  results.section = await timeOpenings(tab, section);
-
-  await section.tap();
-  await tab.waitForTimeout(SETTLE_MS);
   results.phase = await timeOpenings(
     tab,
     plan
-      .locator(
-        'li:not(.nested, .group-row) > button.fold[aria-expanded="false"]',
-      )
+      .locator('li:not(.nested) > button.grouped-unfold[aria-expanded="false"]')
       .first(),
   );
   results.group = await timeOpenings(tab, group);
@@ -314,7 +307,7 @@ async function measure(browser, address) {
       rate: CPU_SLOWDOWN,
     });
     await tab.goto(`${address}#${MEASURED}`);
-    await tab.locator("#chk-action-1").waitFor();
+    await tab.locator("#it-action-1").waitFor();
     const results = await timePresses(tab, address);
     if (errors.length) throw new Error(`the page failed: ${errors.join("; ")}`);
     return results;

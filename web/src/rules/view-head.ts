@@ -1,8 +1,8 @@
-/* What stands where in the header of a section. */
+/* What stands where in the head of a custom view. */
 
 import type { Progress } from "../views.ts";
 
-export type SectionFacts = {
+export type HeadFacts = {
   title: string;
   /** What kind of thing the title names. */
   kind: string | null;
@@ -10,7 +10,7 @@ export type SectionFacts = {
   progress: Progress | null;
 };
 
-export type HeaderParts = {
+export type HeadParts = {
   title: string;
   /** The single number beside the title. */
   number: number | null;
@@ -27,7 +27,12 @@ export type Summary = {
 
 /* A kind is the title, and what it is the kind of is named in the summary. A count in words belongs
    to the summary as well: no number is read out of it. */
-export function headerParts({ title, kind, count, progress }: SectionFacts): HeaderParts {
+export function headParts({
+  title,
+  kind,
+  count,
+  progress,
+}: HeadFacts): HeadParts {
   const summary: Summary = {
     name: kind ? title : null,
     text: typeof count === "string" && count ? count : null,
@@ -36,6 +41,8 @@ export function headerParts({ title, kind, count, progress }: SectionFacts): Hea
   return {
     title: kind || title,
     number: typeof count === "number" ? count : null,
-    summary: Object.values(summary).every((part) => part === null) ? null : summary,
+    summary: Object.values(summary).every((part) => part === null)
+      ? null
+      : summary,
   };
 }

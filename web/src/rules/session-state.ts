@@ -2,7 +2,6 @@
    server derives (`derivedState` and `derivedNow` of a session in `GET /api/board`), the work it
    finished (`finishedAt` and `finishedNote`), its start and end, and what went wrong with it. */
 
-import type { DrawingName } from "../drawings.ts";
 import type { Session } from "../payloads.ts";
 import type { Delivery } from "./item-rules.ts";
 
@@ -30,9 +29,6 @@ export type StateName =
 type Look = {
   label: string;
   headerText?: string;
-  tone: "neutral" | "bad" | "warn" | "ok" | "turn";
-  /** The mark, or empty for none. */
-  shape: DrawingName | "";
 };
 
 type ShownDelivery = Pick<Delivery, "trouble" | "tone" | "text">;
@@ -66,35 +62,20 @@ var DERIVED_STATES: unknown[] = ["working", "blocked", "your_turn"];
 
 /* What is shown of each state. `headerText` is there only where it is not the label. */
 var STATES: Record<StateName, Look> = {
-  ended: {
-    label: "Ended",
-    headerText: "Session ended",
-    tone: "neutral",
-    shape: "dash",
-  },
-  ending: { label: "Ending…", tone: "neutral", shape: "minus" },
-  starting: { label: "Starting", tone: "neutral", shape: "dotted" },
-  blocked: {
-    label: "Blocked in the terminal",
-    tone: "bad",
-    shape: "diamond",
-  },
-  quiet: {
-    label: "Working, no word for " + QUIET_AFTER_MIN + " min",
-    tone: "warn",
-    shape: "half",
-  },
-  working: { label: "Claude is working", tone: "ok", shape: "disc" },
-  waiting: { label: "Waiting for you", tone: "warn", shape: "count" },
-  finished: { label: "Finished", tone: "ok", shape: "check" },
+  ended: { label: "Ended", headerText: "Session ended" },
+  ending: { label: "Ending…" },
+  starting: { label: "Starting" },
+  blocked: { label: "Blocked in the terminal" },
+  quiet: { label: "Working, no word for " + QUIET_AFTER_MIN + " min" },
+  working: { label: "Claude is working" },
+  waiting: { label: "Waiting for you" },
+  finished: { label: "Finished" },
   error: {
     label: "Stopped on an error",
     headerText: "Your turn: the last turn stopped on an error",
-    tone: "bad",
-    shape: "cross",
   },
-  your_turn: { label: "Your turn", tone: "turn", shape: "chevron" },
-  none: { label: "", headerText: "Idle", tone: "neutral", shape: "" },
+  your_turn: { label: "Your turn" },
+  none: { label: "", headerText: "Idle" },
 };
 
 function object(value: unknown): Fields {
@@ -207,9 +188,9 @@ function sinceOf(session: StoredSession, state: StateName): string {
    `count`: the number shown, which has the mirrored items and the reports to read too, and
    `toRead`: those reports alone; neither decides the state. `deliveries`: what ItemRules says of
    the deliveries of its items, without the nulls. `now`: the time in milliseconds.
-   The answer is `{state, label, headerText, tone, shape, count, toRead, trouble, since, now}`:
+   The answer is `{state, label, headerText, count, toRead, trouble, since, now}`:
    `state` is a name in STATES; `label` is its text on a tab and `headerText` the one in the
-   header; `shape` is the mark drawn for it; `trouble` is `{text, tone}` or null; `since` is when
+   header; `trouble` is `{text, tone}` or null; `since` is when
    the derived state began, or empty; `now` is the "now" line: while Claude is working what it
    does, else the outcome of finished work, empty when there is none. It may come from the
    session's tool calls, so it is inserted as text, never as HTML. */
@@ -221,8 +202,6 @@ function shown(session: unknown, facts: StateFacts): ShownState {
     state: state,
     label: look.label,
     headerText: look.headerText || look.label,
-    tone: look.tone,
-    shape: look.shape,
     count: facts.count,
     toRead: facts.toRead,
     trouble: troubleOf(known, facts),

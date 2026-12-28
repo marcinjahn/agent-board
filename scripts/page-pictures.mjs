@@ -567,17 +567,20 @@ const TERMINAL = {
    answer, and `silent` those that never do. The step `lose` cuts the page off the board.
    `stored` is what the browser has stored before the page loads, and `permission` what it says of
    notifications. */
+/* The bar names the session where it stands, the header elsewhere. */
+const SESSION_SHOWN = "#bar-name:visible, #session h1:visible";
+
 const TO_THE_LIST = { click: "#sessions-back", in: ["phone"] };
 /* A desk too narrow for three panes starts with the sessions as a rail. */
 const OPEN_THE_SESSIONS = { click: "#sessions-open", ifShown: true };
 
 const SCENES = [
-  { name: "waiting", board: "main", hash: "loans", ready: "#session h1" },
+  { name: "waiting", board: "main", hash: "loans", ready: SESSION_SHOWN },
   {
     name: "waiting-finished",
     board: "main",
     hash: "loans",
-    ready: "#session h1",
+    ready: SESSION_SHOWN,
     steps: [{ openFinished: true }],
     atEnd: true,
   },
@@ -585,14 +588,14 @@ const SCENES = [
     name: "search",
     board: "main",
     hash: "loans",
-    ready: "#session h1",
+    ready: SESSION_SHOWN,
     steps: [{ fill: "#q", text: "shelf" }],
   },
   {
     name: "archive-confirm",
     board: "main",
     hash: "loans",
-    ready: "#session h1",
+    ready: SESSION_SHOWN,
     steps: [{ click: "#archive" }],
     atEnd: true,
   },
@@ -600,28 +603,28 @@ const SCENES = [
     name: "initiative",
     board: "main",
     hash: "catalogue",
-    ready: "#session h1",
+    ready: SESSION_SHOWN,
     steps: [{ click: "#place-initiative" }],
   },
   {
     name: "initiative-open",
     board: "main",
     hash: "catalogue/initiative",
-    ready: "#session h1",
+    ready: SESSION_SHOWN,
     steps: [{ unfold: true }],
   },
   {
     name: "deployments",
     board: "main",
     hash: "releases",
-    ready: "#session h1",
+    ready: SESSION_SHOWN,
   },
-  { name: "your-turn", board: "main", hash: "reminders", ready: "#session h1" },
+  { name: "your-turn", board: "main", hash: "reminders", ready: SESSION_SHOWN },
   {
     name: "working-waiting",
     board: "working",
     hash: "loans",
-    ready: "#session h1",
+    ready: SESSION_SHOWN,
   },
   {
     name: "start-notice",
@@ -630,8 +633,8 @@ const SCENES = [
     ready: ".window-notice",
     added: { sessions: { newsletter: START_NOTICE } },
   },
-  { name: "ended", board: "main", hash: "inventory", ready: "#session h1" },
-  { name: "empty", board: "main", hash: "newsletter", ready: "#session h1" },
+  { name: "ended", board: "main", hash: "inventory", ready: SESSION_SHOWN },
+  { name: "empty", board: "main", hash: "newsletter", ready: SESSION_SHOWN },
   {
     name: "unreadable",
     board: "main",
@@ -642,10 +645,10 @@ const SCENES = [
     name: "dialogs",
     board: "main",
     hash: "loans",
-    ready: "#session h1",
+    ready: SESSION_SHOWN,
     added: { sessions: { loans: DIALOGS } },
   },
-  { name: "busy", board: "busy", hash: "everything", ready: "#session h1" },
+  { name: "busy", board: "busy", hash: "everything", ready: SESSION_SHOWN },
   {
     name: "starting",
     board: "main",
@@ -658,7 +661,7 @@ const SCENES = [
     name: "start-form",
     board: "main",
     hash: "loans",
-    ready: "#session h1",
+    ready: SESSION_SHOWN,
     answers: START_ANSWERS,
     steps: [TO_THE_LIST, { click: "#start-open" }],
     window: true,
@@ -667,7 +670,7 @@ const SCENES = [
     name: "start-browse",
     board: "main",
     hash: "loans",
-    ready: "#session h1",
+    ready: SESSION_SHOWN,
     answers: START_ANSWERS,
     steps: [
       TO_THE_LIST,
@@ -680,7 +683,7 @@ const SCENES = [
     name: "start-failed",
     board: "main",
     hash: "loans",
-    ready: "#session h1",
+    ready: SESSION_SHOWN,
     answers: START_ANSWERS,
     steps: [
       TO_THE_LIST,
@@ -694,7 +697,7 @@ const SCENES = [
     name: "settings",
     board: "main",
     hash: "loans",
-    ready: "#session h1",
+    ready: SESSION_SHOWN,
     answers: ADDRESS_ANSWERS,
     permission: "default",
     steps: [TO_THE_LIST, { click: "#settings-open" }],
@@ -704,7 +707,7 @@ const SCENES = [
     name: "settings-switched-on",
     board: "main",
     hash: "loans",
-    ready: "#session h1",
+    ready: SESSION_SHOWN,
     answers: { ...ADDRESS_ANSWERS, ...NO_PUSH_ANSWERS },
     permission: "granted",
     // Reports are on where nothing is stored for them, which leaves one switch off.
@@ -716,7 +719,7 @@ const SCENES = [
     name: "session-groups",
     board: "groups",
     hash: "asking",
-    ready: "#session h1",
+    ready: SESSION_SHOWN,
     steps: [
       TO_THE_LIST,
       OPEN_THE_SESSIONS,
@@ -729,7 +732,7 @@ const SCENES = [
     name: "phone-panel",
     board: "main",
     hash: "loans",
-    ready: "#session h1",
+    ready: SESSION_SHOWN,
     answers: ADDRESS_ANSWERS,
     // A phone has nothing to scan the code with.
     arrangements: ["desk"],
@@ -749,10 +752,10 @@ const SCENES = [
     name: "server-lost",
     board: "main",
     hash: "loans",
-    ready: "#session h1",
+    ready: SESSION_SHOWN,
     steps: [{ lose: true }],
   },
-  { name: "many", board: "many", hash: "desk-01", ready: "#session h1" },
+  { name: "many", board: "many", hash: "desk-01", ready: SESSION_SHOWN },
   {
     name: "control",
     board: "main",
@@ -764,7 +767,7 @@ const SCENES = [
     name: "sessions",
     board: "main",
     hash: "loans",
-    ready: "#session h1",
+    ready: SESSION_SHOWN,
     // Only a phone keeps the sessions on a page of their own.
     steps: [TO_THE_LIST, OPEN_THE_SESSIONS, { show: "#tabs" }],
     window: true,
@@ -773,7 +776,7 @@ const SCENES = [
     name: "menu",
     board: "main",
     hash: "loans",
-    ready: "#session h1",
+    ready: SESSION_SHOWN,
     steps: [{ click: "#control-menu" }],
     window: true,
   },
@@ -789,7 +792,7 @@ const SCENES = [
     name: "shortcuts",
     board: "main",
     hash: "loans",
-    ready: "#session h1",
+    ready: SESSION_SHOWN,
     // A phone has no keyboard to list the keys of.
     arrangements: ["desk"],
     steps: [{ press: "?" }, { show: "#shortcuts" }],
@@ -799,7 +802,7 @@ const SCENES = [
     name: "terminal-closed",
     board: "main",
     hash: "loans",
-    ready: "#session h1",
+    ready: SESSION_SHOWN,
     // Only a desk has the terminal beside the Overview.
     arrangements: ["desk"],
     steps: [{ click: "#terminal-close" }],
@@ -808,7 +811,7 @@ const SCENES = [
     name: "sessions-rail",
     board: "main",
     hash: "loans",
-    ready: "#session h1",
+    ready: SESSION_SHOWN,
     stored: { "agent-board.sessions-pane": "closed" },
     // Only a desk has panes to close.
     arrangements: ["desk"],
@@ -817,7 +820,7 @@ const SCENES = [
     name: "both-rails",
     board: "main",
     hash: "loans",
-    ready: "#session h1",
+    ready: SESSION_SHOWN,
     stored: {
       "agent-board.sessions-pane": "closed",
       "agent-board.terminal": "closed",
@@ -828,7 +831,7 @@ const SCENES = [
     name: "no-terminal",
     board: "main",
     hash: "loans",
-    ready: "#session h1",
+    ready: SESSION_SHOWN,
     added: { sessions: { loans: { controllable: false } } },
     // A phone leaves the Control view out without a word.
     arrangements: ["desk"],
@@ -974,7 +977,7 @@ async function takePicture(browser, job) {
           .all())
           await summary.click();
       } else if (step.unfold) {
-        const folds = "#app button:is(.view-fold, .fold, .group-head)";
+        const folds = "#app button:is(.fold, .grouped-unfold, .grouped-label)";
         const folded = tab.locator(`${folds}[aria-expanded="false"]:visible`);
         await find(`${folds}:visible`);
         // Unfolding one row can bring further folded rows, some only after the server's answer.

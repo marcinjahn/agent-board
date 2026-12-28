@@ -40,9 +40,7 @@ export function rowsInSight(): HTMLElement[] {
 function cursorRowOf(element: Element): HTMLElement | null {
   return (
     rowOf(element) ??
-    element
-      .closest(".grouped-item")
-      ?.querySelector<HTMLElement>("[data-step]") ??
+    element.parentElement?.querySelector<HTMLElement>(":scope > [data-step]") ??
     null
   );
 }

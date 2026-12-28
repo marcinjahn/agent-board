@@ -1,15 +1,25 @@
 import assert from "node:assert";
 import { describe, test } from "vitest";
 
-import { headerParts } from "../../src/rules/section-header.ts";
-import type { SectionFacts } from "../../src/rules/section-header.ts";
+import { headParts } from "../../src/rules/view-head.ts";
+import type { HeadFacts } from "../../src/rules/view-head.ts";
 
-const partsOf = (facts: Partial<SectionFacts>) =>
-  headerParts({ title: "Harbour", kind: null, count: null, progress: null, ...facts });
+const partsOf = (facts: Partial<HeadFacts>) =>
+  headParts({
+    title: "Harbour",
+    kind: null,
+    count: null,
+    progress: null,
+    ...facts,
+  });
 
 test("a kind is the title, and the name, the count in words and the progress are the summary", () => {
   assert.deepStrictEqual(
-    partsOf({ kind: "Voyage", count: "3 of 4 legs done", progress: { done: 3, total: 4 } }),
+    partsOf({
+      kind: "Voyage",
+      count: "3 of 4 legs done",
+      progress: { done: 3, total: 4 },
+    }),
     {
       title: "Voyage",
       number: null,
@@ -19,7 +29,11 @@ test("a kind is the title, and the name, the count in words and the progress are
 });
 
 test("a number stands beside the title, with a kind as well", () => {
-  assert.deepStrictEqual(partsOf({ count: 7 }), { title: "Harbour", number: 7, summary: null });
+  assert.deepStrictEqual(partsOf({ count: 7 }), {
+    title: "Harbour",
+    number: 7,
+    summary: null,
+  });
   assert.deepStrictEqual(partsOf({ kind: "Voyage", count: 7 }), {
     title: "Voyage",
     number: 7,
@@ -27,7 +41,7 @@ test("a number stands beside the title, with a kind as well", () => {
   });
 });
 
-test("a count in words is the summary of a section without a kind", () => {
+test("a count in words is the summary of a view without a kind", () => {
   assert.deepStrictEqual(partsOf({ count: "2 of 5 loaded" }), {
     title: "Harbour",
     number: null,
@@ -37,19 +51,29 @@ test("a count in words is the summary of a section without a kind", () => {
 
 test("0 is a number, and no count is none", () => {
   assert.strictEqual(partsOf({ count: 0 }).number, 0);
-  assert.deepStrictEqual(partsOf({}), { title: "Harbour", number: null, summary: null });
+  assert.deepStrictEqual(partsOf({}), {
+    title: "Harbour",
+    number: null,
+    summary: null,
+  });
 });
 
 describe("the share of the progress", () => {
   test("is there without a count", () => {
-    assert.deepStrictEqual(partsOf({ progress: { done: 0, total: 4 } }).summary, {
-      name: null,
-      text: null,
-      share: 0,
-    });
+    assert.deepStrictEqual(
+      partsOf({ progress: { done: 0, total: 4 } }).summary,
+      {
+        name: null,
+        text: null,
+        share: 0,
+      },
+    );
   });
 
   test("is never more than the whole", () => {
-    assert.strictEqual(partsOf({ progress: { done: 5, total: 4 } }).summary?.share, 1);
+    assert.strictEqual(
+      partsOf({ progress: { done: 5, total: 4 } }).summary?.share,
+      1,
+    );
   });
 });

@@ -5,22 +5,22 @@
 import { createRef } from "preact";
 import type { ComponentChildren } from "preact";
 
-import * as Marks from "../marks.ts";
 import { barStands } from "../frame.ts";
+import type { RowMark } from "../rules/row-marks.ts";
 import { stateWords } from "../rules/session-state.ts";
-import type { ShownState } from "../rules/session-state.ts";
 import {
   currentSession,
   displayedTitle,
   isEnded,
   otherSessionsWaiting,
+  rowOfSession,
   sessionShown,
 } from "../sessions.ts";
 import type { ListedSession } from "../sessions.ts";
 import * as BoardStore from "../stores/board.ts";
 import * as LayoutStore from "../stores/layout.ts";
 import * as TerminalStore from "../stores/terminal.ts";
-import { Icon } from "./marks.tsx";
+import { Icon, Mark } from "./marks.tsx";
 
 /* What the bar says of the session on screen. */
 export type BarTitle = {
@@ -29,8 +29,8 @@ export type BarTitle = {
   label: string;
   /** What the terminal says while it is not connected, else "". */
   note: string;
-  /** Null where words alone say the state. */
-  mark: Pick<ShownState, "shape" | "tone"> | null;
+  /** Null where `note` stands in the state's place, or the state is not known. */
+  mark: RowMark | null;
   /** How many other sessions wait for the user. */
   others: number;
 };
@@ -52,11 +52,7 @@ export function readBarTitle(): BarTitle | null {
     name: displayedTitle(session),
     label: note || !shown ? "" : stateWords(shown),
     note,
-    /* The shape "count" is a count itself, which the bar does not have. */
-    mark:
-      !note && shown?.shape && shown.shape !== "count"
-        ? { shape: shown.shape, tone: shown.tone }
-        : null,
+    mark: !note && shown ? rowOfSession(session, shown).mark : null,
     others: otherSessionsWaiting(),
   };
 }
@@ -168,11 +164,7 @@ function TitleContent({
         {name}
       </span>
       <span class="bar-state" id="bar-state" hidden={!label && !note}>
-        {mark?.shape && (
-          <span id="bar-mark" aria-hidden="true" class={Marks.markClass(mark)}>
-            <Icon name={mark.shape} />
-          </span>
-        )}
+        {mark && <Mark id="bar-mark" mark={mark} />}
         {note ? (
           <span class="bar-note" id="bar-note">
             {note}

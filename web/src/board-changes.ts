@@ -8,7 +8,7 @@ import type { ItemRef } from "./item-place.ts";
 import { showNeedsYouCount } from "./needs-you.ts";
 import { closeOpenedRow, closeOpenedRowWith, openRow } from "./opened-row.ts";
 import { markOf, outlineOf } from "./overview-lists.ts";
-import type { OpenedEntry } from "./overview-lists.ts";
+import type { OpenedItem } from "./overview-lists.ts";
 import { drawRowValues, drawTogether, setNote } from "./page.tsx";
 import { keepPlace } from "./place.ts";
 import { redraw, redrawItem, requestRedraw } from "./redraw.ts";
@@ -189,10 +189,12 @@ function showGone(of: ItemRef, what: string, beside: boolean): void {
 }
 
 /* The item as its sheet shows it; null while it has none. */
-function openedOf(of: ItemRef): OpenedEntry | null {
+function openedOf(of: ItemRef): OpenedItem | null {
   const key = keyOf(of);
   const drawn = DrawingStore.lists.value?.opened;
-  return drawn?.key === key && OpenedStore.opened.value?.key === key
+  return drawn?.kind === "item" &&
+    drawn.key === key &&
+    OpenedStore.opened.value?.key === key
     ? drawn
     : null;
 }

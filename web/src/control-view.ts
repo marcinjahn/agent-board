@@ -4,7 +4,6 @@
 import { showFrame, terminalFrame } from "./components/terminal-frame.tsx";
 import type { ControlSnapshot } from "./components/control-view.tsx";
 import { focusCursor, rowsInSight } from "./cursor.ts";
-import type { DrawingName } from "./drawings.ts";
 import {
   dropPendingImages,
   fitImageStatus,
@@ -24,6 +23,7 @@ import {
   drawHandleValues,
 } from "./page.tsx";
 import type { ControlParts } from "./rules/page-layout.ts";
+import type { RowMark } from "./rules/row-marks.ts";
 import * as SessionFollow from "./rules/session-follow.ts";
 import { controlLive, controlState, whyNoTerminal } from "./sessions.ts";
 import type { ListedSession } from "./sessions.ts";
@@ -37,17 +37,15 @@ import type { OpenTerminal } from "./stores/terminal.ts";
 import { closeTerminal, openTerminal } from "./terminal.ts";
 import { rescaleTerminal } from "./terminal-room.ts";
 
-export type ControlMark = { shape: DrawingName; tone: string };
-
 /* The marks of what the Control bar says; `none` is for a session without a connection. */
 export const CONTROL_MARKS = {
-  connected: { shape: "disc", tone: "ok" },
-  connecting: { shape: "dotted", tone: "idle" },
-  reconnecting: { shape: "ring", tone: "warn" },
-  none: { shape: "dash", tone: "idle" },
-} as const satisfies Record<string, ControlMark>;
+  connected: { drawing: "disc", tone: "good" },
+  connecting: { drawing: "small-ring", tone: "idle" },
+  reconnecting: { drawing: "small-ring", tone: "idle" },
+  none: { drawing: "small-ring", tone: "faint" },
+} as const satisfies Record<string, RowMark>;
 
-export function showControlState(text: string, mark: ControlMark): void {
+export function showControlState(text: string, mark: RowMark): void {
   TerminalStore.stateLine.value = text;
   drawControl({ state: { text, mark } });
 }

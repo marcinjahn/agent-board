@@ -12,12 +12,12 @@ import {
   showControlState,
   showTerminalKeys,
 } from "./control-view.ts";
-import type { ControlMark } from "./control-view.ts";
 import { cssValue } from "./css-values.ts";
 import { closeImageLine, openImageLine } from "./image-line.ts";
 import { cutAdjustment, drawBar, drawControl } from "./page.tsx";
 import { redraw } from "./redraw.ts";
 import { isReport, PasteKey } from "./rules/image-attach.ts";
+import type { RowMark } from "./rules/row-marks.ts";
 import * as PageLayout from "./rules/page-layout.ts";
 import { TerminalQueue } from "./rules/terminal-queue.ts";
 import * as TerminalSize from "./rules/terminal-size.ts";
@@ -404,7 +404,7 @@ function connectedState(sid: string): TerminalState {
       };
 }
 
-function stateMark(open: OpenTerminal): ControlMark {
+function stateMark(open: OpenTerminal): RowMark {
   if (open.connected) return CONTROL_MARKS.connected;
   if (TerminalStore.terminalEnded.value === open.sid || startingOver(open.sid))
     return CONTROL_MARKS.none;

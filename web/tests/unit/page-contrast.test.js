@@ -21,11 +21,10 @@ const INKS = {
   accent: "a",
   "accent-ink": ".btn.primary",
   danger: ".btn.danger",
-  "past-ink": ".custom-view .list.track > li.past ~ li .step-number",
-  "past-link": ".custom-view .list.track > li.past ~ li .ref a",
-  "section-ink-quiet": ".view.finished > .view-head",
+  "past-ink":
+    ".custom-view .list.grouped-rows > li.past ~ li :is(.title, .hint:not(.warn, .bad))",
+  "past-link": ".custom-view .list.grouped-rows > li.past ~ li .ref a",
   "needs-ink": ".count",
-  "needs-count-ink": ".needs-band > .count",
   "needs-edge": ".sheet-kind.waits",
   "mark-idle": ".mark",
   "mark-good": ".chip.ok",
@@ -37,14 +36,21 @@ const INKS = {
 /* The marks that are an edge or a filled shape, each with a rule that draws it. */
 const SHAPES = {
   edge: ".field",
-  "figure-edge": ".number",
+  "figure-edge": ".meter",
   "needs-edge": ".grouped-mark.needs .edged",
   "ink-3": ".switch.drawn::before",
   "accent-ink": ".switch.drawn:checked::before",
 };
 
 /* The marks of a list's row whose ink is no ink of a text there. */
-const ROW_MARKS = ["needs-edge", "mark-good", "mark-warn", "mark-idle", "edge"];
+const ROW_MARKS = [
+  "needs-edge",
+  "accent",
+  "mark-good",
+  "mark-warn",
+  "mark-idle",
+  "edge",
+];
 
 const STATE_MARKS = [
   "mark-idle",
@@ -67,7 +73,6 @@ const GROUNDS = [
       "accent",
       "past-ink",
       "past-link",
-      "section-ink-quiet",
       "mark-warn",
       "mark-bad",
     ],
@@ -75,8 +80,8 @@ const GROUNDS = [
   },
   {
     token: "page-hover",
-    rule: ".view-head:hover",
-    text: ["ink", "ink-2", "section-ink-quiet"],
+    rule: '.rail-session:not([aria-current="true"]):hover',
+    text: ["ink", "ink-2"],
     marks: ROW_MARKS,
   },
   {
@@ -110,17 +115,8 @@ const GROUNDS = [
   },
   {
     token: "bg-selected",
-    rule: ".view-head:has(.view-fold:active)",
-    text: [
-      "ink",
-      "ink-2",
-      "ink-3",
-      "accent",
-      "danger",
-      "past-ink",
-      "section-ink-quiet",
-      "mark-bad",
-    ],
+    rule: ".picked",
+    text: ["ink", "ink-2", "ink-3", "accent", "danger", "past-ink", "mark-bad"],
     marks: ROW_MARKS,
   },
   {
@@ -157,7 +153,7 @@ const GROUNDS = [
   },
   {
     token: "figure-ground",
-    rule: ".number",
+    rule: ".meter",
     text: ["ink-2"],
     marks: ["figure-edge", "mark-good"],
   },
@@ -172,22 +168,12 @@ const GROUNDS = [
     rule: ".choice-track > label:has(input:checked)",
     text: ["ink"],
   },
-  {
-    token: "tint-neutral",
-    rule: ".state",
-    text: ["ink", "ink-2"],
-    marks: ["mark-idle"],
-  },
-  { token: "tint-ok", rule: ".state.ok", text: ["ink", "mark-good"] },
-  { token: "tint-warn", rule: ".state.warn", text: ["ink", "mark-warn"] },
-  { token: "tint-bad", rule: ".state.bad", text: ["ink", "mark-bad"] },
-  { token: "tint-turn", rule: ".state.turn", text: ["ink", "mark-turn"] },
+  { token: "tint-neutral", rule: ".chip", text: ["ink", "ink-2"] },
+  { token: "tint-ok", rule: ".chip.ok", text: ["mark-good"] },
+  { token: "tint-warn", rule: ".chip.warn", text: ["ink", "mark-warn"] },
+  { token: "tint-bad", rule: ".chip.bad", text: ["ink", "mark-bad"] },
+  { token: "tint-turn", rule: ".chip.merged, .chip.turn", text: ["mark-turn"] },
   { token: "needs", rule: ".count", text: ["needs-ink"] },
-  {
-    token: "needs-count",
-    rule: ".needs-band > .count",
-    text: ["needs-count-ink"],
-  },
   { token: "accent", rule: ".btn.primary", text: ["accent-ink"] },
   {
     token: "accent-hover",
@@ -206,12 +192,6 @@ const GROUNDS = [
     text: ["ink", "ink-2", "accent"],
   },
   { token: "well", over: "page", rule: ".start-output", text: ["ink-2"] },
-  {
-    token: "well",
-    over: "bg-head",
-    rule: ".nested .step-number",
-    text: ["ink-2"],
-  },
 ];
 
 /* What is filled and never written on. */
@@ -221,7 +201,6 @@ const WITHOUT_TEXT = {
   "ink-3": "the knob of a switch that is off",
   "accent-ink": "the knob of a switch that is on",
   "mark-good": "the amount of a bar",
-  "group-line": "the line beside a group's label",
   dim: "what covers the page under a sheet",
   "qr-bg": "the ground of a picture to scan",
   "term-bg": "the terminal, which has colours of its own",

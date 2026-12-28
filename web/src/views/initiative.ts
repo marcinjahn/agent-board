@@ -2,7 +2,7 @@
    rules are in `initiative-section.ts`; this is how they fill the place Initiative. */
 
 import { h } from "preact";
-import type { VNode } from "preact";
+import type { JSX, VNode } from "preact";
 
 import { StepRow } from "../components/step-row.tsx";
 import * as InitiativeSection from "../rules/initiative-section.ts";
@@ -64,7 +64,7 @@ function notesOf(line: Line, plan: Plan | null): Note[] {
   ].filter(Boolean) as Note[];
 }
 
-function draw(row: Row, tools: StepTools): VNode {
+function draw(row: Row, tools: StepTools): JSX.Element {
   if (row.kind === "loading")
     return tools.element("p", { class: "empty", text: row.text });
   if (row.kind === "current") return current(row, tools);

@@ -1,11 +1,12 @@
-/* The JSX forms of the icons, state marks, counts, notices and key hints. */
+/* The JSX forms of the icons, marks, counts, notices and key hints. */
 
 import type { ComponentChildren, HTMLAttributes } from "preact";
 
 import { ICON_ATTRIBUTES, pathsOf } from "../drawings.ts";
 import type { DrawingName } from "../drawings.ts";
 import * as Marks from "../marks.ts";
-import type { ShownState, Trouble } from "../rules/session-state.ts";
+import type { RowMark } from "../rules/row-marks.ts";
+import type { Trouble } from "../rules/session-state.ts";
 
 export function Icon({ name }: { name: DrawingName }) {
   return (
@@ -17,19 +18,28 @@ export function Icon({ name }: { name: DrawingName }) {
   );
 }
 
-/* Nothing for a state without a mark. `worded` as for markAttributes(). */
-export function StateMark({
-  shown,
-  worded,
+/* The mark of a session, a row or a connection. It is for the eye alone where words beside it say
+   what it means; `label` names it where none do. */
+export function Mark({
+  mark,
+  id,
+  label,
 }: {
-  shown: Pick<ShownState, "shape" | "tone" | "label">;
-  worded?: boolean;
+  mark: RowMark;
+  id?: string;
+  label?: string;
 }) {
-  if (!shown.shape) return null;
   return (
-    <i {...Marks.markAttributes(shown, worded)}>
-      <Icon name={shown.shape} />
-    </i>
+    <span
+      id={id}
+      class={"grouped-mark " + mark.tone + (mark.square ? " on-square" : "")}
+      role={label ? "img" : undefined}
+      title={label}
+      aria-label={label}
+      aria-hidden={label ? undefined : "true"}
+    >
+      <Icon key={mark.drawing} name={mark.drawing} />
+    </span>
   );
 }
 
@@ -43,31 +53,6 @@ export function Count({
 }) {
   return (
     <span {...Marks.countAttributes(counted, alone)}>{counted.count}</span>
-  );
-}
-
-/* A single number that asks nothing of the user. */
-export function NumberBox({ count }: { count: number }) {
-  return <span class="number">{count}</span>;
-}
-
-/* The count of what waits for the user, with `children` as its words. */
-export function NeedsBand({
-  counted,
-  children,
-}: {
-  counted: Marks.Counted;
-  children: ComponentChildren;
-}) {
-  return (
-    <span class="needs-band">
-      {counted.count > 0 && (
-        <>
-          <Count counted={counted} />{" "}
-        </>
-      )}
-      <span class="needs-words">{children}</span>
-    </span>
   );
 }
 

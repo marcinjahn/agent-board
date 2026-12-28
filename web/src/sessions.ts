@@ -95,6 +95,19 @@ export function tabbedSessions(): ListedSession[] {
 export type RowOfSession = SessionRow &
   SessionState.WaitingCount & { session: ListedSession };
 
+/* How `session`, of which `shown` is shown, stands in the sessions list. Its mark is the one the
+   session has wherever it is marked. */
+export function rowOfSession(
+  session: ListedSession,
+  shown: SessionState.ShownState,
+): SessionRow {
+  return sessionRow({
+    ...shown,
+    unreadable: !!session.unreadable,
+    updatedAt: typeof session.updatedAt === "string" ? session.updatedAt : "",
+  });
+}
+
 /* The rows of the sessions list from top to bottom, group by group. */
 export function sessionRows(): RowOfSession[] {
   const rows = tabbedSessions().map((session) => {
@@ -103,12 +116,7 @@ export function sessionRows(): RowOfSession[] {
       session,
       count: shown.count,
       toRead: shown.toRead,
-      ...sessionRow({
-        ...shown,
-        unreadable: !!session.unreadable,
-        updatedAt:
-          typeof session.updatedAt === "string" ? session.updatedAt : "",
-      }),
+      ...rowOfSession(session, shown),
     };
   });
   return SESSION_GROUPS.flatMap(({ name }) =>

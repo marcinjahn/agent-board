@@ -14,11 +14,6 @@
    what lies over the page, --shadow-key a control that can be pressed. --dim covers the page while
    what lies over it keeps the rest from being used.
 
-   Below a session's header there are three levels. A section (--section-*) begins with a heavy line
-   and its header on the page's ground, a group inside it (--group-*) with a smaller label, and the
-   rows are cards. --section-room lies between any two sections, and --section-room-open more at the
-   end of what an open one holds.
-
    --needs and --needs-ink are the fill and the text of what waits for the user, reports to read
    included, and nothing else is filled with that colour. --tint-* are the quiet fills of the other
    states. */
@@ -35,7 +30,6 @@
     --text-field: 15px;
     --text-title: 20px;
     --text-bar: 17px;
-    --text-section: 18px;
     --text-group: 13px;
     --text-row: 15px;
     --text-line: 13px;
@@ -90,23 +84,6 @@
     --space-10: 40px;
     --space-12: 48px;
     --pending-height: 60px;
-    --section-head: 48px;
-    --section-head-summary: 72px;
-    --section-leading: 24px;
-    --section-weight: 650;
-    --section-summary-leading: 20px;
-    --section-chevron: 12px;
-    --section-line: 3px;
-    --section-line-ink: var(--ink);
-    --section-line-ink-quiet: var(--edge);
-    --section-ink-quiet: var(--ink-2);
-    --section-room: 12px;
-    --section-room-open: 24px;
-    --group-head: 34px;
-    --group-weight: 600;
-    --group-room: 16px;
-    --group-line: #b9c0cb;
-    --past-edge: #c6cbd3;
     --past-ink: #4c515b;
     --past-link: #2343a0;
     --shadow-1:
@@ -142,8 +119,6 @@
     --focus: #2c52c2;
     --needs: #f4b740;
     --needs-ink: #2a1a00;
-    --needs-count: #2a1a00;
-    --needs-count-ink: #ffe6ad;
     --needs-edge: #8a5700;
     --mark-idle: #666b74;
     --mark-good: #177433;
@@ -208,8 +183,6 @@
       --edge: #7f8590;
       --figure-ground: #14171c;
       --figure-edge: #8d939e;
-      --group-line: #3d424b;
-      --past-edge: #33373f;
       --past-ink: #a6abb5;
       --past-link: var(--accent);
       --accent: #8aa9ff;
@@ -218,8 +191,6 @@
       --focus: #8aa9ff;
       --needs: #f0a020;
       --needs-ink: #1a1205;
-      --needs-count: #1a1205;
-      --needs-count-ink: #ffd88a;
       --needs-edge: #f0a020;
       --mark-idle: #959ba6;
       --mark-good: #4cc26a;
@@ -282,8 +253,6 @@
     --edge: #7f8590;
     --figure-ground: #14171c;
     --figure-edge: #8d939e;
-    --group-line: #3d424b;
-    --past-edge: #33373f;
     --past-ink: #a6abb5;
     --past-link: var(--accent);
     --accent: #8aa9ff;
@@ -292,8 +261,6 @@
     --focus: #8aa9ff;
     --needs: #f0a020;
     --needs-ink: #1a1205;
-    --needs-count: #1a1205;
-    --needs-count-ink: #ffd88a;
     --needs-edge: #f0a020;
     --mark-idle: #959ba6;
     --mark-good: #4cc26a;
@@ -345,7 +312,6 @@
   @media (pointer: coarse) {
     :root {
       --text-field: 16px;
-      --text-section: 19px;
       --text-row: 16px;
       --text-line: 14px;
       --text-opened: 20px;
@@ -362,9 +328,6 @@
       --text-setting: 16px;
       --switch-width: 51px;
       --switch-height: 31px;
-      --section-head: 64px;
-      --section-head-summary: 80px;
-      --group-head: 48px;
     }
   }
 

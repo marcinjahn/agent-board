@@ -5,12 +5,12 @@ import { useRef } from "preact/hooks";
 
 import { headRowKey } from "../overview-lists.ts";
 import type { FrameHead } from "../overview-lists.ts";
-import { headerParts } from "../rules/section-header.ts";
+import { headParts } from "../rules/view-head.ts";
+import type { Summary } from "../rules/view-head.ts";
 import type { ShownNote } from "../views.ts";
 import { GroupLabel, PlainRow } from "./grouped-list.tsx";
 import { SignBeside } from "./marks.tsx";
 import { Since } from "./row-parts.tsx";
-import { SummaryLine } from "./section-header.tsx";
 import { useTrackedRow } from "./tracked-row.ts";
 
 type FrameProps = {
@@ -33,7 +33,7 @@ export function ViewGroup({
   empty,
   children,
 }: FrameProps) {
-  const { title, number, summary } = headerParts(head);
+  const { title, number, summary } = headParts(head);
   const headRef = useRef<HTMLDivElement>(null);
   useTrackedRow(headRef, headRowKey(frameKey));
   return (
@@ -76,6 +76,29 @@ export function titleIdOf(frameKey: string): string {
 
 function foldIdOf(frameKey: string): string {
   return frameKey + "/fold";
+}
+
+/* The meter is for the eye alone: the text says it in words. */
+function SummaryLine({ name, text, share }: Summary) {
+  return (
+    <span class="view-summary">
+      {name !== null && (
+        <>
+          <span class="view-subject" title={name}>
+            {name}
+          </span>{" "}
+        </>
+      )}
+      {text !== null && <span class="view-progress">{text}</span>}
+      {share !== null && (
+        <span
+          class="meter"
+          aria-hidden="true"
+          style={{ "--share": share.toFixed(2) }}
+        />
+      )}
+    </span>
+  );
 }
 
 export function HeadNotes({ notes }: { notes: ShownNote[] }) {

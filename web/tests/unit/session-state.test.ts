@@ -103,57 +103,33 @@ const EXAMPLES: Record<StateName, [Fields, Partial<StateFacts>]> = {
   none: [{ id: "s" }, {}],
 };
 
-test("each state has its label, header text, tone and shape", () => {
+test("each state has its label and header text", () => {
   const stopped = "Your turn: the last turn stopped on an error";
   const quiet = "Working, no word for 30 min";
-  const cases: [StateName, string, string, string, string][] = [
-    ["ended", "Ended", "Session ended", "neutral", "dash"],
-    ["ending", "Ending…", "Ending…", "neutral", "minus"],
-    ["starting", "Starting", "Starting", "neutral", "dotted"],
-    [
-      "blocked",
-      "Blocked in the terminal",
-      "Blocked in the terminal",
-      "bad",
-      "diamond",
-    ],
-    ["quiet", quiet, quiet, "warn", "half"],
-    ["working", "Claude is working", "Claude is working", "ok", "disc"],
-    ["waiting", "Waiting for you", "Waiting for you", "warn", "count"],
-    ["finished", "Finished", "Finished", "ok", "check"],
-    ["error", "Stopped on an error", stopped, "bad", "cross"],
-    ["your_turn", "Your turn", "Your turn", "turn", "chevron"],
-    ["none", "", "Idle", "neutral", ""],
+  const cases: [StateName, string, string][] = [
+    ["ended", "Ended", "Session ended"],
+    ["ending", "Ending…", "Ending…"],
+    ["starting", "Starting", "Starting"],
+    ["blocked", "Blocked in the terminal", "Blocked in the terminal"],
+    ["quiet", quiet, quiet],
+    ["working", "Claude is working", "Claude is working"],
+    ["waiting", "Waiting for you", "Waiting for you"],
+    ["finished", "Finished", "Finished"],
+    ["error", "Stopped on an error", stopped],
+    ["your_turn", "Your turn", "Your turn"],
+    ["none", "", "Idle"],
   ];
   assert.deepStrictEqual(
     cases.map(([state]) => state),
     Object.keys(EXAMPLES),
   );
-  for (const [state, label, headerText, tone, shape] of cases) {
+  for (const [state, label, headerText] of cases) {
     const result = show(...EXAMPLES[state]);
     assert.deepStrictEqual(
-      [
-        result.state,
-        result.label,
-        result.headerText,
-        result.tone,
-        result.shape,
-      ],
-      [state, label, headerText, tone, shape],
+      [result.state, result.label, result.headerText],
+      [state, label, headerText],
     );
   }
-});
-
-test("every state but none has a label and a shape of its own", () => {
-  const results = Object.entries(EXAMPLES)
-    .filter(([state]) => state !== "none")
-    .map(([, example]) => show(...example));
-  for (const { state, label, shape } of results) {
-    assert.notStrictEqual(label, "", state);
-    assert.notStrictEqual(shape, "", state);
-  }
-  const shapes = new Set(results.map(({ shape }) => shape));
-  assert.strictEqual(shapes.size, results.length);
 });
 
 test("an ended session is ended whatever else holds", () => {

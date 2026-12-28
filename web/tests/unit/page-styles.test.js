@@ -38,12 +38,7 @@ const CORNER = new RegExp(
 );
 
 /* What is round whatever corners are chosen. */
-const ROUND = [
-  ".count:not(.needs-band > .count)",
-  ".number",
-  ".step-number",
-  ".grouped-box",
-];
+const ROUND = [".count", ".grouped-box"];
 
 /* Every declaration of a corner outside the tokens, with the selector of its rule. */
 function corners() {
