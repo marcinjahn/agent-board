@@ -1,0 +1,331 @@
+import assert from "node:assert";
+import { describe, test } from "vitest";
+
+import { readFragment, writeFragment } from "../../src/rules/fragment.ts";
+import type { Address } from "../../src/rules/fragment.ts";
+import {
+  decide,
+  entryState,
+  readEntry,
+  sightAt,
+} from "../../src/rules/page-history.ts";
+import type { Happening, Overlay } from "../../src/rules/page-history.ts";
+import type { Arrangement } from "../../src/rules/page-layout.ts";
+
+function address(fragment: string): Address {
+  const named = readFragment(fragment);
+  assert.ok(named);
+  return named;
+}
+
+type Kept = { fragment: string; state: unknown };
+
+/* A browser tab in which the page was opened at `fragment`, after an entry that is not the page's.
+   It does what the rule says, as the page has to. */
+class Tab {
+  arrangement: Arrangement;
+  entries: Kept[];
+  at = 0;
+  over: readonly Overlay[] = [];
+
+  constructor(arrangement: Arrangement, fragment = "") {
+    this.arrangement = arrangement;
+    this.entries = [{ fragment, state: null }];
+  }
+
+  get current(): Kept {
+    return this.entries[this.at];
+  }
+
+  /* What the entry says is in sight, as `<fragment> <overlays>`. */
+  seen(at = this.at): string {
+    const { fragment, state } = this.entries[at];
+    const sight = sightAt(fragment, state);
+    return [writeFragment(sight.address), ...sight.over].join(" ");
+  }
+
+  /* All that going back shows, from the current entry to the first. */
+  way(): string[] {
+    return this.entries
+      .slice(0, this.at + 1)
+      .map((_entry, at) => this.seen(at))
+      .reverse();
+  }
+
+  does(happening: Happening): this {
+    if (happening.what === "closed")
+      this.over = this.over.filter((over) => over !== happening.over);
+    const step = decide({
+      arrangement: this.arrangement,
+      entry: readEntry(this.current.state),
+      sight: { ...sightAt(this.current.fragment, null), over: this.over },
+      happening,
+    });
+    if (step.do === "nothing") return this;
+    if (step.do === "back") {
+      this.go(-step.by);
+      return step.then ? this.does(step.then) : this;
+    }
+    const kept = {
+      fragment: writeFragment(step.address),
+      state: structuredClone(entryState(step.entry)),
+    };
+    if (step.do === "push") this.entries.splice(++this.at, Infinity, kept);
+    else this.entries[this.at] = kept;
+    return this.arrive();
+  }
+
+  go(by: number): this {
+    this.at += by;
+    assert.ok(this.at >= 0, "the page went back past its first entry");
+    return this.arrive();
+  }
+
+  arrive(): this {
+    this.over = sightAt(this.current.fragment, this.current.state).over;
+    return this;
+  }
+
+  turn(arrangement: Arrangement): this {
+    this.arrangement = arrangement;
+    return this.does({ what: "arranged" });
+  }
+}
+
+const enter = (to: string): Happening => ({
+  what: "entered",
+  address: address(to),
+});
+const change = (to: string): Happening => ({
+  what: "switched",
+  address: address(to),
+});
+const correct = (to: string): Happening => ({
+  what: "corrected",
+  address: readFragment(to),
+});
+const start = (to: string): Happening => ({
+  what: "started",
+  address: address(to),
+});
+const open = (over: Overlay): Happening => ({ what: "opened", over });
+const close = (over: Overlay): Happening => ({ what: "closed", over });
+const LEFT: Happening = { what: "left" };
+
+const BESIDE: Arrangement[] = ["desk", "narrow"];
+
+test("a whole way on a phone makes no entry twice and ends outside the page", () => {
+  const tab = new Tab("phone");
+  tab.does(enter("a"));
+  assert.deepStrictEqual(tab.way(), ["a", ""]);
+  tab.does(open("sheet"));
+  assert.deepStrictEqual(tab.way(), ["a sheet", "a", ""]);
+  tab.go(-1);
+  tab.does(change("a/control"));
+  assert.deepStrictEqual(tab.way(), ["a/control", ""]);
+  tab.does(open("settings"));
+  assert.deepStrictEqual(tab.way(), ["a/control settings", "a/control", ""]);
+  tab.go(-1);
+  assert.strictEqual(tab.seen(), "a/control");
+  tab.go(-1);
+  assert.strictEqual(tab.seen(), "");
+  assert.strictEqual(tab.at, 0);
+});
+
+describe("with one pane in sight", () => {
+  test("another session or place takes the place of the open one", () => {
+    const tab = new Tab("phone").does(enter("a")).does(change("a/initiative"));
+    assert.deepStrictEqual(tab.does(change("b")).way(), ["b", ""]);
+  });
+
+  test("a tapped notice makes no entry, also from the list", () => {
+    const tab = new Tab("phone").does(change("a"));
+    assert.deepStrictEqual(tab.way(), ["a"]);
+    assert.deepStrictEqual(tab.does(LEFT).way(), [""]);
+  });
+
+  test("a tapped notice closes what lies over the page first", () => {
+    const tab = new Tab("phone").does(enter("a")).does(open("settings"));
+    assert.deepStrictEqual(tab.does(change("b")).way(), ["b", ""]);
+  });
+
+  test("the arrow goes back where the list lies below", () => {
+    const tab = new Tab("phone").does(enter("a")).does(LEFT);
+    assert.deepStrictEqual(tab.way(), [""]);
+    assert.strictEqual(tab.entries.length, 2);
+  });
+
+  test("the arrow turns an address that was opened directly into the list", () => {
+    const tab = new Tab("phone", "a/control").does(LEFT);
+    assert.deepStrictEqual(tab.way(), [""]);
+    assert.strictEqual(tab.entries.length, 1);
+  });
+
+  test("a session that is gone leads to the list, which is not there twice", () => {
+    const tab = new Tab("phone").does(enter("a")).does(correct(""));
+    assert.deepStrictEqual(tab.way(), [""]);
+  });
+
+  test("a started session takes the place of the form", () => {
+    const tab = new Tab("phone").does(open("form")).does(start("starting:x"));
+    assert.deepStrictEqual(tab.way(), ["starting:x", ""]);
+  });
+
+  test("a session started from a form without an entry lies above the list", () => {
+    const tab = new Tab("phone").does(start("starting:x"));
+    assert.deepStrictEqual(tab.way(), ["starting:x", ""]);
+  });
+});
+
+describe.each(BESIDE)("in %s", (arrangement) => {
+  test("a switch of the session makes no entry", () => {
+    const tab = new Tab(arrangement, "a").does(enter("b")).does(change("c"));
+    assert.deepStrictEqual(tab.way(), ["c"]);
+  });
+
+  test("going back closes what lies over the page", () => {
+    const tab = new Tab(arrangement, "a").does(open("settings"));
+    assert.deepStrictEqual(tab.way(), ["a settings", "a"]);
+  });
+
+  test("the entry of the form is taken back before the started session replaces the address", () => {
+    const happening = start("starting:x");
+    assert.deepStrictEqual(
+      decide({
+        arrangement,
+        entry: ["form"],
+        sight: { address: address("a"), over: ["form"] },
+        happening,
+      }),
+      {
+        do: "back",
+        by: 1,
+        then: { what: "entered", address: address("starting:x") },
+      },
+    );
+    const tab = new Tab(arrangement, "a").does(open("form")).does(happening);
+    assert.deepStrictEqual(tab.way(), ["starting:x"]);
+  });
+
+  test("an entry made for a session on a phone is taken back", () => {
+    const tab = new Tab("phone").does(enter("a")).turn(arrangement);
+    assert.deepStrictEqual(tab.way(), ["a"]);
+  });
+
+  test("what lies over the page outlasts a change of the arrangement", () => {
+    const tab = new Tab("phone").does(enter("a")).does(open("settings"));
+    tab.turn(arrangement);
+    assert.strictEqual(tab.seen(), "a settings");
+    tab.go(-1).turn(arrangement);
+    assert.deepStrictEqual(tab.way(), ["a"]);
+  });
+});
+
+test("a session that goes on under another id keeps its entry and what lies over it", () => {
+  const tab = new Tab("phone").does(enter("a")).does(open("settings"));
+  tab.does(correct("b"));
+  assert.strictEqual(tab.seen(), "b settings");
+  assert.strictEqual(tab.entries.length, 3);
+});
+
+test("what is open is not opened again", () => {
+  const tab = new Tab("phone").does(open("settings")).does(open("settings"));
+  assert.deepStrictEqual(tab.way(), [" settings", ""]);
+});
+
+test("what opens in the place of something closed takes over its entry", () => {
+  const tab = new Tab("phone", "a").does(open("sheet"));
+  tab.over = [];
+  assert.deepStrictEqual(tab.does(open("settings")).way(), ["a settings", "a"]);
+});
+
+test("closing takes back the entry only while it is the current one", () => {
+  const tab = new Tab("phone").does(enter("a")).does(open("settings"));
+  tab.does(open("sheet"));
+  assert.deepStrictEqual(
+    decide({
+      arrangement: "phone",
+      entry: readEntry(tab.current.state),
+      sight: { address: address("a"), over: ["sheet"] },
+      happening: close("settings"),
+    }),
+    { do: "nothing" },
+  );
+  assert.strictEqual(tab.does(close("sheet")).seen(), "a settings");
+  assert.strictEqual(tab.does(close("settings")).seen(), "a");
+});
+
+test("a form that returns after a failed start makes no entry, nor does closing it take one", () => {
+  const tab = new Tab("phone").does(open("form")).does(close("form"));
+  tab.does({ what: "formReturned" });
+  tab.over = ["form"];
+  assert.deepStrictEqual(tab.way(), [""]);
+  assert.deepStrictEqual(tab.does(close("form")).way(), [""]);
+});
+
+test("no way through the page shows the same thing twice or goes back past its start", () => {
+  const happenings: Happening[] = [
+    enter("a"),
+    change("b"),
+    change("b/control"),
+    correct(""),
+    open("settings"),
+    open("sheet"),
+    open("form"),
+    start("starting:x"),
+    LEFT,
+  ];
+  const steps: ((tab: Tab) => void)[] = [
+    ...happenings.map((happening) => (tab: Tab) => void tab.does(happening)),
+    (tab) => {
+      const top = tab.over.at(-1);
+      if (top) tab.does(close(top));
+    },
+    (tab) => {
+      if (tab.at) tab.go(-1);
+    },
+  ];
+  const walk = (path: number[]): void => {
+    for (const arrangement of ["phone", "desk"] as const) {
+      const tab = new Tab(arrangement);
+      for (const step of path) steps[step](tab);
+      const way = tab.way();
+      assert.deepStrictEqual(
+        way,
+        [...new Set(way)],
+        `${arrangement}: ${path.join()}`,
+      );
+    }
+    if (path.length < 4) steps.forEach((_step, next) => walk([...path, next]));
+  };
+  walk([]);
+});
+
+describe("what is in sight", () => {
+  test("follows from the address and the entry alone, and is the same when worked out again", () => {
+    const state = structuredClone(entryState(["session", "settings", "sheet"]));
+    const sight = sightAt("#a/control", state);
+    assert.deepStrictEqual(sight, {
+      address: address("a/control"),
+      over: ["settings", "sheet"],
+    });
+    assert.deepStrictEqual(sightAt("#a/control", state), sight);
+  });
+
+  test.each([
+    null,
+    "settings",
+    { entry: ["settings"] },
+    { page: "other", entry: ["settings"] },
+    { page: "agent-board", entry: "settings" },
+    { page: "agent-board", entry: ["unknown"] },
+    { page: "agent-board", entry: ["settings", "session"] },
+  ])("an entry the page did not make has nothing over it: %j", (state) => {
+    assert.deepStrictEqual(readEntry(state), []);
+    assert.deepStrictEqual(sightAt("", state), { address: null, over: [] });
+  });
+
+  test("an entry the page did not make keeps no state", () => {
+    assert.strictEqual(entryState([]), null);
+  });
+});
