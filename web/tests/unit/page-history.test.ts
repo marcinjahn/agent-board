@@ -6,12 +6,18 @@ import type { Address } from "../../src/rules/fragment.ts";
 import {
   decide,
   entryState,
+  isBack,
   isKnownState,
   readEntry,
+  readPosition,
   sightAt,
   whileGoingBack,
 } from "../../src/rules/page-history.ts";
-import type { Happening, Overlay } from "../../src/rules/page-history.ts";
+import type {
+  Entry,
+  Happening,
+  Overlay,
+} from "../../src/rules/page-history.ts";
 import type { Arrangement } from "../../src/rules/page-layout.ts";
 
 function address(fragment: string): Address {
@@ -68,9 +74,11 @@ class Tab {
       this.go(-step.by);
       return step.then ? this.does(step.then) : this;
     }
+    if (step.do === "forward") return this.go(1);
+    const position = this.at + (step.do === "push" ? 1 : 0);
     const kept = {
       fragment: writeFragment(step.address),
-      state: structuredClone(entryState(step.entry)),
+      state: structuredClone(entryState(step.entry, position)),
     };
     if (step.do === "push") this.entries.splice(++this.at, Infinity, kept);
     else this.entries[this.at] = kept;
@@ -313,7 +321,9 @@ test("no way through the page shows the same thing twice or goes back past its s
 
 describe("what is in sight", () => {
   test("follows from the address and the entry alone, and is the same when worked out again", () => {
-    const state = structuredClone(entryState(["session", "settings", "sheet"]));
+    const state = structuredClone(
+      entryState(["session", "settings", "sheet"], 3),
+    );
     const sight = sightAt("#a/control", state);
     assert.deepStrictEqual(sight, {
       address: address("a/control"),
@@ -337,8 +347,86 @@ describe("what is in sight", () => {
   });
 
   test("an entry that the page has been at is known, also with nothing over it", () => {
-    assert.strictEqual(isKnownState(structuredClone(entryState([]))), true);
-    assert.deepStrictEqual(readEntry(entryState([])), []);
+    assert.strictEqual(isKnownState(structuredClone(entryState([], 0))), true);
+    assert.deepStrictEqual(readEntry(entryState([], 0)), []);
+  });
+});
+
+describe("the way that the reader went", () => {
+  const at = (position: number | null) =>
+    readPosition(structuredClone(entryState([], position)));
+
+  test("is back only to an entry with a lower position", () => {
+    assert.strictEqual(isBack(at(2), at(1)), true);
+    assert.strictEqual(isBack(at(4), at(0)), true);
+    assert.strictEqual(isBack(at(1), at(2)), false);
+    assert.strictEqual(isBack(at(1), at(1)), false);
+  });
+
+  test.each([
+    null,
+    { page: "agent-board", entry: [] },
+    { page: "agent-board", entry: [], position: "1" },
+    { page: "other", entry: [], position: 1 },
+  ])("is not known for an entry without a position: %j", (state) => {
+    assert.strictEqual(readPosition(state), null);
+    assert.strictEqual(isBack(at(2), readPosition(state)), false);
+    assert.strictEqual(isBack(readPosition(state), at(0)), false);
+  });
+});
+
+describe("coming back to an entry", () => {
+  const cameBack = (
+    arrangement: Arrangement,
+    entry: Entry,
+    over: Overlay[] = [],
+  ) =>
+    decide({
+      arrangement,
+      entry,
+      sight: { address: address("a"), over },
+      happening: { what: "cameBack", at: address("a") },
+    });
+
+  test.each<[Arrangement, Entry]>([
+    ["phone", ["session", "form"]],
+    ["phone", ["session", "sheet"]],
+    ["phone", ["settings"]],
+    ["narrow", ["settings"]],
+    ["desk", ["sheet"]],
+    ["desk", ["session", "settings"]],
+  ])("goes on to the one beneath what is closed: %s %j", (arrangement, entry) =>
+    assert.deepStrictEqual(cameBack(arrangement, entry), {
+      do: "back",
+      by: 1,
+      then: { what: "steppedOver", entry, address: address("a") },
+    }),
+  );
+
+  test.each<[string, Entry, Overlay[]]>([
+    ["what it was made for is still open", ["form"], ["form"]],
+    ["nothing lay over the page", [], []],
+    ["it is the session's own", ["session"], []],
+    [
+      "the one beneath has something over the page too",
+      ["settings", "sheet"],
+      [],
+    ],
+  ])("stays where %s", (_name, entry, over) => {
+    assert.deepStrictEqual(cameBack("phone", entry, over), { do: "nothing" });
+  });
+
+  test("returns from an entry beneath that shows another session", () => {
+    const entry: Entry = ["settings"];
+    const beneath = (fragment: string) =>
+      decide({
+        arrangement: "desk",
+        entry: [],
+        sight: { address: address(fragment), over: [] },
+        happening: { what: "steppedOver", entry, address: address("a") },
+      });
+    assert.deepStrictEqual(beneath("a/control"), { do: "nothing" });
+    assert.deepStrictEqual(beneath("b"), { do: "forward", entry });
   });
 });
 

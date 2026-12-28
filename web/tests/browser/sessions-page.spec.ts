@@ -29,7 +29,7 @@ test("a phone's sessions list is a page of its own, one level above a session", 
   await expect(list).toBeVisible();
   await expect(rowOf(page, "shelf-10")).toBeHidden();
   await expect(tab).toBeFocused();
-  await expect(tab).toHaveAttribute("aria-current", "true");
+  await expect(tab).not.toHaveAttribute("aria-current");
   await expect(page.locator(".list-foot #start-open")).toBeVisible();
   const { top, left, right } = await rectangleOf(page.locator("#page-pane"));
   expect(top).toBeCloseTo(

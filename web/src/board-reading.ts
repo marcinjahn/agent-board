@@ -7,11 +7,12 @@ import { leaveSession } from "./open-session.ts";
 import {
   isReturning,
   settleReturn,
+  takeArrival,
   takeNewEntry,
   takeOverlaysLeft,
   tellHistory,
 } from "./page-history.ts";
-import { closeOverlays, closeSheets, setNote } from "./page.tsx";
+import { closeOverlays, closeSheets, hideStartForm, setNote } from "./page.tsx";
 import type { BoardReply, UnreadableBoard } from "./payloads.ts";
 import { keepPlace } from "./place.ts";
 import { requestRedraw } from "./redraw.ts";
@@ -154,6 +155,7 @@ let sessionAsked: string | null = null;
    began. */
 function showNewAddress(): void {
   closeSheets();
+  hideStartForm();
   if (BoardStore.phase.value !== "ready") {
     expectAddressed(hashTarget());
     return;
@@ -177,6 +179,8 @@ function showNewAddress(): void {
 /* Brings the page to the entry that the user went back or forward to. Unlike a new address, it lands
    on no item. */
 function showEntry(): void {
+  /* Showing the entry may change its address. */
+  const arrival = takeArrival();
   const asking = sessionAsked !== null && hashTarget()?.sid === sessionAsked;
   if (BoardStore.phase.value === "ready" && !asking) {
     const left = takeAddressedItem();
@@ -188,7 +192,7 @@ function showEntry(): void {
       else showAddressed();
     }
   }
-  tellHistory({ what: "arranged" });
+  tellHistory(arrival);
 }
 
 /* Awaits the item of an address; an address without one ends the wait for any other. */

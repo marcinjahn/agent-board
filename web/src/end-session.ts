@@ -26,6 +26,7 @@ import * as BoardStore from "./stores/board.ts";
 import * as EndingStore from "./stores/ending.ts";
 import { drop, put } from "./stores/keyed.ts";
 import * as TerminalStore from "./stores/terminal.ts";
+
 const CONFIRM_MS = 5000;
 /* Longer than the board server's grace period and forced stage together. */
 const STARTING_END_MS = 20000;

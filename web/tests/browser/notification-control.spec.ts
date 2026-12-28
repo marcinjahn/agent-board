@@ -583,6 +583,10 @@ test("a switch keeps the focus, and no key of the page acts from it", async ({
   const rows = itemRows(page);
   const focusedRow = itemRows(page).and(page.locator(":focus"));
   const ticks = page.locator("#main-items input[type=checkbox]");
+  const expectNoneTicked = async () => {
+    await expect(ticks).toHaveCount(3);
+    await expect(page.locator("#main-items input:checked")).toHaveCount(0);
+  };
   const first = buttons(page).first();
   await expect(rows).toHaveCount(3);
   await expect(rowOf(page, "shelf-01")).toBeVisible();
@@ -607,8 +611,7 @@ test("a switch keeps the focus, and no key of the page acts from it", async ({
     "Reports to read: on.",
   ]);
   await expect(first).toBeFocused();
-  await expect(ticks).toHaveCount(3);
-  await expect(page.locator("#main-items input:checked")).toHaveCount(0);
+  if (!isMobile) await expectNoneTicked();
   await expect(focusedRow).toHaveCount(0);
 
   for (const key of ["j", "k", "/"]) {
@@ -617,6 +620,14 @@ test("a switch keeps the focus, and no key of the page acts from it", async ({
     await expect(focusedRow, `${key} moves to no row`).toHaveCount(0);
   }
   await expect(page.locator("#q")).not.toBeFocused();
+
+  /* A phone's settings lie over the sessions list, where no items are drawn. */
+  if (isMobile) {
+    await page.keyboard.press("Escape");
+    await expect(settingsSheet(page)).toBeHidden();
+    await page.locator(`#tab-${sid}`).click();
+    await expectNoneTicked();
+  }
   expect(posted()).toEqual([]);
 });
 

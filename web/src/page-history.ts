@@ -6,15 +6,17 @@ import type { Address } from "./rules/fragment.ts";
 import {
   decide,
   entryState,
+  isBack,
   isKnownState,
   readEntry,
+  readPosition,
   whileGoingBack,
 } from "./rules/page-history.ts";
 import type { Entry, Happening, Overlay } from "./rules/page-history.ts";
 import * as LayoutStore from "./stores/layout.ts";
 import * as StartFormStore from "./stores/start-form.ts";
 
-/* The page's own way back while the browser has not arrived. */
+/* The page's own way to another entry while the browser has not arrived. */
 type Return = {
   from: Entry;
   to: Entry;
@@ -28,6 +30,10 @@ let returning: Return | null = null;
 
 /* The entry that the page on screen goes with. */
 let shown: Entry = [];
+let shownPosition: number | null = null;
+
+/* Whether the reader came back to that entry and takeArrival() has not told of it. */
+let cameBack = false;
 
 /* Tells the history what happened on the page. Something that opens is told before it is open, and
    something that closes after it is closed. */
@@ -55,6 +61,14 @@ export function tellHistory(happening: Happening): void {
       address: addressAfter(happening),
     };
     history.go(-step.by);
+  } else if (step.do === "forward") {
+    returning = {
+      from: entry,
+      to: step.entry,
+      waiting: null,
+      address: addressAfter(happening),
+    };
+    history.go(1);
   }
 }
 
@@ -66,11 +80,12 @@ export function openHistory(): void {
     LayoutStore.arrangement.value === "phone" &&
     address !== null &&
     !currentEntry().length;
+  if (!isKnownState(history.state)) markEntry(0);
   if (alone) {
     replaceEntry([], null);
     addEntry(["session"], address);
-  } else if (!isKnownState(history.state)) markEntry();
-  shown = currentEntry();
+  }
+  takeCurrent();
 }
 
 /* What the address names, or is about to name while the page is going back. */
@@ -89,12 +104,21 @@ export function isReturning(): boolean {
 export function takeNewEntry(): boolean {
   if (isKnownState(history.state)) return false;
   returning = null;
-  markEntry();
-  shown = [];
+  markEntry(after(shownPosition));
   return true;
 }
 
-/* Ends the page's own way back if the browser has arrived. The entry says so, because an event may
+/* What to tell the history of the arrival once the page shows the entry. Says only once that the
+   reader came back. */
+export function takeArrival(): Happening {
+  const back = cameBack;
+  cameBack = false;
+  return back
+    ? { what: "cameBack", at: readFragment(location.hash) }
+    : { what: "arranged" };
+}
+
+/* Ends the page's own way to another entry if the browser has arrived. The entry says so, because an event may
    be missing. */
 export function settleReturn(): void {
   if (!returning) return;
@@ -104,7 +128,7 @@ export function settleReturn(): void {
   returning = null;
   /* The user went on to somewhere else meanwhile, and the page follows. */
   if (!isKnownState(history.state) || !isSame(entry, to)) return;
-  shown = entry;
+  takeCurrent();
   if (waiting) tellHistory(waiting);
   /* The entry beneath has the address of the time when it was left. */
   if (address) tellHistory({ what: "corrected", address });
@@ -120,7 +144,12 @@ export function takeOverlaysLeft(): Overlay[] {
   const left = shown.filter(
     (kind) => kind !== "session" && !entry.includes(kind),
   ) as Overlay[];
-  shown = entry;
+  const position = currentPosition();
+  /* The second event of one arrival changes nothing of the first. */
+  const back =
+    position === shownPosition ? cameBack : isBack(shownPosition, position);
+  takeCurrent();
+  cameBack = back;
   return left;
 }
 
@@ -146,20 +175,37 @@ function currentEntry(): Entry {
   return readEntry(history.state);
 }
 
+function currentPosition(): number | null {
+  return readPosition(history.state);
+}
+
+function after(position: number | null): number {
+  return (position ?? 0) + 1;
+}
+
+/* The page on screen goes with the current entry from here on. */
+function takeCurrent(): void {
+  shown = currentEntry();
+  shownPosition = currentPosition();
+  cameBack = false;
+}
+
 function isSame(one: Entry, other: Entry): boolean {
   return one.join() === other.join();
 }
 
 function addEntry(entry: Entry, address: Address | null): void {
-  write(() => history.pushState(entryState(entry), "", urlOf(address)));
+  const state = entryState(entry, after(currentPosition()));
+  write(() => history.pushState(state, "", urlOf(address)));
 }
 
 function replaceEntry(entry: Entry, address: Address | null): void {
-  write(() => history.replaceState(entryState(entry), "", urlOf(address)));
+  const state = entryState(entry, currentPosition());
+  write(() => history.replaceState(state, "", urlOf(address)));
 }
 
-function markEntry(): void {
-  write(() => history.replaceState(entryState([]), ""));
+function markEntry(position: number): void {
+  write(() => history.replaceState(entryState([], position), ""));
 }
 
 /* A browser refuses entries that come too fast. */
@@ -167,7 +213,7 @@ function write(change: () => void): void {
   try {
     change();
   } catch (e) {}
-  shown = currentEntry();
+  takeCurrent();
 }
 
 /* An empty address would leave the fragment that stands there. */

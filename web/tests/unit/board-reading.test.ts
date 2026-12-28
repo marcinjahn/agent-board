@@ -85,6 +85,7 @@ async function loaded(hash = "") {
     setNote: (text: string) => void log.push("note " + text.slice(0, 35)),
     closeSheets: () => void log.push("sheets closed"),
     closeOverlays: () => {},
+    hideStartForm: () => {},
   }));
   vi.doMock("../../src/open-session.ts", () => ({
     leaveSession: () => void log.push("session left"),

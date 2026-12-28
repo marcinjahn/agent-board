@@ -47,12 +47,17 @@ const starting = {
 async function loaded() {
   let menu: MenuSnapshot | null = null;
   let answer: (response: Response) => void = () => {};
+  let fail: (error: Error) => void = () => {};
   vi.stubGlobal("window", {
     setTimeout: (act: () => void, ms: number) => setTimeout(act, ms),
   });
   vi.stubGlobal(
     "fetch",
-    () => new Promise<Response>((resolve) => (answer = resolve)),
+    () =>
+      new Promise<Response>((resolve, reject) => {
+        answer = resolve;
+        fail = reject;
+      }),
   );
   vi.doMock("../../src/page.tsx", () => ({
     drawMenu: (drawn: MenuSnapshot | null) => {
@@ -103,7 +108,15 @@ async function loaded() {
       await ended;
     };
   }
-  return { ...End, menuOf, end, Board, Layout, Selection };
+  /* Ends the session, and gives what has the request fail without an answer. */
+  function endUnsent(sid: string) {
+    const ended = End.endSession(sid);
+    return async () => {
+      fail(new TypeError("Failed to fetch"));
+      await ended;
+    };
+  }
+  return { ...End, menuOf, end, endUnsent, Board, Layout, Selection };
 }
 
 test("the end is offered for the live session on screen in every arrangement", async () => {
@@ -181,6 +194,19 @@ test("a refusal that arrives on the sessions list is said back at its session", 
   assert.strictEqual(
     menuOf("a")?.end?.reason,
     "Could not end this session: no session host",
+  );
+});
+
+test("a request that does not reach the board after its session was left says so at that session alone", async () => {
+  const { menuOf, endUnsent } = await loaded();
+  const failToSend = endUnsent("a");
+  menuOf("b");
+  await failToSend();
+  assert.strictEqual(menuOf("b")?.end?.reason, "");
+  assert.strictEqual(menuOf("a")?.end?.stage, "idle");
+  assert.strictEqual(
+    menuOf("a")?.end?.reason,
+    "Could not reach the board. Try again.",
   );
 });
 

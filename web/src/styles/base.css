@@ -87,7 +87,8 @@
     button,
     summary,
     label:has(input:is([type="checkbox"], [type="radio"])),
-    .phone-bar {
+    .phone-bar,
+    .places-bar {
       -webkit-touch-callout: none;
       -webkit-user-select: none;
       user-select: none;

@@ -2,7 +2,12 @@ import type { Page } from "@playwright/test";
 
 import { BoardReplies, changeSession } from "./board-replies";
 import { openControl, runUntil } from "./control-view";
-import { closeSessionMenu, menuButton, openSessionMenu } from "./navigation";
+import {
+  closeSessionMenu,
+  menuButton,
+  openSessionMenu,
+  placeButton,
+} from "./navigation";
 import { expect, test } from "./support/test";
 
 async function countEndings(page: Page, status = 200, json: object = {}) {
@@ -77,10 +82,21 @@ test("a session that has to be stopped by force is shown as ending until it has 
   terminal.tell({ type: "ended" });
   await replies.read();
 
-  /* A desk keeps the terminal's bar, which says it; a phone has nothing but the sentence. */
-  await expect(
-    page.locator(isMobile ? "#control-hint" : "#control-state"),
-  ).toHaveText("This session has ended.");
+  /* A desk keeps the terminal's bar, which says it. A phone goes to the items, as an ended session
+     has no Control, and its top bar says it. */
+  if (isMobile) {
+    await expect(placeButton(page, "items")).toHaveAttribute(
+      "aria-current",
+      "true",
+    );
+    await expect(page.locator("#main-items")).toBeVisible();
+    await expect(page.locator("#bar-label")).toBeVisible();
+    await expect(page.locator("#bar-label")).toHaveText("Ended");
+  } else {
+    await expect(page.locator("#control-state")).toHaveText(
+      "This session has ended.",
+    );
+  }
   await expect(page.locator("#terminal-frame")).toBeHidden();
   await expect(page.locator("#message-box")).toBeHidden();
   await expect(menuButton(page)).toHaveAttribute("aria-disabled", "true");

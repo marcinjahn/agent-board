@@ -34,14 +34,20 @@ export type Happening =
   /** The arrow of the top bar. */
   | { what: "left" }
   /** The arrangement changed, or the reader arrived at an entry, which may be from another one. */
-  | { what: "arranged" };
+  | { what: "arranged" }
+  /** The reader came back to the current entry, which named `at` on the arrival. */
+  | { what: "cameBack"; at: Address | null }
+  /** The page went on to the entry beneath `entry`, which named `address`. */
+  | { what: "steppedOver"; entry: Entry; address: Address | null };
 
 export type Step =
   | { do: "nothing" }
   | { do: "push" | "replace"; entry: Entry; address: Address | null }
   /** Goes back by `by` entries. Once the browser has arrived there, `then` is to be decided on with
       the entry and the sight of that moment. */
-  | { do: "back"; by: number; then: Happening | null };
+  | { do: "back"; by: number; then: Happening | null }
+  /** Goes forward to `entry`, the next one. */
+  | { do: "forward"; entry: Entry };
 
 type Input = {
   arrangement: Arrangement;
@@ -63,8 +69,10 @@ const OVERLAYS: readonly unknown[] = [
 
 const MARKER = "agent-board";
 
-export function entryState(entry: Entry): unknown {
-  return { page: MARKER, entry: [...entry] };
+/* `position` grows from each of the page's entries to the next, so that going back can be told from
+   going forward. */
+export function entryState(entry: Entry, position: number | null): unknown {
+  return { page: MARKER, entry: [...entry], position };
 }
 
 /* Whether the page has been at the entry with this state. An address that the user typed or tapped
@@ -75,6 +83,17 @@ export function isKnownState(state: unknown): boolean {
 
 export function readEntry(state: unknown): Entry {
   return entryOf(state) ?? [];
+}
+
+/* Null for an entry that has none, such as one of an earlier version of the page. */
+export function readPosition(state: unknown): number | null {
+  if (!isKnownState(state)) return null;
+  const { position } = state as { position?: unknown };
+  return typeof position === "number" ? position : null;
+}
+
+export function isBack(from: number | null, to: number | null): boolean {
+  return from !== null && to !== null && to < from;
 }
 
 function entryOf(state: unknown): Entry | null {
@@ -143,15 +162,38 @@ export function decide({ arrangement, entry, sight, happening }: Input): Step {
       return leave(entry, sight);
 
     case "arranged":
-      /* A session's entry from the phone's arrangement goes, as going back from it would show the
-         same session beside the list. What lies over the page is not closed for that. */
-      return arrangement !== "phone" &&
-        entry.length === 1 &&
-        entry[0] === "session" &&
-        sight.address
-        ? back(1, { what: "switched", address: sight.address })
-        : NOTHING;
+      return arrange(arrangement, entry, sight);
+
+    case "cameBack":
+      return isLeftOver(entry, sight)
+        ? back(1, { what: "steppedOver", entry, address: happening.at })
+        : arrange(arrangement, entry, sight);
+
+    case "steppedOver":
+      /* The entry beneath was given another session after the one over it was made, so going back
+         to it does show something else. */
+      return happening.address?.sid === sight.address?.sid
+        ? NOTHING
+        : { do: "forward", entry: happening.entry };
   }
+}
+
+/* Whether the entry was made for the only thing over the page, which is not open any more: the entry
+   beneath shows the same. */
+function isLeftOver(entry: Entry, sight: Sight): boolean {
+  const over = overlaysOf(entry);
+  return over.length === 1 && !sight.over.includes(over[0]);
+}
+
+/* A session's entry from the phone's arrangement goes, as going back from it would show the same
+   session beside the list. What lies over the page is not closed for that. */
+function arrange(arrangement: Arrangement, entry: Entry, sight: Sight): Step {
+  return arrangement !== "phone" &&
+    entry.length === 1 &&
+    entry[0] === "session" &&
+    sight.address
+    ? back(1, { what: "switched", address: sight.address })
+    : NOTHING;
 }
 
 /* What is to be decided on once the browser has arrived, when something happens while the page is
@@ -168,6 +210,7 @@ export function whileGoingBack(
       return { what: "switched", address: happening.address };
     case "corrected":
       if (!happening.address) return { what: "left" };
+      if (waiting?.what === "steppedOver") return waiting;
       return waiting?.what === "switched"
         ? { what: "switched", address: happening.address }
         : happening;
@@ -178,6 +221,8 @@ export function whileGoingBack(
     case "opened":
     case "formReturned":
     case "arranged":
+    case "cameBack":
+    case "steppedOver":
       return waiting;
   }
 }
