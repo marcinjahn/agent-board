@@ -219,9 +219,9 @@ export function redrawItem(of: ItemRef): void {
   settleSessionList(top);
 }
 
-/* While the redraw waits, draws anew only the rows whose tick the session has taken back: such a row
-   would go on saying that Claude has seen what it asks for again. The row of an action has no text
-   field, so nothing typed is lost with it. */
+/* While the redraw waits, draws anew only the items whose tick or answer the session has taken back:
+   such a row would go on saying that Claude has seen what it asks for again. What is typed on one of
+   them stays in the drafts. */
 function drawTakenBack(): void {
   const drawn = DrawingStore.lists.value;
   const session = currentSession();
@@ -233,7 +233,11 @@ function drawTakenBack(): void {
   keepPlace(() => {
     const focus = rememberFocus();
     DrawingStore.lists.value = lists;
-    changeOverview({ lists });
+    drawTogether(() => {
+      changeOverview({ header: readHeader(session), lists });
+      drawBar();
+    });
+    markCursor();
     restoreFocus(focus);
   });
 }

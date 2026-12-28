@@ -4,8 +4,16 @@
 import assert from "node:assert";
 import { beforeEach, test } from "vitest";
 
-import { outlineOf, readLists } from "../../src/overview-lists.ts";
-import type { ItemEntry, ListsSnapshot } from "../../src/overview-lists.ts";
+import {
+  outlineOf,
+  readLists,
+  withTakenBack,
+} from "../../src/overview-lists.ts";
+import type {
+  ItemEntry,
+  ItemsPart,
+  ListsSnapshot,
+} from "../../src/overview-lists.ts";
 import type { InitiativeSummary, Item, Session } from "../../src/payloads.ts";
 import { rowsOf } from "../../src/rules/list-outline.ts";
 import * as BoardStore from "../../src/stores/board.ts";
@@ -77,14 +85,28 @@ function withChanged(id: string, change: Partial<Item>): Item[] {
   return ITEMS.map((item) => (item.id === id ? { ...item, ...change } : item));
 }
 
+function partOf(shown: ListsSnapshot, key: string): ItemsPart | undefined {
+  return shown.parts.find((part) => part.key === key);
+}
+
+function rowsIn(part: ItemsPart): ItemEntry[] {
+  if (part.kind === "group") return part.rows;
+  if (part.kind === "finished")
+    return part.sections.flatMap(({ rows }) => rows);
+  return [];
+}
+
 function rowOf(shown: ListsSnapshot, id: string): ItemEntry | undefined {
-  return [
-    ...shown.items.groups,
-    ...(shown.reports ? [shown.reports.group] : []),
-    ...shown.finished,
-  ]
-    .flatMap(({ rows }) => rows)
+  return shown.parts
+    .flatMap(rowsIn)
     .find((row) => "item" in row && row.item.id === id);
+}
+
+function idsIn(shown: ListsSnapshot, key: string): string[] {
+  const part = partOf(shown, key);
+  return (part ? rowsIn(part) : []).map((row) =>
+    "item" in row ? row.item.id : "",
+  );
 }
 
 function same(before: ListsSnapshot, after: ListsSnapshot): string[] {
@@ -99,26 +121,23 @@ beforeEach(() => {
   RowStore.editing.value = {};
 });
 
-test("a board that says the same gives the same sections, groups and rows", () => {
+test("a board that says the same gives the same groups and rows", () => {
   const before = lists(ITEMS);
   const after = lists(ITEMS, { shown: before });
-  assert.strictEqual(after.items, before.items);
-  assert.strictEqual(after.reports, before.reports);
-  assert.strictEqual(after.finished, before.finished);
-  assert.strictEqual(after.views, before.views);
-  assert.strictEqual(after.search, before.search);
+  assert.strictEqual(after.parts, before.parts);
 });
 
-test("a changed item gives another row for itself alone, and another group and section around it", () => {
+test("a changed item gives another row for itself alone, and another group around it", () => {
   const before = lists(ITEMS);
   const after = lists(withChanged("second", { title: "Second, reworded" }), {
     shown: before,
   });
   assert.deepStrictEqual(same(before, after), ["first", "report", "done"]);
-  assert.notStrictEqual(after.items, before.items);
-  assert.strictEqual(after.items.head, before.items.head);
-  assert.strictEqual(after.reports, before.reports);
-  assert.strictEqual(after.finished, before.finished);
+  assert.notStrictEqual(partOf(after, "needs"), partOf(before, "needs"));
+  for (const key of ["reports", "finished"]) {
+    assert.ok(partOf(after, key), key);
+    assert.strictEqual(partOf(after, key), partOf(before, key), key);
+  }
 });
 
 test("a report written again gives another row, also with the same words", () => {
@@ -130,18 +149,35 @@ test("a report written again gives another row, also with the same words", () =>
     );
 });
 
-test("a row with another number is another row", () => {
+test("an item that leaves its group leaves the other rows the same", () => {
   const before = lists(ITEMS);
   const after = lists(ITEMS.slice(1), { shown: before });
-  assert.strictEqual(rowOf(after, "second")?.number, 1);
-  assert.notStrictEqual(rowOf(after, "second"), rowOf(before, "second"));
+  assert.deepStrictEqual(idsIn(after, "needs"), ["second"]);
+  assert.strictEqual(rowOf(after, "second"), rowOf(before, "second"));
+});
+
+test("a tick that the session takes back puts the item's row alone among what needs the user", () => {
+  const ticked = withChanged("second", { user: { done: true } });
+  const before = lists(ticked);
+  assert.deepStrictEqual(idsIn(before, "needs"), ["first"]);
+  const now = structuredClone(ITEMS);
+  SelectionStore.items.value = now;
+  const after = withTakenBack(
+    before,
+    session("s"),
+    (id) => now.find((item) => item.id === id) ?? null,
+  );
+  assert.ok(after);
+  assert.deepStrictEqual(idsIn(after, "needs"), ["first", "second"]);
+  assert.deepStrictEqual(idsIn(after, "finished"), ["done"]);
+  assert.deepStrictEqual(same(before, after), ["first", "report", "done"]);
 });
 
 test("hidden lists come back with their rows, as lists that come on screen", () => {
   const hidden = lists(ITEMS);
   const after = lists(ITEMS, { hidden });
   assert.notStrictEqual(after.shownAs, hidden.shownAs);
-  assert.strictEqual(after.items, hidden.items);
+  assert.strictEqual(after.parts, hidden.parts);
 });
 
 test("a change of the initiative leaves everything of the items the same", () => {
@@ -152,11 +188,7 @@ test("a change of the initiative leaves everything of the items the same", () =>
     { shown: before },
   );
   assert.notStrictEqual(after.initiative, before.initiative);
-  assert.strictEqual(after.items, before.items);
-  assert.strictEqual(after.reports, before.reports);
-  assert.strictEqual(after.finished, before.finished);
-  assert.strictEqual(after.views, before.views);
-  assert.strictEqual(after.search, before.search);
+  assert.strictEqual(after.parts, before.parts);
 });
 
 test("a change of an item leaves the initiative the same", () => {
@@ -166,7 +198,7 @@ test("a change of an item leaves the initiative the same", () => {
     withChanged("second", { title: "Second, reworded" }),
     { shown: before },
   );
-  assert.notStrictEqual(after.items, before.items);
+  assert.notStrictEqual(after.parts, before.parts);
   assert.ok(after.initiative);
   assert.strictEqual(after.initiative, before.initiative);
 });
@@ -176,7 +208,7 @@ test("another place comes on screen anew, with the content of both the same", ()
   SelectionStore.place.value = "initiative";
   const initiative = listsOf(withInitiative(), ITEMS, { shown: items });
   assert.notStrictEqual(initiative.shownAs, items.shownAs);
-  assert.strictEqual(initiative.items, items.items);
+  assert.strictEqual(initiative.parts, items.parts);
   assert.strictEqual(initiative.initiative, items.initiative);
 });
 

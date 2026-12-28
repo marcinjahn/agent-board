@@ -271,7 +271,8 @@ function marked<Row extends object>(
    are remembered under. Null where the view is not drawn: it does not know what the session holds,
    or a search finds nothing in it. `shown` has the `session` with its items, the `detail` held (or
    null), the view's `memory` of folds, the `terms` of the search and, for a view that is a place of
-   its own, whether it `startsOpen`. */
+   its own, whether it `startsOpen`. Among the items a view folds as a whole only where its module
+   says that it `startsFolded`; of any other one a choice in the `memory` has no effect. */
 function framed<Summary, Detail, Row extends ViewRow>(
   view: ViewModule<Summary, Detail, Row>,
   shown: Shown<Detail>,
@@ -282,8 +283,9 @@ function framed<Summary, Detail, Row extends ViewRow>(
   if (summary === null) return null;
   var scope = view.foldScope ? view.foldScope(summary) : shown.session.id;
   var unfolded = searching ? ALL_OPEN : folds(chosenFolds(shown.memory, scope));
+  var foldable = shown.startsOpen !== undefined || !!view.startsFolded;
   var defaultOpen = shown.startsOpen ?? !view.startsFolded;
-  var open = unfolded.open(FRAME_KEYS.head, defaultOpen);
+  var open = !foldable || unfolded.open(FRAME_KEYS.head, defaultOpen);
   var model = view.model(summary, shown.detail, unfolded);
   var notes = (model.notes || []).map(noteOf);
   var rows: (Row | EmptyRow)[] = open ? model.rows : [];
@@ -298,7 +300,7 @@ function framed<Summary, Detail, Row extends ViewRow>(
     rows = [marked({ key: FRAME_KEYS.empty, text: model.empty })];
   var head = marked({
     key: FRAME_KEYS.head,
-    foldable: true,
+    foldable: foldable,
     open: open,
     defaultOpen: defaultOpen,
     keepsChoice: shown.startsOpen !== undefined,

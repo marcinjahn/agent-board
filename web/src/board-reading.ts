@@ -17,9 +17,12 @@ import type { BoardReply, UnreadableBoard } from "./payloads.ts";
 import { keepPlace } from "./place.ts";
 import { requestRedraw } from "./redraw.ts";
 import type { Address } from "./rules/fragment.ts";
-import { str } from "./rules/notification-rules.ts";
+import { askedAgain } from "./rules/item-groups.ts";
+import { handedBack } from "./rules/item-rules.ts";
+import { isOpen, str } from "./rules/notification-rules.ts";
 import { endedBy } from "./rules/pending-change.ts";
 import { viewOf } from "./rules/places.ts";
+import { itemKey } from "./rules/session-follow.ts";
 import { askForDetails, reviewDetails } from "./view-details.ts";
 import * as PushRules from "./rules/push-rules.ts";
 import type { TappedNotice } from "./rules/tapped-notice.ts";
@@ -225,6 +228,7 @@ export function openTappedNotice(notice: TappedNotice): void {
 function applyBoard(
   board: Pick<BoardReply, "sessions"> & Partial<BoardReply>,
 ): void {
+  const itemsBefore = BoardStore.itemsBy.value;
   BoardStore.itemsBy.value = {};
   BoardStore.sessions.value = [
     ...board.sessions
@@ -253,6 +257,7 @@ function applyBoard(
   forgetEndErrors();
   forgetStartsMade();
   forgetDismissals();
+  noteAskedAgain(itemsBefore);
   chooseSession();
   readItems();
   reviewDetails();
@@ -294,6 +299,23 @@ function forgetDismissals(): void {
   Object.keys(RowStore.noticesDismissed.value).forEach((sid) => {
     if (!sessionOf(sid)?.windowNotice) drop(RowStore.noticesDismissed, sid);
   });
+}
+
+/* Compares the items of the board just taken in with those `before` them. What is noted of an item
+   holds until the user has given something on it again, or it is closed or gone. */
+function noteAskedAgain(before: typeof BoardStore.itemsBy.value): void {
+  const noted: Record<string, true> = {};
+  for (const [sid, items] of Object.entries(BoardStore.itemsBy.value)) {
+    const was = new Map((before[sid] ?? []).map((item) => [item.id, item]));
+    for (const item of items) {
+      const key = itemKey(sid, item.id);
+      const last = was.get(item.id);
+      const stillNoted =
+        !!RowStore.askedAgain.value[key] && isOpen(item) && !handedBack(item);
+      if (stillNoted || (last && askedAgain(last, item))) noted[key] = true;
+    }
+  }
+  RowStore.askedAgain.value = noted;
 }
 
 function forgetStartsMade(): void {

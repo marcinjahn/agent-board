@@ -2,7 +2,7 @@ import assert from "node:assert";
 import { beforeEach, test } from "vitest";
 
 import { outlineOf, readLists } from "../../src/overview-lists.ts";
-import type { ListsSnapshot } from "../../src/overview-lists.ts";
+import type { ItemEntry, ListsSnapshot } from "../../src/overview-lists.ts";
 import { toReadWords } from "../../src/marks.ts";
 import type { Item } from "../../src/payloads.ts";
 import { answerDelivery, offersClose } from "../../src/rules/item-rules.ts";
@@ -44,27 +44,29 @@ function lists(items: Item[], query = ""): ListsSnapshot {
   return readLists(SESSION, null);
 }
 
+function idsOf(rows: ItemEntry[]): string[] {
+  return rows.map((row) => ("item" in row ? row.item.id : ""));
+}
+
 function unreadIn(shown: ListsSnapshot): string[] {
-  return (shown.reports?.group.rows ?? []).map((row) =>
-    "item" in row ? row.item.id : "",
+  return shown.parts.flatMap((part) =>
+    part.kind === "group" && part.key === "reports" ? idsOf(part.rows) : [],
   );
 }
 
 function doneIn(shown: ListsSnapshot): string[] {
-  return shown.finished
-    .filter(({ key }) => key === "done")
-    .flatMap(({ rows }) =>
-      rows.map((row) => ("item" in row ? row.item.id : "")),
-    );
+  return shown.parts
+    .flatMap((part) => (part.kind === "finished" ? part.sections : []))
+    .filter(({ key }) => key === "finished-items")
+    .flatMap(({ rows }) => idsOf(rows));
 }
 
 beforeEach(() => {
   SelectionStore.query.value = "";
   RowStore.editing.value = {};
-  RowStore.reportsFolded.value = false;
 });
 
-/* ---------- the section ---------- */
+/* ---------- the group ---------- */
 
 test("unread reports stand by their order, then the longest waiting first", () => {
   const shown = lists([
@@ -73,10 +75,9 @@ test("unread reports stand by their order, then the longest waiting first", () =
     report("early", { createdAt: "2026-01-02T10:00:00Z" }),
   ]);
   assert.deepStrictEqual(unreadIn(shown), ["early", "late", "second"]);
-  assert.strictEqual(shown.reports?.head.count, 3);
 });
 
-test("a report is unread until it is closed, and then among the finished items", () => {
+test("a report is unread until the user replies or closes it, and then among the finished items", () => {
   const shown = lists([
     report("open"),
     report("replied", {
@@ -87,21 +88,31 @@ test("a report is unread until it is closed, and then among the finished items",
     report("read", { status: "done" }),
     report("dropped", { status: "dropped" }),
   ]);
-  assert.deepStrictEqual(unreadIn(shown), ["open", "replied"]);
-  assert.deepStrictEqual(doneIn(shown).sort(), ["dropped", "read"]);
+  assert.deepStrictEqual(unreadIn(shown), ["open"]);
+  assert.deepStrictEqual(doneIn(shown).sort(), ["dropped", "read", "replied"]);
 });
 
-test("without an unread report there is no section for reports", () => {
-  assert.strictEqual(lists([report("read", { status: "done" })]).reports, null);
+test("without an unread report there is no group for reports", () => {
+  const { parts } = lists([report("read", { status: "done" })]);
+  assert.deepStrictEqual(
+    parts.map(({ key }) => key),
+    ["finished"],
+  );
 });
 
-test("unread reports are not in the number of the items that need the user", () => {
-  const shown = lists([report("open")]);
-  assert.strictEqual(shown.items.head.count, 0);
-  assert.deepStrictEqual(shown.items.groups, []);
+test("with only unread reports nothing needs the user, and the page says what is left to do", () => {
+  const { parts, empty } = lists([report("open")]);
+  assert.deepStrictEqual(
+    parts.map(({ key }) => key),
+    ["reports"],
+  );
+  assert.strictEqual(
+    empty,
+    "Nothing needs you, but there is something to read below.",
+  );
 });
 
-test("the outline has the reports after the items that wait and before the finished ones", () => {
+test("the outline has the reports after the items that need the user and before the finished ones", () => {
   const keys = rowsOf(
     outlineOf(
       lists([
@@ -111,12 +122,7 @@ test("the outline has the reports after the items that wait and before the finis
       ]),
     ),
   ).map(({ key }) => key);
-  assert.deepStrictEqual(keys, [
-    "s/choice",
-    "reports/head",
-    "s/unread",
-    "s/read",
-  ]);
+  assert.deepStrictEqual(keys, ["s/choice", "s/unread", "s/read"]);
 });
 
 /* ---------- the search ---------- */
@@ -133,10 +139,13 @@ test("a search finds an unread report by title and body, a read one by title onl
 
 test("a search that finds only a report does not say that nothing matches", () => {
   assert.strictEqual(
-    lists([report("a", { title: "Alpha" })], "alpha").items.empty,
+    lists([report("a", { title: "Alpha" })], "alpha").empty,
     null,
   );
-  assert.ok(lists([report("a", { title: "Alpha" })], "gamma").items.empty);
+  assert.strictEqual(
+    lists([report("a", { title: "Alpha" })], "gamma").empty,
+    "No items match “gamma”.",
+  );
 });
 
 /* ---------- the number ---------- */

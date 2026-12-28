@@ -1,5 +1,5 @@
-/* What the user has begun, copied or folded in the rows. The records are by
-   SessionFollow.itemKey(). */
+/* What the user has begun or copied in the rows, and what the page has noted of them. The records are
+   by SessionFollow.itemKey(). */
 
 import { signal } from "@preact/signals";
 
@@ -29,14 +29,8 @@ export const copyAdvice = signal<{ of: ItemRef; text: string } | null>(null);
    was then, by its `mark`: `beside` the button pressed or, where there is one, at the answer field. */
 export const unsaved = signal<Record<string, Unsaved>>({});
 
-/* Whether the frame of the items is folded, see changeItemsFold(). */
-export const itemsFolded = signal(false);
-
-/* Whether the frame of the unread reports is folded. */
-export const reportsFolded = signal(false);
-
-/* The items folded to their title line. */
-export const folded = signal<Record<string, true>>({});
+/* The open items whose answer or tick the session has taken back, see noteAskedAgain(). */
+export const askedAgain = signal<Record<string, true>>({});
 
 /* The unread reports shown in full length. */
 export const wholeReports = signal<Record<string, true>>({});

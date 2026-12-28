@@ -1,10 +1,9 @@
-/* What the rows of items are made of, in the page's own lists and in a custom view. */
+/* What is shown of an item, in the row of a custom view and where it is open by itself. */
 
 import type { ComponentChildren } from "preact";
 import { useRef } from "preact/hooks";
 
 import { changeAnswer, closeDecision, save } from "../board-changes.ts";
-import { setFold } from "../folds.ts";
 import {
   agentControlOf,
   itemAt,
@@ -18,6 +17,7 @@ import { copyControl } from "../row-copying.ts";
 import * as ItemRules from "../rules/item-rules.ts";
 import type { CopyControl, Delivery } from "../rules/item-rules.ts";
 import * as NotificationRules from "../rules/notification-rules.ts";
+import { checksWords, pullStateWords } from "../rules/row-lines.ts";
 import { ago } from "../rules/time-ago.ts";
 import { Icon } from "./marks.tsx";
 import type { OwnValues } from "./row-values.ts";
@@ -25,8 +25,8 @@ import { useTrackedRow } from "./tracked-row.ts";
 
 const str = NotificationRules.str;
 
-/* One list entry. Rows are the stops of the keyboard cursor, which alone changes their tab index
-   from here on, see markCursor(). */
+/* An item's row in a custom view. Rows are the stops of the keyboard cursor, which alone changes
+   their tab index from here on, see markCursor(). */
 export function Row({
   of,
   number,
@@ -58,66 +58,6 @@ export function Row({
       {children}
     </li>
   );
-}
-
-/* A row of the page's own lists, which folds to its title line. `line` is what stands there and
-   `name` says in the fold button's name which item it is. A search has every item open and
-   remembers nothing. `fold` is of a row that keeps by itself whether it is open. With `enterOpens`
-   the Enter key on the row opens it, and closes one with a `fold`. */
-export function FoldingRow({
-  of,
-  number,
-  values,
-  class: className,
-  line,
-  name,
-  searching,
-  fold,
-  enterOpens = false,
-  children,
-}: {
-  of: ItemRef;
-  number: number | string;
-  values: OwnValues;
-  class?: string;
-  line: ComponentChildren;
-  name: string;
-  searching: boolean;
-  fold?: { open: boolean; turn: (open: boolean) => void };
-  enterOpens?: boolean;
-  children: ComponentChildren;
-}) {
-  const open = fold ? fold.open : isUnfolded(values, searching);
-  return (
-    <Row of={of} number={number} values={values} class={className}>
-      <div class="body">
-        <div class="row-line">
-          <div class="row-title">{line}</div>
-          <button
-            class="row-fold"
-            type="button"
-            id={"fold-" + of.id}
-            aria-label={"Details of " + name}
-            aria-expanded={open}
-            data-enter={enterOpens && (fold || !open) ? "" : undefined}
-            onClick={() => {
-              if (fold) fold.turn(!open);
-              else if (!searching) setFold(of, !open);
-            }}
-          >
-            <Icon name="fold" />
-          </button>
-        </div>
-        <div class="row-detail" hidden={!open}>
-          {children}
-        </div>
-      </div>
-    </Row>
-  );
-}
-
-export function isUnfolded(values: OwnValues, searching: boolean): boolean {
-  return searching || !values.folded;
 }
 
 /* ---------- texts ---------- */
@@ -199,20 +139,6 @@ export function Since({ iso }: { iso: string | null }) {
   );
 }
 
-const PR_STATE: Record<string, [tone: string, text: string]> = {
-  draft: ["", "Draft"],
-  open: ["accent", "Open"],
-  approved: ["ok", "Approved"],
-  changes_requested: ["bad", "Changes requested"],
-  merged: ["merged", "Merged"],
-  closed: ["bad", "Closed"],
-};
-const CHECKS: Record<string, [tone: string, text: string]> = {
-  passing: ["ok", "Checks passing"],
-  failing: ["bad", "Checks failing"],
-  running: ["warn", "Checks running"],
-};
-
 export function PullRequestChips({
   prState,
   checks,
@@ -222,11 +148,8 @@ export function PullRequestChips({
   checks: unknown;
   finished: boolean;
 }) {
-  const [tone, text] = PR_STATE[str(prState)] ?? [
-    "",
-    str(prState) || "Unknown",
-  ];
-  const checked = finished ? undefined : CHECKS[str(checks)];
+  const [tone, text] = pullStateWords(prState);
+  const checked = finished ? null : checksWords(checks);
   return (
     <>
       <span class={"chip " + tone}>{text}</span>

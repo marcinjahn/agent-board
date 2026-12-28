@@ -1,43 +1,29 @@
-/* The items of the session in their groups, with the search field, and the foot of the view. */
+/* The items of the session as groups of rows, with the search field above them, and the foot of the
+   place. A row opens its item by itself. */
 
-import type { Signal } from "@preact/signals";
 import { createRef } from "preact";
-import type { ComponentChildren } from "preact";
 import { useLayoutEffect, useRef } from "preact/hooks";
 
 import { archive, askToArchive, keepSession } from "../board-changes.ts";
 import { searchBlurred, searchFocused, setQuery } from "../cursor.ts";
-import { isStored, REPORTS } from "../overview-lists.ts";
-import type {
-  GroupKey,
-  ItemEntry,
-  ItemGroup,
-  ListsSnapshot,
-  ReportsFrame,
-} from "../overview-lists.ts";
-import {
-  changeFinishedFold,
-  changeItemsFold,
-  changeReportsFold,
-  rememberFinished,
-} from "../folds.ts";
+import { changeFinishedFold, showWholeSection } from "../folds.ts";
+import { rowId } from "../item-place.ts";
+import { openRow } from "../opened-row.ts";
+import { isStored } from "../overview-lists.ts";
+import type { FinishedPart, GroupPart, ItemEntry } from "../overview-lists.ts";
+import type { FinishedKey, OpenGroupKey } from "../rules/item-groups.ts";
+import * as ItemRules from "../rules/item-rules.ts";
+import * as MirroredItems from "../rules/mirrored-items.ts";
+import { str } from "../rules/notification-rules.ts";
+import type { RowLine } from "../rules/row-lines.ts";
+import { itemMark } from "../rules/row-marks.ts";
+import { ago } from "../rules/time-ago.ts";
 import { sessionOf } from "../sessions.ts";
 import * as SelectionStore from "../stores/selection.ts";
-import { DrawnOnChange, RowDrawnOnChange } from "./drawn-on-change.ts";
-import { GroupHeader } from "./group-header.tsx";
-import {
-  DoneRow,
-  MirroredRow,
-  PullRequestRow,
-  QueueRow,
-  WaitingRow,
-} from "./item-rows.tsx";
-import type { RowOf } from "./item-rows.tsx";
-import { ReadReportRow, UnreadReportRow } from "./report-rows.tsx";
-import { ownValues } from "./row-values.ts";
-import type { RowValues } from "./row-values.ts";
-import { SectionHeader } from "./section-header.tsx";
-import { ViewFrame } from "./view-frame.tsx";
+import { DrawnOnChange } from "./drawn-on-change.ts";
+import { FoldedEnd, ListGroup, ListRow, MoreRow } from "./grouped-list.tsx";
+import { Since } from "./row-parts.tsx";
+import { useTrackedRow } from "./tracked-row.ts";
 
 const searchField = createRef<HTMLInputElement>();
 
@@ -45,64 +31,7 @@ export function searchInput(): HTMLInputElement | null {
   return searchField.current;
 }
 
-type ItemsProps = Pick<ListsSnapshot, "sid" | "items" | "search" | "query"> & {
-  values: RowValues;
-};
-
-export class ItemsFrame extends DrawnOnChange<ItemsProps> {
-  override render({ sid, items, search, query, values }: ItemsProps) {
-    return (
-      <ViewFrame
-        frameKey="items"
-        head={items.head}
-        onFold={changeItemsFold}
-        needsUser
-        tools={<Search hidden={!search.shown} query={query} />}
-        empty={items.empty}
-      >
-        {items.groups.map((group) => (
-          <OpenGroupOf
-            key={group.key}
-            sid={sid}
-            group={group}
-            searching={!!query.trim()}
-            values={values}
-          />
-        ))}
-      </ViewFrame>
-    );
-  }
-}
-
-type ReportsProps = {
-  sid: string;
-  reports: ReportsFrame;
-  searching: boolean;
-  values: RowValues;
-  timeLabels: number;
-};
-
-/* The reports that the user has not read. */
-export class ReportsPart extends DrawnOnChange<ReportsProps> {
-  override render({ reports, ...props }: ReportsProps) {
-    const { head, group } = reports;
-    return (
-      <ViewFrame
-        frameKey={REPORTS}
-        head={head}
-        onFold={changeReportsFold}
-        empty={null}
-      >
-        <ul class="list track reports" aria-labelledby={REPORTS + "/title"}>
-          <Rows {...props} group={group} />
-        </ul>
-      </ViewFrame>
-    );
-  }
-}
-
-/* It stays in the page while it is hidden, so that a key can bring it and give it the focus. */
-function Search({ hidden, query }: { hidden: boolean; query: string }) {
+export function Search({ query }: { query: string }) {
   /* A focused field that leaves the page is not sure to be told that it lost the focus. */
   useLayoutEffect(
     () => () => {
@@ -111,224 +40,212 @@ function Search({ hidden, query }: { hidden: boolean; query: string }) {
     [],
   );
   return (
-    <div class="view-tools" hidden={hidden}>
-      <div class="search">
-        <input
-          ref={searchField}
-          type="search"
-          class="field"
-          id="q"
-          placeholder="Search items"
-          aria-label="Search items"
-          autocomplete="off"
-          spellcheck={false}
-          value={query}
-          onInput={(event) => setQuery(event.currentTarget.value)}
-          onFocus={searchFocused}
-          onBlur={(event) => searchBlurred(event.currentTarget)}
-        />
-        <kbd aria-hidden="true">/</kbd>
-      </div>
+    <div class="search">
+      <input
+        ref={searchField}
+        type="search"
+        class="field"
+        id="q"
+        placeholder="Search items"
+        aria-label="Search items"
+        autocomplete="off"
+        spellcheck={false}
+        value={query}
+        onInput={(event) => setQuery(event.currentTarget.value)}
+        onFocus={searchFocused}
+        onBlur={(event) => searchBlurred(event.currentTarget)}
+      />
+      <kbd aria-hidden="true">/</kbd>
     </div>
   );
 }
 
-type GroupProps = {
-  sid: string;
-  group: ItemGroup;
-  searching: boolean;
-  values: RowValues;
-  /** Of a group whose rows may show how long ago something was. */
-  timeLabels?: number;
+type GroupLook = {
+  label: string;
+  /** The label says how many rows there are. */
+  numbered?: boolean;
+  strong?: boolean;
+  /** The rows say how long ago something was. */
+  timed?: boolean;
 };
 
-class OpenGroupOf extends DrawnOnChange<GroupProps> {
-  override render(props: GroupProps) {
-    switch (props.group.key) {
-      case "queue":
-        return (
-          <OpenGroup {...props} id="h-queue" label="Needs you" list="queue" />
-        );
-      case "prs":
-        return (
-          <OpenGroup
-            {...props}
-            id="h-prs"
-            label="Pull requests, in merge order"
-            list="track"
-          />
-        );
-      case "waiting":
-        return (
-          <OpenGroup
-            {...props}
-            id="h-wait"
-            label="Waiting on others"
-            list="track"
-          />
-        );
-      default:
-        return null;
-    }
+const GROUPS: Record<OpenGroupKey, GroupLook> = {
+  needs: { label: "Needs you", numbered: true, strong: true },
+  reports: { label: "To read", numbered: true, strong: true, timed: true },
+  prs: { label: "Pull requests, in merge order" },
+  waiting: { label: "Waiting on others" },
+};
+
+const FINISHED: Record<FinishedKey, GroupLook> = {
+  "finished-items": { label: "Finished items", timed: true },
+  "finished-prs": { label: "Closed pull requests" },
+};
+
+type PartProps<Shown> = {
+  sid: string;
+  part: Shown;
+  /** The key of the row a tapped notification was about. */
+  pointedAt: string | null;
+  timeLabels: number;
+};
+
+export class ItemGroup extends DrawnOnChange<PartProps<GroupPart>> {
+  override render({ part, ...place }: PartProps<GroupPart>) {
+    const look = GROUPS[part.key];
+    return (
+      <ListGroup
+        id={"items-" + part.key}
+        label={look.label}
+        number={look.numbered ? part.rows.length : undefined}
+      >
+        {itemRows({ ...place, look, rows: part.rows, chevron: true })}
+      </ListGroup>
+    );
   }
 }
 
-/* What is finished, each group of it a section of its own below the views. */
-export class FinishedGroupOf extends DrawnOnChange<GroupProps> {
-  override render(props: GroupProps) {
-    switch (props.group.key) {
-      case "prs-finished":
-        return (
-          <FinishedGroup
-            {...props}
-            toggleId="finished-prs-toggle"
-            label="Closed pull requests"
-            kept={SelectionStore.finishedPrsOpen}
-          />
-        );
-      case "done":
-        return (
-          <FinishedGroup
-            {...props}
-            toggleId="done-toggle"
-            label="Finished items"
-            kept={SelectionStore.doneOpen}
-          />
-        );
-      default:
-        return null;
-    }
-  }
-}
-
-function OpenGroup({
-  id,
-  label,
-  list,
-  ...props
-}: GroupProps & { id: string; label: string; list: "queue" | "track" }) {
-  const rows = <Rows {...props} />;
-  return (
-    <section class="group" aria-labelledby={id}>
-      <GroupHeader headingId={id} label={label} count={props.group.count} />
-      {props.group.key === "waiting" ? (
-        <ul class={"list " + list}>{rows}</ul>
-      ) : (
-        <ol class={"list " + list}>{rows}</ol>
-      )}
-    </section>
-  );
-}
-
-/* A section that is closed until the user opens it, which the signal `kept` remembers. A search
-   opens it without that being remembered. */
-function FinishedGroup({
-  toggleId,
-  label,
-  kept,
-  ...props
-}: GroupProps & { toggleId: string; label: string; kept: Signal<boolean> }) {
-  const { sid, group, searching } = props;
-  const details = useRef<HTMLDetailsElement>(null);
-  /* The browser may open it as well, so its state is written only where a redraw changed the group and
-     not at every draw: another draw may come before the `toggle` event that tells of it. What is
-     opened or closed during a search is not remembered, so the end of one writes it again. */
-  useLayoutEffect(() => {
-    if (details.current) details.current.open = group.open;
-  }, [group, searching]);
-  function toggled(open: boolean): void {
-    if (!SelectionStore.query.value.trim() && SelectionStore.sid.value === sid)
-      rememberFinished(kept, open);
-  }
-  return (
-    <details
-      ref={details}
-      class="view finished"
-      onToggle={(event) => toggled(event.currentTarget.open)}
-    >
-      <summary
-        class="view-head"
-        id={toggleId}
-        onClick={(event) => {
-          event.preventDefault();
-          if (details.current)
-            changeFinishedFold(
-              kept,
-              !details.current.open,
-              event.currentTarget,
-            );
+export class FinishedItems extends DrawnOnChange<PartProps<FinishedPart>> {
+  override render({ part, ...place }: PartProps<FinishedPart>) {
+    const { count, open, sections } = part;
+    return (
+      <FoldedEnd
+        id="items-finished"
+        label="Finished"
+        number={count}
+        fold={{
+          id: "finished-toggle",
+          open,
+          onToggle: (header) => changeFinishedFold(!open, header),
         }}
       >
-        <h2>
-          <SectionHeader
-            head={{
-              title: label,
-              kind: null,
-              count: group.count,
-              progress: null,
-            }}
-          />
-        </h2>
-      </summary>
-      <div class="view-body">
-        <ul class="list track">
-          <Rows {...props} />
-        </ul>
-      </div>
-    </details>
-  );
+        {sections.map(({ key, rows, more }) => (
+          <ListGroup key={key} id={"items-" + key} label={FINISHED[key].label}>
+            {itemRows({ ...place, look: FINISHED[key], rows, faint: true })}
+            {more > 0 && (
+              <MoreRow
+                words={"Show " + more + " more"}
+                onPress={() => showWholeSection(key)}
+              />
+            )}
+          </ListGroup>
+        ))}
+      </FoldedEnd>
+    );
+  }
 }
 
-/* The groups whose rows show how long ago something was. */
-const TIMED: GroupKey[] = ["reports", "done"];
+type RowLook = {
+  sid: string;
+  strong?: boolean;
+  faint?: boolean;
+  chevron?: boolean;
+};
 
-function Rows({ sid, group, searching, values, timeLabels }: GroupProps) {
-  const timed = TIMED.includes(group.key);
-  return (
-    <>
-      {group.rows.map((entry) => (
-        <ItemRow
-          key={entry.key}
-          sid={sid}
-          group={group.key}
-          entry={entry}
-          values={ownValues(values, entry.key)}
-          searching={searching}
-          timeLabels={timed ? timeLabels : undefined}
-        />
-      ))}
-    </>
-  );
+function itemRows({
+  look,
+  rows,
+  pointedAt,
+  timeLabels,
+  ...shared
+}: RowLook &
+  Omit<PartProps<unknown>, "part"> & { look: GroupLook; rows: ItemEntry[] }) {
+  return rows.map((entry) => (
+    <ItemRow
+      key={entry.key}
+      {...shared}
+      entry={entry}
+      strong={look.strong}
+      pointedAt={pointedAt === entry.key}
+      timeLabels={look.timed ? timeLabels : undefined}
+    />
+  ));
 }
 
-type ItemRowProps = RowOf<ItemEntry> & {
-  group: GroupKey;
+type ItemRowProps = RowLook & {
+  entry: ItemEntry;
+  pointedAt: boolean;
+  /** Undefined for a row without an age. */
   timeLabels: number | undefined;
 };
 
 /* All that a row is drawn from is among its props, or it would be left as it was. */
-class ItemRow extends RowDrawnOnChange<ItemRowProps> {
-  override render({ sid, group, entry, values, searching }: ItemRowProps) {
-    const props = { sid, values, searching };
-    if (!isStored(entry)) return <MirroredRow {...props} entry={entry} />;
-    switch (group) {
-      case "queue":
-        return <QueueRow {...props} entry={entry} />;
-      case "prs":
-      case "prs-finished":
-        return <PullRequestRow {...props} entry={entry} />;
-      case "waiting":
-        return <WaitingRow {...props} entry={entry} />;
-      case "reports":
-        return <UnreadReportRow {...props} entry={entry} />;
-      case "done":
-        return entry.item.kind === "report" ? (
-          <ReadReportRow {...props} entry={entry} />
-        ) : (
-          <DoneRow {...props} entry={entry} />
-        );
-    }
+class ItemRow extends DrawnOnChange<ItemRowProps> {
+  override render(props: ItemRowProps) {
+    return <TrackedItemRow {...props} />;
   }
+}
+
+function TrackedItemRow({
+  sid,
+  entry,
+  pointedAt,
+  timeLabels,
+  ...look
+}: ItemRowProps) {
+  const ref = useRef<HTMLButtonElement>(null);
+  useTrackedRow(ref, entry.key);
+  const { id, kind, title } = factsOf(entry);
+  const at = timeLabels === undefined ? "" : timeOf(entry);
+  /* The cursor of the keyboard gives one row of the page a stop of the tab key. */
+  return (
+    <ListRow
+      {...look}
+      rowRef={ref}
+      id={rowId(id)}
+      data-item={id}
+      data-session={sid}
+      data-landed={pointedAt ? "" : undefined}
+      tabIndex={-1}
+      mark={itemMark(kind, entry.state)}
+      title={title}
+      line={lineOf(entry.line)}
+      age={ago(at) ? <Since iso={at} /> : null}
+      onClick={() =>
+        openRow({ sid, kind: "item", key: entry.key }, { by: "press" })
+      }
+    />
+  );
+}
+
+function lineOf({ ref, text }: RowLine) {
+  if (!ref) return text;
+  return (
+    <>
+      <span class="grouped-ref">{ref}</span> {text}
+    </>
+  );
+}
+
+function factsOf(entry: ItemEntry): {
+  id: string;
+  kind: string;
+  title: string;
+} {
+  if (!isStored(entry)) {
+    const { mirrored } = entry;
+    return {
+      id: mirrored.id,
+      kind: "dialog",
+      title: MirroredItems.summary(mirrored),
+    };
+  }
+  const { item } = entry;
+  const kind = str(item.kind);
+  const title = str(item.title);
+  return {
+    id: item.id,
+    kind,
+    title: title || (kind === "pr" ? ItemRules.pullRef(item) : ""),
+  };
+}
+
+/* A report is as old as it is, and anything finished as long as it is so. */
+function timeOf(entry: ItemEntry): string {
+  if (!isStored(entry)) return "";
+  const { item, state } = entry;
+  return state === "done" || state === "dropped"
+    ? str(item.resolvedAt)
+    : str(item.createdAt) || str(item.updatedAt);
 }
 
 /* Its buttons are for the session it was drawn for: while a redraw is held back another one may be
@@ -341,53 +258,40 @@ export function Foot({
   confirming: boolean;
 }) {
   return (
-    <div class="foot">
-      <div class="acts">
-        {confirming ? (
-          <>
-            <FootButton key="keep" id="archive-keep" onPress={keepSession}>
+    <ul class="grouped-rows foot" role="list">
+      {confirming ? (
+        <li key="confirm" class="grouped-item">
+          <div class="grouped-row plain">
+            <button
+              class="btn quiet"
+              type="button"
+              id="archive-keep"
+              onClick={keepSession}
+            >
               Keep
-            </FootButton>
-            <FootButton
-              key="confirm"
+            </button>
+            <button
+              class="btn quiet danger"
+              type="button"
               id="archive-confirm"
-              danger
-              onPress={() => {
+              onClick={() => {
                 if (sessionOf(sid)) archive(sid);
               }}
             >
               Archive this session
-            </FootButton>
-          </>
-        ) : (
-          <FootButton key="ask" id="archive" onPress={() => askToArchive(sid)}>
-            Archive session
-          </FootButton>
-        )}
-      </div>
-    </div>
-  );
-}
-
-function FootButton({
-  id,
-  danger,
-  onPress,
-  children,
-}: {
-  id: string;
-  danger?: boolean;
-  onPress: () => void;
-  children: ComponentChildren;
-}) {
-  return (
-    <button
-      class={danger ? "btn quiet danger" : "btn quiet"}
-      type="button"
-      id={id}
-      onClick={onPress}
-    >
-      {children}
-    </button>
+            </button>
+          </div>
+        </li>
+      ) : (
+        <ListRow
+          key="ask"
+          class="plain"
+          id="archive"
+          faint
+          title="Archive session"
+          onClick={() => askToArchive(sid)}
+        />
+      )}
+    </ul>
   );
 }

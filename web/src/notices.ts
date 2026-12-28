@@ -23,10 +23,8 @@ import {
 } from "./sessions.ts";
 import type { ListedSession } from "./sessions.ts";
 import * as BoardStore from "./stores/board.ts";
-import { drop } from "./stores/keyed.ts";
 import * as NotificationStore from "./stores/notifications.ts";
 import * as Remembered from "./stores/remembered.ts";
-import * as RowStore from "./stores/rows.ts";
 import * as TapStore from "./stores/tap.ts";
 
 export const SESSION_GONE =
@@ -133,7 +131,6 @@ export function landTap(notice: TappedNotice): void {
     return;
   }
   const { sid, view, jump } = landing;
-  unfoldNoticed(sid);
   if (jump) {
     const key =
       jump.item === null ? null : SessionFollow.itemKey(sid, jump.item);
@@ -163,18 +160,6 @@ function noticedOnPage(sid: string): string[] {
       found(MirroredItems.searchText(item)),
     ),
   ].map(({ id }) => id);
-}
-
-function unfoldNoticed(sid: string): void {
-  RowStore.itemsFolded.value = false;
-  RowStore.reportsFolded.value = false;
-  const session = sessionOf(sid);
-  if (!session) return;
-  [
-    ...needsYou(session),
-    ...reportsToRead(session),
-    ...openMirrored(session),
-  ].forEach(({ id }) => drop(RowStore.folded, SessionFollow.itemKey(sid, id)));
 }
 
 /* Marks a row for a moment. */

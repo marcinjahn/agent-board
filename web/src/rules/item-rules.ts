@@ -150,7 +150,9 @@ function commandBlocks(item: unknown): CommandBlock[] {
   var commands = record(item).commands;
   if (!Array.isArray(commands)) return [];
   return commands
-    .filter(function (block: unknown): block is { label?: unknown; text: string } {
+    .filter(function (
+      block: unknown,
+    ): block is { label?: unknown; text: string } {
       return (
         isRecord(block) && typeof block.text === "string" && block.text !== ""
       );
@@ -242,12 +244,21 @@ function closeName(item: unknown): string {
 
 /* `text` as one word of a shell command, quoted only when it holds more than a path needs. */
 function shellWord(text: string): string {
-  return /^[A-Za-z0-9\/._\-~+]+$/.test(text) ? text : "'" + text.replace(/'/g, "'\\''") + "'";
+  return /^[A-Za-z0-9\/._\-~+]+$/.test(text)
+    ? text
+    : "'" + text.replace(/'/g, "'\\''") + "'";
 }
 
 /* The command that marks an item done, run with the board's program `command`. */
 function doneCommand(command: string, sid: string, itemId: string): string {
-  return shellWord(command) + " done --session " + sid + " " + itemId + " '<what you did>'";
+  return (
+    shellWord(command) +
+    " done --session " +
+    sid +
+    " " +
+    itemId +
+    " '<what you did>'"
+  );
 }
 
 /* The item as a prompt for any agent, whether or not it knows this board: the last lines tell it
@@ -353,19 +364,12 @@ function typedState(item: StoredItem): TypedState | null {
 
 function takesAnswer(item: StoredItem): boolean {
   return (
-    item.kind === "action" ||
-    item.kind === "decision" ||
-    item.kind === "report"
+    item.kind === "action" || item.kind === "decision" || item.kind === "report"
   );
 }
 
 function isOpenReport(item: StoredItem): boolean {
   return item.kind === "report" && !isClosed(item);
-}
-
-/* The reports that the user has not read, also those with a reply on its way. */
-function openReports<One extends StoredItem>(items: One[]): One[] {
-  return items.filter(isOpenReport).sort(byOrderThenWaitingTime);
 }
 
 /* Names one writing of the report by its session. A body that was fetched under another one is
@@ -387,20 +391,6 @@ function handedBack(item: StoredItem): boolean {
    click is a tick. */
 function tick(item: unknown, checked: boolean): { done: boolean } {
   return { done: checked || !handedBack(record(item)) };
-}
-
-/* Whether the session has taken back the tick that the row of an action still shows: `drawn` is
-   the item the row was built from, `item` the one the board has now. */
-function tickTakenBack(drawn: unknown, item: unknown): boolean {
-  var was: StoredItem = record(drawn);
-  var now: StoredItem = record(item);
-  return (
-    was.kind === "action" &&
-    handedBack(was) &&
-    now.kind === "action" &&
-    !isClosed(now) &&
-    !handedBack(now)
-  );
 }
 
 /* How far what the user gave on the open item got. Nothing can be typed into an ended session, so
@@ -474,7 +464,6 @@ export {
   answerDelivery,
   requestDelivery,
   offersClose,
-  openReports,
   reportVersion,
   commandBlocks,
   shownBlocks,
@@ -486,7 +475,6 @@ export {
   closeName,
   handedBack,
   tick,
-  tickTakenBack,
   blockControls,
   agentControl,
   doneCommand,

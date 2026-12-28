@@ -8,7 +8,6 @@ import * as TapStore from "../stores/tap.ts";
 
 export type RowValues = {
   copied: { row: string; key: string } | null;
-  folded: Record<string, true>;
   wholeReports: Record<string, true>;
   readReports: Record<string, ReadReport>;
   drafts: Record<string, string>;
@@ -21,7 +20,6 @@ export type RowValues = {
 export type OwnValues = {
   /** The key of the copy control used last. */
   copied: string | null;
-  folded: boolean;
   wholeReport: boolean;
   readReport: ReadReport | undefined;
   draft: string | undefined;
@@ -32,7 +30,6 @@ export type OwnValues = {
 export function readRowValues(): RowValues {
   return {
     copied: RowStore.copied.value,
-    folded: RowStore.folded.value,
     wholeReports: RowStore.wholeReports.value,
     readReports: RowStore.readReports.value,
     drafts: RowStore.drafts.value,
@@ -46,7 +43,6 @@ export function ownValues(values: RowValues, key: string): OwnValues {
   const { copied } = values;
   return {
     copied: copied?.row === key ? copied.key : null,
-    folded: !!values.folded[key],
     wholeReport: !!values.wholeReports[key],
     readReport: values.readReports[key],
     draft: values.drafts[key],

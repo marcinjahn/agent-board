@@ -349,6 +349,20 @@
     color: var(--needs-ink);
   }
 
+  .grouped-ref {
+    font-family: var(--font-mono);
+  }
+
+  .grouped-row[data-item] {
+    scroll-margin: 84px 0 24px;
+  }
+
+  /* The look of the focus, on the row a tapped notification was about. */
+  .grouped-row[data-landed] {
+    outline: 2px solid var(--focus);
+    outline-offset: -2px;
+  }
+
   .grouped-age {
     flex: none;
     color: var(--ink-3);
@@ -1063,6 +1077,12 @@
 
   .search {
     position: relative;
+    margin-inline: var(--space-3);
+  }
+
+  /* The sentence of a session without a group that waits. */
+  .items-empty {
+    padding: var(--space-5) 28px 0;
   }
 
   /* The one look of text fields, text areas and selects. */
@@ -2171,6 +2191,67 @@
     color: var(--past-ink);
   }
 
+  /* As a group of the items the rows share one surface, with a line between two that begins where
+     their text does. */
+  .custom-view .list.grouped-rows {
+    margin-inline: var(--space-3);
+  }
+
+  .custom-view .list.grouped-rows > li {
+    --row-start: 14px;
+    position: relative;
+  }
+
+  .custom-view .list.grouped-rows > li.nested {
+    --row-start: calc(14px + var(--lead));
+  }
+
+  .custom-view .list.grouped-rows > li:where(:not(.group-row)) {
+    padding: var(--row-padding) var(--space-3) var(--row-padding) var(--row-start);
+  }
+
+  .custom-view .list.grouped-rows > li + li::before {
+    content: "";
+    position: absolute;
+    inset: 0 0 auto var(--row-start);
+    height: 1px;
+    background: var(--line);
+    pointer-events: none;
+  }
+
+  /* A label inside the surface, which folds the rows after it. */
+  .custom-view .list.grouped-rows .group-head {
+    min-height: var(--row-plain);
+    padding: 0 var(--space-3) 0 14px;
+    color: var(--ink-3);
+    font-weight: 600;
+  }
+
+  .custom-view .list.grouped-rows .group-line {
+    background: none;
+  }
+
+  .custom-view .list.grouped-rows > li.past ~ li :is(.title, .step-number, .hint:not(.warn, .bad)) {
+    color: var(--past-ink);
+  }
+
+  .custom-view .list.grouped-rows > li.past ~ li .ref a {
+    color: var(--past-link);
+  }
+
+  /* What the view says of itself, quietly under its label. */
+  .view-line {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0 var(--space-3);
+    padding: 0 28px 6px;
+    color: var(--ink-2);
+    font-size: var(--text-small);
+    line-height: var(--leading-small);
+    overflow-wrap: anywhere;
+  }
+
   .custom-view .title {
     font-weight: 400;
     line-height: var(--leading);
@@ -2287,7 +2368,7 @@
   }
 
   .chip > .trouble,
-  .view-notes .trouble {
+  :is(.view-notes, .view-line) .trouble {
     margin-inline-end: var(--space-1);
     vertical-align: top;
   }
@@ -2343,6 +2424,15 @@
   /* On the middle of the first line. */
   .note > .trouble {
     margin-top: calc((var(--leading) - var(--space-4)) / 2);
+  }
+
+  /* What the page says above the lists is a quiet line, in sight for as long as it holds. */
+  #note {
+    padding: 0 var(--space-4);
+    background: none;
+    box-shadow: none;
+    color: var(--ink-2);
+    font-size: var(--text-note);
   }
 
   /* The button stands at the end of the text, or below it where the box has no room for both. */
@@ -2843,16 +2933,17 @@
     border-radius: var(--r-s);
   }
 
-  /* It belongs to the section above it, so it ends with the room that an open section ends with. */
   .window-notice {
     display: flex;
     align-items: center;
     justify-content: space-between;
     gap: var(--space-3);
-    margin-bottom: var(--section-room-open);
-    color: var(--ink-3);
-    font-size: var(--text-small);
-    line-height: var(--leading-small);
+    margin: var(--space-5) var(--space-3) 0;
+    padding: var(--space-1) var(--space-1) var(--space-1) 14px;
+    border: 1px solid var(--line-strong);
+    border-radius: var(--r);
+    color: var(--ink-2);
+    font-size: var(--text-note);
   }
 
   .window-notice p {
@@ -2867,11 +2958,7 @@
   }
 
   .foot {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    justify-content: space-between;
-    gap: var(--space-3) var(--space-4);
+    margin-top: var(--space-5);
   }
 
   .keys {
@@ -2886,16 +2973,6 @@
 
   .keys span {
     white-space: nowrap;
-  }
-
-  .foot .acts {
-    display: flex;
-    gap: var(--space-2);
-    margin-left: auto;
-  }
-
-  .wrap[data-arrangement="phone"] .foot .acts {
-    margin-left: 0;
   }
 
   .clipboard-buffer {
@@ -3704,7 +3781,7 @@
     scroll-margin-top: calc(84px - var(--bar));
   }
 
-  .wrap[data-arrangement="phone"] .list > li {
+  .wrap[data-arrangement="phone"] :is(.list > li, .grouped-row[data-item]) {
     scroll-margin-top: var(--space-3);
   }
 

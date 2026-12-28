@@ -196,7 +196,7 @@ export function usableShortcuts({
   if (!snapshot?.ready) return null;
   const { arrangement, shown } = snapshot;
   return {
-    search: !!overview?.lists?.search.canCome,
+    search: !!overview?.lists?.search && overview.lists.place === "items",
     places: snapshot.places?.places ?? [],
     besideTerminal: snapshot.besideTerminal,
     controlPane: arrangement === "desk" && (shown.control || shown.controlRail),

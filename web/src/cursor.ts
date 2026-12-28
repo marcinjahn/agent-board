@@ -1,15 +1,11 @@
 /* The keyboard in the Overview: the cursor on its rows, the search field and what a key does
    there. */
 
-import { save } from "./board-changes.ts";
 import { searchInput } from "./components/items-frame.tsx";
 import { focusBesideTerminal } from "./control-opening.ts";
-import { openItems, setFold } from "./folds.ts";
-import { keyOf, placeOf, refOf, rowOf } from "./item-place.ts";
-import { openSession } from "./open-session.ts";
+import { keyOf, refOf, rowOf } from "./item-place.ts";
 import { areaSeen, openRows } from "./place.ts";
 import { redraw } from "./redraw.ts";
-import * as NotificationRules from "./rules/notification-rules.ts";
 import * as DrawingStore from "./stores/drawing.ts";
 import * as SelectionStore from "./stores/selection.ts";
 
@@ -49,14 +45,6 @@ export function markCursor(): void {
   }
 }
 
-/* The rows to step onto from elsewhere. Folded items are opened when there is no other, unless
-   another place than theirs is on screen. */
-function reachableRows(): HTMLElement[] {
-  if (!rowsInSight().length && DrawingStore.lists.value?.place === "items")
-    openItems();
-  return rowsInSight();
-}
-
 /* The browser centres a row that is out of view, which puts the title of one taller than the window
    above its edge. */
 function focusRow(row: HTMLElement): void {
@@ -67,7 +55,7 @@ function focusRow(row: HTMLElement): void {
 
 /* Says whether there is a row to focus. */
 export function focusCursor(): boolean {
-  const rows = reachableRows();
+  const rows = rowsInSight();
   const target = rows.find((row) => row.tabIndex === 0) ?? rows[0];
   if (target) focusRow(target);
   return !!target;
@@ -82,35 +70,9 @@ function moveCursor(delta: 1 | -1, from: HTMLElement | null): boolean {
   return true;
 }
 
-/* Space on a row: tick an action, step into a decision's choices, or open the Control view from a
-   mirrored item. */
-function activate(row: HTMLElement): boolean {
-  const control = row.querySelector<HTMLElement>("[data-open-control]");
-  if (control) {
-    control.click();
-    return true;
-  }
-  const of = refOf(row);
-  const { item } = placeOf(of);
-  if (!item || !NotificationRules.isOpen(item)) return false;
-  if (item.kind === "action") {
-    const given = item.user && typeof item.user === "object" ? item.user : {};
-    save(of, { done: !("done" in given && given.done) });
-    return true;
-  }
-  if (item.kind === "decision") {
-    setFold(of, true);
-    row.querySelector<HTMLElement>("[data-choice]:not(:disabled)")?.focus();
-    return true;
-  }
-  return false;
-}
-
-/* What Enter on a row presses: what opens the row, or its link. A link that a report's text holds is
-   none of the row's. */
-function enterControl(row: HTMLElement): HTMLElement | null {
-  const opener = row.querySelector<HTMLElement>("[data-enter]:not([hidden])");
-  if (opener || row.querySelector("[data-report]")) return opener;
+/* What Enter presses on a row of a custom view. A row of the page's own is a button, which the
+   browser presses. */
+function linkOf(row: HTMLElement): HTMLElement | null {
   return row.querySelector<HTMLElement>("a[href]");
 }
 
@@ -133,17 +95,13 @@ export function searchBlurred(field: HTMLInputElement): void {
   DrawingStore.renderDeferred.value = true;
 }
 
-/* The field stands among the items. A hidden one takes no focus, so it is drawn first. */
+/* The field heads the items, and the initiative has none. */
 function searchFor(): void {
-  const field = searchInput();
   const lists = DrawingStore.lists.value;
-  if (!field || !lists?.search.canCome) return;
-  if (lists.place !== "items") openSession(lists.sid, "items");
-  searchFocused();
-  openItems();
-  redraw();
-  field.focus();
-  field.select();
+  if (lists?.place !== "items" || !lists.search) return;
+  const field = searchInput();
+  field?.focus();
+  field?.select();
 }
 
 function takeSearchKey(event: KeyboardEvent): void {
@@ -155,7 +113,7 @@ function takeSearchKey(event: KeyboardEvent): void {
     if (document.activeElement === searchInput()) searchInput()?.blur();
   } else if (event.key === "ArrowDown" || event.key === "Enter") {
     event.preventDefault();
-    const first = reachableRows()[0];
+    const first = rowsInSight()[0];
     if (first) focusRow(first);
   }
 }
@@ -196,16 +154,12 @@ export function takeOverviewKey(event: KeyboardEvent): boolean {
       if (!moveCursor(-1, row)) return false;
       event.preventDefault();
       return true;
-    case " ":
-      if (!row || target !== row || !activate(row)) return false;
-      event.preventDefault();
-      return true;
     case "i":
       if (!focusBesideTerminal()) return false;
       event.preventDefault();
       return true;
     case "Enter": {
-      const pressed = row && target === row ? enterControl(row) : null;
+      const pressed = row && target === row ? linkOf(row) : null;
       pressed?.click();
       return !!pressed;
     }

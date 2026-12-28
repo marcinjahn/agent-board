@@ -3,6 +3,7 @@
 import { signal } from "@preact/signals";
 
 import type { Item } from "../payloads.ts";
+import type { FinishedKey } from "../rules/item-groups.ts";
 import type { Place } from "../rules/places.ts";
 import type { ShownStartingSession } from "./board.ts";
 
@@ -43,9 +44,11 @@ export const searchFocused = signal(false);
 /* The row the keyboard cursor is on, by rowKey(). */
 export const cursor = signal<string | null>(null);
 
+/* The finished end of the items is open. */
 export const doneOpen = signal(false);
 
-export const finishedPrsOpen = signal(false);
+/* The sections of the finished end that show all they have. */
+export const finishedWhole = signal<FinishedKey[]>([]);
 
 export const showEnded = signal(false);
 

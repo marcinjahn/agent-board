@@ -3,9 +3,9 @@
 A custom view is a named block of a session's Overview that only some sessions have. It has its
 own rows. The board has two: `initiative`, the plan a session works through, and `deployments`, the
 rows of a deploy hub. The Overview is the session's two places Items and Initiative. The view
-`initiative` alone is the place Initiative. Every other view stands in Items, below the page's own
-open items and unread reports ("For you") and above the history sections, "Closed pull requests"
-and "Finished items". A search works on Items alone.
+`initiative` alone is the place Initiative. Every other view is a group in Items, below "Needs you",
+"To read" and the pull requests, and above "Waiting on others" and the finished items. A search works
+on Items alone.
 
 A custom view has up to four parts:
 
@@ -324,8 +324,9 @@ be a function: an object with `handleEvent` is not taken. `true` as a text or a 
 | `tools.group(options, label, count)`                | A group header: a row that is no item and heads the rows after it, which stay rows of the view. `label` is a text and `count` a number, shown in a box. It is for a row that the model gave as `foldable`, and folds it as `tools.row` does. `options` is `{open, past}`: `open` is whether the group is unfolded, and with `past` the rows after the header in the view are history, drawn quieter.                                                                |
 | `tools.itemRow(itemId, options, body)`              | The row of an item. `options` is `{number, gone, delivery}`. `number` is the number or mark in front of the row, the module's choice: `web/src/views/deployments.ts` numbers its unfinished rows by their place and gives a finished one `✓`. `gone` draws it as finished. The page adds the item's commands, the id button and, when `delivery` is given, its words and "Send again". `delivery` has the shape `ItemRules.answerDelivery()` returns, or is `null`. |
 
-A group inside a section, such as the finished rows, is headed by `tools.group`. `tools.row` is for
-every other row that is no item.
+A group inside a view, such as the finished rows, is headed by `tools.group`. `tools.row` is for
+every other row that is no item. The page draws the rows of a view whole, and a press on one opens no
+sheet.
 
 Classes that already have a style inside a view: `title`, `ref`, `hint`, `hint warn`, `hint bad`,
 `chip`, `why`, `runs`, `stage`, `empty` and `row`.
@@ -339,11 +340,13 @@ as wide as the row.
 The frame is `framed()` in `web/src/views.ts` with `web/src/view-frames.ts`, drawn by
 `web/src/components/custom-view.tsx`. Every view gets from it, without a line in the module:
 
-- a part of its own below the open items and above the history (`initiative` is instead a place of
-  its own), with a head row (`section`) that folds the whole view. Its heading is the `kind`, else the `title`, with a number `count` in a
-  box beside it. The line under it holds the `title` where there is a `kind`, a text `count` and the
-  meter of the progress, and of that line only the name is cut where it does not fit. The notes
-  stand below,
+- a group of its own among the items, below the pull requests and above "Waiting on others", with its
+  rows on one surface. `initiative` is instead a place of its own, with a head row (`section`) that
+  folds the whole view. The heading is the `kind`, else the `title`, with a number `count` beside it.
+  The line under it holds the `title` where there is a `kind`, a text `count` and the meter of the
+  progress. The notes stand in that line too, and in Initiative below it,
+- a fold of the whole group where the view has `startsFolded`, closed until the user opens it. Any
+  other group does not fold,
 - the sentence `model.empty` (`empty`) when there is no row and no note with a tone,
 - the folds and their memory, which a search opens without changing. A fold set back to its default is
   forgotten, except that of the initiative's head, whose default depends on the arrangement of the

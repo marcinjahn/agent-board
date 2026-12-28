@@ -8,27 +8,13 @@ type Fold = { id: string; open: boolean; onToggle: (header: Element) => void };
 type GroupHeaderProps = {
   label: string;
   count: number;
-  /** Makes the label a heading, which the group's list can name itself by. */
-  headingId?: string;
   fold?: Fold;
 };
 
-export function GroupHeader({
-  label,
-  count,
-  headingId,
-  fold,
-}: GroupHeaderProps) {
+export function GroupHeader({ label, count, fold }: GroupHeaderProps) {
   const content = (
     <>
-      {headingId ? (
-        <h3 class="group-label" id={headingId}>
-          {label}
-        </h3>
-      ) : (
-        <span class="group-label">{label}</span>
-      )}{" "}
-      <NumberBox count={count} />
+      <span class="group-label">{label}</span> <NumberBox count={count} />
       <span class="group-line" />
     </>
   );

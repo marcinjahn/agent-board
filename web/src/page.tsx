@@ -197,7 +197,7 @@ export function changeOverview(
   if (drawn.overview) draw({ overview: { ...drawn.overview, ...change } });
 }
 
-/* What the rows show of the user's doing: what is copied, folded, typed or was not saved. */
+/* What the rows show of the user's doing: what is copied, typed or was not saved. */
 export function drawRowValues(): void {
   draw({});
 }

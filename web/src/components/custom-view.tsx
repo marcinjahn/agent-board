@@ -1,4 +1,4 @@
-/* A custom view in its frame, and all that its module may draw with. */
+/* A custom view, and all that its module may draw with. */
 
 import { Fragment } from "preact";
 import type { VNode } from "preact";
@@ -29,7 +29,7 @@ import {
 import { ownValues } from "./row-values.ts";
 import type { OwnValues, RowValues } from "./row-values.ts";
 import { useTrackedRow } from "./tracked-row.ts";
-import { ViewFrame } from "./view-frame.tsx";
+import { ViewFrame, ViewGroup, titleIdOf } from "./view-frame.tsx";
 
 type ViewProps = {
   sid: string;
@@ -38,35 +38,64 @@ type ViewProps = {
   timeLabels: number;
 };
 
+/* The view in a frame of its own. */
 export class CustomViewPart extends DrawnOnChange<ViewProps> {
-  override render({ sid, shown, values, timeLabels }: ViewProps) {
-    const { key, view, head, headKey, empty, rows, items } = shown;
+  override render(props: ViewProps) {
     return (
-      <ViewFrame
-        frameKey={key}
-        view={view.name}
-        head={head}
-        onFold={(open, header) => changeFold(sid, view, headKey, open, header)}
-        empty={empty}
-      >
-        {rows.length > 0 && (
-          <ul class="list track">
-            {rows.map((entry) => (
-              <DrawnRow
-                key={elementKey(entry)}
-                sid={sid}
-                view={view}
-                entry={entry}
-                items={items}
-                values={ownValues(values, entry.key)}
-                timeLabels={timeLabels}
-              />
-            ))}
-          </ul>
-        )}
+      <ViewFrame {...frameOf(props)}>
+        <ViewRows {...props} class="track" />
       </ViewFrame>
     );
   }
+}
+
+/* The view as one of the groups of the items. */
+export class CustomViewGroup extends DrawnOnChange<ViewProps> {
+  override render(props: ViewProps) {
+    return (
+      <ViewGroup {...frameOf(props)}>
+        <ViewRows {...props} class="grouped-rows" />
+      </ViewGroup>
+    );
+  }
+}
+
+function frameOf({ sid, shown }: ViewProps) {
+  const { key, view, head, headKey, empty } = shown;
+  return {
+    frameKey: key,
+    view: view.name,
+    head,
+    onFold: (open: boolean, header: Element) =>
+      changeFold(sid, view, headKey, open, header),
+    empty,
+  };
+}
+
+function ViewRows({
+  class: name,
+  sid,
+  shown,
+  values,
+  timeLabels,
+}: ViewProps & { class: string }) {
+  const { key, view, rows, items } = shown;
+  if (!rows.length) return null;
+  return (
+    <ul class={"list " + name} role="list" aria-labelledby={titleIdOf(key)}>
+      {rows.map((entry) => (
+        <DrawnRow
+          key={elementKey(entry)}
+          sid={sid}
+          view={view}
+          entry={entry}
+          items={items}
+          values={ownValues(values, entry.key)}
+          timeLabels={timeLabels}
+        />
+      ))}
+    </ul>
+  );
 }
 
 /* An item's row is replaced when its mark changes. Any other keeps its element, and with it the

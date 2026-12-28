@@ -1,10 +1,17 @@
 /* What the Overview is to have below the header of the session, read from the stores once per
-   redraw. Its place for the items has the open ones, the notice of the session's start, the reports
-   to the user, the custom views, then what is finished. The initiative is a place of its own. */
+   redraw. Its place for the items has them in groups, see itemParts(), with the notice of the
+   session's start and the custom views among them. The initiative is a place of its own. */
 
 import { agentControlOf, keyOf, rowKeyOf } from "./item-place.ts";
 import type { ItemRef } from "./item-place.ts";
 import type { Item } from "./payloads.ts";
+import * as ItemGroups from "./rules/item-groups.ts";
+import type {
+  FinishedKey,
+  Member,
+  OpenGroupKey,
+  Part,
+} from "./rules/item-groups.ts";
 import * as ItemRules from "./rules/item-rules.ts";
 import type { CopyControl, Delivery } from "./rules/item-rules.ts";
 import type { Outline } from "./rules/list-outline.ts";
@@ -14,11 +21,13 @@ import type { ListedItem } from "./rules/mirrored-items.ts";
 import * as NotificationRules from "./rules/notification-rules.ts";
 import { overviewPlace } from "./rules/places.ts";
 import type { OverviewPlace } from "./rules/places.ts";
-import { searchField } from "./rules/search-field.ts";
-import type { SearchField } from "./rules/search-field.ts";
+import { dialogLine, itemLine } from "./rules/row-lines.ts";
+import type { RowLine } from "./rules/row-lines.ts";
+import type { ItemState } from "./rules/row-marks.ts";
+import { hasSearchField } from "./rules/search-field.ts";
 import * as SessionFollow from "./rules/session-follow.ts";
 import { takeOver, takeOverList } from "./rules/unchanged.ts";
-import { found, matches } from "./search.ts";
+import { found, matches, searching } from "./search.ts";
 import { initiativeView, itemViewsOf } from "./session-places.ts";
 import {
   controlState,
@@ -44,14 +53,16 @@ import type {
 export type StoredEntry = {
   key: string;
   mark: string;
-  number: number | string;
+  /** Which mark its row begins with. */
+  state: ItemState;
+  line: RowLine;
   item: Item;
-  /** What is said of the user's answer; null where the row has the answer controls or nothing to
+  /** What is said of the user's answer; null where the item has the answer controls or nothing to
       say. */
   delivery: Delivery | null;
   /** The user has opened the answer field. */
   editing: boolean;
-  /** The row offers to close the item beside what became of the answer. */
+  /** The item can be closed beside what became of the answer. */
   close: boolean;
   agent: CopyControl;
 };
@@ -60,25 +71,14 @@ export type StoredEntry = {
 export type MirroredEntry = {
   key: string;
   mark: string;
-  number: string;
+  state: ItemState;
+  line: RowLine;
   mirrored: ListedItem;
-  /** The row has the button to the Control view. */
+  /** The item has the button to the Control view. */
   openable: boolean;
 };
 
 export type ItemEntry = StoredEntry | MirroredEntry;
-
-export type GroupKey =
-  "queue" | "prs" | "prs-finished" | "waiting" | "reports" | "done";
-
-export type ItemGroup = {
-  key: GroupKey;
-  /** What the heading shows. */
-  count: number;
-  /** Of a group that can be closed. */
-  open: boolean;
-  rows: ItemEntry[];
-};
 
 export type ViewEntry = {
   key: string;
@@ -96,6 +96,7 @@ export type FrameHead = {
   count: number | string | null;
   progress: Progress | null;
   notes: ShownNote[];
+  foldable: boolean;
   open: boolean;
 };
 
@@ -112,18 +113,32 @@ export type CustomView = {
   items: Item[];
 };
 
-export type ItemsFrame = {
-  head: FrameHead;
-  empty: string | null;
-  /** What waits, for the user or for others. */
-  groups: ItemGroup[];
-};
-
-/* The reports that the user has not read. */
-export type ReportsFrame = { head: FrameHead; group: ItemGroup };
-
 /* What the server says of the start of the session, until the user dismisses it. */
 export type WindowNotice = { key: string; mark: string; text: string };
+
+export type FinishedRows = {
+  key: FinishedKey;
+  rows: ItemEntry[];
+  /** How many older ones are left out. */
+  more: number;
+};
+
+export type GroupPart = { kind: "group"; key: OpenGroupKey; rows: ItemEntry[] };
+
+export type FinishedPart = {
+  kind: "finished";
+  key: "finished";
+  count: number;
+  open: boolean;
+  sections: FinishedRows[];
+};
+
+/* What stands in the place of the items, from top to bottom. */
+export type ItemsPart =
+  | GroupPart
+  | { kind: "notice"; key: string; notice: WindowNotice }
+  | { kind: "view"; key: string; view: CustomView }
+  | FinishedPart;
 
 /* The row that is open by itself. */
 export type OpenedEntry =
@@ -138,24 +153,17 @@ export type ListsSnapshot = {
   shownAs: number;
   /** Null where the session has none. */
   initiative: CustomView | null;
-  items: ItemsFrame;
-  windowNotice: WindowNotice | null;
-  /** Null where there is none to read. */
-  reports: ReportsFrame | null;
-  /** Those that stand among the items. */
-  views: CustomView[];
-  /** The groups of what is finished, which stand by themselves. */
-  finished: ItemGroup[];
-  search: SearchField;
+  parts: ItemsPart[];
+  /** The sentence that says there is nothing, or nothing found; else null. */
+  empty: string | null;
+  /** The search field heads the items. */
+  search: boolean;
   query: string;
   /** Archiving the session asks to be confirmed. */
   confirmArchive: boolean;
   /** Null where none is open, or the page has no such row in this place any more. */
   opened: OpenedEntry | null;
 };
-
-/* The key of the reports' frame. */
-export const REPORTS = "reports";
 
 let timesShown = 0;
 
@@ -172,16 +180,14 @@ export function readLists(
   const view = initiativeView(session);
   /* Its rows are of no items, so a change of one is no change of it. */
   const initiative = view && readView(session, view, []);
+  const parts = readParts(session);
   const next = {
     sid: session.id,
     place,
     shownAs: same?.place === place ? same.shownAs : ++timesShown,
     initiative,
-    ...readItems(session),
-    windowNotice: readWindowNotice(session),
-    views: itemViewsOf(session).flatMap(
-      (view) => readView(session, view, itemsShown(session.id)) ?? [],
-    ),
+    parts,
+    empty: emptySentence(session, parts),
     search: readSearch(session),
     query: SelectionStore.query.value,
     confirmArchive: SelectionStore.confirmArchive.value === session.id,
@@ -218,8 +224,8 @@ function readOpened(
   const hasKey = ({ id }: { id: string }) =>
     SessionFollow.itemKey(session.id, id) === key;
   const item = itemsShown(session.id).find(hasKey);
-  if (item) return { kind, key, entry: readEntry(session, item, "") };
-  const entry = mirroredEntries(session, hasKey)[0]?.entry;
+  if (item) return { kind, key, entry: readEntry(session, item) };
+  const entry = mirroredEntries(session).find((other) => other.key === key);
   return entry ? { kind, key, entry } : null;
 }
 
@@ -237,25 +243,15 @@ function withUnchanged(
         before.initiative,
         unchangedView(before.initiative, next.initiative),
       ),
-    items: takeOver(before.items, {
-      ...next.items,
-      head: takeOver(before.items.head, next.items.head, sameHead),
-      groups: unchangedGroups(before.items.groups, next.items.groups),
-    }),
-    windowNotice:
-      next.windowNotice && takeOver(before.windowNotice, next.windowNotice),
-    reports: next.reports && unchangedReports(before.reports, next.reports),
-    views: takeOverList(
-      before.views,
-      next.views.map((part) =>
-        unchangedView(
-          before.views.find(({ key }) => key === part.key),
+    parts: takeOverList(
+      before.parts,
+      next.parts.map((part) =>
+        unchangedPart(
+          before.parts.find(({ key }) => key === part.key),
           part,
         ),
       ),
     ),
-    finished: unchangedGroups(before.finished, next.finished),
-    search: takeOver(before.search, next.search),
     opened: unchangedOpened(before.opened, next.opened),
   };
 }
@@ -272,29 +268,42 @@ function unchangedOpened(
   return next;
 }
 
-function unchangedGroups(before: ItemGroup[], next: ItemGroup[]): ItemGroup[] {
+function unchangedPart(
+  before: ItemsPart | undefined,
+  next: ItemsPart,
+): ItemsPart {
+  if (before?.kind === "group" && next.kind === "group")
+    return { ...next, rows: takeOverList(before.rows, next.rows, sameItemRow) };
+  if (before?.kind === "notice" && next.kind === "notice")
+    return { ...next, notice: takeOver(before.notice, next.notice) };
+  if (before?.kind === "view" && next.kind === "view")
+    return {
+      ...next,
+      view: takeOver(before.view, unchangedView(before.view, next.view)),
+    };
+  if (before?.kind === "finished" && next.kind === "finished")
+    return {
+      ...next,
+      sections: unchangedSections(before.sections, next.sections),
+    };
+  return next;
+}
+
+function unchangedSections(
+  before: FinishedRows[],
+  next: FinishedRows[],
+): FinishedRows[] {
   return takeOverList(
     before,
-    next.map((group) => ({
-      ...group,
+    next.map((section) => ({
+      ...section,
       rows: takeOverList(
-        before.find(({ key }) => key === group.key)?.rows ?? [],
-        group.rows,
+        before.find(({ key }) => key === section.key)?.rows ?? [],
+        section.rows,
         sameItemRow,
       ),
     })),
   );
-}
-
-function unchangedReports(
-  before: ReportsFrame | null,
-  next: ReportsFrame,
-): ReportsFrame {
-  const [group] = unchangedGroups(before ? [before.group] : [], [next.group]);
-  return takeOver(before, {
-    head: takeOver(before?.head, next.head, sameHead),
-    group,
-  });
 }
 
 function unchangedView(
@@ -315,8 +324,16 @@ function sameHead(before: FrameHead, next: FrameHead): boolean {
   return before.mark === next.mark && before.title === next.title;
 }
 
+/* The state and the line also tell what is outside the mark: whether the item is asked again, and
+   what became of an answer that is being changed. */
 function sameItemRow(before: ItemEntry, next: ItemEntry): boolean {
-  if (before.mark !== next.mark || before.number !== next.number) return false;
+  if (
+    before.mark !== next.mark ||
+    before.state !== next.state ||
+    before.line.ref !== next.line.ref ||
+    before.line.text !== next.line.text
+  )
+    return false;
   if (!isStored(before) || !isStored(next))
     return isStored(before) === isStored(next);
   return (
@@ -340,32 +357,33 @@ function sameViewRow(before: ViewEntry, next: ViewEntry): boolean {
 
 /* The sections of the place on screen in outline, as they stand from top to bottom. */
 export function outlineOf(lists: ListsSnapshot): Outline[] {
-  if (lists.place === "items") return itemsOutline(lists);
+  if (lists.place === "items") return lists.parts.map(itemsPartOutline);
   return lists.initiative ? [viewOutline(lists.initiative)] : [];
 }
 
-function itemsOutline(lists: ListsSnapshot): Outline[] {
-  return [
-    /* The head of the items is no row that the page is kept in place by. */
-    partOutline(
-      "items",
-      foldedUnder(lists.items.head, lists.items.groups.map(groupOutline)),
+function itemsPartOutline(part: ItemsPart): Outline {
+  if (part.kind === "notice") return rowOutline(part.notice);
+  if (part.kind === "view") return viewOutline(part.view);
+  if (part.kind === "group")
+    return partOutline(part.key, part.rows.map(rowOutline));
+  return partOutline(
+    part.key,
+    foldedUnder(
+      part,
+      part.sections.map(({ key, rows }) =>
+        partOutline(key, rows.map(rowOutline)),
+      ),
     ),
-    ...(lists.windowNotice ? [rowOutline(lists.windowNotice)] : []),
-    ...(lists.reports
-      ? [
-          frameOutline(REPORTS, lists.reports.head, [
-            groupOutline(lists.reports.group),
-          ]),
-        ]
-      : []),
-    ...lists.views.map(viewOutline),
-    ...lists.finished.map(groupOutline),
-  ];
+  );
 }
 
+/* The head stays to be seen where the frame is closed. */
 function viewOutline({ key, head, rows }: CustomView): Outline {
-  return frameOutline(key, head, rows.map(rowOutline));
+  const headRow = rowOutline({ key: headRowKey(key), mark: head.mark });
+  return partOutline(key, [
+    headRow,
+    ...foldedUnder(head, rows.map(rowOutline)),
+  ]);
 }
 
 export function headRowKey(frameKey: string): string {
@@ -376,18 +394,8 @@ function partOutline(key: string, children: Outline[]): Outline {
   return { key, mark: "", children };
 }
 
-/* The head stays to be seen where the frame is closed. */
-function frameOutline(key: string, head: FrameHead, body: Outline[]): Outline {
-  const headRow = rowOutline({ key: headRowKey(key), mark: head.mark });
-  return partOutline(key, [headRow, ...foldedUnder(head, body)]);
-}
-
-function foldedUnder({ open }: FrameHead, body: Outline[]): Outline[] {
+function foldedUnder({ open }: { open: boolean }, body: Outline[]): Outline[] {
   return open ? body : body.map((part) => ({ ...part, folded: true }));
-}
-
-function groupOutline({ key, open, rows }: ItemGroup): Outline {
-  return { ...partOutline(key, rows.map(rowOutline)), folded: !open };
 }
 
 function rowOutline({ key, mark }: { key: string; mark: string }): Outline {
@@ -439,9 +447,10 @@ function headOf({
   count,
   progress,
   notes,
+  foldable,
   open,
 }: HeadRow): FrameHead {
-  return { mark: rowMark, title, kind, count, progress, notes, open };
+  return { mark: rowMark, title, kind, count, progress, notes, foldable, open };
 }
 
 /* The mark of an item's row is also of the item, because the page adds controls of its own to what
@@ -471,211 +480,119 @@ function readViewRow(
 
 /* ---------- the items ---------- */
 
-/* The items in their groups. */
-function readItems(
+function readParts(session: ListedSession): ItemsPart[] {
+  const notice = readWindowNotice(session);
+  const parts = ItemGroups.itemParts({
+    items: SelectionStore.items.value,
+    dialogs: mirroredEntries(session).map((entry) => ({
+      shown: entry,
+      waits: entry.state === "needs",
+    })),
+    deliveryOf: (item) => ItemRules.answerDelivery(item, session),
+    kindsOfViews: Views.itemKinds(Views.registered()),
+    notice: notice !== null,
+    views: itemViewsOf(session).flatMap(
+      (view) => readView(session, view, itemsShown(session.id)) ?? [],
+    ),
+    search: searching()
+      ? {
+          item: matches,
+          dialog: ({ mirrored }) => found(MirroredItems.searchText(mirrored)),
+        }
+      : null,
+    finishedOpen: SelectionStore.doneOpen.value,
+    whole: SelectionStore.finishedWhole.value,
+  });
+  return parts.flatMap((part) => readPart(session, notice, part));
+}
+
+function readPart(
   session: ListedSession,
-): Pick<ListsSnapshot, "items" | "reports" | "finished"> {
-  const items = SelectionStore.items.value;
-  const numbered = ItemRules.numbered(
-    NotificationRules.openActionsAndDecisions(items),
-    matches,
-  );
-  const mirrored = readMirrored(session);
-  const prs = ItemRules.pullRequests(items, matches);
-  const isOpen = NotificationRules.isOpen;
-  const waiting = items
-    .filter((item) => item.kind === "waiting" && isOpen(item) && matches(item))
-    .sort(ItemRules.byOrder);
-  const unread = ItemRules.openReports(items).filter(matches);
-  const done = items
-    .filter((item) => isDone(item) && matches(item))
-    .sort((a, b) =>
-      NotificationRules.str(b.resolvedAt).localeCompare(
-        NotificationRules.str(a.resolvedAt),
-      ),
-    );
-  /* An ended mirrored item stays in the list for a while and no longer counts. */
-  const queueCount =
-    numbered.length + mirrored.filter(({ waits }) => waits).length;
-  const typed = SelectionStore.query.value.trim();
-  const groups: ItemGroup[] = [];
-  const reports: ItemGroup[] = [];
-  const finished: ItemGroup[] = [];
-
-  function add(
-    to: ItemGroup[],
-    key: GroupKey,
-    entries: { item: Item; n: number | string }[],
-    opened?: boolean,
-    before: MirroredEntry[] = [],
-    count = entries.length,
-  ): void {
-    if (!before.length && !entries.length) return;
-    to.push({
-      key,
-      count,
-      open: opened === undefined || opened || !!typed,
-      rows: [
-        ...before,
-        ...entries.map(({ item, n }) => readEntry(session, item, n)),
-      ],
-    });
+  notice: WindowNotice | null,
+  part: Part<Item, MirroredEntry, CustomView>,
+): ItemsPart[] {
+  if (part.part === "notice")
+    return notice ? [{ kind: "notice", key: notice.key, notice }] : [];
+  if (part.part === "view")
+    return [{ kind: "view", key: part.view.key, view: part.view }];
+  if (part.part === "group") {
+    const entryOf = (member: Member<Item, MirroredEntry>) =>
+      "item" in member ? readEntry(session, member.item) : member.dialog;
+    return [{ kind: "group", key: part.key, rows: part.members.map(entryOf) }];
   }
-
-  add(
-    groups,
-    "queue",
-    numbered,
-    undefined,
-    mirrored.map(({ entry }) => entry),
-    queueCount,
-  );
-  add(groups, "prs", prs.toMerge);
-  add(
-    groups,
-    "waiting",
-    waiting.map((item) => ({ item, n: "•" })),
-  );
-  add(
-    reports,
-    "reports",
-    unread.map((item) => ({ item, n: "•" })),
-  );
-  add(
-    finished,
-    "prs-finished",
-    prs.finished,
-    SelectionStore.finishedPrsOpen.value,
-  );
-  add(
-    finished,
-    "done",
-    done.map((item) => ({ item, n: item.status === "dropped" ? "×" : "✓" })),
-    SelectionStore.doneOpen.value,
-  );
-
-  let empty: string | null = null;
-  if (!typed && !queueCount && !mirrored.length)
-    empty = reportsToRead(session).length
-      ? "No decision or action needs you, but there is something to read under “For you”."
-      : "Nothing needs you right now.";
-  if (typed && !groups.length && !reports.length && !finished.length)
-    empty = "No items match “" + typed + "”.";
-  const open = !RowStore.itemsFolded.value || !!typed;
-  const head = {
-    mark: JSON.stringify([queueCount, open]),
-    title: "Items",
-    kind: null,
-    count: queueCount,
-    progress: null,
-    notes: [],
-    open,
-  };
-  return {
-    items: { head, empty, groups },
-    reports: reports.length ? reportsFrame(reports[0], !!typed) : null,
-    finished,
-  };
+  return [
+    {
+      kind: "finished",
+      key: "finished",
+      count: part.count,
+      open: part.open,
+      sections: part.sections.map(({ key, items, more }) => ({
+        key,
+        rows: items.map((item) => readEntry(session, item)),
+        more,
+      })),
+    },
+  ];
 }
 
-function reportsFrame(group: ItemGroup, typed: boolean): ReportsFrame {
-  const open = !RowStore.reportsFolded.value || typed;
-  const head = {
-    mark: JSON.stringify([group.count, open]),
-    title: "For you",
-    kind: null,
-    count: group.count,
-    progress: null,
-    notes: [],
-    open,
-  };
-  return { head, group };
+function needsGroup(parts: ItemsPart[]): boolean {
+  return parts.some(({ key }) => key === "needs");
 }
 
-/* An item of a kind that is a row of a view is done there. */
-function isDone(item: Item): boolean {
-  const rowsOfViews: unknown[] = Views.itemKinds(Views.registered());
-  return (
-    item.kind !== "pr" &&
-    !rowsOfViews.includes(item.kind) &&
-    !NotificationRules.isOpen(item)
-  );
+function emptySentence(
+  session: ListedSession,
+  parts: ItemsPart[],
+): string | null {
+  if (searching())
+    return parts.some(({ kind }) => kind !== "notice")
+      ? null
+      : "No items match “" + SelectionStore.query.value.trim() + "”.";
+  if (needsGroup(parts)) return null;
+  return reportsToRead(session).length
+    ? "Nothing needs you, but there is something to read below."
+    : "Nothing needs you right now.";
 }
 
-function readSearch(session: ListedSession): SearchField {
-  const items = SelectionStore.items.value;
-  const prs = ItemRules.pullRequests(items, () => true);
-  const others = items.filter(
-    (item) => item.kind !== "pr" && NotificationRules.isOpen(item),
-  );
-  const done = items.some(isDone);
-  return searchField({
-    open:
-      others.length +
-      prs.toMerge.length +
-      MirroredItems.open(session, isEnded(session)).length,
+function readSearch(session: ListedSession): boolean {
+  return hasSearchField({
+    items:
+      SelectionStore.items.value.length +
+      MirroredItems.listed(session, isEnded(session)).length,
+    views: itemViewsOf(session).some((view) => canBeSearched(session, view)),
     text: SelectionStore.query.value,
     focused: SelectionStore.searchFocused.value,
-    unfolded:
-      (done && SelectionStore.doneOpen.value) ||
-      (prs.finished.length > 0 && SelectionStore.finishedPrsOpen.value),
-    findable:
-      done ||
-      prs.finished.length > 0 ||
-      itemViewsOf(session).some((view) => canBeSearched(session, view)),
   });
 }
 
-/* The mirrored items of the session that the search finds, as entries of "Needs you". */
-function readMirrored(
-  session: ListedSession,
-): { entry: MirroredEntry; waits: boolean }[] {
-  return mirroredEntries(session, (item) =>
-    found(MirroredItems.searchText(item)),
-  );
-}
-
-function mirroredEntries(
-  session: ListedSession,
-  wanted: (item: ListedItem) => boolean,
-): { entry: MirroredEntry; waits: boolean }[] {
+function mirroredEntries(session: ListedSession): MirroredEntry[] {
   const ended = isEnded(session);
   const open = MirroredItems.open(session, ended);
   const live = controlState(session) === "live";
-  return MirroredItems.listed(session, ended)
-    .filter(wanted)
-    .map((item) => {
-      const waits = open.includes(item);
-      const openable = waits && live;
-      return {
-        waits,
-        entry: {
-          key: SessionFollow.itemKey(session.id, item.id),
-          mark: ListUpdate.rowMark({ item: { ...item, openable } }),
-          number: "•",
-          mirrored: item,
-          openable,
-        },
-      };
-    });
+  return MirroredItems.listed(session, ended).map((item) => {
+    const waits = open.includes(item);
+    const openable = waits && live;
+    return {
+      key: SessionFollow.itemKey(session.id, item.id),
+      mark: ListUpdate.rowMark({ item: { ...item, openable } }),
+      state: waits ? "needs" : "open",
+      line: dialogLine(item),
+      mirrored: item,
+      openable,
+    };
+  });
 }
 
-function readEntry(
-  session: ListedSession,
-  item: Item,
-  number: number | string,
-): StoredEntry {
+function readEntry(session: ListedSession, item: Item): StoredEntry {
   const key = SessionFollow.itemKey(session.id, item.id);
   const editing = !!RowStore.editing.value[key];
-  const delivery =
-    editing && NotificationRules.isOpen(item)
-      ? null
-      : ItemRules.answerDelivery(item, session);
+  const given = ItemRules.answerDelivery(item, session);
+  const delivery = editing && NotificationRules.isOpen(item) ? null : given;
   const close = ItemRules.offersClose(item, delivery);
   return {
     key,
     mark: ListUpdate.rowMark({ item, delivery: { delivery, close }, editing }),
-    number,
+    state: stateOf(item, given),
+    line: itemLine(item, given, !!RowStore.askedAgain.value[key]),
     item,
     delivery,
     editing,
@@ -684,14 +601,22 @@ function readEntry(
   };
 }
 
+function stateOf(item: Item, delivery: Delivery | null): ItemState {
+  if (ItemRules.isFinishedPr(item))
+    return item.prState === "closed" || item.status === "dropped"
+      ? "dropped"
+      : "done";
+  if (!NotificationRules.isOpen(item))
+    return item.status === "dropped" ? "dropped" : "done";
+  if (NotificationRules.needsYou([item]).length) return "needs";
+  return delivery && !delivery.trouble ? "done" : "open";
+}
+
 export function isStored(entry: ItemEntry): entry is StoredEntry {
   return "item" in entry;
 }
 
 /* ---------- while the redraw waits ---------- */
-
-const OPEN_GROUPS: GroupKey[] = ["queue", "prs", "waiting"];
-const FINISHED_GROUPS: GroupKey[] = ["prs-finished", "done"];
 
 /* `lists` with the rows of the item anew, in the groups they now belong to, and with all that counts
    them. Every other row stays as it is on screen. */
@@ -702,66 +627,111 @@ export function withItemAnew(
 ): ListsSnapshot {
   const wanted = readLists(session, lists);
   const key = keyOf(of);
-  const groups = groupsAnew(
-    lists.items.groups,
-    wanted.items.groups,
-    OPEN_GROUPS,
-    key,
-  );
-  const [reports] = groupsAnew(
-    lists.reports ? [lists.reports.group] : [],
-    wanted.reports ? [wanted.reports.group] : [],
-    [REPORTS],
-    key,
-  );
-  const reportsHead = (wanted.reports ?? lists.reports)?.head;
+  const parts = takeOver(lists.parts, partsAnew(lists.parts, wanted.parts, of));
   return {
     ...lists,
     initiative:
       lists.initiative &&
       viewAnew(lists.initiative, wanted.initiative ?? undefined, of),
-    items: takeOver(lists.items, {
-      head: wanted.items.head,
-      empty: groups.some((group) => group.key === "queue")
-        ? null
-        : wanted.items.empty,
-      groups: takeOver(lists.items.groups, groups),
-    }),
-    reports:
-      reports && reportsHead
-        ? takeOver(lists.reports, { head: reportsHead, group: reports })
-        : null,
-    views: lists.views.map((part) =>
-      viewAnew(
-        part,
-        wanted.views.find((other) => other.key === part.key),
-        of,
-      ),
-    ),
-    finished: groupsAnew(lists.finished, wanted.finished, FINISHED_GROUPS, key),
+    parts,
+    empty: needsGroup(parts) ? null : wanted.empty,
     opened: lists.opened?.key === key ? wanted.opened : lists.opened,
   };
 }
 
-function groupsAnew(
-  drawn: ItemGroup[],
-  wanted: ItemGroup[],
-  order: GroupKey[],
-  key: string,
-): ItemGroup[] {
-  return order.flatMap((name) => {
-    const next = wanted.find((group) => group.key === name);
-    const group = next ?? drawn.find((other) => other.key === name);
-    if (!group) return [];
-    const before = drawn.find((other) => other.key === name);
-    const rows = takeOver(
-      before?.rows,
-      rowsAnew(before?.rows ?? [], next?.rows ?? [], key),
+/* The parts of both, in the order of itemParts(). */
+function partsAnew(
+  drawn: ItemsPart[],
+  wanted: ItemsPart[],
+  of: ItemRef,
+): ItemsPart[] {
+  const key = keyOf(of);
+  const group = (name: OpenGroupKey) =>
+    groupAnew(name, groupOf(drawn, name), groupOf(wanted, name), key);
+  const views = drawn.flatMap((part) => {
+    if (part.kind !== "view") return [];
+    const next = wanted.find((other) => other.key === part.key);
+    const view = viewAnew(
+      part.view,
+      next?.kind === "view" ? next.view : undefined,
+      of,
     );
-    if (!rows.length) return [];
-    const count = next?.count ?? rows.length;
-    return [takeOver(before, { ...group, count, rows })];
+    return [takeOver(part, { ...part, view })];
   });
+  return [
+    ...group("needs"),
+    ...group("reports"),
+    ...drawn.filter(({ kind }) => kind === "notice"),
+    ...group("prs"),
+    ...views,
+    ...group("waiting"),
+    ...finishedAnew(finishedOf(drawn), finishedOf(wanted), key),
+  ];
+}
+
+function groupOf(
+  parts: ItemsPart[],
+  name: OpenGroupKey,
+): GroupPart | undefined {
+  return parts.find(
+    (part): part is GroupPart => part.kind === "group" && part.key === name,
+  );
+}
+
+function finishedOf(parts: ItemsPart[]): FinishedPart | undefined {
+  return parts.find((part): part is FinishedPart => part.kind === "finished");
+}
+
+function groupAnew(
+  name: OpenGroupKey,
+  drawn: GroupPart | undefined,
+  wanted: GroupPart | undefined,
+  key: string,
+): GroupPart[] {
+  const rows = rowsAnew(drawn?.rows ?? [], wanted?.rows ?? [], key);
+  if (!rows.length) return [];
+  return [takeOver(drawn, { kind: "group", key: name, rows })];
+}
+
+const FINISHED: FinishedKey[] = ["finished-items", "finished-prs"];
+
+function finishedAnew(
+  drawn: FinishedPart | undefined,
+  wanted: FinishedPart | undefined,
+  key: string,
+): FinishedPart[] {
+  const sectionOf = (part: FinishedPart | undefined, name: FinishedKey) =>
+    part?.sections.find((section) => section.key === name);
+  const sections = FINISHED.flatMap((name) => {
+    const before = sectionOf(drawn, name);
+    return sectionAnew(name, before, sectionOf(wanted, name), key);
+  });
+  const end = wanted ?? drawn;
+  if (!end || !sections.length) return [];
+  return [
+    takeOver(drawn, {
+      ...end,
+      sections: takeOver(drawn?.sections, sections),
+    }),
+  ];
+}
+
+/* A section that does not show all it has keeps to its number of rows. */
+function sectionAnew(
+  name: FinishedKey,
+  drawn: FinishedRows | undefined,
+  wanted: FinishedRows | undefined,
+  key: string,
+): FinishedRows[] {
+  const anew = rowsAnew(drawn?.rows ?? [], wanted?.rows ?? [], key);
+  const rows = wanted?.more ? anew.slice(0, wanted.rows.length) : anew;
+  if (!rows.length) return [];
+  const more = wanted?.more
+    ? wanted.rows.length + wanted.more - rows.length
+    : 0;
+  return [
+    takeOver(drawn, { key: name, rows: takeOver(drawn?.rows, rows), more }),
+  ];
 }
 
 /* The row `key` goes behind the nearest row above it that is on screen too. */
@@ -770,19 +740,14 @@ function rowsAnew(
   wanted: ItemEntry[],
   key: string,
 ): ItemEntry[] {
-  const rows = drawn
-    .filter((row) => row.key !== key)
-    .map((row) => {
-      const next = wanted.find((other) => other.key === row.key);
-      return next && isStored(row) && isStored(next)
-        ? takeOver(row, { ...row, number: next.number })
-        : row;
-    });
+  const rows = drawn.filter((row) => row.key !== key);
   const at = wanted.findIndex((row) => row.key === key);
-  if (at < 0) return rows;
   const above = new Set(wanted.slice(0, at).map((row) => row.key));
   const place = rows.findLastIndex((row) => above.has(row.key)) + 1;
-  return [...rows.slice(0, place), wanted[at], ...rows.slice(place)];
+  return takeOver(
+    drawn,
+    at < 0 ? rows : [...rows.slice(0, place), wanted[at], ...rows.slice(place)],
+  );
 }
 
 /* The rows that are of no item may count those that are, or draw the item under a key of their
@@ -815,36 +780,26 @@ function viewAnew(
   });
 }
 
-/* `lists` with only those rows of "Needs you" anew whose tick the session has taken back; null
-   without one. `itemNow` gives the item as it is to be shown now. */
+/* `lists` with only those rows anew whose answer or tick the session has taken back, back among what
+   needs the user; null without one. `itemNow` gives the item as it is to be shown now. */
 export function withTakenBack(
   lists: ListsSnapshot,
   session: ListedSession,
   itemNow: (id: string) => Item | null,
 ): ListsSnapshot | null {
-  const queue = lists.items.groups.find(({ key }) => key === "queue");
-  const stale = (queue?.rows ?? []).filter(
-    (row) =>
-      isStored(row) && ItemRules.tickTakenBack(row.item, itemNow(row.item.id)),
-  );
+  const stale = lists.parts.flatMap(itemRowsOf).flatMap((row) => {
+    const now = isStored(row) ? itemNow(row.item.id) : null;
+    return isStored(row) && now && ItemGroups.askedAgain(row.item, now)
+      ? [{ sid: session.id, id: now.id }]
+      : [];
+  });
   if (!stale.length) return null;
-  const anew = readLists(session, lists);
-  const wanted = anew.items.groups.find(({ key }) => key === "queue")?.rows;
-  const rows = queue!.rows.map(
-    (row) =>
-      (stale.includes(row) && wanted?.find(({ key }) => key === row.key)) ||
-      row,
-  );
-  return {
-    ...lists,
-    items: {
-      ...lists.items,
-      groups: lists.items.groups.map((group) =>
-        group === queue ? { ...group, rows } : group,
-      ),
-    },
-    opened: stale.some(({ key }) => key === lists.opened?.key)
-      ? anew.opened
-      : lists.opened,
-  };
+  return stale.reduce((drawn, of) => withItemAnew(drawn, session, of), lists);
+}
+
+function itemRowsOf(part: ItemsPart): ItemEntry[] {
+  if (part.kind === "group") return part.rows;
+  if (part.kind === "finished")
+    return part.sections.flatMap(({ rows }) => rows);
+  return [];
 }

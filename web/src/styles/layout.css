@@ -30,8 +30,18 @@
 
   /* The room between the sections. It is the same whether they are open or not, so that a fold moves
      nothing above it: an open section has its further room at the end of what it holds. */
-  :is(#main-items, #main-initiative) {
+  #main-initiative {
     gap: var(--section-room);
+  }
+
+  /* The labels of the groups bring the room above them. */
+  #main-items {
+    gap: 0;
+  }
+
+  /* The groups keep their own distance from the sides, so they end where the header does. */
+  .wrap[data-arrangement="desk"] #main-items {
+    margin-inline: calc(-1 * var(--space-3));
   }
 
   /* ---------- desk ---------- */
@@ -340,7 +350,9 @@
 
     /* The controls that reach to the edge of their pane stay above it. */
     .wrap[data-arrangement="desk"] .sessions :is(.start-bar, .grouped-head),
-    .wrap[data-arrangement="desk"] .main-scroll :is(.places, .view-head, .group-head, button.fold) {
+    .wrap[data-arrangement="desk"]
+      .main-scroll
+      :is(.places, .view-head, .group-head, button.fold, button.grouped-label) {
       position: relative;
       z-index: 4;
     }
@@ -408,7 +420,7 @@
     }
 
     /* The sections have no box that would keep them off the edges. */
-    .wrap[data-arrangement="phone"] :is(#main-items, #main-initiative) {
+    .wrap[data-arrangement="phone"] #main-initiative {
       box-sizing: border-box;
       padding-inline: var(--space-3);
     }

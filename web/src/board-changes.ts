@@ -80,8 +80,6 @@ export function save(of: ItemRef, patch: Patch): void {
   const change = { patch, at: new Date().toISOString() };
   keepPlace(() => {
     put(RowStore.pending, key, { ...change, answeredAt: null });
-    /* An item that is answered is shown open. */
-    drop(RowStore.folded, key);
     if (endsEditing) drop(RowStore.editing, key);
     drawItem(of);
   });

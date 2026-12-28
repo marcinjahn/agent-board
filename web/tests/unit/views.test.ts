@@ -321,6 +321,19 @@ test("a view that starts folded shows its head alone until it is opened", () => 
   ]);
 });
 
+test("a view that does not start folded cannot be folded as a whole, whatever is remembered", () => {
+  const memory: FoldMemory = [["sid", { section: false }]];
+  const [head, ...rows] = frameOf(listing, { memory })!.rows;
+
+  assert.strictEqual(head.foldable, false);
+  assert.strictEqual(head.open, true);
+  assert.strictEqual(rows.length, 1);
+  assert.strictEqual(
+    frameOf({ ...listing, startsFolded: true })!.rows[0].foldable,
+    true,
+  );
+});
+
 test("a view that is a place of its own starts as it is told, and the user's choice wins", () => {
   const folded = { ...listing, startsFolded: true };
   const headOf = (more: Partial<Shown>) => frameOf(folded, more)!.rows[0];
@@ -335,8 +348,9 @@ test("a view that is a place of its own starts as it is told, and the user's cho
 });
 
 test("only the head of a view that is a place of its own keeps every choice", () => {
-  const plain = frameOf(listing)!.rows[0];
-  const place = frameOf(listing, { startsOpen: true })!.rows[0];
+  const folded = { ...listing, startsFolded: true };
+  const plain = frameOf(folded)!.rows[0];
+  const place = frameOf(folded, { startsOpen: false })!.rows[0];
 
   assert.strictEqual(plain.keepsChoice, false);
   assert.strictEqual(place.keepsChoice, true);

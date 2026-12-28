@@ -2,7 +2,7 @@
    what they are given and read no store. */
 
 import { toChildArray } from "preact";
-import type { ButtonHTMLAttributes, ComponentChildren } from "preact";
+import type { ButtonHTMLAttributes, ComponentChildren, Ref } from "preact";
 
 import type { RowMark } from "../rules/row-marks.ts";
 import { Icon } from "./marks.tsx";
@@ -12,7 +12,8 @@ export type Fold = {
   id: string;
   open: boolean;
   tip?: string;
-  onToggle: () => void;
+  /** Is given the pressed label. */
+  onToggle: (header: HTMLElement) => void;
 };
 
 /* A short text in a round box at the start of a row, for what is known by its number. */
@@ -48,25 +49,10 @@ export function ListGroup({
   children?: ComponentChildren;
 }) {
   const labelId = labelIdOf(id);
-  const words = <LabelWords id={labelId} label={label} number={number} />;
   return (
     <div class="grouped" id={id}>
       <div class="grouped-head">
-        {fold ? (
-          <button
-            type="button"
-            class="grouped-label"
-            id={fold.id}
-            title={fold.tip}
-            aria-expanded={fold.open ? "true" : "false"}
-            onClick={fold.onToggle}
-          >
-            {words}
-            <Icon name="fold" />
-          </button>
-        ) : (
-          <div class="grouped-label">{words}</div>
-        )}
+        <GroupLabel id={labelId} label={label} number={number} fold={fold} />
         {end && <div class="grouped-head-end">{end}</div>}
       </div>
       {toChildArray(children).length > 0 && (
@@ -95,17 +81,12 @@ export function FoldedEnd({
 }) {
   return (
     <div class="folded-end" id={id}>
-      <button
-        type="button"
-        class="grouped-label"
-        id={fold.id}
-        title={fold.tip}
-        aria-expanded={fold.open ? "true" : "false"}
-        onClick={fold.onToggle}
-      >
-        <LabelWords id={labelIdOf(id)} label={label} number={number} />
-        <Icon name="fold" />
-      </button>
+      <GroupLabel
+        id={labelIdOf(id)}
+        label={label}
+        number={number}
+        fold={fold}
+      />
       {fold.open && children}
     </div>
   );
@@ -115,20 +96,37 @@ function labelIdOf(id: string): string {
   return id + "-label";
 }
 
-function LabelWords({
+/* The words above a group, `id` being that of the label alone. With a `fold` they are its button. */
+export function GroupLabel({
   id,
   label,
   number,
+  fold,
 }: {
   id: string;
   label: string;
   number?: number;
+  fold?: Fold;
 }) {
-  return (
+  const words = (
     <>
       <span id={id}>{label}</span>{" "}
       {number !== undefined && <span class="grouped-number">{number}</span>}
     </>
+  );
+  if (!fold) return <div class="grouped-label">{words}</div>;
+  return (
+    <button
+      type="button"
+      class="grouped-label"
+      id={fold.id}
+      title={fold.tip}
+      aria-expanded={fold.open ? "true" : "false"}
+      onClick={(event) => fold.onToggle(event.currentTarget)}
+    >
+      {words}
+      <Icon name="fold" />
+    </button>
   );
 }
 
@@ -137,9 +135,11 @@ function LabelWords({
    `lineLast` follow it in this order, each whole or not at all, the last going first; each brings
    its own separator. `lineMark` stands before them. `strong` is for what waits for the user and
    `faint` for what is over. A `nested` row belongs to the one above and begins where the text of
-   that one does. `tip` is the tooltip; the other attributes are those of the button. */
+   that one does. `tip` is the tooltip and `rowRef` gets the button; the other attributes are those of
+   the button. */
 export function ListRow({
   class: name,
+  rowRef,
   mark,
   box,
   title,
@@ -159,6 +159,7 @@ export function ListRow({
   ...attributes
 }: Omit<ButtonHTMLAttributes, "class" | "title"> & {
   class?: string;
+  rowRef?: Ref<HTMLButtonElement>;
   mark?: RowMark;
   box?: NumberBox;
   title: string;
@@ -186,6 +187,7 @@ export function ListRow({
       }
     >
       <button
+        ref={rowRef}
         type="button"
         class={
           "grouped-row" +

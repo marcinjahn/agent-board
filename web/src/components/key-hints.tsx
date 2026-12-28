@@ -7,7 +7,7 @@ import { KeyHint } from "./marks.tsx";
 
 /* Which keys work beside those that always do. */
 export type UsableShortcuts = {
-  /** The search field is there or can come. */
+  /** The search field is on screen. */
   search: boolean;
   /** Those of the session on screen. */
   places: Place[];
@@ -38,8 +38,7 @@ export function KeyHints({
       {search && <KeyHint keys={["/"]} label="search" />}
       <KeyHint keys={["j", "k"]} label="move" />
       <KeyHint keys={["h", "l"]} label="switch session" />
-      <KeyHint keys={["space"]} label="check or answer" />
-      <KeyHint keys={["enter"]} label="open link" />
+      <KeyHint keys={["enter"]} label="open" />
       {besideTerminal && <KeyHint keys={["i"]} label="type in the terminal" />}
       <KeyHint keys={["n"]} label="start a session" />
       {list && <KeyHint keys={["["]} label="close or open the sessions" />}

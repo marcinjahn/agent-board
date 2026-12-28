@@ -1,19 +1,17 @@
 /* The Overview: the header of the session, then the content of one of its places, or what stands in
-   its stead. The items' place has the open items, the notice of the session's start, the reports to
-   the user, its custom views and what is finished, in the same order whatever waits; the
-   initiative's has that alone. */
+   its stead. The items' place has the search field, then the items in groups, among them the notice
+   of the session's start and its custom views; the initiative's has that alone. */
 
 import type { ComponentChildren } from "preact";
 
-import type { CustomView, ListsSnapshot } from "../overview-lists.ts";
-import { CustomViewPart } from "./custom-view.tsx";
+import type {
+  CustomView,
+  ItemsPart,
+  ListsSnapshot,
+} from "../overview-lists.ts";
+import { CustomViewGroup, CustomViewPart } from "./custom-view.tsx";
 import { DrawnOnChange } from "./drawn-on-change.ts";
-import {
-  FinishedGroupOf,
-  Foot,
-  ItemsFrame,
-  ReportsPart,
-} from "./items-frame.tsx";
+import { FinishedItems, Foot, ItemGroup, Search } from "./items-frame.tsx";
 import { PageStateText } from "./page-states.tsx";
 import type { PageState } from "./page-states.tsx";
 import type { RowValues } from "./row-values.ts";
@@ -85,19 +83,8 @@ type ItemsLists = Omit<
 
 /* What the items' place draws, which a change of anything else leaves alone. */
 function itemsOf(lists: ListsSnapshot): ItemsLists {
-  const { sid, items, windowNotice, reports, views, finished } = lists;
-  const { search, query, confirmArchive } = lists;
-  return {
-    sid,
-    items,
-    windowNotice,
-    reports,
-    views,
-    finished,
-    search,
-    query,
-    confirmArchive,
-  };
+  const { sid, parts, empty, search, query, confirmArchive } = lists;
+  return { sid, parts, empty, search, query, confirmArchive };
 }
 
 type ContentProps = {
@@ -121,51 +108,49 @@ abstract class PlaceContent<
 
 class ItemsContent extends PlaceContent<ContentProps & ItemsLists> {
   override render(lists: ContentProps & ItemsLists) {
-    const { sid, query, reports, rowValues, timeLabels } = lists;
-    const searching = !!query.trim();
+    const { sid, parts, empty, rowValues, timeLabels } = lists;
     return (
       <>
-        <ItemsFrame
-          sid={sid}
-          items={lists.items}
-          search={lists.search}
-          query={query}
-          values={rowValues}
-        />
-        {lists.windowNotice && (
-          <WindowNoticeLine sid={sid} notice={lists.windowNotice} />
-        )}
-        {reports && (
-          <ReportsPart
+        {lists.search && <Search query={lists.query} />}
+        {empty && <p class="empty items-empty">{empty}</p>}
+        {parts.map((part) => (
+          <PartOfItems
+            key={part.key}
             sid={sid}
-            reports={reports}
-            searching={searching}
-            values={rowValues}
-            timeLabels={timeLabels}
-          />
-        )}
-        {lists.views.map((shown) => (
-          <CustomViewPart
-            key={shown.key}
-            sid={sid}
-            shown={shown}
-            values={rowValues}
-            timeLabels={timeLabels}
-          />
-        ))}
-        {lists.finished.map((group) => (
-          <FinishedGroupOf
-            key={group.key}
-            sid={sid}
-            group={group}
-            searching={searching}
-            values={rowValues}
+            part={part}
+            rowValues={rowValues}
             timeLabels={timeLabels}
           />
         ))}
         <Foot sid={sid} confirming={lists.confirmArchive} />
       </>
     );
+  }
+}
+
+function PartOfItems({
+  sid,
+  part,
+  rowValues,
+  timeLabels,
+}: Omit<ContentProps, "hidden"> & { part: ItemsPart }) {
+  const { pointedAt } = rowValues;
+  switch (part.kind) {
+    case "group":
+      return <ItemGroup {...{ sid, part, pointedAt, timeLabels }} />;
+    case "notice":
+      return <WindowNoticeLine sid={sid} notice={part.notice} />;
+    case "view":
+      return (
+        <CustomViewGroup
+          sid={sid}
+          shown={part.view}
+          values={rowValues}
+          timeLabels={timeLabels}
+        />
+      );
+    case "finished":
+      return <FinishedItems {...{ sid, part, pointedAt, timeLabels }} />;
   }
 }
 

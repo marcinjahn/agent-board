@@ -1,44 +1,23 @@
 /* What the user folds and unfolds in the Overview. */
 
-import type { Signal } from "@preact/signals";
-
-import { rowElement } from "./components/tracked-row.ts";
+import { focusRow, rowElement } from "./components/tracked-row.ts";
 import { keyOf, rowKeyOf } from "./item-place.ts";
 import type { ItemRef } from "./item-place.ts";
+import type { ItemEntry } from "./overview-lists.ts";
 import { drawRowValues } from "./page.tsx";
 import { keepPlace } from "./place.ts";
-import { redraw, requestRedraw } from "./redraw.ts";
+import { redraw } from "./redraw.ts";
+import type { FinishedKey } from "./rules/item-groups.ts";
 import { searching } from "./search.ts";
 import { sessionOf } from "./sessions.ts";
 import * as DrawingStore from "./stores/drawing.ts";
 import { drop, put } from "./stores/keyed.ts";
 import * as Remembered from "./stores/remembered.ts";
 import * as RowStore from "./stores/rows.ts";
+import * as SelectionStore from "./stores/selection.ts";
 import { framedView, termsFor } from "./view-frames.ts";
 import * as Views from "./views.ts";
 import type { ViewModule } from "./views.ts";
-
-/* An item, to its title line. It is kept in memory only. */
-export function setFold(of: ItemRef, open: boolean): void {
-  keepPlace(() => {
-    if (open) drop(RowStore.folded, keyOf(of));
-    else put(RowStore.folded, keyOf(of), true);
-    drawRowValues();
-  });
-}
-
-/* The frame of the items. It lasts as long as the page. `header` is the one the user pressed; where
-   the page opens the frame itself, there is none and the place is not kept. */
-export function changeItemsFold(open: boolean, header?: Element): void {
-  if (!searching()) RowStore.itemsFolded.value = !open;
-  redraw({ keep: header ?? false });
-}
-
-/* The frame of the unread reports, in the same way. */
-export function changeReportsFold(open: boolean, header: Element): void {
-  if (!searching()) RowStore.reportsFolded.value = !open;
-  redraw({ keep: header });
-}
 
 /* An unread report, to its full length or to its first lines. */
 export function showWholeReport(of: ItemRef, whole: boolean): void {
@@ -51,28 +30,29 @@ export function showWholeReport(of: ItemRef, whole: boolean): void {
   if (!whole) rowElement(rowKeyOf(of))?.scrollIntoView({ block: "nearest" });
 }
 
-/* A group of finished items, by the signal that keeps it, at a press of its header. */
-export function changeFinishedFold(
-  group: Signal<boolean>,
-  open: boolean,
-  header: Element,
-): void {
-  if (!searching()) group.value = open;
+/* The finished end of the items, at a press of `header`. It lasts until another session is selected.
+   A search has it open and remembers nothing. */
+export function changeFinishedFold(open: boolean, header: Element): void {
+  if (!searching()) SelectionStore.doneOpen.value = open;
   redraw({ keep: header });
 }
 
-/* The same where the browser has opened the section by itself, as its search in the page does. The
-   redraw is for the search field, which an open group brings. A section that a redraw opened or
-   closed is told of here too, with nothing to change. */
-export function rememberFinished(group: Signal<boolean>, open: boolean): void {
-  if (group.value === open) return;
-  group.value = open;
-  requestRedraw();
+/* The older rows of a section of the finished end. They come where the pressed button was, so nothing
+   above them moves and there is no place to keep; the first of them takes the focus from it. */
+export function showWholeSection(key: FinishedKey): void {
+  const before = finishedRows(key).length;
+  const whole = SelectionStore.finishedWhole;
+  if (!whole.value.includes(key)) whole.value = [...whole.value, key];
+  redraw({ keep: false });
+  const first = finishedRows(key)[before];
+  if (first) focusRow(first.key);
 }
 
-export function openItems(): void {
-  if (DrawingStore.lists.value && RowStore.itemsFolded.value)
-    changeItemsFold(true);
+function finishedRows(key: FinishedKey): ItemEntry[] {
+  const sections = DrawingStore.lists.value?.parts.flatMap((part) =>
+    part.kind === "finished" ? part.sections : [],
+  );
+  return sections?.find((section) => section.key === key)?.rows ?? [];
 }
 
 /* A part of a custom view. `sid` is the session the row was drawn from, which may no longer be the

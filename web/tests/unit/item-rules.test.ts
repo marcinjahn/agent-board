@@ -34,7 +34,6 @@ const {
   requestDelivery,
   handedBack,
   tick,
-  tickTakenBack,
   offersClose,
 } = ItemRules;
 
@@ -245,7 +244,9 @@ test("an item has an option only at its place and as it was shown", () => {
   assert.ok(hasOption(item, 1, no));
   assert.ok(!hasOption(item, 1, yes));
   assert.ok(!hasOption(item, 2, no));
-  assert.ok(!hasOption({ options: [{ label: "Yes", detail: "Later" }] }, 0, yes));
+  assert.ok(
+    !hasOption({ options: [{ label: "Yes", detail: "Later" }] }, 0, yes),
+  );
   assert.ok(!hasOption({}, 0, yes));
 });
 
@@ -338,21 +339,19 @@ test("the agent prompt lists the shown blocks after the link", () => {
 });
 
 test("the search looks through the item's texts, id, blocks, pull request and runs", () => {
-  const text = searchText(
-    {
-      id: "Host-Update",
-      title: "Title",
-      why: "Why",
-      unblocks: "Unblocks",
-      note: "Note",
-      linkLabel: "Label",
-      user: { answer: "Answer" },
-      status: "done",
-      commands: BLOCKS,
-      url: "https://github.com/example-org/repo/pull/12",
-      runs: [null, { label: "Build", stage: "Prod" }],
-    },
-  );
+  const text = searchText({
+    id: "Host-Update",
+    title: "Title",
+    why: "Why",
+    unblocks: "Unblocks",
+    note: "Note",
+    linkLabel: "Label",
+    user: { answer: "Answer" },
+    status: "done",
+    commands: BLOCKS,
+    url: "https://github.com/example-org/repo/pull/12",
+    runs: [null, { label: "Build", stage: "Prod" }],
+  });
   for (const term of [
     "host-update",
     "title",
@@ -522,13 +521,10 @@ test("the list helpers order, date and number items", () => {
   assert.strictEqual(finishedAt({ resolvedAt: "r", updatedAt: "u" }), "r");
   assert.strictEqual(finishedAt({ updatedAt: "u" }), "u");
   assert.strictEqual(finishedAt({}), "");
-  assert.deepStrictEqual(
-    ids(numbered(items, (item) => item.id !== "a")),
-    [
-      ["c", 1],
-      ["b", 3],
-    ],
-  );
+  assert.deepStrictEqual(ids(numbered(items, (item) => item.id !== "a")), [
+    ["c", 1],
+    ["b", 3],
+  ]);
 });
 
 const LIVE = { live: true };
@@ -685,10 +681,7 @@ test("there is nothing to say without an answer", () => {
 test("an item opened again asks anew once the answer it was closed with is gone", () => {
   for (const item of [answered, ticked]) {
     const closed = { status: "done", pending: undefined, typed: "delivered" };
-    assert.strictEqual(
-      answerDelivery(item(closed), LIVE)!.text,
-      "Delivered.",
-    );
+    assert.strictEqual(answerDelivery(item(closed), LIVE)!.text, "Delivered.");
     const reopened = item({ user: undefined, pending: undefined, note: "no" });
     assert.strictEqual(handedBack(reopened), false);
     assert.strictEqual(answerDelivery(reopened, LIVE), null);
@@ -739,21 +732,6 @@ test("one click ticks an action opened again and sends one request", () => {
 test("a click on a ticked action takes the tick back", () => {
   assert.deepStrictEqual(tick(ticked(), false), { done: false });
   assert.deepStrictEqual(tick(ticked(), true), { done: true });
-});
-
-test("a tick is taken back only where the open action has none any more", () => {
-  assert.strictEqual(tickTakenBack(CONFIRMED, REOPENED), true);
-  assert.strictEqual(tickTakenBack(ticked(), REOPENED), true);
-  for (const [drawn, item] of [
-    [CONFIRMED, CONFIRMED],
-    [REOPENED, REOPENED],
-    [REOPENED, CONFIRMED],
-    [CONFIRMED, { ...REOPENED, status: "done" }],
-    [CONFIRMED, null],
-    [answered(), answered({ user: undefined })],
-  ]) {
-    assert.strictEqual(tickTakenBack(drawn, item), false);
-  }
 });
 
 test("only an open decision can be closed", () => {
@@ -811,7 +789,10 @@ test("a request says what an answer says of its delivery", () => {
     said(null, "", "Sending."),
   );
   assert.deepStrictEqual(
-    requestDelivery(requested({ pending: undefined, typed: "delivered" }), LIVE),
+    requestDelivery(
+      requested({ pending: undefined, typed: "delivered" }),
+      LIVE,
+    ),
     said("delivered", "", "Claude has seen it."),
   );
 });
@@ -840,18 +821,19 @@ test("nothing a stored board can hold makes the delivery rules throw", () => {
     answerDelivery(value, LIVE);
     answerDelivery(value, hostile);
     tick(value, false);
-    tickTakenBack(value, item);
-    tickTakenBack(item, value);
     offersClose(value, null);
   }
 });
 
 test("the answer's copy control copies the answer as it was given", () => {
-  assert.deepStrictEqual(answerControl({ id: "pick", user: { answer: " Yes, both " } }), {
-    key: "cpa-pick",
-    text: " Yes, both ",
-    idle: { text: "Copy answer", name: null },
-  });
+  assert.deepStrictEqual(
+    answerControl({ id: "pick", user: { answer: " Yes, both " } }),
+    {
+      key: "cpa-pick",
+      text: " Yes, both ",
+      idle: { text: "Copy answer", name: null },
+    },
+  );
   assert.strictEqual(answerControl({ id: "pick" }).text, "");
 });
 
@@ -866,12 +848,25 @@ test("what the user gave is a reply on a report, and an answer on any other item
     "reply",
     "Close as read without sending the reply again",
   ]);
-  assert.deepStrictEqual(wordsOf("decision"), ["Copy answer", "answer", "Close without answering"]);
+  assert.deepStrictEqual(wordsOf("decision"), [
+    "Copy answer",
+    "answer",
+    "Close without answering",
+  ]);
 });
 
 test("a decision is handed back with an answer, an action with its tick", () => {
-  assert.strictEqual(handedBack({ kind: "decision", user: { answer: "Yes" } }), true);
-  assert.strictEqual(handedBack({ kind: "decision", user: { done: true } }), false);
-  assert.strictEqual(handedBack({ kind: "action", user: { done: true } }), true);
+  assert.strictEqual(
+    handedBack({ kind: "decision", user: { answer: "Yes" } }),
+    true,
+  );
+  assert.strictEqual(
+    handedBack({ kind: "decision", user: { done: true } }),
+    false,
+  );
+  assert.strictEqual(
+    handedBack({ kind: "action", user: { done: true } }),
+    true,
+  );
   assert.strictEqual(handedBack({ kind: "action" }), false);
 });

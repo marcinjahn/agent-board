@@ -1,4 +1,4 @@
-/* The rows of the page's own lists, one component for each kind of item. */
+/* All there is to read and do on one item of the page's own lists, one component for each kind. */
 
 import type { TargetedEvent } from "preact";
 
@@ -25,7 +25,6 @@ import {
   CommandBlocks,
   Context,
   DeliveryHint,
-  FoldingRow,
   FreeParagraph,
   IdButton,
   PullRequestChips,
@@ -36,14 +35,13 @@ import {
 } from "./row-parts.tsx";
 import type { OwnValues } from "./row-values.ts";
 
-export type RowOf<Entry> = {
+export type DetailOf<Entry> = {
   sid: string;
   entry: Entry;
   values: OwnValues;
-  searching: boolean;
 };
 
-/* What a part of a row with controls of its own needs of the row. */
+/* What a part of a detail with controls of its own needs of it. */
 export type PartOf = { of: ItemRef; entry: StoredEntry; values: OwnValues };
 
 const str = NotificationRules.str;
@@ -53,32 +51,15 @@ export function givenBy(item: Item): Record<string, unknown> {
 }
 
 /* A dialog open in the session's terminal, or one that just ended. It is answered there, so the
-   row has no controls of a stored item. */
-export function MirroredRow({
+   detail has no controls of a stored item. */
+export function DialogDetail({
   sid,
   entry,
-  values,
-  searching,
-}: RowOf<MirroredEntry>) {
-  const of = { sid, id: entry.mirrored.id };
+}: Omit<DetailOf<MirroredEntry>, "values">) {
   const shown = MirroredItems.lines(entry.mirrored);
-  /* A dialog without a title of its own is headed by its first question. */
-  const headline = shown.title || str(shown.questions[0]?.question);
   return (
-    <FoldingRow
-      of={of}
-      number={entry.number}
-      values={values}
-      class={shown.ending.length ? "gone" : "needs"}
-      line={
-        <>
-          <span class="chip">In the terminal</span>
-          <span class="title">{headline}</span>
-        </>
-      }
-      name={headline}
-      searching={searching}
-    >
+    <>
+      {/* A dialog without a title of its own is headed by its first question. */}
       {shown.questions.map((asked, index) => (
         <AskedQuestion
           key={index}
@@ -97,19 +78,18 @@ export function MirroredRow({
           <button
             class="btn"
             type="button"
-            id={"open-control-" + of.id}
-            data-open-control=""
+            id={"open-control-" + entry.mirrored.id}
             onClick={() => openControlOf(sid)}
           >
             Open Control view
           </button>
         </div>
       )}
-    </FoldingRow>
+    </>
   );
 }
 
-/* `headed` is that the question already stands on the title line. */
+/* `headed` is that the question already stands as the title. */
 function AskedQuestion({
   asked,
   headed,
@@ -136,22 +116,13 @@ function AskedQuestion({
   );
 }
 
-/* An open action or decision. */
-export function QueueRow(props: RowOf<StoredEntry>) {
-  return props.entry.item.kind === "decision" ? (
-    <DecisionRow {...props} />
-  ) : (
-    <ActionRow {...props} />
-  );
-}
-
-function ActionRow({ sid, entry, values, searching }: RowOf<StoredEntry>) {
+export function ActionDetail({ sid, entry, values }: DetailOf<StoredEntry>) {
   const { item, delivery } = entry;
   const of = { sid, id: item.id };
   const given = givenBy(item);
   const byAgent = given.by === "agent";
   const refusal = refusalOf(entry, values);
-  /* The browser has changed the box already. It goes back to what the row is drawn from, so that
+  /* The browser has changed the box already. It goes back to what it is drawn from, so that
      where the press changes nothing, and no draw follows, it does not say otherwise. */
   function tickPressed(box: HTMLInputElement): void {
     const change = ItemRules.tick(itemAt(of), box.checked);
@@ -159,31 +130,19 @@ function ActionRow({ sid, entry, values, searching }: RowOf<StoredEntry>) {
     save(of, change);
   }
   return (
-    <FoldingRow
-      of={of}
-      number={entry.number}
-      values={values}
-      class={given.done ? "handed" : "needs"}
-      line={
-        <>
-          <span class="chip">Action</span>
-          <label class="check">
-            <span class="tick">
-              <input
-                type="checkbox"
-                id={"chk-" + item.id}
-                checked={!!given.done}
-                onChange={(event) => tickPressed(event.currentTarget)}
-              />
-              <Icon name="check" />
-            </span>
-            <span class="title">{str(item.title)}</span>
-          </label>
-        </>
-      }
-      name={str(item.title)}
-      searching={searching}
-    >
+    <>
+      <label class="check">
+        <span class="tick">
+          <input
+            type="checkbox"
+            id={"chk-" + item.id}
+            checked={!!given.done}
+            onChange={(event) => tickPressed(event.currentTarget)}
+          />
+          <Icon name="check" />
+        </span>
+        <span class="title">{str(item.title)}</span>
+      </label>
       <Context item={item} />
       <ClaudeNote item={item} />
       {byAgent && <FreeParagraph text={given.note} prefix="Agent: " />}
@@ -206,7 +165,7 @@ function ActionRow({ sid, entry, values, searching }: RowOf<StoredEntry>) {
           <IdButton of={of} item={item} copied={values.copied} />
         </div>
       )}
-    </FoldingRow>
+    </>
   );
 }
 
@@ -214,24 +173,11 @@ function ClaudeNote({ item }: { item: Item }) {
   return <FreeParagraph text={item.note} prefix="Claude: " />;
 }
 
-function DecisionRow({ sid, entry, values, searching }: RowOf<StoredEntry>) {
+export function DecisionDetail({ sid, entry, values }: DetailOf<StoredEntry>) {
   const { item, delivery } = entry;
   const of = { sid, id: item.id };
   return (
-    <FoldingRow
-      of={of}
-      number={entry.number}
-      values={values}
-      class={ItemRules.handedBack(item) ? undefined : "needs"}
-      line={
-        <>
-          <span class="chip">Decision</span>
-          <span class="title">{str(item.title)}</span>
-        </>
-      }
-      name={str(item.title)}
-      searching={searching}
-    >
+    <>
       <Context item={item} />
       <ClaudeNote item={item} />
       <CommandBlocks of={of} item={item} copied={values.copied} />
@@ -240,7 +186,7 @@ function DecisionRow({ sid, entry, values, searching }: RowOf<StoredEntry>) {
       ) : (
         <AnswerControls of={of} entry={entry} values={values} />
       )}
-    </FoldingRow>
+    </>
   );
 }
 
@@ -388,71 +334,46 @@ export function AnswerForm({
   );
 }
 
-export function PullRequestRow({
+export function PullRequestDetail({
   sid,
   entry,
   values,
-  searching,
-}: RowOf<StoredEntry>) {
+}: DetailOf<StoredEntry>) {
   const { item } = entry;
   const of = { sid, id: item.id };
   const ref = ItemRules.pullRef(item);
-  const finished = ItemRules.isFinishedPr(item);
   return (
-    <FoldingRow
-      of={of}
-      number={entry.number}
-      values={values}
-      class={finished ? "gone brief" : "brief"}
-      line={
-        <>
-          {!!item.title && <span class="title">{str(item.title)}</span>}
-          <span class="ref">
-            <SafeLink url={item.url} label={ref || "Open"} otherwise={ref} />
-          </span>
-          <PullRequestChips
-            prState={item.prState}
-            checks={item.checks}
-            finished={finished}
-          />
-        </>
-      }
-      name={str(item.title) || ref}
-      searching={searching}
-    >
+    <>
+      <div class="row">
+        <span class="ref">
+          <SafeLink url={item.url} label={ref || "Open"} otherwise={ref} />
+        </span>
+        <PullRequestChips
+          prState={item.prState}
+          checks={item.checks}
+          finished={ItemRules.isFinishedPr(item)}
+        />
+      </div>
       <FreeParagraph text={item.note} />
       <CommandBlocks of={of} item={item} copied={values.copied} />
       <IdButton of={of} item={item} copied={values.copied} />
-    </FoldingRow>
+    </>
   );
 }
 
-export function WaitingRow({
-  sid,
-  entry,
-  values,
-  searching,
-}: RowOf<StoredEntry>) {
+export function WaitingDetail({ sid, entry, values }: DetailOf<StoredEntry>) {
   const { item } = entry;
   const of = { sid, id: item.id };
   return (
-    <FoldingRow
-      of={of}
-      number={entry.number}
-      values={values}
-      class="brief"
-      line={<span class="title">{str(item.title)}</span>}
-      name={str(item.title)}
-      searching={searching}
-    >
+    <>
       <Context item={item} />
       <CommandBlocks of={of} item={item} copied={values.copied} />
       <IdButton of={of} item={item} copied={values.copied} />
-    </FoldingRow>
+    </>
   );
 }
 
-export function DoneRow({ sid, entry, values, searching }: RowOf<StoredEntry>) {
+export function FinishedDetail({ sid, entry, values }: DetailOf<StoredEntry>) {
   const { item, delivery } = entry;
   const of = { sid, id: item.id };
   const decision = item.kind === "decision";
@@ -460,15 +381,7 @@ export function DoneRow({ sid, entry, values, searching }: RowOf<StoredEntry>) {
   const answered = decision && !!ItemRules.freeText(answer);
   const resolvedAt = str(item.resolvedAt);
   return (
-    <FoldingRow
-      of={of}
-      number={entry.number}
-      values={values}
-      class="gone brief"
-      line={<span class="title">{str(item.title)}</span>}
-      name={str(item.title)}
-      searching={searching}
-    >
+    <>
       {answered && <FreeParagraph text={answer} prefix="Decided: " />}
       {decision && <FreeParagraph text={item.note} />}
       {(delivery || answered) && (
@@ -485,6 +398,6 @@ export function DoneRow({ sid, entry, values, searching }: RowOf<StoredEntry>) {
         </span>
       )}
       <IdButton of={of} item={item} copied={values.copied} />
-    </FoldingRow>
+    </>
   );
 }

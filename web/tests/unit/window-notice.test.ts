@@ -1,7 +1,6 @@
 import assert from "node:assert";
 import { afterEach, beforeEach, describe, test, vi } from "vitest";
 
-import type { CustomView } from "../../src/overview-lists.ts";
 import type { ListedSession } from "../../src/sessions.ts";
 
 beforeEach(() => vi.resetModules());
@@ -25,51 +24,39 @@ async function loaded() {
   return { parts, readLists, RowStore, SelectionStore };
 }
 
-test("the notice of a start stands after the items and before what is finished, also when nothing waits", async () => {
+test("the notice of a start stands below what needs the user and above what waits on others", async () => {
   const { parts, SelectionStore } = await loaded();
   SelectionStore.items.value = [
     { id: "one", kind: "action", status: "done", title: "One" },
+    { id: "two", kind: "waiting", status: "open", title: "Two" },
+    { id: "three", kind: "action", status: "open", title: "Three" },
   ] as typeof SelectionStore.items.value;
   assert.deepStrictEqual(parts(session("a", { windowNotice: NOTICE })), [
-    "items",
+    "needs",
     "window-notice/a",
-    "done",
+    "waiting",
+    "finished",
   ]);
 });
 
 test("a session without a notice has no line, whatever another has", async () => {
   const { parts, readLists } = await loaded();
-  assert.strictEqual(
-    readLists(session("a", { windowNotice: NOTICE }), null).windowNotice?.text,
-    NOTICE,
+  assert.deepStrictEqual(
+    readLists(session("a", { windowNotice: NOTICE }), null).parts.map((part) =>
+      part.kind === "notice" ? part.notice.text : part.key,
+    ),
+    [NOTICE],
   );
-  assert.deepStrictEqual(parts(session("b")), ["items"]);
+  assert.deepStrictEqual(parts(session("b")), []);
 });
 
 test("a dismissed notice is gone while the board still has it", async () => {
   const { parts, RowStore } = await loaded();
   RowStore.noticesDismissed.value = { a: true };
-  assert.deepStrictEqual(parts(session("a", { windowNotice: NOTICE })), [
-    "items",
-  ]);
+  assert.deepStrictEqual(parts(session("a", { windowNotice: NOTICE })), []);
   assert.deepStrictEqual(parts(session("b", { windowNotice: NOTICE })), [
-    "items",
     "window-notice/b",
   ]);
-});
-
-test("the line stands before the custom views", async () => {
-  const { outlineOf, readLists } = await import("../../src/overview-lists.ts");
-  const lists = readLists(session("a", { windowNotice: NOTICE }), null);
-  const view = {
-    key: "a/view/made-up",
-    head: { mark: "1" },
-    rows: [],
-  } as unknown as CustomView;
-  assert.deepStrictEqual(
-    outlineOf({ ...lists, views: [view] }).map(({ key }) => key),
-    ["items", "window-notice/a", "a/view/made-up"],
-  );
 });
 
 describe("dismissing", () => {

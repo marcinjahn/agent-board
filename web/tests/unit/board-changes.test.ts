@@ -1,6 +1,8 @@
 import assert from "node:assert";
 import { afterEach, beforeEach, test, vi } from "vitest";
 
+import { itemKey } from "../../src/rules/session-follow.ts";
+
 const MOCKED = [
   "../../src/page.tsx",
   "../../src/needs-you.ts",
@@ -277,6 +279,25 @@ test("a second press on a row whose change is on its way writes nothing", async 
   });
   page.save(of, { done: false });
   assert.strictEqual(page.posts().length, 2);
+});
+
+test("an item whose tick the session took back is noted as asked again until the user ticks it", async () => {
+  const ticked = {
+    ...ACTION,
+    user: { done: true, at: "2026-01-01T12:00:00Z" },
+  };
+  const page = await loaded(ticked, DECISION);
+  const noted = () => Object.keys(page.rows.askedAgain.value);
+  assert.deepStrictEqual(noted(), []);
+
+  await page.poll(ACTION, DECISION);
+  assert.deepStrictEqual(noted(), [itemKey(SID, ACTION.id)]);
+
+  await page.poll({ ...ACTION, title: "Label all the shelves" }, DECISION);
+  assert.deepStrictEqual(noted(), [itemKey(SID, ACTION.id)]);
+
+  await page.poll(ticked, DECISION);
+  assert.deepStrictEqual(noted(), []);
 });
 
 test("a change of an item that the board no longer has is not sent, and says so", async () => {
