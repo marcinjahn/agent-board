@@ -489,8 +489,7 @@ else.
   `#control` (`control-view.tsx`), its bar `#control-bar` (`control-bar.tsx`), and the rail of a
   closed terminal (`terminal-rail.tsx`), all in `components/`. `components/marks.tsx` has
   the marks, counts and notices they share. Beside them, `web/src/frame.ts` alone writes the
-  attributes, classes and style properties of `.wrap` (and the class `compact` of the root element)
-  and says how the page is drawn, `web/src/control-bar.ts` places `#control-bar` and opens it as the
+  attributes, classes and style properties of `.wrap` and says how the page is drawn, `web/src/control-bar.ts` places `#control-bar` and opens it as the
   session menu, `web/src/layout.ts` chooses the arrangement, the parts around the terminal and the
   column widths, `web/src/addresses.ts` reads the board's addresses, `web/src/clipboard.ts` copies
   (`copyText()`) and `web/src/css-values.ts` reads the style sheets' values.
@@ -606,11 +605,27 @@ else.
   `fitImageStatus()`) and what counts as a short upright screen (`shortUpright()`, the class
   `short-upright` on `.wrap`). The layout's CSS is
   keyed on attributes of `.wrap`, which only `frame.ts` writes, first of all `data-arrangement` and `data-view`
-  (`both`, `overview` or `control`). In `desk` the sessions list, `#main-scroll` and `#control` each
-  scroll by themselves and the document does not; in the others the document scrolls. `scrollerOf()`
-  of `place.ts` is the only code that names what scrolls a view: take `overviewScroller()` and `areaSeen()`,
-  never the window's scroll. `phone` drops the columns' boxes with `display: contents` and orders
-  their parts with `order`. Its sessions are a page (`#tabs`) that the title of `#phone-bar` opens,
+  (`both`, `overview` or `control`). What scrolls depends on the arrangement: in `desk` the
+  sessions list, `#main-scroll` and `#control` each by themselves, in `phone` the pane
+  `#page-pane`, and in `narrow` the document. In `desk` and `phone` the document does not scroll.
+  `scrollerOf()` of `place.ts` is the only code that names what scrolls a view: take
+  `overviewScroller()` and `areaSeen()` (that element's box, or the window in `narrow`), never the
+  window's scroll. `#page-pane` stands around the sessions column, the handle and the workspace and
+  has a box only in `phone` (`display: contents` otherwise). There `.wrap` is the page frame, fixed
+  in the window with the bar at its head and the pane below, and what covers the page (the sessions
+  page, the start form over it, the session menu) is placed inside the frame, below the bar. The
+  frame stands at `--frame-top` and is `--frame-height` high, `100dvh` while there is none;
+  `on-screen-keyboard.ts` writes both from `framePlace()`, the visible viewport, and while the
+  page is pinched larger the frame keeps the window's size. The compact Control view takes the two
+  from `--visible-top` and `--visible-height`. The keyboard is open for the session (the message box
+  or the terminal) or for the page (any other text field): `keyboardUse()`, held in
+  `LayoutStore.keyboardUse` and as `data-keyboard` on `.wrap`. Only the session's use changes the
+  parts around the terminal and resizes it. On a touch screen a focused field of the page is
+  scrolled to the centre at every step of the keyboard until the reader scrolls, and no input
+  sticks to the pane's edge over it. With a coarse pointer what is pressed as a whole (buttons,
+  summaries, labels of checkboxes and radios, the phone's bar) is not selected by a long press, and
+  what is read is. `phone` drops the columns' boxes with `display: contents` and orders their parts
+  with `order`. Its sessions are a page (`#tabs`) that the title of `#phone-bar` opens,
   drawn by the component that draws the list at the side; `page.tsx` opens and closes that page and
   the session menu. `components/page.tsx` renders the start button at the end of that page or at the
   head of the list, and `placeControlBar()` moves the Control bar, there the session menu, so each

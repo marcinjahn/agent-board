@@ -72,7 +72,7 @@ const forYou = (page: Page) => page.getByRole("region", { name: "For you" });
 const tabOf = (page: Page, sid: string) => page.locator(`[id="tab-${sid}"]`);
 
 async function expectNoSidewaysScrolling(page: Page): Promise<void> {
-  for (const scroller of ["html", "#main-scroll"]) {
+  for (const scroller of ["html", "#page-pane", "#main-scroll"]) {
     const { width, visibleWidth } = await scrollOf(page.locator(scroller));
     expect(width, `the width of ${scroller}`).toBeLessThanOrEqual(visibleWidth);
   }
@@ -494,7 +494,7 @@ test("a count with reports to read among it shows its words whole, in a wide fon
       await expectRowWhole();
       await page.locator("#sessions-switch").click();
     } else {
-      const list = await rectangleOf(page.locator(".wrap > .sessions"));
+      const list = await rectangleOf(page.locator("#page-pane > .sessions"));
       expect(list.width).toBeCloseTo(184, 0);
       await expectRowWhole();
     }

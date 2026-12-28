@@ -73,9 +73,9 @@ export function shelves(count = 20): NonNullable<Session["items"]> {
   );
 }
 
-/** What scrolls the lists: their own column at the desk, the document on a phone. */
+/** What scrolls the lists: their own column at the desk, the pane on a phone. */
 export function listsScroller(page: Page, project: string): Locator {
-  return page.locator(project === "desk" ? "#main-scroll" : "html");
+  return page.locator(project === "desk" ? "#main-scroll" : "#page-pane");
 }
 
 /** Scrolls until `row` stands `below` px under the window's top edge. */

@@ -1,37 +1,17 @@
 import type { Page } from "@playwright/test";
 
 import { hold, listsScroller, rowOf, scrollRowTo, shelves } from "./overview";
-import { openSettings, settingsButton, settingsSheet } from "./settings";
+import {
+  ADDRESS,
+  answerAddresses,
+  openSettings,
+  settingsButton,
+  settingsSheet,
+} from "./settings";
 import { rectangleOf, scrollOf } from "./support/geometry";
 import { standInPermission } from "./support/notification-permission";
 import { expect, test } from "./support/test";
 import { useWideFont } from "./support/wide-font";
-
-/* Made up, from a range that is kept for documentation. */
-const ADDRESS = {
-  address: "192.0.2.7",
-  kind: "address",
-  class: "private",
-  url: "http://192.0.2.7:7000/",
-  listening: true,
-  phoneLink: true,
-  qrCode: "made-up-code",
-};
-
-async function answerAddresses(
-  page: Page,
-  { wildcardConfigured = false } = {},
-): Promise<void> {
-  await page.route(/\/api\/addresses$/, (route) =>
-    route.fulfill({
-      json: {
-        addresses: [ADDRESS],
-        publicAddressesAllowed: false,
-        wildcardConfigured,
-      },
-    }),
-  );
-}
 
 /** The head of the sessions column is one line where its parts fit, and otherwise two lines with
  * room around each. How wide the parts are depends on the machine's fonts. */

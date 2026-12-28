@@ -45,30 +45,33 @@ test("the message box grows with its text and leaves the terminal its fewest row
   expect((await rectangleOf(field)).height).toBe(line);
 });
 
-test("Send gives the session the message and empties the box", async ({
-  page,
-  sessions,
-  terminal,
-}) => {
-  const { sid } = await sessions.add();
-  await openControl(page, terminal, sid);
-  const field = page.locator("#message-text");
+test(
+  "Send gives the session the message and empties the box",
+  { tag: "@any-size" },
+  async ({ page, sessions, terminal }) => {
+    const { sid } = await sessions.add();
+    await openControl(page, terminal, sid);
+    const field = page.locator("#message-text");
 
-  await field.fill("Three weeks, please.\nAnd four for members.");
-  await page.locator("#message-send").click();
-  await expect(field).toHaveValue("");
-  await field.fill("Thank you");
-  await field.press("Control+Enter");
-  await expect(field).toHaveValue("");
+    await field.fill("Three weeks, please.\nAnd four for members.");
+    await page.locator("#message-send").click();
+    await expect(field).toHaveValue("");
+    await field.fill("Thank you");
+    await field.press("Control+Enter");
+    await expect(field).toHaveValue("");
 
-  await expect
-    .poll(() => terminal.frames("message"))
-    .toEqual([
-      { type: "message", text: "Three weeks, please.\nAnd four for members." },
-      { type: "message", text: "Thank you" },
-    ]);
-  expect(await terminalFocused(page)).toBe(false);
-});
+    await expect
+      .poll(() => terminal.frames("message"))
+      .toEqual([
+        {
+          type: "message",
+          text: "Three weeks, please.\nAnd four for members.",
+        },
+        { type: "message", text: "Thank you" },
+      ]);
+    expect(await terminalFocused(page)).toBe(false);
+  },
+);
 
 test("the message box keeps its text while another view is shown", async ({
   page,
@@ -88,20 +91,20 @@ test("the message box keeps its text while another view is shown", async ({
   expect(terminal.frames("message")).toEqual([]);
 });
 
-test("a message not sent never shows in another session's box", async ({
-  page,
-  sessions,
-  terminal,
-}) => {
-  const [first, second] = await sessions.addAll([{}, {}]);
-  await openControl(page, terminal, first.sid);
-  const field = page.locator("#message-text");
-  await field.fill("For the first session");
+test(
+  "a message not sent never shows in another session's box",
+  { tag: "@any-size" },
+  async ({ page, sessions, terminal }) => {
+    const [first, second] = await sessions.addAll([{}, {}]);
+    await openControl(page, terminal, first.sid);
+    const field = page.locator("#message-text");
+    await field.fill("For the first session");
 
-  await page.evaluate((sid) => {
-    location.hash = `#${sid}/control`;
-  }, second.sid);
+    await page.evaluate((sid) => {
+      location.hash = `#${sid}/control`;
+    }, second.sid);
 
-  await expect.poll(() => terminal.asked).toEqual([first.sid, second.sid]);
-  await expect(field).toHaveValue("");
-});
+    await expect.poll(() => terminal.asked).toEqual([first.sid, second.sid]);
+    await expect(field).toHaveValue("");
+  },
+);

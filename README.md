@@ -1844,8 +1844,8 @@ pointer) in a window wider than 700 px:
   dragging or with the keys of the [divider](#both-views-side-by-side). A double click or Enter
   resets it. The browser keeps the width, under `agent-board.sessions`, like the split.
 
-On a phone or tablet, and in a window of 700 px or less, **a bar** stands at the top in both views
-and stays there while the page scrolls:
+On a phone or tablet, and in a window of 700 px or less, **a bar** stands at the top in both views.
+It stays there, and what is below it scrolls; the page as a whole does not move.
 
 - It has the [count of the session](#the-count-of-a-session), the session's displayed title on two
   lines at most with the state mark and its label under it, the Overview/Control switch
@@ -1864,6 +1864,12 @@ and stays there while the page scrolls:
   not live.
 - **The settings** open from "Settings" and fill the screen of a window of 700 px or less; "Close"
   and Escape close them. The warnings end the page, except under the terminal of a live session.
+
+On a phone or tablet, while the on-screen keyboard is open for a field other than the message box
+and the terminal, such as the search, an answer or a field of the start form, what is below the bar
+takes the height above the keyboard, and the field is brought to the middle of it until you scroll.
+A long press there selects what you read, such as an item's text, a report or a command, not the
+buttons, the bar or the headings that fold.
 
 With a fine pointer the Control view is also:
 

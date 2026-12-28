@@ -42,9 +42,6 @@ async function expectWhole(box: Locator, parts: Locator[]): Promise<void> {
   }
 }
 
-/** The window itself, as `rectangleOf` measures elements. */
-const windowOf = (page: Page) => page.locator("html");
-
 /**
  * That the one-line state fits its box, or is shortened because the room is used up. A page cannot
  * be asked whether it painted "…", so the computed value is read. Gives whether it is shortened.
@@ -169,7 +166,8 @@ for (const size of SIZES)
     await menuButton.click();
     await expect(menuButton).toHaveAttribute("aria-expanded", "true");
     const end = page.locator("#end-session");
-    await expectWhole(windowOf(page), [menu, end]);
+    /* The page's frame, which fills the window. */
+    await expectWhole(page.locator(".wrap"), [menu, end]);
     for (const part of [menu, end])
       expect(await overflows(part), `${part} is cut off`).toBe(false);
     await menuButton.click();

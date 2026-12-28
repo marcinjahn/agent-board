@@ -28,6 +28,39 @@ async function expectDocumentStill(page: Page) {
   });
 }
 
+/** That the page's frame stands on the visible area, from its top to its end. */
+async function expectFrameOn(
+  page: Page,
+  { height, top }: { height: number; top: number },
+) {
+  const frame = await rectangleOf(page.locator(".wrap"));
+  expect(frame.top, "the frame's top").toBeCloseTo(top, 0);
+  expect(frame.bottom, "the frame's end").toBeCloseTo(top + height, 0);
+}
+
+/** That the field is wholly seen: inside the visible area, below the bar at the area's top. */
+async function expectInSight(
+  field: Locator,
+  area: { height: number; top: number },
+) {
+  const page = field.page();
+  await expectFrameOn(page, area);
+  await expectInside(field, area);
+  const bar = await rectangleOf(page.locator("#phone-bar"));
+  expect(bar.top, "the bar's top").toBeCloseTo(area.top, 0);
+  expect(
+    (await rectangleOf(field)).top,
+    "the field's top",
+  ).toBeGreaterThanOrEqual(bar.bottom - 0.5);
+  await expectDocumentStill(page);
+}
+
+/** The visible area without a keyboard. */
+const wholeOf = (page: Page) => ({
+  height: page.viewportSize()!.height,
+  top: 0,
+});
+
 test("the on-screen keyboard leaves the message box in sight and resizes the session once", async ({
   page,
   sessions,
@@ -56,6 +89,7 @@ test("the on-screen keyboard leaves the message box in sight and resizes the ses
       await expectInside(page.locator(part), area);
     }
     await expect(page.locator("#message-text")).toBeFocused();
+    await expectFrameOn(page, area);
     await expectDocumentStill(page);
   });
 
@@ -86,7 +120,56 @@ test("the on-screen keyboard leaves the message box in sight and resizes the ses
     const fits = terminal.frames("fit");
     expect(fits).toHaveLength(3);
     expect(fits[2]).toEqual(before);
+    await expectFrameOn(page, wholeOf(page));
     await expectDocumentStill(page);
+  });
+});
+
+test("the message box stays in sight with nothing over it, however the keyboard comes", async ({
+  page,
+  sessions,
+  terminal,
+}) => {
+  const keyboard = await PhoneKeyboard.of(page);
+  const { sid } = await sessions.add();
+  await openControl(page, terminal, sid);
+  const field = page.locator("#message-text");
+  const area = { height: 480, top: 40 };
+  const settle = () => page.clock.runFor(SETTLED_MS);
+  const expectBoxInSight = async () => {
+    await expect(field).toBeFocused();
+    await expectInSight(field, area);
+    const box = await rectangleOf(field);
+    const keys = await rectangleOf(page.locator("#key-row"));
+    expect(
+      Math.min(box.bottom, keys.bottom) - Math.max(box.top, keys.top),
+      "how far the key row covers the field",
+    ).toBeLessThanOrEqual(0.5);
+  };
+
+  await test.step("in two steps, the second after the focus has settled", async () => {
+    await field.tap();
+    await keyboard.leaves({ height: 620, top: 0 });
+    await settle();
+    await keyboard.leaves(area);
+    await settle();
+    await expectBoxInSight();
+    await keyboard.closes();
+    await settle();
+    await expectFrameOn(page, wholeOf(page));
+  });
+
+  await test.step("open already, as the focus comes from the terminal", async () => {
+    await page.locator("#terminal-frame").tap();
+    await expect(page.locator("#terminal-frame textarea")).toBeFocused();
+    await keyboard.leaves(area);
+    await settle();
+    await field.tap();
+    await settle();
+    await expectBoxInSight();
+    await keyboard.closes();
+    await settle();
+    await expectFrameOn(page, wholeOf(page));
   });
 });
 
@@ -108,6 +191,7 @@ test("typing in the terminal keeps the terminal in sight above the keyboard", as
   await expectInside(page.locator("#terminal-frame"), area);
   await expectInside(page.locator("#key-row"), area);
   await expectInside(page.locator("#message-box"), area);
+  await expectFrameOn(page, area);
   await expectDocumentStill(page);
 });
 
@@ -151,6 +235,7 @@ test.describe("on a phone held sideways", () => {
       await page.clock.runFor(SETTLED_MS);
       for (const part of [bar, keys, frame, message])
         await expect(part).toBeVisible();
+      await expectFrameOn(page, wholeOf(page));
       await expectDocumentStill(page);
     });
   });
@@ -192,6 +277,7 @@ test.describe("on a phone held sideways", () => {
       await page.clock.runFor(SETTLED_MS);
       for (const part of [bar, keys, message]) await expect(part).toBeHidden();
       await expectInside(frame, area);
+      await expectFrameOn(page, area);
       await expectDocumentStill(page);
     });
   });
@@ -199,8 +285,8 @@ test.describe("on a phone held sideways", () => {
 
 test.describe("with the keyboard open over the Overview", () => {
   const AREA = { height: 500, top: 0 };
-  /* Under the top edge, inside AREA and far above the middle of the page. */
-  const NEAR_THE_TOP = 120;
+  /* Below the bar, inside AREA and far above the middle of the pane. */
+  const NEAR_THE_TOP = 80;
 
   const DECISIONS = Object.fromEntries(
     Array.from({ length: 8 }, (_, index) => [
@@ -220,9 +306,9 @@ test.describe("with the keyboard open over the Overview", () => {
 
   async function expectOffMiddle(field: Locator) {
     const { top, height } = await rectangleOf(field);
-    const { visibleHeight } = await scrollOf(field.page().locator("html"));
+    const pane = await rectangleOf(field.page().locator("#page-pane"));
     expect(
-      Math.abs(top + height / 2 - visibleHeight / 2),
+      Math.abs(top + height / 2 - (pane.top + pane.height / 2)),
       "the field's distance from the middle",
     ).toBeGreaterThan(150);
   }
@@ -238,25 +324,27 @@ test.describe("with the keyboard open over the Overview", () => {
       "the field's distance from where centring puts it",
     ).toBeLessThan(1);
     const { top, height, visibleHeight } = await scrollOf(
-      field.page().locator("html"),
+      field.page().locator("#page-pane"),
     );
     expect(top, "there is room above").toBeGreaterThan(0);
     expect(top, "there is room below").toBeLessThan(height - visibleHeight);
   }
 
-  test("the next answer field comes to the middle when it is tapped", async ({
+  test("a tapped answer field is brought into sight above the keyboard, on a page that stands on the visible area", async ({
     page,
     sessions,
+    terminal,
   }) => {
     const keyboard = await PhoneKeyboard.of(page);
     const { sid } = await sessions.add({ items: DECISIONS });
+    await page.clock.install();
     await page.goto(`/#${sid}`);
     const first = answerOf(page, "shelf-3");
     const second = answerOf(page, "shelf-4");
 
     await first.tap();
     await keyboard.leaves(AREA);
-    await scrollRowTo(page.locator("html"), second, NEAR_THE_TOP);
+    await scrollRowTo(page.locator("#page-pane"), second, NEAR_THE_TOP);
     await expect(first).toBeFocused();
     await expectInside(second, AREA);
     await expectOffMiddle(second);
@@ -264,6 +352,39 @@ test.describe("with the keyboard open over the Overview", () => {
     await second.tap();
     await expect(second).toBeFocused();
     await expectCentred(second);
+    await expectInSight(second, AREA);
+
+    /* The browser may move the visible area down. */
+    const moved = { height: 500, top: 40 };
+    const last = answerOf(page, "shelf-8");
+    const settle = () => page.clock.runFor(SETTLED_MS);
+
+    await test.step("at the lists' end, with a keyboard that comes in two steps", async () => {
+      await keyboard.closes();
+      await settle();
+      await last.tap();
+      await keyboard.leaves({ height: 650, top: 0 });
+      await settle();
+      await keyboard.leaves(moved);
+      await settle();
+      await expect(last).toBeFocused();
+      await expectInSight(last, moved);
+    });
+
+    await test.step("tapped while the keyboard is open", async () => {
+      const above = answerOf(page, "shelf-7");
+      await above.tap();
+      await settle();
+      await expect(above).toBeFocused();
+      await expectInSight(above, moved);
+    });
+
+    await test.step("the closing keyboard gives the whole height back", async () => {
+      await keyboard.closes();
+      await settle();
+      await expectFrameOn(page, wholeOf(page));
+    });
+    expect(terminal.frames("fit"), "sizes sent to the session").toEqual([]);
   });
 
   test("copying leaves the page where it was scrolled to while an answer is typed", async ({
@@ -293,7 +414,7 @@ test.describe("with the keyboard open over the Overview", () => {
 
     await field.tap();
     await keyboard.leaves(AREA);
-    await scrollRowTo(page.locator("html"), field, NEAR_THE_TOP);
+    await scrollRowTo(page.locator("#page-pane"), field, NEAR_THE_TOP);
     await expect(field).toBeFocused();
     await expectInside(field, AREA);
     await expectOffMiddle(field);

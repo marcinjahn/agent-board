@@ -46,7 +46,7 @@ async function openSection(page: Page, sid: string): Promise<void> {
 }
 
 async function expectNoSidewaysScrolling(page: Page): Promise<void> {
-  for (const scroller of ["html", "#main-scroll"]) {
+  for (const scroller of ["html", "#page-pane", "#main-scroll"]) {
     const { width, visibleWidth } = await scrollOf(page.locator(scroller));
     expect(width, `the width of ${scroller}`).toBeLessThanOrEqual(visibleWidth);
   }

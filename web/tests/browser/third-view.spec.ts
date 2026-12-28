@@ -105,7 +105,7 @@ const book = (number: number) => `book-${String(number).padStart(2, "0")}`;
 /* What is wider than its place, of all that could make the page scroll sideways. */
 function tooWide(page: Page): Promise<string[]> {
   return page
-    .locator('html, #main-scroll, [data-view="reading-list"]')
+    .locator('html, #page-pane, #main-scroll, [data-view="reading-list"]')
     .evaluateAll((elements) =>
       elements
         .filter((element) => element.scrollWidth > element.clientWidth)
@@ -319,7 +319,11 @@ for (const { name, viewport, arrangement, closed = false } of ARRANGEMENTS)
       await test.step("a new row above what is read", async () => {
         const read = rowOf(10);
         const scroller = page.locator(
-          arrangement === "desk" ? "#main-scroll" : "html",
+          arrangement === "desk"
+            ? "#main-scroll"
+            : arrangement === "phone"
+              ? "#page-pane"
+              : "html",
         );
         await scrollRowTo(scroller, read, 300);
         const { top } = await rectangleOf(read);

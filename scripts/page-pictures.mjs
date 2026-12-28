@@ -509,8 +509,10 @@ const TERMINAL = {
 
 /* `board` is the made-up board a scene is taken on, `hash` the address on it, `ready` what has to
    be on the page before anything else happens, and `steps` what is then done, in order.
-   `window` pictures the window alone, for a view that is fitted to it. `atEnd` shows the end of the
-   column that scrolls by itself, where the page has one, instead of its beginning.
+   `window` pictures the window alone, for a view that is fitted to it. `atEnd` shows the end of
+   what scrolls by itself, the column of the desk or the pane of a phone, instead of its beginning.
+   With a phone's arrangement the document is as long as the window, so a picture shows one window
+   of the pane: its beginning, or its end with `atEnd`.
    What a throwaway board cannot get into is told to the page alone: `added` is what `GET /api/board`
    answers besides (`starting`, and by session fields and items), `answers` what other addresses
    answer, and `silent` those that never do. The step `lose` cuts the page off the board. */
@@ -832,14 +834,21 @@ async function takePicture(browser, job) {
     }
     // What was pressed last is not drawn as hovered or focused.
     await tab.mouse.move(0, 0);
-    // Scrolled to the top, so that what sticks to the window stays in its place in the picture.
-    // The column that scrolls by itself is not shown in full, so its end can be asked for.
-    await tab.evaluate((atEnd) => {
-      document.activeElement?.blur();
-      window.scrollTo(0, 0);
-      const column = document.getElementById("main-scroll");
-      column?.scrollTo(0, atEnd ? column.scrollHeight : 0);
-    }, !!job.scene.atEnd);
+    // A full-page picture is taken from the document's top, so that what sticks to the window stays
+    // in its place. What scrolls by itself is not shown in full, so its end can be asked for: the
+    // column of the desk, the pane of a phone, or the document where only the window is pictured.
+    // Where an element does not scroll, scrolling it does nothing.
+    await tab.evaluate(
+      ({ atEnd, windowAlone }) => {
+        document.activeElement?.blur();
+        const scroll = (scroller, toEnd) =>
+          scroller?.scrollTo(0, toEnd ? scroller.scrollHeight : 0);
+        scroll(document.scrollingElement, atEnd && windowAlone);
+        for (const id of ["main-scroll", "page-pane"])
+          scroll(document.getElementById(id), atEnd);
+      },
+      { atEnd: !!job.scene.atEnd, windowAlone: !!job.scene.window },
+    );
     // Whether the page has been told of the window's size by now is a matter of timing on a phone.
     await tab.evaluate(() => {
       window.visualViewport.dispatchEvent(new Event("resize"));

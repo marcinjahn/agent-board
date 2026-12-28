@@ -1,5 +1,31 @@
 import type { Page } from "@playwright/test";
 
+/* Made up, from a range that is kept for documentation. */
+export const ADDRESS = {
+  address: "192.0.2.7",
+  kind: "address",
+  class: "private",
+  url: "http://192.0.2.7:7000/",
+  listening: true,
+  phoneLink: true,
+  qrCode: "made-up-code",
+};
+
+export async function answerAddresses(
+  page: Page,
+  { wildcardConfigured = false } = {},
+): Promise<void> {
+  await page.route(/\/api\/addresses$/, (route) =>
+    route.fulfill({
+      json: {
+        addresses: [ADDRESS],
+        publicAddressesAllowed: false,
+        wildcardConfigured,
+      },
+    }),
+  );
+}
+
 export const settingsSheet = (page: Page) =>
   page.getByRole("dialog", { name: "Settings", exact: true });
 

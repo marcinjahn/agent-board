@@ -40,19 +40,19 @@ test("the page shows a session and its items", async ({
   );
 });
 
-test("the page shows what the session's terminal sends", async ({
-  page,
-  sessions,
-  terminal,
-}) => {
-  const { sid } = await sessions.add();
-  terminal.screen = "Looking at how loans are stored";
+test(
+  "the page shows what the session's terminal sends",
+  { tag: "@any-size" },
+  async ({ page, sessions, terminal }) => {
+    const { sid } = await sessions.add();
+    terminal.screen = "Looking at how loans are stored";
 
-  await page.goto(`/#${sid}/control`);
+    await page.goto(`/#${sid}/control`);
 
-  const screen = page.locator("#terminal-frame .xterm-rows");
-  await expect(screen).toContainText("Looking at how loans are stored");
-  terminal.send("\r\nDone");
-  await expect(screen).toContainText("Done");
-  expect(terminal.asked).toEqual([sid]);
-});
+    const screen = page.locator("#terminal-frame .xterm-rows");
+    await expect(screen).toContainText("Looking at how loans are stored");
+    terminal.send("\r\nDone");
+    await expect(screen).toContainText("Done");
+    expect(terminal.asked).toEqual([sid]);
+  },
+);

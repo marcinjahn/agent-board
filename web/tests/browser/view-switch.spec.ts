@@ -72,7 +72,8 @@ test("the row being read stands where it stood after a visit to the Control view
   const { sid } = await sessions.add({ items: shelves() });
   await page.goto(`/#${sid}`);
   const read = rowOf(page, "shelf-10");
-  await scrollRowTo(page.locator("html"), read, 250);
+  /* The other project's window is one whose document scrolls. */
+  await scrollRowTo(page.locator(isMobile ? "#page-pane" : "html"), read, 250);
   await read.focus();
   const { top } = await rectangleOf(read);
 

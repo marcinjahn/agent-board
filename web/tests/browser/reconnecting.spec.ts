@@ -1,72 +1,72 @@
 import { openControl, terminalRows, terminalShows } from "./control-view";
 import { expect, test } from "./support/test";
 
-test("a lost terminal is connected again after a growing delay and shows the session's screen", async ({
-  page,
-  sessions,
-  terminal,
-}) => {
-  const { sid } = await sessions.add();
-  terminal.screen = "Before the break";
-  await openControl(page, terminal, sid);
-  const state = page.locator("#control-state");
-  await expect(state).toHaveText("Connected");
-  await page.locator("#message-text").fill("Still here");
-
-  terminal.refuse();
-  await terminal.close();
-
-  await expect(state).toHaveText("Reconnecting… (attempt 1)");
-  await expect(page.locator("#message-send")).toBeDisabled();
-  await page.clock.runFor(999);
-  expect(terminal.asked).toHaveLength(1);
-  await page.clock.runFor(1);
-  await expect(state).toHaveText("Reconnecting… (attempt 2)");
-  expect(terminal.asked).toHaveLength(2);
-
-  terminal.accept();
-  terminal.screen = "After the break";
-  await page.clock.runFor(1999);
-  expect(terminal.asked).toHaveLength(2);
-  await page.clock.runFor(1);
-  await expect(state).toHaveText("Connected");
-  expect(terminal.asked).toEqual([sid, sid, sid]);
-  await terminalShows(page, "After the break");
-  expect((await terminalRows(page)).join("\n")).not.toContain(
-    "Before the break",
-  );
-  await expect(page.locator("#message-text")).toHaveValue("Still here");
-  await expect(page.locator("#message-send")).toBeEnabled();
-
-  await test.step("the next break starts with the shortest delay again", async () => {
-    await terminal.close();
-    await expect(state).toHaveText("Reconnecting… (attempt 1)");
-    await page.clock.runFor(1000);
+test(
+  "a lost terminal is connected again after a growing delay and shows the session's screen",
+  { tag: "@any-size" },
+  async ({ page, sessions, terminal }) => {
+    const { sid } = await sessions.add();
+    terminal.screen = "Before the break";
+    await openControl(page, terminal, sid);
+    const state = page.locator("#control-state");
     await expect(state).toHaveText("Connected");
-  });
-});
+    await page.locator("#message-text").fill("Still here");
 
-test("a silent connection is given up, and a network that is back is used at once", async ({
-  page,
-  sessions,
-  terminal,
-}) => {
-  const { sid } = await sessions.add();
-  await openControl(page, terminal, sid);
-  const state = page.locator("#control-state");
+    terminal.refuse();
+    await terminal.close();
 
-  await page.clock.runFor(6000);
-  terminal.send("Working");
-  await terminalShows(page, "Working");
-  await page.clock.runFor(9000);
-  await expect(state).toHaveText("Connected");
-  await page.clock.runFor(1000);
-  await expect(state).toHaveText("Reconnecting… (attempt 1)");
+    await expect(state).toHaveText("Reconnecting… (attempt 1)");
+    await expect(page.locator("#message-send")).toBeDisabled();
+    await page.clock.runFor(999);
+    expect(terminal.asked).toHaveLength(1);
+    await page.clock.runFor(1);
+    await expect(state).toHaveText("Reconnecting… (attempt 2)");
+    expect(terminal.asked).toHaveLength(2);
 
-  await page.evaluate(() => window.dispatchEvent(new Event("online")));
-  await expect(state).toHaveText("Connected");
-  expect(terminal.asked).toEqual([sid, sid]);
-});
+    terminal.accept();
+    terminal.screen = "After the break";
+    await page.clock.runFor(1999);
+    expect(terminal.asked).toHaveLength(2);
+    await page.clock.runFor(1);
+    await expect(state).toHaveText("Connected");
+    expect(terminal.asked).toEqual([sid, sid, sid]);
+    await terminalShows(page, "After the break");
+    expect((await terminalRows(page)).join("\n")).not.toContain(
+      "Before the break",
+    );
+    await expect(page.locator("#message-text")).toHaveValue("Still here");
+    await expect(page.locator("#message-send")).toBeEnabled();
+
+    await test.step("the next break starts with the shortest delay again", async () => {
+      await terminal.close();
+      await expect(state).toHaveText("Reconnecting… (attempt 1)");
+      await page.clock.runFor(1000);
+      await expect(state).toHaveText("Connected");
+    });
+  },
+);
+
+test(
+  "a silent connection is given up, and a network that is back is used at once",
+  { tag: "@any-size" },
+  async ({ page, sessions, terminal }) => {
+    const { sid } = await sessions.add();
+    await openControl(page, terminal, sid);
+    const state = page.locator("#control-state");
+
+    await page.clock.runFor(6000);
+    terminal.send("Working");
+    await terminalShows(page, "Working");
+    await page.clock.runFor(9000);
+    await expect(state).toHaveText("Connected");
+    await page.clock.runFor(1000);
+    await expect(state).toHaveText("Reconnecting… (attempt 1)");
+
+    await page.evaluate(() => window.dispatchEvent(new Event("online")));
+    await expect(state).toHaveText("Connected");
+    expect(terminal.asked).toEqual([sid, sid]);
+  },
+);
 
 test("output and sizes are taken in the order they were sent, also after a reconnection", async ({
   page,
@@ -91,7 +91,9 @@ test("output and sizes are taken in the order they were sent, also after a recon
 
   const rows = await terminalRows(page);
   expect(rows).toHaveLength(36);
-  expect(["first", "second", "third"].map((word) =>
-    rows.findIndex((row) => row.startsWith(word)),
-  )).toEqual([23, 29, 35]);
+  expect(
+    ["first", "second", "third"].map((word) =>
+      rows.findIndex((row) => row.startsWith(word)),
+    ),
+  ).toEqual([23, 29, 35]);
 });

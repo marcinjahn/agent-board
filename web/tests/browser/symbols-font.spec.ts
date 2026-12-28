@@ -59,7 +59,10 @@ async function gridOf(page: Page) {
   const { textWidths, ...sizes } = await page
     .locator("#terminal-frame .xterm-screen")
     .evaluate((screen) => {
-      const rows = [...screen.querySelectorAll(".xterm-rows > div")].slice(0, 2);
+      const rows = [...screen.querySelectorAll(".xterm-rows > div")].slice(
+        0,
+        2,
+      );
       const { width, height } = screen.getBoundingClientRect();
       return {
         width,
@@ -75,80 +78,80 @@ async function gridOf(page: Page) {
   return { sizes, textWidths };
 }
 
-test("each symbols font is loaded once one of its characters is on screen, and draws it", async ({
-  page,
-  sessions,
-  terminal,
-}) => {
-  const asked = fontsAskedFor(page);
-  const { sid } = await sessions.add();
-  terminal.screen = "Plain words";
-  await page.goto(`/#${sid}/control`);
-  const screen = page.locator("#terminal-frame .xterm-rows");
-  await expect(screen).toContainText("Plain words");
-  expect(await fontStates(page)).toEqual({
-    "Symbols Nerd Font Mono": "unloaded",
-    "Symbols Nerd Font 2 Mono": "unloaded",
-  });
-  expect(asked).toEqual([]);
-
-  terminal.send(`\r\n${SYMBOLS}`);
-  await expect
-    .poll(() => fontStates(page))
-    .toEqual({
-      "Symbols Nerd Font Mono": "loaded",
+test(
+  "each symbols font is loaded once one of its characters is on screen, and draws it",
+  { tag: "@any-size" },
+  async ({ page, sessions, terminal }) => {
+    const asked = fontsAskedFor(page);
+    const { sid } = await sessions.add();
+    terminal.screen = "Plain words";
+    await page.goto(`/#${sid}/control`);
+    const screen = page.locator("#terminal-frame .xterm-rows");
+    await expect(screen).toContainText("Plain words");
+    expect(await fontStates(page)).toEqual({
+      "Symbols Nerd Font Mono": "unloaded",
       "Symbols Nerd Font 2 Mono": "unloaded",
     });
-  expect(asked).toEqual(["/symbols.ttf"]);
+    expect(asked).toEqual([]);
 
-  terminal.send(`\r\n${OLDER_SYMBOLS}`);
-  await expect
-    .poll(() => fontStates(page))
-    .toEqual({
-      "Symbols Nerd Font Mono": "loaded",
-      "Symbols Nerd Font 2 Mono": "loaded",
-    });
-  expect(asked).toEqual(["/symbols.ttf", "/symbols-v2.ttf"]);
-  await expect
-    .poll(() => pageFontsOfRow(page, 2))
-    .toEqual({ [FIRST_FONT]: SYMBOLS.length });
-  await expect
-    .poll(() => pageFontsOfRow(page, 3))
-    .toEqual({ [SECOND_FONT]: OLDER_SYMBOLS.length });
-});
+    terminal.send(`\r\n${SYMBOLS}`);
+    await expect
+      .poll(() => fontStates(page))
+      .toEqual({
+        "Symbols Nerd Font Mono": "loaded",
+        "Symbols Nerd Font 2 Mono": "unloaded",
+      });
+    expect(asked).toEqual(["/symbols.ttf"]);
 
-test("the symbols take one cell each and leave the terminal's grid as it is", async ({
-  page,
-  sessions,
-  terminal,
-}) => {
-  const { sid } = await sessions.add();
-  const letters = "x".repeat(OLDER_SYMBOLS.length);
-  /* The cursor ends in a third row, as it would widen the text of its own. */
-  terminal.screen = `${letters}\r\n${letters}\r\nend`;
-  await page.goto(`/#${sid}/control`);
-  const screen = page.locator("#terminal-frame .xterm-rows");
-  await expect(screen).toContainText("end");
-  await expect
-    .poll(
-      async () =>
-        (await screen.locator("> div").count()) ===
-        terminal.frames("fit").at(-1)?.rows,
-      { message: "the terminal has the size asked for" },
-    )
-    .toBe(true);
-  const before = await gridOf(page);
+    terminal.send(`\r\n${OLDER_SYMBOLS}`);
+    await expect
+      .poll(() => fontStates(page))
+      .toEqual({
+        "Symbols Nerd Font Mono": "loaded",
+        "Symbols Nerd Font 2 Mono": "loaded",
+      });
+    expect(asked).toEqual(["/symbols.ttf", "/symbols-v2.ttf"]);
+    await expect
+      .poll(() => pageFontsOfRow(page, 2))
+      .toEqual({ [FIRST_FONT]: SYMBOLS.length });
+    await expect
+      .poll(() => pageFontsOfRow(page, 3))
+      .toEqual({ [SECOND_FONT]: OLDER_SYMBOLS.length });
+  },
+);
 
-  terminal.send(`\x1b[2;1H${OLDER_SYMBOLS}\x1b[3;4H`);
-  await expect
-    .poll(() => pageFontsOfRow(page, 2))
-    .toEqual({ [SECOND_FONT]: OLDER_SYMBOLS.length });
+test(
+  "the symbols take one cell each and leave the terminal's grid as it is",
+  { tag: "@any-size" },
+  async ({ page, sessions, terminal }) => {
+    const { sid } = await sessions.add();
+    const letters = "x".repeat(OLDER_SYMBOLS.length);
+    /* The cursor ends in a third row, as it would widen the text of its own. */
+    terminal.screen = `${letters}\r\n${letters}\r\nend`;
+    await page.goto(`/#${sid}/control`);
+    const screen = page.locator("#terminal-frame .xterm-rows");
+    await expect(screen).toContainText("end");
+    await expect
+      .poll(
+        async () =>
+          (await screen.locator("> div").count()) ===
+          terminal.frames("fit").at(-1)?.rows,
+        { message: "the terminal has the size asked for" },
+      )
+      .toBe(true);
+    const before = await gridOf(page);
 
-  const { sizes, textWidths } = await gridOf(page);
-  expect(sizes).toEqual(before.sizes);
-  const [lettersWidth, symbolsWidth] = textWidths;
-  /* The browser may round the width of a glyph, by a quarter of a pixel at these sizes. */
-  expect(Math.abs(symbolsWidth - lettersWidth)).toBeLessThan(
-    OLDER_SYMBOLS.length / 4,
-  );
-});
+    terminal.send(`\x1b[2;1H${OLDER_SYMBOLS}\x1b[3;4H`);
+    await expect
+      .poll(() => pageFontsOfRow(page, 2))
+      .toEqual({ [SECOND_FONT]: OLDER_SYMBOLS.length });
+
+    const { sizes, textWidths } = await gridOf(page);
+    expect(sizes).toEqual(before.sizes);
+    const [lettersWidth, symbolsWidth] = textWidths;
+    /* The browser may round the width of a glyph, by a quarter of a pixel at these sizes. */
+    expect(Math.abs(symbolsWidth - lettersWidth)).toBeLessThan(
+      OLDER_SYMBOLS.length / 4,
+    );
+  },
+);
