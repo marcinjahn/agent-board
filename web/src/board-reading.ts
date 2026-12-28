@@ -4,7 +4,7 @@ import { hashTarget, takeAddressedItem } from "./address.ts";
 import type { AddressTarget } from "./address.ts";
 import { showNeedsYouCount } from "./needs-you.ts";
 import { expectTap, landTap, notifyOfBoard } from "./notices.ts";
-import { setNote } from "./page.tsx";
+import { closeSettings, setNote } from "./page.tsx";
 import type { BoardReply, UnreadableBoard } from "./payloads.ts";
 import { str } from "./rules/notification-rules.ts";
 import { keepPlace } from "./place.ts";
@@ -94,7 +94,8 @@ export function refresh(settle?: () => void): Promise<void> {
 }
 
 function showBoard(text: string, settle?: () => void): void {
-  const changed = text !== BoardStore.shownBoard.value || !!SelectionStore.held.value;
+  const changed =
+    text !== BoardStore.shownBoard.value || !!SelectionStore.held.value;
   const ended = Object.entries(RowStore.pending.value).filter(([, change]) =>
     endedBy(change, BoardStore.shownRead.value),
   );
@@ -119,6 +120,7 @@ function showBoard(text: string, settle?: () => void): void {
 export function followAddress(): void {
   expectAddressed(hashTarget());
   window.addEventListener("hashchange", () => {
+    closeSettings();
     if (BoardStore.phase.value !== "ready") {
       expectAddressed(hashTarget());
       return;
@@ -160,7 +162,9 @@ export function openTappedNotice(notice: TappedNotice): void {
 /* ---------- taking a board in ---------- */
 
 /* Takes the board into the state; drawing it is up to the caller. */
-function applyBoard(board: Pick<BoardReply, "sessions"> & Partial<BoardReply>): void {
+function applyBoard(
+  board: Pick<BoardReply, "sessions"> & Partial<BoardReply>,
+): void {
   BoardStore.itemsBy.value = {};
   BoardStore.sessions.value = [
     ...board.sessions
@@ -177,7 +181,9 @@ function applyBoard(board: Pick<BoardReply, "sessions"> & Partial<BoardReply>): 
   BoardStore.images.value = board.images || null;
   BoardStore.command.value = str(board.command);
   BoardStore.moved.value =
-    board.moved && typeof board.moved === "object" && !Array.isArray(board.moved)
+    board.moved &&
+    typeof board.moved === "object" &&
+    !Array.isArray(board.moved)
       ? board.moved
       : {};
   followSession(true);
@@ -204,12 +210,14 @@ function unreadableSession(broken: UnreadableBoard): UnreadableSession {
 }
 
 function forgetTerminalEnd(): void {
-  if (!sessionOf(TerminalStore.terminalEnded.value)?.live) TerminalStore.terminalEnded.value = null;
+  if (!sessionOf(TerminalStore.terminalEnded.value)?.live)
+    TerminalStore.terminalEnded.value = null;
 }
 
 function forgetStartingEnds(): void {
   Object.keys(EndingStore.endRequests.value).forEach((sid) => {
-    if (startingName(sid) !== null && !startingListed(sid)) drop(EndingStore.endRequests, sid);
+    if (startingName(sid) !== null && !startingListed(sid))
+      drop(EndingStore.endRequests, sid);
   });
 }
 

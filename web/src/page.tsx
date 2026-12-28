@@ -40,6 +40,7 @@ import {
   handleValues,
   leaveControlView,
 } from "./layout.ts";
+import { leaveSettings } from "./page-keys.ts";
 import { keepPlace } from "./place.ts";
 import { redraw } from "./redraw.ts";
 import { hasBesideTerminal } from "./sessions.ts";
@@ -51,6 +52,7 @@ import type {
 import { takeOver } from "./rules/unchanged.ts";
 import * as StartForm from "./start-form.ts";
 import type { StartRequest } from "./start-form.ts";
+import * as AddressStore from "./stores/addresses.ts";
 import * as BoardStore from "./stores/board.ts";
 import * as LayoutStore from "./stores/layout.ts";
 import * as StartFormStore from "./stores/start-form.ts";
@@ -94,6 +96,7 @@ let drawn: PageProps = {
   bar: { views: null, menuUsable: false, title: null },
   barShown: false,
   menuOpen: false,
+  settingsOpen: false,
   startFormShown: false,
   timeLabels: 0,
   moreBelow: { overflows: false, below: null },
@@ -103,6 +106,8 @@ let drawn: PageProps = {
   onListResize: fitSessionList,
   onBarTitle: toggleSessionsPage,
   onMenuButton: () => showSessionMenu(!LayoutStore.menuOpen.value),
+  onSettingsEscape: () => leaveSettings(),
+  onCloseSettings: closeSettings,
   onOpenTerminal: openTerminal,
   onStartButton: pressStartButton,
   onCloseStartForm: closeStartForm,
@@ -320,6 +325,34 @@ export function leaveSessionMenu(): void {
 function openTerminal(): void {
   closeControlView(false);
   focusTerminalClose();
+}
+
+/* ---------- the board's settings ---------- */
+
+/* What opened the settings and gets the focus back. */
+let settingsOpener: HTMLElement | null = null;
+
+/* The opener is handed in, because iOS gives a tapped button no focus. */
+export function openSettings(opener: HTMLElement): void {
+  settingsOpener = opener;
+  LayoutStore.settingsOpen.value = true;
+  drawTogether(() => {
+    showSessionMenu(false);
+    draw({ settingsOpen: true });
+  });
+}
+
+export function closeSettings(): void {
+  if (!LayoutStore.settingsOpen.value) return;
+  /* Not closePhonePanel(), which would take the focus to that panel's button. */
+  AddressStore.phoneOpen.value = false;
+  LayoutStore.settingsOpen.value = false;
+  draw({ settingsOpen: false });
+  const opener = settingsOpener;
+  settingsOpener = null;
+  /* An element that is off the page or hidden has no boxes. */
+  if (opener?.getClientRects().length) opener.focus({ preventScroll: true });
+  else if (barStands()) PhoneBar.focusBarTitle({ preventScroll: true });
 }
 
 /* ---------- the start form ---------- */

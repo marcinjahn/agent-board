@@ -32,7 +32,11 @@ export type HandleRules<Room> = HandleState & {
   text: (width: number, room: Room) => string;
   clamp: (width: number, room: Room) => number;
   storedWidth: (stored: number | null, room: Room) => number;
-  keyAction: (event: DividerKey, width: number, room: Room) => DividerAction | null;
+  keyAction: (
+    event: DividerKey,
+    width: number,
+    room: Room,
+  ) => DividerAction | null;
   values: (width: number, room: Room) => DividerValues;
 };
 
@@ -98,6 +102,9 @@ export const pageOpen = signal(false);
 /* Whether the bar's session menu is open. */
 export const menuOpen = signal(false);
 
+/* Whether the board's settings are open over the page. */
+export const settingsOpen = signal(false);
+
 /* Whether the keyboard leaves too little for the bar. */
 export const low = signal(false);
 
@@ -114,7 +121,9 @@ export const messageFocused = signal(false);
 export const keyboard = signal<Keyboard | null>(null);
 
 /* The size updateKeyboard() saw last. */
-export const viewportSeen = signal<{ width: number; height: number } | null>(null);
+export const viewportSeen = signal<{ width: number; height: number } | null>(
+  null,
+);
 
 /* The timer pending while that size is still changing. */
 export const viewportSettling = signal<number | null>(null);

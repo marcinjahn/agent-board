@@ -21,6 +21,7 @@ import type { BarSnapshot } from "./phone-bar.tsx";
 import type { RowValues } from "./row-values.ts";
 import { SessionsList } from "./sessions-list.tsx";
 import type { MoreBelow, SessionsSnapshot } from "./sessions-list.tsx";
+import { Sheet } from "./sheet.tsx";
 import { StartButton } from "./start-button.tsx";
 import { StartForm } from "./start-form.tsx";
 import { TerminalRail } from "./terminal-rail.tsx";
@@ -50,6 +51,7 @@ export type PageProps = {
   bar: BarSnapshot;
   barShown: boolean;
   menuOpen: boolean;
+  settingsOpen: boolean;
   startFormShown: boolean;
   timeLabels: number;
   moreBelow: MoreBelow;
@@ -60,6 +62,8 @@ export type PageProps = {
   onListResize: () => void;
   onBarTitle: () => void;
   onMenuButton: () => void;
+  onSettingsEscape: () => void;
+  onCloseSettings: () => void;
   onOpenTerminal: () => void;
   onStartButton: () => void;
   onCloseStartForm: () => void;
@@ -86,6 +90,15 @@ export function Page(props: PageProps) {
         values={props.handleValues["sessions-handle"]}
       />
       <Workspace {...props} />
+      <Sheet
+        id="settings"
+        label="Settings"
+        fillsNarrow
+        open={props.settingsOpen}
+        onEscape={props.onSettingsEscape}
+        onClose={props.onCloseSettings}
+        onClosed={props.onCloseSettings}
+      />
     </>
   );
 }

@@ -4,7 +4,12 @@
 import { closePhonePanel } from "./components/open-on-phone.tsx";
 import { takeDecisionsKey } from "./cursor.ts";
 import { openSession } from "./open-session.ts";
-import { closeSessionsPage, closeStartForm, isInStartForm, leaveSessionMenu } from "./page.tsx";
+import {
+  closeSessionsPage,
+  closeStartForm,
+  isInStartForm,
+  leaveSessionMenu,
+} from "./page.tsx";
 import { tabbedSessions } from "./sessions.ts";
 import * as AddressStore from "./stores/addresses.ts";
 import * as BoardStore from "./stores/board.ts";
@@ -20,21 +25,37 @@ function offerKey(event: KeyboardEvent): void {
   const target = event.target instanceof Element ? event.target : null;
   const escape = event.key === "Escape";
   if (escape && event.defaultPrevented) return;
-  if (escape && LayoutStore.menuOpen.value) return take(event, leaveSessionMenu);
+  if (escape && LayoutStore.menuOpen.value)
+    return take(event, leaveSessionMenu);
+  if (LayoutStore.settingsOpen.value) {
+    if (escape) take(event, leaveSettings);
+    /* The other keys are for the settings' own controls. */
+    return;
+  }
   if (LayoutStore.pageOpen.value) {
     if (escape) take(event, closeSessionsPage);
     /* The other keys act on what the sessions page covers. */
     return;
   }
   if (target?.closest("#control, #control-bar")) return;
-  if (escape && AddressStore.phoneOpen.value) return take(event, closePhonePanel);
-  if (escape && StartFormStore.start.value.form === "shown") return take(event, closeStartForm);
+  if (escape && AddressStore.phoneOpen.value)
+    return take(event, closePhonePanel);
+  if (escape && StartFormStore.start.value.form === "shown")
+    return take(event, closeStartForm);
   if (isInStartForm(target)) return;
   if (event.ctrlKey || event.metaKey || event.altKey) return;
   if (BoardStore.phase.value !== "ready") return;
   if (takeDecisionsKey(event)) return;
-  if (event.key === "h" || event.key === "ArrowLeft") take(event, () => stepSession(-1));
-  else if (event.key === "l" || event.key === "ArrowRight") take(event, () => stepSession(1));
+  if (event.key === "h" || event.key === "ArrowLeft")
+    take(event, () => stepSession(-1));
+  else if (event.key === "l" || event.key === "ArrowRight")
+    take(event, () => stepSession(1));
+}
+
+/* One step out of the settings, for Escape and for a browser that asks to close them without a key. */
+export function leaveSettings(): void {
+  if (AddressStore.phoneOpen.value) closePhonePanel();
+  else closeSettings();
 }
 
 function take(event: KeyboardEvent, act: () => void): void {
@@ -46,7 +67,10 @@ function take(event: KeyboardEvent, act: () => void): void {
 function stepSession(delta: 1 | -1): void {
   const ids = tabbedSessions().map((session) => session.id);
   if (ids.length < 2) return;
-  const at = SelectionStore.sid.value === null ? -1 : ids.indexOf(SelectionStore.sid.value);
+  const at =
+    SelectionStore.sid.value === null
+      ? -1
+      : ids.indexOf(SelectionStore.sid.value);
   const next = ids[(at + delta + ids.length) % ids.length];
   if (next !== undefined) openSession(next);
 }

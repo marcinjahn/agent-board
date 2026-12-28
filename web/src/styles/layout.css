@@ -457,6 +457,76 @@
     visibility: hidden;
   }
 
+  /* A panel over the whole page, which the browser puts in the middle. */
+  .sheet {
+    --side-room: max(
+      var(--space-4),
+      env(safe-area-inset-left, 0px),
+      env(safe-area-inset-right, 0px)
+    );
+    box-sizing: border-box;
+    width: min(480px, 100% - 2 * var(--side-room));
+    max-width: none;
+    max-height: 85dvh;
+    padding: 0;
+    overflow: hidden;
+    border: 0;
+    border-radius: var(--radius);
+    background: var(--bg);
+    color: var(--ink);
+    box-shadow: var(--shadow-2);
+  }
+
+  /* Only an open one: a display of its own would show a closed one too. */
+  .sheet[open] {
+    display: flex;
+  }
+
+  .sheet::backdrop {
+    background: var(--dim);
+  }
+
+  .sheet-box {
+    box-sizing: border-box;
+    flex: 1 1 auto;
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+    min-height: 0;
+  }
+
+  .sheet-box > .pane-head {
+    flex: none;
+    justify-content: space-between;
+  }
+
+  .sheet-box > .pane-body {
+    flex: 1 1 auto;
+    min-height: 0;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    overflow-wrap: anywhere;
+  }
+
+  @media (max-width: 700px) {
+    .sheet.fills-narrow {
+      width: 100%;
+      height: 100dvh;
+      max-height: none;
+      margin: 0;
+    }
+
+    .sheet.fills-narrow > .sheet-box {
+      padding: env(safe-area-inset-top, 0px) env(safe-area-inset-right, 0px)
+        env(safe-area-inset-bottom, 0px) env(safe-area-inset-left, 0px);
+    }
+  }
+
+  /* The page behind the sheet keeps its place. */
+  html:has(.sheet[open]) {
+    overflow: hidden;
+  }
+
   .control-input {
     position: relative;
   }

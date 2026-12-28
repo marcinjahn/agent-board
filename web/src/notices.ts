@@ -3,7 +3,7 @@
    leads. */
 
 import { openSession } from "./open-session.ts";
-import { drawRowValues, setNote } from "./page.tsx";
+import { closeSettings, drawRowValues, setNote } from "./page.tsx";
 import * as MirroredItems from "./rules/mirrored-items.ts";
 import * as NotificationRules from "./rules/notification-rules.ts";
 import type { Notice, ShownNotice } from "./rules/notification-rules.ts";
@@ -28,7 +28,8 @@ import * as Remembered from "./stores/remembered.ts";
 import * as RowStore from "./stores/rows.ts";
 import * as TapStore from "./stores/tap.ts";
 
-export const SESSION_GONE = "Not opened: this session is no longer on the board.";
+export const SESSION_GONE =
+  "Not opened: this session is no longer on the board.";
 /* Longer than a poll, so that a visible page in another window has recorded what it shows. */
 const SETTLE_MS = POLL_MS + 1000;
 const POINTED_MS = 2000;
@@ -51,7 +52,8 @@ export function notifyOfBoard(startedAt: number): void {
   });
   NotificationStore.lastNotices.value = current;
   Remembered.writeNotified(step.record);
-  if (step.settle.length) setTimeout(() => settleNotices(step.settle), SETTLE_MS);
+  if (step.settle.length)
+    setTimeout(() => settleNotices(step.settle), SETTLE_MS);
 }
 
 function settleNotices(waiting: Notice[]): void {
@@ -129,11 +131,13 @@ export function landTap(notice: TappedNotice): void {
   const { sid, view, jump } = landing;
   unfoldNoticed(sid);
   if (jump) {
-    const key = jump.item === null ? null : SessionFollow.itemKey(sid, jump.item);
+    const key =
+      jump.item === null ? null : SessionFollow.itemKey(sid, jump.item);
     TapStore.landing.value = { sid, key };
     if (key !== null) pointAt(key);
   }
   try {
+    closeSettings();
     openSession(sid, view ?? undefined);
   } finally {
     TapStore.landing.value = null;
@@ -151,7 +155,9 @@ function noticedOnPage(sid: string): string[] {
   return [
     ...needsYou(session).filter(matches),
     ...reportsToRead(session).filter(matches),
-    ...openMirrored(session).filter((item) => found(MirroredItems.searchText(item))),
+    ...openMirrored(session).filter((item) =>
+      found(MirroredItems.searchText(item)),
+    ),
   ].map(({ id }) => id);
 }
 
@@ -160,9 +166,11 @@ function unfoldNoticed(sid: string): void {
   RowStore.reportsFolded.value = false;
   const session = sessionOf(sid);
   if (!session) return;
-  [...needsYou(session), ...reportsToRead(session), ...openMirrored(session)].forEach(({ id }) =>
-    drop(RowStore.folded, SessionFollow.itemKey(sid, id)),
-  );
+  [
+    ...needsYou(session),
+    ...reportsToRead(session),
+    ...openMirrored(session),
+  ].forEach(({ id }) => drop(RowStore.folded, SessionFollow.itemKey(sid, id)));
 }
 
 /* Marks a row for a moment. */

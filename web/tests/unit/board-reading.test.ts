@@ -24,7 +24,11 @@ type Answer = (body: unknown, status?: number) => Promise<void>;
    holds what the page did and which of the watched values changed, in that order. */
 async function loaded(hash = "") {
   const log: string[] = [];
-  const requests: { path: string; answer: Answer; fail: () => Promise<void> }[] = [];
+  const requests: {
+    path: string;
+    answer: Answer;
+    fail: () => Promise<void>;
+  }[] = [];
   vi.stubGlobal(
     "fetch",
     (path: string) =>
@@ -72,6 +76,7 @@ async function loaded(hash = "") {
   const tap = await import("../../src/stores/tap.ts");
   vi.doMock("../../src/page.tsx", () => ({
     setNote: (text: string) => void log.push("note " + text.slice(0, 35)),
+    closeSettings: () => void log.push("settings closed"),
   }));
   vi.doMock("../../src/needs-you.ts", () => ({
     showNeedsYouCount: (count: number) => void log.push("count " + count),
@@ -99,8 +104,13 @@ async function loaded(hash = "") {
       log.push("}");
     },
   }));
-  vi.doMock("../../src/redraw.ts", () => ({ redraw: () => {}, requestRedraw: doing("redraw") }));
-  vi.doMock("../../src/terminal.ts", () => ({ handOverTerminal: doing("terminal handed over") }));
+  vi.doMock("../../src/redraw.ts", () => ({
+    redraw: () => {},
+    requestRedraw: doing("redraw"),
+  }));
+  vi.doMock("../../src/terminal.ts", () => ({
+    handOverTerminal: doing("terminal handed over"),
+  }));
   vi.doMock("../../src/view-details.ts", () => ({
     reviewDetails: doing("details reviewed"),
     askForDetails: doing("details asked for"),
@@ -142,17 +152,30 @@ async function loaded(hash = "") {
 }
 
 function session(id: string, more: object = {}) {
-  return { id, live: true, updatedAt: "2026-01-01T00:00:00Z", items: [], ...more };
+  return {
+    id,
+    live: true,
+    updatedAt: "2026-01-01T00:00:00Z",
+    items: [],
+    ...more,
+  };
 }
 
 test("a board is taken in: sessions, the move, what is forgotten, the choice, its items and details", async () => {
   const page = await loaded("#old/control");
-  page.stored.set("agent-board.views", JSON.stringify({ old: "control", gone: "control" }));
+  page.stored.set(
+    "agent-board.views",
+    JSON.stringify({ old: "control", gone: "control" }),
+  );
   page.selection.sid.value = "old";
   page.selection.view.value = "control";
   page.terminal.terminalEnded.value = "old";
-  page.ending.endRequests.value = { "starting:gone": { stage: "asking" } } as never;
-  page.starts.startsMade.value = { "starting:gone": { asked: "/work" } } as never;
+  page.ending.endRequests.value = {
+    "starting:gone": { stage: "asking" },
+  } as never;
+  page.starts.startsMade.value = {
+    "starting:gone": { asked: "/work" },
+  } as never;
   page.watch({
     sessions: page.board.sessions,
     starting: page.board.starting,
@@ -198,9 +221,12 @@ test("a board is taken in: sessions, the move, what is forgotten, the choice, it
     "notices",
   ]);
   assert.strictEqual(page.selection.view.value, "control");
-  assert.deepStrictEqual(JSON.parse(page.stored.get("agent-board.views") ?? ""), {
-    new: "control",
-  });
+  assert.deepStrictEqual(
+    JSON.parse(page.stored.get("agent-board.views") ?? ""),
+    {
+      new: "control",
+    },
+  );
   assert.strictEqual(page.pushState.mock.calls.length, 0);
 });
 
@@ -208,7 +234,10 @@ test("sessions come newest first, and boards that could not be read after them",
   const page = await loaded();
   const read = page.reading.refresh();
   await page.requests[0]?.answer({
-    sessions: [session("a"), session("b", { updatedAt: "2026-01-02T00:00:00Z" })],
+    sessions: [
+      session("a"),
+      session("b", { updatedAt: "2026-01-02T00:00:00Z" }),
+    ],
     unreadable: [{ id: "c", live: true, error: "" }],
   });
   await read;
@@ -262,7 +291,14 @@ test("a change that waits for a board is made even when its answer was overtaken
   await page.requests[0]?.answer({ sessions: [session("earlier")] });
   await first;
   assert.deepStrictEqual(page.board.sessions.value, []);
-  assert.deepStrictEqual(page.log, ["place {", "settled", "redraw", "}", "count 0", "notices"]);
+  assert.deepStrictEqual(page.log, [
+    "place {",
+    "settled",
+    "redraw",
+    "}",
+    "count 0",
+    "notices",
+  ]);
 });
 
 test("a poll waits for the one before it", async () => {
@@ -286,7 +322,10 @@ test("a lost server is said once and asked again, until it answers", async () =>
   page.notifications.switchFacts.value = null;
   page.reading.poll();
   await page.requests[1]?.fail();
-  assert.deepStrictEqual(page.log, ["count 0", "note The board server is not running. St"]);
+  assert.deepStrictEqual(page.log, [
+    "count 0",
+    "note The board server is not running. St",
+  ]);
   assert.notStrictEqual(page.notifications.switchFacts.value, null);
 
   page.log.length = 0;
@@ -320,7 +359,8 @@ test("a tapped notification opens its session once the board is read, and withou
   assert.strictEqual(page.log.at(-1), "opened b null one");
 });
 
-const openings = (log: string[]) => log.filter((entry) => entry.startsWith("opened"));
+const openings = (log: string[]) =>
+  log.filter((entry) => entry.startsWith("opened"));
 
 test("the item in the address is opened with the first board, and no later one opens it again", async () => {
   const page = await loaded("#a/item/one");
@@ -335,6 +375,23 @@ test("the item in the address is opened with the first board, and no later one o
   await page.requests[1]?.answer({ sessions: [session("a", { needsYou: 1 })] });
   await next;
   assert.strictEqual(openings(page.log).length, 1);
+});
+
+test("a new address of an open page closes the settings before its session shows", async () => {
+  const page = await loaded("#a");
+  page.reading.followAddress();
+  const read = page.reading.refresh();
+  await page.requests[0]?.answer({ sessions: [session("a"), session("b")] });
+  await read;
+  assert.ok(!page.log.includes("settings closed"));
+
+  page.log.length = 0;
+  page.watch({ sid: page.selection.sid });
+  page.goTo("#b");
+  assert.deepStrictEqual(
+    page.log.filter((entry) => entry === "settings closed" || entry === "sid"),
+    ["settings closed", "sid"],
+  );
 });
 
 test("an item in the address of an open page is opened once the board is read", async () => {

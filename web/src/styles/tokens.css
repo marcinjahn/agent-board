@@ -9,7 +9,8 @@
    The page is built of layers, told apart by tone and shadow instead of lines. From the back:
    --page, the ground everything lies on; --bg-sunken, a well pressed into a surface; --bg, a
    surface; --bg-head, the tinted head of a surface. --shadow-1 lifts a surface off the ground,
-   --shadow-2 what lies over the page, --shadow-key a control that can be pressed.
+   --shadow-2 what lies over the page, --shadow-key a control that can be pressed. --dim covers the
+   page while what lies over it keeps the rest from being used.
 
    Below a session's header there are three levels. A section (--section-*) begins with a heavy line
    and its header on the page's ground, a group inside it (--group-*) with a smaller label, and the
@@ -22,7 +23,8 @@
 @layer tokens {
   :root {
     color-scheme: light;
-    --font-sans: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", "Noto Sans", Arial, sans-serif;
+    --font-sans:
+      system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", "Noto Sans", Arial, sans-serif;
     --font-mono: ui-monospace, "SFMono-Regular", "Cascadia Mono", Menlo, Consolas, monospace;
     --text-micro: 12px;
     --text-small: 13px;
@@ -81,8 +83,11 @@
     --past-edge: #c6cbd3;
     --past-ink: #4c515b;
     --past-link: #2343a0;
-    --shadow-1: 0 0 0 1px var(--shade-ring), 0 1px 2px var(--shade-near), inset 0 1px 0 var(--shine);
-    --shadow-2: 0 0 0 1px var(--shade-ring), 0 2px 4px var(--shade-near), 0 8px 20px var(--shade-far), inset 0 1px 0 var(--shine);
+    --shadow-1:
+      0 0 0 1px var(--shade-ring), 0 1px 2px var(--shade-near), inset 0 1px 0 var(--shine);
+    --shadow-2:
+      0 0 0 1px var(--shade-ring), 0 2px 4px var(--shade-near), 0 8px 20px var(--shade-far),
+      inset 0 1px 0 var(--shine);
     --shadow-key: 0 0 0 1px var(--shade-key), 0 1px 1px var(--shade-near);
     --shadow-field: inset 0 1px 2px rgb(0 0 0 / 0.07);
     --shadow-primary: 0 1px 2px rgb(0 0 0 / 0.25);
@@ -128,6 +133,7 @@
     --shade-far: rgb(23 26 31 / 0.14);
     --shade-key: rgb(23 26 31 / 0.16);
     --shine: transparent;
+    --dim: rgb(23 26 31 / 0.4);
     --qr-bg: #ffffff;
     --term-bg: #1b1f26;
     --term-fg: #dfe2e6;
@@ -200,6 +206,7 @@
       --shade-far: rgb(0 0 0 / 0.6);
       --shade-key: rgb(255 255 255 / 0.14);
       --shine: rgb(255 255 255 / 0.04);
+      --dim: rgb(0 0 0 / 0.6);
       --qr-bg: #ffffff;
       --term-bg: #0b0d10;
       --term-fg: #dfe2e6;
@@ -271,6 +278,7 @@
     --shade-far: rgb(0 0 0 / 0.6);
     --shade-key: rgb(255 255 255 / 0.14);
     --shine: rgb(255 255 255 / 0.04);
+    --dim: rgb(0 0 0 / 0.6);
     --qr-bg: #ffffff;
     --term-bg: #0b0d10;
     --term-fg: #dfe2e6;
