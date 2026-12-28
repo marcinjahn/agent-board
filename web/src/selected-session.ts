@@ -146,7 +146,6 @@ function select(sid: string | null): void {
   SelectionStore.cursor.value = null;
   SelectionStore.doneOpen.value = false;
   SelectionStore.finishedWhole.value = [];
-  SelectionStore.completedOpen.value = false;
   SelectionStore.confirmArchive.value = null;
 }
 

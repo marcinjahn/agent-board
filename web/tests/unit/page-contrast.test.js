@@ -334,6 +334,16 @@ test("every mark of the page has a contrast of at least 3 to its ground", () => 
   );
 });
 
+test("a warning is not in a colour of what waits for the user", () => {
+  for (const [name, theme] of Object.entries(THEMES))
+    for (const token of ["needs", "needs-edge"])
+      assert.notDeepStrictEqual(
+        colourOf(theme, "mark-warn"),
+        colourOf(theme, token),
+        `${name}: --mark-warn is --${token}`,
+      );
+});
+
 test("every colour of the table is set by the rule it names", () => {
   for (const [ink, selector] of Object.entries(INKS))
     assertSets(selector, ink, inksSet);

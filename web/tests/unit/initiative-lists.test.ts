@@ -10,6 +10,7 @@ import type { Session } from "../../src/payloads.ts";
 import type { Phase } from "../../src/rules/initiative-section.ts";
 import * as BoardStore from "../../src/stores/board.ts";
 import * as OpenedStore from "../../src/stores/opened.ts";
+import * as Remembered from "../../src/stores/remembered.ts";
 import * as SelectionStore from "../../src/stores/selection.ts";
 import initiativeView from "../../src/views/initiative.ts";
 import { register } from "../../src/views.ts";
@@ -76,23 +77,24 @@ beforeEach(() => {
   SelectionStore.sid.value = "s";
   SelectionStore.items.value = [];
   SelectionStore.place.value = "initiative";
-  SelectionStore.completedOpen.value = false;
+  Remembered.folds.value = {};
   OpenedStore.opened.value = null;
   hold(PHASES);
 });
 
 test("the completed phases are counted, and in sight only once they are unfolded", () => {
   assert.deepStrictEqual(rowKeys(), ["phase/3", "phase/3/task/1"]);
-  assert.deepStrictEqual(lists().initiative!.end, { count: 2, open: false });
+  const end = { key: "completed", count: 2 };
+  assert.deepStrictEqual(lists().initiative!.end, { ...end, open: false });
 
-  SelectionStore.completedOpen.value = true;
+  Remembered.folds.value = { initiative: [["made-up", { completed: true }]] };
   assert.deepStrictEqual(rowKeys(), [
     "phase/3",
     "phase/3/task/1",
     "phase/2",
     "phase/1",
   ]);
-  assert.deepStrictEqual(lists().initiative!.end, { count: 2, open: true });
+  assert.deepStrictEqual(lists().initiative!.end, { ...end, open: true });
 });
 
 test("a plan without completed phases has no folded end", () => {

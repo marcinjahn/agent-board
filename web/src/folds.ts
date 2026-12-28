@@ -21,12 +21,6 @@ export function changeFinishedFold(open: boolean, header: Element): void {
   redraw({ keep: header });
 }
 
-/* The completed phases, at a press of `header`. It lasts until another session is selected. */
-export function changeCompletedFold(open: boolean, header: Element): void {
-  SelectionStore.completedOpen.value = open;
-  redraw({ keep: header });
-}
-
 /* The older rows of a section of the finished end. They come where the pressed button was, so nothing
    above them moves and there is no place to keep; the first of them takes the focus from it. */
 export function showWholeSection(key: FinishedKey): void {

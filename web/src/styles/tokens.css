@@ -15,8 +15,8 @@
    what lies over it keeps the rest from being used.
 
    --needs and --needs-ink are the fill and the text of what waits for the user, reports to read
-   included, and nothing else is filled with that colour. --tint-* are the quiet fills of the other
-   states. */
+   included, and nothing else is filled with that colour. --mark-warn is a warning that asks nothing
+   of the user, so it is kept apart from them. --tint-* are the quiet fills of the other states. */
 @layer tokens {
   :root {
     color-scheme: light;
@@ -194,12 +194,12 @@
       --needs-edge: #f0a020;
       --mark-idle: #959ba6;
       --mark-good: #4cc26a;
-      --mark-warn: #f0a020;
+      --mark-warn: #dbd76f;
       --mark-bad: #ff6b63;
       --mark-turn: #b794ff;
       --danger: #ff6b63;
       --tint-ok: #173221;
-      --tint-warn: #3a2c10;
+      --tint-warn: #32311a;
       --tint-bad: #401d1b;
       --tint-turn: #2c2450;
       --tint-accent: #223057;
@@ -264,12 +264,12 @@
     --needs-edge: #f0a020;
     --mark-idle: #959ba6;
     --mark-good: #4cc26a;
-    --mark-warn: #f0a020;
+    --mark-warn: #dbd76f;
     --mark-bad: #ff6b63;
     --mark-turn: #b794ff;
     --danger: #ff6b63;
     --tint-ok: #173221;
-    --tint-warn: #3a2c10;
+    --tint-warn: #32311a;
     --tint-bad: #401d1b;
     --tint-turn: #2c2450;
     --tint-accent: #223057;

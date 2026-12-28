@@ -101,9 +101,11 @@ function summary(more: Partial<Summary> = {}): Summary {
 
 const IDLE = summary({ current: null, currentCount: 0 });
 
-/* The rows of a plan of which the head says nothing. */
+/* The rows of a plan of which the head says nothing, with its completed phases unfolded. */
 const rows = (plan: Plan, chosen: ChosenFolds = {}): StepRow[] =>
-  section.rows(IDLE, plan, folds(chosen)).filter(isStepRow);
+  section
+    .rows(IDLE, plan, folds({ completed: true, ...chosen }))
+    .filter(isStepRow);
 
 /* The row of a plan's only phase. */
 const rowOf = (value: Phase): StepRow => rows(plan(value))[0];
@@ -544,6 +546,28 @@ test("the phases stand by whose turn it is: the user's, in work, to come, comple
     ["2", "next"],
     ["1", "completed"],
   ]);
+});
+
+test("the completed phases stand under a row with their number, which is folded at first", () => {
+  const value = plan(phase("1", "completed"), phase("2"));
+  const drawn = (chosen: ChosenFolds) =>
+    section.rows(IDLE, value, folds(chosen));
+  const head = {
+    key: "completed",
+    kind: "completed",
+    foldable: true,
+    defaultOpen: false,
+    count: 1,
+  };
+  assert.deepStrictEqual(keys(drawn({})), ["phase/2", "completed"]);
+  assert.deepStrictEqual(drawn({})[1], { ...head, open: false });
+
+  const unfolded = drawn({ completed: true });
+  assert.deepStrictEqual(keys(unfolded), ["phase/2", "completed", "phase/1"]);
+  assert.deepStrictEqual(unfolded[1], { ...head, open: true });
+
+  const without = section.rows(IDLE, plan(phase("2")), folds({}));
+  assert.deepStrictEqual(keys(without), ["phase/2"]);
 });
 
 test("a completed phase that warns stands first among those in work, wherever the file has it", () => {

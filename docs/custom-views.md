@@ -275,7 +275,7 @@ to keep a trial off the board of the session you are in.
 | `folds`                         | no     | The `localStorage` key under which the page remembers what was folded, such as `agent-board.reviews-folds`. Without it the choice lasts until the page is loaded again.                                        |
 | `foldScope(summary)`            | no     | What the folds are remembered for. Without it, the session's id. The last 50 scopes are kept.                                                                                                                  |
 | `itemKind`                      | no     | The `kind` of the items that are the view's rows, the same word as `item_kind` in `views.rs`. The page's own lists leave these items out. Needed when a row has an `itemId`.                                   |
-| `startsFolded`                  | no     | `true` for a view that is one line until the user unfolds it. The page opens the initiative unfolded all the same where one pane is in sight.                                                                  |
+| `startsFolded`                  | no     | `true` for a view that is one line until the user unfolds it.                                                                                                                                                  |
 | `detail.url(session)`           | no     | With `detail`: the path of the detail below `api/`.                                                                                                                                                            |
 | `detail.stamp(summary)`         | no     | With `detail`: the stamp of the detail that the summary speaks of.                                                                                                                                             |
 
@@ -549,8 +549,8 @@ How it uses the contract:
 - `kind` is "Initiative" and `title` the slug. `count` says "2 of 11 phases done", and `progress`
   holds the same two numbers. Both are left out where the files could not be read and nothing is
   known of the phases. The place draws the `title` as its heading.
-- `foldScope` is the slug, so the folds survive a new session id. Whether "Completed" is open is
-  not stored: it is closed again once another session is selected.
+- `foldScope` is the slug, so the folds survive a new session id. "Completed" is one of them, with
+  the key `completed`, and is closed until the user opens it.
 - `summary` returns `null` until there is a valid summary.
 - A detail with another slug is of a directory named before, and is ignored. Until the detail is
   there, a row says that the plan is loading, and the place says why where it could not be loaded.

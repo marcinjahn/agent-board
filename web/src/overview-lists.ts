@@ -123,8 +123,8 @@ export type CustomView = {
 export type InitiativeView = CustomView & {
   /** Why the plan could not be fetched, while there is none to show. */
   failure: string | null;
-  /** The completed phases, folded under one label; null without any. */
-  end: { count: number; open: boolean } | null;
+  /** What the completed phases are folded under, by the `key` of its fold; null without any. */
+  end: { key: string; count: number; open: boolean } | null;
 };
 
 /* What the server says of the start of the session, until the user dismisses it. */
@@ -506,37 +506,23 @@ function readView(
   };
 }
 
-/* Its rows are of no items, so a change of one is no change of it. */
+/* Its rows are of no items, so a change of one is no change of it. What the completed phases are
+   folded under is the page's own button and none of the rows. */
 function readInitiative(session: ListedSession): InitiativeView | null {
   const view = initiativeView(session);
   const read = view && readView(session, view, []);
   if (!read) return null;
-  const completed = read.rows.filter(({ row }) => isCompletedRow(row));
-  const open = SelectionStore.completedOpen.value;
+  const { isCompletedRow } = InitiativeSection;
+  const end = read.rows.map(({ row }) => row).find(isCompletedRow);
   const waits = read.rows.some(
     ({ row }) => "kind" in row && row.kind === "loading",
   );
   return {
     ...read,
-    rows: open
-      ? read.rows
-      : read.rows.filter((row) => !completed.includes(row)),
+    rows: read.rows.filter(({ row }) => !isCompletedRow(row)),
     failure: waits ? (BoardStore.detailFailures.value[read.key] ?? null) : null,
-    end: completed.length
-      ? {
-          count: completed.filter(({ row }) => isPhaseRow(row)).length,
-          open,
-        }
-      : null,
+    end: end ? { key: end.key, count: end.count, open: end.open } : null,
   };
-}
-
-function isCompletedRow(row: ViewRow): boolean {
-  return InitiativeSection.isStepRow(row) && row.group === "completed";
-}
-
-function isPhaseRow(row: ViewRow): boolean {
-  return InitiativeSection.isStepRow(row) && row.kind === "phase";
 }
 
 function headOf({

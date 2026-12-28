@@ -32,8 +32,8 @@ test("the view, the folds and the widths that a browser has stored are what the 
     },
     {
       "agent-board.views": JSON.stringify({ [sid]: "control" }),
-      /* Against the default, which unfolds the first phase in progress. Nothing folds the place or
-         the completed phases by a stored value, and theirs are left as they are. */
+      /* Against the defaults, which fold the completed phases and unfold the first phase in progress.
+         Nothing folds the place as a whole by a stored value. */
       "agent-board.initiative-folds": JSON.stringify([
         [PLAN, { section: true, completed: true, "phase/2": false }],
       ]),
@@ -73,4 +73,9 @@ test("the view, the folds and the widths that a browser has stored are what the 
   await expect(section.locator('[data-step$="/phase/2/task/1"]')).toHaveCount(
     0,
   );
+  await expect(page.locator("#initiative-completed-toggle")).toHaveAttribute(
+    "aria-expanded",
+    "true",
+  );
+  await expect(section.locator('[data-step$="/phase/1"]')).toBeVisible();
 });

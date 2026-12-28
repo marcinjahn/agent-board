@@ -1095,8 +1095,7 @@ Below the head, the phases stand in groups:
 - "Waiting for you": the phases whose sentence asks you for something;
 - "In work": those in progress or with work under way, and first the completed ones whose row warns;
 - "To come": the others;
-- "Completed" with their number, closed until you open it and again once you select another
-  session.
+- "Completed" with their number, closed until you open it.
 
 A row has the number and title of a phase or a task and what it is doing, then for a phase its task
 count, for a task its type unless it is `implementation`, its model and its review result. A button

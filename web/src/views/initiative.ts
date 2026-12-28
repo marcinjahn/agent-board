@@ -68,6 +68,8 @@ function draw(row: Row, tools: StepTools): JSX.Element {
   if (row.kind === "loading")
     return tools.element("p", { class: "empty", text: row.text });
   if (row.kind === "current") return current(row, tools);
+  if (row.kind === "completed")
+    return tools.group({ open: row.open }, "Completed", row.count);
   /* Which way a fold starts is not drawn, and the row's mark leaves it out too. */
   var { defaultOpen, ...shown } = row;
   return h(StepRow, {

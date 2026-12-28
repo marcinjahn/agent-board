@@ -262,8 +262,8 @@ On the page `components/custom-view.tsx` draws a view of the place Items as a gr
 (`ViewGroup` of `components/view-frame.tsx`). Neither knows a view by name. The rows of a read view
 are no items: they have no `item`, number or `data-item`, and only the initiative's have
 `data-step`, so code that walks the lists' rows must not take each for an item. The page's own
-groups of items (`components/items-frame.tsx`) are no registered view. The folds of "Finished" and
-of "Completed" are kept in memory only.
+groups of items (`components/items-frame.tsx`) are no registered view. The fold of "Finished" is
+kept in memory only; "Completed" is a fold of the view `initiative`, stored like its others.
 
 ## The live board
 
@@ -575,8 +575,9 @@ else.
   `timeLabels` where it shows a time, which counts up every 30 seconds and when the page comes into
   sight again. A field of an item that `rowMark()` leaves out and a row shows all the same is compared
   in `sameItemRow()`. A case of `web/tests/browser/third-view.spec.ts` counts the renders, which
-  `web/tests/fixtures/render-count.js` adds to that build: a tick, the board that confirms it, a
-  fold and a read that finds nothing new render no more than they change.
+  `web/tests/fixtures/render-count.js` adds to that build: opening an item, a tick, the board that
+  confirms it, answering in the sheet, a fold and a read that finds nothing new render no more than
+  they change.
 
 - A press is drawn at once. A new control gets its pressed look and `touch-action: manipulation` from
   the base rules of `styles/base.css` for its element, and `main.ts` has the touch listener without
@@ -882,9 +883,9 @@ else.
 - What a start has to tell about its window (`window_notice()` in `start.rs`) is kept with the start,
   in memory only, and is `windowNotice` of the session linked to it in `GET /api/board`.
   `POST /api/sessions/<sid>/window-notice` with `{"dismissed": true}` dismisses it, for a paired
-  device or the owner. The page shows it in that session's Overview below the items; a starting
-  session shows none. The reply of `POST /api/start` still has `warning`, which the page does not
-  read.
+  device or the owner. The page shows it in that session's place Items, after "To read"; a
+  starting session shows none. The reply of `POST /api/start` still has `warning`, which the page
+  does not read.
 - A starting session has the Control view, with no place switch or message box: alone in `phone`, and
   in `desk` beside the Overview pane, which holds the session's head over one sentence that says it
   is starting. The page never sends anything to the terminal by itself (no Enter, message, start-form text
@@ -1008,11 +1009,12 @@ else.
   the row of pending images comes, goes or moves. What is corrected by is the row being looked at, or,
   where the user folds or unfolds something, the button they pressed: `redraw()` and `keepPlace()`
   take it, and then only it and the first row in sight, which serves when the button is gone
-  afterwards, are measured before the change. A press on "Finished" or "Completed" goes to
-  `changeFinishedFold()` or `changeCompletedFold()` of `folds.ts`, whose redraw opens or closes it,
-  so that the button is seen before. Which rows are not folded away follows from the lists that are
-  drawn (`openRows()`), for `markCursor()` too. The user's own opening of the start form
-  does not go through it. At its very top and end the page does what every web page does, on purpose:
+  afterwards, are measured before the change. A press on "Finished" goes to
+  `changeFinishedFold()` of `folds.ts` and one on "Completed" to its `changeFold()`, whose redraw
+  opens or closes it, so that the button is seen before. Which rows are not folded away follows from
+  the lists that are drawn (`openRows()`), for `markCursor()` too. The user's own opening of the
+  start form does not go through it.
+  At its very top and end the page does what every web page does, on purpose:
   there is no correction at the top, and what the end of the page leaves of one is dropped, so a
   header moves down where folding leaves the page too short to be scrolled as far as before.
   `startAtTop()` goes to the top when another session comes on screen; lists that were off the page

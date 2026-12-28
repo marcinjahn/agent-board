@@ -3,7 +3,7 @@
 
 import { useRef } from "preact/hooks";
 
-import { changeCompletedFold, changeFold } from "../folds.ts";
+import { changeFold } from "../folds.ts";
 import { openRow } from "../opened-row.ts";
 import { headRowKey } from "../overview-lists.ts";
 import type {
@@ -103,7 +103,8 @@ export class InitiativePart extends DrawnOnChange<InitiativeProps> {
             fold={{
               id: "initiative-completed-toggle",
               open: end.open,
-              onToggle: (header) => changeCompletedFold(!end.open, header),
+              onToggle: (header) =>
+                changeFold(sid, view, end.key, !end.open, header),
             }}
           >
             <ul class="grouped-rows" role="list" aria-label="Completed phases">

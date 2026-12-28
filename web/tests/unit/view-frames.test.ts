@@ -9,6 +9,7 @@ import { changeFold, readStoredFolds } from "../../src/folds.ts";
 import type { Session } from "../../src/payloads.ts";
 import type { Arrangement } from "../../src/rules/page-layout.ts";
 import type { Place } from "../../src/rules/places.ts";
+import { selectSession } from "../../src/selected-session.ts";
 import { getJson } from "../../src/server.ts";
 import * as BoardStore from "../../src/stores/board.ts";
 import * as DrawingStore from "../../src/stores/drawing.ts";
@@ -28,7 +29,9 @@ vi.mock("../../src/redraw.ts", () => ({
 }));
 vi.mock("../../src/server.ts", () => ({
   getJson: vi.fn(() => new Promise(() => {})),
+  startingName: () => null,
 }));
+vi.mock("../../src/terminal.ts", () => ({}));
 
 const ARRANGEMENTS: Arrangement[] = ["phone", "desk"];
 const STORED = "agent-board.initiative-folds";
@@ -71,21 +74,22 @@ const SESSION: Session = {
   initiative: {
     slug: "made-up",
     stamp: "1",
-    total: 2,
-    counts: { in_progress: 1, pending: 1 },
+    total: 3,
+    counts: { in_progress: 1, pending: 1, completed: 1 },
     current: null,
     currentCount: 0,
     problem: null,
   },
 };
 
-/* Two phases with a task each, the first of them in progress. */
+/* Two phases with a task each, the first of them in progress, and a completed one. */
 const PLAN = {
   slug: "made-up",
   stamp: "1",
   phases: [
     { id: "1", status: "in_progress", tasks: [{ id: "1" }] },
     { id: "2", status: "pending", tasks: [{ id: "1" }] },
+    { id: "3", status: "completed" },
   ],
 };
 
@@ -160,6 +164,41 @@ test("the folds of a plan are stored by the key of the phase, under the initiati
   holdPlan();
   press(plan, "phase/2");
   assert.strictEqual(storage.get(STORED), '[["made-up",{"phase/2":true}]]');
+});
+
+test("the completed phases are folded until a browser has stored that they are not", () => {
+  holdPlan();
+  assert.strictEqual(isOpen(plan, "completed"), false);
+  storage.set(STORED, '[["made-up",{"completed":true}]]');
+  readStoredFolds();
+  assert.strictEqual(isOpen(plan, "completed"), true);
+});
+
+test("the fold of the completed phases is stored while it is open, and those of the phases stay as they are", () => {
+  holdPlan();
+  press(plan, "completed");
+  assert.strictEqual(storage.get(STORED), '[["made-up",{"completed":true}]]');
+  readStoredFolds();
+  assert.strictEqual(isOpen(plan, "completed"), true);
+  press(plan, "completed");
+  assert.strictEqual(storage.get(STORED), "[]");
+
+  store({ "phase/1": false, "phase/2": true });
+  const phasesOnly = storage.get(STORED);
+  press(plan, "completed");
+  assert.deepStrictEqual(openPhases(), ["phase/2"]);
+  press(plan, "completed");
+  assert.deepStrictEqual(openPhases(), ["phase/2"]);
+  assert.strictEqual(storage.get(STORED), phasesOnly);
+});
+
+test("the completed phases stay unfolded while another session is on screen", () => {
+  BoardStore.sessions.value = [SESSION, { ...SESSION, id: "t", views: [] }];
+  holdPlan();
+  press(plan, "completed");
+  selectSession("t", "items");
+  selectSession(SESSION.id, "initiative");
+  assert.strictEqual(isOpen(plan, "completed"), true);
 });
 
 test("the initiative as a whole is open, whatever is stored of it", () => {

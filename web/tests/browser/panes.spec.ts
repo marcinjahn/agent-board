@@ -3,7 +3,6 @@
 
 import type { Locator, Page } from "@playwright/test";
 
-import type { Session } from "../../../scripts/lib/throwaway-board.mjs";
 import { BoardReplies, changeSession } from "./board-replies";
 import { openControl, runUntil } from "./control-view";
 import { openPlace, openSessionMenu } from "./navigation";

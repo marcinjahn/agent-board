@@ -165,7 +165,17 @@ export type StepRow = {
   age: { word: "started" | "finished"; at: string } | null;
 };
 
-export type Row = LoadingRow | CurrentRow | StepRow;
+/* What the completed phases are folded under, `count` of them. */
+export type CompletedRow = {
+  key: string;
+  kind: "completed";
+  foldable: true;
+  open: boolean;
+  defaultOpen: false;
+  count: number;
+};
+
+export type Row = LoadingRow | CurrentRow | StepRow | CompletedRow;
 
 /* A phase and its tasks under the keys that their rows and their folds have. */
 export type KeyedPhase = {
@@ -604,9 +614,21 @@ function currentRow(summary: Summary, planned: boolean): CurrentRow | null {
   };
 }
 
+function completedRow(count: number, folds: Folds): CompletedRow {
+  var key = "completed";
+  return {
+    key: key,
+    kind: "completed",
+    foldable: true,
+    open: folds.open(key, false),
+    defaultOpen: false,
+    count: count,
+  };
+}
+
 /* The rows of the place, in order: what the head says of the phases in progress, the open phases,
-   and the completed ones. `plan` is null until it has arrived, and `folds` says whose tasks are
-   unfolded, under the row's `key`. */
+   and what the completed ones are folded under, with them after it while it is open. `plan` is null
+   until it has arrived, and `folds` says what is unfolded, under the row's `key`. */
 function rows(summary: Summary, plan: Plan | null, folds: Folds): Row[] {
   var current = currentRow(summary, !!plan);
   var head: Row[] = current ? [current] : [];
@@ -655,10 +677,14 @@ function rows(summary: Summary, plan: Plan | null, folds: Folds): Row[] {
   }
 
   var grouped = groups(plan);
+  var steps = openGroups(grouped.open).flatMap(phaseRows);
+  if (!grouped.completed.length) return [...head, ...steps];
+  var end = completedRow(grouped.completed.length, folds);
   return [
     ...head,
-    ...openGroups(grouped.open).flatMap(phaseRows),
-    ...grouped.completed.flatMap(phaseRows),
+    ...steps,
+    end,
+    ...(end.open ? grouped.completed.flatMap(phaseRows) : []),
   ];
 }
 
@@ -667,8 +693,15 @@ function isStepRow(row: object): row is StepRow {
   return "group" in row;
 }
 
+function isCompletedRow<Drawn extends object>(
+  row: Drawn,
+): row is Drawn & CompletedRow {
+  return "kind" in row && row.kind === "completed";
+}
+
 export {
   isStepRow,
+  isCompletedRow,
   isSummary,
   isPlan,
   planOf,
