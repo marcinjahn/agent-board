@@ -82,8 +82,8 @@ test("a session that has to be stopped by force is shown as ending until it has 
   terminal.tell({ type: "ended" });
   await replies.read();
 
-  /* A desk keeps the terminal's bar, which says it. A phone goes to the items, as an ended session
-     has no Control, and its top bar says it. */
+  /* An ended session has no Control. A desk says so in the session's header. A phone goes to the
+     items, and its top bar says it. */
   if (isMobile) {
     await expect(placeButton(page, "items")).toHaveAttribute(
       "aria-current",
@@ -93,10 +93,11 @@ test("a session that has to be stopped by force is shown as ending until it has 
     await expect(page.locator("#bar-label")).toBeVisible();
     await expect(page.locator("#bar-label")).toHaveText("Ended");
   } else {
-    await expect(page.locator("#control-state")).toHaveText(
-      "This session has ended.",
-    );
+    const why = page.locator("#session .no-terminal");
+    await expect(why).toBeVisible();
+    await expect(why).toHaveText("This session has ended.");
   }
+  await expect(page.locator("#control")).toBeHidden();
   await expect(page.locator("#terminal-frame")).toBeHidden();
   await expect(page.locator("#message-box")).toBeHidden();
   await expect(menuButton(page)).toHaveAttribute("aria-disabled", "true");

@@ -15,6 +15,7 @@ import {
   MOUNT_SCRIPT,
   OPEN_SESSION,
   PAGE,
+  PLACE_SCRIPT,
   REMEMBERED_STORE,
   SCRIPTS,
   SERVER_SCRIPT,
@@ -125,6 +126,7 @@ test("no code takes the document for what scrolls a view", () => {
     filesWith(/\bwindow\.(scroll(X|Y|By|To)?|page[XY]Offset)\b/g),
     [],
   );
+  functionText(PLACE_SCRIPT, "scrollerOf");
 });
 
 test("the command that marks an item done runs the program the board names", () => {

@@ -140,6 +140,52 @@ test("the header of a session at your turn has none of Claude's last message", a
   await expect(page.locator("body")).not.toContainText(EXCERPT);
 });
 
+/* The desk's window leaves the Overview and the Control view 1118 px together. */
+for (const { width, split } of [
+  { width: 380, split: "0.3399" },
+  { width: 466, split: "0.4168" },
+])
+  test(`the header is as high however long ago its session was updated, in an Overview of ${width} px`, async ({
+    page,
+    sessions,
+  }, { project }) => {
+    test.skip(project.name !== "desk", "a phone has no Overview of that width");
+    const { sid } = await sessions.add();
+    await page.clock.install();
+    await page.addInitScript(
+      (share) => localStorage.setItem("agent-board.split", share),
+      split,
+    );
+    const replies = await BoardReplies.of(page);
+    await page.goto(`/#${sid}`);
+    const overview = page.locator("#main-scroll");
+    await expect
+      .poll(async () => (await rectangleOf(overview)).width)
+      .toBe(width);
+
+    const heights: Record<string, number> = {};
+    for (const [time, age] of [
+      ["just now", 0],
+      ["59 min ago", 59 * MINUTE],
+      ["23 h ago", 23 * HOUR],
+      ["120 d ago", 120 * DAY],
+    ] as const) {
+      const now = await page.evaluate(() => Date.now());
+      replies.change((reply) =>
+        changeSession(reply, sid, {
+          updatedAt: new Date(now - age).toISOString(),
+        }),
+      );
+      await replies.read();
+      await expect(header(page).locator(".ago")).toHaveText(`Updated ${time}`);
+      heights[time] = (await rectangleOf(header(page))).height;
+    }
+    expect(
+      new Set(Object.values(heights)).size,
+      `heights by age: ${JSON.stringify(heights)}`,
+    ).toBe(1);
+  });
+
 /** The words of the band stand on one line, and the band cuts nothing of them. */
 async function expectWholeBand(band: Locator, message: string): Promise<void> {
   const { lines, cut } = await band.evaluate((element) => {

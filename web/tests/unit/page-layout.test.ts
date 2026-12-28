@@ -490,8 +490,42 @@ test("the panes stand side by side in a window from 900 pixels", function () {
     [900, "desk"],
     [1920, "desk"],
   ];
-  for (const [windowWidth, expected] of cases) {
-    assert.strictEqual(arrangement(windowWidth), expected, `${windowWidth}`);
+  for (const [windowWidth, expected] of cases)
+    assert.strictEqual(
+      arrangement(windowWidth, PAGE),
+      expected,
+      `${windowWidth}`,
+    );
+});
+
+test("the panes stand side by side only where the safe areas leave room for a sessions rail, the narrowest Overview and the narrowest Control view", function () {
+  const cases: [number, number, Arrangement][] = [
+    [899, 0, "phone"],
+    [900, 0, "desk"],
+    [900, 88, "desk"],
+    [900, 89, "phone"],
+    [900, 118, "phone"],
+    [929, 118, "phone"],
+    [930, 118, "desk"],
+    [932, 118, "desk"],
+  ];
+  for (const [windowWidth, insets, expected] of cases)
+    assert.strictEqual(
+      arrangement(windowWidth, measures({ insets })),
+      expected,
+      `${windowWidth} with ${insets}`,
+    );
+});
+
+test("while the width of a rail or of a handle is unknown the window's width alone arranges the panes", function () {
+  for (const measured of [
+    null,
+    { insets: 118 },
+    { ...without("rail"), insets: 118 },
+    { ...without("handle"), insets: 118 },
+  ]) {
+    assert.strictEqual(arrangement(899, measured), "phone");
+    assert.strictEqual(arrangement(900, measured), "desk");
   }
 });
 

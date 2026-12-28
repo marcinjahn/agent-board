@@ -31,10 +31,15 @@ async function widthOf(part: Locator): Promise<number> {
   return (await rectangleOf(part)).width;
 }
 
-/** The buttons and fields whose middle or ends a handle would take the press of. */
+/** The buttons and fields whose middle or ends a handle would take the press of. The terminal's own
+ * field only takes its keys: it is drawn unseen, and nobody presses it. */
 function underAHandle(page: Page): Promise<string[]> {
   return page.evaluate(() =>
-    [...document.querySelectorAll("button, a, input, textarea, summary")]
+    [
+      ...document.querySelectorAll(
+        "button, a, input, textarea:not(.xterm-helper-textarea), summary",
+      ),
+    ]
       .filter((control) => {
         const { left, right, top, height, width } =
           control.getBoundingClientRect();
@@ -276,6 +281,32 @@ test.describe("on a tablet", () => {
     await expect(page.locator("#message-box")).toBeVisible();
     await expect.poll(panes).toEqual(before);
   });
+
+  test("a phone on its side shows the panes only where its cut-outs leave the Control view 375 pixels", async ({
+    page,
+    sessions,
+    terminal,
+  }) => {
+    const { sid } = await sessions.add({ items: shelves(4) });
+    await page.setViewportSize({ width: 932, height: 430 });
+    await page.goto(`/#${sid}`);
+    await terminal.connected();
+    /* Chromium has no safe areas to emulate; the page reads them again with every resize. */
+    await page.evaluate(() => {
+      for (const side of ["left", "right"])
+        document.documentElement.style.setProperty(`--inset-${side}`, "59px");
+      window.dispatchEvent(new Event("resize"));
+    });
+    const frame = page.locator(".wrap");
+    const control = page.locator("#control");
+
+    await expect(frame).toHaveAttribute("data-arrangement", "desk");
+    await expect.poll(() => widthOf(control)).toBeGreaterThanOrEqual(375);
+
+    await page.setViewportSize({ width: 929, height: 430 });
+    await expect(frame).toHaveAttribute("data-arrangement", "phone");
+    await expect(control).toBeHidden();
+  });
 });
 
 test("the sessions and Control close to rails by button and by key, and stay closed", async ({
@@ -331,8 +362,14 @@ test("the sessions and Control close to rails by button and by key, and stay clo
   await press("#terminal-open");
   await expectRails(false, false);
 
-  /* The keys do nothing while the focus is in the Control view, where the button just pressed
-     left it. */
+  /* The button just pressed left the focus in the Control view, where the keys work too. */
+  await page.keyboard.press("]");
+  await expectRails(false, true);
+  await expect(page.locator("#terminal-open")).toBeFocused();
+  await page.keyboard.press("]");
+  await expectRails(false, false);
+  await expect(page.locator("#terminal-close")).toBeFocused();
+
   await page.locator("#sessions-close").focus();
   await page.keyboard.press("[");
   await expectRails(true, false);
@@ -497,7 +534,9 @@ for (const hasTouch of [false, true]) {
         "phone",
       );
       expect((await rectangleOf(page.locator("#places-bar"))).bottom).toBe(700);
-      const counted = page.getByLabel("3 in all: 2 need you, 1 to read");
+      const counted = page
+        .locator("#places-bar")
+        .getByLabel("3 in all: 2 need you, 1 to read");
       const items = page.locator("#main-items");
       const message = page.locator("#message-box");
       await expect(counted).toHaveText("3");

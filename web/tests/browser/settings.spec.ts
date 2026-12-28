@@ -170,6 +170,8 @@ test("at the desk the settings open over the page, which takes no key meanwhile"
 
   await page.keyboard.press("Escape");
   await page.setViewportSize({ width: 1400, height: 900 });
+  /* The narrower window had the sessions as a rail, which has no head to measure. */
+  await expect(page.locator("#sessions-close")).toBeVisible();
   const handle = page.locator("#sessions-handle");
   for (const font of ["the page's own font", "a wide font"]) {
     if (font === "a wide font") await useWideFont(page);
@@ -423,8 +425,8 @@ test("the sizes of the settings go by the input, not by the size of the window",
     isMobile ? { width: 1200, height: 800 } : { width: 375, height: 667 },
   );
   await page.goto("/");
-  /* The small window heads its sessions list with the button, at the desk too. */
-  await openSettings(page, true);
+  /* Here the mouse has the window with one view at a time, and the touch screen the panes. */
+  await openSettings(page, !isMobile);
   const sheet = settingsSheet(page);
 
   const { width, height } = await rectangleOf(

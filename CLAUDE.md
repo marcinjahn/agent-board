@@ -582,7 +582,8 @@ else.
   the shortcuts are open no other key is taken. `n` starts a session or moves the focus into an open
   form, `?` opens the shortcuts (not on a phone), and `1`, `2` and `3` go to the places Items,
   Initiative and Control, where the session has them; beside the Overview `3` moves the focus to the
-  terminal. Side by side, `[` closes and opens the sessions and `]` the Control view.
+  terminal. Side by side, `[` closes and opens the sessions and `]` the Control view, also while the
+  focus is in the Control view, except in a field and the terminal.
   `web/src/pane-scroll.ts` scrolls `#page-pane` where the browser does not: by the scroll keys while
   nothing has the focus or a button of the phone's bars or of the list's foot has it (Space and Enter
   press that button), also by Ctrl+Home, Ctrl+End and Meta with the up and down arrows, and by the
@@ -635,7 +636,9 @@ else.
   at most one at its end (`adjustmentStarted()`, `adjustmentEnded()`, `adjustmentCut()`).
 - `page-layout.ts` holds the page's layout rules: how the window is
   arranged (`arrangement()`: `desk`, the side-by-side layout, from 900 px of width, by touch as
-  with a mouse, and `phone` below), which panes are shown and which are rails (`views()`), whether
+  with a mouse, and `phone` below or where the safe areas at the sides leave no room for the rail of
+  the sessions, the narrowest Overview and the narrowest Control view), which panes are shown and
+  which are rails (`views()`), whether
   the window has room for all three (`allPanesFit()`), what a press that closes or opens a pane
   leaves closed (`paneChange()`, read back by `readClosed()`), which parts of the page
   surround the terminal (`controlParts()`: header, bar, terminal frame, key row, message box, by

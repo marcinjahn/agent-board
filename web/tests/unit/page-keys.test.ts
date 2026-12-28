@@ -110,14 +110,14 @@ async function loaded({ taken = [] as string[] } = {}) {
     });
     return [...log, ...(prevented ? ["prevented"] : [])];
   }
-  const fields = [
-    new HTMLInputElement(),
-    new HTMLTextAreaElement(),
-    new HTMLSelectElement(),
+  const fieldsIn = (inside?: string) => [
+    new HTMLInputElement(inside),
+    new HTMLTextAreaElement(inside),
+    new HTMLSelectElement(inside),
   ];
   return {
     press,
-    fields,
+    fieldsIn,
     leaveSettings,
     log,
     Address,
@@ -180,7 +180,7 @@ test("every key but Escape is left to the settings, the shortcuts and the sessio
   }
 });
 
-test("no single key acts while the sessions list is the page, in the Control view, in the form, with a modifier or before the board", async () => {
+test("no single key acts while the sessions list is the page, in the Control view but for the keys of the panes, in the form, with a modifier or before the board", async () => {
   const { press, Board, Layout, Selection } = await loaded();
   Layout.arrangement.value = "phone";
   Selection.sid.value = null;
@@ -274,14 +274,37 @@ test("[ and ] close and open the sessions and the Control view where the panes s
   assert.deepStrictEqual(press("]"), ["offered ]"]);
   Layout.arrangement.value = "phone";
   assert.deepStrictEqual(press("["), ["offered ["]);
+});
+
+test("in the Control view [ and ] act where they do elsewhere, but not in a field or with a modifier", async () => {
+  const { press, fieldsIn, Layout } = await loaded();
+  const inside = "#control";
+  const both = (given: object) => [press("[", given), press("]", given)];
   Layout.arrangement.value = "desk";
-  assert.deepStrictEqual(press("[", { inside: "#control" }), []);
+  Layout.shown.value = {
+    overview: true,
+    control: true,
+    controlRail: false,
+    sessionsRail: false,
+  };
+  assert.deepStrictEqual(both({ inside }), [
+    ["sessions closed", "prevented"],
+    ["control closed", "prevented"],
+  ]);
+  for (const target of fieldsIn(inside))
+    assert.deepStrictEqual(both({ target }), [[], []]);
+  for (const modifier of ["ctrlKey", "metaKey", "altKey"])
+    assert.deepStrictEqual(both({ inside, [modifier]: true }), [[], []]);
+  Layout.shown.value = { ...Layout.shown.value, control: false };
+  assert.deepStrictEqual(press("]", { inside }), []);
+  Layout.arrangement.value = "phone";
+  assert.deepStrictEqual(both({ inside }), [[], []]);
 });
 
 test("a field keeps the characters typed in it", async () => {
-  const { press, fields, Layout } = await loaded();
+  const { press, fieldsIn, Layout } = await loaded();
   Layout.arrangement.value = "desk";
-  for (const target of fields)
+  for (const target of fieldsIn())
     for (const key of ["1", "3", "n", "?", "[", "]"])
       assert.deepStrictEqual(press(key, { target }), ["offered " + key]);
 });

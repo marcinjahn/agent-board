@@ -1737,8 +1737,8 @@ the switch at the top of the session's header chooses between Items and Initiati
 window the bar at the bottom of the page chooses among all three places. The "Items" button shows
 the [count of the session](#the-count-of-a-session), so the count stays in sight in the Control
 view. The Control view has no search, and the page's keyboard shortcuts are off while the focus is
-in the terminal, the message box or the key row. Items and Initiative together are called the
-Overview below.
+in it, except `[` and `]`, which are off only in the terminal and the message box. Items and
+Initiative together are called the Overview below.
 
 The address says which place is open: `#<sid>` is Items, `#<sid>/initiative` Initiative and
 `#<sid>/control` the Control view, so a link to any of them can be shared or bookmarked. An empty
@@ -1878,12 +1878,15 @@ What the page sends and the session shows is recorded as described under [Securi
 
 ### On a desk and on a phone
 
-The page has two arrangements, chosen by the window's width alone, for touch and for a mouse alike;
-the terminal's font has no part in it. From 900 px of width the sessions, the Overview and the
-Control view stand [side by side](#both-views-side-by-side), on a tablet or a large phone on its
-side as well. Below 900 px the page shows one view at a time. The pointer (a finger or a mouse)
-decides only how touch behaves: the size of what is pressed, the key row, the on-screen keyboard,
-dragging over the terminal and the area of the handles.
+The page has two arrangements, chosen by the room the window has, for touch and for a mouse alike.
+From 900 px of width the sessions, the Overview and the Control view stand
+[side by side](#both-views-side-by-side), on a tablet or a large phone on its side as well. Below
+900 px the page shows one view at a time. It does so in a wider window too where the safe areas at
+the window's sides, such as those of a phone's cut-outs, leave the Control view less than its least
+width beside the rail of the sessions and the narrowest Overview: with 59 px at each side, below
+930 px. What this page says of a window narrower than 900 px holds there as well. The pointer (a
+finger or a mouse) decides only how touch behaves: the size of what is pressed, the key row, the
+on-screen keyboard, dragging over the terminal and the area of the handles.
 
 From 900 px of width:
 
@@ -1925,7 +1928,8 @@ below it scrolls; the page as a whole does not move.
 
 With a keyboard, `?` opens the list of the page's shortcuts (not in a window narrower than 900 px).
 Among them, `1`, `2` and `3` open Items, Initiative and Control, `n` starts a new session, and side
-by side `[` and `]` close and open the sessions and the Control view.
+by side `[` and `]` close and open the sessions and the Control view. `]` is listed only for a
+session that has a Control view.
 
 By touch in a window narrower than 900 px, while the on-screen keyboard is open for a field other
 than the message box and the terminal, such as the search, an answer or a field of the start form, what is below the bar
@@ -2093,15 +2097,15 @@ of the panes and reaches 12 px into the pane at its left and 23 px into the one 
   adds nothing to the browser's history, and moving the focus into the terminal does not change the
   address. When the window becomes narrower than 900 px, the page goes on at the view that has the
   focus (the Overview where the Control view is closed), else at the place that the address names.
-- **Keys:** the page's shortcuts work while the focus is outside the terminal, and what you type
+- **Keys:** the page's shortcuts work while the focus is outside the Control view, and what you type
   reaches the session only while the terminal has the focus. In this layout `i` moves the focus into
   the terminal (a click does too) and opens a closed one, and Alt+` moves it back to the
   Overview; the program does not receive Alt+` there. The terminal is not a stop of the Tab key. The
   pane that has the focus is marked: an accent frame around the terminal, and a hint line in the
   control bar. The page opens with the focus outside the terminal. When it follows a session to a
   new `sid`, the focus stays in the terminal only if it was there. `[` and `]` close and open the
-  sessions and the Control view while the focus is in neither a field nor the Control view and no
-  sheet or session menu is open.
+  sessions and the Control view, also while the focus is in the Control view, but not in a field or
+  in the terminal, nor while a sheet or the session menu is open.
 - **End session** is in the session's menu, the `⋯` button of its header.
 - **The header** stays full, with the state and what the session is doing now, in the Overview.
 

@@ -48,7 +48,7 @@ function offerKey(event: KeyboardEvent): void {
     if (escape) take(event, closeShortcuts);
     return;
   }
-  if (target?.closest("#control")) return;
+  if (target?.closest("#control")) return offerControlKey(event, target);
   if (escape && StartFormStore.start.value.form === "shown")
     return take(event, closeStartForm);
   if (isInStartForm(target)) return;
@@ -61,6 +61,15 @@ function offerKey(event: KeyboardEvent): void {
     if (!isTypedIn(target) && takePageKey(event)) return;
   }
   scrollPaneByKey(event);
+}
+
+/* The Control view keeps every key but those of the panes: its button that closes or opens a pane
+   leaves the focus in it, and the key then undoes the press. The terminal takes its keys in a
+   textarea of its own, so it counts as a field. */
+function offerControlKey(event: KeyboardEvent, target: Element): void {
+  if (event.ctrlKey || event.metaKey || event.altKey) return;
+  if (isTypedIn(target)) return;
+  if (BoardStore.phase.value === "ready") takePaneKey(event);
 }
 
 function isTypedIn(target: Element | null): boolean {

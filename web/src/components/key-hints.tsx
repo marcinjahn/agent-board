@@ -13,6 +13,8 @@ export type UsableShortcuts = {
   places: Place[];
   /** The terminal stands beside the Overview. */
   besideTerminal: boolean;
+  /** Side by side the session has a Control view, open or as its rail. */
+  controlPane: boolean;
   /** A key shows this list. */
   list: boolean;
 };
@@ -21,6 +23,7 @@ export function KeyHints({
   search,
   places,
   besideTerminal,
+  controlPane,
   list,
 }: UsableShortcuts) {
   return (
@@ -40,7 +43,9 @@ export function KeyHints({
       {besideTerminal && <KeyHint keys={["i"]} label="type in the terminal" />}
       <KeyHint keys={["n"]} label="start a session" />
       {list && <KeyHint keys={["["]} label="close or open the sessions" />}
-      {list && <KeyHint keys={["]"]} label="close or open the Control view" />}
+      {controlPane && (
+        <KeyHint keys={["]"]} label="close or open the Control view" />
+      )}
       {list && <KeyHint keys={["?"]} label="keyboard shortcuts" />}
     </p>
   );

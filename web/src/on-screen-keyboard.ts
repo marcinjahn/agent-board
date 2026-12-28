@@ -7,7 +7,7 @@ import { applyControlParts, rescaleTerminalSoon } from "./control-view.ts";
 import { cssValue } from "./css-values.ts";
 import { isInOverview } from "./cursor.ts";
 import { drawnAs, writeCompactView, writeKeyboardUse } from "./frame.ts";
-import { finePointer, updateLayout } from "./layout.ts";
+import { arrangementNow, finePointer, updateLayout } from "./layout.ts";
 import {
   drawParts,
   drawTogether,
@@ -123,9 +123,9 @@ function writeProperty(name: string, pixels: number | null | undefined): void {
 }
 
 /* By the window as it now is: the layout store takes up a new width only after this. */
-function arrangementAndPointer(windowWidth: number) {
+function arrangementAndPointer() {
   return {
-    arrangement: PageLayout.arrangement(windowWidth),
+    arrangement: arrangementNow(),
     finePointer: finePointer.matches,
   };
 }
@@ -142,8 +142,7 @@ function sideInsets(): number {
    the whole window. */
 function writePlaces(inUse: boolean): void {
   const { visualViewport, innerWidth, innerHeight } = window;
-  const follows =
-    inUse && PageLayout.frameFollows(arrangementAndPointer(innerWidth));
+  const follows = inUse && PageLayout.frameFollows(arrangementAndPointer());
   const frame = PageLayout.framePlace(follows, visualViewport, innerHeight);
   writeProperty("--frame-top", frame?.top);
   writeProperty("--frame-height", frame?.height);
@@ -210,7 +209,7 @@ function readViewport({ again = false, waited = false } = {}): void {
   LayoutStore.frameInUse.value = inUse;
   const leaving = inUse && !fieldFocused;
   const refocused =
-    PageLayout.touchPanes(arrangementAndPointer(measures.width)) &&
+    PageLayout.touchPanes(arrangementAndPointer()) &&
     controlHasFocus() !== LayoutStore.controlFocused.value;
   const atRest = waited && !changed;
   if (
@@ -232,7 +231,8 @@ function readViewport({ again = false, waited = false } = {}): void {
     inUse !== wasInUse &&
     (measures.top !== 0 || measures.height !== window.innerHeight);
   if (changed || moved) rescaleTerminalSoon();
-  /* The safe areas may change after the window's own event, and the panes' widths go by them. */
+  /* The safe areas may change after the window's own event, and the arrangement and the panes'
+     widths go by them. */
   if (seen && seen.insets !== measures.insets) updateLayout();
 }
 
@@ -250,7 +250,7 @@ function updateKeyboard(
 ): void {
   const field = document.activeElement;
   const inMessage = field === messageField();
-  const panes = PageLayout.touchPanes(arrangementAndPointer(width));
+  const panes = PageLayout.touchPanes(arrangementAndPointer());
   const counts = (use: KeyboardUse | null) =>
     panes ? use !== null : use === "session";
   const wasOpen = counts(LayoutStore.keyboardUse.value);

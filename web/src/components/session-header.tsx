@@ -240,14 +240,17 @@ function StateLine({ children }: { children: ComponentChildren }) {
 }
 
 function UpdatedLabel({ at, stale }: { at: string; stale: boolean }) {
-  const text = ago(at);
+  const time = ago(at);
+  const label = (words: string) =>
+    "Updated " + words + (stale ? ", may be out of date" : "");
   return (
     <span
       class={stale ? "ago stale" : "ago"}
       data-stale={stale ? "" : undefined}
       data-ts={at}
+      data-widest={WIDEST_AGO.map(label).join("\n")}
     >
-      {text && "Updated " + text + (stale ? ", may be out of date" : "")}
+      {time && label(time)}
     </span>
   );
 }

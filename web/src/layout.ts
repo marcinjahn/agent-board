@@ -9,6 +9,7 @@ import { keepPlace } from "./place.ts";
 import { redraw } from "./redraw.ts";
 import * as PageLayout from "./rules/page-layout.ts";
 import type {
+  Arrangement,
   ClosingPane,
   ControlParts,
   DividerValues,
@@ -36,6 +37,15 @@ export const finePointer = matchMedia("(pointer: fine)");
 
 /* ---------- the arrangement ---------- */
 
+/* How the window as it now is has to be arranged, by the safe areas last read. The layout store takes
+   up a new arrangement only in updateLayout(). */
+export function arrangementNow(): Arrangement {
+  return PageLayout.arrangement(window.innerWidth, {
+    ...LayoutStore.measures.value,
+    insets: LayoutStore.viewportSeen.value?.insets,
+  });
+}
+
 /* Draws the page again when the arrangement changes, or whether all panes fit. */
 export function updateLayout(): void {
   const { frameSides, cellWidth } = sizeTerminalFont();
@@ -46,10 +56,10 @@ export function updateLayout(): void {
     cellWidth,
     insets: LayoutStore.viewportSeen.value?.insets ?? 0,
   };
-  const arrangement = PageLayout.arrangement(window.innerWidth);
+  LayoutStore.measures.value = measures;
+  const arrangement = arrangementNow();
   const fits = PageLayout.allPanesFit(window.innerWidth, measures);
   const refitted = fits !== LayoutStore.fits.value;
-  LayoutStore.measures.value = measures;
   LayoutStore.fits.value = fits;
   if (
     arrangement !== LayoutStore.arrangement.value ||

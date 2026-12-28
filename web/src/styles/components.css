@@ -658,14 +658,19 @@
   /* What keeps a place is an unseen copy of the widest text that can stand there, so the place is
      wide enough in any font. A copy has no height. */
   .state-line:has(> .state)::before,
-  .state-line:has(> .state)::after {
+  .state-line:has(> .state)::after,
+  .ago::after {
     height: 0;
-    margin-inline-start: var(--space-2);
     overflow: clip;
     visibility: hidden;
     font-size: var(--text-small);
     font-variant-numeric: tabular-nums;
     white-space: pre;
+  }
+
+  .state-line:has(> .state)::before,
+  .state-line:has(> .state)::after {
+    margin-inline-start: var(--space-2);
   }
 
   /* The band as one text: the weight is the count's, the heavier of the two, and the padding is
@@ -838,6 +843,18 @@
 
   .since {
     white-space: nowrap;
+  }
+
+  /* As wide at any age, so that a minute that passes never moves it to a line of its own or back.
+     Where even that line is too narrow, the words wrap. */
+  .ago {
+    min-width: 0;
+    font-variant-numeric: tabular-nums;
+  }
+
+  .ago::after {
+    content: attr(data-widest);
+    display: block;
   }
 
   .ago.stale {

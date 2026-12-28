@@ -207,7 +207,7 @@ type ChordKey = {
 
 type ListedRow = { top: number; bottom: number; waiting: boolean };
 
-/* The narrowest window, in CSS pixels, whose panes stand side by side. */
+/* The narrowest window, in CSS pixels, whose panes stand side by side; see arrangement(). */
 var DESK_MIN_WIDTH = 900;
 
 /* From this window width, in CSS pixels, the sessions list and the Overview are wider. */
@@ -300,8 +300,19 @@ function clampWidth(width: number, limits: Limits): number {
   return Math.min(Math.max(Math.round(width), limits.min), limits.max);
 }
 
-function arrangement(windowWidth: number): Arrangement {
-  return windowWidth >= DESK_MIN_WIDTH ? "desk" : "phone";
+/* Side by side the safe areas must leave room for the least that a session is shown in: the sessions
+   as a rail, the Overview with its handle and the Control view. While no rail or handle is measured,
+   the window's width alone decides. Which panes are closed has no part in it, so that closing one
+   never changes the arrangement. */
+function arrangement(windowWidth: number, measures: ReadMeasures): Arrangement {
+  if (windowWidth < DESK_MIN_WIDTH) return "phone";
+  if (!hasMeasures(measures, ["handle", "rail"])) return "desk";
+  const least =
+    measures.rail +
+    measures.handle +
+    OVERVIEW_MIN_WIDTH +
+    leastControlWidth(measures);
+  return widthOfPanes(windowWidth, measures) >= least ? "desk" : "phone";
 }
 
 function defaultSessionsWidth(windowWidth: number): number {

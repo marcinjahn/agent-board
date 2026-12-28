@@ -181,16 +181,18 @@ export function Page(props: PageProps) {
 }
 
 /* Null until the board is ready, because no shortcut does anything before. */
-function usableShortcuts({
+export function usableShortcuts({
   snapshot,
   overview,
-}: PageProps): UsableShortcuts | null {
+}: Pick<PageProps, "snapshot" | "overview">): UsableShortcuts | null {
   if (!snapshot?.ready) return null;
+  const { arrangement, shown } = snapshot;
   return {
     search: !!overview?.lists?.search.canCome,
     places: snapshot.places?.places ?? [],
     besideTerminal: snapshot.besideTerminal,
-    list: snapshot.arrangement !== "phone",
+    controlPane: arrangement === "desk" && (shown.control || shown.controlRail),
+    list: arrangement !== "phone",
   };
 }
 

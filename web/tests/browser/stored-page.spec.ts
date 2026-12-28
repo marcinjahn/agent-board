@@ -35,17 +35,18 @@ test("the view, the folds and the widths that a browser has stored are what the 
       "agent-board.split": "0.3300",
     },
   );
+  /* Side by side, an address without a session opens the first one at its stored view. */
+  await page.goto("/");
+
+  const wrap = page.locator(".wrap");
+  await expect(page).toHaveURL(new RegExp(`#${sid}/control$`));
+  await terminal.connected();
+
   /* Room for one view only, so the page has to choose one. */
   await page.setViewportSize({ width: 880, height: 768 });
 
-  /* There an address without a session is the list, and a row opens at the session's view. */
-  await page.goto("/");
-  await page.locator(`[id="tab-${sid}"]`).click();
-
-  const wrap = page.locator(".wrap");
   await expect(wrap).toHaveAttribute("data-view", "control");
   await expect(page).toHaveURL(new RegExp(`#${sid}/control$`));
-  await terminal.connected();
 
   await page.setViewportSize({ width: 1800, height: 900 });
 
