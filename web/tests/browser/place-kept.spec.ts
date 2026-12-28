@@ -200,13 +200,14 @@ for (const anchoring of [true, false])
       deployments: Array.from({ length: 30 }, (_, index) => ({
         number: index + 1,
         title: `Print shelf labels ${index + 1}`,
-        state: "queued",
+        state: "succeeded",
       })),
     });
     await page.clock.install();
     const replies = await BoardReplies.of(page);
     await page.goto(`/#${sid}`);
-    const read = rowOf(page, "deploy-lending-library-15");
+    /* The latest finished stands first, so which one is in the middle depends on the clock. */
+    const read = page.locator('#main-items [data-item^="deploy-"]').nth(14);
     await scrollRowTo(listsScroller(page, project.name), read, 300);
     const { top } = await rectangleOf(read);
     if (!anchoring)
@@ -336,7 +337,7 @@ test("the row being read stays in place while a motion runs, and nothing moves w
 
   /* A phase above the row being read becomes higher. */
   const longer = "Shelf 2, the one by the window of the reading room ".repeat(
-    6,
+    5,
   );
   board.changeInitiative(sid, {
     ...plan,

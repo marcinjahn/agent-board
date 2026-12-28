@@ -619,7 +619,7 @@ test("a switch keeps the focus, and no key of the page acts from it", async ({
     await expect(first, `${key} leaves the focus`).toBeFocused();
     await expect(focusedRow, `${key} moves to no row`).toHaveCount(0);
   }
-  await expect(page.locator("#q")).not.toBeFocused();
+  await expect(page.locator("#q:focus")).toHaveCount(0);
 
   /* A phone's settings lie over the sessions list, where no items are drawn. */
   if (isMobile) {
