@@ -7,6 +7,7 @@ import { changeAnswer, closeDecision, save } from "../board-changes.ts";
 import {
   agentControlOf,
   itemAt,
+  keyOf,
   rowId,
   rowKeyOf,
   safeUrl,
@@ -19,6 +20,7 @@ import type { CopyControl, Delivery } from "../rules/item-rules.ts";
 import * as NotificationRules from "../rules/notification-rules.ts";
 import { checksWords, pullStateWords } from "../rules/row-lines.ts";
 import { ago } from "../rules/time-ago.ts";
+import * as RowStore from "../stores/rows.ts";
 import { Icon } from "./marks.tsx";
 import type { OwnValues } from "./row-values.ts";
 import { useTrackedRow } from "./tracked-row.ts";
@@ -195,7 +197,7 @@ export function RefusalLine({
    field with a line of its own. */
 export function refusalOf(
   { mark }: { mark: string },
-  { unsaved }: OwnValues,
+  { unsaved }: Pick<OwnValues, "unsaved">,
   atForm = false,
 ): { beside: string | null; form: string | null } {
   if (!unsaved || unsaved.mark !== mark) return { beside: null, form: null };
@@ -301,7 +303,7 @@ export function AgentButton({
       control={control}
       now={(item) => agentControlOf(of.sid, item)}
       failure="The task could not be copied to the clipboard."
-      class="btn small"
+      class="btn"
       title="Copy this task as a prompt for an agent, which then marks it done here"
     />
   );
@@ -317,6 +319,37 @@ export function AnswerButton({ of, item, copied }: CopyOf) {
       failure={`The ${ItemRules.givenNoun(item)} could not be copied to the clipboard.`}
       class="btn quiet"
     />
+  );
+}
+
+/* Copies what is typed for an item that the board no longer has. */
+export function CopyTypedButton({
+  of,
+  copied,
+}: {
+  of: ItemRef;
+  copied: string | null;
+}) {
+  const control = (text: string): CopyControl => ({
+    key: "cpt-" + of.id,
+    text,
+    idle: { text: "Copy your text", name: null },
+  });
+  return (
+    <button
+      class="btn primary"
+      type="button"
+      id={control("").key}
+      onClick={() =>
+        copyControl(
+          of,
+          control(RowStore.drafts.value[keyOf(of)] ?? ""),
+          "Your text could not be copied to the clipboard.",
+        )
+      }
+    >
+      {copyLabel(copied, control("")).text}
+    </button>
   );
 }
 
@@ -370,7 +403,7 @@ export function CloseButton({ of, item }: { of: ItemRef; item: Item }) {
       aria-label={ItemRules.closeName(item)}
       onClick={() => closeDecision(of)}
     >
-      Close
+      Close item
     </button>
   );
 }

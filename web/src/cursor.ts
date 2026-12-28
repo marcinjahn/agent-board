@@ -1,11 +1,16 @@
 /* The keyboard in the Overview: the cursor on its rows, the search field and what a key does
    there. */
 
+import { tickAction } from "./board-changes.ts";
 import { searchInput } from "./components/items-frame.tsx";
-import { focusBesideTerminal } from "./control-opening.ts";
+import { focusBesideTerminal, openControlOf } from "./control-opening.ts";
 import { keyOf, refOf, rowOf } from "./item-place.ts";
+import { openRow } from "./opened-row.ts";
+import { isStored, itemEntryOf } from "./overview-lists.ts";
 import { areaSeen, openRows } from "./place.ts";
 import { redraw } from "./redraw.ts";
+import * as ItemRules from "./rules/item-rules.ts";
+import { isOpen } from "./rules/notification-rules.ts";
 import * as DrawingStore from "./stores/drawing.ts";
 import * as SelectionStore from "./stores/selection.ts";
 
@@ -74,6 +79,35 @@ function moveCursor(delta: 1 | -1, from: HTMLElement | null): boolean {
    browser presses. */
 function linkOf(row: HTMLElement): HTMLElement | null {
   return row.querySelector<HTMLElement>("a[href]");
+}
+
+/* What Space does on a row of the page's own before the browser presses it: it goes straight to what
+   the item asks for. Says whether there was anything to do. */
+function actOn(row: HTMLElement): boolean {
+  const lists = DrawingStore.lists.value;
+  const of = refOf(row);
+  const key = keyOf(of);
+  const entry = lists && itemEntryOf(lists, key);
+  if (!entry) return false;
+  if (!isStored(entry)) {
+    if (!entry.openable) return false;
+    openControlOf(of.sid);
+    return true;
+  }
+  const { item } = entry;
+  if (!isOpen(item) || ItemRules.handedBack(item)) return false;
+  if (item.kind === "action") {
+    tickAction(of, true);
+    return true;
+  }
+  if (item.kind !== "decision") return false;
+  const first = ItemRules.options(item).length
+    ? `opt-${of.id}-0`
+    : `ans-${of.id}`;
+  return openRow(
+    { sid: of.sid, kind: "item", key },
+    { by: "press", focus: first },
+  );
 }
 
 /* ---------- search ---------- */
@@ -163,6 +197,12 @@ export function takeOverviewKey(event: KeyboardEvent): boolean {
       pressed?.click();
       return !!pressed;
     }
+    case " ":
+      if (!(row instanceof HTMLButtonElement) || target !== row) return false;
+      /* A key that is held must not go on to the row that took this one's place. */
+      if (!event.repeat && !actOn(row)) return false;
+      event.preventDefault();
+      return true;
     case "Escape":
       if (row && target !== row) row.focus();
       else if (SelectionStore.query.value) setQuery("");

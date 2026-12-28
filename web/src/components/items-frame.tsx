@@ -22,7 +22,8 @@ import { sessionOf } from "../sessions.ts";
 import * as SelectionStore from "../stores/selection.ts";
 import { DrawnOnChange } from "./drawn-on-change.ts";
 import { FoldedEnd, ListGroup, ListRow, MoreRow } from "./grouped-list.tsx";
-import { Since } from "./row-parts.tsx";
+import { refusalOf, Since } from "./row-parts.tsx";
+import type { RowValues } from "./row-values.ts";
 import { useTrackedRow } from "./tracked-row.ts";
 
 const searchField = createRef<HTMLInputElement>();
@@ -86,6 +87,7 @@ type PartProps<Shown> = {
   part: Shown;
   /** The key of the row a tapped notification was about. */
   pointedAt: string | null;
+  unsaved: RowValues["unsaved"];
   timeLabels: number;
 };
 
@@ -145,6 +147,7 @@ function itemRows({
   look,
   rows,
   pointedAt,
+  unsaved,
   timeLabels,
   ...shared
 }: RowLook &
@@ -156,6 +159,7 @@ function itemRows({
       entry={entry}
       strong={look.strong}
       pointedAt={pointedAt === entry.key}
+      refusal={refusalOf(entry, { unsaved: unsaved[entry.key] }).beside}
       timeLabels={look.timed ? timeLabels : undefined}
     />
   ));
@@ -164,6 +168,8 @@ function itemRows({
 type ItemRowProps = RowLook & {
   entry: ItemEntry;
   pointedAt: boolean;
+  /** Why a change of the item was not saved. It stands in place of the second line. */
+  refusal: string | null;
   /** Undefined for a row without an age. */
   timeLabels: number | undefined;
 };
@@ -179,6 +185,7 @@ function TrackedItemRow({
   sid,
   entry,
   pointedAt,
+  refusal,
   timeLabels,
   ...look
 }: ItemRowProps) {
@@ -198,7 +205,13 @@ function TrackedItemRow({
       tabIndex={-1}
       mark={itemMark(kind, entry.state)}
       title={title}
-      line={lineOf(entry.line)}
+      line={
+        refusal === null ? (
+          lineOf(entry.line)
+        ) : (
+          <span class="grouped-refusal">{refusal}</span>
+        )
+      }
       age={ago(at) ? <Since iso={at} /> : null}
       onClick={() =>
         openRow({ sid, kind: "item", key: entry.key }, { by: "press" })

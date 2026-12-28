@@ -134,10 +134,10 @@ function PartOfItems({
   rowValues,
   timeLabels,
 }: Omit<ContentProps, "hidden"> & { part: ItemsPart }) {
-  const { pointedAt } = rowValues;
+  const { pointedAt, unsaved } = rowValues;
   switch (part.kind) {
     case "group":
-      return <ItemGroup {...{ sid, part, pointedAt, timeLabels }} />;
+      return <ItemGroup {...{ sid, part, pointedAt, unsaved, timeLabels }} />;
     case "notice":
       return <WindowNoticeLine sid={sid} notice={part.notice} />;
     case "view":
@@ -150,7 +150,9 @@ function PartOfItems({
         />
       );
     case "finished":
-      return <FinishedItems {...{ sid, part, pointedAt, timeLabels }} />;
+      return (
+        <FinishedItems {...{ sid, part, pointedAt, unsaved, timeLabels }} />
+      );
   }
 }
 

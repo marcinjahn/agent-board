@@ -40,6 +40,8 @@
     --text-row: 15px;
     --text-line: 13px;
     --text-note: 14px;
+    --text-opened: 18px;
+    --text-choice: 16px;
     --text-setting: 13px;
     --leading: 22px;
     --leading-small: 18px;
@@ -346,6 +348,7 @@
       --text-section: 19px;
       --text-row: 16px;
       --text-line: 14px;
+      --text-opened: 20px;
       --leading-row: 21px;
       --leading-line: 19px;
       --row: 60px;

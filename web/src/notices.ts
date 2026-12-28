@@ -3,6 +3,7 @@
    leads. */
 
 import { openSession } from "./open-session.ts";
+import { openRow } from "./opened-row.ts";
 import { closeSheets, drawRowValues, setNote } from "./page.tsx";
 import * as MirroredItems from "./rules/mirrored-items.ts";
 import * as NotificationRules from "./rules/notification-rules.ts";
@@ -131,18 +132,16 @@ export function landTap(notice: TappedNotice): void {
     return;
   }
   const { sid, view, jump } = landing;
-  if (jump) {
-    const key =
-      jump.item === null ? null : SessionFollow.itemKey(sid, jump.item);
-    TapStore.landing.value = { sid, key };
-    if (key !== null) pointAt(key);
-  }
+  const key = jump?.item ? SessionFollow.itemKey(sid, jump.item) : null;
+  if (jump) TapStore.landing.value = { sid, key };
+  if (key !== null) pointAt(key);
   try {
     closeSheets();
     openSession(sid, view ? placeOfView(view) : undefined);
   } finally {
     TapStore.landing.value = null;
   }
+  if (key !== null) openRow({ sid, kind: "item", key }, { by: "notice" });
 }
 
 function openMirrored(session: ListedSession) {

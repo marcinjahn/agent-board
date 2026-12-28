@@ -52,6 +52,9 @@ function offerKey(event: KeyboardEvent): void {
   }
   if (OpenedStore.opened.value) {
     if (escape) take(event, leaveOpenedRow);
+    /* The Space that opened the sheet, held on, must not press what has the focus there. */
+    if (event.key === " " && event.repeat && !isTypedIn(target))
+      event.preventDefault();
     /* The other keys are for the sheet's own controls. */
     return;
   }

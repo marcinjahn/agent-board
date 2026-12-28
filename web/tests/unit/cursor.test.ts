@@ -1,0 +1,177 @@
+import assert from "node:assert";
+import { afterEach, beforeEach, test, vi } from "vitest";
+
+import type { Item } from "../../src/payloads.ts";
+import { itemKey } from "../../src/rules/session-follow.ts";
+
+const MOCKED = [
+  "../../src/board-changes.ts",
+  "../../src/components/items-frame.tsx",
+  "../../src/control-opening.ts",
+  "../../src/opened-row.ts",
+  "../../src/place.ts",
+  "../../src/redraw.ts",
+];
+
+beforeEach(() => vi.resetModules());
+afterEach(() => {
+  vi.unstubAllGlobals();
+  for (const module of MOCKED) vi.doUnmock(module);
+});
+
+const SID = "a";
+
+/* The keys on the rows of a session with these items, which are drawn nowhere. */
+async function loaded(items: Item[], mirroredItems: object[] = []) {
+  const log: string[] = [];
+  class Element {
+    dataset: { item: string };
+    constructor(readonly id: string) {
+      this.dataset = { item: id };
+    }
+    closest() {
+      return this;
+    }
+    matches() {
+      return false;
+    }
+    querySelector() {
+      return null;
+    }
+    getAttribute(name: string) {
+      return name === "data-session" ? SID : this.id;
+    }
+  }
+  class HTMLButtonElement extends Element {}
+  vi.stubGlobal("Element", Element);
+  vi.stubGlobal("HTMLButtonElement", HTMLButtonElement);
+  vi.stubGlobal("HTMLInputElement", class {});
+  vi.stubGlobal("window", {
+    localStorage: { getItem: () => null, setItem() {}, removeItem() {} },
+    addEventListener: () => {},
+  });
+  vi.doMock("../../src/board-changes.ts", () => ({
+    tickAction: ({ id }: { id: string }, done: boolean) =>
+      void log.push(`tick ${id} ${done}`),
+  }));
+  vi.doMock("../../src/components/items-frame.tsx", () => ({
+    searchInput: () => null,
+  }));
+  vi.doMock("../../src/control-opening.ts", () => ({
+    focusBesideTerminal: () => false,
+    openControlOf: (sid: string) => void log.push(`control of ${sid}`),
+  }));
+  vi.doMock("../../src/opened-row.ts", () => ({
+    openRow: (
+      { key }: { key: string },
+      { by, focus }: { by: string; focus?: string },
+    ) => log.push(`open ${key} by ${by} at ${focus}`) > 0,
+  }));
+  vi.doMock("../../src/place.ts", () => ({ openRows: () => [] }));
+  vi.doMock("../../src/redraw.ts", () => ({ redraw: () => {} }));
+
+  const { takeOverviewKey } = await import("../../src/cursor.ts");
+  const Drawing = await import("../../src/stores/drawing.ts");
+  const Selection = await import("../../src/stores/selection.ts");
+  const { readLists } = await import("../../src/overview-lists.ts");
+  Selection.items.value = items;
+  Selection.doneOpen.value = true;
+  Drawing.lists.value = readLists(
+    { id: SID, live: true, controllable: true, items, mirroredItems } as never,
+    null,
+  );
+
+  /* What the page does on a key, and whether the browser's own press of the row is kept. */
+  function press(
+    key: string,
+    id: string,
+    { repeat = false, ownRow = true } = {},
+  ) {
+    log.length = 0;
+    let prevented = false;
+    const target = ownRow ? new HTMLButtonElement(id) : new Element(id);
+    const taken = takeOverviewKey({
+      key,
+      repeat,
+      target,
+      preventDefault: () => (prevented = true),
+    } as never);
+    return { did: [...log], pressed: !taken && !prevented };
+  }
+  return { press };
+}
+
+const item = (kind: string, more: Partial<Item> = {}): Item => ({
+  id: "one",
+  kind,
+  status: "open",
+  title: "One",
+  ...more,
+});
+const KEY = itemKey(SID, "one");
+
+test("Space marks an action as done on its row", async () => {
+  const { press } = await loaded([item("action")]);
+  assert.deepStrictEqual(press(" ", "one"), {
+    did: ["tick one true"],
+    pressed: false,
+  });
+});
+
+test("Space opens a decision at its first choice, or at the field where there is none", async () => {
+  const options = [{ label: "Yes" }, { label: "No" }];
+  const choosing = await loaded([item("decision", { options })]);
+  assert.deepStrictEqual(choosing.press(" ", "one"), {
+    did: [`open ${KEY} by press at opt-one-0`],
+    pressed: false,
+  });
+  vi.resetModules();
+  const typing = await loaded([item("decision")]);
+  assert.deepStrictEqual(typing.press(" ", "one"), {
+    did: [`open ${KEY} by press at ans-one`],
+    pressed: false,
+  });
+});
+
+test("Space on a dialog leads to the Control view", async () => {
+  const { press } = await loaded(
+    [],
+    [{ id: "one", kind: "question", questions: [{ question: "Which one?" }] }],
+  );
+  assert.deepStrictEqual(press(" ", "one"), {
+    did: [`control of ${SID}`],
+    pressed: false,
+  });
+});
+
+test("Space presses the row where there is nothing to answer or tick, and Enter presses any", async () => {
+  for (const other of [
+    item("report"),
+    item("waiting"),
+    item("action", { user: { done: true, at: "2026-01-01T12:00:00Z" } }),
+    item("decision", { status: "done" }),
+  ]) {
+    const { press } = await loaded([other]);
+    assert.deepStrictEqual(press(" ", "one"), { did: [], pressed: true });
+    assert.deepStrictEqual(press("Enter", "one"), { did: [], pressed: true });
+    vi.resetModules();
+  }
+  const { press } = await loaded([item("action")]);
+  assert.deepStrictEqual(press("Enter", "one"), { did: [], pressed: true });
+});
+
+test("a held Space does nothing more, on this row or the next", async () => {
+  const { press } = await loaded([item("action")]);
+  assert.deepStrictEqual(press(" ", "one", { repeat: true }), {
+    did: [],
+    pressed: false,
+  });
+});
+
+test("Space on a row of a custom view is left to the browser", async () => {
+  const { press } = await loaded([item("action")]);
+  assert.deepStrictEqual(press(" ", "one", { ownRow: false }), {
+    did: [],
+    pressed: true,
+  });
+});

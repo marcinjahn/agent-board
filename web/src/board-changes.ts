@@ -2,14 +2,17 @@
    notice of its start dismissed. */
 
 import { refresh } from "./board-reading.ts";
-import { outlineOf } from "./overview-lists.ts";
-import { rowElement } from "./components/tracked-row.ts";
+import { isInAnswerForm, isInOpenedRow } from "./components/opened-row.tsx";
 import { itemAt, keyOf, placeOf, rowKeyOf } from "./item-place.ts";
 import type { ItemRef } from "./item-place.ts";
 import { showNeedsYouCount } from "./needs-you.ts";
+import { closeOpenedRow, closeOpenedRowWith, openRow } from "./opened-row.ts";
+import { markOf, outlineOf } from "./overview-lists.ts";
+import type { OpenedEntry } from "./overview-lists.ts";
 import { drawRowValues, drawTogether, setNote } from "./page.tsx";
 import { keepPlace } from "./place.ts";
 import { redraw, redrawItem, requestRedraw } from "./redraw.ts";
+import * as ItemRules from "./rules/item-rules.ts";
 import { rowsOf } from "./rules/list-outline.ts";
 import * as NotificationRules from "./rules/notification-rules.ts";
 import type { Patch } from "./rules/pending-change.ts";
@@ -19,6 +22,7 @@ import { needsYouCount } from "./sessions.ts";
 import * as BoardStore from "./stores/board.ts";
 import * as DrawingStore from "./stores/drawing.ts";
 import { drop, put } from "./stores/keyed.ts";
+import * as OpenedStore from "./stores/opened.ts";
 import * as RowStore from "./stores/rows.ts";
 import * as SelectionStore from "./stores/selection.ts";
 
@@ -62,7 +66,8 @@ function drawItem(of: ItemRef): void {
 }
 
 /* Draws what the user asks of a row's item, then writes it. The change is pending until a board that
-   has it is drawn, and is taken back when it is refused. */
+   has it is drawn, and is taken back when it is refused. The sheet of the item closes with the draw,
+   save for sending again, which only shows there how the delivery is doing. */
 export function save(of: ItemRef, patch: Patch): void {
   /* Where the row says why it was not: beside the button pressed, or at the answer field. */
   const beside = "close" in patch || "sendAgain" in patch;
@@ -75,14 +80,17 @@ export function save(of: ItemRef, patch: Patch): void {
   if (RowStore.pending.value[key]) return;
   const endsEditing = "answer" in patch || "close" in patch;
   const wasEditing = !!RowStore.editing.value[key];
-  const hadFocus = !!answerForm(of)?.contains(document.activeElement);
   const draft = RowStore.drafts.value[key];
+  const closed = "sendAgain" in patch ? null : openedOf(of);
+  const typed = "answer" in patch && patch.answer === draft?.trim();
+  const focus = typed ? "ans-" + of.id : document.activeElement?.id;
   const change = { patch, at: new Date().toISOString() };
-  keepPlace(() => {
+  const draw = () => {
     put(RowStore.pending, key, { ...change, answeredAt: null });
     if (endsEditing) drop(RowStore.editing, key);
     drawItem(of);
-  });
+  };
+  keepPlace(() => (closed ? closeOpenedRowWith(draw) : draw()));
 
   function written(): void {
     put(RowStore.pending, key, {
@@ -109,14 +117,19 @@ export function save(of: ItemRef, patch: Patch): void {
       if (endsEditing && wasEditing) put(RowStore.editing, key, true);
       if (itemAt(of)) drawItem(of);
       else {
-        /* The item left the board: what is typed in its row is not taken away at once. */
+        /* The item left the board: what is typed for it is not taken away at once. */
         readItems();
         requestRedraw();
       }
-      if (hadFocus && document.activeElement === rowElement(key))
-        answerForm(of)?.querySelector("input")?.focus({ preventScroll: true });
       const refusal = error instanceof Refused ? error : null;
-      if (refusal?.status === 404) showGone(of, "session or item", beside);
+      const gone =
+        refusal?.status === 404 ? "session or item" : placeOf(of).missing;
+      if (closed && !OpenedStore.opened.value && !(gone && !isTyped(of)))
+        openRow(
+          { sid: of.sid, kind: "item", key },
+          { by: "notice", focus, last: closed },
+        );
+      if (gone) showGone(of, gone, beside);
       else
         showUnsaved(
           of,
@@ -138,19 +151,21 @@ export function saveAnswer(of: ItemRef, answer: string): void {
   save(of, { answer });
 }
 
+/* Ticks an action as done, or takes the tick back. */
+export function tickAction(of: ItemRef, done: boolean): void {
+  save(of, ItemRules.tick(itemAt(of), done));
+}
+
 /* Closes a decision without an answer, or a report as read. */
 export function closeDecision(of: ItemRef): void {
   save(of, { close: true });
 }
 
+/* Has the field for the answer, or for the reply to a report, take the place of what was given. What
+   is typed there is kept when the field is left. */
 export function changeAnswer(of: ItemRef): void {
   put(RowStore.editing, keyOf(of), true);
   redraw();
-}
-
-/* The field for a reply to a report, which keeps what was typed when it is left. */
-export function openReply(of: ItemRef): void {
-  changeAnswer(of);
   answerForm(of)?.querySelector("input")?.focus();
 }
 
@@ -159,14 +174,11 @@ export function leaveReply(of: ItemRef): void {
   redraw();
 }
 
-/* `what` the board no longer has. The redraw that waits for the focus to leave the answer's form
-   takes the row away, and with it what was typed. */
+/* `what` the board no longer has. The sheet of the item stays only for what is typed there, and that
+   is lost once it is closed. */
 function showGone(of: ItemRef, what: string, beside: boolean): void {
-  const form = answerForm(of);
-  const typing =
-    !!form &&
-    form.contains(document.activeElement) &&
-    !!form.querySelector("input")?.value.trim();
+  if (openedOf(of) && !isTyped(of)) closeOpenedRow();
+  const typing = isAnswering(of) && isTyped(of);
   const text =
     "Not saved: this " +
     what +
@@ -176,15 +188,33 @@ function showGone(of: ItemRef, what: string, beside: boolean): void {
   if (typing) RowStore.copyAdvice.value = { of, text };
 }
 
+/* The item as its sheet shows it; null while it has none. */
+function openedOf(of: ItemRef): OpenedEntry | null {
+  const key = keyOf(of);
+  const drawn = DrawingStore.lists.value?.opened;
+  return drawn?.key === key && OpenedStore.opened.value?.key === key
+    ? drawn
+    : null;
+}
+
 function answerForm(of: ItemRef): HTMLElement | null {
-  return rowElement(keyOf(of))?.querySelector<HTMLElement>(".answer") ?? null;
+  const form = document.getElementById("answer-" + of.id);
+  return openedOf(of) && isInOpenedRow(form) ? form : null;
+}
+
+/* Whether the focus is in the item's answer field, or on the button that saves it. */
+function isAnswering(of: ItemRef): boolean {
+  return !!openedOf(of) && isInAnswerForm(document.activeElement);
+}
+
+function isTyped(of: ItemRef): boolean {
+  return !!RowStore.drafts.value[keyOf(of)]?.trim();
 }
 
 /* Takes the advice to copy an answer away once its field is left, or gone with its session. */
 export function dropCopyAdvice(): void {
   const advice = RowStore.copyAdvice.value;
-  if (!advice || answerForm(advice.of)?.contains(document.activeElement))
-    return;
+  if (!advice || isAnswering(advice.of)) return;
   RowStore.copyAdvice.value = null;
   keepPlace(() =>
     drawTogether(() => {
@@ -195,20 +225,25 @@ export function dropCopyAdvice(): void {
   );
 }
 
-/* Says why a change was not saved, also in the row where it has a line for it, since the note may be
-   out of sight. */
+/* Says why a change was not saved, also in the row and the sheet of the item, since the note may be
+   out of sight. A row that is not on screen says it once it is. */
 function showUnsaved(of: ItemRef, text: string, beside: boolean): void {
   const key = rowKeyOf(of);
-  const lists = DrawingStore.lists.value;
-  const row =
-    lists && rowsOf(outlineOf(lists)).find((shown) => shown.key === key);
+  const mark = drawnMark(key) ?? openedOf(of)?.entry.mark ?? markOf(of);
   keepPlace(() =>
     drawTogether(() => {
       setNote(text);
-      if (row) put(RowStore.unsaved, key, { text, beside, mark: row.mark });
+      if (mark !== null) put(RowStore.unsaved, key, { text, beside, mark });
       drawRowValues();
     }),
   );
+}
+
+function drawnMark(key: string): string | null {
+  const lists = DrawingStore.lists.value;
+  const row =
+    lists && rowsOf(outlineOf(lists)).find((shown) => shown.key === key);
+  return row ? row.mark : null;
 }
 
 /* ---------- the notice of a start ---------- */

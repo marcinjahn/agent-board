@@ -71,6 +71,8 @@ describe("dismissing", () => {
     "../../src/place.ts",
     "../../src/board-reading.ts",
     "../../src/selected-session.ts",
+    "../../src/opened-row.ts",
+    "../../src/components/opened-row.tsx",
   ];
 
   /* The dismissal on a server that answers with `status`. */
@@ -99,6 +101,8 @@ describe("dismissing", () => {
       refresh: async (settle?: () => void) => settle?.(),
     }));
     vi.doMock("../../src/selected-session.ts", () => ({}));
+    vi.doMock("../../src/opened-row.ts", () => ({}));
+    vi.doMock("../../src/components/opened-row.tsx", () => ({}));
     const { dismissWindowNotice } = await import("../../src/board-changes.ts");
     const RowStore = await import("../../src/stores/rows.ts");
     dismissWindowNotice("a");

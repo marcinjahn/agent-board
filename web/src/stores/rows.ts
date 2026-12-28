@@ -32,9 +32,6 @@ export const unsaved = signal<Record<string, Unsaved>>({});
 /* The open items whose answer or tick the session has taken back, see noteAskedAgain(). */
 export const askedAgain = signal<Record<string, true>>({});
 
-/* The unread reports shown in full length. */
-export const wholeReports = signal<Record<string, true>>({});
-
 /* The reports among the finished items that the user has opened, see heldReport(). */
 export const readReports = signal<Record<string, ReadReport>>({});
 

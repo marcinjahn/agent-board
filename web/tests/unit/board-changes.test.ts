@@ -4,6 +4,9 @@ import { afterEach, beforeEach, test, vi } from "vitest";
 import { itemKey } from "../../src/rules/session-follow.ts";
 
 const MOCKED = [
+  "../../src/components/opened-row.tsx",
+  "../../src/components/tracked-row.ts",
+  "../../src/sheet-place.ts",
   "../../src/page.tsx",
   "../../src/needs-you.ts",
   "../../src/notices.ts",
@@ -30,6 +33,7 @@ type Request = {
 };
 
 const SID = "a";
+const OTHER = "b";
 const ACTION = { id: "shelves", kind: "action", title: "Label the shelves" };
 const DECISION = {
   id: "loans",
@@ -38,11 +42,15 @@ const DECISION = {
 };
 
 const boardOf = (...items: object[]) => ({
-  sessions: [{ id: SID, live: true, updatedAt: "2026-01-01T00:00:00Z", items }],
+  sessions: [
+    { id: SID, live: true, updatedAt: "2026-01-01T00:00:00Z", items },
+    { id: OTHER, live: true, updatedAt: "2026-01-01T00:00:00Z", items: [] },
+  ],
 });
 
 /* The page with a board of these items drawn, and a server that answers when the test says so.
-   `counts` holds each count that the title was given. */
+   `counts` holds each count that the title was given, `draws` what each draw of the lists shows, and
+   `focused` what was given the focus as a row was opened or closed. */
 async function loaded(...items: object[]) {
   const requests: Request[] = [];
   vi.stubGlobal(
@@ -74,17 +82,46 @@ async function loaded(...items: object[]) {
   vi.stubGlobal("document", {
     visibilityState: "visible",
     activeElement: null,
+    getElementById: () => null,
+    querySelector: () => null,
   });
+  let entries = 0;
   vi.stubGlobal("history", {
     state: null,
-    pushState: () => {},
+    pushState: () => void entries++,
     replaceState: () => {},
     go: () => {},
   });
 
   const board = await import("../../src/stores/board.ts");
+  const drawing = await import("../../src/stores/drawing.ts");
   const counts: number[] = [];
+  const draws: { sheet: string | null; needsUser: string[] }[] = [];
+  const focused: string[] = [];
+  let readAnew = () => {};
+  let rowsStanding = (): { key: string }[] => [];
+  const noteDraw = () => {
+    const lists = drawing.lists.value;
+    const needs = lists?.parts.find(({ key }) => key === "needs");
+    draws.push({
+      sheet: lists?.opened?.key ?? null,
+      needsUser:
+        needs?.kind === "group" ? needs.rows.map(({ key }) => key) : [],
+    });
+  };
+  vi.doMock("../../src/components/opened-row.tsx", () => ({
+    focusOpenedRow: (part?: string) => void focused.push(`sheet ${part}`),
+    isInOpenedRow: () => false,
+    isInAnswerForm: () => false,
+  }));
+  vi.doMock("../../src/components/tracked-row.ts", () => ({
+    focusRow: (key: string) => focused.push(key) > 0,
+  }));
+  vi.doMock("../../src/sheet-place.ts", () => ({ placeSheet: () => {} }));
   vi.doMock("../../src/page.tsx", () => ({
+    changeOverview: noteDraw,
+    focusBackButton: () => {},
+    focusSessionList: () => {},
     setNote: (text: string) => void (board.note.value = text),
     drawRowValues: () => {},
     drawTogether: (gather: () => void) => gather(),
@@ -101,11 +138,13 @@ async function loaded(...items: object[]) {
   }));
   vi.doMock("../../src/place.ts", () => ({
     keepPlace: (change: () => void) => change(),
+    openRows: () => rowsStanding(),
   }));
+  /* Of a redraw, only what it does to the lists and to the row that is open by itself. */
   vi.doMock("../../src/redraw.ts", () => ({
-    redraw: () => {},
-    requestRedraw: () => {},
-    redrawItem: () => {},
+    redraw: () => readAnew(),
+    requestRedraw: () => readAnew(),
+    redrawItem: () => readAnew(),
   }));
   vi.doMock("../../src/terminal.ts", () => ({ handOverTerminal: () => {} }));
   vi.doMock("../../src/view-details.ts", () => ({
@@ -117,6 +156,20 @@ async function loaded(...items: object[]) {
   const reading = await import("../../src/board-reading.ts");
   const rows = await import("../../src/stores/rows.ts");
   const selection = await import("../../src/stores/selection.ts");
+  const { closeLostRow, openRow } = await import("../../src/opened-row.ts");
+  const { outlineOf, readLists } = await import("../../src/overview-lists.ts");
+  const { rowsOf } = await import("../../src/rules/list-outline.ts");
+  const { currentSession } = await import("../../src/sessions.ts");
+  readAnew = () => {
+    const session = currentSession();
+    const lists = session ? readLists(session, drawing.lists.value) : null;
+    drawing.lists.value = lists;
+    const settle = closeLostRow(lists);
+    noteDraw();
+    settle();
+  };
+  rowsStanding = () =>
+    drawing.lists.value ? rowsOf(outlineOf(drawing.lists.value)) : [];
 
   /* The request made last, which is the one the page waits for. */
   const last = () => requests.at(-1)!;
@@ -136,8 +189,23 @@ async function loaded(...items: object[]) {
     rows,
     requests,
     counts,
+    draws,
+    focused,
     last,
     poll,
+    entries: () => entries,
+    /** Opens the item by itself, as a press on its row does. */
+    open: (id: string) =>
+      openRow(
+        { sid: SID, kind: "item", key: itemKey(SID, id) },
+        { by: "press" },
+      ),
+    /** The row that is open by itself. */
+    sheet: () => drawing.lists.value?.opened ?? null,
+    go: (sid: string) => {
+      selection.sid.value = sid;
+      readAnew();
+    },
     posts: () => requests.filter(({ path }) => path.endsWith("/user")),
     note: () => board.note.value,
     shown,
@@ -262,6 +330,121 @@ test("a typed answer is kept until it is saved, and its form opens again when it
   await page.last().answer({});
   assert.deepStrictEqual(page.rows.editing.value, {});
   assert.deepStrictEqual(page.rows.drafts.value, {});
+});
+
+const LOANS = itemKey(SID, DECISION.id);
+const SHELVES = itemKey(SID, ACTION.id);
+const NOT_SAVED = "That change was not saved. Try again.";
+
+/* An answer typed in the open row of the decision and sent, with no word of the server yet. */
+async function answering() {
+  const page = await loaded(DECISION, ACTION);
+  page.open(DECISION.id);
+  page.rows.drafts.value = { [LOANS]: "Four weeks" };
+  page.focused.length = 0;
+  const entries = page.entries();
+  page.saveAnswer({ sid: SID, id: DECISION.id }, "Four weeks");
+  return { ...page, newEntries: () => page.entries() - entries };
+}
+
+test.each([
+  ["an answer", DECISION, { answer: "Four weeks" }],
+  ["a decision closed without one", DECISION, { close: true }],
+  ["a tick", ACTION, { done: true }],
+] as const)(
+  "%s closes the open row in the same draw that takes it from what needs the user",
+  async (_name, item, patch) => {
+    const page = await loaded(DECISION, ACTION);
+    page.open(item.id);
+    page.draws.length = 0;
+    page.focused.length = 0;
+    page.save({ sid: SID, id: item.id }, patch);
+    const other = item === DECISION ? SHELVES : LOANS;
+    assert.deepStrictEqual(page.draws, [{ sheet: null, needsUser: [other] }]);
+    assert.deepStrictEqual(page.focused, [itemKey(SID, item.id)]);
+  },
+);
+
+test("sending an answer again leaves its row open", async () => {
+  const page = await loaded({
+    ...DECISION,
+    user: { answer: "Four weeks", at: "2026-01-01T12:00:00Z" },
+  });
+  page.open(DECISION.id);
+  page.save({ sid: SID, id: DECISION.id }, { sendAgain: true });
+  assert.strictEqual(page.posts().length, 1);
+  assert.strictEqual(page.sheet()?.key, LOANS);
+});
+
+test("a refused answer opens its row again at the field, with the text, the reason and no new entry", async () => {
+  const page = await answering();
+  assert.strictEqual(page.sheet(), null);
+  await page.last().fail();
+  assert.strictEqual(page.sheet()?.key, LOANS);
+  assert.strictEqual(page.focused.at(-1), "sheet ans-" + DECISION.id);
+  assert.strictEqual(page.rows.drafts.value[LOANS], "Four weeks");
+  assert.strictEqual(page.rows.unsaved.value[LOANS]?.text, NOT_SAVED);
+  assert.strictEqual(page.note(), NOT_SAVED);
+  assert.strictEqual(page.newEntries(), 0);
+});
+
+test("a refusal leaves another row that was opened meanwhile, and is told on its own", async () => {
+  const page = await answering();
+  page.open(ACTION.id);
+  await page.last().fail();
+  assert.strictEqual(page.sheet()?.key, SHELVES);
+  assert.strictEqual(page.rows.unsaved.value[LOANS]?.text, NOT_SAVED);
+  assert.strictEqual(page.rows.drafts.value[LOANS], "Four weeks");
+  assert.strictEqual(page.note(), NOT_SAVED);
+});
+
+test("a refusal opens nothing over another session, and is told in the row once that is back", async () => {
+  const page = await answering();
+  page.go(OTHER);
+  await page.last().fail();
+  assert.strictEqual(page.sheet(), null);
+  assert.strictEqual(page.note(), NOT_SAVED);
+  page.go(SID);
+  assert.strictEqual(page.rows.unsaved.value[LOANS]?.text, NOT_SAVED);
+  assert.strictEqual(page.rows.drafts.value[LOANS], "Four weeks");
+});
+
+test("a refused answer to an item that left the board stays open for its text to be copied", async () => {
+  const page = await answering();
+  const post = page.last();
+  await page.poll(ACTION);
+  await post.answer({ error: "no such item" }, 404);
+  const sheet = page.sheet();
+  assert.strictEqual(sheet?.kind === "item" && sheet.gone, true);
+  assert.strictEqual(page.rows.drafts.value[LOANS], "Four weeks");
+  assert.match(page.note(), /no longer on the board/);
+});
+
+test("a refused choice on an item that left the board opens nothing", async () => {
+  const page = await loaded(DECISION, ACTION);
+  page.open(DECISION.id);
+  page.save({ sid: SID, id: DECISION.id }, { answer: "Three weeks" });
+  const post = page.last();
+  await page.poll(ACTION);
+  await post.answer({ error: "no such item" }, 404);
+  assert.strictEqual(page.sheet(), null);
+  assert.match(page.note(), /no longer on the board/);
+});
+
+test("an open row whose item leaves the board closes, unless something is typed in it", async () => {
+  const page = await loaded(DECISION, ACTION);
+  page.open(DECISION.id);
+  page.focused.length = 0;
+  await page.poll(ACTION);
+  assert.strictEqual(page.sheet(), null);
+  assert.deepStrictEqual(page.focused, [SHELVES]);
+
+  await page.poll(DECISION, ACTION);
+  page.open(DECISION.id);
+  page.rows.drafts.value = { [LOANS]: "Four weeks" };
+  await page.poll(ACTION);
+  const sheet = page.sheet();
+  assert.strictEqual(sheet?.kind === "item" && sheet.gone, true);
 });
 
 test("a second press on a row whose change is on its way writes nothing", async () => {

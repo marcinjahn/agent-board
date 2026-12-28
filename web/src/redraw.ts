@@ -2,7 +2,11 @@
    while it would take something from under the user's hands. */
 
 import { dropCopyAdvice } from "./board-changes.ts";
-import { focusOpenedRow, isInOpenedRow } from "./components/opened-row.tsx";
+import {
+  focusOpenedRow,
+  isInAnswerForm,
+  isInOpenedRow,
+} from "./components/opened-row.tsx";
 import type { OverviewSnapshot } from "./components/overview.tsx";
 import { readPageState } from "./components/page-states.tsx";
 import { readHeader } from "./components/session-header.tsx";
@@ -179,7 +183,7 @@ function typingInLists(): boolean {
   return (
     focused instanceof HTMLTextAreaElement ||
     (focused instanceof HTMLInputElement && focused.type === "text") ||
-    !!focused.closest("form.answer")
+    isInAnswerForm(focused)
   );
 }
 
@@ -188,9 +192,11 @@ function typingInLists(): boolean {
    of the same item is no hold: what was typed there stays in the drafts. */
 export function redrawItem(of: ItemRef): void {
   const focused = document.activeElement;
+  /* The store may have the sheet closed already, with the draw that is to take it away. */
+  const drawnOpen = DrawingStore.lists.value?.opened;
   const ofItem =
     rowElement(rowKeyOf(of))?.contains(focused) ||
-    (isInOpenedRow(focused) && OpenedStore.opened.value?.key === keyOf(of));
+    (isInOpenedRow(focused) && drawnOpen?.key === keyOf(of));
   if (!DrawingStore.pressed.value && (ofItem || !typingInLists())) {
     redraw();
     return;
@@ -233,12 +239,14 @@ function drawTakenBack(): void {
   keepPlace(() => {
     const focus = rememberFocus();
     DrawingStore.lists.value = lists;
+    const settleOpenedRow = closeLostRow(lists);
     drawTogether(() => {
       changeOverview({ header: readHeader(session), lists });
       drawBar();
     });
     markCursor();
     restoreFocus(focus);
+    settleOpenedRow();
   });
 }
 

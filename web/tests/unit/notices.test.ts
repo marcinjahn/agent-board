@@ -17,6 +17,7 @@ afterEach(() => {
   vi.unstubAllGlobals();
   vi.doUnmock("../../src/page.tsx");
   vi.doUnmock("../../src/open-session.ts");
+  vi.doUnmock("../../src/opened-row.ts");
 });
 
 type Raised = { title: string; onclick?: () => void; close: () => void };
@@ -65,6 +66,10 @@ async function loaded({ refusing = false } = {}) {
       log.push(`open ${sid} ${place}`);
       landings.push(TapStore.landing.value);
     },
+  }));
+  vi.doMock("../../src/opened-row.ts", () => ({
+    openRow: ({ key }: { key: string }, { by }: { by: string }) =>
+      log.push(`row ${key} by ${by}`),
   }));
   const TapStore = await import("../../src/stores/tap.ts");
   const landings: unknown[] = [];
@@ -120,6 +125,7 @@ test("a new item is notified of after the settle time, and a click goes to it", 
     "window",
     "sheets closed",
     "open a items",
+    `row ${itemKey("a", "Which one?")} by notice`,
     "closed",
   ]);
   assert.deepStrictEqual(landings, [
@@ -177,7 +183,11 @@ test("a tap is used once: nothing of it is left for a later redraw or a second l
   Notices.landTap(notice);
   assert.strictEqual(TapStore.landing.value, null);
   Notices.landTap(notice);
-  assert.deepStrictEqual(log, ["sheets closed", "open a items"]);
+  assert.deepStrictEqual(log, [
+    "sheets closed",
+    "open a items",
+    `row ${itemKey("a", "one")} by notice`,
+  ]);
 });
 
 test("the row a tap leads to is marked for a moment", async () => {
@@ -231,10 +241,11 @@ test("a tap on an unread report goes to its row and marks it", async () => {
   });
 });
 
-test("a tap on a report that was read meanwhile lands at its session", async () => {
-  const { landings, readItems, Notices, TapStore } = await loaded();
+test("a tap on a report that was read meanwhile lands at its session, and opens no row", async () => {
+  const { log, landings, readItems, Notices, TapStore } = await loaded();
   readItems([report("done")]);
   Notices.openNotified({ sid: "a", view: null, item: "news" });
+  assert.deepStrictEqual(log, ["sheets closed", "open a items"]);
   assert.deepStrictEqual(landings, [{ sid: "a", key: null }]);
   assert.strictEqual(TapStore.pointedAt.value, null);
 });

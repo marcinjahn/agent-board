@@ -40,7 +40,6 @@ const ASKS = {
   "cursor.ts": ["#app", "#app [data-item]"],
   "layout.ts": ["#app", "#control"],
   "page-keys.ts": ["#control"],
-  "redraw.ts": ["form.answer"],
 };
 
 test("no element of the page has a second owner", () => {

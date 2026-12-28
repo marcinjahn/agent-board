@@ -39,6 +39,11 @@ export function KeyHints({
       <KeyHint keys={["j", "k"]} label="move" />
       <KeyHint keys={["h", "l"]} label="switch session" />
       <KeyHint keys={["enter"]} label="open" />
+      <KeyHint
+        keys={["space"]}
+        label="mark an action as done, answer a decision, go to a dialog"
+      />
+      <KeyHint keys={["esc"]} label="close what is open" />
       {besideTerminal && <KeyHint keys={["i"]} label="type in the terminal" />}
       <KeyHint keys={["n"]} label="start a session" />
       {list && <KeyHint keys={["["]} label="close or open the sessions" />}

@@ -23,6 +23,7 @@ import type { OverviewSnapshot } from "./overview.tsx";
 import { PhoneBar } from "./phone-bar.tsx";
 import type { BarTitle } from "./phone-bar.tsx";
 import { PlacesBar } from "./places-bar.tsx";
+import { ownValues } from "./row-values.ts";
 import type { RowValues } from "./row-values.ts";
 import {
   SessionMenu,
@@ -109,6 +110,7 @@ export function Page(props: PageProps) {
   const listInSight = !!props.snapshot?.listInSight;
   const places = onPhone ? props.snapshot?.places : null;
   const shortcuts = usableShortcuts(props);
+  const opened = props.overview?.lists?.opened ?? null;
   return (
     <>
       <PhoneBar
@@ -173,7 +175,10 @@ export function Page(props: PageProps) {
         {shortcuts && <KeyHints {...shortcuts} />}
       </Sheet>
       <OpenedRow
-        entry={props.overview?.lists?.opened ?? null}
+        sid={props.overview?.lists?.sid ?? ""}
+        entry={opened}
+        values={ownValues(props.rowValues, opened?.key ?? "")}
+        timeLabels={props.timeLabels}
         onClose={props.onCloseOpenedRow}
         onEscape={props.onOpenedRowEscape}
       />

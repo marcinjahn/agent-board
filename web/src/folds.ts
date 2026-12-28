@@ -1,34 +1,18 @@
 /* What the user folds and unfolds in the Overview. */
 
-import { focusRow, rowElement } from "./components/tracked-row.ts";
-import { keyOf, rowKeyOf } from "./item-place.ts";
-import type { ItemRef } from "./item-place.ts";
+import { focusRow } from "./components/tracked-row.ts";
 import type { ItemEntry } from "./overview-lists.ts";
-import { drawRowValues } from "./page.tsx";
-import { keepPlace } from "./place.ts";
 import { redraw } from "./redraw.ts";
 import type { FinishedKey } from "./rules/item-groups.ts";
 import { searching } from "./search.ts";
 import { sessionOf } from "./sessions.ts";
 import * as DrawingStore from "./stores/drawing.ts";
-import { drop, put } from "./stores/keyed.ts";
+import { put } from "./stores/keyed.ts";
 import * as Remembered from "./stores/remembered.ts";
-import * as RowStore from "./stores/rows.ts";
 import * as SelectionStore from "./stores/selection.ts";
 import { framedView, termsFor } from "./view-frames.ts";
 import * as Views from "./views.ts";
 import type { ViewModule } from "./views.ts";
-
-/* An unread report, to its full length or to its first lines. */
-export function showWholeReport(of: ItemRef, whole: boolean): void {
-  keepPlace(() => {
-    if (whole) put(RowStore.wholeReports, keyOf(of), true);
-    else drop(RowStore.wholeReports, keyOf(of));
-    drawRowValues();
-  });
-  /* The end of a long report, where the button is, can be far below its start. */
-  if (!whole) rowElement(rowKeyOf(of))?.scrollIntoView({ block: "nearest" });
-}
 
 /* The finished end of the items, at a press of `header`. It lasts until another session is selected.
    A search has it open and remembers nothing. */

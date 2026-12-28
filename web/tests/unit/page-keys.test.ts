@@ -208,6 +208,14 @@ test("behind a row that is open by itself no key acts, and Escape goes one step 
   }
 });
 
+test("a held Space presses nothing in a row that is open by itself, and is typed in its field", async () => {
+  const { press, fieldsIn, Opened } = await loaded();
+  Opened.opened.value = OPENED;
+  const [, textField] = fieldsIn();
+  assert.deepStrictEqual(press(" ", { repeat: true }), ["prevented"]);
+  assert.deepStrictEqual(press(" ", { repeat: true, target: textField }), []);
+});
+
 test("Escape closes the settings before the row that is open beneath them", async () => {
   const { press, Layout, Opened } = await loaded();
   Opened.opened.value = OPENED;

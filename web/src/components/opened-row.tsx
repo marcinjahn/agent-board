@@ -3,11 +3,16 @@
 import { createRef } from "preact";
 
 import { focusIfSeen } from "../focus.ts";
-import { isStored } from "../overview-lists.ts";
-import type { OpenedEntry } from "../overview-lists.ts";
-import * as MirroredItems from "../rules/mirrored-items.ts";
+import type { OpenedEntry, ViewEntry } from "../overview-lists.ts";
 import { str } from "../rules/notification-rules.ts";
-import { DrawnOnChange } from "./drawn-on-change.ts";
+import { RowDrawnOnChange } from "./drawn-on-change.ts";
+import {
+  ItemContent,
+  itemFoot,
+  ItemHead,
+  itemHeading,
+} from "./opened-item.tsx";
+import type { OwnValues } from "./row-values.ts";
 import { Sheet } from "./sheet.tsx";
 
 const WIDTH = 640;
@@ -16,15 +21,22 @@ const dialog = createRef<HTMLDialogElement>();
 const body = createRef<HTMLDivElement>();
 
 type OpenedRowProps = {
+  /** The session of the row. */
+  sid: string;
   /** Null while no row is open. */
   entry: OpenedEntry | null;
+  values: OwnValues;
+  /** Another number when the row is to say anew how long ago something was. */
+  timeLabels: number;
   onClose: () => void;
   onEscape: () => void;
 };
 
-export class OpenedRow extends DrawnOnChange<OpenedRowProps> {
-  override render({ entry, onClose, onEscape }: OpenedRowProps) {
-    const heading = entry && headingOf(entry);
+export class OpenedRow extends RowDrawnOnChange<OpenedRowProps> {
+  override render({ sid, entry, values, onClose, onEscape }: OpenedRowProps) {
+    const item = entry?.kind === "item" ? { sid, opened: entry, values } : null;
+    const step = entry?.kind === "step" ? stepHeading(entry.entry) : null;
+    const heading = item ? itemHeading(item.opened.entry) : step;
     return (
       <Sheet
         id="opened-row"
@@ -35,61 +47,56 @@ export class OpenedRow extends DrawnOnChange<OpenedRowProps> {
         dialogRef={dialog}
         bodyRef={body}
         head={
-          heading && (
-            <>
-              <span class="sheet-kind">{heading.kind}</span>
-              <span class="sheet-id">{heading.id}</span>
-            </>
-          )
+          <>
+            {item && <ItemHead {...item} />}
+            {step && (
+              <>
+                <span class="sheet-kind">{step.kind}</span>
+                <span class="sheet-id">{step.id}</span>
+              </>
+            )}
+          </>
         }
+        foot={item && itemFoot(item)}
         onClose={onClose}
         onEscape={onEscape}
       >
         {heading && <h2 class="sheet-title">{heading.title}</h2>}
+        {/* The key has the field of another item begin with its own draft. */}
+        {item && <ItemContent key={item.opened.key} {...item} />}
       </Sheet>
     );
   }
 }
 
-type Heading = { kind: string; id: string; title: string };
-
-const ITEM_KINDS: Partial<Record<string, string>> = {
-  decision: "Decision",
-  action: "Action",
-  report: "Report",
-  pr: "Pull request",
-  waiting: "Waiting",
-};
-
-function headingOf(opened: OpenedEntry): Heading {
-  if (opened.kind === "step") {
-    const { row } = opened.entry;
-    return {
-      kind: "kind" in row && row.kind === "task" ? "Task" : "Phase",
-      id: "id" in row ? str(row.id) : "",
-      title: "title" in row ? str(row.title) : "",
-    };
-  }
-  const { entry } = opened;
-  if (!isStored(entry))
-    return {
-      kind: "In the terminal",
-      id: "",
-      title: MirroredItems.lines(entry.mirrored).title,
-    };
-  const { id, kind, title } = entry.item;
-  return { kind: ITEM_KINDS[str(kind)] ?? "Item", id, title: str(title) };
+function stepHeading({ row }: ViewEntry) {
+  return {
+    kind: "kind" in row && row.kind === "task" ? "Task" : "Phase",
+    id: "id" in row ? str(row.id) : "",
+    title: "title" in row ? str(row.title) : "",
+  };
 }
 
 export function isInOpenedRow(element: Element | null): boolean {
   return !!element && !!dialog.current?.contains(element);
 }
 
+/* Whether the element is the field for an answer in the sheet, or the button that saves it. */
+export function isInAnswerForm(element: Element | null): boolean {
+  const form =
+    element instanceof HTMLInputElement || element instanceof HTMLButtonElement
+      ? element.form
+      : null;
+  return !!form && isInOpenedRow(form) && form.matches(".answer");
+}
+
 /* The part with the id `part` if the sheet has it in sight, else what scrolls, so that the keys
    scroll it. */
 export function focusOpenedRow(part?: string): void {
   const options = { preventScroll: true };
-  const named = part ? document.getElementById(part) : null;
-  if (isInOpenedRow(named) && focusIfSeen(named, options)) return;
+  const named = part
+    ? dialog.current?.querySelector<HTMLElement>("#" + CSS.escape(part))
+    : null;
+  if (named && focusIfSeen(named, options)) return;
   body.current?.focus(options);
 }

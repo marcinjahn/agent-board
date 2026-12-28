@@ -26,6 +26,7 @@ const INKS = {
   "section-ink-quiet": ".view.finished > .view-head",
   "needs-ink": ".count",
   "needs-count-ink": ".needs-band > .count",
+  "needs-edge": ".sheet-kind.waits",
   "mark-idle": ".mark",
   "mark-good": ".chip.ok",
   "mark-warn": ".hint.warn",
@@ -95,7 +96,7 @@ const GROUNDS = [
   {
     token: "bg-hover",
     rule: "button.grouped-row:hover",
-    text: ["ink", "ink-2", "ink-3", "accent", "danger", "past-ink"],
+    text: ["ink", "ink-2", "ink-3", "accent", "danger", "past-ink", "mark-bad"],
     marks: ROW_MARKS,
   },
   {
@@ -109,6 +110,7 @@ const GROUNDS = [
       "danger",
       "past-ink",
       "section-ink-quiet",
+      "mark-bad",
     ],
     marks: ROW_MARKS,
   },
@@ -127,13 +129,21 @@ const GROUNDS = [
   {
     token: "bg-head",
     rule: ".pane-head",
-    text: ["ink", "ink-2", "ink-3", "accent", "mark-warn", "mark-bad"],
+    text: [
+      "ink",
+      "ink-2",
+      "ink-3",
+      "accent",
+      "needs-edge",
+      "mark-warn",
+      "mark-bad",
+    ],
     marks: STATE_MARKS,
   },
   {
     token: "bg-sunken",
     rule: ".field",
-    text: ["ink", "ink-3"],
+    text: ["ink", "ink-2", "ink-3"],
     marks: ["edge"],
   },
   {

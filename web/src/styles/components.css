@@ -249,6 +249,10 @@
     white-space: nowrap;
   }
 
+  .grouped-refusal {
+    color: var(--mark-bad);
+  }
+
   .grouped-line-next,
   .grouped-line-last {
     flex: none;
@@ -1655,29 +1659,30 @@
   }
 
   .options {
-    container-type: inline-size;
     display: flex;
     flex-direction: column;
-    margin-top: var(--space-1);
-    overflow: hidden;
-    border-radius: var(--r-s);
-    box-shadow: var(--shadow-key);
+    gap: var(--space-2);
   }
 
   .opt {
     display: flex;
     flex-direction: column;
+    justify-content: center;
     gap: 2px;
     width: 100%;
-    padding: var(--space-2) var(--space-3);
-    text-align: left;
-    background: var(--bg);
+    min-height: 44px;
+    padding: 10px 14px;
     border: 0;
+    border-radius: var(--r-s);
+    background: var(--bg);
+    box-shadow: var(--shadow-key);
+    text-align: left;
+    overflow-wrap: anywhere;
     cursor: pointer;
   }
 
-  .opt + .opt {
-    border-top: 1px solid var(--line);
+  .opt.recommended {
+    box-shadow: inset 0 0 0 2px var(--accent);
   }
 
   .opt:active:not(:disabled) {
@@ -1692,37 +1697,18 @@
 
   .opt .lab {
     color: var(--accent);
+    font-size: var(--text-choice);
     font-weight: 600;
   }
 
   .opt .det {
     color: var(--ink-2);
-    font-size: var(--text-small);
+    font-size: var(--text-note);
     white-space: pre-wrap;
   }
 
   .opt .rec {
     align-self: flex-start;
-  }
-
-  /* Where there is room, what an option is called stands beside what it means. */
-  @container (min-width: 520px) {
-    .opt {
-      display: grid;
-      grid-template-columns: 184px minmax(0, 1fr);
-      align-content: start;
-      column-gap: var(--space-3);
-    }
-
-    .opt .lab {
-      grid-row: 1 / span 2;
-    }
-
-    .opt .det,
-    .opt .rec {
-      grid-column: 2;
-      justify-self: start;
-    }
   }
 
   .answer {
@@ -1733,6 +1719,7 @@
   }
 
   .answer .unsaved,
+  .pane-foot .unsaved,
   .row .unsaved {
     flex: 1 1 100%;
   }
@@ -1907,6 +1894,26 @@
     white-space: pre;
   }
 
+  /* A sheet scrolls by itself, so a command in it is all there, over as many lines as it takes. */
+  .sheet .cmd {
+    padding: var(--space-2) var(--space-3) 10px;
+    border-radius: var(--r-s);
+    background: var(--bg-sunken);
+  }
+
+  .sheet .cmd-head {
+    align-items: center;
+  }
+
+  .sheet .cmd pre {
+    max-height: none;
+    padding: 0;
+    background: none;
+    box-shadow: none;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+  }
+
   .btn.danger {
     border-color: var(--danger);
     box-shadow: none;
@@ -2055,10 +2062,6 @@
   .report-table th {
     border-bottom: 1px solid var(--line-strong);
     font-weight: 600;
-  }
-
-  .show-all {
-    align-self: flex-start;
   }
 
   .picked {
@@ -2666,10 +2669,23 @@
     background: var(--bg);
   }
 
+  .sheet-box > .pane-foot {
+    flex-flow: row wrap;
+    align-items: center;
+  }
+
+  .sheet-box > .pane-foot > .btn {
+    font-size: var(--text-note);
+  }
+
+  #opened-row .pane-body {
+    font-size: var(--text-row);
+  }
+
   /* What an opened row is and by which name it is known, in place of a title. */
   .sheet-head {
     display: flex;
-    align-items: baseline;
+    align-items: center;
     justify-content: space-between;
     gap: var(--space-3);
     padding: 0 var(--space-4) var(--space-2);
@@ -2682,6 +2698,16 @@
     font-weight: 700;
   }
 
+  .sheet-kind.waits {
+    color: var(--needs-edge);
+  }
+
+  /* What it says ends where the other lines of the sheet do. */
+  .sheet-head > .idc {
+    margin-right: calc(-1 * var(--space-1));
+    font-size: var(--text-small);
+  }
+
   .sheet-id {
     min-width: 0;
     color: var(--ink-3);
@@ -2692,9 +2718,10 @@
 
   .sheet-title {
     margin: 0;
-    font-size: var(--text-title);
+    font-size: var(--text-opened);
     font-weight: 700;
-    line-height: var(--leading-title);
+    line-height: 26px;
+    overflow-wrap: anywhere;
   }
 
   .start-browser > :is(.note, .hint) {
@@ -3538,7 +3565,13 @@
       height: 24px;
     }
     .opt {
-      min-height: var(--control);
+      min-height: 52px;
+    }
+    .sheet-box > .pane-foot > .btn {
+      font-size: var(--text-body);
+    }
+    #opened-row .pane-body {
+      line-height: 23px;
     }
     button.fold {
       min-height: 44px;
@@ -3558,8 +3591,7 @@
       min-width: 44px;
       min-height: 44px;
     }
-    a,
-    .opt {
+    a {
       overflow-wrap: anywhere;
     }
   }

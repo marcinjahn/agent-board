@@ -23,6 +23,7 @@ import { overviewPlace } from "./rules/places.ts";
 import type { OverviewPlace } from "./rules/places.ts";
 import { dialogLine, itemLine } from "./rules/row-lines.ts";
 import type { RowLine } from "./rules/row-lines.ts";
+import { hasAnswerField } from "./rules/opened-item.ts";
 import type { ItemState } from "./rules/row-marks.ts";
 import { hasSearchField } from "./rules/search-field.ts";
 import * as SessionFollow from "./rules/session-follow.ts";
@@ -34,6 +35,7 @@ import {
   isEnded,
   itemsShown,
   reportsToRead,
+  sessionOf,
 } from "./sessions.ts";
 import type { ListedSession } from "./sessions.ts";
 import * as OpenedStore from "./stores/opened.ts";
@@ -140,10 +142,17 @@ export type ItemsPart =
   | { kind: "view"; key: string; view: CustomView }
   | FinishedPart;
 
+export type OpenedItem = {
+  kind: "item";
+  key: string;
+  entry: ItemEntry;
+  /** The board has the item no more. It stays open as it was for the text typed there. */
+  gone: boolean;
+};
+
 /* The row that is open by itself. */
 export type OpenedEntry =
-  | { kind: "item"; key: string; entry: ItemEntry }
-  | { kind: "step"; key: string; entry: ViewEntry };
+  OpenedItem | { kind: "step"; key: string; entry: ViewEntry };
 
 export type ListsSnapshot = {
   sid: string;
@@ -181,6 +190,7 @@ export function readLists(
   /* Its rows are of no items, so a change of one is no change of it. */
   const initiative = view && readView(session, view, []);
   const parts = readParts(session);
+  const row = OpenedStore.opened.value;
   const next = {
     sid: session.id,
     place,
@@ -191,19 +201,44 @@ export function readLists(
     search: readSearch(session),
     query: SelectionStore.query.value,
     confirmArchive: SelectionStore.confirmArchive.value === session.id,
-    opened: readOpened(session, place, initiative, OpenedStore.opened.value),
+    opened:
+      readOpened(session, place, initiative, row) ??
+      (place === "items" && row && before?.opened?.key === row.key
+        ? withoutItem(before.opened)
+        : null),
   };
   return before ? withUnchanged(before, next) : next;
 }
 
-/* `lists` with `row` as the open one, and all else as it is. */
+/* `lists` with `row` as the open one, and all else as it is. `last` is how it was open before, for
+   an item that the board may have no more. */
 export function withOpened(
   lists: ListsSnapshot,
   session: ListedSession,
-  row: OpenedRow | null,
+  row: OpenedRow,
+  last: OpenedEntry | null = null,
 ): ListsSnapshot {
-  const opened = readOpened(session, lists.place, lists.initiative, row);
+  const opened =
+    readOpened(session, lists.place, lists.initiative, row) ??
+    (lists.place === "items" && last?.key === row.key
+      ? withoutItem(last)
+      : null);
   return { ...lists, opened: unchangedOpened(lists.opened, opened) };
+}
+
+/* What stays open of an item that the board has no more: with nothing typed in its field, nothing. */
+function withoutItem(last: OpenedEntry): OpenedItem | null {
+  if (last.kind !== "item" || !isStored(last.entry)) return null;
+  const typed = (RowStore.drafts.value[last.key] ?? "").trim();
+  if (!typed || !hasAnswerField(last.entry)) return null;
+  return { ...last, gone: true };
+}
+
+/* The mark of the item's own row, wherever the user is; null without the item. */
+export function markOf(of: ItemRef): string | null {
+  const session = sessionOf(of.sid);
+  const item = itemsShown(of.sid).find(({ id }) => id === of.id);
+  return session && item ? readEntry(session, item).mark : null;
 }
 
 /* A search that does not find the row leaves it open. */
@@ -224,9 +259,9 @@ function readOpened(
   const hasKey = ({ id }: { id: string }) =>
     SessionFollow.itemKey(session.id, id) === key;
   const item = itemsShown(session.id).find(hasKey);
-  if (item) return { kind, key, entry: readEntry(session, item) };
+  if (item) return { kind, key, entry: readEntry(session, item), gone: false };
   const entry = mirroredEntries(session).find((other) => other.key === key);
-  return entry ? { kind, key, entry } : null;
+  return entry ? { kind, key, entry, gone: false } : null;
 }
 
 /* ---------- what stays the same ---------- */
@@ -262,7 +297,9 @@ function unchangedOpened(
 ): OpenedEntry | null {
   if (!before || !next || before.key !== next.key) return next;
   if (before.kind === "item" && next.kind === "item")
-    return sameItemRow(before.entry, next.entry) ? before : next;
+    return before.gone === next.gone && sameItemRow(before.entry, next.entry)
+      ? before
+      : next;
   if (before.kind === "step" && next.kind === "step")
     return sameViewRow(before.entry, next.entry) ? before : next;
   return next;
@@ -795,6 +832,14 @@ export function withTakenBack(
   });
   if (!stale.length) return null;
   return stale.reduce((drawn, of) => withItemAnew(drawn, session, of), lists);
+}
+
+/* The row of an item among the page's own groups. */
+export function itemEntryOf(
+  lists: ListsSnapshot,
+  key: string,
+): ItemEntry | undefined {
+  return lists.parts.flatMap(itemRowsOf).find((entry) => entry.key === key);
 }
 
 function itemRowsOf(part: ItemsPart): ItemEntry[] {
