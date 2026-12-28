@@ -60,6 +60,10 @@ export function controlBox(): {
   return { view: view.current, live: live.current, input: input.current };
 }
 
+export function controlHasFocus(): boolean {
+  return !!view.current?.contains(document.activeElement);
+}
+
 /* A key the page presses itself says nothing about where the user is. */
 function countAsUse(event: Event): void {
   if (event.isTrusted) TerminalStore.terminal.value?.size.used();

@@ -8,15 +8,18 @@ const button = createRef<HTMLButtonElement>();
 /* The button that opens the board's settings. It stands in one place at a time, which the parts
    around it choose. */
 export function SettingsButton({
+  iconOnly = false,
   onPress,
 }: {
+  /** The button stands among others that show a drawing alone, and has their size. */
+  iconOnly?: boolean;
   onPress: (button: HTMLElement) => void;
 }) {
   return (
     <button
       ref={button}
       type="button"
-      class="btn quiet small"
+      class={iconOnly ? "btn quiet icon-only" : "btn quiet small"}
       id="settings-open"
       aria-label="Board settings"
       aria-haspopup="dialog"

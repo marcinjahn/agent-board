@@ -10,6 +10,7 @@ afterEach(() => {
   vi.doUnmock("../../src/control-opening.ts");
   vi.doUnmock("../../src/cursor.ts");
   vi.doUnmock("../../src/components/open-on-phone.tsx");
+  vi.doUnmock("../../src/layout.ts");
 });
 
 /* The module on a page that has read its board, with sessions `a`, `b` and `c`, of which `b` is
@@ -49,6 +50,12 @@ async function loaded({ taken = [] as string[] } = {}) {
     showStartForm: doing("form"),
     isInStartForm: (element: Element | null) => element?.inside === "form",
     barHasFocus: () => false,
+  }));
+  vi.doMock("../../src/layout.ts", () => ({
+    closeSessions: (closed: boolean) =>
+      void log.push("sessions " + (closed ? "closed" : "opened")),
+    closeControlView: (closed: boolean) =>
+      void log.push("control " + (closed ? "closed" : "opened")),
   }));
   vi.doMock("../../src/pane-scroll.ts", () => ({
     scrollPaneByKey: ({ key, ctrlKey, metaKey }: KeyboardEvent) => {
@@ -236,10 +243,46 @@ test("n opens the start form, also from the sessions list, and ? the shortcuts w
   assert.deepStrictEqual(press("n"), ["form", "prevented"]);
 });
 
+test("[ and ] close and open the sessions and the Control view where the panes stand side by side", async () => {
+  const { press, Layout } = await loaded();
+  Layout.arrangement.value = "desk";
+  for (const closed of [false, true]) {
+    Layout.shown.value = {
+      overview: true,
+      control: !closed,
+      controlRail: closed,
+      sessionsRail: closed,
+    };
+    const done = closed ? "opened" : "closed";
+    assert.deepStrictEqual(press("["), [
+      "offered [",
+      "sessions " + done,
+      "prevented",
+    ]);
+    assert.deepStrictEqual(press("]"), [
+      "offered ]",
+      "control " + done,
+      "prevented",
+    ]);
+  }
+  Layout.shown.value = {
+    overview: true,
+    control: false,
+    controlRail: false,
+    sessionsRail: false,
+  };
+  assert.deepStrictEqual(press("]"), ["offered ]"]);
+  Layout.arrangement.value = "phone";
+  assert.deepStrictEqual(press("["), ["offered ["]);
+  Layout.arrangement.value = "desk";
+  assert.deepStrictEqual(press("[", { inside: "#control" }), []);
+});
+
 test("a field keeps the characters typed in it", async () => {
-  const { press, fields } = await loaded();
+  const { press, fields, Layout } = await loaded();
+  Layout.arrangement.value = "desk";
   for (const target of fields)
-    for (const key of ["1", "3", "n", "?"])
+    for (const key of ["1", "3", "n", "?", "[", "]"])
       assert.deepStrictEqual(press(key, { target }), ["offered " + key]);
 });
 

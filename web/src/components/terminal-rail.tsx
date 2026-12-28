@@ -2,41 +2,25 @@
 
 import { createRef } from "preact";
 
-import type { ShownState } from "../rules/session-state.ts";
-import { currentSession, sessionShown } from "../sessions.ts";
-import { Count, Icon, StateMark } from "./marks.tsx";
-
-export type RailSnapshot = Pick<
-  ShownState,
-  "state" | "shape" | "tone" | "label" | "count" | "toRead"
->;
-
-/* The rail of the session on screen. */
-export function readRail(): RailSnapshot | null {
-  const session = currentSession();
-  if (!session) return null;
-  const { state, shape, tone, label, count, toRead } = sessionShown(session);
-  return { state, shape, tone, label, count, toRead };
-}
+import { CONTROL_MARKS } from "../control-view.ts";
+import { markClass } from "../marks.ts";
+import { Icon } from "./marks.tsx";
 
 const openButton = createRef<HTMLButtonElement>();
 
-/* `state` is null while the Control view is not closed. */
 export function TerminalRail({
-  state,
+  closed,
   onOpen,
 }: {
-  state: RailSnapshot | null;
+  closed: boolean;
   onOpen: () => void;
 }) {
-  /* The shape of a state that is the count itself, which then says that state too. */
-  const counted = state?.shape === "count";
   return (
     <section
       class="terminal-rail"
       id="terminal-rail"
       aria-label="Control view, closed"
-      hidden={!state}
+      hidden={!closed}
     >
       <button
         ref={openButton}
@@ -49,15 +33,26 @@ export function TerminalRail({
       >
         <Icon name="terminal-open" />
       </button>
-      <span class="rail-state" id="rail-state">
-        {state && !counted && <StateMark shown={state} />}
-        {state && state.count > 0 && <Count counted={state} alone />}
+      {/* A closed Control view has no connection. */}
+      <span
+        class={markClass(CONTROL_MARKS.none)}
+        id="rail-mark"
+        role="img"
+        aria-label="Not connected"
+        title="Not connected"
+      >
+        <Icon name={CONTROL_MARKS.none.shape} />
       </span>
-      <span class="rail-label">Terminal closed</span>
     </section>
   );
 }
 
 export function focusRailButton(): void {
   openButton.current?.focus({ preventScroll: true });
+}
+
+export function terminalRailHasFocus(): boolean {
+  return (
+    openButton.current !== null && openButton.current === document.activeElement
+  );
 }

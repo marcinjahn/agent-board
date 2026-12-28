@@ -3,9 +3,14 @@
 import { render } from "preact";
 
 import { focusTerminalClose } from "./components/control-bar.tsx";
+import { controlHasFocus } from "./components/control-view.tsx";
 import type { ControlSnapshot } from "./components/control-view.tsx";
 import type { OverviewSnapshot } from "./components/overview.tsx";
-import { Page, observeStartBar } from "./components/page.tsx";
+import {
+  Page,
+  observeStartBar,
+  sessionsColumnHasFocus,
+} from "./components/page.tsx";
 import type { PageProps } from "./components/page.tsx";
 import * as PhoneBar from "./components/phone-bar.tsx";
 import { placesBarHasFocus } from "./components/places-bar.tsx";
@@ -13,6 +18,10 @@ import { readRowValues } from "./components/row-values.ts";
 import type { MenuSnapshot } from "./components/session-menu.tsx";
 import * as SessionsList from "./components/sessions-list.tsx";
 import type { MoreBelow } from "./components/sessions-list.tsx";
+import {
+  focusSessionsClose,
+  focusSessionsOpen,
+} from "./components/sessions-rail.tsx";
 import {
   focusSettingsButton,
   settingsButtonHasFocus,
@@ -22,13 +31,17 @@ import {
   startButtonHasFocus,
 } from "./components/start-button.tsx";
 import { focusStartForm, isInStartForm } from "./components/start-form.tsx";
-import { readRail } from "./components/terminal-rail.tsx";
+import {
+  focusRailButton,
+  terminalRailHasFocus,
+} from "./components/terminal-rail.tsx";
 import { rescaleTerminalSoon } from "./control-view.ts";
 import { focusIfSeen } from "./focus.ts";
 import { barStands, writeArrangement, writeBarHeight } from "./frame.ts";
 import {
   chooseParts,
   closeControlView,
+  closeSessions,
   handleValues,
   leaveControlView,
 } from "./layout.ts";
@@ -44,6 +57,7 @@ import type {
   ShownViews,
 } from "./rules/page-layout.ts";
 import type { Overlay } from "./rules/page-history.ts";
+import { sessionsRail } from "./rules/sessions-rail.ts";
 import { takeOver } from "./rules/unchanged.ts";
 import { placesOnScreen } from "./session-places.ts";
 import type { PlacesOnScreen } from "./session-places.ts";
@@ -119,6 +133,8 @@ let drawn: PageProps = {
   onShortcutsFromSettings: openShortcutsFromSettings,
   onOpenSettings: openSettings,
   onOpenTerminal: openTerminal,
+  onOpenSessions: openSessions,
+  onCloseSessions: closeSessionsPane,
   onStartButton: pressStartButton,
   onCloseStartForm: closeStartForm,
   onStart: startSession,
@@ -144,14 +160,17 @@ export function drawPage(chosen: {
   writeArrangement(chosen.arrangement, chosen.shown);
   /* Another arrangement has the session's menu in another form and place. */
   if (chosen.arrangement !== drawn.snapshot?.arrangement) closeSessionMenu();
+  const sessions = SessionsList.readSessions(chosen.arrangement);
   draw({
     snapshot: {
       ...chosen,
       ready: BoardStore.phase.value === "ready",
-      sessions: SessionsList.readSessions(chosen.arrangement),
+      sessions,
       besideTerminal: hasBesideTerminal(),
       listInSight: listInSight(),
-      rail: chosen.shown.controlRail ? readRail() : null,
+      sessionsRail: chosen.shown.sessionsRail
+        ? sessionsRail(sessions.tabs)
+        : null,
       places: readPlaces(),
     },
   });
@@ -308,6 +327,36 @@ export function closeSessionMenu(): void {
 function openTerminal(): void {
   closeControlView(false);
   focusTerminalClose();
+}
+
+/* ---------- the panes that close ---------- */
+
+/* The focus is moved by hand, because iOS gives a tapped button none that could be followed. */
+function openSessions(): void {
+  closeSessions(false);
+  focusSessionsClose();
+}
+
+function closeSessionsPane(): void {
+  closeSessions(true);
+  focusSessionsOpen();
+}
+
+/* To be called before a redraw; what it returns, after. A pane that closes or opens with the focus
+   in it takes the focused element off the page, so the focus goes to the button that brings the
+   pane back, or closes it again. */
+export function rememberPaneFocus(): () => void {
+  const before = drawn.snapshot?.shown;
+  const inSessions = sessionsColumnHasFocus();
+  const inControl = controlHasFocus() || terminalRailHasFocus();
+  return () => {
+    const now = drawn.snapshot?.shown;
+    if (!before || !now) return;
+    if (inSessions && now.sessionsRail !== before.sessionsRail)
+      (now.sessionsRail ? focusSessionsOpen : focusSessionsClose)();
+    if (inControl && now.controlRail !== before.controlRail)
+      (now.controlRail ? focusRailButton : focusTerminalClose)();
+  };
 }
 
 /* ---------- the board's settings ---------- */
@@ -485,9 +534,11 @@ export function barHasFocus(): boolean {
   );
 }
 
+/* Whether the sessions pane, as a list or as a rail, or a button that starts a session or opens the
+   settings has the focus. */
 export function sessionListHasFocus(): boolean {
   return (
-    SessionsList.listHasFocus() ||
+    sessionsColumnHasFocus() ||
     startButtonHasFocus() ||
     settingsButtonHasFocus()
   );

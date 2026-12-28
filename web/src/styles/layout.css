@@ -75,9 +75,14 @@
     flex: none;
   }
 
+  /* The rail holds its head and its foot in place and scrolls what is between them. */
   .wrap[data-rails~="sessions"] .sessions {
-    visibility: hidden;
     overflow: hidden;
+  }
+
+  .wrap[data-arrangement="desk"] .sessions > .sessions-rail {
+    flex: 1 1 0;
+    min-height: 0;
   }
 
   /* The head of the list at its side, the list, which takes what is left and scrolls, and the
@@ -126,7 +131,7 @@
     bottom: 0;
   }
 
-  .wrap[data-arrangement="desk"] .board-warnings {
+  .wrap[data-arrangement="desk"] .sessions > .board-warnings {
     margin-top: auto;
     padding: var(--space-3);
     box-shadow: 0 -1px 0 var(--line-strong);

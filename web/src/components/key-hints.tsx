@@ -39,6 +39,8 @@ export function KeyHints({
       <KeyHint keys={["enter"]} label="open link" />
       {besideTerminal && <KeyHint keys={["i"]} label="type in the terminal" />}
       <KeyHint keys={["n"]} label="start a session" />
+      {list && <KeyHint keys={["["]} label="close or open the sessions" />}
+      {list && <KeyHint keys={["]"]} label="close or open the Control view" />}
       {list && <KeyHint keys={["?"]} label="keyboard shortcuts" />}
     </p>
   );

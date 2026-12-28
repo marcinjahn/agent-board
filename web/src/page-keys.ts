@@ -4,6 +4,7 @@
 import { closePhonePanel } from "./components/open-on-phone.tsx";
 import { focusBesideTerminal } from "./control-opening.ts";
 import { takeOverviewKey } from "./cursor.ts";
+import { closeControlView, closeSessions } from "./layout.ts";
 import { openSession } from "./open-session.ts";
 import {
   closeSessionMenu,
@@ -87,7 +88,18 @@ function takePageKey(event: KeyboardEvent): boolean {
   if (event.key === "n") take(event, showStartForm);
   else if (event.key === "?" && LayoutStore.arrangement.value !== "phone")
     take(event, openShortcuts);
-  else return takePlaceKey(event);
+  else return takePaneKey(event) || takePlaceKey(event);
+  return true;
+}
+
+/* The keys that close and open the two panes at the sides of the Overview. */
+function takePaneKey(event: KeyboardEvent): boolean {
+  if (LayoutStore.arrangement.value !== "desk") return false;
+  const { control, controlRail, sessionsRail } = LayoutStore.shown.value;
+  if (event.key === "[") take(event, () => closeSessions(!sessionsRail));
+  else if (event.key === "]" && (control || controlRail))
+    take(event, () => closeControlView(!controlRail));
+  else return false;
   return true;
 }
 

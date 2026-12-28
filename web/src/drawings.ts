@@ -47,6 +47,8 @@ const DRAWINGS = {
   folder: ["M2 4h4l1.5 1.5H14V12.5H2z"],
   "terminal-open": ["M1.5 2.5h13v11h-13z", "M9.5 2.5v11M7 6L4.5 8 7 10"],
   "terminal-close": ["M1.5 2.5h13v11h-13z", ["M9 2.5h5.5v11H9z", "solid"]],
+  "sessions-open": ["M1.5 2.5h13v11h-13z", "M6.5 2.5v11M9 6l2.5 2L9 10"],
+  "sessions-close": ["M1.5 2.5h13v11h-13z", ["M1.5 2.5H7v11H1.5z", "solid"]],
   ring: ["M2.5 8a5.5 5.5 0 1 0 11 0a5.5 5.5 0 1 0-11 0z"],
   image: [
     "M2 3h12v10H2z",

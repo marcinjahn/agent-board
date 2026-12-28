@@ -1,0 +1,51 @@
+import assert from "node:assert";
+import { test } from "vitest";
+
+import {
+  openSessionsName,
+  sessionsRail,
+} from "../../src/rules/sessions-rail.ts";
+import type { ListedRow } from "../../src/rules/sessions-rail.ts";
+
+function row(id: string, group: ListedRow["group"]): ListedRow {
+  return {
+    id,
+    group,
+    title: "Session " + id,
+    mark: { drawing: "ring", tone: "idle" },
+    words: "State of " + id,
+    stateAfter: "",
+    current: false,
+  };
+}
+
+test("the rail lists the sessions that have not ended, in the list's order, and counts those that wait", () => {
+  const rail = sessionsRail([
+    row("a", "waiting"),
+    row("b", "waiting"),
+    row("c", "working"),
+    row("d", "ended"),
+  ]);
+  assert.deepStrictEqual(
+    rail.sessions.map((session) => session.id),
+    ["a", "b", "c"],
+  );
+  assert.strictEqual(rail.waiting, 2);
+});
+
+test("a session of the rail says its state with what follows the state on its row", () => {
+  const rail = sessionsRail([
+    { ...row("a", "working"), words: "Working", stateAfter: "2 reports" },
+    { ...row("b", "working"), words: "Working" },
+  ]);
+  assert.deepStrictEqual(
+    rail.sessions.map((session) => session.state),
+    ["Working · 2 reports", "Working"],
+  );
+});
+
+test("the button that opens the sessions says how many wait, if any do", () => {
+  assert.strictEqual(openSessionsName(0), "Open the sessions");
+  assert.strictEqual(openSessionsName(1), "Open the sessions, 1 waiting");
+  assert.strictEqual(openSessionsName(3), "Open the sessions, 3 waiting");
+});

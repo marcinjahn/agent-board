@@ -2,26 +2,77 @@
    this device's push subscription could not be renewed. The component draws itself again whenever a
    store it reads changes. */
 
+import { useState } from "preact/hooks";
+
+import { foldedLine } from "../rules/board-warnings.ts";
 import * as PushRules from "../rules/push-rules.ts";
 import * as AddressStore from "../stores/addresses.ts";
 import type { AddressReading } from "../stores/addresses.ts";
 import * as NotificationStore from "../stores/notifications.ts";
 import { NoticeBox } from "./marks.tsx";
 
+type Said = {
+  reading: AddressReading | null;
+  warnings: string[];
+  /** The line of a push subscription that could not be renewed, or null. */
+  failure: string | null;
+  onOpenSettings: (opener: HTMLElement) => void;
+};
+
 export function BoardWarnings({
+  folded = false,
   onOpenSettings,
 }: {
+  /** The notices wait behind one line, which unfolds them. */
+  folded?: boolean;
   onOpenSettings: (opener: HTMLElement) => void;
 }) {
   const reading = AddressStore.addressReading.value;
-  const warnings = reading ? warningsOf(reading) : [];
   const failure = failureAtOpening();
+  const said: Said = {
+    reading,
+    warnings: reading ? warningsOf(reading) : [],
+    failure: failure === null ? null : PushRules.failureLine(failure),
+    onOpenSettings,
+  };
+  if (folded) return <FoldedWarnings {...said} />;
   return (
     <div
       class="board-warnings"
       id="board-warnings"
-      hidden={!warnings.length && failure === null}
+      hidden={!said.warnings.length && said.failure === null}
     >
+      <Notices {...said} />
+    </div>
+  );
+}
+
+function FoldedWarnings(said: Said) {
+  const [open, setOpen] = useState(false);
+  const line = foldedLine(
+    said.failure === null ? said.warnings : [...said.warnings, said.failure],
+  );
+  return (
+    <div class="board-warnings folded" id="board-warnings" hidden={!line}>
+      {line && (
+        <button
+          type="button"
+          class="btn quiet warnings-line"
+          aria-expanded={open ? "true" : "false"}
+          onClick={() => setOpen(!open)}
+        >
+          <span class="warnings-first">{line.first}</span>
+          {line.more && <span class="warnings-more">{line.more}</span>}
+        </button>
+      )}
+      {line && open && <Notices {...said} />}
+    </div>
+  );
+}
+
+function Notices({ reading, warnings, failure, onOpenSettings }: Said) {
+  return (
+    <>
       {warnings.map((warning) => (
         <NoticeBox key={reading?.text + warning} tone="warn">
           {warning}
@@ -41,10 +92,10 @@ export function BoardWarnings({
             </button>
           }
         >
-          {PushRules.failureLine(failure)}
+          {failure}
         </NoticeBox>
       )}
-    </div>
+    </>
   );
 }
 

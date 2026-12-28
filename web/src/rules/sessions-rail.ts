@@ -1,0 +1,44 @@
+/* The rule of what the rail of the closed sessions pane lists and says. */
+
+import { SEPARATOR } from "../marks.ts";
+import type { SessionRow } from "./session-groups.ts";
+
+/* What the rail takes of a row of the sessions list. */
+export type ListedRow = Pick<
+  SessionRow,
+  "group" | "mark" | "words" | "stateAfter"
+> & { id: string; title: string; current: boolean };
+
+export type RailSession = Pick<
+  ListedRow,
+  "id" | "title" | "mark" | "current"
+> & {
+  /** Without the age, which the rail does not keep up to date. */
+  state: string;
+};
+
+export type SessionsRailSnapshot = {
+  waiting: number;
+  sessions: RailSession[];
+};
+
+/* `rows` are in the order of the list, which the rail keeps. */
+export function sessionsRail(rows: readonly ListedRow[]): SessionsRailSnapshot {
+  return {
+    waiting: rows.filter((row) => row.group === "waiting").length,
+    sessions: rows
+      .filter((row) => row.group !== "ended")
+      .map(({ id, title, mark, current, words, stateAfter }) => ({
+        id,
+        title,
+        mark,
+        current,
+        state: [words, stateAfter].filter(Boolean).join(SEPARATOR),
+      })),
+  };
+}
+
+export function openSessionsName(waiting: number): string {
+  const name = "Open the sessions";
+  return waiting > 0 ? name + ", " + waiting + " waiting" : name;
+}

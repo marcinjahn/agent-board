@@ -5,6 +5,7 @@ import type {
   DividerValues,
   ShownViews,
 } from "../rules/page-layout.ts";
+import type { SessionsRailSnapshot } from "../rules/sessions-rail.ts";
 import type { PlacesOnScreen } from "../session-places.ts";
 import type { StartRequest } from "../start-form.ts";
 import type { HandleId } from "../stores/layout.ts";
@@ -30,12 +31,12 @@ import {
 import type { MenuSnapshot } from "./session-menu.tsx";
 import { SessionsList } from "./sessions-list.tsx";
 import type { MoreBelow, SessionsSnapshot } from "./sessions-list.tsx";
+import { SessionsCloseButton, SessionsRail } from "./sessions-rail.tsx";
 import { SettingsButton } from "./settings-button.tsx";
 import { Sheet } from "./sheet.tsx";
 import { StartButton } from "./start-button.tsx";
 import { StartForm } from "./start-form.tsx";
 import { TerminalRail } from "./terminal-rail.tsx";
-import type { RailSnapshot } from "./terminal-rail.tsx";
 
 const SETTINGS_WIDTH = 480;
 const SHORTCUTS_WIDTH = 480;
@@ -51,8 +52,8 @@ export type PageSnapshot = {
   besideTerminal: boolean;
   /** The sessions list is the page on screen, with no session beside it. */
   listInSight: boolean;
-  /** Null while the Control view is not closed. */
-  rail: RailSnapshot | null;
+  /** Null while the sessions are not a rail. */
+  sessionsRail: SessionsRailSnapshot | null;
   /** Null without a session on screen. */
   places: PlacesOnScreen | null;
 };
@@ -92,6 +93,8 @@ export type PageProps = {
   onShortcutsFromSettings: () => void;
   onOpenSettings: (opener: HTMLElement) => void;
   onOpenTerminal: () => void;
+  onOpenSessions: () => void;
+  onCloseSessions: () => void;
   onStartButton: () => void;
   onCloseStartForm: () => void;
   onStart: (request: StartRequest) => void;
@@ -194,6 +197,11 @@ function usableShortcuts({
 const startBar = createRef<HTMLDivElement>();
 const pane = createRef<HTMLDivElement>();
 const scroller = createRef<HTMLDivElement>();
+const column = createRef<HTMLDivElement>();
+
+export function sessionsColumnHasFocus(): boolean {
+  return !!column.current?.contains(document.activeElement);
+}
 
 /* What scrolls below the bar of a phone; side by side it has no box. */
 export function pagePane(): HTMLElement {
@@ -212,8 +220,8 @@ export function observeStartBar(observer: ResizeObserver): void {
 }
 
 /* On a phone the list is a page of its own, and the frame around it holds the buttons that start a
-   session and open the settings; side by side it is a pane with the two at its head. The settings can
-   be opened also while the board cannot be read. */
+   session and open the settings; side by side it is a pane with the two at its head, or, closed, a
+   rail with them at its foot. The settings can be opened also while the board cannot be read. */
 function SessionsColumn({
   snapshot,
   startFormShown,
@@ -223,13 +231,21 @@ function SessionsColumn({
   onListResize,
   onStartButton,
   onOpenSettings,
+  onOpenSessions,
+  onCloseSessions,
 }: PageProps) {
   const paged = snapshot?.arrangement === "phone";
+  const rail = snapshot?.sessionsRail;
   return (
-    <div class="sessions" id="sessions">
-      <div ref={startBar} class="start-bar" id="start-bar" hidden={paged}>
+    <div ref={column} class="sessions" id="sessions">
+      <div
+        ref={startBar}
+        class="start-bar"
+        id="start-bar"
+        hidden={paged || !!rail}
+      >
         <h2 class="sessions-title">Sessions</h2>
-        {!paged && (
+        {!paged && !rail && (
           <div class="start-bar-buttons">
             <StartButton
               hidden={!snapshot?.ready}
@@ -237,17 +253,29 @@ function SessionsColumn({
               onPress={onStartButton}
             />
             <SettingsButton onPress={onOpenSettings} />
+            <SessionsCloseButton onPress={onCloseSessions} />
           </div>
         )}
       </div>
-      <SessionsList
-        sessions={snapshot && snapshot.sessions}
-        moreBelow={moreBelow}
-        timeLabels={timeLabels}
-        onScroll={onListScroll}
-        onResize={onListResize}
-      />
-      {(!paged || snapshot?.listInSight) && (
+      {rail ? (
+        <SessionsRail
+          rail={rail}
+          ready={!!snapshot?.ready}
+          startFormShown={startFormShown}
+          onOpen={onOpenSessions}
+          onStartButton={onStartButton}
+          onOpenSettings={onOpenSettings}
+        />
+      ) : (
+        <SessionsList
+          sessions={snapshot && snapshot.sessions}
+          moreBelow={moreBelow}
+          timeLabels={timeLabels}
+          onScroll={onListScroll}
+          onResize={onListResize}
+        />
+      )}
+      {!rail && (!paged || snapshot?.listInSight) && (
         <BoardWarnings onOpenSettings={onOpenSettings} />
       )}
     </div>
@@ -269,12 +297,16 @@ function Workspace({
   onOpenTerminal,
   onCloseStartForm,
   onStart,
+  onOpenSettings,
 }: PageProps) {
   const inHeader = snapshot && snapshot.arrangement !== "phone";
   const endReason = menu?.end?.reason ?? "";
   return (
     <div class="workspace">
       <div ref={scroller} class="main-scroll" id="main-scroll">
+        {snapshot?.sessionsRail && (
+          <BoardWarnings folded onOpenSettings={onOpenSettings} />
+        )}
         <StartForm onClose={onCloseStartForm} onSubmit={onStart} />
         <Note text={note} />
         {!compact && <EndNote reason={endReason} />}
@@ -302,7 +334,10 @@ function Workspace({
         values={handleValues.divider}
       />
       <ControlView {...control} endReason={compact ? endReason : ""} />
-      <TerminalRail state={snapshot && snapshot.rail} onOpen={onOpenTerminal} />
+      <TerminalRail
+        closed={!!snapshot?.shown.controlRail}
+        onOpen={onOpenTerminal}
+      />
     </div>
   );
 }

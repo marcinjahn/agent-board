@@ -70,12 +70,13 @@ const GROUNDS = [
       "mark-warn",
       "mark-bad",
     ],
-    marks: ["edge"],
+    marks: ROW_MARKS,
   },
   {
     token: "page-hover",
     rule: ".view-head:hover",
     text: ["ink", "ink-2", "section-ink-quiet"],
+    marks: ROW_MARKS,
   },
   {
     token: "bg",

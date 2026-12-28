@@ -256,6 +256,11 @@ function MoreBelowLine({ overflows, below }: MoreBelow) {
 
 /* ---------- what is measured and scrolled ---------- */
 
+/* The list is not in the page while the sessions pane is closed to a rail. */
+function inPage(): boolean {
+  return nav.current !== null;
+}
+
 function elements() {
   if (!nav.current || !list.current || !line.current)
     throw new Error("the list of sessions is not on the page");
@@ -281,6 +286,7 @@ function listOverflows(): boolean {
 export function showRowsBelow(
   drawLine: (change: Partial<MoreBelow>) => void,
 ): void {
+  if (!inPage()) return;
   const { nav, list, line } = elements();
   const overflows = listOverflows();
   drawLine({ overflows });
@@ -307,14 +313,14 @@ function listScroller(): HTMLElement {
 
 /* For a list that is off the page, how far it was scrolled when it left. */
 export function listScroll(): number {
-  return elements().nav.hidden
+  return !inPage() || elements().nav.hidden
     ? DrawingStore.listTop.value
     : listScroller().scrollTop;
 }
 
 export function scrollListTo(top: number): void {
   DrawingStore.listTop.value = top;
-  if (elements().nav.hidden) return;
+  if (!inPage() || elements().nav.hidden) return;
   const scroller = listScroller();
   /* Even a scroll to the same place would end one that a finger set going. */
   if (scroller.scrollTop !== top) scroller.scrollTop = top;
@@ -323,6 +329,7 @@ export function scrollListTo(top: number): void {
 /* Moves the list itself, never the page, and only when the selected session changed: the
    board re-renders on every refresh and must not pull a list the user is scrolling. */
 export function revealNewCurrentTab(): void {
+  if (!inPage()) return;
   const { nav } = elements();
   if (nav.hidden || DrawingStore.listSid.value === SelectionStore.sid.value)
     return;
@@ -339,13 +346,10 @@ export function revealNewCurrentTab(): void {
 
 /* Focuses the row of the session `sid`, else the first one, and says whether there is one. */
 export function focusTab(sid: string | null): boolean {
+  if (!inPage()) return false;
   const { list } = elements();
   const rows = [...list.querySelectorAll<HTMLElement>(".tab")];
   const tab = rows.find((row) => row.id === rowId(sid ?? "")) ?? rows[0];
   tab?.focus();
   return tab !== undefined;
-}
-
-export function listHasFocus(): boolean {
-  return elements().nav.contains(document.activeElement);
 }

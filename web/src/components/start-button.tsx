@@ -9,10 +9,13 @@ const button = createRef<HTMLButtonElement>();
    parts around it choose. */
 export function StartButton({
   hidden = false,
+  iconOnly = false,
   expanded,
   onPress,
 }: {
   hidden?: boolean;
+  /** The button has no room for its words, which stay its name. */
+  iconOnly?: boolean;
   expanded: boolean;
   onPress: () => void;
 }) {
@@ -20,15 +23,17 @@ export function StartButton({
     <button
       ref={button}
       type="button"
-      class="btn small"
+      class={iconOnly ? "btn quiet icon-only" : "btn small"}
       id="start-open"
       hidden={hidden}
+      aria-label={iconOnly ? "New session" : undefined}
+      title={iconOnly ? "New session" : undefined}
       aria-expanded={expanded ? "true" : "false"}
       aria-controls="start-panel"
       onClick={onPress}
     >
       <Icon name="plus" />
-      New session
+      {!iconOnly && "New session"}
     </button>
   );
 }

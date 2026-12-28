@@ -31,6 +31,7 @@ import {
   drawTogether,
   listScroll,
   measureBar,
+  rememberPaneFocus,
   sessionListHasFocus,
   settleSessionList,
 } from "./page.tsx";
@@ -86,6 +87,7 @@ function drawAll(): void {
   DrawingStore.renderDeferred.value = false;
   leaveLostPlace();
   const focus = rememberFocus();
+  const followPanes = rememberPaneFocus();
   const session =
     (BoardStore.phase.value === "ready" && currentSession()) || null;
   nameWindow(session && displayedTitle(session));
@@ -120,6 +122,7 @@ function drawAll(): void {
   /* The bar says what the terminal does, which may just have been opened or closed. */
   drawBar();
   restoreFocus(focus);
+  followPanes();
 }
 
 function viewsShown(session: ListedSession | null): ShownViews {
