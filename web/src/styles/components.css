@@ -175,33 +175,8 @@
     white-space: nowrap;
   }
 
-  /* As wide as its end alone, so that the rest never pushes the end off the line. */
-  .grouped-line-more {
-    flex: 1 0 auto;
-    display: flex;
-  }
-
-  .grouped-line-rest {
-    flex: 1 1 0;
-    display: flex;
-    flex-wrap: wrap;
-    align-content: flex-start;
-    width: 0;
-    min-width: 0;
-    max-width: max-content;
-    height: var(--leading-line);
-    overflow: clip;
-    white-space: pre;
-  }
-
-  /* Holds the first line, so that words with too little room wrap below it. */
-  .grouped-line-rest::before {
-    content: "";
-    height: var(--leading-line);
-  }
-
-  .grouped-line-rest > span,
-  .grouped-line-end {
+  .grouped-line-next,
+  .grouped-line-last {
     flex: none;
     white-space: pre;
   }

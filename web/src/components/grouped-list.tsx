@@ -76,10 +76,10 @@ export function ListGroup({
   );
 }
 
-/* A row that is one target. `line` is cut only where it alone does not fit; `lineRest` and
-   `lineEnd` after it stand whole or not at all, `lineRest` going first; each brings its own
-   separator. `strong` is for what waits for the user and `faint` for what is over. `tip` is the
-   tooltip; the other attributes are those of the button. */
+/* A row that is one target. `line` is cut only where it alone does not fit; `lineNext` and
+   `lineLast` follow it in this order, each whole or not at all, the last going first; each brings
+   its own separator. `strong` is for what waits for the user and `faint` for what is over. `tip`
+   is the tooltip; the other attributes are those of the button. */
 export function ListRow({
   class: name,
   mark,
@@ -88,8 +88,8 @@ export function ListRow({
   strong,
   faint,
   line,
-  lineRest,
-  lineEnd,
+  lineNext,
+  lineLast,
   age,
   figure,
   count,
@@ -103,8 +103,8 @@ export function ListRow({
   strong?: boolean;
   faint?: boolean;
   line?: ComponentChildren;
-  lineRest?: ComponentChildren;
-  lineEnd?: ComponentChildren;
+  lineNext?: ComponentChildren;
+  lineLast?: ComponentChildren;
   age?: ComponentChildren;
   figure?: ComponentChildren;
   count?: ComponentChildren;
@@ -135,8 +135,8 @@ export function ListRow({
         <RowText
           name={title}
           line={line}
-          lineRest={lineRest}
-          lineEnd={lineEnd}
+          lineNext={lineNext}
+          lineLast={lineLast}
         />
         {age && <span class="grouped-age">{age}</span>}
         {figure && <span class="grouped-figure">{figure}</span>}
@@ -247,13 +247,13 @@ export function ChoiceRow<Value extends string>({
 function RowText({
   name,
   line,
-  lineRest,
-  lineEnd,
+  lineNext,
+  lineLast,
 }: {
   name: ComponentChildren;
   line?: ComponentChildren;
-  lineRest?: ComponentChildren;
-  lineEnd?: ComponentChildren;
+  lineNext?: ComponentChildren;
+  lineLast?: ComponentChildren;
 }) {
   return (
     <span class="grouped-text">
@@ -261,16 +261,8 @@ function RowText({
       {line && (
         <span class="grouped-line">
           <span class="grouped-line-words">{line}</span>
-          {(lineRest || lineEnd) && (
-            <span class="grouped-line-more">
-              {lineRest && (
-                <span class="grouped-line-rest">
-                  <span>{lineRest}</span>
-                </span>
-              )}
-              {lineEnd && <span class="grouped-line-end">{lineEnd}</span>}
-            </span>
-          )}
+          {lineNext && <span class="grouped-line-next">{lineNext}</span>}
+          {lineLast && <span class="grouped-line-last">{lineLast}</span>}
         </span>
       )}
     </span>

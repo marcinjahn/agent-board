@@ -18,9 +18,9 @@ export type SessionRow = {
   mark: RowMark;
   /** The second line, without its time and without `stateAfter`. */
   words: string;
-  /** The state as it follows the words of a count, or empty. */
+  /** The state that ends the second line of a row with a count, or empty. */
   stateAfter: string;
-  /** The time whose age ends the second line, or empty. */
+  /** The time whose age follows `words`, or empty. */
   time: string;
 };
 

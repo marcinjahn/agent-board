@@ -202,8 +202,8 @@ class Row extends Component<RowProps> {
         strong={waiting}
         faint={tab.group === "ended"}
         line={tab.words}
-        lineRest={tab.stateAfter && SEPARATOR + tab.stateAfter}
-        lineEnd={<AgeAfter time={tab.time} />}
+        lineNext={<AgeAfter time={tab.time} />}
+        lineLast={tab.stateAfter && SEPARATOR + tab.stateAfter}
         count={tab.count > 0 && <Count counted={tab} />}
         chevron={tab.leadsOn}
         aria-current={tab.current ? "true" : undefined}
@@ -228,7 +228,7 @@ function AgeAfter({ time }: { time: string }) {
 
 /* The whole second line of a row, which the row may have room for only in part. */
 function secondLine({ words, stateAfter, time }: Tab): string {
-  return [words, stateAfter, ago(time)].filter(Boolean).join(SEPARATOR);
+  return [words, ago(time), stateAfter].filter(Boolean).join(SEPARATOR);
 }
 
 /* The line at the lower edge of the list. */

@@ -2,7 +2,7 @@ import type { Locator, Page } from "@playwright/test";
 
 import { backToList, openPlace } from "./navigation";
 import { holdSaves, listsScroller, poll, rowOf, scrollRowTo } from "./overview";
-import { placeInLine, rectangleOf, scrollOf } from "./support/geometry";
+import { placesInLine, rectangleOf, scrollOf } from "./support/geometry";
 import { expect, test } from "./support/test";
 import { useWideFont } from "./support/wide-font";
 
@@ -280,7 +280,7 @@ test("reports to read count with what waits, and a read one is a finished item w
     await expect(listed.locator(".grouped-line-words")).toHaveText(
       `${needing}${read && `, ${read}`}`,
     );
-    await expect(listed.locator(".grouped-line-rest")).toHaveText(
+    await expect(listed.locator(".grouped-line-last")).toHaveText(
       "· Claude is working",
     );
     await expect(head.locator(".needs-band .count")).toHaveText(String(count));
@@ -458,7 +458,7 @@ test("a count with reports to read among it is shown whole, in a wide font too",
     const [title, line, time, count] = [
       ".grouped-title",
       ".grouped-line",
-      ".grouped-line-end",
+      ".grouped-line-next",
       ".count",
     ].map((part) => tab.locator(part));
     /* The row's words are cut where they are too long; the number and the time never are. */
@@ -467,8 +467,12 @@ test("a count with reports to read among it is shown whole, in a wide font too",
     await expect(time).toHaveText("· 12 min ago");
     await expect(count).toHaveText("13");
     for (const part of [title, line, count]) await expectWithin(part, tab);
-    const timePlace = await placeInLine(time, line);
+    const [wordsPlace, timePlace] = await placesInLine(line, [words, time]);
+    expect(wordsPlace).toBe("on the line");
     const said = await scrollOf(words);
+    /* The list at its narrowest has no room for the words alone. */
+    if (project.name !== "phone")
+      expect(said.width).toBeGreaterThan(said.visibleWidth);
     if (said.width > said.visibleWidth) expect(timePlace).toBe("dropped");
     expect((await rectangleOf(line)).top).toBeGreaterThanOrEqual(
       (await rectangleOf(title)).bottom - 1,

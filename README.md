@@ -1509,9 +1509,9 @@ line, in place of the counts and the state, and its header shows a triangle:
 Only the first also shows on an ended session. A failed ending is a trouble, not a state, so the
 header never hides the state for it. The name and tooltip of a state mark and of the trouble sign say
 its label. The mark of a row has no name, as the row's words say what it shows, and the tooltip of a
-row is its title. The tooltip of a count says the [words](#the-count-of-a-session) of the table
-there, and its name is "1 needs you" or "N need you", "N to read" with reports alone, or "C in all:
-N need you, M to read" with both. A count that stands alone for a waiting session, with no words
+row is its title and [the second line](#the-sessions-list). The tooltip of a count says the
+[words](#the-count-of-a-session) of the table there, and its name is "1 needs you" or "N need you",
+"N to read" with reports alone, or "C in all: N need you, M to read" with both. A count that stands alone for a waiting session, with no words
 beside it, has the state in front: "Waiting for you, N need you".
 
 "Blocked in the terminal" ends when the dialog is seen to be over:
@@ -1932,12 +1932,13 @@ out.
 | Ended           | The session has ended.                                                                                                                                                           | Faint ring                                                                                        |
 
 A row has its mark, the title in at most two lines, a second line and, when
-there is any, the [count](#the-count-of-a-session). The second line says the trouble if there is one.
-Else it says what the count holds, followed by the state where the session is blocked, stopped on an
-error, working, quiet, starting, ending or finished; without a count it says the state, "Idle" when
-there is none. Where it is known, the time follows, such as "Your turn · 5 min ago". Where the line
-has no room for all of it, the state after a count is left out first, then the time; only what the
-line says first is ever shortened. The row's tooltip has the title and the second line whole.
+there is any, the [count](#the-count-of-a-session). The second line says the trouble if there is one,
+else what the count holds, and without a count the state, "Idle" when there is none. Where it is
+known, the time follows, such as "Your turn · 5 min ago". After a count and its time the state ends
+the line where the session is blocked, stopped on an error, working, quiet, starting, ending or
+finished, such as "1 needs you · 5 min ago · Claude is working". What the line has no room for is
+left out whole from its end, so the state after a count goes first, then the time; only what the line
+says first is ever shortened. The row's tooltip has the title and the second line whole.
 
 "Ended" is folded until you press its label; an ended session on screen keeps its row. The keys for
 the previous and the next session follow the order of the list.

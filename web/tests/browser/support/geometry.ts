@@ -26,6 +26,27 @@ export async function placeInLine(
   return "on the line";
 }
 
+/** The places of the parts of a line that is one line high, given in their order. After a dropped
+ * part every later one is dropped too, and a part on the line begins where the one before it
+ * ends. */
+export async function placesInLine(line: Locator, parts: Locator[]) {
+  const places: Awaited<ReturnType<typeof placeInLine>>[] = [];
+  for (const [index, part] of parts.entries()) {
+    const place = await placeInLine(part, line);
+    if (places.at(-1) === "dropped")
+      expect(place, `part ${index}, after a dropped one`).toBe("dropped");
+    else if (place === "on the line" && index > 0) {
+      const before = await rectangleOf(parts[index - 1]);
+      const gap = (await rectangleOf(part)).left - before.right;
+      expect(Math.abs(gap), `the gap before part ${index}`).toBeLessThanOrEqual(
+        0.5,
+      );
+    }
+    places.push(place);
+  }
+  return places;
+}
+
 /** How far an element is scrolled and how much of it there is; `html` stands for the document. */
 export function scrollOf(locator: Locator) {
   return locator.evaluate((element) => ({

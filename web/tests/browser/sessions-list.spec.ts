@@ -2,7 +2,7 @@ import type { Page } from "@playwright/test";
 
 import { backToList } from "./navigation";
 import { poll } from "./overview";
-import { placeInLine, scrollOf } from "./support/geometry";
+import { placesInLine, scrollOf } from "./support/geometry";
 import { expect, test } from "./support/test";
 
 const STARTING = "opening-hours-1";
@@ -111,7 +111,7 @@ test("each session stands in the group of its state, with its mark and its words
     for (const { sid, tone, words, rest } of rows) {
       const row = group.locator(`[id="tab-${sid}"]`);
       await expect(row.locator(".grouped-line-words")).toHaveText(words);
-      const after = row.locator(".grouped-line-rest");
+      const after = row.locator(".grouped-line-last");
       if (rest) await expect(after).toHaveText(rest);
       else await expect(after).toHaveCount(0);
       await expect(row.locator(".grouped-mark")).toHaveClass(
@@ -173,40 +173,58 @@ test("a row's second line is made of whole parts, and its tooltip has all of it"
       state: "Claude is working",
     },
   ];
+  const partsOf = (sid: string) => {
+    const row = rowOfSession(page, sid);
+    return {
+      row,
+      line: row.locator(".grouped-line"),
+      words: row.locator(".grouped-line-words"),
+      time: row.locator(".grouped-line-next"),
+      after: row.locator(".grouped-line-last"),
+    };
+  };
   for (const { session, said, state } of rows) {
-    const row = rowOfSession(page, session.sid);
-    const line = row.locator(".grouped-line");
-    const words = row.locator(".grouped-line-words");
-    const rest = row.locator(".grouped-line-rest > span");
-    const end = row.locator(".grouped-line-end");
+    const { row, line, words, time, after } = partsOf(session.sid);
 
     await expect(words).toHaveText(said);
     const { width, visibleWidth } = await scrollOf(words);
     expect(width, said).toBeLessThanOrEqual(visibleWidth);
-    expect(await placeInLine(words, line), said).toBe("on the line");
 
-    if (state) {
-      await expect(rest).toHaveText(`· ${state}`);
-      expect(await placeInLine(rest, line), "the state").toBe("dropped");
-    } else await expect(rest).toHaveCount(0);
+    if (state) await expect(after).toHaveText(`· ${state}`);
+    else await expect(after).toHaveCount(0);
+    await expect(time).toHaveText(/^\s*· (just now|\d+ min ago)$/);
 
-    await expect(end).toHaveText(/^\s*· (just now|\d+ min ago)$/);
-    const timePlace = await placeInLine(end, line);
+    const [wordsPlace, timePlace, statePlace] = await placesInLine(
+      line,
+      state ? [words, time, after] : [words, time],
+    );
+    expect(wordsPlace, said).toBe("on the line");
     if (isMobile) expect(timePlace, `the time of ${said}`).toBe("on the line");
+    if (state) expect(statePlace, "the state").toBe("dropped");
 
-    const age = await end.textContent();
-    const afterWords = state ? ` · ${state}${age}` : age;
+    const age = await time.textContent();
+    const stateEnd = state ? ` · ${state}` : "";
     await expect(row).toHaveAttribute(
       "title",
-      `${session.title}\n${said}${afterWords}`,
+      `${session.title}\n${said}${age}${stateEnd}`,
     );
     await expect(row).toHaveAccessibleName(
       new RegExp(
-        [said, state, "(just now|\\d+ min ago)"]
+        [said, "(just now|\\d+ min ago)", state]
           .filter(Boolean)
           .join("\\s*·\\s*"),
       ),
     );
+  }
+
+  if (isMobile) {
+    await page.setViewportSize({ width: 844, height: 390 });
+    const { line, words, time, after } = partsOf(countedBusy.sid);
+    expect(await placesInLine(line, [words, time, after])).toEqual([
+      "on the line",
+      "on the line",
+      "on the line",
+    ]);
   }
 });
 
