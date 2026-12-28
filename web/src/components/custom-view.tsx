@@ -4,7 +4,7 @@ import { Fragment } from "preact";
 import type { VNode } from "preact";
 import { useRef } from "preact/hooks";
 
-import type { CustomView, ViewEntry } from "../decisions-lists.ts";
+import type { CustomView, ViewEntry } from "../overview-lists.ts";
 import { changeFold } from "../folds.ts";
 import { rowId } from "../item-place.ts";
 import type { Item } from "../payloads.ts";

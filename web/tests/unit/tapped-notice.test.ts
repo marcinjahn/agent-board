@@ -17,10 +17,10 @@ function landing(notice: Partial<TappedNotice>, { readerMoved = false } = {}) {
   });
 }
 
-test("an item that waits is gone to in the Decisions view", () => {
+test("an item that waits is gone to in the Overview", () => {
   assert.deepStrictEqual(landing({ item: "one" }), {
     sid: "a",
-    view: "decisions",
+    view: "overview",
     jump: { item: "one" },
   });
 });
@@ -28,14 +28,18 @@ test("an item that waits is gone to in the Decisions view", () => {
 test("an item that is answered, closed, unknown or not found by the search leads to the top of its session", () => {
   assert.deepStrictEqual(landing({ item: "answered" }), {
     sid: "a",
-    view: "decisions",
+    view: "overview",
     jump: { item: null },
   });
 });
 
 test("a notice of no item leads to its session in the view it names", () => {
   assert.deepStrictEqual(landing({}), { sid: "a", view: null, jump: null });
-  assert.deepStrictEqual(landing({ view: "control" }), { sid: "a", view: "control", jump: null });
+  assert.deepStrictEqual(landing({ view: "control" }), {
+    sid: "a",
+    view: "control",
+    jump: null,
+  });
 });
 
 test("a session without a terminal opens in the view remembered for it", () => {
@@ -49,7 +53,7 @@ test("a session without a terminal opens in the view remembered for it", () => {
 test("a session that goes on under another id is followed, and the item found there", () => {
   assert.deepStrictEqual(landing({ sid: "old", item: "two" }), {
     sid: "b",
-    view: "decisions",
+    view: "overview",
     jump: { item: "two" },
   });
 });
@@ -61,7 +65,7 @@ test("a session that is gone leads nowhere", () => {
 test("a reader who has moved on is not scrolled", () => {
   assert.deepStrictEqual(landing({ item: "one" }, { readerMoved: true }), {
     sid: "a",
-    view: "decisions",
+    view: "overview",
     jump: null,
   });
 });

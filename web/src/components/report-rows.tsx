@@ -4,7 +4,7 @@
 import { useLayoutEffect, useRef } from "preact/hooks";
 
 import { closeDecision, leaveReply, openReply } from "../board-changes.ts";
-import type { StoredEntry } from "../decisions-lists.ts";
+import type { StoredEntry } from "../overview-lists.ts";
 import { showWholeReport } from "../folds.ts";
 import type { ItemRef } from "../item-place.ts";
 import type { Item } from "../payloads.ts";

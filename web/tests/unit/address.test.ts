@@ -18,16 +18,22 @@ function at(hash: string) {
 
 describe("what the address names", () => {
   test.each([
-    ["", { sid: "", view: "decisions", item: null }],
-    ["#s%201", { sid: "s 1", view: "decisions", item: null }],
+    ["", { sid: "", view: "overview", item: null }],
+    ["#s%201", { sid: "s 1", view: "overview", item: null }],
     ["#s%2F1/control", { sid: "s/1", view: "control", item: null }],
-    ["#s%201/item/loan%2Fperiod%20%C5%BC", { sid: "s 1", view: "decisions", item: "loan/period ż" }],
-    ["#s/item/control", { sid: "s", view: "decisions", item: "control" }],
-    ["#s/item/", { sid: "s", view: "decisions", item: null }],
-    ["#s/item", { sid: "s", view: "decisions", item: null }],
-    ["#s/item/%E0%A4", { sid: "s", view: "decisions", item: null }],
-    ["#s/other", { sid: "s", view: "decisions", item: null }],
-    ["#starting:made%20up", { sid: "starting:made up", view: "control", item: null }],
+    [
+      "#s%201/item/loan%2Fperiod%20%C5%BC",
+      { sid: "s 1", view: "overview", item: "loan/period ż" },
+    ],
+    ["#s/item/control", { sid: "s", view: "overview", item: "control" }],
+    ["#s/item/", { sid: "s", view: "overview", item: null }],
+    ["#s/item", { sid: "s", view: "overview", item: null }],
+    ["#s/item/%E0%A4", { sid: "s", view: "overview", item: null }],
+    ["#s/other", { sid: "s", view: "overview", item: null }],
+    [
+      "#starting:made%20up",
+      { sid: "starting:made up", view: "control", item: null },
+    ],
   ])("%s", (hash, target) => {
     at(hash);
     assert.deepStrictEqual(hashTarget(), target);
@@ -36,7 +42,11 @@ describe("what the address names", () => {
 
 test("an item is taken out of the address, which keeps the session", () => {
   const location = at("#s%201/item/one");
-  assert.deepStrictEqual(takeAddressedItem(), { sid: "s 1", view: "decisions", item: "one" });
+  assert.deepStrictEqual(takeAddressedItem(), {
+    sid: "s 1",
+    view: "overview",
+    item: "one",
+  });
   assert.strictEqual(location.hash, "#s%201");
   assert.strictEqual(takeAddressedItem(), null);
 });

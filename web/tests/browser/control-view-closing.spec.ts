@@ -4,7 +4,7 @@ import {
   scrollRowTo,
   shelves,
   storedValue,
-} from "./decisions-view";
+} from "./overview";
 import { rectangleOf } from "./support/geometry";
 import { expect, test } from "./support/test";
 
@@ -29,7 +29,7 @@ test.describe("at the desk", () => {
 
     await page.locator("#terminal-close").click();
 
-    await expect(wrap).toHaveAttribute("data-view", "decisions");
+    await expect(wrap).toHaveAttribute("data-view", "overview");
     await expect(control).toBeHidden();
     await expect(page.locator("#divider")).toBeHidden();
     await expect(rail).toBeVisible();
@@ -121,8 +121,8 @@ test("on a phone the lists are where they were left after a look at the Control 
   await expect(page.locator(".wrap")).toHaveAttribute("data-view", "control");
   await expect(read).toBeHidden();
 
-  await views.getByRole("button", { name: "Decisions" }).click();
-  await expect(page.locator(".wrap")).toHaveAttribute("data-view", "decisions");
+  await views.getByRole("button", { name: "Overview" }).click();
+  await expect(page.locator(".wrap")).toHaveAttribute("data-view", "overview");
   await expect
     .poll(async () => Math.abs((await rectangleOf(read)).top - top))
     .toBeLessThanOrEqual(1);

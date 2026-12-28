@@ -20,7 +20,7 @@ export type StartingShown = {
 
 export const sid = signal<string | null>(null);
 
-export const view = signal<View>("decisions");
+export const view = signal<View>("overview");
 
 export const items = signal<Item[]>([]);
 

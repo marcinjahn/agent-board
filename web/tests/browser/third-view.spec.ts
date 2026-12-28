@@ -8,7 +8,7 @@ import {
   ThrowawayRun,
 } from "../../../scripts/lib/throwaway-board.mjs";
 import { BoardReplies, changeSession } from "./board-replies";
-import { scrollRowTo } from "./decisions-view";
+import { scrollRowTo } from "./overview";
 import { rectangleOf, scrollOf } from "./support/geometry";
 import { expect, test as base } from "./support/test";
 

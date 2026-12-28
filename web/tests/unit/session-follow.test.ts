@@ -51,7 +51,7 @@ test("exports the limits", () => {
   assert.strictEqual(WAIT_POLLS, 2);
 });
 
-for (const view of ["control", "decisions"]) {
+for (const view of ["control", "overview"]) {
   test(`a session that is gone and moved is followed, keeping the ${view} view`, () => {
     assert.deepStrictEqual(
       decide(
@@ -101,11 +101,11 @@ test("a kept session with its terminal on screen is followed", () => {
   );
 });
 
-test("a kept session with only the Decisions view shown stays", () => {
+test("a kept session with only the Overview shown stays", () => {
   assert.deepStrictEqual(
     decide(
       input({
-        view: "decisions",
+        view: "overview",
         sessions: [session("A", KEPT), session("B", LIVE)],
         moved: { A: "B" },
         terminalShown: false,
@@ -238,18 +238,14 @@ test("a session the server said ended is not held", () => {
 
 test("a session without a terminal connection is not held", () => {
   assert.deepStrictEqual(
-    decide(
-      input({ sessions: [session("A", ENDING)], connectionOpen: false }),
-    ),
+    decide(input({ sessions: [session("A", ENDING)], connectionOpen: false })),
     { action: "stay" },
   );
 });
 
 test("a session whose terminal is not shown is not held", () => {
   assert.deepStrictEqual(
-    decide(
-      input({ sessions: [session("A", ENDING)], terminalShown: false }),
-    ),
+    decide(input({ sessions: [session("A", ENDING)], terminalShown: false })),
     { action: "stay" },
   );
 });
@@ -390,7 +386,12 @@ function focused(
   overrides?: Partial<HadFocus>,
 ) {
   return focusAfter(
-    { id: "chk-first", row: "it-first", item: itemKey("A", "first"), ...overrides },
+    {
+      id: "chk-first",
+      row: "it-first",
+      item: itemKey("A", "first"),
+      ...overrides,
+    },
     (id) => elements[id] || null,
   );
 }

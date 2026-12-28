@@ -2,7 +2,7 @@
    while it would take something from under the user's hands. */
 
 import { dropCopyAdvice } from "./board-changes.ts";
-import type { DecisionsSnapshot } from "./components/decisions-view.tsx";
+import type { OverviewSnapshot } from "./components/overview.tsx";
 import { readPageState } from "./components/page-states.tsx";
 import { readHeader } from "./components/session-header.tsx";
 import { rowElement } from "./components/tracked-row.ts";
@@ -15,17 +15,17 @@ import {
   showControl,
   showImageButton,
 } from "./control-view.ts";
-import { isInDecisions, markCursor } from "./cursor.ts";
-import { readLists, withItemAnew, withTakenBack } from "./decisions-lists.ts";
+import { isInOverview, markCursor } from "./cursor.ts";
 import { drawEndControl } from "./end-session.ts";
 import { keyOf, refOf, rowKeyOf, rowOf } from "./item-place.ts";
 import type { ItemRef } from "./item-place.ts";
+import { readLists, withItemAnew, withTakenBack } from "./overview-lists.ts";
 import {
   barHasFocus,
-  changeDecisions,
+  changeOverview,
   drawBar,
   drawBarTitle,
-  drawDecisions,
+  drawOverview,
   drawPage,
   drawParts,
   drawTogether,
@@ -53,7 +53,7 @@ import { askForDetails } from "./view-details.ts";
 
 /* Draws the page again now. The list of sessions keeps its scroll, which is put back once the page
    is complete, and moves only to show the row of a newly selected session. `keep` says what of the
-   Decisions view keeps its place, see keepPlace(). */
+   Overview keeps its place, see keepPlace(). */
 export function redraw({ keep }: { keep: Keep } = { keep: true }): void {
   const top = listScroll();
   settleAfter(() => {
@@ -65,7 +65,7 @@ export function redraw({ keep }: { keep: Keep } = { keep: true }): void {
 
 /* Draws the page again, at once or as soon as nothing holds a redraw back. */
 export function requestRedraw(): void {
-  if (document.hidden || typingInDecisions() || DrawingStore.pressed.value) {
+  if (document.hidden || typingInOverview() || DrawingStore.pressed.value) {
     DrawingStore.renderDeferred.value = true;
     if (!DrawingStore.pressed.value) drawTakenBack();
     return;
@@ -90,11 +90,11 @@ function drawAll(): void {
   const { layoutChanged, settleEndControl } = drawTogether(() => {
     drawPage({ arrangement: LayoutStore.arrangement.value, shown });
     applyControlParts(drawParts());
-    const decisions = readDecisions(session, shown);
-    DrawingStore.lists.value = decisions.lists;
-    DrawingStore.hiddenLists.value = decisions.hiddenLists;
-    drawDecisions(decisions);
-    const layoutChanged = drawSideBySide(shown.decisions && shown.control);
+    const overview = readOverview(session, shown);
+    DrawingStore.lists.value = overview.lists;
+    DrawingStore.hiddenLists.value = overview.hiddenLists;
+    drawOverview(overview);
+    const layoutChanged = drawSideBySide(shown.overview && shown.control);
     drawControlOf(controlled);
     showImageButton(controlled);
     const settleEndControl = drawEndControl(controlled);
@@ -120,7 +120,7 @@ function drawAll(): void {
 
 function viewsShown(session: ListedSession | null): ShownViews {
   if (!session || "unreadable" in session)
-    return { decisions: true, control: false, rail: false, switcher: false };
+    return { overview: true, control: false, rail: false, switcher: false };
   return PageLayout.views({
     wide: LayoutStore.arrangement.value === "desk",
     state: controlState(session),
@@ -131,19 +131,19 @@ function viewsShown(session: ListedSession | null): ShownViews {
 }
 
 /* The parts around the terminal are to be chosen before, since they say what form the header has. */
-function readDecisions(
+function readOverview(
   session: ListedSession | null,
   shown: ShownViews,
-): DecisionsSnapshot {
+): OverviewSnapshot {
   const header = readHeader(session, shown);
   const readable = session && !session.unreadable ? session : null;
-  const listed = shown.decisions ? readable : null;
+  const listed = shown.overview ? readable : null;
   const before = DrawingStore.lists.value;
   const hidden = DrawingStore.hiddenLists.value;
   const last = before ?? hidden;
   return {
     /* The Control view alone keeps the header. */
-    hidden: !shown.decisions && !header.content,
+    hidden: !shown.overview && !header.content,
     header,
     state: listed ? null : readPageState(session),
     lists: listed && readLists(listed, before, hidden),
@@ -155,9 +155,9 @@ function readDecisions(
 
 /* The button of an answer's form counts: a redraw between the press and the click could take the
    form away with what was typed in it. */
-function typingInDecisions(): boolean {
+function typingInOverview(): boolean {
   const focused = document.activeElement;
-  if (!focused || !isInDecisions(focused)) return false;
+  if (!focused || !isInOverview(focused)) return false;
   return (
     focused instanceof HTMLTextAreaElement ||
     (focused instanceof HTMLInputElement && focused.type === "text") ||
@@ -170,7 +170,7 @@ function typingInDecisions(): boolean {
    of the same row is no hold: what was typed there stays in the drafts. */
 export function redrawItem(of: ItemRef): void {
   const elsewhere = !rowElement(rowKeyOf(of))?.contains(document.activeElement);
-  if (!DrawingStore.pressed.value && !(typingInDecisions() && elsewhere)) {
+  if (!DrawingStore.pressed.value && !(typingInOverview() && elsewhere)) {
     redraw();
     return;
   }
@@ -186,7 +186,7 @@ export function redrawItem(of: ItemRef): void {
     const anew = withItemAnew(lists, session, of);
     DrawingStore.lists.value = anew;
     drawTogether(() => {
-      changeDecisions({ header: readHeader(session, shown), lists: anew });
+      changeOverview({ header: readHeader(session, shown), lists: anew });
       drawPage({ arrangement: LayoutStore.arrangement.value, shown });
       drawBarTitle();
     });
@@ -210,7 +210,7 @@ function drawTakenBack(): void {
   keepPlace(() => {
     const focus = rememberFocus();
     DrawingStore.lists.value = lists;
-    changeDecisions({ lists });
+    changeOverview({ lists });
     restoreFocus(focus);
   });
 }
@@ -265,7 +265,7 @@ function rememberFocus(): Focus | null {
   const element = document.activeElement;
   if (
     !element ||
-    !(isInDecisions(element) || barHasFocus() || sessionListHasFocus())
+    !(isInOverview(element) || barHasFocus() || sessionListHasFocus())
   )
     return null;
   const row = rowOf(element);
@@ -283,7 +283,7 @@ function leaveLists(): void {
   const focused = document.activeElement;
   if (
     focused instanceof HTMLElement &&
-    isInDecisions(focused) &&
+    isInOverview(focused) &&
     focused.closest("[hidden]")
   )
     focused.blur();

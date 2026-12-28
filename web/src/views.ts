@@ -1,4 +1,4 @@
-/* The page's rules for custom views, the named blocks of a session's Decisions view that only some
+/* The page's rules for custom views, the named blocks of a session's Overview that only some
    sessions have: which view modules there are, which of them a session draws and what they add to
    its title, the rows of a view in its frame, the mark of a row, and which parts of a view are
    unfolded and what of that is remembered.
@@ -70,8 +70,7 @@ export type Unmarked<Row extends ViewRow> = Omit<Row, "rowMark"> & {
 export type NoteTone = "warn" | "bad";
 
 export type Note =
-  | string
-  | { text: string; tone?: NoteTone | null; since?: string | null };
+  string | { text: string; tone?: NoteTone | null; since?: string | null };
 
 export type ShownNote = {
   text: string;
@@ -174,17 +173,19 @@ var ALL_OPEN: Folds = {
 var modules: ViewModule[] = [];
 
 function register(view: ViewModule): void {
-  (Object.keys(REQUIRED) as (keyof typeof REQUIRED)[]).forEach(function (member) {
-    if (typeof view[member] !== REQUIRED[member] || !view[member])
-      throw new Error(
-        "a view module needs the " +
-          REQUIRED[member] +
-          " '" +
-          member +
-          "'" +
-          (member === "name" ? "" : ", which '" + view.name + "' lacks"),
-      );
-  });
+  (Object.keys(REQUIRED) as (keyof typeof REQUIRED)[]).forEach(
+    function (member) {
+      if (typeof view[member] !== REQUIRED[member] || !view[member])
+        throw new Error(
+          "a view module needs the " +
+            REQUIRED[member] +
+            " '" +
+            member +
+            "'" +
+            (member === "name" ? "" : ", which '" + view.name + "' lacks"),
+        );
+    },
+  );
   if (named(modules, view.name))
     throw new Error("two view modules are named '" + view.name + "'");
   modules.push(view);
@@ -200,7 +201,7 @@ function named(views: ViewModule[], name: string): ViewModule | undefined {
   });
 }
 
-/* The modules among `views` that the session's Decisions view draws, in the order the session
+/* The modules among `views` that the session's Overview draws, in the order the session
    names them. A name without a module is one of a newer server. */
 function compose(
   session: NamesViews | null | undefined,
@@ -271,9 +272,7 @@ function framed<Summary, Detail, Row extends ViewRow>(
   var summary = view.summary(shown.session);
   if (summary === null) return null;
   var scope = view.foldScope ? view.foldScope(summary) : shown.session.id;
-  var unfolded = searching
-    ? ALL_OPEN
-    : folds(chosenFolds(shown.memory, scope));
+  var unfolded = searching ? ALL_OPEN : folds(chosenFolds(shown.memory, scope));
   var defaultOpen = !view.startsFolded;
   var open = unfolded.open(FRAME_KEYS.head, defaultOpen);
   var model = view.model(summary, shown.detail, unfolded);

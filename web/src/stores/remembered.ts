@@ -25,7 +25,7 @@ export const folds = signal<Record<string, FoldMemory>>(Object.create(null));
 /* The sessions list's width, or null for its default. */
 export const storedSessionsWidth = signal<number | null>(null);
 
-/* The Decisions half's share of the two halves' width, or null for its default. */
+/* The Overview half's share of the two halves' width, or null for its default. */
 export const storedSplit = signal<number | null>(null);
 
 /* A browser may refuse storage altogether; that reads as nothing stored. */
@@ -47,19 +47,24 @@ export function storeValue(key: string, value: string | null): void {
 /* Ahead of everything that reads a stored value. */
 carryOver(storedValue, storeValue);
 
-/* Maps a sid to "control"; a session without an entry opens in the Decisions view. A starting
+/* Maps a sid to "control"; a session without an entry opens in the Overview. A starting
    session has only the Control view and gets no entry. */
 export function rememberedViews(): Record<string, unknown> {
   try {
     const views = JSON.parse(String(storedValue(VIEWS_KEY)));
-    return views && typeof views === "object" && !Array.isArray(views) ? views : {};
+    return views && typeof views === "object" && !Array.isArray(views)
+      ? views
+      : {};
   } catch (e) {
     return {};
   }
 }
 
 export function storeViews(views: Record<string, unknown>): void {
-  storeValue(VIEWS_KEY, Object.keys(views).length ? JSON.stringify(views) : null);
+  storeValue(
+    VIEWS_KEY,
+    Object.keys(views).length ? JSON.stringify(views) : null,
+  );
 }
 
 /* Key of a notice -> when a tab entered it, shared by every tab of the origin. */

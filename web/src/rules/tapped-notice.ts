@@ -4,7 +4,11 @@ import type { View } from "./page-layout.ts";
 import * as SessionFollow from "./session-follow.ts";
 
 /* What a notification says it is about. */
-export type TappedNotice = { sid: string; view: View | null; item: string | null };
+export type TappedNotice = {
+  sid: string;
+  view: View | null;
+  item: string | null;
+};
 
 export type Landing = {
   sid: string;
@@ -40,7 +44,10 @@ export function landingOf({
     : SessionFollow.target(notice.sid, sessions, moved);
   if (sid === null) return null;
   const { item } = notice;
-  if (item === null) return { sid, view: hasControl(sid) ? notice.view : null, jump: null };
-  const jump = readerMoved ? null : { item: waiting(sid).includes(item) ? item : null };
-  return { sid, view: "decisions", jump };
+  if (item === null)
+    return { sid, view: hasControl(sid) ? notice.view : null, jump: null };
+  const jump = readerMoved
+    ? null
+    : { item: waiting(sid).includes(item) ? item : null };
+  return { sid, view: "overview", jump };
 }

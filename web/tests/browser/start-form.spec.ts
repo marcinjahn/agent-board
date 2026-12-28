@@ -1,13 +1,7 @@
 import type { Page } from "@playwright/test";
 
 import { runUntil } from "./control-view";
-import {
-  listsScroller,
-  poll,
-  rowOf,
-  scrollRowTo,
-  shelves,
-} from "./decisions-view";
+import { listsScroller, poll, rowOf, scrollRowTo, shelves } from "./overview";
 import { rectangleOf, scrollOf } from "./support/geometry";
 import { expect, test } from "./support/test";
 
@@ -38,7 +32,10 @@ async function scriptStarts(page: Page) {
       json: {
         path: HOME,
         parent: "/home",
-        directories: Array.from({ length: 60 }, (_, index) => `branch-${index}`),
+        directories: Array.from(
+          { length: 60 },
+          (_, index) => `branch-${index}`,
+        ),
       },
     }),
   );
@@ -90,7 +87,10 @@ test("the start form lies over the page, which keeps its place while the form sc
     );
   } else {
     const bar = await rectangleOf(page.locator("#phone-bar"));
-    expect(over.top, "the form begins under the bar").toBeCloseTo(bar.bottom, 0);
+    expect(over.top, "the form begins under the bar").toBeCloseTo(
+      bar.bottom,
+      0,
+    );
     expect(over.left).toBe(0);
   }
 
@@ -107,7 +107,9 @@ test("the start form lies over the page, which keeps its place while the form sc
   await expect.poll(wheeled, "the form scrolls").toBeGreaterThan(from);
   await page.mouse.wheel(0, 20000);
   await page.mouse.wheel(0, 20000);
-  await expect(page.getByRole("button", { name: "branch-59" })).toBeInViewport();
+  await expect(
+    page.getByRole("button", { name: "branch-59" }),
+  ).toBeInViewport();
   expect((await scrollOf(scroller)).top, "the page behind").toBe(place);
 
   await page.keyboard.press("Escape");

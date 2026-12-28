@@ -84,8 +84,7 @@ export function terminalFocused(page: Page): Promise<boolean> {
 
 /** Goes to the other view, by the bar of a phone or by the terminal's own buttons at a desk. */
 export async function leaveControl(page: Page, isMobile: boolean) {
-  if (isMobile)
-    await page.locator("#bar-views").getByText("Decisions").click();
+  if (isMobile) await page.locator("#bar-views").getByText("Overview").click();
   else await page.locator("#terminal-close").click();
   await expect(page.locator("#message-box")).toBeHidden();
 }

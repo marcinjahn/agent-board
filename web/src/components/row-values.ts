@@ -1,4 +1,4 @@
-/* What the rows of the Decisions view show that changes between redraws: of all rows as the stores
+/* What the rows of the Overview show that changes between redraws: of all rows as the stores
    have it, and of one row as it is handed to it. */
 
 import type { ReadReport } from "../rules/read-reports.ts";

@@ -1,13 +1,7 @@
 import type { Locator, Page } from "@playwright/test";
 
 import { BoardReplies, changeSession } from "./board-replies";
-import {
-  listsScroller,
-  poll,
-  rowOf,
-  scrollRowTo,
-  shelves,
-} from "./decisions-view";
+import { listsScroller, poll, rowOf, scrollRowTo, shelves } from "./overview";
 import { rectangleOf, scrollOf } from "./support/geometry";
 import { expect, test, type TestSessions } from "./support/test";
 
@@ -222,7 +216,9 @@ async function readPlan(page: Page, sessions: TestSessions, project: string) {
 for (const anchoring of [true, false])
   test(`the row being read stays in place while the notice of a start and the search field come and go, ${
     anchoring ? "with" : "without"
-  } the browser's scroll anchoring`, async ({ page, sessions }, { project }) => {
+  } the browser's scroll anchoring`, async ({ page, sessions }, {
+    project,
+  }) => {
     const { sid, read, open } = await readPlan(page, sessions, project.name);
     await page.clock.install();
     const replies = await BoardReplies.of(page);
@@ -249,7 +245,12 @@ for (const anchoring of [true, false])
       changeSession(reply, sid, {
         needsYou: 1,
         items: [
-          { id: "new-shelf", kind: "action", title: "Clear it", status: "open" },
+          {
+            id: "new-shelf",
+            kind: "action",
+            title: "Clear it",
+            status: "open",
+          },
         ],
       }),
     );

@@ -1,6 +1,6 @@
 import type { Locator, Page } from "@playwright/test";
 
-import { storedValue } from "./decisions-view";
+import { storedValue } from "./overview";
 import { rectangleOf } from "./support/geometry";
 import { expect, test } from "./support/test";
 
@@ -125,7 +125,7 @@ for (const { name, handle: id, column: of, key, stored } of HANDLES) {
   });
 }
 
-test("the divider leaves the Decisions view 400 px and the terminal 80 columns", async ({
+test("the divider leaves the Overview 400 px and the terminal 80 columns", async ({
   page,
   sessions,
   terminal,

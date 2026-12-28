@@ -1,4 +1,4 @@
-import { rowOf, scrollRowTo, shelves } from "./decisions-view";
+import { rowOf, scrollRowTo, shelves } from "./overview";
 import { rectangleOf } from "./support/geometry";
 import { expect, test } from "./support/test";
 
@@ -9,7 +9,7 @@ test.use({
   },
 });
 
-test("the header switches between the Decisions and the Control view, and counts what waits", async ({
+test("the header switches between the Overview and the Control view, and counts what waits", async ({
   page,
   sessions,
   isMobile,
@@ -37,14 +37,14 @@ test("the header switches between the Decisions and the Control view, and counts
   );
 
   const views = page.locator("#session").getByRole("group", { name: "View" });
-  const decisions = views.getByRole("button", { name: /^Decisions/ });
+  const overview = views.getByRole("button", { name: /^Overview/ });
   const control = views.getByRole("button", { name: "Control", exact: true });
   const lists = rowOf(page, "loan-period");
   const message = page.locator("#message-box");
 
-  await expect(decisions).toHaveAttribute("aria-pressed", "true");
+  await expect(overview).toHaveAttribute("aria-pressed", "true");
   await expect(control).toHaveAttribute("aria-pressed", "false");
-  const counted = decisions.getByLabel("3 in all: 2 need you, 1 to read");
+  const counted = overview.getByLabel("3 in all: 2 need you, 1 to read");
   await expect(counted).toHaveText("3");
   await expect(counted).toHaveAttribute("title", "Needs you · 1 to read");
   await expect(lists).toBeVisible();
@@ -52,13 +52,13 @@ test("the header switches between the Decisions and the Control view, and counts
 
   await control.click();
   await expect(control).toHaveAttribute("aria-pressed", "true");
-  await expect(decisions).toHaveAttribute("aria-pressed", "false");
+  await expect(overview).toHaveAttribute("aria-pressed", "false");
   await expect(counted).toHaveText("3");
   await expect(message).toBeVisible();
   await expect(lists).toBeHidden();
 
-  await decisions.click();
-  await expect(decisions).toHaveAttribute("aria-pressed", "true");
+  await overview.click();
+  await expect(overview).toHaveAttribute("aria-pressed", "true");
   await expect(control).toHaveAttribute("aria-pressed", "false");
   await expect(lists).toBeVisible();
   await expect(message).toBeHidden();
@@ -77,7 +77,7 @@ test("the row being read stands where it stood after a visit to the Control view
   const { top } = await rectangleOf(read);
 
   /* The header has scrolled away with its switch, so a desk goes by the address. */
-  const show = async (view: "Decisions" | "Control") => {
+  const show = async (view: "Overview" | "Control") => {
     if (isMobile)
       await page
         .locator("#bar-views")
@@ -102,7 +102,7 @@ test("the row being read stands where it stood after a visit to the Control view
   await expect(read).toBeHidden();
   await expect.poll(focusInLists).toBe(false);
 
-  await show("Decisions");
+  await show("Overview");
   await expect(read).toBeVisible();
   await expect
     .poll(async () => Math.abs((await rectangleOf(read)).top - top), {

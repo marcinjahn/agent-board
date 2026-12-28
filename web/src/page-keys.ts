@@ -2,7 +2,7 @@
    that takes it is the last. */
 
 import { closePhonePanel } from "./components/open-on-phone.tsx";
-import { takeDecisionsKey } from "./cursor.ts";
+import { takeOverviewKey } from "./cursor.ts";
 import { openSession } from "./open-session.ts";
 import {
   closeSessionsPage,
@@ -44,7 +44,7 @@ function offerKey(event: KeyboardEvent): void {
   if (isInStartForm(target)) return;
   if (event.ctrlKey || event.metaKey || event.altKey) return;
   if (BoardStore.phase.value !== "ready") return;
-  if (takeDecisionsKey(event)) return;
+  if (takeOverviewKey(event)) return;
   if (event.key === "h" || event.key === "ArrowLeft")
     take(event, () => stepSession(-1));
   else if (event.key === "l" || event.key === "ArrowRight")

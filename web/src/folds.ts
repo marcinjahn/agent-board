@@ -1,4 +1,4 @@
-/* What the user folds and unfolds in the Decisions view. */
+/* What the user folds and unfolds in the Overview. */
 
 import type { Signal } from "@preact/signals";
 

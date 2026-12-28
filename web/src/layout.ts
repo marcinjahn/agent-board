@@ -14,7 +14,12 @@ import { rememberView } from "./selected-session.ts";
 import { controlLive, currentSession } from "./sessions.ts";
 import * as DrawingStore from "./stores/drawing.ts";
 import * as LayoutStore from "./stores/layout.ts";
-import type { Adjustment, ColumnHandle, HandleId, HandleRules } from "./stores/layout.ts";
+import type {
+  Adjustment,
+  ColumnHandle,
+  HandleId,
+  HandleRules,
+} from "./stores/layout.ts";
 import * as Remembered from "./stores/remembered.ts";
 import * as SelectionStore from "./stores/selection.ts";
 import { sizeTerminalFont } from "./terminal-look.ts";
@@ -50,7 +55,10 @@ export function updateLayout(): void {
     arrangement !== LayoutStore.arrangement.value ||
     finePointer.matches !== LayoutStore.fine.value
   ) {
-    if ((LayoutStore.sideBySide.value || LayoutStore.shown.value.rail) && arrangement !== "desk")
+    if (
+      (LayoutStore.sideBySide.value || LayoutStore.shown.value.rail) &&
+      arrangement !== "desk"
+    )
       goOnInFocusedView();
     LayoutStore.arrangement.value = arrangement;
     LayoutStore.fine.value = finePointer.matches;
@@ -69,7 +77,7 @@ function goOnInFocusedView(): void {
   const view: View = focused?.closest("#control")
     ? "control"
     : LayoutStore.shown.value.rail || focused?.closest("#app")
-      ? "decisions"
+      ? "overview"
       : SelectionStore.view.value;
   const sid = SelectionStore.sid.value;
   if (!sid || view === SelectionStore.view.value) return;
@@ -86,18 +94,20 @@ function goOnIn(sid: string, view: View): void {
 /* The focus stays in what now covers the Control view. */
 export function leaveControlView(): void {
   const focused = document.activeElement;
-  if (focused instanceof HTMLElement && focused.closest("#control")) focused.blur();
+  if (focused instanceof HTMLElement && focused.closest("#control"))
+    focused.blur();
 }
 
 /* Works out which parts surround the terminal, as PageLayout.controlParts() says, and whether the
    Control view is the compact one. It measures nothing. Without a fine pointer the Control view of a
-   live session is the compact one; a Control view holding only a hint has the parts of the Decisions
-   view. */
+   live session is the compact one; a Control view holding only a hint has the parts of the
+   Overview. */
 export function chooseParts(): ControlParts {
   const fine = finePointer.matches;
   const live = controlLive();
-  const { control, decisions } = LayoutStore.shown.value;
-  const view: View = control && !decisions && (fine || live) ? "control" : "decisions";
+  const { control, overview } = LayoutStore.shown.value;
+  const view: View =
+    control && !overview && (fine || live) ? "control" : "overview";
   const compact = !fine && view === "control";
   const parts = PageLayout.controlParts({
     starting: view === "control" && currentSession()?.starting === true,
@@ -162,7 +172,8 @@ function columnHandle<Room>(rules: HandleRules<Room>): ColumnHandle {
     text: (width) => inRoom((room) => rules.text(width, room)),
     clamp: (width) => inRoom((room) => rules.clamp(width, room)),
     storedWidth: (stored) => inRoom((room) => rules.storedWidth(stored, room)),
-    keyAction: (event, width) => inRoom((room) => rules.keyAction(event, width, room)),
+    keyAction: (event, width) =>
+      inRoom((room) => rules.keyAction(event, width, room)),
     values: (width) => inRoom((room) => rules.values(width, room)),
   };
 }
@@ -172,7 +183,8 @@ const SESSIONS_HANDLE = columnHandle({
   stored: Remembered.storedSessionsWidth,
   stands: () => LayoutStore.arrangement.value !== "phone",
   shownWidth: () => LayoutStore.sessionsWidth.value,
-  room: () => PageLayout.sessionsRoom(LayoutStore.measures.value, window.innerWidth),
+  room: () =>
+    PageLayout.sessionsRoom(LayoutStore.measures.value, window.innerWidth),
   read: PageLayout.readSessionsWidth,
   text: PageLayout.sessionsText,
   clamp: PageLayout.sessionsWidth,
@@ -185,12 +197,12 @@ const DIVIDER = columnHandle({
   key: "agent-board.split",
   stored: Remembered.storedSplit,
   stands: () => LayoutStore.sideBySide.value,
-  shownWidth: () => LayoutStore.decisionsWidth.value,
+  shownWidth: () => LayoutStore.overviewWidth.value,
   room: () => PageLayout.halves(LayoutStore.measures.value, window.innerWidth),
   read: PageLayout.readSplit,
   text: PageLayout.splitText,
-  clamp: PageLayout.clampDecisions,
-  storedWidth: PageLayout.decisionsWidth,
+  clamp: PageLayout.clampOverview,
+  storedWidth: PageLayout.overviewWidth,
   keyAction: PageLayout.dividerKey,
   values: (width, halves) =>
     PageLayout.separatorValues(width, halves, terminalColumns()),
@@ -215,27 +227,32 @@ export function adjustmentOf(handle: ColumnHandle): Adjustment | null {
 
 /* ---------- the widths ---------- */
 
-/* Gives the sessions list and the Decisions half their widths. The list comes first: the halves
-   share what it leaves. Beside the rail the first column of the Decisions view keeps the width it
+/* Gives the sessions list and the Overview half their widths. The list comes first: the halves
+   share what it leaves. Beside the rail the first column of the Overview keeps the width it
    has beside the terminal, so closing and opening wraps none of its lines anew. Says whether a
    width changed. */
 export function sizeColumns(): boolean {
   if (!LayoutStore.measures.value) return false;
   const list = handleWidth(SESSIONS_HANDLE);
   if (list === null) return false;
-  LayoutStore.measures.value = { ...LayoutStore.measures.value, sessions: list };
+  LayoutStore.measures.value = {
+    ...LayoutStore.measures.value,
+    sessions: list,
+  };
   const sessions = SESSIONS_HANDLE.stands() ? list : null;
-  const decisions =
-    DIVIDER.stands() || LayoutStore.shown.value.rail ? handleWidth(DIVIDER) : null;
+  const overview =
+    DIVIDER.stands() || LayoutStore.shown.value.rail
+      ? handleWidth(DIVIDER)
+      : null;
   if (
     sessions === LayoutStore.sessionsWidth.value &&
-    decisions === LayoutStore.decisionsWidth.value
+    overview === LayoutStore.overviewWidth.value
   )
     return false;
   LayoutStore.sessionsWidth.value = sessions;
-  LayoutStore.decisionsWidth.value = decisions;
+  LayoutStore.overviewWidth.value = overview;
   /* The lines in the lists wrap differently at another width. */
-  keepPlace(() => writeColumnWidths(sessions, decisions));
+  keepPlace(() => writeColumnWidths(sessions, overview));
   return true;
 }
 

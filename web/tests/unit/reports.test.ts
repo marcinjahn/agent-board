@@ -1,8 +1,8 @@
 import assert from "node:assert";
 import { beforeEach, test } from "vitest";
 
-import { outlineOf, readLists } from "../../src/decisions-lists.ts";
-import type { ListsSnapshot } from "../../src/decisions-lists.ts";
+import { outlineOf, readLists } from "../../src/overview-lists.ts";
+import type { ListsSnapshot } from "../../src/overview-lists.ts";
 import { toReadWords } from "../../src/marks.ts";
 import type { Item } from "../../src/payloads.ts";
 import { answerDelivery, offersClose } from "../../src/rules/item-rules.ts";
@@ -45,13 +45,17 @@ function lists(items: Item[], query = ""): ListsSnapshot {
 }
 
 function unreadIn(shown: ListsSnapshot): string[] {
-  return (shown.reports?.group.rows ?? []).map((row) => ("item" in row ? row.item.id : ""));
+  return (shown.reports?.group.rows ?? []).map((row) =>
+    "item" in row ? row.item.id : "",
+  );
 }
 
 function doneIn(shown: ListsSnapshot): string[] {
   return shown.finished
     .filter(({ key }) => key === "done")
-    .flatMap(({ rows }) => rows.map((row) => ("item" in row ? row.item.id : "")));
+    .flatMap(({ rows }) =>
+      rows.map((row) => ("item" in row ? row.item.id : "")),
+    );
 }
 
 beforeEach(() => {
@@ -75,7 +79,11 @@ test("unread reports stand by their order, then the longest waiting first", () =
 test("a report is unread until it is closed, and then among the finished items", () => {
   const shown = lists([
     report("open"),
-    report("replied", { pending: true, user: { answer: "Thanks" }, typed: "sending" }),
+    report("replied", {
+      pending: true,
+      user: { answer: "Thanks" },
+      typed: "sending",
+    }),
     report("read", { status: "done" }),
     report("dropped", { status: "dropped" }),
   ]);
@@ -103,7 +111,12 @@ test("the outline has the reports after the items that wait and before the finis
       ]),
     ),
   ).map(({ key }) => key);
-  assert.deepStrictEqual(keys, ["s/choice", "reports/head", "s/unread", "s/read"]);
+  assert.deepStrictEqual(keys, [
+    "s/choice",
+    "reports/head",
+    "s/unread",
+    "s/read",
+  ]);
 });
 
 /* ---------- the search ---------- */
@@ -119,7 +132,10 @@ test("a search finds an unread report by title and body, a read one by title onl
 });
 
 test("a search that finds only a report does not say that nothing matches", () => {
-  assert.strictEqual(lists([report("a", { title: "Alpha" })], "alpha").items.empty, null);
+  assert.strictEqual(
+    lists([report("a", { title: "Alpha" })], "alpha").items.empty,
+    null,
+  );
   assert.ok(lists([report("a", { title: "Alpha" })], "gamma").items.empty);
 });
 
@@ -148,7 +164,11 @@ test("a report without a reply says nothing of a delivery", () => {
 
 test("a reply that did not arrive can be sent again, and its report closed", () => {
   for (const typed of ["failed", "unconfirmed"] as const) {
-    const item = report("a", { user: { answer: "Thanks" }, pending: true, typed });
+    const item = report("a", {
+      user: { answer: "Thanks" },
+      pending: true,
+      typed,
+    });
     const delivery = answerDelivery(item, SESSION);
     assert.strictEqual(delivery?.sendAgain, true, typed);
     assert.strictEqual(offersClose(item, delivery), true, typed);
@@ -156,14 +176,22 @@ test("a reply that did not arrive can be sent again, and its report closed", () 
 });
 
 test("a reply on its way offers neither", () => {
-  const item = report("a", { user: { answer: "Thanks" }, pending: true, typed: "sending" });
+  const item = report("a", {
+    user: { answer: "Thanks" },
+    pending: true,
+    typed: "sending",
+  });
   const delivery = answerDelivery(item, SESSION);
   assert.strictEqual(delivery?.sendAgain, false);
   assert.strictEqual(offersClose(item, delivery), false);
 });
 
 test("a closed report offers nothing", () => {
-  const item = report("a", { status: "done", user: { answer: "Thanks" }, typed: "delivered" });
+  const item = report("a", {
+    status: "done",
+    user: { answer: "Thanks" },
+    typed: "delivered",
+  });
   const delivery = answerDelivery(item, SESSION);
   assert.strictEqual(delivery?.sendAgain, false);
   assert.strictEqual(offersClose(item, delivery), false);
@@ -196,5 +224,8 @@ test("a report written again is closed, and its body fetched anew", () => {
   assert.strictEqual(heldReport(again, loaded), null);
   const reopened = turned(again, loaded, true);
   assert.deepStrictEqual([reopened.body, reopened.asked], [null, true]);
-  assert.deepStrictEqual(answered(reopened, opened.version, "The first text"), reopened);
+  assert.deepStrictEqual(
+    answered(reopened, opened.version, "The first text"),
+    reopened,
+  );
 });

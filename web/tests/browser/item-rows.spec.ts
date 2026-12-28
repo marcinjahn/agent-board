@@ -1,7 +1,7 @@
 import type { Page } from "@playwright/test";
 
 import { leaveControl, terminalFocused } from "./control-view";
-import { itemRows, poll, rowOf } from "./decisions-view";
+import { itemRows, poll, rowOf } from "./overview";
 import { expect, test } from "./support/test";
 
 /** Keeps what the page copies inside the page, away from the machine's clipboard. */
@@ -24,39 +24,40 @@ async function standInForClipboard(
     page.evaluate(() => (window as unknown as { copied: string[] }).copied);
 }
 
-test("an item's id is copied, and its control says so for a moment", { tag: "@any-size" }, async ({
-  page,
-  sessions,
-}) => {
-  const copied = await standInForClipboard(page);
-  const { sid } = await sessions.add({
-    items: {
-      "shelf-labels": {
-        kind: "action",
-        title: "Label the shelves",
-        why: "The new labels are printed.",
+test(
+  "an item's id is copied, and its control says so for a moment",
+  { tag: "@any-size" },
+  async ({ page, sessions }) => {
+    const copied = await standInForClipboard(page);
+    const { sid } = await sessions.add({
+      items: {
+        "shelf-labels": {
+          kind: "action",
+          title: "Label the shelves",
+          why: "The new labels are printed.",
+        },
       },
-    },
-  });
-  await page.clock.install();
-  await page.goto(`/#${sid}`);
+    });
+    await page.clock.install();
+    await page.goto(`/#${sid}`);
 
-  const control = rowOf(page, "shelf-labels").getByRole("button", {
-    name: /^(Copy this item's id|Copied$)/,
-  });
-  const idle = "Copy this item's id, to name it to its session";
-  await expect(control).toHaveText("shelf-labels");
-  await expect(control).toHaveAccessibleName(idle);
+    const control = rowOf(page, "shelf-labels").getByRole("button", {
+      name: /^(Copy this item's id|Copied$)/,
+    });
+    const idle = "Copy this item's id, to name it to its session";
+    await expect(control).toHaveText("shelf-labels");
+    await expect(control).toHaveAccessibleName(idle);
 
-  await control.click();
-  await expect(control).toHaveText("Copied");
-  await expect(control).toHaveAccessibleName("Copied");
-  expect(await copied()).toEqual(["shelf-labels"]);
+    await control.click();
+    await expect(control).toHaveText("Copied");
+    await expect(control).toHaveAccessibleName("Copied");
+    expect(await copied()).toEqual(["shelf-labels"]);
 
-  await poll(page);
-  await expect(control).toHaveText("shelf-labels");
-  await expect(control).toHaveAccessibleName(idle);
-});
+    await poll(page);
+    await expect(control).toHaveText("shelf-labels");
+    await expect(control).toHaveAccessibleName(idle);
+  },
+);
 
 test("what a session asks in its terminal leads to the Control view, by its button and by Space", async ({
   page,
@@ -76,7 +77,9 @@ test("what a session asks in its terminal leads to the Control view, by its butt
     callId: "call-1",
   });
   await page.goto(`/#${sid}`);
-  const row = itemRows(page).filter({ hasText: "Bash wants to run: Count the returned books" });
+  const row = itemRows(page).filter({
+    hasText: "Bash wants to run: Count the returned books",
+  });
   const open = row.getByRole("button", { name: "Open Control view" });
   const message = page.locator("#message-box");
 

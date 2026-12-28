@@ -1,4 +1,4 @@
-import { itemRows, rowOf } from "./decisions-view";
+import { itemRows, rowOf } from "./overview";
 import { expect, test } from "./support/test";
 
 const ITEMS = {

@@ -84,7 +84,7 @@ export const fine = signal(false);
 
 /* What render() chose to show. */
 export const shown = signal<ShownViews>({
-  decisions: true,
+  overview: true,
   control: false,
   rail: false,
   switcher: false,
@@ -144,8 +144,8 @@ export const measures = signal<Partial<Measures> | null>(null);
 /* The sessions list's width on screen, null where there is no list. */
 export const sessionsWidth = signal<number | null>(null);
 
-/* The Decisions half's width beside the Control view or its rail, else null. */
-export const decisionsWidth = signal<number | null>(null);
+/* The Overview half's width beside the Control view or its rail, else null. */
+export const overviewWidth = signal<number | null>(null);
 
 /* The change of a handle's width going on, see startAdjustment(). It is changed in place. */
 export const adjustment = signal<Adjustment | null>(null);

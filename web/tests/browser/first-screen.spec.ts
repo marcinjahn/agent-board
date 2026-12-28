@@ -1,7 +1,7 @@
 import type { Locator, Page } from "@playwright/test";
 
 import { BoardReplies, changeSession } from "./board-replies";
-import { rowOf } from "./decisions-view";
+import { rowOf } from "./overview";
 import { rectangleOf } from "./support/geometry";
 import { expect, test } from "./support/test";
 import { useWideFont } from "./support/wide-font";
@@ -43,8 +43,14 @@ test("what is open stands above the initiative, and what is finished below it", 
       "loan-period": DECISION,
       "renewal-pr": pullRequest(41, "Let members renew a loan online"),
       "barcode-supplier": { kind: "waiting", title: "The barcode labels" },
-      "fines-pr": pullRequest(38, "Count the fines per day", { status: "done" }),
-      "fine-table": { kind: "action", title: "Confirm the fines", status: "done" },
+      "fines-pr": pullRequest(38, "Count the fines per day", {
+        status: "done",
+      }),
+      "fine-table": {
+        kind: "action",
+        title: "Confirm the fines",
+        status: "done",
+      },
     },
     initiative: {
       name: "catalogue-migration",
@@ -294,7 +300,9 @@ test("the header is as high with any number of things waiting", async ({
       places[time] = { height, left, top };
     }
     for (const [time, place] of Object.entries(places))
-      expect(place, `the band beside "${time}" in ${font}`).toEqual(places["just now"]);
+      expect(place, `the band beside "${time}" in ${font}`).toEqual(
+        places["just now"],
+      );
   }
 
   if (project.name !== "desk") return;

@@ -1,7 +1,7 @@
 import type { Locator, Page } from "@playwright/test";
 
 import { BoardReplies, changeSession } from "./board-replies";
-import { rowOf } from "./decisions-view";
+import { rowOf } from "./overview";
 import { rectangleOf } from "./support/geometry";
 import { expect, test } from "./support/test";
 

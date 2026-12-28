@@ -1,12 +1,6 @@
 import type { Locator, Page } from "@playwright/test";
 
-import {
-  holdSaves,
-  listsScroller,
-  poll,
-  rowOf,
-  scrollRowTo,
-} from "./decisions-view";
+import { holdSaves, listsScroller, poll, rowOf, scrollRowTo } from "./overview";
 import { rectangleOf, scrollOf } from "./support/geometry";
 import { expect, test } from "./support/test";
 import { useWideFont } from "./support/wide-font";

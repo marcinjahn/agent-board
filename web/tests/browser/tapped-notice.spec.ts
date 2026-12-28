@@ -1,5 +1,5 @@
 import { BoardReplies, changeSession } from "./board-replies";
-import { listsScroller, rowOf, shelves } from "./decisions-view";
+import { listsScroller, rowOf, shelves } from "./overview";
 import { rectangleOf, scrollOf } from "./support/geometry";
 import { expect, test, type TestSessions } from "./support/test";
 import type { BrowserContext, Page } from "@playwright/test";
@@ -9,7 +9,11 @@ const ITEM = "shelf-12";
 /** The session on screen first, and one with more items than fit in the window. */
 async function twoSessions(sessions: TestSessions) {
   const [first, tapped] = await sessions.addAll([
-    { items: { "loan-period": { kind: "decision", title: "How long is a loan?" } } },
+    {
+      items: {
+        "loan-period": { kind: "decision", title: "How long is a loan?" },
+      },
+    },
     { items: shelves() },
   ]);
   return { first: first.sid, tapped: tapped.sid };
@@ -49,7 +53,9 @@ async function tapInWorker(
     async (message) => {
       const { clients } = globalThis as unknown as {
         clients: {
-          matchAll(options: object): Promise<{ postMessage(data: unknown): void }[]>;
+          matchAll(
+            options: object,
+          ): Promise<{ postMessage(data: unknown): void }[]>;
         };
       };
       const windows = await clients.matchAll({
@@ -99,12 +105,9 @@ test("an address with an item, followed in the open page, leads to the item", as
   await page.goto(`/#${first}`);
   await expect(rowOf(page, "loan-period")).toBeVisible();
 
-  await page.evaluate(
-    (address) => {
-      location.hash = address;
-    },
-    addressOf(tapped, ITEM).slice(1),
-  );
+  await page.evaluate((address) => {
+    location.hash = address;
+  }, addressOf(tapped, ITEM).slice(1));
 
   await expectLanded(page, testInfo.project.name);
 });
@@ -150,16 +153,13 @@ test("an item that no longer waits opens its session at the top", async ({
   await page.goto(`/#${first}`);
   await expect(rowOf(page, "loan-period")).toBeVisible();
 
-  await page.evaluate(
-    (address) => {
-      location.hash = address;
-    },
-    addressOf(tapped, ITEM).slice(1),
-  );
+  await page.evaluate((address) => {
+    location.hash = address;
+  }, addressOf(tapped, ITEM).slice(1));
 
   await expect(rowOf(page, "shelf-01")).toBeInViewport();
-  expect(
-    (await scrollOf(listsScroller(page, testInfo.project.name))).top,
-  ).toBe(0);
+  expect((await scrollOf(listsScroller(page, testInfo.project.name))).top).toBe(
+    0,
+  );
   await expect(page.locator("[data-landed]")).toHaveCount(0);
 });

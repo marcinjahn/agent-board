@@ -1,4 +1,4 @@
-import { itemRows } from "./decisions-view";
+import { itemRows } from "./overview";
 import { expect, test } from "./support/test";
 
 test("the page shows a session and its items", async ({

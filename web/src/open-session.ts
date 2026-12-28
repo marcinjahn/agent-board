@@ -11,7 +11,12 @@ import {
 } from "./page.tsx";
 import { redraw } from "./redraw.ts";
 import type { View } from "./rules/page-layout.ts";
-import { followStarting, rememberView, rememberedView, selectSession } from "./selected-session.ts";
+import {
+  followStarting,
+  rememberView,
+  rememberedView,
+  selectSession,
+} from "./selected-session.ts";
 import { STARTING } from "./server.ts";
 import { put } from "./stores/keyed.ts";
 import * as SelectionStore from "./stores/selection.ts";
@@ -57,7 +62,7 @@ export function openStartingSession(started: StartedSession): void {
       closeStartForm();
       /* An ended session of the same name may still be on screen; its terminal is not this one's. */
       if (SelectionStore.sid.value === id) {
-        selectSession(null, "decisions");
+        selectSession(null, "overview");
         redraw();
       }
       put(StartFormStore.startsMade, id, { asked: started.asked });

@@ -3,10 +3,16 @@
 import { useRef } from "preact/hooks";
 
 import { dismissWindowNotice } from "../board-changes.ts";
-import type { WindowNotice } from "../decisions-lists.ts";
+import type { WindowNotice } from "../overview-lists.ts";
 import { useTrackedRow } from "./tracked-row.ts";
 
-export function WindowNoticeLine({ sid, notice }: { sid: string; notice: WindowNotice }) {
+export function WindowNoticeLine({
+  sid,
+  notice,
+}: {
+  sid: string;
+  notice: WindowNotice;
+}) {
   const ref = useRef<HTMLDivElement>(null);
   useTrackedRow(ref, notice.key);
   return (

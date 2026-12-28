@@ -1,8 +1,8 @@
 @layer layout {
-  /* The page's shell. `data-arrangement` on .wrap is "desk", the sessions list, the Decisions view
+  /* The page's shell. `data-arrangement` on .wrap is "desk", the sessions list, the Overview
      and the Control view side by side, each scrolling by itself; "narrow", the list beside one
      view, which the document scrolls; or "phone", one column of everything. `data-view` is the
-     view shown: "both", "decisions" or "control". */
+     view shown: "both", "overview" or "control". */
 
   body::before {
     content: "";
@@ -18,7 +18,7 @@
     --pad-right: max(16px, env(safe-area-inset-right, 0px));
   }
 
-  /* The Decisions view: the header, then everything below it. */
+  /* The Overview: the header, then everything below it. */
   main,
   .main-column {
     display: flex;
@@ -149,7 +149,7 @@
     overscroll-behavior: contain;
   }
 
-  .wrap[data-arrangement="desk"][data-view="decisions"] .main-scroll {
+  .wrap[data-arrangement="desk"][data-view="overview"] .main-scroll {
     flex: 1 1 0;
     min-height: 0;
   }
@@ -203,7 +203,7 @@
     padding: var(--space-2) var(--space-3) 0;
   }
 
-  /* With the Control view closed, a rail takes its place, and the Decisions view the width: its two
+  /* With the Control view closed, a rail takes its place, and the Overview the width: its two
      columns stand side by side where each gets 400 px. The first keeps the width it has beside the
      terminal, as far as the second allows. */
   .wrap[data-rail] > .workspace {

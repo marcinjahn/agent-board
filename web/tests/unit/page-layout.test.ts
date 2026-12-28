@@ -34,8 +34,8 @@ const {
   halves,
   readSplit,
   splitText,
-  decisionsWidth,
-  clampDecisions,
+  overviewWidth,
+  clampOverview,
   dividerKey,
   separatorValues,
   wide,
@@ -164,8 +164,12 @@ test("the width for the side-by-side layout is unknown when the cell has no widt
   assert.strictEqual(sideBySideWidth(without("cellWidth")), null);
 });
 
-test("the width for the side-by-side layout depends neither on the width of the sessions list nor on the default width of the Decisions half", function () {
-  for (const changes of [{ sessions: 184 }, { sessions: 360 }, { column: 900 }]) {
+test("the width for the side-by-side layout depends neither on the width of the sessions list nor on the default width of the Overview half", function () {
+  for (const changes of [
+    { sessions: 184 },
+    { sessions: 360 },
+    { column: 900 },
+  ]) {
     assert.strictEqual(sideBySideWidth(measures(changes)), 1290);
   }
 });
@@ -240,15 +244,12 @@ function narrowestHalves() {
   )!;
 }
 
-test("at the narrowest side-by-side window the Decisions half has 400 pixels and no other width", function () {
+test("at the narrowest side-by-side window the Overview half has 400 pixels and no other width", function () {
   const room = narrowestHalves();
-  assert.deepStrictEqual(
-    [room.min, room.max, room.standard],
-    [400, 400, 400],
-  );
+  assert.deepStrictEqual([room.min, room.max, room.standard], [400, 400, 400]);
 });
 
-test("the default width of the Decisions half is held within its limits", function () {
+test("the default width of the Overview half is held within its limits", function () {
   const standard = (column: number, windowWidth: number) =>
     halves(measures({ scrollbar: 0, column }), windowWidth + LIST)!.standard;
   assert.strictEqual(standard(399, 1400), 400);
@@ -303,37 +304,37 @@ test("anything else stored is no split", function () {
   }
 });
 
-test("without a split the Decisions half has its default width wherever that fits", function () {
+test("without a split the Overview half has its default width wherever that fits", function () {
   for (const windowWidth of [1280, 1400, 1920]) {
     assert.strictEqual(
-      decisionsWidth(null, halves(OVERLAY, windowWidth + LIST)!),
+      overviewWidth(null, halves(OVERLAY, windowWidth + LIST)!),
       560,
       String(windowWidth),
     );
   }
 });
 
-test("a split is the Decisions half's share of the width, held within the limits", function () {
+test("a split is the Overview half's share of the width, held within the limits", function () {
   const room = halves(OVERLAY, 1400 + LIST)!;
-  assert.strictEqual(decisionsWidth(0.5, room), 672);
-  assert.strictEqual(decisionsWidth(0.303, room), 407);
-  assert.strictEqual(decisionsWidth(0.1, room), 400);
-  assert.strictEqual(decisionsWidth(0.9, room), 718);
+  assert.strictEqual(overviewWidth(0.5, room), 672);
+  assert.strictEqual(overviewWidth(0.303, room), 407);
+  assert.strictEqual(overviewWidth(0.1, room), 400);
+  assert.strictEqual(overviewWidth(0.9, room), 718);
 });
 
 test("at the narrowest side-by-side window any split gives 400 pixels", function () {
   const room = narrowestHalves();
   for (let split = 0.01; split < 1; split += 0.01) {
-    assert.strictEqual(decisionsWidth(split, room), 400, String(split));
+    assert.strictEqual(overviewWidth(split, room), 400, String(split));
   }
 });
 
 test("a split gives its width again after a narrower window has held it back", function () {
   const large = halves(OVERLAY, 1920 + LIST)!;
   const split = readSplit(splitText(1000, large));
-  assert.strictEqual(decisionsWidth(split, large), 1000);
-  assert.strictEqual(decisionsWidth(split, halves(OVERLAY, 1280 + LIST)!), 598);
-  assert.strictEqual(decisionsWidth(split, halves(OVERLAY, 1920 + LIST)!), 1000);
+  assert.strictEqual(overviewWidth(split, large), 1000);
+  assert.strictEqual(overviewWidth(split, halves(OVERLAY, 1280 + LIST)!), 598);
+  assert.strictEqual(overviewWidth(split, halves(OVERLAY, 1920 + LIST)!), 1000);
 });
 
 test("a split is stored with four digits", function () {
@@ -346,7 +347,7 @@ test("every width within the limits comes back from its stored split", function 
     const room = halves(OVERLAY, windowWidth + LIST)!;
     for (let width = room.min; width <= room.max; width++) {
       assert.strictEqual(
-        decisionsWidth(readSplit(splitText(width, room)), room),
+        overviewWidth(readSplit(splitText(width, room)), room),
         width,
         windowWidth + " " + width,
       );
@@ -356,10 +357,10 @@ test("every width within the limits comes back from its stored split", function 
 
 test("a width is rounded and held within the limits", function () {
   const room = halves(OVERLAY, 1400 + LIST)!;
-  assert.strictEqual(clampDecisions(500.4, room), 500);
-  assert.strictEqual(clampDecisions(500.5, room), 501);
-  assert.strictEqual(clampDecisions(-20, room), 400);
-  assert.strictEqual(clampDecisions(5000, room), 718);
+  assert.strictEqual(clampOverview(500.4, room), 500);
+  assert.strictEqual(clampOverview(500.5, room), 501);
+  assert.strictEqual(clampOverview(-20, room), 400);
+  assert.strictEqual(clampOverview(5000, room), 718);
 });
 
 function press(key: string, width: number, changes?: Partial<DividerKey>) {
@@ -427,13 +428,13 @@ test("the divider's values are percentages of the width the halves share", funct
     now: 42,
     min: 30,
     max: 53,
-    text: "Decisions 42%, terminal 97 columns",
+    text: "Overview 42%, terminal 97 columns",
   });
   assert.deepStrictEqual(separatorValues(560, room, null), {
     now: 42,
     min: 30,
     max: 53,
-    text: "Decisions 42%",
+    text: "Overview 42%",
   });
 });
 
@@ -450,7 +451,7 @@ const DESK: Measures = {
   sessions: 248,
 };
 
-test("a window of 1440 pixels with a list of 248 and a Decisions half of 520 leaves the terminal 654", function () {
+test("a window of 1440 pixels with a list of 248 and a Overview half of 520 leaves the terminal 654", function () {
   const room = halves(DESK, 1440)!;
   assert.strictEqual(room.standard, 520);
   assert.strictEqual(room.span - room.standard, 654);
@@ -488,11 +489,15 @@ test("anything else stored is no width of the sessions list", function () {
     {},
     248,
   ]) {
-    assert.strictEqual(readSessionsWidth(malformed(text)), null, JSON.stringify(text));
+    assert.strictEqual(
+      readSessionsWidth(malformed(text)),
+      null,
+      JSON.stringify(text),
+    );
   }
 });
 
-test("side by side, the sessions list leaves the Decisions half 400 pixels and the terminal 80 columns", function () {
+test("side by side, the sessions list leaves the Overview half 400 pixels and the terminal 80 columns", function () {
   assert.strictEqual(sideBySideWidth(DESK), 1246);
   const cases = [
     [1246, 184, 184],
@@ -689,22 +694,22 @@ test("a window is not wide when the width needed is unknown", function () {
 
 test("side by side every session is shown in both views whatever view is selected", function () {
   for (const state of ["live", "ended", "unlinked"]) {
-    for (const view of ["decisions", "control"] as const) {
+    for (const view of ["overview", "control"] as const) {
       assert.deepStrictEqual(
         views({ wide: true, state, view, terminalClosed: false }),
-        { decisions: true, control: true, rail: false, switcher: false },
+        { overview: true, control: true, rail: false, switcher: false },
         state + " " + view,
       );
     }
   }
 });
 
-test("side by side a closed Control view leaves the Decisions view and the rail, for every session", function () {
+test("side by side a closed Control view leaves the Overview and the rail, for every session", function () {
   for (const state of ["live", "ended", "unlinked"]) {
-    for (const view of ["decisions", "control"] as const) {
+    for (const view of ["overview", "control"] as const) {
       assert.deepStrictEqual(
         views({ wide: true, state, view, terminalClosed: true }),
-        { decisions: true, control: false, rail: true, switcher: false },
+        { overview: true, control: false, rail: true, switcher: false },
         state + " " + view,
       );
     }
@@ -714,7 +719,7 @@ test("side by side a closed Control view leaves the Decisions view and the rail,
 test("a closed Control view has no effect with one view at a time or on a starting session", function () {
   for (const input of [
     { wide: false, view: "control" },
-    { wide: false, view: "decisions" },
+    { wide: false, view: "overview" },
     { wide: false, starting: true },
     { wide: true, starting: true },
   ] as const) {
@@ -726,10 +731,14 @@ test("a closed Control view has no effect with one view at a time or on a starti
   }
 });
 
-test("only the stored text \"closed\" closes the Control view", function () {
+test('only the stored text "closed" closes the Control view', function () {
   assert.strictEqual(readTerminalClosed("closed"), true);
   for (const text of [null, undefined, "", "open", "Closed", "closed ", true]) {
-    assert.strictEqual(readTerminalClosed(malformed(text)), false, String(text));
+    assert.strictEqual(
+      readTerminalClosed(malformed(text)),
+      false,
+      String(text),
+    );
   }
 });
 
@@ -737,17 +746,17 @@ test("a narrow window shows the Control view with the switch when the Control vi
   for (const state of ["live", "ended", "unlinked"]) {
     assert.deepStrictEqual(
       views({ wide: false, state: state, view: "control" }),
-      { decisions: false, control: true, rail: false, switcher: true },
+      { overview: false, control: true, rail: false, switcher: true },
       state,
     );
   }
 });
 
-test("a narrow window shows the Decisions view with the switch when the Decisions view is selected", function () {
+test("a narrow window shows the Overview with the switch when the Overview is selected", function () {
   for (const state of ["live", "ended", "unlinked"]) {
     assert.deepStrictEqual(
-      views({ wide: false, state: state, view: "decisions" }),
-      { decisions: true, control: false, rail: false, switcher: true },
+      views({ wide: false, state: state, view: "overview" }),
+      { overview: true, control: false, rail: false, switcher: true },
       state,
     );
   }
@@ -755,11 +764,11 @@ test("a narrow window shows the Decisions view with the switch when the Decision
 
 test("a starting session has the Control view alone, with no switcher, at every width", function () {
   for (const wideWindow of [false, true]) {
-    for (const view of ["decisions", "control"] as const) {
+    for (const view of ["overview", "control"] as const) {
       for (const state of ["live", "ended", "unlinked"]) {
         assert.deepStrictEqual(
           views({ wide: wideWindow, state: state, view: view, starting: true }),
-          { decisions: false, control: true, rail: false, switcher: false },
+          { overview: false, control: true, rail: false, switcher: false },
           [wideWindow, view, state].join(" "),
         );
       }
@@ -847,7 +856,7 @@ const FINE_PARTS = {
 };
 
 test("with a fine pointer side by side, the header stays full and the message box shows in either view", function () {
-  for (const view of ["control", "decisions"] as const) {
+  for (const view of ["control", "overview"] as const) {
     for (const open of [false, true]) {
       assert.deepStrictEqual(
         parts({
@@ -879,13 +888,13 @@ test("in a narrow window with a fine pointer the bar stands in both views, and t
   const control = parts({ phone: true, view: "control", terminal: true });
   assert.strictEqual(control.bar, true);
   assert.strictEqual(control.header, "none");
-  const decisions = parts({ phone: true, view: "decisions" });
-  assert.strictEqual(decisions.bar, true);
-  assert.strictEqual(decisions.header, "full");
+  const overview = parts({ phone: true, view: "overview" });
+  assert.strictEqual(overview.bar, true);
+  assert.strictEqual(overview.header, "full");
 });
 
-test("with a fine pointer below the side-by-side width, the Decisions view has the full header and no message box", function () {
-  assert.deepStrictEqual(parts({ view: "decisions" }), {
+test("with a fine pointer below the side-by-side width, the Overview has the full header and no message box", function () {
+  assert.deepStrictEqual(parts({ view: "overview" }), {
     header: "full",
     bar: false,
     frame: true,
@@ -897,7 +906,7 @@ test("with a fine pointer below the side-by-side width, the Decisions view has t
 });
 
 test("with a fine pointer, an open keyboard changes nothing", function () {
-  for (const view of ["control", "decisions"] as const) {
+  for (const view of ["control", "overview"] as const) {
     assert.deepStrictEqual(
       parts({
         view: view,
@@ -910,10 +919,10 @@ test("with a fine pointer, an open keyboard changes nothing", function () {
   }
 });
 
-test("without a fine pointer, the Decisions view is unchanged whatever the window width", function () {
+test("without a fine pointer, the Overview is unchanged whatever the window width", function () {
   for (const wideWindow of [false, true]) {
     assert.deepStrictEqual(
-      parts({ finePointer: false, wide: wideWindow, view: "decisions" }),
+      parts({ finePointer: false, wide: wideWindow, view: "overview" }),
       {
         header: "full",
         bar: true,
@@ -928,14 +937,14 @@ test("without a fine pointer, the Decisions view is unchanged whatever the windo
   }
 });
 
-test("without a fine pointer, the Decisions view ignores the keyboard", function () {
+test("without a fine pointer, the Overview ignores the keyboard", function () {
   assert.deepStrictEqual(
     parts({
       finePointer: false,
-      view: "decisions",
+      view: "overview",
       keyboardOpen: true,
     }),
-    parts({ finePointer: false, view: "decisions" }),
+    parts({ finePointer: false, view: "overview" }),
   );
 });
 
@@ -1018,7 +1027,12 @@ const PHONE_AREAS: {
   terminal?: Part[];
 }[] = [
   { area: [375, 553], left: 553 - 304, message: ALL, terminal: ALL },
-  { area: [667, 331], left: 331 - 244, message: ["messageBox"], terminal: ["frame"] },
+  {
+    area: [667, 331],
+    left: 331 - 244,
+    message: ["messageBox"],
+    terminal: ["frame"],
+  },
   { area: [375, 667], left: 667 - 304, message: ALL, terminal: ALL },
   {
     area: [667, 375],
@@ -1041,7 +1055,11 @@ const PHONE_AREAS: {
 
 for (const { area, left, message, terminal } of PHONE_AREAS) {
   const [width, height] = area;
-  const shown = function (visibleHeight: number, textFocused: boolean, messageFocused: boolean) {
+  const shown = function (
+    visibleHeight: number,
+    textFocused: boolean,
+    messageFocused: boolean,
+  ) {
     const open = keyboardOpen({
       finePointer: false,
       textFocused,
@@ -1077,10 +1095,10 @@ for (const { area, left, message, terminal } of PHONE_AREAS) {
   });
 }
 
-test("the message box shows for a live session in the Control view, and in the Decisions view side by side with a fine pointer, whatever the keyboard does, and never for a starting session", function () {
+test("the message box shows for a live session in the Control view, and in the Overview side by side with a fine pointer, whatever the keyboard does, and never for a starting session", function () {
   for (const finePointer of [false, true]) {
     for (const wideWindow of [false, true]) {
-      for (const view of ["control", "decisions"] as const) {
+      for (const view of ["control", "overview"] as const) {
         for (const keyboardOpen of [false, true]) {
           for (const starting of [false, true]) {
             const settings = {
@@ -1112,7 +1130,7 @@ test("a starting session has the parts of the Control view at that width and poi
   for (const pointer of cases) {
     for (const terminal of [false, true]) {
       for (const keyboardOpen of [false, true]) {
-        for (const view of ["control", "decisions"] as const) {
+        for (const view of ["control", "overview"] as const) {
           const settings: Partial<PartsInput> = Object.assign({}, pointer, {
             terminal: terminal,
             keyboardOpen: keyboardOpen,
@@ -1134,15 +1152,18 @@ test("a starting session has the parts of the Control view at that width and poi
 });
 
 test("a starting session at a desk has the full header side by side and a one-line header below, no key row, and no message box", function () {
-  assert.deepStrictEqual(parts({ wide: true, terminal: true, starting: true }), {
-    header: "full",
-    bar: false,
-    frame: true,
-    keyRow: false,
-    messageBox: false,
-    messageGrows: "focus-or-text",
-    form: "over",
-  });
+  assert.deepStrictEqual(
+    parts({ wide: true, terminal: true, starting: true }),
+    {
+      header: "full",
+      bar: false,
+      frame: true,
+      keyRow: false,
+      messageBox: false,
+      messageGrows: "focus-or-text",
+      form: "over",
+    },
+  );
   assert.deepStrictEqual(parts({ terminal: true, starting: true }), {
     header: "line",
     bar: false,
@@ -1172,7 +1193,12 @@ test("a starting session on a phone has the bar and the key row, and no bar wher
     );
   }
   assert.deepStrictEqual(
-    parts({ finePointer: false, keyboardOpen: true, low: true, starting: true }),
+    parts({
+      finePointer: false,
+      keyboardOpen: true,
+      low: true,
+      starting: true,
+    }),
     Object.assign({}, compact, { bar: false }),
   );
 });
@@ -1181,7 +1207,7 @@ test("the start form opens over the page at every desk layout that shows a termi
   const cases: Partial<PartsInput>[] = [
     { view: "control", terminal: true },
     { wide: true, view: "control", terminal: true },
-    { wide: true, view: "decisions", terminal: true },
+    { wide: true, view: "overview", terminal: true },
     { view: "control", terminal: true, starting: true },
     { wide: true, terminal: true, starting: true },
   ];
@@ -1192,24 +1218,20 @@ test("the start form opens over the page at every desk layout that shows a termi
 
 test("beside a list at the side the start form is part of a page that shows no terminal", function () {
   const cases: Partial<PartsInput>[] = [
-    { view: "decisions" },
+    { view: "overview" },
     { view: "control" },
-    { view: "decisions", wide: true },
+    { view: "overview", wide: true },
   ];
   for (const settings of cases) {
-    assert.strictEqual(
-      parts(settings).form,
-      "block",
-      JSON.stringify(settings),
-    );
+    assert.strictEqual(parts(settings).form, "block", JSON.stringify(settings));
   }
 });
 
 test("under the bar the start form opens over a page that shows no terminal", function () {
   const cases: Partial<PartsInput>[] = [
-    { phone: true, view: "decisions" },
+    { phone: true, view: "overview" },
     { phone: true, view: "control" },
-    { phone: true, finePointer: false, view: "decisions" },
+    { phone: true, finePointer: false, view: "overview" },
   ];
   for (const settings of cases) {
     assert.strictEqual(parts(settings).form, "over", JSON.stringify(settings));
@@ -1340,7 +1362,11 @@ function settled(
   );
 }
 
-function moving(width: number, visibleHeight: number, changes?: Partial<KeyboardInput>) {
+function moving(
+  width: number,
+  visibleHeight: number,
+  changes?: Partial<KeyboardInput>,
+) {
   return settled(
     width,
     visibleHeight,
@@ -1384,7 +1410,11 @@ function openWithBothKnown(side: Side) {
 }
 
 /* The steps of a turn with the keyboard open at both ends. */
-function openTurn(from: Side, to: Side, first: "width" | "height"): KeyboardStep[] {
+function openTurn(
+  from: Side,
+  to: Side,
+  first: "width" | "height",
+): KeyboardStep[] {
   const passing =
     first === "width"
       ? moving(to.width, from.open)
@@ -1587,10 +1617,7 @@ test("the keyboard counts as open again when the focus comes back before it has 
 
 test("without the focus, a height far above the lowest one is recorded as that of a closed keyboard", function () {
   const { width, open } = SIDEWAYS;
-  const turned = follow(
-    openAt(UPRIGHT),
-    openTurn(UPRIGHT, SIDEWAYS, "width"),
-  );
+  const turned = follow(openAt(UPRIGHT), openTurn(UPRIGHT, SIDEWAYS, "width"));
   const state = follow(turned, [
     [settled(width, open + 121, UNFOCUSED), false],
   ]);
@@ -1600,10 +1627,7 @@ test("without the focus, a height far above the lowest one is recorded as that o
 
 test("the lowest height at a width follows the keyboard growing", function () {
   const { width, open } = SIDEWAYS;
-  const turned = follow(
-    openAt(UPRIGHT),
-    openTurn(UPRIGHT, SIDEWAYS, "width"),
-  );
+  const turned = follow(openAt(UPRIGHT), openTurn(UPRIGHT, SIDEWAYS, "width"));
   const state = follow(turned, [
     [settled(width, open - 40), true],
     [settled(width, open), true],
@@ -1630,10 +1654,7 @@ test("with a fine pointer the keyboard is closed and no height is recorded", fun
 });
 
 test("a width or height that is not a finite number leaves the recorded heights alone", function () {
-  const turned = follow(
-    openAt(UPRIGHT),
-    openTurn(UPRIGHT, SIDEWAYS, "width"),
-  );
+  const turned = follow(openAt(UPRIGHT), openTurn(UPRIGHT, SIDEWAYS, "width"));
   for (const bad of [NaN, Infinity, undefined, null, "400"]) {
     for (const focus of [{}, UNFOCUSED]) {
       for (const input of [
@@ -1810,7 +1831,10 @@ test("the terminal's frame and the inputs under it end inside the visible viewpo
   }
 });
 
-function row(previous: PendingPlacement | null, changes: Partial<PendingInput>) {
+function row(
+  previous: PendingPlacement | null,
+  changes: Partial<PendingInput>,
+) {
   return pendingRow(
     previous,
     Object.assign(
@@ -1856,14 +1880,20 @@ test("a row that took no room takes none while held", function () {
   const none = row(null, { images: 0 });
   assert.strictEqual(row(none, { held: true }).place, "over");
   const over = row(null, { height: 200 });
-  assert.strictEqual(row(over, { height: 200, held: true, above: 0 }).place, "over");
+  assert.strictEqual(
+    row(over, { height: 200, held: true, above: 0 }).place,
+    "over",
+  );
   assert.strictEqual(row(over, { height: 200, above: 0 }).place, "room");
 });
 
 test("a held row is placed anew when the viewport changes", function () {
   const shown = row(null, {});
   assert.strictEqual(row(shown, { held: true, height: 200 }).place, "over");
-  assert.strictEqual(row(shown, { images: 0, held: true, height: 500 }).place, "room");
+  assert.strictEqual(
+    row(shown, { images: 0, held: true, height: 500 }).place,
+    "room",
+  );
   const over = row(null, { height: 200 });
   assert.strictEqual(row(over, { held: true, width: 844 }).place, "room");
 });
@@ -1893,9 +1923,7 @@ test("with images pending the inputs still end inside the visible viewport of a 
 
 test("a view is squeezed only with the keyboard open and less height than the message box and the key row need", function () {
   const view = (changes: Partial<KeyboardRoom>) =>
-    squeezed(
-      Object.assign({ keyboardOpen: true, visibleHeight: 37 }, changes),
-    );
+    squeezed(Object.assign({ keyboardOpen: true, visibleHeight: 37 }, changes));
   assert.strictEqual(view({}), true);
   assert.strictEqual(view({ visibleHeight: SQUEEZED_HEIGHT - 1 }), true);
   assert.strictEqual(view({ visibleHeight: SQUEEZED_HEIGHT }), false);
@@ -1935,11 +1963,11 @@ test("a squeezed compact view shows the part being typed in alone", function () 
   }
 });
 
-test("a squeezed view changes nothing with the keyboard closed, a fine pointer or the Decisions view", function () {
+test("a squeezed view changes nothing with the keyboard closed, a fine pointer or the Overview", function () {
   for (const input of [
     { finePointer: false, keyboardOpen: false },
     { finePointer: true, keyboardOpen: true },
-    { finePointer: false, keyboardOpen: true, view: "decisions" },
+    { finePointer: false, keyboardOpen: true, view: "overview" },
   ] as const) {
     assert.deepStrictEqual(
       parts(Object.assign({ squeezed: true, messageFocused: true }, input)),
@@ -1951,15 +1979,34 @@ test("a squeezed view changes nothing with the keyboard closed, a fine pointer o
 /* A Control view on an iPhone SE in Safari, with heights measured on one. `row` is the height of a
    terminal row at the scale it is shown at. On its side the message box and the keys share a row. */
 const IPHONE = {
-  upright: { width: 375, page: 495, visible: 273, pan: 222, row: 13.24, inputRows: 2 },
-  sideways: { width: 667, page: 311, visible: 37, pan: 216, row: 17, inputRows: 1 },
+  upright: {
+    width: 375,
+    page: 495,
+    visible: 273,
+    pan: 222,
+    row: 13.24,
+    inputRows: 2,
+  },
+  sideways: {
+    width: 667,
+    page: 311,
+    visible: 37,
+    pan: 216,
+    row: 17,
+    inputRows: 1,
+  },
 };
 type Phone = (typeof IPHONE)["upright"];
 const INPUT_EDGE = 4;
 const INPUT_ROW = 44;
 
 /* What Safari reports of the visible viewport. */
-type SafariStep = { visible: number; offsetTop: number; pan: number; settled: boolean };
+type SafariStep = {
+  visible: number;
+  offsetTop: number;
+  pan: number;
+  settled: boolean;
+};
 
 /* The top and the bottom of what the page shows, null for a part it does not show. */
 type Shown = {
@@ -1995,7 +2042,11 @@ function safariPage(phone: Phone) {
     });
     const view = { top: offsetTop - pan, height: visible };
     if (!visibleParts.frame) {
-      shown = { terminal: null, box: [view.top, view.top + visible], keys: null };
+      shown = {
+        terminal: null,
+        box: [view.top, view.top + visible],
+        keys: null,
+      };
       return;
     }
     const top = view.top + (visibleParts.bar ? PHONE.bar : 0);
@@ -2015,14 +2066,16 @@ function safariPage(phone: Phone) {
       frameBorders: 2,
       framePadding: PHONE.frameEdges - 2,
     })!;
-    const drawn = Math.max(5, Math.floor(terminalRoom.height / phone.row)) * phone.row;
+    const drawn =
+      Math.max(5, Math.floor(terminalRoom.height / phone.row)) * phone.row;
     const frame = terminalFrame({
       room: terminalRoom.height,
       drawn,
       cursorBottom: drawn,
     });
     const bottom = top + frame.height + PHONE.frameEdges;
-    const box = Math.max(bottom, view.top + visible - inputsHeight) + INPUT_EDGE;
+    const box =
+      Math.max(bottom, view.top + visible - inputsHeight) + INPUT_EDGE;
     const keys = phone.inputRows === 1 ? box : box + INPUT_ROW + INPUT_EDGE;
     shown = {
       terminal: [top, bottom],
@@ -2134,7 +2187,11 @@ test("outside the compact view the terminal's place does not depend on how far i
 });
 
 test("the rows mostly below the edge of a list are counted, and those waiting among them", () => {
-  const row = (top: number, waiting: boolean) => ({ top, bottom: top + 40, waiting });
+  const row = (top: number, waiting: boolean) => ({
+    top,
+    bottom: top + 40,
+    waiting,
+  });
   const rows = [row(0, true), row(40, false), row(80, true), row(120, false)];
   assert.deepStrictEqual(belowEdge(rows, 90), { rows: 2, waiting: 1 });
   assert.deepStrictEqual(belowEdge(rows, 110), { rows: 1, waiting: 0 });
@@ -2157,28 +2214,52 @@ const STATUS_VIEWS = [
 for (const view of STATUS_VIEWS) {
   const size = view.width + "x" + view.height;
 
-  test("at " + size + " the status line may take what is seen between the bar and the inputs", function () {
-    const room = statusRoom({
-      viewTop: view.bar,
-      covered: view.bar,
-      bottom: view.height - view.inputs,
-    });
-    assert.strictEqual(room, view.room);
-  });
+  test(
+    "at " +
+      size +
+      " the status line may take what is seen between the bar and the inputs",
+    function () {
+      const room = statusRoom({
+        viewTop: view.bar,
+        covered: view.bar,
+        bottom: view.height - view.inputs,
+      });
+      assert.strictEqual(room, view.room);
+    },
+  );
 
-  test("at " + size + " the screen is " + (view.upright ? "" : "not ") + "short and upright", function () {
-    assert.strictEqual(shortUpright(view), view.upright);
-  });
+  test(
+    "at " +
+      size +
+      " the screen is " +
+      (view.upright ? "" : "not ") +
+      "short and upright",
+    function () {
+      assert.strictEqual(shortUpright(view), view.upright);
+    },
+  );
 }
 
 test("the status line's room starts at what covers the view or at the top of the page", function () {
-  assert.strictEqual(statusRoom({ viewTop: -120, covered: 48, bottom: 300 }), 252);
-  assert.strictEqual(statusRoom({ viewTop: -120, covered: 0, bottom: 300 }), 300);
-  assert.strictEqual(statusRoom({ viewTop: 90, covered: 48, bottom: 300 }), 210);
+  assert.strictEqual(
+    statusRoom({ viewTop: -120, covered: 48, bottom: 300 }),
+    252,
+  );
+  assert.strictEqual(
+    statusRoom({ viewTop: -120, covered: 0, bottom: 300 }),
+    300,
+  );
+  assert.strictEqual(
+    statusRoom({ viewTop: 90, covered: 48, bottom: 300 }),
+    210,
+  );
 });
 
 test("the status line has whole pixels of room, and none with its lower edge out of sight", function () {
-  assert.strictEqual(statusRoom({ viewTop: 48.5, covered: 0, bottom: 200 }), 151);
+  assert.strictEqual(
+    statusRoom({ viewTop: 48.5, covered: 0, bottom: 200 }),
+    151,
+  );
   assert.strictEqual(statusRoom({ viewTop: 48, covered: 48, bottom: 20 }), 0);
 });
 

@@ -4,7 +4,7 @@ import { render } from "preact";
 
 import { focusTerminalClose } from "./components/control-bar.tsx";
 import type { ControlSnapshot } from "./components/control-view.tsx";
-import type { DecisionsSnapshot } from "./components/decisions-view.tsx";
+import type { OverviewSnapshot } from "./components/overview.tsx";
 import { Page, observeStartBar } from "./components/page.tsx";
 import type { PageProps } from "./components/page.tsx";
 import * as PhoneBar from "./components/phone-bar.tsx";
@@ -94,7 +94,7 @@ const NO_CONTROL: ControlSnapshot = {
 
 let drawn: PageProps = {
   snapshot: null,
-  decisions: null,
+  overview: null,
   rowValues: readRowValues(),
   control: NO_CONTROL,
   bar: { views: null, menuUsable: false, title: null },
@@ -154,15 +154,15 @@ export function drawPage(chosen: {
 }
 
 /* The header with the custom views and the items, or what stands in their place. */
-export function drawDecisions(decisions: DecisionsSnapshot): void {
-  draw({ decisions });
+export function drawOverview(overview: OverviewSnapshot): void {
+  draw({ overview });
 }
 
 /* Another header or other lists in place of those on screen, with all else as it is. */
-export function changeDecisions(
-  change: Partial<Pick<DecisionsSnapshot, "header" | "lists">>,
+export function changeOverview(
+  change: Partial<Pick<OverviewSnapshot, "header" | "lists">>,
 ): void {
-  if (drawn.decisions) draw({ decisions: { ...drawn.decisions, ...change } });
+  if (drawn.overview) draw({ overview: { ...drawn.overview, ...change } });
 }
 
 /* What the rows show of the user's doing: what is copied, folded, typed or was not saved. */

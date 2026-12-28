@@ -1,4 +1,4 @@
-/* The keyboard in the Decisions view: the cursor on its rows, the search field and what a key does
+/* The keyboard in the Overview: the cursor on its rows, the search field and what a key does
    there. */
 
 import { save } from "./board-changes.ts";
@@ -12,7 +12,7 @@ import * as NotificationRules from "./rules/notification-rules.ts";
 import * as DrawingStore from "./stores/drawing.ts";
 import * as SelectionStore from "./stores/selection.ts";
 
-export function isInDecisions(element: Element | null): boolean {
+export function isInOverview(element: Element | null): boolean {
   return !!element?.closest("#app");
 }
 
@@ -30,7 +30,7 @@ export function rowsInSight(): HTMLElement[] {
 export function followCursor(): void {
   document.addEventListener("focusin", ({ target }) => {
     const row = target instanceof Element ? rowOf(target) : null;
-    if (!row || !isInDecisions(row)) return;
+    if (!row || !isInOverview(row)) return;
     SelectionStore.cursor.value = keyOf(refOf(row));
     markCursor();
   });
@@ -153,9 +153,9 @@ function takeSearchKey(event: KeyboardEvent): void {
 
 /* ---------- keys ---------- */
 
-/* Offers a key of the page to the Decisions view, and says whether it is done with: the view acted
+/* Offers a key of the page to the Overview, and says whether it is done with: the view acted
    on it or leaves it to the field or command block it was pressed in. */
-export function takeDecisionsKey(event: KeyboardEvent): boolean {
+export function takeOverviewKey(event: KeyboardEvent): boolean {
   const target = event.target instanceof Element ? event.target : null;
   const row = target && rowOf(target);
 

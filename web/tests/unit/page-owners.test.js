@@ -52,7 +52,7 @@ test("no element of the page has a second owner", () => {
 test("index.html leaves the mount point empty", () => {
   assert.match(
     fs.readFileSync(PAGE, "utf8"),
-    /<div class="wrap" data-arrangement="phone" data-view="decisions"><\/div>/,
+    /<div class="wrap" data-arrangement="phone" data-view="overview"><\/div>/,
   );
 });
 
@@ -153,16 +153,23 @@ describe("a second owner is found", () => {
     ],
     ["upwards from within", `$("made").closest(".title");`, ".title"],
     ["by the mount point", `${WRAP}.inert = true;`, ".wrap"],
-    ["by the mount point kept in a variable", `var el = ${WRAP}; write(el);`, ".wrap"],
-  ])("when a module reaches an element of a component %s", (_, script, named) => {
-    const faults = faultsOf({ script });
-    assert.strictEqual(faults.length, 1);
-    assert.match(
-      faults[0],
-      /^script\.js (reaches|names) .* which a component owns$/,
-    );
-    assert.ok(faults[0].includes(named));
-  });
+    [
+      "by the mount point kept in a variable",
+      `var el = ${WRAP}; write(el);`,
+      ".wrap",
+    ],
+  ])(
+    "when a module reaches an element of a component %s",
+    (_, script, named) => {
+      const faults = faultsOf({ script });
+      assert.strictEqual(faults.length, 1);
+      assert.match(
+        faults[0],
+        /^script\.js (reaches|names) .* which a component owns$/,
+      );
+      assert.ok(faults[0].includes(named));
+    },
+  );
 
   test.each([
     [
@@ -187,18 +194,45 @@ describe("a second owner is found", () => {
   });
 
   test.each([
-    ["sets an attribute", `${WRAP}.setAttribute("data-view", "both");`, "data-view"],
-    ["reads an attribute", `if (${WRAP}.getAttribute("data-view")) go();`, "data-view"],
-    ["writes by a function", `write(${WRAP}, "data-view", "both");`, "data-view"],
+    [
+      "sets an attribute",
+      `${WRAP}.setAttribute("data-view", "both");`,
+      "data-view",
+    ],
+    [
+      "reads an attribute",
+      `if (${WRAP}.getAttribute("data-view")) go();`,
+      "data-view",
+    ],
+    [
+      "writes by a function",
+      `write(${WRAP}, "data-view", "both");`,
+      "data-view",
+    ],
     ["writes the data set", `${WRAP}.dataset.view = "both";`, "data-view"],
-    ["toggles a class", `${WRAP}.classList.toggle("dragging", on);`, "dragging"],
-    ["removes a property", `${WRAP}.style.removeProperty("--width");`, "--width"],
-    ["sets a property", `${WRAP}.style.setProperty("--width", "1px");`, "--width"],
-  ])("when a module %s of the mount point that the frame owns", (_, script, name) => {
-    assert.deepStrictEqual(faultsOf({ script }), [
-      `script.js reaches ${name} of .wrap, which the frame owns`,
-    ]);
-  });
+    [
+      "toggles a class",
+      `${WRAP}.classList.toggle("dragging", on);`,
+      "dragging",
+    ],
+    [
+      "removes a property",
+      `${WRAP}.style.removeProperty("--width");`,
+      "--width",
+    ],
+    [
+      "sets a property",
+      `${WRAP}.style.setProperty("--width", "1px");`,
+      "--width",
+    ],
+  ])(
+    "when a module %s of the mount point that the frame owns",
+    (_, script, name) => {
+      assert.deepStrictEqual(faultsOf({ script }), [
+        `script.js reaches ${name} of .wrap, which the frame owns`,
+      ]);
+    },
+  );
 
   test("but none for an attribute of the same name on another element", () => {
     assert.deepStrictEqual(

@@ -1,6 +1,6 @@
 import type { Locator, Page } from "@playwright/test";
 
-import { shelves } from "./decisions-view";
+import { shelves } from "./overview";
 import { rectangleOf } from "./support/geometry";
 import { expect, test } from "./support/test";
 
@@ -76,7 +76,7 @@ async function expectBar(page: Page, width: number): Promise<void> {
   const label = page.locator("#bar-label");
   const others = page.locator("#bar-others");
 
-  await expect(views).toHaveText([/^Decisions\s*\d+$/, "Control"]);
+  await expect(views).toHaveText([/^Overview\s*\d+$/, "Control"]);
   await expect(others).toHaveText("+1");
 
   const { left, top, right } = await rectangleOf(bar);

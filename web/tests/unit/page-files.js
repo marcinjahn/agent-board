@@ -21,7 +21,7 @@ export const VIEWS_SCRIPT = path.join(SOURCES, "views.ts");
 /* The files of the page that read the members of a view module. */
 export const VIEW_READERS = [
   "components/custom-view.tsx",
-  "decisions-lists.ts",
+  "overview-lists.ts",
   "folds.ts",
   "view-details.ts",
   "view-frames.ts",

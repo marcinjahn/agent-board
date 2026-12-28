@@ -3,7 +3,7 @@
 
 import { signal } from "@preact/signals";
 
-import type { ListsSnapshot } from "../decisions-lists.ts";
+import type { ListsSnapshot } from "../overview-lists.ts";
 
 /* The lists on the page to be seen; null without any. */
 export const lists = signal<ListsSnapshot | null>(null);

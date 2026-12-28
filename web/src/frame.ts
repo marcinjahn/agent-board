@@ -27,11 +27,14 @@ function wrap(): HTMLElement {
   return element;
 }
 
-export function writeArrangement(arrangement: Arrangement, shown: ShownViews): void {
+export function writeArrangement(
+  arrangement: Arrangement,
+  shown: ShownViews,
+): void {
   writeAttribute("data-arrangement", arrangement);
   writeAttribute(
     "data-view",
-    !shown.control ? "decisions" : shown.decisions ? "both" : "control",
+    !shown.control ? "overview" : shown.overview ? "both" : "control",
   );
   wrap().toggleAttribute("data-rail", shown.rail);
 }
@@ -72,9 +75,12 @@ export function writeFormTop(top: number | null): void {
 }
 
 /* Null where a column has no width of its own. */
-export function writeColumnWidths(sessions: number | null, decisions: number | null): void {
+export function writeColumnWidths(
+  sessions: number | null,
+  overview: number | null,
+): void {
   writeWidth("--sessions-width", sessions);
-  writeWidth("--main-width", decisions);
+  writeWidth("--main-width", overview);
 }
 
 export function markDragging(on: boolean): void {
@@ -87,7 +93,8 @@ function writeAttribute(name: string, value: string): void {
 
 /* The style sheet's own width holds while `width` is that or null. */
 function writeWidth(name: string, width: number | null): void {
-  if (width === null || width === parseFloat(cssValue(name))) wrap().style.removeProperty(name);
+  if (width === null || width === parseFloat(cssValue(name)))
+    wrap().style.removeProperty(name);
   else writeProperty(name, `${width}px`);
 }
 

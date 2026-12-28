@@ -11,10 +11,10 @@ import { BoardSettings } from "./board-settings.tsx";
 import { BoardWarnings } from "./board-warnings.tsx";
 import { ControlView } from "./control-view.tsx";
 import type { ControlSnapshot } from "./control-view.tsx";
-import { DecisionsView } from "./decisions-view.tsx";
-import type { DecisionsSnapshot } from "./decisions-view.tsx";
 import { Handle } from "./handle.tsx";
 import { Note } from "./note.tsx";
+import { Overview } from "./overview.tsx";
+import type { OverviewSnapshot } from "./overview.tsx";
 import { PhoneBar } from "./phone-bar.tsx";
 import type { BarSnapshot } from "./phone-bar.tsx";
 import type { RowValues } from "./row-values.ts";
@@ -34,7 +34,7 @@ export type PageSnapshot = {
   /** The board was read. */
   ready: boolean;
   sessions: SessionsSnapshot;
-  /** The terminal stands beside the Decisions view, open or closed. */
+  /** The terminal stands beside the Overview, open or closed. */
   besideTerminal: boolean;
   /** The sessions page is open. */
   pageOpen: boolean;
@@ -45,7 +45,7 @@ export type PageSnapshot = {
 /* `snapshot` is null until the first redraw. The others change between redraws as well. */
 export type PageProps = {
   snapshot: PageSnapshot | null;
-  decisions: DecisionsSnapshot | null;
+  overview: OverviewSnapshot | null;
   rowValues: RowValues;
   control: ControlSnapshot;
   bar: BarSnapshot;
@@ -107,10 +107,10 @@ export function Page(props: PageProps) {
 }
 
 /* Null until the board is ready, because no key does anything before. */
-function usableShortcuts({ snapshot, decisions }: PageProps) {
+function usableShortcuts({ snapshot, overview }: PageProps) {
   if (!snapshot?.ready) return null;
   return {
-    search: !!decisions?.lists?.search.canCome,
+    search: !!overview?.lists?.search.canCome,
     terminal: snapshot.besideTerminal,
   };
 }
@@ -178,7 +178,7 @@ function SessionsColumn({
 
 function Workspace({
   snapshot,
-  decisions,
+  overview,
   rowValues,
   timeLabels,
   control,
@@ -193,8 +193,8 @@ function Workspace({
       <div ref={scroller} class="main-scroll" id="main-scroll">
         <StartForm onClose={onCloseStartForm} onSubmit={onStart} />
         <Note text={note} />
-        <DecisionsView
-          decisions={decisions}
+        <Overview
+          overview={overview}
           rowValues={rowValues}
           timeLabels={timeLabels}
         />
@@ -202,7 +202,7 @@ function Workspace({
       <Handle
         id="divider"
         class="divider"
-        label="Width of the Decisions half"
+        label="Width of the Overview half"
         controls="app"
         values={handleValues.divider}
       />

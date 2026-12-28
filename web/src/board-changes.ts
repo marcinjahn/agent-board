@@ -2,7 +2,7 @@
    notice of its start dismissed. */
 
 import { refresh } from "./board-reading.ts";
-import { outlineOf } from "./decisions-lists.ts";
+import { outlineOf } from "./overview-lists.ts";
 import { rowElement } from "./components/tracked-row.ts";
 import { itemAt, keyOf, placeOf, rowKeyOf } from "./item-place.ts";
 import type { ItemRef } from "./item-place.ts";

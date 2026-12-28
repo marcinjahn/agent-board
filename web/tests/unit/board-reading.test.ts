@@ -368,7 +368,7 @@ test("the item in the address is opened with the first board, and no later one o
   const read = page.reading.refresh();
   await page.requests[0]?.answer({ sessions: [session("a")] });
   await read;
-  assert.deepStrictEqual(openings(page.log), ["opened a decisions one"]);
+  assert.deepStrictEqual(openings(page.log), ["opened a overview one"]);
   assert.strictEqual(page.location.hash, "#a");
 
   const next = page.reading.refresh();
@@ -405,7 +405,7 @@ test("an item in the address of an open page is opened once the board is read", 
   assert.strictEqual(page.selection.sid.value, "b");
   assert.deepStrictEqual(openings(page.log), []);
   await page.requests[1]?.answer({ sessions: [session("a"), session("b")] });
-  assert.deepStrictEqual(openings(page.log), ["opened b decisions one/two"]);
+  assert.deepStrictEqual(openings(page.log), ["opened b overview one/two"]);
   assert.strictEqual(page.location.hash, "#b");
 });
 

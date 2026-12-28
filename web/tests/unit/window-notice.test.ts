@@ -1,23 +1,27 @@
 import assert from "node:assert";
 import { afterEach, beforeEach, describe, test, vi } from "vitest";
 
-import type { CustomView } from "../../src/decisions-lists.ts";
+import type { CustomView } from "../../src/overview-lists.ts";
 import type { ListedSession } from "../../src/sessions.ts";
 
 beforeEach(() => vi.resetModules());
 
 const NOTICE = "This session has no monitors.";
-const session = (id: string, more: Partial<ListedSession> = {}): ListedSession => ({
+const session = (
+  id: string,
+  more: Partial<ListedSession> = {},
+): ListedSession => ({
   id,
   live: true,
   ...more,
 });
 
 async function loaded() {
-  const { outlineOf, readLists } = await import("../../src/decisions-lists.ts");
+  const { outlineOf, readLists } = await import("../../src/overview-lists.ts");
   const RowStore = await import("../../src/stores/rows.ts");
   const SelectionStore = await import("../../src/stores/selection.ts");
-  const parts = (of: ListedSession) => outlineOf(readLists(of, null)).map(({ key }) => key);
+  const parts = (of: ListedSession) =>
+    outlineOf(readLists(of, null)).map(({ key }) => key);
   return { parts, readLists, RowStore, SelectionStore };
 }
 
@@ -45,7 +49,9 @@ test("a session without a notice has no line, whatever another has", async () =>
 test("a dismissed notice is gone while the board still has it", async () => {
   const { parts, RowStore } = await loaded();
   RowStore.noticesDismissed.value = { a: true };
-  assert.deepStrictEqual(parts(session("a", { windowNotice: NOTICE })), ["items"]);
+  assert.deepStrictEqual(parts(session("a", { windowNotice: NOTICE })), [
+    "items",
+  ]);
   assert.deepStrictEqual(parts(session("b", { windowNotice: NOTICE })), [
     "items",
     "window-notice/b",
@@ -53,9 +59,13 @@ test("a dismissed notice is gone while the board still has it", async () => {
 });
 
 test("the line stands before the custom views", async () => {
-  const { outlineOf, readLists } = await import("../../src/decisions-lists.ts");
+  const { outlineOf, readLists } = await import("../../src/overview-lists.ts");
   const lists = readLists(session("a", { windowNotice: NOTICE }), null);
-  const view = { key: "a/view/made-up", head: { mark: "1" }, rows: [] } as unknown as CustomView;
+  const view = {
+    key: "a/view/made-up",
+    head: { mark: "1" },
+    rows: [],
+  } as unknown as CustomView;
   assert.deepStrictEqual(
     outlineOf({ ...lists, views: [view] }).map(({ key }) => key),
     ["items", "window-notice/a", "a/view/made-up"],
@@ -80,16 +90,24 @@ describe("dismissing", () => {
   async function dismissed(status: number) {
     const requests: unknown[][] = [];
     const notes: string[] = [];
-    vi.stubGlobal("fetch", async (path: string, { method, body }: RequestInit) => {
-      requests.push([method, path, JSON.parse(String(body))]);
-      return new Response("{}", { status });
-    });
+    vi.stubGlobal(
+      "fetch",
+      async (path: string, { method, body }: RequestInit) => {
+        requests.push([method, path, JSON.parse(String(body))]);
+        return new Response("{}", { status });
+      },
+    );
     vi.doMock("../../src/page.tsx", () => ({
       setNote: (text: string) => notes.push(text),
       drawRowValues: () => {},
     }));
-    vi.doMock("../../src/redraw.ts", () => ({ redraw: () => {}, requestRedraw: () => {} }));
-    vi.doMock("../../src/place.ts", () => ({ keepPlace: (change: () => void) => change() }));
+    vi.doMock("../../src/redraw.ts", () => ({
+      redraw: () => {},
+      requestRedraw: () => {},
+    }));
+    vi.doMock("../../src/place.ts", () => ({
+      keepPlace: (change: () => void) => change(),
+    }));
     vi.doMock("../../src/board-reading.ts", () => ({
       refresh: async (settle?: () => void) => settle?.(),
     }));
@@ -99,7 +117,12 @@ describe("dismissing", () => {
     dismissWindowNotice("a");
     const atOnce = { ...RowStore.noticesDismissed.value };
     await new Promise((resolve) => setTimeout(resolve));
-    return { atOnce, after: { ...RowStore.noticesDismissed.value }, requests, notes };
+    return {
+      atOnce,
+      after: { ...RowStore.noticesDismissed.value },
+      requests,
+      notes,
+    };
   }
 
   test("takes the line away at once and tells the server", async () => {

@@ -20,7 +20,11 @@ import * as RowStore from "./stores/rows.ts";
 import * as SelectionStore from "./stores/selection.ts";
 import * as TerminalStore from "./stores/terminal.ts";
 
-export { displayedTitle, isEnded, onBoard } from "./rules/notification-rules.ts";
+export {
+  displayedTitle,
+  isEnded,
+  onBoard,
+} from "./rules/notification-rules.ts";
 
 /* A session of the board, a starting one or one whose board could not be read. */
 export type ListedSession = Pick<Session, "id" | "live"> &
@@ -57,7 +61,9 @@ export function currentSession(): ListedSession | undefined {
 /* Sessions that left the list when they ended and can be brought back; archived ones stay gone. */
 export function endedSessions(): ListedSession[] {
   const all: ListedSession[] = BoardStore.sessions.value;
-  return all.filter((s) => s.id !== SelectionStore.sid.value && !s.archived && isEnded(s));
+  return all.filter(
+    (s) => s.id !== SelectionStore.sid.value && !s.archived && isEnded(s),
+  );
 }
 
 export function visibleSessions(): ListedSession[] {
@@ -78,7 +84,9 @@ export function tabbedSessions(): ListedSession[] {
 /* The list at the side is there also for one session. */
 export function tabsWanted(): boolean {
   return (
-    visibleSessions().length > 0 || startingSessions().length > 0 || endedSessions().length > 0
+    visibleSessions().length > 0 ||
+    startingSessions().length > 0 ||
+    endedSessions().length > 0
   );
 }
 
@@ -108,7 +116,9 @@ export function reportsToRead(session: ListedSession): Item[] {
 /* How much of `session` waits for the user, as the counts show it: the stored items of
    needsYou(), which alone are handed back and delivered, the open mirrored items and the reports
    to read. */
-export function waitingCount(session: ListedSession): SessionState.WaitingCount {
+export function waitingCount(
+  session: ListedSession,
+): SessionState.WaitingCount {
   const toRead = reportsToRead(session).length;
   const dialogs = MirroredItems.open(session, isEnded(session)).length;
   return { count: needsYou(session).length + dialogs + toRead, toRead };
@@ -124,7 +134,10 @@ export type EndStage = "ending" | "confirming" | "idle";
 
 /* Where the ending of `session` stands. */
 export function endStage(session: ListedSession): EndStage {
-  if (EndingStore.endRequests.value[session.id] || session.ending?.state === "ending")
+  if (
+    EndingStore.endRequests.value[session.id] ||
+    session.ending?.state === "ending"
+  )
     return "ending";
   return EndingStore.endConfirm.value === session.id ? "confirming" : "idle";
 }
@@ -136,7 +149,8 @@ export function sessionShown(session: ListedSession): SessionState.ShownState {
   const ended = isEnded(session);
   const ending = session.ending?.state;
   /* An end the board reports while the session is still listed as live is not over yet. */
-  const underWay = endStage(session) === "ending" || (ending === "ended" && !ended);
+  const underWay =
+    endStage(session) === "ending" || (ending === "ended" && !ended);
   const deliveries = itemsShown(session.id).flatMap((item) => [
     ItemRules.answerDelivery(item, session),
     ItemRules.requestDelivery(item, session),
@@ -153,27 +167,33 @@ export function sessionShown(session: ListedSession): SessionState.ShownState {
 }
 
 /* What the Control view of `session` can show: its terminal, or why there is none. */
-export function controlState(session: ListedSession): "unlinked" | "ended" | "live" {
+export function controlState(
+  session: ListedSession,
+): "unlinked" | "ended" | "live" {
   const terminalEnded = TerminalStore.terminalEnded.value === session.id;
-  if (SelectionStore.held.value?.sid === session.id && !terminalEnded) return "live";
-  if (isEnded(session) || terminalEnded || session.ending?.state === "ended") return "ended";
+  if (SelectionStore.held.value?.sid === session.id && !terminalEnded)
+    return "live";
+  if (isEnded(session) || terminalEnded || session.ending?.state === "ended")
+    return "ended";
   return session.controllable ? "live" : "unlinked";
 }
 
 /* Whether the session on screen has a terminal to show. */
 export function controlLive(): boolean {
-  const session = BoardStore.phase.value === "ready" ? currentSession() : undefined;
+  const session =
+    BoardStore.phase.value === "ready" ? currentSession() : undefined;
   return !!session && !session.unreadable && controlState(session) === "live";
 }
 
-/* Whether the session on screen has its terminal beside the Decisions view, open or closed. */
+/* Whether the session on screen has its terminal beside the Overview, open or closed. */
 export function hasBesideTerminal(): boolean {
-  const { decisions, control, rail } = LayoutStore.shown.value;
-  return decisions && (control || rail) && controlLive();
+  const { overview, control, rail } = LayoutStore.shown.value;
+  return overview && (control || rail) && controlLive();
 }
 
 export function otherSessionsWaiting(): number {
   return tabbedSessions().filter(
-    (s) => s.id !== SelectionStore.sid.value && sessionShown(s).state === "waiting",
+    (s) =>
+      s.id !== SelectionStore.sid.value && sessionShown(s).state === "waiting",
   ).length;
 }

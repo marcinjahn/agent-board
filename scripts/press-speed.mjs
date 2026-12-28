@@ -262,15 +262,15 @@ async function timePresses(tab) {
   await tab.waitForTimeout(SETTLE_MS);
   const views = tab.locator("#bar-views");
   const control = views.getByRole("button", { name: "Control" });
-  const decisions = views.getByRole("button", { name: /^Decisions/ });
+  const overview = views.getByRole("button", { name: /^Overview/ });
   const current = (view) =>
     `#bar-views button[aria-pressed="true"]:nth-of-type(${view})`;
   results["to Control"] = [];
-  results["to Decisions"] = [];
+  results["to Overview"] = [];
   for (let run = 0; run < RUNS; run += 1) {
     results["to Control"].push(await timePress(tab, control, current(2)));
     await tab.locator("#terminal-frame .xterm-rows").waitFor();
-    results["to Decisions"].push(await timePress(tab, decisions, current(1)));
+    results["to Overview"].push(await timePress(tab, overview, current(1)));
   }
   return results;
 }

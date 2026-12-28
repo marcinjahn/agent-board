@@ -17,7 +17,7 @@ export function ViewButtons({ sid, current, waiting }: ViewSwitch) {
           onClick={() => openSession(sid, view)}
         >
           {label}
-          {view === "decisions" && <ViewCount counted={waiting} />}
+          {view === "overview" && <ViewCount counted={waiting} />}
         </button>
       ))}
     </>

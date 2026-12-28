@@ -1,12 +1,6 @@
 import type { Page } from "@playwright/test";
 
-import {
-  hold,
-  listsScroller,
-  rowOf,
-  scrollRowTo,
-  shelves,
-} from "./decisions-view";
+import { hold, listsScroller, rowOf, scrollRowTo, shelves } from "./overview";
 import { openSettings, settingsButton, settingsSheet } from "./settings";
 import { rectangleOf, scrollOf } from "./support/geometry";
 import { standInPermission } from "./support/notification-permission";
@@ -188,8 +182,7 @@ test("at the desk the settings open over the page, which takes no key meanwhile"
   for (const font of ["the page's own font", "a wide font"]) {
     if (font === "a wide font") await useWideFont(page);
     await test.step(`the column's head, at its first width, in ${font}`, () =>
-      expectHeadTidy(page),
-    );
+      expectHeadTidy(page));
     await handle.press("Home");
     await expect.poll(async () => (await rectangleOf(column)).width).toBe(184);
     await test.step(`the column's head, at its narrowest, in ${font}`, async () => {

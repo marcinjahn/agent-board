@@ -12,8 +12,8 @@ export type AddressTarget = {
 
 const ITEM = "item/";
 
-/* #<sid> is the Decisions view, #<sid>/item/<id> an item in it and #<sid>/control the Control
-   view; an encoded sid holds no "/", and any other suffix means the Decisions view.
+/* #<sid> is the Overview, #<sid>/item/<id> an item in it and #<sid>/control the Control
+   view; an encoded sid holds no "/", and any other suffix means the Overview.
    #starting:<name> is a starting session. */
 export function hashTarget(): AddressTarget {
   const raw = location.hash.replace(/^#/, "");
@@ -27,8 +27,10 @@ export function hashTarget(): AddressTarget {
   const suffix = slash < 0 ? "" : raw.slice(slash + 1);
   return {
     sid: decodeURIComponent(slash < 0 ? raw : raw.slice(0, slash)),
-    view: suffix === "control" ? "control" : "decisions",
-    item: suffix.startsWith(ITEM) ? decodedItem(suffix.slice(ITEM.length)) : null,
+    view: suffix === "control" ? "control" : "overview",
+    item: suffix.startsWith(ITEM)
+      ? decodedItem(suffix.slice(ITEM.length))
+      : null,
   };
 }
 

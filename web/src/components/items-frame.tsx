@@ -7,14 +7,14 @@ import { useLayoutEffect, useRef } from "preact/hooks";
 
 import { archive, askToArchive, keepSession } from "../board-changes.ts";
 import { searchBlurred, searchFocused, setQuery } from "../cursor.ts";
-import { isStored, REPORTS } from "../decisions-lists.ts";
+import { isStored, REPORTS } from "../overview-lists.ts";
 import type {
   GroupKey,
   ItemEntry,
   ItemGroup,
   ListsSnapshot,
   ReportsFrame,
-} from "../decisions-lists.ts";
+} from "../overview-lists.ts";
 import {
   changeFinishedFold,
   changeItemsFold,

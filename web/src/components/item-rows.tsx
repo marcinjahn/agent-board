@@ -4,7 +4,7 @@ import type { TargetedEvent } from "preact";
 
 import { save, saveAnswer } from "../board-changes.ts";
 import { openControlOf } from "../control-opening.ts";
-import type { MirroredEntry, StoredEntry } from "../decisions-lists.ts";
+import type { MirroredEntry, StoredEntry } from "../overview-lists.ts";
 import { itemAt, keyOf, placeOf } from "../item-place.ts";
 import type { ItemRef } from "../item-place.ts";
 import type { Item } from "../payloads.ts";

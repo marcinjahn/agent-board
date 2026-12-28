@@ -3,8 +3,8 @@
 import assert from "node:assert";
 import { beforeEach, test } from "vitest";
 
-import { readLists } from "../../src/decisions-lists.ts";
-import type { ItemEntry, ListsSnapshot } from "../../src/decisions-lists.ts";
+import { readLists } from "../../src/overview-lists.ts";
+import type { ItemEntry, ListsSnapshot } from "../../src/overview-lists.ts";
 import type { Item, Session } from "../../src/payloads.ts";
 import * as BoardStore from "../../src/stores/board.ts";
 import * as RowStore from "../../src/stores/rows.ts";

@@ -218,7 +218,7 @@ order of the sentences.
 
 `docs/custom-views.md` says how to add one and is the only definition of the view contract.
 
-A custom view is a named block of a session's Decisions view that only some sessions have:
+A custom view is a named block of a session's Overview that only some sessions have:
 `initiative`, which the server reads, and `deployments`, which sessions write. Views are registered in
 `board_core::views`, in the order they are shown in, with the rules for which ones a session declared
 and which are drawn. `Locked::view` sends those as `declaredViews` and `views`, each left out when
@@ -484,7 +484,7 @@ else.
   board's settings (`board-settings.tsx`, with `key-hints.tsx`, `notifications-control.tsx` and
   `open-on-phone.tsx`) in a sheet (`sheet.tsx`, which knows nothing of what it shows), the two
   handles (`handle.tsx`), `#main-scroll` (the start form,
-  `start-form.tsx` with `directory-browser.tsx`; the note, `note.tsx`; `#app`, `decisions-view.tsx`
+  `start-form.tsx` with `directory-browser.tsx`; the note, `note.tsx`; `#app`, `overview.tsx`
   with `items-frame.tsx`, `window-notice.tsx` and `custom-view.tsx`),
   `#control` (`control-view.tsx`), its bar `#control-bar` (`control-bar.tsx`), and the rail of a
   closed terminal (`terminal-rail.tsx`), all in `components/`. `components/marks.tsx` has
@@ -504,7 +504,7 @@ else.
 - The page is drawn in two ways:
   - A redraw is drawn before the call returns, from values passed as props: `redraw()` of `redraw.ts`
     reads one snapshot from the stores and draws the frame, the sessions list, the phone's bar, the
-    rail, the Decisions view, the Control view and the Control bar through `page.tsx`, which also
+    rail, the Overview, the Control view and the Control bar through `page.tsx`, which also
     draws a single change (such as `setNote()`). These components do not subscribe to signals: a
     redraw waits while the user types or holds the mouse on a control, or the page is hidden
     (`requestRedraw()`). So one of them reads no `signal.value` while rendering.
@@ -548,7 +548,7 @@ else.
   `web/src/notices.ts` raises the notifications of a hidden page and opens what one was about, or
   what a tap on a push notification was.
   `web/src/page-keys.ts` has the page's one `keydown` listener on the document: it offers a key to the
-  open menus, panels and forms in turn, then to the Decisions view (`takeDecisionsKey()` of
+  open menus, panels and forms in turn, then to the Overview (`takeOverviewKey()` of
   `cursor.ts`). Escape closes one thing: the session menu, the "Open on phone" panel, the settings,
   the sessions page, then the start form. While the settings are open no other key is taken.
   `web/src/passing-time.ts` has the page's 30-second timer.
@@ -606,9 +606,9 @@ else.
   `fitImageStatus()`) and what counts as a short upright screen (`shortUpright()`, the class
   `short-upright` on `.wrap`). The layout's CSS is
   keyed on attributes of `.wrap`, which only `frame.ts` writes, first of all `data-arrangement` and `data-view`
-  (`both`, `decisions` or `control`). In `desk` the sessions list, `#main-scroll` and `#control` each
+  (`both`, `overview` or `control`). In `desk` the sessions list, `#main-scroll` and `#control` each
   scroll by themselves and the document does not; in the others the document scrolls. `scrollerOf()`
-  of `place.ts` is the only code that names what scrolls a view: take `decisionsScroller()` and `areaSeen()`,
+  of `place.ts` is the only code that names what scrolls a view: take `overviewScroller()` and `areaSeen()`,
   never the window's scroll. `phone` drops the columns' boxes with `display: contents` and orders
   their parts with `order`. Its sessions are a page (`#tabs`) that the title of `#phone-bar` opens,
   drawn by the component that draws the list at the side; `page.tsx` opens and closes that page and
@@ -617,13 +617,13 @@ else.
   exists once. In the Control view alone `#app` stays, because it holds the header.
   In `desk` the user can close the Control view for every session (`closeControlView()` and
   `readTerminalClosed()` of `layout.ts`, `closed` or no key at all under `agent-board.terminal`). `data-rail` is
-  then on `.wrap`, `#terminal-rail` (`components/terminal-rail.tsx`) stands in the place of `#control`, `data-view` is `decisions`, and
+  then on `.wrap`, `#terminal-rail` (`components/terminal-rail.tsx`) stands in the place of `#control`, `data-view` is `overview`, and
   `#app` puts its two columns side by side by a container query. Closing goes through
   `showControl(null)`, like leaving the view, and `messageLeft` of `stores/terminal.ts` keeps the
   text and the pending images.
-  It also holds the rule of the split, the Decisions half's share of the width of the two halves,
-  which the divider sets (`halves()`, `readSplit()`, `splitText()`, `decisionsWidth()`): without one
-  the Decisions half has its default width, with one it is held between 400 px and what leaves the
+  It also holds the rule of the split, the Overview half's share of the width of the two halves,
+  which the divider sets (`halves()`, `readSplit()`, `splitText()`, `overviewWidth()`): without one
+  the Overview half has its default width, with one it is held between 400 px and what leaves the
   terminal half 80 columns, and a limit never rewrites the stored split. It holds the divider's keys
   too (`dividerKey()`: Left and Right move it by 16 px, with Shift by 80 px, Home and End go to the
   limits, Enter resets; a double click resets as well). The page keeps the split in `localStorage`
@@ -635,7 +635,7 @@ else.
   `tokens.css` are the default widths of the columns, and the threshold (`sideBySideWidth()`)
   depends neither on them nor on the split, apart from the handles; the terminal frame's side margins
   (`--term-inset`) are part of it. `sizeColumns()` sets
-  the first two on `.wrap` only where the width in use differs. The content of the Decisions half must hold at 400 px in a wide
+  the first two on `.wrap` only where the width in use differs. The content of the Overview half must hold at 400 px in a wide
   window, where the narrow-window CSS does not apply.
 - `session-follow.ts` holds the rule by which a page follows a session to
   its new `sid` after `/clear` or a resume: which `sid` the page wants, where `moved` (the top-level
@@ -744,10 +744,10 @@ else.
 - What a start has to tell about its window (`window_notice()` in `start.rs`) is kept with the start,
   in memory only, and is `windowNotice` of the session linked to it in `GET /api/board`.
   `POST /api/sessions/<sid>/window-notice` with `{"dismissed": true}` dismisses it, for a paired
-  device or the owner. The page shows it in that session's Decisions view below the items; a starting
+  device or the owner. The page shows it in that session's Overview below the items; a starting
   session shows none. The reply of `POST /api/start` still has `warning`, which the page does not
   read.
-- The page's view of a starting session is the Control view with no Decisions view, switcher or
+- The page's view of a starting session is the Control view with no Overview, switcher or
   message box. It never sends anything to the terminal by itself (no Enter, message, start-form text
   or page shortcut) and never moves the focus into it: what the program asks there may be a
   folder-trust question. Only what the user types or presses on the key row reaches it.
@@ -766,7 +766,7 @@ else.
   fields. `tick()` says what a click on an action's box asks of the server, and `tickTakenBack()`
   whether its row still shows a tick the session has taken back. A stored item is not taken to
   be well formed. Which `commands` the server accepts is `board_core::commands`.
-- `list-update.ts` holds the rules by which the Decisions view's lists change while they are on
+- `list-update.ts` holds the rules by which the Overview's lists change while they are on
   screen: the `steps` that turn one keyed list into another (`steps()`), the `mark`,
   a string of all a row is drawn from (`rowMark()`), the rows in sight, found by measuring as few as
   can be (`rowsInArea()`), the row whose place says how far the page
@@ -788,7 +788,7 @@ else.
   `http`, which `safeUrl` refuses, so the row carries its own `href`.
 - `time-ago.ts` holds the words for how long ago a time was (`ago()`) and for how long something took
   (`duration()`, finer on purpose).
-- `web/src/views.ts` holds the page's rules for custom views, the blocks of the Decisions view that
+- `web/src/views.ts` holds the page's rules for custom views, the blocks of the Overview that
   only some sessions have: the registry of view modules, which of them a session draws (`compose()`),
   the words they add to its title (`labels()`), the rows of a view with its head first, as they are
   now or in a search (`framed()`), the mark of a view's row (`rowMark()`) and the memory of folds,
@@ -815,7 +815,7 @@ else.
   `web/tests/fixtures/views/<name>.json`: `session`, `detail` where the module has one, and
   `smallest`, the smallest session.
 - The lists are never emptied and filled while they stay on screen: `readLists()` of
-  `decisions-lists.ts` says which frames, groups and rows there are to be, and the components render
+  `overview-lists.ts` says which frames, groups and rows there are to be, and the components render
   them by key, so a row whose key stays keeps its element, except an item's row in a view, which is
   replaced when its mark changes. They stand in two containers of `#app`,
   `main-views` (the header, or what stands in its place) and `main-items`, which stay the same

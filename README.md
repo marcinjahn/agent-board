@@ -29,7 +29,7 @@ This repository holds the server and the tools that build and install it.
       terminal has to a size, and when the page takes the size and gives it up).
     - `storage-carry-over.ts`: copies once the values the browser remembers for the page from the
       keys of the board's earlier name to the present ones.
-    - `page-layout.ts`: the layout rules (the window width at which the Decisions view and the
+    - `page-layout.ts`: the layout rules (the window width at which the Overview and the
       Control view sit side by side, what to show for a session, which parts of the page surround
       the terminal, how high the terminal's frame, the message box and the status line are, when the
       on-screen keyboard counts as open, and the recognition of the Alt+` chord).
@@ -61,7 +61,7 @@ This repository holds the server and the tools that build and install it.
       prompt).
     - `initiative-section.ts`: the initiative section (its line, the grouping, order, counting and
       marks of phases and tasks, and the rows).
-  - `web/src/views.ts`: the page's rules for custom views, the blocks of the Decisions view that only
+  - `web/src/views.ts`: the page's rules for custom views, the blocks of the Overview that only
     some sessions have (which are drawn, their rows and their folds).
   - `web/src/registered-views.ts`: registers every view module.
   - `web/src/views/`: one file for each custom view, which says what the view shows and draws its
@@ -624,7 +624,7 @@ the button "Open Settings" with that line opens them.
 
 #### What a tap on a notification opens
 
-- One about items opens the session's Decisions view, scrolls once to the item and marks its row for
+- One about items opens the session's Overview, scrolls once to the item and marks its row for
   a moment. Of several items it goes to the one that has waited longest. An item that no longer waits
   for you leaves you at the top of the lists instead, as does one that your search hides. If you
   have scrolled, touched, clicked or typed since the tap, the page is not scrolled.
@@ -734,7 +734,7 @@ renames and nothing else changes.
 
 ### Items on the page
 
-Below the session's header, the Decisions view has in this order:
+Below the session's header, the Overview has in this order:
 
 1. the section "Items": the open items, in the groups "Needs you", "Pull requests, in merge order"
    and "Waiting on others";
@@ -757,7 +757,7 @@ longest first. The label of an item that needs you is amber. The session's heade
 The search field is there when something is open. With nothing open, `/` still brings it when there
 is finished work or a block of the second kind to search, and so does opening one of the two history sections.
 
-The Decisions view has three copy controls, which work over plain HTTP too:
+The Overview has three copy controls, which work over plain HTTP too:
 
 - An item's id, shown with a copy glyph on every item and report, copies the bare id, to name the item to its
   session.
@@ -770,7 +770,7 @@ A pull request is under "Closed pull requests" when it is merged, closed, done o
 
 The items that stand for [dialogs open in a session's terminal](#dialogs-on-the-board) come first
 under "Needs you", marked `•` instead of a number. While open they count like the items that need
-you: on the session's tab, on the "Decisions" button, in the count of the session, on the badge and
+you: on the session's tab, on the "Overview" button, in the count of the session, on the badge and
 in the title. The session does not write them and they are not stored, so they are not in
 `agent-board show`. They have none of the controls of the session's own items, and nothing is
 delivered for them.
@@ -803,7 +803,7 @@ kept.
 
 One amber number says what a session has for you: its open decisions and actions that are not handed
 back, its open [dialogs](#dialogs-on-the-board) and its unread reports, except those with a reply
-already sent. It stands on the session's tab, in its header, on the "Decisions" button and on the
+already sent. It stands on the session's tab, in its header, on the "Overview" button and on the
 phone's bar, and the number on the icon and in the browser tab's title adds up the sessions on the
 board. The number of the "Items" section holds no report. The words beside the number, on a tab and
 in the header, and its tooltip say what it holds:
@@ -1018,7 +1018,7 @@ agent-board initiative --none
 ```
 
 The first form names the directory, which must hold a readable `PHASES.json`; the second takes it
-back. The section is one of the board's custom views, the blocks of the Decisions view that only some
+back. The section is one of the board's custom views, the blocks of the Overview that only some
 sessions have; [docs/custom-views.md](docs/custom-views.md) describes them and how to add one.
 
 Both forms are silent on success. A refusal prints the server's reason and exits with status 1. A
@@ -1034,7 +1034,7 @@ under another id), it runs the command again.
 
 #### What the section shows
 
-It stands below the open items and above the history in the Decisions view, and is folded at first.
+It stands below the open items and above the history in the Overview, and is folded at first.
 Its header has the title "Initiative" and, in the line under it, the initiative's name, which is cut
 where it does not fit, how many phases are done and a meter. Below the header stands the first phase
 in progress with its title, its task count and what it is doing, then when its files last changed,
@@ -1265,7 +1265,7 @@ objects sorted by name, `location` being `host` or `cage` and `directory` the on
 answered, the page opens the session's terminal by its name. When a starting session registers, the page on its terminal opens the Control view of the new `sid` in its place, rewrites
 the address to `#<sid>/control` and hands the terminal over as it does when it follows a move, so
 the session size does not go back to the window's in between. It changes once, to fit the Control
-view, which has the message box and, in a wide window, the Decisions view beside it. If the focus was
+view, which has the message box and, in a wide window, the Overview beside it. If the focus was
 in the terminal, it goes into the new one; a focus anywhere else is left where it is.
 
 An open page follows the move. At every board poll, on load and when the address changes, a page
@@ -1273,7 +1273,7 @@ whose wanted `sid` (the one in the address, or else the one on screen) is gone f
 the `sid` that `moved` leads to. A page whose wanted board was kept without the link (shown as ended)
 follows only if its terminal was on screen (the Control view, or the terminal half of the
 side-by-side layout) or the address has the Control form (`#<sid>/control`); a page showing only the
-Decisions view of a kept board stays there, and that board stays reachable under its own address and
+Overview of a kept board stays there, and that board stays reachable under its own address and
 among the ended sessions. The page follows a chain of moves and stops at a circle, at a `sid` that is
 not on the board and after 10 steps. It rewrites the address in the same form, carries the remembered
 view over to the new `sid` and leaves tabs that are not on screen alone. If the focus was in the
@@ -1689,8 +1689,8 @@ and screen together take at most 500,000 bytes, unless the screen alone takes mo
 ## The Control view
 
 The board page can show a controllable session's terminal, live, and type into it. Every session has
-two views, chosen with the "Decisions" and "Control" buttons at the top of the session's header: the
-Decisions view is the board's items, as always, and the Control view is the terminal. The "Decisions" button
+two views, chosen with the "Overview" and "Control" buttons at the top of the session's header: the
+Overview is the board's items, as always, and the Control view is the terminal. The "Overview" button
 shows the [count of the session](#the-count-of-a-session), so the count stays in sight in the Control view, where the sessions
 listed at the side keep their counts too (on a phone or tablet and in a window of 700 px or less the
 switch is in the bar at the top of the page). The Control view has no search, and the page's keyboard
@@ -1699,10 +1699,10 @@ the focus is in the terminal, the message box or the key row. On a wide screen w
 trackpad the two views are shown side by side and the buttons are not shown (see [Both views side by
 side](#both-views-side-by-side)).
 
-The address says which view is open: `#<sid>` is the Decisions view and `#<sid>/control` the Control
+The address says which view is open: `#<sid>` is the Overview and `#<sid>/control` the Control
 view, so a link to either can be shared or bookmarked. The page remembers the choice per session in
 the browser, so a tab you open (by clicking it, with `h` and `l`, or from a notification) comes up in
-the view you last used there; an address with a fragment always wins. The Decisions view is the
+the view you last used there; an address with a fragment always wins. The Overview is the
 default. A session started from the page that has not registered yet has no `sid`; its address is
 `#starting:<name>` (see [When the session asks something
 first](#when-the-session-asks-something-first)). When a session's link moves to a new `sid` (after
@@ -1734,8 +1734,8 @@ room is what the terminal has between its top and the bottom of the window (the 
 a phone or tablet), less the message box and the key row under it; there is no minimum height in
 pixels, but the session never gets fewer than 5 rows, and never fewer than 60 columns: a screen
 narrower than that shows those 60 columns scaled down. The Control view uses the window's full
-width; the Decisions view keeps its reading column. In the side-by-side layout the room of the
-terminal half counts, also while you only read the Decisions view, and scrolling the Decisions view
+width; the Overview keeps its reading column. In the side-by-side layout the room of the
+terminal half counts, also while you only read the Overview, and scrolling the Overview
 does not change it.
 
 Opening the Control view, and every reconnection, asks for the size once, after the room has
@@ -1745,7 +1745,7 @@ view, take the size at once. A window that gets the focus back after it had lost
 more takes the size only when the focus is held for about 300 ms, so a window you pass through on the
 way to another does not take the size from the desktop terminal.
 
-A page gives the size up when you show another session or the Decisions view, hide the browser tab,
+A page gives the size up when you show another session or the Overview, hide the browser tab,
 move to another window (after a second), or close the page. The session then takes the size of a
 desktop terminal: the one that had it last, else the one it was launched in, else another attached
 one. When the page's connection is lost, or the board server restarts, the same happens after 5
@@ -1848,7 +1848,7 @@ On a phone or tablet, and in a window of 700 px or less, **a bar** stands at the
 and stays there while the page scrolls:
 
 - It has the [count of the session](#the-count-of-a-session), the session's displayed title on two
-  lines at most with the state mark and its label under it, the Decisions/Control switch
+  lines at most with the state mark and its label under it, the Overview/Control switch
   with the same count, and a menu button `⋯`. `+N` beside the title says that N other sessions wait for you.
   "Waiting for you" is marked with its count alone; a label too long ends in an ellipsis, and a
   session without a state shows the title alone. While the terminal of the open Control view is not
@@ -1857,7 +1857,7 @@ and stays there while the page scrolls:
   ended", and "New session" and "Settings" at its end. Under its title each row also says the session's state in
   words and since when, such as "Your turn · 5 min ago"; an ended, ending or starting
   session has no time there, and a session without a state has no such line. Choosing a session shows
-  it; the title again or Escape closes the page without a choice. The Decisions view keeps its place
+  it; the title again or Escape closes the page without a choice. The Overview keeps its place
   meanwhile.
 - **The menu** holds the state of the connection and the End session control (see [Ending a session
   from the Control view](#ending-a-session-from-the-control-view)). It is off for a session that is
@@ -1870,8 +1870,8 @@ With a fine pointer the Control view is also:
 - **The message box** is one line, and grows while it has the focus or holds text. There is no key
   row.
 - **Below the side-by-side width**, with the sessions at the side, the Control view's header is one
-  line: the session's displayed title and the Decisions/Control switch. The state and what the
-  session is doing now are in the Decisions view. Under the bar it has no header.
+  line: the session's displayed title and the Overview/Control switch. The state and what the
+  session is doing now are in the Overview. Under the bar it has no header.
 - **The terminal** ends at the bottom of the window.
 
 Without a fine pointer (a phone or tablet), the Control view of a live session fills the visible
@@ -1898,28 +1898,28 @@ viewport, the part of the window the on-screen keyboard does not cover:
   leaves the field or you have opened and closed the keyboard again.
 
 A session that has ended, or cannot be reached yet, shows only why in its Control view, under the
-bar, whose switch leads back to the Decisions view.
+bar, whose switch leads back to the Overview.
 
 ### Both views side by side
 
 With a mouse or trackpad (a fine pointer) and a window wide enough for the narrowest sessions list,
-a 400 px Decisions view and an 80-column terminal, the page stands in three columns: the sessions
-list, the Decisions view and the Control view, each scrolling by itself. This is the side-by-side
-layout. The terminal takes the rest of the width, the session's header is in the Decisions view, and
-the Decisions/Control switch is not shown.
+a 400 px Overview and an 80-column terminal, the page stands in three columns: the sessions
+list, the Overview and the Control view, each scrolling by itself. This is the side-by-side
+layout. The terminal takes the rest of the width, the session's header is in the Overview, and
+the Overview/Control switch is not shown.
 
 The page works the width out from its own measures: the list at its narrowest (184 px), the 400 px of
-the Decisions view, the two handles of 9 px, the terminal frame's border and inner margins and the
+the Overview, the two handles of 9 px, the terminal frame's border and inner margins and the
 width of a terminal cell in the terminal font. It looks again when the window or the font changes.
 With a 7.8 px cell that is about 1250 px, so a window as wide as half of a 2560 px screen gets both views. Below that
 width, and on phones and tablets (coarse pointer) at any width, the page shows one view at a time
 with the switch.
 
-In the side-by-side layout a divider stands between the Decisions half (the left one) and the terminal
+In the side-by-side layout a divider stands between the Overview half (the left one) and the terminal
 half, and dragging it changes the width of both together. The window width at which the layout begins
 does not depend on where the divider is, and phones, tablets and narrow windows have no divider.
 
-- **Limits:** the Decisions half is never narrower than 400 px, and the terminal half always has room
+- **Limits:** the Overview half is never narrower than 400 px, and the terminal half always has room
   for 80 columns.
 - **With the keyboard:** the divider is a stop of the Tab key. While it has the focus, the left and
   right arrows move it by 16 px, with Shift by 80 px, Home and End take it to the two limits, and
@@ -1928,9 +1928,9 @@ does not depend on where the divider is, and phones, tablets and narrow windows 
   resetting the divider counts as using the page, a click alone does not, and the session takes the
   size at most once, when you let the divider go (with the keys, a quarter of a second after you
   release the last one).
-- **The split,** the Decisions half's share of the width of the two halves, is one for every session.
+- **The split,** the Overview half's share of the width of the two halves, is one for every session.
   A window of another width keeps the proportion, within the limits, and a limit does not change what
-  is kept. Until you first move the divider, and after a reset, the Decisions half is 520 px, as far
+  is kept. Until you first move the divider, and after a reset, the Overview half is 520 px, as far
   as the limits allow.
 - **Where it is kept:** in the browser, for the address the page was opened at. `localhost`, the
   `.local` name, a LAN address and a Tailscale name each have their own, and a split set at one is not
@@ -1938,7 +1938,7 @@ does not depend on where the divider is, and phones, tablets and narrow windows 
   refuses storage keeps the split until the page is closed.
 
 - **Closing the terminal:** "Close", the last control of the Control view's bar, gives its room to the
-  Decisions view, which then puts the items in a second column where both columns get 400 px. The
+  Overview, which then puts the items in a second column where both columns get 400 px. The
   session's size goes back to its own window or to another page, as when you leave the Control view.
   A narrow rail at the right edge keeps the session's state and the button that opens the terminal
   again; `i` and the control of a mirrored item open it as well. Closed or open holds for every
@@ -1952,8 +1952,8 @@ does not depend on where the divider is, and phones, tablets and narrow windows 
   the view that the address (or, without one, the remembered view) names.
 - **Keys:** the page's shortcuts work while the focus is outside the terminal, and what you type
   reaches the session only while the terminal has the focus. In this layout `i` moves the focus into
-  the terminal (a click does too) and opens a closed one, and Alt+` moves it back to the Decisions
-  view; the program does not receive Alt+` there. The terminal is not a stop of the Tab key. The
+  the terminal (a click does too) and opens a closed one, and Alt+` moves it back to the
+  Overview; the program does not receive Alt+` there. The terminal is not a stop of the Tab key. The
   half that has the focus is marked: an accent frame around the terminal, and a hint line in the
   control bar. The page opens with the focus outside the terminal. When it follows a session to a
   new `sid`, the focus stays in the terminal only if it was there.
@@ -2174,7 +2174,7 @@ The End session control is in the control bar of the Control view of a live cont
 (and of a starting session, see [When the session asks something
 first](#when-the-session-asks-something-first)), away from the message box and the key row (on a
 phone or tablet and in a narrow window, in the menu `⋯` of the bar at the top, in either view); the
-session list and the Decisions view have none. It
+session list and the Overview have none. It
 does exactly what `agent-board kill` does (see [Ending a session](#ending-a-session)): the
 polite stage, a grace period of 10 seconds, then the forced stage. For a cage session the container
 is removed, which needs `podman` on the `PATH` of the board service; the service has the user
@@ -2267,7 +2267,7 @@ session is linked.
 The page shows its terminal at once after Start, under the line "`<name>` has not registered yet; if
 it asks something, answer it here", with the key row where the Control view has one (on a phone or
 tablet) and no message box. What the start has to tell about the window is not shown there, but in
-the session's Decisions view once it has registered (see [Where the window
+the session's Overview once it has registered (see [Where the window
 opens](#where-the-window-opens)). Answer the
 question there with the keyboard or the key row; click or tap the terminal first, because the page
 does not move the focus into it. The board never answers for you: it sends nothing to a starting
@@ -2279,7 +2279,7 @@ its argument, not through the terminal.
   the name and the "Starting" mark. It has no count. While it is being ended the "Ending" mark stands
   instead, and once its terminal may not be connected again, it
   has neither. Its address is `#starting:<name>`, which survives a reload. On a phone or tablet the
-  view of a starting session has no Decisions/Control switch, and the bar shows a shorter form of the
+  view of a starting session has no Overview/Control switch, and the bar shows a shorter form of the
   line above the terminal, with the whole line in the session menu.
 - **Ending it.** "End session", then "End `<name>`?", ends it as `agent-board kill` does. If it is
   still running 20 seconds later, the control says "Could not end this session: it is still
@@ -2327,7 +2327,7 @@ If the window turns out to be on another workspace than the new one, the session
 its terminal all the same, and a notice names the workspace and the monitor. The window is left where
 it is.
 
-A notice of a start is a quiet line in the session's own Decisions view, below the open items, with a
+A notice of a start is a quiet line in the session's own Overview, below the open items, with a
 "Dismiss" button. It is there once the session has registered, and dismissing it removes it on every
 device. The board server keeps it in memory only, so a restart of the server loses it.
 
@@ -2359,7 +2359,7 @@ The window the terminal opens has no workspace of its own. When the monitors com
 workspace a monitor shows then, next to whatever is there; several such starts leave several such
 windows. The session runs from the start, and the page shows its terminal at once, which is then the
 only place to see and answer a question it asks (see [When the session asks something
-first](#when-the-session-asks-something-first)). Once it has registered, its Decisions view has this
+first](#when-the-session-asks-something-first)). Once it has registered, its Overview has this
 notice:
 
 > This session's window has no workspace of its own, because the monitors are powered off; it will

@@ -5,7 +5,7 @@ import {
   poll,
   rowOf,
   shelves,
-} from "./decisions-view";
+} from "./overview";
 import { scrollOf } from "./support/geometry";
 import { expect, test } from "./support/test";
 

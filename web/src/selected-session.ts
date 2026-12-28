@@ -10,7 +10,13 @@ import { redraw, requestRedraw } from "./redraw.ts";
 import * as SessionFollow from "./rules/session-follow.ts";
 import * as SessionStarting from "./rules/session-starting.ts";
 import { STARTING, getJson, startingName } from "./server.ts";
-import { currentSession, itemsShown, onBoard, sessionOf, startingListed } from "./sessions.ts";
+import {
+  currentSession,
+  itemsShown,
+  onBoard,
+  sessionOf,
+  startingListed,
+} from "./sessions.ts";
 import * as BoardStore from "./stores/board.ts";
 import type { ShownStartingSession } from "./stores/board.ts";
 import * as Remembered from "./stores/remembered.ts";
@@ -29,7 +35,9 @@ import {
 
 export function rememberedView(sid: string): View {
   if (startingName(sid) !== null) return "control";
-  return Remembered.rememberedViews()[sid] === "control" ? "control" : "decisions";
+  return Remembered.rememberedViews()[sid] === "control"
+    ? "control"
+    : "overview";
 }
 
 export function rememberView(sid: string, view: View): void {
@@ -74,7 +82,7 @@ export function chooseSession(): void {
   }
   const first = BoardStore.sessions.value.find(onBoard);
   if (!first) {
-    selectSession(null, "decisions");
+    selectSession(null, "overview");
     return;
   }
   const view = rememberedView(first.id);
@@ -85,7 +93,8 @@ export function chooseSession(): void {
 export function selectSession(sid: string | null, view: View): void {
   SelectionStore.view.value = view;
   if (sid === SelectionStore.sid.value) return;
-  SelectionStore.startingShown.value = sid && startingName(sid) ? shownStarting(sid) : null;
+  SelectionStore.startingShown.value =
+    sid && startingName(sid) ? shownStarting(sid) : null;
   SelectionStore.sid.value = sid;
   readItems();
   SelectionStore.cursor.value = null;
@@ -107,7 +116,11 @@ export function addressKnown(): boolean {
     !sid ||
     startingName(sid) !== null ||
     !!sessionOf(sid) ||
-    SessionFollow.target(sid, BoardStore.sessions.value, BoardStore.moved.value) !== null
+    SessionFollow.target(
+      sid,
+      BoardStore.sessions.value,
+      BoardStore.moved.value,
+    ) !== null
   );
 }
 
@@ -192,7 +205,8 @@ function listedStarting(id: string): ShownStartingSession | undefined {
 /* What the page keeps of a starting session from when it is selected until it is left. */
 function shownStarting(id: string): StartingShown {
   return {
-    session: listedStarting(id) ?? startingSession({ name: startingName(id) ?? "" }),
+    session:
+      listedStarting(id) ?? startingSession({ name: startingName(id) ?? "" }),
     ended: null,
     over: null,
     asking: null,
@@ -208,13 +222,18 @@ function changeStartingShown(change: Partial<StartingShown>): void {
    was. */
 export function readStartingShown(): void {
   const shown = SelectionStore.startingShown.value;
-  if (shown) changeStartingShown({ session: listedStarting(shown.session.id) ?? shown.session });
+  if (shown)
+    changeStartingShown({
+      session: listedStarting(shown.session.id) ?? shown.session,
+    });
 }
 
 /* Its terminal said that the starting session `id` ended. */
 export function startingSessionEnded(id: string, exitCode: unknown): void {
   if (SelectionStore.startingShown.value?.session.id !== id) return;
-  changeStartingShown({ ended: { exitCode: typeof exitCode === "number" ? exitCode : null } });
+  changeStartingShown({
+    ended: { exitCode: typeof exitCode === "number" ? exitCode : null },
+  });
   followStarting(null);
 }
 
@@ -228,7 +247,9 @@ export function followStarting(lookup: StartingSessionReply | null): void {
   const decision = SessionStarting.decide({
     listed: startingListed(id),
     lookup: lookup && { sid: lookup.sid, running: lookup.running },
-    sidLive: !!lookup && BoardStore.sessions.value.some((s) => s.id === lookup.sid && s.live),
+    sidLive:
+      !!lookup &&
+      BoardStore.sessions.value.some((s) => s.id === lookup.sid && s.live),
     connection: terminalConnection(id),
     ended: shown.ended,
   });
@@ -249,7 +270,11 @@ export function followStarting(lookup: StartingSessionReply | null): void {
     const ended = "ended before it registered";
     const known = decision.exitCode !== null;
     showStartingOver({
-      line: name + " " + ended + (known ? " (exit status " + decision.exitCode + ")" : ""),
+      line:
+        name +
+        " " +
+        ended +
+        (known ? " (exit status " + decision.exitCode + ")" : ""),
       brief: ended + (known ? " (" + decision.exitCode + ")" : ""),
     });
   } else if (decision.action === "forgotten") {

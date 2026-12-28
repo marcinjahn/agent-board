@@ -3,7 +3,11 @@
 
 import type { DrawingName } from "./drawings.ts";
 import type { View } from "./rules/page-layout.ts";
-import type { ShownState, Trouble, WaitingCount } from "./rules/session-state.ts";
+import type {
+  ShownState,
+  Trouble,
+  WaitingCount,
+} from "./rules/session-state.ts";
 
 export type SignTone = Trouble["tone"];
 
@@ -31,7 +35,8 @@ const TO_READ = "To read";
 const SEPARATOR = " · ";
 
 /* What a count is drawn from; the state is left out where the count is not of a whole session. */
-export type Counted = WaitingCount & Partial<Pick<ShownState, "state" | "label">>;
+export type Counted = WaitingCount &
+  Partial<Pick<ShownState, "state" | "label">>;
 
 function waitingLabel({ state, label }: Counted): string {
   return state === "waiting" && label ? label : "";
@@ -91,7 +96,7 @@ export function countAttributes(counted: Counted, alone?: boolean) {
 
 /* The buttons of the view switch, in their order. */
 export const VIEW_BUTTONS: readonly { view: View; label: string }[] = [
-  { view: "decisions", label: "Decisions" },
+  { view: "overview", label: "Overview" },
   { view: "control", label: "Control" },
 ];
 
@@ -106,7 +111,11 @@ export function viewButtonAttributes(view: View, current: View) {
 
 /* The count on a button of the view switch. */
 export function viewCountAttributes(counted: Counted) {
-  return { class: "count", title: countTitle(counted), "aria-label": countLabel(counted) };
+  return {
+    class: "count",
+    title: countTitle(counted),
+    "aria-label": countLabel(counted),
+  };
 }
 
 export function troubleDrawing(tone: SignTone): DrawingName {

@@ -1,5 +1,5 @@
 import { BoardReplies, changeSession } from "./board-replies";
-import { rowOf } from "./decisions-view";
+import { rowOf } from "./overview";
 import { rectangleOf } from "./support/geometry";
 import { expect, test } from "./support/test";
 
@@ -11,7 +11,11 @@ test("what a start has to say stands under the items of its session until it is 
 }, testInfo) => {
   const [started, other] = await sessions.addAll([
     { items: { "shelf-codes": { kind: "action", title: "Apply the codes" } } },
-    { items: { "loan-period": { kind: "decision", title: "How long is a loan?" } } },
+    {
+      items: {
+        "loan-period": { kind: "decision", title: "How long is a loan?" },
+      },
+    },
   ]);
   await page.clock.install();
   const replies = await BoardReplies.of(page);

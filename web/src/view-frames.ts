@@ -7,7 +7,7 @@ import * as Remembered from "./stores/remembered.ts";
 import * as Views from "./views.ts";
 import type { Frame, ViewModule, ViewSession } from "./views.ts";
 
-/* The view modules that the Decisions view of `session` draws, from top to bottom. */
+/* The view modules that the Overview of `session` draws, from top to bottom. */
 export function viewsOf(session: ViewSession): ViewModule[] {
   return Views.compose(session, Views.registered());
 }
@@ -22,7 +22,10 @@ export function withItems(session: ViewSession): ViewSession {
 }
 
 /* The view as it is to be drawn now, or null where it is not, see Views.framed(). */
-export function framedView(session: ViewSession, view: ViewModule): Frame | null {
+export function framedView(
+  session: ViewSession,
+  view: ViewModule,
+): Frame | null {
   return Views.framed(view, {
     session: withItems(session),
     detail: detailOf(session, view),

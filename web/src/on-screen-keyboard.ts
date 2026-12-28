@@ -4,7 +4,7 @@ import { messageField } from "./components/message-box.tsx";
 import { searchInput } from "./components/items-frame.tsx";
 import { terminalFrame } from "./components/terminal-frame.tsx";
 import { applyControlParts, rescaleTerminalSoon } from "./control-view.ts";
-import { isInDecisions } from "./cursor.ts";
+import { isInOverview } from "./cursor.ts";
 import { writeCompactView } from "./frame.ts";
 import { finePointer } from "./layout.ts";
 import {
@@ -40,7 +40,7 @@ function isTextEntry(element: Element): boolean {
   return (
     element === searchInput() ||
     element === messageField() ||
-    (isTextField(element) && (isInDecisions(element) || isInStartForm(element)))
+    (isTextField(element) && (isInOverview(element) || isInStartForm(element)))
   );
 }
 

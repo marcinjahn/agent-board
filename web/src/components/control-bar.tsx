@@ -20,7 +20,7 @@ export function controlBar(): HTMLElement {
   return bar.current;
 }
 
-/* Gives the focus to the button that closes the terminal beside the Decisions view. */
+/* Gives the focus to the button that closes the terminal beside the Overview. */
 export function focusTerminalClose(): void {
   close.current?.focus({ preventScroll: true });
 }
@@ -36,7 +36,7 @@ export type ControlBarProps = {
   /** Whether the next chord leaves the terminal or reaches it; null without a hint. */
   keys: "leave" | "reach" | null;
   end: EndSnapshot | null;
-  /** The terminal stands beside the Decisions view. */
+  /** The terminal stands beside the Overview. */
   beside: boolean;
 };
 
@@ -45,7 +45,11 @@ export function ControlBar({ state, keys, end, beside }: ControlBarProps) {
   return (
     <div class="control-bar" id="control-bar" ref={bar}>
       <span class="control-said">
-        <span id="control-mark" class={mark ? Marks.markClass(mark) : undefined} aria-hidden="true">
+        <span
+          id="control-mark"
+          class={mark ? Marks.markClass(mark) : undefined}
+          aria-hidden="true"
+        >
           {mark && <Icon key={mark.shape} name={mark.shape} />}
         </span>
         <span class="control-state" id="control-state" role="status">
@@ -53,8 +57,12 @@ export function ControlBar({ state, keys, end, beside }: ControlBarProps) {
         </span>
       </span>
       <span class="control-keys" id="control-keys" hidden={!keys}>
-        {keys === "leave" && <KeyHint keys={["Alt", "`"]} label="back to Decisions" />}
-        {keys === "reach" && <KeyHint keys={["i"]} label="or click to type here" />}
+        {keys === "leave" && (
+          <KeyHint keys={["Alt", "`"]} label="back to Overview" />
+        )}
+        {keys === "reach" && (
+          <KeyHint keys={["i"]} label="or click to type here" />
+        )}
       </span>
       <EndControl end={end} />
       <button

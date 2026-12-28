@@ -1,4 +1,4 @@
-/* When the search field of the Decisions view is there. */
+/* When the search field of the Overview is there. */
 
 export type SearchFacts = {
   /** How many items are open, the mirrored ones included, whatever is searched for. */
@@ -22,5 +22,8 @@ export type SearchField = {
 export function searchField(facts: SearchFacts): SearchField {
   const { open, text, focused, unfolded, findable } = facts;
   const needed = open > 0 || text !== "" || focused;
-  return { shown: needed || (unfolded && findable), canCome: needed || findable };
+  return {
+    shown: needed || (unfolded && findable),
+    canCome: needed || findable,
+  };
 }

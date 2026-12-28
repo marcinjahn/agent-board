@@ -1,6 +1,6 @@
 import type { Locator, Page } from "@playwright/test";
 
-import { listsScroller, poll, scrollRowTo } from "./decisions-view";
+import { listsScroller, poll, scrollRowTo } from "./overview";
 import { rectangleOf, scrollOf } from "./support/geometry";
 import { expect, test } from "./support/test";
 import { useWideFont } from "./support/wide-font";
@@ -22,13 +22,17 @@ const section = (page: Page) => page.locator('[data-view="initiative"]');
 const rowOf = (page: Page, name: string) =>
   section(page)
     .getByRole("listitem")
-    .filter({ has: page.locator(".step-number", { hasText: new RegExp(`^${name}$`) }) });
+    .filter({
+      has: page.locator(".step-number", { hasText: new RegExp(`^${name}$`) }),
+    });
 
 /** The row of the group of completed phases. */
 const completedRow = (page: Page) =>
   section(page)
     .getByRole("listitem")
-    .filter({ has: page.locator(".group-label", { hasText: /^Completed phases$/ }) });
+    .filter({
+      has: page.locator(".group-label", { hasText: /^Completed phases$/ }),
+    });
 
 const completedGroup = (page: Page) =>
   completedRow(page).locator("button.group-head");
@@ -52,7 +56,10 @@ async function expectNoSidewaysScrolling(page: Page): Promise<void> {
 async function expectTitlesInOneColumn(page: Page): Promise<void> {
   const titleStart = async (name: string) =>
     (await rectangleOf(rowOf(page, name).locator(".title"))).left;
-  expect(await titleStart("Phase 128")).toBeCloseTo(await titleStart("Phase 1"), 0);
+  expect(await titleStart("Phase 128")).toBeCloseTo(
+    await titleStart("Phase 1"),
+    0,
+  );
 }
 
 /** The long name is cut, and the rest of the header stands whole, the chevron beside the title. */
@@ -96,7 +103,9 @@ async function expectFullWidth(row: Locator, text: string): Promise<void> {
   expect(described.left).toBeCloseTo(number.left, 0);
   expect(described.width).toBeCloseTo(room.width, 0);
   for (const fact of await facts.locator(":scope > :not(p)").all())
-    expect(described.top).toBeGreaterThanOrEqual((await rectangleOf(fact)).bottom - 1);
+    expect(described.top).toBeGreaterThanOrEqual(
+      (await rectangleOf(fact)).bottom - 1,
+    );
 }
 
 test("rows say when a step started, or when it finished and how long it ran", async ({
@@ -104,7 +113,11 @@ test("rows say when a step started, or when it finished and how long it ran", as
   sessions,
   board,
 }) => {
-  const split = { title: "Loan history", status: "pending", splitStartedAt: minutesAgo(33.2) };
+  const split = {
+    title: "Loan history",
+    status: "pending",
+    splitStartedAt: minutesAgo(33.2),
+  };
   const plan: Plan = {
     name: LONG_NAME,
     phases: [
@@ -169,7 +182,8 @@ test("rows say when a step started, or when it finished and how long it ran", as
     .evaluateAll((items) =>
       items.map((item) => {
         const shown = item.cloneNode(true) as Element;
-        for (const hidden of shown.querySelectorAll(".visually-hidden")) hidden.remove();
+        for (const hidden of shown.querySelectorAll(".visually-hidden"))
+          hidden.remove();
         return shown.textContent!.trim();
       }),
     );
@@ -187,15 +201,22 @@ test("rows say when a step started, or when it finished and how long it ran", as
 
   const splitElement = await splitting.elementHandle();
   const placeOf = () =>
-    splitting.evaluate((item) => [...item.parentElement!.children].indexOf(item));
+    splitting.evaluate((item) =>
+      [...item.parentElement!.children].indexOf(item),
+    );
   const place = await placeOf();
   const planChanges = async (phase: object, words: string) => {
-    board.changeInitiative(sid, { ...plan, phases: [...plan.phases.slice(0, -1), phase] });
+    board.changeInitiative(sid, {
+      ...plan,
+      phases: [...plan.phases.slice(0, -1), phase],
+    });
     await expect(async () => {
       await poll(page);
       await expect(splitting).toContainText(words, { timeout: 1000 });
     }).toPass({ timeout: 15000 });
-    expect(await splitting.evaluate((now, before) => now === before, splitElement)).toBe(true);
+    expect(
+      await splitting.evaluate((now, before) => now === before, splitElement),
+    ).toBe(true);
     expect(await placeOf()).toBe(place);
   };
   await planChanges(
@@ -221,7 +242,9 @@ test("a description is in the page only while its row is open, and stays open ov
 }) => {
   const ofPhase =
     "Members see <b>every</b> loan & its due date. " +
-    "The old cards are kept until each of them has been compared with the catalogue. ".repeat(3);
+    "The old cards are kept until each of them has been compared with the catalogue. ".repeat(
+      3,
+    );
   const ofTask = `The scans are named ${"card-index-".repeat(12)} by drawer.`;
   const { sid } = await sessions.add({
     initiative: {
@@ -292,8 +315,9 @@ test("a description is in the page only while its row is open, and stays open ov
   await expect(rowOf(page, "Phase 2")).toBeVisible();
 });
 
-const DESCRIPTION =
-  "Members find a book by what is written on its shelf. ".repeat(4).trim();
+const DESCRIPTION = "Members find a book by what is written on its shelf. "
+  .repeat(4)
+  .trim();
 
 /** One completed phase, then phases 2 to 15 in progress and 16 to 40 not started. */
 function longPlan(changes: Record<number, object> = {}): Plan {
@@ -401,7 +425,10 @@ for (const anchoring of [true, false]) {
           connected: item.isConnected,
         }));
         expect(now.connected, `${name} keeps its element`).toBe(true);
-        expect(Math.abs(now.top - top), `how far ${name} moved`).toBeLessThanOrEqual(1);
+        expect(
+          Math.abs(now.top - top),
+          `how far ${name} moved`,
+        ).toBeLessThanOrEqual(1);
       }
     });
 
@@ -430,7 +457,9 @@ for (const anchoring of [true, false]) {
       now.forEach((top, index) =>
         expect(Math.abs(top - before[index])).toBeLessThanOrEqual(1),
       );
-      expect(await row.evaluate((now, before) => now === before, element)).toBe(true);
+      expect(await row.evaluate((now, before) => now === before, element)).toBe(
+        true,
+      );
     }
   });
 }

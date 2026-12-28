@@ -46,7 +46,8 @@ export type BarSnapshot = {
 /* ---------- what is read from the stores ---------- */
 
 export function readBar(): BarSnapshot {
-  const session = BoardStore.phase.value === "ready" ? currentSession() : undefined;
+  const session =
+    BoardStore.phase.value === "ready" ? currentSession() : undefined;
   return {
     views:
       session && barStands() && LayoutStore.shown.value.switcher
@@ -64,7 +65,8 @@ export function readBar(): BarSnapshot {
 
 export function readBarTitle(): BarTitle | null {
   if (!barStands()) return null;
-  const session = BoardStore.phase.value === "ready" ? currentSession() : undefined;
+  const session =
+    BoardStore.phase.value === "ready" ? currentSession() : undefined;
   const shown = session && !session.unreadable ? sessionShown(session) : null;
   const note = session ? terminalNote(session) : "";
   return {
@@ -85,7 +87,7 @@ export function readBarTitle(): BarTitle | null {
 function terminalNote(session: ListedSession): string {
   if (
     !TerminalStore.terminal.value ||
-    LayoutStore.shown.value.decisions ||
+    LayoutStore.shown.value.overview ||
     TerminalStore.controlSid.value !== session.id
   )
     return "";
@@ -159,14 +161,20 @@ function TitleContent({ title }: { title: BarTitle | null }) {
   return (
     <>
       <span class="bar-lead" id="bar-lead">
-        {title?.counted && title.counted.count > 0 && <Count counted={title.counted} />}
+        {title?.counted && title.counted.count > 0 && (
+          <Count counted={title.counted} />
+        )}
       </span>
       <span class="bar-text">
         <span class="bar-name" id="bar-name">
           {title?.name}
         </span>
         <span class="bar-state" id="bar-state" hidden={!title?.label}>
-          <span id="bar-mark" aria-hidden="true" class={mark ? Marks.markClass(mark) : undefined}>
+          <span
+            id="bar-mark"
+            aria-hidden="true"
+            class={mark ? Marks.markClass(mark) : undefined}
+          >
             {mark?.shape && <Icon name={mark.shape} />}
           </span>
           <span class="bar-label" id="bar-label">
@@ -182,7 +190,10 @@ function TitleContent({ title }: { title: BarTitle | null }) {
 }
 
 function OthersCount({ count }: { count: number }) {
-  const said = count + (count === 1 ? " other session" : " other sessions") + " waiting for you";
+  const said =
+    count +
+    (count === 1 ? " other session" : " other sessions") +
+    " waiting for you";
   return (
     <span class="count count-mark" role="img" title={said} aria-label={said}>
       {"+" + count}

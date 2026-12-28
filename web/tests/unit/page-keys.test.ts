@@ -11,7 +11,7 @@ afterEach(() => {
 });
 
 /* The module on a page that has read its board, with sessions `a`, `b` and `c`, of which `b` is
-   selected. `taken` are the keys that the Decisions view takes. */
+   selected. `taken` are the keys that the Overview takes. */
 async function loaded({ taken = [] as string[] } = {}) {
   const log: string[] = [];
   const doing = (what: string) => () => void log.push(what);
@@ -41,7 +41,7 @@ async function loaded({ taken = [] as string[] } = {}) {
     openSession: (sid: string) => void log.push("open " + sid),
   }));
   vi.doMock("../../src/cursor.ts", () => ({
-    takeDecisionsKey: ({ key }: KeyboardEvent) => {
+    takeOverviewKey: ({ key }: KeyboardEvent) => {
       log.push("offered " + key);
       return taken.includes(key);
     },
@@ -147,7 +147,7 @@ test("no single key acts under the sessions page, in the Control view, in the fo
   assert.deepStrictEqual(press("l"), []);
 });
 
-test("h, l and the arrows step round the sessions unless the Decisions view takes the key", async () => {
+test("h, l and the arrows step round the sessions unless the Overview takes the key", async () => {
   const { press, Selection } = await loaded({ taken: ["ArrowRight"] });
   assert.deepStrictEqual(press("h"), ["offered h", "open a", "prevented"]);
   assert.deepStrictEqual(press("ArrowLeft"), [

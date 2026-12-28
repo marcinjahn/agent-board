@@ -1,7 +1,7 @@
 import assert from "node:assert";
 import { afterEach, beforeEach, test, vi } from "vitest";
 
-import type { ListsSnapshot } from "../../src/decisions-lists.ts";
+import type { ListsSnapshot } from "../../src/overview-lists.ts";
 
 const MOCKED = [
   "../../src/page.tsx",
@@ -52,7 +52,7 @@ async function underHeader({
   vi.stubGlobal("document", { getElementById: () => header });
   const { keepPlace } = await import("../../src/place.ts");
   const DrawingStore = await import("../../src/stores/drawing.ts");
-  const { readLists } = await import("../../src/decisions-lists.ts");
+  const { readLists } = await import("../../src/overview-lists.ts");
   DrawingStore.lists.value = readLists(
     { id: "a", live: true },
     null,

@@ -1,7 +1,7 @@
 import type { Locator, Page } from "@playwright/test";
 
 import { openControl, runUntil } from "./control-view";
-import { rowOf, scrollRowTo } from "./decisions-view";
+import { rowOf, scrollRowTo } from "./overview";
 import { PhoneKeyboard } from "./phone-keyboard";
 import { rectangleOf, scrollOf } from "./support/geometry";
 import { expect, test } from "./support/test";
@@ -197,7 +197,7 @@ test.describe("on a phone held sideways", () => {
   });
 });
 
-test.describe("with the keyboard open over the Decisions view", () => {
+test.describe("with the keyboard open over the Overview", () => {
   const AREA = { height: 500, top: 0 };
   /* Under the top edge, inside AREA and far above the middle of the page. */
   const NEAR_THE_TOP = 120;
@@ -313,6 +313,8 @@ test.describe("with the keyboard open over the Decisions view", () => {
 
     await expect(field).toBeFocused();
     const after = await rectangleOf(field);
-    expect(Math.abs(after.top - before.top), "the field's move").toBeLessThan(1);
+    expect(Math.abs(after.top - before.top), "the field's move").toBeLessThan(
+      1,
+    );
   });
 });

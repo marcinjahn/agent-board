@@ -1,4 +1,4 @@
-//! The custom views: named blocks of a session's Decisions view that only some sessions have, each
+//! The custom views: named blocks of a session's Overview that only some sessions have, each
 //! with its own rows. A view is registered in [`VIEWS`], whose order is the order they are shown in.
 //!
 //! A session declares a view by a field of its own. The initiative directory it names declares

@@ -3,8 +3,8 @@
 import type { ComponentChildren } from "preact";
 import { useRef } from "preact/hooks";
 
-import { headRowKey } from "../decisions-lists.ts";
-import type { FrameHead } from "../decisions-lists.ts";
+import { headRowKey } from "../overview-lists.ts";
+import type { FrameHead } from "../overview-lists.ts";
 import type { ShownNote } from "../views.ts";
 import { SignBeside } from "./marks.tsx";
 import { Since } from "./row-parts.tsx";
@@ -54,7 +54,11 @@ export function ViewFrame({
             aria-expanded={head.open}
             onClick={(event) => onFold(!head.open, event.currentTarget)}
           >
-            <SectionHeader head={head} titleId={titleId} needsUser={needsUser} />
+            <SectionHeader
+              head={head}
+              titleId={titleId}
+              needsUser={needsUser}
+            />
           </button>
         </h2>
         {tools}

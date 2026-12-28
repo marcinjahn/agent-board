@@ -132,9 +132,7 @@ test("every address of an asset in index.html but the script's source is relativ
 });
 
 test("each handle between the columns is a named separator that Tab reaches and that names the column it sizes", () => {
-  const components = SCRIPTS.filter(
-    (file) => path.dirname(file) === COMPONENTS,
-  )
+  const components = SCRIPTS.filter((file) => path.dirname(file) === COMPONENTS)
     .map(read)
     .join("\n");
   const attributesOf = (pattern) => {
@@ -153,10 +151,12 @@ test("each handle between the columns is a named separator that Tab reaches and 
   assert.strictEqual(separator["aria-controls"], "controls");
   const names = {
     "sessions-handle": "Width of the sessions list",
-    divider: "Width of the Decisions half",
+    divider: "Width of the Overview half",
   };
   for (const [id, name] of Object.entries(names)) {
-    const handle = attributesOf(new RegExp(`<Handle\\s[^>]*\\bid="${id}"[^>]*>`));
+    const handle = attributesOf(
+      new RegExp(`<Handle\\s[^>]*\\bid="${id}"[^>]*>`),
+    );
     assert.strictEqual(handle.label, name);
     assert.ok(components.includes(` id="${handle.controls}"`));
   }

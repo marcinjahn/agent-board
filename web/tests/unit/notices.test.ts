@@ -119,7 +119,7 @@ test("a new item is notified of after the settle time, and a click goes to it", 
   assert.deepStrictEqual(log, [
     "window",
     "settings closed",
-    "open a decisions",
+    "open a overview",
     "closed",
   ]);
   assert.deepStrictEqual(landings, [
@@ -177,7 +177,7 @@ test("a tap is used once: nothing of it is left for a later redraw or a second l
   Notices.landTap(notice);
   assert.strictEqual(TapStore.landing.value, null);
   Notices.landTap(notice);
-  assert.deepStrictEqual(log, ["settings closed", "open a decisions"]);
+  assert.deepStrictEqual(log, ["settings closed", "open a overview"]);
 });
 
 test("the row a tap leads to is marked for a moment", async () => {

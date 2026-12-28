@@ -1,6 +1,6 @@
 import type { Page } from "@playwright/test";
 
-import { itemRows, rowOf, shelves, storedValue } from "./decisions-view";
+import { itemRows, rowOf, shelves, storedValue } from "./overview";
 import { openSettings, settingsSheet } from "./settings";
 import { standInPermission } from "./support/notification-permission";
 import { expect, test } from "./support/test";
@@ -740,7 +740,7 @@ test("a tap on a notification opens the session and view it names", async ({
   await expect(page.locator("#bar-name")).toHaveText(second.title);
   await expect(page.locator("#message-box")).toBeVisible();
 
-  await tap({ sid: first.sid, view: "decisions" });
+  await tap({ sid: first.sid, view: "overview" });
 
   await expect(page).toHaveURL(new RegExp(`#${first.sid}$`));
   await expect(page.locator("#bar-name")).toHaveText(first.title);

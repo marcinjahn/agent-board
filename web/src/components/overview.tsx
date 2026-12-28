@@ -1,10 +1,10 @@
-/* The Decisions view: the header of the session, its open items, the notice of its start,
+/* The Overview: the header of the session, its open items, the notice of its start,
    the reports to the user, its custom views and what is finished, or what stands in their place. The
    order is the same whatever waits. */
 
 import { Component } from "preact";
 
-import type { ListsSnapshot } from "../decisions-lists.ts";
+import type { ListsSnapshot } from "../overview-lists.ts";
 import { CustomViewPart } from "./custom-view.tsx";
 import {
   FinishedGroupOf,
@@ -19,7 +19,7 @@ import { SessionHeader } from "./session-header.tsx";
 import type { HeaderSnapshot } from "./session-header.tsx";
 import { WindowNoticeLine } from "./window-notice.tsx";
 
-export type DecisionsSnapshot = {
+export type OverviewSnapshot = {
   /** The Control view stands alone, and without the header. */
   hidden: boolean;
   header: HeaderSnapshot;
@@ -32,19 +32,19 @@ export type DecisionsSnapshot = {
 
 type Props = {
   /** Null until the first redraw. */
-  decisions: DecisionsSnapshot | null;
+  overview: OverviewSnapshot | null;
   rowValues: RowValues;
   timeLabels: number;
 };
 
-export function DecisionsView({ decisions, rowValues, timeLabels }: Props) {
-  const shown = decisions?.lists;
-  const lists = shown ?? decisions?.hiddenLists;
+export function Overview({ overview, rowValues, timeLabels }: Props) {
+  const shown = overview?.lists;
+  const lists = shown ?? overview?.hiddenLists;
   return (
-    <main id="app" hidden={!!decisions?.hidden}>
+    <main id="app" hidden={!!overview?.hidden}>
       <div class="main-column" id="main-views">
-        <SessionHeader header={decisions && decisions.header} />
-        {decisions?.state && <PageStateText state={decisions.state} />}
+        <SessionHeader header={overview && overview.header} />
+        {overview?.state && <PageStateText state={overview.state} />}
       </div>
       <div class="main-column" id="main-items" hidden={!shown}>
         {lists && (

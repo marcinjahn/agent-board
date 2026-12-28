@@ -1,4 +1,4 @@
-/* What the Decisions view is to have below the header of the session, read from the stores once per
+/* What the Overview is to have below the header of the session, read from the stores once per
    redraw: the open items, the notice of its start, the reports to the user, the custom views, then
    what is finished. */
 

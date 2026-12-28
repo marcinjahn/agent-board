@@ -1,6 +1,6 @@
 # Custom views
 
-A custom view is a named block of a session's Decisions view that only some sessions have. It has its
+A custom view is a named block of a session's Overview that only some sessions have. It has its
 own rows. The board has two: `initiative`, the plan a session works through, and `deployments`, the
 rows of a deploy hub. The views stand below the page's own open items and unread reports ("For you")
 and above the history sections, "Closed pull requests" and "Finished items".

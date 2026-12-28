@@ -1,4 +1,4 @@
-import { listsScroller, rowOf, scrollRowTo, shelves } from "./decisions-view";
+import { listsScroller, rowOf, scrollRowTo, shelves } from "./overview";
 import { rectangleOf, scrollOf } from "./support/geometry";
 import { expect, test } from "./support/test";
 

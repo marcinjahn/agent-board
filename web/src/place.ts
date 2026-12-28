@@ -1,9 +1,9 @@
-/* What of the Decisions view is on screen, and where: it is kept through every change of heights. */
+/* What of the Overview is on screen, and where: it is kept through every change of heights. */
 
-import { outlineOf } from "./decisions-lists.ts";
-import type { ListsSnapshot } from "./decisions-lists.ts";
 import { rowElement } from "./components/tracked-row.ts";
 import { barStands, drawnAs } from "./frame.ts";
+import { outlineOf } from "./overview-lists.ts";
+import type { ListsSnapshot } from "./overview-lists.ts";
 import { barBottom, mainScroll } from "./page.tsx";
 import { openRowsOf, stepsBetween } from "./rules/list-outline.ts";
 import * as ListUpdate from "./rules/list-update.ts";
@@ -86,7 +86,7 @@ export function scrollerOf(column: Element): Element {
   return drawnAs("desk") ? column : (document.scrollingElement ?? column);
 }
 
-function decisionsScroller(): Element {
+function overviewScroller(): Element {
   return scrollerOf(mainScroll());
 }
 
@@ -94,7 +94,7 @@ function decisionsScroller(): Element {
    sticks to its top. */
 export function areaSeen(): Area {
   const column = mainScroll();
-  if (decisionsScroller() === column) {
+  if (overviewScroller() === column) {
     const { top, bottom } = column.getBoundingClientRect();
     return { top, bottom };
   }
@@ -114,7 +114,7 @@ function whatIsSeen(header: Element | null): Seen {
       header ? 1 : Infinity,
     ),
     area,
-    scroll: decisionsScroller().scrollTop,
+    scroll: overviewScroller().scrollTop,
     header: header && {
       id: header.id,
       top: header.getBoundingClientRect().top,
@@ -191,7 +191,7 @@ function correct(seen: Seen, before: ListsSnapshot, now: ListsSnapshot): void {
         : 0,
   });
   let { rest } = correction;
-  const scroller = decisionsScroller();
+  const scroller = overviewScroller();
   if (correction.distance) {
     const from = scroller.scrollTop;
     scroller.scrollBy({ top: correction.distance, behavior: "instant" });
@@ -220,14 +220,14 @@ function goBack(): boolean {
   if (!left || left.sid !== SelectionStore.sid.value) return false;
   const row = openRows().find((shown) => shown.key === left.key);
   if (!row) return false;
-  decisionsScroller().scrollBy({
+  overviewScroller().scrollBy({
     top: placed(row).top - areaSeen().top - left.offset,
     behavior: "instant",
   });
   return true;
 }
 
-/* The Decisions view starts at its top when another session comes on screen, and lists that are
+/* The Overview starts at its top when another session comes on screen, and lists that are
    shown again after they were not go back to where they were. */
 function startAtTop(
   before: ListsSnapshot | null,
@@ -238,7 +238,7 @@ function startAtTop(
   DrawingStore.drawnSid.value = SelectionStore.sid.value;
   if (arrived) DrawingStore.placeLeft.value = null;
   if (arrived || (shownAgain && !goBack()))
-    decisionsScroller().scrollTo({ top: 0, behavior: "instant" });
+    overviewScroller().scrollTo({ top: 0, behavior: "instant" });
 }
 
 /* Takes the reader to what a tapped notification was about. The row's own scroll margin keeps it
@@ -248,5 +248,5 @@ function land(sid: string): void {
   if (landing?.sid !== sid) return;
   const row = openRows().find(({ key }) => key === landing.key);
   if (row) row.element.scrollIntoView({ block: "start", behavior: "instant" });
-  else decisionsScroller().scrollTo({ top: 0, behavior: "instant" });
+  else overviewScroller().scrollTo({ top: 0, behavior: "instant" });
 }

@@ -225,7 +225,7 @@ export function showTerminalKeys(): void {
   drawControl({ keys: beside && open ? next : null });
 }
 
-/* The chord that leaves the terminal puts the focus on the Decisions half. */
+/* The chord that leaves the terminal puts the focus on the Overview half. */
 export function leaveTerminal(open: OpenTerminal): void {
   if (rowsInSight().length) focusCursor();
   else open.term.blur();
