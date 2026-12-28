@@ -9,7 +9,7 @@ import type { Arrangement } from "./page-layout.ts";
 export type Overlay = "settings" | "sheet" | "form";
 
 /* What the page made its entries for, from the first one to the current: a session entered from
-   the list, then what was opened over the page. Empty for an entry that is not the page's own. The
+   the list, then what was opened over the page. Empty for an entry that the page did not add. The
    entry below the first is always one the page was shown at. */
 export type Entry = readonly ("session" | Overlay)[];
 
@@ -64,17 +64,27 @@ const OVERLAYS: readonly unknown[] = [
 const MARKER = "agent-board";
 
 export function entryState(entry: Entry): unknown {
-  return entry.length ? { page: MARKER, entry: [...entry] } : null;
+  return { page: MARKER, entry: [...entry] };
+}
+
+/* Whether the page has been at the entry with this state. An address that the user typed or tapped
+   has an entry without one. */
+export function isKnownState(state: unknown): boolean {
+  return entryOf(state) !== null;
 }
 
 export function readEntry(state: unknown): Entry {
-  if (!state || typeof state !== "object") return [];
+  return entryOf(state) ?? [];
+}
+
+function entryOf(state: unknown): Entry | null {
+  if (!state || typeof state !== "object") return null;
   const { page, entry } = state as { page?: unknown; entry?: unknown };
-  if (page !== MARKER || !Array.isArray(entry)) return [];
+  if (page !== MARKER || !Array.isArray(entry)) return null;
   const known = entry.every(
     (kind, at) => OVERLAYS.includes(kind) || (kind === "session" && at === 0),
   );
-  return known ? (entry as Entry) : [];
+  return known ? (entry as Entry) : null;
 }
 
 /* What is in sight after any arrival: back, forward, a reload or a typed address. */
@@ -94,15 +104,25 @@ export function decide({ arrangement, entry, sight, happening }: Input): Step {
 
   switch (happening.what) {
     case "entered":
-      if (above) return back(above, happening);
-      return arrangement === "phone" && !sight.address
-        ? { do: "push", entry: ["session"], address: happening.address }
-        : replace(entry, happening.address, entry, sight);
+    case "started":
+      if (arrangement === "phone" && !sight.address) {
+        /* The session takes over the entry of what lay over the list. Going back first and adding
+           an entry then would add it outside the tap, and a browser may skip such an entry. */
+        if (above === 1)
+          return replace(["session"], happening.address, entry, sight);
+        if (above) return back(above - 1, happening);
+        /* A start is answered long after its tap. */
+        if (happening.what === "entered")
+          return {
+            do: "push",
+            entry: ["session"],
+            address: happening.address,
+          };
+      }
+      return switchTo(happening.address, above, entry, sight);
 
     case "switched":
-      return above
-        ? back(above, happening)
-        : replace(entry, happening.address, entry, sight);
+      return switchTo(happening.address, above, entry, sight);
 
     case "corrected":
       /* The list is what lies below a session's entry already. */
@@ -119,21 +139,6 @@ export function decide({ arrangement, entry, sight, happening }: Input): Step {
     case "formReturned":
       return NOTHING;
 
-    case "started":
-      if (
-        arrangement === "phone" &&
-        !sight.address &&
-        entry.length === 1 &&
-        entry[0] === "form"
-      )
-        return replace(["session"], happening.address, entry, sight);
-      return decide({
-        arrangement,
-        entry,
-        sight,
-        happening: { what: "entered", address: happening.address },
-      });
-
     case "left":
       return leave(entry, sight);
 
@@ -147,6 +152,46 @@ export function decide({ arrangement, entry, sight, happening }: Input): Step {
         ? back(1, { what: "switched", address: sight.address })
         : NOTHING;
   }
+}
+
+/* What is to be decided on once the browser has arrived, when something happens while the page is
+   still going back. None of it adds an entry then: what opened stays without one, and a session that
+   was entered replaces the address. */
+export function whileGoingBack(
+  waiting: Happening | null,
+  happening: Happening,
+): Happening | null {
+  switch (happening.what) {
+    case "entered":
+    case "started":
+    case "switched":
+      return { what: "switched", address: happening.address };
+    case "corrected":
+      if (!happening.address) return { what: "left" };
+      return waiting?.what === "switched"
+        ? { what: "switched", address: happening.address }
+        : happening;
+    case "left":
+      return happening;
+    case "closed":
+      return waiting && waiting.what !== "closed" ? waiting : happening;
+    case "opened":
+    case "formReturned":
+    case "arranged":
+      return waiting;
+  }
+}
+
+/* Without an entry of its own, once the `above` entries of what lies over the page are gone. */
+function switchTo(
+  address: Address,
+  above: number,
+  entry: Entry,
+  sight: Sight,
+): Step {
+  return above
+    ? back(above, { what: "switched", address })
+    : replace(entry, address, entry, sight);
 }
 
 function open(over: Overlay, entry: Entry, sight: Sight): Step {

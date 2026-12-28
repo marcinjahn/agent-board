@@ -9,7 +9,10 @@ import { test } from "vitest";
 import {
   BOARD_READING,
   COMPONENTS,
+  HISTORY_SCRIPT,
   ITEM_PLACES,
+  MOUNT_SCRIPT,
+  OPEN_SESSION,
   PAGE,
   PLACE_KEEPER,
   REMEMBERED_STORE,
@@ -84,6 +87,31 @@ test("the browser's storage is read and written by one pair of functions", () =>
     "storedValue",
     "storeValue",
   ]);
+});
+
+test("the browser's history is changed and gone back in by one module", () => {
+  const calls = /\bhistory\.(pushState|replaceState|back|forward|go)\(/g;
+  assertOnlyInside(calls, HISTORY_SCRIPT, [
+    "tellHistory",
+    "addEntry",
+    "replaceEntry",
+    "markEntry",
+  ]);
+  assertOnlyInside(/\bhistory\.pushState\(/g, HISTORY_SCRIPT, ["addEntry"]);
+});
+
+test("only a tap, a key and the opening of the page add an entry", () => {
+  assertOnlyInside(/(?<!function )\baddEntry\(/g, HISTORY_SCRIPT, [
+    "tellHistory",
+    "openHistory",
+  ]);
+  assertOnlyInside(/\btellHistory\(\{ what: "opened"/g, MOUNT_SCRIPT, [
+    "toggleSessionMenu",
+    "openSettings",
+    "openShortcuts",
+    "showStartForm",
+  ]);
+  assertOnlyInside(/^ +"entered",$/gm, OPEN_SESSION, ["openFromList"]);
 });
 
 test("what scrolls a view is named in one function", () => {

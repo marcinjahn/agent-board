@@ -1,10 +1,10 @@
 /* Works out from the page's own measures how the window is arranged and how wide its columns
    are. */
 
-import { showFragment } from "./address.ts";
 import { rescaleTerminalSoon } from "./control-view.ts";
 import { cssValue } from "./css-values.ts";
 import { barStands, writeColumnWidths, writeCompactView } from "./frame.ts";
+import { tellHistory } from "./page-history.ts";
 import { keepPlace } from "./place.ts";
 import { redraw } from "./redraw.ts";
 import * as PageLayout from "./rules/page-layout.ts";
@@ -67,6 +67,7 @@ export function updateLayout(): void {
     DrawingStore.listSid.value = null;
     openFirstBesideList();
     redraw();
+    tellHistory({ what: "arranged" });
   } else resizeColumns();
 }
 
@@ -98,7 +99,7 @@ function goOnInFocusedView(): void {
 /* Goes on at a place of the selected session, without a redraw. */
 function goOnAt(sid: string, place: Place): void {
   rememberPlace(sid, place);
-  showFragment(sid, place);
+  tellHistory({ what: "corrected", address: { sid, place, item: null } });
   SelectionStore.place.value = place;
 }
 

@@ -33,6 +33,7 @@ import {
   leaveControlView,
 } from "./layout.ts";
 import { leaveSession } from "./open-session.ts";
+import { tellHistory } from "./page-history.ts";
 import { leaveSettings } from "./page-keys.ts";
 import { scrollPaneByWheel, scrollPaneToTop } from "./pane-scroll.ts";
 import { keepPlace } from "./place.ts";
@@ -42,6 +43,7 @@ import type {
   ControlParts,
   ShownViews,
 } from "./rules/page-layout.ts";
+import type { Overlay } from "./rules/page-history.ts";
 import { takeOver } from "./rules/unchanged.ts";
 import { placesOnScreen } from "./session-places.ts";
 import type { PlacesOnScreen } from "./session-places.ts";
@@ -290,11 +292,16 @@ export function sessionStatesChanged(): boolean {
 
 /* The menu follows the store by itself, so that opening it draws nothing else. */
 function toggleSessionMenu(): void {
-  LayoutStore.menuOpen.value = !LayoutStore.menuOpen.value;
+  if (LayoutStore.menuOpen.value) return closeSessionMenu();
+  if (LayoutStore.arrangement.value === "phone")
+    tellHistory({ what: "opened", over: "sheet" });
+  LayoutStore.menuOpen.value = true;
 }
 
 export function closeSessionMenu(): void {
+  if (!LayoutStore.menuOpen.value) return;
   LayoutStore.menuOpen.value = false;
+  tellHistory({ what: "closed", over: "sheet" });
 }
 
 function openTerminal(): void {
@@ -310,8 +317,10 @@ let settingsOpener: HTMLElement | null = null;
 /* The opener is handed in, because iOS gives a tapped button no focus. */
 export function openSettings(opener: HTMLElement): void {
   settingsOpener = opener;
+  /* Not closeSessionMenu(): the settings take over the entry of the menu they are opened from. */
+  LayoutStore.menuOpen.value = false;
+  tellHistory({ what: "opened", over: "settings" });
   LayoutStore.settingsOpen.value = true;
-  closeSessionMenu();
   draw({ settingsOpen: true });
 }
 
@@ -321,6 +330,7 @@ export function closeSettings(): void {
   AddressStore.phoneOpen.value = false;
   LayoutStore.settingsOpen.value = false;
   draw({ settingsOpen: false });
+  tellHistory({ what: "closed", over: "settings" });
   const opener = settingsOpener;
   settingsOpener = null;
   const options = { preventScroll: true };
@@ -335,6 +345,7 @@ let shortcutsOpener: Element | null = null;
 
 export function openShortcuts(): void {
   shortcutsOpener = document.activeElement;
+  tellHistory({ what: "opened", over: "sheet" });
   LayoutStore.shortcutsOpen.value = true;
   draw({ shortcutsOpen: true });
 }
@@ -343,6 +354,7 @@ export function closeShortcuts(): void {
   if (!LayoutStore.shortcutsOpen.value) return;
   LayoutStore.shortcutsOpen.value = false;
   draw({ shortcutsOpen: false });
+  tellHistory({ what: "closed", over: "sheet" });
   const opener = shortcutsOpener;
   shortcutsOpener = null;
   if (opener instanceof HTMLElement)
@@ -355,6 +367,17 @@ export function closeSheets(): void {
   closeShortcuts();
 }
 
+/* Closes what the user went back from. */
+export function closeOverlays(overlays: readonly Overlay[]): void {
+  if (overlays.includes("settings")) closeSettings();
+  if (overlays.includes("sheet")) {
+    closeSessionMenu();
+    closeShortcuts();
+  }
+  if (overlays.includes("form") && StartFormStore.start.value.form === "shown")
+    closeStartForm();
+}
+
 /* ---------- the start form ---------- */
 
 function pressStartButton(): void {
@@ -364,6 +387,7 @@ function pressStartButton(): void {
 
 /* A form that was put aside comes back as it is; only a closed one is made anew. */
 export function showStartForm(): void {
+  tellHistory({ what: "opened", over: "form" });
   if (StartFormStore.start.value.form === "closed") {
     StartForm.openForm();
     drawStartForm();
@@ -381,6 +405,7 @@ function revealStartForm(): void {
 export function closeStartForm(): void {
   StartForm.closeForm();
   drawStartForm();
+  tellHistory({ what: "closed", over: "form" });
   /* A form that came back over a session leaves no start button in sight. */
   if (!focusStartButton() && barStands()) PhoneBar.focusBackButton();
 }
@@ -401,6 +426,7 @@ async function startSession(request: StartRequest): Promise<void> {
   const failed = await StartForm.submitStart(request);
   if (!failed || StartFormStore.start.value.form !== "hidden") return;
   revealStartForm();
+  tellHistory({ what: "formReturned" });
   if (LayoutStore.parts.value?.form === "over") leaveControlView();
 }
 

@@ -1,8 +1,8 @@
 /* Going to a session: from the list, a notice, a key, or right after it was started. */
 
-import { showFragment, showListAddress } from "./address.ts";
 import { refresh } from "./board-reading.ts";
 import { confirmEnd } from "./end-session.ts";
+import { tellHistory } from "./page-history.ts";
 import {
   closeSessionMenu,
   closeStartForm,
@@ -28,40 +28,51 @@ import * as SelectionStore from "./stores/selection.ts";
 import * as StartFormStore from "./stores/start-form.ts";
 import * as TapStore from "./stores/tap.ts";
 
-/* Without a place the one remembered for the session applies. */
+/* Without a place the one remembered for the session applies. Going back does not return from it to
+   what was on screen before. */
 export function openSession(sid: string, place?: Place): void {
-  const entered = listInSight();
-  if (place) rememberPlace(sid, place);
-  goTo({ sid, place: place ?? rememberedPlace(sid) });
-  /* The row or the button that was pressed is off the page now. */
-  if (entered) focusBackButton({ preventScroll: true });
+  goToSession("switched", sid, place);
 }
 
 /* From the row of the session. With one pane in sight that enters it at the same place each time;
    beside the list the remembered place applies. */
 export function openFromList(sid: string): void {
   const starting = startingName(sid) !== null;
-  openSession(sid, listInSight() ? placeOnEntering({ starting }) : undefined);
+  goToSession(
+    "entered",
+    sid,
+    listInSight() ? placeOnEntering({ starting }) : undefined,
+  );
 }
 
 /* Leaves the session on screen for the sessions list, the level above it. */
 export function leaveSession(): void {
   const left = SelectionStore.sid.value;
   goTo(null);
+  /* The list is on screen by now, however long the browser takes to go back. */
+  tellHistory({ what: "left" });
   focusSessionList(left);
+}
+
+function goToSession(
+  what: "entered" | "switched",
+  sid: string,
+  place: Place = rememberedPlace(sid),
+): void {
+  const fromList = listInSight();
+  rememberPlace(sid, place);
+  tellHistory({ what, address: { sid, place, item: null } });
+  goTo({ sid, place });
+  /* The row or the button that was pressed is off the page now. */
+  if (fromList) focusBackButton({ preventScroll: true });
 }
 
 /* Null goes to the sessions list. */
 function goTo(target: { sid: string; place: Place } | null): void {
   TapStore.awaited.value = null;
   hideStartForm();
-  if (target) {
-    showFragment(target.sid, target.place);
-    selectSession(target.sid, target.place);
-  } else {
-    showListAddress();
-    selectNone();
-  }
+  if (target) selectSession(target.sid, target.place);
+  else selectNone();
   /* Another session or place leaves the session menu and a pending confirmation behind. */
   closeSessionMenu();
   confirmEnd(null);
@@ -89,6 +100,11 @@ export function openStartingSession(started: StartedSession): void {
     .then(() => {
       if (started.generation !== StartFormStore.start.value.generation) return;
       const id = STARTING + started.name;
+      /* Before the form closes, so that the session can take over the form's entry. */
+      tellHistory({
+        what: "started",
+        address: { sid: id, place: rememberedPlace(id), item: null },
+      });
       closeStartForm();
       /* An ended session of the same name may still be on screen; its terminal is not this one's. */
       if (SelectionStore.sid.value === id) {

@@ -1,7 +1,8 @@
 /* Which session is on screen and at which place: choosing it by the address, following it when it
    goes on under another id, and what becomes of a starting one. */
 
-import { hashTarget, showFragment, showListAddress } from "./address.ts";
+import { hashTarget } from "./address.ts";
+import { tellHistory } from "./page-history.ts";
 import { setNote } from "./page.tsx";
 import type { StartingSession, StartingSessionReply } from "./payloads.ts";
 import { redraw, requestRedraw } from "./redraw.ts";
@@ -93,7 +94,7 @@ export function chooseSession(): void {
   const current = currentSession();
   if (current && !current.archived) return;
   if (phone) {
-    showListAddress();
+    tellHistory({ what: "corrected", address: null });
     selectNone();
     return;
   }
@@ -103,8 +104,13 @@ export function chooseSession(): void {
     return;
   }
   const place = rememberedPlace(first.id);
-  showFragment(first.id, place);
+  correctAddress(first.id, place);
   selectSession(first.id, place);
+}
+
+/* Has the address name what is on screen instead of what it names now. */
+function correctAddress(sid: string, place: Place): void {
+  tellHistory({ what: "corrected", address: { sid, place, item: null } });
 }
 
 /* Takes the reader off a place that the session on screen has no longer, or never had, though the
@@ -118,7 +124,7 @@ export function leaveLostPlace(): void {
   );
   if (!corrected) return;
   SelectionStore.place.value = place;
-  if (hashTarget()?.sid === sid) showFragment(sid, place);
+  if (hashTarget()?.sid === sid) correctAddress(sid, place);
 }
 
 export function selectNone(): void {
@@ -165,9 +171,22 @@ export function addressKnown(): boolean {
   );
 }
 
+/* Whether the session and the place on screen are those of the address. */
+export function addressShown(): boolean {
+  const target = hashTarget();
+  const sid = SelectionStore.sid.value;
+  return target
+    ? target.sid === sid && target.place === SelectionStore.place.value
+    : sid === null;
+}
+
 export function showAddressed(): void {
   followSession(false);
   chooseSession();
+  /* Beside the list, an address without a session leaves the one on screen. */
+  const sid = SelectionStore.sid.value;
+  if (sid !== null && !hashTarget())
+    correctAddress(sid, SelectionStore.place.value);
   redraw();
   followStarting(null);
 }
@@ -219,7 +238,7 @@ export function followSession(fromPoll: boolean): void {
 /* Puts `to` on screen in the place of `from`, the id the same session host had until now: the
    address follows, and the terminal of `from` closes without giving the session size up. */
 function handOverSession(from: string, to: string, place: Place): void {
-  if (hashTarget()?.sid === from) showFragment(to, place);
+  if (hashTarget()?.sid === from) correctAddress(to, place);
   handOverTerminal(from, to);
   selectSession(to, place);
 }

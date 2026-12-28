@@ -6,8 +6,10 @@ import type { Address } from "../../src/rules/fragment.ts";
 import {
   decide,
   entryState,
+  isKnownState,
   readEntry,
   sightAt,
+  whileGoingBack,
 } from "../../src/rules/page-history.ts";
 import type { Happening, Overlay } from "../../src/rules/page-history.ts";
 import type { Arrangement } from "../../src/rules/page-layout.ts";
@@ -171,9 +173,17 @@ describe("with one pane in sight", () => {
     assert.deepStrictEqual(tab.way(), ["starting:x", ""]);
   });
 
-  test("a session started from a form without an entry lies above the list", () => {
+  test("a session started from a form without an entry adds none, and the arrow leads to the list", () => {
     const tab = new Tab("phone").does(start("starting:x"));
-    assert.deepStrictEqual(tab.way(), ["starting:x", ""]);
+    assert.deepStrictEqual(tab.way(), ["starting:x"]);
+    assert.deepStrictEqual(tab.does(LEFT).way(), [""]);
+  });
+
+  test("a session entered with something over the list takes over its entry", () => {
+    const tab = new Tab("phone").does(open("form")).does(enter("a"));
+    assert.deepStrictEqual(tab.way(), ["a", ""]);
+    const deeper = new Tab("phone").does(open("form")).does(open("settings"));
+    assert.deepStrictEqual(deeper.does(enter("a")).way(), ["a", ""]);
   });
 });
 
@@ -200,7 +210,7 @@ describe.each(BESIDE)("in %s", (arrangement) => {
       {
         do: "back",
         by: 1,
-        then: { what: "entered", address: address("starting:x") },
+        then: { what: "switched", address: address("starting:x") },
       },
     );
     const tab = new Tab(arrangement, "a").does(open("form")).does(happening);
@@ -323,9 +333,45 @@ describe("what is in sight", () => {
   ])("an entry the page did not make has nothing over it: %j", (state) => {
     assert.deepStrictEqual(readEntry(state), []);
     assert.deepStrictEqual(sightAt("", state), { address: null, over: [] });
+    assert.strictEqual(isKnownState(state), false);
   });
 
-  test("an entry the page did not make keeps no state", () => {
-    assert.strictEqual(entryState([]), null);
+  test("an entry that the page has been at is known, also with nothing over it", () => {
+    assert.strictEqual(isKnownState(structuredClone(entryState([]))), true);
+    assert.deepStrictEqual(readEntry(entryState([])), []);
   });
+});
+
+test("nothing that happens while the page is going back adds an entry afterwards", () => {
+  const happenings: Happening[] = [
+    enter("a"),
+    change("b"),
+    correct("c"),
+    correct(""),
+    start("starting:x"),
+    open("settings"),
+    close("form"),
+    { what: "formReturned" },
+    LEFT,
+    { what: "arranged" },
+  ];
+  for (const waiting of [null, ...happenings])
+    for (const happening of happenings) {
+      const next = whileGoingBack(
+        waiting && whileGoingBack(null, waiting),
+        happening,
+      );
+      if (!next) continue;
+      for (const arrangement of ["phone", "desk"] as const)
+        for (const at of [null, address("a")])
+          assert.notStrictEqual(
+            decide({
+              arrangement,
+              entry: [],
+              sight: { address: at, over: [] },
+              happening: next,
+            }).do,
+            "push",
+          );
+    }
 });

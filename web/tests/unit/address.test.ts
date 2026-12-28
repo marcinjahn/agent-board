@@ -1,12 +1,8 @@
 import assert from "node:assert";
 import { afterEach, describe, test, vi } from "vitest";
 
-import {
-  hashTarget,
-  showFragment,
-  showListAddress,
-  takeAddressedItem,
-} from "../../src/address.ts";
+import { hashTarget, takeAddressedItem } from "../../src/address.ts";
+import { tellHistory } from "../../src/page-history.ts";
 import type { Place } from "../../src/rules/places.ts";
 
 afterEach(() => vi.unstubAllGlobals());
@@ -35,7 +31,7 @@ describe("a place is named in the address and read back from it", () => {
     ["#starting:made%20up", "starting:made up", "control"],
   ])("%s", (hash, sid, place) => {
     const location = at("");
-    showFragment(sid, place);
+    tellHistory({ what: "switched", address: { sid, place, item: null } });
     assert.strictEqual(location.hash, hash);
     assert.deepStrictEqual(hashTarget(), { sid, place, item: null });
   });
@@ -60,10 +56,11 @@ test("the address of the sessions list is the page's own, with its query and wit
     hash: "#s/control",
   });
   vi.stubGlobal("history", { replaceState });
-  showListAddress();
-  assert.deepStrictEqual(replaceState.mock.calls, [
-    [null, "", "/board/?theme=dark"],
-  ]);
+  tellHistory({ what: "left" });
+  assert.deepStrictEqual(
+    replaceState.mock.calls.map(([, , address]) => address),
+    ["/board/?theme=dark"],
+  );
 });
 
 test("an address without an item is left alone", () => {

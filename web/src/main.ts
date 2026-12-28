@@ -27,6 +27,7 @@ import {
 import { followKeyboard } from "./on-screen-keyboard.ts";
 import { followKeys } from "./page-keys.ts";
 import { followReader } from "./notices.ts";
+import { openHistory } from "./page-history.ts";
 import { mountPage } from "./page.tsx";
 import { followTime } from "./passing-time.ts";
 import { followNotifications, openPush } from "./push.ts";
@@ -91,6 +92,8 @@ readTerminalClosed();
 readStoredFolds();
 redraw();
 updateLayout();
+/* Once the arrangement is known, and before the board chooses a session by the address. */
+openHistory();
 NotificationStore.readSwitchFacts();
 openPush();
 startPolling();

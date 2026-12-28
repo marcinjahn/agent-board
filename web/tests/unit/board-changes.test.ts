@@ -5,6 +5,7 @@ const MOCKED = [
   "../../src/page.tsx",
   "../../src/needs-you.ts",
   "../../src/notices.ts",
+  "../../src/open-session.ts",
   "../../src/place.ts",
   "../../src/redraw.ts",
   "../../src/terminal.ts",
@@ -72,7 +73,12 @@ async function loaded(...items: object[]) {
     visibilityState: "visible",
     activeElement: null,
   });
-  vi.stubGlobal("history", { pushState: () => {}, replaceState: () => {} });
+  vi.stubGlobal("history", {
+    state: null,
+    pushState: () => {},
+    replaceState: () => {},
+    go: () => {},
+  });
 
   const board = await import("../../src/stores/board.ts");
   const counts: number[] = [];
@@ -80,7 +86,9 @@ async function loaded(...items: object[]) {
     setNote: (text: string) => void (board.note.value = text),
     drawRowValues: () => {},
     drawTogether: (gather: () => void) => gather(),
+    closeOverlays: () => {},
   }));
+  vi.doMock("../../src/open-session.ts", () => ({ leaveSession: () => {} }));
   vi.doMock("../../src/needs-you.ts", () => ({
     showNeedsYouCount: (count: number) => void counts.push(count),
   }));

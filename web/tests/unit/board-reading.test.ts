@@ -10,6 +10,7 @@ afterEach(() => {
   vi.doUnmock("../../src/page.tsx");
   vi.doUnmock("../../src/needs-you.ts");
   vi.doUnmock("../../src/notices.ts");
+  vi.doUnmock("../../src/open-session.ts");
   vi.doUnmock("../../src/place.ts");
   vi.doUnmock("../../src/redraw.ts");
   vi.doUnmock("../../src/terminal.ts");
@@ -54,29 +55,39 @@ async function loaded(hash = "") {
   };
   const location = { hash };
   const pushState = vi.fn();
-  let hashChanged = () => {};
+  const history = {
+    state: null as unknown,
+    pushState,
+    replaceState: (state: unknown, _title: string, address?: string) => {
+      history.state = state;
+      if (address === undefined) return;
+      location.hash = address;
+      log.push("address " + address);
+    },
+    go: () => {},
+  };
+  const arrivals: (() => void)[] = [];
   const addEventListener = (type: string, listener: () => void) => {
-    if (type === "hashchange") hashChanged = listener;
+    if (type === "popstate" || type === "hashchange") arrivals.push(listener);
   };
   /* The user or the system gives the open page another address. */
   function goTo(fragment: string) {
     location.hash = fragment;
-    hashChanged();
+    history.state = null;
+    arrivals.forEach((listener) => listener());
   }
   vi.stubGlobal("window", { localStorage, addEventListener });
   vi.stubGlobal("location", location);
   vi.stubGlobal("document", { visibilityState: "visible" });
-  vi.stubGlobal("history", {
-    pushState,
-    replaceState: (_state: unknown, _title: string, address: string) => {
-      location.hash = address;
-      log.push("address " + address);
-    },
-  });
+  vi.stubGlobal("history", history);
   const tap = await import("../../src/stores/tap.ts");
   vi.doMock("../../src/page.tsx", () => ({
     setNote: (text: string) => void log.push("note " + text.slice(0, 35)),
     closeSheets: () => void log.push("sheets closed"),
+    closeOverlays: () => {},
+  }));
+  vi.doMock("../../src/open-session.ts", () => ({
+    leaveSession: () => void log.push("session left"),
   }));
   vi.doMock("../../src/needs-you.ts", () => ({
     showNeedsYouCount: (count: number) => void log.push("count " + count),

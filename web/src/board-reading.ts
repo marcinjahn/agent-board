@@ -3,7 +3,15 @@
 import { hashTarget, takeAddressedItem } from "./address.ts";
 import { showNeedsYouCount } from "./needs-you.ts";
 import { expectTap, landTap, notifyOfBoard } from "./notices.ts";
-import { closeSheets, setNote } from "./page.tsx";
+import { leaveSession } from "./open-session.ts";
+import {
+  isReturning,
+  settleReturn,
+  takeNewEntry,
+  takeOverlaysLeft,
+  tellHistory,
+} from "./page-history.ts";
+import { closeOverlays, closeSheets, setNote } from "./page.tsx";
 import type { BoardReply, UnreadableBoard } from "./payloads.ts";
 import { keepPlace } from "./place.ts";
 import { requestRedraw } from "./redraw.ts";
@@ -16,6 +24,7 @@ import * as PushRules from "./rules/push-rules.ts";
 import type { TappedNotice } from "./rules/tapped-notice.ts";
 import {
   addressKnown,
+  addressShown,
   chooseSession,
   followSession,
   followStarting,
@@ -31,6 +40,7 @@ import * as BoardStore from "./stores/board.ts";
 import type { UnreadableSession } from "./stores/board.ts";
 import * as EndingStore from "./stores/ending.ts";
 import { drop, put } from "./stores/keyed.ts";
+import * as LayoutStore from "./stores/layout.ts";
 import * as NotificationStore from "./stores/notifications.ts";
 import * as Remembered from "./stores/remembered.ts";
 import * as RowStore from "./stores/rows.ts";
@@ -84,6 +94,8 @@ export function refresh(settle?: () => void): Promise<void> {
       /* An answer overtaken by that of a later read is out of date. */
       const overtaken = read < BoardStore.shownRead.value;
       if (!overtaken) BoardStore.shownRead.value = read;
+      /* For a browser that did not say it had gone back. */
+      closeWhatWasLeft();
       const opening = BoardStore.phase.value === "loading";
       if (opening) takeAddressedItem();
       showBoard(overtaken ? BoardStore.shownBoard.value : answer, settle);
@@ -116,28 +128,67 @@ function showBoard(text: string, settle?: () => void): void {
   });
 }
 
-/* Follows the address when the user or the system changes it. The system can open a notification's
-   address in a page that was suspended before the session began. */
+/* Follows the address and the history when the user or the system changes them. A browser may raise
+   one of the two events or both. */
 export function followAddress(): void {
   expectAddressed(hashTarget());
-  window.addEventListener("hashchange", () => {
-    closeSheets();
-    if (BoardStore.phase.value !== "ready") {
-      expectAddressed(hashTarget());
-      return;
+  window.addEventListener("popstate", arrive);
+  window.addEventListener("hashchange", arrive);
+}
+
+function arrive(): void {
+  if (takeNewEntry()) return showNewAddress();
+  closeWhatWasLeft();
+  if (!isReturning()) showEntry();
+}
+
+function closeWhatWasLeft(): void {
+  settleReturn();
+  if (!isReturning()) closeOverlays(takeOverlaysLeft());
+}
+
+/* The session of a new address that the board is being read for, as the page does not know it. */
+let sessionAsked: string | null = null;
+
+/* The system can open a notification's address in a page that was suspended before the session
+   began. */
+function showNewAddress(): void {
+  closeSheets();
+  if (BoardStore.phase.value !== "ready") {
+    expectAddressed(hashTarget());
+    return;
+  }
+  const tapped = takeAddressedItem();
+  expectAddressed(tapped);
+  const known = addressKnown();
+  if (known) showAddressed();
+  if (known && !tapped) return;
+  const asked = known ? null : (hashTarget()?.sid ?? null);
+  sessionAsked = asked;
+  refresh()
+    .catch(() => {})
+    .then(() => {
+      if (sessionAsked === asked) sessionAsked = null;
+      if (!known) showAddressed();
+      landAddressed();
+    });
+}
+
+/* Brings the page to the entry that the user went back or forward to. Unlike a new address, it lands
+   on no item. */
+function showEntry(): void {
+  const asking = sessionAsked !== null && hashTarget()?.sid === sessionAsked;
+  if (BoardStore.phase.value === "ready" && !asking) {
+    const left = takeAddressedItem();
+    const shown = addressShown();
+    if (left || !shown) TapStore.awaited.value = null;
+    if (!shown) {
+      if (LayoutStore.arrangement.value === "phone" && !hashTarget())
+        leaveSession();
+      else showAddressed();
     }
-    const tapped = takeAddressedItem();
-    expectAddressed(tapped);
-    const known = addressKnown();
-    if (known) showAddressed();
-    if (known && !tapped) return;
-    refresh()
-      .catch(() => {})
-      .then(() => {
-        if (!known) showAddressed();
-        landAddressed();
-      });
-  });
+  }
+  tellHistory({ what: "arranged" });
 }
 
 /* Awaits the item of an address; an address without one ends the wait for any other. */
