@@ -29,7 +29,7 @@ import {
 import { ownValues } from "./row-values.ts";
 import type { OwnValues, RowValues } from "./row-values.ts";
 import { useTrackedRow } from "./tracked-row.ts";
-import { ViewFrame, ViewGroup, titleIdOf } from "./view-frame.tsx";
+import { ViewGroup, titleIdOf } from "./view-frame.tsx";
 
 type ViewProps = {
   sid: string;
@@ -38,51 +38,30 @@ type ViewProps = {
   timeLabels: number;
 };
 
-/* The view in a frame of its own. */
-export class CustomViewPart extends DrawnOnChange<ViewProps> {
-  override render(props: ViewProps) {
-    return (
-      <ViewFrame {...frameOf(props)}>
-        <ViewRows {...props} class="track" />
-      </ViewFrame>
-    );
-  }
-}
-
 /* The view as one of the groups of the items. */
 export class CustomViewGroup extends DrawnOnChange<ViewProps> {
   override render(props: ViewProps) {
+    const { sid, shown } = props;
+    const { key, view, head, headKey, empty } = shown;
     return (
-      <ViewGroup {...frameOf(props)}>
-        <ViewRows {...props} class="grouped-rows" />
+      <ViewGroup
+        frameKey={key}
+        view={view.name}
+        head={head}
+        onFold={(open, header) => changeFold(sid, view, headKey, open, header)}
+        empty={empty}
+      >
+        <ViewRows {...props} />
       </ViewGroup>
     );
   }
 }
 
-function frameOf({ sid, shown }: ViewProps) {
-  const { key, view, head, headKey, empty } = shown;
-  return {
-    frameKey: key,
-    view: view.name,
-    head,
-    onFold: (open: boolean, header: Element) =>
-      changeFold(sid, view, headKey, open, header),
-    empty,
-  };
-}
-
-function ViewRows({
-  class: name,
-  sid,
-  shown,
-  values,
-  timeLabels,
-}: ViewProps & { class: string }) {
+function ViewRows({ sid, shown, values, timeLabels }: ViewProps) {
   const { key, view, rows, items } = shown;
   if (!rows.length) return null;
   return (
-    <ul class={"list " + name} role="list" aria-labelledby={titleIdOf(key)}>
+    <ul class="list grouped-rows" role="list" aria-labelledby={titleIdOf(key)}>
       {rows.map((entry) => (
         <DrawnRow
           key={elementKey(entry)}
@@ -104,7 +83,7 @@ function elementKey({ key, mark, row }: ViewEntry): string {
   return row.itemId === undefined ? key : JSON.stringify([key, mark]);
 }
 
-type RowPlace = {
+export type RowPlace = {
   sid: string;
   view: ViewModule;
   entry: ViewEntry;
@@ -141,7 +120,7 @@ const WARN_CHARACTER = "!";
 
 /* All that a view module may draw with, for the one row at `place`. `onOther` is told of an item that
    is not the one of the row. */
-function viewTools(place: RowPlace, onOther: () => void): ViewTools {
+export function viewTools(place: RowPlace, onOther: () => void): ViewTools {
   const { sid, entry, items, values } = place;
   const id =
     entry.row.itemId === undefined ? entry.key : rowId(entry.row.itemId);

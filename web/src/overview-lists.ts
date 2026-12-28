@@ -5,6 +5,9 @@
 import { agentControlOf, keyOf, rowKeyOf } from "./item-place.ts";
 import type { ItemRef } from "./item-place.ts";
 import type { Item } from "./payloads.ts";
+import * as InitiativeSection from "./rules/initiative-section.ts";
+import { stepOf } from "./rules/initiative-step.ts";
+import type { StepSheet } from "./rules/initiative-step.ts";
 import * as ItemGroups from "./rules/item-groups.ts";
 import type {
   FinishedKey,
@@ -38,11 +41,12 @@ import {
   sessionOf,
 } from "./sessions.ts";
 import type { ListedSession } from "./sessions.ts";
+import * as BoardStore from "./stores/board.ts";
 import * as OpenedStore from "./stores/opened.ts";
 import type { OpenedRow } from "./stores/opened.ts";
 import * as RowStore from "./stores/rows.ts";
 import * as SelectionStore from "./stores/selection.ts";
-import { canBeSearched, framedView, viewKey } from "./view-frames.ts";
+import { canBeSearched, detailOf, framedView, viewKey } from "./view-frames.ts";
 import * as Views from "./views.ts";
 import type {
   HeadRow,
@@ -115,6 +119,14 @@ export type CustomView = {
   items: Item[];
 };
 
+/* The initiative in its place, `rows` being those that are in sight. */
+export type InitiativeView = CustomView & {
+  /** Why the plan could not be fetched, while there is none to show. */
+  failure: string | null;
+  /** The completed phases, folded under one label; null without any. */
+  end: { count: number; open: boolean } | null;
+};
+
 /* What the server says of the start of the session, until the user dismisses it. */
 export type WindowNotice = { key: string; mark: string; text: string };
 
@@ -150,9 +162,16 @@ export type OpenedItem = {
   gone: boolean;
 };
 
+/* A phase or a task of the initiative. */
+export type OpenedStep = {
+  kind: "step";
+  key: string;
+  mark: string;
+  step: StepSheet;
+};
+
 /* The row that is open by itself. */
-export type OpenedEntry =
-  OpenedItem | { kind: "step"; key: string; entry: ViewEntry };
+export type OpenedEntry = OpenedItem | OpenedStep;
 
 export type ListsSnapshot = {
   sid: string;
@@ -161,7 +180,7 @@ export type ListsSnapshot = {
   /** Another number each time the lists of a place come on screen. */
   shownAs: number;
   /** Null where the session has none. */
-  initiative: CustomView | null;
+  initiative: InitiativeView | null;
   parts: ItemsPart[];
   /** The sentence that says there is nothing, or nothing found; else null. */
   empty: string | null;
@@ -186,9 +205,7 @@ export function readLists(
   const place = overviewPlace(SelectionStore.place.value);
   const same = shown?.sid === session.id ? shown : null;
   const before = same ?? (hidden?.sid === session.id ? hidden : null);
-  const view = initiativeView(session);
-  /* Its rows are of no items, so a change of one is no change of it. */
-  const initiative = view && readView(session, view, []);
+  const initiative = readInitiative(session);
   const parts = readParts(session);
   const row = OpenedStore.opened.value;
   const next = {
@@ -202,7 +219,7 @@ export function readLists(
     query: SelectionStore.query.value,
     confirmArchive: SelectionStore.confirmArchive.value === session.id,
     opened:
-      readOpened(session, place, initiative, row) ??
+      readOpened(session, place, row) ??
       (place === "items" && row && before?.opened?.key === row.key
         ? withoutItem(before.opened)
         : null),
@@ -219,7 +236,7 @@ export function withOpened(
   last: OpenedEntry | null = null,
 ): ListsSnapshot {
   const opened =
-    readOpened(session, lists.place, lists.initiative, row) ??
+    readOpened(session, lists.place, row) ??
     (lists.place === "items" && last?.key === row.key
       ? withoutItem(last)
       : null);
@@ -241,20 +258,16 @@ export function markOf(of: ItemRef): string | null {
   return session && item ? readEntry(session, item).mark : null;
 }
 
-/* A search that does not find the row leaves it open. */
+/* A search that does not find the row leaves it open, and so does a fold that takes it away. */
 function readOpened(
   session: ListedSession,
   place: OverviewPlace,
-  initiative: CustomView | null,
   row: OpenedRow | null,
 ): OpenedEntry | null {
   if (row?.sid !== session.id) return null;
   const { kind, key } = row;
-  if (kind === "step") {
-    const entry =
-      place === "initiative" && initiative?.rows.find((row) => row.key === key);
-    return entry ? { kind, key, entry } : null;
-  }
+  if (kind === "step")
+    return place === "initiative" ? readOpenedStep(session, key) : null;
   if (place !== "items") return null;
   const hasKey = ({ id }: { id: string }) =>
     SessionFollow.itemKey(session.id, id) === key;
@@ -262,6 +275,20 @@ function readOpened(
   if (item) return { kind, key, entry: readEntry(session, item), gone: false };
   const entry = mirroredEntries(session).find((other) => other.key === key);
   return entry ? { kind, key, entry, gone: false } : null;
+}
+
+function readOpenedStep(
+  session: ListedSession,
+  key: string,
+): OpenedStep | null {
+  const view = initiativeView(session);
+  const { initiative } = session;
+  if (!view || !InitiativeSection.isSummary(initiative)) return null;
+  const plan = InitiativeSection.planOf(initiative, detailOf(session, view));
+  const frame = viewKey(session.id, view) + "/";
+  if (!plan || !key.startsWith(frame)) return null;
+  const step = stepOf(plan, key.slice(frame.length), itemsShown(session.id));
+  return step && { kind: "step", key, mark: JSON.stringify(step), step };
 }
 
 /* ---------- what stays the same ---------- */
@@ -274,10 +301,12 @@ function withUnchanged(
     ...next,
     initiative:
       next.initiative &&
-      takeOver(
-        before.initiative,
-        unchangedView(before.initiative, next.initiative),
-      ),
+      takeOver(before.initiative, {
+        ...unchangedView(before.initiative, next.initiative),
+        end: next.initiative.end
+          ? takeOver(before.initiative?.end, next.initiative.end)
+          : null,
+      }),
     parts: takeOverList(
       before.parts,
       next.parts.map((part) =>
@@ -301,7 +330,7 @@ function unchangedOpened(
       ? before
       : next;
   if (before.kind === "step" && next.kind === "step")
-    return sameViewRow(before.entry, next.entry) ? before : next;
+    return before.mark === next.mark ? before : next;
   return next;
 }
 
@@ -343,10 +372,10 @@ function unchangedSections(
   );
 }
 
-function unchangedView(
+function unchangedView<View extends CustomView>(
   before: CustomView | null | undefined,
-  next: CustomView,
-): CustomView {
+  next: View,
+): View {
   if (!before) return next;
   return {
     ...next,
@@ -475,6 +504,39 @@ function readView(
       : rows.map((row) => readViewRow(session.id, key, row, items)),
     items,
   };
+}
+
+/* Its rows are of no items, so a change of one is no change of it. */
+function readInitiative(session: ListedSession): InitiativeView | null {
+  const view = initiativeView(session);
+  const read = view && readView(session, view, []);
+  if (!read) return null;
+  const completed = read.rows.filter(({ row }) => isCompletedRow(row));
+  const open = SelectionStore.completedOpen.value;
+  const waits = read.rows.some(
+    ({ row }) => "kind" in row && row.kind === "loading",
+  );
+  return {
+    ...read,
+    rows: open
+      ? read.rows
+      : read.rows.filter((row) => !completed.includes(row)),
+    failure: waits ? (BoardStore.detailFailures.value[read.key] ?? null) : null,
+    end: completed.length
+      ? {
+          count: completed.filter(({ row }) => isPhaseRow(row)).length,
+          open,
+        }
+      : null,
+  };
+}
+
+function isCompletedRow(row: ViewRow): boolean {
+  return InitiativeSection.isStepRow(row) && row.group === "completed";
+}
+
+function isPhaseRow(row: ViewRow): boolean {
+  return InitiativeSection.isStepRow(row) && row.kind === "phase";
 }
 
 function headOf({
@@ -667,9 +729,6 @@ export function withItemAnew(
   const parts = takeOver(lists.parts, partsAnew(lists.parts, wanted.parts, of));
   return {
     ...lists,
-    initiative:
-      lists.initiative &&
-      viewAnew(lists.initiative, wanted.initiative ?? undefined, of),
     parts,
     empty: needsGroup(parts) ? null : wanted.empty,
     opened: lists.opened?.key === key ? wanted.opened : lists.opened,

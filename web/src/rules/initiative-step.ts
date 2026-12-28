@@ -1,0 +1,209 @@
+/* The page's rules for one phase or one task of a plan, opened by itself: which facts are said of
+   it, in which order, and which pull request of the session is a phase's. The texts come from
+   files, so everything returned here is plain text, never markup. */
+
+import * as InitiativeSection from "./initiative-section.ts";
+import type { Mark, Phase, Plan, Task } from "./initiative-section.ts";
+import * as ItemRules from "./item-rules.ts";
+import type { StoredItem } from "./item-rules.ts";
+import { duration } from "./time-ago.ts";
+
+export type TextFact = {
+  kind: "text";
+  name: string;
+  text: string;
+  tone: "warn" | null;
+};
+
+/* `after` goes on behind the time. */
+export type TimeFact = {
+  kind: "time";
+  name: string;
+  at: string;
+  after: string | null;
+};
+
+export type LinkFact = {
+  kind: "link";
+  name: string;
+  label: string;
+  href: string | null;
+};
+
+/* `prState` and `checks` are as the session's item holds them, and null without an item. */
+export type PullRequestFact = {
+  kind: "pr";
+  name: string;
+  label: string;
+  href: string | null;
+  prState: string | null;
+  checks: string | null;
+  finished: boolean;
+};
+
+export type Fact = TextFact | TimeFact | LinkFact | PullRequestFact;
+
+export type StepSheet = {
+  word: "Phase" | "Task";
+  id: string;
+  title: string;
+  mark: Mark;
+  facts: Fact[];
+  description: string | null;
+};
+
+const PULL_URL =
+  /^https?:\/\/github\.com\/([^\/?#]+\/[^\/?#]+)\/pull\/(\d+)\/?$/;
+const COMMIT_URL =
+  /^https:\/\/github\.com\/([^\/?#]+\/[^\/?#]+)\/commit\/([0-9a-f]{40})$/;
+
+function address(url: string): string {
+  return url.replace(/\/+$/, "");
+}
+
+function isPullRequestAt(item: unknown, wanted: string): item is StoredItem {
+  const held = item as { kind?: unknown; url?: unknown } | null;
+  return (
+    !!held &&
+    typeof held === "object" &&
+    held.kind === "pr" &&
+    typeof held.url === "string" &&
+    address(held.url) === wanted
+  );
+}
+
+/* The session's `pr` item with the phase's address, or null. Where several have it, one that was
+   not dropped. */
+export function prItem(phase: Phase, items: unknown): StoredItem | null {
+  if (!phase.prUrl || !Array.isArray(items)) return null;
+  const wanted = address(phase.prUrl);
+  const matching = (items as unknown[]).filter((item): item is StoredItem =>
+    isPullRequestAt(item, wanted),
+  );
+  const kept = matching.filter((item) => item.status !== "dropped");
+  return kept[0] || matching[0] || null;
+}
+
+function textOrNull(value: unknown): string | null {
+  return typeof value === "string" ? value : null;
+}
+
+/* A plan's address may be `http` as well as `https`. */
+function pullRequest(phase: Phase, items: unknown): PullRequestFact | null {
+  if (!phase.prUrl) return null;
+  const item = prItem(phase, items);
+  const parts = PULL_URL.exec(phase.prUrl);
+  return {
+    kind: "pr",
+    name: "Pull request",
+    label: parts ? parts[1] + "#" + parts[2] : phase.prUrl,
+    href: /^https?:\/\//.test(phase.prUrl) ? phase.prUrl : null,
+    prState: textOrNull(item?.prState),
+    checks: textOrNull(item?.checks),
+    finished: ItemRules.isFinishedPr(item),
+  };
+}
+
+function commit(url: string | null | undefined): LinkFact | null {
+  const parts = url ? COMMIT_URL.exec(url) : null;
+  return parts
+    ? {
+        kind: "link",
+        name: "Commit",
+        label: parts[1] + "@" + parts[2].slice(0, 7),
+        href: url as string,
+      }
+    : null;
+}
+
+function text(
+  name: string,
+  words: string | null | undefined,
+  tone: "warn" | null = null,
+): TextFact | null {
+  return words ? { kind: "text", name, text: words, tone } : null;
+}
+
+function time(
+  name: string,
+  at: string | null | undefined,
+  after: string | null = null,
+): TimeFact | null {
+  const readable = InitiativeSection.readable(at);
+  return readable ? { kind: "time", name, at: readable, after } : null;
+}
+
+function finished(step: Phase | Task, isFinished: boolean): TimeFact | null {
+  if (!isFinished) return null;
+  const ran = duration(step.startedAt, step.completedAt);
+  return time("Finished", step.completedAt, ran && "ran " + ran);
+}
+
+function listed(ids: string[]): string {
+  return ids.length > 1
+    ? ids.slice(0, -1).join(", ") + " and " + ids[ids.length - 1]
+    : ids.join("");
+}
+
+function phaseFacts(phase: Phase, items: unknown): (Fact | null)[] {
+  const pr = pullRequest(phase, items);
+  const waitsFor = phase.waitsFor || [];
+  return [
+    text("Waits for", waitsFor.length ? "Phase " + listed(waitsFor) : null),
+    text("Tasks", InitiativeSection.taskCountText(phase)),
+    time("Started", phase.startedAt),
+    finished(phase, InitiativeSection.isFinished(phase)),
+    time("Split started", phase.splitStartedAt),
+    time("Files last changed", phase.changed),
+    pr,
+    pr ? null : text("Branch", phase.branch),
+    pr ? null : commit(phase.commitUrl),
+    /* The sentence of a phase whose file cannot be read is the problem itself. */
+    text("Problem", phase.says ? null : phase.problem, "warn"),
+    time("First seen", phase.problemSince),
+    time("Shows the reading of", phase.readAt),
+    text("Left out", InitiativeSection.leftOutText(phase.leftOut), "warn"),
+  ];
+}
+
+function taskFacts(task: Task): (Fact | null)[] {
+  return [
+    text("Type", task.type),
+    text("Model", task.model),
+    text("Outcome", task.outcome?.replace(/_/g, " ")),
+    text("Decision", task.decision),
+    time("Started", task.startedAt),
+    finished(task, InitiativeSection.isCompleted(task)),
+  ];
+}
+
+function sheetOf(
+  word: StepSheet["word"],
+  step: Phase | Task,
+  facts: (Fact | null)[],
+): StepSheet {
+  return {
+    word,
+    id: step.id,
+    title: step.title || "",
+    mark: InitiativeSection.stepMark(step),
+    facts: facts.filter((fact) => fact !== null),
+    description: step.description || null,
+  };
+}
+
+/* What is said of the phase or task whose row has `key`, or null where the plan has none. `items`
+   are the session's. */
+export function stepOf(
+  plan: Plan,
+  key: string,
+  items: unknown,
+): StepSheet | null {
+  for (const one of InitiativeSection.keyedPhases(plan)) {
+    if (one.key === key)
+      return sheetOf("Phase", one.phase, phaseFacts(one.phase, items));
+    const found = one.tasks.find((task) => task.key === key);
+    if (found) return sheetOf("Task", found.task, taskFacts(found.task));
+  }
+  return null;
+}

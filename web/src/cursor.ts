@@ -4,11 +4,13 @@
 import { tickAction } from "./board-changes.ts";
 import { searchInput } from "./components/items-frame.tsx";
 import { focusBesideTerminal, openControlOf } from "./control-opening.ts";
+import { changeFold } from "./folds.ts";
 import { keyOf, refOf, rowOf } from "./item-place.ts";
 import { openRow } from "./opened-row.ts";
 import { isStored, itemEntryOf } from "./overview-lists.ts";
 import { areaSeen, openRows } from "./place.ts";
 import { redraw } from "./redraw.ts";
+import { isStepRow } from "./rules/initiative-section.ts";
 import * as ItemRules from "./rules/item-rules.ts";
 import { isOpen } from "./rules/notification-rules.ts";
 import * as DrawingStore from "./stores/drawing.ts";
@@ -19,21 +21,41 @@ export function isInOverview(element: Element | null): boolean {
 }
 
 function allRows(): HTMLElement[] {
-  return [...document.querySelectorAll<HTMLElement>("#app [data-item]")];
+  return [
+    ...document.querySelectorAll<HTMLElement>(
+      "#app :is([data-item], [data-step])",
+    ),
+  ];
 }
 
-/* The rows of items that are not folded away, from top to bottom. */
+/* The rows of items, phases and tasks that are not folded away, from top to bottom. */
 export function rowsInSight(): HTMLElement[] {
   return openRows()
     .map(({ element }) => element)
-    .filter((element) => element.dataset.item !== undefined);
+    .filter(({ dataset }) => (dataset.item ?? dataset.step) !== undefined);
+}
+
+/* The row that `element` is in or belongs to: the button that unfolds a phase stands beside its
+   row. */
+function cursorRowOf(element: Element): HTMLElement | null {
+  return (
+    rowOf(element) ??
+    element
+      .closest(".grouped-item")
+      ?.querySelector<HTMLElement>("[data-step]") ??
+    null
+  );
+}
+
+function cursorKeyOf(row: HTMLElement): string {
+  return row.dataset.step ?? keyOf(refOf(row));
 }
 
 export function followCursor(): void {
   document.addEventListener("focusin", ({ target }) => {
-    const row = target instanceof Element ? rowOf(target) : null;
+    const row = target instanceof Element ? cursorRowOf(target) : null;
     if (!row || !isInOverview(row)) return;
-    SelectionStore.cursor.value = keyOf(refOf(row));
+    SelectionStore.cursor.value = cursorKeyOf(row);
     markCursor();
   });
 }
@@ -42,7 +64,7 @@ export function followCursor(): void {
 export function markCursor(): void {
   const rows = rowsInSight();
   const stop =
-    rows.find((row) => keyOf(refOf(row)) === SelectionStore.cursor.value) ??
+    rows.find((row) => cursorKeyOf(row) === SelectionStore.cursor.value) ??
     rows[0];
   for (const row of allRows()) {
     const tabIndex = row === stop ? 0 : -1;
@@ -82,9 +104,13 @@ function linkOf(row: HTMLElement): HTMLElement | null {
 }
 
 /* What Space does on a row of the page's own before the browser presses it: it goes straight to what
-   the item asks for. Says whether there was anything to do. */
+   the item asks for, and shows or hides the tasks of a phase. Says whether the key is done with. */
 function actOn(row: HTMLElement): boolean {
   const lists = DrawingStore.lists.value;
+  if (row.dataset.step !== undefined) {
+    foldTasks(row, row.dataset.step);
+    return true;
+  }
   const of = refOf(row);
   const key = keyOf(of);
   const entry = lists && itemEntryOf(lists, key);
@@ -108,6 +134,15 @@ function actOn(row: HTMLElement): boolean {
     { sid: of.sid, kind: "item", key },
     { by: "press", focus: first },
   );
+}
+
+/* Nothing where the step has no tasks. */
+function foldTasks(element: HTMLElement, key: string): void {
+  const lists = DrawingStore.lists.value;
+  const step = lists?.initiative?.rows.find((entry) => entry.key === key)?.row;
+  if (!lists?.initiative || !step || !isStepRow(step) || !step.foldable) return;
+  const { view } = lists.initiative;
+  changeFold(lists.sid, view, step.key, !step.open, element);
 }
 
 /* ---------- search ---------- */
@@ -158,7 +193,7 @@ function takeSearchKey(event: KeyboardEvent): void {
    on it or leaves it to the field or command block it was pressed in. */
 export function takeOverviewKey(event: KeyboardEvent): boolean {
   const target = event.target instanceof Element ? event.target : null;
-  const row = target && rowOf(target);
+  const row = target && cursorRowOf(target);
 
   if (target instanceof HTMLInputElement && target.type !== "checkbox") {
     if (target === searchInput()) takeSearchKey(event);

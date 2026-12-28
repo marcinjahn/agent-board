@@ -37,7 +37,7 @@ const WRITTEN = [
    focus is in, and the bars' colours, which one module writes. */
 const ASKS = {
   "appearance.ts": ['meta[name="theme-color"]'],
-  "cursor.ts": ["#app", "#app [data-item]"],
+  "cursor.ts": ["#app", "#app :is([data-item], [data-step])"],
   "layout.ts": ["#app", "#control"],
   "page-keys.ts": ["#control"],
 };

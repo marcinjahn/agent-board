@@ -96,7 +96,16 @@ const GROUNDS = [
   {
     token: "bg-hover",
     rule: "button.grouped-row:hover",
-    text: ["ink", "ink-2", "ink-3", "accent", "danger", "past-ink", "mark-bad"],
+    text: [
+      "ink",
+      "ink-2",
+      "ink-3",
+      "accent",
+      "danger",
+      "past-ink",
+      "mark-warn",
+      "mark-bad",
+    ],
     marks: ROW_MARKS,
   },
   {

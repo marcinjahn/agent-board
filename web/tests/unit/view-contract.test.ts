@@ -5,6 +5,7 @@
 import assert from "node:assert";
 import fs from "node:fs";
 import path from "node:path";
+import { isValidElement } from "preact";
 import { test } from "vitest";
 
 import * as Views from "../../src/views.ts";
@@ -57,7 +58,9 @@ function withoutBrowser<Result>(run: () => Result): Result {
     name,
     Object.getOwnPropertyDescriptor(globalThis, name),
   ]).filter(([, descriptor]) => descriptor) as [string, PropertyDescriptor][];
-  held.forEach(([name]) => delete (globalThis as Record<string, unknown>)[name]);
+  held.forEach(
+    ([name]) => delete (globalThis as Record<string, unknown>)[name],
+  );
   try {
     return run();
   } finally {
@@ -68,18 +71,22 @@ function withoutBrowser<Result>(run: () => Result): Result {
 }
 
 /* Stands in for `tools`: any tool can be called, and gives back a record of the call. */
-const tools = new Proxy(
-  {} as ViewTools,
-  {
-    get:
-      (_, tool) =>
-      (...args: unknown[]) => ({ tool, args }),
-  },
-);
+const tools = new Proxy({} as ViewTools, {
+  get:
+    (_, tool) =>
+    (...args: unknown[]) => ({ tool, args }),
+});
 
+/* A module's own component is recorded as what it is given: its node also holds a counter that is
+   another one in each drawing. */
 function recorded(drawing: unknown): string {
   return JSON.stringify(drawing, (_, value) => {
     if (typeof value === "function") return "[function]";
+    if (isValidElement(value)) {
+      const { type, key, props } = value;
+      const component = typeof type === "function" ? type.name : type;
+      return { component, key, props };
+    }
     return value === undefined ? "[undefined]" : value;
   });
 }
@@ -144,7 +151,9 @@ type Holder = Record<string, unknown>;
 
 function withLeafChanged<Input>(input: Input, at: Path): Input {
   const copy = structuredClone(input);
-  const holder = at.slice(0, -1).reduce((value, name) => value[name] as Holder, copy as Holder);
+  const holder = at
+    .slice(0, -1)
+    .reduce((value, name) => value[name] as Holder, copy as Holder);
   holder[at.at(-1)!] = otherValue(holder[at.at(-1)!]);
   return copy;
 }
@@ -230,7 +239,11 @@ for (const file of moduleFiles) {
   });
 }
 
-const HEADS: [name: string, kind: string | null, progress: Views.Progress | null][] = [
+const HEADS: [
+  name: string,
+  kind: string | null,
+  progress: Views.Progress | null,
+][] = [
   ["initiative", "Initiative", { done: 1, total: 5 }],
   ["deployments", null, null],
 ];
@@ -240,7 +253,9 @@ for (const [name, kind, progress] of HEADS) {
     const { session, detail }: Sample = JSON.parse(
       fs.readFileSync(path.join(SAMPLES, `${name}.json`), "utf8"),
     );
-    const { default: module } = await import(path.join(VIEW_MODULES, `${name}.ts`));
+    const { default: module } = await import(
+      path.join(VIEW_MODULES, `${name}.ts`)
+    );
 
     const frame = Views.framed(module, {
       session: session as ViewSession,
@@ -347,7 +362,11 @@ const BROKEN: [
   ],
   [
     "cannot sum up the smallest session",
-    { summary: (session: MadeUpSession) => ({ entries: session.entries.slice(0, 2) }) },
+    {
+      summary: (session: MadeUpSession) => ({
+        entries: session.entries.slice(0, 2),
+      }),
+    },
     /reading 'slice'/,
     { ...goodSample, smallest: {} },
   ],
@@ -377,7 +396,11 @@ const BROKEN: [
       model: (summary) => ({
         ...good.model(summary),
         rows: summary.entries.map((entry) => {
-          const row = { key: entry.id, label: entry.label, ...(entry as Omit<Entry, "label">) };
+          const row = {
+            key: entry.id,
+            label: entry.label,
+            ...(entry as Omit<Entry, "label">),
+          };
           return { ...row, rowMark: Views.rowMark(row) };
         }),
       }),

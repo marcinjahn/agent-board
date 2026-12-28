@@ -61,24 +61,33 @@ export function askForDetails(): void {
     view,
     askedFor: detailStamp(session.id, view),
   };
+  const failedBefore = BoardStore.detailFailures.value[key];
   BoardStore.detailRequest.value = asked;
   getJson(view.detail.url(session))
     .then((detail) => {
-      if (!isDetail(detail)) throw new Error("not a detail");
+      if (!isDetail(detail)) throw new Error("the reply is not a detail");
       /* Not `asked`: reviewDetails() may have replaced it since. */
       const request = BoardStore.detailRequest.value ?? asked;
       put(BoardStore.details, key, { ...request, detail });
+      drop(BoardStore.detailFailures, key);
     })
-    .catch(() => put(BoardStore.detailsFailed, key, true))
+    .catch((error: unknown) => {
+      put(BoardStore.detailsFailed, key, true);
+      put(BoardStore.detailFailures, key, reasonOf(error));
+    })
     .then(() => {
       BoardStore.detailRequest.value = null;
-      if (
-        asked.sid === SelectionStore.sid.value &&
-        !BoardStore.detailsFailed.value[key]
-      )
-        requestRedraw();
+      const failure = BoardStore.detailFailures.value[key];
+      const news = !failure || failure !== failedBefore;
+      if (asked.sid === SelectionStore.sid.value && news) requestRedraw();
       askForDetails();
     });
+}
+
+function reasonOf(error: unknown): string {
+  return error instanceof Error && error.message
+    ? error.message
+    : "the board gave no reason";
 }
 
 function isDetail(reply: unknown): reply is { stamp: string } {

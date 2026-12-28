@@ -8,6 +8,7 @@ const MOCKED = [
   "../../src/board-changes.ts",
   "../../src/components/items-frame.tsx",
   "../../src/control-opening.ts",
+  "../../src/folds.ts",
   "../../src/opened-row.ts",
   "../../src/place.ts",
   "../../src/redraw.ts",
@@ -25,9 +26,12 @@ const SID = "a";
 async function loaded(items: Item[], mirroredItems: object[] = []) {
   const log: string[] = [];
   class Element {
-    dataset: { item: string };
-    constructor(readonly id: string) {
-      this.dataset = { item: id };
+    dataset: { item: string } | { step: string };
+    constructor(
+      readonly id: string,
+      step: boolean,
+    ) {
+      this.dataset = step ? { step: id } : { item: id };
     }
     closest() {
       return this;
@@ -61,6 +65,10 @@ async function loaded(items: Item[], mirroredItems: object[] = []) {
     focusBesideTerminal: () => false,
     openControlOf: (sid: string) => void log.push(`control of ${sid}`),
   }));
+  vi.doMock("../../src/folds.ts", () => ({
+    changeFold: (_sid: string, _view: object, key: string, open: boolean) =>
+      void log.push(`fold ${key} ${open}`),
+  }));
   vi.doMock("../../src/opened-row.ts", () => ({
     openRow: (
       { key }: { key: string },
@@ -85,11 +93,13 @@ async function loaded(items: Item[], mirroredItems: object[] = []) {
   function press(
     key: string,
     id: string,
-    { repeat = false, ownRow = true } = {},
+    { repeat = false, ownRow = true, step = false } = {},
   ) {
     log.length = 0;
     let prevented = false;
-    const target = ownRow ? new HTMLButtonElement(id) : new Element(id);
+    const target = ownRow
+      ? new HTMLButtonElement(id, step)
+      : new Element(id, step);
     const taken = takeOverviewKey({
       key,
       repeat,
@@ -165,6 +175,45 @@ test("a held Space does nothing more, on this row or the next", async () => {
   assert.deepStrictEqual(press(" ", "one", { repeat: true }), {
     did: [],
     pressed: false,
+  });
+});
+
+test("Space shows or hides the tasks of a phase, and does nothing on a step without any", async () => {
+  const { press } = await loaded([]);
+  const { lists } = await import("../../src/stores/drawing.ts");
+  const step = (key: string, foldable: boolean, open: boolean) => ({
+    key: `plan/${key}`,
+    row: { key, group: "work", foldable, open },
+  });
+  lists.value = {
+    sid: SID,
+    initiative: {
+      rows: [
+        step("phase/1", true, true),
+        step("phase/1/task/1", false, false),
+        step("phase/2", true, false),
+        step("phase/3", false, false),
+      ],
+    },
+  } as never;
+
+  for (const [key, did] of [
+    ["phase/1", ["fold phase/1 false"]],
+    ["phase/1/task/1", []],
+    ["phase/2", ["fold phase/2 true"]],
+    ["phase/3", []],
+  ] as [string, string[]][])
+    assert.deepStrictEqual(press(" ", `plan/${key}`, { step: true }), {
+      did,
+      pressed: false,
+    });
+});
+
+test("Enter presses the row of a phase", async () => {
+  const { press } = await loaded([]);
+  assert.deepStrictEqual(press("Enter", "plan/phase/1", { step: true }), {
+    did: [],
+    pressed: true,
   });
 });
 

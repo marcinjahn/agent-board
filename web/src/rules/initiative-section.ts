@@ -1,6 +1,6 @@
-/* The page's rules for the initiative section: what its one line says, how the phases of a plan are
-   grouped and counted, which sign a phase or a task carries, which pull request item belongs to a
-   phase, and the flat list of rows below the line.
+/* The page's rules for the place of the initiative: what its head says, how the phases of a plan are
+   grouped and counted, which mark a phase or a task carries, and the flat list of rows below the
+   head. What a phase or a task says when it is opened by itself is in `initiative-step.ts`.
 
    What a phase or a task is doing is the server's to say, in its `says`: the page draws that
    sentence and derives none of its own.
@@ -20,16 +20,18 @@ import type {
   Says as SentSays,
 } from "../payloads.ts";
 import type { Folds } from "../views.ts";
-import * as ItemRules from "./item-rules.ts";
-import type { StoredItem } from "./item-rules.ts";
-import { duration, instant } from "./time-ago.ts";
+import { isUnderWay, waitsForUser } from "./step-sentences.ts";
+import { instant } from "./time-ago.ts";
 
 type Fields = Record<string, unknown>;
 
 /* The types of what `isSummary()` and `isPlan()` let through. An earlier server may leave out
    all but the fields named as `Needed`, and a later one may send marks unknown here. */
-type Checked<Sent, Needed extends keyof Sent, Rest extends keyof Sent = never> =
-  Pick<Sent, Needed> & { [Field in Rest]?: Sent[Field] | null };
+type Checked<
+  Sent,
+  Needed extends keyof Sent,
+  Rest extends keyof Sent = never,
+> = Pick<Sent, Needed> & { [Field in Rest]?: Sent[Field] | null };
 
 export type Says = { text: string; mark: string };
 
@@ -82,7 +84,8 @@ export type Phase = Told &
     | "splitStartedAt"
   > & { tasks?: Task[] | null };
 
-type Step = Told &
+/* What a phase and a task have alike. */
+export type Step = Told &
   Checked<
     PhaseTask,
     "id",
@@ -94,8 +97,13 @@ export type Plan = Checked<InitiativeDetail, "slug" | "stamp", "leftOut"> & {
   phases: Phase[];
 };
 
+/* The phase in progress: its `sentence`, the `tone` of one that warns, and when its files last
+   `changed`. */
 export type CurrentLine = {
-  text: string;
+  id: string;
+  title: string | null;
+  tasks: string | null;
+  sentence: string | null;
   tone: "warn" | null;
   changed: string | null;
 };
@@ -122,91 +130,51 @@ export type Groups = {
 
 export type MarkKind = SentSays["mark"];
 
-export type Mark = { kind: MarkKind; sign: string; text: string };
-
-export type PullRequest = {
-  label: string;
-  href: string | null;
-  prState: string | null;
-  checks: string | null;
-  finished: boolean;
-};
-
-export type CommitLink = { label: string; href: string };
-
-/* When a step in progress started, or when a finished one finished and how long it `ran`. */
-export type Times = {
-  started: string | null;
-  finished: string | null;
-  ran: string | null;
-};
+/* `forUser` where the sentence asks something of the user. */
+export type Mark = { kind: MarkKind; text: string; forUser: boolean };
 
 export type LoadingRow = { key: string; kind: "loading"; text: string };
 
-export type CompletedRow = {
+/* What the head says of the phases in progress: which one and how far it is, and its sentence. */
+export type CurrentRow = {
   key: string;
-  kind: "completed";
-  foldable: boolean;
-  open: boolean;
-  defaultOpen: boolean;
-  label: string;
-  count: number;
-};
-
-export type PhaseRow = Times & {
-  key: string;
-  kind: "phase";
-  foldable: boolean;
-  open: boolean;
-  defaultOpen: boolean;
-  mark: Mark;
-  id: string;
-  title: string;
-  tasks: string | null;
-  pr: PullRequest | null;
-  branch: string | null;
-  commit: CommitLink | null;
-  leftOut: string | null;
-  problem: string | null;
-  problemSince: string | null;
-  readAt: string | null;
-  splitStarted: string | null;
+  kind: "current";
+  about: string;
+  sentence: string | null;
+  tone: "warn" | null;
   changed: string | null;
-  description: string | null;
 };
 
-export type TaskRow = Times & {
+export type GroupKey = "waiting" | "work" | "next" | "completed";
+
+/* A phase or a task. `group` is that of the phase, on its tasks too. `more` and `last` follow the
+   sentence where there is room, `last` going first. */
+export type StepRow = {
   key: string;
-  kind: "task";
+  kind: "phase" | "task";
+  group: GroupKey;
   foldable: boolean;
   open: boolean;
   defaultOpen: boolean;
-  mark: Mark;
   id: string;
   title: string;
-  type: string | null;
-  model: string | null;
-  outcome: string | null;
-  decision: string | null;
-  description: string | null;
+  mark: Mark;
+  done: boolean;
+  more: string | null;
+  last: string | null;
+  age: { word: "started" | "finished"; at: string } | null;
 };
 
-export type Row = LoadingRow | CompletedRow | PhaseRow | TaskRow;
+export type Row = LoadingRow | CurrentRow | StepRow;
 
-var COMPLETED = "completed";
-
-var SIGNS: Record<MarkKind, string> = {
-  done: "✓",
-  running: "◐",
-  waiting: "‖",
-  open: "○",
-  warn: "!",
-  other: "•",
+/* A phase and its tasks under the keys that their rows and their folds have. */
+export type KeyedPhase = {
+  key: string;
+  phase: Phase;
+  tasks: { key: string; task: Task }[];
 };
-var PULL_URL =
-  /^https?:\/\/github\.com\/([^\/?#]+\/[^\/?#]+)\/pull\/(\d+)\/?$/;
-var COMMIT_URL =
-  /^https:\/\/github\.com\/([^\/?#]+\/[^\/?#]+)\/commit\/([0-9a-f]{40})$/;
+
+var KINDS: MarkKind[] = ["done", "running", "waiting", "open", "warn", "other"];
 
 function isRecord(value: unknown): value is Fields {
   return !!value && typeof value === "object" && !Array.isArray(value);
@@ -289,12 +257,9 @@ function isStep(value: unknown): value is Fields & Step {
     isRecord(value) &&
     isText(value.id) &&
     isOptionalText(value.title) &&
-    [
-      value.status,
-      value.startedAt,
-      value.completedAt,
-      value.description,
-    ].every(isOptionalText) &&
+    [value.status, value.startedAt, value.completedAt, value.description].every(
+      isOptionalText,
+    ) &&
     isSays(value.says)
   );
 }
@@ -342,6 +307,12 @@ function isPlan(value: unknown): value is Plan {
   );
 }
 
+/* `detail` where it is the plan of `summary`. One of another slug is that of a directory the
+   session named before. */
+function planOf(summary: Summary, detail: unknown): Plan | null {
+  return isPlan(detail) && detail.slug === summary.slug ? detail : null;
+}
+
 function counted(number: number, one: string, many?: string): string {
   return number + " " + (number === 1 ? one : many || one + "s");
 }
@@ -367,19 +338,16 @@ function leftOutText(leftOut: LeftOut | null | undefined): string | null {
   return parts.length ? parts.join(" and ") + " could not be read" : null;
 }
 
-/* The phase in progress as the line names it: `text`, the `tone` of a sentence that warns, and
-   when its files last `changed`. */
 function currentOf(current: Current): CurrentLine {
   var says = current.says || null;
-  var parts = [
-    "Phase " + current.id + (current.title ? ": " + current.title : ""),
-    current.split && current.total
-      ? progress(current.done, current.total, "task")
-      : null,
-    says && says.text,
-  ];
   return {
-    text: parts.filter(Boolean).join(", "),
+    id: current.id,
+    title: current.title || null,
+    tasks:
+      current.split && current.total
+        ? progress(current.done, current.total, "task")
+        : null,
+    sentence: (says && says.text) || null,
     tone: says && says.mark === "warn" ? "warn" : null,
     changed: current.changed || null,
   };
@@ -518,66 +486,43 @@ function groups(plan: Plan): Groups {
   return { open: nextFirst(open, plan), completed: completed };
 }
 
-function mark(kind: MarkKind, words: string): Mark {
-  return { kind: kind, sign: SIGNS[kind], text: words };
-}
-
 /* The mark of a phase or a task. Without a sentence, as from an earlier server, its status is
    shown as written. */
 function stepMark(step: Step): Mark {
   var says = step.says;
   if (!says)
-    return mark(
-      "other",
-      step.status ? step.status.replace(/_/g, " ") : "no status",
-    );
-  var known = Object.prototype.hasOwnProperty.call(SIGNS, says.mark);
-  return mark(known ? (says.mark as MarkKind) : "other", says.text);
-}
-
-function address(url: string): string {
-  return url.replace(/\/+$/, "");
-}
-
-/* The session's `pr` item with the phase's address, or null. Where several have it, one that was
-   not dropped. */
-function prItem(phase: Phase, items: unknown): StoredItem | null {
-  if (!phase.prUrl || !Array.isArray(items)) return null;
-  var wanted = address(phase.prUrl);
-  var matching: StoredItem[] = items.filter(function (item: unknown) {
-    return (
-      isRecord(item) &&
-      item.kind === "pr" &&
-      isText(item.url) &&
-      address(item.url) === wanted
-    );
-  });
-  var kept = matching.filter(function (item) {
-    return item.status !== "dropped";
-  });
-  return kept[0] || matching[0] || null;
-}
-
-/* A plan's address may be `http` as well as `https`. `prState` and `checks` are as the item holds
-   them, and null without an item. */
-function pullRequest(phase: Phase, items: unknown): PullRequest | null {
-  if (!phase.prUrl) return null;
-  var item = prItem(phase, items);
-  var parts = PULL_URL.exec(phase.prUrl);
+    return {
+      kind: "other",
+      text: step.status ? step.status.replace(/_/g, " ") : "no status",
+      forUser: false,
+    };
   return {
-    label: parts ? parts[1] + "#" + parts[2] : phase.prUrl,
-    href: /^https?:\/\//.test(phase.prUrl) ? phase.prUrl : null,
-    prState: item && isText(item.prState) ? item.prState : null,
-    checks: item && isText(item.checks) ? item.checks : null,
-    finished: ItemRules.isFinishedPr(item),
+    kind: KINDS.find((kind) => kind === says!.mark) || "other",
+    text: says.text,
+    forUser: waitsForUser(says),
   };
 }
 
-function commitLink(url: string | null | undefined): CommitLink | null {
-  var parts = url ? COMMIT_URL.exec(url) : null;
-  return parts
-    ? { label: parts[1] + "@" + parts[2].slice(0, 7), href: url as string }
-    : null;
+function groupOf(phase: Phase): GroupKey {
+  if (isFinished(phase)) return "completed";
+  var says = phase.says;
+  if (says && waitsForUser(says)) return "waiting";
+  return isCompleted(phase) || isInProgress(phase) || (says && isUnderWay(says))
+    ? "work"
+    : "next";
+}
+
+/* The phases below each label, a completed one that warns first among those in work. */
+function openGroups(open: Phase[]): Phase[] {
+  var first = open.filter(isCompleted);
+  var others = open.filter(function (phase) {
+    return !isCompleted(phase);
+  });
+  return (["waiting", "work", "next"] as GroupKey[]).flatMap(function (group) {
+    return first.concat(others).filter(function (phase) {
+      return groupOf(phase) === group;
+    });
+  });
 }
 
 function escaped(id: string): string {
@@ -600,112 +545,141 @@ function readable(time: string | null | undefined): string | null {
   return time && instant(time) !== null ? time : null;
 }
 
-function timesOf(step: Step, finished: boolean): Times {
-  return {
-    started: isInProgress(step) ? readable(step.startedAt) : null,
-    finished: finished ? readable(step.completedAt) : null,
-    ran: finished ? duration(step.startedAt, step.completedAt) : null,
-  };
-}
-
-function taskRows(phaseKey: string, tasks: Task[], folds: Folds): TaskRow[] {
-  var keyPart = keyParts();
-  return tasks.map(function (task) {
-    var key = phaseKey + "/task/" + keyPart(task.id);
-    var foldable = !!task.description;
-    var open = foldable && folds.open(key, false);
+/* The phases in the file's order. */
+function keyedPhases(plan: Plan): KeyedPhase[] {
+  var phaseKey = keyParts();
+  return plan.phases.map(function (phase) {
+    var key = "phase/" + phaseKey(phase.id);
+    var taskKey = keyParts();
     return {
       key: key,
-      kind: "task",
-      foldable: foldable,
-      open: open,
-      defaultOpen: false,
-      mark: stepMark(task),
-      id: task.id,
-      title: task.title || "",
-      type: task.type !== "implementation" ? task.type || null : null,
-      model: task.model || null,
-      outcome: task.outcome ? task.outcome.replace(/_/g, " ") : null,
-      decision: task.decision || null,
-      ...timesOf(task, isCompleted(task)),
-      description: open ? task.description || null : null,
+      phase: phase,
+      tasks: (phase.tasks || []).map(function (task) {
+        return { key: key + "/task/" + taskKey(task.id), task: task };
+      }),
     };
   });
 }
 
-/* The rows below the section's line, in order, for an unfolded section: `plan` is null until it
-   has arrived, `folds` says what is unfolded (`folds.open(key, byDefault)`), `items` are the
-   session's. A row holds all it shows. A row that can be folded has `foldable`, `open` and
-   `defaultOpen`, and its `key` is its fold key. */
-function rows(plan: Plan | null, folds: Folds, items: unknown): Row[] {
-  if (!plan)
-    return [{ key: "loading", kind: "loading", text: "Loading the plan" }];
+function ageOf(step: Step, finished: boolean): StepRow["age"] {
+  var started = isInProgress(step) ? readable(step.startedAt) : null;
+  if (started) return { word: "started", at: started };
+  var ended = finished ? readable(step.completedAt) : null;
+  return ended ? { word: "finished", at: ended } : null;
+}
 
-  var keyPart = keyParts();
-  var keys = new Map(
-    plan.phases.map(function (phase): [Phase, string] {
-      return [phase, "phase/" + keyPart(phase.id)];
+function taskRow(key: string, task: Task, group: GroupKey): StepRow {
+  var type = task.type !== "implementation" ? task.type : null;
+  return {
+    key: key,
+    kind: "task",
+    group: group,
+    foldable: false,
+    open: false,
+    defaultOpen: false,
+    id: task.id,
+    title: task.title || "",
+    mark: stepMark(task),
+    done: isCompleted(task),
+    more: [type, task.model].filter(Boolean).join(" · ") || null,
+    last: task.outcome ? task.outcome.replace(/_/g, " ") : null,
+    age: ageOf(task, isCompleted(task)),
+  };
+}
+
+function currentRow(summary: Summary, planned: boolean): CurrentRow | null {
+  var line = lineOf(summary);
+  var current = line.current;
+  if (!current) return null;
+  var name = "Phase " + current.id;
+  /* Below the head the phase's own row says its title. */
+  if (!planned && current.title) name += ": " + current.title;
+  return {
+    key: "current",
+    kind: "current",
+    about: [name, current.tasks, line.more].filter(Boolean).join(", "),
+    sentence: current.sentence,
+    tone: current.tone,
+    changed: current.changed,
+  };
+}
+
+/* The rows of the place, in order: what the head says of the phases in progress, the open phases,
+   and the completed ones. `plan` is null until it has arrived, and `folds` says whose tasks are
+   unfolded, under the row's `key`. */
+function rows(summary: Summary, plan: Plan | null, folds: Folds): Row[] {
+  var current = currentRow(summary, !!plan);
+  var head: Row[] = current ? [current] : [];
+  if (!plan)
+    return [
+      ...head,
+      { key: "loading", kind: "loading", text: "Loading the plan" },
+    ];
+
+  if (!plan.phases.length) return [];
+
+  var keyed = new Map(
+    keyedPhases(plan).map(function (one): [Phase, KeyedPhase] {
+      return [one.phase, one];
     }),
   );
   var first = plan.phases.find(isInProgress);
 
-  function phaseRows(phase: Phase): Row[] {
-    var key = keys.get(phase) as string;
-    var tasks = phase.tasks || [];
-    var foldable = tasks.length > 0 || !!phase.description;
+  function phaseRows(phase: Phase): StepRow[] {
+    var { key, tasks } = keyed.get(phase) as KeyedPhase;
+    var group = groupOf(phase);
+    var foldable = tasks.length > 0;
     var defaultOpen = phase === first;
-    var open = foldable && folds.open(key, defaultOpen);
-    var pr = pullRequest(phase, items);
-    var row: PhaseRow = {
+    var row: StepRow = {
       key: key,
       kind: "phase",
+      group: group,
       foldable: foldable,
-      open: open,
+      open: foldable && folds.open(key, defaultOpen),
       defaultOpen: defaultOpen,
-      mark: stepMark(phase),
       id: phase.id,
       title: phase.title || "",
-      tasks: taskCountText(phase),
-      pr: pr,
-      branch: pr ? null : phase.branch || null,
-      commit: pr ? null : commitLink(phase.commitUrl),
-      leftOut: leftOutText(phase.leftOut),
-      /* The sentence of a phase whose file cannot be read is the problem itself. */
-      problem: phase.says ? null : phase.problem || null,
-      problemSince: phase.problemSince || null,
-      readAt: phase.readAt || null,
-      splitStarted: readable(phase.splitStartedAt),
-      ...timesOf(phase, isFinished(phase)),
-      changed: isInProgress(phase) ? phase.changed || null : null,
-      description: open ? phase.description || null : null,
+      mark: stepMark(phase),
+      done: isFinished(phase),
+      more: taskCountText(phase),
+      last: null,
+      age: ageOf(phase, isFinished(phase)),
     };
-    return open ? [row, ...taskRows(key, tasks, folds)] : [row];
+    if (!row.open) return [row];
+    return [
+      row,
+      ...tasks.map(function (one) {
+        return taskRow(one.key, one.task, group);
+      }),
+    ];
   }
 
   var grouped = groups(plan);
-  var result = grouped.open.flatMap(phaseRows);
-  if (!grouped.completed.length) return result;
-  var open = folds.open(COMPLETED, false);
-  result.push({
-    key: COMPLETED,
-    kind: "completed",
-    foldable: true,
-    open: open,
-    defaultOpen: false,
-    label: "Completed phases",
-    count: grouped.completed.length,
-  });
-  return open ? result.concat(grouped.completed.flatMap(phaseRows)) : result;
+  return [
+    ...head,
+    ...openGroups(grouped.open).flatMap(phaseRows),
+    ...grouped.completed.flatMap(phaseRows),
+  ];
+}
+
+/* Whether the row is one of a phase or a task, and not one that speaks of the whole plan. */
+function isStepRow(row: object): row is StepRow {
+  return "group" in row;
 }
 
 export {
+  isStepRow,
   isSummary,
   isPlan,
+  planOf,
+  isCompleted,
+  isFinished,
   lineOf,
   groups,
   taskCountText,
   leftOutText,
   stepMark,
-  prItem,
+  readable,
+  keyedPhases,
   rows,
 };

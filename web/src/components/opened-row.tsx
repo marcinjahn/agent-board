@@ -3,8 +3,7 @@
 import { createRef } from "preact";
 
 import { focusIfSeen } from "../focus.ts";
-import type { OpenedEntry, ViewEntry } from "../overview-lists.ts";
-import { str } from "../rules/notification-rules.ts";
+import type { OpenedEntry } from "../overview-lists.ts";
 import { RowDrawnOnChange } from "./drawn-on-change.ts";
 import {
   ItemContent,
@@ -12,6 +11,7 @@ import {
   ItemHead,
   itemHeading,
 } from "./opened-item.tsx";
+import { StepContent, StepHead } from "./opened-step.tsx";
 import type { OwnValues } from "./row-values.ts";
 import { Sheet } from "./sheet.tsx";
 
@@ -35,8 +35,10 @@ type OpenedRowProps = {
 export class OpenedRow extends RowDrawnOnChange<OpenedRowProps> {
   override render({ sid, entry, values, onClose, onEscape }: OpenedRowProps) {
     const item = entry?.kind === "item" ? { sid, opened: entry, values } : null;
-    const step = entry?.kind === "step" ? stepHeading(entry.entry) : null;
-    const heading = item ? itemHeading(item.opened.entry) : step;
+    const step = entry?.kind === "step" ? entry.step : null;
+    const heading = item
+      ? itemHeading(item.opened.entry)
+      : step && { kind: step.word + " " + step.id, title: step.title };
     return (
       <Sheet
         id="opened-row"
@@ -49,12 +51,7 @@ export class OpenedRow extends RowDrawnOnChange<OpenedRowProps> {
         head={
           <>
             {item && <ItemHead {...item} />}
-            {step && (
-              <>
-                <span class="sheet-kind">{step.kind}</span>
-                <span class="sheet-id">{step.id}</span>
-              </>
-            )}
+            {step && <StepHead step={step} />}
           </>
         }
         foot={item && itemFoot(item)}
@@ -64,17 +61,10 @@ export class OpenedRow extends RowDrawnOnChange<OpenedRowProps> {
         {heading && <h2 class="sheet-title">{heading.title}</h2>}
         {/* The key has the field of another item begin with its own draft. */}
         {item && <ItemContent key={item.opened.key} {...item} />}
+        {step && <StepContent key={entry?.key} step={step} />}
       </Sheet>
     );
   }
-}
-
-function stepHeading({ row }: ViewEntry) {
-  return {
-    kind: "kind" in row && row.kind === "task" ? "Task" : "Phase",
-    id: "id" in row ? str(row.id) : "",
-    title: "title" in row ? str(row.title) : "",
-  };
 }
 
 export function isInOpenedRow(element: Element | null): boolean {

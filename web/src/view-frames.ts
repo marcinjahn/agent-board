@@ -3,7 +3,6 @@
 import { searchTerms } from "./search.ts";
 import { itemsShown } from "./sessions.ts";
 import * as BoardStore from "./stores/board.ts";
-import * as LayoutStore from "./stores/layout.ts";
 import * as Remembered from "./stores/remembered.ts";
 import * as SelectionStore from "./stores/selection.ts";
 import * as Views from "./views.ts";
@@ -35,18 +34,9 @@ export function termsFor(view: ViewModule): string[] {
   return isInitiative(view) ? [] : searchTerms();
 }
 
-/* The initiative opens unfolded where it is the one pane in sight. Undefined for a view that starts
-   as its module says. */
-function startsOpen(view: ViewModule): boolean | undefined {
-  return isInitiative(view)
-    ? LayoutStore.arrangement.value === "phone"
-    : undefined;
-}
-
-/* Whether the reader has yet to go to the place of a view that opens by itself. That such a view is
-   unfolded does not say that anyone wants to read it. */
+/* Whether the view is a place of its own that the reader has yet to go to. */
 export function awaitsReader(view: ViewModule): boolean {
-  return !!startsOpen(view) && SelectionStore.place.value !== INITIATIVE;
+  return isInitiative(view) && SelectionStore.place.value !== INITIATIVE;
 }
 
 /* The view as it is to be drawn now, or null where it is not, see Views.framed(). */
@@ -59,7 +49,6 @@ export function framedView(
     detail: detailOf(session, view),
     memory: Remembered.folds.value[view.name] ?? [],
     terms: termsFor(view),
-    startsOpen: startsOpen(view),
   });
 }
 
@@ -68,6 +57,7 @@ export function canBeSearched(session: ViewSession, view: ViewModule): boolean {
   return Views.canBeSearched(view, withItems(session), detailOf(session, view));
 }
 
-function detailOf(session: ViewSession, view: ViewModule): unknown {
+/* The detail held for the view, or null. */
+export function detailOf(session: ViewSession, view: ViewModule): unknown {
   return BoardStore.details.value[viewKey(session.id, view)]?.detail ?? null;
 }

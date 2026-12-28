@@ -25,7 +25,11 @@ export type UnreadableSession = {
 };
 
 /* `askedFor` is the stamp of the summary while the detail counts as that summary's, else null. */
-export type DetailRequest = { sid: string; view: ViewModule; askedFor: string | null };
+export type DetailRequest = {
+  sid: string;
+  view: ViewModule;
+  askedFor: string | null;
+};
 
 export type HeldDetail = DetailRequest & { detail: { stamp: string } };
 
@@ -70,3 +74,8 @@ export const detailRequest = signal<DetailRequest | null>(null);
 
 /* viewKey() to true where one failed since the last poll. */
 export const detailsFailed = signal<Record<string, true>>(Object.create(null));
+
+/* By viewKey(), why the last request for its detail failed, until one succeeds. */
+export const detailFailures = signal<Record<string, string>>(
+  Object.create(null),
+);

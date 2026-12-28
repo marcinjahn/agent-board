@@ -334,29 +334,6 @@ test("a view that does not start folded cannot be folded as a whole, whatever is
   );
 });
 
-test("a view that is a place of its own starts as it is told, and the user's choice wins", () => {
-  const folded = { ...listing, startsFolded: true };
-  const headOf = (more: Partial<Shown>) => frameOf(folded, more)!.rows[0];
-
-  assert.strictEqual(headOf({ startsOpen: true }).open, true);
-  assert.strictEqual(headOf({ startsOpen: false }).open, false);
-  for (const startsOpen of [true, false])
-    for (const section of [true, false]) {
-      const memory: FoldMemory = [["sid", { section }]];
-      assert.strictEqual(headOf({ startsOpen, memory }).open, section);
-    }
-});
-
-test("only the head of a view that is a place of its own keeps every choice", () => {
-  const folded = { ...listing, startsFolded: true };
-  const plain = frameOf(folded)!.rows[0];
-  const place = frameOf(folded, { startsOpen: false })!.rows[0];
-
-  assert.strictEqual(plain.keepsChoice, false);
-  assert.strictEqual(place.keepsChoice, true);
-  assert.strictEqual(place.rowMark, plain.rowMark);
-});
-
 test("folds are remembered under the view's scope, else the session", () => {
   const scoped: ViewModule = {
     ...listing,

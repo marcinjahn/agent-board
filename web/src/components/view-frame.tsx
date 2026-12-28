@@ -1,4 +1,4 @@
-/* What a custom view stands in: a frame of its own, or one of the groups of the items. */
+/* What a custom view stands in as one of the groups of the items. */
 
 import type { ComponentChildren } from "preact";
 import { useRef } from "preact/hooks";
@@ -10,7 +10,7 @@ import type { ShownNote } from "../views.ts";
 import { GroupLabel, PlainRow } from "./grouped-list.tsx";
 import { SignBeside } from "./marks.tsx";
 import { Since } from "./row-parts.tsx";
-import { SectionHeader, SummaryLine } from "./section-header.tsx";
+import { SummaryLine } from "./section-header.tsx";
 import { useTrackedRow } from "./tracked-row.ts";
 
 type FrameProps = {
@@ -23,49 +23,6 @@ type FrameProps = {
   empty: string | null;
   children: ComponentChildren;
 };
-
-export function ViewFrame({
-  frameKey,
-  view,
-  head,
-  onFold,
-  empty,
-  children,
-}: FrameProps) {
-  const titleId = titleIdOf(frameKey);
-  const headRef = useRef<HTMLDivElement>(null);
-  useTrackedRow(headRef, headRowKey(frameKey));
-  return (
-    <section
-      class="view custom-view"
-      data-view={view}
-      aria-labelledby={titleId}
-    >
-      <div class="view-head" ref={headRef}>
-        <h2>
-          <button
-            class="view-fold"
-            type="button"
-            id={foldIdOf(frameKey)}
-            aria-expanded={head.open}
-            onClick={(event) => onFold(!head.open, event.currentTarget)}
-          >
-            <SectionHeader head={head} titleId={titleId} />
-          </button>
-        </h2>
-      </div>
-      {head.notes.length > 0 && (
-        <div class="view-notes">
-          <HeadNotes notes={head.notes} />
-        </div>
-      )}
-      <div class="view-body" hidden={!head.open}>
-        {empty && <p class="empty view-empty">{empty}</p>}
-        {children}
-      </div>
-    </section>
-  );
-}
 
 /* `children` are the list of the rows, there only while the group is open. */
 export function ViewGroup({
@@ -121,7 +78,7 @@ function foldIdOf(frameKey: string): string {
   return frameKey + "/fold";
 }
 
-function HeadNotes({ notes }: { notes: ShownNote[] }) {
+export function HeadNotes({ notes }: { notes: ShownNote[] }) {
   return (
     <>
       {notes.map(({ text, tone, since }, index) => (

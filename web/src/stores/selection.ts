@@ -50,6 +50,9 @@ export const doneOpen = signal(false);
 /* The sections of the finished end that show all they have. */
 export const finishedWhole = signal<FinishedKey[]>([]);
 
+/* The completed phases of the initiative are unfolded. */
+export const completedOpen = signal(false);
+
 export const showEnded = signal(false);
 
 /* The sid whose archiving asks to be confirmed. */

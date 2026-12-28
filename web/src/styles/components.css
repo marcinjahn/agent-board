@@ -249,6 +249,38 @@
     white-space: nowrap;
   }
 
+  .grouped-line-words:has(> .cut-sentence) {
+    display: flex;
+    align-items: center;
+  }
+
+  /* A sentence that is cut in its middle: what stands at its start and at its end stays in sight. */
+  .cut-sentence {
+    display: flex;
+    min-width: 0;
+  }
+
+  .cut-sentence.warn {
+    color: var(--mark-warn);
+  }
+
+  .cut-kept {
+    flex: none;
+    white-space: pre;
+  }
+
+  .cut-middle {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .grouped-title-number {
+    color: var(--ink-3);
+    font-variant-numeric: tabular-nums;
+  }
+
   .grouped-refusal {
     color: var(--mark-bad);
   }
@@ -357,7 +389,7 @@
     font-family: var(--font-mono);
   }
 
-  .grouped-row[data-item] {
+  .grouped-row:is([data-item], [data-step]) {
     scroll-margin: 84px 0 24px;
   }
 
@@ -398,6 +430,92 @@
 
   label.grouped-row {
     cursor: pointer;
+  }
+
+  /* What the plan comes to, above its groups. */
+  .plan-head {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    padding: var(--space-3) 28px 0;
+    color: var(--ink-2);
+    font-size: var(--text-small);
+    line-height: var(--leading-small);
+  }
+
+  .plan-title {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px var(--space-3);
+  }
+
+  .plan-title > h2 {
+    flex: 1 0 100%;
+    margin: 0;
+    color: var(--ink);
+    font-size: var(--text-title);
+    font-weight: 700;
+    line-height: var(--leading-title);
+    overflow-wrap: anywhere;
+  }
+
+  .plan-bar {
+    --share: 0;
+    flex: 0 1 200px;
+    height: 8px;
+    overflow: hidden;
+    border-radius: var(--r-pill);
+    background: var(--fill);
+  }
+
+  .plan-bar::before {
+    content: "";
+    display: block;
+    width: calc(var(--share) * 100%);
+    height: 100%;
+    background: var(--mark-good);
+  }
+
+  .plan-count {
+    margin: 0;
+    font-size: var(--text-note);
+  }
+
+  .plan-current > p {
+    margin: 0;
+  }
+
+  .plan-about,
+  .plan-sentence {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  /* The time of the last change stays in sight at the end of a long sentence. */
+  .plan-says {
+    display: flex;
+  }
+
+  .plan-sentence.warn {
+    color: var(--mark-warn);
+  }
+
+  .plan-changed {
+    flex: none;
+    white-space: pre;
+  }
+
+  .plan-notes {
+    display: flex;
+    flex-direction: column;
+    overflow-wrap: anywhere;
+  }
+
+  .plan > .empty {
+    padding: var(--space-5) 28px 0;
   }
 
   .switch {
@@ -2371,7 +2489,7 @@
   }
 
   .chip > .trouble,
-  :is(.view-notes, .view-line) .trouble {
+  :is(.view-notes, .view-line, .plan-notes) .trouble {
     margin-inline-end: var(--space-1);
     vertical-align: top;
   }
@@ -2722,6 +2840,50 @@
     font-weight: 700;
     line-height: 26px;
     overflow-wrap: anywhere;
+  }
+
+  .step-state {
+    display: flex;
+    gap: 6px;
+    color: var(--ink-2);
+    overflow-wrap: anywhere;
+  }
+
+  .step-state.warn {
+    color: var(--mark-warn);
+  }
+
+  /* Level with the first line of a long sentence. */
+  .step-state > .grouped-mark {
+    height: 1lh;
+  }
+
+  .step-facts {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-2);
+    margin: 0;
+    font-size: var(--text-note);
+  }
+
+  .step-fact {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 2fr);
+    gap: var(--space-3);
+  }
+
+  .step-fact > dt {
+    color: var(--ink-3);
+  }
+
+  .step-fact > dd {
+    min-width: 0;
+    margin: 0;
+    overflow-wrap: anywhere;
+  }
+
+  .step-fact > dd.warn {
+    color: var(--mark-warn);
   }
 
   .start-browser > :is(.note, .hint) {
@@ -3813,7 +3975,8 @@
     scroll-margin-top: calc(84px - var(--bar));
   }
 
-  .wrap[data-arrangement="phone"] :is(.list > li, .grouped-row[data-item]) {
+  .wrap[data-arrangement="phone"]
+    :is(.list > li, .grouped-row[data-item], .grouped-row[data-step]) {
     scroll-margin-top: var(--space-3);
   }
 

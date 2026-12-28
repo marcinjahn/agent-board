@@ -1,5 +1,5 @@
-/* How a custom view starts in each arrangement of the page, what the user's own choice makes of it,
-   and when its detail is asked for. */
+/* How a custom view starts, what the user's own choice makes of it, and when its detail is asked
+   for. */
 
 import assert from "node:assert";
 import type { VNode } from "preact";
@@ -13,7 +13,6 @@ import { getJson } from "../../src/server.ts";
 import * as BoardStore from "../../src/stores/board.ts";
 import * as DrawingStore from "../../src/stores/drawing.ts";
 import * as LayoutStore from "../../src/stores/layout.ts";
-import * as Remembered from "../../src/stores/remembered.ts";
 import * as SelectionStore from "../../src/stores/selection.ts";
 import { askForDetails } from "../../src/view-details.ts";
 import { framedView } from "../../src/view-frames.ts";
@@ -34,7 +33,7 @@ vi.mock("../../src/server.ts", () => ({
 const ARRANGEMENTS: Arrangement[] = ["phone", "desk"];
 const STORED = "agent-board.initiative-folds";
 
-/* Another view that starts folded, with a group that starts open. */
+/* A view that starts folded, with a group that starts open. */
 const other: ViewModule = {
   name: "other",
   folds: "agent-board.other-folds",
@@ -57,7 +56,9 @@ const other: ViewModule = {
   draw: () => null as unknown as VNode,
 };
 
-register(initiative);
+const plan: ViewModule = initiative;
+
+register(plan);
 register(other);
 
 const SESSION: Session = {
@@ -71,11 +72,21 @@ const SESSION: Session = {
     slug: "made-up",
     stamp: "1",
     total: 2,
-    counts: { completed: 1, pending: 1 },
+    counts: { in_progress: 1, pending: 1 },
     current: null,
     currentCount: 0,
     problem: null,
   },
+};
+
+/* Two phases with a task each, the first of them in progress. */
+const PLAN = {
+  slug: "made-up",
+  stamp: "1",
+  phases: [
+    { id: "1", status: "in_progress", tasks: [{ id: "1" }] },
+    { id: "2", status: "pending", tasks: [{ id: "1" }] },
+  ],
 };
 
 let storage: Map<string, string>;
@@ -93,6 +104,7 @@ beforeEach(() => {
   vi.mocked(getJson).mockClear();
   BoardStore.sessions.value = [SESSION];
   BoardStore.detailRequest.value = null;
+  BoardStore.details.value = {};
   SelectionStore.sid.value = SESSION.id;
   SelectionStore.place.value = "initiative";
   DrawingStore.lists.value = {} as typeof DrawingStore.lists.value;
@@ -101,30 +113,27 @@ beforeEach(() => {
 
 afterEach(() => vi.unstubAllGlobals());
 
-function isOpen(view: ViewModule, key = "section"): boolean | undefined {
+function holdPlan(): void {
+  BoardStore.details.value = {
+    "s/view/initiative": { sid: "s", view: plan, askedFor: "1", detail: PLAN },
+  };
+}
+
+function isOpen(view: ViewModule, key: string): boolean | undefined {
   const row = framedView(SESSION, view)!.rows.find((one) => one.key === key);
   return row && "open" in row ? row.open : undefined;
 }
 
-function openIn(view: ViewModule): Arrangement[] {
-  return ARRANGEMENTS.filter((arrangement) => {
-    LayoutStore.arrangement.value = arrangement;
-    return isOpen(view);
-  });
-}
+const openPhases = () =>
+  ["phase/1", "phase/2"].filter((key) => isOpen(plan, key));
 
 /* The user presses the head, or the row `key`. */
-function press(
-  view: ViewModule,
-  arrangement: Arrangement,
-  key = "section",
-): void {
-  LayoutStore.arrangement.value = arrangement;
+function press(view: ViewModule, key: string): void {
   changeFold(SESSION.id, view, key, !isOpen(view, key), {} as Element);
 }
 
-function store(open: boolean): void {
-  storage.set(STORED, JSON.stringify([["made-up", { section: open }]]));
+function store(folds: Record<string, boolean>): void {
+  storage.set(STORED, JSON.stringify([["made-up", folds]]));
   readStoredFolds();
 }
 
@@ -137,75 +146,47 @@ function asksAt(arrangement: Arrangement, place: Place): boolean {
   return vi.mocked(getJson).mock.calls.length > 0;
 }
 
-test("the initiative starts open where one pane is in sight, and folded elsewhere", () => {
-  assert.deepStrictEqual(openIn(initiative), ["phone"]);
-});
-
-test("another view that starts folded does so in every arrangement", () => {
-  assert.deepStrictEqual(openIn(other), []);
-});
-
-test("a stored choice wins in every arrangement", () => {
-  store(true);
-  assert.deepStrictEqual(openIn(initiative), ARRANGEMENTS);
-  store(false);
-  assert.deepStrictEqual(openIn(initiative), []);
-});
-
-test("unfolded at the desk, then folded and unfolded on a phone, the initiative is open everywhere", () => {
-  press(initiative, "desk");
-  press(initiative, "phone");
-  assert.deepStrictEqual(openIn(initiative), []);
-  press(initiative, "phone");
-  assert.deepStrictEqual(openIn(initiative), ARRANGEMENTS);
+test("the phase in progress has its tasks unfolded until the user chooses", () => {
+  holdPlan();
+  assert.deepStrictEqual(openPhases(), ["phase/1"]);
+  press(plan, "phase/1");
+  press(plan, "phase/2");
+  assert.deepStrictEqual(openPhases(), ["phase/2"]);
   readStoredFolds();
-  assert.deepStrictEqual(openIn(initiative), ARRANGEMENTS);
+  assert.deepStrictEqual(openPhases(), ["phase/2"]);
 });
 
-test("unfolded and folded back at the desk, the initiative is folded everywhere", () => {
-  press(initiative, "desk");
-  press(initiative, "desk");
-  assert.deepStrictEqual(openIn(initiative), []);
-  readStoredFolds();
-  assert.deepStrictEqual(openIn(initiative), []);
+test("the folds of a plan are stored by the key of the phase, under the initiative's name", () => {
+  holdPlan();
+  press(plan, "phase/2");
+  assert.strictEqual(storage.get(STORED), '[["made-up",{"phase/2":true}]]');
 });
 
-test("the choice is stored as whether the head is open, under the initiative's name", () => {
-  press(initiative, "phone");
-  assert.strictEqual(storage.get(STORED), '[["made-up",{"section":false}]]');
-  press(initiative, "phone");
-  assert.strictEqual(storage.get(STORED), '[["made-up",{"section":true}]]');
+test("the initiative as a whole is open, whatever is stored of it", () => {
+  for (const section of [true, false]) {
+    store({ section });
+    assert.strictEqual(isOpen(plan, "section"), true);
+  }
 });
 
-test("any other fold set back to its default is no longer stored", () => {
+test("a fold set back to its default is no longer stored", () => {
+  assert.strictEqual(isOpen(other, "section"), false);
   for (const key of ["section", "group"]) {
-    if (key === "group") press(other, "phone");
+    if (key === "group") press(other, "section");
     const before = storage.get(other.folds!) ?? "[]";
-    press(other, "phone", key);
+    press(other, key);
     assert.notStrictEqual(storage.get(other.folds!), before, key);
-    press(other, "phone", key);
+    press(other, key);
     assert.strictEqual(storage.get(other.folds!), before, key);
   }
 });
 
-test("another arrangement alone stores no choice", () => {
-  openIn(initiative);
-  assert.strictEqual(storage.size, 0);
-  assert.deepStrictEqual(Remembered.folds.value.initiative, []);
-});
-
-test("where one pane is in sight, the plan is asked for at the place Initiative alone", () => {
-  assert.strictEqual(asksAt("phone", "items"), false);
-  assert.strictEqual(asksAt("phone", "initiative"), true);
-  store(true);
-  assert.strictEqual(asksAt("phone", "items"), false);
-  store(false);
-  assert.strictEqual(asksAt("phone", "initiative"), false);
-});
-
-test("side by side the plan is asked for while the head is open, at any place", () => {
-  store(false);
-  assert.strictEqual(asksAt("desk", "initiative"), false);
-  store(true);
-  assert.strictEqual(asksAt("desk", "items"), true);
+test("the plan is asked for at the place Initiative alone, whatever is stored of its folds", () => {
+  for (const folds of [{}, { section: false }]) {
+    store(folds);
+    for (const arrangement of ARRANGEMENTS) {
+      assert.strictEqual(asksAt(arrangement, "items"), false, arrangement);
+      assert.strictEqual(asksAt(arrangement, "initiative"), true, arrangement);
+    }
+  }
 });

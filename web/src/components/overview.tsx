@@ -5,12 +5,13 @@
 import type { ComponentChildren } from "preact";
 
 import type {
-  CustomView,
+  InitiativeView,
   ItemsPart,
   ListsSnapshot,
 } from "../overview-lists.ts";
-import { CustomViewGroup, CustomViewPart } from "./custom-view.tsx";
+import { CustomViewGroup } from "./custom-view.tsx";
 import { DrawnOnChange } from "./drawn-on-change.ts";
+import { InitiativePart } from "./initiative-part.tsx";
 import { FinishedItems, Foot, ItemGroup, Search } from "./items-frame.tsx";
 import { PageStateText } from "./page-states.tsx";
 import type { PageState } from "./page-states.tsx";
@@ -157,16 +158,16 @@ function PartOfItems({
 }
 
 class InitiativeContent extends PlaceContent<
-  ContentProps & { initiative: CustomView }
+  ContentProps & { initiative: InitiativeView }
 > {
   override render({
     sid,
     initiative,
     rowValues,
     timeLabels,
-  }: ContentProps & { initiative: CustomView }) {
+  }: ContentProps & { initiative: InitiativeView }) {
     return (
-      <CustomViewPart
+      <InitiativePart
         key={initiative.key}
         sid={sid}
         shown={initiative}

@@ -41,7 +41,7 @@ export function KeyHints({
       <KeyHint keys={["enter"]} label="open" />
       <KeyHint
         keys={["space"]}
-        label="mark an action as done, answer a decision, go to a dialog"
+        label="mark an action as done, answer a decision, go to a dialog, show or hide the tasks of a phase"
       />
       <KeyHint keys={["esc"]} label="close what is open" />
       {besideTerminal && <KeyHint keys={["i"]} label="type in the terminal" />}

@@ -16,9 +16,14 @@ export type Fold = {
   onToggle: (header: HTMLElement) => void;
 };
 
-/* A short text in a round box at the start of a row, for what is known by its number. */
-export type NumberBox = {
+/* The number that something is known by. `word` says what it counts, for assistive technology alone. */
+export type RowNumber = {
   value: number | string;
+  word?: string;
+};
+
+/* A short text in a round box at the start of a row, for what is known by its number. */
+export type NumberBox = RowNumber & {
   tone: "needs" | "outlined" | "plain";
 };
 
@@ -28,7 +33,8 @@ export type Unfold = {
   id?: string;
   label: string;
   open: boolean;
-  onToggle: () => void;
+  /** Is given the pressed button. */
+  onToggle: (button: HTMLElement) => void;
 };
 
 /* `id` is unique on the page, `number` stands beside the label and `end` at the end of its line.
@@ -131,17 +137,18 @@ export function GroupLabel({
 }
 
 /* A row that is one target, with a second one beside it only where there is an `unfold`. `box`
-   stands in place of the `mark`. `line` is cut only where it alone does not fit; `lineNext` and
-   `lineLast` follow it in this order, each whole or not at all, the last going first; each brings
-   its own separator. `lineMark` stands before them. `strong` is for what waits for the user and
-   `faint` for what is over. A `nested` row belongs to the one above and begins where the text of
-   that one does. `tip` is the tooltip and `rowRef` gets the button; the other attributes are those of
-   the button. */
+   stands in place of the `mark`, `number` quietly before the title. `line` is cut only where it
+   alone does not fit; `lineNext` and `lineLast` follow it in this order, each whole or not at all,
+   the last going first; each brings its own separator. `lineMark` stands before them. `strong` is
+   for what waits for the user and `faint` for what is over. A `nested` row belongs to the one above
+   and begins where the text of that one does. `tip` is the tooltip and `rowRef` gets the button; the
+   other attributes are those of the button. */
 export function ListRow({
   class: name,
   rowRef,
   mark,
   box,
+  number,
   title,
   tip,
   strong,
@@ -162,6 +169,7 @@ export function ListRow({
   rowRef?: Ref<HTMLButtonElement>;
   mark?: RowMark;
   box?: NumberBox;
+  number?: RowNumber;
   title: string;
   tip?: string;
   strong?: boolean;
@@ -199,12 +207,25 @@ export function ListRow({
         {...attributes}
       >
         {box ? (
-          <span class={"grouped-box " + box.tone}>{box.value}</span>
+          <span class={"grouped-box " + box.tone}>
+            <NumberText number={box} />
+          </span>
         ) : (
           mark && <Mark mark={mark} />
-        )}
+        )}{" "}
         <RowText
-          name={title}
+          name={
+            number ? (
+              <>
+                <span class="grouped-title-number">
+                  <NumberText number={number} />
+                </span>{" "}
+                {title}
+              </>
+            ) : (
+              title
+            )
+          }
           lineMark={lineMark}
           line={line}
           lineNext={lineNext}
@@ -222,7 +243,7 @@ export function ListRow({
           id={unfold.id}
           aria-label={unfold.label}
           aria-expanded={unfold.open ? "true" : "false"}
-          onClick={unfold.onToggle}
+          onClick={(event) => unfold.onToggle(event.currentTarget)}
         >
           <Icon name="fold" />
         </button>
@@ -345,8 +366,17 @@ export function ChoiceRow<Value extends string>({
   );
 }
 
+function NumberText({ number: { word, value } }: { number: RowNumber }) {
+  return (
+    <>
+      {word && <span class="visually-hidden">{word + " "}</span>}
+      {value}
+    </>
+  );
+}
+
 /* For the eye alone: the words of the row say what it means. */
-function Mark({ mark }: { mark: RowMark }) {
+export function Mark({ mark }: { mark: RowMark }) {
   return (
     <span
       class={"grouped-mark " + mark.tone + (mark.square ? " on-square" : "")}
