@@ -171,6 +171,40 @@ test("a refusal that arrives after the session was left is shown on no other ses
   assert.strictEqual(menuOf("b")?.end?.reason, "");
 });
 
+test("a refusal that arrives on the sessions list is said back at its session", async () => {
+  const { menuOf, end, Layout } = await loaded();
+  Layout.arrangement.value = "phone";
+  const answer = end("a");
+  menuOf(null);
+  await answer(500, { error: "no session host" });
+  menuOf(null);
+  assert.strictEqual(
+    menuOf("a")?.end?.reason,
+    "Could not end this session: no session host",
+  );
+});
+
+test("each session keeps the reason of its own end until its next try", async () => {
+  const { menuOf, end } = await loaded();
+  await end("a")(500, { error: "no session host" });
+  assert.strictEqual(menuOf("b")?.end?.reason, "");
+  await end("b")(500, { error: "it did not stop" });
+  assert.strictEqual(
+    menuOf("a")?.end?.reason,
+    "Could not end this session: no session host",
+  );
+  assert.strictEqual(
+    menuOf("b")?.end?.reason,
+    "Could not end this session: it did not stop",
+  );
+  end("a");
+  assert.strictEqual(menuOf("a")?.end?.reason, "");
+  assert.strictEqual(
+    menuOf("b")?.end?.reason,
+    "Could not end this session: it did not stop",
+  );
+});
+
 test("the failure that the board reports is said for its session", async () => {
   const { menuOf, Board } = await loaded();
   Board.sessions.value = [
@@ -191,6 +225,20 @@ test("a starting session that is still listed long after its end was accepted co
   assert.strictEqual(menuOf("starting:new")?.end?.stage, "ending");
   await vi.advanceTimersByTimeAsync(20000);
   assert.strictEqual(menuOf("starting:new")?.end?.stage, "idle");
+  assert.strictEqual(
+    menuOf("starting:new")?.end?.reason,
+    "Could not end this session: it is still running",
+  );
+});
+
+test("a starting session left before its end timed out says so when it is back on screen", async () => {
+  const { menuOf, end, Layout } = await loaded();
+  Layout.arrangement.value = "phone";
+  menuOf("starting:new");
+  await end("starting:new")(202);
+  menuOf(null);
+  await vi.advanceTimersByTimeAsync(20000);
+  menuOf(null);
   assert.strictEqual(
     menuOf("starting:new")?.end?.reason,
     "Could not end this session: it is still running",

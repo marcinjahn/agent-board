@@ -246,6 +246,7 @@ function applyBoard(
   forgetViewsOfOtherSessions();
   forgetTerminalEnd();
   forgetStartingEnds();
+  forgetEndErrors();
   forgetStartsMade();
   forgetDismissals();
   chooseSession();
@@ -274,6 +275,13 @@ function forgetStartingEnds(): void {
   Object.keys(EndingStore.endRequests.value).forEach((sid) => {
     if (startingName(sid) !== null && !startingListed(sid))
       drop(EndingStore.endRequests, sid);
+  });
+}
+
+/* Also for a session that ended and stays listed: resumed later, it must not show an old failure. */
+function forgetEndErrors(): void {
+  Object.keys(EndingStore.endErrors.value).forEach((sid) => {
+    if (!sessionOf(sid)?.live) drop(EndingStore.endErrors, sid);
   });
 }
 

@@ -186,6 +186,7 @@ test("a board is taken in: sessions, the move, what is forgotten, the choice, it
   page.ending.endRequests.value = {
     "starting:gone": { stage: "asking" },
   } as never;
+  page.ending.endErrors.value = { gone: "Could not end this session" };
   page.starts.startsMade.value = {
     "starting:gone": { asked: "/work" },
   } as never;
@@ -200,6 +201,7 @@ test("a board is taken in: sessions, the move, what is forgotten, the choice, it
     items: page.selection.items,
     "terminal end": page.terminal.terminalEnded,
     "starting ends": page.ending.endRequests,
+    "end errors": page.ending.endErrors,
     "starts made": page.starts.startsMade,
   });
 
@@ -226,6 +228,7 @@ test("a board is taken in: sessions, the move, what is forgotten, the choice, it
     "items",
     "terminal end",
     "starting ends",
+    "end errors",
     "starts made",
     "details reviewed",
     "redraw",
@@ -241,6 +244,34 @@ test("a board is taken in: sessions, the move, what is forgotten, the choice, it
     },
   );
   assert.strictEqual(page.pushState.mock.calls.length, 0);
+});
+
+test("why an end failed is kept only while the board lists its session as live", async () => {
+  const page = await loaded();
+  page.ending.endErrors.value = {
+    gone: "it left the board",
+    over: "it ended",
+    on: "it runs",
+    "starting:new": "it starts",
+  };
+  const board = {
+    sessions: [session("on"), session("over", { live: false })],
+    starting: [{ name: "new" }],
+  };
+
+  const first = page.reading.refresh();
+  await page.requests[0]?.answer(board);
+  await first;
+  const kept = page.ending.endErrors.value;
+  assert.deepStrictEqual(kept, {
+    on: "it runs",
+    "starting:new": "it starts",
+  });
+
+  const next = page.reading.refresh();
+  await page.requests[1]?.answer({ ...board, command: "agent-board" });
+  await next;
+  assert.strictEqual(page.ending.endErrors.value, kept);
 });
 
 test("sessions come newest first, and boards that could not be read after them", async () => {

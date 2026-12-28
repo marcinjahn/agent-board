@@ -25,9 +25,7 @@ import type { ListedSession } from "./sessions.ts";
 import * as BoardStore from "./stores/board.ts";
 import * as EndingStore from "./stores/ending.ts";
 import { drop, put } from "./stores/keyed.ts";
-import * as SelectionStore from "./stores/selection.ts";
 import * as TerminalStore from "./stores/terminal.ts";
-
 const CONFIRM_MS = 5000;
 /* Longer than the board server's grace period and forced stage together. */
 const STARTING_END_MS = 20000;
@@ -66,7 +64,7 @@ export async function endSession(sid: string): Promise<void> {
   const starting = startingName(sid) !== null;
   let accepted = false;
   confirmEnd(null);
-  EndingStore.endError.value = null;
+  forgetEndError(sid);
   put(EndingStore.endRequests, sid, {});
   showEndControl();
   requestRedraw();
@@ -83,18 +81,15 @@ export async function endSession(sid: string): Promise<void> {
     if (refused === "this session has ended")
       TerminalStore.terminalEnded.value = sid;
     else if (!reply.ok && !uncontrollable && !gone)
-      EndingStore.endError.value = {
+      put(
+        EndingStore.endErrors,
         sid,
-        reason:
-          "Could not end this session: " + (error || "HTTP " + reply.status),
-      };
+        "Could not end this session: " + (error || "HTTP " + reply.status),
+      );
     /* A refresh that fails is for the poll to report. */
     await refresh().catch(() => {});
   } else {
-    EndingStore.endError.value = {
-      sid,
-      reason: "Could not reach the board. Try again.",
-    };
+    put(EndingStore.endErrors, sid, "Could not reach the board. Try again.");
   }
   if (starting && accepted) awaitStartingEnd(sid);
   else drop(EndingStore.endRequests, sid);
@@ -109,18 +104,22 @@ function awaitStartingEnd(sid: string): void {
   setTimeout(() => {
     if (EndingStore.endRequests.value[sid] !== request) return;
     drop(EndingStore.endRequests, sid);
-    if (SelectionStore.sid.value === sid)
-      EndingStore.endError.value = {
-        sid,
-        reason: "Could not end this session: it is still running",
-      };
+    put(
+      EndingStore.endErrors,
+      sid,
+      "Could not end this session: it is still running",
+    );
     requestRedraw();
   }, STARTING_END_MS);
 }
 
+function forgetEndError(sid: string): void {
+  if (EndingStore.endErrors.value[sid]) drop(EndingStore.endErrors, sid);
+}
+
 function endReason(session: ListedSession): string {
-  const error = EndingStore.endError.value;
-  if (error?.sid === session.id) return error.reason;
+  const error = EndingStore.endErrors.value[session.id];
+  if (error) return error;
   return session.ending?.state === "failed"
     ? "Could not end this session: " + str(session.ending.reason)
     : "";
@@ -153,16 +152,14 @@ function readMenu(end: EndSnapshot | null): MenuSnapshot | null {
   return session ? { sid: session.id, usable: controlLive(), end } : null;
 }
 
-/* Forgets what was asked or failed for another session, and a failure once a new end is under
-   way. */
+/* Forgets what was asked for another session, and the failure of this one once a new end of it is
+   under way. */
 function readEnd(session: ListedSession | null): EndSnapshot | null {
   const sid = session?.id ?? null;
   if (EndingStore.endConfirm.value !== sid) confirmEnd(null);
-  if (EndingStore.endError.value && EndingStore.endError.value.sid !== sid)
-    EndingStore.endError.value = null;
   if (!session) return null;
   const stage = endStage(session);
-  if (stage === "ending") EndingStore.endError.value = null;
+  if (stage === "ending") forgetEndError(session.id);
   return {
     sid: session.id,
     stage,

@@ -153,7 +153,7 @@ export function endStage(session: ListedSession): EndStage {
 
 /* What the page shows of the state of `session`, from SessionState.shown(). Its `ending` fact
    is only what the board or a request under way says: a failure that the page alone knows of
-   stands at the End session control and is forgotten with it. */
+   stands at the End session control only. */
 export function sessionShown(session: ListedSession): SessionState.ShownState {
   const ended = isEnded(session);
   const ending = session.ending?.state;
