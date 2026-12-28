@@ -24,23 +24,18 @@ import { focusStartForm, isInStartForm } from "./components/start-form.tsx";
 import { readRail } from "./components/terminal-rail.tsx";
 import { rescaleTerminalSoon } from "./control-view.ts";
 import { focusIfSeen } from "./focus.ts";
-import {
-  barStands,
-  writeArrangement,
-  writeBarHeight,
-  writeSessionsOpen,
-} from "./frame.ts";
+import { barStands, writeArrangement, writeBarHeight } from "./frame.ts";
 import {
   chooseParts,
   closeControlView,
   handleValues,
   leaveControlView,
 } from "./layout.ts";
+import { leaveSession } from "./open-session.ts";
 import { leaveSettings } from "./page-keys.ts";
-import { scrollPaneByWheel } from "./pane-scroll.ts";
+import { scrollPaneByWheel, scrollPaneToTop } from "./pane-scroll.ts";
 import { keepPlace } from "./place.ts";
-import { redraw } from "./redraw.ts";
-import { hasBesideTerminal } from "./sessions.ts";
+import { hasBesideTerminal, listInSight } from "./sessions.ts";
 import type {
   Arrangement,
   ControlParts,
@@ -56,7 +51,11 @@ import * as StartFormStore from "./stores/start-form.ts";
 
 export { cutAdjustment, cutStrandedAdjustment } from "./components/handle.tsx";
 export { mainScroll, pagePane } from "./components/page.tsx";
-export { barBottom, barHasFocus, barHeight } from "./components/phone-bar.tsx";
+export {
+  barBottom,
+  barHeight,
+  focusBackButton,
+} from "./components/phone-bar.tsx";
 export {
   listScroll,
   revealNewCurrentTab,
@@ -90,7 +89,7 @@ let drawn: PageProps = {
   overview: null,
   rowValues: readRowValues(),
   control: NO_CONTROL,
-  bar: { views: null, title: null },
+  barTitle: null,
   barShown: false,
   menu: null,
   compact: false,
@@ -102,7 +101,8 @@ let drawn: PageProps = {
   handleValues: {},
   onListScroll: showRowsBelow,
   onListResize: showRowsBelow,
-  onBarTitle: toggleSessionsPage,
+  onBack: () => leaveSession(),
+  onBarName: () => scrollPaneToTop(),
   onBarWheel: (event) => scrollPaneByWheel(event),
   onToggleMenu: toggleSessionMenu,
   onCloseMenu: closeSessionMenu,
@@ -133,7 +133,6 @@ export function drawPage(chosen: {
 }): void {
   /* First, because the rows are laid out by it. */
   writeArrangement(chosen.arrangement, chosen.shown);
-  writeSessionsOpen(LayoutStore.pageOpen.value);
   /* Another arrangement has the session's menu in another form and place. */
   if (chosen.arrangement !== drawn.snapshot?.arrangement) closeSessionMenu();
   draw({
@@ -142,7 +141,7 @@ export function drawPage(chosen: {
       ready: BoardStore.phase.value === "ready",
       sessions: SessionsList.readSessions(chosen.arrangement),
       besideTerminal: hasBesideTerminal(),
-      pageOpen: LayoutStore.pageOpen.value,
+      listInSight: listInSight(),
       rail: chosen.shown.rail ? readRail() : null,
     },
   });
@@ -206,18 +205,11 @@ export function drawMenu(menu: MenuSnapshot | null): boolean {
   return changed;
 }
 
-/* Has the bar say anew what it says, a part of which is what the terminal does. */
+/* Has the bar say anew what it says of the session, its terminal and the other sessions. */
 export function drawBar(): void {
-  changeBar(PhoneBar.readBar());
-}
-
-/* The same only for the session, its terminal and the other sessions. */
-export function drawBarTitle(): void {
-  if (barStands()) changeBar({ ...drawn.bar, title: PhoneBar.readBarTitle() });
-}
-
-function changeBar(bar: PhoneBar.BarSnapshot): void {
-  if (JSON.stringify(bar) !== JSON.stringify(drawn.bar)) draw({ bar });
+  const barTitle = PhoneBar.readBarTitle();
+  if (JSON.stringify(barTitle) !== JSON.stringify(drawn.barTitle))
+    draw({ barTitle });
 }
 
 export function measureBar(): void {
@@ -281,25 +273,7 @@ export function sessionStatesChanged(): boolean {
   return SessionsList.tabStates() !== drawn.snapshot?.sessions.states;
 }
 
-/* ---------- the sessions page, the session's menu and the closed terminal ---------- */
-
-function toggleSessionsPage(): void {
-  if (LayoutStore.pageOpen.value) closeSessionsPage();
-  else openSessionsPage();
-}
-
-function openSessionsPage(): void {
-  LayoutStore.pageOpen.value = true;
-  redraw();
-  focusSessionList();
-}
-
-export function closeSessionsPage(): void {
-  if (!LayoutStore.pageOpen.value) return;
-  LayoutStore.pageOpen.value = false;
-  redraw();
-  PhoneBar.focusBarTitle({ preventScroll: true });
-}
+/* ---------- the session's menu and the closed terminal ---------- */
 
 /* The menu follows the store by itself, so that opening it draws nothing else. */
 function toggleSessionMenu(): void {
@@ -338,18 +312,13 @@ export function closeSettings(): void {
   settingsOpener = null;
   const options = { preventScroll: true };
   if (focusIfSeen(opener, options) || focusSettingsButton(options)) return;
-  if (barStands()) PhoneBar.focusBarTitle(options);
+  if (barStands()) PhoneBar.focusBackButton(options);
 }
 
 /* ---------- the start form ---------- */
 
-/* On the sessions page the button leaves that page for the form. */
 function pressStartButton(): void {
-  const shown = StartFormStore.start.value.form === "shown";
-  if (LayoutStore.pageOpen.value) {
-    closeSessionsPage();
-    if (!shown) showStartForm();
-  } else if (shown) closeStartForm();
+  if (StartFormStore.start.value.form === "shown") closeStartForm();
   else showStartForm();
 }
 
@@ -372,8 +341,8 @@ function revealStartForm(): void {
 export function closeStartForm(): void {
   StartForm.closeForm();
   drawStartForm();
-  if (barStands()) PhoneBar.focusBarTitle();
-  else focusStartButton();
+  /* A form that came back over a session leaves no start button in sight. */
+  if (!focusStartButton() && barStands()) PhoneBar.focusBackButton();
 }
 
 /* Under the bar the form covers what a view or a session is chosen for, so a choice puts it
@@ -417,11 +386,15 @@ function drawMoreBelow(change: Partial<MoreBelow>): void {
 
 /* ---------- the focus in the list and on its buttons ---------- */
 
-/* The selected session's row, else the first one, else the start button, else the Settings
+/* The row of the session `sid`, else the first one, else the start button, else the Settings
    button. */
-function focusSessionList(): void {
-  if (!SessionsList.focusCurrentTab() && !focusStartButton())
-    focusSettingsButton();
+export function focusSessionList(sid: string | null): void {
+  if (!SessionsList.focusTab(sid) && !focusStartButton()) focusSettingsButton();
+}
+
+/* Whether a button of the bar or of the frame below the pane has the focus. */
+export function barHasFocus(): boolean {
+  return PhoneBar.barHasFocus() || (barStands() && startButtonHasFocus());
 }
 
 export function sessionListHasFocus(): boolean {

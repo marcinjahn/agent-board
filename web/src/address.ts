@@ -51,14 +51,19 @@ export function takeAddressedItem(): AddressTarget | null {
   return target;
 }
 
-/* Names what is shown in the address, without an entry in the history. */
-export function showFragment(sid: string, view: View): void {
-  const name = startingName(sid);
-  const fragment =
-    name === null
-      ? encodeURIComponent(sid) + (view === "control" ? "/control" : "")
-      : STARTING + encodeURIComponent(name);
+/* Names what is shown in the address, without an entry in the history. Without a session that is
+   the sessions list. */
+export function showFragment(sid: string | null, view: View): void {
   try {
-    history.replaceState(null, "", "#" + fragment);
+    history.replaceState(null, "", addressOf(sid, view));
   } catch (e) {}
+}
+
+function addressOf(sid: string | null, view: View): string {
+  /* An empty address would leave the fragment that stands there. */
+  if (sid === null) return location.pathname + location.search;
+  const name = startingName(sid);
+  return name === null
+    ? "#" + encodeURIComponent(sid) + (view === "control" ? "/control" : "")
+    : "#" + STARTING + encodeURIComponent(name);
 }

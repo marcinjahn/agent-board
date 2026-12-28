@@ -13,7 +13,7 @@ import { redraw, redrawItem, requestRedraw } from "./redraw.ts";
 import { rowsOf } from "./rules/list-outline.ts";
 import * as NotificationRules from "./rules/notification-rules.ts";
 import type { Patch } from "./rules/pending-change.ts";
-import { chooseSession, readItems } from "./selected-session.ts";
+import { chooseSession, readItems, selectSession } from "./selected-session.ts";
 import { postJson } from "./server.ts";
 import { needsYouCount } from "./sessions.ts";
 import * as BoardStore from "./stores/board.ts";
@@ -250,7 +250,7 @@ export function archive(sid: string): void {
   send("sessions/" + sid + "/archived", { archived: true }).then(
     async () => {
       await readWritten();
-      SelectionStore.sid.value = null;
+      selectSession(null, "overview");
       chooseSession();
       requestRedraw();
     },

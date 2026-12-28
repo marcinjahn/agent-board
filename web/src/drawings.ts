@@ -33,6 +33,7 @@ const DRAWINGS = {
   /* The icons of controls. */
   plus: ["M8 3v10M3 8h10"],
   fold: ["M6 4l4 4-4 4"],
+  back: ["M13.5 8h-11M7 3.5L2.5 8 7 12.5"],
   copy: ["M5.5 5.5h8v8h-8z", "M3.5 10.5h-1v-8h8v1"],
   close: ["M4 4l8 8M12 4l-8 8"],
   folder: ["M2 4h4l1.5 1.5H14V12.5H2z"],

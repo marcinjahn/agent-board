@@ -97,9 +97,6 @@ export const parts = signal<ControlParts | null>(null);
 /* Whether the Control view is the compact one. */
 export const compact = signal(false);
 
-/* Whether the sessions page is open. */
-export const pageOpen = signal(false);
-
 /* Whether the session's menu is open. */
 export const menuOpen = signal(false);
 

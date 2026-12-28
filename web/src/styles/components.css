@@ -1,5 +1,5 @@
 @layer components {
-  /* The sessions are rows as wide as what holds them, at the side and on their page. Each part of
+  /* The sessions are rows as wide as what holds them, at the side and as a page. Each part of
      a row has a column of its own, so that a missing one shifts none. */
   .tab-list {
     gap: 2px;
@@ -150,26 +150,14 @@
     font-size: var(--text-body);
   }
 
-  /* On the sessions page the last row holds the buttons for a new session and the settings. */
-  .tabs-end {
-    display: flex;
+  .list-foot {
+    background: var(--bg);
+    box-shadow: inset 0 1px 0 var(--line-strong);
   }
 
-  .tabs-end > .btn {
+  .list-foot > .btn {
     flex: 1 1 auto;
-    justify-content: flex-start;
-    min-height: max(var(--row), 44px);
-    padding-inline: var(--space-4);
-    border: 0;
-    background: transparent;
-    box-shadow: none;
-    color: var(--accent);
-  }
-
-  /* At the right also without the other. */
-  .tabs-end > #settings-open {
-    flex: none;
-    margin-inline-start: auto;
+    min-height: 44px;
   }
 
   /* Its drawing alone, so as wide as it is high. */
@@ -1398,12 +1386,12 @@
     border-radius: var(--radius);
   }
 
-  :where(.views:not(.phone-bar > *) > .btn, .key-row > .btn):where(:first-child) {
+  :where(.views > .btn, .key-row > .btn):where(:first-child) {
     border-top-left-radius: var(--radius);
     border-bottom-left-radius: var(--radius);
   }
 
-  :where(.views:not(.phone-bar > *) > .btn, .key-row > .btn):where(:last-child) {
+  :where(.views > .btn, .key-row > .btn):where(:last-child) {
     border-top-right-radius: var(--radius);
     border-bottom-right-radius: var(--radius);
   }
@@ -3070,9 +3058,8 @@
     padding-block: 4px;
   }
 
-  /* The bar above the page: the title that opens the sessions, the view switch and the button of
-     the session's menu, each as high as the bar. Everything scrolls away at its lower edge, so it ends in a
-     line and casts no shadow on what is read below it. */
+  /* The bar above the page, whose buttons are as high as it is. Everything scrolls away at its lower
+     edge, so it ends in a line and casts no shadow on what is read below it. */
   .phone-bar {
     display: flex;
     align-items: stretch;
@@ -3080,75 +3067,44 @@
     box-shadow: inset 0 -1px 0 var(--line-strong);
   }
 
-  .bar-title {
-    display: flex;
+  .bar-heading {
     flex: 1 1 0;
-    align-items: center;
-    gap: var(--space-2);
-    min-width: 44px;
-    padding: 0 var(--space-1) 0 var(--space-2);
-    overflow: hidden;
-    border: 0;
-    background: transparent;
-    cursor: pointer;
-    text-align: start;
-  }
-
-  /* The count of the bar stands at its start, as high as the band is elsewhere. */
-  .bar-lead {
-    display: flex;
-    align-items: center;
-  }
-
-  .bar-lead > .count {
-    min-width: var(--band);
-    font-size: var(--text-body);
-    line-height: var(--band);
-  }
-
-  .bar-title:active,
-  .bar-title[aria-expanded="true"] {
-    background: var(--bg-selected);
-  }
-
-  .bar-title[aria-expanded="true"] > .icon {
-    transform: rotate(90deg);
-  }
-
-  .bar-lead:empty,
-  .bar-others:empty,
-  #bar-mark:empty {
-    display: none;
+    align-self: center;
+    min-width: 0;
+    padding-inline: var(--space-3);
+    font-size: var(--text-title);
+    font-weight: 700;
+    line-height: var(--leading-title);
   }
 
   .bar-text {
-    flex: 1 1 auto;
+    display: flex;
+    flex: 1 1 0;
+    flex-direction: column;
+    justify-content: center;
     min-width: 0;
+    padding-inline: var(--space-1);
   }
 
-  /* Two lines of the title and one of the state fit the bar's height. */
   .bar-name {
-    display: -webkit-box;
     overflow: hidden;
-    overflow-wrap: anywhere;
-    font-size: var(--text-micro);
-    font-weight: 600;
-    line-height: 16px;
-    -webkit-box-orient: vertical;
-    -webkit-line-clamp: 2;
-    line-clamp: 2;
+    font-size: var(--text-bar);
+    font-weight: 650;
+    line-height: 22px;
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
 
-  /* One line high. */
+  /* The state's words are never cut, so nothing here clips them: only the terminal's note, which
+     has no limit to its length, gives way. */
   .bar-state {
     display: flex;
     align-items: center;
     gap: var(--space-1);
-    height: 14px;
-    overflow: hidden;
     color: var(--ink-2);
     font-size: var(--text-micro);
-    line-height: 14px;
+    line-height: 16px;
+    white-space: nowrap;
   }
 
   .bar-state > .mark {
@@ -3157,40 +3113,21 @@
   }
 
   .bar-label {
+    flex: none;
+  }
+
+  .bar-note {
     min-width: 0;
     overflow: hidden;
     text-overflow: ellipsis;
-    white-space: nowrap;
   }
 
-  .phone-bar > .views {
-    flex: none;
-    flex-wrap: nowrap;
-    align-items: stretch;
-  }
-
-  .phone-bar > .btn,
-  .phone-bar > .views > .btn {
+  .phone-bar > .btn {
     min-width: 44px;
     padding-inline: var(--space-2);
     border: 0;
     background: transparent;
-    box-shadow: inset 1px 0 0 var(--line-strong);
-  }
-
-  /* The title gets what the view switch can spare. */
-  @media (max-width: 380px) {
-    .phone-bar > .views > .btn {
-      gap: var(--space-1);
-      padding-inline: var(--space-1);
-    }
-  }
-
-  .phone-bar .btn.view[aria-pressed="true"] {
-    background: var(--bg-selected);
-    box-shadow:
-      inset 1px 0 0 var(--line-strong),
-      inset 0 -3px 0 var(--accent);
+    box-shadow: none;
   }
 
   .phone-bar > .btn[aria-expanded="true"] {
@@ -3302,12 +3239,6 @@
     .wrap[data-arrangement="phone"] .board-warnings {
       padding-inline: var(--space-3);
     }
-  }
-
-  /* A live session's Control view ends with the terminal's input, so nothing stands below it. */
-  .wrap[data-arrangement="phone"][data-view="control"]:has(#control-live:not([hidden]))
-    .board-warnings {
-    display: none;
   }
 
   /* As far in as the inputs below it. */

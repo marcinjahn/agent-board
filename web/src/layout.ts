@@ -9,8 +9,9 @@ import { keepPlace } from "./place.ts";
 import { redraw } from "./redraw.ts";
 import * as PageLayout from "./rules/page-layout.ts";
 import type { ControlParts, DividerValues, View } from "./rules/page-layout.ts";
-import { rememberView } from "./selected-session.ts";
+import { chooseSession, rememberView } from "./selected-session.ts";
 import { controlLive, currentSession } from "./sessions.ts";
+import * as BoardStore from "./stores/board.ts";
 import * as DrawingStore from "./stores/drawing.ts";
 import * as LayoutStore from "./stores/layout.ts";
 import type {
@@ -62,8 +63,19 @@ export function updateLayout(): void {
     LayoutStore.arrangement.value = arrangement;
     LayoutStore.fine.value = finePointer.matches;
     DrawingStore.listSid.value = null;
+    openFirstBesideList();
     redraw();
   } else resizeColumns();
+}
+
+/* The sessions list that was a page of its own now has room for a session beside it. */
+function openFirstBesideList(): void {
+  if (
+    LayoutStore.arrangement.value !== "phone" &&
+    SelectionStore.sid.value === null &&
+    BoardStore.phase.value === "ready"
+  )
+    chooseSession();
 }
 
 /* Where only one of the two views stays on screen, it is the one that has the focus, or the only

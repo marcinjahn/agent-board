@@ -39,8 +39,10 @@ export function viewOf(place: Place): View {
 }
 
 /* Where a session entered from the sessions list opens, whatever is remembered for it. */
-export function placeOnEntering(facts: PlaceFacts): Place {
-  return facts.starting ? "control" : "items";
+export function placeOnEntering({
+  starting,
+}: Pick<PlaceFacts, "starting">): Place {
+  return starting ? "control" : "items";
 }
 
 /* Where the reader lands who asked for no place: after a change of the arrangement or a switch of

@@ -1,7 +1,11 @@
 import assert from "node:assert";
 import { afterEach, describe, test, vi } from "vitest";
 
-import { hashTarget, takeAddressedItem } from "../../src/address.ts";
+import {
+  hashTarget,
+  showFragment,
+  takeAddressedItem,
+} from "../../src/address.ts";
 
 afterEach(() => vi.unstubAllGlobals());
 
@@ -49,6 +53,20 @@ test("an item is taken out of the address, which keeps the session", () => {
   });
   assert.strictEqual(location.hash, "#s%201");
   assert.strictEqual(takeAddressedItem(), null);
+});
+
+test("the address of the sessions list is the page's own, with its query and without a fragment", () => {
+  const replaceState = vi.fn();
+  vi.stubGlobal("location", {
+    pathname: "/board/",
+    search: "?theme=dark",
+    hash: "#s/control",
+  });
+  vi.stubGlobal("history", { replaceState });
+  showFragment(null, "overview");
+  assert.deepStrictEqual(replaceState.mock.calls, [
+    [null, "", "/board/?theme=dark"],
+  ]);
 });
 
 test("an address without an item is left alone", () => {

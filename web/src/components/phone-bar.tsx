@@ -1,5 +1,6 @@
-/* The bar that heads the page of a phone: the title that opens the sessions page, the view switch
-   and the button of the session's menu. */
+/* The bar that heads the page of a phone. Over the sessions list it names the list and has the
+   Settings button; over a session it has the way back to the list, the session's name and state and
+   the button of its menu. */
 
 import { createRef } from "preact";
 import type { ComponentChildren } from "preact";
@@ -16,66 +17,42 @@ import {
 import type { ListedSession } from "../sessions.ts";
 import * as BoardStore from "../stores/board.ts";
 import * as LayoutStore from "../stores/layout.ts";
-import * as SelectionStore from "../stores/selection.ts";
 import * as TerminalStore from "../stores/terminal.ts";
-import { Count, Icon } from "./marks.tsx";
-import { ViewButtons } from "./view-buttons.tsx";
-import type { ViewSwitch } from "./view-buttons.tsx";
+import { Icon } from "./marks.tsx";
 
+/* What the bar says of the session on screen. */
 export type BarTitle = {
   name: string;
-  /** The state in words, or what the terminal says while it is not connected. */
+  /** The state in words; "" where `note` stands in its place. */
   label: string;
+  /** What the terminal says while it is not connected, else "". */
+  note: string;
   /** Null where words alone say the state. */
   mark: Pick<ShownState, "shape" | "tone"> | null;
-  /** What waits for the user in the session; null for no session that can be read. */
-  counted: Marks.Counted | null;
   /** How many other sessions wait for the user. */
   others: number;
 };
 
-export type BarSnapshot = {
-  /** Null where the bar has no view switch. */
-  views: ViewSwitch | null;
-  /** Null while the bar does not head the page. */
-  title: BarTitle | null;
-};
-
 /* ---------- what is read from the stores ---------- */
 
-export function readBar(): BarSnapshot {
-  const session =
-    BoardStore.phase.value === "ready" ? currentSession() : undefined;
-  return {
-    views:
-      session && barStands() && LayoutStore.shown.value.switcher
-        ? {
-            sid: session.id,
-            current: SelectionStore.view.value,
-            waiting: sessionShown(session),
-          }
-        : null,
-    title: readBarTitle(),
-  };
-}
-
+/* Null while the bar does not head the page or there is no session on screen. */
 export function readBarTitle(): BarTitle | null {
   if (!barStands()) return null;
   const session =
     BoardStore.phase.value === "ready" ? currentSession() : undefined;
-  const shown = session && !session.unreadable ? sessionShown(session) : null;
+  if (!session) return null;
+  const shown = session.unreadable ? null : sessionShown(session);
   /* That the session is ending is said over what its terminal says meanwhile. */
-  const note =
-    session && shown?.state !== "ending" ? terminalNote(session) : "";
+  const note = shown?.state === "ending" ? "" : terminalNote(session);
   return {
-    name: session ? displayedTitle(session) : "Sessions",
-    label: note || (shown?.label ?? ""),
-    /* The shape "count" is the count itself, which stands in the lead. */
+    name: displayedTitle(session),
+    label: note ? "" : (shown?.label ?? ""),
+    note,
+    /* The shape "count" is a count itself, which the bar does not have. */
     mark:
       !note && shown?.shape && shown.shape !== "count"
         ? { shape: shown.shape, tone: shown.tone }
         : null,
-    counted: shown,
     others: otherSessionsWaiting(),
   };
 }
@@ -96,22 +73,26 @@ function terminalNote(session: ListedSession): string {
 /* ---------- what is drawn ---------- */
 
 const bar = createRef<HTMLDivElement>();
-const titleButton = createRef<HTMLButtonElement>();
+const backButton = createRef<HTMLButtonElement>();
 
 export function PhoneBar({
   hidden,
-  views,
+  listInSight,
   title,
-  pageOpen,
+  settingsButton,
   menuButton,
-  onTitle,
+  onBack,
+  onName,
   onWheel,
-}: BarSnapshot & {
+}: {
   hidden: boolean;
-  /** The sessions page is open. */
-  pageOpen: boolean;
+  /** The sessions list is the page below the bar. */
+  listInSight: boolean;
+  title: BarTitle | null;
+  settingsButton: ComponentChildren;
   menuButton: ComponentChildren;
-  onTitle: () => void;
+  onBack: () => void;
+  onName: () => void;
   onWheel: (event: WheelEvent) => void;
 }) {
   return (
@@ -122,72 +103,83 @@ export function PhoneBar({
       hidden={hidden}
       onWheel={onWheel}
     >
-      <button
-        ref={titleButton}
-        type="button"
-        class="bar-title"
-        id="sessions-switch"
-        aria-expanded={pageOpen ? "true" : "false"}
-        aria-controls="tabs"
-        aria-labelledby="bar-name"
-        aria-describedby="bar-state bar-lead bar-others"
-        onClick={onTitle}
-      >
-        <TitleContent title={title} />
-        <Icon name="fold" />
-      </button>
-      <div class="views" id="bar-views" role="group" aria-label="View">
-        {views && <ViewButtons {...views} />}
-      </div>
-      {menuButton}
+      {listInSight ? (
+        <>
+          <h2 class="bar-heading">Sessions</h2>
+          {settingsButton}
+        </>
+      ) : (
+        <>
+          <BackButton others={title?.others ?? 0} onPress={onBack} />
+          {/* A shortcut of the touch alone, so it is not told as a control. */}
+          <div class="bar-text" onClick={onName}>
+            {title && <TitleContent title={title} />}
+          </div>
+          {menuButton}
+        </>
+      )}
     </div>
   );
 }
 
-/* The count of what waits for the user, the session's title over its state, and how many other
-   sessions wait. */
-function TitleContent({ title }: { title: BarTitle | null }) {
-  const mark = title?.mark;
+/* The way up to the sessions list, with how many sessions wait there. */
+function BackButton({
+  others,
+  onPress,
+}: {
+  others: number;
+  onPress: () => void;
+}) {
+  const waiting =
+    others > 0
+      ? ", " +
+        others +
+        (others === 1 ? " other session" : " other sessions") +
+        " waiting for you"
+      : "";
   return (
-    <>
-      <span class="bar-lead" id="bar-lead">
-        {title?.counted && title.counted.count > 0 && (
-          <Count counted={title.counted} />
-        )}
-      </span>
-      <span class="bar-text">
-        <span class="bar-name" id="bar-name">
-          {title?.name}
-        </span>
-        <span class="bar-state" id="bar-state" hidden={!title?.label}>
-          <span
-            id="bar-mark"
-            aria-hidden="true"
-            class={mark ? Marks.markClass(mark) : undefined}
-          >
-            {mark?.shape && <Icon name={mark.shape} />}
-          </span>
-          <span class="bar-label" id="bar-label">
-            {title?.label || null}
-          </span>
-        </span>
-      </span>
-      <span class="bar-others" id="bar-others">
-        {title && title.others > 0 && <OthersCount count={title.others} />}
-      </span>
-    </>
+    <button
+      ref={backButton}
+      type="button"
+      class="btn quiet"
+      id="sessions-back"
+      aria-label={"Sessions" + waiting}
+      onClick={onPress}
+    >
+      <Icon name="back" />
+      {others > 0 && <span class="count count-mark">{others}</span>}
+    </button>
   );
 }
 
-function OthersCount({ count }: { count: number }) {
-  const said =
-    count +
-    (count === 1 ? " other session" : " other sessions") +
-    " waiting for you";
+/* The session's name over its state. */
+function TitleContent({
+  title: { name, label, note, mark },
+}: {
+  title: BarTitle;
+}) {
   return (
-    <span class="count count-mark" role="img" title={said} aria-label={said}>
-      {"+" + count}
-    </span>
+    <>
+      <span class="bar-name" id="bar-name">
+        {name}
+      </span>
+      <span class="bar-state" id="bar-state" hidden={!label && !note}>
+        {mark?.shape && (
+          <span id="bar-mark" aria-hidden="true" class={Marks.markClass(mark)}>
+            <Icon name={mark.shape} />
+          </span>
+        )}
+        {note ? (
+          <span class="bar-note" id="bar-note">
+            {note}
+          </span>
+        ) : (
+          <span class="bar-label" id="bar-label">
+            {label}
+          </span>
+        )}
+      </span>
+    </>
   );
 }
 
@@ -211,6 +203,6 @@ export function barHasFocus(): boolean {
   return barElement().contains(document.activeElement);
 }
 
-export function focusBarTitle(options?: FocusOptions): void {
-  titleButton.current?.focus(options);
+export function focusBackButton(options?: FocusOptions): void {
+  backButton.current?.focus(options);
 }

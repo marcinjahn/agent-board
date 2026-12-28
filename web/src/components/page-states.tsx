@@ -1,6 +1,11 @@
 /* What the page says in place of a session, below the header. */
 
-import { endedSessions, startingOver } from "../sessions.ts";
+import {
+  endedSessions,
+  listInSight,
+  startingOver,
+  tabbedSessions,
+} from "../sessions.ts";
 import type { ListedSession } from "../sessions.ts";
 import * as BoardStore from "../stores/board.ts";
 import * as LayoutStore from "../stores/layout.ts";
@@ -8,12 +13,13 @@ import { Icon } from "./marks.tsx";
 
 export type PageState = "loading" | "starting" | "all-ended" | "no-sessions";
 
-/* Null where there is a session to show. */
+/* Null where there is a session to show, or a sessions list with rows in place of one. */
 export function readPageState(
   session: ListedSession | null | undefined,
 ): PageState | null {
   if (BoardStore.phase.value === "loading") return "loading";
   if (session) return isStartingOnDesk(session) ? "starting" : null;
+  if (listInSight() && tabbedSessions().length) return null;
   return endedSessions().length ? "all-ended" : "no-sessions";
 }
 

@@ -20,7 +20,7 @@ const settled = () => new Promise((resolve) => setTimeout(resolve));
 
 type Answer = (body: unknown, status?: number) => Promise<void>;
 
-/* The module in a page at `hash`, with a server that answers a request when the test says so. `log`
+/* The module in a page at `hash` with the list beside the session, with a server that answers a request when the test says so. `log`
    holds what the page did and which of the watched values changed, in that order. */
 async function loaded(hash = "") {
   const log: string[] = [];
@@ -117,6 +117,8 @@ async function loaded(hash = "") {
   }));
 
   const reading = await import("../../src/board-reading.ts");
+  const layout = await import("../../src/stores/layout.ts");
+  layout.arrangement.value = "desk";
   const board = await import("../../src/stores/board.ts");
   const selection = await import("../../src/stores/selection.ts");
   const terminal = await import("../../src/stores/terminal.ts");

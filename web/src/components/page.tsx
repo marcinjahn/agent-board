@@ -16,7 +16,7 @@ import { EndNote, Note } from "./note.tsx";
 import { Overview } from "./overview.tsx";
 import type { OverviewSnapshot } from "./overview.tsx";
 import { PhoneBar } from "./phone-bar.tsx";
-import type { BarSnapshot } from "./phone-bar.tsx";
+import type { BarTitle } from "./phone-bar.tsx";
 import type { RowValues } from "./row-values.ts";
 import {
   SessionMenu,
@@ -44,8 +44,8 @@ export type PageSnapshot = {
   sessions: SessionsSnapshot;
   /** The terminal stands beside the Overview, open or closed. */
   besideTerminal: boolean;
-  /** The sessions page is open. */
-  pageOpen: boolean;
+  /** The sessions list is the page on screen, with no session beside it. */
+  listInSight: boolean;
   /** Null while the Control view is not closed. */
   rail: RailSnapshot | null;
 };
@@ -56,7 +56,8 @@ export type PageProps = {
   overview: OverviewSnapshot | null;
   rowValues: RowValues;
   control: ControlSnapshot;
-  bar: BarSnapshot;
+  /** Null without a session that the bar heads. */
+  barTitle: BarTitle | null;
   barShown: boolean;
   /** Null without a session on screen. */
   menu: MenuSnapshot | null;
@@ -71,7 +72,8 @@ export type PageProps = {
   handleValues: Partial<Record<HandleId, DividerValues>>;
   onListScroll: () => void;
   onListResize: () => void;
-  onBarTitle: () => void;
+  onBack: () => void;
+  onBarName: () => void;
   onBarWheel: (event: WheelEvent) => void;
   onToggleMenu: () => void;
   onCloseMenu: () => void;
@@ -87,12 +89,14 @@ export type PageProps = {
 export function Page(props: PageProps) {
   const { menu } = props;
   const onPhone = props.snapshot?.arrangement === "phone";
+  const listInSight = !!props.snapshot?.listInSight;
   return (
     <>
       <PhoneBar
-        {...props.bar}
+        title={props.barTitle}
         hidden={!props.barShown}
-        pageOpen={!!props.snapshot?.pageOpen}
+        listInSight={listInSight}
+        settingsButton={<SettingsButton onPress={props.onOpenSettings} />}
         menuButton={
           onPhone &&
           menu && (
@@ -102,7 +106,8 @@ export function Page(props: PageProps) {
             />
           )
         }
-        onTitle={props.onBarTitle}
+        onBack={props.onBack}
+        onName={props.onBarName}
         onWheel={props.onBarWheel}
       />
       <div ref={pane} class="page-pane" id="page-pane">
@@ -116,10 +121,19 @@ export function Page(props: PageProps) {
         />
         <Workspace {...props} />
       </div>
+      {listInSight && props.snapshot?.ready && (
+        <div class="list-foot" id="list-foot" onWheel={props.onBarWheel}>
+          <StartButton
+            expanded={props.startFormShown}
+            onPress={props.onStartButton}
+          />
+        </div>
+      )}
       <Sheet
         id="settings"
         label="Settings"
         fillsNarrow
+        back="Sessions"
         width={SETTINGS_WIDTH}
         open={props.settingsOpen}
         onEscape={props.onSettingsEscape}
@@ -167,9 +181,9 @@ export function observeStartBar(observer: ResizeObserver): void {
   if (startBar.current) observer.observe(startBar.current);
 }
 
-/* On a phone the list is a page of its own with the buttons that start a session and open the
-   settings at its end; elsewhere it stands at the side with the two at its head. The settings can
-   be opened also while the board cannot be read. */
+/* On a phone the list is a page of its own, and the frame around it holds the buttons that start a
+   session and open the settings; elsewhere it stands at the side with the two at its head. The
+   settings can be opened also while the board cannot be read. */
 function SessionsColumn({
   snapshot,
   startFormShown,
@@ -181,21 +195,20 @@ function SessionsColumn({
   onOpenSettings,
 }: PageProps) {
   const paged = snapshot?.arrangement === "phone";
-  const buttons = (
-    <>
-      <StartButton
-        hidden={!snapshot?.ready}
-        expanded={startFormShown}
-        onPress={onStartButton}
-      />
-      <SettingsButton labelled={paged} onPress={onOpenSettings} />
-    </>
-  );
   return (
     <div class="sessions" id="sessions">
       <div ref={startBar} class="start-bar" id="start-bar" hidden={paged}>
         <h2 class="sessions-title">Sessions</h2>
-        {!paged && <div class="start-bar-buttons">{buttons}</div>}
+        {!paged && (
+          <div class="start-bar-buttons">
+            <StartButton
+              hidden={!snapshot?.ready}
+              expanded={startFormShown}
+              onPress={onStartButton}
+            />
+            <SettingsButton onPress={onOpenSettings} />
+          </div>
+        )}
       </div>
       <SessionsList
         sessions={snapshot && snapshot.sessions}
@@ -203,14 +216,10 @@ function SessionsColumn({
         timeLabels={timeLabels}
         onScroll={onListScroll}
         onResize={onListResize}
-      >
-        {paged && <div class="tabs-end">{buttons}</div>}
-      </SessionsList>
-      {/* Nothing behind the sessions page takes the focus. */}
-      <BoardWarnings
-        inert={!!snapshot?.pageOpen}
-        onOpenSettings={onOpenSettings}
       />
+      {(!paged || snapshot?.listInSight) && (
+        <BoardWarnings onOpenSettings={onOpenSettings} />
+      )}
     </div>
   );
 }
@@ -234,7 +243,7 @@ function Workspace({
   const inHeader = snapshot && snapshot.arrangement !== "phone";
   const endReason = menu?.end?.reason ?? "";
   return (
-    <div class="workspace" inert={!!snapshot?.pageOpen}>
+    <div class="workspace">
       <div ref={scroller} class="main-scroll" id="main-scroll">
         <StartForm onClose={onCloseStartForm} onSubmit={onStart} />
         <Note text={note} />

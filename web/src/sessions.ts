@@ -58,6 +58,15 @@ export function currentSession(): ListedSession | undefined {
   return sessionOf(SelectionStore.sid.value);
 }
 
+/* Whether the sessions list is the page on screen, a level above the sessions. In the other
+   arrangements it stands beside them. */
+export function listInSight(): boolean {
+  return (
+    LayoutStore.arrangement.value === "phone" &&
+    SelectionStore.sid.value === null
+  );
+}
+
 /* Sessions that left the list when they ended and can be brought back; archived ones stay gone. */
 export function endedSessions(): ListedSession[] {
   const all: ListedSession[] = BoardStore.sessions.value;

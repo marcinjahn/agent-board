@@ -4,6 +4,8 @@
 import type { ComponentChildren } from "preact";
 import { useLayoutEffect, useRef } from "preact/hooks";
 
+import { Icon } from "./marks.tsx";
+
 type SheetProps = {
   id: string;
   label: string;
@@ -11,6 +13,9 @@ type SheetProps = {
   /** In a window as narrow as a phone's it takes the whole screen; without this it rises there from
       the lower edge, as high as what it holds. */
   fillsNarrow?: boolean;
+  /** Names what lies under a sheet that takes the whole screen: a way back to it stands there in
+      place of "Close". */
+  back?: string;
   /** In a wide window, in CSS pixels. */
   width: number;
   /** Whatever closes the sheet: "Close", a press beside it, Escape or the browser itself. */
@@ -25,6 +30,7 @@ export function Sheet({
   label,
   open,
   fillsNarrow = false,
+  back,
   width,
   onClose,
   onEscape = onClose,
@@ -74,8 +80,22 @@ export function Sheet({
     >
       <div class="sheet-box">
         <div class="pane-head">
+          {back && (
+            <button
+              type="button"
+              class="btn quiet sheet-back"
+              onClick={onClose}
+            >
+              <Icon name="back" />
+              {back}
+            </button>
+          )}
           <h2 id={title}>{label}</h2>
-          <button type="button" class="btn quiet small" onClick={onClose}>
+          <button
+            type="button"
+            class="btn quiet small sheet-close"
+            onClick={onClose}
+          >
             Close
           </button>
         </div>

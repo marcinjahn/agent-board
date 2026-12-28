@@ -8,11 +8,8 @@ const button = createRef<HTMLButtonElement>();
 /* The button that opens the board's settings. It stands in one place at a time, which the parts
    around it choose. */
 export function SettingsButton({
-  labelled,
   onPress,
 }: {
-  /** The word stands beside the drawing. */
-  labelled: boolean;
   onPress: (button: HTMLElement) => void;
 }) {
   return (
@@ -26,7 +23,6 @@ export function SettingsButton({
       onClick={(event) => onPress(event.currentTarget)}
     >
       <Icon name="settings" />
-      {labelled && "Settings"}
     </button>
   );
 }

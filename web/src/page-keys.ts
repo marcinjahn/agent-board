@@ -6,13 +6,12 @@ import { takeOverviewKey } from "./cursor.ts";
 import { openSession } from "./open-session.ts";
 import {
   closeSessionMenu,
-  closeSessionsPage,
   closeSettings,
   closeStartForm,
   isInStartForm,
 } from "./page.tsx";
 import { scrollPaneByKey } from "./pane-scroll.ts";
-import { tabbedSessions } from "./sessions.ts";
+import { listInSight, tabbedSessions } from "./sessions.ts";
 import * as AddressStore from "./stores/addresses.ts";
 import * as BoardStore from "./stores/board.ts";
 import * as LayoutStore from "./stores/layout.ts";
@@ -37,21 +36,21 @@ function offerKey(event: KeyboardEvent): void {
     /* The other keys are for the settings' own controls. */
     return;
   }
-  if (LayoutStore.pageOpen.value) {
-    if (escape) take(event, closeSessionsPage);
-    /* The other keys act on what the sessions page covers. */
-    return;
-  }
   if (target?.closest("#control")) return;
   if (escape && StartFormStore.start.value.form === "shown")
     return take(event, closeStartForm);
   if (isInStartForm(target)) return;
   if (event.ctrlKey || event.metaKey || event.altKey) return;
-  if (BoardStore.phase.value === "ready" && takeBoardKey(event)) return;
+  if (
+    BoardStore.phase.value === "ready" &&
+    !listInSight() &&
+    takeBoardKey(event)
+  )
+    return;
   scrollPaneByKey(event);
 }
 
-/* Offers a key to what the board holds, and says whether it is done with. */
+/* Offers a key to what is on screen of a session, and says whether it is done with. */
 function takeBoardKey(event: KeyboardEvent): boolean {
   if (takeOverviewKey(event)) return true;
   if (event.key === "h" || event.key === "ArrowLeft")

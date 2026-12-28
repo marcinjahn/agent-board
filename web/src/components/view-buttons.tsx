@@ -1,4 +1,4 @@
-/* The two buttons of the view switch, which stands in the bar of a phone or in the header. */
+/* The two buttons of the view switch, which stands in the header. */
 
 import * as Marks from "../marks.ts";
 import { openSession } from "../open-session.ts";

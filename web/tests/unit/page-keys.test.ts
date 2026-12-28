@@ -33,7 +33,6 @@ async function loaded({ taken = [] as string[] } = {}) {
   vi.doMock("../../src/page.tsx", () => ({
     closeSessionMenu: doing("menu closed"),
     closeSettings: doing("settings closed"),
-    closeSessionsPage: doing("sessions page closed"),
     closeStartForm: doing("form closed"),
     isInStartForm: (element: Element | null) => element?.inside === "form",
     barHasFocus: () => false,
@@ -87,7 +86,6 @@ test("Escape closes one thing at a time, from the menu down to the start form", 
   const { press, Address, Layout, Form } = await loaded();
   Layout.menuOpen.value = true;
   Layout.settingsOpen.value = true;
-  Layout.pageOpen.value = true;
   Address.phoneOpen.value = true;
   Form.start.value = { ...Form.start.value, form: "shown" };
 
@@ -97,11 +95,6 @@ test("Escape closes one thing at a time, from the menu down to the start form", 
   Address.phoneOpen.value = false;
   assert.deepStrictEqual(press("Escape"), ["settings closed", "prevented"]);
   Layout.settingsOpen.value = false;
-  assert.deepStrictEqual(press("Escape"), [
-    "sessions page closed",
-    "prevented",
-  ]);
-  Layout.pageOpen.value = false;
   assert.deepStrictEqual(press("Escape", { inside: "form" }), [
     "form closed",
     "prevented",
@@ -119,7 +112,6 @@ test("Escape in the Control view is left to it, and elsewhere closes the start f
 test("leaving the settings without a key closes the phone panel first, then the settings", async () => {
   const { leaveSettings, log, Address, Layout } = await loaded();
   Layout.settingsOpen.value = true;
-  Layout.pageOpen.value = true;
   Address.phoneOpen.value = true;
   leaveSettings();
   assert.deepStrictEqual(log, ["phone panel closed"]);
@@ -138,11 +130,12 @@ test("every key but Escape is left to the settings and to the session's menu whi
   }
 });
 
-test("no single key acts under the sessions page, in the Control view, in the form, with a modifier or before the board", async () => {
-  const { press, Board, Layout } = await loaded();
-  Layout.pageOpen.value = true;
+test("no single key acts while the sessions list is the page, in the Control view, in the form, with a modifier or before the board", async () => {
+  const { press, Board, Layout, Selection } = await loaded();
+  Layout.arrangement.value = "phone";
+  Selection.sid.value = null;
   assert.deepStrictEqual(press("l"), []);
-  Layout.pageOpen.value = false;
+  Selection.sid.value = "b";
   for (const inside of ["#control", "form"])
     assert.deepStrictEqual(press("l", { inside }), []);
   for (const modifier of ["ctrlKey", "metaKey", "altKey"])

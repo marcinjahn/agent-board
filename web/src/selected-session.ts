@@ -19,6 +19,7 @@ import {
 } from "./sessions.ts";
 import * as BoardStore from "./stores/board.ts";
 import type { ShownStartingSession } from "./stores/board.ts";
+import * as LayoutStore from "./stores/layout.ts";
 import * as Remembered from "./stores/remembered.ts";
 import * as SelectionStore from "./stores/selection.ts";
 import type { StartingShown } from "./stores/selection.ts";
@@ -59,12 +60,17 @@ export function forgetViewsOfOtherSessions(): void {
 
 /* ---------- choosing ---------- */
 
-/* The address wins and its view is remembered; without a session in it, the one on screen
-   stays, else the first one opens in the view remembered for it. A starting session in the
-   address is shown even when the board does not list it: followStarting() finds out what became
-   of it. */
+/* The address wins and its view is remembered. With one pane in sight an address without a session
+   is the sessions list; elsewhere the session on screen stays, else the first one opens in the view
+   remembered for it. A starting session in the address is shown even when the board does not list
+   it: followStarting() finds out what became of it. */
 export function chooseSession(): void {
   const wanted = hashTarget();
+  const phone = LayoutStore.arrangement.value === "phone";
+  if (phone && !wanted.sid) {
+    selectSession(null, "overview");
+    return;
+  }
   if (startingName(wanted.sid)) {
     selectSession(wanted.sid, "control");
     return;
@@ -78,6 +84,11 @@ export function chooseSession(): void {
   const current = currentSession();
   if (current && !current.archived) {
     selectSession(current.id, SelectionStore.view.value);
+    return;
+  }
+  if (phone) {
+    showFragment(null, "overview");
+    selectSession(null, "overview");
     return;
   }
   const first = BoardStore.sessions.value.find(onBoard);
@@ -138,7 +149,10 @@ export function showAddressed(): void {
 export function followSession(fromPoll: boolean): void {
   const address = hashTarget();
   const sid = address.sid || SelectionStore.sid.value;
-  if (!sid) return;
+  if (!sid) {
+    SelectionStore.held.value = null;
+    return;
+  }
   const open = TerminalStore.terminal.value;
   const terminal = open?.sid === sid ? open : null;
   const held = SelectionStore.held.value;

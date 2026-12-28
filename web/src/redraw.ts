@@ -24,7 +24,6 @@ import {
   barHasFocus,
   changeOverview,
   drawBar,
-  drawBarTitle,
   drawOverview,
   drawPage,
   drawParts,
@@ -40,7 +39,12 @@ import * as PageLayout from "./rules/page-layout.ts";
 import type { ShownViews } from "./rules/page-layout.ts";
 import * as SessionFollow from "./rules/session-follow.ts";
 import type { HadFocus } from "./rules/session-follow.ts";
-import { controlState, currentSession, itemsShown } from "./sessions.ts";
+import {
+  controlState,
+  currentSession,
+  itemsShown,
+  listInSight,
+} from "./sessions.ts";
 import type { ListedSession } from "./sessions.ts";
 import * as BoardStore from "./stores/board.ts";
 import * as DrawingStore from "./stores/drawing.ts";
@@ -82,9 +86,6 @@ function drawAll(): void {
   const shown = viewsShown(session);
   const controlled = shown.control ? session : null;
   LayoutStore.shown.value = shown;
-  /* Only under the bar is the list a page that can be open. */
-  if (LayoutStore.arrangement.value !== "phone")
-    LayoutStore.pageOpen.value = false;
   const { layoutChanged, settleEndControl } = drawTogether(() => {
     drawPage({ arrangement: LayoutStore.arrangement.value, shown });
     applyControlParts(drawParts());
@@ -137,11 +138,13 @@ function readOverview(
   const before = DrawingStore.lists.value;
   const hidden = DrawingStore.hiddenLists.value;
   const last = before ?? hidden;
+  const state = listed ? null : readPageState(session);
   return {
-    /* The Control view alone keeps the header. */
-    hidden: !shown.overview && !header.content,
+    /* The Control view alone keeps the header, and the sessions list as a page leaves room only for
+       what the board says in its place. */
+    hidden: shown.overview ? listInSight() && state === null : !header.content,
     header,
-    state: listed ? null : readPageState(session),
+    state,
     lists: listed && readLists(listed, before, hidden),
     hiddenLists: !listed && readable && last?.sid === readable.id ? last : null,
   };
@@ -184,7 +187,7 @@ export function redrawItem(of: ItemRef): void {
     drawTogether(() => {
       changeOverview({ header: readHeader(session, shown), lists: anew });
       drawPage({ arrangement: LayoutStore.arrangement.value, shown });
-      drawBarTitle();
+      drawBar();
     });
     markCursor();
     restoreFocus(focus);

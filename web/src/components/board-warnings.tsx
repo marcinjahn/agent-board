@@ -9,10 +9,8 @@ import * as NotificationStore from "../stores/notifications.ts";
 import { NoticeBox } from "./marks.tsx";
 
 export function BoardWarnings({
-  inert,
   onOpenSettings,
 }: {
-  inert: boolean;
   onOpenSettings: (opener: HTMLElement) => void;
 }) {
   const reading = AddressStore.addressReading.value;
@@ -22,7 +20,6 @@ export function BoardWarnings({
     <div
       class="board-warnings"
       id="board-warnings"
-      inert={inert}
       hidden={!warnings.length && failure === null}
     >
       {warnings.map((warning) => (

@@ -23,6 +23,11 @@ export function scrollPaneByWheel(event: WheelEvent): void {
   if (paneIsOpen()) scrollPane(wheelScroll(pagePane(), event));
 }
 
+/* The scroll of a terminal is its own and stays. */
+export function scrollPaneToTop(): void {
+  if (paneIsOpen()) pagePane().scrollTo({ top: 0, behavior: "instant" });
+}
+
 /* Nothing has the focus, or a button of the bar that the key does not press. */
 function focusLeavesKey(event: KeyboardEvent): boolean {
   if (event.target === document.body) return true;
@@ -33,7 +38,6 @@ function focusLeavesKey(event: KeyboardEvent): boolean {
 function paneIsOpen(): boolean {
   return (
     barStands() &&
-    !LayoutStore.pageOpen.value &&
     !LayoutStore.settingsOpen.value &&
     !LayoutStore.menuOpen.value &&
     StartFormStore.start.value.form !== "shown"

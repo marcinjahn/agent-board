@@ -14,7 +14,6 @@ export const FRAME_ATTRIBUTES = [
   "data-arrangement",
   "data-view",
   "data-rail",
-  "data-sessions-open",
   "data-keyboard",
   "compact",
   "squeezed",
@@ -48,14 +47,10 @@ export function drawnAs(arrangement: Arrangement): boolean {
   return wrap().getAttribute("data-arrangement") === arrangement;
 }
 
-/* Whether the bar heads the page and the sessions are a page it opens; otherwise they are a list at
-   the side. */
+/* Whether the bar heads the page and the sessions list is a page above the sessions; otherwise it
+   stands beside them. */
 export function barStands(): boolean {
   return drawnAs("phone");
-}
-
-export function writeSessionsOpen(open: boolean): void {
-  wrap().toggleAttribute("data-sessions-open", open);
 }
 
 /* Null while the on-screen keyboard is closed. */

@@ -15,7 +15,7 @@ import {
 import type { ControlMark } from "./control-view.ts";
 import { cssValue } from "./css-values.ts";
 import { closeImageLine, openImageLine } from "./image-line.ts";
-import { cutAdjustment, drawBarTitle, drawControl } from "./page.tsx";
+import { cutAdjustment, drawBar, drawControl } from "./page.tsx";
 import { redraw } from "./redraw.ts";
 import { isReport, PasteKey } from "./rules/image-attach.ts";
 import * as PageLayout from "./rules/page-layout.ts";
@@ -23,7 +23,12 @@ import { TerminalQueue } from "./rules/terminal-queue.ts";
 import * as TerminalSize from "./rules/terminal-size.ts";
 import { startingSessionEnded } from "./selected-session.ts";
 import { startingName, terminalUrl } from "./server.ts";
-import { controlState, sessionOf, startingListed, startingOver } from "./sessions.ts";
+import {
+  controlState,
+  sessionOf,
+  startingListed,
+  startingOver,
+} from "./sessions.ts";
 import * as BoardStore from "./stores/board.ts";
 import * as LayoutStore from "./stores/layout.ts";
 import * as SelectionStore from "./stores/selection.ts";
@@ -32,7 +37,11 @@ import type { OpenTerminal } from "./stores/terminal.ts";
 import { CTRL_V, pressKey, sendInput, sendTerminal } from "./terminal-input.ts";
 import { sizeFont, terminalTheme } from "./terminal-look.ts";
 import { answerQueriesOnlyAsResponder } from "./terminal-queries.ts";
-import { fittingSize, placeTerminal, rescaleTerminal } from "./terminal-room.ts";
+import {
+  fittingSize,
+  placeTerminal,
+  rescaleTerminal,
+} from "./terminal-room.ts";
 
 const RETRY_S = [1, 2, 4, 8, 10] as const;
 const SILENT_MS = 10000;
@@ -112,7 +121,10 @@ function takesKey(open: OpenTerminal, event: KeyboardEvent): boolean {
   return !open.pasteKey?.withholds(event);
 }
 
-function followSize(term: Terminal, opened: () => OpenTerminal): TerminalSize.Follower {
+function followSize(
+  term: Terminal,
+  opened: () => OpenTerminal,
+): TerminalSize.Follower {
   return new TerminalSize.Follower(
     {
       measure: () => fittingSize(opened()),
@@ -130,7 +142,10 @@ function followSize(term: Terminal, opened: () => OpenTerminal): TerminalSize.Fo
 
 /* A size change made by someone else only rescales the terminal: it is not the page's own room
    changing, so it never reaches the follower. */
-function followOutput(term: Terminal, opened: () => OpenTerminal): TerminalQueue {
+function followOutput(
+  term: Terminal,
+  opened: () => OpenTerminal,
+): TerminalQueue {
   return new TerminalQueue(term, {
     output: () => opened().line?.changed(),
     size: () => {
@@ -178,7 +193,8 @@ export function closeTerminal(keepSize: boolean): void {
 /* Has what the page holds of the terminal of session `from` go on under the id `to`: its size and
    focus, and the message that was not sent. */
 export function handOverTerminal(from: string, to: string): void {
-  if (TerminalStore.terminal.value?.sid === from) SelectionStore.handOver.value = from;
+  if (TerminalStore.terminal.value?.sid === from)
+    SelectionStore.handOver.value = from;
   const left = TerminalStore.messageLeft.value;
   if (left?.sid === from) left.sid = to;
 }
@@ -193,7 +209,10 @@ function connectTerminal(open: OpenTerminal): void {
     redraw();
     return;
   }
-  if (session.starting && (startingOver(open.sid) || !startingListed(open.sid))) {
+  if (
+    session.starting &&
+    (startingOver(open.sid) || !startingListed(open.sid))
+  ) {
     showState(open, terminalState(open));
     return;
   }
@@ -236,7 +255,10 @@ function retryTerminal(open: OpenTerminal): void {
   showState(open, terminalState(open));
   if (startingOver(open.sid)) return;
   const delay = RETRY_S[Math.min(open.retries, RETRY_S.length) - 1] ?? 0;
-  open.retryTimer = window.setTimeout(() => connectTerminal(open), delay * 1000);
+  open.retryTimer = window.setTimeout(
+    () => connectTerminal(open),
+    delay * 1000,
+  );
 }
 
 /* Without a frame for this long, not even the server's regular "alive", the connection is taken
@@ -273,7 +295,10 @@ function readFrame(text: string): Frame | null {
   }
 }
 
-function oneOf<T extends string>(value: unknown, known: readonly T[]): T | null {
+function oneOf<T extends string>(
+  value: unknown,
+  known: readonly T[],
+): T | null {
   return known.find((one) => one === value) ?? null;
 }
 
@@ -288,7 +313,8 @@ function sizeFactIn({
   const owner = oneOf(ownerSent, ["you", "page", "none"]);
   const outcome = oneOf(outcomeSent, ["applied", "refused", "notYet"]);
   if (!owner || !outcome) return null;
-  if (typeof generation !== "number" || typeof answered !== "number") return null;
+  if (typeof generation !== "number" || typeof answered !== "number")
+    return null;
   if (typeof cols !== "number" || typeof rows !== "number") return null;
   return { generation, owner, cols, rows, answered, outcome };
 }
@@ -299,9 +325,15 @@ function takeFrame(open: OpenTerminal, text: string): void {
   const { type, cols, rows } = frame;
   if (type === "reset") open.queue.reset();
   else if (type === "size") {
-    if (typeof cols === "number" && typeof rows === "number" && cols >= 1 && rows >= 1)
+    if (
+      typeof cols === "number" &&
+      typeof rows === "number" &&
+      cols >= 1 &&
+      rows >= 1
+    )
       open.queue.size(cols, rows);
-  } else if (type === "responder") open.queue.responder(frame.responder === true);
+  } else if (type === "responder")
+    open.queue.responder(frame.responder === true);
   else if (type === "sizeFact") {
     const fact = sizeFactIn(frame);
     if (fact) open.queue.fact(fact);
@@ -325,14 +357,21 @@ export function terminalConnection(id: string): "open" | "connecting" | "lost" {
   const open = TerminalStore.terminal.value;
   if (!open || open.sid !== id) return "lost";
   if (open.connected) return "open";
-  return open.retries < 2 && (open.socket || open.retryTimer) ? "connecting" : "lost";
+  return open.retries < 2 && (open.socket || open.retryTimer)
+    ? "connecting"
+    : "lost";
 }
 
 /* Connects the terminal of the starting session `id` again, if it is on screen without a
    connection and the board lists the session again. */
 export function resumeTerminal(id: string): void {
   const open = TerminalStore.terminal.value;
-  if (open?.sid === id && !open.socket && !open.retryTimer && startingListed(id))
+  if (
+    open?.sid === id &&
+    !open.socket &&
+    !open.retryTimer &&
+    startingListed(id)
+  )
     connectTerminal(open);
 }
 
@@ -347,7 +386,9 @@ function terminalState(open: OpenTerminal): TerminalState {
   if (over) return over;
   if (open.connected) return connectedState(open.sid);
   return {
-    line: open.retries ? "Reconnecting… (attempt " + open.retries + ")" : "Connecting…",
+    line: open.retries
+      ? "Reconnecting… (attempt " + open.retries + ")"
+      : "Connecting…",
   };
 }
 
@@ -356,7 +397,9 @@ function connectedState(sid: string): TerminalState {
   return name === null
     ? { line: "Connected" }
     : {
-        line: name + " has not registered yet; if it asks something, answer it here",
+        line:
+          name +
+          " has not registered yet; if it asks something, answer it here",
         brief: "not registered yet; answer it here",
       };
 }
@@ -371,7 +414,7 @@ function stateMark(open: OpenTerminal): ControlMark {
 function showState(open: OpenTerminal, state: TerminalState): void {
   showControlState(state.line, stateMark(open));
   TerminalStore.stateBrief.value = state.brief || null;
-  drawBarTitle();
+  drawBar();
   drawControl({ inputs: inputsNow(open) });
 }
 

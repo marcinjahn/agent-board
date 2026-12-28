@@ -38,5 +38,8 @@ export const renderDeferred = signal(false);
 /* The mouse is pressed on a control, see SessionFollow.pressed(). */
 export const pressed = signal(false);
 
+/* How far the list of sessions was scrolled when it was last on screen. */
+export const listTop = signal(0);
+
 /* The session whose row the list was last moved to; null has the list move to the selected one. */
 export const listSid = signal<string | null>(null);

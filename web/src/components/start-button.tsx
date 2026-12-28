@@ -8,11 +8,11 @@ const button = createRef<HTMLButtonElement>();
 /* The button that opens and closes the start form. It stands in one place at a time, which the
    parts around it choose. */
 export function StartButton({
-  hidden,
+  hidden = false,
   expanded,
   onPress,
 }: {
-  hidden: boolean;
+  hidden?: boolean;
   expanded: boolean;
   onPress: () => void;
 }) {

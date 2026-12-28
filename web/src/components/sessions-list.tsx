@@ -1,11 +1,12 @@
 /* The list of sessions, and what is measured and scrolled of it once the page is drawn. */
 
 import { Component, createRef } from "preact";
-import type { ComponentChildren } from "preact";
 import { useLayoutEffect } from "preact/hooks";
 
 import { countWords, toReadAfter } from "../marks.ts";
-import { openSession, toggleEnded } from "../open-session.ts";
+import { barStands } from "../frame.ts";
+import { openFromList, toggleEnded } from "../open-session.ts";
+import { pagePane } from "../page.tsx";
 import * as PageLayout from "../rules/page-layout.ts";
 import type { Arrangement } from "../rules/page-layout.ts";
 import type { ShownState } from "../rules/session-state.ts";
@@ -14,6 +15,7 @@ import {
   displayedTitle,
   endedSessions,
   isEnded,
+  listInSight,
   sessionShown,
   tabbedSessions,
   tabsWanted,
@@ -72,7 +74,7 @@ export function tabStates(): string {
 
 function tabOf(session: ListedSession, arrangement: Arrangement): Tab {
   const shown = sessionShown(session);
-  /* The sessions page says the state in words too; the list at the side has its mark alone. */
+  /* The list that is a page says the state in words too; the one at the side has its mark alone. */
   const worded = arrangement === "phone" && shown.label !== "";
   return {
     id: session.id,
@@ -95,8 +97,7 @@ function tabOf(session: ListedSession, arrangement: Arrangement): Tab {
 
 export function readSessions(arrangement: Arrangement): SessionsSnapshot {
   return {
-    hidden:
-      arrangement === "phone" ? !LayoutStore.pageOpen.value : !tabsWanted(),
+    hidden: !tabsWanted() || (arrangement === "phone" && !listInSight()),
     tabs: tabbedSessions().map((session) => tabOf(session, arrangement)),
     ended: endedSessions().length,
     showEnded: SelectionStore.showEnded.value,
@@ -111,21 +112,19 @@ const list = createRef<HTMLDivElement>();
 const line = createRef<HTMLButtonElement>();
 
 /* `sessions` is null until the first redraw. `timeLabels` changes when the rows are to say anew
-   how long ago something was. `children` stand below the list. */
+   how long ago something was. */
 export function SessionsList({
   sessions,
   moreBelow,
   timeLabels,
   onScroll,
   onResize,
-  children,
 }: {
   sessions: SessionsSnapshot | null;
   moreBelow: MoreBelow;
   timeLabels: number;
   onScroll: () => void;
   onResize: () => void;
-  children?: ComponentChildren;
 }) {
   useLayoutEffect(() => {
     /* A frame later, as fitting the list may change the size of what is observed. */
@@ -152,9 +151,12 @@ export function SessionsList({
         )}
       </div>
       <MoreBelowLine {...moreBelow} />
-      {children}
     </nav>
   );
+}
+
+function rowId(sid: string): string {
+  return "tab-" + sid;
 }
 
 type RowProps = { tab: Tab; timeLabels: number };
@@ -174,7 +176,7 @@ class Row extends Component<RowProps> {
     return (
       <button
         type="button"
-        id={"tab-" + tab.id}
+        id={rowId(tab.id)}
         class={
           "tab" +
           (tab.starting ? " starting" : "") +
@@ -183,7 +185,7 @@ class Row extends Component<RowProps> {
         title={tab.title}
         aria-current={tab.current ? "true" : undefined}
         data-waiting={tab.waiting ? "" : undefined}
-        onClick={() => openSession(tab.id)}
+        onClick={() => openFromList(tab.id)}
       >
         <span class="tab-lead">
           {!tab.waiting && <StateMark shown={tab} worded={tab.worded} />}
@@ -306,12 +308,25 @@ export function showRowsBelow(
     nav.style.setProperty("--more-reserve", reserve);
 }
 
+/* What scrolls the list, as the page now stands: the pane where the list is a page, which it shares
+   with the sessions, else the list itself. */
+function listScroller(): HTMLElement {
+  return barStands() ? pagePane() : elements().nav;
+}
+
+/* For a list that is off the page, how far it was scrolled when it left. */
 export function listScroll(): number {
-  return elements().nav.scrollTop;
+  return elements().nav.hidden
+    ? DrawingStore.listTop.value
+    : listScroller().scrollTop;
 }
 
 export function scrollListTo(top: number): void {
-  elements().nav.scrollTop = top;
+  DrawingStore.listTop.value = top;
+  if (elements().nav.hidden) return;
+  const scroller = listScroller();
+  /* Even a scroll to the same place would end one that a finger set going. */
+  if (scroller.scrollTop !== top) scroller.scrollTop = top;
 }
 
 /* Moves the list itself, never the page, and only when the selected session changed: the
@@ -331,14 +346,13 @@ export function revealNewCurrentTab(): void {
   else if (box.bottom > bottom) nav.scrollTop += box.bottom - bottom;
 }
 
-/* Focuses the row of the selected session, else the first one, and says whether there is one. */
-export function focusCurrentTab(): boolean {
+/* Focuses the row of the session `sid`, else the first one, and says whether there is one. */
+export function focusTab(sid: string | null): boolean {
   const { list } = elements();
-  const tab =
-    list.querySelector<HTMLElement>('.tab[aria-current="true"]') ??
-    list.querySelector<HTMLElement>(".tab");
+  const rows = [...list.querySelectorAll<HTMLElement>(".tab")];
+  const tab = rows.find((row) => row.id === rowId(sid ?? "")) ?? rows[0];
   tab?.focus();
-  return tab !== null;
+  return tab !== undefined;
 }
 
 export function listHasFocus(): boolean {
