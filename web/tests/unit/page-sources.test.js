@@ -14,6 +14,7 @@ import {
   ITEM_PLACES,
   MOUNT_SCRIPT,
   OPEN_SESSION,
+  OPENED_ROW,
   PAGE,
   PLACE_SCRIPT,
   REMEMBERED_STORE,
@@ -59,19 +60,19 @@ function filesWith(pattern) {
 }
 
 function assertOnlyInside(pattern, script, names) {
-  const inside = names.map((name) =>
-    occurrences(functionText(script, name), pattern),
+  assertOnlyInPlaces(pattern, [[script, names]]);
+}
+
+/* `places` holds pairs of a script and the names of its functions. */
+function assertOnlyInPlaces(pattern, places) {
+  const expected = places.flatMap(([script, names]) =>
+    names.flatMap((name) => {
+      const count = occurrences(functionText(script, name), pattern);
+      assert.ok(count > 0, `${pattern} is missing in ${name}`);
+      return Array(count).fill(path.basename(script));
+    }),
   );
-  assert.ok(
-    inside.every((count) => count > 0),
-    `${pattern} is missing in one of ${names.join(", ")}`,
-  );
-  assert.deepStrictEqual(
-    filesWith(pattern),
-    Array(inside.reduce((sum, count) => sum + count, 0)).fill(
-      path.basename(script),
-    ),
-  );
+  assert.deepStrictEqual(filesWith(pattern).sort(), expected.sort());
 }
 
 test("the server is asked from one function", () => {
@@ -111,12 +112,17 @@ test("only a tap, a key and the opening of the page add an entry", () => {
     "tellHistory",
     "openHistory",
   ]);
-  assertOnlyInside(/\btellHistory\(\{ what: "opened"/g, MOUNT_SCRIPT, [
-    "toggleSessionMenu",
-    "openSettings",
-    "openShortcuts",
-    "showStartForm",
+  assertOnlyInPlaces(/\btellHistory\(\{ what: "opened"/g, [
+    [
+      MOUNT_SCRIPT,
+      ["toggleSessionMenu", "openSettings", "openShortcuts", "showStartForm"],
+    ],
+    [OPENED_ROW, ["openRow"]],
   ]);
+  assert.match(
+    functionText(OPENED_ROW, "openRow"),
+    /if \(by === "press"\) tellHistory\(\{ what: "opened"/,
+  );
   assertOnlyInside(/^ +"entered",$/gm, OPEN_SESSION, ["openFromList"]);
 });
 

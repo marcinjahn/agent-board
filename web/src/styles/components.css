@@ -2423,10 +2423,6 @@
     color: var(--ink-2);
   }
 
-  .keys span {
-    white-space: nowrap;
-  }
-
   .clipboard-buffer {
     position: fixed;
     top: 0;

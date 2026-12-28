@@ -19,6 +19,13 @@ test("?, n and the places' numbers open what they name", async ({
 
   await page.keyboard.press("?");
   await expect(page.locator("#shortcuts")).toBeVisible();
+  const beyondTheList = await page.locator("#key-list").evaluate((list) => {
+    const { right } = list.getBoundingClientRect();
+    return [...list.children]
+      .filter((hint) => hint.getBoundingClientRect().right > right + 0.5)
+      .map((hint) => hint.textContent);
+  });
+  expect(beyondTheList).toEqual([]);
   await page.keyboard.press("Escape");
   await expect(page.locator("#shortcuts")).toBeHidden();
 

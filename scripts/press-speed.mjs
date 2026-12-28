@@ -224,7 +224,7 @@ async function timeOpenings(tab, button) {
 async function timeSheetOpenings(tab, row) {
   const close = tab
     .locator("#opened-row")
-    .getByRole("button", { name: "Close" });
+    .getByRole("button", { name: "Close", exact: true });
   const measured = [];
   for (let run = 0; run < RUNS; run += 1) {
     measured.push(await timePress(tab, row, "#opened-row[open] .sheet-title"));

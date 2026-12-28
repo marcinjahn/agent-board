@@ -116,7 +116,7 @@ test("a phase and a task of which nothing more is known have a state alone", () 
 });
 
 test("a sheet holds the whole sentence", () => {
-  const text = "working: Documents · Run the page's unit tests · 6 min";
+  const text = "working: Documents · Run the page's unit tests · 6\u00a0min";
   const says = { text, mark: "running" };
   assert.strictEqual(phaseSheet({ says }).mark.text, text);
   assert.strictEqual(taskSheet({ says }).mark.text, text);

@@ -23,7 +23,7 @@ const REPOSITORY = "https://github.com/example-library/lending-library";
 const COMMIT = `${REPOSITORY}/commit/${"3f9a0c2d".repeat(5)}`;
 const PLAN_REQUEST = /\/api\/sessions\/[^/]+\/initiative$/;
 const LONG_SENTENCE =
-  "working: Rebuild the whole card index of the local history room from the scans of every drawer · 12 min";
+  "working: Rebuild the whole card index of the local history room from the scans of every drawer · 12\u00a0min";
 
 const minutesAgo = (minutes: number) =>
   new Date(Date.now() - minutes * 60000).toISOString();

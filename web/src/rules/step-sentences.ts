@@ -12,7 +12,9 @@ const UNDER_WAY =
 /* The words that say what kind of state it is, before what it is about. */
 const STATE = /^(?:working|last|waits for you|waits for CI): /;
 
-const MINUTES = /(?: ·)? \d+ min$/;
+/* The server joins the number and `min` with a no-break space, which the words of a plan or of a
+   call hardly end with. */
+const MINUTES = /(?: ·)? \d+\u00a0min$/;
 
 /* The mark alone does not tell: a step that waits for another step or for a check has the same one,
    and so has one where the user's part is done. */

@@ -569,12 +569,11 @@ const TERMINAL = {
    answer, and `silent` those that never do. The step `lose` cuts the page off the board.
    `stored` is what the browser has stored before the page loads, and `permission` what it says of
    notifications. */
-/* The bar names the session where it stands, the header elsewhere. */
-const SESSION_SHOWN = "#bar-name:visible, #session h1:visible";
-
 const TO_THE_LIST = { click: "#sessions-back", in: ["phone"] };
 /* A desk too narrow for three panes starts with the sessions as a rail. */
 const OPEN_THE_SESSIONS = { click: "#sessions-open", ifShown: true };
+/* The bar names the session where it stands, the header elsewhere. */
+const SESSION_SHOWN = "#bar-name:visible, #session h1:visible";
 
 const SCENES = [
   { name: "waiting", board: "main", hash: "loans", ready: SESSION_SHOWN },
