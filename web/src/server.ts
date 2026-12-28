@@ -82,13 +82,20 @@ export function sendForReply(
   body: unknown,
   signal?: AbortSignal,
 ): Promise<Reply> {
-  return postJson(path, body, signal).then(function (response) {
-    return response.text().then(function (text) {
-      let parsed: unknown = null;
-      try {
-        parsed = JSON.parse(text);
-      } catch (e) {}
-      return { ok: response.ok, status: response.status, body: parsed };
-    });
+  return postJson(path, body, signal).then(readReply);
+}
+
+/* As sendForReply(), for a GET. */
+export function getForReply(path: string): Promise<Reply> {
+  return request("api/" + path).then(readReply);
+}
+
+function readReply(response: Response): Promise<Reply> {
+  return response.text().then(function (text) {
+    let parsed: unknown = null;
+    try {
+      parsed = JSON.parse(text);
+    } catch (e) {}
+    return { ok: response.ok, status: response.status, body: parsed };
   });
 }

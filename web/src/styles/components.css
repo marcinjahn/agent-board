@@ -188,8 +188,10 @@
     stroke-width: 2;
   }
 
-  .grouped-mark.needs {
-    color: var(--needs);
+  /* The edge gives the square its shape on a light surface. */
+  .grouped-mark.needs .edged {
+    fill: var(--needs);
+    stroke: var(--needs-edge);
   }
 
   .grouped-mark.accent {
@@ -205,7 +207,7 @@
   }
 
   .grouped-mark.faint {
-    color: var(--line-strong);
+    color: var(--edge);
   }
 
   .grouped-mark.on-square {
@@ -426,6 +428,11 @@
   .icon .solid {
     fill: currentColor;
     stroke: none;
+  }
+
+  .icon .edged {
+    fill: currentColor;
+    stroke-width: 1;
   }
 
   .icon .knockout {

@@ -592,8 +592,10 @@ else.
   type sizes from its tokens. Requests go through `request` of `server.ts`, the terminal's
   WebSocket is opened in `connectTerminal` of `terminal.ts`, its address is made in `terminalUrl` of
   `server.ts` only, and the browser's storage is used through `storedValue` and `storeValue` of
-  `stores/remembered.ts`. `web/tests/unit/page-sources.test.js` and `page-styles.test.js` hold these
-  rules.
+  `stores/remembered.ts`. Only the script in `web/index.html` that runs before the first paint
+  reads storage directly, as no module is loaded yet: the keys `agent-board.theme` and
+  `agent-board.corners`. It writes nothing. `web/tests/unit/page-sources.test.js` and
+  `page-styles.test.js` hold these rules.
 - `tokens.css` follows the system's scheme, and `data-theme` on `<html>` wins over it; a
   `color-scheme` meta before the stylesheet in `index.html` names both. Every corner is one of four
   tokens, `--r` (a surface), `--r-s` (a control or a box inside one), `--r-x` (a small label or a
@@ -601,9 +603,11 @@ else.
   `data-corners="square"` makes zero; `--radius-round` is for what is round either way, such as a
   count that stands alone and the number of a phase or task. Sizes for a finger go by
   `pointer: coarse` alone, at any window size; only the terminal's text size goes by the window.
-  `--needs`, the amber, fills only what waits for the user. Text keeps a
-  contrast of at least 4.92:1 in light and 4.63:1 in dark against what it stands on; no test holds
-  it.
+  `--needs`, the amber, fills only what waits for the user. `web/tests/unit/page-contrast.test.js`
+  holds the pairs of text and ground in use at a contrast of at least 4.5:1, and the marks that carry
+  a state and the edges of controls at 3:1. The lowest text pair has 4.94:1 in light and 4.62:1 in
+  dark. The amber is too pale for 3:1 in light, so the square of a session that waits has an edge in
+  `--needs-edge`, which holds it.
 - `npm run build` in `web/` makes `web/dist`: `index.html`, the files of `web/public/` at its root,
   and one script and one stylesheet with a content hash in their names under `assets/`. The server
   serves every file of it under its name, `/` being `index.html`, so a new file needs no line there.
@@ -791,15 +795,17 @@ else.
   until switched off, and forgets the record only when all three are off.
 - `push-rules.ts` holds the rules of the page's subscription to push
   notifications: why notifications cannot be used (`unavailable()`), the lines about push (`hostLine()`,
-  `failureLine()`), what an opening of the page and the host's answer to a check lead to (`opening()`,
-  `afterCheck()`), when a failure ends the subscription (`givesUp()`), the request bodies and the
-  query of `api/board` (`boardQuery()`). It touches no browser API of notifications or push, storage
-  or request: `web/src/push.ts` gathers the facts and carries out the answers. The browser keeps the
-  id the host gave under `agent-board.push-device`, the only sign that it was ever subscribed. The
-  permission and the stored switches are no signals, so `readSwitchFacts()` of
-  `stores/notifications.ts` is called wherever one may have changed. While a press on a switch is
-  carried out, `pendingSwitch` of that store shows the switch as pressed and the switches take no
-  other press; if the work fails, `push.ts` stores the switch as it was.
+  `failureLine()` with `openingFailureReason()`, `pressFailureLine()`), what an opening of the page
+  and the host's answer to a check lead to (`opening()`, `afterCheck()`), when a failure ends the
+  subscription (`givesUp()`), the request bodies and the query of `api/board` (`boardQuery()`). It
+  touches no browser API of notifications or push, storage or request: `web/src/push.ts` gathers the
+  facts and carries out the answers. The browser keeps the id the host gave under
+  `agent-board.push-device`, the only sign that it was ever subscribed. The permission and the
+  stored switches are no signals, so `readSwitchFacts()` of `stores/notifications.ts` is called
+  wherever one may have changed. While a press on a switch is carried out, `pendingSwitch` of that
+  store shows the switch as pressed and the switches take no other press; if the work fails,
+  `push.ts` stores the switch as it was and notes why in `pushFailure`, for the line under the
+  switches.
 - `web/public/service-worker.js` has two jobs: it shows the notification of a push, and on a tap it
   focuses the board and tells it the session and the item, or opens a window. It keeps no cache and
   has no `fetch` handler. It shows something for every push, also for one it cannot read, as a

@@ -5,7 +5,7 @@ import { signal } from "@preact/signals";
 import type { PushReply } from "../payloads.ts";
 import type { Notice } from "../rules/notification-rules.ts";
 import * as PushRules from "../rules/push-rules.ts";
-import type { Switches } from "../rules/push-rules.ts";
+import type { FailedPress, Switches } from "../rules/push-rules.ts";
 import * as Remembered from "./remembered.ts";
 
 /* Where the browser keeps each switch, by its name in the rules. */
@@ -36,10 +36,11 @@ export const pushHost = signal<PushReply | null>(null);
 /* What began a subscribing: a press on a switch, or the page as it opens. */
 export type PushCause = "press" | "opening";
 
-/* `reason` is "" for no reason given. */
-export type PushFailure = { reason: string; cause: PushCause };
+/* `reason` is "" when the browser failed. */
+export type PushFailure =
+  { cause: "opening"; reason: string } | ({ cause: "press" } & FailedPress);
 
-/* Why the last subscribing failed. */
+/* Why the last subscribing, or the last press on a switch, failed. */
 export const pushFailure = signal<PushFailure | null>(null);
 
 /* The promise of the openPush() under way. */

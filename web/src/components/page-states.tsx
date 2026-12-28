@@ -57,8 +57,8 @@ function textOf(state: PageState) {
       <>
         <h1>No open sessions</h1>
         <p class="goal">
-          Sessions whose Claude Code has ended are hidden. Bring them back with
-          the “ended” button among the sessions.
+          Sessions whose Claude Code has ended are folded away. Press “Ended” in
+          the sessions list to see them.
         </p>
       </>
     );

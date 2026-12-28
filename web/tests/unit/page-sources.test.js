@@ -148,6 +148,19 @@ test("index.html holds one script of its own, which sets the chosen look, and no
   assert.deepStrictEqual(HTML.match(/<[^>]*\son[a-z]+\s*=/gi), null);
 });
 
+test("the script of index.html reads the two keys of the look from storage and writes nothing", () => {
+  const [script] = inlineScripts(HTML);
+  const reads = [...script.matchAll(/\blocalStorage\.getItem\("([^"]*)"\)/g)];
+  assert.deepStrictEqual(reads.map(([, key]) => key).sort(), [
+    "agent-board.corners",
+    "agent-board.theme",
+  ]);
+  assert.strictEqual(
+    occurrences(script, /\b(?:local|session)Storage\b/g),
+    reads.length,
+  );
+});
+
 test("index.html names no address of the server's interface", () => {
   assert.ok(!HTML.includes("api/"));
 });

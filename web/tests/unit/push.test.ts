@@ -19,12 +19,22 @@ afterEach(() => {
 
 type Answer = { status: number; body: unknown };
 
-/* The module in a browser that holds `stored` and, if `subscribed`, a subscription. `answer` is the
-   host's to each request below `api/push`, which it takes once `hostReady` is; `subscribe` is the
-   push service's. The browser allows notifications unless `permission` is "default", and then
-   refuses when asked. */
+const MAY_SUBSCRIBE = {
+  status: 200,
+  body: { on: true, publicKey: PUBLIC_KEY, maySubscribe: true },
+};
+
+/* A browser that was subscribed by an earlier press and has only the switch for reports on. */
+const SUBSCRIBED = { stored: { [DEVICE]: "made-up-id" }, subscribed: true };
+
+/* The module in a browser that holds `stored` and, if `subscribed`, a subscription. `host` is the
+   answer to `GET api/push`, given once `hostReady` is, and `answer` that to each request below it;
+   a request whose path is `away` does not reach the host. `subscribe` is the push service's. The
+   browser allows notifications unless `permission` is "default", and then refuses when asked. */
 async function loadedWith({
   stored = {},
+  host = MAY_SUBSCRIBE,
+  away = () => false,
   answer = () => ({ status: 200, body: { id: "made-up-id" } }),
   checked = { held: false },
   checkStatus = 200,
@@ -34,6 +44,8 @@ async function loadedWith({
   permission = "granted",
 }: {
   stored?: Record<string, string>;
+  host?: Answer;
+  away?: (path: string) => boolean;
   answer?: (path: string) => Answer;
   /* What the host answers to a check, and with which status. */
   checked?: object;
@@ -88,14 +100,11 @@ async function loadedWith({
   });
   vi.stubGlobal("fetch", async (address: string) => {
     const path = address.replace("api/push", "");
+    if (away(path)) throw new TypeError("Failed to fetch");
     if (path === "") {
       asked++;
       await hostReady;
-      return Response.json({
-        on: true,
-        publicKey: PUBLIC_KEY,
-        maySubscribe: true,
-      });
+      return Response.json(host.body, { status: host.status });
     }
     posted.push(path);
     const { status, body } = path.endsWith("/check")
@@ -126,8 +135,10 @@ test("a host that refuses the subscription ends it, and its reason is kept", asy
   await vi.waitFor(() => assert.strictEqual(Store.pendingSwitch.value, null));
 
   assert.deepStrictEqual(Store.pushFailure.value, {
-    reason: "not from here",
     cause: "press",
+    on: true,
+    status: 403,
+    sentence: "not from here",
   });
   assert.strictEqual(holds(), false);
   assert.strictEqual(values.get(DEVICE), undefined);
@@ -137,6 +148,134 @@ test("a host that refuses the subscription ends it, and its reason is kept", asy
     turnEnded: false,
     reports: true,
   });
+});
+
+test("a host that refuses a device it held ends its subscription, and its reason is kept", async () => {
+  const { values, holds, Push, Store } = await loadedWith({
+    ...SUBSCRIBED,
+    checkStatus: 403,
+    checked: { error: "not from here" },
+  });
+
+  Push.switchNotifications("needsYou", true);
+  await vi.waitFor(() => assert.strictEqual(Store.pendingSwitch.value, null));
+
+  assert.deepStrictEqual(Store.pushFailure.value, {
+    cause: "press",
+    on: true,
+    status: 403,
+    sentence: "not from here",
+  });
+  assert.strictEqual(holds(), false);
+  assert.strictEqual(values.get(DEVICE), undefined);
+  assert.strictEqual(Store.switchFacts.value?.on.needsYou, false);
+});
+
+test("a switching on that finds the host away says so and keeps the subscription", async () => {
+  const { values, holds, Push, Store } = await loadedWith({
+    ...SUBSCRIBED,
+    away: (path) => path !== "",
+  });
+
+  Push.switchNotifications("needsYou", true);
+  await vi.waitFor(() => assert.strictEqual(Store.pendingSwitch.value, null));
+
+  assert.deepStrictEqual(Store.pushFailure.value, {
+    cause: "press",
+    on: true,
+    status: 0,
+    sentence: "",
+  });
+  assert.strictEqual(holds(), true);
+  assert.strictEqual(values.get(DEVICE), "made-up-id");
+  assert.strictEqual(Store.switchFacts.value?.on.needsYou, false);
+});
+
+test("a switching on that fails at the host without a sentence keeps its status", async () => {
+  const { values, Push, Store } = await loadedWith({
+    ...SUBSCRIBED,
+    checkStatus: 500,
+    checked: {},
+  });
+
+  Push.switchNotifications("needsYou", true);
+  await vi.waitFor(() => assert.strictEqual(Store.pendingSwitch.value, null));
+
+  assert.deepStrictEqual(Store.pushFailure.value, {
+    cause: "press",
+    on: true,
+    status: 500,
+    sentence: "",
+  });
+  assert.strictEqual(values.get(DEVICE), "made-up-id");
+  assert.strictEqual(Store.switchFacts.value?.on.needsYou, false);
+});
+
+test("a switching on that cannot ask the host for its key says so", async () => {
+  const { posted, Push, Store } = await loadedWith({ away: () => true });
+
+  Push.switchNotifications("needsYou", true);
+  await vi.waitFor(() => assert.strictEqual(Store.pendingSwitch.value, null));
+
+  assert.deepStrictEqual(Store.pushFailure.value, {
+    cause: "press",
+    on: true,
+    status: 0,
+    sentence: "",
+  });
+  assert.strictEqual(Store.switchFacts.value?.on.needsYou, false);
+  assert.deepStrictEqual(posted, []);
+});
+
+test("a switching on that is refused the host's key keeps the host's reason", async () => {
+  const { posted, Push, Store } = await loadedWith({
+    host: { status: 503, body: { error: "the keys cannot be read" } },
+  });
+
+  Push.switchNotifications("needsYou", true);
+  await vi.waitFor(() => assert.strictEqual(Store.pendingSwitch.value, null));
+
+  assert.deepStrictEqual(Store.pushFailure.value, {
+    cause: "press",
+    on: true,
+    status: 503,
+    sentence: "the keys cannot be read",
+  });
+  assert.strictEqual(Store.switchFacts.value?.on.needsYou, false);
+  assert.deepStrictEqual(posted, []);
+});
+
+test("a browser that fails to subscribe leaves the switch off and is kept as the reason", async () => {
+  const { Push, Store } = await loadedWith({
+    subscribe: () => Promise.reject(new Error("made-up failure")),
+  });
+
+  Push.switchNotifications("needsYou", true);
+  await vi.waitFor(() => assert.strictEqual(Store.pendingSwitch.value, null));
+
+  assert.deepStrictEqual(Store.pushFailure.value, {
+    cause: "press",
+    on: true,
+    status: null,
+    sentence: "",
+  });
+  assert.strictEqual(Store.switchFacts.value?.on.needsYou, false);
+});
+
+test("the next press clears why the last one failed", async () => {
+  let reached = false;
+  const { Push, Store } = await loadedWith({ away: () => !reached });
+  Push.switchNotifications("needsYou", true);
+  await vi.waitFor(() => assert.strictEqual(Store.pendingSwitch.value, null));
+  assert.ok(Store.pushFailure.value);
+
+  reached = true;
+  Push.switchNotifications("needsYou", true);
+  assert.strictEqual(Store.pushFailure.value, null);
+  await vi.waitFor(() => assert.strictEqual(Store.pendingSwitch.value, null));
+
+  assert.strictEqual(Store.pushFailure.value, null);
+  assert.strictEqual(Store.switchFacts.value?.on.needsYou, true);
 });
 
 test("a switching off that the host does not take leaves the switch on", async () => {
@@ -155,6 +294,12 @@ test("a switching off that the host does not take leaves the switch on", async (
 
   assert.strictEqual(values.get(NEEDS_YOU), "on");
   assert.strictEqual(Store.switchFacts.value?.on.needsYou, true);
+  assert.deepStrictEqual(Store.pushFailure.value, {
+    cause: "press",
+    on: false,
+    status: 500,
+    sentence: "",
+  });
 });
 
 test("a permission that is refused leaves the switch off", async () => {
@@ -172,6 +317,7 @@ test("a permission that is refused leaves the switch off", async () => {
   assert.strictEqual(values.get(NEEDS_YOU), undefined);
   assert.strictEqual(Store.switchFacts.value?.on.needsYou, false);
   assert.deepStrictEqual(posted, []);
+  assert.strictEqual(Store.pushFailure.value, null);
 });
 
 test("a push service that never answers frees the switches after its time", async () => {
@@ -186,9 +332,12 @@ test("a push service that never answers frees the switches after its time", asyn
 
   assert.strictEqual(Store.pendingSwitch.value, null);
   assert.deepStrictEqual(Store.pushFailure.value, {
-    reason: "",
     cause: "press",
+    on: true,
+    status: null,
+    sentence: "",
   });
+  assert.strictEqual(Store.switchFacts.value?.on.needsYou, false);
 });
 
 test("a refusal as the page opens is kept as one that no press caused", async () => {
@@ -204,6 +353,74 @@ test("a refusal as the page opens is kept as one that no press caused", async ()
     reason: "not from here",
     cause: "opening",
   });
+});
+
+test("a browser that fails to subscribe as the page opens is kept without a reason", async () => {
+  const { values, Push, Store } = await loadedWith({
+    stored: { [DEVICE]: "made-up-id" },
+    subscribe: () => Promise.reject(new Error("made-up failure")),
+  });
+
+  Push.openPush();
+  await vi.waitFor(() => assert.strictEqual(Store.pushOpening.value, null));
+
+  assert.deepStrictEqual(Store.pushFailure.value, {
+    reason: "",
+    cause: "opening",
+  });
+  assert.strictEqual(values.get(DEVICE), "made-up-id");
+});
+
+test.each([
+  [
+    "is away",
+    { away: (path: string) => path !== "" },
+    "could not reach the board",
+  ],
+  ["fails without a sentence", { checkStatus: 500, checked: {} }, "HTTP 500"],
+  ["refuses without a sentence", { checkStatus: 403, checked: {} }, "HTTP 403"],
+  [
+    "fails with a sentence",
+    { checkStatus: 503, checked: { error: "the store is full" } },
+    "the store is full",
+  ],
+])(
+  "a host that %s as an unsubscribed browser opens the page is kept as the reason",
+  async (_name, host, reason) => {
+    const { Push, Store } = await loadedWith({
+      stored: { [DEVICE]: "made-up-id" },
+      ...host,
+    });
+
+    Push.openPush();
+    await vi.waitFor(() => assert.strictEqual(Store.pushOpening.value, null));
+
+    assert.deepStrictEqual(Store.pushFailure.value, {
+      reason,
+      cause: "opening",
+    });
+  },
+);
+
+test("a host that is away or failing as the page opens goes unsaid while the device is subscribed", async () => {
+  for (const failing of [
+    { away: () => true },
+    { away: (path: string) => path !== "" },
+    { checkStatus: 500 },
+    { host: { status: 500, body: {} } },
+  ]) {
+    vi.resetModules();
+    const { values, Push, Store } = await loadedWith({
+      ...SUBSCRIBED,
+      ...failing,
+    });
+
+    Push.openPush();
+    await vi.waitFor(() => assert.strictEqual(Store.pushOpening.value, null));
+
+    assert.strictEqual(Store.pushFailure.value, null);
+    assert.strictEqual(values.get(DEVICE), "made-up-id");
+  }
 });
 
 test("a tap waits for the opening under way and asks the host nothing twice", async () => {

@@ -12,7 +12,7 @@ import { str } from "./rules/notification-rules.ts";
 import * as PushRules from "./rules/push-rules.ts";
 import type { Switches } from "./rules/push-rules.ts";
 import type { TappedNotice } from "./rules/tapped-notice.ts";
-import { getJson, sendForReply, serverAddress } from "./server.ts";
+import { getForReply, sendForReply, serverAddress } from "./server.ts";
 import type { Reply } from "./server.ts";
 import * as NotificationStore from "./stores/notifications.ts";
 import type { PushCause } from "./stores/notifications.ts";
@@ -21,8 +21,9 @@ import * as Remembered from "./stores/remembered.ts";
 const PUSH_WAIT_MS = 30000;
 /* The type of the message service-worker.js sends for a tap on a notification. */
 const NOTIFICATION_TAPPED = "agent-board-notification";
+const NOT_REACHED: Reply = { ok: false, status: 0, body: null };
 
-/* The host's answer to a request about a subscription that is no success. `status` is 0 when the
+/* The host's answer to a request about push notifications that is no success. `status` is 0 when the
    host was not reached. */
 class PushRefusal extends Error {
   readonly status: number;
@@ -33,6 +34,16 @@ class PushRefusal extends Error {
     this.status = status;
     this.sentence = str((body as Partial<Refusal> | null)?.error);
   }
+}
+
+/* `status` is null for a failure of the browser. */
+function failureOf(error: unknown): {
+  status: number | null;
+  sentence: string;
+} {
+  return error instanceof PushRefusal
+    ? { status: error.status, sentence: error.sentence }
+    : { status: null, sentence: "" };
 }
 
 /* Follows the taps on push notifications while the board is open and the switches of other tabs. */
@@ -105,8 +116,8 @@ export function switchNotifications(name: keyof Switches, on: boolean): void {
 }
 
 /* Shows the switch as tapped and keeps the switches from acting until `work` ends. If it fails, the
-   switch is stored as it was `before`. The work is started at once: a browser asks for permission
-   only while it handles the tap. */
+   switch is stored as it was `before` and why is noted. The work is started at once: a browser asks
+   for permission only while it handles the tap. */
 function carryOutTap(
   name: keyof Switches,
   on: boolean,
@@ -116,7 +127,14 @@ function carryOutTap(
   NotificationStore.pendingSwitch.value = { name, on };
   NotificationStore.readSwitchFacts();
   new Promise((resolve) => resolve(work()))
-    .catch(() => NotificationStore.storeSwitch(name, before))
+    .catch((error) => {
+      NotificationStore.storeSwitch(name, before);
+      NotificationStore.pushFailure.value = {
+        cause: "press",
+        on,
+        ...failureOf(error),
+      };
+    })
     .then(() => {
       NotificationStore.pendingSwitch.value = null;
       NotificationStore.readSwitchFacts();
@@ -135,13 +153,17 @@ function pushOffered(): boolean {
   return "serviceWorker" in navigator && "PushManager" in window;
 }
 
+/* Whatever is no success rejects with a PushRefusal. */
 function askPushHost(): Promise<PushReply> {
-  return getJson("push").then((reply) => {
-    const host = reply as PushReply;
-    NotificationStore.pushHost.value = host;
-    NotificationStore.readSwitchFacts();
-    return host;
-  });
+  return getForReply("push")
+    .catch(() => NOT_REACHED)
+    .then((reply) => {
+      if (!reply.ok) throw new PushRefusal(reply);
+      const host = (reply.body ?? {}) as PushReply;
+      NotificationStore.pushHost.value = host;
+      NotificationStore.readSwitchFacts();
+      return host;
+    });
 }
 
 /* Brings the subscription up to date each time the page is opened. Whatever fails is tried again
@@ -244,8 +266,7 @@ function inTime<Result>(promise: Promise<Result>): Promise<Result> {
   });
 }
 
-/* Subscribes this browser with the host's key and has the host hold it. A failure is noted and
-   passed on. */
+/* Subscribes this browser with the host's key and has the host hold it. A failure is passed on. */
 function subscribePush(publicKey: string, cause: PushCause): Promise<void> {
   return registerWorker()
     .then(() => inTime(navigator.serviceWorker.ready))
@@ -272,7 +293,7 @@ function subscribePush(publicKey: string, cause: PushCause): Promise<void> {
       ),
     )
     .catch(async (error) => {
-      await pushFailed(error, cause);
+      await pushFailed(error, cause, false);
       throw error;
     });
 }
@@ -288,7 +309,7 @@ function checkPush(
       if (step === "store") return storePush(subscription);
       if (step === "switch") return holdPush(subscription, on);
     })
-    .catch((error) => pushFailed(error, cause));
+    .catch((error) => pushFailed(error, cause, true));
 }
 
 /* Asks whether the host holds the subscription, and with `on` also sets its switches there. */
@@ -324,28 +345,32 @@ function rememberDevice(id: string): void {
 /* The body of the host's answer; whatever is no success rejects with a PushRefusal. */
 function postPush(path: string, body: unknown): Promise<unknown> {
   return sendForReply("push/subscriptions" + path, body)
-    .catch(() => ({ ok: false, status: 0, body: null }))
+    .catch(() => NOT_REACHED)
     .then((reply) => {
       if (reply.ok && reply.body) return reply.body;
       throw new PushRefusal(reply);
     });
 }
 
+/* Gives up the subscription where the failure ends it. `subscribed` says whether the browser already
+   had one made with the host's key. A failed press is noted by carryOutTap(), so only that of an
+   opening is noted here. */
 function pushFailed(
   error: unknown,
   cause: PushCause,
+  subscribed: boolean,
 ): Promise<void> | undefined {
-  const refusal = error instanceof PushRefusal ? error : null;
+  const { status, sentence } = failureOf(error);
   const device = Remembered.storedValue(Remembered.PUSH_DEVICE_KEY);
-  if (!PushRules.givesUp(device, refusal && refusal.status)) {
-    // A browser that failed is said so here; a host that is away or failing is not.
-    if (!refusal) NotificationStore.pushFailure.value = { reason: "", cause };
-    return;
-  }
-  NotificationStore.pushFailure.value = {
-    reason: refusal ? refusal.sentence : "",
-    cause,
-  };
+  const givesUp = PushRules.givesUp(device, status);
+  // A host that is away or failing goes unsaid while the device stays subscribed.
+  const unsaid = subscribed && !givesUp && status !== null;
+  if (cause === "opening" && !unsaid)
+    NotificationStore.pushFailure.value = {
+      cause,
+      reason: PushRules.openingFailureReason(status, sentence),
+    };
+  if (!givesUp) return;
   return heldSubscription()
     .then((subscription) => subscription && subscription.unsubscribe())
     .catch(() => {})

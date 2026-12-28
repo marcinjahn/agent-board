@@ -116,6 +116,48 @@ test("a failure without a reason is the browser's", () => {
     );
 });
 
+test("a failure at an opening is the browser's only where the browser failed", () => {
+  const line = "This device is notified only while the board is open here: ";
+  for (const [status, sentence, reason] of [
+    [0, "", "could not reach the board."],
+    [500, "", "HTTP 500."],
+    [403, "there are too many devices.", "there are too many devices."],
+    [null, "", "the browser could not subscribe."],
+  ] as const)
+    assert.strictEqual(
+      PushRules.failureLine(PushRules.openingFailureReason(status, sentence)),
+      line + reason,
+    );
+});
+
+test("a failed press says that the board was not reached or why nothing changed", () => {
+  const refused = "Could not change the notifications: ";
+  for (const [press, line] of [
+    [
+      { on: true, status: 0, sentence: "" },
+      "Could not reach the board. Try again.",
+    ],
+    [
+      { on: true, status: 403, sentence: "there are too many devices" },
+      refused + "there are too many devices.",
+    ],
+    [
+      { on: false, status: 403, sentence: "there are too many devices." },
+      refused + "there are too many devices.",
+    ],
+    [{ on: false, status: 500, sentence: "" }, refused + "HTTP 500."],
+    [
+      { on: true, status: null, sentence: "" },
+      refused + "the browser could not subscribe.",
+    ],
+    [
+      { on: false, status: null, sentence: "" },
+      refused + "the browser did not answer.",
+    ],
+  ] as const)
+    assert.strictEqual(PushRules.pressFailureLine(press), line);
+});
+
 test("a public key is turned into its bytes", () => {
   assert.match(KEY, /-.*_|_.*-/);
   const bytes = PushRules.keyBytes(KEY);

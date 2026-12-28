@@ -38,10 +38,17 @@ export type StoreRequest = BrowserSubscription & Switches;
 
 export type CheckRequest = { endpoint: string } & Partial<Switches>;
 
+/* `on` is what the switch was pressed to, `sentence` the host's own reason, "" for none. `status` is
+   as in givesUp(). */
+export type FailedPress = {
+  on: boolean;
+  status: number | null;
+  sentence: string;
+};
+
 var NOT_SECURE =
   "Browser notifications are unavailable here: this address is not a secure origin. They work at the board's https address, and at its loopback address on the computer that runs it.";
-var NOT_ON_HOME_SCREEN =
-  "Add to Home Screen, then open the board from there.";
+var NOT_ON_HOME_SCREEN = "Add to Home Screen, then open the board from there.";
 var NOT_OFFERED =
   "Browser notifications are unavailable: this browser does not offer them.";
 var DENIED =
@@ -68,10 +75,39 @@ function hostLine(host: PushReply | null): string {
 }
 
 function failureLine(reason: string | null | undefined): string {
-  var why = (reason || "the browser could not subscribe").replace(/\.+$/, "");
+  var why = withoutFullStop(reason || "the browser could not subscribe");
   return (
     "This device is notified only while the board is open here: " + why + "."
   );
+}
+
+/* Why subscribing failed as the page was opened, "" when the browser failed. `status` is as in
+   givesUp(), `sentence` the host's own reason, "" for none. */
+function openingFailureReason(status: number | null, sentence: string): string {
+  if (status === null) return "";
+  if (status === 0) return "could not reach the board";
+  return sentence || "HTTP " + status;
+}
+
+/* Why a switch is back where it was before it was pressed. */
+function pressFailureLine(press: FailedPress): string {
+  if (press.status === 0) return "Could not reach the board. Try again.";
+  return (
+    "Could not change the notifications: " +
+    withoutFullStop(pressFailureReason(press)) +
+    "."
+  );
+}
+
+function pressFailureReason(press: FailedPress): string {
+  if (press.status !== null) return press.sentence || "HTTP " + press.status;
+  return press.on
+    ? "the browser could not subscribe"
+    : "the browser did not answer";
+}
+
+function withoutFullStop(sentence: string): string {
+  return sentence.replace(/\.+$/, "");
 }
 
 function keyBytes(publicKey: string): Uint8Array<ArrayBuffer> {
@@ -175,6 +211,8 @@ export {
   unavailable,
   hostLine,
   failureLine,
+  openingFailureReason,
+  pressFailureLine,
   noneOn,
   keyBytes,
   sameKey,

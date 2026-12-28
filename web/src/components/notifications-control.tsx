@@ -59,7 +59,9 @@ function pushLine(): string {
   const failure = NotificationStore.pendingSwitch.value
     ? null
     : NotificationStore.pushFailure.value;
-  return failure === null
-    ? PushRules.hostLine(NotificationStore.pushHost.value)
+  if (failure === null)
+    return PushRules.hostLine(NotificationStore.pushHost.value);
+  return failure.cause === "press"
+    ? PushRules.pressFailureLine(failure)
     : PushRules.failureLine(failure.reason);
 }

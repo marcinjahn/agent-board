@@ -417,8 +417,10 @@ test("a count with reports to read among it is shown whole, in a wide font too",
       report(`Note ${index + 1}`, "Nothing to add."),
     ]),
   );
+  const TITLE =
+    "Moving the local history archive and its card index downstairs";
   const { sid } = await sessions.add({
-    title: "Moving the local history archive and its card index downstairs",
+    title: TITLE,
     items: { "loan-period": LOAN_PERIOD, ...reports },
     turn: { state: "stopped", minutes: 12 },
   });
@@ -440,6 +442,13 @@ test("a count with reports to read among it is shown whole, in a wide font too",
   };
   const tab = tabOf(page, sid);
   const expectRowWhole = async () => {
+    /* What is cut of the row's words is whole in its tooltip and its accessible name. */
+    await expect(tab).toHaveAttribute("title", TITLE);
+    await expect(tab).toHaveAccessibleName(
+      new RegExp(
+        `^${TITLE} 1 needs you, 12 to read\\s*·\\s*12 min ago\\s*13 in all: 1 needs you, 12 to read$`,
+      ),
+    );
     const [title, line, time, count] = [
       ".grouped-title",
       ".grouped-line",

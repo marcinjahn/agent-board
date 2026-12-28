@@ -1,11 +1,19 @@
 import assert from "node:assert";
-import { afterEach, beforeEach, describe, test, vi } from "vitest";
+import { afterEach, beforeAll, beforeEach, describe, test, vi } from "vitest";
 
 import type { Arrangement } from "../../src/rules/page-layout.ts";
 import { BrowserHistory } from "./browser-history.ts";
 
+/* The first loading of the page's modules takes far longer than any case, so none has it in its own
+   time. */
+beforeAll(async () => {
+  await opened();
+  withoutStandIns();
+});
 beforeEach(() => vi.resetModules());
-afterEach(() => {
+afterEach(withoutStandIns);
+
+function withoutStandIns() {
   vi.unstubAllGlobals();
   vi.doUnmock("preact");
   vi.doUnmock("../../src/components/phone-bar.tsx");
@@ -15,7 +23,7 @@ afterEach(() => {
   vi.doUnmock("../../src/redraw.ts");
   vi.doUnmock("../../src/terminal.ts");
   vi.doUnmock("../../src/view-details.ts");
-});
+}
 
 /* Long enough for going back twice, one after the other. */
 const settled = async () => {

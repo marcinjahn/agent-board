@@ -99,8 +99,8 @@ test(
     });
     await expect(heading).toBeVisible();
     await expect(content(page)).toContainText(
-      "Sessions whose Claude Code has ended are hidden. " +
-        "Bring them back with the “ended” button among the sessions.",
+      "Sessions whose Claude Code has ended are folded away. " +
+        "Press “Ended” in the sessions list to see them.",
     );
     await expect(header(page)).toBeHidden();
     await expectNoLists(page);

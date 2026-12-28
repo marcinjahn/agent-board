@@ -625,18 +625,23 @@ did. An old notification stays until you clear it, and there is no number on the
 To switch it off, switch all three switches off, or run `agent-board push remove <id>` on the PC.
 A device with a switch still on undoes `remove` when it next opens the board, by subscribing again.
 
-Below the switches the page can show one of two lines:
+Below the switches the page can show one of three lines:
 
 - "Push notifications are off on the board's computer (AGENT_BOARD_PUSH_NOTIFICATIONS): …", with the
   reason: the setting is not on, or the server cannot use push notifications.
-- "This device is notified only while the board is open here: …", with why subscribing failed.
+- "This device is notified only while the board is open here: …", with why subscribing failed as the
+  board was opened.
+- "Could not change the notifications: …", with why a press on a switch failed, or "Could not reach
+  the board. Try again."
 
 A press shows on a switch at once, and the switches take no other press until it has been carried
-out. When it cannot be carried out, the switch goes back to what it was; press it again to retry. No
-line says why when the server does not answer whether it can push, or when it is unreachable or
-failing for a device that is already subscribed. Such a device stays subscribed, also when its
-browser fails to subscribe again. What fails as the board is opened leaves the switches as they are
-and is tried again at the next opening.
+out. When it cannot be carried out, the switch goes back to what it was and the line below says why;
+press it again to retry.
+
+What fails as the board is opened leaves the switches as they are and is tried again at the next
+opening. No line says why when the server then does not answer whether it can push, or when it is
+unreachable or failing for a device that is already subscribed. Such a device stays subscribed, also
+when its browser fails to subscribe again.
 
 When subscribing failed as the board was opened, the page also says so with the settings closed (on
 a phone, on the list of sessions), and the button "Open Settings" with that line opens them.

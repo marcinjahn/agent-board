@@ -18,6 +18,7 @@ const BROWSER_FAILS_KEY = "test.push-service-fails";
 const DEVICE_KEY = "agent-board.push-device";
 
 const FAILURE = "This device is notified only while the board is open here: ";
+const PRESS_FAILURE = "Could not change the notifications: ";
 
 type Switches = { needsYou: boolean; turnEnded: boolean; reports: boolean };
 type HostAnswer = Record<string, unknown>;
@@ -417,21 +418,24 @@ test(
         attributes: true,
         characterData: true,
       });
-    }, FAILURE);
+    }, PRESS_FAILURE);
 
     await switchOf(page, "Something needs you").click();
 
     await expect.poll(() => unsubscribing).toBe(true);
     await expect(busySwitches(page)).toHaveCount(3);
     await expectSwitches(page, true, false, true);
-    await expect(failureLine(page)).toHaveCount(0);
+    await expect(note(page)).toHaveCount(0);
 
     letUnsubscribe();
 
-    await expect(failureLine(page)).toHaveText(
-      FAILURE + "there are too many devices.",
+    await expect(note(page)).toHaveText(
+      PRESS_FAILURE + "there are too many devices.",
     );
-    await expect(warnings(page)).not.toContainText(FAILURE);
+    await expect(failureLine(page)).toHaveCount(0);
+    await expect(warnings(page)).not.toContainText(
+      "there are too many devices",
+    );
     /* The reports are on where nothing is stored for them, and the browser now allows it. */
     await expectSwitches(page, false, false, true);
     await expect(busySwitches(page)).toHaveCount(0);
