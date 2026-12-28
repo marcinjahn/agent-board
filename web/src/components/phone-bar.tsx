@@ -7,10 +7,12 @@ import type { ComponentChildren } from "preact";
 
 import * as Marks from "../marks.ts";
 import { barStands } from "../frame.ts";
+import { stateWords } from "../rules/session-state.ts";
 import type { ShownState } from "../rules/session-state.ts";
 import {
   currentSession,
   displayedTitle,
+  isEnded,
   otherSessionsWaiting,
   sessionShown,
 } from "../sessions.ts";
@@ -41,12 +43,14 @@ export function readBarTitle(): BarTitle | null {
   const session =
     BoardStore.phase.value === "ready" ? currentSession() : undefined;
   if (!session) return null;
-  const shown = session.unreadable ? null : sessionShown(session);
+  /* Of a board that cannot be read only the end of its session is known. */
+  const shown =
+    session.unreadable && !isEnded(session) ? null : sessionShown(session);
   /* That the session is ending is said over what its terminal says meanwhile. */
   const note = shown?.state === "ending" ? "" : terminalNote(session);
   return {
     name: displayedTitle(session),
-    label: note ? "" : (shown?.label ?? ""),
+    label: note || !shown ? "" : stateWords(shown),
     note,
     /* The shape "count" is a count itself, which the bar does not have. */
     mark:

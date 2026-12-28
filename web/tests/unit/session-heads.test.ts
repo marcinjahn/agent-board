@@ -46,13 +46,30 @@ async function loaded(arrangement: Arrangement) {
   Board.starting.value = [starting];
   Layout.arrangement.value = arrangement;
   Selection.sid.value = "a";
-  return { Layout };
+  return { Board, Layout };
 }
 
 test("the bar says that the session is ending", async () => {
   await loaded("phone");
   const { readBarTitle } = await import("../../src/components/phone-bar.tsx");
   assert.strictEqual(readBarTitle()?.label, "Ending…");
+});
+
+test("the bar names the state of a session that is idle or over", async () => {
+  const { Board } = await loaded("phone");
+  const { readBarTitle } = await import("../../src/components/phone-bar.tsx");
+  Board.sessions.value = [{ ...ending, ending: undefined }];
+  assert.strictEqual(readBarTitle()?.label, "Idle");
+  Board.sessions.value = [
+    {
+      id: "a",
+      displayedTitle: "a",
+      live: false,
+      unreadable: "The server could not read it.",
+      items: [],
+    },
+  ];
+  assert.strictEqual(readBarTitle()?.label, "Ended");
 });
 
 test("the header says that the session is ending in each of its forms", async () => {

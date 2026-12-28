@@ -231,4 +231,9 @@ function shown(session: unknown, facts: StateFacts): ShownState {
   };
 }
 
-export { shown };
+/* The state in words where nothing else says it: a state without a label has those of the header. */
+function stateWords(state: Pick<ShownState, "label" | "headerText">): string {
+  return state.label || state.headerText;
+}
+
+export { shown, stateWords };

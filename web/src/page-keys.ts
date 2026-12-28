@@ -18,7 +18,7 @@ import { scrollPaneByKey } from "./pane-scroll.ts";
 import { endChord } from "./rules/page-layout.ts";
 import { placeOfKey } from "./rules/places.ts";
 import { placeFacts } from "./session-places.ts";
-import { hasBesideTerminal, listInSight, tabbedSessions } from "./sessions.ts";
+import { hasBesideTerminal, listInSight, sessionRows } from "./sessions.ts";
 import * as AddressStore from "./stores/addresses.ts";
 import * as BoardStore from "./stores/board.ts";
 import * as LayoutStore from "./stores/layout.ts";
@@ -116,7 +116,7 @@ function take(event: KeyboardEvent, act: () => void): void {
 
 /* Goes round at either end of the list. */
 function stepSession(delta: 1 | -1): void {
-  const ids = tabbedSessions().map((session) => session.id);
+  const ids = sessionRows().map(({ session }) => session.id);
   if (ids.length < 2) return;
   const at =
     SelectionStore.sid.value === null

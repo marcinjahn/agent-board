@@ -3,54 +3,46 @@
 import { Component, createRef } from "preact";
 import { useLayoutEffect } from "preact/hooks";
 
-import { countWords, toReadAfter } from "../marks.ts";
 import { barStands } from "../frame.ts";
+import { SEPARATOR } from "../marks.ts";
 import { openFromList, toggleEnded } from "../open-session.ts";
 import { pagePane } from "../page.tsx";
 import * as PageLayout from "../rules/page-layout.ts";
 import type { Arrangement } from "../rules/page-layout.ts";
-import type { ShownState } from "../rules/session-state.ts";
+import { SESSION_GROUPS } from "../rules/session-groups.ts";
+import type { SessionRow } from "../rules/session-groups.ts";
+import type { WaitingCount } from "../rules/session-state.ts";
 import { ago } from "../rules/time-ago.ts";
 import {
   displayedTitle,
   endedSessions,
-  isEnded,
   listInSight,
+  sessionRows,
   sessionShown,
   tabbedSessions,
   tabsWanted,
 } from "../sessions.ts";
-import type { ListedSession } from "../sessions.ts";
+import type { RowOfSession } from "../sessions.ts";
 import * as DrawingStore from "../stores/drawing.ts";
 import * as LayoutStore from "../stores/layout.ts";
 import * as SelectionStore from "../stores/selection.ts";
-import { Icon, NeedsBand, StateMark, TroubleSign } from "./marks.tsx";
+import { ListGroup, ListRow } from "./grouped-list.tsx";
+import { Count } from "./marks.tsx";
 
 /* What the row of a session or of a starting session shows. */
-type Tab = Pick<
-  ShownState,
-  | "state"
-  | "shape"
-  | "tone"
-  | "label"
-  | "count"
-  | "toRead"
-  | "trouble"
-  | "since"
-> & {
-  id: string;
-  title: string;
-  /** The row says the state in words too. */
-  worded: boolean;
-  waiting: boolean;
-  current: boolean;
-  starting: boolean;
-  ended: boolean;
-};
+type Tab = SessionRow &
+  WaitingCount & {
+    id: string;
+    title: string;
+    current: boolean;
+    /** The row leads to a page of its own. */
+    leadsOn: boolean;
+  };
 
 export type SessionsSnapshot = {
   hidden: boolean;
   tabs: Tab[];
+  /** How many have ended, with a row or without. */
   ended: number;
   showEnded: boolean;
   /** See tabStates(). */
@@ -72,34 +64,26 @@ export function tabStates(): string {
     .join(" ");
 }
 
-function tabOf(session: ListedSession, arrangement: Arrangement): Tab {
-  const shown = sessionShown(session);
-  /* The list that is a page says the state in words too; the one at the side has its mark alone. */
-  const worded = arrangement === "phone" && shown.label !== "";
+function tabOf(row: RowOfSession, arrangement: Arrangement): Tab {
+  const { session, ...shown } = row;
   return {
+    ...shown,
     id: session.id,
     title: displayedTitle(session),
-    state: shown.state,
-    shape: shown.shape,
-    tone: shown.tone,
-    label: shown.label,
-    worded,
-    since: worded ? shown.since : "",
-    count: shown.count,
-    toRead: shown.toRead,
-    trouble: shown.trouble,
-    waiting: shown.state === "waiting",
     current: session.id === SelectionStore.sid.value,
-    starting: !!session.starting,
-    ended: isEnded(session),
+    leadsOn: arrangement === "phone",
   };
 }
 
 export function readSessions(arrangement: Arrangement): SessionsSnapshot {
+  const tabs = sessionRows().map((row) => tabOf(row, arrangement));
+  const endedOnScreen = tabs.filter(
+    (tab) => tab.current && tab.group === "ended",
+  );
   return {
     hidden: !tabsWanted() || (arrangement === "phone" && !listInSight()),
-    tabs: tabbedSessions().map((session) => tabOf(session, arrangement)),
-    ended: endedSessions().length,
+    tabs,
+    ended: endedSessions().length + endedOnScreen.length,
     showEnded: SelectionStore.showEnded.value,
     states: tabStates(),
   };
@@ -143,15 +127,50 @@ export function SessionsList({
       onScroll={onScroll}
     >
       <div ref={list} class="tab-list" id="tab-list">
-        {sessions?.tabs.map((tab) => (
-          <Row key={tab.id} tab={tab} timeLabels={timeLabels} />
-        ))}
-        {sessions && sessions.ended > 0 && (
-          <EndedToggle ended={sessions.ended} shown={sessions.showEnded} />
-        )}
+        {sessions && <Groups sessions={sessions} timeLabels={timeLabels} />}
       </div>
       <MoreBelowLine {...moreBelow} />
     </nav>
+  );
+}
+
+function Groups({
+  sessions,
+  timeLabels,
+}: {
+  sessions: SessionsSnapshot;
+  timeLabels: number;
+}) {
+  return (
+    <>
+      {SESSION_GROUPS.map(({ name, label }) => {
+        const tabs = sessions.tabs.filter((tab) => tab.group === name);
+        const number = name === "ended" ? sessions.ended : tabs.length;
+        if (number === 0) return null;
+        return (
+          <ListGroup
+            key={name}
+            id={"sessions-" + name}
+            label={label}
+            number={number}
+            fold={
+              name === "ended"
+                ? {
+                    id: "ended-toggle",
+                    open: sessions.showEnded,
+                    tip: "Sessions whose Claude Code has ended",
+                    onToggle: toggleEnded,
+                  }
+                : undefined
+            }
+          >
+            {tabs.map((tab) => (
+              <Row key={tab.id} tab={tab} timeLabels={timeLabels} />
+            ))}
+          </ListGroup>
+        );
+      })}
+    </>
   );
 }
 
@@ -172,71 +191,37 @@ class Row extends Component<RowProps> {
   }
 
   override render({ tab }: RowProps) {
-    const words = countWords(tab);
+    const waiting = tab.group === "waiting";
     return (
-      <button
-        type="button"
+      <ListRow
         id={rowId(tab.id)}
-        class={
-          "tab" +
-          (tab.starting ? " starting" : "") +
-          (tab.ended ? " ended" : "")
-        }
+        class="tab"
+        mark={tab.mark}
         title={tab.title}
+        tip={tab.title}
+        strong={waiting}
+        faint={tab.group === "ended"}
+        line={tab.words}
+        lineEnd={<AgeAfter time={tab.time} />}
+        count={tab.count > 0 && <Count counted={tab} />}
+        chevron={tab.leadsOn}
         aria-current={tab.current ? "true" : undefined}
-        data-waiting={tab.waiting ? "" : undefined}
+        data-waiting={waiting ? "" : undefined}
         onClick={() => openFromList(tab.id)}
-      >
-        <span class="tab-lead">
-          {!tab.waiting && <StateMark shown={tab} worded={tab.worded} />}
-        </span>
-        <span class="tab-title">{tab.title}</span>
-        {tab.worded && !tab.waiting && (
-          <span class="tab-state">
-            {tab.label}
-            <SinceBeside since={tab.since} />
-          </span>
-        )}
-        <span class="tab-end">
-          {tab.trouble && <TroubleSign trouble={tab.trouble} />}
-        </span>
-        {(tab.waiting || tab.count > 0) && (
-          <NeedsBand counted={tab}>
-            {words.lead}
-            {tab.waiting && <SinceBeside since={tab.since} />}
-            {toReadAfter(words.toRead)}
-          </NeedsBand>
-        )}
-      </button>
+      />
     );
   }
 }
 
-/* How long the state named before it has lasted, where that is known. */
-function SinceBeside({ since }: { since: string }) {
-  const time = ago(since);
-  if (time === "") return null;
+/* How long ago `time` was, as it follows other words; nothing where it is not known. */
+function AgeAfter({ time }: { time: string }) {
+  const words = ago(time);
+  if (words === "") return null;
   return (
     <>
-      {" · "}
-      <span data-ts={since}>{time}</span>
+      {SEPARATOR}
+      <span data-ts={time}>{words}</span>
     </>
-  );
-}
-
-function EndedToggle({ ended, shown }: { ended: number; shown: boolean }) {
-  return (
-    <button
-      class="tab more"
-      type="button"
-      id="ended-toggle"
-      title="Sessions whose Claude Code has ended"
-      aria-expanded={shown ? "true" : "false"}
-      onClick={toggleEnded}
-    >
-      <span>{shown ? "Hide ended" : ended + " ended"}</span>
-      <Icon name="fold" />
-    </button>
   );
 }
 
@@ -297,7 +282,7 @@ export function showRowsBelow(
     nav.style.removeProperty("--more-reserve");
     return;
   }
-  const rows = [...list.querySelectorAll(".tab:not(.more)")].map((row) => {
+  const rows = [...list.querySelectorAll(".tab")].map((row) => {
     const { top, bottom } = row.getBoundingClientRect();
     return { top, bottom, waiting: row.hasAttribute("data-waiting") };
   });

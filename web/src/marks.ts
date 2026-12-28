@@ -32,7 +32,8 @@ export function markAttributes(
 
 const NEEDS_YOU = "Needs you";
 const TO_READ = "To read";
-const SEPARATOR = " · ";
+/* Between the parts of a line of words. */
+export const SEPARATOR = " · ";
 
 /* What a count is drawn from; the state is left out where the count is not of a whole session. */
 export type Counted = WaitingCount &
@@ -74,11 +75,21 @@ function countTitle(counted: Counted): string {
   return lead + toReadAfter(toRead);
 }
 
-function countLabel({ count, toRead }: Counted): string {
-  const needing = count - toRead + " need you";
-  if (toRead === 0) return needing;
-  if (toRead === count) return toReadWords(toRead);
-  return count + " in all: " + needing + ", " + toReadWords(toRead);
+/* How much needs the user and how much is to read, each only where there is any; "" for none. */
+export function waitingWords({ count, toRead }: WaitingCount): string {
+  const needing = count - toRead;
+  return [
+    needing > 0 ? needing + (needing === 1 ? " needs you" : " need you") : "",
+    toReadWords(toRead),
+  ]
+    .filter((words) => words !== "")
+    .join(", ");
+}
+
+function countLabel(counted: Counted): string {
+  const { count, toRead } = counted;
+  const mixed = toRead > 0 && toRead < count;
+  return (mixed ? count + " in all: " : "") + waitingWords(counted);
 }
 
 /* The count of what waits for the user. `alone` says that no words beside it say the state, so its

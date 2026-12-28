@@ -37,9 +37,14 @@
     --text-bar: 17px;
     --text-section: 18px;
     --text-group: 13px;
+    --text-row: 15px;
+    --text-line: 13px;
+    --text-note: 14px;
     --leading: 22px;
     --leading-small: 18px;
     --leading-title: 28px;
+    --leading-row: 20px;
+    --leading-line: 18px;
     --terminal-font: var(--font-mono), "Symbols Nerd Font Mono", "Symbols Nerd Font 2 Mono";
     --term-size: 13px;
     --term-leading: 18px;
@@ -51,6 +56,9 @@
     --band: 28px;
     --row: 50px;
     --row-plain: 38px;
+    --row-padding: 7px;
+    --square: 28px;
+    --square-drawing: 18px;
     --control: 34px;
     --control-small: 28px;
     --choice: 28px;
@@ -330,8 +338,15 @@
     :root {
       --text-field: 16px;
       --text-section: 19px;
+      --text-row: 16px;
+      --text-line: 14px;
+      --leading-row: 21px;
+      --leading-line: 19px;
       --row: 60px;
       --row-plain: 48px;
+      --row-padding: 10px;
+      --square: 32px;
+      --square-drawing: 20px;
       --control: 44px;
       --control-small: 44px;
       --choice: 44px;

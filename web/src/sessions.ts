@@ -12,6 +12,8 @@ import {
 } from "./rules/notification-rules.ts";
 import { changed } from "./rules/pending-change.ts";
 import * as SessionFollow from "./rules/session-follow.ts";
+import { SESSION_GROUPS, sessionRow } from "./rules/session-groups.ts";
+import type { SessionRow } from "./rules/session-groups.ts";
 import * as SessionState from "./rules/session-state.ts";
 import * as BoardStore from "./stores/board.ts";
 import * as EndingStore from "./stores/ending.ts";
@@ -85,9 +87,33 @@ export function visibleSessions(): ListedSession[] {
   );
 }
 
-/* Every session with a row, in the order of the rows. */
+/* Every session with a row, in the order the rows have within a group. */
 export function tabbedSessions(): ListedSession[] {
   return visibleSessions().concat(startingSessions());
+}
+
+export type RowOfSession = SessionRow &
+  SessionState.WaitingCount & { session: ListedSession };
+
+/* The rows of the sessions list from top to bottom, group by group. */
+export function sessionRows(): RowOfSession[] {
+  const rows = tabbedSessions().map((session) => {
+    const shown = sessionShown(session);
+    return {
+      session,
+      count: shown.count,
+      toRead: shown.toRead,
+      ...sessionRow({
+        ...shown,
+        unreadable: !!session.unreadable,
+        updatedAt:
+          typeof session.updatedAt === "string" ? session.updatedAt : "",
+      }),
+    };
+  });
+  return SESSION_GROUPS.flatMap(({ name }) =>
+    rows.filter((row) => row.group === name),
+  );
 }
 
 /* The list at the side is there also for one session. */

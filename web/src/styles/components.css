@@ -1,119 +1,246 @@
 @layer components {
-  /* The sessions are rows as wide as what holds them, at the side and as a page. Each part of
-     a row has a column of its own, so that a missing one shifts none. */
-  .tab-list {
-    gap: 2px;
-    padding: var(--space-1) var(--space-2) var(--space-2);
+  /* A grouped list: under each label the rows of the group lie on one surface, with a line between
+     two that begins where their text does. */
+  .grouped-head {
+    display: flex;
+    align-items: flex-end;
   }
 
-  /* A row lies flat on the ground; the one of the session on screen is lifted off it. */
-  .tab {
-    flex: none;
-    display: grid;
-    grid-template-columns: auto minmax(8ch, 1fr) auto;
-    align-items: start;
-    width: 100%;
-    min-height: var(--row);
-    padding: var(--space-2);
+  .grouped-label {
+    flex: 1 1 auto;
+    display: flex;
+    align-items: center;
+    gap: var(--space-1);
+    box-sizing: border-box;
+    min-width: 0;
+    padding: var(--space-5) 28px 6px;
     border: 0;
-    border-radius: var(--r-s);
     background: transparent;
-    color: var(--ink-2);
-    line-height: var(--leading);
+    color: var(--ink-3);
+    font-size: var(--text-group);
+    font-weight: 600;
+    line-height: var(--leading-small);
+    text-align: start;
+  }
+
+  button.grouped-label {
     cursor: pointer;
   }
 
   @media (hover: hover) {
-    .tab:hover {
-      background: var(--page-hover);
+    button.grouped-label:hover {
       color: var(--ink);
     }
   }
 
-  .tab:active {
-    background: var(--bg-selected);
+  button.grouped-label:focus-visible {
+    outline-offset: -2px;
   }
 
-  /* Rows with and without a mark start their titles at one line, which is also where the words of
-     the band start. */
-  .tab-lead {
-    grid-column: 1;
+  button.grouped-label[aria-expanded="true"] > .icon {
+    transform: rotate(90deg);
+  }
+
+  .grouped-number {
+    color: var(--ink-2);
+  }
+
+  .grouped-head-end {
+    flex: none;
+    padding: 0 28px 6px 0;
+  }
+
+  .grouped-rows {
+    margin: 0 var(--space-3);
+    padding: 0;
+    overflow: clip;
+    border-radius: var(--r);
+    background: var(--bg);
+    box-shadow: var(--shadow-1);
+    list-style: none;
+  }
+
+  .grouped-item {
+    --grouped-start: 14px;
+    position: relative;
+  }
+
+  .grouped-item.after-mark {
+    --grouped-start: calc(14px + 10px + var(--space-3));
+  }
+
+  .grouped-item.after-square {
+    --grouped-start: calc(14px + var(--square) + var(--space-3));
+  }
+
+  .grouped-item + .grouped-item::before {
+    content: "";
+    position: absolute;
+    inset: 0 0 auto var(--grouped-start);
+    height: 1px;
+    background: var(--line);
+    pointer-events: none;
+  }
+
+  /* The line would cut the ring of the focus. */
+  .grouped-item:has(> :focus-visible)::before {
+    visibility: hidden;
+  }
+
+  .grouped-row {
     display: flex;
     align-items: center;
-    justify-content: center;
-    min-width: var(--band);
-    min-height: var(--leading);
-    margin-inline-end: var(--space-2);
+    gap: var(--space-3);
+    box-sizing: border-box;
+    width: 100%;
+    min-height: var(--row);
+    padding: var(--row-padding) var(--space-3) var(--row-padding) 14px;
+    border: 0;
+    background: transparent;
+    color: var(--ink);
+    text-align: start;
+  }
+
+  .grouped-row.plain {
+    min-height: var(--row-plain);
+  }
+
+  button.grouped-row {
+    cursor: pointer;
+  }
+
+  @media (hover: hover) {
+    button.grouped-row:hover {
+      background: var(--bg-hover);
+    }
+  }
+
+  button.grouped-row[aria-current="true"] {
+    background: var(--tint-accent);
+  }
+
+  button.grouped-row:focus-visible {
+    outline-offset: -2px;
+  }
+
+  .grouped-row > .icon {
+    color: var(--ink-3);
+  }
+
+  .grouped-text {
+    flex: 1 1 auto;
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
   }
 
   /* A title takes two lines at most. */
-  .tab-title {
-    grid-column: 2;
+  .grouped-title {
     display: -webkit-box;
     overflow: hidden;
     overflow-wrap: anywhere;
-    text-align: start;
+    font-size: var(--text-row);
+    font-weight: 400;
+    line-height: var(--leading-row);
     -webkit-box-orient: vertical;
     -webkit-line-clamp: 2;
     line-clamp: 2;
   }
 
-  .tab-state {
-    grid-column: 2;
-    grid-row: 2;
-    overflow-wrap: anywhere;
+  .grouped-row.strong .grouped-title {
+    font-weight: 600;
+  }
+
+  .grouped-row.faint .grouped-title {
     color: var(--ink-2);
-    font-size: var(--text-small);
-    font-weight: 400;
-    line-height: var(--leading-small);
-    text-align: start;
   }
 
-  /* Beside the title, though it follows the state where a row has one. */
-  .tab-end {
-    grid-column: 3;
-    grid-row: 1;
+  .grouped-line {
+    display: flex;
+    min-width: 0;
+    color: var(--ink-2);
+    font-size: var(--text-line);
+    line-height: var(--leading-line);
+  }
+
+  .grouped-line-words {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .grouped-line-end {
+    flex: none;
+    white-space: pre;
+  }
+
+  .grouped-mark {
+    flex: none;
     display: flex;
     align-items: center;
-    gap: var(--space-1);
-    min-height: var(--leading);
-    margin-inline-start: var(--space-2);
+    justify-content: center;
+    width: 10px;
+    height: 10px;
   }
 
-  .tab-end:empty {
-    display: none;
+  .grouped-mark > .icon {
+    stroke-width: 2;
   }
 
-  /* A line of its own below the title and the state, as wide as the row. */
-  .tab > .needs-band {
-    grid-column: 1 / -1;
-    grid-row: 3;
-    margin-top: var(--space-1);
+  .grouped-mark.needs {
+    color: var(--needs);
   }
 
-  .tab[aria-current="true"] {
-    background: var(--bg);
-    color: var(--ink);
-    box-shadow:
-      var(--shadow-1),
-      inset 3px 0 0 var(--accent);
-    font-weight: 600;
+  .grouped-mark.accent {
+    color: var(--accent);
   }
 
-  .tab:focus-visible {
-    outline-offset: -2px;
+  .grouped-mark.good {
+    color: var(--mark-good);
   }
 
-  .tab.more {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
+  .grouped-mark.idle {
+    color: var(--mark-idle);
+  }
+
+  .grouped-mark.faint {
+    color: var(--line-strong);
+  }
+
+  .grouped-mark.on-square {
+    width: var(--square);
+    height: var(--square);
+    border-radius: var(--r-s);
+    background: var(--fill);
+    color: var(--ink-2);
+  }
+
+  .grouped-mark.on-square > .icon {
+    width: var(--square-drawing);
+    height: var(--square-drawing);
+    stroke-width: 1.5;
+  }
+
+  .grouped-mark.needs.on-square {
+    background: var(--needs);
+    color: var(--needs-ink);
+  }
+
+  .grouped-age {
+    flex: none;
+    color: var(--ink-3);
     font-size: var(--text-small);
-    font-weight: 600;
   }
 
-  .tab.more[aria-expanded="true"] > .icon {
-    transform: rotate(90deg);
+  .grouped-figure {
+    flex: none;
+    color: var(--ink-3);
+    font-size: var(--text-micro);
+  }
+
+  .tab-list {
+    padding-bottom: var(--space-3);
   }
 
   .tabs-more {
@@ -2024,6 +2151,13 @@
     font-size: var(--text-small);
   }
 
+  /* A warning about the board itself lies quietly below the sessions: an outline, no fill. */
+  .board-warnings > .note {
+    background: var(--bg);
+    box-shadow: inset 0 0 0 1px var(--line-strong);
+    font-size: var(--text-note);
+  }
+
   .open-on-phone,
   .phone-panel {
     display: none;
@@ -3299,8 +3433,12 @@
 
   /* What has no box keeps off the edges. */
   @media (max-width: 700px) {
-    .wrap[data-arrangement="phone"] :is(.head, .blank, #control-hint) {
+    .wrap[data-arrangement="phone"] :is(.head, #control-hint) {
       padding-inline: var(--space-3);
+    }
+
+    .wrap[data-arrangement="phone"] .blank {
+      margin: var(--space-3);
     }
 
     .wrap[data-arrangement="phone"] .group-head,

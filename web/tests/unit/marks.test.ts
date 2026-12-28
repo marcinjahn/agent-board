@@ -65,13 +65,13 @@ const COUNTS: {
     counted: { ...WORKING_STATE, count: 3, toRead: 2 },
     words: { lead: "Needs you", toRead: "2 to read" },
     title: "Needs you · 2 to read",
-    label: "3 in all: 1 need you, 2 to read",
+    label: "3 in all: 1 needs you, 2 to read",
   },
   {
     counted: { ...WAITING_STATE, count: 3, toRead: 2 },
     words: { lead: "Waiting for you", toRead: "2 to read" },
     title: "Waiting for you · 2 to read",
-    label: "3 in all: 1 need you, 2 to read",
+    label: "3 in all: 1 needs you, 2 to read",
   },
 ];
 
@@ -97,8 +97,8 @@ test("a count that stands alone names the state in front only while the session 
     "2 need you",
     "Waiting for you, 2 need you",
     "2 to read",
-    "3 in all: 1 need you, 2 to read",
-    "Waiting for you, 3 in all: 1 need you, 2 to read",
+    "3 in all: 1 needs you, 2 to read",
+    "Waiting for you, 3 in all: 1 needs you, 2 to read",
   ]);
 });
 

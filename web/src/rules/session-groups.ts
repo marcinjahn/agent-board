@@ -1,0 +1,97 @@
+/* The rule of how a session stands in the sessions list: in which group, with which mark, and what
+   its second line says. */
+
+import type { DrawingName } from "../drawings.ts";
+import { SEPARATOR, waitingWords } from "../marks.ts";
+import { stateWords } from "./session-state.ts";
+import type { ShownState, StateName } from "./session-state.ts";
+
+export type SessionGroup = "waiting" | "running" | "ended";
+
+export type RowMark = {
+  drawing: DrawingName;
+  tone: "needs" | "accent" | "good" | "idle" | "faint";
+};
+
+export type SessionRow = {
+  group: SessionGroup;
+  mark: RowMark;
+  /** The second line, without its time. */
+  words: string;
+  /** The time whose age ends the second line, or empty. */
+  time: string;
+};
+
+/* What decides over a row: the state as SessionState.shown() gives it, whether the session's board
+   could not be read, and when the session was last updated. */
+export type RowFacts = Pick<
+  ShownState,
+  "state" | "label" | "headerText" | "count" | "toRead" | "trouble" | "since"
+> & { unreadable: boolean; updatedAt: string };
+
+/* The groups in the order of the list. */
+export const SESSION_GROUPS: readonly { name: SessionGroup; label: string }[] =
+  [
+    { name: "waiting", label: "Waiting for you" },
+    { name: "running", label: "Running" },
+    { name: "ended", label: "Ended" },
+  ];
+
+const WAITING: readonly StateName[] = ["waiting", "blocked", "error"];
+
+/* The states that the words of a count leave to be said: the others mean that the session waits for
+   what the count counts, or are said by the group. */
+const SAID_BESIDE_COUNT: readonly StateName[] = [
+  "blocked",
+  "error",
+  "working",
+  "quiet",
+  "starting",
+  "ending",
+  "finished",
+];
+
+/* The states that go on since the session was last heard of. */
+const DATED_BY_UPDATE: readonly StateName[] = [
+  "none",
+  "finished",
+  "your_turn",
+  "ended",
+];
+
+function groupOf(facts: RowFacts): SessionGroup {
+  if (facts.state === "ended") return "ended";
+  return facts.unreadable || facts.count > 0 || WAITING.includes(facts.state)
+    ? "waiting"
+    : "running";
+}
+
+function markOf(group: SessionGroup, state: StateName): RowMark {
+  if (group === "waiting") return { drawing: "block", tone: "needs" };
+  if (group === "ended") return { drawing: "small-ring", tone: "faint" };
+  if (state === "finished") return { drawing: "check", tone: "good" };
+  if (state === "your_turn" || state === "none")
+    return { drawing: "small-ring", tone: "idle" };
+  return { drawing: "disc", tone: "accent" };
+}
+
+function wordsOf(facts: RowFacts): string {
+  if (facts.trouble) return facts.trouble.text;
+  const waiting = waitingWords(facts);
+  if (!waiting) return stateWords(facts);
+  return SAID_BESIDE_COUNT.includes(facts.state)
+    ? waiting + SEPARATOR + stateWords(facts)
+    : waiting;
+}
+
+export function sessionRow(facts: RowFacts): SessionRow {
+  const group = groupOf(facts);
+  return {
+    group,
+    mark: markOf(group, facts.state),
+    words: wordsOf(facts),
+    time:
+      facts.since ||
+      (DATED_BY_UPDATE.includes(facts.state) ? facts.updatedAt : ""),
+  };
+}

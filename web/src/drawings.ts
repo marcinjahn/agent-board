@@ -19,6 +19,14 @@ const DRAWINGS = {
   check: ["M2.5 8.5l3.5 3.5 7.5-8"],
   cross: ["M3.5 3.5l9 9M12.5 3.5l-9 9"],
   chevron: ["M5 2.5L11 8l-6 5.5"],
+  /* As wide as the disc, for the marks at the start of a row. */
+  block: [
+    [
+      "M5 3h6a2 2 0 0 1 2 2v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2z",
+      "solid",
+    ],
+  ],
+  "small-ring": ["M4 8a4 4 0 1 0 8 0a4 4 0 1 0-8 0z"],
   /* The trouble signs, by their tone. */
   "trouble-bad": [
     ["M8 1.5l7 12.5H1z", "solid"],
