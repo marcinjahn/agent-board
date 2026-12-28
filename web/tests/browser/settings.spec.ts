@@ -105,9 +105,14 @@ test("at the desk the settings open over the page, which takes no key meanwhile"
   await expect(sheet.locator("#key-list")).toBeVisible();
   await expect(column.locator("#notify, #reach, #key-list")).toHaveCount(0);
   await expect(column.getByText(ADDRESS.address)).toHaveCount(0);
+  const closeButton = sheet.getByRole("button", { name: "Close", exact: true });
+  await expect(closeButton).toBeVisible();
+  await expect(
+    sheet.getByRole("button", { name: "Sessions", exact: true }),
+  ).toBeHidden();
 
   const closings = [
-    () => sheet.getByRole("button", { name: "Close", exact: true }).click(),
+    () => closeButton.click(),
     () => page.keyboard.press("Escape"),
     /* The dimmed page, well beside the panel. */
     () => page.mouse.click(20, 20),
@@ -203,6 +208,12 @@ test("on a phone the settings fill the screen, and one Escape closes one thing",
     width: 375,
     height: 667,
   });
+  await expect(
+    sheet.getByRole("button", { name: "Sessions", exact: true }),
+  ).toBeVisible();
+  await expect(
+    sheet.getByRole("button", { name: "Close", exact: true }),
+  ).toBeHidden();
 
   await page.keyboard.press("Escape");
 

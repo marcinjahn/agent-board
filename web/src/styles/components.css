@@ -1434,6 +1434,23 @@
     outline-offset: 2px;
   }
 
+  /* Which of a sheet's two ways out is in sight. These stand here, since `.btn` would override them
+     in the layout. */
+  .sheet-back {
+    display: none;
+  }
+
+  @media (max-width: 700px) {
+    /* A sheet that takes the whole screen is a page above another one, so a way back leaves it. */
+    .sheet.fills-narrow .sheet-back {
+      display: inline-flex;
+    }
+
+    .sheet.fills-narrow .sheet-back ~ .sheet-close {
+      display: none;
+    }
+  }
+
   .idc {
     display: inline-flex;
     align-items: center;
