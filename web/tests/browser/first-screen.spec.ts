@@ -113,8 +113,9 @@ test("a session that works and waits says both, with its decision on the first s
   }
   const listed = page.locator(`[id="tab-${sid}"]`);
   await expect(listed.locator(".grouped-mark")).toHaveClass(/\bneeds\b/);
-  await expect(listed.locator(".grouped-line-words")).toHaveText(
-    "1 needs you · Claude is working",
+  await expect(listed.locator(".grouped-line-words")).toHaveText("1 needs you");
+  await expect(listed.locator(".grouped-line-rest")).toHaveText(
+    "· Claude is working",
   );
   await expect(listed.locator(".count")).toHaveText("1");
 });

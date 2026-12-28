@@ -202,6 +202,7 @@ class Row extends Component<RowProps> {
         strong={waiting}
         faint={tab.group === "ended"}
         line={tab.words}
+        lineRest={tab.stateAfter && SEPARATOR + tab.stateAfter}
         lineEnd={<AgeAfter time={tab.time} />}
         count={tab.count > 0 && <Count counted={tab} />}
         chevron={tab.leadsOn}

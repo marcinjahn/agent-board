@@ -56,6 +56,7 @@ const STATES: Record<
       group: "waiting",
       mark: SQUARE,
       words: "2 need you",
+      stateAfter: "",
       time: SINCE,
     },
   },
@@ -65,6 +66,7 @@ const STATES: Record<
       group: "waiting",
       mark: SQUARE,
       words: "Blocked in the terminal",
+      stateAfter: "",
       time: SINCE,
     },
   },
@@ -74,6 +76,7 @@ const STATES: Record<
       group: "waiting",
       mark: SQUARE,
       words: "Stopped on an error",
+      stateAfter: "",
       time: SINCE,
     },
   },
@@ -83,6 +86,7 @@ const STATES: Record<
       group: "running",
       mark: DOT,
       words: "Claude is working",
+      stateAfter: "",
       time: SINCE,
     },
   },
@@ -92,32 +96,69 @@ const STATES: Record<
       group: "running",
       mark: DOT,
       words: "Working, no word for 30 min",
+      stateAfter: "",
       time: SINCE,
     },
   },
   starting: {
     given: [{ starting: true }],
-    row: { group: "running", mark: DOT, words: "Starting", time: "" },
+    row: {
+      group: "running",
+      mark: DOT,
+      words: "Starting",
+      stateAfter: "",
+      time: "",
+    },
   },
   ending: {
     given: [derived("working"), { ending: "ending" }],
-    row: { group: "running", mark: DOT, words: "Ending…", time: "" },
+    row: {
+      group: "running",
+      mark: DOT,
+      words: "Ending…",
+      stateAfter: "",
+      time: "",
+    },
   },
   finished: {
     given: [derived("your_turn", { finishedAt: UPDATED })],
-    row: { group: "running", mark: CHECK, words: "Finished", time: SINCE },
+    row: {
+      group: "running",
+      mark: CHECK,
+      words: "Finished",
+      stateAfter: "",
+      time: SINCE,
+    },
   },
   your_turn: {
     given: [derived("your_turn")],
-    row: { group: "running", mark: RING, words: "Your turn", time: SINCE },
+    row: {
+      group: "running",
+      mark: RING,
+      words: "Your turn",
+      stateAfter: "",
+      time: SINCE,
+    },
   },
   none: {
     given: [{}],
-    row: { group: "running", mark: RING, words: "Idle", time: UPDATED },
+    row: {
+      group: "running",
+      mark: RING,
+      words: "Idle",
+      stateAfter: "",
+      time: UPDATED,
+    },
   },
   ended: {
     given: [derived("your_turn"), { ended: true }],
-    row: { group: "ended", mark: PALE_RING, words: "Ended", time: UPDATED },
+    row: {
+      group: "ended",
+      mark: PALE_RING,
+      words: "Ended",
+      stateAfter: "",
+      time: UPDATED,
+    },
   },
 };
 
@@ -135,71 +176,86 @@ test("a session whose board cannot be read waits for the user, unless it has end
     group: "waiting",
     mark: SQUARE,
     words,
+    stateAfter: "",
     time: UPDATED,
   });
   assert.deepStrictEqual(rowOf(unreadable, { ended: true }), {
     group: "ended",
     mark: PALE_RING,
     words,
+    stateAfter: "",
     time: UPDATED,
   });
 });
 
 test("another trouble is said in place of the state and leaves the group as it is", () => {
-  const { group, words } = rowOf(derived("working"), { ending: "failed" });
-  assert.deepStrictEqual([group, words], ["running", "Could not be ended"]);
+  const { group, words, stateAfter } = rowOf(derived("working"), {
+    ending: "failed",
+  });
+  assert.deepStrictEqual(
+    [group, words, stateAfter],
+    ["running", "Could not be ended", ""],
+  );
 });
 
-test.each<[string, Fields, Partial<StateFacts>, string]>([
+test.each<[string, Fields, Partial<StateFacts>, string, string]>([
   [
     "a working one",
     derived("working"),
     { needsYou: 4, count: 6, toRead: 2 },
-    "4 need you, 2 to read · Claude is working",
+    "4 need you, 2 to read",
+    "Claude is working",
   ],
   [
     "one that waits for the answer",
     derived("your_turn"),
     { needsYou: 1, count: 1 },
     "1 needs you",
+    "",
   ],
   [
     "a working one with an open dialog alone",
     derived("working"),
     { needsYou: 0, count: 1, toRead: 0 },
-    "1 needs you · Claude is working",
+    "1 needs you",
+    "Claude is working",
   ],
 ])(
   "%s with a count waits for the user and says first what for",
-  (_, fields, facts, words) => {
+  (_, fields, facts, words, stateAfter) => {
     const row = rowOf(fields, facts);
-    assert.deepStrictEqual([row.group, row.words], ["waiting", words]);
+    assert.deepStrictEqual(
+      [row.group, row.words, row.stateAfter],
+      ["waiting", words, stateAfter],
+    );
   },
 );
 
-test.each<[string, Fields, number, SessionRow["mark"], string]>([
+test.each<[string, Fields, number, SessionRow["mark"], string, string]>([
   [
     "a working one",
     derived("working"),
     1,
     DOT,
-    "1 to read · Claude is working",
+    "1 to read",
+    "Claude is working",
   ],
   [
     "a finished one",
     derived("your_turn", { finishedAt: UPDATED }),
     1,
     CHECK,
-    "1 to read · Finished",
+    "1 to read",
+    "Finished",
   ],
-  ["an idle one", {}, 3, RING, "3 to read"],
+  ["an idle one", {}, 3, RING, "3 to read", ""],
 ])(
   "%s with reports alone does not wait for the user and says how many there are",
-  (_, fields, toRead, mark, words) => {
+  (_, fields, toRead, mark, words, stateAfter) => {
     const row = rowOf(fields, { count: toRead, toRead });
     assert.deepStrictEqual(
-      [row.group, row.mark, row.words],
-      ["running", mark, words],
+      [row.group, row.mark, row.words, row.stateAfter],
+      ["running", mark, words, stateAfter],
     );
   },
 );
@@ -216,7 +272,7 @@ test.each<[string, Fields]>([
 test("an ended session stays among the ended ones with what it still has for the user", () => {
   const row = rowOf({}, { ended: true, count: 2, toRead: 1 });
   assert.deepStrictEqual(
-    [row.group, row.words],
-    ["ended", "1 needs you, 1 to read"],
+    [row.group, row.words, row.stateAfter],
+    ["ended", "1 needs you, 1 to read", ""],
   );
 });

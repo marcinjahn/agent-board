@@ -76,9 +76,10 @@ export function ListGroup({
   );
 }
 
-/* A row that is one target. `line` is cut where it is too long and `lineEnd` after it never is.
-   `strong` is for what waits for the user and `faint` for what is over. `tip` is the tooltip; the
-   other attributes are those of the button. */
+/* A row that is one target. `line` is cut where it is too long, `lineRest` after it has only the
+   room that the others leave, and `lineEnd` is never cut. `strong` is for what waits for the user
+   and `faint` for what is over. `tip` is the tooltip; the other attributes are those of the
+   button. */
 export function ListRow({
   class: name,
   mark,
@@ -87,6 +88,7 @@ export function ListRow({
   strong,
   faint,
   line,
+  lineRest,
   lineEnd,
   age,
   figure,
@@ -101,6 +103,7 @@ export function ListRow({
   strong?: boolean;
   faint?: boolean;
   line?: ComponentChildren;
+  lineRest?: ComponentChildren;
   lineEnd?: ComponentChildren;
   age?: ComponentChildren;
   figure?: ComponentChildren;
@@ -129,7 +132,12 @@ export function ListRow({
             <Icon name={mark.drawing} />
           </span>
         )}
-        <RowText name={title} line={line} lineEnd={lineEnd} />
+        <RowText
+          name={title}
+          line={line}
+          lineRest={lineRest}
+          lineEnd={lineEnd}
+        />
         {age && <span class="grouped-age">{age}</span>}
         {figure && <span class="grouped-figure">{figure}</span>}
         {count}
@@ -239,10 +247,12 @@ export function ChoiceRow<Value extends string>({
 function RowText({
   name,
   line,
+  lineRest,
   lineEnd,
 }: {
   name: ComponentChildren;
   line?: ComponentChildren;
+  lineRest?: ComponentChildren;
   lineEnd?: ComponentChildren;
 }) {
   return (
@@ -251,6 +261,7 @@ function RowText({
       {line && (
         <span class="grouped-line">
           <span class="grouped-line-words">{line}</span>
+          {lineRest && <span class="grouped-line-rest">{lineRest}</span>}
           {lineEnd && <span class="grouped-line-end">{lineEnd}</span>}
         </span>
       )}

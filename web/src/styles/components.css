@@ -47,7 +47,7 @@
 
   .grouped-head-end {
     flex: none;
-    padding: 0 28px 6px 0;
+    padding: var(--space-5) 28px 6px 0;
   }
 
   .grouped-rows {
@@ -168,6 +168,16 @@
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
+  }
+
+  /* It grows into what the parts beside it leave, so it is cut before any of them. */
+  .grouped-line-rest {
+    flex: 1 1 0;
+    min-width: 0;
+    max-width: max-content;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: pre;
   }
 
   .grouped-line-end {
@@ -1635,7 +1645,7 @@
   }
 
   /* Of joined buttons only the outer corners are rounded, and none of what lies against an edge. */
-  :where(.btn:not(.places > .btn, .key-row > .btn, .phone-bar > .btn, .path)) {
+  :where(.btn:not(.places > .btn, .key-row > .btn, .path)) {
     border-radius: var(--r-s);
   }
 
@@ -2001,6 +2011,17 @@
     border-top: 0;
     background: var(--bg);
     box-shadow: var(--shadow-1);
+  }
+
+  /* The corners where a row and what belongs to it meet stay square. */
+  .custom-view .list.track > li:not(.group-row, .nested) {
+    border-top-left-radius: var(--r);
+    border-top-right-radius: var(--r);
+  }
+
+  .custom-view .list.track > li:not(.group-row):not(:has(+ .nested)) {
+    border-bottom-left-radius: var(--r);
+    border-bottom-right-radius: var(--r);
   }
 
   .custom-view .list.track > li:has(> .row) {
@@ -2887,7 +2908,6 @@
 
   .terminal-frame {
     border: 1px solid var(--line);
-    border-radius: var(--r);
     padding-bottom: 4px;
     background: var(--term-bg);
     overflow: hidden;

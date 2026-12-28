@@ -1935,7 +1935,8 @@ A row has its mark, the title in at most two lines (whole as a tooltip), a secon
 there is any, the [count](#the-count-of-a-session). The second line says the trouble if there is one.
 Else it says what the count holds, followed by the state where the session is blocked, stopped on an
 error, working, quiet, starting, ending or finished; without a count it says the state, "Idle" when
-there is none. Where it is known, the time follows, such as "Your turn · 5 min ago".
+there is none. Where it is known, the time follows, such as "Your turn · 5 min ago". Where the line
+is too long, the state after a count is cut first and the time never is.
 
 "Ended" is folded until you press its label; an ended session on screen keeps its row. The keys for
 the previous and the next session follow the order of the list.

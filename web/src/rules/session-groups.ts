@@ -2,7 +2,7 @@
    its second line says. */
 
 import type { DrawingName } from "../drawings.ts";
-import { SEPARATOR, waitingWords } from "../marks.ts";
+import { waitingWords } from "../marks.ts";
 import { stateWords } from "./session-state.ts";
 import type { ShownState, StateName } from "./session-state.ts";
 
@@ -16,8 +16,10 @@ export type RowMark = {
 export type SessionRow = {
   group: SessionGroup;
   mark: RowMark;
-  /** The second line, without its time. */
+  /** The second line, without its time and without `stateAfter`. */
   words: string;
+  /** The state as it follows the words of a count, or empty. */
+  stateAfter: string;
   /** The time whose age ends the second line, or empty. */
   time: string;
 };
@@ -77,13 +79,16 @@ function markOf(group: SessionGroup, state: StateName): RowMark {
   return { drawing: "disc", tone: "accent" };
 }
 
-function wordsOf(facts: RowFacts): string {
-  if (facts.trouble) return facts.trouble.text;
+function wordsOf(facts: RowFacts): Pick<SessionRow, "words" | "stateAfter"> {
+  if (facts.trouble) return { words: facts.trouble.text, stateAfter: "" };
   const waiting = waitingWords(facts);
-  if (!waiting) return stateWords(facts);
-  return SAID_BESIDE_COUNT.includes(facts.state)
-    ? waiting + SEPARATOR + stateWords(facts)
-    : waiting;
+  if (!waiting) return { words: stateWords(facts), stateAfter: "" };
+  return {
+    words: waiting,
+    stateAfter: SAID_BESIDE_COUNT.includes(facts.state)
+      ? stateWords(facts)
+      : "",
+  };
 }
 
 export function sessionRow(facts: RowFacts): SessionRow {
@@ -91,7 +96,7 @@ export function sessionRow(facts: RowFacts): SessionRow {
   return {
     group,
     mark: markOf(group, facts.state),
-    words: wordsOf(facts),
+    ...wordsOf(facts),
     time:
       facts.since ||
       (DATED_BY_UPDATE.includes(facts.state) ? facts.updatedAt : ""),

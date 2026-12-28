@@ -1,7 +1,8 @@
-import type { Page } from "@playwright/test";
+import type { Locator, Page } from "@playwright/test";
 
 import { backToList } from "./navigation";
 import { poll } from "./overview";
+import { scrollOf } from "./support/geometry";
 import { expect, test } from "./support/test";
 
 const STARTING = "opening-hours-1";
@@ -78,7 +79,8 @@ test("each session stands in the group of its state, with its mark and its words
         {
           sid: blocked.sid,
           tone: "needs",
-          words: /Blocked in the terminal$/,
+          words: "1 needs you",
+          rest: /Blocked in the terminal$/,
         },
         { sid: failed.sid, tone: "needs", words: "Stopped on an error" },
         {
@@ -106,9 +108,12 @@ test("each session stands in the group of its state, with its mark and its words
     await expect(group.locator(".grouped-number")).toHaveText(
       String(rows.length),
     );
-    for (const { sid, tone, words } of rows) {
+    for (const { sid, tone, words, rest } of rows) {
       const row = group.locator(`[id="tab-${sid}"]`);
       await expect(row.locator(".grouped-line-words")).toHaveText(words);
+      const after = row.locator(".grouped-line-rest");
+      if (rest) await expect(after).toHaveText(rest);
+      else await expect(after).toHaveCount(0);
       await expect(row.locator(".grouped-mark")).toHaveClass(
         new RegExp(`\\b${tone}\\b`),
       );
@@ -135,6 +140,60 @@ test("each session stands in the group of its state, with its mark and its words
   await expect(
     rowOfSession(page, busy.sid).locator(".grouped-line-words"),
   ).toHaveText("Working, no word for 30 min");
+});
+
+test("a row says all of its second line where there is room, and is cut in the state after a count first", async ({
+  page,
+  board,
+  sessions,
+  isMobile,
+}) => {
+  test.skip(!isMobile, "only a phone's list has a width of its own here");
+  await page.setViewportSize({ width: 375, height: 667 });
+  const items = { "loan-period": question };
+  const [counted, failed, busy] = await sessions.addAll([
+    { items, turn: stopped },
+    { turn: working },
+    { items, turn: working },
+  ]);
+  await board.request(`api/sessions/${failed.sid}/events`, {
+    name: failed.sid,
+    event: "StopFailure",
+    at: new Date().toISOString(),
+  });
+  await openList(page, counted.sid, isMobile);
+
+  const partsOf = (sid: string) => {
+    const row = rowOfSession(page, sid);
+    return {
+      words: row.locator(".grouped-line-words"),
+      rest: row.locator(".grouped-line-rest"),
+      end: row.locator(".grouped-line-end"),
+    };
+  };
+  const expectWhole = async (part: Locator) => {
+    const { width, visibleWidth } = await scrollOf(part);
+    expect(width).toBeLessThanOrEqual(visibleWidth);
+  };
+
+  for (const [sid, said] of [
+    [counted.sid, "1 needs you"],
+    [failed.sid, "Stopped on an error"],
+  ]) {
+    const { words, rest, end } = partsOf(sid);
+    await expect(words).toHaveText(said);
+    await expect(rest).toHaveCount(0);
+    await expectWhole(words);
+    await expectWhole(end);
+  }
+
+  const { words, rest, end } = partsOf(busy.sid);
+  await expect(words).toHaveText("1 needs you");
+  await expect(rest).toHaveText("· Claude is working");
+  const { width, visibleWidth } = await scrollOf(rest);
+  expect(width).toBeGreaterThan(visibleWidth);
+  await expectWhole(words);
+  await expectWhole(end);
 });
 
 test("a row that moves to another group keeps the focus, and a group without rows is absent", async ({

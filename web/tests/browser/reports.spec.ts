@@ -278,7 +278,10 @@ test("reports to read count with what waits, and a read one is a finished item w
     const needing = `${count - toRead} ${count - toRead === 1 ? "needs" : "need"} you`;
     await expect(listed.locator(".count")).toHaveText(String(count));
     await expect(listed.locator(".grouped-line-words")).toHaveText(
-      `${needing}${read && `, ${read}`} · Claude is working`,
+      `${needing}${read && `, ${read}`}`,
+    );
+    await expect(listed.locator(".grouped-line-rest")).toHaveText(
+      "· Claude is working",
     );
     await expect(head.locator(".needs-band .count")).toHaveText(String(count));
     await expect(head.locator(".needs-words")).toContainText("Needs you");
