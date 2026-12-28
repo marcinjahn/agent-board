@@ -341,6 +341,23 @@ mod reduction {
     }
 
     #[test]
+    fn a_cut_keeps_graphemes_whole_and_leaves_no_space_before_the_ellipsis() {
+        for (text, max_chars, shown) in [
+            ("", 5, ""),
+            ("abcde", 5, "abcde"),
+            ("abcdef", 5, "abcd…"),
+            ("abc def", 5, "abc…"),
+            // A letter with a combining mark, two characters.
+            ("abe\u{301}fgh", 5, "abe\u{301}…"),
+            ("abce\u{301}f", 5, "abc…"),
+            // An emoji joined of five characters.
+            ("ab👨\u{200d}👩\u{200d}👧cd", 5, "ab…"),
+        ] {
+            assert_eq!(plan::cut(text, max_chars), shown, "{text:?}");
+        }
+    }
+
+    #[test]
     fn a_recorded_time_is_told_in_utc_to_the_second() {
         for (written, told) in [
             ("2026-01-05T09:00:00Z", "2026-01-05T09:00:00Z"),

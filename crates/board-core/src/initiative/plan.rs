@@ -9,6 +9,7 @@ use std::hash::{DefaultHasher, Hasher};
 use jiff::{SignedDuration, Timestamp};
 use serde::Serialize;
 use serde_json::{Map, Value};
+use unicode_segmentation::UnicodeSegmentation;
 
 use super::sentences::Says;
 use super::{PlanningFile, Problem};
@@ -529,12 +530,22 @@ fn id(value: &Value) -> Option<String> {
     }
 }
 
-/// `text` in at most `max_chars` characters, the last one `…` when some were cut off.
+/// `text` in at most `max_chars` characters, the last one `…` when some were cut off. No grapheme
+/// is cut apart, and no whitespace stands before the `…`.
 pub(super) fn cut(text: &str, max_chars: usize) -> String {
     if text.chars().nth(max_chars).is_none() {
         return text.to_owned();
     }
-    text.chars().take(max_chars - 1).chain(['…']).collect()
+    let mut room = max_chars - 1;
+    let mut end = 0;
+    for grapheme in text.graphemes(true) {
+        let Some(left) = room.checked_sub(grapheme.chars().count()) else {
+            break;
+        };
+        room = left;
+        end += grapheme.len();
+    }
+    format!("{}…", text[..end].trim_end())
 }
 
 /// Whether `address` is an `http` or `https` address that can be linked to. Browsers drop some

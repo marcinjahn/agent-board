@@ -239,12 +239,12 @@ async fn tasks_at_work_at_once_say_each_what_their_agent_does() {
     let phases = &plan["phases"];
     assert_eq!(
         phases[0]["tasks"][0]["says"],
-        says("Run the page's unit tests · 6 min", "running")
+        says("Run the page's unit tests · 6\u{a0}min", "running")
     );
     assert_eq!(
         phases[0]["says"],
         says(
-            "working: Documents · Run the page's unit tests · 6 min",
+            "working: Documents · Run the page's unit tests · 6\u{a0}min",
             "running"
         )
     );
@@ -255,7 +255,7 @@ async fn tasks_at_work_at_once_say_each_what_their_agent_does() {
     assert_eq!(
         phases[1]["tasks"][1]["says"],
         says(
-            "its agent has reported, not recorded yet · 3 min",
+            "its agent has reported, not recorded yet · 3\u{a0}min",
             "running"
         )
     );
@@ -289,7 +289,10 @@ async fn the_timeline_of_a_task_tells_its_agents_calls() {
     assert_eq!(timeline["reports"], true);
     assert_eq!(timeline["setting"], "full");
     assert_eq!(timeline["tied"], true);
-    assert_eq!(timeline["now"]["text"], "Run the page's unit tests · 6 min");
+    assert_eq!(
+        timeline["now"]["text"],
+        "Run the page's unit tests · 6\u{a0}min"
+    );
     assert!(timeline["now"]["since"].is_string(), "{timeline}");
     assert!(timeline["lastEventAt"].is_string(), "{timeline}");
     assert_eq!(timeline["waitsOn"], Value::Null);
@@ -322,6 +325,37 @@ async fn the_timeline_of_a_task_tells_its_agents_calls() {
     work.take(&[end("a", 1, "run", "Bash")]).await;
     let ended = work.get(&timeline_route(1, 1)).await;
     assert_ne!(ended["stamp"], timeline["stamp"]);
+}
+
+#[tokio::test]
+async fn a_long_description_is_cut_on_the_rows_and_whole_in_the_timeline() {
+    let work = Work::new().await;
+    let whole = "ż".repeat(70);
+    let shown = format!("{}… · 6\u{a0}min", "ż".repeat(59));
+    let mut events = starts_in("a", "made-up-phase-1-task-1", 500).to_vec();
+    events.push(begin("a", 390, "run", "Bash", &whole));
+    work.take(&events).await;
+
+    let plan = work.plan().await;
+    let timeline = work.get(&timeline_route(1, 1)).await;
+
+    assert_eq!(
+        plan["phases"][0]["tasks"][0]["says"],
+        says(&shown, "running")
+    );
+    assert_eq!(
+        plan["phases"][0]["says"],
+        says(&format!("working: Documents · {shown}"), "running")
+    );
+    assert_eq!(timeline["now"]["text"], shown.as_str());
+    let last = timeline["lines"].as_array().expect("lines").last();
+    assert_eq!(last.expect("a line")["text"], whole.as_str());
+
+    let more = json!({"tool": "Bash", "description": whole});
+    work.take(&[event("PermissionRequest", "a", 1, more)]).await;
+
+    let waiting = work.get(&timeline_route(1, 1)).await;
+    assert_eq!(waiting["waitsOn"]["description"], whole.as_str());
 }
 
 #[tokio::test]
@@ -358,7 +392,7 @@ async fn with_task_activity_off_rows_still_tell_and_lines_hold_no_command_or_fil
     let plan = work.plan().await;
     assert_eq!(
         plan["phases"][0]["tasks"][0]["says"],
-        says("Run the page's unit tests · 6 min", "running")
+        says("Run the page's unit tests · 6\u{a0}min", "running")
     );
     for (phase, private) in [(1, "axolotl"), (2, "numbat")] {
         let timeline = work.get(&timeline_route(phase, 1)).await;

@@ -833,6 +833,27 @@ mod phase_in_progress {
     }
 
     #[test]
+    fn a_task_title_is_cut_at_40_characters_in_the_sentence_of_its_phase_alone() {
+        let whole = "ż".repeat(40);
+        let cut = format!("{}…", "ż".repeat(39));
+        for (title, shown) in [(whole.clone(), &whole), (format!("{whole}ż"), &cut)] {
+            for (status, kind, text, mark) in [
+                ("in_progress", "implementation", "working: ", "running"),
+                ("pending", "user", "waits for you: ", "waiting"),
+                ("pending", "implementation", "next: Task 1 ", "open"),
+            ] {
+                let phase = in_progress(&json!([
+                    {"id": 1, "title": title, "status": status, "type": kind},
+                ]));
+                let told = told(&phase, &working(), &nothing_known());
+                let phase = &told["phases"][0];
+                assert_eq!(phase["says"], says(&format!("{text}{shown}"), mark));
+                assert_eq!(phase["tasks"][0]["title"], title.as_str());
+            }
+        }
+    }
+
+    #[test]
     fn it_names_the_next_task() {
         assert_says(
             &in_progress(&json!([
@@ -1382,7 +1403,7 @@ mod agents_at_work {
         let tests = Some("Run the page's unit tests");
         assert_task_says(
             vec![begin("a", "11:53:30", "c", "Bash", tests)],
-            "Run the page's unit tests · 6 min",
+            "Run the page's unit tests · 6\u{a0}min",
         );
         assert_task_says(
             vec![begin("a", "11:59:30", "c", "Bash", tests)],
@@ -1390,12 +1411,32 @@ mod agents_at_work {
         );
         assert_task_says(
             vec![begin("a", "11:53:30", "c", "Bash", None)],
-            "a command · 6 min",
+            "a command · 6\u{a0}min",
         );
         assert_task_says(
             vec![begin("a", "11:53:30", "c", "Agent", None)],
-            "an agent · 6 min",
+            "an agent · 6\u{a0}min",
         );
+    }
+
+    #[test]
+    fn a_long_description_is_cut_at_60_characters_and_the_minutes_follow() {
+        let whole = "ż".repeat(60);
+        let long = format!("{whole}ż");
+        let cut = format!("{}…", "ż".repeat(59));
+        for (description, shown) in [(&whole, &whole), (&long, &cut)] {
+            assert_task_says(
+                vec![begin("a", "11:53:30", "c", "Bash", Some(description))],
+                &format!("{shown} · 6\u{a0}min"),
+            );
+            assert_task_says(
+                vec![
+                    begin("a", "11:55:00", "s", "WebSearch", Some(description)),
+                    end("a", "11:55:01", "s", "WebSearch"),
+                ],
+                &format!("last: {shown}"),
+            );
+        }
     }
 
     #[test]
@@ -1412,20 +1453,40 @@ mod agents_at_work {
         assert_task_says(reads.collect(), "read 4 files");
         assert_task_says(
             done("s", "WebSearch", Some("Look up the format")).to_vec(),
-            "Look up the format",
+            "last: Look up the format",
         );
         assert_task_says(done("f", "WebFetch", None).to_vec(), "used WebFetch");
+        let search = Some("Look up the format");
+        assert_task_says(
+            vec![begin("a", "11:55:00", "s", "WebSearch", search)],
+            "Look up the format",
+        );
     }
 
     #[test]
     fn ten_minutes_without_an_event_are_told_as_silence() {
-        assert_task_says(
-            vec![
-                begin("a", "11:45:30", "e", "Edit", None),
-                end("a", "11:45:30", "e", "Edit"),
-            ],
-            "nothing heard for 14 min",
-        );
+        let events = [
+            begin("a", "11:45:30", "e", "Edit", None),
+            end("a", "11:45:30", "e", "Edit"),
+        ];
+        let silence = "nothing heard for 14\u{a0}min";
+
+        let (task, phase) = told_after(events.to_vec());
+        assert_eq!(task, says(silence, "running"));
+        assert_eq!(phase, says(&format!("Documents · {silence}"), "other"));
+
+        let phases = in_progress(&json!([
+            {"id": 1, "title": "Documents", "status": "in_progress"},
+            {"id": 2, "title": "Search", "status": "in_progress"},
+        ]));
+        let events: Vec<_> = enters("a", 1, "11:40:00")
+            .into_iter()
+            .chain(events)
+            .collect();
+        let told = told(&phases, &after(&phases, &events), &nothing_known());
+        let phase = &told["phases"][0];
+        assert_eq!(phase["tasks"][0]["says"], says(silence, "running"));
+        assert_eq!(phase["says"], says("working: 2 tasks", "running"));
     }
 
     #[test]
@@ -1435,7 +1496,7 @@ mod agents_at_work {
                 begin("a", "11:50:00", "c", "Bash", Some("Serve the page")),
                 event("SubagentStop", "a", "11:56:30", json!({})),
             ],
-            "its agent has reported, not recorded yet · 3 min",
+            "its agent has reported, not recorded yet · 3\u{a0}min",
         );
     }
 
@@ -1476,7 +1537,7 @@ mod agents_at_work {
 
         let (phase, tasks) = phase_and_tasks(&events);
         assert_eq!(phase, says("working: 3 tasks", "running"));
-        assert_eq!(tasks[1], says("Build the index · 6 min", "running"));
+        assert_eq!(tasks[1], says("Build the index · 6\u{a0}min", "running"));
         assert_eq!(tasks[2], says("in progress", "running"));
 
         events.push(event(
@@ -1522,7 +1583,10 @@ mod agents_at_work {
         let told = told(&phases, &after(&phases, &events), &nothing_known());
 
         let task = &told["phases"][0]["tasks"][0];
-        assert_eq!(task["says"], says("Build the index · 6 min", "running"));
+        assert_eq!(
+            task["says"],
+            says("Build the index · 6\u{a0}min", "running")
+        );
         assert!(!told.to_string().contains("quokka"), "{told}");
     }
 }

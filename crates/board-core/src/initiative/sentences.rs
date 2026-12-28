@@ -19,7 +19,7 @@ use crate::derived_state::Condition;
 use crate::pull_request::PullRequest;
 use crate::session_event::Line;
 use crate::task_activity::{
-    Doing, PlanSummary, ReadRun, ShownCall, TaskId, TaskSummary, TimelineEvent,
+    Doing, Outcome, PlanSummary, ReadRun, ShownCall, TaskId, TaskSummary, TimelineEvent,
 };
 use crate::time::format_seconds;
 
@@ -36,6 +36,12 @@ const DEPLOYED: &str = "deployed";
 /// What a task's row says while nothing is known of what its agents do.
 const IN_PROGRESS_WORDS: &str = "in progress";
 const PERMISSION_WORDS: &str = "a permission in the terminal";
+/// The most characters of a call's description in a sentence.
+const DESCRIPTION_CHARS: usize = 60;
+/// The most characters of a task's title in the sentence of its phase.
+const TITLE_CHARS: usize = 40;
+/// Keeps a number on one line with its unit.
+const NO_BREAK_SPACE: char = '\u{a0}';
 
 /// What is known of the session that named the initiative.
 #[derive(Debug, Clone, Default)]
@@ -230,6 +236,8 @@ pub(super) struct AtWork {
 struct Row {
     says: Says,
     at_work: Option<AtWork>,
+    /// Whether nothing has been heard of the task's agents for long.
+    is_silent: bool,
 }
 
 impl Row {
@@ -254,7 +262,9 @@ fn of_agents(summary: &TaskSummary, now: Timestamp) -> Row {
         since,
         waits_on: None,
     };
-    let (says, at_work) = match summary.doing.at(now) {
+    let doing = summary.doing.at(now);
+    let is_silent = matches!(doing, Doing::Silent { .. });
+    let (says, at_work) = match doing {
         Doing::WaitsForPermission { dialog, .. } => {
             let waits_on = WaitsOn::Permission {
                 since: format_seconds(dialog.since),
@@ -288,7 +298,7 @@ fn of_agents(summary: &TaskSummary, now: Timestamp) -> Row {
                         "a command".to_owned()
                     }
                 },
-                line_text,
+                description_text,
             );
             let lasted = call
                 .began
@@ -296,13 +306,13 @@ fn of_agents(summary: &TaskSummary, now: Timestamp) -> Row {
             (running(format!("{what}{lasted}")), heard(call.began))
         }
         Doing::Silent { since } => {
-            let minutes = whole_minutes(since, now);
-            let text = format!("nothing heard for {minutes} min");
+            let lasted = minutes(whole_minutes(since, now));
+            let text = format!("nothing heard for {lasted}");
             (running(text), heard(Some(since)))
         }
         Doing::ReadAndSearched { calls, .. } => (running(read_words(calls)), heard(summary.heard)),
         Doing::Called(call) => {
-            let text = call_words(&call).unwrap_or_else(|| IN_PROGRESS_WORDS.to_owned());
+            let text = last_call_words(&call).unwrap_or_else(|| IN_PROGRESS_WORDS.to_owned());
             (running(text), heard(summary.heard))
         }
         Doing::NothingKnown => (running(IN_PROGRESS_WORDS.to_owned()), heard(None)),
@@ -310,11 +320,17 @@ fn of_agents(summary: &TaskSummary, now: Timestamp) -> Row {
     Row {
         says,
         at_work: Some(at_work),
+        is_silent,
     }
 }
 
 fn line_text(line: &Line) -> String {
     line.as_str().to_owned()
+}
+
+/// A call's description as a sentence has it.
+fn description_text(line: &Line) -> String {
+    cut(line.as_str(), DESCRIPTION_CHARS)
 }
 
 fn whole_minutes(since: Timestamp, now: Timestamp) -> i64 {
@@ -325,8 +341,12 @@ fn whole_minutes(since: Timestamp, now: Timestamp) -> i64 {
 fn for_minutes(since: Timestamp, now: Timestamp) -> String {
     match whole_minutes(since, now) {
         ..=0 => String::new(),
-        minutes => format!(" · {minutes} min"),
+        count => format!(" · {}", minutes(count)),
     }
+}
+
+fn minutes(count: i64) -> String {
+    format!("{count}{NO_BREAK_SPACE}min")
 }
 
 fn read_words(calls: u64) -> String {
@@ -343,6 +363,22 @@ fn call_words(call: &ShownCall) -> Option<String> {
     }
     let description = call.description.as_ref().map(line_text);
     description.or_else(|| Some(format!("used {}", call.tool.as_ref()?)))
+}
+
+/// What a row says of the last call. A description alone would read like that of a call that still
+/// runs, so that of one that is over is marked as such.
+fn last_call_words(call: &ShownCall) -> Option<String> {
+    match &call.description {
+        Some(description) if !call.is_edit() => {
+            let description = description_text(description);
+            Some(if call.outcome == Outcome::Running {
+                description
+            } else {
+                format!("last: {description}")
+            })
+        }
+        _ => call_words(call),
+    }
 }
 
 /// What a line of a task's timeline says.
@@ -718,6 +754,7 @@ impl Case<'_, '_> {
         let says = |says| Row {
             says,
             at_work: None,
+            is_silent: false,
         };
         if let Some(step) = self.unrecorded_step(task) {
             let mark = self.mark_of_unrecorded(step.is_closed);
@@ -750,6 +787,7 @@ impl Case<'_, '_> {
         Row {
             says: Mark::Running.says(format!("{IN_PROGRESS_WORDS}{session}")),
             at_work: None,
+            is_silent: false,
         }
     }
 
@@ -883,6 +921,9 @@ impl Case<'_, '_> {
             .in_progress()
             .any(|task| self.agents_at_work(task).is_some());
         let text = match (has_agents, others) {
+            (true, 0) if row.is_silent => {
+                return Some(Mark::Other.says(format!("{first}{}", row.line())));
+            }
             (true, 0) => format!("working: {first}{}", row.line()),
             (true, others) => format!("working: {} tasks", others + 1),
             (false, others) => {
@@ -905,7 +946,7 @@ impl Case<'_, '_> {
             .tasks_left()
             .find(|task| self.is_ready(task))
             .or_else(|| self.tasks_left().next())?;
-        let title = title_of(task).map_or_else(String::new, |title| format!(" {title}"));
+        let title = short_title(task).map_or_else(String::new, |title| format!(" {title}"));
         Some(Mark::Open.says(format!("next: Task {}{title}", task.id)))
     }
 
@@ -1063,15 +1104,17 @@ fn as_written(status: Option<&str>) -> Says {
     Mark::Other.says(text.map_or_else(|| "no status".to_owned(), |text| text.replace('_', " ")))
 }
 
-fn title_of(task: &Task) -> Option<&str> {
+/// The task's title as the sentence of its phase has it.
+fn short_title(task: &Task) -> Option<String> {
     task.title
         .as_deref()
         .filter(|title| !title.trim().is_empty())
+        .map(|title| cut(title, TITLE_CHARS))
 }
 
 /// The task's title, or its id for one without a title.
 fn name_of(task: &Task) -> String {
-    title_of(task).map_or_else(|| format!("Task {}", task.id), str::to_owned)
+    short_title(task).unwrap_or_else(|| format!("Task {}", task.id))
 }
 
 /// " and 2 more", or nothing for no others.

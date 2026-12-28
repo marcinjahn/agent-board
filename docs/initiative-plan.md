@@ -212,6 +212,12 @@ The first line that applies wins. The mark is one of `done`, `running`, `waiting
 - Line 15, while a task in progress has agents at work, as the note under the task's rows has it: one
   task in progress gives "working: ", its title, then " · " and what its row says, left out where
   that is "in progress". Several give "working: 3 tasks".
+  - When the agents of that one task are silent, so that its row says "nothing heard for 12 min", the
+    phase says its title, " · " and that, without "working: ", and the mark is `other`. With several
+    tasks in progress the mark stays `running`, also when one is silent.
+- Lines 13, 15 and 17: a task's title is cut at 40 characters, `…` included, in the sentence of the
+  phase; the task's own `title` stays whole. A cut never parts a grapheme and leaves no space before
+  the `…`.
 - Line 16 is an item of kind `action` or `decision` that is open and not handed back yet, and whose
   `phase` is the phase's id. Its title, or without one its id, is cut at 300 characters.
 
@@ -234,7 +240,7 @@ status as written" is never said of one.
 | a command or a launch of its agents runs     | what it is for, else "a command" or "an agent", then " · 6 min"               |
 | nothing heard of its agents for 10 minutes   | "nothing heard for 12 min"                                                    |
 | reads and searches of an agent came last     | "read a file", "read 4 files"                                                 |
-| any other call of its agents came last       | "edited a file", else what it is for, else "used WebFetch"                    |
+| any other call of its agents came last       | "edited a file", else "last: " and what it is for, else "used WebFetch"       |
 | any other task in progress                   | "in progress", with the words of line 15 about the session                    |
 | `pending` with unsatisfied blockers          | "waiting for Task 3 and 4"; a dropped blocker is satisfied and not named      |
 | `pending`                                    | "not started"                                                                 |
@@ -248,6 +254,12 @@ status as written" is never said of one.
 - Their mark is `running`, that of the permission dialog `waiting`.
 - The task agent meant is the one with the latest event. Among several open dialogs or running calls
   its own comes first. The minutes are whole ones, and are left out under one minute.
+- In every sentence, the number and `min` are joined by a no-break space (U+00A0).
+- A call's description is cut at 60 characters, `…` included, in the sentence of a task's row, and so
+  of its phase; the minutes follow the cut text and are never cut. The timeline's lines and `waitsOn`
+  keep the whole description.
+- A call that has ended is said by its description after "last: ", without minutes. One that still
+  runs, and is neither a command nor a launch, is said by its description alone.
 
 ## Where a workspace lies
 
@@ -295,7 +307,7 @@ add members and values.
   "setting": "full",
   "tied": true,
   "now": {
-    "text": "Run the parser tests · 3 min",
+    "text": "Run the parser tests · 3\u00a0min",
     "mark": "running",
     "since": "2026-03-04T10:12:00Z"
   },
