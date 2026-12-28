@@ -1611,6 +1611,132 @@ mod looks {
     }
 }
 
+mod recorded_changes {
+    use super::*;
+    use crate::commit_address::CommitAddress;
+    use crate::task_changes::{CommitId, RecordedPhase, RecordedTask};
+
+    fn id(digit: char) -> String {
+        digit.to_string().repeat(40)
+    }
+
+    fn commit(digit: char) -> Option<CommitId> {
+        CommitId::from_text(&id(digit))
+    }
+
+    /// The reading of one phase with one task, both with the fields of `extra` added.
+    fn read(phase: &Value, task: &Value) -> Reading {
+        let with = |base: Value, extra: &Value| {
+            let mut entry = base.as_object().unwrap().clone();
+            entry.extend(extra.as_object().unwrap().clone());
+            Value::Object(entry)
+        };
+        let phase = with(json!({"id": 1, "dir": "one", "status": "in_progress"}), phase);
+        let task = with(
+            json!({"id": 1, "type": "implementation", "status": "completed"}),
+            task,
+        );
+        let fixture = Fixture::with_phases(&json!([phase]));
+        fixture.write_tasks("one", &json!([task]));
+        fixture.date("PHASES.json", -20);
+        fixture.date("one/TASKS.json", -10);
+        fixture.read()
+    }
+
+    fn recorded(reading: &Reading) -> RecordedPhase {
+        reading.plan().recorded_phase("1").unwrap()
+    }
+
+    #[test]
+    fn a_phase_gives_what_its_changes_are_found_with() {
+        let reading = read(
+            &json!({
+                "repository": "/made-up/walks", "baseCommit": id('1'),
+                "commitUrl": COMMIT, "prUrl": "https://github.com/made-up/walks/pull/3",
+            }),
+            &json!({
+                "baseCommit": id('2'), "commitId": "3".repeat(64),
+                "commitMessage": " Task 1: Walk ",
+            }),
+        );
+
+        assert_eq!(
+            recorded(&reading),
+            RecordedPhase {
+                repository: Some("/made-up/walks".to_owned()),
+                base: commit('1'),
+                in_progress: true,
+                commit_url: CommitAddress::from_url(COMMIT),
+                pr_url: Some("https://github.com/made-up/walks/pull/3".to_owned()),
+                tasks: vec![RecordedTask {
+                    id: "1".to_owned(),
+                    completed_implementation: true,
+                    base: commit('2'),
+                    commit: CommitId::from_text(&"3".repeat(64)),
+                    message: Some("Task 1: Walk".to_owned()),
+                }],
+            }
+        );
+        assert_eq!(reading.plan().recorded_phase("2"), None);
+    }
+
+    #[test]
+    fn absent_and_unusable_values_are_left_out_without_a_trace_in_the_plan() {
+        let nothing = json!({});
+        let without = read(&nothing, &nothing);
+
+        for (phase, task) in [
+            (
+                json!({"repository": null, "baseCommit": null}),
+                json!({"baseCommit": null, "commitId": null, "commitMessage": null}),
+            ),
+            (
+                json!({"repository": "relative/path", "baseCommit": "abc123"}),
+                json!({"baseCommit": 7, "commitId": "A".repeat(40), "commitMessage": " "}),
+            ),
+            (
+                json!({"repository": ["/made-up"], "baseCommit": "g".repeat(40)}),
+                json!({"commitId": {}, "commitMessage": "s".repeat(301)}),
+            ),
+            (nothing.clone(), json!({"commitMessage": "two\nlines"})),
+        ] {
+            let reading = read(&phase, &task);
+            let found = recorded(&reading);
+
+            assert_eq!(found, recorded(&without), "{phase} {task}");
+            assert_eq!(found.repository, None);
+            assert_eq!(found.base, None);
+            assert_eq!(plan(&reading), plan(&without), "{phase} {task}");
+        }
+    }
+
+    #[test]
+    fn usable_values_change_neither_the_plan_nor_its_stamp() {
+        let nothing = json!({});
+        let with = read(
+            &json!({"repository": "/made-up/walks", "baseCommit": id('1')}),
+            &json!({"baseCommit": id('2'), "commitId": id('3'), "commitMessage": "Walk"}),
+        );
+
+        assert_eq!(plan(&with), plan(&read(&nothing, &nothing)));
+    }
+
+    #[test]
+    fn only_a_completed_implementation_is_finished_work() {
+        for (task, finished) in [
+            (json!({}), true),
+            (json!({"type": "verification"}), false),
+            (json!({"status": "in_progress"}), false),
+            (json!({"status": "dropped"}), false),
+        ] {
+            let found = recorded(&read(&json!({}), &task));
+
+            assert_eq!(found.tasks.len(), 1, "{task}");
+            assert_eq!(found.tasks[0].completed_implementation, finished, "{task}");
+        }
+    }
+}
+
 mod stamps {
     use super::*;
 

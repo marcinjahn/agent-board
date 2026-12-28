@@ -1,6 +1,8 @@
 //! The tie: which task or phase of a plan each agent works for.
 
 use std::collections::{BTreeSet, HashMap, HashSet};
+use std::ffi::OsStr;
+use std::path::Path;
 
 use super::agent::Agent;
 use super::workspace::UsedWorkspace;
@@ -131,6 +133,18 @@ fn phase_workspace(plan: &ActivityPlan, phase: &str) -> String {
     format!("{}-phase-{phase}", plan.slug)
 }
 
+/// Whether the directory at `path` is named for a fix or a review of a task of `phase`.
+fn is_of_fix_or_review(path: &str, phase: &ActivityPhase) -> bool {
+    let Some(name) = Path::new(path).file_name().and_then(OsStr::to_str) else {
+        return false;
+    };
+    phase.tasks.iter().any(|task| {
+        ["fix", "review"]
+            .iter()
+            .any(|role| name.ends_with(&format!("-{role}-{}", task.id)))
+    })
+}
+
 /// A session's task activity as the tasks and phases of a plan see it.
 #[derive(Debug)]
 pub struct PlannedActivity<'a> {
@@ -207,34 +221,49 @@ impl<'a> PlannedActivity<'a> {
         self.current(task).map(|agent| agent.record.id.as_str())
     }
 
-    /// The path of the task's workspace: the recorded one, else the one an agent tied to the task
-    /// entered or edited in.
+    /// The path of the task's workspace: the recorded one, else the one named for the task that
+    /// an agent tied to it entered or edited in. A recorded workspace of a fix or a review is not
+    /// the task's: it stands on the task's commit, so it shows only what was done after.
     #[must_use]
     pub fn workspace(&self, task: &TaskId) -> Option<&str> {
-        let recorded = self
+        let phase = self
             .plan
             .phases
             .iter()
-            .filter(|phase| phase.id == task.phase)
-            .flat_map(|phase| &phase.tasks)
+            .find(|phase| phase.id == task.phase)?;
+        let recorded = phase
+            .tasks
+            .iter()
             .find(|planned| planned.id == task.task)?
             .workspace
-            .as_deref();
+            .as_deref()
+            .filter(|path| !is_of_fix_or_review(path, phase));
         recorded.or_else(|| {
             let name = format!(
                 "{}-task-{}",
                 phase_workspace(self.plan, &task.phase),
                 task.task
             );
-            let mut agents = self.tied_to(task);
-            agents.sort_by_key(|agent| std::cmp::Reverse((agent.latest(), agent.record.n)));
-            agents
-                .iter()
-                .filter_map(|agent| self.workspaces.get(agent.record.id.as_str()))
-                .flatten()
-                .filter(|workspace| workspace.name == name)
-                .find_map(|workspace| workspace.directory.as_deref())
+            self.directory_named(&name, self.tied_to(task))
         })
+    }
+
+    /// The path of the phase's own workspace, as far as a coordinating agent used it.
+    #[must_use]
+    pub fn workspace_of_phase(&self, phase: &str) -> Option<&str> {
+        let agents = self.agents_with(|tie| matches!(tie, Tie::Phase(of) if of == phase));
+        self.directory_named(&phase_workspace(self.plan, phase), agents)
+    }
+
+    /// The directory called `name` that one of `agents` used, the latest of them first.
+    fn directory_named(&self, name: &str, mut agents: Vec<&'a Agent>) -> Option<&str> {
+        agents.sort_by_key(|agent| std::cmp::Reverse((agent.latest(), agent.record.n)));
+        agents
+            .iter()
+            .filter_map(|agent| self.workspaces.get(agent.record.id.as_str()))
+            .flatten()
+            .filter(|workspace| workspace.name == name)
+            .find_map(|workspace| workspace.directory.as_deref())
     }
 
     pub(super) const fn plan(&self) -> &'a ActivityPlan {

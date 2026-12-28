@@ -371,6 +371,71 @@ fn the_workspace_of_a_task_is_known_from_an_agent_in_its_own_workspace() {
     }
 }
 
+#[test]
+fn a_recorded_workspace_of_a_fix_or_a_review_is_not_the_tasks() {
+    for recorded in [
+        of("sample-phase-2-fix-5"),
+        of("sample-phase-2-review-5/"),
+        "/code/repo/.worktrees/sample-phase-2-fix-6".to_owned(),
+    ] {
+        let mut plan = plan();
+        plan.phases[0].tasks[1].workspace = Some(recorded.clone());
+
+        let alone = TaskActivity::default();
+        assert_eq!(
+            alone.with_plan(&plan).workspace(&task("5")),
+            None,
+            "{recorded}"
+        );
+
+        let used = activity(agent_in("a", "sample-phase-2-task-5", 0));
+        assert_eq!(
+            used.with_plan(&plan).workspace(&task("5")),
+            Some(of("sample-phase-2-task-5").as_str()),
+            "{recorded}"
+        );
+    }
+}
+
+#[test]
+fn a_phases_own_workspace_is_told_apart_from_its_tasks() {
+    let mut events = agent_in("a", "sample-phase-2-task-5", 0);
+    events.extend(agent_in("b", "sample-phase-2", 10));
+    events.extend(agent_in("c", "sample-phase-20", 20));
+    let activity = activity(events);
+    let plan = plan();
+    let planned = activity.with_plan(&plan);
+
+    assert_eq!(
+        planned.workspace_of_phase("2"),
+        Some(of("sample-phase-2").as_str())
+    );
+    assert_eq!(
+        planned.workspace_of_phase("20"),
+        Some(of("sample-phase-20").as_str())
+    );
+    assert_eq!(
+        planned.workspace(&task("5")),
+        Some(of("sample-phase-2-task-5").as_str())
+    );
+    assert_eq!(planned.workspace_of_phase("7"), None);
+}
+
+#[test]
+fn of_two_workspaces_of_a_phase_the_latest_agents_counts() {
+    let worktree = "/code/repo/.worktrees/sample-phase-2";
+    let mut events = agent_in("a", "sample-phase-2", 0);
+    events.push(event("SubagentStart", "b", 10));
+    events.extend(enter("b", worktree, 11));
+    let activity = activity(events);
+    let plan = plan();
+
+    assert_eq!(
+        activity.with_plan(&plan).workspace_of_phase("2"),
+        Some(worktree)
+    );
+}
+
 /// A task agent `a` of task 5 that launched the helper `h` in the background.
 fn with_helper() -> Vec<SessionEvent> {
     let mut events = agent_in("a", "sample-phase-2-task-5", 0);

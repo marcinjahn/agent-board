@@ -16,6 +16,7 @@ use super::{PlanningFile, Problem};
 use crate::commit_address::CommitAddress;
 use crate::json::to_compact_text;
 use crate::task_activity::{ActivityPhase, ActivityPlan, ActivityTask};
+use crate::task_changes::{CommitId, RecordedPhase, RecordedTask};
 use crate::time;
 use crate::tool_call::absolute_path;
 
@@ -30,6 +31,8 @@ const CLOCK_TOLERANCE: SignedDuration = SignedDuration::from_mins(5);
 
 pub(super) const COMPLETED: &str = "completed";
 pub(super) const IN_PROGRESS: &str = "in_progress";
+/// The type of the tasks that change the code.
+const IMPLEMENTATION: &str = "implementation";
 /// The statuses of what is no longer part of the plan.
 const LEFT_OUT: [&str; 2] = ["reverted", "dropped"];
 
@@ -86,6 +89,11 @@ pub(super) struct PhaseFields {
     started_at: Option<String>,
     pub completed_at: Option<String>,
     description: Option<String>,
+    /// The absolute path of its repository, for its changes: never sent.
+    #[serde(skip)]
+    repository: Option<String>,
+    #[serde(skip)]
+    base_commit: Option<CommitId>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -105,6 +113,12 @@ pub(super) struct Task {
     /// The absolute path of its workspace, for the tie to agents: never sent.
     #[serde(skip)]
     pub workspace: Option<String>,
+    #[serde(skip)]
+    base_commit: Option<CommitId>,
+    #[serde(skip)]
+    commit_id: Option<CommitId>,
+    #[serde(skip)]
+    commit_message: Option<String>,
 }
 
 /// Why an initiative cannot be read as it is now, and since when.
@@ -240,6 +254,22 @@ impl Plan {
         }
     }
 
+    /// What the changes of the phase with this id are found with, `None` when the plan has no
+    /// such phase.
+    #[must_use]
+    pub fn recorded_phase(&self, id: &str) -> Option<RecordedPhase> {
+        let phase = self.phases.iter().find(|phase| phase.fields.id == id)?;
+        let tasks = phase.tasks.iter().flatten().chain(&phase.dropped);
+        Some(RecordedPhase {
+            repository: phase.fields.repository.clone(),
+            base: phase.fields.base_commit.clone(),
+            in_progress: phase.status() == Some(IN_PROGRESS),
+            commit_url: phase.fields.commit_url.clone(),
+            pr_url: phase.fields.pr_url.clone(),
+            tasks: tasks.map(Task::recorded).collect(),
+        })
+    }
+
     pub(super) fn summary(&self) -> Summary {
         let mut counts = BTreeMap::new();
         for status in self.phases.iter().filter_map(|phase| phase.status()) {
@@ -276,6 +306,17 @@ impl Summary {
 impl Task {
     pub fn status(&self) -> Option<&str> {
         self.status.as_deref()
+    }
+
+    fn recorded(&self) -> RecordedTask {
+        RecordedTask {
+            id: self.id.clone(),
+            completed_implementation: self.status() == Some(COMPLETED)
+                && self.r#type.as_deref() == Some(IMPLEMENTATION),
+            base: self.base_commit.clone(),
+            commit: self.commit_id.clone(),
+            message: self.commit_message.clone(),
+        }
     }
 }
 
@@ -415,6 +456,12 @@ impl<'a> Entry<'a> {
         taken
     }
 
+    /// Like [`take`](Self::take) for a field that is never shown: nothing shown is missing for one
+    /// that cannot be used, so it is not counted as left out.
+    fn unshown<T>(&self, name: &str, used: impl FnOnce(&'a Value) -> Option<T>) -> Option<T> {
+        self.fields.get(name).and_then(used)
+    }
+
     fn text(&mut self, name: &str, max_chars: usize) -> Option<String> {
         self.take(name, |value| Some(cut(value.as_str()?, max_chars)))
     }
@@ -479,6 +526,8 @@ fn phase(entry: &mut Entry<'_>) -> Option<Phase> {
             started_at: entry.time("startedAt"),
             completed_at: entry.time("completedAt"),
             description: entry.text("description", TEXT_CHARS),
+            repository: entry.unshown("repository", |value| absolute_path(value.as_str()?)),
+            base_commit: entry.unshown("baseCommit", commit_id),
         },
     })
 }
@@ -499,12 +548,10 @@ fn task(entry: &mut Entry<'_>) -> Option<Task> {
     let started_at = entry.time("startedAt");
     let completed_at = entry.time("completedAt");
     let description = entry.text("description", TEXT_CHARS);
-    // Nothing shown is missing for one that cannot be used, so it is not counted as left out.
-    let workspace = entry
-        .fields
-        .get("workspace")
-        .and_then(Value::as_str)
-        .and_then(absolute_path);
+    let workspace = entry.unshown("workspace", |value| absolute_path(value.as_str()?));
+    let base_commit = entry.unshown("baseCommit", commit_id);
+    let recorded_commit = entry.unshown("commitId", commit_id);
+    let commit_message = entry.unshown("commitMessage", subject);
     Some(Task {
         id,
         title,
@@ -518,7 +565,24 @@ fn task(entry: &mut Entry<'_>) -> Option<Task> {
         completed_at,
         description,
         workspace,
+        base_commit,
+        commit_id: recorded_commit,
+        commit_message,
     })
+}
+
+fn commit_id(value: &Value) -> Option<CommitId> {
+    CommitId::from_text(value.as_str()?)
+}
+
+/// The subject a commit is to have. It is compared whole, so a longer one than is kept is none
+/// rather than cut.
+fn subject(value: &Value) -> Option<String> {
+    let text = value.as_str()?.trim();
+    let usable = !text.is_empty()
+        && text.chars().nth(TEXT_CHARS).is_none()
+        && !text.contains(char::is_control);
+    usable.then(|| text.to_owned())
 }
 
 /// An id as text; the files have numbers and texts.
