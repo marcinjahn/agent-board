@@ -73,6 +73,8 @@ function Said({ text }: { text: string }) {
   );
 }
 
+/* While a press is worked on the buttons are not `disabled`, which would take the focus from the one
+   pressed. switchNotifications() ignores a press in that time. */
 function SwitchLine({ toggle, on }: { toggle: Switch; on: boolean }) {
   const action = on ? "Turn off" : "Turn on";
   return (
@@ -81,7 +83,7 @@ function SwitchLine({ toggle, on }: { toggle: Switch; on: boolean }) {
       <button
         type="button"
         class="btn small"
-        disabled={NotificationStore.notifyAsking.value}
+        aria-disabled={NotificationStore.notifyAsking.value}
         aria-label={action + " " + toggle.subject}
         onClick={() => switchNotifications(toggle.name, !on)}
       >
@@ -92,8 +94,8 @@ function SwitchLine({ toggle, on }: { toggle: Switch; on: boolean }) {
 }
 
 function pushLine(): string {
-  /* A failure is written before the tap's work has ended, and is said together with the buttons
-     that the end enables. */
+  /* A failure is written before the tap's work has ended, and is said when the buttons can be
+     used again. */
   const failure = NotificationStore.notifyAsking.value
     ? null
     : NotificationStore.pushFailure.value;

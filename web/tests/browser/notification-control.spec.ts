@@ -136,7 +136,8 @@ const button = (page: Page, name: string) =>
 const failureLine = (page: Page) => control(page).getByText(FAILURE);
 /* What the page says without the settings open. */
 const warnings = (page: Page) => page.locator("#board-warnings");
-const disabledButtons = (page: Page) => page.locator("#notify button:disabled");
+const disabledButtons = (page: Page) =>
+  page.locator('#notify button[aria-disabled="true"]');
 
 const heldSubscription = (page: Page) =>
   page.evaluate((key) => sessionStorage.getItem(key), SUBSCRIPTION_KEY);
@@ -420,7 +421,7 @@ test(
         steps.push({
           failure: notify.textContent!.includes(failure),
           enabled: Array.from(notify.querySelectorAll("button")).every(
-            (button) => !button.disabled,
+            (button) => button.getAttribute("aria-disabled") !== "true",
           ),
         }),
       ).observe(notify, {
@@ -488,8 +489,17 @@ test(
     await expect.poll(() => heldSubscription(page)).toBeNull();
     await expect.poll(() => storedValue(page, DEVICE_KEY)).toBeNull();
 
+    await expect(
+      warnings(page).getByText(FAILURE + "this device was removed.", {
+        exact: true,
+      }),
+      "the text beside the button is the whole sentence",
+    ).toBeVisible();
+    await expect(warnings(page)).toHaveText(
+      FAILURE + "this device was removed." + "Open Settings",
+    );
     await warnings(page)
-      .getByRole("button", { name: "in Settings", exact: true })
+      .getByRole("button", { name: "Open Settings", exact: true })
       .click();
 
     await expect(settingsSheet(page)).toBeVisible();
@@ -608,6 +618,70 @@ test("a switch keeps the focus, and no key of the page acts from it", async ({
   }
   await expect(page.locator("#q")).not.toBeFocused();
   expect(posted()).toEqual([]);
+});
+
+test("a switch keeps the focus while its press is worked on, and ignores keys until then", async ({
+  page,
+  isMobile,
+}) => {
+  let subscribing = false;
+  let letSubscribe = () => {};
+  const allowed = new Promise<void>((resolve) => (letSubscribe = resolve));
+  await standInPermission(page);
+  await standInPushService(page);
+  const posted = await standInHost(page, () => HOST_WITH_PUSH);
+  await page.route(/\/api\/push\/subscriptions$/, async (route) => {
+    subscribing = true;
+    await allowed;
+    await route.fallback();
+  });
+  await page.goto("/");
+  await openSettings(page, isMobile);
+  const first = buttons(page).first();
+  const switchedOn = [
+    "Browser notifications are on.",
+    "When a turn ends: off.",
+    "Reports to read: on.",
+  ];
+
+  await first.focus();
+  await page.keyboard.press("Space");
+
+  await expect.poll(() => subscribing).toBe(true);
+  await expect(lines(page)).toHaveText(switchedOn);
+  await expect(disabledButtons(page)).toHaveCount(3);
+  await expect(first).toBeFocused();
+
+  await page.keyboard.press("Space");
+  await page.keyboard.press("Enter");
+
+  await expect(lines(page)).toHaveText(switchedOn);
+  await expect(disabledButtons(page)).toHaveCount(3);
+  await expect(first).toBeFocused();
+
+  letSubscribe();
+
+  await expect(disabledButtons(page)).toHaveCount(0);
+  await expect(lines(page)).toHaveText(switchedOn);
+  await expect(first).toBeFocused();
+  const on = { needsYou: true, turnEnded: false, reports: true };
+  expect(posted(), "the ignored keys have sent nothing").toEqual([
+    ["/subscriptions/check", { endpoint: ENDPOINT, ...on }],
+    ["/subscriptions", { endpoint: ENDPOINT, keys: KEYS, ...on }],
+  ]);
+
+  await page.keyboard.press("Enter");
+
+  await expect(lines(page)).toHaveText([
+    "Browser notifications are off.",
+    "When a turn ends: off.",
+    "Reports to read: on.",
+  ]);
+  await expect(disabledButtons(page)).toHaveCount(0);
+  await expect(first).toBeFocused();
+  expect(posted()).toEqual([
+    ["/subscriptions/check", { endpoint: ENDPOINT, ...on, needsYou: false }],
+  ]);
 });
 
 test("an iPhone's Safari tab is told to add the board to the Home Screen", async ({

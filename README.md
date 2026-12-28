@@ -620,7 +620,7 @@ Below the switches the page can show one of two lines:
   tries again when the board is next opened.
 
 When subscribing failed as the board was opened, the page also says so with the settings closed, and
-"in Settings" in that line opens them.
+the button "Open Settings" with that line opens them.
 
 #### What a tap on a notification opens
 

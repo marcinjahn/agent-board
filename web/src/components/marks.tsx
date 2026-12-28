@@ -34,8 +34,16 @@ export function StateMark({
 }
 
 /* `alone` as for countAttributes(). */
-export function Count({ counted, alone }: { counted: Marks.Counted; alone?: boolean }) {
-  return <span {...Marks.countAttributes(counted, alone)}>{counted.count}</span>;
+export function Count({
+  counted,
+  alone,
+}: {
+  counted: Marks.Counted;
+  alone?: boolean;
+}) {
+  return (
+    <span {...Marks.countAttributes(counted, alone)}>{counted.count}</span>
+  );
 }
 
 /* A single number that asks nothing of the user. */
@@ -85,7 +93,13 @@ export function SignBeside({ tone }: { tone: Marks.SignTone }) {
   );
 }
 
-export function NoticeContent({ tone, children }: { tone: Marks.SignTone; children: ComponentChildren }) {
+export function NoticeContent({
+  tone,
+  children,
+}: {
+  tone: Marks.SignTone;
+  children: ComponentChildren;
+}) {
   return (
     <>
       <SignBeside tone={tone} />
@@ -94,15 +108,30 @@ export function NoticeContent({ tone, children }: { tone: Marks.SignTone; childr
   );
 }
 
-/* A box that says what is wrong, marked by the sign of `tone`. */
+/* A box that says what is wrong, marked by the sign of `tone`. `button` is what the user can do about
+   it. */
 export function NoticeBox({
   tone,
+  button,
   children,
   ...attributes
-}: Omit<HTMLAttributes<HTMLParagraphElement>, "class"> & { tone: Marks.SignTone }) {
+}: Omit<HTMLAttributes<HTMLParagraphElement>, "class"> & {
+  tone: Marks.SignTone;
+  button?: ComponentChildren;
+}) {
   return (
     <p class={Marks.noticeClass(tone)} {...attributes}>
-      <NoticeContent tone={tone}>{children}</NoticeContent>
+      {button ? (
+        <>
+          <SignBeside tone={tone} />
+          <span class="note-with-button">
+            <span>{children}</span>
+            {button}
+          </span>
+        </>
+      ) : (
+        <NoticeContent tone={tone}>{children}</NoticeContent>
+      )}
     </p>
   );
 }

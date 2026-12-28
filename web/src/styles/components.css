@@ -1929,6 +1929,36 @@
     margin-top: calc((var(--leading) - var(--space-4)) / 2);
   }
 
+  /* The button stands at the end of the text, or below it where the box has no room for both. */
+  .note-with-button {
+    display: flex;
+    flex: 1;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: var(--space-2) var(--space-3);
+    min-width: 0;
+  }
+
+  .note-with-button > :first-child {
+    flex: 1 1 240px;
+    min-width: 0;
+  }
+
+  /* A button beside the text moves its first line down. The sign follows by the baseline of an
+     empty line of its own. */
+  .note:has(> .note-with-button) {
+    align-items: baseline;
+  }
+
+  .note:has(> .note-with-button) > .trouble {
+    height: auto;
+    margin-top: 0;
+  }
+
+  .note:has(> .note-with-button) > .trouble::before {
+    content: "\200b";
+  }
+
   .settings-group {
     gap: var(--space-2);
   }

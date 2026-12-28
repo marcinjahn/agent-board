@@ -176,6 +176,32 @@ test("a tap waits for the opening under way and asks the host nothing twice", as
   assert.deepStrictEqual(posted, [...once, ...once]);
 });
 
+test("a press while the work of another runs stores and posts nothing", async () => {
+  const host = Promise.withResolvers<void>();
+  const { values, posted, holds, Push, Store } = await loadedWith({
+    hostReady: host.promise,
+  });
+
+  Push.switchNotifications("needsYou", true);
+  const stored = new Map(values);
+  Push.switchNotifications("turnEnded", true);
+  Push.switchNotifications("needsYou", false);
+
+  assert.deepStrictEqual(values, stored);
+  assert.strictEqual(Store.notifyAsking.value, true);
+  host.resolve();
+  await vi.waitFor(() => assert.strictEqual(Store.notifyAsking.value, false));
+
+  assert.deepStrictEqual(posted, ["/subscriptions/check", "/subscriptions"]);
+  assert.strictEqual(holds(), true);
+  assert.strictEqual(values.get(DEVICE), "made-up-id");
+  assert.deepStrictEqual(Store.switchFacts.value?.on, {
+    needsYou: true,
+    turnEnded: false,
+    reports: true,
+  });
+});
+
 test("the record of notified things goes only with the last switch", async () => {
   const { values, Push } = await loadedWith({
     stored: {

@@ -31,17 +31,20 @@ export function BoardWarnings({
         </NoticeBox>
       ))}
       {failure !== null && (
-        <NoticeBox key="push-failure" tone="warn">
+        <NoticeBox
+          key="push-failure"
+          tone="warn"
+          button={
+            <button
+              type="button"
+              class="btn quiet"
+              onClick={(event) => onOpenSettings(event.currentTarget)}
+            >
+              Open Settings
+            </button>
+          }
+        >
           {PushRules.failureLine(failure)}
-          {" Look "}
-          <button
-            type="button"
-            class="btn quiet"
-            onClick={(event) => onOpenSettings(event.currentTarget)}
-          >
-            in Settings
-          </button>
-          .
         </NoticeBox>
       )}
     </div>

@@ -72,8 +72,10 @@ function noSwitchOn(): boolean {
   return PushRules.noneOn(NotificationStore.storedSwitches());
 }
 
-/* Only switching on asks the browser; switching off leaves its permission alone. */
+/* Only switching on asks the browser; switching off leaves its permission alone. A press while the
+   work of another runs does nothing, so that the two never change the subscription at once. */
 export function switchNotifications(name: keyof Switches, on: boolean): void {
+  if (NotificationStore.notifyAsking.value) return;
   NotificationStore.pushFailure.value = null;
   if (!on) {
     NotificationStore.storeSwitch(name, false);
@@ -99,8 +101,8 @@ export function switchNotifications(name: keyof Switches, on: boolean): void {
   );
 }
 
-/* Keeps the buttons disabled until `work` ends, however it ends. It is started at once: a browser
-   asks for permission only while it handles the tap. */
+/* Keeps the switches from acting until `work` ends, however it ends. It is started at once: a
+   browser asks for permission only while it handles the tap. */
 function carryOutTap(work: () => Promise<unknown>): void {
   NotificationStore.notifyAsking.value = true;
   NotificationStore.readSwitchFacts();
