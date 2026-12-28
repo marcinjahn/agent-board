@@ -551,6 +551,77 @@ describe("back from a new address to something that the address closed", () => {
     assert.strictEqual(page.browser.at, 0);
   });
 
+  test("with the menu over the form on a phone, every press changes what is in sight", async () => {
+    const page = await opened();
+    page.sessions.openFromList("a");
+    page.openForm();
+    page.openMenu();
+    page.browser.type("#b");
+    page.page.closeSessionMenu();
+    await settled();
+    assert.strictEqual(page.shows(), "b/items");
+    await page.back();
+    assert.strictEqual(page.shows(), "a/items");
+    assert.strictEqual(page.browser.at, 1);
+    await page.back();
+    assert.strictEqual(page.shows(), "list");
+    assert.strictEqual(page.browser.at, 0);
+  });
+
+  test("with the shortcuts over the form that a desk leaves open, every press changes what is in sight", async () => {
+    const page = await opened({ arrangement: "desk", hash: "#a" });
+    page.openForm();
+    page.page.openShortcuts();
+    page.browser.type("#b");
+    await settled();
+    assert.strictEqual(page.shows(), "b/items form");
+    await page.back();
+    assert.strictEqual(page.shows(), "a/items form");
+    assert.strictEqual(page.browser.at, 1);
+    await page.back();
+    assert.strictEqual(page.shows(), "a/items");
+    assert.strictEqual(page.browser.at, 0);
+  });
+
+  test("another session beneath two closed things is not skipped", async () => {
+    const page = await opened({ arrangement: "desk", hash: "#a" });
+    page.openForm();
+    page.page.openShortcuts();
+    await page.back();
+    await page.back();
+    page.sessions.openSession("b");
+    page.browser.travel(2);
+    await settled();
+    page.browser.type("#b/control");
+    await settled();
+    await page.back();
+    assert.strictEqual(page.shows(), "a/items");
+    assert.strictEqual(page.browser.at, 1);
+    assert.deepStrictEqual(page.browser.hashes, [
+      "#b",
+      "#a",
+      "#a",
+      "#b/control",
+    ]);
+    await page.back();
+    assert.strictEqual(page.shows(), "b/items");
+    assert.strictEqual(page.browser.at, 0);
+  });
+
+  test("after a reload with two things open, one press leads to the session's own entry", async () => {
+    const before = await opened();
+    before.sessions.openFromList("a");
+    before.openForm();
+    before.openMenu();
+    const page = await reloaded(before.browser);
+    assert.strictEqual(page.shows(), "a/items");
+    await page.back();
+    assert.strictEqual(page.shows(), "a/items");
+    assert.strictEqual(page.browser.at, 1);
+    await page.back();
+    assert.strictEqual(page.shows(), "list");
+  });
+
   test("an entry without a position is stayed at", async () => {
     const browser = new BrowserHistory();
     const state = (entry: string[]) => ({ page: "agent-board", entry });
@@ -565,6 +636,70 @@ describe("back from a new address to something that the address closed", () => {
     assert.strictEqual(page.shows(), "a/items");
     assert.strictEqual(page.browser.at, 1);
     assert.strictEqual(page.browser.returns, 0);
+  });
+});
+
+describe("a press while the page is itself on its way to another entry", () => {
+  const opensWithAnEntry = async (page: Opened) => {
+    const { at, pushes } = page.browser;
+    const before = page.shows();
+    page.openSettings();
+    assert.strictEqual(page.browser.pushes, pushes + 1);
+    await page.back();
+    /* A browser without `popstate` tells of it no earlier. */
+    await page.reading.refresh();
+    assert.strictEqual(page.shows(), before);
+    assert.strictEqual(page.browser.at, at);
+  };
+
+  test("back to an entry made for the same as the one that the page leaves", async () => {
+    const page = await opened({
+      arrangement: "desk",
+      hash: "#a",
+      popstate: false,
+    });
+    page.openSettings();
+    page.browser.type("#b");
+    await settled();
+    page.openSettings();
+    page.page.closeSettings();
+    await page.back();
+    await page.reading.refresh();
+    await settled();
+    assert.strictEqual(page.shows(), "a/items");
+    assert.strictEqual(page.browser.at, 0);
+    await opensWithAnEntry(page);
+  });
+
+  test("forward to an entry made for the same as the one that the page goes to", async () => {
+    const page = await opened({ arrangement: "desk", hash: "#a" });
+    page.openSettings();
+    page.browser.type("#b");
+    await settled();
+    page.browser.travel(-1);
+    page.browser.travel(1);
+    assert.strictEqual(page.shows(), "b/items");
+    await settled();
+    assert.strictEqual(page.shows(), "a/items");
+    assert.strictEqual(page.browser.at, 0);
+    assert.deepStrictEqual(page.browser.hashes, ["#a", "#a", "#b"]);
+    await opensWithAnEntry(page);
+  });
+
+  test("an entry without a position is arrived at by what it was made for", async () => {
+    const browser = new BrowserHistory();
+    browser.entries = [
+      { hash: "#a", state: { page: "agent-board", entry: [] } },
+    ];
+    const page = await opened({ arrangement: "desk", browser });
+    page.openSettings();
+    page.page.closeSettings();
+    page.sessions.openSession("b");
+    await settled();
+    assert.strictEqual(page.shows(), "b/items");
+    assert.strictEqual(page.browser.at, 0);
+    assert.strictEqual(page.browser.location.hash, "#b");
+    await opensWithAnEntry(page);
   });
 });
 

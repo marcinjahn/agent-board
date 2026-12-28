@@ -395,6 +395,7 @@ describe("coming back to an entry", () => {
     ["narrow", ["settings"]],
     ["desk", ["sheet"]],
     ["desk", ["session", "settings"]],
+    ["phone", ["settings", "sheet"]],
   ])("goes on to the one beneath what is closed: %s %j", (arrangement, entry) =>
     assert.deepStrictEqual(cameBack(arrangement, entry), {
       do: "back",
@@ -407,11 +408,6 @@ describe("coming back to an entry", () => {
     ["what it was made for is still open", ["form"], ["form"]],
     ["nothing lay over the page", [], []],
     ["it is the session's own", ["session"], []],
-    [
-      "the one beneath has something over the page too",
-      ["settings", "sheet"],
-      [],
-    ],
   ])("stays where %s", (_name, entry, over) => {
     assert.deepStrictEqual(cameBack("phone", entry, over), { do: "nothing" });
   });
@@ -427,6 +423,34 @@ describe("coming back to an entry", () => {
       });
     assert.deepStrictEqual(beneath("a/control"), { do: "nothing" });
     assert.deepStrictEqual(beneath("b"), { do: "forward", entry });
+  });
+
+  test("goes on from the entry beneath only if what that one was made for is closed too", () => {
+    const beneath = (fragment: string, over: Overlay[]) =>
+      decide({
+        arrangement: "desk",
+        entry: ["form"],
+        sight: { address: address(fragment), over },
+        happening: {
+          what: "steppedOver",
+          entry: ["form", "sheet"],
+          address: address("a"),
+        },
+      });
+    assert.deepStrictEqual(beneath("a/control", []), {
+      do: "back",
+      by: 1,
+      then: {
+        what: "steppedOver",
+        entry: ["form"],
+        address: address("a/control"),
+      },
+    });
+    assert.deepStrictEqual(beneath("a", ["form"]), { do: "nothing" });
+    assert.deepStrictEqual(beneath("b", []), {
+      do: "forward",
+      entry: ["form", "sheet"],
+    });
   });
 });
 

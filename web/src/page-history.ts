@@ -16,10 +16,13 @@ import type { Entry, Happening, Overlay } from "./rules/page-history.ts";
 import * as LayoutStore from "./stores/layout.ts";
 import * as StartFormStore from "./stores/start-form.ts";
 
+/* An entry and where it lies. The position tells it from another one made for the same. */
+type Spot = { entry: Entry; position: number | null };
+
 /* The page's own way to another entry while the browser has not arrived. */
 type Return = {
-  from: Entry;
-  to: Entry;
+  from: Spot;
+  to: Spot;
   /** To be decided on after the arrival. */
   waiting: Happening | null;
   /** What the address is to name in the end. */
@@ -55,16 +58,16 @@ export function tellHistory(happening: Happening): void {
   else if (step.do === "replace") replaceEntry(step.entry, step.address);
   else if (step.do === "back") {
     returning = {
-      from: entry,
-      to: entry.slice(0, -step.by),
+      from: { entry, position: currentPosition() },
+      to: { entry: entry.slice(0, -step.by), position: positionAt(-step.by) },
       waiting: step.then,
       address: addressAfter(happening),
     };
     history.go(-step.by);
   } else if (step.do === "forward") {
     returning = {
-      from: entry,
-      to: step.entry,
+      from: { entry, position: currentPosition() },
+      to: { entry: step.entry, position: positionAt(1) },
       waiting: null,
       address: addressAfter(happening),
     };
@@ -118,16 +121,14 @@ export function takeArrival(): Happening {
     : { what: "arranged" };
 }
 
-/* Ends the page's own way to another entry if the browser has arrived. The entry says so, because an event may
-   be missing. */
+/* Ends the page's own way to another entry if the browser has arrived. The entry says so, because
+   an event may be missing. */
 export function settleReturn(): void {
-  if (!returning) return;
-  const entry = currentEntry();
-  if (isSame(entry, returning.from)) return;
+  if (!returning || isAt(returning.from)) return;
   const { to, waiting, address } = returning;
   returning = null;
   /* The user went on to somewhere else meanwhile, and the page follows. */
-  if (!isKnownState(history.state) || !isSame(entry, to)) return;
+  if (!isKnownState(history.state) || !isAt(to)) return;
   takeCurrent();
   if (waiting) tellHistory(waiting);
   /* The entry beneath has the address of the time when it was left. */
@@ -190,8 +191,19 @@ function takeCurrent(): void {
   cameBack = false;
 }
 
-function isSame(one: Entry, other: Entry): boolean {
-  return one.join() === other.join();
+/* The position of the entry `by` away among those that the page added one after the other. */
+function positionAt(by: number): number | null {
+  const position = currentPosition();
+  return position === null ? null : position + by;
+}
+
+/* Without a position on either side the kind of the entry has to do. */
+function isAt({ entry, position }: Spot): boolean {
+  const current = currentPosition();
+  return (
+    currentEntry().join() === entry.join() &&
+    (current === null || position === null || current === position)
+  );
 }
 
 function addEntry(entry: Entry, address: Address | null): void {

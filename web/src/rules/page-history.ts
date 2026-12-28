@@ -172,17 +172,19 @@ export function decide({ arrangement, entry, sight, happening }: Input): Step {
     case "steppedOver":
       /* The entry beneath was given another session after the one over it was made, so going back
          to it does show something else. */
-      return happening.address?.sid === sight.address?.sid
-        ? NOTHING
-        : { do: "forward", entry: happening.entry };
+      if (happening.address?.sid !== sight.address?.sid)
+        return { do: "forward", entry: happening.entry };
+      return isLeftOver(entry, sight)
+        ? back(1, { what: "steppedOver", entry, address: sight.address })
+        : NOTHING;
   }
 }
 
-/* Whether the entry was made for the only thing over the page, which is not open any more: the entry
-   beneath shows the same. */
+/* Whether the topmost thing that the entry was made for is not open any more: the entry beneath
+   shows the same. */
 function isLeftOver(entry: Entry, sight: Sight): boolean {
-  const over = overlaysOf(entry);
-  return over.length === 1 && !sight.over.includes(over[0]);
+  const top = overlaysOf(entry).at(-1);
+  return top !== undefined && !sight.over.includes(top);
 }
 
 /* A session's entry from the phone's arrangement goes, as going back from it would show the same
