@@ -21,8 +21,8 @@ import { followHiding } from "./hidden-scheme.ts";
 import {
   finePointer,
   followStoredWidth,
+  readClosedPanes,
   readStoredWidths,
-  readTerminalClosed,
   updateLayout,
 } from "./layout.ts";
 import { followKeyboard } from "./on-screen-keyboard.ts";
@@ -58,8 +58,12 @@ followNotifications(openTappedNotice);
 
 window.addEventListener("storage", function (e) {
   followStoredWidth(e.key);
-  if (e.key === Remembered.TERMINAL_KEY || e.key === null) {
-    readTerminalClosed();
+  if (
+    e.key === Remembered.TERMINAL_KEY ||
+    e.key === Remembered.SESSIONS_PANE_KEY ||
+    e.key === null
+  ) {
+    readClosedPanes();
     requestRedraw();
   }
 });
@@ -90,7 +94,7 @@ if (document.fonts) {
 window.addEventListener("online", wakeTerminal);
 
 readStoredWidths();
-readTerminalClosed();
+readClosedPanes();
 readStoredFolds();
 redraw();
 updateLayout();

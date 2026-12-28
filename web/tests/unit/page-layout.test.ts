@@ -12,17 +12,18 @@ import type {
   KeyboardInput,
   KeyboardRoom,
   Measures,
+  PanePress,
   PartsInput,
   PendingInput,
   PendingPlacement,
+  ViewsInput,
 } from "../../src/rules/page-layout.ts";
 
 const {
   SIDE_BY_SIDE_COLUMNS,
   KEYBOARD_MIN_HEIGHT,
   KEYBOARD_SETTLE_MS,
-  sideBySideWidth,
-  SESSIONS_WIDTH,
+  allPanesFit,
   SESSIONS_MIN_WIDTH,
   SESSIONS_MAX_WIDTH,
   readSessionsWidth,
@@ -38,10 +39,10 @@ const {
   clampOverview,
   dividerKey,
   separatorValues,
-  wide,
   arrangement,
-  readTerminalClosed,
+  readClosed,
   views,
+  paneChange,
   keyboardOpen,
   nextKeyboard,
   keyboardUse,
@@ -74,28 +75,17 @@ function malformed<Type>(value: unknown): Type {
   return value as Type;
 }
 
-const DESKTOP: Measures = {
-  padLeft: 16,
-  padRight: 16,
-  column: 560,
-  gap: 24,
-  frameSides: 2,
-  cellWidth: 7.8,
-  scrollbar: 15,
+const USUAL_CELL = 7.8;
+
+const PAGE: Measures = {
   handle: 9,
-  sessions: 248,
+  rail: 48,
+  frameSides: 24,
+  cellWidth: USUAL_CELL,
 };
 
-/* What the sessions list and its handle take from the window in DESKTOP. */
-const LIST = DESKTOP.sessions + DESKTOP.handle;
-
-/* The measures the width for the side-by-side layout is worked out from. */
-const NEEDED_MEASURES = (Object.keys(DESKTOP) as (keyof Measures)[]).filter(
-  (name) => name !== "column" && name !== "sessions",
-);
-
 function measures(changes: Partial<Measures>): Measures {
-  return Object.assign({}, DESKTOP, changes);
+  return Object.assign({}, PAGE, changes);
 }
 
 function without(name: keyof Measures) {
@@ -104,183 +94,101 @@ function without(name: keyof Measures) {
   return copy;
 }
 
-test("the side-by-side layout is for a terminal of at least 80 columns", function () {
+test("a terminal in a pane has at least 80 columns", function () {
   assert.strictEqual(SIDE_BY_SIDE_COLUMNS, 80);
 });
 
-test("the width for the side-by-side layout on the desktop measures is 1290 pixels", function () {
-  assert.strictEqual(sideBySideWidth(DESKTOP), 1290);
-});
+/* The widths of the sessions list, null for its rail, of the Overview and of the Control view, with
+   nothing stored. */
+type Panes = [sessions: number | null, overview: number, control: number];
 
-test("the width for the side-by-side layout is 15 pixels less with overlay scrollbars", function () {
-  assert.strictEqual(sideBySideWidth(measures({ scrollbar: 0 })), 1275);
-});
+function panes(windowWidth: number, cellWidth: number): Panes {
+  const measured = measures({ cellWidth });
+  const sessions = allPanesFit(windowWidth, measured)
+    ? sessionsWidth(null, sessionsRoom(measured, windowWidth, true)!)
+    : null;
+  const room = halves(measured, windowWidth, sessions)!;
+  const overview = overviewWidth(null, room);
+  return [sessions, overview, room.span - overview];
+}
 
-test("a cell of 7.83 pixels with a 15 pixel scrollbar needs 1292 pixels", function () {
-  assert.strictEqual(sideBySideWidth(measures({ cellWidth: 7.83 })), 1292);
-});
-
-test("the 80 columns of the terminal are rounded up when the cell makes them end on a half pixel or more", function () {
-  // 80 * 7.8125 = 625 and 80 * 7.81 = 624.8, which round to 625
-  assert.strictEqual(sideBySideWidth(measures({ cellWidth: 7.81 })), 1291);
-  assert.strictEqual(sideBySideWidth(measures({ cellWidth: 7.8125 })), 1291);
-});
-
-test("the 80 columns of the terminal are rounded down when the cell makes them end below a half pixel", function () {
-  // 80 * 7.804 = 624.32, which rounds to 624
-  assert.strictEqual(sideBySideWidth(measures({ cellWidth: 7.804 })), 1290);
-});
-
-test("the width for the side-by-side layout is unknown when a measure is missing", function () {
-  for (const name of NEEDED_MEASURES) {
-    assert.strictEqual(sideBySideWidth(without(name)), null, name);
-  }
-  assert.strictEqual(sideBySideWidth(undefined), null);
-  assert.strictEqual(sideBySideWidth(null), null);
-});
-
-test("the width for the side-by-side layout is unknown when a measure is not a finite number", function () {
-  for (const name of NEEDED_MEASURES) {
-    assert.strictEqual(
-      sideBySideWidth(measures({ [name]: NaN })),
-      null,
-      name + " NaN",
+test("the panes share the window, the Overview giving way for a terminal of 80 columns and the sessions list where the three do not fit", function () {
+  const cases: [number, Panes, Panes, Panes][] = [
+    [900, [null, 499, 344], [null, 380, 463], [null, 380, 463]],
+    [1008, [236, 410, 344], [null, 380, 571], [null, 380, 571]],
+    [1009, [236, 411, 344], [236, 380, 375], [236, 380, 375]],
+    [1133, [236, 500, 379], [236, 380, 499], [236, 380, 499]],
+    [1150, [236, 500, 396], [236, 380, 516], [236, 380, 516]],
+    [1299, [236, 500, 545], [236, 397, 648], [236, 380, 665]],
+    [1300, [264, 560, 458], [264, 380, 638], [264, 380, 638]],
+    [1400, [264, 560, 558], [264, 470, 648], [264, 380, 738]],
+    [1920, [264, 560, 1078], [264, 560, 1078], [264, 560, 1078]],
+  ];
+  for (const [windowWidth, narrow, usual, wide] of cases) {
+    assert.deepStrictEqual(panes(windowWidth, 4), narrow, `${windowWidth}`);
+    assert.deepStrictEqual(
+      panes(windowWidth, USUAL_CELL),
+      usual,
+      `${windowWidth}`,
     );
-    assert.strictEqual(
-      sideBySideWidth(measures({ [name]: Infinity })),
-      null,
-      name + " Infinity",
-    );
-    assert.strictEqual(
-      sideBySideWidth(measures({ [name]: malformed<number>("7.8") })),
-      null,
-      name + " string",
-    );
+    assert.deepStrictEqual(panes(windowWidth, 9.6), wide, `${windowWidth}`);
   }
 });
 
-test("the width for the side-by-side layout is unknown when a measure is negative", function () {
-  for (const name of NEEDED_MEASURES) {
-    assert.strictEqual(sideBySideWidth(measures({ [name]: -1 })), null, name);
-  }
-});
-
-test("the width for the side-by-side layout is unknown when the cell has no width", function () {
-  assert.strictEqual(sideBySideWidth(measures({ cellWidth: 0 })), null);
-  assert.strictEqual(sideBySideWidth(measures({ cellWidth: -7.8 })), null);
-  assert.strictEqual(sideBySideWidth(measures({ cellWidth: NaN })), null);
-  assert.strictEqual(sideBySideWidth(without("cellWidth")), null);
-});
-
-test("the width for the side-by-side layout depends neither on the width of the sessions list nor on the default width of the Overview half", function () {
-  for (const changes of [
-    { sessions: 184 },
-    { sessions: 360 },
-    { column: 900 },
-  ]) {
-    assert.strictEqual(sideBySideWidth(measures(changes)), 1290);
-  }
-});
-
-test("zero paddings, gap, borders, handle and scrollbar are valid measures", function () {
-  const bare = {
-    padLeft: 0,
-    padRight: 0,
-    gap: 0,
-    handle: 0,
-    frameSides: 0,
-    cellWidth: 8,
-    scrollbar: 0,
-  };
-  assert.strictEqual(sideBySideWidth(bare), 184 + 400 + 640);
-});
-
-test("the width for the side-by-side layout leaves the terminal room for exactly 80 columns", function () {
-  const cells = [7.8, 7.81, 7.804, 7.83, 8.4, 9.6015];
-  for (const cellWidth of cells) {
-    for (const scrollbar of [0, 15]) {
-      const m = measures({ cellWidth: cellWidth, scrollbar: scrollbar });
-      const needed = sideBySideWidth(m)!;
-      const room =
-        needed -
-        m.padLeft -
-        m.padRight -
-        184 -
-        m.handle -
-        400 -
-        m.gap -
-        m.frameSides -
-        m.scrollbar;
-      const cell = { width: cellWidth, height: 17 };
-      const label = "cell " + cellWidth + ", scrollbar " + scrollbar;
-      assert.strictEqual(
-        TerminalSize.fit({ width: room, height: 600 }, cell)!.cols,
-        SIDE_BY_SIDE_COLUMNS,
-        label,
-      );
-      assert.strictEqual(
-        TerminalSize.fit({ width: room - 1, height: 600 }, cell)!.cols,
-        SIDE_BY_SIDE_COLUMNS - 1,
-        label + ", one pixel less",
+test("no stored width scales a terminal of 80 columns down further than to 375 pixels", function () {
+  for (const cellWidth of [4, USUAL_CELL, 9.6]) {
+    const measured = measures({ cellWidth });
+    const unscaled = measured.frameSides + Math.round(80 * cellWidth);
+    for (let windowWidth = 900; windowWidth <= 2000; windowWidth++) {
+      const sessions = allPanesFit(windowWidth, measured)
+        ? sessionsRoom(measured, windowWidth, true)!.max
+        : null;
+      const room = halves(measured, windowWidth, sessions)!;
+      const control = room.span - room.max;
+      assert.ok(
+        control >= Math.min(375, unscaled),
+        `${control} at ${windowWidth} with a cell of ${cellWidth}`,
       );
     }
   }
 });
 
-const OVERLAY = measures({ scrollbar: 0 });
-
-test("the halves share the window less the sessions list, its handle, the paddings and the gap, and leave the terminal 80 columns", function () {
-  assert.deepStrictEqual(halves(OVERLAY, 1400 + LIST), {
-    span: 1344,
-    min: 400,
-    max: 718,
-    standard: 560,
-  });
-  assert.deepStrictEqual(halves(OVERLAY, 1280 + LIST), {
-    span: 1224,
-    min: 400,
-    max: 598,
-    standard: 560,
-  });
+test("while no cell is measured the Control view is given 375 pixels", function () {
+  assert.strictEqual(allPanesFit(1009, without("cellWidth")), true);
+  assert.strictEqual(allPanesFit(1008, without("cellWidth")), false);
+  assert.strictEqual(
+    halves(measures({ cellWidth: 0 }), 1133, 236)!.standard,
+    500,
+  );
 });
 
-/* The narrowest side-by-side window, with the only list that fits it. */
-function narrowestHalves() {
-  return halves(
-    measures({ scrollbar: 0, sessions: 184 }),
-    sideBySideWidth(OVERLAY)!,
-  )!;
-}
-
-test("at the narrowest side-by-side window the Overview half has 400 pixels and no other width", function () {
-  const room = narrowestHalves();
-  assert.deepStrictEqual([room.min, room.max, room.standard], [400, 400, 400]);
+test("the panes do not fit while the width of a handle is unknown", function () {
+  assert.strictEqual(allPanesFit(1920, without("handle")), false);
+  assert.strictEqual(allPanesFit(1920, undefined), false);
 });
 
-test("the default width of the Overview half is held within its limits", function () {
-  const standard = (column: number, windowWidth: number) =>
-    halves(measures({ scrollbar: 0, column }), windowWidth + LIST)!.standard;
-  assert.strictEqual(standard(399, 1400), 400);
-  assert.strictEqual(standard(400, 1400), 400);
-  assert.strictEqual(standard(718, 1400), 718);
-  assert.strictEqual(standard(719, 1400), 718);
-});
-
-test("a classic scrollbar takes its width from the halves", function () {
-  assert.strictEqual(halves(DESKTOP, 1400 + LIST)!.span, 1344 - 15);
-  assert.strictEqual(halves(DESKTOP, 1400 + LIST)!.max, 718 - 15);
-});
-
-test("the halves are unknown when a measure or the window width is", function () {
-  assert.strictEqual(halves(undefined, 1400), null);
-  for (const name of Object.keys(DESKTOP) as (keyof Measures)[]) {
-    assert.strictEqual(halves(without(name), 1400), null, name);
+test("the halves are unknown when the width of a handle, of a rail or of the window is", function () {
+  assert.strictEqual(halves(undefined, 1400, 264), null);
+  for (const name of ["handle", "rail"] as const) {
+    assert.strictEqual(halves(without(name), 1400, 264), null, name);
+    for (const bad of [NaN, Infinity, -1, malformed<number>("9")]) {
+      assert.strictEqual(
+        halves(measures({ [name]: bad }), 1400, 264),
+        null,
+        `${name} ${bad}`,
+      );
+    }
   }
-  assert.strictEqual(halves(measures({ cellWidth: 0 }), 1400), null);
   for (const bad of [NaN, Infinity, undefined, null, "1400"]) {
-    assert.strictEqual(halves(OVERLAY, malformed(bad)), null, String(bad));
+    assert.strictEqual(halves(PAGE, malformed(bad), 264), null, String(bad));
   }
 });
+
+/* 1118 pixels, of which the Overview has 470 without a split. */
+const ROOM = halves(PAGE, 1400, 264)!;
+
+/* The narrowest window with all panes. */
+const TIGHT_ROOM = halves(PAGE, 1009, 236)!;
 
 test("a stored split is a plain decimal between 0 and 1", function () {
   assert.strictEqual(readSplit("0.3030"), 0.303);
@@ -312,47 +220,34 @@ test("anything else stored is no split", function () {
   }
 });
 
-test("without a split the Overview half has its default width wherever that fits", function () {
-  for (const windowWidth of [1280, 1400, 1920]) {
-    assert.strictEqual(
-      overviewWidth(null, halves(OVERLAY, windowWidth + LIST)!),
-      560,
-      String(windowWidth),
-    );
-  }
-});
-
 test("a split is the Overview half's share of the width, held within the limits", function () {
-  const room = halves(OVERLAY, 1400 + LIST)!;
-  assert.strictEqual(overviewWidth(0.5, room), 672);
-  assert.strictEqual(overviewWidth(0.303, room), 407);
-  assert.strictEqual(overviewWidth(0.1, room), 400);
-  assert.strictEqual(overviewWidth(0.9, room), 718);
+  assert.strictEqual(overviewWidth(0.5, ROOM), 559);
+  assert.strictEqual(overviewWidth(0.4, ROOM), 447);
+  assert.strictEqual(overviewWidth(0.1, ROOM), 380);
+  assert.strictEqual(overviewWidth(0.9, ROOM), 560);
 });
 
-test("at the narrowest side-by-side window any split gives 400 pixels", function () {
-  const room = narrowestHalves();
+test("at the narrowest window with all panes any split gives 380 pixels", function () {
   for (let split = 0.01; split < 1; split += 0.01) {
-    assert.strictEqual(overviewWidth(split, room), 400, String(split));
+    assert.strictEqual(overviewWidth(split, TIGHT_ROOM), 380, String(split));
   }
 });
 
 test("a split gives its width again after a narrower window has held it back", function () {
-  const large = halves(OVERLAY, 1920 + LIST)!;
-  const split = readSplit(splitText(1000, large));
-  assert.strictEqual(overviewWidth(split, large), 1000);
-  assert.strictEqual(overviewWidth(split, halves(OVERLAY, 1280 + LIST)!), 598);
-  assert.strictEqual(overviewWidth(split, halves(OVERLAY, 1920 + LIST)!), 1000);
+  const split = readSplit(splitText(550, ROOM));
+  assert.strictEqual(overviewWidth(split, ROOM), 550);
+  assert.strictEqual(overviewWidth(split, TIGHT_ROOM), 380);
+  assert.strictEqual(overviewWidth(split, halves(PAGE, 1400, 264)!), 550);
 });
 
 test("a split is stored with four digits", function () {
-  assert.strictEqual(splitText(560, halves(OVERLAY, 1400 + LIST)!), "0.4167");
-  assert.strictEqual(splitText(672, halves(OVERLAY, 1400 + LIST)!), "0.5000");
+  assert.strictEqual(splitText(470, ROOM), "0.4204");
+  assert.strictEqual(splitText(559, ROOM), "0.5000");
 });
 
 test("every width within the limits comes back from its stored split", function () {
-  for (const windowWidth of [1242, 1400, 1920, 3840]) {
-    const room = halves(OVERLAY, windowWidth + LIST)!;
+  for (const windowWidth of [1133, 1400, 1920, 3840]) {
+    const room = halves(PAGE, windowWidth, 236)!;
     for (let width = room.min; width <= room.max; width++) {
       assert.strictEqual(
         overviewWidth(readSplit(splitText(width, room)), room),
@@ -364,11 +259,10 @@ test("every width within the limits comes back from its stored split", function 
 });
 
 test("a width is rounded and held within the limits", function () {
-  const room = halves(OVERLAY, 1400 + LIST)!;
-  assert.strictEqual(clampOverview(500.4, room), 500);
-  assert.strictEqual(clampOverview(500.5, room), 501);
-  assert.strictEqual(clampOverview(-20, room), 400);
-  assert.strictEqual(clampOverview(5000, room), 718);
+  assert.strictEqual(clampOverview(500.4, ROOM), 500);
+  assert.strictEqual(clampOverview(500.5, ROOM), 501);
+  assert.strictEqual(clampOverview(-20, ROOM), 380);
+  assert.strictEqual(clampOverview(5000, ROOM), 560);
 });
 
 function press(key: string, width: number, changes?: Partial<DividerKey>) {
@@ -384,34 +278,34 @@ function press(key: string, width: number, changes?: Partial<DividerKey>) {
       changes,
     ),
     width,
-    halves(OVERLAY, 1400 + LIST)!,
+    ROOM,
   );
 }
 
 test("the left and right arrows move the divider 16 pixels, and 80 with Shift", function () {
   const shift = { shiftKey: true };
-  assert.deepStrictEqual(press("ArrowLeft", 560), { width: 544 });
-  assert.deepStrictEqual(press("ArrowRight", 560), { width: 576 });
-  assert.deepStrictEqual(press("ArrowLeft", 560, shift), { width: 480 });
-  assert.deepStrictEqual(press("ArrowRight", 560, shift), { width: 640 });
+  assert.deepStrictEqual(press("ArrowLeft", 470), { width: 454 });
+  assert.deepStrictEqual(press("ArrowRight", 470), { width: 486 });
+  assert.deepStrictEqual(press("ArrowLeft", 470, shift), { width: 390 });
+  assert.deepStrictEqual(press("ArrowRight", 470, shift), { width: 550 });
 });
 
 test("an arrow stops the divider at its limits", function () {
   for (const shiftKey of [false, true]) {
     const held = { shiftKey: shiftKey };
-    assert.deepStrictEqual(press("ArrowLeft", 405, held), { width: 400 });
-    assert.deepStrictEqual(press("ArrowLeft", 400, held), { width: 400 });
-    assert.deepStrictEqual(press("ArrowRight", 710, held), { width: 718 });
-    assert.deepStrictEqual(press("ArrowRight", 718, held), { width: 718 });
+    assert.deepStrictEqual(press("ArrowLeft", 385, held), { width: 380 });
+    assert.deepStrictEqual(press("ArrowLeft", 380, held), { width: 380 });
+    assert.deepStrictEqual(press("ArrowRight", 555, held), { width: 560 });
+    assert.deepStrictEqual(press("ArrowRight", 560, held), { width: 560 });
   }
 });
 
 test("Home and End move the divider to its limits and Enter resets it, with or without Shift", function () {
   for (const shiftKey of [false, true]) {
     const held = { shiftKey: shiftKey };
-    assert.deepStrictEqual(press("Home", 560, held), { width: 400 });
-    assert.deepStrictEqual(press("End", 560, held), { width: 718 });
-    assert.deepStrictEqual(press("Enter", 560, held), { reset: true });
+    assert.deepStrictEqual(press("Home", 470, held), { width: 380 });
+    assert.deepStrictEqual(press("End", 470, held), { width: 560 });
+    assert.deepStrictEqual(press("Enter", 470, held), { reset: true });
   }
 });
 
@@ -431,42 +325,21 @@ test("the divider takes no other key, and none with Ctrl, Alt or Meta held", fun
 });
 
 test("the divider's values are percentages of the width the halves share", function () {
-  const room = halves(OVERLAY, 1400 + LIST)!;
-  assert.deepStrictEqual(separatorValues(560, room, 97), {
+  assert.deepStrictEqual(separatorValues(470, ROOM, 97), {
     now: 42,
-    min: 30,
-    max: 53,
+    min: 34,
+    max: 50,
     text: "Overview 42%, terminal 97 columns",
   });
-  assert.deepStrictEqual(separatorValues(560, room, null), {
+  assert.deepStrictEqual(separatorValues(470, ROOM, null), {
     now: 42,
-    min: 30,
-    max: 53,
+    min: 34,
+    max: 50,
     text: "Overview 42%",
   });
 });
 
-/* The page's measures at a desk whose layout needs 1246 pixels. */
-const DESK: Measures = {
-  padLeft: 0,
-  padRight: 0,
-  column: 520,
-  gap: 9,
-  frameSides: 2,
-  cellWidth: 8.025,
-  scrollbar: 0,
-  handle: 9,
-  sessions: 248,
-};
-
-test("a window of 1440 pixels with a list of 248 and a Overview half of 520 leaves the terminal 654", function () {
-  const room = halves(DESK, 1440)!;
-  assert.strictEqual(room.standard, 520);
-  assert.strictEqual(room.span - room.standard, 654);
-});
-
-test("the sessions list is 248 pixels by default, between 184 and 360", function () {
-  assert.strictEqual(SESSIONS_WIDTH, 248);
+test("the sessions list is between 184 and 360 pixels wide", function () {
   assert.strictEqual(SESSIONS_MIN_WIDTH, 184);
   assert.strictEqual(SESSIONS_MAX_WIDTH, 360);
 });
@@ -505,101 +378,68 @@ test("anything else stored is no width of the sessions list", function () {
   }
 });
 
-test("side by side, the sessions list leaves the Overview half 400 pixels and the terminal 80 columns", function () {
-  assert.strictEqual(sideBySideWidth(DESK), 1246);
+test("beside a Control view the sessions list leaves that 375 pixels and the Overview 380", function () {
   const cases = [
-    [1246, 184, 184],
-    [1247, 185, 185],
-    [1309, 247, 247],
-    [1310, 248, 248],
-    [1311, 249, 248],
-    [1421, 359, 248],
-    [1422, 360, 248],
-    [1423, 360, 248],
-    [1440, 360, 248],
-    [1680, 360, 248],
-    [1920, 360, 248],
-  ];
-  for (const [windowWidth, max, standard] of cases) {
-    const room = sessionsRoom(DESK, windowWidth)!;
-    assert.deepStrictEqual(room, { min: 184, max, standard }, `${windowWidth}`);
-    for (const sessions of [room.min, room.standard, room.max]) {
-      const both = halves(Object.assign({}, DESK, { sessions }), windowWidth)!;
-      assert.ok(both.max >= both.min, `${windowWidth} with ${sessions}`);
-    }
-  }
-});
-
-test("below the side-by-side width, the sessions list leaves the one view 400 pixels", function () {
-  const cases = [
-    [1245, 360, 248],
-    [769, 360, 248],
-    [768, 359, 248],
-    [701, 292, 248],
-    [657, 248, 248],
-    [656, 247, 247],
-    [594, 185, 185],
-    [593, 184, 184],
-    [500, 184, 184],
+    [1009, 236, 236],
+    [1010, 237, 236],
+    [1132, 359, 236],
+    [1133, 360, 236],
+    [1299, 360, 236],
+    [1300, 360, 264],
+    [1920, 360, 264],
   ];
   for (const [windowWidth, max, standard] of cases) {
     assert.deepStrictEqual(
-      sessionsRoom(DESK, windowWidth),
+      sessionsRoom(PAGE, windowWidth, true),
       { min: 184, max, standard },
       `${windowWidth}`,
     );
   }
 });
 
-test("the paddings and a scrollbar take their width from the sessions list", function () {
-  const edges = { padLeft: 10, padRight: 6, scrollbar: 15 };
-  assert.strictEqual(
-    sessionsRoom(Object.assign({}, DESK, edges), 701)!.max,
-    292 - 31,
-  );
-});
-
-test("the room of the sessions list is whole pixels", function () {
-  assert.strictEqual(
-    sessionsRoom(Object.assign({}, DESK, { padLeft: 0.5 }), 701)!.max,
-    291,
-  );
-});
-
-test("the room of the sessions list needs neither its own width nor the measures of the terminal", function () {
-  const own: Partial<Measures> = Object.assign({}, DESK);
-  delete own.sessions;
-  assert.strictEqual(sessionsRoom(own, 1310)!.max, 248);
-  delete own.cellWidth;
-  assert.strictEqual(sessionsRoom(own, 1310)!.max, 360);
-});
-
-test("the room of the sessions list is unknown when the window width or a measure around it is", function () {
-  assert.strictEqual(sessionsRoom(undefined, 1440), null);
-  assert.strictEqual(sessionsRoom(DESK, NaN), null);
-  for (const name of ["padLeft", "padRight", "scrollbar", "handle"]) {
-    assert.strictEqual(
-      sessionsRoom(Object.assign({}, DESK, { [name]: undefined }), 1440),
-      null,
-      name,
+test("without a Control view beside it the sessions list has its whole range in every window with panes", function () {
+  for (const [windowWidth, standard] of [
+    [900, 236],
+    [1299, 236],
+    [1300, 264],
+  ]) {
+    assert.deepStrictEqual(
+      sessionsRoom(PAGE, windowWidth, false),
+      { min: 184, max: 360, standard },
+      `${windowWidth}`,
     );
   }
 });
 
+test("the room of the sessions list is whole pixels", function () {
+  assert.strictEqual(
+    sessionsRoom(measures({ handle: 9.25 }), 1010, true)!.max,
+    236,
+  );
+});
+
+test("the room of the sessions list is unknown when the width of the window or of a handle is", function () {
+  assert.strictEqual(sessionsRoom(undefined, 1440, true), null);
+  assert.strictEqual(sessionsRoom(PAGE, NaN, true), null);
+  assert.strictEqual(sessionsRoom(without("handle"), 1440, true), null);
+});
+
 test("a stored width of the sessions list is held within the limits, and shown again in a window with room for it", function () {
-  const room = sessionsRoom(DESK, 1440)!;
-  assert.strictEqual(sessionsWidth(null, room), 248);
+  const room = sessionsRoom(PAGE, 1440, true)!;
+  assert.strictEqual(sessionsWidth(null, room), 264);
   assert.strictEqual(sessionsWidth(183, room), 184);
   assert.strictEqual(sessionsWidth(184, room), 184);
   assert.strictEqual(sessionsWidth(360, room), 360);
   assert.strictEqual(sessionsWidth(361, room), 360);
   const stored = readSessionsWidth(sessionsText(340));
-  assert.strictEqual(sessionsWidth(stored, sessionsRoom(DESK, 1280)!), 218);
-  assert.strictEqual(sessionsWidth(stored, sessionsRoom(DESK, 1680)!), 340);
+  const shownAt = (windowWidth: number) =>
+    sessionsWidth(stored, sessionsRoom(PAGE, windowWidth, true)!);
+  assert.strictEqual(shownAt(1100), 327);
+  assert.strictEqual(shownAt(1680), 340);
 });
 
 test("the keys of the sessions list's divider move it by 16 or 80 pixels, to its limits and back to the default", function () {
-  const room = sessionsRoom(DESK, 1440)!;
+  const room = sessionsRoom(PAGE, 1440, true)!;
   const key = (name: string, width: number, changes?: Partial<DividerKey>) =>
     sessionsKey(Object.assign({ key: name }, changes), width, room);
   const shift = { shiftKey: true };
@@ -621,7 +461,7 @@ test("the keys of the sessions list's divider move it by 16 or 80 pixels, to its
 });
 
 test("the values of the sessions list's divider are pixels", function () {
-  assert.deepStrictEqual(sessionsValues(248, sessionsRoom(DESK, 1440)!), {
+  assert.deepStrictEqual(sessionsValues(248, sessionsRoom(PAGE, 1440, true)!), {
     now: 248,
     min: 184,
     max: 360,
@@ -629,159 +469,140 @@ test("the values of the sessions list's divider are pixels", function () {
   });
 });
 
-test("with a fine pointer the page is a desk from the width needed, narrow above 700 pixels and a phone up to there", function () {
+test("the panes stand side by side in a window from 900 pixels", function () {
   const cases: [number, Arrangement][] = [
-    [1920, "desk"],
-    [1440, "desk"],
-    [1246, "desk"],
-    [1245, "narrow"],
-    [701, "narrow"],
-    [700, "phone"],
     [375, "phone"],
+    [899, "phone"],
+    [900, "desk"],
+    [1920, "desk"],
   ];
   for (const [windowWidth, expected] of cases) {
-    assert.strictEqual(
-      arrangement({ finePointer: true, windowWidth, needed: 1246 }),
-      expected,
-      `${windowWidth}`,
-    );
+    assert.strictEqual(arrangement(windowWidth), expected, `${windowWidth}`);
   }
 });
 
-test("with a coarse pointer the page is a phone at every width", function () {
-  for (const windowWidth of [375, 700, 701, 1246, 1920]) {
-    assert.strictEqual(
-      arrangement({ finePointer: false, windowWidth, needed: 1246 }),
-      "phone",
-      `${windowWidth}`,
-    );
-  }
-});
-
-test("the page is narrow in a large window while the width needed is unknown", function () {
-  assert.strictEqual(
-    arrangement({ finePointer: true, windowWidth: 1920, needed: null }),
-    "narrow",
+/* What shows of a live session side by side, with room for all panes and none closed, as far as
+   `changes` say nothing else: the panes that are open, and the rails. */
+function shownOf(changes: Partial<ViewsInput>): string {
+  const shown = views(
+    Object.assign(
+      {
+        arrangement: "desk",
+        state: "live",
+        view: "overview",
+        starting: false,
+        terminalClosed: false,
+        sessionsClosed: false,
+        fits: true,
+      },
+      changes,
+    ),
   );
-});
+  const names = ["overview", "control", "controlRail", "sessionsRail"] as const;
+  return names.filter((name) => shown[name]).join(" ");
+}
 
-test("a window is wide at exactly the width needed", function () {
-  assert.strictEqual(
-    wide({ windowWidth: 1257, needed: 1257, finePointer: true }),
-    true,
-  );
-  assert.strictEqual(
-    wide({ windowWidth: 2560, needed: 1257, finePointer: true }),
-    true,
-  );
-});
-
-test("a window one pixel below the width needed is not wide", function () {
-  assert.strictEqual(
-    wide({ windowWidth: 1256, needed: 1257, finePointer: true }),
-    false,
-  );
-});
-
-test("a window with a coarse pointer is not wide at any width", function () {
-  for (const windowWidth of [1257, 2560, 10000]) {
-    assert.strictEqual(
-      wide({ windowWidth: windowWidth, needed: 1257, finePointer: false }),
-      false,
-      String(windowWidth),
-    );
-  }
-});
-
-test("a window is not wide when the width needed is unknown", function () {
-  assert.strictEqual(
-    wide({ windowWidth: 5000, needed: null, finePointer: true }),
-    false,
-  );
-});
-
-test("side by side every session is shown in both views whatever view is selected", function () {
-  for (const state of ["live", "ended", "unlinked"]) {
+test("side by side a pane that is closed, or has no room, is a rail", function () {
+  const cases: [Partial<ViewsInput>, string][] = [
+    [{}, "overview control"],
+    [{ terminalClosed: true }, "overview controlRail"],
+    [{ sessionsClosed: true }, "overview control sessionsRail"],
+    [
+      { terminalClosed: true, sessionsClosed: true },
+      "overview controlRail sessionsRail",
+    ],
+    [{ fits: false }, "overview control sessionsRail"],
+    [{ fits: false, terminalClosed: true }, "overview controlRail"],
+  ];
+  for (const [changes, expected] of cases) {
     for (const view of ["overview", "control"] as const) {
-      assert.deepStrictEqual(
-        views({ wide: true, state, view, terminalClosed: false }),
-        { overview: true, control: true, rail: false },
-        state + " " + view,
-      );
-    }
-  }
-});
-
-test("side by side a closed Control view leaves the Overview and the rail, for every session", function () {
-  for (const state of ["live", "ended", "unlinked"]) {
-    for (const view of ["overview", "control"] as const) {
-      assert.deepStrictEqual(
-        views({ wide: true, state, view, terminalClosed: true }),
-        { overview: true, control: false, rail: true },
-        state + " " + view,
-      );
-    }
-  }
-});
-
-test("a closed Control view has no effect with one view at a time or on a starting session", function () {
-  for (const input of [
-    { wide: false, view: "control" },
-    { wide: false, view: "overview" },
-    { wide: false, starting: true },
-    { wide: true, starting: true },
-  ] as const) {
-    assert.deepStrictEqual(
-      views(Object.assign({ terminalClosed: true }, input)),
-      views(Object.assign({ terminalClosed: false }, input)),
-      JSON.stringify(input),
-    );
-  }
-});
-
-test('only the stored text "closed" closes the Control view', function () {
-  assert.strictEqual(readTerminalClosed("closed"), true);
-  for (const text of [null, undefined, "", "open", "Closed", "closed ", true]) {
-    assert.strictEqual(
-      readTerminalClosed(malformed(text)),
-      false,
-      String(text),
-    );
-  }
-});
-
-test("a narrow window shows the Control view alone when the Control view is selected", function () {
-  for (const state of ["live", "ended", "unlinked"]) {
-    assert.deepStrictEqual(
-      views({ wide: false, state: state, view: "control" }),
-      { overview: false, control: true, rail: false },
-      state,
-    );
-  }
-});
-
-test("a narrow window shows the Overview alone when the Overview is selected", function () {
-  for (const state of ["live", "ended", "unlinked"]) {
-    assert.deepStrictEqual(
-      views({ wide: false, state: state, view: "overview" }),
-      { overview: true, control: false, rail: false },
-      state,
-    );
-  }
-});
-
-test("a starting session has the Control view alone at every width", function () {
-  for (const wideWindow of [false, true]) {
-    for (const view of ["overview", "control"] as const) {
-      for (const state of ["live", "ended", "unlinked"]) {
-        assert.deepStrictEqual(
-          views({ wide: wideWindow, state: state, view: view, starting: true }),
-          { overview: false, control: true, rail: false },
-          [wideWindow, view, state].join(" "),
-        );
+      for (const whose of [
+        { state: "live" },
+        { state: "unlinked", starting: true },
+      ] as const) {
+        const input = { ...changes, ...whose, view };
+        assert.strictEqual(shownOf(input), expected, JSON.stringify(input));
       }
     }
   }
+});
+
+test("side by side a session without a terminal to reach has neither a Control view nor its rail", function () {
+  for (const state of ["ended", "unlinked", null] as const) {
+    for (const terminalClosed of [false, true]) {
+      for (const fits of [false, true]) {
+        const input = { state, terminalClosed, fits };
+        assert.strictEqual(shownOf(input), "overview", JSON.stringify(input));
+      }
+    }
+    assert.strictEqual(
+      shownOf({ state, sessionsClosed: true }),
+      "overview sessionsRail",
+      String(state),
+    );
+  }
+});
+
+test("one view at a time the selected view shows alone, and what is closed has no effect", function () {
+  for (const closed of [false, true]) {
+    const phone = (changes: Partial<ViewsInput>) =>
+      shownOf({
+        arrangement: "phone",
+        terminalClosed: closed,
+        sessionsClosed: closed,
+        fits: false,
+        ...changes,
+      });
+    for (const state of ["live", "ended", "unlinked"] as const) {
+      assert.strictEqual(phone({ state, view: "control" }), "control");
+      assert.strictEqual(phone({ state, view: "overview" }), "overview");
+      assert.strictEqual(phone({ state, starting: true }), "control");
+    }
+    assert.strictEqual(phone({ state: null, view: "control" }), "overview");
+  }
+});
+
+test('only the stored text "closed" closes a pane', function () {
+  assert.strictEqual(readClosed("closed"), true);
+  for (const text of [null, undefined, "", "open", "Closed", "closed ", true]) {
+    assert.strictEqual(readClosed(malformed(text)), false, String(text));
+  }
+});
+
+test("a pane that is opened or closed is remembered alone where the panes fit", function () {
+  for (const controlReachable of [false, true]) {
+    for (const open of [false, true]) {
+      const press = { open, fits: true, controlReachable };
+      assert.deepStrictEqual(paneChange({ pane: "control", ...press }), {
+        terminalClosed: !open,
+      });
+      assert.deepStrictEqual(paneChange({ pane: "sessions", ...press }), {
+        sessionsClosed: !open,
+      });
+    }
+  }
+});
+
+test("without room for all panes the sessions list opens in the place of a Control view that can be closed", function () {
+  const change = (changes: Partial<PanePress>) =>
+    paneChange({
+      pane: "sessions",
+      open: true,
+      fits: false,
+      controlReachable: true,
+      ...changes,
+    });
+  assert.deepStrictEqual(change({}), {
+    sessionsClosed: false,
+    terminalClosed: true,
+  });
+  assert.deepStrictEqual(change({ controlReachable: false }), {
+    sessionsClosed: false,
+  });
+  assert.deepStrictEqual(change({ open: false }), { sessionsClosed: true });
+  assert.deepStrictEqual(change({ pane: "control" }), {
+    terminalClosed: false,
+  });
 });
 
 function chord(changes: Partial<ChordKey> & { type?: string; key?: string }) {
@@ -842,8 +663,7 @@ function parts(changes: Partial<PartsInput>) {
     Object.assign(
       {
         finePointer: true,
-        wide: false,
-        phone: false,
+        arrangement: "phone",
         view: "control",
         terminal: false,
         keyboardOpen: false,
@@ -863,27 +683,29 @@ const FINE_PARTS = {
   form: "over",
 };
 
-test("with a fine pointer side by side, the header stays full and the message box shows in either view", function () {
+test("side by side the header stays full and the message box shows in either view, with a key row under a coarse pointer", function () {
   for (const view of ["control", "overview"] as const) {
-    for (const open of [false, true]) {
+    for (const keyboardOpen of [false, true]) {
+      const input = {
+        arrangement: "desk",
+        view,
+        terminal: true,
+        keyboardOpen,
+      } as const;
+      assert.deepStrictEqual(parts(input), FINE_PARTS, JSON.stringify(input));
       assert.deepStrictEqual(
-        parts({
-          wide: true,
-          view: view,
-          terminal: true,
-          keyboardOpen: open,
-        }),
-        FINE_PARTS,
-        view + " " + open,
+        parts({ ...input, finePointer: false }),
+        { ...FINE_PARTS, keyRow: true, messageGrows: "focus" },
+        JSON.stringify(input),
       );
     }
   }
 });
 
-test("with a fine pointer below the side-by-side width, the Control view has a one-line header and a message box", function () {
+test("one view at a time with a fine pointer, the Control view has the bar, no header and a message box", function () {
   assert.deepStrictEqual(parts({ view: "control", terminal: true }), {
-    header: "line",
-    bar: false,
+    header: "none",
+    bar: true,
     frame: true,
     keyRow: false,
     messageBox: true,
@@ -892,24 +714,15 @@ test("with a fine pointer below the side-by-side width, the Control view has a o
   });
 });
 
-test("in a narrow window with a fine pointer the bar stands in both views, and the Control view has no header", function () {
-  const control = parts({ phone: true, view: "control", terminal: true });
-  assert.strictEqual(control.bar, true);
-  assert.strictEqual(control.header, "none");
-  const overview = parts({ phone: true, view: "overview" });
-  assert.strictEqual(overview.bar, true);
-  assert.strictEqual(overview.header, "full");
-});
-
-test("with a fine pointer below the side-by-side width, the Overview has the full header and no message box", function () {
+test("one view at a time with a fine pointer, the Overview has the bar, the full header and no message box", function () {
   assert.deepStrictEqual(parts({ view: "overview" }), {
     header: "full",
-    bar: false,
+    bar: true,
     frame: true,
     keyRow: false,
     messageBox: false,
     messageGrows: "focus-or-text",
-    form: "block",
+    form: "over",
   });
 });
 
@@ -927,22 +740,16 @@ test("with a fine pointer, an open keyboard changes nothing", function () {
   }
 });
 
-test("without a fine pointer, the Overview is unchanged whatever the window width", function () {
-  for (const wideWindow of [false, true]) {
-    assert.deepStrictEqual(
-      parts({ finePointer: false, wide: wideWindow, view: "overview" }),
-      {
-        header: "full",
-        bar: true,
-        frame: true,
-        keyRow: false,
-        messageBox: false,
-        messageGrows: "focus",
-        form: "over",
-      },
-      "wide " + wideWindow,
-    );
-  }
+test("one view at a time without a fine pointer, the Overview has the bar, the full header and no inputs", function () {
+  assert.deepStrictEqual(parts({ finePointer: false, view: "overview" }), {
+    header: "full",
+    bar: true,
+    frame: true,
+    keyRow: false,
+    messageBox: false,
+    messageGrows: "focus",
+    form: "over",
+  });
 });
 
 test("without a fine pointer, the Overview ignores the keyboard", function () {
@@ -956,28 +763,22 @@ test("without a fine pointer, the Overview ignores the keyboard", function () {
   );
 });
 
-test("without a fine pointer, the Control view is compact with a bar, a key row and a message box", function () {
-  for (const wideWindow of [false, true]) {
-    assert.deepStrictEqual(
-      parts({ finePointer: false, wide: wideWindow, view: "control" }),
-      {
-        header: "none",
-        bar: true,
-        frame: true,
-        keyRow: true,
-        messageBox: true,
-        messageGrows: "focus",
-        form: "over",
-      },
-      "wide " + wideWindow,
-    );
-  }
+test("one view at a time without a fine pointer, the Control view is compact with a bar, a key row and a message box", function () {
+  assert.deepStrictEqual(parts({ finePointer: false, view: "control" }), {
+    header: "none",
+    bar: true,
+    frame: true,
+    keyRow: true,
+    messageBox: true,
+    messageGrows: "focus",
+    form: "over",
+  });
 });
 
 test("without a fine pointer, an open keyboard that leaves room changes nothing in the Control view", function () {
-  for (const wideWindow of [false, true]) {
+  for (const arrangement of ["phone", "desk"] as const) {
     for (const messageFocused of [false, true]) {
-      const settings = { finePointer: false, wide: wideWindow, messageFocused };
+      const settings = { finePointer: false, arrangement, messageFocused };
       assert.deepStrictEqual(
         parts(Object.assign({ keyboardOpen: true, low: false }, settings)),
         parts(settings),
@@ -1103,22 +904,22 @@ for (const { area, left, message, terminal } of PHONE_AREAS) {
   });
 }
 
-test("the message box shows for a live session in the Control view, and in the Overview side by side with a fine pointer, whatever the keyboard does, and never for a starting session", function () {
+test("the message box shows for a live session in the Control view, and beside the Overview, whatever the pointer and the keyboard, and never for a starting session", function () {
   for (const finePointer of [false, true]) {
-    for (const wideWindow of [false, true]) {
+    for (const arrangement of ["phone", "desk"] as const) {
       for (const view of ["control", "overview"] as const) {
         for (const keyboardOpen of [false, true]) {
           for (const starting of [false, true]) {
             const settings = {
               finePointer: finePointer,
-              wide: wideWindow,
+              arrangement: arrangement,
               view: view,
               keyboardOpen: keyboardOpen,
               starting: starting,
             };
             assert.strictEqual(
               parts(settings).messageBox,
-              !starting && (view === "control" || (finePointer && wideWindow)),
+              !starting && (view === "control" || arrangement === "desk"),
               JSON.stringify(settings),
             );
           }
@@ -1128,12 +929,12 @@ test("the message box shows for a live session in the Control view, and in the O
   }
 });
 
-test("a starting session has the parts of the Control view at that width and pointer, without the message box", function () {
-  const cases = [
-    { finePointer: true, wide: true },
-    { finePointer: true, wide: false },
-    { finePointer: false, wide: false },
-    { finePointer: false, wide: true },
+test("a starting session has the parts of the Control view in that arrangement and with that pointer, without the message box", function () {
+  const cases: Partial<PartsInput>[] = [
+    { finePointer: true, arrangement: "desk" },
+    { finePointer: true, arrangement: "phone" },
+    { finePointer: false, arrangement: "phone" },
+    { finePointer: false, arrangement: "desk" },
   ];
   for (const pointer of cases) {
     for (const terminal of [false, true]) {
@@ -1159,9 +960,9 @@ test("a starting session has the parts of the Control view at that width and poi
   }
 });
 
-test("a starting session at a desk has the full header side by side and a one-line header below, no key row, and no message box", function () {
+test("a starting session with a fine pointer has the full header side by side and the bar one view at a time, no key row, and no message box", function () {
   assert.deepStrictEqual(
-    parts({ wide: true, terminal: true, starting: true }),
+    parts({ arrangement: "desk", terminal: true, starting: true }),
     {
       header: "full",
       bar: false,
@@ -1173,8 +974,8 @@ test("a starting session at a desk has the full header side by side and a one-li
     },
   );
   assert.deepStrictEqual(parts({ terminal: true, starting: true }), {
-    header: "line",
-    bar: false,
+    header: "none",
+    bar: true,
     frame: true,
     keyRow: false,
     messageBox: false,
@@ -1211,35 +1012,23 @@ test("a starting session on a phone has the bar and the key row, and no bar wher
   );
 });
 
-test("the start form opens over the page at every desk layout that shows a terminal", function () {
-  const cases: Partial<PartsInput>[] = [
-    { view: "control", terminal: true },
-    { wide: true, view: "control", terminal: true },
-    { wide: true, view: "overview", terminal: true },
-    { view: "control", terminal: true, starting: true },
-    { wide: true, terminal: true, starting: true },
-  ];
-  for (const settings of cases) {
-    assert.strictEqual(parts(settings).form, "over", JSON.stringify(settings));
-  }
-});
-
-test("beside a list at the side the start form is part of a page that shows no terminal", function () {
-  const cases: Partial<PartsInput>[] = [
-    { view: "overview" },
-    { view: "control" },
-    { view: "overview", wide: true },
-  ];
-  for (const settings of cases) {
-    assert.strictEqual(parts(settings).form, "block", JSON.stringify(settings));
+test("side by side the start form opens over a page that shows a terminal, and is part of one that shows none", function () {
+  for (const finePointer of [false, true]) {
+    for (const view of ["control", "overview"] as const) {
+      const form = (changes: Partial<PartsInput>) =>
+        parts({ arrangement: "desk", finePointer, view, ...changes }).form;
+      assert.strictEqual(form({ terminal: true }), "over");
+      assert.strictEqual(form({ terminal: true, starting: true }), "over");
+      assert.strictEqual(form({ terminal: false }), "block");
+    }
   }
 });
 
 test("under the bar the start form opens over a page that shows no terminal", function () {
   const cases: Partial<PartsInput>[] = [
-    { phone: true, view: "overview" },
-    { phone: true, view: "control" },
-    { phone: true, finePointer: false, view: "overview" },
+    { view: "overview" },
+    { view: "control" },
+    { finePointer: false, view: "overview" },
   ];
   for (const settings of cases) {
     assert.strictEqual(parts(settings).form, "over", JSON.stringify(settings));

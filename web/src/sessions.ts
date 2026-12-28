@@ -60,8 +60,8 @@ export function currentSession(): ListedSession | undefined {
   return sessionOf(SelectionStore.sid.value);
 }
 
-/* Whether the sessions list is the page on screen, a level above the sessions. In the other
-   arrangements it stands beside them. */
+/* Whether the sessions list is the page on screen, a level above the sessions. In the side-by-side
+   layout it stands beside them. */
 export function listInSight(): boolean {
   return (
     LayoutStore.arrangement.value === "phone" &&
@@ -213,6 +213,14 @@ export function controlState(
   return session.controllable ? "live" : "unlinked";
 }
 
+/* Why `session` has no terminal to show, or "". */
+export function whyNoTerminal(session: ListedSession): string {
+  const state = controlState(session);
+  if (state === "unlinked")
+    return "This session has not reported its terminal to the board yet, so it cannot be reached here.";
+  return state === "ended" ? "This session has ended." : "";
+}
+
 /* Whether the session on screen has a terminal to show. */
 export function controlLive(): boolean {
   const session =
@@ -222,8 +230,8 @@ export function controlLive(): boolean {
 
 /* Whether the session on screen has its terminal beside the Overview, open or closed. */
 export function hasBesideTerminal(): boolean {
-  const { overview, control, rail } = LayoutStore.shown.value;
-  return overview && (control || rail) && controlLive();
+  const { overview, control, controlRail } = LayoutStore.shown.value;
+  return overview && (control || controlRail) && controlLive();
 }
 
 /* How many sessions the list has in "Waiting for you", without the selected one. */

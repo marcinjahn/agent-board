@@ -195,13 +195,13 @@ const startBar = createRef<HTMLDivElement>();
 const pane = createRef<HTMLDivElement>();
 const scroller = createRef<HTMLDivElement>();
 
-/* What scrolls below the bar of a phone; elsewhere it has no box. */
+/* What scrolls below the bar of a phone; side by side it has no box. */
 export function pagePane(): HTMLElement {
   if (!pane.current) throw new Error("the pane is not on the page");
   return pane.current;
 }
 
-/* The column of the workspace that holds the Overview; it scrolls by itself on a wide desk. */
+/* The column of the workspace that holds the Overview; side by side it scrolls by itself. */
 export function mainScroll(): HTMLElement {
   if (!scroller.current) throw new Error("the workspace is not on the page");
   return scroller.current;
@@ -212,8 +212,8 @@ export function observeStartBar(observer: ResizeObserver): void {
 }
 
 /* On a phone the list is a page of its own, and the frame around it holds the buttons that start a
-   session and open the settings; elsewhere it stands at the side with the two at its head. The
-   settings can be opened also while the board cannot be read. */
+   session and open the settings; side by side it is a pane with the two at its head. The settings can
+   be opened also while the board cannot be read. */
 function SessionsColumn({
   snapshot,
   startFormShown,

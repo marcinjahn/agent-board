@@ -13,7 +13,7 @@ import * as LayoutStore from "./stores/layout.ts";
 export const FRAME_ATTRIBUTES = [
   "data-arrangement",
   "data-view",
-  "data-rail",
+  "data-rails",
   "data-keyboard",
   "compact",
   "squeezed",
@@ -39,7 +39,12 @@ export function writeArrangement(
     "data-view",
     !shown.control ? "overview" : shown.overview ? "both" : "control",
   );
-  wrap().toggleAttribute("data-rail", shown.rail);
+  const rails = [
+    ...(shown.sessionsRail ? ["sessions"] : []),
+    ...(shown.controlRail ? ["control"] : []),
+  ];
+  if (rails.length) writeAttribute("data-rails", rails.join(" "));
+  else wrap().removeAttribute("data-rails");
 }
 
 /* Whether the page is drawn as `arrangement`. The layout store can be ahead of what is drawn. */

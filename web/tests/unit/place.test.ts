@@ -68,7 +68,7 @@ async function underHeader({
   return { header: top, scroll: column.scrollTop };
 }
 
-/* What scrolls the Overview in `arrangement` and where its lists are seen, in a window 900 high. */
+/* What scrolls the Overview in `arrangement` and where its lists are seen. */
 async function overviewIn(arrangement: string) {
   const box = (name: string, top: number, bottom: number) => ({
     name,
@@ -85,10 +85,6 @@ async function overviewIn(arrangement: string) {
   vi.doMock("../../src/components/tracked-row.ts", () => ({
     rowElement: () => null,
   }));
-  vi.stubGlobal("document", {
-    scrollingElement: box("document", -300, 2000),
-    documentElement: { clientHeight: 900 },
-  });
   const { areaSeen, scrollerOf } = await import("../../src/place.ts");
   const scroller = scrollerOf(column as unknown as Element);
   return {
@@ -178,13 +174,6 @@ test("on a phone the pane scrolls, and the lists are seen in its box", async () 
   assert.deepStrictEqual(await overviewIn("phone"), {
     scroller: "pane",
     area: { top: 48, bottom: 500 },
-  });
-});
-
-test("in a narrow window the document scrolls, and the lists are seen in all of the window", async () => {
-  assert.deepStrictEqual(await overviewIn("narrow"), {
-    scroller: "document",
-    area: { top: 0, bottom: 900 },
   });
 });
 

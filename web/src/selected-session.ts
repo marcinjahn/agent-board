@@ -72,7 +72,7 @@ export function forgetViewsOfOtherSessions(): void {
 /* ---------- choosing ---------- */
 
 /* The address wins and its view is remembered. With one pane in sight an address without a session
-   is the sessions list; elsewhere the session on screen stays, else the first one opens at the place
+   is the sessions list; side by side the session on screen stays, else the first one opens at the place
    remembered for it. A starting session in the address is shown even when the board does not list
    it: followStarting() finds out what became of it. */
 export function chooseSession(): void {

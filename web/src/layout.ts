@@ -3,12 +3,17 @@
 
 import { rescaleTerminalSoon } from "./control-view.ts";
 import { cssValue } from "./css-values.ts";
-import { barStands, writeColumnWidths, writeCompactView } from "./frame.ts";
+import { writeColumnWidths, writeCompactView } from "./frame.ts";
 import { tellHistory } from "./page-history.ts";
 import { keepPlace } from "./place.ts";
 import { redraw } from "./redraw.ts";
 import * as PageLayout from "./rules/page-layout.ts";
-import type { ControlParts, DividerValues, View } from "./rules/page-layout.ts";
+import type {
+  ClosingPane,
+  ControlParts,
+  DividerValues,
+  View,
+} from "./rules/page-layout.ts";
 import { overviewPlace } from "./rules/places.ts";
 import type { Place } from "./rules/places.ts";
 import { chooseSession, rememberPlace } from "./selected-session.ts";
@@ -31,36 +36,25 @@ export const finePointer = matchMedia("(pointer: fine)");
 
 /* ---------- the arrangement ---------- */
 
-/* Draws the page again when the arrangement changes. */
+/* Draws the page again when the arrangement changes, or whether all panes fit. */
 export function updateLayout(): void {
-  const terminal = sizeTerminalFont();
-  /* What the columns take of the window on a wide desk, where the document does not scroll. */
-  const desk = {
-    padLeft: 0,
-    padRight: 0,
-    scrollbar: 0,
+  const { frameSides, cellWidth } = sizeTerminalFont();
+  const measures = {
     handle: parseFloat(cssValue("--handle")),
-    gap: parseFloat(cssValue("--handle")),
-    column: parseFloat(cssValue("--main-width")),
-    frameSides: terminal.frameSides,
-    cellWidth: terminal.cellWidth,
+    rail: parseFloat(cssValue("--rail-width")),
+    frameSides,
+    cellWidth,
   };
-  LayoutStore.needed.value = PageLayout.sideBySideWidth(desk);
-  const arrangement = PageLayout.arrangement({
-    windowWidth: window.innerWidth,
-    needed: LayoutStore.needed.value,
-    finePointer: finePointer.matches,
-  });
-  LayoutStore.measures.value =
-    arrangement === "desk" ? desk : { ...desk, scrollbar: scrollbarWidth() };
+  const arrangement = PageLayout.arrangement(window.innerWidth);
+  const fits = PageLayout.allPanesFit(window.innerWidth, measures);
+  const refitted = fits !== LayoutStore.fits.value;
+  LayoutStore.measures.value = measures;
+  LayoutStore.fits.value = fits;
   if (
     arrangement !== LayoutStore.arrangement.value ||
     finePointer.matches !== LayoutStore.fine.value
   ) {
-    if (
-      (LayoutStore.sideBySide.value || LayoutStore.shown.value.rail) &&
-      arrangement !== "desk"
-    )
+    if (LayoutStore.arrangement.value === "desk" && arrangement !== "desk")
       goOnInFocusedView();
     LayoutStore.arrangement.value = arrangement;
     LayoutStore.fine.value = finePointer.matches;
@@ -68,7 +62,8 @@ export function updateLayout(): void {
     openFirstBesideList();
     redraw();
     tellHistory({ what: "arranged" });
-  } else resizeColumns();
+  } else if (refitted && arrangement === "desk") redraw();
+  else resizeColumns();
 }
 
 /* The sessions list that was a page of its own now has room for a session beside it. */
@@ -82,17 +77,18 @@ function openFirstBesideList(): void {
 }
 
 /* Where only one of the two views stays on screen, it is the one that has the focus, or the only
-   one that was open. */
+   one that was open, or else the one chosen last. */
 function goOnInFocusedView(): void {
   const focused = document.activeElement;
   const before = SelectionStore.place.value;
   const place: Place = focused?.closest("#control")
     ? "control"
-    : LayoutStore.shown.value.rail || focused?.closest("#app")
+    : LayoutStore.shown.value.controlRail || focused?.closest("#app")
       ? overviewPlace(before)
       : before;
   const sid = SelectionStore.sid.value;
-  if (!sid || place === before) return;
+  /* A starting session has no Overview of its own to go on in. */
+  if (!sid || place === before || currentSession()?.starting) return;
   goOnAt(sid, place);
 }
 
@@ -112,20 +108,22 @@ export function leaveControlView(): void {
 
 /* Works out which parts surround the terminal, as PageLayout.controlParts() says, and whether the
    Control view is the compact one. It measures nothing. Without a fine pointer the Control view of a
-   live session is the compact one; a Control view holding only a hint has the parts of the
+   live session that stands alone is the compact one; one holding only a hint has the parts of the
    Overview. */
 export function chooseParts(): ControlParts {
   const fine = finePointer.matches;
   const live = controlLive();
   const { control, overview } = LayoutStore.shown.value;
+  const arrangement = LayoutStore.arrangement.value;
   const view: View =
     control && !overview && (fine || live) ? "control" : "overview";
   const compact = !fine && view === "control";
   const parts = PageLayout.controlParts({
-    starting: view === "control" && currentSession()?.starting === true,
+    starting:
+      (arrangement === "desk" || view === "control") &&
+      currentSession()?.starting === true,
     finePointer: fine,
-    wide: LayoutStore.arrangement.value === "desk",
-    phone: barStands(),
+    arrangement,
     view,
     terminal: control && live,
     keyboardOpen: compact && LayoutStore.keyboardUse.value === "session",
@@ -141,30 +139,55 @@ export function chooseParts(): ControlParts {
   return parts;
 }
 
-/* The width of a classic scrollbar, 0 where scrollbars overlay the page. */
-function scrollbarWidth(): number {
-  const probe = document.createElement("div");
-  probe.style.cssText =
-    "position: absolute; top: -100px; width: 100px; height: 50px; overflow: scroll";
-  document.body.append(probe);
-  const width = probe.offsetWidth - probe.clientWidth;
-  probe.remove();
-  return width;
-}
+/* ---------- the closed panes ---------- */
 
-/* ---------- the closed Control view ---------- */
-
-export function readTerminalClosed(): void {
-  Remembered.terminalClosed.value = PageLayout.readTerminalClosed(
+export function readClosedPanes(): void {
+  Remembered.terminalClosed.value = PageLayout.readClosed(
     Remembered.storedValue(Remembered.TERMINAL_KEY),
+  );
+  Remembered.sessionsClosed.value = PageLayout.readClosed(
+    Remembered.storedValue(Remembered.SESSIONS_PANE_KEY),
   );
 }
 
-/* Closes or opens the Control view of the side-by-side layout, for every session. */
+/* Remembers that the user opened or closed a pane of the side-by-side layout, for every session and
+   without a redraw. */
+function rememberPane(pane: ClosingPane, open: boolean): void {
+  const { control, controlRail } = LayoutStore.shown.value;
+  const { terminalClosed, sessionsClosed } = PageLayout.paneChange({
+    pane,
+    open,
+    fits: LayoutStore.fits.value,
+    controlReachable: control || controlRail,
+  });
+  if (terminalClosed !== undefined) {
+    Remembered.terminalClosed.value = terminalClosed;
+    storeClosed(Remembered.TERMINAL_KEY, terminalClosed);
+  }
+  if (sessionsClosed !== undefined) {
+    Remembered.sessionsClosed.value = sessionsClosed;
+    storeClosed(Remembered.SESSIONS_PANE_KEY, sessionsClosed);
+  }
+}
+
+function storeClosed(key: string, closed: boolean): void {
+  Remembered.storeValue(key, closed ? "closed" : null);
+}
+
 export function closeControlView(closed: boolean): void {
-  Remembered.terminalClosed.value = closed;
-  Remembered.storeValue(Remembered.TERMINAL_KEY, closed ? "closed" : null);
+  rememberPane("control", !closed);
   redraw();
+}
+
+export function closeSessions(closed: boolean): void {
+  rememberPane("sessions", !closed);
+  redraw();
+}
+
+/* Has the next redraw show the Control view as a pane. One view at a time, no pane is closed and
+   nothing changes. */
+export function openControlPane(): void {
+  if (LayoutStore.arrangement.value === "desk") rememberPane("control", true);
 }
 
 /* ---------- the handles between the columns ---------- */
@@ -193,10 +216,16 @@ function columnHandle<Room>(rules: HandleRules<Room>): ColumnHandle {
 const SESSIONS_HANDLE = columnHandle({
   key: "agent-board.sessions",
   stored: Remembered.storedSessionsWidth,
-  stands: () => LayoutStore.arrangement.value !== "phone",
+  stands: () =>
+    LayoutStore.arrangement.value === "desk" &&
+    !LayoutStore.shown.value.sessionsRail,
   shownWidth: () => LayoutStore.sessionsWidth.value,
   room: () =>
-    PageLayout.sessionsRoom(LayoutStore.measures.value, window.innerWidth),
+    PageLayout.sessionsRoom(
+      LayoutStore.measures.value,
+      window.innerWidth,
+      LayoutStore.shown.value.control,
+    ),
   read: PageLayout.readSessionsWidth,
   text: PageLayout.sessionsText,
   clamp: PageLayout.sessionsWidth,
@@ -210,7 +239,12 @@ const DIVIDER = columnHandle({
   stored: Remembered.storedSplit,
   stands: () => LayoutStore.sideBySide.value,
   shownWidth: () => LayoutStore.overviewWidth.value,
-  room: () => PageLayout.halves(LayoutStore.measures.value, window.innerWidth),
+  room: () =>
+    PageLayout.halves(
+      LayoutStore.measures.value,
+      window.innerWidth,
+      LayoutStore.sessionsWidth.value,
+    ),
   read: PageLayout.readSplit,
   text: PageLayout.splitText,
   clamp: PageLayout.clampOverview,
@@ -239,30 +273,21 @@ export function adjustmentOf(handle: ColumnHandle): Adjustment | null {
 
 /* ---------- the widths ---------- */
 
-/* Gives the sessions list and the Overview half their widths. The list comes first: the halves
-   share what it leaves. Beside the rail the first column of the Overview keeps the width it
-   has beside the terminal, so closing and opening wraps none of its lines anew. Says whether a
-   width changed. */
+/* Gives the sessions list and the Overview half their widths, each null where no handle stands
+   beside it. Says whether a width changed. */
 export function sizeColumns(): boolean {
   if (!LayoutStore.measures.value) return false;
-  const list = handleWidth(SESSIONS_HANDLE);
-  if (list === null) return false;
-  LayoutStore.measures.value = {
-    ...LayoutStore.measures.value,
-    sessions: list,
+  const before = {
+    sessions: LayoutStore.sessionsWidth.value,
+    overview: LayoutStore.overviewWidth.value,
   };
-  const sessions = SESSIONS_HANDLE.stands() ? list : null;
-  const overview =
-    DIVIDER.stands() || LayoutStore.shown.value.rail
-      ? handleWidth(DIVIDER)
-      : null;
-  if (
-    sessions === LayoutStore.sessionsWidth.value &&
-    overview === LayoutStore.overviewWidth.value
-  )
-    return false;
+  const sessions = widthBeside(SESSIONS_HANDLE);
+  /* Before the Overview's, which shares with the Control view what the list leaves. */
   LayoutStore.sessionsWidth.value = sessions;
+  const overview = widthBeside(DIVIDER);
   LayoutStore.overviewWidth.value = overview;
+  if (sessions === before.sessions && overview === before.overview)
+    return false;
   /* The lines in the lists wrap differently at another width. */
   keepPlace(() => writeColumnWidths(sessions, overview));
   return true;
@@ -274,7 +299,8 @@ export function resizeColumns(): void {
 }
 
 /* The width that the adjustment going on gives the part before `handle`, or else the stored one. */
-function handleWidth(handle: ColumnHandle): number | null {
+function widthBeside(handle: ColumnHandle): number | null {
+  if (!handle.stands()) return null;
   const adjustment = adjustmentOf(handle);
   return adjustment
     ? handle.clamp(adjustment.width)

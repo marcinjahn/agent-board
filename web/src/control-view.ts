@@ -25,7 +25,7 @@ import {
 } from "./page.tsx";
 import type { ControlParts } from "./rules/page-layout.ts";
 import * as SessionFollow from "./rules/session-follow.ts";
-import { controlLive, controlState } from "./sessions.ts";
+import { controlLive, controlState, whyNoTerminal } from "./sessions.ts";
 import type { ListedSession } from "./sessions.ts";
 import * as BoardStore from "./stores/board.ts";
 import * as DrawingStore from "./stores/drawing.ts";
@@ -47,33 +47,19 @@ export const CONTROL_MARKS = {
   none: { shape: "dash", tone: "idle" },
 } as const satisfies Record<string, ControlMark>;
 
-type ControlState = ReturnType<typeof controlState> | null;
-
-function controlHint(state: ControlState): string {
-  if (state === "unlinked")
-    return "This session has not reported its terminal to the board yet, so it cannot be reached here.";
-  return state === "ended" ? "This session has ended." : "";
-}
-
-/* Side by side a Control view without a terminal keeps its bar, which says why; elsewhere the
-   hint is all there is of it. */
-function showControlHint(state: ControlState): void {
-  const text = controlHint(state);
-  const bar = !!text && LayoutStore.sideBySide.value;
-  drawControl({ hint: bar ? "" : text, live: state === "live" || bar });
-  if (bar) showControlState(text, CONTROL_MARKS.none);
-}
-
 export function showControlState(text: string, mark: ControlMark): void {
   TerminalStore.stateLine.value = text;
   drawControl({ state: { text, mark } });
 }
 
-/* Draws what the Control view says of the session it is to show. Its terminal follows with
-   showControl(), once all else is drawn. */
+/* Draws what the Control view says of the session it is to show, of which a hint is all there is
+   without a terminal. The terminal follows with showControl(), once all else is drawn. */
 export function drawControlOf(session: ListedSession | null): void {
-  drawControl({ shown: !!session });
-  showControlHint(session && controlState(session));
+  drawControl({
+    shown: !!session,
+    hint: session ? whyNoTerminal(session) : "",
+    live: !!session && controlState(session) === "live",
+  });
   /* The session's menu shows this line also with no Control view. */
   if (!session) showControlState("", CONTROL_MARKS.none);
 }

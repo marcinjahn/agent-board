@@ -26,7 +26,10 @@ export type SizeFrame =
   | { type: "fit"; cols: number; rows: number }
   | { type: "release" };
 
-export type SizeFact = Omit<Extract<TerminalMessage, { type: "sizeFact" }>, "type">;
+export type SizeFact = Omit<
+  Extract<TerminalMessage, { type: "sizeFact" }>,
+  "type"
+>;
 
 export type FollowerPage = {
   measure(): Size | null;
@@ -85,7 +88,12 @@ function room(measures: Measures | null | undefined): Extent | null {
     return null;
   }
   var height = Math.floor(
-    m.viewportTop + m.viewportHeight - m.frameTop - m.below - m.frameBorders - m.framePadding,
+    m.viewportTop +
+      m.viewportHeight -
+      m.frameTop -
+      m.below -
+      m.frameBorders -
+      m.framePadding,
   );
   return { width: m.width, height: Math.max(0, height) };
 }
@@ -103,28 +111,33 @@ function columnsWithin(room: number, width: number): number {
    `cell.width` is the unrounded width of one character: the terminal draws
    Math.round(cols * width) pixels, so the columns that fit depend on that rounding and not on a
    width measured from a drawn terminal, which would differ with the column count. A room narrower
-   than MIN_COLUMNS cells still gets MIN_COLUMNS columns, which the page shows scaled down from
+   than `leastColumns` cells still gets that many columns, which the page shows scaled down from
    the width that is really drawn. */
 function scaledColumns(
   room: Extent | null | undefined,
   cell: Extent | null | undefined,
+  leastColumns: number,
 ): { cols: number; scale: number } | null {
   if (!room || !cell) return null;
   if (!positive(room.width) || !nonNegative(room.height)) return null;
   if (!positive(cell.width) || !positive(cell.height)) return null;
   var cols = columnsWithin(room.width, cell.width);
   var scale = 1;
-  if (cols < MIN_COLUMNS) {
-    cols = MIN_COLUMNS;
-    scale = room.width / Math.round(MIN_COLUMNS * cell.width);
+  if (cols < leastColumns) {
+    cols = leastColumns;
+    scale = room.width / Math.round(leastColumns * cell.width);
   }
   return { cols: Math.min(cols, MAX_CELLS), scale: scale };
 }
 
-/* The terminal size for `room`, both arguments as scaledColumns() takes them; the rows are
+/* The terminal size for `room`, all arguments as scaledColumns() takes them; the rows are
    counted at the scale the terminal is shown at. */
-function fit(room: Extent | null | undefined, cell: Extent | null | undefined): Size | null {
-  var columns = scaledColumns(room, cell);
+function fit(
+  room: Extent | null | undefined,
+  cell: Extent | null | undefined,
+  leastColumns: number = MIN_COLUMNS,
+): Size | null {
+  var columns = scaledColumns(room, cell, leastColumns);
   if (!columns) return null;
   var rows = Math.floor(room!.height / (cell!.height * columns.scale));
   return {
@@ -134,12 +147,13 @@ function fit(room: Extent | null | undefined, cell: Extent | null | undefined): 
 }
 
 /* The height in CSS pixels on screen of the fewest rows fit() gives, at the scale it uses for
-   `room` and `cell`, or null for what fit() refuses. */
+   the same arguments, or null for what fit() refuses. */
 function leastHeight(
   room: Extent | null | undefined,
   cell: Extent | null | undefined,
+  leastColumns: number = MIN_COLUMNS,
 ): number | null {
-  var columns = scaledColumns(room, cell);
+  var columns = scaledColumns(room, cell, leastColumns);
   return columns && MIN_ROWS * cell!.height * columns.scale;
 }
 
@@ -187,7 +201,8 @@ class Follower {
     this.page = page;
     this.settleMs = options.settleMs === undefined ? 250 : options.settleMs;
     this.blurMs = options.blurMs === undefined ? 1000 : options.blurMs;
-    this.focusHoldMs = options.focusHoldMs === undefined ? 300 : options.focusHoldMs;
+    this.focusHoldMs =
+      options.focusHoldMs === undefined ? 300 : options.focusHoldMs;
     this.setTimer =
       options.setTimeout ||
       function (callback, ms) {
@@ -240,11 +255,16 @@ class Follower {
      request an answer is for, so there the owner and the size alone decide. */
   isSettled() {
     if (this.closed || !this.isConnected || this.catchingUp) return false;
-    if (this.settleTimer !== null || this.holdTimer !== null || this.blurTimer !== null)
+    if (
+      this.settleTimer !== null ||
+      this.holdTimer !== null ||
+      this.blurTimer !== null
+    )
       return false;
     if (this.adjusting) return false;
     var current = this.page!.current();
-    if (this.fact && !(this.isAnswered() && sameSize(this.fact, current))) return false;
+    if (this.fact && !(this.isAnswered() && sameSize(this.fact, current)))
+      return false;
     if (!this.isOwner()) return true;
     var size = this.page!.measure();
     return !size || sameSize(size, current);
@@ -314,8 +334,12 @@ class Follower {
   /* The terminal may have the size of the latest `fit`. When the page has wanted another one since
      and did not send it, as it was not the owner then, it asks for that now. */
   endFit() {
-    if (!this.isResponder || !sameSize(this.fitUnderWay, this.page!.current())) return;
-    var wantsAnother = !sameSize(this.asked && this.asked.size, this.fitUnderWay);
+    if (!this.isResponder || !sameSize(this.fitUnderWay, this.page!.current()))
+      return;
+    var wantsAnother = !sameSize(
+      this.asked && this.asked.size,
+      this.fitUnderWay,
+    );
     this.fitUnderWay = null;
     this.fitUnanswered = false;
     if (wantsAnother && this.active() && this.settleTimer === null) this.keep();
@@ -484,7 +508,12 @@ class Follower {
     if (!size) return;
     if (this.fact && this.asked && sameSize(this.asked.size, size)) {
       if (!this.isAnswered() && this.asked.want === "take") return;
-      if (this.isAnswered() && this.isOwner() && sameSize(this.ownedSize(), size)) return;
+      if (
+        this.isAnswered() &&
+        this.isOwner() &&
+        sameSize(this.ownedSize(), size)
+      )
+        return;
     }
     this.ask("take", size);
   }
@@ -495,7 +524,8 @@ class Follower {
       return;
     }
     var size = this.page!.measure();
-    if (!size || (this.fact && this.asked && sameSize(this.asked.size, size))) return;
+    if (!size || (this.fact && this.asked && sameSize(this.asked.size, size)))
+      return;
     this.ask("keep", size);
   }
 
@@ -506,7 +536,8 @@ class Follower {
   }
 
   ask(want: Want, size: Size) {
-    if (!(this.fact ? this.sendWant(want, size) : this.sendOld(want, size))) return;
+    if (!(this.fact ? this.sendWant(want, size) : this.sendOld(want, size)))
+      return;
     this.asked = { want: want, size: { cols: size.cols, rows: size.rows } };
   }
 
@@ -537,7 +568,8 @@ class Follower {
     if (want === "keep" && !this.isResponder) return true;
     if (this.isResponder && sameSize(size, this.page!.current())) return true;
     if (this.fitUnanswered && sameSize(size, this.fitUnderWay)) return true;
-    if (!this.page!.send({ type: "fit", cols: size.cols, rows: size.rows })) return false;
+    if (!this.page!.send({ type: "fit", cols: size.cols, rows: size.rows }))
+      return false;
     this.fitUnderWay = { cols: size.cols, rows: size.rows };
     this.fitUnanswered = true;
     return true;
@@ -588,11 +620,4 @@ class Follower {
   }
 }
 
-export {
-  MIN_COLUMNS,
-  MIN_ROWS,
-  room,
-  fit,
-  leastHeight,
-  Follower,
-};
+export { MIN_COLUMNS, MIN_ROWS, room, fit, leastHeight, Follower };

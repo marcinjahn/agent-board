@@ -69,10 +69,11 @@
     --bar: 48px;
     --places: 56px;
     --measure: 680px;
+    --measure-alone: 760px;
     --pane-width: 560px;
     --form-label: 144px;
-    --sessions-width: 248px;
-    --main-width: 520px;
+    --sessions-width: 236px;
+    --main-width: 380px;
     --handle: 9px;
     --term-inset: 12px;
     --rail-width: 48px;

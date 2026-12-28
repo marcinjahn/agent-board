@@ -12,7 +12,7 @@ import * as TerminalStore from "./stores/terminal.ts";
    when there is none there. */
 export function focusBesideTerminal(): boolean {
   if (!hasBesideTerminal()) return false;
-  if (LayoutStore.shown.value.rail) closeControlView(false);
+  if (LayoutStore.shown.value.controlRail) closeControlView(false);
   if (!TerminalStore.terminal.value) return false;
   TerminalStore.terminal.value.term.focus();
   return true;

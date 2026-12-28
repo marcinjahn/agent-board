@@ -72,26 +72,33 @@ test("the bar names the state of a session that is idle or over", async () => {
   assert.strictEqual(readBarTitle()?.label, "Ended");
 });
 
-test("the header says that the session is ending in each of its forms", async () => {
+/* What the header holds beside the terminal. */
+async function headerOf(session: Session) {
   const { Layout } = await loaded("desk");
   const { readHeader } =
     await import("../../src/components/session-header.tsx");
-  const contentIn = (header: "full" | "line") => {
-    Layout.parts.value = {
-      header,
-      bar: false,
-      frame: true,
-      keyRow: false,
-      messageBox: true,
-      messageGrows: "focus-or-text",
-      form: "block",
-    };
-    return readHeader(ending).content;
+  Layout.parts.value = {
+    header: "full",
+    bar: false,
+    frame: true,
+    keyRow: false,
+    messageBox: true,
+    messageGrows: "focus-or-text",
+    form: "block",
   };
-  const full = contentIn("full");
-  assert.strictEqual(full?.form === "full" && full.state.headerText, "Ending…");
-  const line = contentIn("line");
-  assert.strictEqual(line?.form === "line" && line.ending, true);
+  const { content } = readHeader(session);
+  return content?.form === "full" ? content : null;
+}
+
+test("the header says that the session is ending", async () => {
+  const header = await headerOf(ending);
+  assert.strictEqual(header?.state.headerText, "Ending…");
+});
+
+test("side by side the header says why a session has no terminal, and nothing for one that has", async () => {
+  const without = await headerOf({ ...ending, controllable: false });
+  assert.ok(without?.noTerminal);
+  assert.strictEqual((await headerOf(ending))?.noTerminal, "");
 });
 
 test("the Overview of a starting session says so where it stands beside the terminal", async () => {

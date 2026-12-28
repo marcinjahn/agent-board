@@ -2,6 +2,7 @@
 
 import { refresh } from "./board-reading.ts";
 import { confirmEnd } from "./end-session.ts";
+import { openControlPane } from "./layout.ts";
 import { tellHistory } from "./page-history.ts";
 import {
   closeSessionMenu,
@@ -112,6 +113,7 @@ export function openStartingSession(started: StartedSession): void {
         redraw();
       }
       put(StartFormStore.startsMade, id, { asked: started.asked });
+      openControlPane();
       openSession(id);
       followStarting(null);
     });

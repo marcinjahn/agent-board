@@ -151,7 +151,7 @@ export function drawPage(chosen: {
       sessions: SessionsList.readSessions(chosen.arrangement),
       besideTerminal: hasBesideTerminal(),
       listInSight: listInSight(),
-      rail: chosen.shown.rail ? readRail() : null,
+      rail: chosen.shown.controlRail ? readRail() : null,
       places: readPlaces(),
     },
   });

@@ -1,27 +1,21 @@
-/* The page's layout logic: the arrangement of the page, the window width at which the sessions list,
-   a session's Overview and its Control view are shown next to each other (the side-by-side
-   layout), the width of the sessions list, the split between the two views and what the keys and
-   values of the two dividers are, what to show for a session, which parts of the page surround the
-   terminal, what a low screen or an open on-screen keyboard leaves of them, how high the terminal's
-   frame, the message box and the status line are, where the wheel goes over the start form, how far
-   a key or the wheel scrolls a box, and which key chord leaves the terminal. */
+/* The page's layout logic: the arrangement of the page, which of the three panes of the side-by-side
+   layout (the sessions list, a session's Overview and its Control view) are open or closed to a
+   rail and how wide they are, what the keys and values of the two dividers are, what to show for a
+   session, which parts of the page surround the terminal, what a low screen or an open on-screen
+   keyboard leaves of them, how high the terminal's frame, the message box and the status line are,
+   where the wheel goes over the start form, how far a key or the wheel scrolls a box, and which key
+   chord leaves the terminal. */
 
-/* The page's own measures, in CSS pixels; what each one is stands at the functions that take
-   them. */
+/* The page's own measures, in CSS pixels. `handle` is the width of a divider and `rail` that of a
+   closed pane. `frameSides` is what the borders and paddings of the terminal's frame take at the
+   left and the right together. `cellWidth` is the unrounded width of one terminal cell, and the
+   terminal draws Math.round(cols * cellWidth) pixels. */
 type Measures = {
-  padLeft: number;
-  padRight: number;
-  scrollbar: number;
   handle: number;
-  gap: number;
+  rail: number;
   frameSides: number;
   cellWidth: number;
-  sessions: number;
-  column: number;
 };
-
-type EdgeMeasure = "padLeft" | "padRight" | "scrollbar" | "handle";
-type SideBySideMeasure = EdgeMeasure | "gap" | "frameSides" | "cellWidth";
 
 /* Measures as they were read from the page, of which any may be missing. */
 type ReadMeasures = Partial<Measures> | null | undefined;
@@ -47,29 +41,43 @@ type DividerAction = { width: number } | { reset: true };
 
 type DividerValues = { now: number; min: number; max: number; text: string };
 
-type Arrangement = "desk" | "narrow" | "phone";
-
-type WindowInput = {
-  finePointer: boolean;
-  windowWidth: number;
-  needed: number | null;
-};
+/* "desk": the sessions list and both views side by side, each in its pane. "phone": one thing at a
+   time. */
+type Arrangement = "desk" | "phone";
 
 type View = "overview" | "control";
 
-/* `state` is the session's, which the views do not depend on. */
+/* `state` is what the Control view of the session can show, null without a readable session, and
+   `fits` is allPanesFit(). */
 type ViewsInput = {
-  wide: boolean;
-  view?: View;
-  state?: string;
-  starting?: boolean;
-  terminalClosed?: boolean;
+  arrangement: Arrangement;
+  state: "unlinked" | "ended" | "live" | null;
+  view: View;
+  starting: boolean;
+  terminalClosed: boolean;
+  sessionsClosed: boolean;
+  fits: boolean;
 };
 
+/* The views on screen, and which panes are closed to a rail. */
 type ShownViews = {
   overview: boolean;
   control: boolean;
-  rail: boolean;
+  controlRail: boolean;
+  sessionsRail: boolean;
+};
+
+/* The panes that close to a rail. */
+type ClosingPane = "sessions" | "control";
+
+/* What the user has closed, as it is remembered on the device. */
+type ClosedPanes = { terminalClosed: boolean; sessionsClosed: boolean };
+
+type PanePress = {
+  pane: ClosingPane;
+  open: boolean;
+  fits: boolean;
+  controlReachable: boolean;
 };
 
 type KeyboardHeights = {
@@ -112,8 +120,7 @@ type FramePlace = { top: number; height: number | null };
 
 type PartsInput = {
   finePointer: boolean;
-  wide: boolean;
-  phone: boolean;
+  arrangement: Arrangement;
   view: View;
   terminal: boolean;
   keyboardOpen: boolean;
@@ -124,7 +131,7 @@ type PartsInput = {
 };
 
 type ControlParts = {
-  header: "full" | "line" | "none";
+  header: "full" | "none";
   bar: boolean;
   frame: boolean;
   keyRow: boolean;
@@ -194,19 +201,29 @@ type ChordKey = {
 
 type ListedRow = { top: number; bottom: number; waiting: boolean };
 
-/* The smallest terminal the side-by-side layout gives room to. */
+/* The narrowest window, in CSS pixels, whose panes stand side by side. */
+var DESK_MIN_WIDTH = 900;
+
+/* From this window width, in CSS pixels, the sessions list and the Overview are wider. */
+var ROOMY_WIDTH = 1300;
+
+/* The least columns of a terminal in a pane, which is scaled to show them. */
 var SIDE_BY_SIDE_COLUMNS = 80;
 
-/* The narrowest the divider makes the Overview half, in CSS pixels. */
-var OVERVIEW_MIN_WIDTH = 400;
+/* The widest, in CSS pixels, that the Control pane's least width gets. A terminal that needs more
+   for SIDE_BY_SIDE_COLUMNS is scaled down. */
+var CONTROL_MIN_WIDTH = 375;
+
+/* The Overview pane's least and greatest width, in CSS pixels. */
+var OVERVIEW_MIN_WIDTH = 380;
+var OVERVIEW_MAX_WIDTH = 500;
+var OVERVIEW_ROOMY_MAX_WIDTH = 560;
 
 /* The sessions list's width without a stored one, and its limits, in CSS pixels. */
-var SESSIONS_WIDTH = 248;
+var SESSIONS_WIDTH = 236;
+var SESSIONS_ROOMY_WIDTH = 264;
 var SESSIONS_MIN_WIDTH = 184;
 var SESSIONS_MAX_WIDTH = 360;
-
-/* The widest window, in CSS pixels, that is arranged as a phone whatever the pointer. */
-var PHONE_MAX_WIDTH = 700;
 
 /* How far one arrow key moves a divider, in CSS pixels, without and with Shift. */
 var DIVIDER_STEP = 16;
@@ -253,21 +270,6 @@ var SCROLL_PAGE_SHARE = 0.875;
 var WHEEL_IN_LINES = 1;
 var WHEEL_IN_PAGES = 2;
 
-/* What surrounds the sessions list and the main view at any width, and what the side-by-side
-   layout needs besides. */
-var EDGE_MEASURES: EdgeMeasure[] = [
-  "padLeft",
-  "padRight",
-  "scrollbar",
-  "handle",
-];
-var SIDE_BY_SIDE_MEASURES: SideBySideMeasure[] = [
-  ...EDGE_MEASURES,
-  "gap",
-  "frameSides",
-  "cellWidth",
-];
-
 function finite(value: unknown): value is number {
   return typeof value === "number" && isFinite(value);
 }
@@ -292,34 +294,47 @@ function clampWidth(width: number, limits: Limits): number {
   return Math.min(Math.max(Math.round(width), limits.min), limits.max);
 }
 
-/* The width of the smallest terminal frame the side-by-side layout gives room to. `frameSides` is
-   what its borders and paddings take at the left and the right together. */
-function terminalMinWidth(
-  measures: Pick<Measures, "frameSides" | "cellWidth">,
-): number {
+function arrangement(windowWidth: number): Arrangement {
+  return windowWidth >= DESK_MIN_WIDTH ? "desk" : "phone";
+}
+
+function defaultSessionsWidth(windowWidth: number): number {
+  return windowWidth >= ROOMY_WIDTH ? SESSIONS_ROOMY_WIDTH : SESSIONS_WIDTH;
+}
+
+/* The width of a terminal frame that shows SIDE_BY_SIDE_COLUMNS columns unscaled, or
+   CONTROL_MIN_WIDTH while no cell is measured. */
+function terminalMinWidth(measures: ReadMeasures): number {
+  if (
+    !hasMeasures(measures, ["frameSides", "cellWidth"]) ||
+    measures.cellWidth === 0
+  )
+    return CONTROL_MIN_WIDTH;
   return (
     measures.frameSides + Math.round(SIDE_BY_SIDE_COLUMNS * measures.cellWidth)
   );
 }
 
-/* The smallest window width, in CSS pixels, at which the side-by-side layout is used: the narrowest
-   sessions list, its handle, the narrowest Overview, the divider (`gap`) and a terminal frame
-   whose room fits SIDE_BY_SIDE_COLUMNS columns. It depends neither on the width the list has nor on
-   the split. `cellWidth` is the unrounded width of one terminal cell, and the terminal draws
-   Math.round(cols * cellWidth) pixels. `scrollbar` is the width a scrollbar of the document takes.
-   Side by side the document does not scroll, so the caller gives 0. */
-function sideBySideWidth(measures: ReadMeasures): number | null {
-  if (!hasMeasures(measures, SIDE_BY_SIDE_MEASURES)) return null;
-  if (!(measures.cellWidth > 0)) return null;
+function leastControlWidth(measures: ReadMeasures): number {
+  return Math.min(CONTROL_MIN_WIDTH, terminalMinWidth(measures));
+}
+
+/* What the sessions pane and the Control pane share beside the narrowest Overview and the two
+   handles. */
+function besideOverview(
+  windowWidth: number,
+  measures: Pick<Measures, "handle">,
+): number {
+  return windowWidth - 2 * measures.handle - OVERVIEW_MIN_WIDTH;
+}
+
+/* Whether the window has room for the three panes. It goes by the sessions list's default width, so
+   that dragging a handle never closes a pane. */
+function allPanesFit(windowWidth: number, measures: ReadMeasures): boolean {
   return (
-    measures.padLeft +
-    SESSIONS_MIN_WIDTH +
-    measures.handle +
-    OVERVIEW_MIN_WIDTH +
-    measures.gap +
-    terminalMinWidth(measures) +
-    measures.padRight +
-    measures.scrollbar
+    hasMeasures(measures, ["handle"]) &&
+    besideOverview(windowWidth, measures) - defaultSessionsWidth(windowWidth) >=
+      leastControlWidth(measures)
   );
 }
 
@@ -335,30 +350,17 @@ function sessionsText(width: number): string {
 }
 
 /* The limits of the sessions list's width and its width without a stored one, or null when they
-   cannot be worked out. `max` leaves what stands beside the list its least width: the Overview
-   and the terminal in a window wide enough for both, one view of OVERVIEW_MIN_WIDTH
-   otherwise. `measures` is what sideBySideWidth() takes; without the measures of the terminal the
-   window counts as not wide enough. */
+   cannot be worked out. `max` leaves the Overview its least width, and the Control view its own
+   where that is a pane too (`controlPane`). */
 function sessionsRoom(
   measures: ReadMeasures,
   windowWidth: number,
+  controlPane: boolean,
 ): SessionsRoom | null {
-  if (!hasMeasures(measures, EDGE_MEASURES) || !finite(windowWidth)) {
-    return null;
-  }
-  var needed = sideBySideWidth(measures);
-  var beside = OVERVIEW_MIN_WIDTH;
-  if (needed !== null && windowWidth >= needed) {
-    var terminal = measures as Pick<Measures, SideBySideMeasure>;
-    beside += terminal.gap + terminalMinWidth(terminal);
-  }
+  if (!hasMeasures(measures, ["handle"]) || !finite(windowWidth)) return null;
   var left =
-    windowWidth -
-    measures.scrollbar -
-    measures.padLeft -
-    measures.padRight -
-    measures.handle -
-    beside;
+    besideOverview(windowWidth, measures) -
+    (controlPane ? leastControlWidth(measures) : 0);
   var max = Math.max(
     SESSIONS_MIN_WIDTH,
     Math.min(SESSIONS_MAX_WIDTH, Math.floor(left)),
@@ -366,7 +368,7 @@ function sessionsRoom(
   return {
     min: SESSIONS_MIN_WIDTH,
     max: max,
-    standard: Math.min(SESSIONS_WIDTH, max),
+    standard: Math.min(defaultSessionsWidth(windowWidth), max),
   };
 }
 
@@ -395,37 +397,35 @@ function sessionsValues(width: number, room: Limits): DividerValues {
   };
 }
 
-/* The room the two halves have side by side, or null when it cannot be worked out. `measures` is
-   what sideBySideWidth() takes, with `sessions`, the width the sessions list is shown at, and
-   `column`, the Overview half's default width. `span` is the width of the two halves together,
-   `min` and `max` are the limits of the Overview half, and `standard` is its width without a
-   split. */
-function halves(measures: ReadMeasures, windowWidth: number): Halves | null {
-  if (
-    sideBySideWidth(measures) === null ||
-    /* sideBySideWidth() has checked the other measures. */
-    !hasMeasures<keyof Measures>(measures, ["sessions", "column"]) ||
-    !finite(windowWidth)
-  ) {
+/* The room the two halves have side by side, or null when it cannot be worked out. `sessions` is the
+   width the sessions list is shown at, null where it is a rail, which has no handle. `span` is the
+   width of the two halves together, without the divider, `min` and `max` are the limits of the
+   Overview half, and `standard` is its width without a split: as wide as it gets without the
+   terminal being scaled down for it. */
+function halves(
+  measures: ReadMeasures,
+  windowWidth: number,
+  sessions: number | null,
+): Halves | null {
+  if (!hasMeasures(measures, ["handle", "rail"]) || !finite(windowWidth))
     return null;
-  }
-  var span =
-    windowWidth -
-    measures.scrollbar -
-    measures.padLeft -
-    measures.padRight -
-    measures.sessions -
-    measures.handle -
-    measures.gap;
+  var beforeOverview =
+    sessions === null ? measures.rail : sessions + measures.handle;
+  var span = windowWidth - beforeOverview - measures.handle;
+  var most =
+    windowWidth >= ROOMY_WIDTH ? OVERVIEW_ROOMY_MAX_WIDTH : OVERVIEW_MAX_WIDTH;
   var limits = {
     min: OVERVIEW_MIN_WIDTH,
-    max: span - terminalMinWidth(measures),
+    max: Math.max(
+      OVERVIEW_MIN_WIDTH,
+      Math.min(most, Math.floor(span - leastControlWidth(measures))),
+    ),
   };
   return {
     span: span,
     min: limits.min,
     max: limits.max,
-    standard: clampWidth(measures.column, limits),
+    standard: clampWidth(span - terminalMinWidth(measures), limits),
   };
 }
 
@@ -510,43 +510,48 @@ function separatorValues(
   };
 }
 
-/* `needed` is sideBySideWidth(), or null when it could not be worked out. */
-function wide(input: WindowInput): boolean {
-  return (
-    input.finePointer === true &&
-    typeof input.needed === "number" &&
-    input.windowWidth >= input.needed
-  );
-}
-
-/* How the page is arranged: "desk", the sessions list and both views side by side; "narrow", the
-   list at the side and one view at a time; "phone", one thing at a time. */
-function arrangement(input: WindowInput): Arrangement {
-  if (wide(input)) return "desk";
-  return input.finePointer === true && input.windowWidth > PHONE_MAX_WIDTH
-    ? "narrow"
-    : "phone";
-}
-
-/* Whether a stored text says that the user has closed the Control view of the side-by-side
-   layout. */
-function readTerminalClosed(text: string | null): boolean {
+/* Whether a stored text says that the user has closed a pane of the side-by-side layout. */
+function readClosed(text: string | null): boolean {
   return text === "closed";
 }
 
-/* What to show for the selected, readable session. `view` is the view of the place the reader is at.
-   Side by side every session has its Overview, and beside it the Control view or, with
-   `terminalClosed`, the `rail` that opens it again; one view at a time, `terminalClosed` has no
-   effect. A starting session (`starting`) has only the Control view, at every width and whatever is
-   closed. */
+/* What to show. `view` is the view of the place the reader is at.
+   Side by side the Overview is always there. Beside it a session with a terminal to reach, or a
+   starting one (`starting`), has its Control view, or with `terminalClosed` the rail that opens it
+   again; any other has neither. The sessions list is a rail once the user has closed it, and while
+   an open Control view leaves it no room.
+   One view at a time, what is closed has no effect, and a starting session has only the Control
+   view. */
 function views(input: ViewsInput): ShownViews {
-  if (input.starting) return { overview: false, control: true, rail: false };
-  if (input.wide) {
-    var closed = input.terminalClosed === true;
-    return { overview: true, control: !closed, rail: closed };
+  if (input.arrangement === "phone") {
+    var chosen =
+      input.starting || (input.state !== null && input.view === "control");
+    return {
+      overview: !chosen,
+      control: chosen,
+      controlRail: false,
+      sessionsRail: false,
+    };
   }
-  var control = input.view === "control";
-  return { overview: !control, control: control, rail: false };
+  var reachable = input.starting || input.state === "live";
+  var control = reachable && !input.terminalClosed;
+  return {
+    overview: true,
+    control: control,
+    controlRail: reachable && input.terminalClosed,
+    sessionsRail: input.sessionsClosed || (control && !input.fits),
+  };
+}
+
+/* What opening or closing a pane changes of what is remembered as closed. Without room for all panes
+   (`fits`) the sessions list opens in the place of the Control view, if the session has one to
+   close (`controlReachable`). The other way round nothing is remembered of the list, which views()
+   makes a rail for as long as the room is missing. */
+function paneChange(input: PanePress): Partial<ClosedPanes> {
+  if (input.pane === "control") return { terminalClosed: !input.open };
+  if (input.open && !input.fits && input.controlReachable)
+    return { sessionsClosed: false, terminalClosed: true };
+  return { sessionsClosed: !input.open };
 }
 
 /* Whether the on-screen keyboard is open: only without a fine pointer, while a text field has the
@@ -776,21 +781,20 @@ function statusRoom(input: {
 }
 
 /* Which parts of the page show with a session on screen. `bar` says whether the bar heads the
-   page, which it does in the `phone` arrangement (`phone`) and always without a fine pointer.
+   page, which it does in the `phone` arrangement.
    With a fine pointer there is no key row and the message box is one line that grows while
-   focused or holding text; side by side the header stays full, below that width the Control view
-   has a one-line header, or none under the bar, and the Overview the full one and no
-   message box. Without a fine pointer the Overview has the full header, and the Control
-   view is the compact one: the bar, a key row and a message box. All of them stay while the
-   on-screen keyboard is open, unless it leaves little: with `low` (lowWithKeyboard()) the bar
-   goes, and with `messageFocused` the key row too; with `squeezed` the part being typed in is
-   all there is, which is the message box with `messageFocused` and the terminal otherwise.
+   focused or holding text; without one the Control view has a key row.
+   Side by side the header and the message box are always there, and `view` has no effect. One view
+   at a time the Overview has the header and no message box, and the Control view the message box
+   and no header. Without a fine pointer that Control view is the compact one, whose parts stay
+   while the on-screen keyboard is open, unless it leaves little: with `low` (lowWithKeyboard())
+   the bar goes, and with `messageFocused` the key row too; with `squeezed` the part being typed in
+   is all there is, which is the message box with `messageFocused` and the terminal otherwise.
    `frame` says whether the terminal's frame shows.
    `form` says how the start form opens: "over" the page, taking no room from anything, under
    the bar, where it is a page of its own, and while a terminal is on screen (`terminal`);
    "block", a part of the page, otherwise.
-   A starting session (`starting`) has the parts of the Control view at that width and pointer,
-   without the message box. */
+   A starting session (`starting`) has the parts of the Control view, without the message box. */
 function controlParts(input: PartsInput): ControlParts {
   if (input.starting) {
     var parts = controlParts(
@@ -803,26 +807,29 @@ function controlParts(input: PartsInput): ControlParts {
     parts.messageBox = false;
     return parts;
   }
-  if (input.finePointer) {
-    var control = input.view === "control";
-    return {
-      header: input.wide || !control ? "full" : input.phone ? "none" : "line",
-      bar: input.phone === true,
-      frame: true,
-      keyRow: false,
-      messageBox: input.wide || control,
-      messageGrows: "focus-or-text",
-      form: input.phone || input.terminal ? "over" : "block",
-    };
-  }
-  if (input.view === "overview") {
+  var messageGrows: ControlParts["messageGrows"] = input.finePointer
+    ? "focus-or-text"
+    : "focus";
+  if (input.arrangement === "desk") {
     return {
       header: "full",
+      bar: false,
+      frame: true,
+      keyRow: !input.finePointer,
+      messageBox: true,
+      messageGrows: messageGrows,
+      form: input.terminal ? "over" : "block",
+    };
+  }
+  var control = input.view === "control";
+  if (input.finePointer || !control) {
+    return {
+      header: control ? "none" : "full",
       bar: true,
       frame: true,
       keyRow: false,
-      messageBox: false,
-      messageGrows: "focus",
+      messageBox: control,
+      messageGrows: messageGrows,
       form: "over",
     };
   }
@@ -834,7 +841,7 @@ function controlParts(input: PartsInput): ControlParts {
     frame: !(squeezedOut && input.messageFocused),
     keyRow: !squeezedOut && !(low && input.messageFocused),
     messageBox: !squeezedOut || input.messageFocused === true,
-    messageGrows: "focus",
+    messageGrows: messageGrows,
     form: "over",
   };
 }
@@ -1038,10 +1045,12 @@ export type {
   DividerAction,
   DividerValues,
   Arrangement,
-  WindowInput,
   View,
   ViewsInput,
   ShownViews,
+  ClosingPane,
+  ClosedPanes,
+  PanePress,
   KeyboardHeights,
   Keyboard,
   KeyboardInput,
@@ -1064,8 +1073,9 @@ export type {
 
 export {
   SIDE_BY_SIDE_COLUMNS,
-  sideBySideWidth,
-  SESSIONS_WIDTH,
+  arrangement,
+  leastControlWidth,
+  allPanesFit,
   SESSIONS_MIN_WIDTH,
   SESSIONS_MAX_WIDTH,
   readSessionsWidth,
@@ -1081,10 +1091,9 @@ export {
   clampOverview,
   dividerKey,
   separatorValues,
-  wide,
-  arrangement,
-  readTerminalClosed,
+  readClosed,
   views,
+  paneChange,
   KEYBOARD_MIN_HEIGHT,
   KEYBOARD_SETTLE_MS,
   keyboardOpen,

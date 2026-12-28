@@ -64,9 +64,20 @@ function terminalCell(
   return width && height ? { width, height } : null;
 }
 
+/* The fewest columns the page asks for, scaled down where its room is narrower. */
+function leastColumns(): number {
+  return LayoutStore.arrangement.value === "desk"
+    ? PageLayout.SIDE_BY_SIDE_COLUMNS
+    : TerminalSize.MIN_COLUMNS;
+}
+
 /* The terminal size the page's room holds, or null. */
 export function fittingSize(open: OpenTerminal): TerminalSize.Size | null {
-  return TerminalSize.fit(terminalRoom(), terminalCell(open, screenOf(open)));
+  return TerminalSize.fit(
+    terminalRoom(),
+    terminalCell(open, screenOf(open)),
+    leastColumns(),
+  );
 }
 
 /* The room of the open terminal and the height of its fewest rows, null while either is unknown. */
@@ -77,6 +88,7 @@ export function leastRows(): { room: number; rows: number } | null {
   const rows = TerminalSize.leastHeight(
     room,
     terminalCell(open, screenOf(open)),
+    leastColumns(),
   );
   return rows ? { room: room.height, rows } : null;
 }
@@ -90,7 +102,7 @@ export function terminalColumns(): number | null {
 /* The terminal keeps the session size and is scaled down to the room it has, but not below the
    height of the fewest rows the page asks for. offsetWidth and offsetHeight ignore the
    transform. Where the room is lower than that, the compact view cuts the frame to the room, so
-   that the message box and the key row stay in view; elsewhere the page scrolls. */
+   that the message box and the key row stay in view; elsewhere the pane scrolls. */
 export function rescaleTerminal(open: OpenTerminal): void {
   const rendered = open.term.element;
   const room = terminalRoom();

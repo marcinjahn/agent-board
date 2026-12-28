@@ -211,7 +211,12 @@ test("1 and 3 go to the items and the terminal of the session, and 2 does nothin
 test("beside the Overview 3 gives the keyboard to the terminal, open or closed", async () => {
   const { press, Layout } = await loaded();
   for (const rail of [false, true]) {
-    Layout.shown.value = { overview: true, control: !rail, rail };
+    Layout.shown.value = {
+      overview: true,
+      control: !rail,
+      controlRail: rail,
+      sessionsRail: false,
+    };
     assert.deepStrictEqual(press("3"), ["offered 3", "terminal", "prevented"]);
   }
 });
@@ -220,14 +225,12 @@ test("n opens the start form, also from the sessions list, and ? the shortcuts w
   const { press, Layout, Selection } = await loaded();
   Layout.arrangement.value = "phone";
   assert.deepStrictEqual(press("?"), ["offered ?"]);
-  for (const arrangement of ["narrow", "desk"] as const) {
-    Layout.arrangement.value = arrangement;
-    assert.deepStrictEqual(press("?", { shiftKey: true }), [
-      "offered ?",
-      "shortcuts",
-      "prevented",
-    ]);
-  }
+  Layout.arrangement.value = "desk";
+  assert.deepStrictEqual(press("?", { shiftKey: true }), [
+    "offered ?",
+    "shortcuts",
+    "prevented",
+  ]);
   Layout.arrangement.value = "phone";
   Selection.sid.value = null;
   assert.deepStrictEqual(press("n"), ["form", "prevented"]);

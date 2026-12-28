@@ -122,8 +122,6 @@ const open = (over: Overlay): Happening => ({ what: "opened", over });
 const close = (over: Overlay): Happening => ({ what: "closed", over });
 const LEFT: Happening = { what: "left" };
 
-const BESIDE: Arrangement[] = ["desk", "narrow"];
-
 test("a whole way on a phone makes no entry twice and ends outside the page", () => {
   const tab = new Tab("phone");
   tab.does(enter("a"));
@@ -195,7 +193,9 @@ describe("with one pane in sight", () => {
   });
 });
 
-describe.each(BESIDE)("in %s", (arrangement) => {
+describe("side by side", () => {
+  const arrangement = "desk";
+
   test("a switch of the session makes no entry", () => {
     const tab = new Tab(arrangement, "a").does(enter("b")).does(change("c"));
     assert.deepStrictEqual(tab.way(), ["c"]);
@@ -392,7 +392,7 @@ describe("coming back to an entry", () => {
     ["phone", ["session", "form"]],
     ["phone", ["session", "sheet"]],
     ["phone", ["settings"]],
-    ["narrow", ["settings"]],
+    ["desk", ["settings"]],
     ["desk", ["sheet"]],
     ["desk", ["session", "settings"]],
     ["phone", ["settings", "sheet"]],

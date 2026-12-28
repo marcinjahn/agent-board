@@ -97,7 +97,9 @@ function setup(options?: SetupOptions) {
     send: function (frame) {
       frames.push(frame);
       const what = frame.type === "wantSize" ? frame.want : frame.type;
-      sent.push(frame.type === "release" ? what : `${what} ${frame.cols}x${frame.rows}`);
+      sent.push(
+        frame.type === "release" ? what : `${what} ${frame.cols}x${frame.rows}`,
+      );
       return state.sendOk;
     },
   };
@@ -109,7 +111,13 @@ function setup(options?: SetupOptions) {
     setTimeout: clock.setTimeout,
     clearTimeout: clock.clearTimeout,
   });
-  return { follower: follower, state: state, frames: frames, sent: sent, clock: clock };
+  return {
+    follower: follower,
+    state: state,
+    frames: frames,
+    sent: sent,
+    clock: clock,
+  };
 }
 
 type Page = ReturnType<typeof setup>;
@@ -234,13 +242,25 @@ test("fit gives a room narrower than the minimum the minimum columns and counts 
 test("fit returns the largest column count whose rounded drawn width fits a fractional character width", function () {
   for (const width of [8.43, 7.8, 9.6015625]) {
     for (const roomWidth of [700, 1000, 1457, 1458, 1459, 1460, 1700]) {
-      const { cols } = fit({ width: roomWidth, height: 900 }, { width, height: 20 })!;
-      assert.ok(Math.round(cols * width) <= roomWidth, `${cols} columns of ${width} overflow ${roomWidth}`);
-      assert.ok(Math.round((cols + 1) * width) > roomWidth, `${cols + 1} columns of ${width} fit ${roomWidth}`);
+      const { cols } = fit(
+        { width: roomWidth, height: 900 },
+        { width, height: 20 },
+      )!;
+      assert.ok(
+        Math.round(cols * width) <= roomWidth,
+        `${cols} columns of ${width} overflow ${roomWidth}`,
+      );
+      assert.ok(
+        Math.round((cols + 1) * width) > roomWidth,
+        `${cols + 1} columns of ${width} fit ${roomWidth}`,
+      );
     }
   }
   // 1458 / 8.43 is 172.9, but 173 columns draw round(1458.39) = 1458 pixels.
-  assert.strictEqual(fit({ width: 1458, height: 900 }, { width: 8.43, height: 20 })!.cols, 173);
+  assert.strictEqual(
+    fit({ width: 1458, height: 900 }, { width: 8.43, height: 20 })!.cols,
+    173,
+  );
 });
 
 test("fit counts the rows below the minimum from the rounded width of the minimum columns", function () {
@@ -294,7 +314,10 @@ test("fit is null for a measure that is zero, negative, not finite or missing", 
 
 test("fit gives the minimum rows to a room of no height and still refuses a negative one", function () {
   const cell = { width: 10, height: 20 };
-  assert.deepStrictEqual(fit({ width: 1000, height: 0 }, cell), { cols: 100, rows: 5 });
+  assert.deepStrictEqual(fit({ width: 1000, height: 0 }, cell), {
+    cols: 100,
+    rows: 5,
+  });
   assert.strictEqual(fit({ width: 1000, height: -1 }, cell), null);
   assert.strictEqual(fit({ width: 0, height: 0 }, cell), null);
 });
@@ -310,11 +333,40 @@ test("the least height is five rows at the scale the terminal is shown at", func
 
 test("a room of the least height fits 5 rows, and one of twice that height 10", function () {
   const cell = { width: 7.8, height: 18 };
-  for (const width of [320, 375, 390, 667, 844]) {
-    const least = leastHeight({ width, height: 500 }, cell)!;
-    assert.strictEqual(fit({ width, height: least }, cell)!.rows, 5, `${width} wide`);
-    assert.strictEqual(fit({ width, height: 2 * least }, cell)!.rows, 10, `${width} wide, twice`);
+  for (const columns of [60, 80]) {
+    for (const width of [320, 375, 390, 667, 844]) {
+      const label = `${width} wide, ${columns} columns`;
+      const least = leastHeight({ width, height: 500 }, cell, columns)!;
+      const rows = (height: number) =>
+        fit({ width, height }, cell, columns)!.rows;
+      assert.strictEqual(rows(least), 5, label);
+      assert.strictEqual(rows(2 * least), 10, `${label}, twice`);
+    }
   }
+});
+
+test("with a minimum of 80 columns a narrower room gets 80, and its rows and least height at their scale", function () {
+  const cell = { width: 10, height: 20 };
+  // 40 columns would fit; 80 are shown at half scale.
+  assert.deepStrictEqual(fit({ width: 400, height: 400 }, cell, 80), {
+    cols: 80,
+    rows: 40,
+  });
+  assert.strictEqual(leastHeight({ width: 400, height: 400 }, cell, 80), 50);
+  assert.deepStrictEqual(fit({ width: 800, height: 400 }, cell, 80), {
+    cols: 80,
+    rows: 20,
+  });
+  assert.strictEqual(leastHeight({ width: 800, height: 400 }, cell, 80), 100);
+  assert.deepStrictEqual(fit({ width: 1000, height: 400 }, cell, 80), {
+    cols: 100,
+    rows: 20,
+  });
+  // 80 columns of 8.43 draw round(674.4) = 674 pixels; the unrounded width would give 40 rows.
+  assert.deepStrictEqual(
+    fit({ width: 300, height: 356 }, { width: 8.43, height: 20 }, 80),
+    { cols: 80, rows: 39 },
+  );
 });
 
 test("the least height is null for a room or a cell that fit refuses", function () {
@@ -353,7 +405,10 @@ test("room has no floor in pixels", function () {
 });
 
 test("room counts the visible band from where the visible viewport is scrolled to", function () {
-  assert.strictEqual(room({ ...BAND, viewportTop: 120, frameTop: 220 })!.height, 440);
+  assert.strictEqual(
+    room({ ...BAND, viewportTop: 120, frameTop: 220 })!.height,
+    440,
+  );
 });
 
 test("room rounds the height down to whole pixels", function () {
@@ -363,11 +418,26 @@ test("room rounds the height down to whole pixels", function () {
 test("room keeps the last row of the terminal above the key row as the keyboard opens", function () {
   const cell = { width: 7.8, height: 18 };
   const scale = 375 / 468;
-  const phone = { width: 375, viewportTop: 0, frameTop: 44, below: 60, frameBorders: 2, framePadding: 4 };
-  const rowsWith = function (viewportHeight: number, viewportTop: number, frameTop: number) {
+  const phone = {
+    width: 375,
+    viewportTop: 0,
+    frameTop: 44,
+    below: 60,
+    frameBorders: 2,
+    framePadding: 4,
+  };
+  const rowsWith = function (
+    viewportHeight: number,
+    viewportTop: number,
+    frameTop: number,
+  ) {
     const measures = { ...phone, viewportTop, viewportHeight, frameTop };
     const { rows } = fit(room(measures), cell)!;
-    const lastRowBottom = frameTop + measures.frameBorders + measures.framePadding + rows * cell.height * scale;
+    const lastRowBottom =
+      frameTop +
+      measures.frameBorders +
+      measures.framePadding +
+      rows * cell.height * scale;
     assert.ok(
       lastRowBottom <= viewportTop + viewportHeight - measures.below,
       `${rows} rows end at ${lastRowBottom} in a viewport of ${viewportHeight} at ${viewportTop}`,
@@ -377,7 +447,10 @@ test("room keeps the last row of the terminal above the key row as the keyboard 
 
   const closed = rowsWith(548, 0, 44);
   const open = rowsWith(288, 0, 44);
-  assert.ok(closed > open, `${closed} rows with the keyboard closed, ${open} open`);
+  assert.ok(
+    closed > open,
+    `${closed} rows with the keyboard closed, ${open} open`,
+  );
   assert.strictEqual(rowsWith(548, 120, 164), closed);
   assert.strictEqual(rowsWith(288, 120, 164), open);
 });
@@ -387,8 +460,16 @@ test("room is null for a measure that is not finite, not positive where it must 
   assert.strictEqual(room(null), null);
   for (const key of Object.keys(BAND)) {
     assert.strictEqual(room({ ...BAND, [key]: NaN }), null, `${key} NaN`);
-    assert.strictEqual(room({ ...BAND, [key]: Infinity }), null, `${key} Infinity`);
-    assert.strictEqual(room({ ...BAND, [key]: undefined }), null, `${key} missing`);
+    assert.strictEqual(
+      room({ ...BAND, [key]: Infinity }),
+      null,
+      `${key} Infinity`,
+    );
+    assert.strictEqual(
+      room({ ...BAND, [key]: undefined }),
+      null,
+      `${key} missing`,
+    );
   }
   assert.strictEqual(room({ ...BAND, width: 0 }), null);
   assert.strictEqual(room({ ...BAND, width: -1 }), null);
@@ -397,7 +478,10 @@ test("room is null for a measure that is not finite, not positive where it must 
   assert.strictEqual(room({ ...BAND, below: -1 }), null);
   assert.strictEqual(room({ ...BAND, frameBorders: -1 }), null);
   assert.strictEqual(room({ ...BAND, framePadding: -1 }), null);
-  assert.deepStrictEqual(room({ ...BAND, below: 0, frameBorders: 0, framePadding: 0 }), { width: 800, height: 500 });
+  assert.deepStrictEqual(
+    room({ ...BAND, below: 0, frameBorders: 0, framePadding: 0 }),
+    { width: 800, height: 500 },
+  );
 });
 
 test("nothing is sent before the first catch-up ends, and one take the settle time after it ends on an active page", function () {
@@ -1064,12 +1148,20 @@ test("a page is settled once caught up, with the request that follows answered a
   assert.strictEqual(settled(), false);
 
   t.follower.factApplied(factFor(t, "you", SIZE));
-  assert.strictEqual(settled(), false, "the terminal does not show the size yet");
+  assert.strictEqual(
+    settled(),
+    false,
+    "the terminal does not show the size yet",
+  );
   t.state.current = SIZE;
   assert.strictEqual(settled(), true);
 
   endCatchUp(t, "you");
-  assert.strictEqual(settled(), false, "a second catch-up on the same connection");
+  assert.strictEqual(
+    settled(),
+    false,
+    "a second catch-up on the same connection",
+  );
   t.clock.advance(SETTLE_MS);
   told(t, "you");
   assert.strictEqual(settled(), true);

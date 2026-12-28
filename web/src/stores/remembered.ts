@@ -15,9 +15,13 @@ export const NOTIFIED_KEY = "agent-board.notified";
 export const PUSH_DEVICE_KEY = "agent-board.push-device";
 const VIEWS_KEY = "agent-board.views";
 export const TERMINAL_KEY = "agent-board.terminal";
+export const SESSIONS_PANE_KEY = "agent-board.sessions-pane";
 
 /* The user closed the Control view of the side-by-side layout. */
 export const terminalClosed = signal(false);
+
+/* The user closed the sessions list of the side-by-side layout. */
+export const sessionsClosed = signal(false);
 
 /* A view's name to the memory of its folds, see changeFold(). */
 export const folds = signal<Record<string, FoldMemory>>(Object.create(null));
@@ -48,7 +52,7 @@ export function storeValue(key: string, value: string | null): void {
 carryOver(storedValue, storeValue);
 
 /* Maps a sid to "control"; a session without an entry opens in the Overview. A starting
-   session has only the Control view and gets no entry. */
+   session has only the place of its Control view and gets no entry. */
 export function rememberedViews(): Record<string, unknown> {
   try {
     const views = JSON.parse(String(storedValue(VIEWS_KEY)));

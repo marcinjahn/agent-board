@@ -123,25 +123,26 @@ function drawAll(): void {
 }
 
 function viewsShown(session: ListedSession | null): ShownViews {
-  if (!session || "unreadable" in session)
-    return { overview: true, control: false, rail: false };
   return PageLayout.views({
-    wide: LayoutStore.arrangement.value === "desk",
-    state: controlState(session),
+    arrangement: LayoutStore.arrangement.value,
+    state: session && !session.unreadable ? controlState(session) : null,
     view: viewOf(SelectionStore.place.value),
-    starting: !!session.starting,
+    starting: !!session?.starting,
     terminalClosed: Remembered.terminalClosed.value,
+    sessionsClosed: Remembered.sessionsClosed.value,
+    fits: LayoutStore.fits.value,
   });
 }
 
-/* The parts around the terminal are to be chosen before, since they say what form the header has. */
+/* The parts around the terminal are to be chosen before, since they say whether there is a
+   header. */
 function readOverview(
   session: ListedSession | null,
   shown: ShownViews,
 ): OverviewSnapshot {
   const header = readHeader(session);
   const readable = session && !session.unreadable ? session : null;
-  const listed = shown.overview ? readable : null;
+  const listed = shown.overview && !session?.starting ? readable : null;
   const before = DrawingStore.lists.value;
   const hidden = DrawingStore.hiddenLists.value;
   const last = before ?? hidden;

@@ -31,7 +31,7 @@ vi.mock("../../src/server.ts", () => ({
   getJson: vi.fn(() => new Promise(() => {})),
 }));
 
-const ARRANGEMENTS: Arrangement[] = ["phone", "narrow", "desk"];
+const ARRANGEMENTS: Arrangement[] = ["phone", "desk"];
 const STORED = "agent-board.initiative-folds";
 
 /* Another view that starts folded, with a group that starts open. */
@@ -203,11 +203,9 @@ test("where one pane is in sight, the plan is asked for at the place Initiative 
   assert.strictEqual(asksAt("phone", "initiative"), false);
 });
 
-test("elsewhere the plan is asked for while the head is open, at any place", () => {
-  for (const arrangement of ["narrow", "desk"] as const) {
-    store(false);
-    assert.strictEqual(asksAt(arrangement, "initiative"), false, arrangement);
-    store(true);
-    assert.strictEqual(asksAt(arrangement, "items"), true, arrangement);
-  }
+test("side by side the plan is asked for while the head is open, at any place", () => {
+  store(false);
+  assert.strictEqual(asksAt("desk", "initiative"), false);
+  store(true);
+  assert.strictEqual(asksAt("desk", "items"), true);
 });

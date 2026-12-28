@@ -351,7 +351,9 @@ describe("with one pane in sight", () => {
   });
 });
 
-describe.each<Arrangement>(["desk", "narrow"])("in %s", (arrangement) => {
+describe("side by side", () => {
+  const arrangement = "desk";
+
   test("sessions and places make no entry, and back closes what lies over the page", async () => {
     const page = await opened({ arrangement, hash: "#a" });
     page.sessions.openFromList("b");

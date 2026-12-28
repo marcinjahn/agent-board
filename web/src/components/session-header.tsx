@@ -11,7 +11,12 @@ import type { ShownState } from "../rules/session-state.ts";
 import { ago, WIDEST_AGO } from "../rules/time-ago.ts";
 import { placesOnScreen } from "../session-places.ts";
 import type { PlacesOnScreen } from "../session-places.ts";
-import { displayedTitle, isEnded, sessionShown } from "../sessions.ts";
+import {
+  displayedTitle,
+  isEnded,
+  sessionShown,
+  whyNoTerminal,
+} from "../sessions.ts";
 import type { ListedSession } from "../sessions.ts";
 import * as LayoutStore from "../stores/layout.ts";
 import * as Views from "../views.ts";
@@ -19,9 +24,6 @@ import { NeedsBand, SignBeside, StateMark, TroubleSign } from "./marks.tsx";
 import { PlaceSwitch } from "./place-switch.tsx";
 
 type Titled = { title: string; labels: string[] };
-
-/* Of a header that has no line for the state. */
-type EndingFact = { ending: boolean };
 
 type SessionFacts = {
   state: ShownState;
@@ -39,36 +41,30 @@ type WithMenu = { menu: ComponentChildren };
 export type HeaderContent =
   | { form: "unreadable"; why: string; ended: boolean }
   /* A starting session has reported nothing yet, so its header is its name. */
-  | ({ form: "name" } & Titled & EndingFact)
-  | ({ form: "line" } & Places & Titled & EndingFact)
+  | ({ form: "name"; ending: boolean } & Titled)
   | ({
       form: "full";
-      /** The switch stands under the header's rows rather than above them. */
-      switchBelow: boolean;
+      /** Why no Control view stands beside the Overview, or "". */
+      noTerminal: string;
     } & Places &
       Titled &
       SessionFacts);
 
 export type HeaderSnapshot = {
-  /** The header stands in one line, as the room asks for. */
-  inLine: boolean;
   /** Null hides the header. */
   content: HeaderContent | null;
 };
 
-/* The parts around the terminal are to be chosen before, since they say what form the header has. */
+/* The parts around the terminal are to be chosen before, since they say whether there is a
+   header. */
 export function readHeader(session: ListedSession | null): HeaderSnapshot {
-  const form = LayoutStore.parts.value?.header ?? "none";
+  const header = LayoutStore.parts.value?.header ?? "none";
   return {
-    inLine: form === "line",
-    content: session && form !== "none" ? readContent(session, form) : null,
+    content: session && header !== "none" ? readContent(session) : null,
   };
 }
 
-function readContent(
-  session: ListedSession,
-  form: "full" | "line",
-): HeaderContent {
+function readContent(session: ListedSession): HeaderContent {
   if (session.unreadable)
     return {
       form: "unreadable",
@@ -80,32 +76,26 @@ function readContent(
     labels: Views.labels(session, Views.registered()),
   };
   const state = sessionShown(session);
-  const ending = state.state === "ending";
-  if (session.starting) return { form: "name", ending, ...titled };
-  const places = switchedPlaces(session);
-  if (form === "line") return { form, places, ending, ...titled };
+  if (session.starting)
+    return { form: "name", ending: state.state === "ending", ...titled };
   return {
-    form,
-    places,
-    switchBelow: drawnAs("desk"),
+    form: "full",
+    places: switchedPlaces(session),
+    noTerminal: drawnAs("desk") ? whyNoTerminal(session) : "",
     ...titled,
     state,
     updatedAt: NotificationRules.str(session.updatedAt),
   };
 }
 
-/* Where the terminal stands beside the Overview, only the places of the Overview take turns. */
+/* The terminal stands beside the Overview, so only the places of the Overview take turns. */
 function switchedPlaces(session: ListedSession): PlacesOnScreen | null {
   if (barStands()) return null;
   const all = placesOnScreen(session);
-  const switched = drawnAs("desk")
-    ? {
-        ...all,
-        places: all.places.filter((place) => place !== "control"),
-        current: overviewPlace(all.current),
-      }
-    : all;
-  return switched.places.length > 1 ? switched : null;
+  const places = all.places.filter((place) => place !== "control");
+  return places.length > 1
+    ? { ...all, places, current: overviewPlace(all.current) }
+    : null;
 }
 
 export function SessionHeader({
@@ -114,11 +104,7 @@ export function SessionHeader({
 }: { header: HeaderSnapshot | null } & WithMenu) {
   const content = header && header.content;
   return (
-    <header
-      class={header?.inLine ? "head line" : "head"}
-      id="session"
-      hidden={!!header && !content}
-    >
+    <header class="head" id="session" hidden={!!header && !content}>
       {content && <Content content={content} menu={menu} />}
     </header>
   );
@@ -132,18 +118,9 @@ function Content({ content, menu }: { content: HeaderContent } & WithMenu) {
       <HeadTop menu={menu}>
         <div class="session-top">
           <Title {...content} />
-          <EndingLabel ending={content.ending} />
+          {content.ending && <span class="end-status">Ending…</span>}
         </div>
       </HeadTop>
-    );
-  if (content.form === "line")
-    return (
-      <>
-        <Title {...content} />
-        <EndingLabel ending={content.ending} />
-        {content.places && <PlaceSwitch {...content.places} />}
-        {menu}
-      </>
     );
   return <Full {...content} menu={menu} />;
 }
@@ -159,10 +136,6 @@ function HeadTop({
       {menu}
     </div>
   );
-}
-
-function EndingLabel({ ending }: EndingFact) {
-  return ending ? <span class="end-status">Ending…</span> : null;
 }
 
 function Title({ title, labels }: Titled) {
@@ -181,28 +154,21 @@ function Title({ title, labels }: Titled) {
 
 function Full({
   places,
-  switchBelow,
+  noTerminal,
   title,
   labels,
   state,
   updatedAt,
   menu,
-}: { switchBelow: boolean } & Places & Titled & SessionFacts & WithMenu) {
+}: { noTerminal: string } & Places & Titled & SessionFacts & WithMenu) {
   const since = ago(state.since);
   const waiting = state.state === "waiting";
   const { lead, toRead } = countWords(state);
   /* Beside a state the reports have two places, of which the header's width shows one or none. */
   const placedByWidth = waiting ? "" : toRead;
-  const switchAbove = !!places && !switchBelow;
   return (
     <>
-      {switchAbove && (
-        <div class="place-row">
-          <PlaceSwitch {...places} />
-          {menu}
-        </div>
-      )}
-      <HeadTop menu={!switchAbove && menu}>
+      <HeadTop menu={menu}>
         <div class="session-top">
           <Title title={title} labels={labels} />
           <UpdatedLabel at={updatedAt} stale={state.state === "quiet"} />
@@ -254,7 +220,8 @@ function Full({
           <span class="now">{state.now}</span>
         </div>
       )}
-      {places && switchBelow && <PlaceSwitch {...places} />}
+      {noTerminal && <p class="no-terminal">{noTerminal}</p>}
+      {places && <PlaceSwitch {...places} />}
     </>
   );
 }

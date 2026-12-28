@@ -577,20 +577,7 @@
     border-radius: var(--r);
     background: var(--bg);
     box-shadow: var(--shadow-1);
-  }
-
-  .head:not(.line) {
     container: head / inline-size;
-  }
-
-  /* The title and the switch between the places on one line. */
-  .head.line {
-    flex-direction: row;
-    align-items: center;
-    gap: var(--space-3);
-    padding: 0;
-    background: transparent;
-    box-shadow: none;
   }
 
   .head h1 {
@@ -600,21 +587,6 @@
     letter-spacing: -0.01em;
     overflow-wrap: anywhere;
     text-wrap: balance;
-  }
-
-  .head.line h1 {
-    flex: 1 1 auto;
-    min-width: 0;
-    overflow: hidden;
-    font-size: var(--text-body);
-    line-height: var(--leading);
-    letter-spacing: 0;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-
-  .head.line :is(.places, .end-status) {
-    flex: none;
   }
 
   /* The open menu lies over what follows the header, also over the terminal, whose layers go up to
@@ -635,24 +607,6 @@
     min-width: 0;
   }
 
-  .head.line .head-top {
-    flex: 1 1 auto;
-    align-items: center;
-    min-width: 0;
-  }
-
-  .head.line .session-top {
-    display: flex;
-    flex-wrap: nowrap;
-  }
-
-  .place-row {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: var(--space-3);
-  }
-
   .session-top {
     display: flex;
     flex-wrap: wrap;
@@ -670,6 +624,14 @@
     color: var(--ink-2);
     font-size: var(--text-body);
     max-width: 65ch;
+  }
+
+  /* Why the session has no Control view beside its Overview. */
+  .no-terminal {
+    margin: 0;
+    color: var(--ink-2);
+    font-size: var(--text-small);
+    line-height: var(--leading-small);
   }
 
   .state-line {
@@ -2777,7 +2739,7 @@
   }
 
   /* The bar heads the terminal as its title. */
-  .wrap:not([data-arrangement="phone"]) .control-live {
+  .wrap[data-arrangement="desk"] .control-live {
     gap: 0;
   }
 

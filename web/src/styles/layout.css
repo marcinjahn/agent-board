@@ -1,8 +1,9 @@
 @layer layout {
-  /* The page frame. `data-arrangement` on .wrap is "desk", the sessions list, the Overview
-     and the Control view side by side, each scrolling by itself; "narrow", the list beside one
-     view, which the document scrolls; or "phone", one column of everything, which .page-pane
-     scrolls below the bar. `data-view` is the view shown: "both", "overview" or "control". */
+  /* The page frame, in which only panes scroll and never the document. `data-arrangement` on .wrap
+     is "desk", the sessions list, the Overview and the Control view side by side, each a pane that
+     scrolls by itself; or "phone", one column of everything, which .page-pane scrolls below the bar.
+     `data-view` is the view shown: "both", "overview" or "control", the last on a phone only.
+     `data-rails` names the panes that are closed to a rail, "sessions" and "control". */
 
   body::before {
     content: "";
@@ -33,48 +34,57 @@
     gap: var(--section-room);
   }
 
-  /* ---------- desk and narrow ---------- */
+  /* ---------- desk ---------- */
 
-  .wrap:not([data-arrangement="phone"]) {
+  .wrap[data-arrangement="desk"] {
+    --before-workspace: calc(var(--sessions-width) + var(--handle));
     display: grid;
     grid-template-columns: var(--sessions-width) var(--handle) minmax(0, 1fr);
-    min-height: 100dvh;
+    grid-template-rows: minmax(0, 1fr);
+    box-sizing: border-box;
+    height: 100dvh;
+    padding: env(safe-area-inset-top, 0px) env(safe-area-inset-right, 0px) 0
+      env(safe-area-inset-left, 0px);
+    overflow: hidden;
     background: var(--page);
   }
 
-  .wrap[data-arrangement="desk"] {
-    grid-template-rows: minmax(0, 1fr);
-    height: 100dvh;
-    overflow: hidden;
+  .wrap[data-arrangement="desk"][data-rails~="sessions"] {
+    --before-workspace: var(--rail-width);
+    grid-template-columns: var(--rail-width) minmax(0, 1fr);
   }
 
   /* What the pane holds are the columns of the grid. */
-  .wrap:not([data-arrangement="phone"]) .page-pane {
+  .wrap[data-arrangement="desk"] .page-pane {
     display: contents;
   }
 
-  .wrap:not([data-arrangement="phone"]) .sessions {
-    position: sticky;
-    top: 0;
+  .wrap[data-arrangement="desk"] .sessions {
+    position: relative;
     box-sizing: border-box;
     display: flex;
     flex-direction: column;
     min-width: 0;
-    height: 100dvh;
+    min-height: 0;
     overflow-y: auto;
     overscroll-behavior: contain;
     overflow-wrap: anywhere;
   }
 
-  .wrap:not([data-arrangement="phone"]) .sessions > * {
+  .wrap[data-arrangement="desk"] .sessions > * {
     flex: none;
+  }
+
+  .wrap[data-rails~="sessions"] .sessions {
+    visibility: hidden;
+    overflow: hidden;
   }
 
   /* The head of the list at its side, the list, which takes what is left and scrolls, and the
      warnings. */
   /* In a column too narrow for one line the buttons go under the heading, and the padding keeps the
      two lines off the head's edges. */
-  .wrap:not([data-arrangement="phone"]) .start-bar {
+  .wrap[data-arrangement="desk"] .start-bar {
     display: flex;
     flex-wrap: wrap;
     box-sizing: border-box;
@@ -92,7 +102,7 @@
     gap: var(--space-1);
   }
 
-  .wrap:not([data-arrangement="phone"]) .sessions > .tabs {
+  .wrap[data-arrangement="desk"] .sessions > .tabs {
     flex: 1 1 0;
     display: flex;
     flex-direction: column;
@@ -111,78 +121,67 @@
     flex-direction: column;
   }
 
-  .wrap:not([data-arrangement="phone"]) .tabs-more {
+  .wrap[data-arrangement="desk"] .tabs-more {
     position: sticky;
     bottom: 0;
   }
 
-  .wrap:not([data-arrangement="phone"]) .board-warnings {
+  .wrap[data-arrangement="desk"] .board-warnings {
     margin-top: auto;
     padding: var(--space-3);
     box-shadow: 0 -1px 0 var(--line-strong);
   }
 
-  .wrap:not([data-arrangement="phone"]) .workspace {
-    display: flex;
-    flex-direction: column;
+  .wrap[data-arrangement="desk"] .workspace {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: minmax(0, 1fr);
     min-width: 0;
   }
 
   .wrap[data-arrangement="desk"][data-view="both"] .workspace {
-    display: grid;
     grid-template-columns: var(--main-width) var(--handle) minmax(0, 1fr);
-    grid-template-rows: minmax(0, 1fr);
   }
 
-  .wrap:not([data-arrangement="phone"]) .main-scroll {
+  .wrap[data-arrangement="desk"][data-rails~="control"] .workspace {
+    grid-template-columns: minmax(0, 1fr) var(--rail-width);
+  }
+
+  .wrap[data-arrangement="desk"] .main-scroll {
+    position: relative;
     box-sizing: border-box;
     display: flex;
     flex-direction: column;
     gap: var(--space-3);
     min-width: 0;
+    min-height: 0;
     padding: var(--space-3);
+    overflow-y: auto;
+    overscroll-behavior: contain;
     overflow-wrap: anywhere;
   }
 
-  .wrap:not([data-arrangement="phone"]) .main-scroll > * {
+  .wrap[data-arrangement="desk"] .main-scroll > * {
     flex: none;
   }
 
-  .wrap[data-arrangement="desk"] .main-scroll {
-    position: relative;
-    overflow-y: auto;
-    overscroll-behavior: contain;
+  /* The start panel has columns of its own. */
+  .wrap[data-arrangement="desk"] .main-scroll > :not(.start-panel) {
+    box-sizing: border-box;
+    width: 100%;
+    max-width: var(--measure);
   }
 
-  .wrap[data-arrangement="desk"][data-view="overview"] .main-scroll {
-    flex: 1 1 0;
-    min-height: 0;
-  }
-
-  /* The Control view alone keeps only the header and the note above it. */
-  .wrap[data-arrangement="desk"][data-view="control"] .main-scroll {
-    flex: none;
-    max-height: 50%;
-  }
-
-  /* The session's menu is higher than what stands there, and reaches over the terminal. */
-  .wrap[data-arrangement="desk"][data-view="control"] .main-scroll:has(.session-menu-panel) {
-    overflow: visible;
-  }
-
-  .wrap[data-view="control"] .main-scroll:not(:has(> :not([hidden]))) {
-    display: none;
+  .wrap[data-arrangement="desk"][data-view="overview"] .main-scroll > :not(.start-panel) {
+    max-width: var(--measure-alone);
+    margin-inline: auto;
   }
 
   /* The terminal takes the column's whole width; what surrounds it keeps off the edges. */
-  .wrap:not([data-arrangement="phone"]) .control {
-    flex: 1 1 auto;
+  .wrap[data-arrangement="desk"] .control {
     min-width: 0;
     min-height: 0;
     background: var(--bg);
-  }
-
-  .wrap[data-arrangement="desk"] .control {
     overflow-y: auto;
     overscroll-behavior: contain;
     box-sizing: border-box;
@@ -197,7 +196,7 @@
     flex: 1 0 auto;
   }
 
-  .wrap:not([data-arrangement="phone"]) .control-bar {
+  .wrap[data-arrangement="desk"] .control-bar {
     box-sizing: border-box;
     min-height: var(--bar);
     /* The last pixel is part of the height the terminal's rows are reckoned with. */
@@ -205,36 +204,14 @@
     background: var(--bg-head);
   }
 
-  .wrap:not([data-arrangement="phone"]) .terminal-frame {
+  .wrap[data-arrangement="desk"] .terminal-frame {
     padding-inline: var(--term-inset);
   }
 
-  .wrap:not([data-arrangement="phone"]) .control-input {
-    padding: var(--space-2) var(--space-3) 0;
-  }
-
-  /* With the Control view closed, a rail takes its place, and the Overview the width: its two
-     columns stand side by side where each gets 400 px. The first keeps the width it has beside the
-     terminal, as far as the second allows. */
-  .wrap[data-rail] .workspace {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr) var(--rail-width);
-    grid-template-rows: minmax(0, 1fr);
-  }
-
-  .wrap[data-rail] .main-scroll {
-    container-type: inline-size;
-  }
-
-  /* Two columns of 400 px and the gap between them */
-  @container (min-width: 812px) {
-    .wrap[data-rail] main {
-      display: grid;
-      grid-template-columns:
-        minmax(400px, calc(var(--main-width) - 2 * var(--space-3)))
-        minmax(400px, 1fr);
-      align-items: start;
-    }
+  /* The pane has no padding at its sides that the inputs would have to reach over. */
+  .wrap[data-arrangement="desk"] .control-input {
+    margin-inline: 0;
+    padding: var(--space-2) var(--space-3) env(safe-area-inset-bottom, 0px);
   }
 
   /* The handles between the columns. */
@@ -249,13 +226,7 @@
     touch-action: none;
   }
 
-  .wrap:not([data-arrangement="phone"]) .sessions-handle {
-    display: block;
-    position: sticky;
-    top: 0;
-    height: 100dvh;
-  }
-
+  .wrap[data-arrangement="desk"]:not([data-rails~="sessions"]) .sessions-handle,
   .wrap[data-arrangement="desk"][data-view="both"] .divider {
     display: block;
     position: relative;
@@ -477,10 +448,10 @@
   .wrap .start-panel.over {
     box-sizing: border-box;
     position: fixed;
-    top: 0;
-    right: 0;
+    top: env(safe-area-inset-top, 0px);
+    right: env(safe-area-inset-right, 0px);
     bottom: 0;
-    left: calc(var(--sessions-width) + var(--handle));
+    left: calc(env(safe-area-inset-left, 0px) + var(--before-workspace, 0px));
     z-index: 5;
     padding: var(--space-3);
     overflow-y: auto;
@@ -491,6 +462,7 @@
   .wrap[data-arrangement="phone"] .start-panel.over {
     position: absolute;
     top: var(--bar-height, 0px);
+    right: 0;
     left: 0;
     z-index: 6;
     padding: calc(var(--space-3) + var(--safe-above)) 0 var(--space-3);
@@ -600,11 +572,6 @@
       padding: 0 env(safe-area-inset-right, 0px) env(safe-area-inset-bottom, 0px)
         env(safe-area-inset-left, 0px);
     }
-  }
-
-  /* The page behind the sheet keeps its place. */
-  html:has(.sheet[open]) {
-    overflow: hidden;
   }
 
   .control-input {

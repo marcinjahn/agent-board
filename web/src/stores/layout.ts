@@ -87,7 +87,8 @@ export const fine = signal(false);
 export const shown = signal<ShownViews>({
   overview: true,
   control: false,
-  rail: false,
+  controlRail: false,
+  sessionsRail: false,
 });
 
 /* Which parts of the page surround the terminal, set by render(). */
@@ -144,23 +145,22 @@ export const viewportRereading = signal<number | null>(null);
 /* See PageLayout.frameInUse(). */
 export const frameInUse = signal(false);
 
-/* The window width the side-by-side layout needs. */
-export const needed = signal<number | null>(null);
-
 /* See PageLayout.arrangement(). */
 export const arrangement = signal<Arrangement>("phone");
+
+/* See PageLayout.allPanesFit(). */
+export const fits = signal(false);
 
 /* Both views of the session are shown. */
 export const sideBySide = signal(false);
 
-/* The page's measures behind `needed`, see PageLayout.sideBySideWidth(). The width of the sessions
-   list joins them in sizeColumns(). */
-export const measures = signal<Partial<Measures> | null>(null);
+/* The page's measures behind `fits` and the widths of the panes. */
+export const measures = signal<Measures | null>(null);
 
-/* The sessions list's width on screen, null where there is no list. */
+/* The width of the sessions pane, null where there is none. */
 export const sessionsWidth = signal<number | null>(null);
 
-/* The Overview half's width beside the Control view or its rail, else null. */
+/* The Overview half's width beside the Control view, else null. */
 export const overviewWidth = signal<number | null>(null);
 
 /* The change of a handle's width going on, see startAdjustment(). It is changed in place. */

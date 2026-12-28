@@ -109,38 +109,35 @@ describe("with one pane in sight", () => {
   });
 });
 
-describe.each(["narrow", "desk"] as const)(
-  "with the list beside the session, as %s",
-  (arrangement) => {
-    test("an address without a session opens the first one at its remembered place", async () => {
-      const { chooseSession, onScreen, Board } = await loaded(arrangement);
-      Board.sessions.value = [...Board.sessions.value].reverse();
-      chooseSession();
-      assert.deepStrictEqual(onScreen(), {
-        sid: "b",
-        place: "control",
-        hash: "#b/control",
-      });
+describe("with the list beside the session", () => {
+  test("an address without a session opens the first one at its remembered place", async () => {
+    const { chooseSession, onScreen, Board } = await loaded("desk");
+    Board.sessions.value = [...Board.sessions.value].reverse();
+    chooseSession();
+    assert.deepStrictEqual(onScreen(), {
+      sid: "b",
+      place: "control",
+      hash: "#b/control",
     });
+  });
 
-    test("an address without a session leaves the one on screen", async () => {
-      const { chooseSession, onScreen, Selection } = await loaded(arrangement);
-      Selection.sid.value = "b";
-      chooseSession();
-      assert.strictEqual(onScreen().sid, "b");
-    });
+  test("an address without a session leaves the one on screen", async () => {
+    const { chooseSession, onScreen, Selection } = await loaded("desk");
+    Selection.sid.value = "b";
+    chooseSession();
+    assert.strictEqual(onScreen().sid, "b");
+  });
 
-    test("an address of a session the board does not have opens the first one", async () => {
-      const { chooseSession, onScreen } = await loaded(arrangement, "#gone");
-      chooseSession();
-      assert.deepStrictEqual(onScreen(), {
-        sid: "a",
-        place: "items",
-        hash: "#a",
-      });
+  test("an address of a session the board does not have opens the first one", async () => {
+    const { chooseSession, onScreen } = await loaded("desk", "#gone");
+    chooseSession();
+    assert.deepStrictEqual(onScreen(), {
+      sid: "a",
+      place: "items",
+      hash: "#a",
     });
-  },
-);
+  });
+});
 
 describe("a place that the session does not have", () => {
   test("leads to its items, in the address as well", async () => {
@@ -172,7 +169,7 @@ describe("a place that the session does not have", () => {
   });
 });
 
-test.each(["phone", "narrow", "desk"] as const)(
+test.each(["phone", "desk"] as const)(
   "the session and the place in the address win over what is remembered, as %s",
   async (arrangement) => {
     const { chooseSession, onScreen } = await loaded(arrangement, "#b");

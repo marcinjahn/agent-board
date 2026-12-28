@@ -23,7 +23,7 @@ export function readPageState(
   return endedSessions().length ? "all-ended" : "no-sessions";
 }
 
-/* Elsewhere the room is the terminal's, and the header or the bar names the session. */
+/* On a phone the room is the terminal's, and the bar names the session. */
 function isStartingOnDesk(session: ListedSession): boolean {
   return (
     !!session.starting &&

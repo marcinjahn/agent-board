@@ -81,23 +81,18 @@ export function noteRedraw(): void {
   if (keeping) keeping.redrawn = true;
 }
 
-/* What scrolls a column of the workspace, as the page now stands: on a wide desk the column itself,
-   on a phone the pane below the bar, the document otherwise. */
+/* What scrolls a column of the workspace, as the page now stands: side by side the column itself, on
+   a phone the pane below the bar. */
 export function scrollerOf(column: Element): Element {
-  if (drawnAs("desk")) return column;
-  if (drawnAs("phone")) return pagePane();
-  return document.scrollingElement ?? column;
+  return drawnAs("desk") ? column : pagePane();
 }
 
 function overviewScroller(): Element {
   return scrollerOf(mainScroll());
 }
 
-/* The part of the window the lists are seen in: the box of what scrolls them, or all of the window
-   where the document does. */
+/* The part of the window the lists are seen in: the box of what scrolls them. */
 export function areaSeen(): Area {
-  if (drawnAs("narrow"))
-    return { top: 0, bottom: document.documentElement.clientHeight };
   const { top, bottom } = overviewScroller().getBoundingClientRect();
   return { top, bottom };
 }

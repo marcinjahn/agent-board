@@ -124,7 +124,7 @@ async function loaded(refreshed: () => void = () => {}) {
 
 test("the end is offered for the live session on screen in every arrangement", async () => {
   const { menuOf, Layout } = await loaded();
-  for (const arrangement of ["phone", "narrow", "desk"] as const) {
+  for (const arrangement of ["phone", "desk"] as const) {
     Layout.arrangement.value = arrangement;
     for (const sid of ["a", "starting:new"]) {
       const menu = menuOf(sid);
