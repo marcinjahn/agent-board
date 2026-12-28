@@ -442,6 +442,28 @@ fn a_helper_of_a_helper_belongs_to_the_task() {
 }
 
 #[test]
+fn a_helper_of_an_agent_in_the_workspaces_of_two_tasks_has_no_tie() {
+    let mut events = agent_in("a", "sample-phase-2-task-5", 0);
+    events.push(launched("a", "l1", "b", LaunchStatus::AsyncLaunched, 10));
+    events.extend(agent_in("b", "sample-phase-2-task-5", 11));
+    events.extend(enter("b", &of("sample-phase-2-task-6"), 13));
+    events.extend([
+        launched("b", "l2", "c", LaunchStatus::AsyncLaunched, 14),
+        event("SubagentStart", "c", 15),
+    ]);
+    assert_reads_back(&events);
+    let activity = activity(events);
+
+    assert_eq!(tie_of(&activity, "b"), None);
+    assert_eq!(tie_of(&activity, "c"), None);
+    let plan = plan();
+    let planned = activity.with_plan(&plan);
+    let of_task_5 = planned.task_agents(&task("5"));
+    assert_eq!((of_task_5.task_agents, of_task_5.helpers), (1, 0));
+    assert_eq!(planned.task_agents(&task("6")).total(), 0);
+}
+
+#[test]
 fn a_circle_of_launches_ties_nothing() {
     let activity = activity([
         launched("x", "l1", "y", LaunchStatus::AsyncLaunched, 0),

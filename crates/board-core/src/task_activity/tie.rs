@@ -173,7 +173,8 @@ impl TaskActivity {
         }
     }
 
-    /// The tie of the nearest agent above `id` that has one of its own.
+    /// The tie of the nearest agent above `id` that has one of its own, `None` when an unclear one
+    /// comes first.
     fn tie_of_helper(&self, id: &str, own: &HashMap<&str, OwnTie>) -> Option<Tie> {
         let mut passed = HashSet::from([id]);
         let mut below = id;
@@ -186,7 +187,8 @@ impl TaskActivity {
             match own.get(launcher)? {
                 OwnTie::Task(task) => return Some(Tie::TaskHelper(task.clone())),
                 OwnTie::Phase(phase) => return Some(Tie::PhaseHelper(phase.clone())),
-                OwnTie::Unclear | OwnTie::None => below = launcher,
+                OwnTie::Unclear => return None,
+                OwnTie::None => below = launcher,
             }
         }
     }
