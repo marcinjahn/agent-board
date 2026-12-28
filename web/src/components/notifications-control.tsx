@@ -38,7 +38,11 @@ export function NotificationsControl() {
   return (
     <div class="notify" id="notify" hidden={!facts}>
       {facts &&
-        (facts.unavailable ? <Said text={facts.unavailable} /> : <SwitchLines on={facts.on} />)}
+        (facts.unavailable ? (
+          <Said text={facts.unavailable} />
+        ) : (
+          <SwitchLines on={facts.on} />
+        ))}
     </div>
   );
 }
@@ -90,8 +94,10 @@ function SwitchLine({ toggle, on }: { toggle: Switch; on: boolean }) {
 function pushLine(): string {
   /* A failure is written before the tap's work has ended, and is said together with the buttons
      that the end enables. */
-  const failure = NotificationStore.notifyAsking.value ? null : NotificationStore.pushFailure.value;
+  const failure = NotificationStore.notifyAsking.value
+    ? null
+    : NotificationStore.pushFailure.value;
   return failure === null
     ? PushRules.hostLine(NotificationStore.pushHost.value)
-    : PushRules.failureLine(failure);
+    : PushRules.failureLine(failure.reason);
 }

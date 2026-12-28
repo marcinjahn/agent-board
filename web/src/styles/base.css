@@ -155,9 +155,7 @@
   }
 
   /* Here, so that the layout layer's centring of the page's column wins over it. */
-  .note,
-  .reach,
-  .notify {
+  .note {
     margin: 0;
   }
 

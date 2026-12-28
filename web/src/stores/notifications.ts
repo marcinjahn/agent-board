@@ -30,8 +30,14 @@ export const notifyAsking = signal(false);
 /* The last good answer of GET api/push. */
 export const pushHost = signal<PushReply | null>(null);
 
-/* Why the last subscribing failed, "" for no reason given. */
-export const pushFailure = signal<string | null>(null);
+/* What began a subscribing: a press on a switch, or the page as it opens. */
+export type PushCause = "press" | "opening";
+
+/* `reason` is "" for no reason given. */
+export type PushFailure = { reason: string; cause: PushCause };
+
+/* Why the last subscribing failed. */
+export const pushFailure = signal<PushFailure | null>(null);
 
 /* The promise of the openPush() under way. */
 export const pushOpening = signal<Promise<void> | null>(null);
@@ -87,5 +93,6 @@ export function switchesOn(): Switches {
    called wherever one may have changed. */
 export function readSwitchFacts(): void {
   const facts = { unavailable: unavailable(), on: switchesOn() };
-  if (JSON.stringify(facts) !== JSON.stringify(switchFacts.peek())) switchFacts.value = facts;
+  if (JSON.stringify(facts) !== JSON.stringify(switchFacts.peek()))
+    switchFacts.value = facts;
 }

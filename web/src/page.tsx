@@ -5,13 +5,16 @@ import { render } from "preact";
 import { focusTerminalClose } from "./components/control-bar.tsx";
 import type { ControlSnapshot } from "./components/control-view.tsx";
 import type { DecisionsSnapshot } from "./components/decisions-view.tsx";
-import { foldKeyHints } from "./components/key-hints.tsx";
 import { Page, observeStartBar } from "./components/page.tsx";
 import type { PageProps } from "./components/page.tsx";
 import * as PhoneBar from "./components/phone-bar.tsx";
 import { readRowValues } from "./components/row-values.ts";
 import * as SessionsList from "./components/sessions-list.tsx";
 import type { MoreBelow } from "./components/sessions-list.tsx";
+import {
+  focusSettingsButton,
+  settingsButtonHasFocus,
+} from "./components/settings-button.tsx";
 import {
   focusStartButton,
   startButtonHasFocus,
@@ -28,6 +31,7 @@ import {
   placeControlBar,
 } from "./control-bar.ts";
 import { rescaleTerminalSoon } from "./control-view.ts";
+import { focusIfSeen } from "./focus.ts";
 import {
   barStands,
   writeArrangement,
@@ -103,11 +107,12 @@ let drawn: PageProps = {
   note: "",
   handleValues: {},
   onListScroll: showRowsBelow,
-  onListResize: fitSessionList,
+  onListResize: showRowsBelow,
   onBarTitle: toggleSessionsPage,
   onMenuButton: () => showSessionMenu(!LayoutStore.menuOpen.value),
   onSettingsEscape: () => leaveSettings(),
   onCloseSettings: closeSettings,
+  onOpenSettings: openSettings,
   onOpenTerminal: openTerminal,
   onStartButton: pressStartButton,
   onCloseStartForm: closeStartForm,
@@ -350,9 +355,9 @@ export function closeSettings(): void {
   draw({ settingsOpen: false });
   const opener = settingsOpener;
   settingsOpener = null;
-  /* An element that is off the page or hidden has no boxes. */
-  if (opener?.getClientRects().length) opener.focus({ preventScroll: true });
-  else if (barStands()) PhoneBar.focusBarTitle({ preventScroll: true });
+  const options = { preventScroll: true };
+  if (focusIfSeen(opener, options) || focusSettingsButton(options)) return;
+  if (barStands()) PhoneBar.focusBarTitle(options);
 }
 
 /* ---------- the start form ---------- */
@@ -413,17 +418,12 @@ async function startSession(request: StartRequest): Promise<void> {
 
 /* ---------- the list of sessions after a draw ---------- */
 
-/* Puts the list back to `top`, fits it into its room and shows the row of a newly selected
-   session. */
+/* Puts the list back to `top`, brings the line at its lower edge up to date and shows the row of a
+   newly selected session. */
 export function settleSessionList(top: number): void {
   SessionsList.scrollListTo(top);
-  fitSessionList();
-  SessionsList.revealNewCurrentTab();
-}
-
-function fitSessionList(): void {
-  foldKeyHints();
   showRowsBelow();
+  SessionsList.revealNewCurrentTab();
 }
 
 function showRowsBelow(): void {
@@ -436,13 +436,19 @@ function drawMoreBelow(change: Partial<MoreBelow>): void {
     draw({ moreBelow });
 }
 
-/* ---------- the focus in the list and on the start button ---------- */
+/* ---------- the focus in the list and on its buttons ---------- */
 
-/* The selected session's row, else the first one, else the start button. */
+/* The selected session's row, else the first one, else the start button, else the Settings
+   button. */
 function focusSessionList(): void {
-  if (!SessionsList.focusCurrentTab()) focusStartButton();
+  if (!SessionsList.focusCurrentTab() && !focusStartButton())
+    focusSettingsButton();
 }
 
 export function sessionListHasFocus(): boolean {
-  return SessionsList.listHasFocus() || startButtonHasFocus();
+  return (
+    SessionsList.listHasFocus() ||
+    startButtonHasFocus() ||
+    settingsButtonHasFocus()
+  );
 }

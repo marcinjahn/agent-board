@@ -66,7 +66,7 @@
   }
 
   /* The head of the list at its side, the list, which takes what is left and scrolls, and the
-     foot. */
+     warnings. */
   .wrap:not([data-arrangement="phone"]) .start-bar {
     display: flex;
     flex-wrap: wrap;
@@ -75,6 +75,12 @@
     gap: var(--space-2);
     min-height: var(--bar);
     padding: 0 var(--space-2) 0 var(--space-4);
+  }
+
+  .start-bar-buttons {
+    display: flex;
+    align-items: center;
+    gap: var(--space-1);
   }
 
   .wrap:not([data-arrangement="phone"]) .sessions > .tabs {
@@ -101,17 +107,10 @@
     bottom: 0;
   }
 
-  .wrap:not([data-arrangement="phone"]) .sessions-foot {
-    display: flex;
-    flex-direction: column;
-    gap: var(--space-3);
+  .wrap:not([data-arrangement="phone"]) .board-warnings {
     margin-top: auto;
     padding: var(--space-3) var(--space-4);
     box-shadow: 0 -1px 0 var(--line-strong);
-  }
-
-  .wrap:not([data-arrangement="phone"]) .key-hints {
-    gap: 0;
   }
 
   .wrap:not([data-arrangement="phone"]) > .workspace {
@@ -322,12 +321,11 @@
   }
 
   /* The columns' own boxes go, so that what they hold stands in the one column of the page. */
-  .wrap[data-arrangement="phone"] :is(.sessions, .sessions-foot, .workspace, .main-scroll) {
+  .wrap[data-arrangement="phone"] :is(.sessions, .workspace, .main-scroll) {
     display: contents;
   }
 
-  .wrap[data-arrangement="phone"]
-    :is(.note, main, .control, .key-hints, .notify, .reach, .phone-panel, .reach-warnings) {
+  .wrap[data-arrangement="phone"] :is(.note, main, .control, .board-warnings) {
     box-sizing: border-box;
     width: 100%;
     max-width: var(--measure);
@@ -339,7 +337,7 @@
     max-width: none;
   }
 
-  .wrap[data-arrangement="phone"] :is(.key-hints, .notify, .reach, .phone-panel, .reach-warnings) {
+  .wrap[data-arrangement="phone"] .board-warnings {
     order: 1;
   }
 

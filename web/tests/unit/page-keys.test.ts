@@ -108,11 +108,11 @@ test("Escape closes one thing at a time, from the menu down to the start form", 
   assert.deepStrictEqual(press("Escape", { defaultPrevented: true }), []);
 });
 
-test("Escape closes the phone panel of the page, but is left to the Control view", async () => {
-  const { press, Address } = await loaded();
-  Address.phoneOpen.value = true;
+test("Escape in the Control view is left to it, and elsewhere closes the start form", async () => {
+  const { press, Form } = await loaded();
+  Form.start.value = { ...Form.start.value, form: "shown" };
   assert.deepStrictEqual(press("Escape", { inside: "#control" }), []);
-  assert.deepStrictEqual(press("Escape"), ["phone panel closed", "prevented"]);
+  assert.deepStrictEqual(press("Escape"), ["form closed", "prevented"]);
 });
 
 test("leaving the settings without a key closes the phone panel first, then the settings", async () => {

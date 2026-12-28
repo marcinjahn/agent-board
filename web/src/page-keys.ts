@@ -6,6 +6,7 @@ import { takeDecisionsKey } from "./cursor.ts";
 import { openSession } from "./open-session.ts";
 import {
   closeSessionsPage,
+  closeSettings,
   closeStartForm,
   isInStartForm,
   leaveSessionMenu,
@@ -38,8 +39,6 @@ function offerKey(event: KeyboardEvent): void {
     return;
   }
   if (target?.closest("#control, #control-bar")) return;
-  if (escape && AddressStore.phoneOpen.value)
-    return take(event, closePhonePanel);
   if (escape && StartFormStore.start.value.form === "shown")
     return take(event, closeStartForm);
   if (isInStartForm(target)) return;

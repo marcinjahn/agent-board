@@ -7,20 +7,20 @@ import type {
 } from "../rules/page-layout.ts";
 import type { StartRequest } from "../start-form.ts";
 import type { HandleId } from "../stores/layout.ts";
+import { BoardSettings } from "./board-settings.tsx";
+import { BoardWarnings } from "./board-warnings.tsx";
 import { ControlView } from "./control-view.tsx";
 import type { ControlSnapshot } from "./control-view.tsx";
 import { DecisionsView } from "./decisions-view.tsx";
 import type { DecisionsSnapshot } from "./decisions-view.tsx";
 import { Handle } from "./handle.tsx";
-import { KeyHints } from "./key-hints.tsx";
 import { Note } from "./note.tsx";
-import { NotificationsControl } from "./notifications-control.tsx";
-import { OpenOnPhone } from "./open-on-phone.tsx";
 import { PhoneBar } from "./phone-bar.tsx";
 import type { BarSnapshot } from "./phone-bar.tsx";
 import type { RowValues } from "./row-values.ts";
 import { SessionsList } from "./sessions-list.tsx";
 import type { MoreBelow, SessionsSnapshot } from "./sessions-list.tsx";
+import { SettingsButton } from "./settings-button.tsx";
 import { Sheet } from "./sheet.tsx";
 import { StartButton } from "./start-button.tsx";
 import { StartForm } from "./start-form.tsx";
@@ -64,6 +64,7 @@ export type PageProps = {
   onMenuButton: () => void;
   onSettingsEscape: () => void;
   onCloseSettings: () => void;
+  onOpenSettings: (opener: HTMLElement) => void;
   onOpenTerminal: () => void;
   onStartButton: () => void;
   onCloseStartForm: () => void;
@@ -98,9 +99,20 @@ export function Page(props: PageProps) {
         onEscape={props.onSettingsEscape}
         onClose={props.onCloseSettings}
         onClosed={props.onCloseSettings}
-      />
+      >
+        <BoardSettings shortcuts={usableShortcuts(props)} />
+      </Sheet>
     </>
   );
+}
+
+/* Null until the board is ready, because no key does anything before. */
+function usableShortcuts({ snapshot, decisions }: PageProps) {
+  if (!snapshot?.ready) return null;
+  return {
+    search: !!decisions?.lists?.search.canCome,
+    terminal: snapshot.besideTerminal,
+  };
 }
 
 const startBar = createRef<HTMLDivElement>();
@@ -116,37 +128,35 @@ export function observeStartBar(observer: ResizeObserver): void {
   if (startBar.current) observer.observe(startBar.current);
 }
 
-/* On a phone the list is a page of its own with the start button at its end; elsewhere it stands
-   at the side with the button at its head. */
+/* On a phone the list is a page of its own with the buttons that start a session and open the
+   settings at its end; elsewhere it stands at the side with the two at its head. The settings can
+   be opened also while the board cannot be read. */
 function SessionsColumn({
   snapshot,
-  decisions,
   startFormShown,
   timeLabels,
   moreBelow,
   onListScroll,
   onListResize,
   onStartButton,
+  onOpenSettings,
 }: PageProps) {
   const paged = snapshot?.arrangement === "phone";
-  const ready = !!snapshot?.ready;
-  const startButton = (
-    <StartButton
-      hidden={!ready}
-      expanded={startFormShown}
-      onPress={onStartButton}
-    />
+  const buttons = (
+    <>
+      <StartButton
+        hidden={!snapshot?.ready}
+        expanded={startFormShown}
+        onPress={onStartButton}
+      />
+      <SettingsButton labelled={paged} onPress={onOpenSettings} />
+    </>
   );
   return (
     <div class="sessions" id="sessions">
-      <div
-        ref={startBar}
-        class="start-bar"
-        id="start-bar"
-        hidden={paged || !ready}
-      >
+      <div ref={startBar} class="start-bar" id="start-bar" hidden={paged}>
         <h2 class="sessions-title">Sessions</h2>
-        {!paged && startButton}
+        {!paged && <div class="start-bar-buttons">{buttons}</div>}
       </div>
       <SessionsList
         sessions={snapshot && snapshot.sessions}
@@ -155,33 +165,13 @@ function SessionsColumn({
         onScroll={onListScroll}
         onResize={onListResize}
       >
-        {paged && startButton}
+        {paged && <div class="tabs-end">{buttons}</div>}
       </SessionsList>
-      <SessionsFoot
-        snapshot={snapshot}
-        search={!!decisions?.lists?.search.canCome}
+      {/* Nothing behind the sessions page takes the focus. */}
+      <BoardWarnings
+        inert={!!snapshot?.pageOpen}
+        onOpenSettings={onOpenSettings}
       />
-    </div>
-  );
-}
-
-/* Nothing behind the sessions page takes the focus. */
-function SessionsFoot({
-  snapshot,
-  search,
-}: {
-  snapshot: PageSnapshot | null;
-  search: boolean;
-}) {
-  return (
-    <div class="sessions-foot" inert={!!snapshot?.pageOpen}>
-      <KeyHints
-        hidden={!snapshot?.ready}
-        search={search}
-        terminal={!!snapshot?.besideTerminal}
-      />
-      <NotificationsControl />
-      <OpenOnPhone />
     </div>
   );
 }

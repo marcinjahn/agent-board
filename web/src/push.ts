@@ -2,7 +2,12 @@
    registers the worker, makes and drops the subscription and has the host hold the same.
    `rules/push-rules.ts` decides, and the control draws itself from `stores/notifications.ts`. */
 
-import type { PushCheckReply, PushReply, PushSubscriptionReply, Refusal } from "./payloads.ts";
+import type {
+  PushCheckReply,
+  PushReply,
+  PushSubscriptionReply,
+  Refusal,
+} from "./payloads.ts";
 import { str } from "./rules/notification-rules.ts";
 import * as PushRules from "./rules/push-rules.ts";
 import type { Switches } from "./rules/push-rules.ts";
@@ -10,6 +15,7 @@ import type { TappedNotice } from "./rules/tapped-notice.ts";
 import { getJson, sendForReply, serverAddress } from "./server.ts";
 import type { Reply } from "./server.ts";
 import * as NotificationStore from "./stores/notifications.ts";
+import type { PushCause } from "./stores/notifications.ts";
 import * as Remembered from "./stores/remembered.ts";
 
 const PUSH_WAIT_MS = 30000;
@@ -30,21 +36,31 @@ class PushRefusal extends Error {
 }
 
 /* Follows the taps on push notifications while the board is open and the switches of other tabs. */
-export function followNotifications(openTapped: (notice: TappedNotice) => void): void {
+export function followNotifications(
+  openTapped: (notice: TappedNotice) => void,
+): void {
   if ("serviceWorker" in navigator)
-    navigator.serviceWorker.addEventListener("message", ({ data }: MessageEvent) => {
-      const notice = tappedNotice(data);
-      if (notice) openTapped(notice);
-    });
+    navigator.serviceWorker.addEventListener(
+      "message",
+      ({ data }: MessageEvent) => {
+        const notice = tappedNotice(data);
+        if (notice) openTapped(notice);
+      },
+    );
   window.addEventListener("storage", ({ key }) => {
-    if (key === null || Object.values(NotificationStore.SWITCH_KEYS).includes(key))
+    if (
+      key === null ||
+      Object.values(NotificationStore.SWITCH_KEYS).includes(key)
+    )
       NotificationStore.readSwitchFacts();
   });
 }
 
 /* The notification a message of the worker says was tapped; null for any other message. */
 function tappedNotice(message: unknown): TappedNotice | null {
-  const { type, sid, view, item } = (message || {}) as Partial<TappedNotice> & { type?: unknown };
+  const { type, sid, view, item } = (message || {}) as Partial<TappedNotice> & {
+    type?: unknown;
+  };
   return type === NOTIFICATION_TAPPED && sid
     ? { sid, view: view ?? null, item: str(item) || null }
     : null;
@@ -120,7 +136,11 @@ function askPushHost(): Promise<PushReply> {
 /* Brings the subscription up to date each time the page is opened. Whatever fails is tried again
    at the next opening. */
 export function openPush(): void {
-  if (NotificationStore.pushOpening.value || NotificationStore.notifyAsking.value) return;
+  if (
+    NotificationStore.pushOpening.value ||
+    NotificationStore.notifyAsking.value
+  )
+    return;
   NotificationStore.pushOpening.value = askPushHost()
     .then(updatePush)
     .catch(() => {})
@@ -131,7 +151,9 @@ export function openPush(): void {
 }
 
 /* A tap waits for the opening under way, so that the two never change the subscription at once. */
-function afterPushOpening<Result>(work: () => Result | Promise<Result>): Promise<Result> {
+function afterPushOpening<Result>(
+  work: () => Result | Promise<Result>,
+): Promise<Result> {
   return Promise.resolve(NotificationStore.pushOpening.value).then(work);
 }
 
@@ -149,14 +171,18 @@ function updatePush(host: PushReply): Promise<unknown> | undefined {
         sameKey: host.maySubscribe && madeWithKey(subscription, host.publicKey),
       });
       if (step === "drop") return dropPush();
-      if (step === "subscribe" && host.maySubscribe) return subscribePush(host.publicKey);
-      if (step === "check" && subscription) return checkPush(subscription);
+      if (step === "subscribe" && host.maySubscribe)
+        return subscribePush(host.publicKey, "opening");
+      if (step === "check" && subscription)
+        return checkPush(subscription, "opening");
     });
 }
 
 function subscribeByTap(): Promise<void> {
-  return afterPushOpening(() => NotificationStore.pushHost.value || askPushHost()).then((host) => {
-    if (host.maySubscribe) return subscribePush(host.publicKey);
+  return afterPushOpening(
+    () => NotificationStore.pushHost.value || askPushHost(),
+  ).then((host) => {
+    if (host.maySubscribe) return subscribePush(host.publicKey, "press");
   });
 }
 
@@ -164,7 +190,8 @@ function switchPushOff(): Promise<unknown> {
   return afterPushOpening((): Promise<unknown> => {
     if (noSwitchOn()) return dropPush();
     return heldSubscription().then((subscription) => {
-      if (subscription) return holdPush(subscription, NotificationStore.storedSwitches());
+      if (subscription)
+        return holdPush(subscription, NotificationStore.storedSwitches());
     });
   });
 }
@@ -179,11 +206,19 @@ function registerWorker(): Promise<ServiceWorkerRegistration> {
 function heldSubscription(): Promise<PushSubscription | null> {
   return navigator.serviceWorker
     .getRegistration()
-    .then((registration) => (registration ? registration.pushManager.getSubscription() : null));
+    .then((registration) =>
+      registration ? registration.pushManager.getSubscription() : null,
+    );
 }
 
-function madeWithKey(subscription: PushSubscription | null, publicKey: string): boolean {
-  return !!subscription && PushRules.sameKey(subscription.options.applicationServerKey, publicKey);
+function madeWithKey(
+  subscription: PushSubscription | null,
+  publicKey: string,
+): boolean {
+  return (
+    !!subscription &&
+    PushRules.sameKey(subscription.options.applicationServerKey, publicKey)
+  );
 }
 
 /* `promise`, or a failure after PUSH_WAIT_MS: a browser may never settle the ones it is used for,
@@ -199,31 +234,38 @@ function inTime<Result>(promise: Promise<Result>): Promise<Result> {
 }
 
 /* Subscribes this browser with the host's key and has the host hold it. */
-function subscribePush(publicKey: string): Promise<void> {
+function subscribePush(publicKey: string, cause: PushCause): Promise<void> {
   return registerWorker()
     .then(() => inTime(navigator.serviceWorker.ready))
     .then(({ pushManager }) =>
       pushManager.getSubscription().then((subscription) => {
-        if (subscription && madeWithKey(subscription, publicKey)) return subscription;
-        return Promise.resolve(subscription && subscription.unsubscribe()).then(() =>
-          inTime(
-            pushManager.subscribe({
-              userVisibleOnly: true,
-              applicationServerKey: PushRules.keyBytes(publicKey),
-            }),
-          ),
+        if (subscription && madeWithKey(subscription, publicKey))
+          return subscription;
+        return Promise.resolve(subscription && subscription.unsubscribe()).then(
+          () =>
+            inTime(
+              pushManager.subscribe({
+                userVisibleOnly: true,
+                applicationServerKey: PushRules.keyBytes(publicKey),
+              }),
+            ),
         );
       }),
     )
     .then((subscription) =>
-      holdPush(subscription, NotificationStore.storedSwitches()).then((answer) => {
-        if (!answer.held) return storePush(subscription);
-      }),
+      holdPush(subscription, NotificationStore.storedSwitches()).then(
+        (answer) => {
+          if (!answer.held) return storePush(subscription);
+        },
+      ),
     )
-    .catch(pushFailed);
+    .catch((error) => pushFailed(error, cause));
 }
 
-function checkPush(subscription: PushSubscription): Promise<unknown> {
+function checkPush(
+  subscription: PushSubscription,
+  cause: PushCause,
+): Promise<unknown> {
   return holdPush(subscription)
     .then((answer): Promise<unknown> | undefined => {
       const on = NotificationStore.storedSwitches();
@@ -231,12 +273,18 @@ function checkPush(subscription: PushSubscription): Promise<unknown> {
       if (step === "store") return storePush(subscription);
       if (step === "switch") return holdPush(subscription, on);
     })
-    .catch(pushFailed);
+    .catch((error) => pushFailed(error, cause));
 }
 
 /* Asks whether the host holds the subscription, and with `on` also sets its switches there. */
-function holdPush(subscription: PushSubscription, on?: Switches): Promise<PushCheckReply> {
-  return postPush("/check", PushRules.checkRequest(subscription.endpoint, on)).then((reply) => {
+function holdPush(
+  subscription: PushSubscription,
+  on?: Switches,
+): Promise<PushCheckReply> {
+  return postPush(
+    "/check",
+    PushRules.checkRequest(subscription.endpoint, on),
+  ).then((reply) => {
     const answer = reply as PushCheckReply;
     if (answer.held) rememberDevice(answer.id);
     return answer;
@@ -244,8 +292,13 @@ function holdPush(subscription: PushSubscription, on?: Switches): Promise<PushCh
 }
 
 function storePush(subscription: PushSubscription): Promise<void> {
-  const body = PushRules.storeRequest(subscription, NotificationStore.storedSwitches());
-  return postPush("", body).then((reply) => rememberDevice((reply as PushSubscriptionReply).id));
+  const body = PushRules.storeRequest(
+    subscription,
+    NotificationStore.storedSwitches(),
+  );
+  return postPush("", body).then((reply) =>
+    rememberDevice((reply as PushSubscriptionReply).id),
+  );
 }
 
 function rememberDevice(id: string): void {
@@ -263,15 +316,21 @@ function postPush(path: string, body: unknown): Promise<unknown> {
     });
 }
 
-function pushFailed(error: unknown): Promise<void> | undefined {
+function pushFailed(
+  error: unknown,
+  cause: PushCause,
+): Promise<void> | undefined {
   const refusal = error instanceof PushRefusal ? error : null;
   const device = Remembered.storedValue(Remembered.PUSH_DEVICE_KEY);
   if (!PushRules.givesUp(device, refusal && refusal.status)) {
     // A browser that failed is said so here; a host that is away or failing is not.
-    if (!refusal) NotificationStore.pushFailure.value = "";
+    if (!refusal) NotificationStore.pushFailure.value = { reason: "", cause };
     return;
   }
-  NotificationStore.pushFailure.value = refusal ? refusal.sentence : "";
+  NotificationStore.pushFailure.value = {
+    reason: refusal ? refusal.sentence : "",
+    cause,
+  };
   return heldSubscription()
     .then((subscription) => subscription && subscription.unsubscribe())
     .catch(() => {})

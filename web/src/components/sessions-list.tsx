@@ -27,7 +27,14 @@ import { Icon, NeedsBand, StateMark, TroubleSign } from "./marks.tsx";
 /* What the row of a session or of a starting session shows. */
 type Tab = Pick<
   ShownState,
-  "state" | "shape" | "tone" | "label" | "count" | "toRead" | "trouble" | "since"
+  | "state"
+  | "shape"
+  | "tone"
+  | "label"
+  | "count"
+  | "toRead"
+  | "trouble"
+  | "since"
 > & {
   id: string;
   title: string;
@@ -88,7 +95,8 @@ function tabOf(session: ListedSession, arrangement: Arrangement): Tab {
 
 export function readSessions(arrangement: Arrangement): SessionsSnapshot {
   return {
-    hidden: arrangement === "phone" ? !LayoutStore.pageOpen.value : !tabsWanted(),
+    hidden:
+      arrangement === "phone" ? !LayoutStore.pageOpen.value : !tabsWanted(),
     tabs: tabbedSessions().map((session) => tabOf(session, arrangement)),
     ended: endedSessions().length,
     showEnded: SelectionStore.showEnded.value,
@@ -167,7 +175,11 @@ class Row extends Component<RowProps> {
       <button
         type="button"
         id={"tab-" + tab.id}
-        class={"tab" + (tab.starting ? " starting" : "") + (tab.ended ? " ended" : "")}
+        class={
+          "tab" +
+          (tab.starting ? " starting" : "") +
+          (tab.ended ? " ended" : "")
+        }
         title={tab.title}
         aria-current={tab.current ? "true" : undefined}
         data-waiting={tab.waiting ? "" : undefined}
@@ -183,7 +195,9 @@ class Row extends Component<RowProps> {
             <SinceBeside since={tab.since} />
           </span>
         )}
-        <span class="tab-end">{tab.trouble && <TroubleSign trouble={tab.trouble} />}</span>
+        <span class="tab-end">
+          {tab.trouble && <TroubleSign trouble={tab.trouble} />}
+        </span>
         {(tab.waiting || tab.count > 0) && (
           <NeedsBand counted={tab}>
             {words.lead}
@@ -260,15 +274,20 @@ function scrollListOn(): void {
   nav.scrollTop += nav.clientHeight - line.offsetHeight;
 }
 
-export function listOverflows(): boolean {
+function listOverflows(): boolean {
   const { nav, list } = elements();
-  return LayoutStore.arrangement.value !== "phone" && list.offsetHeight > nav.clientHeight;
+  return (
+    LayoutStore.arrangement.value !== "phone" &&
+    list.offsetHeight > nav.clientHeight
+  );
 }
 
 /* Brings the line at the lower edge up to date; `drawLine` draws what it is given before it
    returns. The line keeps its room for as long as the list overflows, also with nothing left
    below, so that showing and clearing it never moves the rows. */
-export function showRowsBelow(drawLine: (change: Partial<MoreBelow>) => void): void {
+export function showRowsBelow(
+  drawLine: (change: Partial<MoreBelow>) => void,
+): void {
   const { nav, list, line } = elements();
   const overflows = listOverflows();
   drawLine({ overflows });
@@ -299,13 +318,15 @@ export function scrollListTo(top: number): void {
    board re-renders on every refresh and must not pull a list the user is scrolling. */
 export function revealNewCurrentTab(): void {
   const { nav } = elements();
-  if (nav.hidden || DrawingStore.listSid.value === SelectionStore.sid.value) return;
+  if (nav.hidden || DrawingStore.listSid.value === SelectionStore.sid.value)
+    return;
   const tab = nav.querySelector('.tab[aria-current="true"]');
   if (!tab) return;
   DrawingStore.listSid.value = SelectionStore.sid.value;
   const seen = nav.getBoundingClientRect();
   const box = tab.getBoundingClientRect();
-  const bottom = seen.bottom - (parseFloat(getComputedStyle(nav).scrollPaddingBottom) || 0);
+  const bottom =
+    seen.bottom - (parseFloat(getComputedStyle(nav).scrollPaddingBottom) || 0);
   if (box.top < seen.top) nav.scrollTop += box.top - seen.top;
   else if (box.bottom > bottom) nav.scrollTop += box.bottom - bottom;
 }

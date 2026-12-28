@@ -42,7 +42,9 @@ async function loadedWith({
   let held: object | null = null;
   const subscription = {
     endpoint: ENDPOINT,
-    options: { applicationServerKey: new Uint8Array([4, 1, 2, 3, 4, 5]).buffer },
+    options: {
+      applicationServerKey: new Uint8Array([4, 1, 2, 3, 4, 5]).buffer,
+    },
     toJSON: () => ({ endpoint: ENDPOINT, keys: { p256dh: "p", auth: "a" } }),
     unsubscribe: async () => {
       held = null;
@@ -79,7 +81,11 @@ async function loadedWith({
     if (path === "") {
       asked++;
       await hostReady;
-      return Response.json({ on: true, publicKey: PUBLIC_KEY, maySubscribe: true });
+      return Response.json({
+        on: true,
+        publicKey: PUBLIC_KEY,
+        maySubscribe: true,
+      });
     }
     posted.push(path);
     const { status, body } = path.endsWith("/check")
@@ -106,7 +112,10 @@ test("a host that refuses the subscription ends it, and its reason is kept", asy
   assert.strictEqual(Store.notifyAsking.value, true);
   await vi.waitFor(() => assert.strictEqual(Store.notifyAsking.value, false));
 
-  assert.strictEqual(Store.pushFailure.value, "not from here");
+  assert.deepStrictEqual(Store.pushFailure.value, {
+    reason: "not from here",
+    cause: "press",
+  });
   assert.strictEqual(holds(), false);
   assert.strictEqual(values.get(DEVICE), undefined);
   assert.deepStrictEqual(Store.switchFacts.value?.on, {
@@ -117,7 +126,9 @@ test("a host that refuses the subscription ends it, and its reason is kept", asy
 });
 
 test("a push service that never answers frees the switches after its time", async () => {
-  const { Push, Store } = await loadedWith({ subscribe: () => new Promise(() => {}) });
+  const { Push, Store } = await loadedWith({
+    subscribe: () => new Promise(() => {}),
+  });
 
   Push.switchNotifications("needsYou", true);
   await vi.advanceTimersByTimeAsync(29_000);
@@ -125,7 +136,25 @@ test("a push service that never answers frees the switches after its time", asyn
   await vi.advanceTimersByTimeAsync(2_000);
 
   assert.strictEqual(Store.notifyAsking.value, false);
-  assert.strictEqual(Store.pushFailure.value, "");
+  assert.deepStrictEqual(Store.pushFailure.value, {
+    reason: "",
+    cause: "press",
+  });
+});
+
+test("a refusal as the page opens is kept as one that no press caused", async () => {
+  const { Push, Store } = await loadedWith({
+    stored: { [DEVICE]: "made-up-id", [NEEDS_YOU]: "on" },
+    answer: () => ({ status: 403, body: { error: "not from here" } }),
+  });
+
+  Push.openPush();
+  await vi.waitFor(() => assert.strictEqual(Store.pushOpening.value, null));
+
+  assert.deepStrictEqual(Store.pushFailure.value, {
+    reason: "not from here",
+    cause: "opening",
+  });
 });
 
 test("a tap waits for the opening under way and asks the host nothing twice", async () => {

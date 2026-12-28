@@ -1,5 +1,6 @@
 import { createRef } from "preact";
 
+import { focusIfSeen } from "../focus.ts";
 import { Icon } from "./marks.tsx";
 
 const button = createRef<HTMLButtonElement>();
@@ -32,8 +33,9 @@ export function StartButton({
   );
 }
 
-export function focusStartButton(): void {
-  button.current?.focus();
+/* Says whether the button could be focused, which a hidden one cannot. */
+export function focusStartButton(): boolean {
+  return focusIfSeen(button.current);
 }
 
 export function startButtonHasFocus(): boolean {

@@ -149,6 +149,3 @@ export const decisionsWidth = signal<number | null>(null);
 
 /* The change of a handle's width going on, see startAdjustment(). It is changed in place. */
 export const adjustment = signal<Adjustment | null>(null);
-
-/* Set once the user folds or unfolds the keyboard shortcuts, which then stay as left. */
-export const keyHintsChosen = signal(false);

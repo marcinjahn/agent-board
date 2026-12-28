@@ -44,6 +44,12 @@ const DRAWINGS = {
     "M4.5 6.5a1 1 0 1 0 2 0a1 1 0 1 0-2 0z",
     "M2.5 11.5l3.5-3 2.5 2 2-1.5 3 2.5",
   ],
+  /* Two sliders */
+  settings: [
+    "M2 5h7M12 5h2M2 11h2M7 11h7",
+    "M9 5a1.5 1.5 0 1 0 3 0a1.5 1.5 0 1 0-3 0z",
+    "M4 11a1.5 1.5 0 1 0 3 0a1.5 1.5 0 1 0-3 0z",
+  ],
   more: [
     ["M1.7 8a1.3 1.3 0 1 0 2.6 0a1.3 1.3 0 1 0-2.6 0z", "solid"],
     ["M6.7 8a1.3 1.3 0 1 0 2.6 0a1.3 1.3 0 1 0-2.6 0z", "solid"],
@@ -62,7 +68,9 @@ export const ICON_ATTRIBUTES = {
   focusable: "false",
 } as const;
 
-export function pathsOf(name: DrawingName): { d: string; className?: string }[] {
+export function pathsOf(
+  name: DrawingName,
+): { d: string; className?: string }[] {
   const parts: readonly Part[] = DRAWINGS[name];
   return parts.map((part) =>
     typeof part === "string" ? { d: part } : { d: part[0], className: part[1] },
