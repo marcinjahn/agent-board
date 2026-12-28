@@ -636,13 +636,30 @@ const SCENES = [
     window: true,
   },
   {
+    name: "settings",
+    board: "main",
+    hash: "loans",
+    ready: "#session h1",
+    answers: ADDRESS_ANSWERS,
+    steps: [
+      { click: "#sessions-switch", ifShown: true },
+      { click: "#settings-open" },
+    ],
+    window: true,
+  },
+  {
     name: "phone-panel",
     board: "main",
     hash: "loans",
     ready: "#session h1",
     answers: ADDRESS_ANSWERS,
     // A phone has nothing to scan the code with, so only a desk's picture has the panel.
-    steps: [{ click: ".open-on-phone", ifShown: true }],
+    steps: [
+      { click: "#sessions-switch", ifShown: true },
+      { click: "#settings-open" },
+      { click: ".open-on-phone", ifShown: true },
+    ],
+    window: true,
   },
   { name: "no-sessions", board: "none", hash: "", ready: "#app .blank" },
   { name: "all-ended", board: "over", hash: "", ready: "#app .blank" },

@@ -1,6 +1,7 @@
 import type { Page } from "@playwright/test";
 
 import { itemRows, rowOf, shelves, storedValue } from "./decisions-view";
+import { openSettings, settingsSheet } from "./settings";
 import { expect, test } from "./support/test";
 
 /* Base64url, as the host names its key. */
@@ -146,8 +147,9 @@ const button = (page: Page, name: string) =>
   control(page).getByRole("button", { name, exact: true });
 
 const failureLine = (page: Page) => control(page).getByText(FAILURE);
-const disabledButtons = (page: Page) =>
-  page.locator("#notify button:disabled");
+/* What the page says without the settings open. */
+const warnings = (page: Page) => page.locator("#board-warnings");
+const disabledButtons = (page: Page) => page.locator("#notify button:disabled");
 
 const heldSubscription = (page: Page) =>
   page.evaluate((key) => sessionStorage.getItem(key), SUBSCRIPTION_KEY);
@@ -159,9 +161,11 @@ async function subscribeByTap(page: Page): Promise<void> {
 
 /**
  * Leaves a subscribed device with a failure line: at an opening the browser has lost its
- * subscription and fails to make a new one, which the page survives with the device's id.
+ * subscription and fails to make a new one, which the page survives with the device's id. The line
+ * is then said with the settings closed. For the desk.
  */
 async function failAtOpening(page: Page): Promise<void> {
+  await openSettings(page, false);
   await subscribeByTap(page);
   await page.evaluate(
     ([subscription, fails]) => {
@@ -171,9 +175,10 @@ async function failAtOpening(page: Page): Promise<void> {
     [SUBSCRIPTION_KEY, BROWSER_FAILS_KEY],
   );
   await page.reload();
-  await expect(failureLine(page)).toHaveText(
+  await expect(warnings(page)).toContainText(
     FAILURE + "the browser could not subscribe.",
   );
+  await expect(settingsSheet(page)).toBeHidden();
   expect(await storedValue(page, DEVICE_KEY)).toBe("made-up-id");
 }
 
@@ -210,318 +215,363 @@ const boardRequest = (page: Page, query: string) =>
     return url.pathname === "/api/board" && url.search === query;
   });
 
-test("the switches subscribe this browser, keep the subscription over a reload and end it", { tag: "@any-size" }, async ({
-  page,
-}) => {
-  await standInPermission(page);
-  await standInPushService(page);
-  const posted = await standInHost(page, () => HOST_WITH_PUSH);
-  await page.goto("/");
+test(
+  "the switches subscribe this browser, keep the subscription over a reload and end it",
+  { tag: "@any-size" },
+  async ({ page }) => {
+    await standInPermission(page);
+    await standInPushService(page);
+    const posted = await standInHost(page, () => HOST_WITH_PUSH);
+    await page.goto("/");
+    await openSettings(page, false);
 
-  await expect(lines(page)).toHaveText([
-    "Browser notifications are off.",
-    "When a turn ends: off.",
-    "Reports to read: off.",
-  ]);
-  await expect(buttons(page)).toHaveText(["Turn on", "Turn on", "Turn on"]);
+    await expect(lines(page)).toHaveText([
+      "Browser notifications are off.",
+      "When a turn ends: off.",
+      "Reports to read: off.",
+    ]);
+    await expect(buttons(page)).toHaveText(["Turn on", "Turn on", "Turn on"]);
 
-  await button(page, "Turn on browser notifications").click();
+    await button(page, "Turn on browser notifications").click();
 
-  await expect(lines(page)).toHaveText([
-    "Browser notifications are on.",
-    "When a turn ends: off.",
-    "Reports to read: on.",
-  ]);
-  await expect(button(page, "Turn off browser notifications")).toBeEnabled();
-  const first = { needsYou: true, turnEnded: false, reports: true };
-  expect(posted()).toEqual([
-    ["/subscriptions/check", { endpoint: ENDPOINT, ...first }],
-    ["/subscriptions", { endpoint: ENDPOINT, keys: KEYS, ...first }],
-  ]);
-  expect(
-    await page.evaluate(() =>
-      JSON.parse(sessionStorage.getItem("test.push-subscription")!),
-    ),
-    "the subscription is made with the host's key",
-  ).toEqual(PUBLIC_KEY_BYTES);
+    await expect(lines(page)).toHaveText([
+      "Browser notifications are on.",
+      "When a turn ends: off.",
+      "Reports to read: on.",
+    ]);
+    await expect(button(page, "Turn off browser notifications")).toBeEnabled();
+    const first = { needsYou: true, turnEnded: false, reports: true };
+    expect(posted()).toEqual([
+      ["/subscriptions/check", { endpoint: ENDPOINT, ...first }],
+      ["/subscriptions", { endpoint: ENDPOINT, keys: KEYS, ...first }],
+    ]);
+    expect(
+      await page.evaluate(() =>
+        JSON.parse(sessionStorage.getItem("test.push-subscription")!),
+      ),
+      "the subscription is made with the host's key",
+    ).toEqual(PUBLIC_KEY_BYTES);
 
-  await button(page, "Turn on notifications when a turn ends").click();
+    await button(page, "Turn on notifications when a turn ends").click();
 
-  await expect(lines(page)).toHaveText([
-    "Browser notifications are on.",
-    "When a turn ends: on.",
-    "Reports to read: on.",
-  ]);
-  await expect(buttons(page)).toHaveText(["Turn off", "Turn off", "Turn off"]);
-  await expect(
-    button(page, "Turn off notifications when a turn ends"),
-  ).toBeEnabled();
-  const all = { needsYou: true, turnEnded: true, reports: true };
-  expect(posted()).toEqual([
-    ["/subscriptions/check", { endpoint: ENDPOINT, ...all }],
-  ]);
+    await expect(lines(page)).toHaveText([
+      "Browser notifications are on.",
+      "When a turn ends: on.",
+      "Reports to read: on.",
+    ]);
+    await expect(buttons(page)).toHaveText([
+      "Turn off",
+      "Turn off",
+      "Turn off",
+    ]);
+    await expect(
+      button(page, "Turn off notifications when a turn ends"),
+    ).toBeEnabled();
+    const all = { needsYou: true, turnEnded: true, reports: true };
+    expect(posted()).toEqual([
+      ["/subscriptions/check", { endpoint: ENDPOINT, ...all }],
+    ]);
 
-  await button(page, "Turn off notifications of reports to read").click();
+    await button(page, "Turn off notifications of reports to read").click();
 
-  await expect(
-    button(page, "Turn on notifications of reports to read"),
-  ).toBeEnabled();
-  expect(posted()).toEqual([
-    ["/subscriptions/check", { endpoint: ENDPOINT, ...all, reports: false }],
-  ]);
+    await expect(
+      button(page, "Turn on notifications of reports to read"),
+    ).toBeEnabled();
+    expect(posted()).toEqual([
+      ["/subscriptions/check", { endpoint: ENDPOINT, ...all, reports: false }],
+    ]);
 
-  const seen = boardRequest(page, "?visibleTo=made-up-id");
-  await page.reload();
-  await seen;
+    const seen = boardRequest(page, "?visibleTo=made-up-id");
+    await page.reload();
+    await seen;
+    await openSettings(page, false);
 
-  await expect(lines(page)).toHaveText([
-    "Browser notifications are on.",
-    "When a turn ends: on.",
-    "Reports to read: off.",
-  ]);
-  await expect
-    .poll(posted, { message: "the opening compares, and sends nothing again" })
-    .toEqual([["/subscriptions/check", { endpoint: ENDPOINT }]]);
+    await expect(lines(page)).toHaveText([
+      "Browser notifications are on.",
+      "When a turn ends: on.",
+      "Reports to read: off.",
+    ]);
+    await expect
+      .poll(posted, {
+        message: "the opening compares, and sends nothing again",
+      })
+      .toEqual([["/subscriptions/check", { endpoint: ENDPOINT }]]);
 
-  await button(page, "Turn on notifications of reports to read").click();
+    await button(page, "Turn on notifications of reports to read").click();
 
-  await expect(
-    button(page, "Turn off notifications of reports to read"),
-  ).toBeEnabled();
-  expect(posted()).toEqual([
-    ["/subscriptions/check", { endpoint: ENDPOINT, ...all }],
-  ]);
+    await expect(
+      button(page, "Turn off notifications of reports to read"),
+    ).toBeEnabled();
+    expect(posted()).toEqual([
+      ["/subscriptions/check", { endpoint: ENDPOINT, ...all }],
+    ]);
 
-  await button(page, "Turn off browser notifications").click();
+    await button(page, "Turn off browser notifications").click();
 
-  await expect(button(page, "Turn on browser notifications")).toBeEnabled();
-  expect(posted()).toEqual([
-    ["/subscriptions/check", { endpoint: ENDPOINT, ...all, needsYou: false }],
-  ]);
+    await expect(button(page, "Turn on browser notifications")).toBeEnabled();
+    expect(posted()).toEqual([
+      ["/subscriptions/check", { endpoint: ENDPOINT, ...all, needsYou: false }],
+    ]);
 
-  await button(page, "Turn off notifications when a turn ends").click();
+    await button(page, "Turn off notifications when a turn ends").click();
 
-  await expect(
-    button(page, "Turn on notifications when a turn ends"),
-  ).toBeEnabled();
-  expect(posted()).toEqual([
-    [
-      "/subscriptions/check",
-      { endpoint: ENDPOINT, needsYou: false, turnEnded: false, reports: true },
-    ],
-  ]);
+    await expect(
+      button(page, "Turn on notifications when a turn ends"),
+    ).toBeEnabled();
+    expect(posted()).toEqual([
+      [
+        "/subscriptions/check",
+        {
+          endpoint: ENDPOINT,
+          needsYou: false,
+          turnEnded: false,
+          reports: true,
+        },
+      ],
+    ]);
 
-  const unseen = boardRequest(page, "");
-  await button(page, "Turn off notifications of reports to read").click();
+    const unseen = boardRequest(page, "");
+    await button(page, "Turn off notifications of reports to read").click();
 
-  await expect(
-    button(page, "Turn on notifications of reports to read"),
-  ).toBeEnabled();
-  await expect(lines(page)).toHaveText([
-    "Browser notifications are off.",
-    "When a turn ends: off.",
-    "Reports to read: off.",
-  ]);
-  expect(posted()).toEqual([["/subscriptions/forget", { endpoint: ENDPOINT }]]);
-  await unseen;
-});
+    await expect(
+      button(page, "Turn on notifications of reports to read"),
+    ).toBeEnabled();
+    await expect(lines(page)).toHaveText([
+      "Browser notifications are off.",
+      "When a turn ends: off.",
+      "Reports to read: off.",
+    ]);
+    expect(posted()).toEqual([
+      ["/subscriptions/forget", { endpoint: ENDPOINT }],
+    ]);
+    await unseen;
+  },
+);
 
-test("without a host that takes a subscription the switches work and nothing is sent", { tag: "@any-size" }, async ({
-  page,
-}) => {
-  await standInPermission(page);
-  await standInPushService(page);
-  let host: HostAnswer = {
-    on: false,
-    reason: "it is set to off",
-    maySubscribe: false,
-    reasonNot: "push notifications are off",
-  };
-  const posted = await standInHost(page, () => host);
-  await page.goto("/");
+test(
+  "without a host that takes a subscription the switches work and nothing is sent",
+  { tag: "@any-size" },
+  async ({ page }) => {
+    await standInPermission(page);
+    await standInPushService(page);
+    let host: HostAnswer = {
+      on: false,
+      reason: "it is set to off",
+      maySubscribe: false,
+      reasonNot: "push notifications are off",
+    };
+    const posted = await standInHost(page, () => host);
+    await page.goto("/");
+    await openSettings(page, false);
 
-  const pushOff = control(page).getByText(
-    "Push notifications are off on the board's computer " +
-      "(AGENT_BOARD_PUSH_NOTIFICATIONS): it is set to off.",
-    { exact: true },
-  );
-  await expect(pushOff).toBeVisible();
-  await button(page, "Turn on browser notifications").click();
-  await expect(lines(page)).toHaveText([
-    "Browser notifications are on.",
-    "When a turn ends: off.",
-    "Reports to read: on.",
-  ]);
-  await expect(pushOff).toBeVisible();
+    const pushOff = control(page).getByText(
+      "Push notifications are off on the board's computer " +
+        "(AGENT_BOARD_PUSH_NOTIFICATIONS): it is set to off.",
+      { exact: true },
+    );
+    await expect(pushOff).toBeVisible();
+    await button(page, "Turn on browser notifications").click();
+    await expect(lines(page)).toHaveText([
+      "Browser notifications are on.",
+      "When a turn ends: off.",
+      "Reports to read: on.",
+    ]);
+    await expect(pushOff).toBeVisible();
 
-  host = {
-    on: true,
-    publicKey: PUBLIC_KEY,
-    maySubscribe: false,
-    reasonNot: "this address may not subscribe",
-  };
-  const answered = page.waitForResponse(/\/api\/push$/);
-  await page.reload();
-  await (await answered).finished();
-  await button(page, "Turn on notifications when a turn ends").click();
+    host = {
+      on: true,
+      publicKey: PUBLIC_KEY,
+      maySubscribe: false,
+      reasonNot: "this address may not subscribe",
+    };
+    const answered = page.waitForResponse(/\/api\/push$/);
+    await page.reload();
+    await (await answered).finished();
+    await openSettings(page, false);
+    await button(page, "Turn on notifications when a turn ends").click();
 
-  await expect(lines(page)).toHaveText([
-    "Browser notifications are on.",
-    "When a turn ends: on.",
-    "Reports to read: on.",
-  ]);
-  await expect(
-    button(page, "Turn off notifications when a turn ends"),
-  ).toBeEnabled();
-  /* Only the three switches: the caller is told of no reason. */
-  await expect(control(page).locator("> div")).toHaveCount(3);
-  expect(posted()).toEqual([]);
-});
+    await expect(lines(page)).toHaveText([
+      "Browser notifications are on.",
+      "When a turn ends: on.",
+      "Reports to read: on.",
+    ]);
+    await expect(
+      button(page, "Turn off notifications when a turn ends"),
+    ).toBeEnabled();
+    /* Only the three switches: the caller is told of no reason. */
+    await expect(control(page).locator("> div")).toHaveCount(3);
+    expect(posted()).toEqual([]);
+  },
+);
 
-test("a refused subscription is said when the buttons are enabled again", { tag: "@any-size" }, async ({
-  page,
-}) => {
-  let unsubscribing = false;
-  let letUnsubscribe = () => {};
-  const allowed = new Promise<void>((resolve) => (letUnsubscribe = resolve));
-  await standInPermission(page);
-  await standInPushService(page, () => {
-    unsubscribing = true;
-    return allowed;
-  });
-  await standInHost(page, () => HOST_WITH_PUSH);
-  await page.route(/\/api\/push\/subscriptions$/, (route) =>
-    route.fulfill({
-      status: 403,
-      json: { error: "there are too many devices" },
-    }),
-  );
-  await page.goto("/");
-  await expect(buttons(page)).toHaveText(["Turn on", "Turn on", "Turn on"]);
-  await control(page).evaluate((notify, failure) => {
-    const steps: { failure: boolean; enabled: boolean }[] = [];
-    Object.assign(window, { notifySteps: steps });
-    new MutationObserver(() =>
-      steps.push({
-        failure: notify.textContent!.includes(failure),
-        enabled: Array.from(notify.querySelectorAll("button")).every(
-          (button) => !button.disabled,
-        ),
-      }),
-    ).observe(notify, {
-      subtree: true,
-      childList: true,
-      attributes: true,
-      characterData: true,
+test(
+  "a refused subscription is said when the buttons are enabled again",
+  { tag: "@any-size" },
+  async ({ page }) => {
+    let unsubscribing = false;
+    let letUnsubscribe = () => {};
+    const allowed = new Promise<void>((resolve) => (letUnsubscribe = resolve));
+    await standInPermission(page);
+    await standInPushService(page, () => {
+      unsubscribing = true;
+      return allowed;
     });
-  }, FAILURE);
+    await standInHost(page, () => HOST_WITH_PUSH);
+    await page.route(/\/api\/push\/subscriptions$/, (route) =>
+      route.fulfill({
+        status: 403,
+        json: { error: "there are too many devices" },
+      }),
+    );
+    await page.goto("/");
+    await openSettings(page, false);
+    await expect(buttons(page)).toHaveText(["Turn on", "Turn on", "Turn on"]);
+    await control(page).evaluate((notify, failure) => {
+      const steps: { failure: boolean; enabled: boolean }[] = [];
+      Object.assign(window, { notifySteps: steps });
+      new MutationObserver(() =>
+        steps.push({
+          failure: notify.textContent!.includes(failure),
+          enabled: Array.from(notify.querySelectorAll("button")).every(
+            (button) => !button.disabled,
+          ),
+        }),
+      ).observe(notify, {
+        subtree: true,
+        childList: true,
+        attributes: true,
+        characterData: true,
+      });
+    }, FAILURE);
 
-  await button(page, "Turn on browser notifications").click();
+    await button(page, "Turn on browser notifications").click();
 
-  await expect.poll(() => unsubscribing).toBe(true);
-  await expect(disabledButtons(page)).toHaveCount(3);
-  await expect(failureLine(page)).toHaveCount(0);
+    await expect.poll(() => unsubscribing).toBe(true);
+    await expect(disabledButtons(page)).toHaveCount(3);
+    await expect(failureLine(page)).toHaveCount(0);
 
-  letUnsubscribe();
+    letUnsubscribe();
 
-  await expect(failureLine(page)).toHaveText(
-    FAILURE + "there are too many devices.",
-  );
-  await expect(buttons(page)).toHaveCount(3);
-  await expect(disabledButtons(page)).toHaveCount(0);
-  const steps = await page.evaluate(
-    () =>
-      (
-        window as unknown as {
-          notifySteps: { failure: boolean; enabled: boolean }[];
-        }
-      ).notifySteps,
-  );
-  const disabled = steps.findIndex((step) => !step.enabled);
-  expect(disabled, "the disabled buttons were recorded").toBeGreaterThan(-1);
-  expect(
-    steps.slice(disabled).filter((step) => step.failure !== step.enabled),
-    "no step has the line or the enabled buttons without the other",
-  ).toEqual([]);
-});
+    await expect(failureLine(page)).toHaveText(
+      FAILURE + "there are too many devices.",
+    );
+    await expect(warnings(page)).not.toContainText(FAILURE);
+    await expect(buttons(page)).toHaveCount(3);
+    await expect(disabledButtons(page)).toHaveCount(0);
+    const steps = await page.evaluate(
+      () =>
+        (
+          window as unknown as {
+            notifySteps: { failure: boolean; enabled: boolean }[];
+          }
+        ).notifySteps,
+    );
+    const disabled = steps.findIndex((step) => !step.enabled);
+    expect(disabled, "the disabled buttons were recorded").toBeGreaterThan(-1);
+    expect(
+      steps.slice(disabled).filter((step) => step.failure !== step.enabled),
+      "no step has the line or the enabled buttons without the other",
+    ).toEqual([]);
+  },
+);
 
-test("a refusal at the opening of the page ends the subscription and is said", { tag: "@any-size" }, async ({
-  page,
-}) => {
-  await standInPermission(page);
-  await standInPushService(page);
-  await standInHost(page, () => HOST_WITH_PUSH);
-  await page.goto("/");
-  await subscribeByTap(page);
-  await page.route(/\/api\/push\/subscriptions\/check$/, (route) =>
-    route.fulfill({
-      status: 403,
-      json: { error: "this device was removed" },
-    }),
-  );
+test(
+  "a refusal at the opening of the page ends the subscription and is said",
+  { tag: "@any-size" },
+  async ({ page }) => {
+    await standInPermission(page);
+    await standInPushService(page);
+    await standInHost(page, () => HOST_WITH_PUSH);
+    await page.goto("/");
+    await openSettings(page, false);
+    await subscribeByTap(page);
+    await page.route(/\/api\/push\/subscriptions\/check$/, (route) =>
+      route.fulfill({
+        status: 403,
+        json: { error: "this device was removed" },
+      }),
+    );
 
-  await page.reload();
+    await page.reload();
 
-  await expect(failureLine(page)).toHaveText(
-    FAILURE + "this device was removed.",
-  );
-  await expect.poll(() => heldSubscription(page)).toBeNull();
-  await expect.poll(() => storedValue(page, DEVICE_KEY)).toBeNull();
-  await expect(buttons(page)).toHaveCount(3);
-  await expect(disabledButtons(page)).toHaveCount(0);
-});
+    await expect(warnings(page)).toContainText(
+      FAILURE + "this device was removed.",
+    );
+    await expect(settingsSheet(page)).toBeHidden();
+    await expect.poll(() => heldSubscription(page)).toBeNull();
+    await expect.poll(() => storedValue(page, DEVICE_KEY)).toBeNull();
 
-test("the failure line goes when the next opening finds the subscription held", { tag: "@any-size" }, async ({
-  page,
-}) => {
-  await standInPermission(page);
-  await standInPushService(page);
-  await standInFailingPushService(page);
-  const posted = await standInHost(page, () => HOST_WITH_PUSH);
-  await page.goto("/");
-  await failAtOpening(page);
-  await restoreSubscription(page);
-  posted();
+    await warnings(page)
+      .getByRole("button", { name: "in Settings", exact: true })
+      .click();
 
-  await showAgain(page);
+    await expect(settingsSheet(page)).toBeVisible();
+    await expect(failureLine(page)).toHaveText(
+      FAILURE + "this device was removed.",
+    );
+    await expect(buttons(page)).toHaveCount(3);
+    await expect(disabledButtons(page)).toHaveCount(0);
+  },
+);
 
-  await expect(failureLine(page)).toHaveCount(0);
-  expect(posted()).toEqual([
-    ["/subscriptions/check", { endpoint: ENDPOINT }],
-  ]);
-  expect(await heldSubscription(page)).not.toBeNull();
-  expect(await storedValue(page, DEVICE_KEY)).toBe("made-up-id");
-});
+test(
+  "the failure line goes when the next opening finds the subscription held",
+  { tag: "@any-size" },
+  async ({ page }) => {
+    await standInPermission(page);
+    await standInPushService(page);
+    await standInFailingPushService(page);
+    const posted = await standInHost(page, () => HOST_WITH_PUSH);
+    await page.goto("/");
+    await failAtOpening(page);
+    await restoreSubscription(page);
+    posted();
 
-test("the failure line goes when the next opening drops the subscription", { tag: "@any-size" }, async ({
-  page,
-}) => {
-  await standInPermission(page);
-  await standInPushService(page);
-  await standInFailingPushService(page);
-  const posted = await standInHost(page, () => HOST_WITH_PUSH);
-  await page.goto("/");
-  await failAtOpening(page);
-  await restoreSubscription(page);
-  /* Another tab switches all of them off. */
-  await page.evaluate(() => {
-    localStorage.removeItem("agent-board.browser-notifications");
-    localStorage.removeItem("agent-board.turn-notifications");
-    localStorage.setItem("agent-board.report-notifications", "off");
-  });
-  posted();
+    await showAgain(page);
 
-  await showAgain(page);
+    await expect(warnings(page)).toBeHidden();
+    expect(posted()).toEqual([
+      ["/subscriptions/check", { endpoint: ENDPOINT }],
+    ]);
+    expect(await heldSubscription(page)).not.toBeNull();
+    expect(await storedValue(page, DEVICE_KEY)).toBe("made-up-id");
+  },
+);
 
-  await expect(failureLine(page)).toHaveCount(0);
-  await expect.poll(() => storedValue(page, DEVICE_KEY)).toBeNull();
-  expect(await heldSubscription(page)).toBeNull();
-  expect(posted()).toEqual([["/subscriptions/forget", { endpoint: ENDPOINT }]]);
-});
+test(
+  "the failure line goes when the next opening drops the subscription",
+  { tag: "@any-size" },
+  async ({ page }) => {
+    await standInPermission(page);
+    await standInPushService(page);
+    await standInFailingPushService(page);
+    const posted = await standInHost(page, () => HOST_WITH_PUSH);
+    await page.goto("/");
+    await failAtOpening(page);
+    await restoreSubscription(page);
+    /* Another tab switches all of them off. */
+    await page.evaluate(() => {
+      localStorage.removeItem("agent-board.browser-notifications");
+      localStorage.removeItem("agent-board.turn-notifications");
+      localStorage.setItem("agent-board.report-notifications", "off");
+    });
+    posted();
 
-test("a switch keeps the focus, and the keys of the page work from it", async ({
+    await showAgain(page);
+
+    await expect(warnings(page)).toBeHidden();
+    await expect.poll(() => storedValue(page, DEVICE_KEY)).toBeNull();
+    expect(await heldSubscription(page)).toBeNull();
+    expect(posted()).toEqual([
+      ["/subscriptions/forget", { endpoint: ENDPOINT }],
+    ]);
+  },
+);
+
+test("a switch keeps the focus, and no key of the page acts from it", async ({
   page,
   sessions,
+  isMobile,
 }) => {
   await standInPermission(page);
   await standInPushService(page);
@@ -536,9 +586,10 @@ test("a switch keeps the focus, and the keys of the page work from it", async ({
   const rows = itemRows(page);
   const focusedRow = itemRows(page).and(page.locator(":focus"));
   const ticks = page.locator("#main-items input[type=checkbox]");
-  const [first] = await buttons(page).all();
+  const first = buttons(page).first();
   await expect(rows).toHaveCount(3);
   await expect(rowOf(page, "shelf-01")).toBeVisible();
+  await openSettings(page, isMobile);
   await expect(control(page)).toContainText("Push notifications are off");
 
   await first.focus();
@@ -563,15 +614,12 @@ test("a switch keeps the focus, and the keys of the page work from it", async ({
   await expect(page.locator("#main-items input:checked")).toHaveCount(0);
   await expect(focusedRow).toHaveCount(0);
 
-  for (const key of ["j", "k"]) {
-    await first.focus();
+  for (const key of ["j", "k", "/"]) {
     await page.keyboard.press(key);
-    await expect(focusedRow, `${key} moves to a row`).toHaveCount(1);
+    await expect(first, `${key} leaves the focus`).toBeFocused();
+    await expect(focusedRow, `${key} moves to no row`).toHaveCount(0);
   }
-
-  await first.focus();
-  await page.keyboard.press("/");
-  await expect(page.locator("#q")).toBeFocused();
+  await expect(page.locator("#q")).not.toBeFocused();
   expect(posted()).toEqual([]);
 });
 
@@ -585,6 +633,7 @@ test("an iPhone's Safari tab is told to add the board to the Home Screen", async
     Object.defineProperty(navigator, "standalone", { value: false });
   });
   await page.goto("/");
+  await openSettings(page, isMobile);
 
   await expect(control(page)).toHaveText(
     "Add to Home Screen, then open the board from there.",
@@ -620,9 +669,12 @@ test("a tap on a notification opens the session and view it names", async ({
         ).openBoard(data),
       data,
     );
+  await openSettings(page, isMobile);
+  await expect(settingsSheet(page)).toBeVisible();
 
   await tap({ sid: second.sid, view: "control" });
 
+  await expect(settingsSheet(page)).toBeHidden();
   await expect(page).toHaveURL(new RegExp(`#${second.sid}/control$`));
   await expect(page.locator("#bar-name")).toHaveText(second.title);
   await expect(page.locator("#message-box")).toBeVisible();

@@ -479,9 +479,11 @@ else.
 - The page's frame is `Page` of `components/page.tsx`. `page.tsx` mounts it, which `main.ts` has it
   do before anything looks up or wires an element, and has what other modules ask of it. Its parts
   are the phone's bar
-  (`phone-bar.tsx`), the sessions column (the start button, `start-button.tsx`; the list,
-  `sessions-list.tsx`; at its foot `key-hints.tsx`, `notifications-control.tsx` and
-  `open-on-phone.tsx`), the two handles (`handle.tsx`), `#main-scroll` (the start form,
+  (`phone-bar.tsx`), the sessions column (the start button, `start-button.tsx`; the settings button,
+  `settings-button.tsx`; the list, `sessions-list.tsx`; the warnings, `board-warnings.tsx`), the
+  board's settings (`board-settings.tsx`, with `key-hints.tsx`, `notifications-control.tsx` and
+  `open-on-phone.tsx`) in a sheet (`sheet.tsx`, which knows nothing of what it shows), the two
+  handles (`handle.tsx`), `#main-scroll` (the start form,
   `start-form.tsx` with `directory-browser.tsx`; the note, `note.tsx`; `#app`, `decisions-view.tsx`
   with `items-frame.tsx`, `window-notice.tsx` and `custom-view.tsx`),
   `#control` (`control-view.tsx`), its bar `#control-bar` (`control-bar.tsx`), and the rail of a
@@ -506,8 +508,9 @@ else.
     draws a single change (such as `setNote()`). These components do not subscribe to signals: a
     redraw waits while the user types or holds the mouse on a control, or the page is hidden
     (`requestRedraw()`). So one of them reads no `signal.value` while rendering.
-  - The notifications control, the panel with the page's address for a phone and the start form,
-    which stand outside the lists, subscribe to the signals they read and redraw themselves.
+  - The board's settings, the warnings, the notifications control, the panel with the page's address
+    for a phone and the start form, which stand outside the lists, subscribe to the signals they read
+    and redraw themselves.
 
   A redraw renders the page once. `drawAll()` of `redraw.ts` gathers all snapshots within
   `drawTogether()` of `page.tsx`, which renders when it ends; what is gathered there neither measures
@@ -546,7 +549,9 @@ else.
   what a tap on a push notification was.
   `web/src/page-keys.ts` has the page's one `keydown` listener on the document: it offers a key to the
   open menus, panels and forms in turn, then to the Decisions view (`takeDecisionsKey()` of
-  `cursor.ts`). `web/src/passing-time.ts` has the page's 30-second timer.
+  `cursor.ts`). Escape closes one thing: the session menu, the "Open on phone" panel, the settings,
+  the sessions page, then the start form. While the settings are open no other key is taken.
+  `web/src/passing-time.ts` has the page's 30-second timer.
 - `web/index.html` is one hand-formatted file and nothing reformats it, so keep its diff to the lines
   you meant to change.
 - In `web/src/styles/`, `layout.css` holds the arrangement's rules (`page-layout.ts` the decisions

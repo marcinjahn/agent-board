@@ -307,8 +307,8 @@ phone. If the host runs a firewall, it may need to allow the port.
 
 To see the result, check the journal (`journalctl --user -u agent-board.service`), which shows
 `listening on http://<address>:7433/` for each address that is up. The board page also shows a
-"Reachable at ..." line at the foot of the sessions list (on a phone, at the foot of the page), with
-each address and whether it is listening yet.
+"Reachable at ..." line in the board's settings (see [On a desk and on a
+phone](#on-a-desk-and-on-a-phone)), with each address and whether it is listening yet.
 `GET /api/addresses` returns the same as JSON. Each entry has a `class` (`private`, `tailnet` or
 `public`), and the top level has `publicAddressesAllowed` and `wildcardConfigured`. The entry for
 the local name has a `nameCheck`, an entry that can go on a phone has a `qrCode`, and at most one
@@ -423,7 +423,7 @@ private address that is neither loopback nor a tailnet address, otherwise the fi
 tailnet address, otherwise there is none. The local name is never used for a tailnet address. At
 most one entry has `phoneLink: true`.
 
-On a computer with a mouse or trackpad, the "Reachable at ..." line ends with "Open on phone" when
+On a computer with a mouse or trackpad, the "Reachable at ..." line in the settings ends with "Open on phone" when
 there is a phone link; with loopback only there is none, and a touch screen never shows it. It opens
 a panel with the QR code and the link as text, with a Copy button. With more than one link, buttons
 switch between the local name, each listening private address and each configured host name. Under
@@ -546,12 +546,12 @@ things:
   there are to read, never a report's text.
 
 Blocked sessions and ended turns need the [hook set](#what-a-launched-session-reports). There are
-three switches at the foot of the sessions list: "Browser notifications" for items and blocked
-sessions and "When a turn ends" for ended turns, both off until you turn them on, and "Reports to
-read", which is on until you turn it off, also on a device that already had notifications. It raises
-nothing until the browser has given its permission. Where a bar stands at the top of the page
-(see [On a desk and on a phone](#on-a-desk-and-on-a-phone)), they are at the foot of the page. The
-browser asks for permission when a switch needs it. The choices are remembered in that browser. Switching off stops them without changing the
+three switches in the board's settings, which the Settings button opens (see [On a desk and on a
+phone](#on-a-desk-and-on-a-phone)): "Browser notifications" for items and blocked sessions and
+"When a turn ends" for ended turns, both off until you turn them on, and "Reports to read", which is
+on until you turn it off, also on a device that already had notifications. It raises nothing until
+the browser has given its permission. The browser asks for permission when a switch needs it. The
+choices are remembered in that browser. Switching off stops them without changing the
 browser's permission. Where [push notifications](#push-notifications) can reach the device, the same
 switches subscribe it to them.
 
@@ -574,8 +574,8 @@ switches subscribe it to them.
 
 The board's server can send Web Push notifications to subscribed devices, a phone for example, while
 nobody uses the PC. It is off until you set `AGENT_BOARD_PUSH_NOTIFICATIONS=1` (see [The board
-service](#the-board-service)) and restart the board. A device subscribes with the switches at the
-foot of the board's page.
+service](#the-board-service)) and restart the board. A device subscribes with the switches in the
+board's settings.
 
 A device can subscribe only with the board open at an https address under a name of
 `AGENT_BOARD_HOST_NAMES`, on port 443 or the board's port (see [Over tailscale
@@ -592,11 +592,12 @@ serve](#over-tailscale-serve), with the name in `AGENT_BOARD_HOST_NAMES`, for ex
 Tailscale; opening the board from it needs it.
 
 - **iPhone:** open the https address in Safari, choose Share, then "Add to Home Screen", and open the
-  board from that icon. Press "Turn on" at the foot of the page and allow notifications. A Safari tab
-  is not enough: there the page says "Add to Home Screen, then open the board from there." An icon
-  added before the board had notifications is removed and added again.
-- **Android:** open the https address in Chrome and press "Turn on" at the foot of the page. This has
-  not been tried on a real Android phone yet.
+  board from that icon. Open the sessions with the title in the bar, press "Settings", then "Turn on",
+  and allow notifications. A Safari tab is not enough: there the settings say "Add to Home Screen,
+  then open the board from there." An icon added before the board had notifications is removed and
+  added again.
+- **Android:** open the https address in Chrome, open the sessions with the title in the bar, press
+  "Settings", then "Turn on". This has not been tried on a real Android phone yet.
 
 Any of the three switches subscribes the device, and each chooses [what it is told
 of](#when-one-is-sent). A switch that already reads on, as "Reports to read" does from the start, has
@@ -617,6 +618,9 @@ Below the switches the page can show one of two lines:
   switches stay on; turn one off and on to try again. A device that is already subscribed stays so
   when its browser fails to subscribe again, or while the server is only unreachable or failing, and
   tries again when the board is next opened.
+
+When subscribing failed as the board was opened, the page also says so with the settings closed, and
+"in Settings" in that line opens them.
 
 #### What a tap on a notification opens
 
@@ -1827,12 +1831,15 @@ What the page sends and the session shows is recorded as described under [Securi
 The page is arranged by the window's width and the pointer. With a mouse or trackpad (a fine
 pointer) in a window wider than 700 px:
 
-- **The sessions** stand in a list at the side, headed by the "New session" button. A title takes
-  at most two lines and shows whole as a tooltip, with the state mark before it and the count and
-  trouble sign after it. When not all rows fit, a line at the lower edge of the list says how many
-  are below and how many of those wait for you; a press on it scrolls on. At the foot are the
-  keyboard shortcuts (folded while the list does not fit), the notification switches and "Open on
-  phone".
+- **The sessions** stand in a list at the side, headed by the "New session" button and the Settings
+  button. A title takes at most two lines and shows whole as a tooltip, with the state mark before
+  it and the count and trouble sign after it. When not all rows fit, a line at the lower edge of the
+  list says how many are below and how many of those wait for you; a press on it scrolls on. Below
+  the list stand the warnings, when there are any.
+- **The settings** open over the page from the Settings button, which shows a drawing alone and is
+  named "Board settings". They hold the notification switches, the "Reachable at ..." line with
+  "Open on phone", and the keyboard shortcuts (not on a touch screen). "Close", Escape and a press
+  beside them close them.
 - **The handle at the list's edge** changes its width, 248 px at first and from 184 to 360 px, by
   dragging or with the keys of the [divider](#both-views-side-by-side). A double click or Enter
   resets it. The browser keeps the width, under `agent-board.sessions`, like the split.
@@ -1847,7 +1854,7 @@ and stays there while the page scrolls:
   session without a state shows the title alone. While the terminal of the open Control view is not
   connected, the state of the connection stands in place of the state.
 - **The title** opens the sessions page, below the bar: the same rows as the list at the side, "N
-  ended", and "New session" at its end. Under its title each row also says the session's state in
+  ended", and "New session" and "Settings" at its end. Under its title each row also says the session's state in
   words and since when, such as "Your turn · 5 min ago"; an ended, ending or starting
   session has no time there, and a session without a state has no such line. Choosing a session shows
   it; the title again or Escape closes the page without a choice. The Decisions view keeps its place
@@ -1855,8 +1862,8 @@ and stays there while the page scrolls:
 - **The menu** holds the state of the connection and the End session control (see [Ending a session
   from the Control view](#ending-a-session-from-the-control-view)). It is off for a session that is
   not live.
-- The keyboard shortcuts, the notification switches, "Open on phone" and the warnings are at the
-  foot of the page, except under the terminal of a live session.
+- **The settings** open from "Settings" and fill the screen of a window of 700 px or less; "Close"
+  and Escape close them. The warnings end the page, except under the terminal of a live session.
 
 With a fine pointer the Control view is also:
 
