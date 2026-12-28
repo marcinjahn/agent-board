@@ -129,13 +129,21 @@ export function holdPendingImages(held: boolean): void {
   if (!held) growMessageBox();
 }
 
+/* The height the terminal and the inputs share: the Control pane's own, or all that is seen of the
+   page. */
+function heightAround(): number {
+  return LayoutStore.arrangement.value === "desk"
+    ? controlBox().view.offsetHeight
+    : visibleHeight();
+}
+
 /* Whether the row was last placed in the viewport as it is now. */
 export function placedInThisViewport(): boolean {
   const placed = ImageStore.pendingPlacement.value;
   return (
     !!placed &&
     placed.width === window.innerWidth &&
-    placed.height === visibleHeight()
+    placed.height === heightAround()
   );
 }
 
@@ -163,8 +171,8 @@ export function showPendingRow(
   fitImageStatus();
 }
 
-/* Where PageLayout.pendingRow() puts the row. In the compact view the message box must be one
-   line high here. */
+/* Where PageLayout.pendingRow() puts the row. Where the terminal gives way to the inputs the
+   message box must be one line high here. */
 export function pendingPlacement(): PendingPlacement {
   const { view, input } = controlBox();
   const frame = terminalFrame();
@@ -175,9 +183,9 @@ export function pendingPlacement(): PendingPlacement {
   return PageLayout.pendingRow(ImageStore.pendingPlacement.value, {
     images: ImageStore.pending.value.list().length,
     held: ImageStore.pendingHeld.value,
-    compact: LayoutStore.compact.value,
+    compact: LayoutStore.terminalGivesWay.value,
     width: window.innerWidth,
-    height: visibleHeight(),
+    height: heightAround(),
     above:
       frame.getBoundingClientRect().top -
       view.getBoundingClientRect().top +

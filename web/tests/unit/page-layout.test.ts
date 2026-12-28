@@ -46,6 +46,7 @@ const {
   keyboardOpen,
   nextKeyboard,
   keyboardUse,
+  frameFollows,
   frameInUse,
   framePlace,
   compactPlace,
@@ -151,6 +152,19 @@ test("no stored width scales a terminal of 80 columns down further than to 375 p
       );
     }
   }
+});
+
+test("the safe areas at the sides are taken from the Overview and the sessions list before the Control view goes below its least width", function () {
+  const measured = measures({ insets: 118 });
+  for (let windowWidth = 932; windowWidth <= 2000; windowWidth++) {
+    const sessions = allPanesFit(windowWidth, measured)
+      ? sessionsRoom(measured, windowWidth, true)!.max
+      : null;
+    const room = halves(measured, windowWidth, sessions)!;
+    assert.ok(room.span - room.max >= 375, `at ${windowWidth}`);
+  }
+  assert.strictEqual(allPanesFit(1009 + 118, measured), true);
+  assert.strictEqual(allPanesFit(1008 + 118, measured), false);
 });
 
 test("while no cell is measured the Control view is given 375 pixels", function () {
@@ -683,23 +697,50 @@ const FINE_PARTS = {
   form: "over",
 };
 
-test("side by side the header stays full and the message box shows in either view, with a key row under a coarse pointer", function () {
+test("side by side the header stays full and the message box shows in either view, with a key row under a coarse pointer while the Control pane has the focus", function () {
   for (const view of ["control", "overview"] as const) {
     for (const keyboardOpen of [false, true]) {
-      const input = {
-        arrangement: "desk",
-        view,
-        terminal: true,
-        keyboardOpen,
-      } as const;
-      assert.deepStrictEqual(parts(input), FINE_PARTS, JSON.stringify(input));
-      assert.deepStrictEqual(
-        parts({ ...input, finePointer: false }),
-        { ...FINE_PARTS, keyRow: true, messageGrows: "focus" },
-        JSON.stringify(input),
-      );
+      for (const controlFocused of [false, true]) {
+        const input = {
+          arrangement: "desk",
+          view,
+          terminal: true,
+          keyboardOpen,
+          controlFocused,
+        } as const;
+        assert.deepStrictEqual(parts(input), FINE_PARTS, JSON.stringify(input));
+        assert.deepStrictEqual(
+          parts({ ...input, finePointer: false }),
+          { ...FINE_PARTS, keyRow: controlFocused, messageGrows: "focus" },
+          JSON.stringify(input),
+        );
+      }
     }
   }
+});
+
+test("in a pane of a touch screen a keyboard that leaves little takes the key row from the message box but not from the terminal, and one that squeezes takes it from both", function () {
+  const pane = {
+    finePointer: false,
+    arrangement: "desk",
+    terminal: true,
+    keyboardOpen: true,
+  } as const;
+  const elsewhere = parts(pane);
+  const withKeys = { ...elsewhere, keyRow: true };
+  const cases: [Partial<PartsInput>, typeof elsewhere][] = [
+    [{ low: true }, elsewhere],
+    [{ low: true, controlFocused: true }, withKeys],
+    [{ low: true, controlFocused: true, messageFocused: true }, elsewhere],
+    [{ squeezed: true, controlFocused: true }, elsewhere],
+    [{ squeezed: true, controlFocused: true, messageFocused: true }, elsewhere],
+  ];
+  for (const [changes, expected] of cases)
+    assert.deepStrictEqual(
+      parts({ ...pane, ...changes }),
+      expected,
+      JSON.stringify(changes),
+    );
 });
 
 test("one view at a time with a fine pointer, the Control view has the bar, no header and a message box", function () {
@@ -1680,6 +1721,37 @@ test("only the focus of a field brings the page frame back from rest", function 
     framePlaces([LEFT, WAITED, FOCUSED, WAITED, LEFT, WAITED, FOCUSED]),
     [null, null, FOLLOWING, null, null, null, FOLLOWING],
   );
+});
+
+test("the page frame follows the visible viewport on a phone and on a touch screen with panes, but not around panes with a mouse", function () {
+  const follows = (arrangement: Arrangement, finePointer: boolean) =>
+    frameFollows({ arrangement, finePointer });
+  assert.strictEqual(follows("phone", false), true);
+  assert.strictEqual(follows("phone", true), true);
+  assert.strictEqual(follows("desk", false), true);
+  assert.strictEqual(follows("desk", true), false);
+});
+
+test("a tablet's keyboard counts by what it leaves visible: one over the page lowers the frame, a floating one changes nothing", function () {
+  const [width, height] = [1180, 820];
+  const typedIn = (visibleHeight: number) => {
+    const { open } = follow(null, [
+      [settled(width, height, UNFOCUSED), false],
+      [settled(width, height), false],
+      [moving(width, visibleHeight), visibleHeight < height],
+      [settled(width, visibleHeight), visibleHeight < height],
+    ]);
+    const viewport = { height: visibleHeight, offsetTop: 0, scale: 1 };
+    return { open, frame: framePlace(true, viewport, height) };
+  };
+  assert.deepStrictEqual(typedIn(400), {
+    open: true,
+    frame: { top: 0, height: 400 },
+  });
+  assert.deepStrictEqual(typedIn(height), {
+    open: false,
+    frame: { top: 0, height },
+  });
 });
 
 test("a frame with room for the whole terminal is as high as the terminal and does not move it", function () {

@@ -44,6 +44,7 @@ export function updateLayout(): void {
     rail: parseFloat(cssValue("--rail-width")),
     frameSides,
     cellWidth,
+    insets: LayoutStore.viewportSeen.value?.insets ?? 0,
   };
   const arrangement = PageLayout.arrangement(window.innerWidth);
   const fits = PageLayout.allPanesFit(window.innerWidth, measures);
@@ -107,9 +108,10 @@ export function leaveControlView(): void {
 }
 
 /* Works out which parts surround the terminal, as PageLayout.controlParts() says, and whether the
-   Control view is the compact one. It measures nothing. Without a fine pointer the Control view of a
-   live session that stands alone is the compact one; one holding only a hint has the parts of the
-   Overview. */
+   Control view is the compact one. It measures nothing. One view at a time and without a fine
+   pointer the Control view of a live session is the compact one; one holding only a hint has the
+   parts of the Overview. The compact view changes its parts for a keyboard that types into the
+   session only, the panes of a touch screen for any, as it takes from the height of them all. */
 export function chooseParts(): ControlParts {
   const fine = finePointer.matches;
   const live = controlLive();
@@ -117,7 +119,10 @@ export function chooseParts(): ControlParts {
   const arrangement = LayoutStore.arrangement.value;
   const view: View =
     control && !overview && (fine || live) ? "control" : "overview";
-  const compact = !fine && view === "control";
+  const compact = arrangement === "phone" && !fine && view === "control";
+  const panes = PageLayout.touchPanes({ arrangement, finePointer: fine });
+  const terminalGivesWay = compact || panes;
+  const use = LayoutStore.keyboardUse.value;
   const parts = PageLayout.controlParts({
     starting:
       (arrangement === "desk" || view === "control") &&
@@ -126,14 +131,18 @@ export function chooseParts(): ControlParts {
     arrangement,
     view,
     terminal: control && live,
-    keyboardOpen: compact && LayoutStore.keyboardUse.value === "session",
+    keyboardOpen: panes ? use !== null : compact && use === "session",
     low: LayoutStore.low.value,
     squeezed: LayoutStore.squeezed.value,
     messageFocused: LayoutStore.messageFocused.value,
+    controlFocused: LayoutStore.controlFocused.value,
   });
   LayoutStore.parts.value = parts;
-  const changed = compact !== LayoutStore.compact.value;
+  const changed =
+    compact !== LayoutStore.compact.value ||
+    terminalGivesWay !== LayoutStore.terminalGivesWay.value;
   LayoutStore.compact.value = compact;
+  LayoutStore.terminalGivesWay.value = terminalGivesWay;
   writeCompactView();
   if (changed) rescaleTerminalSoon();
   return parts;

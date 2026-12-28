@@ -21,6 +21,7 @@ function terminalRoom(): TerminalSize.Extent | null {
   const style = getComputedStyle(frame);
   const place = PageLayout.terminalPlace({
     compact: LayoutStore.compact.value,
+    pane: LayoutStore.arrangement.value === "desk",
     visibleHeight: visibleHeight(),
     scrollY: scrollerOf(view).scrollTop,
     view: view.getBoundingClientRect(),
@@ -101,8 +102,8 @@ export function terminalColumns(): number | null {
 
 /* The terminal keeps the session size and is scaled down to the room it has, but not below the
    height of the fewest rows the page asks for. offsetWidth and offsetHeight ignore the
-   transform. Where the room is lower than that, the compact view cuts the frame to the room, so
-   that the message box and the key row stay in view; elsewhere the pane scrolls. */
+   transform. Where the room is lower than that, a touch screen cuts the frame to the room, so that
+   the message box and the key row stay in view; elsewhere the pane scrolls. */
 export function rescaleTerminal(open: OpenTerminal): void {
   const rendered = open.term.element;
   const room = terminalRoom();
@@ -117,7 +118,7 @@ export function rescaleTerminal(open: OpenTerminal): void {
     height / rendered.offsetHeight,
     1,
   );
-  open.frameRoom = LayoutStore.compact.value ? room.height : Infinity;
+  open.frameRoom = LayoutStore.terminalGivesWay.value ? room.height : Infinity;
   placeTerminal(open);
 }
 

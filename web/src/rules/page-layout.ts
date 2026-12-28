@@ -9,12 +9,14 @@
 /* The page's own measures, in CSS pixels. `handle` is the width of a divider and `rail` that of a
    closed pane. `frameSides` is what the borders and paddings of the terminal's frame take at the
    left and the right together. `cellWidth` is the unrounded width of one terminal cell, and the
-   terminal draws Math.round(cols * cellWidth) pixels. */
+   terminal draws Math.round(cols * cellWidth) pixels. `insets` is what the screen's safe areas take
+   from the panes at the left and the right together. */
 type Measures = {
   handle: number;
   rail: number;
   frameSides: number;
   cellWidth: number;
+  insets?: number;
 };
 
 /* Measures as they were read from the page, of which any may be missing. */
@@ -44,6 +46,8 @@ type DividerValues = { now: number; min: number; max: number; text: string };
 /* "desk": the sessions list and both views side by side, each in its pane. "phone": one thing at a
    time. */
 type Arrangement = "desk" | "phone";
+
+type PointerAndPlace = { arrangement: Arrangement; finePointer: boolean };
 
 type View = "overview" | "control";
 
@@ -128,6 +132,7 @@ type PartsInput = {
   low?: boolean;
   squeezed?: boolean;
   messageFocused?: boolean;
+  controlFocused?: boolean;
 };
 
 type ControlParts = {
@@ -142,6 +147,7 @@ type ControlParts = {
 
 type PlaceInput = {
   compact: boolean;
+  pane?: boolean;
   visibleHeight: number;
   scrollY: number;
   view: { top: number; height: number };
@@ -281,7 +287,7 @@ function measure(value: unknown): value is number {
 function hasMeasures<Name extends keyof Measures>(
   measures: ReadMeasures,
   names: Name[],
-): measures is Pick<Measures, Name> {
+): measures is Pick<Measures, Name | "insets"> {
   return (
     !!measures &&
     names.every(function (name) {
@@ -319,13 +325,25 @@ function leastControlWidth(measures: ReadMeasures): number {
   return Math.min(CONTROL_MIN_WIDTH, terminalMinWidth(measures));
 }
 
+/* The width all panes and rails share: the window's without the safe areas at its sides. */
+function widthOfPanes(
+  windowWidth: number,
+  measures: Pick<Measures, "insets">,
+): number {
+  return windowWidth - (measures.insets ?? 0);
+}
+
 /* What the sessions pane and the Control pane share beside the narrowest Overview and the two
    handles. */
 function besideOverview(
   windowWidth: number,
-  measures: Pick<Measures, "handle">,
+  measures: Pick<Measures, "handle" | "insets">,
 ): number {
-  return windowWidth - 2 * measures.handle - OVERVIEW_MIN_WIDTH;
+  return (
+    widthOfPanes(windowWidth, measures) -
+    2 * measures.handle -
+    OVERVIEW_MIN_WIDTH
+  );
 }
 
 /* Whether the window has room for the three panes. It goes by the sessions list's default width, so
@@ -411,7 +429,8 @@ function halves(
     return null;
   var beforeOverview =
     sessions === null ? measures.rail : sessions + measures.handle;
-  var span = windowWidth - beforeOverview - measures.handle;
+  var span =
+    widthOfPanes(windowWidth, measures) - beforeOverview - measures.handle;
   var most =
     windowWidth >= ROOMY_WIDTH ? OVERVIEW_ROOMY_MAX_WIDTH : OVERVIEW_MAX_WIDTH;
   var limits = {
@@ -700,10 +719,22 @@ function keyboardUse(input: {
   return input.sessionFocused ? "session" : "page";
 }
 
-/* Whether the page frame of a phone is in use, that is whether it follows the visible viewport, or is
-   at rest. Only the focus of a field that opens the keyboard (`fieldFocused`) brings it into use. It
-   then stays so until the wait after the focus has left is over (`waitOver`), as the focus may be on
-   its way to the next field and the keyboard still closing. */
+/* Whether the panes stand on a touch screen, whose on-screen keyboard takes from the height of all of
+   them. */
+function touchPanes(input: PointerAndPlace): boolean {
+  return input.arrangement === "desk" && !input.finePointer;
+}
+
+/* Whether the page frame can follow the visible viewport. With a mouse the panes stand in the whole
+   window. */
+function frameFollows(input: PointerAndPlace): boolean {
+  return input.arrangement === "phone" || touchPanes(input);
+}
+
+/* Whether the page frame is in use, that is whether it follows the visible viewport, or is at rest.
+   Only the focus of a field that opens the keyboard (`fieldFocused`) brings it into use. It then
+   stays so until the wait after the focus has left is over (`waitOver`), as the focus may be on its
+   way to the next field and the keyboard still closing. */
 function frameInUse(
   previous: boolean,
   input: { fieldFocused: boolean; waitOver: boolean },
@@ -711,7 +742,7 @@ function frameInUse(
   return input.fieldFocused || (previous && !input.waitOver);
 }
 
-/* Where the page frame of a phone stands in the window. In use it stands on the visible part, which
+/* Where the page frame stands in the window. In use it stands on the visible part, which
    ends above an on-screen keyboard and which the browser may have moved down. A pinch shows a part
    of the page larger, so the frame then keeps the size of the window. At rest it has no place of
    its own (null) and the style sheet gives it the whole window: iOS may go on reporting the visible
@@ -784,7 +815,9 @@ function statusRoom(input: {
    page, which it does in the `phone` arrangement.
    With a fine pointer there is no key row and the message box is one line that grows while
    focused or holding text; without one the Control view has a key row.
-   Side by side the header and the message box are always there, and `view` has no effect. One view
+   Side by side the header, the terminal's frame and the message box are always there, `view` has
+   no effect, and the key row shows only while the focus is in the Control pane
+   (`controlFocused`), and goes with `low` and `squeezed` as in the compact view below. One view
    at a time the Overview has the header and no message box, and the Control view the message box
    and no header. Without a fine pointer that Control view is the compact one, whose parts stay
    while the on-screen keyboard is open, unless it leaves little: with `low` (lowWithKeyboard())
@@ -810,12 +843,15 @@ function controlParts(input: PartsInput): ControlParts {
   var messageGrows: ControlParts["messageGrows"] = input.finePointer
     ? "focus-or-text"
     : "focus";
+  var squeezedOut = input.keyboardOpen && input.squeezed === true;
+  var low = squeezedOut || (input.keyboardOpen && input.low === true);
+  var keyRowFits = !squeezedOut && !(low && input.messageFocused === true);
   if (input.arrangement === "desk") {
     return {
       header: "full",
       bar: false,
       frame: true,
-      keyRow: !input.finePointer,
+      keyRow: !input.finePointer && input.controlFocused === true && keyRowFits,
       messageBox: true,
       messageGrows: messageGrows,
       form: input.terminal ? "over" : "block",
@@ -833,13 +869,11 @@ function controlParts(input: PartsInput): ControlParts {
       form: "over",
     };
   }
-  var squeezedOut = input.keyboardOpen && input.squeezed === true;
-  var low = squeezedOut || (input.keyboardOpen && input.low === true);
   return {
     header: "none",
     bar: !low,
     frame: !(squeezedOut && input.messageFocused),
-    keyRow: !squeezedOut && !(low && input.messageFocused),
+    keyRow: keyRowFits,
     messageBox: !squeezedOut || input.messageFocused === true,
     messageGrows: messageGrows,
     form: "over",
@@ -857,6 +891,8 @@ function controlParts(input: PartsInput): ControlParts {
    browser reports for the viewport does not: with the keyboard open, Safari on iOS moves the
    visible viewport down the page and counts every box from there, so the offset would be counted
    twice. All that stands under the frame there is the inputs.
+   A pane (`pane`) has a box of its own too, and in it the frame's place is the one with the pane
+   scrolled to its top.
    Otherwise it is the frame's place in what holds the Control view, however far that is
    scrolled. */
 function terminalPlace(input: PlaceInput): TerminalPlace {
@@ -869,8 +905,8 @@ function terminalPlace(input: PlaceInput): TerminalPlace {
     };
   }
   return {
-    viewportTop: 0,
-    viewportHeight: input.visibleHeight,
+    viewportTop: input.pane ? input.view.top : 0,
+    viewportHeight: input.pane ? input.view.height : input.visibleHeight,
     frameTop: input.frame.top + input.scrollY,
     below: input.contentBottom - input.frame.bottom + input.bottomGap,
   };
@@ -1099,6 +1135,8 @@ export {
   keyboardOpen,
   nextKeyboard,
   keyboardUse,
+  touchPanes,
+  frameFollows,
   frameInUse,
   framePlace,
   compactPlace,

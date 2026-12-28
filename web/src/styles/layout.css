@@ -42,9 +42,8 @@
     grid-template-columns: var(--sessions-width) var(--handle) minmax(0, 1fr);
     grid-template-rows: minmax(0, 1fr);
     box-sizing: border-box;
-    height: 100dvh;
-    padding: env(safe-area-inset-top, 0px) env(safe-area-inset-right, 0px) 0
-      env(safe-area-inset-left, 0px);
+    height: var(--frame-height, 100dvh);
+    padding: env(safe-area-inset-top, 0px) var(--inset-right) 0 var(--inset-left);
     overflow: hidden;
     background: var(--page);
   }
@@ -273,6 +272,65 @@
     user-select: none;
   }
 
+  @media (pointer: coarse) {
+    /* The frame is what an on-screen keyboard leaves of the window. clip, unlike hidden, also keeps
+       the browser from scrolling the frame to a field that gets the focus. */
+    .wrap[data-arrangement="desk"] {
+      position: fixed;
+      top: var(--frame-top, 0px);
+      right: 0;
+      left: 0;
+      overflow: clip;
+    }
+
+    /* The terminal gives way to the inputs at once when the frame gets lower, before the page has
+       measured it. */
+    .wrap[data-arrangement="desk"] :is(.control-live, .terminal-frame) {
+      flex: 1 1 auto;
+      min-height: 0;
+    }
+
+    /* Keeps the emulator's layers, which go up to 11, below a handle's touch area. */
+    .wrap[data-arrangement="desk"] .terminal-frame {
+      isolation: isolate;
+    }
+
+    .wrap[data-arrangement="desk"] .control-input {
+      flex: none;
+    }
+
+    .wrap.low-panes .start-bar {
+      display: none;
+    }
+
+    /* The touch area of a handle, below the bars of the panes. It lies further to the right than to
+       the left, where the ends of the rows and their controls are. */
+    .wrap[data-arrangement="desk"] :is(.divider, .sessions-handle) {
+      z-index: 3;
+    }
+
+    .wrap[data-arrangement="desk"] :is(.divider, .sessions-handle)::before {
+      content: "";
+      position: absolute;
+      top: var(--bar);
+      bottom: 0;
+      /* From inside the handle's border. */
+      left: calc(-4px - var(--space-3));
+      width: 44px;
+    }
+
+    /* The controls that reach to the edge of their pane stay above it. */
+    .wrap[data-arrangement="desk"] .sessions :is(.start-bar, .grouped-head),
+    .wrap[data-arrangement="desk"] .main-scroll :is(.places, .view-head, .group-head, button.fold) {
+      position: relative;
+      z-index: 4;
+    }
+
+    .wrap[data-arrangement="desk"] .tabs-more {
+      z-index: 4;
+    }
+  }
+
   /* ---------- phone ---------- */
 
   /* The frame is the visible part of the window, above an on-screen keyboard, while a field is typed
@@ -464,6 +522,12 @@
     background: var(--page);
   }
 
+  /* Fixed to the window, it follows the frame by itself. */
+  .wrap[data-arrangement="desk"] .start-panel.over {
+    top: calc(var(--frame-top, 0px) + env(safe-area-inset-top, 0px));
+    bottom: calc(100% - var(--frame-top, 0px) - var(--frame-height, 100%));
+  }
+
   .wrap[data-arrangement="phone"] .start-panel.over {
     position: absolute;
     top: var(--bar-height, 0px);
@@ -590,11 +654,14 @@
       position: sticky;
       bottom: 0;
       z-index: 5;
-      margin-inline: calc(-1 * var(--pad-left)) calc(-1 * var(--pad-right));
       padding: 8px var(--pad-right) calc(8px + var(--safe-below, env(safe-area-inset-bottom, 0px)))
         var(--pad-left);
       background: var(--bg);
       box-shadow: 0 -1px 0 var(--line);
+    }
+
+    .wrap[data-arrangement="phone"] .control-input {
+      margin-inline: calc(-1 * var(--pad-left)) calc(-1 * var(--pad-right));
     }
 
     /* Nothing that sticks to an edge of the pane covers a field that is typed in elsewhere. */

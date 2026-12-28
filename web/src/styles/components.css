@@ -2778,6 +2778,11 @@
     gap: 8px 12px;
   }
 
+  /* The bars of all panes go together where a keyboard leaves little height. */
+  .wrap.low-panes :is(.head, .control-bar) {
+    display: none;
+  }
+
   .control-said {
     flex: 1 1 auto;
     display: flex;
@@ -2939,6 +2944,13 @@
     background: var(--term-bg);
     overflow: hidden;
     touch-action: none;
+  }
+
+  /* As in the compact view: the browser must not scroll it to the emulator's hidden text field. */
+  @media (pointer: coarse) {
+    .wrap[data-arrangement="desk"] .terminal-frame {
+      overflow: clip;
+    }
   }
 
   .wrap[data-view="both"] .terminal-frame:focus-within {
@@ -3594,6 +3606,10 @@
   }
 
   /* As far in as the inputs below it. */
+  .wrap[data-arrangement="desk"] .pending-images.over {
+    padding-inline: var(--space-3);
+  }
+
   .wrap.compact .pending-images.over {
     padding-inline: max(var(--space-1), env(safe-area-inset-left, 0px))
       max(var(--space-1), env(safe-area-inset-right, 0px));

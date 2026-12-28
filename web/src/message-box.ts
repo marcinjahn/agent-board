@@ -27,7 +27,7 @@ import { leastRows } from "./terminal-room.ts";
 /* ---------- its height ---------- */
 
 /* One line, unless LayoutStore.parts lets it grow: while it has the focus or holds text, or with
-   the focus only. In the compact view it grows only as far as the terminal keeps its fewest rows.
+   the focus only. On a touch screen it grows only as far as the terminal keeps its fewest rows.
    While images go into the prompt it keeps its height, as the row of pending images does, unless
    the viewport changes: a changed room resizes the session, and the line then reads its screen
    anew. */
@@ -49,15 +49,15 @@ export function sizeMessageBox(): void {
 function fitMessageText(): void {
   const field = messageField();
   const grows = LayoutStore.parts.value?.messageGrows;
-  const compact = LayoutStore.compact.value;
+  const limited = LayoutStore.terminalGivesWay.value;
   const focused = document.activeElement === field;
   field.style.height = "";
   if (!focused && !(grows === "focus-or-text" && field.value !== "")) return;
   field.style.height = "auto";
   const borders = field.offsetHeight - field.clientHeight;
   const wanted = field.scrollHeight + borders;
-  field.style.height = (compact ? compactMessageHeight(wanted) : wanted) + "px";
-  if (compact && focused) revealCaret(field);
+  field.style.height = (limited ? limitedMessageHeight(wanted) : wanted) + "px";
+  if (limited && focused) revealCaret(field);
 }
 
 /* A browser scrolls a field to its caret at a key typed, but not when the field gets lower or
@@ -83,14 +83,18 @@ function revealCaret(field: HTMLTextAreaElement): void {
   field.after(copy);
   const style = getComputedStyle(copy);
   const bottom = copy.scrollHeight;
-  const top = bottom - parseFloat(style.paddingBottom) - parseFloat(style.lineHeight);
+  const top =
+    bottom - parseFloat(style.paddingBottom) - parseFloat(style.lineHeight);
   copy.remove();
-  field.scrollTop = Math.max(Math.min(field.scrollTop, top), bottom - field.clientHeight);
+  field.scrollTop = Math.max(
+    Math.min(field.scrollTop, top),
+    bottom - field.clientHeight,
+  );
 }
 
 /* Called while the field's height is auto, which is one line: the room and the message box are
    then measured in one state, and with the inputs at their lowest. */
-function compactMessageHeight(wanted: number): number {
+function limitedMessageHeight(wanted: number): number {
   const least = leastRows();
   if (!least) return wanted;
   return PageLayout.messageBoxHeight({
@@ -133,7 +137,9 @@ export function putMessageBack(message: MessageLeft): void {
   messageField().value = message.text;
   ImageStore.pending.value.putBack(message.images);
   showPendingImages();
-  const failed = ImageStore.pending.value.list().find((entry) => entry.state === "failed");
+  const failed = ImageStore.pending.value
+    .list()
+    .find((entry) => entry.state === "failed");
   if (failed) showImageStatus(failed.reason);
   growMessageBox();
 }
@@ -174,7 +180,11 @@ export function sendTextAlone(): void {
 }
 
 /* Sends at once, or through the line behind the images and whatever the line still does. */
-function deliverMessage(open: OpenTerminal, images: PendingImage<File>[], text: string): void {
+function deliverMessage(
+  open: OpenTerminal,
+  images: PendingImage<File>[],
+  text: string,
+): void {
   if (open.line && (images.length || open.line.isBusy())) {
     beginSend();
     open.line.send(images, text);

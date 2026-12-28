@@ -164,7 +164,7 @@ export function applyControlParts(parts: ControlParts): void {
 /* Has everything below the bar follow the room it has, in the next frame. */
 export function rescaleTerminalSoon(): void {
   requestAnimationFrame(() => {
-    if (LayoutStore.compact.value) sizeMessageBox();
+    if (LayoutStore.terminalGivesWay.value) sizeMessageBox();
     else placePendingImages();
     const open = TerminalStore.terminal.value;
     if (open) {

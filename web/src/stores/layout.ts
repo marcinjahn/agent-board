@@ -97,6 +97,14 @@ export const parts = signal<ControlParts | null>(null);
 /* Whether the Control view is the compact one. */
 export const compact = signal(false);
 
+/* Whether the Control view keeps its inputs in sight and cuts the terminal to what they leave of
+   it. */
+export const terminalGivesWay = signal(false);
+
+/* Whether the Control pane of a touch screen has the focus, taken up once the visible viewport is at
+   rest, see readViewport(). */
+export const controlFocused = signal(false);
+
 /* Whether the session's menu is open. */
 export const menuOpen = signal(false);
 
@@ -124,10 +132,11 @@ export const keyboard = signal<Keyboard | null>(null);
 /* What the keyboard is open for, null while it is closed. */
 export const keyboardUse = signal<KeyboardUse | null>(null);
 
-/* The window's width, and the height, the offset from the top and the scale of the visible
-   viewport. */
+/* The window's width and what the safe areas at its sides take of it, and the height, the offset from
+   the top and the scale of the visible viewport. */
 export type ViewportMeasures = {
   width: number;
+  insets: number;
   height: number;
   top: number;
   scale: number;

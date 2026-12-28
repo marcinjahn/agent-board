@@ -2,6 +2,7 @@
    by which the style sheets lay it out, and the measures they take from the script. */
 
 import { cssValue } from "./css-values.ts";
+import * as PageLayout from "./rules/page-layout.ts";
 import type {
   Arrangement,
   KeyboardUse,
@@ -17,6 +18,7 @@ export const FRAME_ATTRIBUTES = [
   "data-keyboard",
   "compact",
   "squeezed",
+  "low-panes",
   "short-upright",
   "dragging-handle",
   "--sessions-width",
@@ -64,11 +66,17 @@ export function writeKeyboardUse(use: KeyboardUse | null): void {
   else wrap().removeAttribute("data-keyboard");
 }
 
-/* Puts on the page what the layout store says of the compact view and of the room it has. */
+/* Puts on the page what the layout store says of the compact view, and of the room that it or the
+   panes of a touch screen have. */
 export function writeCompactView(): void {
   const compact = LayoutStore.compact.value;
+  const panes = PageLayout.touchPanes({
+    arrangement: LayoutStore.arrangement.value,
+    finePointer: LayoutStore.fine.value,
+  });
   wrap().classList.toggle("compact", compact);
   wrap().classList.toggle("squeezed", compact && LayoutStore.squeezed.value);
+  wrap().classList.toggle("low-panes", panes && LayoutStore.low.value);
   wrap().classList.toggle("short-upright", LayoutStore.shortUpright.value);
 }
 

@@ -1,6 +1,10 @@
 import assert from "node:assert";
 import { test } from "vitest";
 
+import {
+  SIDE_BY_SIDE_COLUMNS,
+  terminalPlace,
+} from "../../src/rules/page-layout.ts";
 import * as TerminalSize from "../../src/rules/terminal-size.ts";
 import type {
   Extent,
@@ -453,6 +457,38 @@ test("room keeps the last row of the terminal above the key row as the keyboard 
   );
   assert.strictEqual(rowsWith(548, 120, 164), closed);
   assert.strictEqual(rowsWith(288, 120, 164), open);
+});
+
+test("the size in a pane goes by the pane's own box: a lower pane costs rows and no columns, and neither the window nor the pane's scrolling counts", function () {
+  const sizeIn = (paneHeight: number, visibleHeight: number, scrolled = 0) => {
+    const view = { top: 24, height: paneHeight };
+    const inputsHeight = 60;
+    const contentBottom = view.top + view.height - 7 - scrolled;
+    const place = terminalPlace({
+      compact: false,
+      pane: true,
+      visibleHeight,
+      scrollY: scrolled,
+      view,
+      frame: { top: 72 - scrolled, bottom: contentBottom - inputsHeight },
+      inputsHeight,
+      contentBottom,
+      bottomGap: 8,
+    });
+    const extent = room({
+      width: 500,
+      ...place,
+      frameBorders: 2,
+      framePadding: 4,
+    });
+    return fit(extent, { width: 7.8, height: 18 }, SIDE_BY_SIDE_COLUMNS)!;
+  };
+  const whole = sizeIn(796, 820);
+  const lower = sizeIn(376, 400);
+  assert.strictEqual(lower.cols, whole.cols);
+  assert.ok(lower.rows < whole.rows, `${lower.rows} of ${whole.rows} rows`);
+  assert.deepStrictEqual(sizeIn(796, 2000), whole);
+  assert.deepStrictEqual(sizeIn(796, 820, 30), whole);
 });
 
 test("room is null for a measure that is not finite, not positive where it must be, negative or missing", function () {
