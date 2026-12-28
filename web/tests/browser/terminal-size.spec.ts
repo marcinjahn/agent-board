@@ -164,14 +164,10 @@ const PAIRS = [
       hasTouch: true,
       isMobile: true,
     },
-    everyCrossing: true,
   },
-  /* The size code takes no path for a tablet that the phone or the desk does not take, so one
-     crossing is enough to see the two of them agree. */
   {
     pair: "a tablet and a desk",
     small: { viewport: { width: 820, height: 1180 }, hasTouch: true },
-    everyCrossing: false,
   },
 ];
 
@@ -263,7 +259,7 @@ async function expectTapsToAgree(
   await expectOwner(session, other);
 }
 
-for (const { pair, small, everyCrossing } of PAIRS) {
+for (const { pair, small } of PAIRS) {
   test.describe(`${pair} on one session`, () => {
     /* The windows are set here, so one project is enough. */
     test.skip(({ isMobile }) => isMobile, "runs in the desk project only");
@@ -278,6 +274,18 @@ for (const { pair, small, everyCrossing } of PAIRS) {
       touch = await session.open(await openPage(small), sid);
       desk = await session.open(await openPage(DESK), sid);
       await expectOwner(session, desk);
+    });
+
+    test("agree on the size when the windows of both change at the same moment", async () => {
+      const { rows } = session.size;
+      await crossing(session, [touch, desk], async () => {
+        await resizeWindow(touch.page, -200);
+        await resizeWindow(desk.page, -200);
+      });
+
+      await expectOwner(session, desk);
+      expect(session.size.rows).toBeLessThan(rows);
+      await expectTapsToAgree(session, desk, touch);
     });
 
     test("agree on the size when one is typed in while the other is resized", async () => {
@@ -303,20 +311,6 @@ for (const { pair, small, everyCrossing } of PAIRS) {
       });
       await expectOwner(session, desk);
       expect([touch.typed(), desk.typed()]).toEqual(["xz", "y"]);
-      await expectTapsToAgree(session, desk, touch);
-    });
-
-    if (!everyCrossing) return;
-
-    test("agree on the size when the windows of both change at the same moment", async () => {
-      const { rows } = session.size;
-      await crossing(session, [touch, desk], async () => {
-        await resizeWindow(touch.page, -200);
-        await resizeWindow(desk.page, -200);
-      });
-
-      await expectOwner(session, desk);
-      expect(session.size.rows).toBeLessThan(rows);
       await expectTapsToAgree(session, desk, touch);
     });
 
