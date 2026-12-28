@@ -31,7 +31,7 @@ async function loaded({ taken = [] as string[] } = {}) {
     closePhonePanel: doing("phone panel closed"),
   }));
   vi.doMock("../../src/page.tsx", () => ({
-    leaveSessionMenu: doing("menu closed"),
+    closeSessionMenu: doing("menu closed"),
     closeSettings: doing("settings closed"),
     closeSessionsPage: doing("sessions page closed"),
     closeStartForm: doing("form closed"),
@@ -128,11 +128,14 @@ test("leaving the settings without a key closes the phone panel first, then the 
   assert.deepStrictEqual(log, ["phone panel closed", "settings closed"]);
 });
 
-test("every key but Escape is left to the settings while they are open", async () => {
+test("every key but Escape is left to the settings and to the session's menu while they are open", async () => {
   const { press, Layout } = await loaded({ taken: ["j", "k", " ", "Enter"] });
-  Layout.settingsOpen.value = true;
-  for (const key of ["j", "k", "h", "l", " ", "Enter", "/"])
-    assert.deepStrictEqual(press(key), []);
+  for (const open of [Layout.settingsOpen, Layout.menuOpen]) {
+    open.value = true;
+    for (const key of ["j", "k", "h", "l", " ", "Enter", "/"])
+      assert.deepStrictEqual(press(key), []);
+    open.value = false;
+  }
 });
 
 test("no single key acts under the sessions page, in the Control view, in the form, with a modifier or before the board", async () => {
@@ -140,7 +143,7 @@ test("no single key acts under the sessions page, in the Control view, in the fo
   Layout.pageOpen.value = true;
   assert.deepStrictEqual(press("l"), []);
   Layout.pageOpen.value = false;
-  for (const inside of ["#control", "#control-bar", "form"])
+  for (const inside of ["#control", "form"])
     assert.deepStrictEqual(press("l", { inside }), []);
   for (const modifier of ["ctrlKey", "metaKey", "altKey"])
     assert.deepStrictEqual(press("l", { [modifier]: true }), []);

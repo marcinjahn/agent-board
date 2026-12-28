@@ -1,5 +1,5 @@
 /* The header above the views: which session is on screen, how it is doing and, where the page has no
-   bar, the switch between its views. */
+   bar, the switch between its views and the session's menu. */
 
 import type { ComponentChildren } from "preact";
 
@@ -20,16 +20,22 @@ import type { ViewSwitch } from "./view-buttons.tsx";
 
 type Titled = { title: string; labels: string[] };
 
+/* Of a header that has no line for the state. */
+type EndingFact = { ending: boolean };
+
 type SessionFacts = {
   state: ShownState;
   updatedAt: string;
 };
 
+/* The session's menu with its button, which stands at the end of a row of the header. */
+type WithMenu = { menu: ComponentChildren };
+
 export type HeaderContent =
   | { form: "unreadable"; why: string; ended: boolean }
   /* A starting session has reported nothing yet, so its header is its name. */
-  | ({ form: "name" } & Titled)
-  | ({ form: "line"; views: ViewSwitch | null } & Titled)
+  | ({ form: "name" } & Titled & EndingFact)
+  | ({ form: "line"; views: ViewSwitch | null } & Titled & EndingFact)
   | ({ form: "full"; views: ViewSwitch | null } & Titled & SessionFacts);
 
 export type HeaderSnapshot = {
@@ -47,7 +53,8 @@ export function readHeader(
   const form = LayoutStore.parts.value?.header ?? "none";
   return {
     inLine: form === "line",
-    content: session && form !== "none" ? readContent(session, shown, form) : null,
+    content:
+      session && form !== "none" ? readContent(session, shown, form) : null,
   };
 }
 
@@ -57,18 +64,23 @@ function readContent(
   form: "full" | "line",
 ): HeaderContent {
   if (session.unreadable)
-    return { form: "unreadable", why: session.unreadable, ended: isEnded(session) };
+    return {
+      form: "unreadable",
+      why: session.unreadable,
+      ended: isEnded(session),
+    };
   const titled = {
     title: displayedTitle(session),
     labels: Views.labels(session, Views.registered()),
   };
-  if (session.starting) return { form: "name", ...titled };
   const state = sessionShown(session);
+  const ending = state.state === "ending";
+  if (session.starting) return { form: "name", ending, ...titled };
   const views =
     shown.switcher && !barStands()
       ? { sid: session.id, current: SelectionStore.view.value, waiting: state }
       : null;
-  if (form === "line") return { form, views, ...titled };
+  if (form === "line") return { form, views, ending, ...titled };
   return {
     form,
     views,
@@ -78,26 +90,61 @@ function readContent(
   };
 }
 
-export function SessionHeader({ header }: { header: HeaderSnapshot | null }) {
+export function SessionHeader({
+  header,
+  menu,
+}: { header: HeaderSnapshot | null } & WithMenu) {
   const content = header && header.content;
   return (
-    <header class={header?.inLine ? "head line" : "head"} id="session" hidden={!!header && !content}>
-      {content && <Content content={content} />}
+    <header
+      class={header?.inLine ? "head line" : "head"}
+      id="session"
+      hidden={!!header && !content}
+    >
+      {content && <Content content={content} menu={menu} />}
     </header>
   );
 }
 
-function Content({ content }: { content: HeaderContent }) {
-  if (content.form === "unreadable") return <Unreadable {...content} />;
-  if (content.form === "name") return <Title {...content} />;
+function Content({ content, menu }: { content: HeaderContent } & WithMenu) {
+  if (content.form === "unreadable")
+    return <Unreadable {...content} menu={menu} />;
+  if (content.form === "name")
+    return (
+      <HeadTop menu={menu}>
+        <div class="session-top">
+          <Title {...content} />
+          <EndingLabel ending={content.ending} />
+        </div>
+      </HeadTop>
+    );
   if (content.form === "line")
     return (
       <>
         <Title {...content} />
+        <EndingLabel ending={content.ending} />
         <Switch views={content.views} />
+        {menu}
       </>
     );
-  return <Full {...content} />;
+  return <Full {...content} menu={menu} />;
+}
+
+/* The row that names the session, with the menu at its end. */
+function HeadTop({
+  menu,
+  children,
+}: { children: ComponentChildren } & WithMenu) {
+  return (
+    <div class="head-top">
+      {children}
+      {menu}
+    </div>
+  );
+}
+
+function EndingLabel({ ending }: EndingFact) {
+  return ending ? <span class="end-status">Ending…</span> : null;
 }
 
 function Title({ title, labels }: Titled) {
@@ -123,9 +170,18 @@ function Switch({ views }: { views: ViewSwitch | null }) {
   );
 }
 
-function Full({ views, title, labels, state, updatedAt }: Titled & SessionFacts & {
-  views: ViewSwitch | null;
-}) {
+function Full({
+  views,
+  title,
+  labels,
+  state,
+  updatedAt,
+  menu,
+}: Titled &
+  SessionFacts &
+  WithMenu & {
+    views: ViewSwitch | null;
+  }) {
   const since = ago(state.since);
   const waiting = state.state === "waiting";
   const { lead, toRead } = countWords(state);
@@ -133,11 +189,18 @@ function Full({ views, title, labels, state, updatedAt }: Titled & SessionFacts 
   const placedByWidth = waiting ? "" : toRead;
   return (
     <>
-      <Switch views={views} />
-      <div class="session-top">
-        <Title title={title} labels={labels} />
-        <UpdatedLabel at={updatedAt} stale={state.state === "quiet"} />
-      </div>
+      {views && (
+        <div class="view-row">
+          <Switch views={views} />
+          {menu}
+        </div>
+      )}
+      <HeadTop menu={!views && menu}>
+        <div class="session-top">
+          <Title title={title} labels={labels} />
+          <UpdatedLabel at={updatedAt} stale={state.state === "quiet"} />
+        </div>
+      </HeadTop>
       <StateLine>
         {waiting ? (
           <NeedsBand counted={state}>
@@ -163,14 +226,18 @@ function Full({ views, title, labels, state, updatedAt }: Titled & SessionFacts 
               </span>
             )}
             {placedByWidth && (
-              <span class="read-by-time">{since ? toReadAfter(toRead) : toRead}</span>
+              <span class="read-by-time">
+                {since ? toReadAfter(toRead) : toRead}
+              </span>
             )}
           </span>
         )}
         {!waiting && state.count > 0 && (
           <NeedsBand counted={state}>
             {lead}
-            {placedByWidth && <span class="read-in-band">{toReadAfter(toRead)}</span>}
+            {placedByWidth && (
+              <span class="read-in-band">{toReadAfter(toRead)}</span>
+            )}
           </NeedsBand>
         )}
       </StateLine>
@@ -200,22 +267,33 @@ function StateLine({ children }: { children: ComponentChildren }) {
 function UpdatedLabel({ at, stale }: { at: string; stale: boolean }) {
   const text = ago(at);
   return (
-    <span class={stale ? "ago stale" : "ago"} data-stale={stale ? "" : undefined} data-ts={at}>
+    <span
+      class={stale ? "ago stale" : "ago"}
+      data-stale={stale ? "" : undefined}
+      data-ts={at}
+    >
       {text && "Updated " + text + (stale ? ", may be out of date" : "")}
     </span>
   );
 }
 
-function Unreadable({ why, ended }: { why: string; ended: boolean }) {
+function Unreadable({
+  why,
+  ended,
+  menu,
+}: { why: string; ended: boolean } & WithMenu) {
   return (
     <>
-      <StateLine>
-        <SignBeside tone="bad" />
-        <span class="state-label">This board could not be read</span>
-      </StateLine>
+      <HeadTop menu={menu}>
+        <StateLine>
+          <SignBeside tone="bad" />
+          <span class="state-label">This board could not be read</span>
+        </StateLine>
+      </HeadTop>
       <p class="goal">{"Why: " + why}</p>
       <p class="goal">
-        The other sessions are not affected. The board server's log has the details.
+        The other sessions are not affected. The board server's log has the
+        details.
       </p>
       <StateLine>
         {ended ? (

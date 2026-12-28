@@ -4,10 +4,10 @@ import { showFragment } from "./address.ts";
 import { refresh } from "./board-reading.ts";
 import { confirmEnd } from "./end-session.ts";
 import {
+  closeSessionMenu,
   closeSessionsPage,
   closeStartForm,
   hideStartForm,
-  showSessionMenu,
 } from "./page.tsx";
 import { redraw } from "./redraw.ts";
 import type { View } from "./rules/page-layout.ts";
@@ -32,7 +32,7 @@ export function openSession(sid: string, view?: View): void {
   showFragment(sid, shown);
   selectSession(sid, shown);
   /* Another session or view leaves the session menu and a pending confirmation behind. */
-  showSessionMenu(false);
+  closeSessionMenu();
   confirmEnd(null);
   redraw();
   closeSessionsPage();

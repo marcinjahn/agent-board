@@ -100,7 +100,7 @@ export const compact = signal(false);
 /* Whether the sessions page is open. */
 export const pageOpen = signal(false);
 
-/* Whether the bar's session menu is open. */
+/* Whether the session's menu is open. */
 export const menuOpen = signal(false);
 
 /* Whether the board's settings are open over the page. */

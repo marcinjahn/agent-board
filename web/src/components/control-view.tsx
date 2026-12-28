@@ -10,6 +10,7 @@ import { ImageStatus } from "./image-status.tsx";
 import type { StatusSnapshot } from "./image-status.tsx";
 import { KeyRow } from "./key-row.tsx";
 import { ImageField, MessageBox } from "./message-box.tsx";
+import { EndNote } from "./note.tsx";
 import { PendingImages } from "./pending-images.tsx";
 import type { PendingRowPlace } from "./pending-images.tsx";
 import { TerminalFrame } from "./terminal-frame.tsx";
@@ -20,6 +21,8 @@ export type ControlSnapshot = ControlBarProps & {
   hint: string;
   /** The bar and all below it. */
   live: boolean;
+  /** The session is ending, so nothing more is sent to it. */
+  ending: boolean;
   messageBox: boolean;
   keyRow: boolean;
   messageDrop: boolean;
@@ -47,7 +50,11 @@ const input = createRef<HTMLDivElement>();
 
 /* What the terminal's room is measured from: the view, all of it but the hint, and what stands
    under the terminal. */
-export function controlBox(): { view: HTMLElement; live: HTMLElement; input: HTMLElement } {
+export function controlBox(): {
+  view: HTMLElement;
+  live: HTMLElement;
+  input: HTMLElement;
+} {
   if (!view.current || !live.current || !input.current)
     throw new Error("the Control view is not on the page");
   return { view: view.current, live: live.current, input: input.current };
@@ -58,9 +65,14 @@ function countAsUse(event: Event): void {
   if (event.isTrusted) TerminalStore.terminal.value?.size.used();
 }
 
-export function ControlView(control: ControlSnapshot) {
-  const { inputs } = control;
-  const ending = control.end?.stage === "ending";
+export function ControlView({
+  endReason,
+  ...control
+}: ControlSnapshot & {
+  /** Why the session was not ended, where the view covers the page's notes, or "". */
+  endReason: string;
+}) {
+  const { inputs, ending } = control;
   const sends = inputs.connected && !ending;
   return (
     <section
@@ -70,6 +82,7 @@ export function ControlView(control: ControlSnapshot) {
       hidden={!control.shown}
       ref={view}
     >
+      {endReason && <EndNote reason={endReason} />}
       <p class="goal" id="control-hint" role="status" hidden={!control.hint}>
         {control.hint}
       </p>
@@ -84,7 +97,6 @@ export function ControlView(control: ControlSnapshot) {
         <ControlBar
           state={control.state}
           keys={control.keys}
-          end={control.end}
           beside={control.beside}
         />
         <TerminalFrame />

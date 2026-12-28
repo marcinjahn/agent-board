@@ -12,8 +12,6 @@ import {
   isInStartForm,
   measureBar,
   revealNewCurrentTab,
-  showSessionMenu,
-  standControlBar,
 } from "./page.tsx";
 import * as PageLayout from "./rules/page-layout.ts";
 import * as LayoutStore from "./stores/layout.ts";
@@ -223,11 +221,7 @@ function updateKeyboard({ width, height }: LayoutStore.ViewportMeasures): void {
     !(low && inMessage !== hadMessageFocus)
   )
     return;
-  drawTogether(() => {
-    showSessionMenu(false);
-    applyControlParts(drawParts());
-  });
-  standControlBar();
+  drawTogether(() => applyControlParts(drawParts()));
   measureBar();
   revealNewCurrentTab();
   rescaleTerminalSoon();

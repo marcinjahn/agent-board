@@ -364,8 +364,44 @@
     white-space: nowrap;
   }
 
-  .head.line .views {
+  .head.line :is(.views, .end-status) {
     flex: none;
+  }
+
+  /* The open menu lies over what follows the header, also over the terminal, whose layers go up to
+     11. */
+  .head:has(.session-menu-panel) {
+    position: relative;
+    z-index: 12;
+  }
+
+  .head-top {
+    display: flex;
+    align-items: flex-start;
+    gap: var(--space-3);
+  }
+
+  .head-top > :first-child {
+    flex: 1 1 auto;
+    min-width: 0;
+  }
+
+  .head.line .head-top {
+    flex: 1 1 auto;
+    align-items: center;
+    min-width: 0;
+  }
+
+  .head.line .session-top {
+    display: flex;
+    flex-wrap: nowrap;
+  }
+
+  .view-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-3);
   }
 
   .session-top {
@@ -2514,20 +2550,42 @@
     color: var(--ink-2);
   }
 
+  .session-menu {
+    position: relative;
+    flex: none;
+  }
+
+  /* Under its button. */
+  .session-menu-panel {
+    position: absolute;
+    top: 100%;
+    right: 0;
+    z-index: 1;
+    box-sizing: border-box;
+    width: 280px;
+    padding: var(--space-3);
+    border-radius: var(--radius);
+    background: var(--bg);
+    box-shadow: var(--shadow-2);
+  }
+
+  .menu-state {
+    color: var(--ink-2);
+    font-size: var(--text-small);
+  }
+
   .control-actions {
     display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    justify-content: flex-end;
+    flex-direction: column;
     gap: 8px;
-    max-width: 100%;
-    margin-inline-start: auto;
   }
 
   .control-actions .btn {
-    flex: 0 1 auto;
-    max-width: 100%;
     overflow-wrap: anywhere;
+  }
+
+  .sheet .control-actions .btn {
+    min-height: 44px;
   }
 
   /* Stands where the Control view's bar has its last control. */
@@ -3012,8 +3070,8 @@
     padding-block: 4px;
   }
 
-  /* The bar above the page: the title that opens the sessions, the view switch and the session
-     menu, each as high as the bar. Everything scrolls away at its lower edge, so it ends in a
+  /* The bar above the page: the title that opens the sessions, the view switch and the button of
+     the session's menu, each as high as the bar. Everything scrolls away at its lower edge, so it ends in a
      line and casts no shadow on what is read below it. */
   .phone-bar {
     display: flex;
@@ -3139,36 +3197,9 @@
     background: var(--bg-selected);
   }
 
-  /* The session menu: the Control bar as a panel below the bar's last button. */
-  .phone-bar > .control-bar {
-    position: absolute;
-    top: 100%;
-    right: 0;
-    flex-direction: column;
-    align-items: stretch;
-    box-sizing: border-box;
-    width: 240px;
-    max-width: 100%;
-    padding: var(--space-3);
-    border-bottom-left-radius: var(--radius);
-    border-bottom-right-radius: var(--radius);
-    background: var(--bg);
-    box-shadow: var(--shadow-2);
-  }
-
-  .phone-bar > .control-bar:not(.open),
-  .phone-bar .control-said:has(> .control-state:empty) {
+  /* The bar's state line and the session's menu say what it would. */
+  .wrap[data-arrangement="phone"] .control-bar {
     display: none;
-  }
-
-  .phone-bar .control-actions {
-    flex-direction: column;
-    align-items: stretch;
-    margin-inline-start: 0;
-  }
-
-  .phone-bar .control-actions .btn {
-    min-height: 44px;
   }
 
   /* What scrolls begins below the bar, so none of these keeps clear of the bar itself. */

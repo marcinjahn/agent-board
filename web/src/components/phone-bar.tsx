@@ -1,14 +1,13 @@
 /* The bar that heads the page of a phone: the title that opens the sessions page, the view switch
-   and the button of the session menu. The menu itself is `#control-bar`, which `control-bar.ts`
-   puts behind them. */
+   and the button of the session's menu. */
 
 import { createRef } from "preact";
+import type { ComponentChildren } from "preact";
 
 import * as Marks from "../marks.ts";
 import { barStands } from "../frame.ts";
 import type { ShownState } from "../rules/session-state.ts";
 import {
-  controlLive,
   currentSession,
   displayedTitle,
   otherSessionsWaiting,
@@ -38,7 +37,6 @@ export type BarTitle = {
 export type BarSnapshot = {
   /** Null where the bar has no view switch. */
   views: ViewSwitch | null;
-  menuUsable: boolean;
   /** Null while the bar does not head the page. */
   title: BarTitle | null;
 };
@@ -57,8 +55,6 @@ export function readBar(): BarSnapshot {
             waiting: sessionShown(session),
           }
         : null,
-    /* The menu of a session that is not live holds nothing. */
-    menuUsable: controlLive(),
     title: readBarTitle(),
   };
 }
@@ -68,7 +64,9 @@ export function readBarTitle(): BarTitle | null {
   const session =
     BoardStore.phase.value === "ready" ? currentSession() : undefined;
   const shown = session && !session.unreadable ? sessionShown(session) : null;
-  const note = session ? terminalNote(session) : "";
+  /* That the session is ending is said over what its terminal says meanwhile. */
+  const note =
+    session && shown?.state !== "ending" ? terminalNote(session) : "";
   return {
     name: session ? displayedTitle(session) : "Sessions",
     label: note || (shown?.label ?? ""),
@@ -99,26 +97,22 @@ function terminalNote(session: ListedSession): string {
 
 const bar = createRef<HTMLDivElement>();
 const titleButton = createRef<HTMLButtonElement>();
-const menuButton = createRef<HTMLButtonElement>();
 
 export function PhoneBar({
   hidden,
   views,
-  menuUsable,
   title,
   pageOpen,
-  menuOpen,
+  menuButton,
   onTitle,
   onWheel,
-  onMenuButton,
 }: BarSnapshot & {
   hidden: boolean;
   /** The sessions page is open. */
   pageOpen: boolean;
-  menuOpen: boolean;
+  menuButton: ComponentChildren;
   onTitle: () => void;
   onWheel: (event: WheelEvent) => void;
-  onMenuButton: () => void;
 }) {
   return (
     <div
@@ -145,19 +139,7 @@ export function PhoneBar({
       <div class="views" id="bar-views" role="group" aria-label="View">
         {views && <ViewButtons {...views} />}
       </div>
-      <button
-        ref={menuButton}
-        type="button"
-        class="btn quiet"
-        id="control-menu"
-        aria-label="Session menu"
-        aria-expanded={menuOpen ? "true" : "false"}
-        aria-controls="control-bar"
-        disabled={!menuUsable}
-        onClick={onMenuButton}
-      >
-        <Icon name="more" />
-      </button>
+      {menuButton}
     </div>
   );
 }
@@ -231,12 +213,4 @@ export function barHasFocus(): boolean {
 
 export function focusBarTitle(options?: FocusOptions): void {
   titleButton.current?.focus(options);
-}
-
-export function focusMenuButton(): void {
-  menuButton.current?.focus();
-}
-
-export function isInMenuButton(target: Node): boolean {
-  return !!menuButton.current?.contains(target);
 }

@@ -12,12 +12,18 @@ import { BoardWarnings } from "./board-warnings.tsx";
 import { ControlView } from "./control-view.tsx";
 import type { ControlSnapshot } from "./control-view.tsx";
 import { Handle } from "./handle.tsx";
-import { Note } from "./note.tsx";
+import { EndNote, Note } from "./note.tsx";
 import { Overview } from "./overview.tsx";
 import type { OverviewSnapshot } from "./overview.tsx";
 import { PhoneBar } from "./phone-bar.tsx";
 import type { BarSnapshot } from "./phone-bar.tsx";
 import type { RowValues } from "./row-values.ts";
+import {
+  SessionMenu,
+  SessionMenuButton,
+  SessionMenuSheet,
+} from "./session-menu.tsx";
+import type { MenuSnapshot } from "./session-menu.tsx";
 import { SessionsList } from "./sessions-list.tsx";
 import type { MoreBelow, SessionsSnapshot } from "./sessions-list.tsx";
 import { SettingsButton } from "./settings-button.tsx";
@@ -26,6 +32,8 @@ import { StartButton } from "./start-button.tsx";
 import { StartForm } from "./start-form.tsx";
 import { TerminalRail } from "./terminal-rail.tsx";
 import type { RailSnapshot } from "./terminal-rail.tsx";
+
+const SETTINGS_WIDTH = 480;
 
 /* What one redraw shows, read from the stores once for all parts. */
 export type PageSnapshot = {
@@ -50,7 +58,10 @@ export type PageProps = {
   control: ControlSnapshot;
   bar: BarSnapshot;
   barShown: boolean;
-  menuOpen: boolean;
+  /** Null without a session on screen. */
+  menu: MenuSnapshot | null;
+  /** The Control view covers the workspace and all its notes. */
+  compact: boolean;
   settingsOpen: boolean;
   startFormShown: boolean;
   timeLabels: number;
@@ -62,7 +73,8 @@ export type PageProps = {
   onListResize: () => void;
   onBarTitle: () => void;
   onBarWheel: (event: WheelEvent) => void;
-  onMenuButton: () => void;
+  onToggleMenu: () => void;
+  onCloseMenu: () => void;
   onSettingsEscape: () => void;
   onCloseSettings: () => void;
   onOpenSettings: (opener: HTMLElement) => void;
@@ -73,16 +85,25 @@ export type PageProps = {
 };
 
 export function Page(props: PageProps) {
+  const { menu } = props;
+  const onPhone = props.snapshot?.arrangement === "phone";
   return (
     <>
       <PhoneBar
         {...props.bar}
         hidden={!props.barShown}
         pageOpen={!!props.snapshot?.pageOpen}
-        menuOpen={props.menuOpen}
+        menuButton={
+          onPhone &&
+          menu && (
+            <SessionMenuButton
+              usable={menu.usable}
+              onToggle={props.onToggleMenu}
+            />
+          )
+        }
         onTitle={props.onBarTitle}
         onWheel={props.onBarWheel}
-        onMenuButton={props.onMenuButton}
       />
       <div ref={pane} class="page-pane" id="page-pane">
         <SessionsColumn {...props} />
@@ -99,13 +120,20 @@ export function Page(props: PageProps) {
         id="settings"
         label="Settings"
         fillsNarrow
+        width={SETTINGS_WIDTH}
         open={props.settingsOpen}
         onEscape={props.onSettingsEscape}
         onClose={props.onCloseSettings}
-        onClosed={props.onCloseSettings}
       >
         <BoardSettings shortcuts={usableShortcuts(props)} />
       </Sheet>
+      {onPhone && (
+        <SessionMenuSheet
+          menu={menu}
+          terminalState={props.control.state.text}
+          onClose={props.onCloseMenu}
+        />
+      )}
     </>
   );
 }
@@ -193,19 +221,36 @@ function Workspace({
   rowValues,
   timeLabels,
   control,
+  menu,
+  compact,
   note,
   handleValues,
+  onToggleMenu,
+  onCloseMenu,
   onOpenTerminal,
   onCloseStartForm,
   onStart,
 }: PageProps) {
+  const inHeader = snapshot && snapshot.arrangement !== "phone";
+  const endReason = menu?.end?.reason ?? "";
   return (
     <div class="workspace" inert={!!snapshot?.pageOpen}>
       <div ref={scroller} class="main-scroll" id="main-scroll">
         <StartForm onClose={onCloseStartForm} onSubmit={onStart} />
         <Note text={note} />
+        {!compact && <EndNote reason={endReason} />}
         <Overview
           overview={overview}
+          menu={
+            inHeader &&
+            menu && (
+              <SessionMenu
+                menu={menu}
+                onToggle={onToggleMenu}
+                onClose={onCloseMenu}
+              />
+            )
+          }
           rowValues={rowValues}
           timeLabels={timeLabels}
         />
@@ -217,7 +262,7 @@ function Workspace({
         controls="app"
         values={handleValues.divider}
       />
-      <ControlView {...control} />
+      <ControlView {...control} endReason={compact ? endReason : ""} />
       <TerminalRail state={snapshot && snapshot.rail} onOpen={onOpenTerminal} />
     </div>
   );

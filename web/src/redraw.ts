@@ -33,7 +33,6 @@ import {
   measureBar,
   sessionListHasFocus,
   settleSessionList,
-  standControlBar,
 } from "./page.tsx";
 import { keepPlace, noteRedraw, settleAfter } from "./place.ts";
 import type { Keep } from "./place.ts";
@@ -96,11 +95,10 @@ function drawAll(): void {
     const layoutChanged = drawSideBySide(shown.overview && shown.control);
     drawControlOf(controlled);
     showImageButton(controlled);
-    const settleEndControl = drawEndControl(controlled);
+    const settleEndControl = drawEndControl();
     drawBar();
     return { layoutChanged, settleEndControl };
   });
-  standControlBar();
   const resized = fitColumns();
   if (DrawingStore.lists.value) {
     markCursor();

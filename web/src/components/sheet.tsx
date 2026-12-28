@@ -1,5 +1,5 @@
 /* A panel that opens over the page and holds the keyboard and the focus until it is closed. It knows
-   nothing of what it shows. */
+   nothing of what it shows. In a wide window it stands in the middle. */
 
 import type { ComponentChildren } from "preact";
 import { useLayoutEffect, useRef } from "preact/hooks";
@@ -8,14 +8,15 @@ type SheetProps = {
   id: string;
   label: string;
   open: boolean;
-  /** Takes the whole screen of a window as small as a phone's. */
-  fillsNarrow: boolean;
-  /** The browser asks to close the sheet, as it does for Escape. */
-  onEscape: () => void;
-  /** The user presses "Close" or the page beside the sheet. */
+  /** In a window as narrow as a phone's it takes the whole screen; without this it rises there from
+      the lower edge, as high as what it holds. */
+  fillsNarrow?: boolean;
+  /** In a wide window, in CSS pixels. */
+  width: number;
+  /** Whatever closes the sheet: "Close", a press beside it, Escape or the browser itself. */
   onClose: () => void;
-  /** The sheet is closed, by the page or by the browser itself. */
-  onClosed: () => void;
+  /** Escape goes one step back within what the sheet shows, or closes it. */
+  onEscape?: () => void;
   children?: ComponentChildren;
 };
 
@@ -23,10 +24,10 @@ export function Sheet({
   id,
   label,
   open,
-  fillsNarrow,
-  onEscape,
+  fillsNarrow = false,
+  width,
   onClose,
-  onClosed,
+  onEscape = onClose,
   children,
 }: SheetProps) {
   const dialog = useRef<HTMLDialogElement>(null);
@@ -46,12 +47,16 @@ export function Sheet({
       ref={dialog}
       id={id}
       class={fillsNarrow ? "sheet fills-narrow" : "sheet"}
+      style={{ "--sheet-width": `${width}px` }}
       aria-labelledby={title}
       onCancel={(event) => {
         event.preventDefault();
         onEscape();
       }}
-      onClose={onClosed}
+      /* It also follows a close by the page, which knows of that one. */
+      onClose={() => {
+        if (open) onClose();
+      }}
       onPointerDown={(event) => {
         pressedBeside.current = isBeside(event);
         /* A touch is captured by what it began on, which would hide where it ends. */

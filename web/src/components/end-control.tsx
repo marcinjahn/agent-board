@@ -11,8 +11,10 @@ export function endControlHasFocus(): boolean {
   return !!actions.current?.contains(document.activeElement);
 }
 
+/* While the session is ending there is no button, and the control itself gets the focus. */
 export function focusEndControl(): void {
-  actions.current?.querySelector("button")?.focus({ preventScroll: true });
+  const control = actions.current;
+  (control?.querySelector("button") ?? control)?.focus({ preventScroll: true });
 }
 
 export type EndSnapshot = {
@@ -27,9 +29,16 @@ export type EndSnapshot = {
    reach the one in its place. */
 export function EndControl({ end }: { end: EndSnapshot | null }) {
   return (
-    <div class="control-actions" id="control-actions" ref={actions}>
+    <div
+      class="control-actions"
+      id="control-actions"
+      tabIndex={-1}
+      ref={actions}
+    >
       {end && (
-        <Fragment key={JSON.stringify([end.sid, end.stage, end.title, end.reason])}>
+        <Fragment
+          key={JSON.stringify([end.sid, end.stage, end.title, end.reason])}
+        >
           <EndControlParts {...end} />
         </Fragment>
       )}
@@ -61,12 +70,22 @@ function EndControlParts({ sid, stage, title, reason }: EndSnapshot) {
           >
             {`End ${title}?`}
           </button>
-          <button type="button" class="btn quiet" id="end-cancel" onClick={takeBackEnd}>
+          <button
+            type="button"
+            class="btn quiet"
+            id="end-cancel"
+            onClick={takeBackEnd}
+          >
             Cancel
           </button>
         </>
       ) : (
-        <button type="button" class="btn" id="end-session" onClick={() => askToEnd(sid)}>
+        <button
+          type="button"
+          class="btn"
+          id="end-session"
+          onClick={() => askToEnd(sid)}
+        >
           End session
         </button>
       )}

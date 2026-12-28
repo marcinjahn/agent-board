@@ -5,11 +5,11 @@ import { closePhonePanel } from "./components/open-on-phone.tsx";
 import { takeOverviewKey } from "./cursor.ts";
 import { openSession } from "./open-session.ts";
 import {
+  closeSessionMenu,
   closeSessionsPage,
   closeSettings,
   closeStartForm,
   isInStartForm,
-  leaveSessionMenu,
 } from "./page.tsx";
 import { scrollPaneByKey } from "./pane-scroll.ts";
 import { tabbedSessions } from "./sessions.ts";
@@ -27,8 +27,11 @@ function offerKey(event: KeyboardEvent): void {
   const target = event.target instanceof Element ? event.target : null;
   const escape = event.key === "Escape";
   if (escape && event.defaultPrevented) return;
-  if (escape && LayoutStore.menuOpen.value)
-    return take(event, leaveSessionMenu);
+  if (LayoutStore.menuOpen.value) {
+    if (escape) take(event, closeSessionMenu);
+    /* The other keys are for the menu's own controls. */
+    return;
+  }
   if (LayoutStore.settingsOpen.value) {
     if (escape) take(event, leaveSettings);
     /* The other keys are for the settings' own controls. */
@@ -39,7 +42,7 @@ function offerKey(event: KeyboardEvent): void {
     /* The other keys act on what the sessions page covers. */
     return;
   }
-  if (target?.closest("#control, #control-bar")) return;
+  if (target?.closest("#control")) return;
   if (escape && StartFormStore.start.value.form === "shown")
     return take(event, closeStartForm);
   if (isInStartForm(target)) return;

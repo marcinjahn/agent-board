@@ -9,6 +9,7 @@ import { Page, observeStartBar } from "./components/page.tsx";
 import type { PageProps } from "./components/page.tsx";
 import * as PhoneBar from "./components/phone-bar.tsx";
 import { readRowValues } from "./components/row-values.ts";
+import type { MenuSnapshot } from "./components/session-menu.tsx";
 import * as SessionsList from "./components/sessions-list.tsx";
 import type { MoreBelow } from "./components/sessions-list.tsx";
 import {
@@ -21,11 +22,6 @@ import {
 } from "./components/start-button.tsx";
 import { focusStartForm, isInStartForm } from "./components/start-form.tsx";
 import { readRail } from "./components/terminal-rail.tsx";
-import {
-  isInControlBar,
-  markMenuOpen,
-  placeControlBar,
-} from "./control-bar.ts";
 import { rescaleTerminalSoon } from "./control-view.ts";
 import { focusIfSeen } from "./focus.ts";
 import {
@@ -75,7 +71,7 @@ const NO_CONTROL: ControlSnapshot = {
   live: false,
   state: { text: "", mark: null },
   keys: null,
-  end: null,
+  ending: false,
   beside: false,
   messageBox: true,
   keyRow: true,
@@ -94,9 +90,10 @@ let drawn: PageProps = {
   overview: null,
   rowValues: readRowValues(),
   control: NO_CONTROL,
-  bar: { views: null, menuUsable: false, title: null },
+  bar: { views: null, title: null },
   barShown: false,
-  menuOpen: false,
+  menu: null,
+  compact: false,
   settingsOpen: false,
   startFormShown: false,
   timeLabels: 0,
@@ -107,7 +104,8 @@ let drawn: PageProps = {
   onListResize: showRowsBelow,
   onBarTitle: toggleSessionsPage,
   onBarWheel: (event) => scrollPaneByWheel(event),
-  onMenuButton: () => showSessionMenu(!LayoutStore.menuOpen.value),
+  onToggleMenu: toggleSessionMenu,
+  onCloseMenu: closeSessionMenu,
   onSettingsEscape: () => leaveSettings(),
   onCloseSettings: closeSettings,
   onOpenSettings: openSettings,
@@ -126,8 +124,6 @@ export function mountPage(): void {
   });
   aboveTerminal.observe(PhoneBar.barElement());
   observeStartBar(aboveTerminal);
-  /* A tap anywhere but on the session menu or its button closes it. */
-  document.addEventListener("pointerdown", closeMenuBeside, true);
 }
 
 /* Brings the frame up to date before it returns. */
@@ -138,6 +134,8 @@ export function drawPage(chosen: {
   /* First, because the rows are laid out by it. */
   writeArrangement(chosen.arrangement, chosen.shown);
   writeSessionsOpen(LayoutStore.pageOpen.value);
+  /* Another arrangement has the session's menu in another form and place. */
+  if (chosen.arrangement !== drawn.snapshot?.arrangement) closeSessionMenu();
   draw({
     snapshot: {
       ...chosen,
@@ -195,14 +193,17 @@ export function setNote(text: string): void {
 /* Shows the bar where the parts around the terminal include it, and gives those parts. */
 export function drawParts(): ControlParts {
   const parts = chooseParts();
-  draw({ barShown: parts.bar });
-  if (!parts.bar) showSessionMenu(false);
+  draw({ barShown: parts.bar, compact: LayoutStore.compact.value });
   return parts;
 }
 
-/* Puts the Control bar where the arrangement has it, once the bar is drawn. */
-export function standControlBar(): void {
-  placeControlBar(barStands() ? PhoneBar.barElement() : null);
+/* Changes what the session's menu holds, and says whether anything of it is new. The menu of
+   another session, or of one that is live no more, does not stay open. */
+export function drawMenu(menu: MenuSnapshot | null): boolean {
+  if (!menu?.usable || menu.sid !== drawn.menu?.sid) closeSessionMenu();
+  const changed = JSON.stringify(menu) !== JSON.stringify(drawn.menu);
+  if (changed) draw({ menu });
+  return changed;
 }
 
 /* Has the bar say anew what it says, a part of which is what the terminal does. */
@@ -280,7 +281,7 @@ export function sessionStatesChanged(): boolean {
   return SessionsList.tabStates() !== drawn.snapshot?.sessions.states;
 }
 
-/* ---------- the sessions page, the session menu and the closed terminal ---------- */
+/* ---------- the sessions page, the session's menu and the closed terminal ---------- */
 
 function toggleSessionsPage(): void {
   if (LayoutStore.pageOpen.value) closeSessionsPage();
@@ -288,7 +289,6 @@ function toggleSessionsPage(): void {
 }
 
 function openSessionsPage(): void {
-  showSessionMenu(false);
   LayoutStore.pageOpen.value = true;
   redraw();
   focusSessionList();
@@ -301,27 +301,13 @@ export function closeSessionsPage(): void {
   PhoneBar.focusBarTitle({ preventScroll: true });
 }
 
-/* The session menu holds the Control bar: the terminal's state and the End session control. */
-export function showSessionMenu(open: boolean): void {
-  LayoutStore.menuOpen.value = open;
-  markMenuOpen(open);
-  if (drawn.menuOpen !== open) draw({ menuOpen: open });
+/* The menu follows the store by itself, so that opening it draws nothing else. */
+function toggleSessionMenu(): void {
+  LayoutStore.menuOpen.value = !LayoutStore.menuOpen.value;
 }
 
-function closeMenuBeside({ target }: PointerEvent): void {
-  if (!LayoutStore.menuOpen.value) return;
-  if (
-    target instanceof Node &&
-    (isInControlBar(target) || PhoneBar.isInMenuButton(target))
-  )
-    return;
-  showSessionMenu(false);
-}
-
-/* Closes the session menu for one who is at the keyboard. */
-export function leaveSessionMenu(): void {
-  showSessionMenu(false);
-  PhoneBar.focusMenuButton();
+export function closeSessionMenu(): void {
+  LayoutStore.menuOpen.value = false;
 }
 
 function openTerminal(): void {
@@ -338,10 +324,8 @@ let settingsOpener: HTMLElement | null = null;
 export function openSettings(opener: HTMLElement): void {
   settingsOpener = opener;
   LayoutStore.settingsOpen.value = true;
-  drawTogether(() => {
-    showSessionMenu(false);
-    draw({ settingsOpen: true });
-  });
+  closeSessionMenu();
+  draw({ settingsOpen: true });
 }
 
 export function closeSettings(): void {

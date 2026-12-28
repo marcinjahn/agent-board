@@ -27,15 +27,26 @@ type Fields = Record<string, unknown>;
 
 type Deliveries = StateFacts["deliveries"];
 
-const BAD_DELIVERY: Deliveries[number] = { trouble: true, tone: "bad", text: "Could not deliver." };
+const BAD_DELIVERY: Deliveries[number] = {
+  trouble: true,
+  tone: "bad",
+  text: "Could not deliver.",
+};
 const WARN_DELIVERY: Deliveries[number] = {
   trouble: true,
   tone: "warn",
   text: "Sent, not confirmed.",
 };
-const GOOD_DELIVERY: Deliveries[number] = { trouble: false, tone: "", text: "Delivered." };
+const GOOD_DELIVERY: Deliveries[number] = {
+  trouble: false,
+  tone: "",
+  text: "Delivered.",
+};
 
-const UNREADABLE_SIGN: Trouble = { text: "This board could not be read", tone: "bad" };
+const UNREADABLE_SIGN: Trouble = {
+  text: "This board could not be read",
+  tone: "bad",
+};
 const BAD_SIGN: Trouble = { text: "Could not deliver.", tone: "bad" };
 const WARN_SIGN: Trouble = { text: "Sent, not confirmed.", tone: "warn" };
 const FAILED_SIGN: Trouble = { text: "Could not be ended", tone: "bad" };
@@ -97,7 +108,7 @@ test("each state has its label, header text, tone and shape", () => {
   const quiet = "Working, no word for 30 min";
   const cases: [StateName, string, string, string, string][] = [
     ["ended", "Ended", "Session ended", "neutral", "dash"],
-    ["ending", "Ending", "Ending", "neutral", "minus"],
+    ["ending", "Ending…", "Ending…", "neutral", "minus"],
     ["starting", "Starting", "Starting", "neutral", "dotted"],
     [
       "blocked",
@@ -273,7 +284,10 @@ test("reports to read alone do not make a session wait for the user", () => {
     [session("working"), "working"],
   ] as const) {
     const { state, count, toRead } = show(value, reports);
-    assert.deepStrictEqual({ state, count, toRead }, { state: expected, count: 2, toRead: 2 });
+    assert.deepStrictEqual(
+      { state, count, toRead },
+      { state: expected, count: 2, toRead: 2 },
+    );
   }
 });
 
@@ -372,7 +386,13 @@ test("each state has its time and now line", () => {
     ["ending", session("your_turn", { ...told, ...ERROR }), ending, "", ""],
     ["starting", STARTING, {}, "", ""],
     ["blocked", session("blocked", told), {}, SINCE, ""],
-    ["quiet", session("working", told), { now: NOW + 60 * MINUTE }, SINCE, DOING],
+    [
+      "quiet",
+      session("working", told),
+      { now: NOW + 60 * MINUTE },
+      SINCE,
+      DOING,
+    ],
     ["working", session("working", told), {}, SINCE, DOING],
     ["working", session("working", done), {}, SINCE, DOING],
     ["waiting", session("your_turn", told), { needsYou: 1 }, SINCE, ""],
@@ -412,7 +432,9 @@ test("each state has its time and now line", () => {
 });
 
 test("the last message of a session is not among what is shown of it", () => {
-  const said = show(session("your_turn", { excerpt: "Words of the last message" }));
+  const said = show(
+    session("your_turn", { excerpt: "Words of the last message" }),
+  );
 
   assert.strictEqual(said.state, "your_turn");
   assert.ok(!JSON.stringify(said).includes("Words of the last message"));

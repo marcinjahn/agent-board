@@ -1,0 +1,198 @@
+import assert from "node:assert";
+import { afterEach, beforeEach, test, vi } from "vitest";
+
+import type { MenuSnapshot } from "../../src/components/session-menu.tsx";
+import type { Session } from "../../src/payloads.ts";
+
+const MOCKED = [
+  "../../src/page.tsx",
+  "../../src/redraw.ts",
+  "../../src/place.ts",
+  "../../src/control-view.ts",
+  "../../src/board-reading.ts",
+  "../../src/components/end-control.tsx",
+];
+
+beforeEach(() => {
+  vi.resetModules();
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+});
+afterEach(() => {
+  vi.useRealTimers();
+  vi.unstubAllGlobals();
+  for (const module of MOCKED) vi.doUnmock(module);
+});
+
+function session(id: string, fields: Partial<Session> = {}): Session {
+  return {
+    id,
+    needsYou: 0,
+    live: true,
+    controllable: true,
+    items: [],
+    ...fields,
+  };
+}
+
+const starting = {
+  id: "starting:new",
+  displayedTitle: "new",
+  starting: true,
+  live: true,
+  controllable: true,
+  directory: "/work",
+} as const;
+
+/* The module on a page that has read its board, with `a` on screen. */
+async function loaded() {
+  let menu: MenuSnapshot | null = null;
+  let answer: (response: Response) => void = () => {};
+  vi.stubGlobal("window", {
+    setTimeout: (act: () => void, ms: number) => setTimeout(act, ms),
+  });
+  vi.stubGlobal(
+    "fetch",
+    () => new Promise<Response>((resolve) => (answer = resolve)),
+  );
+  vi.doMock("../../src/page.tsx", () => ({
+    drawMenu: (drawn: MenuSnapshot | null) => {
+      menu = drawn;
+      return true;
+    },
+    drawControl: () => true,
+    drawTogether: (gather: () => unknown) => gather(),
+  }));
+  vi.doMock("../../src/redraw.ts", () => ({ requestRedraw: () => {} }));
+  vi.doMock("../../src/place.ts", () => ({
+    keepPlace: (change: () => void) => change(),
+  }));
+  vi.doMock("../../src/control-view.ts", () => ({
+    inputsNow: () => ({ connected: false, sending: false, preparing: false }),
+    rescaleTerminalSoon: () => {},
+  }));
+  vi.doMock("../../src/board-reading.ts", () => ({ refresh: async () => {} }));
+  vi.doMock("../../src/components/end-control.tsx", () => ({
+    endControlHasFocus: () => false,
+    focusEndControl: () => {},
+  }));
+  const End = await import("../../src/end-session.ts");
+  const Board = await import("../../src/stores/board.ts");
+  const Layout = await import("../../src/stores/layout.ts");
+  const Selection = await import("../../src/stores/selection.ts");
+  Board.phase.value = "ready";
+  Board.sessions.value = [
+    session("a"),
+    session("b"),
+    session("over", { live: false }),
+    session("apart", { controllable: false }),
+  ];
+  Board.starting.value = [starting];
+  Selection.sid.value = "a";
+
+  /* What the menu holds for the session with this id once it is on screen. */
+  function menuOf(sid: string | null): MenuSnapshot | null {
+    Selection.sid.value = sid;
+    End.drawEndControl();
+    return menu;
+  }
+  /* Ends the session, and gives what has the server answer. */
+  function end(sid: string) {
+    const ended = End.endSession(sid);
+    return async (status: number, body: unknown = {}) => {
+      answer(new Response(JSON.stringify(body), { status }));
+      await ended;
+    };
+  }
+  return { ...End, menuOf, end, Board, Layout, Selection };
+}
+
+test("the end is offered for the live session on screen in every arrangement", async () => {
+  const { menuOf, Layout } = await loaded();
+  for (const arrangement of ["phone", "narrow", "desk"] as const) {
+    Layout.arrangement.value = arrangement;
+    for (const sid of ["a", "starting:new"]) {
+      const menu = menuOf(sid);
+      assert.strictEqual(menu?.usable, true, `${sid} ${arrangement}`);
+      assert.strictEqual(menu?.end?.sid, sid, `${sid} ${arrangement}`);
+      assert.strictEqual(menu?.end?.stage, "idle", `${sid} ${arrangement}`);
+    }
+  }
+});
+
+test("the menu of a session without a terminal holds nothing, and without a session there is none", async () => {
+  const { menuOf } = await loaded();
+  for (const sid of ["over", "apart"])
+    assert.deepStrictEqual(menuOf(sid), { sid, usable: false, end: null });
+  assert.strictEqual(menuOf(null), null);
+});
+
+test("the end is not offered for a starting session that is over", async () => {
+  const { menuOf, Selection } = await loaded();
+  Selection.startingShown.value = {
+    session: starting,
+    ended: null,
+    over: { line: "The session ended", brief: "Ended" },
+    asking: null,
+  };
+  assert.strictEqual(menuOf("starting:new")?.end, null);
+});
+
+test("the question falls back by itself, and with another session on screen", async () => {
+  const { menuOf, askToEnd } = await loaded();
+  askToEnd("a");
+  assert.strictEqual(menuOf("a")?.end?.stage, "confirming");
+  await vi.advanceTimersByTimeAsync(5000);
+  assert.strictEqual(menuOf("a")?.end?.stage, "idle");
+
+  askToEnd("a");
+  assert.strictEqual(menuOf("b")?.end?.stage, "idle");
+  assert.strictEqual(menuOf("a")?.end?.stage, "idle");
+});
+
+test("a refused end says why until the next try", async () => {
+  const { menuOf, end } = await loaded();
+  const answer = end("a");
+  assert.strictEqual(menuOf("a")?.end?.stage, "ending");
+  await answer(500, { error: "no session host" });
+  assert.strictEqual(menuOf("a")?.end?.stage, "idle");
+  assert.strictEqual(
+    menuOf("a")?.end?.reason,
+    "Could not end this session: no session host",
+  );
+  end("a");
+  assert.strictEqual(menuOf("a")?.end?.reason, "");
+});
+
+test("a refusal that arrives after the session was left is shown on no other session", async () => {
+  const { menuOf, end } = await loaded();
+  const answer = end("a");
+  menuOf("b");
+  await answer(500, { error: "no session host" });
+  assert.strictEqual(menuOf("b")?.end?.reason, "");
+});
+
+test("the failure that the board reports is said for its session", async () => {
+  const { menuOf, Board } = await loaded();
+  Board.sessions.value = [
+    session("a", { ending: { state: "failed", reason: "it did not stop" } }),
+    session("b"),
+  ];
+  assert.strictEqual(
+    menuOf("a")?.end?.reason,
+    "Could not end this session: it did not stop",
+  );
+  assert.strictEqual(menuOf("b")?.end?.reason, "");
+});
+
+test("a starting session that is still listed long after its end was accepted could not be ended", async () => {
+  const { menuOf, end } = await loaded();
+  menuOf("starting:new");
+  await end("starting:new")(202);
+  assert.strictEqual(menuOf("starting:new")?.end?.stage, "ending");
+  await vi.advanceTimersByTimeAsync(20000);
+  assert.strictEqual(menuOf("starting:new")?.end?.stage, "idle");
+  assert.strictEqual(
+    menuOf("starting:new")?.end?.reason,
+    "Could not end this session: it is still running",
+  );
+});

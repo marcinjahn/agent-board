@@ -23,13 +23,12 @@ const source = (file) => ({
   text: fs.readFileSync(file, "utf8"),
 });
 
-/* What the other modules ask the page for: where something is, the rows the cursor walks and the
-   focus is in, and the Control bar's place. */
+/* What the other modules ask the page for: where something is, and the rows the cursor walks and
+   the focus is in. */
 const ASKS = {
-  "control-bar.ts": ["#control"],
   "cursor.ts": ["#app", "#app [data-item]"],
   "layout.ts": ["#app", "#control"],
-  "page-keys.ts": ["#control, #control-bar"],
+  "page-keys.ts": ["#control"],
   "redraw.ts": ["form.answer"],
 };
 

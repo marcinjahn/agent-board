@@ -6,38 +6,37 @@ import {
   focusEndControl,
 } from "./components/end-control.tsx";
 import type { EndSnapshot } from "./components/end-control.tsx";
+import type { MenuSnapshot } from "./components/session-menu.tsx";
 import { inputsNow, rescaleTerminalSoon } from "./control-view.ts";
-import { barStands } from "./frame.ts";
-import { drawControl, drawTogether } from "./page.tsx";
+import { drawControl, drawMenu, drawTogether } from "./page.tsx";
 import type { Refusal } from "./payloads.ts";
+import { keepPlace } from "./place.ts";
 import { requestRedraw } from "./redraw.ts";
 import { str } from "./rules/notification-rules.ts";
 import { sendForReply, sessionPath, startingName } from "./server.ts";
 import {
   controlLive,
-  controlState,
   currentSession,
   displayedTitle,
   endStage,
-  sessionOf,
   startingOver,
 } from "./sessions.ts";
 import type { ListedSession } from "./sessions.ts";
+import * as BoardStore from "./stores/board.ts";
 import * as EndingStore from "./stores/ending.ts";
 import { drop, put } from "./stores/keyed.ts";
+import * as SelectionStore from "./stores/selection.ts";
 import * as TerminalStore from "./stores/terminal.ts";
 
 const CONFIRM_MS = 5000;
 /* Longer than the board server's grace period and forced stage together. */
 const STARTING_END_MS = 20000;
 
-/* The session whose End session control the page offers: under the bar the one on screen,
-   whose menu is there in either view; otherwise `controlled`, that of the Control view. */
-function endControlSession(
-  controlled: ListedSession | null,
-): ListedSession | null {
-  if (barStands()) return controlLive() ? (currentSession() ?? null) : null;
-  return controlled;
+/* The session whose End session control the page offers: the one on screen, in whatever view, while
+   it is live. */
+function endControlSession(): ListedSession | null {
+  const session = controlLive() ? currentSession() : undefined;
+  return session && !startingOver(session.id) ? session : null;
 }
 
 /* The confirmation falls back by itself, so a tap meant for another moment cannot end a
@@ -110,7 +109,7 @@ function awaitStartingEnd(sid: string): void {
   setTimeout(() => {
     if (EndingStore.endRequests.value[sid] !== request) return;
     drop(EndingStore.endRequests, sid);
-    if (TerminalStore.controlSid.value === sid)
+    if (SelectionStore.sid.value === sid)
       EndingStore.endError.value = {
         sid,
         reason: "Could not end this session: it is still running",
@@ -127,28 +126,31 @@ function endReason(session: ListedSession): string {
     : "";
 }
 
-/* Brings the control up to date before it returns. */
+/* Brings the control up to date before it returns. The note of a failure moves the lists. */
 function showEndControl(): void {
-  const sid = TerminalStore.controlSid.value;
-  const controlled = (sid && sessionOf(sid)) || null;
-  const settle = drawTogether(() => drawEndControl(controlled));
-  settle();
+  keepPlace(() => {
+    const settle = drawTogether(drawEndControl);
+    settle();
+  });
 }
 
-/* Draws the control, which belongs to a live session, with `controlled` in the Control view. Gives
-   what is to follow once it is drawn. */
-export function drawEndControl(controlled: ListedSession | null): () => void {
-  const session = endControlSession(controlled);
-  const live =
-    session && controlState(session) === "live" && !startingOver(session.id);
-  const end = readEnd(live ? session : null);
+/* Draws the menu of the session on screen with the control in it, and what the other parts say of
+   the end. Gives what is to follow once it is drawn. */
+export function drawEndControl(): () => void {
+  const end = readEnd(endControlSession());
   const focused = endControlHasFocus();
-  if (!drawControl({ end })) return () => {};
-  drawControl({ inputs: inputsNow() });
+  if (!drawMenu(readMenu(end))) return () => {};
+  drawControl({ ending: end?.stage === "ending", inputs: inputsNow() });
   return () => {
     if (focused) focusEndControl();
     rescaleTerminalSoon();
   };
+}
+
+function readMenu(end: EndSnapshot | null): MenuSnapshot | null {
+  const session =
+    BoardStore.phase.value === "ready" ? currentSession() : undefined;
+  return session ? { sid: session.id, usable: controlLive(), end } : null;
 }
 
 /* Forgets what was asked or failed for another session, and a failure once a new end is under

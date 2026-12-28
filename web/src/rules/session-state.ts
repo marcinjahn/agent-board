@@ -52,12 +52,13 @@ export type StateFacts = WaitingCount & {
 
 export type Trouble = { text: string; tone: Exclude<Delivery["tone"], ""> };
 
-export type ShownState = Required<Look> & WaitingCount & {
-  state: StateName;
-  trouble: Trouble | null;
-  since: string;
-  now: string;
-};
+export type ShownState = Required<Look> &
+  WaitingCount & {
+    state: StateName;
+    trouble: Trouble | null;
+    since: string;
+    now: string;
+  };
 
 var QUIET_AFTER_MIN = 30;
 
@@ -71,7 +72,7 @@ var STATES: Record<StateName, Look> = {
     tone: "neutral",
     shape: "dash",
   },
-  ending: { label: "Ending", tone: "neutral", shape: "minus" },
+  ending: { label: "Ending…", tone: "neutral", shape: "minus" },
   starting: { label: "Starting", tone: "neutral", shape: "dotted" },
   blocked: {
     label: "Blocked in the terminal",
@@ -158,7 +159,9 @@ function isOver(session: StoredSession, facts: StateFacts): boolean {
   return session.starting === true && !!facts.over;
 }
 
-function isTroubled(delivery: ShownDelivery): delivery is ShownDelivery & Trouble {
+function isTroubled(
+  delivery: ShownDelivery,
+): delivery is ShownDelivery & Trouble {
   return delivery.trouble && delivery.tone !== "";
 }
 

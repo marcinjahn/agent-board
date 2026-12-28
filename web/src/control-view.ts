@@ -22,7 +22,6 @@ import {
   drawBar,
   drawControl,
   drawHandleValues,
-  showSessionMenu,
 } from "./page.tsx";
 import type { ControlParts } from "./rules/page-layout.ts";
 import * as SessionFollow from "./rules/session-follow.ts";
@@ -75,9 +74,8 @@ export function showControlState(text: string, mark: ControlMark): void {
 export function drawControlOf(session: ListedSession | null): void {
   drawControl({ shown: !!session });
   showControlHint(session && controlState(session));
-  /* The session menu shows this line also with no Control view. */
+  /* The session's menu shows this line also with no Control view. */
   if (!session) showControlState("", CONTROL_MARKS.none);
-  if (!isControlled(session)) showSessionMenu(false);
 }
 
 /* Whether the Control view shows `session`, and in the state it is in. */

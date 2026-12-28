@@ -3,6 +3,7 @@
    order is the same whatever waits. */
 
 import { Component } from "preact";
+import type { ComponentChildren } from "preact";
 
 import type { ListsSnapshot } from "../overview-lists.ts";
 import { CustomViewPart } from "./custom-view.tsx";
@@ -33,17 +34,19 @@ export type OverviewSnapshot = {
 type Props = {
   /** Null until the first redraw. */
   overview: OverviewSnapshot | null;
+  /** The session's menu, where the header holds it. */
+  menu: ComponentChildren;
   rowValues: RowValues;
   timeLabels: number;
 };
 
-export function Overview({ overview, rowValues, timeLabels }: Props) {
+export function Overview({ overview, menu, rowValues, timeLabels }: Props) {
   const shown = overview?.lists;
   const lists = shown ?? overview?.hiddenLists;
   return (
     <main id="app" hidden={!!overview?.hidden}>
       <div class="main-column" id="main-views">
-        <SessionHeader header={overview && overview.header} />
+        <SessionHeader header={overview && overview.header} menu={menu} />
         {overview?.state && <PageStateText state={overview.state} />}
       </div>
       <div class="main-column" id="main-items" hidden={!shown}>
