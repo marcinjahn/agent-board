@@ -19,10 +19,12 @@ use board_core::config::{
 };
 use board_core::json::to_file_text;
 use board_core::listen::ListenAddresses;
+use board_core::task_changes::DenyList;
 use board_server::test_support::{PairingClockByHand, PushStandIn};
 use board_server::{
     App, GithubSettings, MachineSettings, NameCheckSettings, OwnersChannel,
-    PullRequestRefreshSettings, SessionHostTimings, StartTimings, UsageRunSettings,
+    PullRequestRefreshSettings, ReadSettings, SessionHostTimings, StartTimings, UsageRunSettings,
+    UserConfiguration,
 };
 use serde_json::Value;
 use tempfile::TempDir;
@@ -209,8 +211,16 @@ impl Harness {
             push: PushSettings::defaults(Some(dir.path().join("private"))),
             usage: UsageSettings::defaults(),
             task_activity: TaskActivitySetting::default(),
+            changes_deny: DenyList::default(),
         };
         adjust(&mut config);
+        let no_user_of_git = ReadSettings {
+            user_configuration: UserConfiguration {
+                home: Some(dir.path().join("home")),
+                config_home: None,
+            },
+            ..ReadSettings::default()
+        };
         let no_gh = PullRequestRefreshSettings {
             github: GithubSettings {
                 program: dir.path().join("no-gh").into(),
@@ -231,7 +241,8 @@ impl Harness {
         let app = app(config)
             .refreshing_pull_requests(no_gh)
             .running_usage_with(no_user_manager)
-            .reading_machine_with(no_machine_files);
+            .reading_machine_with(no_machine_files)
+            .reading_repositories_with(no_user_of_git);
         Self {
             dir,
             app,

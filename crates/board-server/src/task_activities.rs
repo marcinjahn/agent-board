@@ -5,7 +5,7 @@
 //! in memory only.
 
 use std::collections::{HashMap, HashSet};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use board_core::config::TaskActivitySetting;
@@ -32,6 +32,12 @@ pub(crate) struct TaskActivities {
     /// Where the files are, also while the setting is off and none is made.
     directory: Option<PrivateDirectory>,
     sessions: Mutex<Sessions>,
+}
+
+/// Where the work of a phase, and of a task in it, was done, as far as that is known.
+pub(crate) struct Workspaces {
+    pub phase: Option<PathBuf>,
+    pub task: Option<PathBuf>,
 }
 
 struct Sessions {
@@ -188,6 +194,22 @@ impl TaskActivities {
             .activity
             .with_plan(plan)
             .timeline(task, cursor)
+    }
+
+    /// The workspaces that agents used for `phase` of `plan`, and for its task `task`.
+    pub fn workspaces(
+        &self,
+        sid: &str,
+        plan: &ActivityPlan,
+        phase: &str,
+        task: Option<&TaskId>,
+    ) -> Workspaces {
+        let mut sessions = self.sessions();
+        let planned = self.session(&mut sessions, sid).activity.with_plan(plan);
+        Workspaces {
+            phase: planned.workspace_of_phase(phase).map(PathBuf::from),
+            task: task.and_then(|task| planned.workspace(task).map(PathBuf::from)),
+        }
     }
 
     /// Whether the setting has the files and commands of the calls dropped.

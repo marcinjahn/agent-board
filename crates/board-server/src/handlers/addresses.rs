@@ -294,6 +294,7 @@ mod tests {
             )),
             usage: UsageSettings::defaults(),
             task_activity: TaskActivitySetting::default(),
+            changes_deny: board_core::task_changes::DenyList::default(),
         };
         let name_check = NameCheckSettings {
             destination: std::net::SocketAddrV4::new(Ipv4Addr::LOCALHOST, 9),

@@ -60,6 +60,8 @@ const DEFAULT_ENV_FILE: &str = "\
 # The paths of edited files and the command text are kept for the timeline of an initiative's task.
 # off drops both as they arrive and keeps no timeline file; full is the default.
 #AGENT_BOARD_TASK_ACTIVITY=full
+# More files whose content the changes of a task never show: name patterns with *, comma-separated.
+#AGENT_BOARD_CHANGES_DENY=*.vault,private/
 ";
 
 /// Writes the board service's unit, and creates its environment file when there is none.
@@ -362,6 +364,15 @@ WantedBy=default.target
             DEFAULT_ENV_FILE
                 .lines()
                 .any(|line| line == "#AGENT_BOARD_TASK_ACTIVITY=full")
+        );
+    }
+
+    #[test]
+    fn the_default_environment_file_lists_the_setting_of_denied_files() {
+        assert!(
+            DEFAULT_ENV_FILE
+                .lines()
+                .any(|line| line.starts_with("#AGENT_BOARD_CHANGES_DENY="))
         );
     }
 

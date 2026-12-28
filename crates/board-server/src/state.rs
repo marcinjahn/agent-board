@@ -3,7 +3,7 @@
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError, RwLock};
 use std::time::Instant;
 
 use board_core::board::{Board, Fields, MalformedItem, displayed_title};
@@ -42,12 +42,14 @@ use crate::prompt_turns::PromptTurns;
 use crate::push::engine::{PushEngine, PushParts, PushUnavailable};
 use crate::push::kept::KeptSubscriptions;
 use crate::refused_names::RefusedNames;
+use crate::repository_reads::{ReadSettings, RepositoryReads};
 use crate::routes::Id;
 use crate::session_hosts::SessionHostTimings;
 use crate::session_keys::SessionKeys;
 use crate::start::StartTimings;
 use crate::starting::StartingSessions;
 use crate::task_activities::TaskActivities;
+use crate::task_changes::TaskChanges;
 use crate::terminal::SizeArbiters;
 use crate::titles::Titles;
 use crate::typed_delivery::TypedDeliveries;
@@ -100,6 +102,8 @@ pub(crate) struct AppState {
     moves: Moves,
     activities: Activities,
     task_activities: TaskActivities,
+    /// Behind a lock of its own only so that the reader of a built application can be replaced.
+    task_changes: RwLock<TaskChanges>,
     page_connections: AtomicU64,
 }
 
@@ -124,6 +128,10 @@ impl AppState {
                 store,
                 unreadable: UnreadableLog::default(),
             }),
+            task_changes: RwLock::new(TaskChanges::new(
+                open_repository_reads(&config, ReadSettings::default()),
+                config.changes_deny.clone(),
+            )),
             endings: Endings::default(),
             moves: Moves::default(),
             activities: Activities::default(),
@@ -192,6 +200,26 @@ impl AppState {
         self
     }
 
+    /// Reads the repositories behind the changes of a task as `settings` say, apart from their
+    /// private directory. It blocks.
+    pub fn read_repositories_with(&self, settings: ReadSettings) {
+        let changes = TaskChanges::new(
+            open_repository_reads(&self.config, settings),
+            self.config.changes_deny.clone(),
+        );
+        *self
+            .task_changes
+            .write()
+            .unwrap_or_else(PoisonError::into_inner) = changes;
+    }
+
+    pub fn task_changes(&self) -> TaskChanges {
+        self.task_changes
+            .read()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+    }
+
     pub const fn events(&self) -> &EventLog {
         &self.events
     }
@@ -225,6 +253,14 @@ impl AppState {
         let app = Arc::clone(self);
         tokio::task::spawn_blocking(move || work(&mut app.lock())).await?
     }
+}
+
+/// Opens the reader in the server's private directory, removing what an earlier server left there.
+fn open_repository_reads(config: &Config, settings: ReadSettings) -> RepositoryReads {
+    RepositoryReads::open(ReadSettings {
+        private_directory: config.push.private_directory.clone(),
+        ..settings
+    })
 }
 
 /// The boards, while the board-write lock is held, as of the moment it was taken.
@@ -565,6 +601,7 @@ mod tests {
             push: PushSettings::defaults(Some(state.path().join("private"))),
             usage: UsageSettings::defaults(),
             task_activity: TaskActivitySetting::default(),
+            changes_deny: board_core::task_changes::DenyList::default(),
         };
         AppState::new(
             config,

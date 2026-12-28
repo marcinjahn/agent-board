@@ -2527,6 +2527,7 @@ mod tests {
             push: PushSettings::defaults(Some(state.path().join("private"))),
             usage: UsageSettings::defaults(),
             task_activity: TaskActivitySetting::default(),
+            changes_deny: board_core::task_changes::DenyList::default(),
         };
         let app = Arc::new(AppState::new(
             config,

@@ -72,7 +72,7 @@ pub(crate) async fn phase_agents(
 
 /// Looks at the plan of the initiative the session names, if that is due, and answers with `answer`
 /// under the board-write lock.
-async fn looked_at<R: Send + 'static>(
+pub(super) async fn looked_at<R: Send + 'static>(
     app: Arc<AppState>,
     sid: Id,
     answer: impl FnOnce(&mut Locked<'_>, Arc<Plan>, PlanFacts) -> Result<R, Error> + Send + 'static,

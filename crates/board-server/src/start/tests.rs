@@ -72,6 +72,7 @@ impl World {
             push: PushSettings::defaults(Some(self.state.path().join("private"))),
             usage: UsageSettings::defaults(),
             task_activity: TaskActivitySetting::default(),
+            changes_deny: board_core::task_changes::DenyList::default(),
         }
     }
 

@@ -190,9 +190,13 @@ impl Route {
             | Self::Board
             | Self::RequestDeploy => Row::DEVICE,
             Self::Register(_) | Self::NameInitiative(_) => Row::SESSION,
-            Self::Usage | Self::TaskTimeline { .. } | Self::PhaseAgents { .. } => {
-                Row::DEVICE_OR_OWNER
-            }
+            Self::Usage
+            | Self::TaskTimeline { .. }
+            | Self::PhaseAgents { .. }
+            | Self::TaskChanges { .. }
+            | Self::TaskChangedFile { .. }
+            | Self::PhaseChanges { .. }
+            | Self::PhaseChangedFile { .. } => Row::DEVICE_OR_OWNER,
             Self::Callers => Row::OWNER.enforced(),
             Self::Cleanup => Row::on_owners_channel_alone(
                 "cleanup is not answered on the port; run `agent-board cleanup` on the board's \
@@ -422,6 +426,13 @@ mod tests {
                     (&post, "/api/sessions/s/window-notice"),
                     (&get, "/api/sessions/s/initiative/phases/1/tasks/2/timeline"),
                     (&get, "/api/sessions/s/initiative/phases/1/agents"),
+                    (&get, "/api/sessions/s/initiative/phases/1/tasks/2/changes"),
+                    (
+                        &get,
+                        "/api/sessions/s/initiative/phases/1/tasks/2/changes/file",
+                    ),
+                    (&get, "/api/sessions/s/initiative/phases/1/changes"),
+                    (&get, "/api/sessions/s/initiative/phases/1/changes/file"),
                 ],
             ),
             (Row::OWNER.enforced(), &[(&get, "/api/callers")]),

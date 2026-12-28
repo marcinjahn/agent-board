@@ -3,8 +3,6 @@
 //! Everything that is needed of the plan comes in as one owned value, so that nobody holds a lock
 //! during a read. Nothing is kept for the next answer, and nothing is logged.
 
-#![allow(dead_code, reason = "no route asks for the changes yet")]
-
 mod answer;
 mod budget;
 mod comparison;
@@ -20,7 +18,8 @@ use std::path::PathBuf;
 
 use board_core::task_changes::{CommitId, DenyList, NotRecorded, RecordedPhase};
 
-use self::answer::{ChangedFile, FileList, PhaseAnswer, TaskAnswer, TaskFiles};
+use self::answer::{FileList, ShownFrom, TaskFiles};
+pub use self::answer::{Answer, ChangedFile, PhaseAnswer, TaskAnswer, Unavailable};
 use self::budget::Budget;
 use self::comparison::Comparison;
 use self::gone_secrets::GoneSecrets;
@@ -59,6 +58,24 @@ pub enum ChangesFailure {
     CannotBeRead(#[from] ReadFailure),
 }
 
+impl ChangesFailure {
+    /// What is answered instead of the changes; `None` when it is the question that is wrong.
+    pub const fn unavailable(self) -> Option<Unavailable> {
+        Some(match self {
+            Self::NotRecorded(reason) => Unavailable::NotRecorded { reason },
+            Self::HasConflict => Unavailable::HasConflict,
+            Self::NotInList => return None,
+            Self::CannotBeRead(failure) => match failure {
+                ReadFailure::NotStarted(_) => Unavailable::NotStarted,
+                ReadFailure::TimedOut => Unavailable::TimedOut,
+                ReadFailure::Failed(_) => Unavailable::Failed,
+                ReadFailure::CannotBeRead => Unavailable::CannotBeRead,
+                ReadFailure::Busy => Unavailable::Busy,
+            },
+        })
+    }
+}
+
 /// Tells the changes of tasks and phases.
 #[derive(Debug, Clone)]
 pub struct TaskChanges {
@@ -92,6 +109,9 @@ impl TaskChanges {
 
         let mut budget = Budget::new(self.limits.answer_bytes);
         let mut answer = TaskAnswer {
+            from: found
+                .commit()
+                .map_or(ShownFrom::WorkingFiles, |_| ShownFrom::Commit),
             subject: found.commit().map(|commit| commit.subject.clone()),
             commit: found.commit().map(|commit| commit.id.to_string()),
             link: found.link().map(str::to_owned),

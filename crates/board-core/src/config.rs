@@ -10,6 +10,7 @@ use crate::forwarding;
 use crate::listen::ListenAddresses;
 use crate::local_name::LocalName;
 use crate::settings::{OldNameUsed, Setting, Settings};
+use crate::task_changes::{DenyList, PatternError};
 
 /// The name that the directories, files and unit of an install are named after.
 pub const BOARD_NAME: &str = "agent-board";
@@ -47,6 +48,7 @@ const WINDOW_MANAGER: &str = "AGENT_BOARD_WINDOW_MANAGER";
 const SESSION_OUTPUT: &str = "AGENT_BOARD_SESSION_OUTPUT";
 const CAGE_WORK_ROOTS: &str = "AGENT_BOARD_CAGE_WORK_ROOTS";
 const TASK_ACTIVITY: &str = "AGENT_BOARD_TASK_ACTIVITY";
+const CHANGES_DENY: &str = "AGENT_BOARD_CHANGES_DENY";
 
 const DEFAULT_PORT: u16 = 7433;
 const DEFAULT_DEPLOY_OWNERS: &str = "acmegroup";
@@ -75,6 +77,11 @@ pub enum ConfigError {
     InvalidWindowManager { variable: String, value: String },
     #[error("{variable} must be full or off, got {value:?}")]
     InvalidTaskActivity { variable: String, value: String },
+    #[error("{variable}: {source}")]
+    InvalidChangesDeny {
+        variable: String,
+        source: PatternError,
+    },
     #[error("{variable} must list absolute directories, got {value:?}")]
     InvalidWorkRoot { variable: String, value: String },
     #[error(
@@ -174,6 +181,8 @@ pub struct Config {
     pub usage: UsageSettings,
     /// What is kept of the work on the tasks of an initiative.
     pub task_activity: TaskActivitySetting,
+    /// The files whose content is never shown among the changes of a task.
+    pub changes_deny: DenyList,
 }
 
 /// Why push notifications are off.
@@ -494,6 +503,9 @@ impl Config {
             task_activity: settings
                 .get(TASK_ACTIVITY)
                 .map_or(Ok(TaskActivitySetting::default()), parse_task_activity)?,
+            changes_deny: settings
+                .get(CHANGES_DENY)
+                .map_or_else(|| Ok(DenyList::default()), parse_changes_deny)?,
         })
     }
 }
@@ -640,6 +652,18 @@ fn parse_task_activity(
     }
 }
 
+/// Splits at commas only, as a file's name may hold a space.
+fn parse_changes_deny(
+    Setting { variable, value }: Setting<String>,
+) -> Result<DenyList, ConfigError> {
+    let added = value
+        .split(',')
+        .map(str::trim)
+        .filter(|pattern| !pattern.is_empty());
+    DenyList::with_added(added)
+        .map_err(|source| ConfigError::InvalidChangesDeny { variable, source })
+}
+
 /// `text` as a path, with a leading `~` or `~/` standing for the home directory. `None` when it
 /// names the home directory and that is unknown, or names another user's (`~user`).
 #[must_use]
@@ -756,6 +780,7 @@ mod tests {
                 ))),
                 usage: UsageSettings::defaults(),
                 task_activity: TaskActivitySetting::Full,
+                changes_deny: DenyList::default(),
             }
         );
     }
@@ -856,6 +881,7 @@ mod tests {
             (USAGE_COMMAND, ""),
             (USAGE_REFRESH_MINUTES, ""),
             (TASK_ACTIVITY, ""),
+            (CHANGES_DENY, ""),
         ])
         .expect("empty values fall back to the defaults");
         assert_eq!(config, load(&[]).expect("defaults are valid"));
@@ -1311,6 +1337,30 @@ mod tests {
     }
 
     #[test]
+    fn patterns_of_denied_files_are_added_to_the_fixed_ones() {
+        let config = load(&[(CHANGES_DENY, " *.vault, ,my notes,private/ ,,")]).expect("valid");
+
+        assert_eq!(
+            config.changes_deny,
+            DenyList::with_added(["*.vault", "my notes", "private/"]).expect("patterns")
+        );
+        assert_ne!(config.changes_deny, DenyList::default());
+    }
+
+    #[test]
+    fn a_pattern_that_names_no_file_is_refused_with_its_variable() {
+        for bad in ["src/key", "/", "*.vault,a/b"] {
+            let error = load(&[(CHANGES_DENY, bad)]).expect_err("no pattern of a name");
+            assert!(
+                error
+                    .to_string()
+                    .starts_with("AGENT_BOARD_CHANGES_DENY: "),
+                "{error}"
+            );
+        }
+    }
+
+    #[test]
     fn whitespace_only_terminal_and_output_count_as_unset() {
         let start = load(&[
             (TERMINAL, "  "),
@@ -1670,6 +1720,7 @@ mod tests {
                 push: PushSettings::defaults(None),
                 usage: UsageSettings::defaults(),
                 task_activity: TaskActivitySetting::Off,
+                changes_deny: DenyList::default(),
             }
         );
     }

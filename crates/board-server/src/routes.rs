@@ -72,6 +72,26 @@ pub(crate) enum Route {
         sid: Id,
         phase: String,
     },
+    /// The changes of a task of that plan, whose repository is read without the board lock.
+    TaskChanges {
+        sid: Id,
+        task: TaskId,
+    },
+    /// One file of those changes.
+    TaskChangedFile {
+        sid: Id,
+        task: TaskId,
+    },
+    /// The changes of a phase of that plan, read as those of a task are.
+    PhaseChanges {
+        sid: Id,
+        phase: String,
+    },
+    /// One file of those changes.
+    PhaseChangedFile {
+        sid: Id,
+        phase: String,
+    },
     /// A session naming its initiative directory or taking it back. The directory is checked before
     /// the board lock is taken.
     NameInitiative(Id),
@@ -260,14 +280,24 @@ impl Route {
         match (method, rest) {
             ("GET", []) => Some(Self::Initiative(sid)),
             ("POST", []) => Some(Self::NameInitiative(sid)),
-            ("GET", ["phases", phase, "tasks", task, "timeline"]) => Some(Self::TaskTimeline {
-                sid,
-                task: TaskId::new(*phase, *task),
-            }),
-            ("GET", ["phases", phase, "agents"]) => Some(Self::PhaseAgents {
-                sid,
-                phase: (*phase).to_owned(),
-            }),
+            ("GET", ["phases", phase, "tasks", task, rest @ ..]) => {
+                let task = TaskId::new(decoded(phase)?, decoded(task)?);
+                match rest {
+                    ["timeline"] => Some(Self::TaskTimeline { sid, task }),
+                    ["changes"] => Some(Self::TaskChanges { sid, task }),
+                    ["changes", "file"] => Some(Self::TaskChangedFile { sid, task }),
+                    _ => None,
+                }
+            }
+            ("GET", ["phases", phase, rest @ ..]) => {
+                let phase = decoded(phase)?;
+                match rest {
+                    ["agents"] => Some(Self::PhaseAgents { sid, phase }),
+                    ["changes"] => Some(Self::PhaseChanges { sid, phase }),
+                    ["changes", "file"] => Some(Self::PhaseChangedFile { sid, phase }),
+                    _ => None,
+                }
+            }
             _ => None,
         }
     }
@@ -288,6 +318,16 @@ impl Route {
                 "GET /api/sessions/<sid>/initiative/phases/<n>/tasks/<id>/timeline"
             }
             Self::PhaseAgents { .. } => "GET /api/sessions/<sid>/initiative/phases/<n>/agents",
+            Self::TaskChanges { .. } => {
+                "GET /api/sessions/<sid>/initiative/phases/<n>/tasks/<id>/changes"
+            }
+            Self::TaskChangedFile { .. } => {
+                "GET /api/sessions/<sid>/initiative/phases/<n>/tasks/<id>/changes/file"
+            }
+            Self::PhaseChanges { .. } => "GET /api/sessions/<sid>/initiative/phases/<n>/changes",
+            Self::PhaseChangedFile { .. } => {
+                "GET /api/sessions/<sid>/initiative/phases/<n>/changes/file"
+            }
             Self::NameInitiative(_) => "POST /api/sessions/<sid>/initiative",
             Self::Start => "POST /api/start",
             Self::StartSignal => "GET /api/start",
@@ -340,6 +380,16 @@ impl Route {
             Self::PhaseAgents { sid, phase } => {
                 handlers::initiative::phase_agents(app, sid, phase).await
             }
+            Self::TaskChanges { sid, task } => handlers::task_changes::task(app, sid, task).await,
+            Self::TaskChangedFile { sid, task } => {
+                handlers::task_changes::task_file(app, sid, task, &input).await
+            }
+            Self::PhaseChanges { sid, phase } => {
+                handlers::task_changes::phase(app, sid, phase).await
+            }
+            Self::PhaseChangedFile { sid, phase } => {
+                handlers::task_changes::phase_file(app, sid, phase, &input).await
+            }
             Self::NameInitiative(sid) => handlers::initiative::name(app, sid, &input).await,
             Self::Start => handlers::start::start(app, input, remote).await,
             Self::StartSignal => handlers::start::signal(app).await,
@@ -364,6 +414,21 @@ impl Route {
             }
         }
     }
+}
+
+/// What a segment of a path stands for, its percent escapes decoded once. `None` for a `%` that
+/// begins no escape, and for bytes that are not UTF-8.
+fn decoded(segment: &str) -> Option<String> {
+    let digit = |byte: u8| u8::try_from(char::from(byte).to_digit(16)?).ok();
+    let mut bytes = segment.bytes();
+    let mut text = Vec::with_capacity(segment.len());
+    while let Some(byte) = bytes.next() {
+        text.push(match byte {
+            b'%' => digit(bytes.next()?)? << 4 | digit(bytes.next()?)?,
+            _ => byte,
+        });
+    }
+    String::from_utf8(text).ok()
 }
 
 impl PushRoute {
@@ -623,6 +688,33 @@ mod tests {
                 "app.1".to_owned()
             )))
         );
+    }
+
+    #[test]
+    fn the_ids_of_a_phase_and_a_task_are_decoded_once() {
+        let path = "/api/sessions/s/initiative/phases/a%20b%2Fc/tasks/50%2525/timeline";
+        let task = TaskId::new("a b/c", "50%25");
+        assert_eq!(
+            parse(&Method::GET, path),
+            Some(Route::TaskTimeline { sid: id("s"), task })
+        );
+        assert_eq!(
+            parse(&Method::GET, "/api/sessions/s/initiative/phases/%c5%BC+/agents"),
+            Some(Route::PhaseAgents {
+                sid: id("s"),
+                phase: "ż+".to_owned()
+            })
+        );
+        for segment in ["%", "%2", "%zz", "%+1", "%ff", "%C5"] {
+            for path in [
+                format!("phases/{segment}/agents"),
+                format!("phases/{segment}/changes"),
+                format!("phases/1/tasks/{segment}/changes/file"),
+            ] {
+                let path = format!("/api/sessions/s/initiative/{path}");
+                assert_eq!(parse(&Method::GET, &path), None, "{path}");
+            }
+        }
     }
 
     #[test]

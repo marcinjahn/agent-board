@@ -49,7 +49,7 @@ const CONFLICT_README: &[u8] = b"JJ-CONFLICT-README";
 pub struct PatternError(String);
 
 /// One name, in which `*` stands for any run of bytes, without regard to case.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 struct Pattern {
     name: Vec<u8>,
     of_directory: bool,
@@ -120,7 +120,7 @@ fn any_matches(patterns: &[Pattern], path: &[u8]) -> bool {
 }
 
 /// The files whose content is never shown: a fixed list, to which patterns can only be added.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DenyList {
     patterns: Vec<Pattern>,
 }

@@ -480,6 +480,7 @@ mod tests {
             push: PushSettings::defaults(Some(projects.dir.path().join("private"))),
             usage: UsageSettings::defaults(),
             task_activity: TaskActivitySetting::default(),
+            changes_deny: board_core::task_changes::DenyList::default(),
         });
         let (held, is_held) = mpsc::channel();
         let (release, released) = mpsc::channel();

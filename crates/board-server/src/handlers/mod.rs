@@ -20,6 +20,7 @@ pub(crate) mod registration;
 pub(crate) mod sessions;
 pub(crate) mod shutdown;
 pub(crate) mod start;
+pub(crate) mod task_changes;
 pub(crate) mod usage;
 
 use board_core::board::Board;

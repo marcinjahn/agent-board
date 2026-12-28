@@ -1,23 +1,63 @@
 //! What is told of changes.
 
+use board_core::task_changes::NotRecorded;
 use serde::Serialize;
 
 use super::budget::Budget;
 use super::listing::{Described, Source};
 use crate::repository_reads::ChangeKind;
 
+/// What a question about changes is answered with.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Answer<T> {
+    /// Those of a task or of a phase.
+    Changes(T),
+    File(ChangedFile),
+    Unavailable(Unavailable),
+}
+
+/// Why there is nothing to show.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub enum Unavailable {
+    /// `git` could not be started.
+    NotStarted,
+    TimedOut,
+    Failed,
+    CannotBeRead,
+    NotRecorded {
+        reason: NotRecorded,
+    },
+    HasConflict,
+    /// Nothing of the work on tasks is kept, by the server's setting.
+    SwitchedOff,
+    Busy,
+}
+
 /// The changes of a task.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct TaskAnswer {
+    pub from: ShownFrom,
     /// The subject of the commit that is shown; absent for working files, as are its id and page.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub subject: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
+    /// Not told, as it may be the id that the plan records.
+    #[serde(skip)]
     pub commit: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(rename = "url", skip_serializing_if = "Option::is_none")]
     pub link: Option<String>,
+    #[serde(flatten)]
     pub changes: FileList,
+}
+
+/// What the changes of a task are those of.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum ShownFrom {
+    WorkingFiles,
+    Commit,
 }
 
 /// The changes of a phase.
@@ -25,9 +65,11 @@ pub struct TaskAnswer {
 #[serde(rename_all = "camelCase")]
 pub struct PhaseAnswer {
     /// The subject of the commit that the phase ends at.
+    #[serde(rename = "endsAt")]
     pub subject: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(rename = "compareUrl", skip_serializing_if = "Option::is_none")]
     pub link: Option<String>,
+    #[serde(flatten)]
     pub changes: FileList,
     /// One for each commit of the phase, the oldest first. Their files have no diffs.
     pub tasks: Vec<TaskFiles>,
@@ -40,8 +82,9 @@ pub struct TaskFiles {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub task: Option<String>,
     pub subject: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(rename = "url", skip_serializing_if = "Option::is_none")]
     pub link: Option<String>,
+    #[serde(flatten)]
     pub changes: FileList,
 }
 
@@ -50,7 +93,9 @@ pub struct TaskFiles {
 pub struct FileList {
     pub files: Vec<ChangedFile>,
     /// How many files there are beyond those listed.
+    #[serde(rename = "moreFiles")]
     pub more: usize,
+    #[serde(rename = "sum")]
     pub sums: Sums,
 }
 
@@ -116,6 +161,7 @@ pub struct ChangedFile {
     /// The path before a rename.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub old_path: Option<String>,
+    #[serde(rename = "change")]
     pub kind: FileKind,
     /// How many lines were added; absent, as is `removed`, when they are not counted.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -184,8 +230,10 @@ impl Diff {
 pub enum Withheld {
     /// Its name is one of those that hold secrets, or its content is, or may be, that of such a
     /// file that is gone.
+    #[serde(rename = "denied")]
     DenyList,
     /// A filter transforms it, so that its content is not what is committed.
+    #[serde(rename = "filtered")]
     Filter,
     Submodule,
     /// The workspace has it in conflict.

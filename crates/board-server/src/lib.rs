@@ -71,6 +71,7 @@ use crate::paired_devices::Clock;
 pub use crate::pull_request_refresh::PullRequestRefreshSettings;
 use crate::push::engine::PushParts;
 pub use crate::push::subscriptions::MAX_SUBSCRIPTIONS as MAX_PUSH_SUBSCRIPTIONS;
+pub use crate::repository_reads::{ReadSettings, UserConfiguration};
 pub use crate::session_hosts::SessionHostTimings;
 pub use crate::start::StartTimings;
 use crate::state::AppState;
@@ -193,6 +194,15 @@ impl App {
     #[must_use]
     pub fn refreshing_pull_requests(mut self, settings: PullRequestRefreshSettings) -> Self {
         self.pull_request_refresh = settings;
+        self
+    }
+
+    /// The application with the repositories behind the changes of a task read as `settings` say,
+    /// in place of with the `git` found on `PATH`. Their private directory is not taken: that of
+    /// the configuration stays.
+    #[must_use]
+    pub fn reading_repositories_with(self, settings: ReadSettings) -> Self {
+        self.state.read_repositories_with(settings);
         self
     }
 
@@ -353,6 +363,7 @@ mod tests {
             push: PushSettings::defaults(None),
             usage: UsageSettings::defaults(),
             task_activity: TaskActivitySetting::default(),
+            changes_deny: board_core::task_changes::DenyList::default(),
         })
     }
 
