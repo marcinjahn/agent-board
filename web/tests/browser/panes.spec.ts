@@ -93,8 +93,179 @@ async function dragByTouch(
   await devtools.detach();
 }
 
+/** Has the board list a session that is starting, whose program runs and has not registered. */
+async function standInStarting(
+  page: Page,
+  { name, directory }: { name: string; directory: string },
+): Promise<void> {
+  await page.route(/\/api\/board(\?|$)/, async (route) => {
+    const response = await route.fetch();
+    const board = await response.json();
+    board.starting = [{ name, directory }];
+    await route.fulfill({ response, json: board });
+  });
+  await page.route(`**/api/start/${name}`, (route) =>
+    route.fulfill({ json: { sid: null, running: true, directory } }),
+  );
+}
+
+type Rectangle = Awaited<ReturnType<typeof rectangleOf>>;
+
+const middleOf = ({ top, bottom }: Rectangle) => (top + bottom) / 2;
+
+function expectInside(inner: Rectangle, outer: Rectangle, what: string): void {
+  const tolerance = 0.5;
+  const message = `${what} at ${JSON.stringify(inner)} in ${JSON.stringify(outer)}`;
+  expect(inner.left, message).toBeGreaterThanOrEqual(outer.left - tolerance);
+  expect(inner.top, message).toBeGreaterThanOrEqual(outer.top - tolerance);
+  expect(inner.right, message).toBeLessThanOrEqual(outer.right + tolerance);
+  expect(inner.bottom, message).toBeLessThanOrEqual(outer.bottom + tolerance);
+}
+
+/** The heading with the button that closes the pane at the right edge, and below them the other two
+ * buttons side by side with room to spare. */
+async function expectHeadInTwoRows(page: Page): Promise<void> {
+  const bar = page.locator("#start-bar");
+  await expect(bar.locator("#start-open")).toBeVisible();
+  const heading = await rectangleOf(bar.locator("h2"));
+  const start = await rectangleOf(bar.locator("#start-open"));
+  const settings = await rectangleOf(bar.locator("#settings-open"));
+  const close = await rectangleOf(bar.locator("#sessions-close"));
+  const padding = await bar.evaluate((element) =>
+    parseFloat(getComputedStyle(element).paddingRight),
+  );
+  const edge = (await rectangleOf(bar)).right - padding;
+
+  expect(Math.abs(middleOf(close) - middleOf(heading))).toBeLessThanOrEqual(1);
+  expect(close.left).toBeGreaterThanOrEqual(heading.right);
+  expect(close.right).toBeCloseTo(edge, 0);
+  expect(close.bottom).toBeLessThanOrEqual(start.top);
+
+  expect(Math.abs(middleOf(settings) - middleOf(start))).toBeLessThanOrEqual(1);
+  expect(settings.left).toBeGreaterThanOrEqual(start.right);
+  expect(edge - settings.right, "the room beside them").toBeGreaterThanOrEqual(
+    16,
+  );
+
+  const pane = await rectangleOf(page.locator("#sessions"));
+  for (const [what, button] of Object.entries({ start, settings, close }))
+    expectInside(button, pane, what);
+}
+
+/** Opens a starting session beside its terminal and expects the bar over the terminal to be one row,
+ * whatever it has to say. Returns the element that says it. */
+async function expectControlBarInOneRow(
+  page: Page,
+  terminal: { connected(): Promise<void> },
+): Promise<Locator> {
+  const name = "opening-hours-of-the-reading-room-1";
+  await standInStarting(page, {
+    name,
+    directory: "/home/reader/opening-hours",
+  });
+  await page.goto(`/#starting:${name}`);
+  await terminal.connected();
+  const bar = page.locator("#control-bar");
+  const state = bar.locator("#control-state");
+  const sentence = `${name} has not registered yet; if it asks something, answer it here`;
+  await expect(state).toHaveText(sentence);
+  await expect(state).toHaveAttribute("title", sentence);
+  await expect(bar.locator("#terminal-close")).toBeVisible();
+
+  const outer = await rectangleOf(bar);
+  const middle = middleOf(await rectangleOf(bar.locator("#terminal-close")));
+  for (const id of [
+    "control-mark",
+    "control-state",
+    "control-keys",
+    "terminal-close",
+  ]) {
+    const part = bar.locator(`#${id}`);
+    if (id === "control-keys" && !(await part.isVisible())) continue;
+    const shown = await rectangleOf(part);
+    expectInside(shown, outer, id);
+    expect(
+      Math.abs(middleOf(shown) - middle),
+      `how far the middle of ${id} is off the row's`,
+    ).toBeLessThanOrEqual(1);
+  }
+  expect(await widthOf(state)).toBeGreaterThanOrEqual(50);
+  return state;
+}
+
 test.describe("on a tablet", () => {
   test.use({ viewport: TABLET, hasTouch: true });
+
+  test("the sessions' head has its close button beside the heading and the others in a row below", async ({
+    page,
+    sessions,
+  }) => {
+    const { sid } = await sessions.add();
+    await page.goto(`/#${sid}`);
+    await expectHeadInTwoRows(page);
+  });
+
+  test("the sessions rail shows the selected session's mark, and otherwise stays where it was scrolled", async ({
+    page,
+    sessions,
+  }) => {
+    const replies = await BoardReplies.of(page);
+    const added = await sessions.addAll(Array.from({ length: 14 }, () => ({})));
+    await page.setViewportSize({ width: 932, height: 430 });
+    await page.goto(`/#${added[0].sid}`);
+    const rail = page.locator("#sessions-rail .rail-sessions");
+    const marks = rail.locator(".rail-session");
+    await expect(marks).toHaveCount(added.length);
+    const { height, visibleHeight } = await scrollOf(rail);
+    expect(height).toBeGreaterThan(visibleHeight);
+    const sids = await marks.evaluateAll((buttons) =>
+      buttons.map(({ id }) => id.replace("rail-tab-", "")),
+    );
+    const [first, last] = [sids[0], sids.at(-1)!];
+    const markOf = (sid: string) => rail.locator(`[id="rail-tab-${sid}"]`);
+    const expectSelectedInSight = async (sid: string) => {
+      await expect(markOf(sid)).toHaveAttribute("aria-current", "true");
+      expectInside(
+        await rectangleOf(markOf(sid)),
+        await rectangleOf(rail),
+        "the selected session's mark",
+      );
+      for (const around of ["#sessions", ".wrap", "html"])
+        expect(
+          await scrollOf(page.locator(around)),
+          `the scroll of ${around}`,
+        ).toMatchObject({ left: 0, top: 0 });
+    };
+
+    /* Another fragment alone does not load the page anew. */
+    await page.goto(`/#${last}`);
+    await page.reload();
+    await expectSelectedInSight(last);
+
+    const opener = page.locator("#sessions-open");
+    await opener.focus();
+    expect((await rectangleOf(markOf(first))).bottom).toBeLessThanOrEqual(
+      (await rectangleOf(rail)).top,
+    );
+    await page.evaluate((address) => {
+      location.hash = address;
+    }, first);
+    await expectSelectedInSight(first);
+    await expect(opener).toBeFocused();
+
+    const put = await rail.evaluate((element) => {
+      element.scrollTop = 150;
+      return element.scrollTop;
+    });
+    expect((await rectangleOf(markOf(first))).bottom).toBeLessThanOrEqual(
+      (await rectangleOf(rail)).top,
+    );
+    replies.change((reply) =>
+      changeSession(reply, first, { displayedTitle: "Count the atlases" }),
+    );
+    await expect(markOf(first)).toHaveAttribute("title", /^Count the atlases/);
+    expect((await scrollOf(rail)).top).toBe(put);
+  });
 
   test("three panes fill the window, and a finger beside the divider drags it", async ({
     page,
@@ -449,6 +620,25 @@ test("with the sessions closed, the board's warnings are one line over the Overv
 test.describe("at 900 px", () => {
   test.use({ viewport: { width: 900, height: 700 }, hasTouch: true });
 
+  test("the head of the opened sessions has its close button beside the heading and the others in a row below", async ({
+    page,
+    sessions,
+  }) => {
+    const { sid } = await sessions.add();
+    await page.goto(`/#${sid}`);
+    await page.locator("#sessions-open").click();
+    await expectHeadInTwoRows(page);
+  });
+
+  test("the bar over a starting session's terminal is one row, which cuts a long sentence", async ({
+    page,
+    terminal,
+  }) => {
+    const state = await expectControlBarInOneRow(page, terminal);
+    const { width, visibleWidth } = await scrollOf(state);
+    expect(width).toBeGreaterThan(visibleWidth);
+  });
+
   test("one of the outer panes is a rail at a time, and nothing in the Overview is cut", async ({
     page,
     sessions,
@@ -578,21 +768,23 @@ test("a session without a terminal has the whole width for its Overview, which s
   );
 });
 
+test("at the desk the bar over a starting session's terminal is one row", async ({
+  page,
+  terminal,
+}) => {
+  await page.setViewportSize({ width: 1400, height: 900 });
+  await expectControlBarInOneRow(page, terminal);
+});
+
 test("a starting session stands beside its terminal, and can be ended from its header", async ({
   page,
   terminal,
 }) => {
   const name = "opening-hours-1";
-  const directory = "/home/reader/opening-hours";
-  await page.route(/\/api\/board(\?|$)/, async (route) => {
-    const response = await route.fetch();
-    const board = await response.json();
-    board.starting = [{ name, directory }];
-    await route.fulfill({ response, json: board });
+  await standInStarting(page, {
+    name,
+    directory: "/home/reader/opening-hours",
   });
-  await page.route(`**/api/start/${name}`, (route) =>
-    route.fulfill({ json: { sid: null, running: true, directory } }),
-  );
   const asked: string[] = [];
   await page.route(`**/api/start/${name}/ending`, (route) => {
     asked.push(route.request().method());

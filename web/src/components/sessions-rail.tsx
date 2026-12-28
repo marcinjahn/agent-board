@@ -2,6 +2,7 @@
    the place of the closed pane. */
 
 import { Component, createRef } from "preact";
+import type { RefObject } from "preact";
 
 import { openFromList } from "../open-session.ts";
 import { openSessionsName } from "../rules/sessions-rail.ts";
@@ -21,7 +22,7 @@ export function SessionsCloseButton({ onPress }: { onPress: () => void }) {
     <button
       ref={closeButton}
       type="button"
-      class="btn quiet icon-only"
+      class="btn quiet small"
       id="sessions-close"
       aria-label="Close the sessions"
       title="Close the sessions"
@@ -46,7 +47,27 @@ type RailProps = {
   onOpenSettings: (opener: HTMLElement) => void;
 };
 
+function currentId(rail: SessionsRailSnapshot): string | undefined {
+  return rail.sessions.find(({ current }) => current)?.id;
+}
+
 export class SessionsRail extends Component<RailProps> {
+  private readonly currentButton = createRef<HTMLButtonElement>();
+
+  override componentDidMount(): void {
+    this.revealCurrent();
+  }
+
+  /* Only for another session: a refresh must not pull a rail that the user has scrolled. */
+  override componentDidUpdate(before: RailProps): void {
+    if (currentId(this.props.rail) !== currentId(before.rail))
+      this.revealCurrent();
+  }
+
+  private revealCurrent(): void {
+    this.currentButton.current?.scrollIntoView({ block: "nearest" });
+  }
+
   override shouldComponentUpdate(next: RailProps): boolean {
     return (
       next.ready !== this.props.ready ||
@@ -84,7 +105,11 @@ export class SessionsRail extends Component<RailProps> {
         </button>
         <nav class="rail-sessions" aria-label="Sessions">
           {rail.sessions.map((session) => (
-            <RailButton key={session.id} session={session} />
+            <RailButton
+              key={session.id}
+              session={session}
+              buttonRef={session.current ? this.currentButton : undefined}
+            />
           ))}
         </nav>
         <StartButton
@@ -99,10 +124,16 @@ export class SessionsRail extends Component<RailProps> {
   }
 }
 
-function RailButton({ session }: { session: RailSession }) {
+type RailButtonProps = {
+  session: RailSession;
+  buttonRef: RefObject<HTMLButtonElement | null> | undefined;
+};
+
+function RailButton({ session, buttonRef }: RailButtonProps) {
   const { id, title, state, mark, current } = session;
   return (
     <button
+      ref={buttonRef}
       type="button"
       class="rail-session"
       id={"rail-tab-" + id}

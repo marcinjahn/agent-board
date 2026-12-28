@@ -416,8 +416,8 @@
     min-height: 44px;
   }
 
-  /* Its drawing alone, so as wide as it is high. */
-  .start-bar-buttons > #settings-open {
+  /* Their drawing alone, so as wide as they are high. */
+  .start-bar-buttons > :is(#settings-open, #sessions-close) {
     width: var(--control-small);
     padding: 0;
   }
@@ -2801,14 +2801,22 @@
     display: none;
   }
 
+  /* The basis decides whether the bar wraps, so it is not the length of what is said. */
   .control-said {
-    flex: 1 1 auto;
+    flex: 1 1 80px;
     display: flex;
     align-items: center;
     gap: var(--space-2);
-    min-width: 0;
+    min-width: 80px;
     font-size: var(--text-small);
     color: var(--ink-2);
+  }
+
+  .control-state {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
 
   .control-said:has(> .control-state:empty) > .mark {

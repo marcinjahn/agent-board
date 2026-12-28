@@ -42,7 +42,12 @@ export function ControlBar({ state, keys, beside }: ControlBarProps) {
         >
           {mark && <Icon key={mark.shape} name={mark.shape} />}
         </span>
-        <span class="control-state" id="control-state" role="status">
+        <span
+          class="control-state"
+          id="control-state"
+          role="status"
+          title={text || undefined}
+        >
           {text}
         </span>
       </span>

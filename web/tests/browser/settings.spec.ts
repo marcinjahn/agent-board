@@ -52,9 +52,11 @@ async function expectHeadTidy(page: Page): Promise<"one line" | "wrapped"> {
   });
   const { need, room, sizes } = measured;
   const message = `the head needs ${need} px and has room for ${room} px`;
-  const [start, settings] = sizes;
+  const [start, settings, close] = sizes;
   expect(settings.height, "the buttons' height").toBe(start.height);
   expect(settings.width, "the settings button's width").toBe(settings.height);
+  expect(close.height, "the close button's height").toBe(start.height);
+  expect(close.width, "the close button's width").toBe(close.height);
   expect(measured.beyond, message).toBeLessThanOrEqual(0.5);
   if (need <= room) {
     expect(measured.height, message).toBe(48);

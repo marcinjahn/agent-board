@@ -299,6 +299,25 @@
       flex: none;
     }
 
+    /* The buttons are too wide for one line of the narrowest column by touch, so the one that closes
+       the pane stands beside the heading. That line is always full: a wider column brings no other
+       button up to it. */
+    .wrap[data-arrangement="desk"] .start-bar {
+      justify-content: flex-start;
+    }
+
+    .wrap[data-arrangement="desk"] .start-bar-buttons {
+      display: contents;
+    }
+
+    .wrap[data-arrangement="desk"] .sessions-title {
+      flex: 1 0 calc(100% - var(--control-small) - var(--space-1));
+    }
+
+    .wrap[data-arrangement="desk"] .start-bar-buttons > :is(#start-open, #settings-open) {
+      order: 1;
+    }
+
     .wrap.low-panes .start-bar {
       display: none;
     }
