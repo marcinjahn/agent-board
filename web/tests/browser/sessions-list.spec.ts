@@ -1,8 +1,8 @@
-import type { Locator, Page } from "@playwright/test";
+import type { Page } from "@playwright/test";
 
 import { backToList } from "./navigation";
 import { poll } from "./overview";
-import { scrollOf } from "./support/geometry";
+import { placeInLine, scrollOf } from "./support/geometry";
 import { expect, test } from "./support/test";
 
 const STARTING = "opening-hours-1";
@@ -142,17 +142,17 @@ test("each session stands in the group of its state, with its mark and its words
   ).toHaveText("Working, no word for 30 min");
 });
 
-test("a row says all of its second line where there is room, and is cut in the state after a count first", async ({
+test("a row's second line is made of whole parts, and its tooltip has all of it", async ({
   page,
   board,
   sessions,
   isMobile,
 }) => {
-  test.skip(!isMobile, "only a phone's list has a width of its own here");
-  await page.setViewportSize({ width: 375, height: 667 });
+  if (isMobile) await page.setViewportSize({ width: 375, height: 667 });
   const items = { "loan-period": question };
-  const [counted, failed, busy] = await sessions.addAll([
+  const [counted, failed, busy, countedBusy] = await sessions.addAll([
     { items, turn: stopped },
+    { turn: working },
     { turn: working },
     { items, turn: working },
   ]);
@@ -163,37 +163,51 @@ test("a row says all of its second line where there is room, and is cut in the s
   });
   await openList(page, counted.sid, isMobile);
 
-  const partsOf = (sid: string) => {
-    const row = rowOfSession(page, sid);
-    return {
-      words: row.locator(".grouped-line-words"),
-      rest: row.locator(".grouped-line-rest"),
-      end: row.locator(".grouped-line-end"),
-    };
-  };
-  const expectWhole = async (part: Locator) => {
-    const { width, visibleWidth } = await scrollOf(part);
-    expect(width).toBeLessThanOrEqual(visibleWidth);
-  };
+  const rows = [
+    { session: counted, said: "1 needs you" },
+    { session: failed, said: "Stopped on an error" },
+    { session: busy, said: "Claude is working" },
+    {
+      session: countedBusy,
+      said: "1 needs you",
+      state: "Claude is working",
+    },
+  ];
+  for (const { session, said, state } of rows) {
+    const row = rowOfSession(page, session.sid);
+    const line = row.locator(".grouped-line");
+    const words = row.locator(".grouped-line-words");
+    const rest = row.locator(".grouped-line-rest > span");
+    const end = row.locator(".grouped-line-end");
 
-  for (const [sid, said] of [
-    [counted.sid, "1 needs you"],
-    [failed.sid, "Stopped on an error"],
-  ]) {
-    const { words, rest, end } = partsOf(sid);
     await expect(words).toHaveText(said);
-    await expect(rest).toHaveCount(0);
-    await expectWhole(words);
-    await expectWhole(end);
-  }
+    const { width, visibleWidth } = await scrollOf(words);
+    expect(width, said).toBeLessThanOrEqual(visibleWidth);
+    expect(await placeInLine(words, line), said).toBe("on the line");
 
-  const { words, rest, end } = partsOf(busy.sid);
-  await expect(words).toHaveText("1 needs you");
-  await expect(rest).toHaveText("· Claude is working");
-  const { width, visibleWidth } = await scrollOf(rest);
-  expect(width).toBeGreaterThan(visibleWidth);
-  await expectWhole(words);
-  await expectWhole(end);
+    if (state) {
+      await expect(rest).toHaveText(`· ${state}`);
+      expect(await placeInLine(rest, line), "the state").toBe("dropped");
+    } else await expect(rest).toHaveCount(0);
+
+    await expect(end).toHaveText(/^\s*· (just now|\d+ min ago)$/);
+    const timePlace = await placeInLine(end, line);
+    if (isMobile) expect(timePlace, `the time of ${said}`).toBe("on the line");
+
+    const age = await end.textContent();
+    const afterWords = state ? ` · ${state}${age}` : age;
+    await expect(row).toHaveAttribute(
+      "title",
+      `${session.title}\n${said}${afterWords}`,
+    );
+    await expect(row).toHaveAccessibleName(
+      new RegExp(
+        [said, state, "(just now|\\d+ min ago)"]
+          .filter(Boolean)
+          .join("\\s*·\\s*"),
+      ),
+    );
+  }
 });
 
 test("a row that moves to another group keeps the focus, and a group without rows is absent", async ({

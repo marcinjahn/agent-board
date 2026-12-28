@@ -236,6 +236,39 @@ test("on a phone the settings fill the screen, and one Escape closes one thing",
   );
 });
 
+test("on a narrow phone the remark of an address is read whole, over more than one line", async ({
+  page,
+  isMobile,
+}) => {
+  test.skip(!isMobile, "the remark fits one line in the desk's panel");
+  await page.setViewportSize({ width: 320, height: 568 });
+  await page.route(/\/api\/addresses$/, (route) =>
+    route.fulfill({
+      json: {
+        addresses: [{ ...ADDRESS, class: "tailnet" }],
+        publicAddressesAllowed: false,
+        wildcardConfigured: false,
+      },
+    }),
+  );
+  await page.goto("/");
+  await openSettings(page, isMobile);
+
+  const line = settingsSheet(page).locator("#reach .grouped-line");
+  const words = line.locator(".grouped-line-words");
+  await expect(words).toHaveText(
+    "tailnet address, reachable wherever that network reaches",
+  );
+  const lineHeight = await line.evaluate((element) =>
+    parseFloat(getComputedStyle(element).lineHeight),
+  );
+  const said = await rectangleOf(words);
+  expect(said.height, "more than one line").toBeGreaterThan(1.5 * lineHeight);
+  expect(said.bottom).toBeLessThanOrEqual(
+    (await rectangleOf(line)).bottom + 0.5,
+  );
+});
+
 test("the warning of how widely the board listens is in sight without the settings", async ({
   page,
   isMobile,

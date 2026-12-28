@@ -2,7 +2,7 @@ import type { Locator, Page } from "@playwright/test";
 
 import { backToList, openPlace } from "./navigation";
 import { holdSaves, listsScroller, poll, rowOf, scrollRowTo } from "./overview";
-import { rectangleOf, scrollOf } from "./support/geometry";
+import { placeInLine, rectangleOf, scrollOf } from "./support/geometry";
 import { expect, test } from "./support/test";
 import { useWideFont } from "./support/wide-font";
 
@@ -446,7 +446,10 @@ test("a count with reports to read among it is shown whole, in a wide font too",
   const tab = tabOf(page, sid);
   const expectRowWhole = async () => {
     /* What is cut of the row's words is whole in its tooltip and its accessible name. */
-    await expect(tab).toHaveAttribute("title", TITLE);
+    await expect(tab).toHaveAttribute(
+      "title",
+      `${TITLE}\n1 needs you, 12 to read · 12 min ago`,
+    );
     await expect(tab).toHaveAccessibleName(
       new RegExp(
         `^${TITLE} 1 needs you, 12 to read\\s*·\\s*12 min ago\\s*13 in all: 1 needs you, 12 to read$`,
@@ -459,13 +462,14 @@ test("a count with reports to read among it is shown whole, in a wide font too",
       ".count",
     ].map((part) => tab.locator(part));
     /* The row's words are cut where they are too long; the number and the time never are. */
-    await expect(line.locator(".grouped-line-words")).toHaveText(
-      "1 needs you, 12 to read",
-    );
+    const words = line.locator(".grouped-line-words");
+    await expect(words).toHaveText("1 needs you, 12 to read");
     await expect(time).toHaveText("· 12 min ago");
     await expect(count).toHaveText("13");
-    for (const part of [title, line, time, count])
-      await expectWithin(part, tab);
+    for (const part of [title, line, count]) await expectWithin(part, tab);
+    const timePlace = await placeInLine(time, line);
+    const said = await scrollOf(words);
+    if (said.width > said.visibleWidth) expect(timePlace).toBe("dropped");
     expect((await rectangleOf(line)).top).toBeGreaterThanOrEqual(
       (await rectangleOf(title)).bottom - 1,
     );

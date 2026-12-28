@@ -1931,12 +1931,13 @@ out.
 | Running         | Every other session that has not ended, starting ones among them.                                                                                                                | Green check mark when finished, grey ring in "Your turn" and without a state, else an accent dot. |
 | Ended           | The session has ended.                                                                                                                                                           | Faint ring                                                                                        |
 
-A row has its mark, the title in at most two lines (whole as a tooltip), a second line and, when
+A row has its mark, the title in at most two lines, a second line and, when
 there is any, the [count](#the-count-of-a-session). The second line says the trouble if there is one.
 Else it says what the count holds, followed by the state where the session is blocked, stopped on an
 error, working, quiet, starting, ending or finished; without a count it says the state, "Idle" when
 there is none. Where it is known, the time follows, such as "Your turn · 5 min ago". Where the line
-is too long, the state after a count is cut first and the time never is.
+has no room for all of it, the state after a count is left out first, then the time; only what the
+line says first is ever shortened. The row's tooltip has the title and the second line whole.
 
 "Ended" is folded until you press its label; an ended session on screen keeps its row. The keys for
 the previous and the next session follow the order of the list.

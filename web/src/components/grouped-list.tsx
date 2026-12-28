@@ -76,10 +76,10 @@ export function ListGroup({
   );
 }
 
-/* A row that is one target. `line` is cut where it is too long, `lineRest` after it has only the
-   room that the others leave, and `lineEnd` is never cut. `strong` is for what waits for the user
-   and `faint` for what is over. `tip` is the tooltip; the other attributes are those of the
-   button. */
+/* A row that is one target. `line` is cut only where it alone does not fit; `lineRest` and
+   `lineEnd` after it stand whole or not at all, `lineRest` going first; each brings its own
+   separator. `strong` is for what waits for the user and `faint` for what is over. `tip` is the
+   tooltip; the other attributes are those of the button. */
 export function ListRow({
   class: name,
   mark,
@@ -261,8 +261,16 @@ function RowText({
       {line && (
         <span class="grouped-line">
           <span class="grouped-line-words">{line}</span>
-          {lineRest && <span class="grouped-line-rest">{lineRest}</span>}
-          {lineEnd && <span class="grouped-line-end">{lineEnd}</span>}
+          {(lineRest || lineEnd) && (
+            <span class="grouped-line-more">
+              {lineRest && (
+                <span class="grouped-line-rest">
+                  <span>{lineRest}</span>
+                </span>
+              )}
+              {lineEnd && <span class="grouped-line-end">{lineEnd}</span>}
+            </span>
+          )}
         </span>
       )}
     </span>

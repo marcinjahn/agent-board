@@ -198,7 +198,7 @@ class Row extends Component<RowProps> {
         class="tab"
         mark={tab.mark}
         title={tab.title}
-        tip={tab.title}
+        tip={tab.title + "\n" + secondLine(tab)}
         strong={waiting}
         faint={tab.group === "ended"}
         line={tab.words}
@@ -224,6 +224,11 @@ function AgeAfter({ time }: { time: string }) {
       <span data-ts={time}>{words}</span>
     </>
   );
+}
+
+/* The whole second line of a row, which the row may have room for only in part. */
+function secondLine({ words, stateAfter, time }: Tab): string {
+  return [words, stateAfter, ago(time)].filter(Boolean).join(SEPARATOR);
 }
 
 /* The line at the lower edge of the list. */

@@ -155,9 +155,14 @@
     color: var(--ink-2);
   }
 
+  /* One line high: what does not fit on it wraps below and is out of sight whole. */
   .grouped-line {
     display: flex;
+    flex-wrap: wrap;
+    align-content: flex-start;
     min-width: 0;
+    height: var(--leading-line);
+    overflow: clip;
     color: var(--ink-2);
     font-size: var(--text-line);
     line-height: var(--leading-line);
@@ -170,16 +175,32 @@
     white-space: nowrap;
   }
 
-  /* It grows into what the parts beside it leave, so it is cut before any of them. */
+  /* As wide as its end alone, so that the rest never pushes the end off the line. */
+  .grouped-line-more {
+    flex: 1 0 auto;
+    display: flex;
+  }
+
   .grouped-line-rest {
     flex: 1 1 0;
+    display: flex;
+    flex-wrap: wrap;
+    align-content: flex-start;
+    width: 0;
     min-width: 0;
     max-width: max-content;
-    overflow: hidden;
-    text-overflow: ellipsis;
+    height: var(--leading-line);
+    overflow: clip;
     white-space: pre;
   }
 
+  /* Holds the first line, so that words with too little room wrap below it. */
+  .grouped-line-rest::before {
+    content: "";
+    height: var(--leading-line);
+  }
+
+  .grouped-line-rest > span,
   .grouped-line-end {
     flex: none;
     white-space: pre;
@@ -252,6 +273,10 @@
   }
 
   /* The line of a row that is not pressed is a remark, read whole. */
+  .grouped-row.plain .grouped-line {
+    height: auto;
+  }
+
   .grouped-row.plain .grouped-line-words {
     white-space: normal;
   }
