@@ -2,6 +2,7 @@
    while it would take something from under the user's hands. */
 
 import { dropCopyAdvice } from "./board-changes.ts";
+import { focusOpenedRow, isInOpenedRow } from "./components/opened-row.tsx";
 import type { OverviewSnapshot } from "./components/overview.tsx";
 import { readPageState } from "./components/page-states.tsx";
 import { readHeader } from "./components/session-header.tsx";
@@ -20,6 +21,7 @@ import { drawEndControl } from "./end-session.ts";
 import { keyOf, refOf, rowKeyOf, rowOf } from "./item-place.ts";
 import type { ItemRef } from "./item-place.ts";
 import { nameWindow } from "./needs-you.ts";
+import { closeLostRow } from "./opened-row.ts";
 import { readLists, withItemAnew, withTakenBack } from "./overview-lists.ts";
 import {
   barHasFocus,
@@ -54,6 +56,7 @@ import type { ListedSession } from "./sessions.ts";
 import * as BoardStore from "./stores/board.ts";
 import * as DrawingStore from "./stores/drawing.ts";
 import * as LayoutStore from "./stores/layout.ts";
+import * as OpenedStore from "./stores/opened.ts";
 import * as Remembered from "./stores/remembered.ts";
 import * as SelectionStore from "./stores/selection.ts";
 import { askForDetails } from "./view-details.ts";
@@ -72,7 +75,7 @@ export function redraw({ keep }: { keep: Keep } = { keep: true }): void {
 
 /* Draws the page again, at once or as soon as nothing holds a redraw back. */
 export function requestRedraw(): void {
-  if (document.hidden || typingInOverview() || DrawingStore.pressed.value) {
+  if (document.hidden || typingInLists() || DrawingStore.pressed.value) {
     DrawingStore.renderDeferred.value = true;
     if (!DrawingStore.pressed.value) drawTakenBack();
     return;
@@ -94,20 +97,22 @@ function drawAll(): void {
   const shown = viewsShown(session);
   const controlled = shown.control ? session : null;
   LayoutStore.shown.value = shown;
-  const { layoutChanged, settleEndControl } = drawTogether(() => {
+  const drawnParts = drawTogether(() => {
     drawPage({ arrangement: LayoutStore.arrangement.value, shown });
     applyControlParts(drawParts());
     const overview = readOverview(session, shown);
     DrawingStore.lists.value = overview.lists;
     DrawingStore.hiddenLists.value = overview.hiddenLists;
+    const settleOpenedRow = closeLostRow(overview.lists);
     drawOverview(overview);
     const layoutChanged = drawSideBySide(shown.overview && shown.control);
     drawControlOf(controlled);
     showImageButton(controlled);
     const settleEndControl = drawEndControl();
     drawBar();
-    return { layoutChanged, settleEndControl };
+    return { layoutChanged, settleEndControl, settleOpenedRow };
   });
+  const { layoutChanged, settleEndControl, settleOpenedRow } = drawnParts;
   const resized = fitColumns();
   leaveHidden();
   if (DrawingStore.lists.value) {
@@ -122,6 +127,7 @@ function drawAll(): void {
   /* The bar says what the terminal does, which may just have been opened or closed. */
   drawBar();
   restoreFocus(focus);
+  settleOpenedRow();
   followPanes();
 }
 
@@ -163,11 +169,13 @@ function readOverview(
 
 /* ---------- while a redraw waits ---------- */
 
-/* The button of an answer's form counts: a redraw between the press and the click could take the
-   form away with what was typed in it. */
-function typingInOverview(): boolean {
+/* Whether the focus is in a field of the lists, or of the row that is open by itself. The button of
+   an answer's form counts: a redraw between the press and the click could take the form away with
+   what was typed in it. */
+function typingInLists(): boolean {
   const focused = document.activeElement;
-  if (!focused || !isInOverview(focused)) return false;
+  if (!focused || !(isInOverview(focused) || isInOpenedRow(focused)))
+    return false;
   return (
     focused instanceof HTMLTextAreaElement ||
     (focused instanceof HTMLInputElement && focused.type === "text") ||
@@ -177,10 +185,13 @@ function typingInOverview(): boolean {
 
 /* Draws at once what the user has just done to an item, or what became of it. Where something holds
    the redraw back, only the item's own row and what counts it are drawn, and the rest waits. A field
-   of the same row is no hold: what was typed there stays in the drafts. */
+   of the same item is no hold: what was typed there stays in the drafts. */
 export function redrawItem(of: ItemRef): void {
-  const elsewhere = !rowElement(rowKeyOf(of))?.contains(document.activeElement);
-  if (!DrawingStore.pressed.value && !(typingInOverview() && elsewhere)) {
+  const focused = document.activeElement;
+  const ofItem =
+    rowElement(rowKeyOf(of))?.contains(focused) ||
+    (isInOpenedRow(focused) && OpenedStore.opened.value?.key === keyOf(of));
+  if (!DrawingStore.pressed.value && (ofItem || !typingInLists())) {
     redraw();
     return;
   }
@@ -195,6 +206,7 @@ export function redrawItem(of: ItemRef): void {
     const focus = rememberFocus();
     const anew = withItemAnew(lists, session, of);
     DrawingStore.lists.value = anew;
+    const settleOpenedRow = closeLostRow(anew);
     drawTogether(() => {
       changeOverview({ header: readHeader(session), lists: anew });
       drawPage({ arrangement: LayoutStore.arrangement.value, shown });
@@ -202,6 +214,7 @@ export function redrawItem(of: ItemRef): void {
     });
     markCursor();
     restoreFocus(focus);
+    settleOpenedRow();
   });
   settleSessionList(top);
 }
@@ -269,18 +282,24 @@ function followPress(event: Event): void {
 
 /* ---------- the focus over a redraw ---------- */
 
-type Focus = HadFocus & { element: Element };
+type Focus = HadFocus & { element: Element; inOpenedRow: boolean };
 
 function rememberFocus(): Focus | null {
   const element = document.activeElement;
   if (
     !element ||
-    !(isInOverview(element) || barHasFocus() || sessionListHasFocus())
+    !(
+      isInOverview(element) ||
+      isInOpenedRow(element) ||
+      barHasFocus() ||
+      sessionListHasFocus()
+    )
   )
     return null;
   const row = rowOf(element);
   return {
     element,
+    inOpenedRow: isInOpenedRow(element),
     id: element.id,
     row: row && row.id,
     item: row && keyOf(refOf(row)),
@@ -317,6 +336,7 @@ function restoreFocus(had: Focus | null): void {
     );
   });
   if (id) document.getElementById(id)?.focus({ preventScroll: true });
+  else if (had.inOpenedRow && OpenedStore.opened.value) focusOpenedRow();
 }
 
 function isDisabled(element: Element): boolean {

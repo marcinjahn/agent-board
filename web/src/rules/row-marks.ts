@@ -1,0 +1,59 @@
+/* The mark at the start of a row in a grouped list, for everything that is such a row: which drawing
+   it is and in which tone. Amber (`needs`) is only for what waits for the user. */
+
+import type { DrawingName } from "../drawings.ts";
+import type { MarkKind } from "./initiative-section.ts";
+import type { SessionGroup } from "./session-groups.ts";
+import type { StateName } from "./session-state.ts";
+
+export type RowMark = {
+  drawing: DrawingName;
+  tone: "needs" | "accent" | "good" | "warn" | "idle" | "faint";
+  /** The drawing stands on a square of its own. */
+  square?: boolean;
+};
+
+/* `needs`: the user has to do something about it. */
+export type ItemState = "needs" | "open" | "done" | "dropped";
+
+const DONE: RowMark = { drawing: "check", tone: "good" };
+const WAITS_FOR_USER: RowMark = { drawing: "block", tone: "needs" };
+
+/* The board may send a kind that this page does not know. */
+const KINDS: Partial<Record<string, DrawingName>> = {
+  decision: "question",
+  action: "check",
+  report: "report",
+  pr: "pull-request",
+  dialog: "terminal",
+  waiting: "clock",
+};
+
+export function sessionMark(group: SessionGroup, state: StateName): RowMark {
+  if (group === "waiting") return WAITS_FOR_USER;
+  if (group === "ended") return { drawing: "small-ring", tone: "faint" };
+  if (state === "finished") return DONE;
+  if (state === "your_turn" || state === "none")
+    return { drawing: "small-ring", tone: "idle" };
+  return { drawing: "disc", tone: "accent" };
+}
+
+/* `kind` is the item's own, or "dialog" for one that is open in the session's terminal. */
+export function itemMark(kind: string, state: ItemState): RowMark {
+  if (state === "done") return DONE;
+  if (state === "dropped") return { drawing: "small-ring", tone: "faint" };
+  return {
+    drawing: KINDS[kind] ?? "minus",
+    tone: state === "needs" ? "needs" : "idle",
+    square: true,
+  };
+}
+
+/* A phase or a task that waits may wait for another one or for a check as well as for the user. */
+export function stepMark(kind: MarkKind, waitsForUser: boolean): RowMark {
+  if (waitsForUser) return WAITS_FOR_USER;
+  if (kind === "done") return DONE;
+  if (kind === "running") return { drawing: "disc", tone: "accent" };
+  if (kind === "warn") return { drawing: "trouble-warn", tone: "warn" };
+  return { drawing: "small-ring", tone: "idle" };
+}

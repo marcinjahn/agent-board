@@ -6,6 +6,7 @@ afterEach(() => {
   vi.unstubAllGlobals();
   vi.doUnmock("../../src/page.tsx");
   vi.doUnmock("../../src/open-session.ts");
+  vi.doUnmock("../../src/opened-row.ts");
   vi.doUnmock("../../src/pane-scroll.ts");
   vi.doUnmock("../../src/control-opening.ts");
   vi.doUnmock("../../src/cursor.ts");
@@ -69,6 +70,9 @@ async function loaded({ taken = [] as string[] } = {}) {
     openSession: (sid: string, place?: string) =>
       void log.push(["open", sid, place].filter(Boolean).join(" ")),
   }));
+  vi.doMock("../../src/opened-row.ts", () => ({
+    leaveOpenedRow: doing("row left"),
+  }));
   vi.doMock("../../src/cursor.ts", () => ({
     takeOverviewKey: ({ key }: KeyboardEvent) => {
       log.push("offered " + key);
@@ -79,6 +83,7 @@ async function loaded({ taken = [] as string[] } = {}) {
   const Address = await import("../../src/stores/addresses.ts");
   const Board = await import("../../src/stores/board.ts");
   const Layout = await import("../../src/stores/layout.ts");
+  const Opened = await import("../../src/stores/opened.ts");
   const Selection = await import("../../src/stores/selection.ts");
   const Form = await import("../../src/stores/start-form.ts");
   Board.phase.value = "ready";
@@ -123,10 +128,18 @@ async function loaded({ taken = [] as string[] } = {}) {
     Address,
     Board,
     Layout,
+    Opened,
     Selection,
     Form,
   };
 }
+
+const OPENED = {
+  sid: "b",
+  kind: "item",
+  key: "b/one",
+  hasEntry: true,
+} as const;
 
 test("Escape closes one thing at a time, from the menu down to the start form", async () => {
   const { press, Address, Layout, Form } = await loaded();
@@ -178,6 +191,28 @@ test("every key but Escape is left to the settings, the shortcuts and the sessio
       assert.deepStrictEqual(press(key), []);
     open.value = false;
   }
+});
+
+test("behind a row that is open by itself no key acts, and Escape goes one step out of its sheet", async () => {
+  const { press, fieldsIn, Opened, Form } = await loaded({
+    taken: ["j", "k", " ", "Enter"],
+  });
+  Opened.opened.value = OPENED;
+  Form.start.value = { ...Form.start.value, form: "shown" };
+  for (const target of [undefined, ...fieldsIn()]) {
+    const given = target ? { target } : {};
+    for (const key of ["j", "k", "h", "l", " ", "Enter", "/", "1", "n", "?"])
+      assert.deepStrictEqual(press(key, given), []);
+    assert.deepStrictEqual(press("Home", { ...given, ctrlKey: true }), []);
+    assert.deepStrictEqual(press("Escape", given), ["row left", "prevented"]);
+  }
+});
+
+test("Escape closes the settings before the row that is open beneath them", async () => {
+  const { press, Layout, Opened } = await loaded();
+  Opened.opened.value = OPENED;
+  Layout.settingsOpen.value = true;
+  assert.deepStrictEqual(press("Escape"), ["settings closed", "prevented"]);
 });
 
 test("no single key acts while the sessions list is the page, in the Control view but for the keys of the panes, in the form, with a modifier or before the board", async () => {

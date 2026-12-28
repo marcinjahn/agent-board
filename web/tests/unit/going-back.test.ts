@@ -15,6 +15,7 @@ function withoutStandIns() {
   vi.doUnmock("../../src/needs-you.ts");
   vi.doUnmock("../../src/place.ts");
   vi.doUnmock("../../src/redraw.ts");
+  vi.doUnmock("../../src/sheet-place.ts");
   vi.doUnmock("../../src/terminal.ts");
   vi.doUnmock("../../src/view-details.ts");
 }
@@ -102,11 +103,15 @@ async function opened({
   vi.doMock("../../src/needs-you.ts", () => ({ showNeedsYouCount: () => {} }));
   vi.doMock("../../src/place.ts", () => ({
     keepPlace: (change: () => void) => change(),
+    openRows: () => [],
   }));
+  /* Of a redraw, only what it does to the lists and to the row that is open by itself. */
+  let readAnew = () => {};
   vi.doMock("../../src/redraw.ts", () => ({
-    redraw: () => {},
-    requestRedraw: () => {},
+    redraw: () => readAnew(),
+    requestRedraw: () => readAnew(),
   }));
+  vi.doMock("../../src/sheet-place.ts", () => ({ placeSheet: () => {} }));
   vi.doMock("../../src/terminal.ts", () => ({
     handOverTerminal: () => {},
     resumeTerminal: () => {},
@@ -127,6 +132,21 @@ async function opened({
   const page = await import("../../src/page.tsx");
   const { openHistory, tellHistory } =
     await import("../../src/page-history.ts");
+  const drawing = await import("../../src/stores/drawing.ts");
+  const openedRow = await import("../../src/stores/opened.ts");
+  const { closeLostRow, openRow } = await import("../../src/opened-row.ts");
+  const { readLists } = await import("../../src/overview-lists.ts");
+  const { itemKey } = await import("../../src/rules/session-follow.ts");
+  const { currentSession } = await import("../../src/sessions.ts");
+  readAnew = () => {
+    const session = currentSession();
+    const lists =
+      session && !session.starting
+        ? readLists(session, drawing.lists.value)
+        : null;
+    drawing.lists.value = lists;
+    closeLostRow(lists)();
+  };
 
   reading.followAddress();
   openHistory();
@@ -152,6 +172,7 @@ async function opened({
         layout.settingsOpen.value && "settings",
         layout.shortcutsOpen.value && "shortcuts",
         layout.menuOpen.value && "menu",
+        openedRow.opened.value && "row",
         forms.start.value.form === "shown" && "form",
       ]
         .filter(Boolean)
@@ -162,6 +183,12 @@ async function opened({
     openMenu: () => {
       tellHistory({ what: "opened", over: "sheet" });
       layout.menuOpen.value = true;
+    },
+    /** Opens the item `id` of the session on screen by itself, and says whether it could. */
+    openRow: (by: "press" | "notice" = "press", id = "one") => {
+      readAnew();
+      const sid = selection.sid.value ?? "";
+      return openRow({ sid, kind: "item", key: itemKey(sid, id) }, { by });
     },
     openForm: () => {
       tellHistory({ what: "opened", over: "form" });
@@ -474,7 +501,113 @@ const overlays: [string, (page: Opened) => void | Promise<void>][] = [
   ["the settings", (page) => page.openSettings()],
   ["the shortcuts", (page) => page.page.openShortcuts()],
   ["the menu", (page) => page.openMenu()],
+  ["a row", (page) => void page.openRow()],
 ];
+
+describe.each<Arrangement>(["phone", "desk"])(
+  "a row opened by itself in %s",
+  (arrangement) => {
+    const atSession = async () => {
+      const page = await opened({
+        arrangement,
+        hash: arrangement === "desk" ? "#a" : "",
+      });
+      if (arrangement === "phone") page.sessions.openFromList("a");
+      const { at, pushes } = page.browser;
+      return { page, at, pushes };
+    };
+
+    test("by a press has its entry before the press is over, and back closes it alone", async () => {
+      const { page, at, pushes } = await atSession();
+      assert.strictEqual(page.openRow(), true);
+      assert.strictEqual(page.browser.pushes, pushes + 1);
+      assert.strictEqual(page.shows(), "a/items row");
+      await page.back();
+      assert.strictEqual(page.shows(), "a/items");
+      assert.strictEqual(page.browser.at, at);
+      assert.strictEqual(page.browser.returns, 0);
+    });
+
+    test("and closed by the page gives its entry back once", async () => {
+      const { page, at } = await atSession();
+      page.openRow();
+      page.page.closeSheets();
+      page.page.closeSheets();
+      await settled();
+      assert.strictEqual(page.shows(), "a/items");
+      assert.strictEqual(page.browser.at, at);
+      assert.strictEqual(page.browser.returns, 1);
+    });
+
+    test("by a tapped notice changes no entry, neither opening nor closing", async () => {
+      const { page, at, pushes } = await atSession();
+      page.openRow("notice");
+      assert.strictEqual(page.shows(), "a/items row");
+      page.page.closeSheets();
+      await settled();
+      assert.strictEqual(page.shows(), "a/items");
+      assert.strictEqual(page.browser.at, at);
+      assert.strictEqual(page.browser.pushes, pushes);
+      assert.strictEqual(page.browser.returns, 0);
+    });
+
+    test("closes as another session or place comes on screen", async () => {
+      for (const [sid, place] of [
+        ["b", "items"],
+        ["a", "control"],
+      ] as const) {
+        const { page, at } = await atSession();
+        page.openRow();
+        page.sessions.openSession(sid, place);
+        await page.reading.refresh();
+        await settled();
+        assert.strictEqual(page.shows(), `${sid}/${place}`);
+        assert.strictEqual(page.browser.at, at);
+        withoutStandIns();
+        vi.resetModules();
+      }
+    });
+
+    test("is not there after a reload, and what opens next takes over its entry", async () => {
+      const { page: before, at } = await atSession();
+      before.openRow();
+      const page = await reloaded(before.browser);
+      assert.strictEqual(page.shows(), "a/items");
+      page.openSettings();
+      assert.strictEqual(page.browser.at, at + 1);
+      await page.back();
+      assert.strictEqual(page.shows(), "a/items");
+      assert.strictEqual(page.browser.at, at);
+    });
+
+    test("and closed is stepped over on the way back from another address after a reload", async () => {
+      const { page: before, at } = await atSession();
+      before.openRow();
+      const page = await reloaded(before.browser);
+      page.browser.type("#b");
+      await settled();
+      await page.back();
+      assert.strictEqual(page.shows(), "a/items");
+      assert.strictEqual(page.browser.at, at);
+    });
+
+    test("that the lists do not have opens nothing and makes no entry", async () => {
+      const { page, pushes } = await atSession();
+      assert.strictEqual(page.openRow("press", "unknown"), false);
+      assert.strictEqual(page.shows(), "a/items");
+      assert.strictEqual(page.browser.pushes, pushes);
+    });
+  },
+);
+
+test("back from a row that a tapped notice opened on a phone leads to the list, without the row", async () => {
+  const page = await opened();
+  page.sessions.openFromList("a");
+  page.openRow("notice");
+  await page.back();
+  assert.strictEqual(page.shows(), "list");
+  assert.strictEqual(page.browser.at, 0);
+});
 
 describe("back from a new address to something that the address closed", () => {
   test.each(overlays)(

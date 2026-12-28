@@ -27,6 +27,8 @@ import {
   reportsToRead,
 } from "./sessions.ts";
 import type { ListedSession } from "./sessions.ts";
+import * as OpenedStore from "./stores/opened.ts";
+import type { OpenedRow } from "./stores/opened.ts";
 import * as RowStore from "./stores/rows.ts";
 import * as SelectionStore from "./stores/selection.ts";
 import { canBeSearched, framedView, viewKey } from "./view-frames.ts";
@@ -123,6 +125,11 @@ export type ReportsFrame = { head: FrameHead; group: ItemGroup };
 /* What the server says of the start of the session, until the user dismisses it. */
 export type WindowNotice = { key: string; mark: string; text: string };
 
+/* The row that is open by itself. */
+export type OpenedEntry =
+  | { kind: "item"; key: string; entry: ItemEntry }
+  | { kind: "step"; key: string; entry: ViewEntry };
+
 export type ListsSnapshot = {
   sid: string;
   /** The one whose content is on screen; the other's is there out of sight. */
@@ -143,6 +150,8 @@ export type ListsSnapshot = {
   query: string;
   /** Archiving the session asks to be confirmed. */
   confirmArchive: boolean;
+  /** Null where none is open, or the page has no such row in this place any more. */
+  opened: OpenedEntry | null;
 };
 
 /* The key of the reports' frame. */
@@ -160,13 +169,14 @@ export function readLists(
   const place = overviewPlace(SelectionStore.place.value);
   const same = shown?.sid === session.id ? shown : null;
   const before = same ?? (hidden?.sid === session.id ? hidden : null);
-  const initiative = initiativeView(session);
+  const view = initiativeView(session);
+  /* Its rows are of no items, so a change of one is no change of it. */
+  const initiative = view && readView(session, view, []);
   const next = {
     sid: session.id,
     place,
     shownAs: same?.place === place ? same.shownAs : ++timesShown,
-    /* Its rows are of no items, so a change of one is no change of it. */
-    initiative: initiative && readView(session, initiative, []),
+    initiative,
     ...readItems(session),
     windowNotice: readWindowNotice(session),
     views: itemViewsOf(session).flatMap(
@@ -175,8 +185,42 @@ export function readLists(
     search: readSearch(session),
     query: SelectionStore.query.value,
     confirmArchive: SelectionStore.confirmArchive.value === session.id,
+    opened: readOpened(session, place, initiative, OpenedStore.opened.value),
   };
   return before ? withUnchanged(before, next) : next;
+}
+
+/* `lists` with `row` as the open one, and all else as it is. */
+export function withOpened(
+  lists: ListsSnapshot,
+  session: ListedSession,
+  row: OpenedRow | null,
+): ListsSnapshot {
+  const opened = readOpened(session, lists.place, lists.initiative, row);
+  return { ...lists, opened: unchangedOpened(lists.opened, opened) };
+}
+
+/* A search that does not find the row leaves it open. */
+function readOpened(
+  session: ListedSession,
+  place: OverviewPlace,
+  initiative: CustomView | null,
+  row: OpenedRow | null,
+): OpenedEntry | null {
+  if (row?.sid !== session.id) return null;
+  const { kind, key } = row;
+  if (kind === "step") {
+    const entry =
+      place === "initiative" && initiative?.rows.find((row) => row.key === key);
+    return entry ? { kind, key, entry } : null;
+  }
+  if (place !== "items") return null;
+  const hasKey = ({ id }: { id: string }) =>
+    SessionFollow.itemKey(session.id, id) === key;
+  const item = itemsShown(session.id).find(hasKey);
+  if (item) return { kind, key, entry: readEntry(session, item, "") };
+  const entry = mirroredEntries(session, hasKey)[0]?.entry;
+  return entry ? { kind, key, entry } : null;
 }
 
 /* ---------- what stays the same ---------- */
@@ -212,7 +256,20 @@ function withUnchanged(
     ),
     finished: unchangedGroups(before.finished, next.finished),
     search: takeOver(before.search, next.search),
+    opened: unchangedOpened(before.opened, next.opened),
   };
+}
+
+function unchangedOpened(
+  before: OpenedEntry | null,
+  next: OpenedEntry | null,
+): OpenedEntry | null {
+  if (!before || !next || before.key !== next.key) return next;
+  if (before.kind === "item" && next.kind === "item")
+    return sameItemRow(before.entry, next.entry) ? before : next;
+  if (before.kind === "step" && next.kind === "step")
+    return sameViewRow(before.entry, next.entry) ? before : next;
+  return next;
 }
 
 function unchangedGroups(before: ItemGroup[], next: ItemGroup[]): ItemGroup[] {
@@ -573,11 +630,20 @@ function readSearch(session: ListedSession): SearchField {
 function readMirrored(
   session: ListedSession,
 ): { entry: MirroredEntry; waits: boolean }[] {
+  return mirroredEntries(session, (item) =>
+    found(MirroredItems.searchText(item)),
+  );
+}
+
+function mirroredEntries(
+  session: ListedSession,
+  wanted: (item: ListedItem) => boolean,
+): { entry: MirroredEntry; waits: boolean }[] {
   const ended = isEnded(session);
   const open = MirroredItems.open(session, ended);
   const live = controlState(session) === "live";
   return MirroredItems.listed(session, ended)
-    .filter((item) => found(MirroredItems.searchText(item)))
+    .filter(wanted)
     .map((item) => {
       const waits = open.includes(item);
       const openable = waits && live;
@@ -673,6 +739,7 @@ export function withItemAnew(
       ),
     ),
     finished: groupsAnew(lists.finished, wanted.finished, FINISHED_GROUPS, key),
+    opened: lists.opened?.key === key ? wanted.opened : lists.opened,
   };
 }
 
@@ -761,9 +828,8 @@ export function withTakenBack(
       isStored(row) && ItemRules.tickTakenBack(row.item, itemNow(row.item.id)),
   );
   if (!stale.length) return null;
-  const wanted = readLists(session, lists).items.groups.find(
-    ({ key }) => key === "queue",
-  )?.rows;
+  const anew = readLists(session, lists);
+  const wanted = anew.items.groups.find(({ key }) => key === "queue")?.rows;
   const rows = queue!.rows.map(
     (row) =>
       (stale.includes(row) && wanted?.find(({ key }) => key === row.key)) ||
@@ -777,5 +843,8 @@ export function withTakenBack(
         group === queue ? { ...group, rows } : group,
       ),
     },
+    opened: stale.some(({ key }) => key === lists.opened?.key)
+      ? anew.opened
+      : lists.opened,
   };
 }

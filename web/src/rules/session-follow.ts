@@ -193,6 +193,14 @@ function focusAfter(
   return ids.length ? ids[0] : null;
 }
 
+/* The rows that may get the focus once the row `key` is left, the best one first: itself, those that
+   stood below it in `rows`, then those above it from the nearest on. */
+function rowsAround(key: string, rows: string[]): string[] {
+  var at = rows.indexOf(key);
+  if (at < 0) return [key].concat(rows);
+  return rows.slice(at).concat(rows.slice(0, at).reverse());
+}
+
 /* Whether the main mouse button is, after `event`, still pressed on the control its press began on.
    A redraw waits for that: it could take the control off the page before the release, and the click
    would be lost. `event` has the `type`, `button` and `buttons` of the browser's event, and whether
@@ -221,5 +229,6 @@ export {
   itemKey,
   itemPlace,
   focusAfter,
+  rowsAround,
   pressed,
 };

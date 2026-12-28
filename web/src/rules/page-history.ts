@@ -5,8 +5,8 @@ import { readFragment, writeFragment } from "./fragment.ts";
 import type { Address } from "./fragment.ts";
 import type { Arrangement } from "./page-layout.ts";
 
-/* What can lie over the page. */
-export type Overlay = "settings" | "sheet" | "form";
+/* What can lie over the page; `opened` is the sheet of a single row of the Overview. */
+export type Overlay = "settings" | "sheet" | "form" | "opened";
 
 /* What the page made its entries for, from the first one to the current: a session entered from
    the list, then what was opened over the page. Empty for an entry that the page did not add. The
@@ -63,6 +63,7 @@ const OVERLAYS: readonly unknown[] = [
   "settings",
   "sheet",
   "form",
+  "opened",
 ] satisfies Overlay[];
 
 /* ---------- the entry in `history.state` ---------- */

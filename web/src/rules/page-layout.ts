@@ -119,6 +119,9 @@ type KeyboardRoom = { keyboardOpen: boolean; visibleHeight: number };
 /* What the browser says of the visible viewport. */
 type VisibleViewport = { height: number; offsetTop: number; scale: number };
 
+/* In the window, in CSS pixels. */
+type Box = { top: number; left: number; width: number; height: number };
+
 /* `height` is null where the style sheet says it. */
 type FramePlace = { top: number; height: number | null };
 
@@ -782,6 +785,21 @@ function compactPlace(
   return framePlace(inUse, viewport, windowHeight);
 }
 
+/* What is seen of a box of the window above an on-screen keyboard. `viewport` counts only while the
+   frame is in use, see framePlace(), and not while the page is pinched. */
+function seenBox(
+  box: Box,
+  inUse: boolean,
+  viewport: { top: number; height: number; scale: number } | null,
+): Box {
+  const { left, width } = box;
+  if (!inUse || !viewport || viewport.scale > 1)
+    return { top: box.top, left, width, height: box.height };
+  const top = Math.max(box.top, viewport.top);
+  const bottom = Math.min(box.top + box.height, viewport.top + viewport.height);
+  return { top, left, width, height: Math.max(0, bottom - top) };
+}
+
 /* Whether the on-screen keyboard leaves so little that only the part being typed in fits. */
 function squeezed(input: KeyboardRoom): boolean {
   return (
@@ -1151,6 +1169,7 @@ export {
   frameInUse,
   framePlace,
   compactPlace,
+  seenBox,
   SQUEEZED_HEIGHT,
   squeezed,
   LOW_WITH_KEYBOARD_HEIGHT,

@@ -4,7 +4,7 @@
 import { toChildArray } from "preact";
 import type { ButtonHTMLAttributes, ComponentChildren } from "preact";
 
-import type { DrawingName } from "../drawings.ts";
+import type { RowMark } from "../rules/row-marks.ts";
 import { Icon } from "./marks.tsx";
 
 /* Opens and closes a group by its label. */
@@ -15,12 +15,19 @@ export type Fold = {
   onToggle: () => void;
 };
 
-/* The drawing at the start of a row, for the eye alone: the words of the row say what it means.
-   `square` puts it on a square of its own. */
-export type ListMark = {
-  drawing: DrawingName;
-  tone: "needs" | "accent" | "good" | "idle" | "faint";
-  square?: boolean;
+/* A short text in a round box at the start of a row, for what is known by its number. */
+export type NumberBox = {
+  value: number | string;
+  tone: "needs" | "outlined" | "plain";
+};
+
+/* The button at the end of a row that shows and hides what belongs to it. `label` is its name, which
+   does not change with its state. */
+export type Unfold = {
+  id?: string;
+  label: string;
+  open: boolean;
+  onToggle: () => void;
 };
 
 /* `id` is unique on the page, `number` stands beside the label and `end` at the end of its line.
@@ -40,13 +47,8 @@ export function ListGroup({
   fold?: Fold;
   children?: ComponentChildren;
 }) {
-  const labelId = id + "-label";
-  const words = (
-    <>
-      <span id={labelId}>{label}</span>{" "}
-      {number !== undefined && <span class="grouped-number">{number}</span>}
-    </>
-  );
+  const labelId = labelIdOf(id);
+  const words = <LabelWords id={labelId} label={label} number={number} />;
   return (
     <div class="grouped" id={id}>
       <div class="grouped-head">
@@ -76,17 +78,76 @@ export function ListGroup({
   );
 }
 
-/* A row that is one target. `line` is cut only where it alone does not fit; `lineNext` and
+/* The end of a list, folded under its label. `children` are `ListGroup`s with labels of their own,
+   there only while it is open. */
+export function FoldedEnd({
+  id,
+  label,
+  number,
+  fold,
+  children,
+}: {
+  id: string;
+  label: string;
+  number: number;
+  fold: Fold;
+  children?: ComponentChildren;
+}) {
+  return (
+    <div class="folded-end" id={id}>
+      <button
+        type="button"
+        class="grouped-label"
+        id={fold.id}
+        title={fold.tip}
+        aria-expanded={fold.open ? "true" : "false"}
+        onClick={fold.onToggle}
+      >
+        <LabelWords id={labelIdOf(id)} label={label} number={number} />
+        <Icon name="fold" />
+      </button>
+      {fold.open && children}
+    </div>
+  );
+}
+
+function labelIdOf(id: string): string {
+  return id + "-label";
+}
+
+function LabelWords({
+  id,
+  label,
+  number,
+}: {
+  id: string;
+  label: string;
+  number?: number;
+}) {
+  return (
+    <>
+      <span id={id}>{label}</span>{" "}
+      {number !== undefined && <span class="grouped-number">{number}</span>}
+    </>
+  );
+}
+
+/* A row that is one target, with a second one beside it only where there is an `unfold`. `box`
+   stands in place of the `mark`. `line` is cut only where it alone does not fit; `lineNext` and
    `lineLast` follow it in this order, each whole or not at all, the last going first; each brings
-   its own separator. `strong` is for what waits for the user and `faint` for what is over. `tip`
-   is the tooltip; the other attributes are those of the button. */
+   its own separator. `lineMark` stands before them. `strong` is for what waits for the user and
+   `faint` for what is over. A `nested` row belongs to the one above and begins where the text of
+   that one does. `tip` is the tooltip; the other attributes are those of the button. */
 export function ListRow({
   class: name,
   mark,
+  box,
   title,
   tip,
   strong,
   faint,
+  nested,
+  lineMark,
   line,
   lineNext,
   lineLast,
@@ -94,14 +155,18 @@ export function ListRow({
   figure,
   count,
   chevron,
+  unfold,
   ...attributes
 }: Omit<ButtonHTMLAttributes, "class" | "title"> & {
   class?: string;
-  mark?: ListMark;
+  mark?: RowMark;
+  box?: NumberBox;
   title: string;
   tip?: string;
   strong?: boolean;
   faint?: boolean;
+  nested?: boolean;
+  lineMark?: RowMark;
   line?: ComponentChildren;
   lineNext?: ComponentChildren;
   lineLast?: ComponentChildren;
@@ -109,9 +174,17 @@ export function ListRow({
   figure?: ComponentChildren;
   count?: ComponentChildren;
   chevron?: boolean;
+  unfold?: Unfold;
 }) {
   return (
-    <li class={"grouped-item" + indentClass(mark)}>
+    <li
+      class={
+        "grouped-item" +
+        (box ? " after-square" : indentClass(mark)) +
+        (nested ? " nested" : "") +
+        (unfold ? " with-unfold" : "")
+      }
+    >
       <button
         type="button"
         class={
@@ -123,17 +196,14 @@ export function ListRow({
         title={tip}
         {...attributes}
       >
-        {mark && (
-          <span
-            class={
-              "grouped-mark " + mark.tone + (mark.square ? " on-square" : "")
-            }
-          >
-            <Icon name={mark.drawing} />
-          </span>
+        {box ? (
+          <span class={"grouped-box " + box.tone}>{box.value}</span>
+        ) : (
+          mark && <Mark mark={mark} />
         )}
         <RowText
           name={title}
+          lineMark={lineMark}
           line={line}
           lineNext={lineNext}
           lineLast={lineLast}
@@ -142,6 +212,35 @@ export function ListRow({
         {figure && <span class="grouped-figure">{figure}</span>}
         {count}
         {chevron && <Icon name="chevron" />}
+      </button>
+      {unfold && (
+        <button
+          type="button"
+          class="grouped-unfold"
+          id={unfold.id}
+          aria-label={unfold.label}
+          aria-expanded={unfold.open ? "true" : "false"}
+          onClick={unfold.onToggle}
+        >
+          <Icon name="fold" />
+        </button>
+      )}
+    </li>
+  );
+}
+
+/* The last row of a cut list, as wide as the list: shows what is left of it. */
+export function MoreRow({
+  words,
+  onPress,
+}: {
+  words: string;
+  onPress: () => void;
+}) {
+  return (
+    <li class="grouped-item">
+      <button type="button" class="grouped-row plain more" onClick={onPress}>
+        {words}
       </button>
     </li>
   );
@@ -244,13 +343,26 @@ export function ChoiceRow<Value extends string>({
   );
 }
 
+/* For the eye alone: the words of the row say what it means. */
+function Mark({ mark }: { mark: RowMark }) {
+  return (
+    <span
+      class={"grouped-mark " + mark.tone + (mark.square ? " on-square" : "")}
+    >
+      <Icon name={mark.drawing} />
+    </span>
+  );
+}
+
 function RowText({
   name,
+  lineMark,
   line,
   lineNext,
   lineLast,
 }: {
   name: ComponentChildren;
+  lineMark?: RowMark;
   line?: ComponentChildren;
   lineNext?: ComponentChildren;
   lineLast?: ComponentChildren;
@@ -260,7 +372,10 @@ function RowText({
       <span class="grouped-title">{name}</span>{" "}
       {line && (
         <span class="grouped-line">
-          <span class="grouped-line-words">{line}</span>
+          <span class="grouped-line-words">
+            {lineMark && <Mark mark={lineMark} />}
+            {line}
+          </span>
           {lineNext && <span class="grouped-line-next">{lineNext}</span>}
           {lineLast && <span class="grouped-line-last">{lineLast}</span>}
         </span>
@@ -270,7 +385,7 @@ function RowText({
 }
 
 /* Says where the text of the row begins, and with it the line above the row. */
-function indentClass(mark: ListMark | undefined): string {
+function indentClass(mark: RowMark | undefined): string {
   if (!mark) return "";
   return mark.square ? " after-square" : " after-mark";
 }

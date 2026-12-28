@@ -3,6 +3,7 @@
 import { controlHasFocus } from "./components/control-view.tsx";
 import { messageField } from "./components/message-box.tsx";
 import { searchInput } from "./components/items-frame.tsx";
+import { isInOpenedRow } from "./components/opened-row.tsx";
 import { applyControlParts, rescaleTerminalSoon } from "./control-view.ts";
 import { cssValue } from "./css-values.ts";
 import { isInOverview } from "./cursor.ts";
@@ -18,6 +19,7 @@ import {
 import { keepPlace } from "./place.ts";
 import * as PageLayout from "./rules/page-layout.ts";
 import type { KeyboardUse } from "./rules/page-layout.ts";
+import { placeSheet } from "./sheet-place.ts";
 import * as LayoutStore from "./stores/layout.ts";
 import * as TerminalStore from "./stores/terminal.ts";
 
@@ -48,7 +50,10 @@ function isTextEntry(element: Element): boolean {
   return (
     element === searchInput() ||
     isSessionField(element) ||
-    (isTextField(element) && (isInOverview(element) || isInStartForm(element)))
+    (isTextField(element) &&
+      (isInOverview(element) ||
+        isInOpenedRow(element) ||
+        isInStartForm(element)))
   );
 }
 
@@ -93,7 +98,7 @@ function leaveField(): void {
 function showFollowedField(): void {
   if (!followed || followed !== document.activeElement) return;
   if (window.visualViewport && window.visualViewport.scale > 1) return;
-  if (drawnAs("desk")) centreInPane(followed);
+  if (drawnAs("desk") || isInOpenedRow(followed)) centreInPane(followed);
   else followed.scrollIntoView({ block: "center" });
 }
 
@@ -224,6 +229,7 @@ function readViewport({ again = false, waited = false } = {}): void {
 
   writePlaces(inUse);
   updateKeyboard(measures, takesFocusUp);
+  placeSheet();
   if (changed) showFollowedField();
   /* Coming to rest, or into use again, moves the page only where the visible viewport is not the
      whole window. */

@@ -6,6 +6,7 @@ import { focusBesideTerminal } from "./control-opening.ts";
 import { takeOverviewKey } from "./cursor.ts";
 import { closeControlView, closeSessions } from "./layout.ts";
 import { openSession } from "./open-session.ts";
+import { leaveOpenedRow } from "./opened-row.ts";
 import {
   closeSessionMenu,
   closeSettings,
@@ -23,6 +24,7 @@ import { hasBesideTerminal, listInSight, sessionRows } from "./sessions.ts";
 import * as AddressStore from "./stores/addresses.ts";
 import * as BoardStore from "./stores/board.ts";
 import * as LayoutStore from "./stores/layout.ts";
+import * as OpenedStore from "./stores/opened.ts";
 import * as SelectionStore from "./stores/selection.ts";
 import * as StartFormStore from "./stores/start-form.ts";
 
@@ -46,6 +48,11 @@ function offerKey(event: KeyboardEvent): void {
   }
   if (LayoutStore.shortcutsOpen.value) {
     if (escape) take(event, closeShortcuts);
+    return;
+  }
+  if (OpenedStore.opened.value) {
+    if (escape) take(event, leaveOpenedRow);
+    /* The other keys are for the sheet's own controls. */
     return;
   }
   if (target?.closest("#control")) return offerControlKey(event, target);

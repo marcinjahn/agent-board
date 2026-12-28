@@ -281,6 +281,48 @@ test("a form that returns after a failed start makes no entry, nor does closing 
   assert.deepStrictEqual(tab.does(close("form")).way(), [""]);
 });
 
+describe("a row opened by itself", () => {
+  test.each<[Arrangement, string[]]>([
+    ["phone", ["a", ""]],
+    ["desk", ["a"]],
+  ])(
+    "by a press has one entry over the session, which closing takes back: %s",
+    (arrangement, session) => {
+      const start = () =>
+        arrangement === "phone"
+          ? new Tab(arrangement).does(enter("a"))
+          : new Tab(arrangement, "a");
+      const tab = start().does(open("opened"));
+      assert.deepStrictEqual(tab.way(), ["a opened", ...session]);
+      assert.deepStrictEqual(tab.does(close("opened")).way(), session);
+      assert.deepStrictEqual(
+        start().does(open("opened")).go(-1).way(),
+        session,
+      );
+    },
+  );
+
+  test("by a tapped notice has no entry, and closing it changes none", () => {
+    const tab = new Tab("phone").does(enter("a")).does(change("b"));
+    tab.over = ["opened"];
+    assert.deepStrictEqual(tab.does(close("opened")).way(), ["b", ""]);
+  });
+
+  test("gives its entry back when another session or place comes on screen", () => {
+    for (const to of ["b", "a/initiative"]) {
+      const tab = new Tab("phone").does(enter("a")).does(open("opened"));
+      assert.deepStrictEqual(tab.does(change(to)).way(), [to, ""]);
+    }
+  });
+
+  test("is followed by the list when its session is gone or left", () => {
+    for (const happening of [correct(""), LEFT]) {
+      const tab = new Tab("phone").does(enter("a")).does(open("opened"));
+      assert.deepStrictEqual(tab.does(happening).way(), [""]);
+    }
+  });
+});
+
 test("no way through the page shows the same thing twice or goes back past its start", () => {
   const happenings: Happening[] = [
     enter("a"),
@@ -290,6 +332,7 @@ test("no way through the page shows the same thing twice or goes back past its s
     open("settings"),
     open("sheet"),
     open("form"),
+    open("opened"),
     start("starting:x"),
     LEFT,
   ];
@@ -391,6 +434,8 @@ describe("coming back to an entry", () => {
   test.each<[Arrangement, Entry]>([
     ["phone", ["session", "form"]],
     ["phone", ["session", "sheet"]],
+    ["phone", ["session", "opened"]],
+    ["desk", ["opened"]],
     ["phone", ["settings"]],
     ["desk", ["settings"]],
     ["desk", ["sheet"]],

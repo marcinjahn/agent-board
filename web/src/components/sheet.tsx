@@ -1,15 +1,26 @@
 /* A panel that opens over the page and holds the keyboard and the focus until it is closed. It knows
    nothing of what it shows. In a wide window it stands in the middle. */
 
-import type { ComponentChildren } from "preact";
+import type { ComponentChildren, RefObject } from "preact";
 import { useLayoutEffect, useRef } from "preact/hooks";
 
 import { Icon } from "./marks.tsx";
 
 type SheetProps = {
   id: string;
+  /** The title, or only the accessible name where the sheet has a head of its own. */
   label: string;
   open: boolean;
+  /** Stands under "Close" in place of the title. */
+  head?: ComponentChildren;
+  /** Stays in sight below what scrolls. */
+  foot?: ComponentChildren;
+  /** What the sheet belongs to. Over a pane it takes its place and its height from
+      `placeSheet()`. */
+  over?: "page" | "pane";
+  dialogRef?: RefObject<HTMLDialogElement | null>;
+  /** What scrolls. With this it can have the focus, so that the keys scroll it. */
+  bodyRef?: RefObject<HTMLDivElement | null>;
   /** In a window as narrow as a phone's it takes the whole screen; without this it rises there from
       the lower edge, as high as what it holds. */
   fillsNarrow?: boolean;
@@ -29,6 +40,11 @@ export function Sheet({
   id,
   label,
   open,
+  head,
+  foot,
+  over = "page",
+  dialogRef,
+  bodyRef,
   fillsNarrow = false,
   back,
   width,
@@ -36,7 +52,8 @@ export function Sheet({
   onEscape = onClose,
   children,
 }: SheetProps) {
-  const dialog = useRef<HTMLDialogElement>(null);
+  const ownDialog = useRef<HTMLDialogElement>(null);
+  const dialog = dialogRef ?? ownDialog;
   /* Whether the press going on has been beside the sheet at every end of it seen so far. */
   const pressedBeside = useRef(false);
   const title = `${id}-title`;
@@ -52,9 +69,14 @@ export function Sheet({
     <dialog
       ref={dialog}
       id={id}
-      class={fillsNarrow ? "sheet fills-narrow" : "sheet"}
+      class={
+        "sheet" +
+        (fillsNarrow ? " fills-narrow" : "") +
+        (over === "pane" ? " over-pane" : "")
+      }
       style={{ "--sheet-width": `${width}px` }}
-      aria-labelledby={title}
+      aria-label={head ? label : undefined}
+      aria-labelledby={head ? undefined : title}
       onCancel={(event) => {
         event.preventDefault();
         onEscape();
@@ -90,7 +112,7 @@ export function Sheet({
               {back}
             </button>
           )}
-          <h2 id={title}>{label}</h2>
+          {!head && <h2 id={title}>{label}</h2>}
           <button
             type="button"
             class="btn quiet small sheet-close"
@@ -99,7 +121,15 @@ export function Sheet({
             Close
           </button>
         </div>
-        <div class="pane-body">{open && children}</div>
+        {head && <div class="sheet-head">{head}</div>}
+        <div
+          ref={bodyRef}
+          class="pane-body"
+          tabIndex={bodyRef ? -1 : undefined}
+        >
+          {open && children}
+        </div>
+        {foot && <div class="pane-foot">{foot}</div>}
       </div>
     </dialog>
   );

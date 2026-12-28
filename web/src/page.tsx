@@ -46,6 +46,7 @@ import {
   leaveControlView,
 } from "./layout.ts";
 import { leaveSession } from "./open-session.ts";
+import { closeOpenedRow, leaveOpenedRow } from "./opened-row.ts";
 import { tellHistory } from "./page-history.ts";
 import { leaveSettings } from "./page-keys.ts";
 import { scrollPaneByWheel, scrollPaneToTop } from "./pane-scroll.ts";
@@ -130,6 +131,8 @@ let drawn: PageProps = {
   onSettingsEscape: () => leaveSettings(),
   onCloseSettings: closeSettings,
   onCloseShortcuts: closeShortcuts,
+  onCloseOpenedRow: () => closeOpenedRow(),
+  onOpenedRowEscape: () => leaveOpenedRow(),
   onShortcutsFromSettings: openShortcutsFromSettings,
   onOpenSettings: openSettings,
   onOpenTerminal: openTerminal,
@@ -432,6 +435,7 @@ export function closeShortcuts(): void {
 export function closeSheets(): void {
   closeSettings();
   closeShortcuts();
+  closeOpenedRow();
 }
 
 /* Closes what the user went back from. */
@@ -441,6 +445,7 @@ export function closeOverlays(overlays: readonly Overlay[]): void {
     closeSessionMenu();
     closeShortcuts();
   }
+  if (overlays.includes("opened")) closeOpenedRow();
   if (overlays.includes("form") && StartFormStore.start.value.form === "shown")
     closeStartForm();
 }

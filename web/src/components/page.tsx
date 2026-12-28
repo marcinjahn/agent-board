@@ -17,6 +17,7 @@ import { Handle } from "./handle.tsx";
 import { KeyHints } from "./key-hints.tsx";
 import type { UsableShortcuts } from "./key-hints.tsx";
 import { EndNote, Note } from "./note.tsx";
+import { OpenedRow } from "./opened-row.tsx";
 import { Overview } from "./overview.tsx";
 import type { OverviewSnapshot } from "./overview.tsx";
 import { PhoneBar } from "./phone-bar.tsx";
@@ -89,6 +90,8 @@ export type PageProps = {
   onSettingsEscape: () => void;
   onCloseSettings: () => void;
   onCloseShortcuts: () => void;
+  onCloseOpenedRow: () => void;
+  onOpenedRowEscape: () => void;
   /** Opens the shortcuts in place of the settings. */
   onShortcutsFromSettings: () => void;
   onOpenSettings: (opener: HTMLElement) => void;
@@ -169,6 +172,11 @@ export function Page(props: PageProps) {
       >
         {shortcuts && <KeyHints {...shortcuts} />}
       </Sheet>
+      <OpenedRow
+        entry={props.overview?.lists?.opened ?? null}
+        onClose={props.onCloseOpenedRow}
+        onEscape={props.onOpenedRowEscape}
+      />
       {onPhone && (
         <SessionMenuSheet
           menu={menu}

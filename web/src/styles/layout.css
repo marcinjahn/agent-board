@@ -662,6 +662,53 @@
     }
   }
 
+  /* Over one pane only, whose box the page measures. */
+  .sheet.over-pane {
+    top: var(--sheet-pane-top, 0px);
+    right: calc(100% - var(--sheet-pane-left, 0px) - var(--sheet-pane-width, 100%));
+    bottom: calc(100% - var(--sheet-pane-top, 0px) - var(--sheet-pane-height, 100%));
+    left: var(--sheet-pane-left, 0px);
+    width: min(var(--sheet-width), var(--sheet-pane-width, 100%) - 2 * var(--space-4));
+    max-height: calc(0.92 * var(--sheet-pane-height, 100dvh));
+  }
+
+  /* It still covers the window, so that a press anywhere closes the sheet. */
+  .sheet.over-pane::backdrop {
+    background: linear-gradient(var(--dim), var(--dim)) no-repeat var(--sheet-pane-left, 0px)
+      var(--sheet-pane-top, 0px) / var(--sheet-pane-width, 100%) var(--sheet-pane-height, 100%);
+  }
+
+  @media (max-width: 700px) {
+    .sheet.over-pane {
+      width: var(--sheet-pane-width, 100%);
+    }
+
+    /* The bar of the places below the pane takes the safe area while it stands. */
+    .sheet.over-pane:not(.fills-narrow) > .sheet-box {
+      padding-bottom: var(--safe-below, env(safe-area-inset-bottom, 0px));
+    }
+  }
+
+  .sheet-box > :is(.sheet-head, .pane-foot) {
+    flex: none;
+  }
+
+  .sheet-box > .pane-head:has(+ .sheet-head) {
+    justify-content: flex-end;
+  }
+
+  /* The start form scrolls with its pane, and its foot stays at the pane's lower edge, above the
+     layers of the segments. */
+  .start-form > .pane-foot {
+    position: sticky;
+    bottom: 0;
+    z-index: 4;
+  }
+
+  .wrap[data-arrangement="phone"] .start-form > .pane-foot {
+    --foot-below: env(safe-area-inset-bottom, 0px);
+  }
+
   .control-input {
     position: relative;
   }

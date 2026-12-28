@@ -42,8 +42,8 @@ const SHAPES = {
   "accent-ink": ".switch.drawn:checked::before",
 };
 
-/* The marks at the start of a sessions row whose ink is no ink of a text there. */
-const ROW_MARKS = ["needs-edge", "mark-good", "mark-idle", "edge"];
+/* The marks of a list's row whose ink is no ink of a text there. */
+const ROW_MARKS = ["needs-edge", "mark-good", "mark-warn", "mark-idle", "edge"];
 
 const STATE_MARKS = [
   "mark-idle",
@@ -145,7 +145,7 @@ const GROUNDS = [
   {
     token: "fill",
     rule: ".choice-track",
-    text: ["ink-2"],
+    text: ["ink-2", "accent"],
     marks: ["edge", "ink-3"],
   },
   {

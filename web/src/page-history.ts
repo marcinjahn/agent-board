@@ -14,6 +14,7 @@ import {
 } from "./rules/page-history.ts";
 import type { Entry, Happening, Overlay } from "./rules/page-history.ts";
 import * as LayoutStore from "./stores/layout.ts";
+import * as OpenedStore from "./stores/opened.ts";
 import * as StartFormStore from "./stores/start-form.ts";
 
 /* An entry and where it lies. The position tells it from another one made for the same. */
@@ -157,6 +158,7 @@ export function takeOverlaysLeft(): Overlay[] {
 function overlaysOpen(): Overlay[] {
   const open: Overlay[] = [];
   if (StartFormStore.start.value.form === "shown") open.push("form");
+  if (OpenedStore.opened.value) open.push("opened");
   if (LayoutStore.settingsOpen.value) open.push("settings");
   /* The menu is a sheet on a phone only, else a small panel without an entry. */
   const menu =

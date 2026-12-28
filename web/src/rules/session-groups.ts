@@ -1,17 +1,13 @@
 /* The rule of how a session stands in the sessions list: in which group, with which mark, and what
    its second line says. */
 
-import type { DrawingName } from "../drawings.ts";
 import { waitingWords } from "../marks.ts";
+import { sessionMark } from "./row-marks.ts";
+import type { RowMark } from "./row-marks.ts";
 import { stateWords } from "./session-state.ts";
 import type { ShownState, StateName } from "./session-state.ts";
 
 export type SessionGroup = "waiting" | "running" | "ended";
-
-export type RowMark = {
-  drawing: DrawingName;
-  tone: "needs" | "accent" | "good" | "idle" | "faint";
-};
 
 export type SessionRow = {
   group: SessionGroup;
@@ -70,15 +66,6 @@ function groupOf(facts: RowFacts): SessionGroup {
     : "running";
 }
 
-function markOf(group: SessionGroup, state: StateName): RowMark {
-  if (group === "waiting") return { drawing: "block", tone: "needs" };
-  if (group === "ended") return { drawing: "small-ring", tone: "faint" };
-  if (state === "finished") return { drawing: "check", tone: "good" };
-  if (state === "your_turn" || state === "none")
-    return { drawing: "small-ring", tone: "idle" };
-  return { drawing: "disc", tone: "accent" };
-}
-
 function wordsOf(facts: RowFacts): Pick<SessionRow, "words" | "stateAfter"> {
   if (facts.trouble) return { words: facts.trouble.text, stateAfter: "" };
   const waiting = waitingWords(facts);
@@ -95,7 +82,7 @@ export function sessionRow(facts: RowFacts): SessionRow {
   const group = groupOf(facts);
   return {
     group,
-    mark: markOf(group, facts.state),
+    mark: sessionMark(group, facts.state),
     ...wordsOf(facts),
     time:
       facts.since ||

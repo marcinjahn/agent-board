@@ -3,6 +3,7 @@
 import { refresh } from "./board-reading.ts";
 import { confirmEnd } from "./end-session.ts";
 import { openControlPane } from "./layout.ts";
+import { closeOpenedRow } from "./opened-row.ts";
 import { tellHistory } from "./page-history.ts";
 import {
   closeSessionMenu,
@@ -78,6 +79,8 @@ function goTo(target: { sid: string; place: Place } | null): void {
   closeSessionMenu();
   confirmEnd(null);
   redraw();
+  /* Beside the terminal the lists stay on screen, and with them the row that is open by itself. */
+  closeOpenedRow();
 }
 
 export function toggleEnded(): void {

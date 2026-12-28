@@ -98,26 +98,36 @@ function Unread({
   useLayoutEffect(() => focusByDefault(close.current), []);
   return (
     <div class="pane start-form">
-      <Pane>
+      <Pane
+        foot={
+          <div class="start-actions">
+            <CloseButton button={close} onClose={onClose} />
+          </div>
+        }
+      >
         <NoticeBox tone="bad">
           {"Could not ask the board server whether a session can be started: " +
             problem}
         </NoticeBox>
-        <div class="start-actions">
-          <CloseButton button={close} onClose={onClose} />
-        </div>
       </Pane>
     </div>
   );
 }
 
-function Pane({ children }: { children: ComponentChildren }) {
+function Pane({
+  foot,
+  children,
+}: {
+  foot?: ComponentChildren;
+  children: ComponentChildren;
+}) {
   return (
     <>
       <div class="pane-head">
         <h2>Start a session</h2>
       </div>
       <div class="pane-body">{children}</div>
+      {foot && <div class="pane-foot">{foot}</div>}
     </>
   );
 }
@@ -178,7 +188,26 @@ function Fields({ offer, onClose, onSubmit }: { offer: StartOffer } & Actions) {
         }
         onSubmit={submit}
       >
-        <Pane>
+        <Pane
+          foot={
+            <>
+              <div class="start-status" id="start-status" role="status">
+                <Course />
+              </div>
+              <div class="start-actions">
+                <button
+                  type="submit"
+                  class="btn primary"
+                  id="start-submit"
+                  disabled={busy || !offer.available}
+                >
+                  Start
+                </button>
+                <CloseButton onClose={onClose} />
+              </div>
+            </>
+          }
+        >
           <OfferNotice offer={offer} />
           <fieldset class="start-fields" id="start-fields" disabled={busy}>
             <div class="start-field">
@@ -247,20 +276,6 @@ function Fields({ offer, onClose, onSubmit }: { offer: StartOffer } & Actions) {
               />
             </div>
           </fieldset>
-          <div class="start-status" id="start-status" role="status">
-            <Course />
-          </div>
-          <div class="start-actions">
-            <button
-              type="submit"
-              class="btn primary"
-              id="start-submit"
-              disabled={busy || !offer.available}
-            >
-              Start
-            </button>
-            <CloseButton onClose={onClose} />
-          </div>
         </Pane>
       </form>
       <DirectoryBrowser

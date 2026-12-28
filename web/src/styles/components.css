@@ -45,6 +45,21 @@
     color: var(--ink-2);
   }
 
+  /* The label of a folded end is a control of its own height, with the room above it outside. */
+  .folded-end {
+    margin-top: var(--space-3);
+  }
+
+  .folded-end > .grouped-label {
+    width: 100%;
+    min-height: 44px;
+    padding-block: 0;
+  }
+
+  .folded-end > .grouped-label + .grouped .grouped-label {
+    padding-top: 0;
+  }
+
   .grouped-head-end {
     flex: none;
     padding: var(--space-5) 28px 6px 0;
@@ -61,16 +76,21 @@
   }
 
   .grouped-item {
-    --grouped-start: 14px;
+    --grouped-inset: 14px;
+    --grouped-start: var(--grouped-inset);
     position: relative;
   }
 
+  .grouped-item.nested {
+    --grouped-inset: calc(14px + var(--square) + var(--space-3));
+  }
+
   .grouped-item.after-mark {
-    --grouped-start: calc(14px + 10px + var(--space-3));
+    --grouped-start: calc(var(--grouped-inset) + 10px + var(--space-3));
   }
 
   .grouped-item.after-square {
-    --grouped-start: calc(14px + var(--square) + var(--space-3));
+    --grouped-start: calc(var(--grouped-inset) + var(--square) + var(--space-3));
   }
 
   .grouped-item + .grouped-item::before {
@@ -94,7 +114,7 @@
     box-sizing: border-box;
     width: 100%;
     min-height: var(--row);
-    padding: var(--row-padding) var(--space-3) var(--row-padding) 14px;
+    padding: var(--row-padding) var(--space-3) var(--row-padding) var(--grouped-inset);
     border: 0;
     background: transparent;
     color: var(--ink);
@@ -125,6 +145,60 @@
 
   .grouped-row > .icon {
     color: var(--ink-3);
+  }
+
+  .grouped-row.more {
+    justify-content: center;
+    background: var(--fill);
+    color: var(--accent);
+    font-size: var(--text-row);
+    font-weight: 600;
+    line-height: var(--leading-row);
+  }
+
+  /* Two targets side by side. The second one stays level with the title of a tall row. */
+  .grouped-item.with-unfold {
+    display: flex;
+    align-items: center;
+  }
+
+  .grouped-item.with-unfold > .grouped-row {
+    flex: 1 1 auto;
+    width: auto;
+    min-width: 0;
+    padding-right: 0;
+  }
+
+  .grouped-unfold {
+    flex: none;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    box-sizing: border-box;
+    width: var(--control);
+    height: var(--control);
+    margin-inline: var(--space-1);
+    padding: 0;
+    border: 0;
+    border-radius: var(--r-s);
+    background: transparent;
+    color: var(--ink-3);
+    cursor: pointer;
+  }
+
+  @media (hover: hover) {
+    .grouped-unfold:hover {
+      background: var(--bg-hover);
+      color: var(--ink);
+    }
+  }
+
+  .grouped-unfold:focus-visible {
+    outline-offset: -2px;
+  }
+
+  .grouped-unfold[aria-expanded="true"] > .icon {
+    transform: rotate(90deg);
   }
 
   .grouped-text {
@@ -194,6 +268,42 @@
     stroke-width: 2;
   }
 
+  .grouped-line-words > .grouped-mark {
+    display: inline-flex;
+    margin-right: 6px;
+  }
+
+  .grouped-box {
+    flex: none;
+    box-sizing: border-box;
+    min-width: var(--square);
+    height: 26px;
+    padding: 0 6px;
+    border: 1px solid transparent;
+    border-radius: var(--radius-round);
+    font-size: var(--text-small);
+    font-weight: 600;
+    line-height: 24px;
+    text-align: center;
+    font-variant-numeric: tabular-nums;
+  }
+
+  .grouped-box.needs {
+    border-color: var(--needs-edge);
+    background: var(--needs);
+    color: var(--needs-ink);
+  }
+
+  .grouped-box.outlined {
+    border-color: var(--edge);
+    color: var(--ink-2);
+  }
+
+  .grouped-box.plain {
+    background: var(--fill);
+    color: var(--ink-2);
+  }
+
   /* The edge gives the square its shape on a light surface. */
   .grouped-mark.needs .edged {
     fill: var(--needs);
@@ -206,6 +316,10 @@
 
   .grouped-mark.good {
     color: var(--mark-good);
+  }
+
+  .grouped-mark.warn {
+    color: var(--mark-warn);
   }
 
   .grouped-mark.idle {
@@ -2441,6 +2555,58 @@
     margin: 0;
   }
 
+  /* It takes the focus only so that the keys scroll it. */
+  .pane-body:focus {
+    outline: none;
+  }
+
+  /* The buttons of a pane or a sheet, below what scrolls. --foot-below is what the layout keeps free
+     under them. */
+  .pane-foot {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-2);
+    padding: var(--space-3) var(--space-4) max(var(--space-3), var(--foot-below, 0px));
+    border-top: 1px solid var(--line);
+  }
+
+  .pane > .pane-foot {
+    border-bottom-left-radius: var(--r);
+    border-bottom-right-radius: var(--r);
+    background: var(--bg);
+  }
+
+  /* What an opened row is and by which name it is known, in place of a title. */
+  .sheet-head {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: var(--space-3);
+    padding: 0 var(--space-4) var(--space-2);
+    background: var(--bg-head);
+  }
+
+  .sheet-kind {
+    color: var(--ink-2);
+    font-size: var(--text-micro);
+    font-weight: 700;
+  }
+
+  .sheet-id {
+    min-width: 0;
+    color: var(--ink-3);
+    font-family: var(--font-mono);
+    font-size: var(--text-small);
+    overflow-wrap: anywhere;
+  }
+
+  .sheet-title {
+    margin: 0;
+    font-size: var(--text-title);
+    font-weight: 700;
+    line-height: var(--leading-title);
+  }
+
   .start-browser > :is(.note, .hint) {
     margin: var(--space-3) var(--space-4);
   }
@@ -2639,10 +2805,18 @@
     border: 0;
   }
 
+  /* Never so high that the buttons under it leave the pane. */
   .start-status {
     display: flex;
     flex-direction: column;
     gap: var(--space-2);
+    max-height: calc(0.4 * var(--frame-height, 100dvh));
+    overflow-y: auto;
+  }
+
+  /* A field that takes the focus stays clear of the foot. */
+  .start-form .field {
+    scroll-margin-bottom: calc(var(--control) + 2 * var(--space-3));
   }
 
   .start-status:empty {

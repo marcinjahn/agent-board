@@ -78,7 +78,10 @@ export function Overview({ overview, menu, rowValues, timeLabels }: Props) {
   );
 }
 
-type ItemsLists = Omit<ListsSnapshot, "initiative" | "place" | "shownAs">;
+type ItemsLists = Omit<
+  ListsSnapshot,
+  "initiative" | "place" | "shownAs" | "opened"
+>;
 
 /* What the items' place draws, which a change of anything else leaves alone. */
 function itemsOf(lists: ListsSnapshot): ItemsLists {

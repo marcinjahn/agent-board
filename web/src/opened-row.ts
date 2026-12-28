@@ -1,0 +1,100 @@
+/* Opens a row of the Overview by itself, in a sheet over its pane, and closes it. One at a time. */
+
+import { focusOpenedRow, isInOpenedRow } from "./components/opened-row.tsx";
+import { focusRow } from "./components/tracked-row.ts";
+import { barStands } from "./frame.ts";
+import { withOpened } from "./overview-lists.ts";
+import type { ListsSnapshot } from "./overview-lists.ts";
+import { tellHistory } from "./page-history.ts";
+import { changeOverview, focusBackButton, focusSessionList } from "./page.tsx";
+import { openRows } from "./place.ts";
+import { rowsAround } from "./rules/session-follow.ts";
+import { currentSession, listInSight } from "./sessions.ts";
+import { placeSheet } from "./sheet-place.ts";
+import * as DrawingStore from "./stores/drawing.ts";
+import * as OpenedStore from "./stores/opened.ts";
+import type { Opened, OpenedRow } from "./stores/opened.ts";
+import * as SelectionStore from "./stores/selection.ts";
+
+type Opening = {
+  /** What the user pressed on the page, a key included, gets an entry in the history. It must then
+      be called within the handler of that press. */
+  by: "press" | "notice";
+  /** The id of the element in the sheet that is to have the focus. */
+  focus?: string;
+};
+
+/* The keys of the rows in sight when the row was opened. */
+let rowsBefore: string[] = [];
+
+/* Says whether the lists on screen have the row; without it nothing changes. */
+export function openRow(row: OpenedRow, { by, focus }: Opening): boolean {
+  const session = currentSession();
+  const drawn = DrawingStore.lists.value;
+  if (!session || drawn?.sid !== session.id) return false;
+  const lists = withOpened(drawn, session, row);
+  if (!lists.opened) return false;
+
+  const before = OpenedStore.opened.value;
+  if (!before) {
+    rowsBefore = openRows().map(({ key }) => key);
+    if (by === "press") tellHistory({ what: "opened", over: "opened" });
+  }
+  OpenedStore.opened.value = {
+    ...row,
+    hasEntry: before ? before.hasEntry : by === "press",
+  };
+  placeSheet();
+  show(lists);
+  focusOpenedRow(focus);
+  return true;
+}
+
+export function closeOpenedRow(): void {
+  const closed = OpenedStore.opened.value;
+  if (!closed) return;
+  OpenedStore.opened.value = null;
+  const lists = DrawingStore.lists.value;
+  if (lists) show({ ...lists, opened: null });
+  settleClosed(closed);
+}
+
+/* One step out of the sheet, for Escape and for a browser that asks to close it without a key: out
+   of a field with something typed in it first. */
+export function leaveOpenedRow(): void {
+  if (isTypedInSheet(document.activeElement)) focusOpenedRow();
+  else closeOpenedRow();
+}
+
+/* To be called with the lists that are about to be drawn: an open row that they have no more is open
+   no more. What it returns is to be called once they are drawn. */
+export function closeLostRow(lists: ListsSnapshot | null): () => void {
+  const lost = OpenedStore.opened.value;
+  if (!lost || lists?.opened) return () => {};
+  OpenedStore.opened.value = null;
+  return () => settleClosed(lost);
+}
+
+function show(lists: ListsSnapshot): void {
+  DrawingStore.lists.value = lists;
+  changeOverview({ lists });
+}
+
+function settleClosed({ sid, key, hasEntry }: Opened): void {
+  if (hasEntry) tellHistory({ what: "closed", over: "opened" });
+  const now = DrawingStore.lists.value;
+  const standing = openRows().map((row) => row.key);
+  const rows =
+    now?.sid === sid ? [...rowsAround(key, rowsBefore), ...standing] : standing;
+  rowsBefore = [];
+  if (rows.some((row) => standing.includes(row) && focusRow(row))) return;
+  if (barStands() && !listInSight()) focusBackButton({ preventScroll: true });
+  else focusSessionList(SelectionStore.sid.value);
+}
+
+function isTypedInSheet(element: Element | null): boolean {
+  const isField =
+    element instanceof HTMLTextAreaElement ||
+    (element instanceof HTMLInputElement && element.type === "text");
+  return isField && isInOpenedRow(element) && element.value !== "";
+}
