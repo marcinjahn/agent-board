@@ -5,13 +5,31 @@
     <meta
       name="theme-color"
       media="(prefers-color-scheme: light)"
-      content="#e6e9ee"
+      content="#eef0f4"
     />
     <meta
       name="theme-color"
       media="(prefers-color-scheme: dark)"
-      content="#0e1013"
+      content="#111318"
     />
+    <script>
+      /* The chosen theme and corners, on the page before it is first painted. */
+      (() => {
+        let theme = null;
+        let corners = null;
+        try {
+          theme = localStorage.getItem("agent-board.theme");
+          corners = localStorage.getItem("agent-board.corners");
+        } catch {}
+        const root = document.documentElement;
+        if (theme === "dark" || theme === "light")
+          root.setAttribute("data-theme", theme);
+        root.setAttribute(
+          "data-corners",
+          corners === "square" ? "square" : "soft",
+        );
+      })();
+    </script>
     <title>agent-board</title>
     <meta
       name="viewport"

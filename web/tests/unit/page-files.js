@@ -35,6 +35,13 @@ export const SERVICE_WORKER = path.join(PUBLIC, "service-worker.js");
 export const USERSCRIPT = path.join(PUBLIC, "deploy-hub.user.js");
 export const VIEWS_DOCUMENT = path.join(ROOT, "docs", "custom-views.md");
 
+/* The texts of the scripts that a page holds itself. */
+export function inlineScripts(html) {
+  return [
+    ...html.matchAll(/<script\b(?![^>]*\ssrc=)[^>]*>([^]*?)<\/script>/g),
+  ].map(([, text]) => text);
+}
+
 /* Every script of the page's own. */
 export const SCRIPTS = fs
   .readdirSync(SOURCES, { recursive: true })

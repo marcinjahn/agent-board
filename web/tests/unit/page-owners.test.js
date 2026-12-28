@@ -23,9 +23,20 @@ const source = (file) => ({
   text: fs.readFileSync(file, "utf8"),
 });
 
-/* What the other modules ask the page for: where something is, and the rows the cursor walks and
-   the focus is in. */
+/* What index.html writes that a module changes: the colours of the browser's bars. */
+const WRITTEN = [
+  ...fs
+    .readFileSync(PAGE, "utf8")
+    .matchAll(/<meta\s+name="theme-color"[^>]*>/g),
+].map(([tag]) => ({
+  tag: "meta",
+  attributes: [...tag.matchAll(/\s([\w-]+)=/g)].map(([, name]) => name),
+}));
+
+/* What the other modules ask the page for: where something is, the rows the cursor walks and the
+   focus is in, and the bars' colours, which one module writes. */
 const ASKS = {
+  "appearance.ts": ['meta[name="theme-color"]'],
   "cursor.ts": ["#app", "#app [data-item]"],
   "layout.ts": ["#app", "#control"],
   "page-keys.ts": ["#control"],
@@ -42,6 +53,7 @@ test("no element of the page has a second owner", () => {
       mount: nameOf(MOUNT_SCRIPT),
       frame: nameOf(FRAME_SCRIPT),
       frameAttributes: FRAME_ATTRIBUTES,
+      written: WRITTEN,
       asks: ASKS,
     }),
     [],
@@ -82,7 +94,23 @@ describe("a second owner is found", () => {
     if (wrap) render(<Page count={1} />, wrap);
   `;
 
-  function faultsOf({ script = "", component = "", mount = "", asks = {} }) {
+  test("when a module reaches what index.html writes without being let ask for it", () => {
+    assert.deepStrictEqual(
+      faultsOf({
+        script: `document.querySelector('meta[name="shade"]');`,
+        written: [{ tag: "meta", attributes: ["name"] }],
+      }),
+      ['script.js reaches meta[name="shade"], which index.html writes'],
+    );
+  });
+
+  function faultsOf({
+    script = "",
+    component = "",
+    mount = "",
+    asks = {},
+    written = [],
+  }) {
     return secondOwners({
       modules: [
         { file: "script.js", text: SCRIPT + script },
@@ -96,6 +124,7 @@ describe("a second owner is found", () => {
       mount: "mount.tsx",
       frame: "frame.js",
       frameAttributes: ["data-view", "dragging", "--width"],
+      written,
       asks,
     });
   }

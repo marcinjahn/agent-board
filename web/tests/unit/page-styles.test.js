@@ -25,13 +25,65 @@ function names(text, pattern) {
   return [...text.matchAll(pattern)].map(([, name]) => name);
 }
 
-test("only the tokens hold colours, corners and type sizes", () => {
+const CORNERS = ["--r", "--r-s", "--r-x", "--r-pill"];
+const RADIUS = /^border(-[a-z]+)*-radius$/;
+
+/* A corner is a token, the upper one of a sheet, or that of a chosen part inside a track. */
+const CORNER = new RegExp(
+  [
+    `^var\\((${CORNERS.join("|")})\\)$`,
+    "^calc\\(var\\(--r\\) \\* 1\\.4\\)$",
+    `^max\\(0px, calc\\(var\\((${CORNERS.join("|")})\\) - 2px\\)\\)$`,
+  ].join("|"),
+);
+
+/* What is round whatever corners are chosen. */
+const ROUND = [".count:not(.needs-band > .count)", ".number", ".step-number"];
+
+/* Every declaration of a corner outside the tokens, with the selector of its rule. */
+function corners() {
+  return STYLES.filter(({ file }) => file !== TOKENS).flatMap(
+    ({ file, text }) =>
+      [...text.matchAll(/([^{};]+)\{([^{}]*)\}/g)].flatMap(
+        ([, selector, body]) =>
+          declarations(`{${body}}`)
+            .filter(({ property }) => RADIUS.test(property))
+            .map((declaration) => ({
+              file,
+              selector: selector.trim(),
+              ...declaration,
+            })),
+      ),
+  );
+}
+
+test("every corner is one of the tokens, and only what is round has the round one", () => {
+  const found = corners()
+    .filter(
+      ({ selector, value }) =>
+        !CORNER.test(value) &&
+        !(value === "var(--radius-round)" && ROUND.includes(selector)),
+    )
+    .map(
+      ({ file, selector, property, value }) =>
+        `${file}: ${selector}: ${property}: ${value}`,
+    );
+  assert.deepStrictEqual(found, []);
+});
+
+test("square corners make every corner token zero", () => {
+  const tokens = STYLES.find(({ file }) => file === TOKENS).text;
+  assert.deepStrictEqual(
+    ruleOf(tokens, ':root[data-corners="square"]'),
+    CORNERS.map((property) => ({ property, value: "0px" })),
+  );
+});
+
+test("only the tokens hold colours and type sizes", () => {
   const literal = ({ property, value }) =>
     /#[0-9a-f]{3,8}\b|\b(?:rgb|hsl)a?\(|\b(?:white|black)\b(?!-)/i.test(
       value,
     ) ||
-    (/^border(-[a-z]+)*-radius$/.test(property) &&
-      !/^var\(--radius(-round)?\)$/.test(value)) ||
     (property === "font-size" &&
       !/^(inherit|var\(--text-[a-z]+\))$/.test(value)) ||
     (property === "font" && !/^(inherit$|.*var\(--text-[a-z]+\))/.test(value));

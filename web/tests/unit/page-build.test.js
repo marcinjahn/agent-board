@@ -5,6 +5,8 @@ import fs from "node:fs";
 import path from "node:path";
 import { test } from "vitest";
 
+import { inlineScripts, PAGE } from "./page-files.js";
+
 const WEB = path.join(import.meta.dirname, "..", "..");
 const BUILD = path.join(WEB, "dist");
 const PUBLIC = path.join(WEB, "public");
@@ -39,7 +41,7 @@ function attribute(tag, name) {
 }
 
 test("the page has one script and one stylesheet, with a hash in their names", () => {
-  const scripts = tags("script").map((tag) => attribute(tag, "src"));
+  const scripts = tags("script").flatMap((tag) => attribute(tag, "src") ?? []);
   const stylesheets = tags("link")
     .filter((tag) => attribute(tag, "rel") === "stylesheet")
     .map((tag) => attribute(tag, "href"));
@@ -64,6 +66,17 @@ test("the colour schemes are told before the stylesheet is asked for", () => {
 
   assert.ok(schemes && stylesheet);
   assert.ok(HTML.indexOf(schemes) < HTML.indexOf(stylesheet));
+});
+
+test("the page holds its one script of its own unchanged, before the stylesheet", () => {
+  const own = inlineScripts(HTML);
+  const stylesheet = tags("link").find(
+    (tag) => attribute(tag, "rel") === "stylesheet",
+  );
+
+  assert.deepStrictEqual(own, inlineScripts(fs.readFileSync(PAGE, "utf8")));
+  assert.strictEqual(own.length, 1);
+  assert.ok(HTML.indexOf(own[0]) < HTML.indexOf(stylesheet));
 });
 
 test("the public files are in the build unchanged, and nothing else is", () => {

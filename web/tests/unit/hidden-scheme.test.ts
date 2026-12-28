@@ -1,9 +1,13 @@
 import assert from "node:assert";
 import { afterEach, test, vi } from "vitest";
 
+import { chooseTheme } from "../../src/appearance.ts";
 import { followHiding } from "../../src/hidden-scheme.ts";
 
-afterEach(() => vi.unstubAllGlobals());
+afterEach(() => {
+  chooseTheme("system");
+  vi.unstubAllGlobals();
+});
 
 type Standalone = { displayMode?: boolean; navigatorSays?: boolean };
 
@@ -14,9 +18,11 @@ function followedPage({ displayMode = false, navigatorSays }: Standalone) {
   const page = Object.assign(new EventTarget(), {
     hidden: false,
     documentElement: {
-      setAttribute: (name: string, value: string) => attributes.set(name, value),
+      setAttribute: (name: string, value: string) =>
+        attributes.set(name, value),
       removeAttribute: (name: string) => attributes.delete(name),
     },
+    querySelectorAll: () => [],
   });
   vi.stubGlobal("document", page);
   vi.stubGlobal("navigator", { standalone: navigatorSays });
@@ -78,6 +84,21 @@ test("a browser tab is left to follow the system", () => {
   page.reveal();
   assert.strictEqual(page.theme(), undefined);
 });
+
+test.each(["dark", "light"] as const)(
+  "the chosen %s theme stays through hiding and showing",
+  (theme) => {
+    const page = followedPage({ displayMode: true });
+    page.system.dark = theme !== "dark";
+    chooseTheme(theme);
+
+    page.hide();
+    assert.strictEqual(page.theme(), theme);
+
+    page.reveal();
+    assert.strictEqual(page.theme(), theme);
+  },
+);
 
 test("a shown page follows the system again, also after it left its own window", () => {
   const page = followedPage({ displayMode: true });

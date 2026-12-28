@@ -7,6 +7,7 @@ import "./styles/base.css";
 import "./styles/layout.css";
 import "./styles/components.css";
 
+import { applyAppearance } from "./appearance.ts";
 import {
   followAddress,
   openTappedNotice,
@@ -72,6 +73,7 @@ followTerminalPointer();
 
 window.addEventListener("resize", updateLayout);
 finePointer.addEventListener("change", updateLayout);
+applyAppearance();
 followColours();
 followHiding();
 if (document.fonts) {

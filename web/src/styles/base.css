@@ -88,14 +88,19 @@
     summary,
     label:has(input:is([type="checkbox"], [type="radio"])),
     .phone-bar,
-    .places-bar {
+    .places-bar,
+    .sheet .pane-head,
+    .list-foot,
+    .control-bar,
+    .head-top {
       -webkit-touch-callout: none;
       -webkit-user-select: none;
       user-select: none;
     }
 
-    /* The title of an item is read as well as pressed. */
-    label.check .title {
+    /* A title is read as well as pressed. */
+    label.check .title,
+    .head-top h1 {
       -webkit-touch-callout: default;
       -webkit-user-select: text;
       user-select: text;
@@ -151,7 +156,7 @@
     box-sizing: border-box;
     min-width: 18px;
     padding: 0 var(--space-1);
-    border-radius: var(--radius);
+    border-radius: var(--r-x);
     background: var(--bg);
     box-shadow: var(--shadow-key);
     color: var(--ink-2);

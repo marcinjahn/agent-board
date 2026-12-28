@@ -1,16 +1,18 @@
 @layer tokens, base, layout, components;
 
 /* Custom properties only. Light is the default; data-theme on <html> wins over the system setting.
-   Everything is square but a single number in its box, amber or neutral. --radius
-   is the one source of every corner of boxes, fields, buttons, cards and images; raised, it rounds
-   only the outer corners of a group, while rows and joined buttons stay square. --radius-round
-   gives the number its round ends.
+   Every corner is one of four tokens, told by what it rounds: --r a surface, --r-s a control or a
+   box inside one, --r-x a small label or a bar, --r-pill the message field, its send button and a
+   switch. data-corners="square" on <html> makes all four zero. --radius-round is for what is round
+   in both, such as a number in its box.
 
    The page is built of layers, told apart by tone and shadow instead of lines. From the back:
-   --page, the ground everything lies on; --bg-sunken, a well pressed into a surface; --bg, a
-   surface; --bg-head, the tinted head of a surface. --shadow-1 lifts a surface off the ground,
-   --shadow-2 what lies over the page, --shadow-key a control that can be pressed. --dim covers the
-   page while what lies over it keeps the rest from being used.
+   --page, the ground everything lies on; --bg-sunken, the inside of a field; --bg, a surface;
+   --bg-raised, what lies over the page; --bg-head, the tinted head of a surface. --fill is a track
+   or a row's mark, --bg-track-selected the selected part of a switch or a track, --bg-hover and
+   --page-hover what is under the pointer. --shadow-1 lifts a surface off the ground, --shadow-2
+   what lies over the page, --shadow-key a control that can be pressed. --dim covers the page while
+   what lies over it keeps the rest from being used.
 
    Below a session's header there are three levels. A section (--section-*) begins with a heavy line
    and its header on the page's ground, a group inside it (--group-*) with a smaller label, and the
@@ -41,12 +43,17 @@
     --terminal-font: var(--font-mono), "Symbols Nerd Font Mono", "Symbols Nerd Font 2 Mono";
     --term-size: 13px;
     --term-leading: 18px;
-    --radius: 0;
+    --r: 12px;
+    --r-s: 10px;
+    --r-x: 6px;
+    --r-pill: 22px;
     --radius-round: calc(var(--band) / 2);
     --band: 28px;
-    --row: 32px;
-    --control: 32px;
+    --row: 50px;
+    --row-plain: 38px;
+    --control: 34px;
     --control-small: 28px;
+    --choice: 28px;
     --lead: 28px;
     --bar: 48px;
     --places: 56px;
@@ -94,18 +101,21 @@
     --shadow-key: 0 0 0 1px var(--shade-key), 0 1px 1px var(--shade-near);
     --shadow-field: inset 0 1px 2px rgb(0 0 0 / 0.07);
     --shadow-primary: 0 1px 2px rgb(0 0 0 / 0.25);
-    --page: #e6e9ee;
-    --page-hover: #d9dee5;
+    --page: #eef0f4;
+    --page-hover: #e6e9ef;
     --bg: #ffffff;
-    --bg-head: #eaeef6;
-    --bg-sunken: #f2f4f8;
+    --bg-raised: #ffffff;
+    --bg-head: #f4f5f8;
+    --bg-sunken: #f4f5f8;
+    --fill: #e2e5eb;
+    --bg-track-selected: #ffffff;
     --well: rgb(23 26 31 / 0.05);
-    --bg-hover: #dfe5f0;
+    --bg-hover: #e6e9ef;
     --bg-selected: #dfe7fb;
     --ink: #171a1f;
     --ink-2: #414650;
-    --ink-3: #565b65;
-    --line: #e2e5ea;
+    --ink-3: #5d626c;
+    --line: #dfe2e8;
     --line-strong: #c6cbd3;
     --edge: #777d87;
     --figure-ground: #ffffff;
@@ -125,7 +135,7 @@
     --mark-bad: #b42323;
     --mark-turn: #6d2fd6;
     --danger: #b42323;
-    --tint-neutral: #e6e9ee;
+    --tint-neutral: var(--fill);
     --tint-ok: #dff2e4;
     --tint-warn: #fbe9c6;
     --tint-bad: #fbe1de;
@@ -163,21 +173,24 @@
   @media (prefers-color-scheme: dark) {
     :root:not([data-theme="light"]) {
       color-scheme: dark;
-      --page: #0e1013;
-      --page-hover: #1e2228;
-      --bg: #1b1e24;
-      --bg-head: #262b34;
-      --bg-sunken: #14171b;
+      --page: #111318;
+      --page-hover: #262b34;
+      --bg: #1c2027;
+      --bg-raised: #232831;
+      --bg-head: #232831;
+      --bg-sunken: #14171c;
+      --fill: #2a2f38;
+      --bg-track-selected: #3b424e;
       --well: rgb(0 0 0 / 0.28);
-      --bg-hover: #2e343f;
+      --bg-hover: #262b34;
       --bg-selected: #223057;
-      --ink: #e7e9ec;
+      --ink: #e9ebee;
       --ink-2: #b8bdc5;
-      --ink-3: #9da3ad;
-      --line: #2a2e36;
+      --ink-3: #959ca7;
+      --line: #2d323b;
       --line-strong: #3d424b;
       --edge: #7f8590;
-      --figure-ground: #14171b;
+      --figure-ground: #14171c;
       --figure-edge: #8d939e;
       --group-line: #3d424b;
       --past-edge: #33373f;
@@ -198,7 +211,6 @@
       --mark-bad: #ff6b63;
       --mark-turn: #b794ff;
       --danger: #ff6b63;
-      --tint-neutral: #2a2f38;
       --tint-ok: #173221;
       --tint-warn: #3a2c10;
       --tint-bad: #401d1b;
@@ -235,21 +247,24 @@
 
   :root[data-theme="dark"] {
     color-scheme: dark;
-    --page: #0e1013;
-    --page-hover: #1e2228;
-    --bg: #1b1e24;
-    --bg-head: #262b34;
-    --bg-sunken: #14171b;
+    --page: #111318;
+    --page-hover: #262b34;
+    --bg: #1c2027;
+    --bg-raised: #232831;
+    --bg-head: #232831;
+    --bg-sunken: #14171c;
+    --fill: #2a2f38;
+    --bg-track-selected: #3b424e;
     --well: rgb(0 0 0 / 0.28);
-    --bg-hover: #2e343f;
+    --bg-hover: #262b34;
     --bg-selected: #223057;
-    --ink: #e7e9ec;
+    --ink: #e9ebee;
     --ink-2: #b8bdc5;
-    --ink-3: #9da3ad;
-    --line: #2a2e36;
+    --ink-3: #959ca7;
+    --line: #2d323b;
     --line-strong: #3d424b;
     --edge: #7f8590;
-    --figure-ground: #14171b;
+    --figure-ground: #14171c;
     --figure-edge: #8d939e;
     --group-line: #3d424b;
     --past-edge: #33373f;
@@ -270,7 +285,6 @@
     --mark-bad: #ff6b63;
     --mark-turn: #b794ff;
     --danger: #ff6b63;
-    --tint-neutral: #2a2f38;
     --tint-ok: #173221;
     --tint-warn: #3a2c10;
     --tint-bad: #401d1b;
@@ -304,14 +318,23 @@
     --term-bright-white: #f0f6fc;
   }
 
-  /* Touch sizes: a finger at any window size, and a window as small as a phone's. */
-  @media (pointer: coarse), (max-width: 700px), (max-height: 480px) {
+  :root[data-corners="square"] {
+    --r: 0px;
+    --r-s: 0px;
+    --r-x: 0px;
+    --r-pill: 0px;
+  }
+
+  /* Touch sizes go by the input alone: a finger at any window size. */
+  @media (pointer: coarse) {
     :root {
       --text-field: 16px;
       --text-section: 19px;
-      --row: 44px;
+      --row: 60px;
+      --row-plain: 48px;
       --control: 44px;
       --control-small: 44px;
+      --choice: 44px;
       --section-head: 64px;
       --section-head-summary: 80px;
       --group-head: 48px;

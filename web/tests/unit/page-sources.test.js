@@ -10,6 +10,7 @@ import {
   BOARD_READING,
   COMPONENTS,
   HISTORY_SCRIPT,
+  inlineScripts,
   ITEM_PLACES,
   MOUNT_SCRIPT,
   OPEN_SESSION,
@@ -27,9 +28,14 @@ function read(file) {
 
 const HTML = read(PAGE);
 
+/* The one script of index.html runs before the page's modules, so it has no function of theirs to
+   read storage with: it is left out of what follows. */
 const SOURCES = [PAGE, ...SCRIPTS].map((file) => ({
   file: path.basename(file),
-  text: read(file),
+  text:
+    file === PAGE
+      ? inlineScripts(HTML).reduce((text, own) => text.replace(own, ""), HTML)
+      : read(file),
 }));
 
 /* The text of a function that stands at the top level of `script`. */
@@ -135,13 +141,10 @@ test("the command that marks an item done runs the program the board names", () 
   );
 });
 
-test("index.html holds no script of its own", () => {
-  const scripts = [...HTML.matchAll(/<script\b[^>]*>/g)].map(([tag]) => tag);
-  assert.ok(scripts.length > 0);
-  assert.deepStrictEqual(
-    scripts.filter((tag) => !/\ssrc="/.test(tag)),
-    [],
-  );
+test("index.html holds one script of its own, which sets the chosen look, and no handler", () => {
+  const scripts = inlineScripts(HTML);
+  assert.strictEqual(scripts.length, 1);
+  assert.match(scripts[0], /"data-corners"/);
   assert.deepStrictEqual(HTML.match(/<[^>]*\son[a-z]+\s*=/gi), null);
 });
 

@@ -185,8 +185,9 @@ function namedOfWrap(lookup, nodes, attributes) {
  * Every place where a module reaches an element it does not own, as sentences. A source is
  * `{ file, text }`; `components` are those that render the page, `mount` the one of them that
  * mounts it in `.wrap`, and `modules` all other sources. `frame` is the module that alone reaches
- * `frameAttributes` of `.wrap`. `asks` names, by file, the selectors with which a module finds an
- * element of a component to read, focus or move it.
+ * `frameAttributes` of `.wrap`. `written` are the elements that index.html writes itself and no
+ * component renders. `asks` names, by file, the selectors with which a module finds an element of a
+ * component to read, focus or move it, or one of `written`.
  */
 export function secondOwners({
   modules,
@@ -194,6 +195,7 @@ export function secondOwners({
   mount,
   frame,
   frameAttributes,
+  written = [],
   asks = {},
 }) {
   const faults = [];
@@ -216,6 +218,13 @@ export function secondOwners({
   };
   const elements = [
     wrap,
+    ...written.map((element) => ({
+      node: null,
+      file: "index.html",
+      ids: [],
+      classes: [],
+      ...element,
+    })),
     /* A component that is given an id renders the element of that id. */
     ...rendered.filter(
       (element) => !element.component || element.ids.length > 0,
@@ -230,7 +239,9 @@ export function secondOwners({
     for (const { node, ids, selectors } of lookupsIn(nodes)) {
       const asked = selectors ?? ids?.map((id) => `#${id}`);
       if (!asked) {
-        faults.push(`${file} looks up an element that its source does not tell`);
+        faults.push(
+          `${file} looks up an element that its source does not tell`,
+        );
         continue;
       }
       for (const selector of asked)
@@ -240,8 +251,7 @@ export function secondOwners({
     }
 
   const askedFor = new Set();
-  for (const module of modules)
-    faults.push(...faultsOfModule(module));
+  for (const module of modules) faults.push(...faultsOfModule(module));
   for (const [file, selectors] of Object.entries(asks))
     for (const selector of selectors)
       if (!askedFor.has(`${file} ${selector}`))
@@ -279,8 +289,12 @@ export function secondOwners({
       for (const selector of selectors ?? [])
         for (const element of found(selector)) {
           if (element !== wrap) {
+            const owner =
+              element.file === "index.html"
+                ? "index.html writes"
+                : "a component owns";
             if (!isAsked(selector))
-              faults.push(`${file} reaches ${selector}, which a component owns`);
+              faults.push(`${file} reaches ${selector}, which ${owner}`);
           } else if (file !== frame) {
             const framed = namedOfWrap(node, nodes, frameAttributes);
             for (const name of framed)
