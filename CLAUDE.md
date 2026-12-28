@@ -219,7 +219,9 @@ order of the sentences.
 `docs/custom-views.md` says how to add one and is the only definition of the view contract.
 
 A custom view is a named block of a session's Overview that only some sessions have:
-`initiative`, which the server reads, and `deployments`, which sessions write. Views are registered in
+`initiative`, which the server reads, and `deployments`, which sessions write. On the page
+`initiative` alone is the session's place Initiative; the other views stand in the place Items, and
+only they take part in a search. Views are registered in
 `board_core::views`, in the order they are shown in, with the rules for which ones a session declared
 and which are drawn. `Locked::view` sends those as `declaredViews` and `views`, each left out when
 empty; what a board file stores as `views` is only the declared written views. `link()` carries them
@@ -455,9 +457,9 @@ else.
   | `addresses.ts`     | the board's addresses and the panel that brings one to a phone                  |
   | `board.ts`         | what was last read from the server about its sessions, and how the reading goes |
   | `drawing.ts`       | what was drawn last, which only the page's own drawing reads                    |
-  | `ending.ts`        | ending a session: the confirmation, the requests and the last failure           |
+  | `ending.ts`        | ending a session: the confirmation, requests and each session's last failure    |
   | `images.ts`        | the images given to the shown session that are not in its prompt yet            |
-  | `layout.ts`        | the arrangement of the page, the keyboard and the handles between columns       |
+  | `layout.ts`        | arrangement, keyboard, column handles, the open menu, settings and shortcuts    |
   | `notifications.ts` | the notification switches and the subscription to push notifications            |
   | `remembered.ts`    | what the browser remembers from one visit to the next, and its storage          |
   | `rows.ts`          | what the user has begun, changed, copied or folded in the rows                  |
@@ -478,8 +480,10 @@ else.
 
 - The page's frame is `Page` of `components/page.tsx`. `page.tsx` mounts it, which `main.ts` has it
   do before anything looks up or wires an element, and has what other modules ask of it. Its parts
-  are the phone's bar
-  (`phone-bar.tsx`), the sessions column (the start button, `start-button.tsx`; the settings button,
+  are the top bar of a phone
+  (`phone-bar.tsx`), its bar of places (`places-bar.tsx`), the foot of its sessions list, the session
+  menu (`session-menu.tsx` with `end-control.tsx`: a panel in the session's header, a sheet on a
+  phone), the sheet of keyboard shortcuts, the sessions column (the start button, `start-button.tsx`; the settings button,
   `settings-button.tsx`; the list, `sessions-list.tsx`; the warnings, `board-warnings.tsx`), the
   board's settings (`board-settings.tsx`, with `key-hints.tsx`, `notifications-control.tsx` and
   `open-on-phone.tsx`) in a sheet (`sheet.tsx`, which knows nothing of what it shows), the two
@@ -489,8 +493,8 @@ else.
   `#control` (`control-view.tsx`), its bar `#control-bar` (`control-bar.tsx`), and the rail of a
   closed terminal (`terminal-rail.tsx`), all in `components/`. `components/marks.tsx` has
   the marks, counts and notices they share. Beside them, `web/src/frame.ts` alone writes the
-  attributes, classes and style properties of `.wrap` and says how the page is drawn, `web/src/control-bar.ts` places `#control-bar` and opens it as the
-  session menu, `web/src/layout.ts` chooses the arrangement, the parts around the terminal and the
+  attributes, classes and style properties of `.wrap` and says how the page is drawn,
+  `web/src/layout.ts` chooses the arrangement, the parts around the terminal and the
   column widths, `web/src/addresses.ts` reads the board's addresses, `web/src/clipboard.ts` copies
   (`copyText()`) and `web/src/css-values.ts` reads the style sheets' values.
 - Every element of the page has one owner, the component that renders it. A module outside
@@ -502,21 +506,21 @@ else.
   TypeScript only and that nothing is put on `window` or `globalThis`.
 - The page is drawn in two ways:
   - A redraw is drawn before the call returns, from values passed as props: `redraw()` of `redraw.ts`
-    reads one snapshot from the stores and draws the frame, the sessions list, the phone's bar, the
-    rail, the Overview, the Control view and the Control bar through `page.tsx`, which also
+    reads one snapshot from the stores and draws the frame, the sessions list, the top bar, the bar
+    of places, the rail, the Overview, the Control view and the Control bar through `page.tsx`, which also
     draws a single change (such as `setNote()`). These components do not subscribe to signals: a
     redraw waits while the user types or holds the mouse on a control, or the page is hidden
     (`requestRedraw()`). So one of them reads no `signal.value` while rendering.
   - The board's settings, the warnings, the notifications control, the panel with the page's address
     for a phone and the start form, which stand outside the lists, subscribe to the signals they read
-    and redraw themselves.
+    and redraw themselves. So does the session menu, which follows `LayoutStore.menuOpen`.
 
   A redraw renders the page once. `drawAll()` of `redraw.ts` gathers all snapshots within
   `drawTogether()` of `page.tsx`, which renders when it ends; what is gathered there neither measures
   the page nor asks what it holds. Only then come the steps that read the page, in this order: the
-  Control bar's place, the columns' widths, the rows' tab index, the bar's height, the start form,
-  the terminal, which comes after every measure because one that opens takes its size from the room
-  left, and the focus. A step draws again only where it changed what is shown, as an opened terminal
+  columns' widths, the focus inside a place that is now hidden, which is taken off
+  (`leaveHidden()`), the rows' tab index, the bar's height, the terminal, which comes after every
+  measure because one that opens takes its size from the room left, and the focus. A step draws again only where it changed what is shown, as an opened terminal
   changes the bar. A draw outside `drawTogether()` renders at once. Where the Control view comes on
   screen alone, its terminal opens only after the browser has shown the view (`showControl()`).
 
@@ -539,17 +543,32 @@ else.
 - `web/src/board-reading.ts` reads the board (`poll()`, `refresh()`) and takes it into the stores
   (`applyBoard()`, whose order of steps matters). `web/src/selected-session.ts` chooses the session on
   screen, follows it to another id and holds what becomes of a starting one; `web/src/address.ts`
-  reads and writes the page's hash, the item a notification names included.
+  reads what the page's hash names (`rules/fragment.ts`), the item a notification names included.
+  `web/src/open-session.ts` goes to a session, a place or the sessions list.
+- `web/src/page-history.ts` alone changes the browser's history or moves in it, as
+  `rules/page-history.ts` decides. Each entry holds its position in `history.state`, which tells
+  going back from going forward, and one entry from another made for the same. `popstate` and
+  `hashchange` both lead to `arrive()` of `board-reading.ts`, which can be run again without harm.
 - `web/src/hidden-scheme.ts` holds the page's scheme, light or dark, in `data-theme` while the board
   is hidden as an app of its own, so that the Home Screen app's switcher card keeps its colours.
 - `web/src/needs-you.ts` writes the count of what waits for the user, unread reports included, into
-  the title and the icon.
+  the title and the icon. The title is `(n) <session name> - agent-board`, without the name where
+  the sessions list is the page.
   `web/src/notices.ts` raises the notifications of a hidden page and opens what one was about, or
   what a tap on a push notification was.
   `web/src/page-keys.ts` has the page's one `keydown` listener on the document: it offers a key to the
   open menus, panels and forms in turn, then to the Overview (`takeOverviewKey()` of
-  `cursor.ts`). Escape closes one thing: the session menu, the "Open on phone" panel, the settings,
-  the sessions page, then the start form. While the settings are open no other key is taken.
+  `cursor.ts`), and last to `pane-scroll.ts`. Escape closes one thing: the session menu, the "Open
+  on phone" panel, the settings, the shortcuts, then the start form. While the menu, the settings or
+  the shortcuts are open no other key is taken. `n` starts a session or moves the focus into an open
+  form, `?` opens the shortcuts (not on a phone), and `1`, `2` and `3` go to the places Items,
+  Initiative and Control, where the session has them; beside the Overview `3` moves the focus to the
+  terminal.
+  `web/src/pane-scroll.ts` scrolls `#page-pane` where the browser does not: by the scroll keys while
+  nothing has the focus or a button of the phone's bars or of the list's foot has it (Space and Enter
+  press that button), also by Ctrl+Home, Ctrl+End and Meta with the up and down arrows, and by the
+  wheel over those bars. A press on the session's name in the top bar scrolls it to the top. It does
+  nothing while the start form, the settings, the shortcuts or the session menu is open.
   `web/src/passing-time.ts` has the page's 30-second timer.
 - `web/index.html` is one hand-formatted file and nothing reformats it, so keep its diff to the lines
   you meant to change.
@@ -597,7 +616,8 @@ else.
   terminal's frame is and which part of a frame lower than the terminal shows
   (`terminalFrame()`, the cursor's row), how high the message box's field is on a phone or tablet,
   where it grows only while the terminal keeps its fewest rows (`messageBoxHeight()`), whether the start form's boxes can still scroll under
-  one (`scrollsWithin()`), whether the on-screen keyboard is open (`keyboardOpen()` for one measure,
+  one (`scrollsWithin()`), how far a key or a turn of the wheel scrolls the pane (`keyScroll()`,
+  `wheelScroll()`) and which keys press a focused button instead (`pressesButton()`), whether the on-screen keyboard is open (`keyboardOpen()` for one measure,
   `nextKeyboard()` over time, which remembers heights by window width and records them only once
   width and height have been still for `KEYBOARD_SETTLE_MS`, kept shorter than the `settleMs` of
   `terminal-size.ts` so that the session is resized once), the
@@ -605,31 +625,43 @@ else.
   `fitImageStatus()`) and what counts as a short upright screen (`shortUpright()`, the class
   `short-upright` on `.wrap`). The layout's CSS is
   keyed on attributes of `.wrap`, which only `frame.ts` writes, first of all `data-arrangement` and `data-view`
-  (`both`, `overview` or `control`). What scrolls depends on the arrangement: in `desk` the
+  (`both`, `overview` or `control`). The selected place of the session (`items`, `initiative` or
+  `control`) is `place` of `stores/selection.ts`; `rules/places.ts` says which places a session has
+  and which view shows each (`viewOf()`). What scrolls depends on the arrangement: in `desk` the
   sessions list, `#main-scroll` and `#control` each by themselves, in `phone` the pane
   `#page-pane`, and in `narrow` the document. In `desk` and `phone` the document does not scroll.
   `scrollerOf()` of `place.ts` is the only code that names what scrolls a view: take
   `overviewScroller()` and `areaSeen()` (that element's box, or the window in `narrow`), never the
   window's scroll. `#page-pane` stands around the sessions column, the handle and the workspace and
   has a box only in `phone` (`display: contents` otherwise). There `.wrap` is the page frame, fixed
-  in the window with the bar at its head and the pane below, and what covers the page (the sessions
-  page, the start form over it, the session menu) is placed inside the frame, below the bar. The
-  frame stands at `--frame-top` and is `--frame-height` high, `100dvh` while there is none;
-  `on-screen-keyboard.ts` writes both from `framePlace()`, the visible viewport, and while the
-  page is pinched larger the frame keeps the window's size. The compact Control view takes the two
-  from `--visible-top` and `--visible-height`. The keyboard is open for the session (the message box
+  in the window with the top bar at its head, the pane below and at the lower edge the bar of places
+  or the foot of the sessions list; the start form that opens over the page is placed inside the
+  frame, below the top bar, and the settings, the shortcuts and the session menu are sheets. The
+  frame stands at `--frame-top` and is `--frame-height` high; without them the style sheet gives it
+  the whole window, top 0 and `100dvh`. It is in use from the focus of a field that opens the
+  keyboard until, after the focus has left the last one, a wait of `KEYBOARD_SETTLE_MS` without new
+  values has ended (`frameInUse()`), and only then does it follow the visible viewport
+  (`framePlace()`); while the page is pinched larger it keeps the window's size. At rest neither
+  variable is set, because iOS may go on reporting the visible part of a keyboard that has closed.
+  The compact Control view takes the two from `--visible-top` and `--visible-height`, by the same
+  rule (`compactPlace()`), but it follows the visible part of a pinched page, also at rest.
+  `on-screen-keyboard.ts` writes all four in `readViewport()`, the one way for every event, timer
+  and focus change; it reads again after a wait until two readings are the same, as iOS changes the
+  values late or without an event. The keyboard is open for the session (the message box
   or the terminal) or for the page (any other text field): `keyboardUse()`, held in
   `LayoutStore.keyboardUse` and as `data-keyboard` on `.wrap`. Only the session's use changes the
-  parts around the terminal and resizes it. On a touch screen a focused field of the page is
+  parts around the terminal and resizes it; either use takes the bar of places away. On a touch screen a focused field of the page is
   scrolled to the centre at every step of the keyboard until the reader scrolls, and no input
   sticks to the pane's edge over it. With a coarse pointer what is pressed as a whole (buttons,
-  summaries, labels of checkboxes and radios, the phone's bar) is not selected by a long press, and
-  what is read is. `phone` drops the columns' boxes with `display: contents` and orders their parts
-  with `order`. Its sessions are a page (`#tabs`) that the title of `#phone-bar` opens,
-  drawn by the component that draws the list at the side; `page.tsx` opens and closes that page and
-  the session menu. `components/page.tsx` renders the start button at the end of that page or at the
-  head of the list, and `placeControlBar()` moves the Control bar, there the session menu, so each
-  exists once. In the Control view alone `#app` stays, because it holds the header.
+  summaries, labels of checkboxes and radios, the phone's bar and the bar of places) is not selected
+  by a long press, and what is read is, an item's title in the label of its checkbox included.
+  `phone` drops the columns' boxes with
+  `display: contents` and orders their parts with `order`. There the page has two levels:
+  the sessions list, a page of its own (`listInSight()` of `sessions.ts`) drawn by the component
+  that draws the list at the side, and above it the session with its places, which the bar of places
+  switches; elsewhere a switch in the session's header does (`place-switch.tsx`). `components/page.tsx`
+  renders the start button at the foot of the list's page or at the head of the list, and the session
+  menu, which every arrangement has, so each exists once. In the Control view alone `#app` stays, because it holds the header.
   In `desk` the user can close the Control view for every session (`closeControlView()` and
   `readTerminalClosed()` of `layout.ts`, `closed` or no key at all under `agent-board.terminal`). `data-rail` is
   then on `.wrap`, `#terminal-rail` (`components/terminal-rail.tsx`) stands in the place of `#control`, `data-view` is `overview`, and
@@ -762,7 +794,7 @@ else.
   device or the owner. The page shows it in that session's Overview below the items; a starting
   session shows none. The reply of `POST /api/start` still has `warning`, which the page does not
   read.
-- The page's view of a starting session is the Control view with no Overview, switcher or
+- The page's view of a starting session is the Control view with no Overview, place switch or
   message box. It never sends anything to the terminal by itself (no Enter, message, start-form text
   or page shortcut) and never moves the focus into it: what the program asks there may be a
   folder-trust question. Only what the user types or presses on the key row reaches it.
@@ -771,6 +803,15 @@ else.
 - `tapped-notice.ts` says where a tap on a notification takes the reader (`landingOf()`): to its item
   if that still waits, or is a report still to be read, and is on the page, else to the top of the
   lists, and nowhere once the reader has scrolled or typed.
+- `places.ts` says which places a session has (Items, Initiative, Control), where the reader lands
+  and which key goes to each.
+- `fragment.ts` reads and writes what the page's hash names: nothing for the sessions list, else
+  `<sid>`, `<sid>/item/<id>`, `<sid>/initiative`, `<sid>/control` or `starting:<name>`.
+- `page-history.ts` says what becomes of the browser's history, so that going back goes up a level
+  or closes what lies over the page. Coming back to an entry whose topmost thing over the page is
+  closed by now goes on to the entry beneath, one entry at a time, and forward again by one if that
+  one shows another session.
+- `top-bar.ts` says what gives way in the top bar when its room is short.
 - `item-rules.ts` holds the page's rules on items: which command blocks and
   answer options an item shows (`options()`), whether it still has an option as the user was shown it
   (`hasOption()`), what each copy control copies and its button id (the id, a block, the answer, "Copy for
@@ -832,13 +873,15 @@ else.
 - The lists are never emptied and filled while they stay on screen: `readLists()` of
   `overview-lists.ts` says which frames, groups and rows there are to be, and the components render
   them by key, so a row whose key stays keeps its element, except an item's row in a view, which is
-  replaced when its mark changes. They stand in two containers of `#app`,
-  `main-views` (the header, or what stands in its place) and `main-items`, which stay the same
-  whether they stand under or beside one another. `main-items` has, in this order whatever waits: the
+  replaced when its mark changes. They stand in three containers of `#app`,
+  `main-views` (the header, or what stands in its place), `main-items` and `main-initiative`, which
+  stay the same whether they stand under or beside one another. `main-initiative` has the view
+  `initiative` alone, and the place that is out of sight stays as it was drawn last (`PlaceContent`
+  of `components/overview.tsx`). `main-items` has, in this order whatever waits: the
   open items ("Needs you", "Pull requests, in merge order", "Waiting on others"), the notice of the
-  start, the unread reports ("For you"), the custom views, "Closed pull requests" and "Finished
-  items", and "Archive session".
-  While the Control view stands alone they stay in `main-items`, hidden and as they were drawn last
+  start, the unread reports ("For you"), the other custom views, "Closed pull requests" and
+  "Finished items", and "Archive session".
+  While the Control view stands alone they stay in their containers, hidden and as they were drawn last
   (`hiddenLists` of `stores/drawing.ts`), until another session comes on screen; `lists` is `null`
   then, and whatever acts on rows goes by that.
 - A new kind of row needs a stable key (the `sid` and the item's id, `itemKey()` of
@@ -1033,7 +1076,9 @@ else.
   the scripts of `scripts/` use too), with a scripted stand-in for the terminal's WebSocket. For several
   pages on one session, `openPage` opens each and `support/shared-session.ts` stands in for the
   session, with the arbiter and the session host of the size model behind it. The suite has no
-  sleeps, retries or picture comparison, and is kept under 2 minutes with four workers. It runs
+  sleeps, retries or picture comparison, and is kept under 2 minutes and 15 seconds with four
+  workers: a level above the sessions, a history and a menu in every arrangement are new behaviour,
+  and the only cuts left would drop coverage. It runs
   `target/debug/agent-board`, or the binary that `BROWSER_SUITE_BINARY` names. A case runs on a desk
   and on a phone. One tagged `@any-size` runs at the desk alone, and the tag promises that neither its
   steps nor its assertions need layout, size, touch or the state of the keyboard, and that the code

@@ -33,6 +33,12 @@ This repository holds the server and the tools that build and install it.
       Control view sit side by side, what to show for a session, which parts of the page surround
       the terminal, how high the terminal's frame, the message box and the status line are, when the
       on-screen keyboard counts as open, and the recognition of the Alt+` chord).
+    - `places.ts`: a session's places, Items, Initiative and Control (which it has, where one opens
+      and the key of each).
+    - `fragment.ts`: what the page's address names, and how it is written.
+    - `page-history.ts`: what the page does with the browser's history, so that going back goes up a
+      level or closes what lies over the page.
+    - `top-bar.ts`: which parts of a phone's top bar are cut when its room is short.
     - `session-follow.ts`: following a session to its new id after `/clear` or a resume (when to
       go, where to, and when to wait).
     - `session-starting.ts`: a starting session on screen (when to stay on its terminal, follow it
@@ -44,8 +50,8 @@ This repository holds the server and the tools that build and install it.
       opened.
     - `search-field.ts`: when the search field over the items is there.
     - `tapped-notice.ts`: where a tap on a notification takes the reader.
-    - `session-state.ts`: which state a session is in and what its tab, its header and the phone's
-      bar show of it.
+    - `session-state.ts`: which state a session is in and what its tab, its header and a phone's
+      top bar show of it.
     - `mirrored-items.ts`: the items that stand for dialogs open in a session's terminal (which are
       open or just ended, and what is written and searched for each).
     - `notification-rules.ts`: browser notifications (which are due, once across tabs, and what each
@@ -592,12 +598,12 @@ serve](#over-tailscale-serve), with the name in `AGENT_BOARD_HOST_NAMES`, for ex
 Tailscale; opening the board from it needs it.
 
 - **iPhone:** open the https address in Safari, choose Share, then "Add to Home Screen", and open the
-  board from that icon. Open the sessions with the title in the bar, press "Settings", then "Turn on",
-  and allow notifications. A Safari tab is not enough: there the settings say "Add to Home Screen,
+  board from that icon. Go to the list of sessions (the back arrow, when a session is open), press
+  the Settings button, then "Turn on", and allow notifications. A Safari tab is not enough: there the settings say "Add to Home Screen,
   then open the board from there." An icon added before the board had notifications is removed and
   added again.
-- **Android:** open the https address in Chrome, open the sessions with the title in the bar, press
-  "Settings", then "Turn on". This has not been tried on a real Android phone yet.
+- **Android:** open the https address in Chrome, go to the list of sessions, press the Settings
+  button, then "Turn on". This has not been tried on a real Android phone yet.
 
 Any of the three switches subscribes the device, and each chooses [what it is told
 of](#when-one-is-sent). A switch that already reads on, as "Reports to read" does from the start, has
@@ -619,18 +625,19 @@ Below the switches the page can show one of two lines:
   when its browser fails to subscribe again, or while the server is only unreachable or failing, and
   tries again when the board is next opened.
 
-When subscribing failed as the board was opened, the page also says so with the settings closed, and
-the button "Open Settings" with that line opens them.
+When subscribing failed as the board was opened, the page also says so with the settings closed (on
+a phone, on the list of sessions), and the button "Open Settings" with that line opens them.
 
 #### What a tap on a notification opens
 
-- One about items opens the session's Overview, scrolls once to the item and marks its row for
+- One about items opens the session's Items, scrolls once to the item and marks its row for
   a moment. Of several items it goes to the one that has waited longest. An item that no longer waits
   for you leaves you at the top of the lists instead, as does one that your search hides. If you
   have scrolled, touched, clicked or typed since the tap, the page is not scrolled.
 - One about reports goes to its report as one about items goes to its item.
 - One about a blocked session opens its Control view, where it has one.
-- One about an ended turn opens the session in the view you last used there.
+- One about an ended turn opens the session in Items or the Control view, whichever you used last
+  there.
 
 A click on a [browser notification](#browser-notifications) does the same.
 
@@ -734,13 +741,13 @@ renames and nothing else changes.
 
 ### Items on the page
 
-Below the session's header, the Overview has in this order:
+Below the session's header, the place Items has in this order:
 
 1. the section "Items": the open items, in the groups "Needs you", "Pull requests, in merge order"
    and "Waiting on others";
 2. the unread [reports](#reports), in the section "For you";
-3. the [initiative section](#initiative-section) and any other section of that kind that the session
-   has;
+3. any section that the session has of the kind of the [initiative section](#initiative-section),
+   which itself is the place Initiative;
 4. the history: the sections "Closed pull requests" and "Finished items", each closed until you open
    it;
 5. "Archive session".
@@ -770,7 +777,7 @@ A pull request is under "Closed pull requests" when it is merged, closed, done o
 
 The items that stand for [dialogs open in a session's terminal](#dialogs-on-the-board) come first
 under "Needs you", marked `•` instead of a number. While open they count like the items that need
-you: on the session's tab, on the "Overview" button, in the count of the session, on the badge and
+you: on the session's tab, on the "Items" button, in the count of the session, on the badge and
 in the title. The session does not write them and they are not stored, so they are not in
 `agent-board show`. They have none of the controls of the session's own items, and nothing is
 delivered for them.
@@ -803,8 +810,8 @@ kept.
 
 One amber number says what a session has for you: its open decisions and actions that are not handed
 back, its open [dialogs](#dialogs-on-the-board) and its unread reports, except those with a reply
-already sent. It stands on the session's tab, in its header, on the "Overview" button and on the
-phone's bar, and the number on the icon and in the browser tab's title adds up the sessions on the
+already sent. It stands on the session's tab, in its header and on the "Items" button, which a phone
+has in its bottom bar, and the number on the icon and in the browser tab's title adds up the sessions on the
 board. The number of the "Items" section holds no report. The words beside the number, on a tab and
 in the header, and its tooltip say what it holds:
 
@@ -818,8 +825,8 @@ With both, the header of a session that is not waiting says how many are reports
 allows: a wide header as in the table, and a narrow one of two lines, as on a phone, "Needs you"
 beside the whole number and "2 to read" on the line of the time. A header between the two, of one
 line, as on a desk with two views side by side, says "Needs you" alone, and the number's tooltip and
-name say the parts. The phone's bar shows the whole number without words; its tooltip and name say
-the parts there too.
+name say the parts. The "Items" button of a phone's bottom bar shows the whole number without words;
+its tooltip and name say the parts there too.
 
 The text is drawn from a subset of Markdown: headings, bold, italic, inline and fenced code, bulleted
 and numbered lists, tables of at most 20 columns and `https` links, whose address stands beside their
@@ -1034,7 +1041,7 @@ under another id), it runs the command again.
 
 #### What the section shows
 
-It stands below the open items and above the history in the Overview, and is folded at first.
+It is the session's place Initiative, beside Items, and is folded at first.
 Its header has the title "Initiative" and, in the line under it, the initiative's name, which is cut
 where it does not fit, how many phases are done and a meter. Below the header stands the first phase
 in progress with its title, its task count and what it is doing, then when its files last changed,
@@ -1636,8 +1643,8 @@ running. The only process it ever signals is the `agent-board launch` or `agent-
 that holds the session's name in this runtime directory; if that name is held by anything else, it
 signals nothing and says what it found.
 
-The Control view of the board page can end a controllable session the same way (see [The Control
-view](#the-control-view)).
+The board page can end a controllable session the same way, from the session's menu (see [Ending a
+session from the page](#ending-a-session-from-the-page)).
 
 ### Size
 
@@ -1688,32 +1695,40 @@ and screen together take at most 500,000 bytes, unless the screen alone takes mo
 
 ## The Control view
 
-The board page can show a controllable session's terminal, live, and type into it. Every session has
-two views, chosen with the "Overview" and "Control" buttons at the top of the session's header: the
-Overview is the board's items, as always, and the Control view is the terminal. The "Overview" button
-shows the [count of the session](#the-count-of-a-session), so the count stays in sight in the Control view, where the sessions
-listed at the side keep their counts too (on a phone or tablet and in a window of 700 px or less the
-switch is in the bar at the top of the page). The Control view has no search, and the page's keyboard
-shortcuts are off while
-the focus is in the terminal, the message box or the key row. On a wide screen with a mouse or
-trackpad the two views are shown side by side and the buttons are not shown (see [Both views side by
-side](#both-views-side-by-side)).
+The board page can show a controllable session's terminal, live, and type into it. A session has up
+to three places:
 
-The address says which view is open: `#<sid>` is the Overview and `#<sid>/control` the Control
-view, so a link to either can be shared or bookmarked. The page remembers the choice per session in
-the browser, so a tab you open (by clicking it, with `h` and `l`, or from a notification) comes up in
-the view you last used there; an address with a fragment always wins. The Overview is the
-default. A session started from the page that has not registered yet has no `sid`; its address is
+- **Items:** the board's items.
+- **Initiative:** the [initiative section](#initiative-section), for a session that has one.
+- **Control:** the terminal, the Control view, for a live controllable session.
+
+The switch at the top of the session's header chooses the place; on a phone or tablet and in a window
+of 700 px or less it is the bar at the bottom of the page. The "Items" button shows the [count of
+the session](#the-count-of-a-session), so the count stays in sight in the Control view, where the
+sessions listed at the side keep their counts too. The Control view has no search, and the page's
+keyboard shortcuts are off while the focus is in the terminal, the message box or the key row. On a
+wide screen with a mouse or trackpad Items or Initiative and the Control view are shown side by side
+(see [Both views side by side](#both-views-side-by-side)). Items and Initiative together are called
+the Overview below.
+
+The address says which place is open: `#<sid>` is Items, `#<sid>/initiative` Initiative and
+`#<sid>/control` the Control view, so a link to any of them can be shared or bookmarked. An empty
+address is the list of sessions on a phone. The browser tab's title names the session on screen, as
+"(2) <title> - agent-board", with the number of what waits for you on all sessions. The page
+remembers per session in the browser whether you last used the Control view, so a session you switch
+to with `h` and `l`, or beside the list, comes up there again; an address with a fragment always
+wins. A session you choose from the list on a phone always opens at Items. A session started from the page that has not registered yet has no `sid`; its address is
 `#starting:<name>` (see [When the session asks something
 first](#when-the-session-asks-something-first)). When a session's link moves to a new `sid` (after
 `/clear` or a resume), the page follows it and rewrites the address to the new `sid` in the same
 form, `#<new sid>/control` included (see [Linking to the board](#linking-to-the-board)). In the
-side-by-side layout both addresses show both views.
+side-by-side layout the Control view stands beside whatever the address names.
 
-- **A session that has not reported its terminal yet** cannot be reached, and the Control view says
-  so. This passes with the session's next report.
-- **A session that has ended** shows "This session has ended." To start a new one, see [Starting a
-  session from the page](#starting-a-session-from-the-page).
+- **A session that has not reported its terminal yet** cannot be reached and has no Control place;
+  side by side, the Control view says why. This passes with the session's next report.
+- **A session that has ended** has no Control place either; side by side the Control view shows
+  "This session has ended." To start a new one, see [Starting a session from the
+  page](#starting-a-session-from-the-page).
 - **A live session** shows its terminal and the message box, and on a phone or tablet
   the key row too, under the bar at the top of the page, which shows the state of the connection
   while there is none (see [On a desk and on a phone](#on-a-desk-and-on-a-phone)).
@@ -1731,7 +1746,7 @@ that shows a session's Control view, is visible and whose window has the focus (
 takes the size when it becomes active, after every reconnection, and when its room changes (the
 window, a phone turned, the on-screen keyboard, the message box), once the room has settled. The
 room is what the terminal has between its top and the bottom of the window (the visible viewport on
-a phone or tablet), less the message box and the key row under it; there is no minimum height in
+a phone or tablet), less the message box and the key row under it, and on a phone less the bar of the places; there is no minimum height in
 pixels, but the session never gets fewer than 5 rows, and never fewer than 60 columns: a screen
 narrower than that shows those 60 columns scaled down. The Control view uses the window's full
 width; the Overview keeps its reading column. In the side-by-side layout the room of the
@@ -1745,7 +1760,7 @@ view, take the size at once. A window that gets the focus back after it had lost
 more takes the size only when the focus is held for about 300 ms, so a window you pass through on the
 way to another does not take the size from the desktop terminal.
 
-A page gives the size up when you show another session or the Overview, hide the browser tab,
+A page gives the size up when you show another session, Items or Initiative, hide the browser tab,
 move to another window (after a second), or close the page. The session then takes the size of a
 desktop terminal: the one that had it last, else the one it was launched in, else another attached
 one. When the page's connection is lost, or the board server restarts, the same happens after 5
@@ -1838,32 +1853,39 @@ pointer) in a window wider than 700 px:
   the list stand the warnings, when there are any.
 - **The settings** open over the page from the Settings button, which shows a drawing alone and is
   named "Board settings". They hold the notification switches, the "Reachable at ..." line with
-  "Open on phone", and the keyboard shortcuts (not on a touch screen). "Close", Escape and a press
-  beside them close them.
+  "Open on phone", and the keyboard shortcuts (not on a touch screen). "Close", Escape, going back
+  and a press beside them close them.
 - **The handle at the list's edge** changes its width, 248 px at first and from 184 to 360 px, by
   dragging or with the keys of the [divider](#both-views-side-by-side). A double click or Enter
   resets it. The browser keeps the width, under `agent-board.sessions`, like the split.
 
-On a phone or tablet, and in a window of 700 px or less, **a bar** stands at the top in both views.
-It stays there, and what is below it scrolls; the page as a whole does not move.
+On a phone or tablet, and in a window of 700 px or less, the page has **two levels**: the list of
+sessions, and above it one session. **A bar** stands at the top of both. It stays there, and what is
+below it scrolls; the page as a whole does not move.
 
-- It has the [count of the session](#the-count-of-a-session), the session's displayed title on two
-  lines at most with the state mark and its label under it, the Overview/Control switch
-  with the same count, and a menu button `⋯`. `+N` beside the title says that N other sessions wait for you.
-  "Waiting for you" is marked with its count alone; a label too long ends in an ellipsis, and a
-  session without a state shows the title alone. While the terminal of the open Control view is not
-  connected, the state of the connection stands in place of the state.
-- **The title** opens the sessions page, below the bar: the same rows as the list at the side, "N
-  ended", and "New session" and "Settings" at its end. Under its title each row also says the session's state in
-  words and since when, such as "Your turn · 5 min ago"; an ended, ending or starting
-  session has no time there, and a session without a state has no such line. Choosing a session shows
-  it; the title again or Escape closes the page without a choice. The Overview keeps its place
-  meanwhile.
-- **The menu** holds the state of the connection and the End session control (see [Ending a session
-  from the Control view](#ending-a-session-from-the-control-view)). It is off for a session that is
-  not live.
-- **The settings** open from "Settings" and fill the screen of a window of 700 px or less; "Close"
-  and Escape close them. The warnings end the page, except under the terminal of a live session.
+- **The list of sessions** is a page of its own. Its bar says "Sessions" and has the Settings
+  button, and "New session" stands at the foot. It has the same rows as the list at the side, and "N
+  ended". Under its title each row also says the session's state in words and since when, such as
+  "Your turn · 5 min ago"; an ended, ending or starting session has no time there, and a session
+  without a state has no such line. The warnings are here, at the end of the page.
+- **A session's bar** has a back arrow with the number of other sessions that wait for you, the
+  session's displayed title on one line with its state under it, and a menu button `⋯`. While the
+  terminal of the open Control view is not connected, the state of the connection stands in place of
+  the state. A press on the title scrolls to the top.
+- **A bar at the bottom** switches between the session's [places](#the-control-view): Items, with
+  the number of what waits for you, Initiative and Control.
+- **Back**, by the arrow, goes from any place to the list. So does the browser's or the system's
+  back, which also closes the settings, the menu or the form of a new session first. After a reload
+  with one of them open, the first press of back changes nothing you see, and going forward or
+  reloading opens none of them again. If you tap a notification while the open page shows the list,
+  the system's back from the session it opens leaves the page instead. The arrow goes to the list.
+- **The menu** holds the state of the connection and "End session" (see [Ending a session from the
+  page](#ending-a-session-from-the-page)). It is off for a session that is not live.
+- **The settings** open from the Settings button. In a window of 700 px or less they fill the screen
+  and have a "Sessions" back button; in a wider one "Close" closes them. Escape closes them too.
+
+With a keyboard, `?` opens the list of the page's shortcuts (not on a phone). Among them, `1`, `2`
+and `3` open Items, Initiative and Control, and `n` starts a new session.
 
 On a phone or tablet, while the on-screen keyboard is open for a field other than the message box
 and the terminal, such as the search, an answer or a field of the start form, what is below the bar
@@ -1876,19 +1898,19 @@ With a fine pointer the Control view is also:
 - **The message box** is one line, and grows while it has the focus or holds text. There is no key
   row.
 - **Below the side-by-side width**, with the sessions at the side, the Control view's header is one
-  line: the session's displayed title and the Overview/Control switch. The state and what the
-  session is doing now are in the Overview. Under the bar it has no header.
+  line: the session's displayed title, the switch of the places and the `⋯` button. The state and
+  what the session is doing now are in Items. On a phone it has no header.
 - **The terminal** ends at the bottom of the window.
 
 Without a fine pointer (a phone or tablet), the Control view of a live session fills the visible
 viewport, the part of the window the on-screen keyboard does not cover:
 
-- **The terminal** takes the height between the bar and the bottom. There sit the message box (one
+- **The terminal** takes the height between the bar at the top and the bar of the places. There sit the message box (one
   line, growing while it has the focus), with the "Add images" button at its left and "Send" at its
   right, and the key row under it. On a screen at most 480 px high and at least 600 px wide, such as a
   phone on its side, the keys stand in the same row as the message box.
 - **While the on-screen keyboard is open** the message box and the key row stay above the keyboard,
-  and the bar stays at the top. With less than 220 px above the keyboard, such as a phone on its side,
+  the bar stays at the top and the bar of the places goes. With less than 220 px above the keyboard, such as a phone on its side,
   the bar goes, and so does the key row while the message box has the focus. Once the room has
   settled, the session gets the rows that fit above the message box; when the keyboard closes, it gets
   the larger size the same way. Each is a size change that the program redraws for.
@@ -1903,8 +1925,20 @@ viewport, the part of the window the on-screen keyboard does not cover:
   before and with the field keeping the focus, still counts as open until the focus
   leaves the field or you have opened and closed the keyboard again.
 
-A session that has ended, or cannot be reached yet, shows only why in its Control view, under the
-bar, whose switch leads back to the Overview.
+A session that has ended, or cannot be reached yet, has no Control place: the page shows its Items.
+
+#### Not tried on a device
+
+Nothing below was tried on a phone or tablet. What you might see:
+
+- A swipe from the edge may do nothing. Use the back arrow.
+- The system's back may skip a level or leave the app. The back arrow still works.
+- On a session you opened from a notification or an address, the system's back may leave the app
+  instead of showing the list. The back arrow still works.
+- A sheet may stay open after you go back. A press closes it.
+- The bar at the bottom may come back a moment late after the keyboard closes, or show above the
+  keyboard for a moment.
+- Its labels may sit close to the line that the phone draws for going home.
 
 ### Both views side by side
 
@@ -1912,7 +1946,8 @@ With a mouse or trackpad (a fine pointer) and a window wide enough for the narro
 a 400 px Overview and an 80-column terminal, the page stands in three columns: the sessions
 list, the Overview and the Control view, each scrolling by itself. This is the side-by-side
 layout. The terminal takes the rest of the width, the session's header is in the Overview, and
-the Overview/Control switch is not shown.
+there is no Control switch: a session with an initiative has an Items and Initiative switch under
+its header.
 
 The page works the width out from its own measures: the list at its narrowest (184 px), the 400 px of
 the Overview, the two handles of 9 px, the terminal frame's border and inner margins and the
@@ -1952,10 +1987,9 @@ does not depend on where the divider is, and phones, tablets and narrow windows 
   always shows its terminal, and one view at a time nothing of this applies.
 - **A session that has ended, or cannot be reached yet,** has the hint in its Control view, which can
   be closed too.
-- **The address** is not rewritten in the side-by-side layout, and neither is the remembered view:
-  `#<sid>` and `#<sid>/control` both show both views. The one exception is following a session to its
-  new `sid` after `/clear` or a resume, which rewrites the address to the new `sid` in the same form. When the window becomes narrow, the page shows
-  the view that the address (or, without one, the remembered view) names.
+- **The address:** `#<sid>` and `#<sid>/control` both show both halves, and `#<sid>/initiative` has
+  Initiative in the left one. Moving the focus into the terminal does not change the address. When
+  the window becomes narrow, the page shows the place that the address names.
 - **Keys:** the page's shortcuts work while the focus is outside the terminal, and what you type
   reaches the session only while the terminal has the focus. In this layout `i` moves the focus into
   the terminal (a click does too) and opens a closed one, and Alt+` moves it back to the
@@ -1963,7 +1997,7 @@ does not depend on where the divider is, and phones, tablets and narrow windows 
   half that has the focus is marked: an accent frame around the terminal, and a hint line in the
   control bar. The page opens with the focus outside the terminal. When it follows a session to a
   new `sid`, the focus stays in the terminal only if it was there.
-- **The End session control** stays in the control bar of the Control view, in the right half.
+- **End session** is in the session's menu, the `⋯` button of its header.
 - **The header** stays full, with the state and what the session is doing now, in the left half.
 
 ### Images
@@ -2174,54 +2208,56 @@ state directory holds a quote, a backslash or a control character: the board ref
 `GET /api/board` names what the board takes in a top-level `images` (`maxBytes` and `types`), and has
 `"images": true` on each session that can take an image now.
 
-### Ending a session from the Control view
+### Ending a session from the page
 
-The End session control is in the control bar of the Control view of a live controllable session
-(and of a starting session, see [When the session asks something
-first](#when-the-session-asks-something-first)), away from the message box and the key row (on a
-phone or tablet and in a narrow window, in the menu `⋯` of the bar at the top, in either view); the
-session list and the Overview have none. It
+"End session" is in the session's menu, the `⋯` button of the session's header (on a phone, of the
+bar at the top), in every place and at every window size. It is offered for a live controllable
+session and for a starting session (see [When the session asks something
+first](#when-the-session-asks-something-first)); for any other the button is off. The session list,
+the places and the Control view have no such control of their own. It
 does exactly what `agent-board kill` does (see [Ending a session](#ending-a-session)): the
 polite stage, a grace period of 10 seconds, then the forced stage. For a cage session the container
 is removed, which needs `podman` on the `PATH` of the board service; the service has the user
 manager's `PATH`.
 
-- Tap "End session". It turns into "End <title>?", with the session's title as the header shows it
+- Open the menu and tap "End session". It turns into "End <title>?", with the session's title as the header shows it
   (or "Untitled session"), and "Cancel". Nothing is ended yet, and no browser dialog is shown. Tap
   "End <title>?" to end the session. If you do nothing for 5 seconds, or choose "Cancel", another
-  session or another view, it turns back into "End session".
+  session or another place, it turns back into "End session".
 - The control then shows "Ending…" until the session is gone, and the message box and the key row
   are off meanwhile. The terminal stays visible and live. Every page showing the session shows the
   same, because the board server holds the ending, not the page that asked. The session's tab and
   header say "Ending" meanwhile.
-- When the session has ended, the Control view shows "This session has ended."
-- When it could not be ended, the control says "Could not end this session:" with the reason, the
-  "End session" button comes back, and the message box and the key row work again. Using the control
-  again clears the reason. A page that cannot reach the board says so, and the control comes back.
+- When the session has ended, it has no Control place any more: a page that shows its terminal goes
+  to Items. Side by side the Control view stays and shows "This session has ended."
+- When it could not be ended, the page says "Could not end this session:" with the reason, in the
+  menu and above the lists (over the terminal of a phone or tablet), the "End session" button comes
+  back, and the message box and the key row work again. Using the control again clears the reason. A page that cannot reach the board says so, and the control comes back.
   A failure that the board reports is also marked on the session's tab (see [The
   states](#the-states)).
 
 A window the board opened for the session closes because its launcher exits. A session that is not
-linked to a tab has no Control view, unless it is a starting session; end it with `agent-board
-kill`. If the board service restarts while a session is being ended, the board server's part of it
+linked to a tab cannot be ended from the page, unless it is a starting session; end it with
+`agent-board kill`. If the board service restarts while a session is being ended, the board server's part of it
 is dropped, and a polite stage already sent still takes effect; `agent-board kill` remains
 available.
 
 ## Starting a session from the page
 
 The "New session" button opens a form that starts a session on the desktop of the machine the board
-runs on. The button heads the sessions list; under the bar it ends the sessions page, which the
-title opens.
+runs on. The button heads the sessions list; on a phone it stands at the foot of the list's page. The key `n`
+opens the form too.
 
 With a terminal on screen the form opens over the page, beside the sessions list: nothing moves, the
 terminal keeps its size, and the session gets no size change from it. On a phone or tablet and in a
-window of 700 px or less it is a page of its own below the bar. A form taller than the window scrolls
-inside itself, and the wheel over it never scrolls the page behind it. Under the bar, choosing a view
-or a session, the one on screen included, hides the form and shows what was chosen; "New session"
-brings it back as it was left. A start that is under way goes on meanwhile, and if it fails the form
-comes back with the error. Everywhere else it opens as a part of the page, above the session's
+window of 700 px or less it is a page of its own. A form taller than the window scrolls
+inside itself, and the wheel over it never scrolls the page behind it. On a phone, choosing a place
+or a session, the one on screen included, or opening a session's address, also from a notification,
+hides the form and shows what was chosen; "New session" brings it back as it was left. A start that
+is under way goes on meanwhile, and if it fails the form comes back with the error. Everywhere else it opens as a part of the page, above the session's
 header. Its Close button closes it, and so does Escape while the form is in view and the focus is
 outside the Control view (in the terminal, Escape goes to the session); a click beside it does not.
+Going back in the browser or with the system's back closes it too.
 Closing discards what was typed, as does reloading the page. It asks for:
 
 - **Directory.** Type an absolute path (`~` and `~/...` stand for the home directory), pick one of
@@ -2285,8 +2321,9 @@ its argument, not through the terminal.
   the name and the "Starting" mark. It has no count. While it is being ended the "Ending" mark stands
   instead, and once its terminal may not be connected again, it
   has neither. Its address is `#starting:<name>`, which survives a reload. On a phone or tablet the
-  view of a starting session has no Overview/Control switch, and the bar shows a shorter form of the
-  line above the terminal, with the whole line in the session menu.
+  page of a starting session shows its terminal alone, with no switch and no bar of places, and the
+  top bar shows a shorter form of the line above the terminal, with the whole line in the session
+  menu.
 - **Ending it.** "End session", then "End `<name>`?", ends it as `agent-board kill` does. If it is
   still running 20 seconds later, the control says "Could not end this session: it is still
   running".
@@ -2889,7 +2926,7 @@ session, host sessions included, and type into it: a host session runs what they
 host. A process in a cage that can reach the board can do the same.
 
 They can also end any controllable session, host sessions included, with `POST
-/api/sessions/<sid>/ending` (the End session control of the Control view): the program is asked to
+/api/sessions/<sid>/ending` (the page's End session control): the program is asked to
 terminate and then killed, and for a cage session the container is removed, without anyone being
 asked anything and without any unsaved work being saved. Like every endpoint that writes, it takes
 only JSON and goes through the `Host` header check, which keep web pages out and nothing else.

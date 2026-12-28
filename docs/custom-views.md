@@ -2,8 +2,10 @@
 
 A custom view is a named block of a session's Overview that only some sessions have. It has its
 own rows. The board has two: `initiative`, the plan a session works through, and `deployments`, the
-rows of a deploy hub. The views stand below the page's own open items and unread reports ("For you")
-and above the history sections, "Closed pull requests" and "Finished items".
+rows of a deploy hub. The Overview is the session's two places Items and Initiative. The view
+`initiative` alone is the place Initiative. Every other view stands in Items, below the page's own
+open items and unread reports ("For you") and above the history sections, "Closed pull requests"
+and "Finished items". A search works on Items alone.
 
 A custom view has up to four parts:
 
@@ -336,8 +338,8 @@ as wide as the row.
 The frame is `framed()` in `web/src/views.ts` with `web/src/view-frames.ts`, drawn by
 `web/src/components/custom-view.tsx`. Every view gets from it, without a line in the module:
 
-- a part of its own below the open items and above the history, with a head row (`section`)
-  that folds the whole view. Its heading is the `kind`, else the `title`, with a number `count` in a
+- a part of its own below the open items and above the history (`initiative` is instead a place of
+  its own), with a head row (`section`) that folds the whole view. Its heading is the `kind`, else the `title`, with a number `count` in a
   box beside it. The line under it holds the `title` where there is a `kind`, a text `count` and the
   meter of the progress, and of that line only the name is cut where it does not fit. The notes
   stand below,
@@ -533,7 +535,8 @@ How it uses the contract:
   Where a phase that is not completed has no `waitsFor`, as from an earlier server, they stay in the
   file's order. The keys always come from the file's order.
 - A description is in the row's model only while the row is open.
-- No row is an item: there is no `search`, so a search hides the view, and there is no `label`.
+- It is the place Initiative. A search works on Items alone and does not apply to it.
+- No row is an item: there is no `search`, and there is no `label`.
 - Its phases and tasks are built with `tools.row`: phases fold their tasks and their description,
   and tasks are `nested`. A task with a description folds it and is closed by default; one without
   does not fold. The name of a phase or a task is its number in a box and then its title; assistive
