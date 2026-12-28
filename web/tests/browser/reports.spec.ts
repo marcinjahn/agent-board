@@ -1,7 +1,16 @@
 import type { Locator, Page } from "@playwright/test";
 
 import { backToList, openPlace } from "./navigation";
-import { holdSaves, listsScroller, poll, rowOf, scrollRowTo } from "./overview";
+import {
+  closeSheet,
+  holdSaves,
+  listsScroller,
+  openedSheet,
+  openItem,
+  poll,
+  rowOf,
+  scrollRowTo,
+} from "./overview";
 import { placesInLine, rectangleOf, scrollOf } from "./support/geometry";
 import { expect, test } from "./support/test";
 import { useWideFont } from "./support/wide-font";
@@ -67,13 +76,18 @@ ${SCRIPT}
 ![cover](picture-from-report.png)
 ${SCRIPT_LINK}
 
-The job's page is [the run log](${LOG}).`;
+The job's page is [the run log](${LOG}).
 
-const forYou = (page: Page) => page.getByRole("region", { name: "For you" });
+${Array.from({ length: 30 }, (_, index) => `Letter batch ${index + 1} was checked at the desk.`).join("\n\n")}`;
+
+const toRead = (page: Page) => page.locator("#items-reports");
 const tabOf = (page: Page, sid: string) => page.locator(`[id="tab-${sid}"]`);
 
-async function expectNoSidewaysScrolling(page: Page): Promise<void> {
-  for (const scroller of ["html", "#page-pane", "#main-scroll"]) {
+async function expectNoSidewaysScrolling(
+  page: Page,
+  ...more: string[]
+): Promise<void> {
+  for (const scroller of ["html", "#page-pane", "#main-scroll", ...more]) {
     const { width, visibleWidth } = await scrollOf(page.locator(scroller));
     expect(width, `the width of ${scroller}`).toBeLessThanOrEqual(visibleWidth);
   }
@@ -90,16 +104,16 @@ async function expectWithin(inner: Locator, outer: Locator): Promise<void> {
 }
 
 async function expectFingerSize(
-  row: Locator,
+  sheet: Locator,
   ...buttons: string[]
 ): Promise<void> {
   for (const name of buttons) {
-    const { height } = await rectangleOf(row.getByRole("button", { name }));
+    const { height } = await rectangleOf(sheet.getByRole("button", { name }));
     expect(height, `the height of ${name}`).toBeGreaterThanOrEqual(44);
   }
 }
 
-test("an unread report shows its first lines, and all of its blocks where it stands", async ({
+test("an unread report is read whole in its sheet, with its buttons in sight all the way", async ({
   page,
   sessions,
 }, { project }) => {
@@ -112,54 +126,46 @@ test("an unread report shows its first lines, and all of its blocks where it sta
       }),
       /* Room to scroll: the row read is not the last one. */
       ...Object.fromEntries(
-        Array.from({ length: 6 }, (_, index) => [
+        Array.from({ length: 20 }, (_, index) => [
           `later-${index + 1}`,
           report(`Later note ${index + 1}`, "Nothing to add.", { order: 2 }),
         ]),
       ),
-    },
-    initiative: {
-      name: "catalogue-migration",
-      phases: [{ title: "Card index", status: "in_progress" }],
     },
   });
   const requested: string[] = [];
   page.on("request", (request) => requested.push(request.url()));
   await page.goto(`/#${sid}`);
   const row = rowOf(page, "renewals");
-  const text = row.locator(".report-text");
-  const code = text.locator("pre");
-  const table = text.getByRole("region", { name: "Table" });
-  const all = row.getByRole("button", { name: "Show all" });
 
-  await expect(forYou(page).locator('[data-item="renewals"]')).toBeVisible();
-  await expect(row.locator(".warning-mark")).toHaveText("Warning");
+  await expect(toRead(page).locator('[data-item="renewals"]')).toBeVisible();
   const tops = [];
-  for (const part of [rowOf(page, "loan-period"), forYou(page)])
+  for (const part of [rowOf(page, "loan-period"), toRead(page)])
     tops.push((await rectangleOf(part)).top);
   expect(tops).toEqual([...tops].sort((one, other) => one - other));
-  await expect(
-    page.locator('#main-items [data-view="initiative"]'),
-  ).toHaveCount(0);
-
-  await expect(all).toHaveAttribute("aria-expanded", "false");
-  const lineHeight = await text.evaluate((element) =>
-    parseFloat(getComputedStyle(element).lineHeight),
-  );
-  const cut = await rectangleOf(text);
-  expect(cut.height).toBeCloseTo(6 * lineHeight, 0);
-  expect((await rectangleOf(code)).top).toBeGreaterThanOrEqual(cut.bottom);
   await expectNoSidewaysScrolling(page);
-  if (project.name === "phone")
-    await expectFingerSize(row, "Got it", "Reply…", "Show all");
 
   await scrollRowTo(listsScroller(page, project.name), row, 120);
   const { top } = await rectangleOf(row);
-  await all.click();
+  const sheet = await openItem(page, "renewals");
+  const text = sheet.locator(".report-text");
+  const code = text.locator("pre");
+  const table = text.getByRole("region", { name: "Table" });
+  await expect(sheet.locator(".warning-mark")).toHaveText("Warning");
+  if (project.name === "phone")
+    await expectFingerSize(sheet, "Got it", "Reply…");
 
-  const less = row.getByRole("button", { name: "Show less" });
-  await expect(less).toHaveAttribute("aria-expanded", "true");
-  expect((await rectangleOf(row)).top).toBeCloseTo(top, 0);
+  const content = sheet.locator(".pane-body");
+  const gotIt = sheet.getByRole("button", { name: "Got it" });
+  const atStart = await rectangleOf(gotIt);
+  await content.evaluate((element) =>
+    element.scrollTo({ top: element.scrollHeight, behavior: "instant" }),
+  );
+  expect((await scrollOf(content)).top).toBeGreaterThan(0);
+  await expect(text.getByText("Letter batch 30")).toBeInViewport();
+  await expect(gotIt).toBeInViewport({ ratio: 1 });
+  expect(await rectangleOf(gotIt)).toEqual(atStart);
+
   await expect(text.locator("h3")).toHaveText(
     "Renewal reminders went out twice",
   );
@@ -174,7 +180,7 @@ test("an unread report shows its first lines, and all of its blocks where it sta
     const { width, visibleWidth } = await scrollOf(block);
     expect(width).toBeGreaterThan(visibleWidth);
   }
-  await expectNoSidewaysScrolling(page);
+  await expectNoSidewaysScrolling(page, "#opened-row .pane-body");
 
   await expect(text).toContainText(SCRIPT);
   await expect(text).toContainText('<img src="tag-from-report.png">');
@@ -186,9 +192,9 @@ test("an unread report shows its first lines, and all of its blocks where it sta
   await expect(text.locator(".address")).toHaveText(`(${LOG})`);
   expect(requested.filter((url) => url.includes("from-report"))).toEqual([]);
 
-  await less.click();
-  await expect(all).toHaveAttribute("aria-expanded", "false");
-  expect((await rectangleOf(text)).height).toBeCloseTo(cut.height, 0);
+  await closeSheet(page);
+  await expect(row).toBeFocused();
+  expect((await rectangleOf(row)).top).toBeCloseTo(top, 0);
 });
 
 /** A phone shows what waits in the session on the items' place, and its state in the bar. */
@@ -263,7 +269,7 @@ test("reports to read count with what waits, and a read one is a finished item w
     await page.goto(`/#${sid}`);
   } else {
     await page.goto(`/#${onlyReports}`);
-    await expect(head.locator(".state")).toHaveText("Your turn");
+    await expect(head.locator(".state-label")).toHaveText("Your turn");
     await page.goto(`/#${sid}`);
   }
 
@@ -273,9 +279,9 @@ test("reports to read count with what waits, and a read one is a finished item w
     "aria-label",
     "3 in all: 1 needs you, 2 to read",
   );
-  const expectNumbers = async (count: number, toRead: number) => {
-    const read = toRead ? `${toRead} to read` : "";
-    const needing = `${count - toRead} ${count - toRead === 1 ? "needs" : "need"} you`;
+  const expectNumbers = async (count: number, unreadCount: number) => {
+    const read = unreadCount ? `${unreadCount} to read` : "";
+    const needing = `${count - unreadCount} ${count - unreadCount === 1 ? "needs" : "need"} you`;
     await expect(listed.locator(".count")).toHaveText(String(count));
     await expect(listed.locator(".grouped-line-words")).toHaveText(
       `${needing}${read && `, ${read}`}`,
@@ -283,66 +289,50 @@ test("reports to read count with what waits, and a read one is a finished item w
     await expect(listed.locator(".grouped-line-last")).toHaveText(
       "· Claude is working",
     );
-    await expect(head.locator(".needs-band .count")).toHaveText(String(count));
-    await expect(head.locator(".needs-words")).toContainText("Needs you");
-    const line = head.locator(".state-line");
-    if (!read) await expect(line).not.toContainText("to read");
-    else {
-      /* The number's name says its parts in a header of any width. */
-      await expect(head.locator(".needs-band .count")).toHaveAttribute(
-        "aria-label",
-        `${count} in all: ${needing}, ${toRead} to read`,
-      );
-      /* A phone's header names the reports after the time; the desk's, of one line in this
-         window, leaves them to the number. */
-      if (project.name === "phone")
-        await expect(line).toContainText(read, { useInnerText: true });
-      else
-        await expect(line).not.toContainText("to read", { useInnerText: true });
-    }
-    await expect(head.locator(".state")).toHaveText("Claude is working");
     /* The title adds up both sessions. */
     await expect(page).toHaveTitle(`(${count + 1}) ${title} - agent-board`);
     if (project.name === "phone")
       await expectBarState(page, count, "Claude is working");
+    else
+      await expect(head.locator(".state-label")).toHaveText(
+        "Claude is working",
+      );
   };
   await expectNumbers(3, 2);
-  const unread = forYou(page).locator(".view-title > .number");
+  const unread = toRead(page).locator(".grouped-number");
   await expect(unread).toHaveText("2");
 
   const letSave = await holdSaves(page);
   const posted = page.waitForRequest(
     (request) => request.method() === "POST" && /\/user$/.test(request.url()),
   );
-  const row = rowOf(page, "overdue-run");
-  await row.getByRole("button", { name: "Got it" }).click();
+  const gotIt = async (item: string) => {
+    const sheet = await openItem(page, item);
+    await sheet.getByRole("button", { name: "Got it" }).click();
+    await expect(sheet).toBeHidden();
+  };
+  await gotIt("overdue-run");
   expect((await posted).postDataJSON()).toEqual({ close: true });
   await expectNumbers(2, 1);
   await expect(unread).toHaveText("1");
   await letSave();
   await expectNumbers(2, 1);
 
-  await rowOf(page, "shelf-move")
-    .getByRole("button", { name: "Got it" })
-    .click();
+  await gotIt("shelf-move");
   await expectNumbers(1, 0);
-  await expect(forYou(page)).toHaveCount(0);
+  await expect(toRead(page)).toHaveCount(0);
 
   const fetched = /\/items\/overdue-run$/;
   await page.route(fetched, (route) =>
     route.fulfill({ status: 500, json: { error: "out of order" } }),
   );
-  await page.locator("#done-toggle").click();
-  const fold = row.getByRole("button", {
-    name: "Details of The overdue run is through",
-  });
-  await expect(fold).toHaveAttribute("aria-expanded", "false");
-  await fold.click();
-  await expect(row).toContainText("The report could not be loaded.");
+  await page.locator("#finished-toggle").click();
+  const sheet = await openItem(page, "overdue-run");
+  await expect(sheet).toContainText("The report could not be loaded.");
 
   await page.unroute(fetched);
-  await row.getByRole("button", { name: "Try again" }).click();
-  await expect(row.locator(".report-body")).toHaveText(
+  await sheet.getByRole("button", { name: "Try again" }).click();
+  await expect(sheet.locator(".report-body")).toHaveText(
     "Every member with a late book got a letter.",
   );
 });
@@ -363,13 +353,15 @@ test("a reply to a report is typed through polls and saved as the user's words",
   await page.clock.install();
   await page.goto(`/#${sid}`);
   const row = rowOf(page, "renewals");
-  const field = row.getByRole("textbox", { name: "Your reply" });
+  const sheet = openedSheet(page);
+  const field = sheet.getByRole("textbox", { name: "Your reply" });
 
-  const nothingToDo = page.locator("#main-items").getByText(/needs you/);
+  const nothingToDo = page.locator("#main-items .items-empty");
   await expect(nothingToDo).toHaveText(
-    "No decision or action needs you, but there is something to read under “For you”.",
+    "Nothing needs you, but there is something to read below.",
   );
-  await row.getByRole("button", { name: "Reply…" }).click();
+  await openItem(page, "renewals");
+  await sheet.getByRole("button", { name: "Reply…" }).click();
   await expect(field).toBeFocused();
   /* Each of these is a key of the view where no field has the focus. */
   const words = "jk hi / l, send one apology";
@@ -389,28 +381,26 @@ test("a reply to a report is typed through polls and saved as the user's words",
   await answered;
   await expect(field).toBeFocused();
   await expect(field).toHaveValue(words);
-  if (project.name === "phone") await expectFingerSize(row, "Send reply");
+  if (project.name === "phone") await expectFingerSize(sheet, "Send reply");
 
   const posted = page.waitForRequest(
     (request) => request.method() === "POST" && /\/user$/.test(request.url()),
   );
-  await row.getByRole("button", { name: "Send reply" }).click();
+  await sheet.getByRole("button", { name: "Send reply" }).click();
   expect((await posted).postDataJSON()).toEqual({ answer: words });
-  await expect(row).toContainText(`Your reply: ${words}`);
-  await expect(row).toContainText("Saved. Sending.");
-  await expect(row.getByRole("button", { name: "Got it" })).toHaveCount(0);
-  await expect(row.getByRole("button", { name: "Copy reply" })).toBeVisible();
+  await expect(sheet).toBeHidden();
   await expect(nothingToDo).toHaveText("Nothing needs you right now.");
+
+  await page.locator("#finished-toggle").click();
+  await expect(row).toContainText("replied");
+  await openItem(page, "renewals");
+  await expect(sheet).toContainText(`Your reply: ${words}`);
+  await expect(sheet).toContainText("Saved. Sending.");
+  await expect(sheet.getByRole("button", { name: "Got it" })).toHaveCount(0);
+  await expect(sheet.getByRole("button", { name: "Copy reply" })).toBeVisible();
 });
 
-/** The band cuts nothing of its words, which may take more than one line. */
-async function expectWholeWords(band: Locator): Promise<void> {
-  await expectWithin(band.locator(".needs-words"), band);
-  const { width, visibleWidth } = await scrollOf(band);
-  expect(width).toBeLessThanOrEqual(visibleWidth);
-}
-
-test("a count with reports to read among it is shown whole, in a wide font too", async ({
+test("the state and a count with reports to read among it are shown whole, in a wide font too", async ({
   page,
   sessions,
 }, { project }) => {
@@ -434,13 +424,15 @@ test("a count with reports to read among it is shown whole, in a wide font too",
   await page.goto(`/#${sid}`);
 
   const head = page.locator("#session");
+  /* A phone's header holds neither the name nor the state, which its bar says. */
   const expectHeaderWhole = async () => {
-    const band = head.locator(".needs-band");
-    await expect(band).toHaveText("13 Waiting for you · 12 to read");
-    await expect(band).toBeInViewport({ ratio: 1 });
-    for (const part of ["h1", ".needs-band"])
-      await expectWithin(head.locator(part), head);
-    await expectWholeWords(band);
+    if (project.name !== "phone") {
+      const state = head.locator(".state-label");
+      await expect(state).toHaveText("Waiting for you");
+      await expect(state).toBeInViewport({ ratio: 1 });
+      for (const part of ["h1", ".state-label"])
+        await expectWithin(head.locator(part), head);
+    }
     await expectNoSidewaysScrolling(page);
   };
   const tab = tabOf(page, sid);

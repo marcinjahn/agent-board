@@ -575,11 +575,9 @@ test("a switch keeps the focus, and no key of the page acts from it", async ({
   await page.goto(`/#${sid}`);
   const rows = itemRows(page);
   const focusedRow = itemRows(page).and(page.locator(":focus"));
-  const ticks = page.locator("#main-items input[type=checkbox]");
-  const expectNoneTicked = async () => {
-    await expect(ticks).toHaveCount(3);
-    await expect(page.locator("#main-items input:checked")).toHaveCount(0);
-  };
+  /* An action that is ticked leaves the group. */
+  const expectNoneTicked = () =>
+    expect(page.locator("#items-needs [data-item]")).toHaveCount(3);
   const first = switchOf(page, "Something needs you");
   await expect(rows).toHaveCount(3);
   await expect(rowOf(page, "shelf-01")).toBeVisible();

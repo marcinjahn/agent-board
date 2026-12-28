@@ -1,5 +1,5 @@
 import { openPlace, placeButton } from "./navigation";
-import { rowOf, scrollRowTo, shelves } from "./overview";
+import { openedSheet, rowOf, scrollRowTo, shelves } from "./overview";
 import { rectangleOf } from "./support/geometry";
 import { expect, test } from "./support/test";
 
@@ -57,6 +57,7 @@ test("a desk's switch shows the initiative beside the terminal, and an address o
   await open(`/#${sid}/item/shelf-10`);
   await expectPlace("items");
   await expect(rowOf(page, "shelf-10")).toHaveAttribute("data-landed", "");
+  await expect(openedSheet(page)).toContainText("Label shelf 10");
 });
 
 test("the row being read stands where it stood after a visit to the Control view, which leaves no focus in the lists", async ({

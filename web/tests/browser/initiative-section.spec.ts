@@ -1,6 +1,14 @@
 import type { Locator, Page } from "@playwright/test";
 
-import { listsScroller, poll, scrollRowTo } from "./overview";
+import {
+  closeSheet,
+  hold,
+  listsScroller,
+  openedSheet,
+  poll,
+  scrollRowTo,
+} from "./overview";
+import { isAmber } from "./support/amber";
 import { rectangleOf, scrollOf } from "./support/geometry";
 import { expect, test } from "./support/test";
 import { useWideFont } from "./support/wide-font";
@@ -9,45 +17,52 @@ import type { Session } from "../../../scripts/lib/throwaway-board.mjs";
 type Plan = NonNullable<Session["initiative"]>;
 
 const NAME = "catalogue-migration";
-/** Longer than a section header has room for, at any size. */
+/** Longer than the head of the plan has room for on one line, at any size. */
 const LONG_NAME = `${"card-catalogue-".repeat(16)}migration`;
-const COMMIT = `https://github.com/example-library/lending-library/commit/${"3f9a0c2d".repeat(5)}`;
+const REPOSITORY = "https://github.com/example-library/lending-library";
+const COMMIT = `${REPOSITORY}/commit/${"3f9a0c2d".repeat(5)}`;
+const PLAN_REQUEST = /\/api\/sessions\/[^/]+\/initiative$/;
+const LONG_SENTENCE =
+  "working: Rebuild the whole card index of the local history room from the scans of every drawer · 12 min";
 
 const minutesAgo = (minutes: number) =>
   new Date(Date.now() - minutes * 60000).toISOString();
 
 const section = (page: Page) => page.locator('[data-view="initiative"]');
 
-/** The row of the phase or task `name`, such as "Phase 3". */
-const rowOf = (page: Page, name: string) =>
-  section(page)
-    .getByRole("listitem")
-    .filter({
-      has: page.locator(".step-number", { hasText: new RegExp(`^${name}$`) }),
-    });
+/** The row of a phase, or of one of its tasks. */
+const stepRow = (page: Page, phase: number, task?: number) =>
+  section(page).locator(
+    `[data-step$="/phase/${phase}${task === undefined ? "" : `/task/${task}`}"]`,
+  );
 
-/** The row of the group of completed phases. */
-const completedRow = (page: Page) =>
-  section(page)
-    .getByRole("listitem")
-    .filter({
-      has: page.locator(".group-label", { hasText: /^Completed phases$/ }),
-    });
+const unfoldOf = (page: Page, phase: number) =>
+  section(page).getByRole("button", { name: `Tasks of phase ${phase}` });
 
-const completedGroup = (page: Page) =>
-  completedRow(page).locator("button.group-head");
+/** The numbers of the phases in a group, as they stand in it. */
+const phasesIn = (page: Page, group: "waiting" | "work" | "next") =>
+  page.locator(`#initiative-${group} [data-step]`).evaluateAll((rows) =>
+    rows.flatMap((row) => {
+      const phase = row.getAttribute("data-step")!.match(/\/phase\/(\d+)$/);
+      return phase ? [Number(phase[1])] : [];
+    }),
+  );
 
-const foldOf = (row: Locator) => row.locator("button.fold");
+/** What the open sheet says under `name`. */
+const factOf = (page: Page, name: string) =>
+  openedSheet(page)
+    .getByRole("term")
+    .filter({ hasText: new RegExp(`^${name}$`) })
+    .locator("xpath=following-sibling::dd");
 
-/** Goes to the plan, which a phone shows unfolded and a desk as its header alone. */
-async function openSection(
-  page: Page,
-  sid: string,
-  isMobile: boolean,
-): Promise<void> {
+async function openStep(page: Page, row: Locator): Promise<void> {
+  await row.click();
+  await expect(openedSheet(page)).toBeVisible();
+}
+
+async function openPlan(page: Page, sid: string): Promise<void> {
   await page.goto(`/#${sid}/initiative`);
-  if (!isMobile) await section(page).locator(".view-fold").click();
-  await expect(rowOf(page, "Phase \\d+").first()).toBeVisible();
+  await expect(section(page).locator("[data-step]").first()).toBeVisible();
 }
 
 async function expectNoSidewaysScrolling(page: Page): Promise<void> {
@@ -57,275 +72,270 @@ async function expectNoSidewaysScrolling(page: Page): Promise<void> {
   }
 }
 
-/** The titles of phases with numbers of one and of three figures begin at one x. */
-async function expectTitlesInOneColumn(page: Page): Promise<void> {
-  const titleStart = async (name: string) =>
-    (await rectangleOf(rowOf(page, name).locator(".title"))).left;
-  expect(await titleStart("Phase 128")).toBeCloseTo(
-    await titleStart("Phase 1"),
-    0,
-  );
-}
-
-/** The long name is cut, and the rest of the header stands whole, the chevron beside the title. */
-async function expectHeaderAroundLongName(page: Page): Promise<void> {
-  const header = section(page).locator(".view-fold");
-  const subject = header.locator(".view-subject");
-  await expect(header).toHaveAccessibleName(new RegExp(LONG_NAME));
-  await expect(subject).toHaveAttribute("title", LONG_NAME);
-  expect(
-    await subject.evaluate((name) => name.scrollWidth - name.clientWidth),
-    "how much of the name is cut",
-  ).toBeGreaterThan(0);
-
-  const { right } = await rectangleOf(header);
-  const progress = header.locator(".view-progress");
-  expect(
-    await progress.evaluate((words) => words.scrollWidth - words.clientWidth),
-    "how much of the progress words is cut",
-  ).toBeLessThanOrEqual(0);
-  expect((await rectangleOf(progress)).right).toBeLessThanOrEqual(right);
-  const meter = await rectangleOf(header.locator(".meter"));
-  expect(meter.width).toBeCloseTo(40, 0);
-  expect(meter.right).toBeLessThanOrEqual(right);
-
-  const title = await rectangleOf(header.locator(".view-name"));
-  const chevron = await rectangleOf(section(page).locator(".view-head .icon"));
-  expect(chevron.left).toBeGreaterThanOrEqual(title.right);
-  expect(chevron.top).toBeLessThan(title.bottom);
-}
-
-/** Under everything that is written in the row, as wide as the row is. */
-async function expectFullWidth(row: Locator, text: string): Promise<void> {
-  const paragraph = row.getByRole("paragraph");
-  await expect(paragraph).toHaveText(text);
-  const facts = row.locator(".row");
-  const [described, room, number] = [
-    await rectangleOf(paragraph),
-    await rectangleOf(facts),
-    await rectangleOf(row.locator(".step-number")),
-  ];
-  expect(described.left).toBeCloseTo(number.left, 0);
-  expect(described.width).toBeCloseTo(room.width, 0);
-  for (const fact of await facts.locator(":scope > :not(p)").all())
-    expect(described.top).toBeGreaterThanOrEqual(
-      (await rectangleOf(fact)).bottom - 1,
+/** The start and the end of the row's sentence stand whole; its middle is cut. */
+async function expectCutInTheMiddle(row: Locator): Promise<void> {
+  const box = await rectangleOf(row);
+  for (const kept of ["working:", "· 12 min"]) {
+    const part = row.getByText(kept);
+    const { width, visibleWidth } = await scrollOf(part);
+    expect(width, `how much of "${kept}" is cut`).toBeLessThanOrEqual(
+      visibleWidth,
     );
+    const place = await rectangleOf(part);
+    expect(place.width).toBeGreaterThan(0);
+    expect(place.left).toBeGreaterThanOrEqual(box.left);
+    expect(place.right).toBeLessThanOrEqual(box.right);
+  }
+  const middle = await scrollOf(row.getByText("Rebuild the whole card index"));
+  expect(middle.width).toBeGreaterThan(middle.visibleWidth);
 }
 
-test("rows say when a step started, or when it finished and how long it ran", async ({
+test("the head and the groups say where the plan stands, and the sheet of a phase or a task says the rest", async ({
   page,
-  sessions,
   board,
-  isMobile,
-}) => {
-  const split = {
-    title: "Loan history",
-    status: "pending",
-    splitStartedAt: minutesAgo(33.2),
-  };
+  sessions,
+}, { project }) => {
+  const ofPhase = (
+    "Members see <b>every</b> loan & its due date. " +
+    "The old cards are kept until each of them has been compared with the catalogue. ".repeat(
+      3,
+    )
+  ).trim();
+  const ofTask = `The scans are named ${"card-index-".repeat(12)} by drawer.`;
   const plan: Plan = {
     name: LONG_NAME,
     phases: [
       {
-        title: "Card index",
-        status: "in_progress",
-        startedAt: minutesAgo(302),
-        tasks: [
-          {
-            id: 1,
-            title: "Scan",
-            status: "completed",
-            startedAt: minutesAgo(300.4),
-            completedAt: minutesAgo(220.2),
-          },
-          {
-            id: 2,
-            title: "Import",
-            status: "in_progress",
-            startedAt: minutesAgo(12.2),
-          },
-          { id: 3, title: "Review", status: "pending" },
-        ],
-      },
-      {
-        id: 128,
         title: "Member records",
         status: "completed",
         startedAt: minutesAgo(3 * 1440 + 200.4),
         completedAt: minutesAgo(3 * 1440 + 10.2),
         commitUrl: COMMIT,
       },
-      split,
+      {
+        title: "Card index",
+        status: "in_progress",
+        startedAt: minutesAgo(302),
+        description: ofPhase,
+        prUrl: `${REPOSITORY}/pull/41`,
+        tasks: [
+          {
+            id: 1,
+            title: "Scan",
+            status: "completed",
+            model: "opus",
+            outcome: "as_planned",
+            startedAt: minutesAgo(300.4),
+            completedAt: minutesAgo(220.2),
+            description: ofTask,
+          },
+          {
+            id: 2,
+            title: "Install the scanner",
+            type: "user",
+            status: "pending",
+          },
+        ],
+      },
+      {
+        title: "Loan history",
+        status: "in_progress",
+        startedAt: minutesAgo(12.2),
+        branch: "loan-history",
+        tasks: [{ id: 1, title: "Import", status: "in_progress" }],
+      },
+      { title: "Reminders", status: "pending", blockedBy: [2] },
+      { title: "Fines", status: "pending", splitStartedAt: minutesAgo(33.2) },
     ],
   };
-  const { sid } = await sessions.add({ initiative: plan });
+  const { sid } = await sessions.add({
+    initiative: plan,
+    items: {
+      "renewal-pr": {
+        kind: "pr",
+        title: "Show due dates to members",
+        url: `${REPOSITORY}/pull/41`,
+        prState: "open",
+        checks: "passing",
+      },
+    },
+  });
+  /* A sentence longer than a row, which the plan's files do not give a phase with tasks. */
+  await page.route(PLAN_REQUEST, async (route) => {
+    const response = await route.fetch();
+    const sent = await response.json();
+    sent.phases[2].says = { text: LONG_SENTENCE, mark: "running" };
+    await route.fulfill({ response, json: sent });
+  });
   await page.clock.install();
-  await openSection(page, sid, isMobile);
-  await expect(completedRow(page).locator(".number")).toHaveText("1");
-  await completedGroup(page).click();
+  await openPlan(page, sid);
 
-  const running = rowOf(page, "Task 2");
-  await expect(rowOf(page, "Phase 1")).toContainText("started 5 h ago");
-  await expect(rowOf(page, "Task 1")).toContainText(
-    "finished 4 h ago, ran 1 h 20 min",
+  await expect(
+    section(page).getByRole("heading", { name: LONG_NAME }),
+  ).toBeVisible();
+  await expect(section(page)).toContainText("1 of 5 phases done");
+  await expect(section(page)).toContainText(
+    "Phase 2, 1 of 2 tasks, and 1 more in progress",
   );
-  await expect(running).toContainText("started 12 min ago");
-  await expect(rowOf(page, "Task 3")).not.toContainText(/started \d|finished/);
-  await expect(rowOf(page, "Phase 128")).toContainText(
-    "finished 3 d ago, ran 3 h 10 min",
+  expect(await phasesIn(page, "waiting")).toEqual([2]);
+  expect(await phasesIn(page, "work")).toEqual([3]);
+  expect(await phasesIn(page, "next")).toEqual([4, 5]);
+
+  const asking = stepRow(page, 2);
+  await expect(asking).toContainText("waits for you: Install the scanner");
+  await expect(asking).toContainText("1 of 2 tasks");
+  await expect(asking).toContainText("started 5 h ago");
+  await expect(asking).not.toContainText("loan & its due date");
+  await expect(stepRow(page, 4)).toContainText("waiting for Phase 2");
+  await expect(stepRow(page, 5)).toContainText(
+    "not started, being split into tasks",
   );
-  const splitting = rowOf(page, "Phase 3");
-  await expect(splitting).toContainText("not started, being split into tasks");
-  await expect(splitting).toContainText("split started 33 min ago");
-  await expectTitlesInOneColumn(page);
-  await expectHeaderAroundLongName(page);
-  const completed = rowOf(page, "Phase 128");
-  await expect(completed.locator(".chip.ok")).toBeVisible();
-  await expect(completed.getByRole("link")).toHaveAttribute("href", COMMIT);
-  const seen = await section(page)
-    .getByRole("listitem")
-    .evaluateAll((items) =>
-      items.map((item) => {
-        const shown = item.cloneNode(true) as Element;
-        for (const hidden of shown.querySelectorAll(".visually-hidden"))
-          hidden.remove();
-        return shown.textContent!.trim();
-      }),
-    );
-  expect(seen.filter((text) => /^(Phase|Task) /.test(text))).toEqual([]);
+  await expect(stepRow(page, 2, 1)).toContainText("finished 4 h ago");
+  await expect(stepRow(page, 2, 1)).toContainText("opus");
+  expect(await isAmber(asking)).toBe(true);
+  expect(await isAmber(stepRow(page, 2, 2))).toBe(true);
+  expect(await isAmber(stepRow(page, 4))).toBe(false);
+  expect(await isAmber(stepRow(page, 3))).toBe(false);
+
+  const completed = page.locator("#initiative-completed");
+  await expect(completed).toContainText("Completed 1");
+  await expect(stepRow(page, 1)).toHaveCount(0);
+  await page.locator("#initiative-completed-toggle").click();
+  await expect(stepRow(page, 1)).toContainText("finished 3 d ago");
   await expectNoSidewaysScrolling(page);
 
-  const element = await running.elementHandle();
-  await page.clock.fastForward("10:00");
-  await poll(page);
-  await expect(running).toContainText("started 22 min ago");
-  await expect(splitting).toContainText("split started 43 min ago");
-  expect(await running.evaluate((now, before) => now === before, element)).toBe(
-    true,
-  );
+  await openStep(page, asking);
+  await expect(openedSheet(page)).toContainText("Card index");
+  await expect(openedSheet(page).getByText(ofPhase)).toBeVisible();
+  await expect(openedSheet(page).locator("b")).toHaveCount(0);
+  await expect(factOf(page, "Tasks")).toHaveText("1 of 2 tasks");
+  await expect(factOf(page, "Started")).toHaveText("5 h ago");
+  const pullRequest = factOf(page, "Pull request");
+  await expect(pullRequest).toContainText("example-library/lending-library#41");
+  await expect(pullRequest).toContainText(/open/i);
+  await expect(pullRequest).toContainText(/passing/i);
+  await closeSheet(page);
+  await expect(asking).toBeFocused();
 
-  const splitElement = await splitting.elementHandle();
-  const placeOf = () =>
-    splitting.evaluate((item) =>
-      [...item.parentElement!.children].indexOf(item),
-    );
-  const place = await placeOf();
-  const planChanges = async (phase: object, words: string) => {
-    board.changeInitiative(sid, {
-      ...plan,
-      phases: [...plan.phases.slice(0, -1), phase],
-    });
-    await expect(async () => {
-      await poll(page);
-      await expect(splitting).toContainText(words, { timeout: 1000 });
-    }).toPass({ timeout: 15000 });
-    expect(
-      await splitting.evaluate((now, before) => now === before, splitElement),
-    ).toBe(true);
-    expect(await placeOf()).toBe(place);
-  };
-  await planChanges(
-    { title: split.title, status: split.status, tasks: [] },
-    "not started, not split into tasks yet",
+  await openStep(page, stepRow(page, 2, 1));
+  await expect(factOf(page, "Model")).toHaveText("opus");
+  await expect(factOf(page, "Outcome")).toHaveText("as planned");
+  await expect(factOf(page, "Finished")).toHaveText("4 h ago, ran 1 h 20 min");
+  await expect(openedSheet(page).getByText(ofTask)).toBeVisible();
+  const body = await scrollOf(openedSheet(page).locator(".pane-body"));
+  expect(body.width).toBeLessThanOrEqual(body.visibleWidth);
+  await closeSheet(page);
+
+  await openStep(page, stepRow(page, 1));
+  await expect(factOf(page, "Commit")).toContainText(
+    "example-library/lending-library@3f9a0c2",
   );
-  await expect(splitting).not.toContainText("split started");
-  await planChanges(split, "not started, being split into tasks");
-  await expect(splitting).toContainText(/split started \d+ min ago/);
+  await expect(factOf(page, "Finished")).toHaveText("3 d ago, ran 3 h 10 min");
+  await closeSheet(page);
+  await openStep(page, stepRow(page, 3));
+  await expect(factOf(page, "Branch")).toHaveText("loan-history");
+  await closeSheet(page);
+  await openStep(page, stepRow(page, 4));
+  await expect(factOf(page, "Waits for")).toHaveText("Phase 2");
+  await closeSheet(page);
 
   await useWideFont(page);
-  await expectTitlesInOneColumn(page);
-  await expectHeaderAroundLongName(page);
+  if (project.name === "phone") {
+    await page.setViewportSize({ width: 375, height: 667 });
+    await expectCutInTheMiddle(stepRow(page, 3));
+  }
+  await expectNoSidewaysScrolling(page);
 
-  await completedGroup(page).click();
-  await expect(completedGroup(page)).toHaveAttribute("aria-expanded", "false");
-  await expect(completed).toHaveCount(0);
+  await openStep(page, stepRow(page, 5));
+  await expect(factOf(page, "Split started")).toHaveText("33 min ago");
+  await page.clock.fastForward("10:00");
+  await poll(page);
+  await expect(factOf(page, "Split started")).toHaveText("43 min ago");
+  await expect(stepRow(page, 3)).toContainText("started 22 min ago");
+
+  board.changeInitiative(sid, { ...plan, phases: plan.phases.slice(0, -1) });
+  await expect(async () => {
+    await poll(page);
+    await expect(openedSheet(page)).toBeHidden({ timeout: 1000 });
+  }).toPass({ timeout: 15000 });
+  await expect(stepRow(page, 5)).toHaveCount(0);
+  await expect(stepRow(page, 4)).toBeFocused();
 });
 
-test("a description is in the page only while its row is open, and stays open over a reload", async ({
+test("the chevron's choice outlasts a reload, and the plan says that it loads, that it failed or that it is empty", async ({
   page,
+  board,
   sessions,
-  isMobile,
 }) => {
-  const ofPhase =
-    "Members see <b>every</b> loan & its due date. " +
-    "The old cards are kept until each of them has been compared with the catalogue. ".repeat(
-      3,
-    );
-  const ofTask = `The scans are named ${"card-index-".repeat(12)} by drawer.`;
   const { sid } = await sessions.add({
     initiative: {
       name: NAME,
       phases: [
         {
           title: "Card index",
-          status: "pending",
-          description: ofPhase.trim(),
-          tasks: [
-            { id: 1, title: "Scan", status: "pending", description: ofTask },
-            { id: 2, title: "Import", status: "pending" },
-          ],
+          status: "in_progress",
+          tasks: [{ id: 1, title: "Scan", status: "pending" }],
         },
-        { title: "Old ledger", status: "completed" },
+        {
+          title: "Loan history",
+          status: "pending",
+          tasks: [{ id: 1, title: "Import", status: "pending" }],
+        },
       ],
     },
   });
-  await openSection(page, sid, isMobile);
-  const phase = rowOf(page, "Phase 1");
-  const task = rowOf(page, "Task 1");
-  const described = section(page).getByText(/due date|named card-index/);
-  await expect(described).toHaveCount(0);
+  await page.clock.install();
+  const release = await hold(page, PLAN_REQUEST);
+  await page.goto(`/#${sid}/initiative`);
+  await expect(section(page)).toContainText("Loading the plan");
+  release();
 
-  await expect(foldOf(phase)).toHaveAccessibleName("Phase 1 Card index");
-  const copied = await phase.locator(".step-name").evaluate((name) => {
-    getSelection()!.selectAllChildren(name);
-    const text = getSelection()!.toString();
-    getSelection()!.removeAllRanges();
-    return text;
-  });
-  /* By touch the name is pressed as a whole, so none of it is selected. */
-  expect(copied).toBe(isMobile ? "" : "Phase 1 Card index");
-
-  await foldOf(phase).click();
-  await expectFullWidth(phase, ofPhase.trim());
-  await expect(phase.locator("b")).toHaveCount(0);
-  await expect(described).toHaveCount(1);
-  await expect(foldOf(rowOf(page, "Task 2"))).toHaveCount(0);
-
-  await expect(foldOf(task)).toHaveAccessibleName("Task 1 Scan");
-  await foldOf(task).click();
-  await expectFullWidth(task, ofTask);
-  await expectNoSidewaysScrolling(page);
+  await expect(stepRow(page, 1, 1)).toBeVisible();
+  await expect(stepRow(page, 2, 1)).toHaveCount(0);
+  await expect(unfoldOf(page, 2)).toHaveAttribute("aria-expanded", "false");
+  /* The chevron is a button of its own, which the keyboard reaches and presses. */
+  await unfoldOf(page, 2).focus();
+  await page.keyboard.press("Enter");
+  await expect(stepRow(page, 2, 1)).toBeVisible();
+  await expect(unfoldOf(page, 2)).toBeFocused();
+  await unfoldOf(page, 1).click();
+  await expect(stepRow(page, 1, 1)).toHaveCount(0);
+  await expect(openedSheet(page)).toBeHidden();
 
   await page.reload();
-  await expect(phase.getByRole("paragraph")).toHaveText(ofPhase.trim());
-  await expect(task.getByRole("paragraph")).toHaveText(ofTask);
+  await expect(stepRow(page, 2, 1)).toBeVisible();
+  await expect(stepRow(page, 1, 1)).toHaveCount(0);
 
-  await foldOf(task).click();
-  await expect(task.getByRole("paragraph")).toHaveCount(0);
-  await foldOf(phase).click();
-  await expect(described).toHaveCount(0);
-
-  /* What a browser may already hold: the plan's name, and each fold the user chose. */
+  /* A browser may hold a fold of the whole plan, which has none. */
   await page.evaluate(
     (name) =>
       localStorage.setItem(
         "agent-board.initiative-folds",
-        JSON.stringify([
-          [name, { section: true, completed: true, "phase/1": true }],
-        ]),
+        JSON.stringify([[name, { section: false, "phase/2": true }]]),
       ),
     NAME,
   );
   await page.reload();
-  await expect(phase.getByRole("paragraph")).toHaveText(ofPhase.trim());
-  await expect(completedGroup(page)).toHaveAttribute("aria-expanded", "true");
-  await expect(rowOf(page, "Phase 2")).toBeVisible();
+  await expect(stepRow(page, 1)).toBeVisible();
+  await expect(stepRow(page, 2, 1)).toBeVisible();
+
+  await page.unroute(PLAN_REQUEST);
+  await page.route(PLAN_REQUEST, (route) => route.fulfill({ status: 500 }));
+  await page.reload();
+  await expect(section(page)).toContainText("The plan could not be loaded: ");
+  await expect(section(page).locator("[data-step]")).toHaveCount(0);
+
+  await page.unroute(PLAN_REQUEST);
+  board.changeInitiative(sid, { name: NAME, phases: [] });
+  await expect(async () => {
+    await poll(page);
+    await expect(section(page)).toContainText("No phases in the plan", {
+      timeout: 1000,
+    });
+  }).toPass({ timeout: 15000 });
 });
 
-const DESCRIPTION = "Members find a book by what is written on its shelf. "
-  .repeat(4)
-  .trim();
+const sortedShelves = [{ id: 1, title: "Sort", status: "pending" }];
 
 /** One completed phase, then phases 2 to 15 in progress and 16 to 40 not started. */
 function longPlan(changes: Record<number, object> = {}): Plan {
@@ -339,8 +349,8 @@ function longPlan(changes: Record<number, object> = {}): Plan {
           : { status: "pending" };
     return {
       title: `Shelf ${id}`,
-      description: DESCRIPTION,
       ...state,
+      ...(id === 24 ? { tasks: sortedShelves } : {}),
       ...changes[id],
     };
   });
@@ -359,13 +369,11 @@ async function rowsBelow(page: Page, row: Locator) {
   const { bottom } = await rectangleOf(row);
   const { height } = page.viewportSize()!;
   const rows = [];
-  for (const locator of await section(page).getByRole("listitem").all()) {
+  for (const locator of await section(page).locator("[data-step]").all()) {
     const element = (await locator.elementHandle())!;
     const box = await element.evaluate((item: Element) => {
       const { top, bottom } = item.getBoundingClientRect();
-      /* The row of the completed phases has its label alone. */
-      const name = item.querySelector(".step-name, .group-label")!.textContent;
-      return { top, bottom, name };
+      return { top, bottom, name: item.getAttribute("data-step")! };
     });
     if (box.top >= bottom - 1 && box.bottom <= height)
       rows.push({ element, name: box.name, top: box.top });
@@ -377,14 +385,19 @@ const CHANGES = [
   {
     change: "starts and moves up",
     read: 24,
-    to: { status: "in_progress", startedAt: minutesAgo(12.2) },
+    to: {
+      status: "in_progress",
+      startedAt: minutesAgo(12.2),
+      tasks: sortedShelves,
+    },
     async arrived(page: Page) {
-      const names = section(page).locator(".step-name");
-      await expect(names.nth(14)).toHaveText("Phase 24 Shelf 24");
+      await expect(
+        page.locator("#initiative-work [data-step]").nth(14),
+      ).toContainText("Shelf 24");
     },
   },
   {
-    change: "is completed and leaves for the closed group",
+    change: "is completed and leaves for the folded end",
     read: 10,
     to: {
       status: "completed",
@@ -392,32 +405,31 @@ const CHANGES = [
       completedAt: minutesAgo(12.2),
     },
     async arrived(page: Page) {
-      await expect(completedRow(page).locator(".number")).toHaveText("2");
-      await expect(rowOf(page, "Phase 10")).toHaveCount(0);
+      await expect(page.locator("#initiative-completed")).toContainText(
+        "Completed 2",
+      );
+      await expect(stepRow(page, 10)).toHaveCount(0);
     },
   },
 ];
 
 for (const anchoring of [true, false])
-  test(`rows stay in place while a description is opened and closed and while the phase being read changes, ${
+  test(`rows stay in place while a phase's tasks are unfolded and folded and while the phase being read changes, ${
     anchoring ? "with" : "without"
-  } the browser's scroll anchoring`, async ({
-    page,
-    board,
-    sessions,
-    isMobile,
-  }, { project }) => {
+  } the browser's scroll anchoring`, async ({ page, board, sessions }, {
+    project,
+  }) => {
     const { sid } = await sessions.add({ initiative: longPlan() });
     await page.clock.install();
-    await openSection(page, sid, isMobile);
+    await openPlan(page, sid);
     if (!anchoring)
       await page.addStyleTag({ content: "* { overflow-anchor: none }" });
     const scroller = listsScroller(page, project.name);
 
-    await test.step("a description is opened and closed", async () => {
-      const row = rowOf(page, "Phase 24");
+    await test.step("a phase's tasks are unfolded and folded", async () => {
+      const row = stepRow(page, 24);
       await scrollRowTo(scroller, row, 300);
-      const above = rowOf(page, "Phase 23");
+      const above = stepRow(page, 23);
       const places = async () => [
         (await rectangleOf(above)).top,
         (await rectangleOf(row)).top,
@@ -425,8 +437,8 @@ for (const anchoring of [true, false])
       const before = await places();
       const element = await row.elementHandle();
       for (const count of [1, 0]) {
-        await foldOf(row).click();
-        await expect(row.getByRole("paragraph")).toHaveCount(count);
+        await unfoldOf(page, 24).click();
+        await expect(stepRow(page, 24, 1)).toHaveCount(count);
         const now = await places();
         now.forEach((top, index) =>
           expect(Math.abs(top - before[index])).toBeLessThanOrEqual(1),
@@ -440,9 +452,7 @@ for (const anchoring of [true, false])
     const changes: Record<number, object> = {};
     for (const { change, read, to, arrived } of CHANGES)
       await test.step(`the phase being read ${change}`, async () => {
-        const row = rowOf(page, `Phase ${read}`);
-        await foldOf(row).click();
-        await expect(row.getByRole("paragraph")).toBeVisible();
+        const row = stepRow(page, read);
         /* Just under the edge, so that it is the first row in sight. */
         const edge = await topOfLists(page, project.name);
         await scrollRowTo(scroller, row, edge - 4);

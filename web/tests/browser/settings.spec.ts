@@ -158,7 +158,8 @@ test("at the desk the settings open over the page, which takes no key meanwhile"
   await expect(toggle).toBeFocused();
   await expect(page).toHaveURL(address);
   await expect(cursor).toHaveAttribute("tabindex", "0");
-  await expect(page.locator("#main-items input:checked")).toHaveCount(0);
+  /* No action is ticked. */
+  await expect(page.locator("#items-needs [data-item]")).toHaveCount(3);
   await expect(page.locator("#q")).not.toBeFocused();
 
   await page.keyboard.press("Escape");

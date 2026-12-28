@@ -1,6 +1,16 @@
 import type { Page } from "@playwright/test";
 
-import { boardRead, holdSaves, poll, rowOf } from "./overview";
+import { BoardReplies, changeSession } from "./board-replies";
+import {
+  boardRead,
+  closeSheet,
+  holdSaves,
+  openedSheet,
+  openItem,
+  poll,
+  rowOf,
+} from "./overview";
+import { rectangleOf } from "./support/geometry";
 import { expect, test } from "./support/test";
 
 const LOAN_PERIOD = {
@@ -30,8 +40,11 @@ async function scriptDelivery(page: Page, item: string) {
   return (next: string) => (state = next);
 }
 
+const groupedRow = (page: Page, group: string, item: string) =>
+  page.locator(`#${group} [data-item="${item}"]`);
+
 test(
-  "a chosen option is saved, and its row says how far its delivery got",
+  "a chosen option is saved, and its row and sheet say how far its delivery got",
   { tag: "@any-size" },
   async ({ page, board, sessions }) => {
     const { sid, title } = await sessions.add({
@@ -41,43 +54,57 @@ test(
     const delivery = await scriptDelivery(page, "loan-period");
     await page.goto(`/#${sid}`);
     const row = rowOf(page, "loan-period");
-    const again = row.getByRole("button", { name: /send again/i });
+    const sheet = openedSheet(page);
+    const again = sheet.getByRole("button", { name: /send again/i });
     delivery("sending");
+    await expect(groupedRow(page, "items-needs", "loan-period")).toContainText(
+      "Decision · 2 answers",
+    );
 
     const letSave = await holdSaves(page);
     const posted = page.waitForRequest(
       (request) => request.method() === "POST" && /\/user$/.test(request.url()),
     );
-    await row.getByRole("button", { name: "Four weeks" }).click();
+    await openItem(page, "loan-period");
+    await sheet.getByRole("button", { name: "Four weeks" }).click();
     expect((await posted).postDataJSON()).toEqual({ answer: "Four weeks" });
 
-    await expect(row).toContainText("Your answer: Four weeks");
-    await expect(row).toContainText("Saved. Sending.");
-    await expect(again).toHaveCount(0);
+    await expect(sheet).toBeHidden();
     await expect(page).toHaveTitle(`${title} - agent-board`);
+    await page.locator("#finished-toggle").click();
+    await expect(
+      groupedRow(page, "items-finished-items", "loan-period"),
+    ).toContainText("Decision · Sending.");
     await letSave();
     const stored = await board.request(`api/sessions/${sid}`);
     expect(JSON.stringify(stored)).toContain('"answer":"Four weeks"');
 
     delivery("unconfirmed");
     await poll(page);
-    await expect(row).toContainText("Saved. Sent, not confirmed.");
+    const troubled = groupedRow(page, "items-waiting", "loan-period");
+    await expect(troubled).toContainText("Sent, not confirmed.");
+    await openItem(page, "loan-period");
+    await expect(sheet).toContainText("Your answer: Four weeks");
+    await expect(sheet).toContainText("Saved. Sent, not confirmed.");
     await expect(again).toBeVisible();
 
     delivery("failed");
     await poll(page);
-    await expect(row).toContainText("Saved. Could not deliver.");
+    await expect(sheet).toContainText("Saved. Could not deliver.");
+    await expect(troubled).toContainText("Could not deliver.");
     const repeated = page.waitForRequest(
       (request) => request.method() === "POST" && /\/user$/.test(request.url()),
     );
     await again.click();
     expect((await repeated).postDataJSON()).toEqual({ sendAgain: true });
+    await expect(sheet, "sending again is followed in the sheet").toBeVisible();
+    await closeSheet(page);
 
     delivery("delivered");
     await poll(page);
-    await page.locator("#done-toggle").click();
-    await expect(row).toContainText("Decided: Four weeks");
-    await expect(row).toContainText("Delivered.");
+    await expect(row).toContainText("answered “Four weeks” · Delivered.");
+    await openItem(page, "loan-period");
+    await expect(sheet).toContainText("Decided: Four weeks");
     await expect(again).toHaveCount(0);
   },
 );
@@ -93,14 +120,14 @@ test(
     await page.goto(`/#${sid}`);
     const row = rowOf(page, "loan-period");
 
-    const answer = row.getByRole("textbox", { name: "Your answer" });
+    const sheet = await openItem(page, "loan-period");
     const letSave = await holdSaves(page);
-    await answer.fill("Five weeks");
-    await row.getByRole("button", { name: "Save answer" }).click();
+    await sheet
+      .getByRole("textbox", { name: "Your answer" })
+      .fill("Five weeks");
+    await sheet.getByRole("button", { name: "Save answer" }).click();
 
-    await expect(row).toContainText("Your answer: Five weeks");
-    await expect(row).toContainText("Saved. Sending.");
-    await expect(answer).toHaveCount(0);
+    await expect(sheet).toBeHidden();
     await letSave();
     await board.cli(
       "item",
@@ -110,22 +137,28 @@ test(
       JSON.stringify({ status: "done" }),
     );
     await poll(page);
-    await page.locator("#done-toggle").click();
-    await expect(row).toContainText("Decided: Five weeks");
+    await page.locator("#finished-toggle").click();
+    await expect(row).toContainText("answered “Five weeks”");
+    await openItem(page, "loan-period");
+    await expect(sheet).toContainText("Decided: Five weeks");
   },
 );
 
 test(
-  "a typed answer stays through polls until it is saved",
+  "a typed answer stays through polls, a refused save and the loss of its item",
   { tag: "@any-size" },
   async ({ page, board, sessions }) => {
     const { sid } = await sessions.add({
       items: { "loan-period": LOAN_PERIOD },
     });
     await page.clock.install();
+    const replies = await BoardReplies.of(page);
     await page.goto(`/#${sid}`);
     const row = rowOf(page, "loan-period");
-    const answer = row.getByRole("textbox", { name: "Your answer" });
+    const sheet = await openItem(page, "loan-period");
+    const heading = sheet.locator(".sheet-title");
+    const answer = sheet.getByRole("textbox", { name: "Your answer" });
+    const save = sheet.getByRole("button", { name: "Save answer" });
     await answer.fill("Five weeks, six in summer");
 
     await board.cli(
@@ -135,15 +168,15 @@ test(
       "loan-period",
       JSON.stringify({ title: "How long is a loan?" }),
     );
-    const answered = page.waitForResponse(/\/api\/board(\?|$)/);
-    await poll(page);
-    await answered;
+    await replies.read();
     await expect(answer).toBeFocused();
     await expect(answer).toHaveValue("Five weeks, six in summer");
+    await expect(heading, "the change waits").toHaveText(LOAN_PERIOD.title);
     await answer.blur();
-    await expect(row, "the held back change is drawn").toContainText(
+    await expect(heading, "the held back change is drawn").toHaveText(
       "How long is a loan?",
     );
+    await expect(row).toContainText("How long is a loan?");
     await expect(answer).toHaveValue("Five weeks, six in summer");
 
     let refuse!: () => void;
@@ -152,27 +185,52 @@ test(
       await refused;
       await route.fulfill({ status: 500, json: { error: "out of order" } });
     });
-    await row.getByRole("button", { name: "Save answer" }).click();
-    await expect(row).toContainText("Your answer: Five weeks, six in summer");
-    await expect(answer).toHaveCount(0);
+    await save.click();
+    await expect(sheet).toBeHidden();
 
     refuse();
-    await expect(page.locator("#note")).toHaveText(
-      "That change was not saved. Try again.",
+    const sentence = "That change was not saved. Try again.";
+    await expect(page.locator("#note")).toHaveText(sentence);
+    expect(
+      (await rectangleOf(page.locator("#note"))).bottom,
+      "the note stands above the groups",
+    ).toBeLessThanOrEqual(
+      (await rectangleOf(page.locator("#items-needs"))).top,
     );
-    await expect(row.locator(".unsaved").first()).toBeVisible();
-    await expect(row).toContainText("That change was not saved. Try again.");
+    await expect(sheet, "the refused answer comes back").toBeVisible();
+    await expect(answer).toBeFocused();
     await expect(answer).toHaveValue("Five weeks, six in summer");
+    await expect(sheet.locator(".answer .unsaved")).toHaveText(sentence);
+    await expect(row).toContainText(sentence);
 
     await page.unroute(/\/user$/);
     /* The page asks for the board once the answer is saved, and only then lets go of the draft. */
     const reread = boardRead(page);
-    await row.getByRole("button", { name: "Save answer" }).click();
-    await expect(row).toContainText("Your answer: Five weeks, six in summer");
-    await expect(answer).toHaveCount(0);
+    await save.click();
+    await expect(sheet).toBeHidden();
     await reread;
 
-    await row.getByRole("button", { name: "Change" }).click();
+    await page.locator("#finished-toggle").click();
+    await openItem(page, "loan-period");
+    await sheet.getByRole("button", { name: "Change" }).click();
     await expect(answer, "the draft went with its answer").toHaveValue("");
+    await answer.fill("Seven weeks");
+
+    replies.change((reply) => changeSession(reply, sid, { items: [] }));
+    await replies.read();
+    await save.click();
+    const lost = sheet.locator(".answer .unsaved");
+    await expect(lost).toContainText(
+      "Copy your text before you leave this field.",
+    );
+    await expect(lost).toBeInViewport();
+    await expect(answer).toHaveValue("Seven weeks");
+
+    await save.blur();
+    await expect(sheet).toContainText("This item is no longer on the board.");
+    await expect(
+      sheet.getByRole("button", { name: "Copy your text" }),
+    ).toBeVisible();
+    await expect(answer).toHaveValue("Seven weeks");
   },
 );

@@ -1,5 +1,5 @@
 import { openPlace, placeButton } from "./navigation";
-import { hold, rowOf } from "./overview";
+import { closeSheet, hold, openItem, openedSheet, rowOf } from "./overview";
 import { expect, test } from "./support/test";
 
 test.skip(({ isMobile }) => !isMobile, "the bar of the places is a phone's");
@@ -40,57 +40,39 @@ test("every press is drawn while the server does not answer", async ({
     },
   });
   await page.goto(`/#${sid}`);
-  const itemsHead = page
-    .locator("#main-items")
-    .getByRole("button", { name: /^Items/ });
-  await expect(itemsHead.locator(".count")).toHaveText("2");
+  const count = page.locator("#place-items .count");
+  await expect(count).toHaveText("2");
   await expect(page).toHaveTitle(`(2) ${title} - agent-board`);
 
   /* The page asks for the plan at its place, and keeps it. */
   const initiative = page.locator('[data-view="initiative"]');
-  const fold = initiative.locator(".view-fold");
-  const group = initiative.getByRole("button", { name: /^Completed phases/ });
+  const group = page.locator("#initiative-completed-toggle");
   await openPlace(page, "initiative");
   await expect(group).toBeVisible();
-  await fold.click();
-  await expect(group).toBeHidden();
   await openPlace(page, "items");
 
   const letAnswer = await hold(page, /\/api\//);
 
-  await test.step("Close", async () => {
-    await rowOf(page, "loan-period")
-      .getByRole("button", { name: "Close without answering" })
-      .click();
-    await expect(
-      page.locator('#main-items .list.queue [data-item="loan-period"]'),
-    ).toHaveCount(0);
-    await expect(itemsHead.locator(".count")).toHaveText("1");
-    await expect(page.locator("#place-items .count")).toHaveText("1");
-    await expect(page).toHaveTitle(`(1) ${title} - agent-board`);
+  await test.step("an item's sheet", async () => {
+    const sheet = await openItem(page, "shelf-codes");
+    await expect(sheet).toContainText("The new labels are printed.");
+    await closeSheet(page);
   });
 
-  await test.step("an item's fold", async () => {
-    const row = rowOf(page, "shelf-codes");
-    const fold = row.getByRole("button", {
-      name: "Details of Apply the codes",
-    });
-    await expect(row.locator(".row-detail")).toBeVisible();
-    await fold.click();
-    await expect(fold).toHaveAttribute("aria-expanded", "false");
-    await expect(row.locator(".row-detail")).toBeHidden();
+  await test.step("Close", async () => {
+    const sheet = await openItem(page, "loan-period");
+    await sheet
+      .getByRole("button", { name: "Close without answering" })
+      .click();
+    await expect(openedSheet(page)).toBeHidden();
+    await expect(rowOf(page, "loan-period")).toHaveCount(0);
+    await expect(count).toHaveText("1");
+    await expect(page).toHaveTitle(`(1) ${title} - agent-board`);
   });
 
   await test.step("a place", async () => {
     await openPlace(page, "initiative");
     await expect(rowOf(page, "shelf-codes")).toBeHidden();
-  });
-
-  await test.step("a section", async () => {
-    await expect(initiative.locator(".view-body")).toBeHidden();
-    await fold.click();
-    await expect(fold).toHaveAttribute("aria-expanded", "true");
-    await expect(initiative.locator(".view-body")).toBeVisible();
   });
 
   await test.step("a group", async () => {

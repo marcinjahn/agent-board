@@ -16,7 +16,11 @@ test("the view, the folds and the widths that a browser has stored are what the 
       name: PLAN,
       phases: [
         { title: "Old ledger", status: "completed" },
-        { title: "Card index", status: "in_progress" },
+        {
+          title: "Card index",
+          status: "in_progress",
+          tasks: [{ id: 1, title: "Scan the drawers", status: "in_progress" }],
+        },
       ],
     },
   });
@@ -28,8 +32,10 @@ test("the view, the folds and the widths that a browser has stored are what the 
     },
     {
       "agent-board.views": JSON.stringify({ [sid]: "control" }),
+      /* Against the default, which unfolds the first phase in progress. Nothing folds the place or
+         the completed phases by a stored value, and theirs are left as they are. */
       "agent-board.initiative-folds": JSON.stringify([
-        [PLAN, { section: true, completed: true }],
+        [PLAN, { section: true, completed: true, "phase/2": false }],
       ]),
       "agent-board.sessions": "300",
       "agent-board.split": "0.3300",
@@ -60,11 +66,11 @@ test("the view, the folds and the widths that a browser has stored are what the 
   );
   await openPlace(page, "initiative");
   const section = page.locator('[data-view="initiative"]');
-  /* The row's title: the section's note on the phase in progress holds the words too. */
+  await expect(section.locator('[data-step$="/phase/2"]')).toBeVisible();
   await expect(
-    section.locator(".title", { hasText: /^Card index$/ }),
-  ).toBeVisible();
-  await expect(
-    section.getByRole("button", { name: /Completed phases/ }),
-  ).toHaveAttribute("aria-expanded", "true");
+    section.getByRole("button", { name: "Tasks of phase 2" }),
+  ).toHaveAttribute("aria-expanded", "false");
+  await expect(section.locator('[data-step$="/phase/2/task/1"]')).toHaveCount(
+    0,
+  );
 });

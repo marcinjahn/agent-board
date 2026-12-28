@@ -435,7 +435,9 @@ const BOARDS = {
           title: "The list of branches that take part",
           order: 9,
         },
+        "renewal-notes": report,
       },
+      deployments: DEPLOYMENTS,
       initiative: { name: "catalogue-migration", phases: PHASES },
     },
   },
@@ -581,7 +583,7 @@ const SCENES = [
     board: "main",
     hash: "loans",
     ready: SESSION_SHOWN,
-    steps: [{ openFinished: true }],
+    steps: [{ click: "#finished-toggle" }],
     atEnd: true,
   },
   {
@@ -590,6 +592,49 @@ const SCENES = [
     hash: "loans",
     ready: SESSION_SHOWN,
     steps: [{ fill: "#q", text: "shelf" }],
+  },
+  {
+    name: "decision-opened",
+    board: "main",
+    hash: "loans",
+    ready: SESSION_SHOWN,
+    steps: [{ click: "#it-loan-period" }],
+    window: true,
+  },
+  {
+    name: "action-opened",
+    board: "main",
+    hash: "loans",
+    ready: SESSION_SHOWN,
+    steps: [{ click: "#it-shelf-codes" }],
+    window: true,
+  },
+  {
+    name: "report-opened",
+    board: "working",
+    hash: "loans",
+    ready: SESSION_SHOWN,
+    steps: [{ click: "#it-renewal-notes" }],
+    window: true,
+  },
+  {
+    name: "answer-refused",
+    board: "main",
+    hash: "loans",
+    ready: SESSION_SHOWN,
+    // The board is told nothing, so the scenes after this one find the decision as it was.
+    answers: {
+      "api/sessions/loans/items/loan-period/user": {
+        POST: { status: 500, body: { error: "out of order" } },
+      },
+    },
+    steps: [
+      { click: "#it-loan-period" },
+      { fill: "#ans-loan-period", text: "Five weeks, six in summer" },
+      { click: "#sub-loan-period" },
+      { show: "#opened-row .answer .unsaved" },
+    ],
+    window: true,
   },
   {
     name: "archive-confirm",
@@ -612,6 +657,28 @@ const SCENES = [
     hash: "catalogue/initiative",
     ready: SESSION_SHOWN,
     steps: [{ unfold: true }],
+  },
+  {
+    name: "phase-opened",
+    board: "main",
+    hash: "catalogue/initiative",
+    ready: SESSION_SHOWN,
+    steps: [{ click: '[data-step$="/phase/4"]' }],
+    window: true,
+  },
+  {
+    name: "task-opened",
+    board: "main",
+    hash: "catalogue/initiative",
+    ready: SESSION_SHOWN,
+    steps: [
+      {
+        click: '[aria-label="Tasks of phase 4"][aria-expanded="false"]',
+        ifShown: true,
+      },
+      { click: '[data-step$="/phase/4/task/2"]' },
+    ],
+    window: true,
   },
   {
     name: "deployments",
@@ -648,7 +715,13 @@ const SCENES = [
     ready: SESSION_SHOWN,
     added: { sessions: { loans: DIALOGS } },
   },
-  { name: "busy", board: "busy", hash: "everything", ready: SESSION_SHOWN },
+  {
+    name: "every-group",
+    board: "busy",
+    hash: "everything",
+    ready: SESSION_SHOWN,
+    added: { sessions: { everything: START_NOTICE } },
+  },
   {
     name: "starting",
     board: "main",
@@ -970,12 +1043,6 @@ async function takePicture(browser, job) {
       } else if (step.lose) {
         await tab.route(isAt("api/board"), (route) => route.abort());
         await find("#note:not(:empty)");
-      } else if (step.openFinished) {
-        await find("#app summary:visible");
-        for (const summary of await tab
-          .locator("#app details:not([open]) > summary:visible")
-          .all())
-          await summary.click();
       } else if (step.unfold) {
         const folds = "#app button:is(.fold, .grouped-unfold, .grouped-label)";
         const folded = tab.locator(`${folds}[aria-expanded="false"]:visible`);

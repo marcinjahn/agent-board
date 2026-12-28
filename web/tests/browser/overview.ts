@@ -50,6 +50,30 @@ export function rowOf(page: Page, item: string): Locator {
   return page.locator(`#main-items [data-item="${item}"]`);
 }
 
+/** The sheet of the opened item, phase or task. */
+export function openedSheet(page: Page): Locator {
+  return page.locator("#opened-row");
+}
+
+/** Presses the item's row and returns the sheet that opens for it. */
+export async function openItem(page: Page, item: string): Promise<Locator> {
+  await rowOf(page, item).click();
+  const sheet = openedSheet(page);
+  await expect(sheet).toBeVisible();
+  return sheet;
+}
+
+/** What names the session on screen: the bar where it heads the page, else the header. */
+export function sessionName(page: Page, project: string): Locator {
+  return page.locator(project === "desk" ? "#session h1" : "#bar-name");
+}
+
+export async function closeSheet(page: Page): Promise<void> {
+  const sheet = openedSheet(page);
+  await sheet.getByRole("button", { name: "Close", exact: true }).click();
+  await expect(sheet).toBeHidden();
+}
+
 /** The rows of the page's own lists, open and finished, without those of a custom view. */
 export function itemRows(page: Page): Locator {
   return page.locator("#main-items [data-item]:not(.custom-view *)");

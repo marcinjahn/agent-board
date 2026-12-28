@@ -6,7 +6,7 @@ import {
   openSessionMenu,
   sessionMenu,
 } from "./navigation";
-import { shelves } from "./overview";
+import { openedSheet, openItem, rowOf, shelves } from "./overview";
 import { expect, test } from "./support/test";
 
 /* The address of the page with no session in it, which is a phone's sessions list. */
@@ -38,6 +38,25 @@ test("on a phone, going back closes what lies over the page, then leads to the l
   await expect(page).toHaveURL(new RegExp(`#${sid}/initiative$`));
   expect(await entries(page), "a place adds no entry").toBe(inSession);
 
+  await openPlace(page, "items");
+  await openItem(page, "shelf-01");
+  expect(await entries(page), "a sheet has an entry").toBe(inSession + 1);
+  await page.goBack();
+  await expect(openedSheet(page)).toBeHidden();
+  await expect(page).toHaveURL(named(sid));
+
+  /* A reload closes the sheet and leaves its entry, which the next sheet takes. */
+  await openItem(page, "shelf-01");
+  await page.reload();
+  await expect(rowOf(page, "shelf-01")).toBeVisible();
+  await expect(openedSheet(page)).toBeHidden();
+  await openItem(page, "shelf-02");
+  expect(await entries(page)).toBe(inSession + 1);
+  await page.goBack();
+  await expect(openedSheet(page)).toBeHidden();
+  await expect(page).toHaveURL(named(sid));
+  await openPlace(page, "initiative");
+
   await openSessionMenu(page);
   await page.goBack();
   await expect(sessionMenu(page)).toBeHidden();
@@ -58,19 +77,24 @@ test("on a phone, going back closes what lies over the page, then leads to the l
   await expect(page).toHaveURL("about:blank");
 });
 
-test("on a desk, going back closes the settings and the shortcuts, and never switches the session", async ({
+test("on a desk, going back closes a sheet, the settings and the shortcuts, and never switches the session", async ({
   page,
   isMobile,
   sessions,
 }) => {
   test.skip(isMobile, "a phone has no shortcuts and has levels");
-  const [first, second] = await sessions.addAll([{}, {}]);
+  const [first, second] = await sessions.addAll([{}, { items: shelves(1) }]);
   await page.goto(`/#${first.sid}`);
   await expect(page.locator("#session")).toBeVisible();
   const atFirst = await entries(page);
   await page.locator(`#tab-${second.sid}`).click();
   await expect(page).toHaveURL(named(second.sid));
   expect(await entries(page), "a session adds no entry").toBe(atFirst);
+
+  await openItem(page, "shelf-01");
+  await page.goBack();
+  await expect(openedSheet(page)).toBeHidden();
+  await expect(page).toHaveURL(named(second.sid));
 
   await page.locator("#settings-open").click();
   await expect(page.locator("#settings")).toBeVisible();

@@ -8,7 +8,7 @@ import {
   ThrowawayRun,
 } from "../../../scripts/lib/throwaway-board.mjs";
 import { BoardReplies, changeSession } from "./board-replies";
-import { scrollRowTo } from "./overview";
+import { openedSheet, openItem, rowOf, scrollRowTo } from "./overview";
 import { rectangleOf, scrollOf } from "./support/geometry";
 import { expect, test as base } from "./support/test";
 
@@ -138,10 +138,10 @@ for (const { name, viewport, arrangement, closed = false } of ARRANGEMENTS)
       };
 
       const view = page.locator('.custom-view[data-view="reading-list"]');
-      const head = view.locator(".view-fold");
-      const count = view.locator(".view-title > .number");
+      const count = view.locator(".grouped-head .grouped-number");
       const rows = view.locator("li[data-item]");
-      const group = view.locator("li:not([data-item]) button.group-head");
+      const group = view.locator("li.group-row button.grouped-label");
+      const empty = view.getByText("No books on the list");
       const rowOf = (number: number) => view.locator(`#it-${book(number)}`);
       const showsBooks = (numbers: number[], message: string) =>
         expect
@@ -173,17 +173,16 @@ for (const { name, viewport, arrangement, closed = false } of ARRANGEMENTS)
       });
 
       await test.step("the frame, the label and the empty sentence", async () => {
-        await expect(view.locator(".view-name")).toHaveText("Reading list");
+        await expect(
+          view.locator(".grouped-head .grouped-label"),
+        ).toContainText("Reading list");
         await expect(view.locator(".view-subject")).toHaveText(
           "Summer reading",
         );
         await expect(count).toHaveText("0");
-        await expect(head).toHaveAttribute("aria-expanded", "true");
-        await expect(view.locator(".view-empty")).toHaveText(
-          "No books on the list",
-        );
+        await expect(empty).toBeVisible();
         await expect(rows).toHaveCount(0);
-        const label = page.locator("#session h1 .chip");
+        const label = page.locator("#session :is(h1, .head-quiet) .chip");
         await expect(label).toHaveText(["Library member"]);
         await expect(label).toBeVisible();
       });
@@ -220,7 +219,7 @@ for (const { name, viewport, arrangement, closed = false } of ARRANGEMENTS)
         await expect(group).toHaveAccessibleName("Returned 3");
         await expect(group).toHaveAttribute("aria-expanded", "false");
         await showsBooks(current, "the books that are not returned");
-        await expect(view.locator(".view-empty")).toHaveCount(0);
+        await expect(empty).toHaveCount(0);
         await expect(rowOf(7).locator(".ord")).toHaveText("7");
         await expect(rowOf(5).locator(".chip")).toHaveText("Overdue");
         await expect(rowOf(7).locator(".why")).toHaveText("Lent from shelf 7.");
@@ -280,19 +279,13 @@ for (const { name, viewport, arrangement, closed = false } of ARRANGEMENTS)
         await showsBooks(all, "the same books after the update");
       });
 
-      await test.step("the view's fold, also after a reload", async () => {
-        await head.click();
-        await expect(rows).toHaveCount(0);
+      await test.step("the group's fold is remembered over a reload", async () => {
         await write(book(23), { kind: "book", title: "A late arrival" });
         await replies.read();
         await expect(count).toHaveText("21");
-        await expect(head).toHaveAttribute("aria-expanded", "false");
-        await expect(rows).toHaveCount(0);
 
         await page.reload();
         await expect(count).toHaveText("21");
-        await expect(head).toHaveAttribute("aria-expanded", "false");
-        await head.click();
         await expect(rows).toHaveCount(24);
         await expect(group).toHaveAttribute("aria-expanded", "true");
         await group.click();
@@ -340,11 +333,20 @@ for (const { name, viewport, arrangement, closed = false } of ARRANGEMENTS)
 function rendersSince(page: Page) {
   return page.evaluate(() => {
     const { renders } = window as unknown as {
-      renders: { root: number; rows: { group: string; id: string }[] };
+      renders: {
+        root: number;
+        rows: { group: string; id: string }[];
+        sheet: (string | null)[];
+      };
     };
-    const counted = { root: renders.root, rows: renders.rows };
+    const counted = {
+      root: renders.root,
+      rows: renders.rows,
+      sheet: renders.sheet,
+    };
     renders.root = 0;
     renders.rows = [];
+    renders.sheet = [];
     return counted;
   });
 }
@@ -369,8 +371,13 @@ test(
       ...Array.from({ length: 22 }, (_, index) =>
         crate(`open-${index + 1}`, index + 1, {}),
       ),
+      crate("pick", 23, {
+        kind: "decision",
+        title: "Which aisle takes the crates",
+        options: [{ label: "North aisle" }, { label: "South aisle" }],
+      }),
       ...Array.from({ length: 8 }, (_, index) =>
-        crate(`shelved-${index + 1}`, index + 23, {
+        crate(`shelved-${index + 1}`, index + 24, {
           status: "done",
           resolvedAt: at,
         }),
@@ -384,14 +391,14 @@ test(
     await page.clock.install({ time: start });
     await page.clock.pauseAt(new Date(start.getTime() + 1000));
     await page.goto(`/#${sid}`);
-    const rows = page.locator("#app li[data-item]");
-    const ticked = page.locator("#it-open-3");
+    const rows = page.locator("#main-items button[data-item]");
+    const finished = page.locator("#finished-toggle");
 
     await test.step("the counter counts", async () => {
-      await expect(rows).toHaveCount(30);
+      await expect(rows).toHaveCount(23);
       const { root, rows: rendered } = await rendersSince(page);
       expect(root).toBeGreaterThan(0);
-      expect(new Set(rendered.map(({ id }) => id)).size).toBe(30);
+      expect(new Set(rendered.map(({ id }) => id)).size).toBe(23);
       /* What the first draw leaves for a frame or a timer is done with. */
       await replies.read();
       await replies.read();
@@ -406,33 +413,72 @@ test(
       await route.fulfill({ json: {} });
     });
 
-    await test.step("a tick", async () => {
-      await page.locator("#chk-open-3").click();
-      await expect(ticked).toHaveClass(/\bhanded\b/);
+    await test.step("opening an item", async () => {
+      await openItem(page, "open-3");
       expect(await rendersSince(page)).toEqual({
         root: 1,
-        rows: [{ group: "queue", id: "open-3" }],
+        rows: [],
+        sheet: ["open-3"],
+      });
+    });
+
+    await test.step("a tick", async () => {
+      await page.locator("#chk-open-3").click();
+      await expect(openedSheet(page)).toBeHidden();
+      await expect(rowOf(page, "open-3")).toHaveCount(0);
+      await expect(finished).toContainText("9");
+      expect(await rendersSince(page)).toEqual({
+        root: 1,
+        rows: [],
+        sheet: [null],
       });
     });
 
     await test.step("the board that confirms it", async () => {
       const saved = items.map((item) =>
-        item.id === "open-3" ? { ...item, user: { done: true, at } } : item,
+        item.id === "open-3"
+          ? { ...item, user: { done: true, at: start.toISOString() } }
+          : item,
       );
       replies.change((reply) => changeSession(reply, sid, { items: saved }));
       answer();
-      await expect(ticked).toContainText("Claude has seen it.");
-      const { root, rows: rendered } = await rendersSince(page);
+      /* The row is folded away, so only the next readings tell that the answer is drawn. */
+      await replies.read();
+      await replies.read();
+      const { root, rows: rendered, sheet } = await rendersSince(page);
       expect(root).toBeLessThanOrEqual(1);
-      expect(rendered.filter(({ id }) => id !== "open-3")).toEqual([]);
+      expect(rendered).toEqual([]);
+      expect(sheet).toEqual([]);
     });
 
-    await test.step("a section's fold", async () => {
-      await page.locator("#done-toggle").click();
-      await expect(page.locator("#it-shelved-1")).toBeVisible();
-      const { root, rows: rendered } = await rendersSince(page);
+    await test.step("answering in the sheet", async () => {
+      /* Left unanswered, so that nothing but the press is counted. */
+      await page.route("**/items/pick/user", () => {});
+      await openItem(page, "pick");
+      expect(await rendersSince(page)).toEqual({
+        root: 1,
+        rows: [],
+        sheet: ["pick"],
+      });
+      await page.locator("#opt-pick-0").click();
+      await expect(openedSheet(page)).toBeHidden();
+      await expect(finished).toContainText("10");
+      expect(await rendersSince(page)).toEqual({
+        root: 1,
+        rows: [],
+        sheet: [null],
+      });
+    });
+
+    await test.step("opening a group", async () => {
+      await finished.click();
+      await expect(rowOf(page, "open-3")).toContainText("Claude has seen it.");
+      const { root, rows: rendered, sheet } = await rendersSince(page);
       expect(root).toBe(1);
-      expect(rendered.filter(({ group }) => group !== "done")).toEqual([]);
+      expect(rendered.map(({ group }) => group)).toEqual(
+        Array(5).fill("finished"),
+      );
+      expect(sheet).toEqual([]);
     });
 
     await test.step("a poll that finds nothing new", async () => {
@@ -440,7 +486,11 @@ test(
        if it is drawn at all. */
       await replies.read();
       await replies.read();
-      expect(await rendersSince(page)).toEqual({ root: 0, rows: [] });
+      expect(await rendersSince(page)).toEqual({
+        root: 0,
+        rows: [],
+        sheet: [],
+      });
     });
   },
 );
@@ -529,9 +579,11 @@ test(
     await page.goto(`/#${sid}`);
 
     const view = page.locator('[data-view="reading-list"]');
-    await expect(view.locator(".view-name")).toHaveText("Reading list");
+    await expect(view.locator(".grouped-head .grouped-label")).toContainText(
+      "Reading list",
+    );
     await expect(view.locator(".view-subject")).toHaveText("Summer reading");
-    await expect(view.locator(".view-title > .number")).toHaveText("2");
+    await expect(view.locator(".grouped-head .grouped-number")).toHaveText("2");
 
     const lent = page.locator("#it-lent .body");
     await expect(lent.locator(":scope > *")).toHaveCount(4);
@@ -560,7 +612,6 @@ test(
 
     const group = page.getByRole("button", { name: "Returned 1" });
     await expect(group).toHaveAttribute("aria-expanded", "false");
-    await expect(group, "a group is no card").toHaveCSS("box-shadow", "none");
     await expect(page.locator("#it-returned")).toHaveCount(0);
     await group.click();
     await expect(group).toHaveAttribute("aria-expanded", "true");
@@ -594,16 +645,16 @@ test(
     await expect(rows).toHaveCount(3);
     const loans = page.locator('[data-view="loans"]');
     await expect(
-      loans.locator(".view-name"),
+      loans.locator(".grouped-head .grouped-label"),
       "a view without a kind",
-    ).toHaveText("Loans");
+    ).toContainText("Loans");
     await expect(loans.locator(".view-summary")).toHaveCount(0);
-    await expect(loans.locator(".view-title > .number")).toHaveText("3");
+    const count = loans.locator(".grouped-head .grouped-number");
+    await expect(count).toHaveText("3");
     const plain = rows.filter({ hasText: "Due this week" });
     await expect(plain.locator(".title")).toHaveText("Due this week");
     await expect(plain.getByRole("button")).toHaveCount(0);
-    await expect(plain, "a row is a card").not.toHaveCSS("box-shadow", "none");
-    await expect(loans.locator(".group-head")).toHaveCount(0);
+    await expect(loans.locator("li.group-row")).toHaveCount(0);
     await expect(
       first.locator(".ord"),
       "the number of the row's own item",
@@ -622,7 +673,7 @@ test(
     await days.blur();
     await write("loan-fourth", "Another loan");
     await replies.read();
-    await expect(loans.locator(".view-title > .number")).toHaveText("4");
+    await expect(count).toHaveText("4");
     await expect(days).toHaveValue("21");
 
     await page.route(`**/items/loan-second/user`, (route) =>
@@ -658,7 +709,7 @@ test(
     await page.goto(`/#${sid}`);
 
     const group = page.locator(
-      '[data-view="reading-list"] li:not([data-item]) button.group-head',
+      '[data-view="reading-list"] li.group-row button.grouped-label',
     );
     await expect(group).toHaveAccessibleName("Returned 1");
     await group.focus();

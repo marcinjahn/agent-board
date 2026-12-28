@@ -1,4 +1,4 @@
-import { itemRows } from "./overview";
+import { itemRows, sessionName } from "./overview";
 import { expect, test } from "./support/test";
 
 test("the page shows a session and its items", async ({
@@ -28,7 +28,7 @@ test("the page shows a session and its items", async ({
     "data-arrangement",
     testInfo.project.name,
   );
-  await expect(page.locator("#session h1")).toContainText(title);
+  await expect(sessionName(page, testInfo.project.name)).toContainText(title);
   const rows = itemRows(page);
   await expect(rows).toHaveCount(2);
   await expect(rows.nth(0)).toBeVisible();

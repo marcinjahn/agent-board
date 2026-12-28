@@ -1,7 +1,7 @@
 import type { Page } from "@playwright/test";
 
 import { leaveControl, terminalFocused } from "./control-view";
-import { itemRows, poll, rowOf } from "./overview";
+import { itemRows, openedSheet, openItem, poll } from "./overview";
 import { expect, test } from "./support/test";
 
 /** Keeps what the page copies inside the page, away from the machine's clipboard. */
@@ -25,7 +25,7 @@ async function standInForClipboard(
 }
 
 test(
-  "an item's id is copied, and its control says so for a moment",
+  "an item's id is copied from the head of its sheet, and its control says so for a moment",
   { tag: "@any-size" },
   async ({ page, sessions }) => {
     const copied = await standInForClipboard(page);
@@ -41,7 +41,8 @@ test(
     await page.clock.install();
     await page.goto(`/#${sid}`);
 
-    const control = rowOf(page, "shelf-labels").getByRole("button", {
+    const sheet = await openItem(page, "shelf-labels");
+    const control = sheet.getByRole("button", {
       name: /^(Copy this item's id|Copied$)/,
     });
     const idle = "Copy this item's id, to name it to its session";
@@ -59,7 +60,7 @@ test(
   },
 );
 
-test("what a session asks in its terminal leads to the Control view, by its button and by Space", async ({
+test("what a session asks in its terminal leads to the Control view, by its sheet and by Space", async ({
   page,
   isMobile,
   board,
@@ -80,20 +81,23 @@ test("what a session asks in its terminal leads to the Control view, by its butt
   const row = itemRows(page).filter({
     hasText: "Bash wants to run: Count the returned books",
   });
-  const open = row.getByRole("button", { name: "Open Control view" });
+  const sheet = openedSheet(page);
   const message = page.locator("#message-box");
 
   /* A desk starts with the terminal beside the lists, where the button would show nothing new. */
   if (!isMobile) await leaveControl(page, isMobile);
   await expect(message).toBeHidden();
+  await expect(row).toContainText("Waits in the terminal");
 
   const expectControl = async () => {
     await expect(message).toBeVisible();
+    await expect(sheet).toBeHidden();
     await expect(page).toHaveURL(new RegExp(`#${sid}/control$`));
     if (!isMobile) await expect.poll(() => terminalFocused(page)).toBe(true);
   };
 
-  await open.click();
+  await row.click();
+  await sheet.getByRole("button", { name: "Open Control view" }).click();
   await expectControl();
 
   await leaveControl(page, isMobile);

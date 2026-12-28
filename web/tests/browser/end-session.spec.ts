@@ -8,6 +8,7 @@ import {
   openSessionMenu,
   placeButton,
 } from "./navigation";
+import { rowOf, shelves } from "./overview";
 import { expect, test } from "./support/test";
 
 async function countEndings(page: Page, status = 200, json: object = {}) {
@@ -55,7 +56,7 @@ test("a session that has to be stopped by force is shown as ending until it has 
   const asked = await countEndings(page, 200, {
     ending: { state: "ending" },
   });
-  const { sid, title } = await sessions.add();
+  const { sid, title } = await sessions.add({ items: shelves(1) });
   await openControl(page, terminal, sid);
   await openSessionMenu(page);
   replies.change((reply) =>
@@ -89,7 +90,8 @@ test("a session that has to be stopped by force is shown as ending until it has 
       "aria-current",
       "true",
     );
-    await expect(page.locator("#main-items")).toBeVisible();
+    await expect(rowOf(page, "shelf-01")).toBeVisible();
+    await expect(placeButton(page, "control")).toHaveCount(0);
     await expect(page.locator("#bar-label")).toBeVisible();
     await expect(page.locator("#bar-label")).toHaveText("Ended");
   } else {

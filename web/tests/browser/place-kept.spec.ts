@@ -53,23 +53,25 @@ for (const { layout, project, closed } of LAYOUTS)
       await change("new-shelf", {
         kind: "action",
         title: "Clear the shelf by the door",
-        why: "Three boxes stand in front of it.",
         order: 1,
       });
       await poll(page);
       await expect(rowOf(page, "new-shelf")).toHaveCount(1);
-      await expect(read.locator(".ord")).toHaveText("11");
       await stays("a row was added above");
 
-      const longer = "Two of the labels have the wrong colour.\n".repeat(6);
-      await change("shelf-02", { why: longer });
+      const shorter = (await rectangleOf(rowOf(page, "shelf-02"))).height;
+      const longer = "Two of the labels have the wrong colour. ".repeat(6);
+      await change("shelf-02", { title: longer.trim() });
       await poll(page);
       await expect(rowOf(page, "shelf-02")).toContainText("the wrong colour");
+      expect(
+        (await rectangleOf(rowOf(page, "shelf-02"))).height,
+      ).toBeGreaterThan(shorter);
       await stays("a row above became higher");
 
       await change("shelf-03", { status: "dropped" });
       await poll(page);
-      await expect(read.locator(".ord")).toHaveText("10");
+      await expect(rowOf(page, "shelf-03")).toHaveCount(0);
       await stays("a row above was removed");
     });
 
@@ -113,85 +115,80 @@ async function pressedStays(
     (await rectangleOf(button)).top,
   ];
   const before = await places();
-  /* The `<summary>` of a section says so by the `<details>` around it. */
-  const expanded = () =>
-    button.evaluate(
-      (element) =>
-        element.ariaExpanded ??
-        String((element.parentElement as HTMLDetailsElement).open),
-    );
-  const open = (await expanded()) === "true";
+  const open = (await button.getAttribute("aria-expanded")) === "true";
   await press();
-  await expect.poll(expanded).toBe(String(!open));
+  await expect(button).toHaveAttribute("aria-expanded", String(!open));
   (await places()).forEach((top, index) =>
     expect(Math.abs(top - before[index])).toBeLessThanOrEqual(1),
   );
 }
 
-test("a section's header keeps its place when the section is opened or closed, also at the end of the page", async ({
+test("a fold's header keeps its place when the fold is opened or closed, also at the end of the page", async ({
   page,
   sessions,
 }, { project }) => {
+  const actions = (name: string, more: object = {}) =>
+    Object.fromEntries(
+      Array.from({ length: 30 }, (_, index) => [
+        `${name}-${index}`,
+        { kind: "action", title: `Clear ${name} ${index + 1}`, ...more },
+      ]),
+    );
   const { sid } = await sessions.add({
     items: {
-      ...Object.fromEntries(
-        Array.from({ length: 30 }, (_, index) => [
-          `shelf-${index}`,
-          { kind: "action", title: `Clear shelf ${index + 1}` },
-        ]),
-      ),
-      ...Object.fromEntries(
-        Array.from({ length: 30 }, (_, index) => [
-          `fine-${index}`,
-          { kind: "action", title: `Fine ${index + 1}`, status: "done" },
-        ]),
-      ),
-      "fines-pr": { kind: "pr", title: "Count the fines", status: "done" },
+      ...actions("shelf"),
+      ...actions("fine", { status: "done" }),
+      ...actions("label", { kind: "waiting" }),
     },
+    deployments: Array.from({ length: 5 }, (_, index) => ({
+      number: index + 1,
+      title: `Print shelf labels ${index + 1}`,
+      state: "succeeded",
+    })),
     initiative: {
       name: "catalogue-migration",
-      phases: Array.from({ length: 5 }, (_, index) => ({
-        title: `Shelf ${index + 1}`,
-        status: "pending",
-      })),
+      phases: [
+        ...Array.from({ length: 30 }, (_, index) => ({
+          title: `Shelf ${index + 1}`,
+          status: "pending",
+        })),
+        { title: "Old ledger", status: "completed" },
+      ],
     },
   });
   await page.goto(`/#${sid}`);
   const scroller = listsScroller(page, project.name);
-  const first = page.locator("#main-items .view-head").first();
-  const sections = page.locator("details.finished > summary");
-  const closed = sections.filter({ hasText: "Closed pull requests" });
-  const history = sections.filter({ hasText: "Finished items" });
+  const first = page.locator("#main-items [data-item]").first();
+  const finished = page.locator("#finished-toggle");
   await expect(first).toBeVisible();
   await scroller.evaluate((lists) => (lists.scrollTop = lists.scrollHeight));
   expect((await scrollOf(scroller)).top).toBeGreaterThan(0);
-  await pressedStays(history, first);
-  await pressedStays(history, first);
-  const byKeyboard = () => history.press("Enter");
-  await pressedStays(history, first, byKeyboard);
-  await pressedStays(history, first, byKeyboard);
+  await pressedStays(finished, first);
+  await pressedStays(finished, first);
+  const byKeyboard = () => finished.press("Enter");
+  await pressedStays(finished, first, byKeyboard);
+  await pressedStays(finished, first, byKeyboard);
 
-  /* With nothing in sight above the header, and rows in sight below what it opens. */
-  await history.click();
-  await expect(rowOf(page, "fine-0")).toBeVisible();
+  /* A view's fold, with nothing in sight above its header and rows below what it folds. */
+  const deployed = page.locator(
+    '[data-view="deployments"] button[aria-expanded]',
+  );
   const windowTop =
     project.name === "desk"
       ? (await rectangleOf(scroller)).top
       : (await rectangleOf(page.locator("#phone-bar"))).bottom;
-  await scrollRowTo(scroller, closed, windowTop);
-  await pressedStays(closed, closed);
-  await pressedStays(closed, closed);
+  await scrollRowTo(scroller, deployed, windowTop);
+  await pressedStays(deployed, deployed);
+  await pressedStays(deployed, deployed);
 
   await openPlace(page, "initiative");
-  const view = page.locator('[data-view="initiative"] .view-fold');
-  await pressedStays(view, view);
-  await pressedStays(view, view);
+  const completed = page.locator("#initiative-completed-toggle");
+  await pressedStays(completed, completed);
+  await pressedStays(completed, completed);
 });
 
-/* The deployments are what can be long in the items' place while nothing is open, which is the
-   only time the search field can come and go. */
 for (const anchoring of [true, false])
-  test(`the row being read stays in place while the notice of a start and the search field come and go, ${
+  test(`the row being read stays in place while the notice of a start comes and goes above it, ${
     anchoring ? "with" : "without"
   } the browser's scroll anchoring`, async ({ page, sessions }, {
     project,
@@ -218,8 +215,6 @@ for (const anchoring of [true, false])
         `how far the row is from its place after ${after}`,
       ).toBeLessThanOrEqual(1);
     const notice = page.locator(".window-notice");
-    const search = page.locator("#q");
-    await expect(search).toBeHidden();
 
     replies.change((reply) =>
       changeSession(reply, sid, { windowNotice: "Started without monitors." }),
@@ -240,13 +235,13 @@ for (const anchoring of [true, false])
     });
     await replies.read();
     await expect(notice).toHaveCount(0);
-    await expect(search).toBeVisible();
-    await stays("the notice went and the search field came");
+    await expect(rowOf(page, "new-shelf")).toBeAttached();
+    await stays("the notice went and a row came");
 
     replies.change(() => {});
     await replies.read();
-    await expect(search).toBeHidden();
-    await stays("the search field went");
+    await expect(rowOf(page, "new-shelf")).toHaveCount(0);
+    await stays("the row went");
   });
 
 /** A session whose plan is longer than the window, and a row in the middle of the plan. */
@@ -255,22 +250,19 @@ async function readPlan(page: Page, sessions: TestSessions, project: string) {
     ...Array.from({ length: 40 }, (_, index) => ({
       title: `Shelf ${index + 1}`,
       status: "pending",
-      description: "Members find a book by what is written on its shelf.",
+      ...(index === 19
+        ? { tasks: [{ id: 1, title: "Sort", status: "pending" }] }
+        : {}),
     })),
     { title: "Old ledger", status: "completed" },
   ];
   const plan = { name: "catalogue-migration", phases };
-  const { sid } = await sessions.add({
-    items: { "fine-table": { kind: "action", title: "Fines", status: "done" } },
-    initiative: plan,
-  });
-  const read = page
-    .locator('[data-view="initiative"]')
-    .getByRole("listitem")
-    .filter({ has: page.locator(".step-number", { hasText: /^Phase 20$/ }) });
+  const { sid } = await sessions.add({ initiative: plan });
+  const read = page.locator(
+    '[data-view="initiative"] [data-step$="/phase/20"]',
+  );
   const open = async () => {
     await page.goto(`/#${sid}/initiative`);
-    await page.locator('[data-view="initiative"] .view-fold').click();
     await scrollRowTo(listsScroller(page, project), read, 300);
     return (await rectangleOf(read)).top;
   };
@@ -300,39 +292,29 @@ test("the row being read stays in place while a motion runs, and nothing moves w
           .getAnimations()
           .filter((motion) => motion.playState === "running").length,
     );
-  const fold = read.locator("button.fold");
+  const initiative = page.locator('[data-view="initiative"]');
+  const fold = initiative.getByRole("button", { name: "Tasks of phase 20" });
+  const task = initiative.locator('[data-step$="/phase/20/task/1"]');
 
   await page.emulateMedia({ reducedMotion: "reduce" });
   await page.goto(`/#${sid}/initiative`);
-  const initiative = page.locator('[data-view="initiative"]');
-  const header = initiative.locator(".view-fold");
-  const group = initiative.locator("button.group-head");
-  const lastPhase = initiative
-    .getByRole("listitem")
-    .filter({ has: page.locator(".step-number", { hasText: /^Phase 40$/ }) });
-  /* A phone shows the plan unfolded. */
-  if (project.name === "phone") await header.click();
-  await expect(header).toHaveAttribute("aria-expanded", "false");
-  await pressedStays(header, header);
-  await pressedStays(group, lastPhase);
-  await pressedStays(group, lastPhase);
-  await listsScroller(page, project.name).evaluate(
-    (lists) => (lists.scrollTop = 0),
-  );
-  await pressedStays(header, header);
+  const completed = page.locator("#initiative-completed-toggle");
+  const lastPhase = initiative.locator('[data-step$="/phase/40"]');
+  await pressedStays(completed, lastPhase);
+  await pressedStays(completed, lastPhase);
 
   await open();
   await fold.click();
-  await expect(read.getByRole("paragraph")).toBeVisible();
+  await expect(task).toBeVisible();
   expect(await moving()).toBe(0);
   await fold.click();
-  await expect(read.getByRole("paragraph")).toHaveCount(0);
+  await expect(task).toHaveCount(0);
   expect(await moving()).toBe(0);
 
   await page.emulateMedia({ reducedMotion: "no-preference" });
   const { top } = await rectangleOf(read);
   await fold.click();
-  await expect(read.getByRole("paragraph")).toBeVisible();
+  await expect(task).toBeVisible();
   expect(await moving()).toBeGreaterThan(0);
 
   /* A phase above the row being read becomes higher. */

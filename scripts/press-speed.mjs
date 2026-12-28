@@ -36,9 +36,9 @@ const REQUEST_DELAY_MS = 50;
 const RUNS = 5;
 /* Long enough for a press's request, the reading of the board after it and their drawing. */
 const SETTLE_MS = 700;
-/* In milliseconds, higher for the presses that draw more rows. A switch to another place, to the
-   sessions list or to a session has none. */
-const LIMITS = { tick: 70, phase: 70, group: 130 };
+/* In milliseconds, higher for the presses that draw more rows. The opening of a phase's sheet, a
+   switch to another place, to the sessions list or to a session has none. */
+const LIMITS = { tick: 70, open: 80, phase: 70, group: 130 };
 
 /* ---------- the made-up sessions ---------- */
 
@@ -220,6 +220,20 @@ async function timeOpenings(tab, button) {
   return measured;
 }
 
+/* Times `RUNS` openings of the sheet of `row`, which is closed between them and left closed. */
+async function timeSheetOpenings(tab, row) {
+  const close = tab
+    .locator("#opened-row")
+    .getByRole("button", { name: "Close" });
+  const measured = [];
+  for (let run = 0; run < RUNS; run += 1) {
+    measured.push(await timePress(tab, row, "#opened-row[open] .sheet-title"));
+    await close.tap();
+    await tab.waitForTimeout(SETTLE_MS);
+  }
+  return measured;
+}
+
 /* Returns the times of each kind of press, by its name. */
 async function timePresses(tab, address) {
   const results = {};
@@ -235,13 +249,22 @@ async function timePresses(tab, address) {
       await timePress(
         tab,
         tab.locator(`#chk-action-${number}`),
-        `body:not(:has(#chk-action-${number}))`,
+        `body:not(:has(#chk-action-${number})) #items-needs:not(:has(#it-action-${number}))`,
       ),
     );
   }
+  // An action that none of the ticks took.
+  results.open = await timeSheetOpenings(
+    tab,
+    tab.locator(`#it-action-${RUNS + 1}`),
+  );
 
   await tab.goto(`${address}#${MEASURED}/initiative`);
   await group.waitFor();
+  results.step = await timeSheetOpenings(
+    tab,
+    plan.locator("#initiative-work [data-step]").first(),
+  );
   results.phase = await timeOpenings(
     tab,
     plan

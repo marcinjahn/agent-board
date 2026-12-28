@@ -1,7 +1,7 @@
 import type { Locator, Page } from "@playwright/test";
 
 import { openControl, runUntil } from "./control-view";
-import { rowOf, scrollRowTo } from "./overview";
+import { openedSheet, rowOf } from "./overview";
 import { PhoneKeyboard } from "./phone-keyboard";
 import { rectangleOf, scrollOf } from "./support/geometry";
 import { expect, test } from "./support/test";
@@ -329,49 +329,27 @@ test.describe("on a phone held sideways", () => {
 
 test.describe("with the keyboard open over the Overview", () => {
   const AREA = { height: 500, top: 0 };
-  /* Below the bar, inside AREA and far above the middle of the pane. */
-  const NEAR_THE_TOP = 80;
 
-  const DECISIONS = Object.fromEntries(
-    Array.from({ length: 8 }, (_, index) => [
-      `shelf-${index + 1}`,
-      {
-        kind: "decision",
-        title: `Where does shelf ${index + 1} go?`,
-        why: "The new shelves have arrived.",
-        order: index + 1,
-      },
-    ]),
-  );
+  /* So much to read above the answer field that what the sheet holds has to scroll. */
+  const DECISION = {
+    shelf: {
+      kind: "decision",
+      title: "Where does the new shelf go?",
+      why: "The new shelves have arrived. ".repeat(60),
+    },
+  };
 
-  function answerOf(page: Page, item: string): Locator {
-    return rowOf(page, item).getByRole("textbox", { name: "Your answer" });
-  }
-
-  async function expectOffMiddle(field: Locator) {
-    const { top, height } = await rectangleOf(field);
-    const pane = await rectangleOf(field.page().locator("#page-pane"));
-    expect(
-      Math.abs(top + height / 2 - (pane.top + pane.height / 2)),
-      "the field's distance from the middle",
-    ).toBeGreaterThan(150);
-  }
-
-  async function expectCentred(field: Locator) {
-    const shown = await rectangleOf(field);
-    await field.evaluate((element) =>
-      element.scrollIntoView({ block: "center" }),
-    );
-    const centred = await rectangleOf(field);
-    expect(
-      Math.abs(shown.top - centred.top),
-      "the field's distance from where centring puts it",
-    ).toBeLessThan(1);
-    const { top, height, visibleHeight } = await scrollOf(
-      field.page().locator("#page-pane"),
-    );
-    expect(top, "there is room above").toBeGreaterThan(0);
-    expect(top, "there is room below").toBeLessThan(height - visibleHeight);
+  /** Opens the decision's sheet and returns its parts. */
+  async function openDecision(page: Page) {
+    await rowOf(page, "shelf").tap();
+    const sheet = openedSheet(page);
+    await expect(sheet).toBeVisible();
+    return {
+      sheet,
+      field: sheet.getByRole("textbox", { name: "Your answer" }),
+      save: sheet.getByRole("button", { name: "Save answer" }),
+      body: sheet.locator(".pane-body"),
+    };
   }
 
   test("a tapped answer field is brought into sight above the keyboard, on a page that stands on the visible area", async ({
@@ -380,62 +358,52 @@ test.describe("with the keyboard open over the Overview", () => {
     terminal,
   }) => {
     const keyboard = await PhoneKeyboard.of(page);
-    const { sid } = await sessions.add({ items: DECISIONS });
+    const { sid } = await sessions.add({ items: DECISION });
     await page.clock.install();
     await page.goto(`/#${sid}`);
-    const first = answerOf(page, "shelf-3");
-    const second = answerOf(page, "shelf-4");
+    const { sheet, field, save } = await openDecision(page);
+    const settle = () => page.clock.runFor(SETTLED_MS);
 
-    await first.tap();
+    /* The field and the button that saves it, both above the keyboard and cut by nothing. */
+    const expectAnswerInSight = async (area: typeof AREA) => {
+      await expect(field).toBeFocused();
+      await expect(field).toBeInViewport({ ratio: 1 });
+      await expectInSight(field, area);
+      await expectInside(save, area);
+      await expectInside(sheet, area);
+    };
+
+    await field.tap();
     await keyboard.leaves(AREA);
-    await scrollRowTo(page.locator("#page-pane"), second, NEAR_THE_TOP);
-    await expect(first).toBeFocused();
-    await expectInside(second, AREA);
-    await expectOffMiddle(second);
-
-    await second.tap();
-    await expect(second).toBeFocused();
-    await expectCentred(second);
-    await expectInSight(second, AREA);
+    await settle();
+    await expectAnswerInSight(AREA);
 
     /* The browser may move the visible area down. */
     const moved = { height: 500, top: 40 };
-    const last = answerOf(page, "shelf-8");
-    const settle = () => page.clock.runFor(SETTLED_MS);
 
-    await test.step("at the lists' end, with a keyboard that comes in two steps", async () => {
+    await test.step("with a keyboard that comes in two steps", async () => {
       await keyboard.closes();
       await settle();
-      await last.tap();
+      await field.tap();
       await keyboard.leaves({ height: 650, top: 0 });
       await settle();
       await keyboard.leaves(moved);
       await settle();
-      await expect(last).toBeFocused();
       await expect(page.locator("#places-bar")).toBeHidden();
-      await expectInSight(last, moved);
-    });
-
-    const above = answerOf(page, "shelf-7");
-    await test.step("tapped while the keyboard is open", async () => {
-      await above.tap();
-      await settle();
-      await expect(above).toBeFocused();
-      await expectInSight(above, moved);
+      await expectAnswerInSight(moved);
     });
 
     await test.step("with a visible area that changes late and without an event", async () => {
       const late = { height: 420, top: 60 };
       await keyboard.leavesLate({ height: 560, top: 0 }, late);
       await settle();
-      await expect(above).toBeFocused();
-      await expectInSight(above, late);
+      await expectAnswerInSight(late);
       await keyboard.leaves(moved);
       await settle();
     });
 
     await test.step("without a focused field the page is whole, though the visible area never comes back", async () => {
-      await above.blur();
+      await field.blur();
       await settle();
       await expectFrameOn(page, wholeOf(page));
       await keyboard.leaves(moved);
@@ -445,9 +413,8 @@ test.describe("with the keyboard open over the Overview", () => {
     });
 
     await test.step("a field focused again has the page on the visible area again", async () => {
-      await above.tap();
-      await expect(above).toBeFocused();
-      await expectInSight(above, moved);
+      await field.tap();
+      await expectAnswerInSight(moved);
     });
 
     await test.step("the closing keyboard gives the whole height back", async () => {
@@ -480,20 +447,21 @@ test.describe("with the keyboard open over the Overview", () => {
         return true;
       };
     });
-    const { sid } = await sessions.add({ items: DECISIONS });
+    const { sid } = await sessions.add({ items: DECISION });
     await page.goto(`/#${sid}`);
-    const field = answerOf(page, "shelf-4");
+    const { sheet, field, body } = await openDecision(page);
 
     await field.tap();
     await keyboard.leaves(AREA);
-    await scrollRowTo(page.locator("#page-pane"), field, NEAR_THE_TOP);
     await expect(field).toBeFocused();
-    await expectInside(field, AREA);
-    await expectOffMiddle(field);
+    await expect(field).toBeInViewport({ ratio: 1 });
+    /* The reader goes back to the question while the field keeps the focus. */
+    await body.evaluate((element) => (element.scrollTop = 0));
+    await expect(field).not.toBeInViewport();
     const before = await rectangleOf(field);
 
     /* A dispatched click leaves the focus in the field, as a phone's buttons do. */
-    await rowOf(page, "shelf-4")
+    await sheet
       .getByRole("button", { name: /^Copy this item's id/ })
       .dispatchEvent("click");
     await expect

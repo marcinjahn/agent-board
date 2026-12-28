@@ -5,6 +5,7 @@ import {
   terminalFocused,
   terminalShows,
 } from "./control-view";
+import { sessionName } from "./overview";
 import { expect, test } from "./support/test";
 
 for (const focus of ["the terminal", "the message box"] as const) {
@@ -62,7 +63,7 @@ test("a session followed without its terminal on screen opens none", async ({
   isMobile,
   sessions,
   terminal,
-}) => {
+}, { project }) => {
   const replies = await BoardReplies.of(page);
   const [old, next] = await sessions.addAll([{}, {}]);
   await openControl(page, terminal, old.sid);
@@ -76,7 +77,7 @@ test("a session followed without its terminal on screen opens none", async ({
   await replies.read();
 
   await expect(page).toHaveURL(address.replace(old.sid, next.sid));
-  await expect(page.locator("#session h1")).toContainText(next.title);
+  await expect(sessionName(page, project.name)).toContainText(next.title);
   await expect(page.locator("#message-box")).toBeHidden();
   expect(terminal.asked).toEqual([old.sid]);
 });

@@ -1,5 +1,11 @@
 import { BoardReplies, changeSession } from "./board-replies";
-import { listsScroller, rowOf, shelves } from "./overview";
+import {
+  closeSheet,
+  listsScroller,
+  openedSheet,
+  rowOf,
+  shelves,
+} from "./overview";
 import { rectangleOf, scrollOf } from "./support/geometry";
 import { expect, test, type TestSessions } from "./support/test";
 import type { BrowserContext, Page } from "@playwright/test";
@@ -19,13 +25,20 @@ async function twoSessions(sessions: TestSessions) {
   return { first: first.sid, tapped: tapped.sid };
 }
 
+const entries = (page: Page) => page.evaluate(() => history.length);
+
 const addressOf = (sid: string, item: string) =>
   `/#${encodeURIComponent(sid)}/item/${encodeURIComponent(item)}`;
 
-/** The item is marked and wholly in the window, below what stays at its top. */
+/**
+ * The item's sheet is open, and its row under it is wholly in the window, below what stays at the
+ * window's top.
+ */
 async function expectLanded(page: Page, project: string): Promise<void> {
+  await expect(openedSheet(page).locator(".sheet-title")).toHaveText(
+    "Label shelf 12",
+  );
   const row = rowOf(page, ITEM);
-  await expect(row).toBeVisible();
   await expect(async () => {
     const { top, bottom } = await rectangleOf(row);
     const head =
@@ -78,6 +91,8 @@ test("an address with an item opens its session at the item, once", async ({
   await page.goto(addressOf(tapped, ITEM));
   await expectLanded(page, testInfo.project.name);
   await expect(rowOf(page, ITEM)).toHaveAttribute("data-landed", "");
+  await closeSheet(page);
+  await expect(page).toHaveURL(new RegExp(`#${tapped}$`));
 
   const scroller = listsScroller(page, testInfo.project.name);
   await scroller.evaluate((element) =>
@@ -91,9 +106,11 @@ test("an address with an item opens its session at the item, once", async ({
   await expect(page.locator(".window-notice")).toBeAttached();
   expect((await scrollOf(scroller)).top).toBe(0);
   await expect(rowOf(page, ITEM)).not.toHaveAttribute("data-landed");
+  await expect(openedSheet(page)).toBeHidden();
 
   await page.reload();
   await expect(rowOf(page, ITEM)).toBeAttached();
+  await expect(openedSheet(page)).toBeHidden();
   await expect(rowOf(page, ITEM)).not.toHaveAttribute("data-landed");
 });
 
@@ -125,6 +142,7 @@ test("an address with an item, followed in the open page, leads to the item whil
     0,
   );
   await expect(page.locator("[data-landed]")).toHaveCount(0);
+  await expect(openedSheet(page)).toBeHidden();
 
   await follow(`#${first}`);
   await expect(rowOf(page, "loan-period")).toBeVisible();
@@ -154,7 +172,11 @@ test("a tap the service worker tells of leads to the item", async ({
   await page.goto(`/#${first}`);
   await expect(rowOf(page, "loan-period")).toBeVisible();
 
+  const before = await entries(page);
   await tapInWorker(context, page, tapped, ITEM);
 
   await expectLanded(page, testInfo.project.name);
+  expect(await entries(page), "a sheet that no press opened has no entry").toBe(
+    before,
+  );
 });

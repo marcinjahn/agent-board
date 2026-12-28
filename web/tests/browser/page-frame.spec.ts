@@ -7,7 +7,7 @@ import {
   openSessionMenu,
   placeButton,
 } from "./navigation";
-import { itemRows, rowOf, shelves } from "./overview";
+import { closeSheet, itemRows, openItem, rowOf, shelves } from "./overview";
 import {
   answerAddresses,
   openSettings,
@@ -236,26 +236,32 @@ test("a long press selects the words that are read, not what is pressed as a who
     },
   });
   await page.goto(`/#${sid}`);
-  const selection = (selector: string) =>
-    page
-      .locator(selector)
-      .first()
-      .evaluate((element) => getComputedStyle(element).userSelect);
+  const selection = (words: Locator) =>
+    words.first().evaluate((element) => getComputedStyle(element).userSelect);
 
   for (const pressed of [
     "#control-menu",
     "#phone-bar",
     "#places-bar",
-    ".view.finished summary",
+    "#finished-toggle",
+    '#main-items [data-item="count-shelves"]',
   ])
-    expect(await selection(pressed), pressed).toBe("none");
-  for (const read of [
-    '#main-items [data-item="count-shelves"] .title',
-    '#main-items [data-item="count-shelves"] .why',
-    '#main-items [data-item="count-shelves"] .cmd pre',
-    '#main-items [data-item="count-report"] .report-text',
-  ])
-    expect(await selection(read), read).not.toBe("none");
+    expect(await selection(page.locator(pressed)), pressed).toBe("none");
+
+  const expectSelectable = async (item: string, texts: string[]) => {
+    const sheet = await openItem(page, item);
+    for (const text of texts)
+      expect(await selection(sheet.getByText(text)), text).not.toBe("none");
+    await closeSheet(page);
+  };
+  await expectSelectable("count-shelves", [
+    "Count the shelves",
+    "The stock list is a month old.",
+    "stock count --room reading",
+  ]);
+  await expectSelectable("count-report", [
+    "Two shelves of the reading room are empty.",
+  ]);
 });
 
 test("the terminal asks for the rows that the room between the bar and the inputs holds", async ({

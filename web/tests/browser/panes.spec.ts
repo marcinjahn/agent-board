@@ -7,7 +7,14 @@ import type { Session } from "../../../scripts/lib/throwaway-board.mjs";
 import { BoardReplies, changeSession } from "./board-replies";
 import { openControl, runUntil } from "./control-view";
 import { openPlace, openSessionMenu } from "./navigation";
-import { rowOf, scrollRowTo, shelves, storedValue } from "./overview";
+import {
+  closeSheet,
+  openedSheet,
+  openItem,
+  rowOf,
+  scrollRowTo,
+  shelves,
+} from "./overview";
 import { PhoneKeyboard } from "./phone-keyboard";
 import { answerAddresses } from "./settings";
 import { rectangleOf, scrollOf } from "./support/geometry";
@@ -120,6 +127,40 @@ function expectInside(inner: Rectangle, outer: Rectangle, what: string): void {
   expect(inner.top, message).toBeGreaterThanOrEqual(outer.top - tolerance);
   expect(inner.right, message).toBeLessThanOrEqual(outer.right + tolerance);
   expect(inner.bottom, message).toBeLessThanOrEqual(outer.bottom + tolerance);
+}
+
+/** A report that is longer than any sheet is high. */
+const LONG_REPORT = {
+  "shelf-count": {
+    kind: "report",
+    title: "The shelves are counted",
+    body: "Nothing is missing on this shelf.\n\n".repeat(60),
+  },
+};
+
+/** Opens the report and expects its sheet as a panel in the middle of the pane, then closes it. */
+async function expectSheetInMiddle(page: Page, pane: Locator) {
+  const panel = await rectangleOf(await openItem(page, "shelf-count"));
+  const box = await rectangleOf(pane);
+  expect(
+    Math.abs(panel.left + panel.right - box.left - box.right) / 2,
+    "how far the panel is off the middle across",
+  ).toBeLessThanOrEqual(1);
+  expect(
+    Math.abs(middleOf(panel) - middleOf(box)),
+    "how far the panel is off the middle down",
+  ).toBeLessThanOrEqual(1);
+  expect(panel.width).toBeLessThanOrEqual(640);
+  expect(panel.height).toBeLessThanOrEqual(0.92 * box.height + 0.5);
+  await closeSheet(page);
+  return panel;
+}
+
+async function expectSheetInMiddleBesideTerminal(page: Page) {
+  const panel = await expectSheetInMiddle(page, page.locator("#main-scroll"));
+  expect(panel.right, "the panel's end").toBeLessThanOrEqual(
+    (await rectangleOf(page.locator("#control"))).left,
+  );
 }
 
 /** The heading with the button that closes the pane at the right edge, and below them the other two
@@ -272,10 +313,13 @@ test.describe("on a tablet", () => {
     sessions,
     terminal,
   }) => {
-    const { sid } = await sessions.add({ items: shelves(4) });
+    const { sid } = await sessions.add({
+      items: { ...shelves(4), ...LONG_REPORT },
+    });
     await page.goto(`/#${sid}`);
     await terminal.connected();
     const overview = page.locator("#main-scroll");
+    await expectSheetInMiddleBesideTerminal(page);
 
     const parts = [
       "#sessions",
@@ -365,7 +409,8 @@ test.describe("on a tablet", () => {
     const whole = size();
     const widths = await columns();
 
-    const answer = rowOf(page, "question-3").getByRole("textbox", {
+    await rowOf(page, "question-3").tap();
+    const answer = openedSheet(page).getByRole("textbox", {
       name: "Your answer",
     });
     await answer.tap();
@@ -384,6 +429,7 @@ test.describe("on a tablet", () => {
     await answer.blur();
     await fitted(3);
     expect(size()).toEqual(whole);
+    await closeSheet(page);
 
     const row = rowOf(page, "shelf-10");
     await scrollRowTo(overview, row, 200);
@@ -562,6 +608,37 @@ test("the sessions and Control close to rails by button and by key, and stay clo
   await page.keyboard.type("[]");
   await expect.poll(() => terminal.typed()).toContain("[]");
   await expectRails(false, false);
+});
+
+test("an opened row is a panel in the middle of the Overview, and on its lower edge where the window is as narrow as a phone's", async ({
+  page,
+  sessions,
+  terminal,
+}) => {
+  const { sid } = await sessions.add({ items: LONG_REPORT });
+  await page.setViewportSize(TABLET);
+  await page.goto(`/#${sid}`);
+  await terminal.connected();
+  await expectSheetInMiddleBesideTerminal(page);
+
+  const overview = page.locator("#main-scroll");
+  const beside = await widthOf(overview);
+  await page.locator("#terminal-close").click();
+  await expect.poll(() => widthOf(overview)).toBeGreaterThan(beside);
+  await expectSheetInMiddle(page, overview);
+
+  const pane = page.locator("#page-pane");
+  await page.setViewportSize({ width: 800, height: 900 });
+  await openPlace(page, "items");
+  await expectSheetInMiddle(page, pane);
+
+  await page.setViewportSize({ width: 375, height: 667 });
+  const panel = await rectangleOf(await openItem(page, "shelf-count"));
+  const box = await rectangleOf(pane);
+  expect(panel.left, "the panel's left side").toBeCloseTo(0, 0);
+  expect(panel.right, "the panel's right side").toBeCloseTo(375, 0);
+  expect(panel.bottom, "the panel's lower edge").toBeCloseTo(box.bottom, 0);
+  expect(panel.height).toBeLessThanOrEqual(0.92 * box.height + 0.5);
 });
 
 for (const [name, closed] of [
