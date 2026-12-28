@@ -2,7 +2,6 @@
    are. */
 
 import { showFragment } from "./address.ts";
-import { placeStartForm } from "./components/start-form.tsx";
 import { rescaleTerminalSoon } from "./control-view.ts";
 import { cssValue } from "./css-values.ts";
 import { barStands, writeColumnWidths, writeCompactView } from "./frame.ts";
@@ -64,10 +63,7 @@ export function updateLayout(): void {
     LayoutStore.fine.value = finePointer.matches;
     DrawingStore.listSid.value = null;
     redraw();
-  } else {
-    resizeColumns();
-    placeStartForm();
-  }
+  } else resizeColumns();
 }
 
 /* Where only one of the two views stays on screen, it is the one that has the focus, or the only
@@ -116,7 +112,7 @@ export function chooseParts(): ControlParts {
     phone: barStands(),
     view,
     terminal: control && live,
-    keyboardOpen: compact && !!LayoutStore.keyboard.value?.open,
+    keyboardOpen: compact && LayoutStore.keyboardUse.value === "session",
     low: LayoutStore.low.value,
     squeezed: LayoutStore.squeezed.value,
     messageFocused: LayoutStore.messageFocused.value,

@@ -1,8 +1,8 @@
 @layer layout {
-  /* The page's shell. `data-arrangement` on .wrap is "desk", the sessions list, the Overview
+  /* The page frame. `data-arrangement` on .wrap is "desk", the sessions list, the Overview
      and the Control view side by side, each scrolling by itself; "narrow", the list beside one
-     view, which the document scrolls; or "phone", one column of everything. `data-view` is the
-     view shown: "both", "overview" or "control". */
+     view, which the document scrolls; or "phone", one column of everything, which .page-pane
+     scrolls below the bar. `data-view` is the view shown: "both", "overview" or "control". */
 
   body::before {
     content: "";
@@ -38,24 +38,29 @@
   .wrap:not([data-arrangement="phone"]) {
     display: grid;
     grid-template-columns: var(--sessions-width) var(--handle) minmax(0, 1fr);
-    min-height: 100vh;
+    min-height: 100dvh;
     background: var(--page);
   }
 
   .wrap[data-arrangement="desk"] {
     grid-template-rows: minmax(0, 1fr);
-    height: 100vh;
+    height: 100dvh;
     overflow: hidden;
   }
 
-  .wrap:not([data-arrangement="phone"]) > .sessions {
+  /* What the pane holds are the columns of the grid. */
+  .wrap:not([data-arrangement="phone"]) .page-pane {
+    display: contents;
+  }
+
+  .wrap:not([data-arrangement="phone"]) .sessions {
     position: sticky;
     top: 0;
     box-sizing: border-box;
     display: flex;
     flex-direction: column;
     min-width: 0;
-    height: 100vh;
+    height: 100dvh;
     overflow-y: auto;
     overscroll-behavior: contain;
     overflow-wrap: anywhere;
@@ -117,13 +122,13 @@
     box-shadow: 0 -1px 0 var(--line-strong);
   }
 
-  .wrap:not([data-arrangement="phone"]) > .workspace {
+  .wrap:not([data-arrangement="phone"]) .workspace {
     display: flex;
     flex-direction: column;
     min-width: 0;
   }
 
-  .wrap[data-arrangement="desk"][data-view="both"] > .workspace {
+  .wrap[data-arrangement="desk"][data-view="both"] .workspace {
     display: grid;
     grid-template-columns: var(--main-width) var(--handle) minmax(0, 1fr);
     grid-template-rows: minmax(0, 1fr);
@@ -206,7 +211,7 @@
   /* With the Control view closed, a rail takes its place, and the Overview the width: its two
      columns stand side by side where each gets 400 px. The first keeps the width it has beside the
      terminal, as far as the second allows. */
-  .wrap[data-rail] > .workspace {
+  .wrap[data-rail] .workspace {
     display: grid;
     grid-template-columns: minmax(0, 1fr) var(--rail-width);
     grid-template-rows: minmax(0, 1fr);
@@ -239,11 +244,11 @@
     touch-action: none;
   }
 
-  .wrap:not([data-arrangement="phone"]) > .sessions-handle {
+  .wrap:not([data-arrangement="phone"]) .sessions-handle {
     display: block;
     position: sticky;
     top: 0;
-    height: 100vh;
+    height: 100dvh;
   }
 
   .wrap[data-arrangement="desk"][data-view="both"] .divider {
@@ -289,17 +294,39 @@
 
   /* ---------- phone ---------- */
 
+  /* The frame is the visible part of the window, above an on-screen keyboard. The window itself does
+     not scroll. */
   .wrap[data-arrangement="phone"] {
+    /* What is left of the safe area where no bar takes it. --bar-height is the bar's height, safe
+       area included, and 0 without a bar. */
+    --safe-above: max(0px, env(safe-area-inset-top, 0px) - var(--bar-height, 0px));
+    position: fixed;
+    top: var(--frame-top, 0px);
+    right: 0;
+    left: 0;
+    height: var(--frame-height, 100dvh);
+    display: flex;
+    flex-direction: column;
+    background: var(--page);
+  }
+
+  html:has(.wrap[data-arrangement="phone"]) {
+    overflow: hidden;
+  }
+
+  /* It takes no position and nothing else that would hold the covers inside it, which stand in the
+     frame. */
+  .wrap[data-arrangement="phone"] .page-pane {
     box-sizing: border-box;
-    min-height: 100vh;
-    min-height: 100dvh;
-    padding: env(safe-area-inset-top, 0px) var(--pad-right)
-      calc(var(--space-6) + env(safe-area-inset-bottom, 0px) + var(--keyboard-inset, 0px))
-      var(--pad-left);
+    flex: 1 1 0;
+    min-height: 0;
     display: flex;
     flex-direction: column;
     gap: var(--space-2);
-    background: var(--page);
+    padding: var(--space-2) var(--pad-right) calc(var(--space-6) + env(safe-area-inset-bottom, 0px))
+      var(--pad-left);
+    overflow-y: auto;
+    overscroll-behavior: contain;
   }
 
   /* Without room to spare the blocks run from edge to edge. */
@@ -330,6 +357,9 @@
   }
 
   .wrap[data-arrangement="phone"] :is(.note, main, .control, .board-warnings) {
+    /* What is placed inside them scrolls with them. */
+    position: relative;
+    flex-shrink: 0;
     box-sizing: border-box;
     width: 100%;
     max-width: var(--measure);
@@ -345,27 +375,27 @@
     order: 1;
   }
 
-  /* The view ends with the terminal's input, so the window holds it without scrolling. */
-  .wrap[data-arrangement="phone"][data-view="control"]:has(#control-live:not([hidden])) {
+  /* The view ends with the terminal's input, so the pane holds it without scrolling. */
+  .wrap[data-arrangement="phone"][data-view="control"]:has(#control-live:not([hidden])) .page-pane {
     padding-bottom: 0;
   }
 
-  /* The bar heads the page from edge to edge and stays while the page scrolls under it. */
+  /* The bar heads the frame from edge to edge. The session menu hangs from it, over the pane and
+     its covers. */
   .wrap[data-arrangement="phone"] .phone-bar {
-    position: sticky;
-    top: env(safe-area-inset-top, 0px);
+    position: relative;
     z-index: 8;
-    order: -3;
+    flex: none;
     box-sizing: border-box;
-    height: var(--bar);
-    margin-inline: calc(-1 * var(--pad-left)) calc(-1 * var(--pad-right));
-    padding-inline: env(safe-area-inset-left, 0px) env(safe-area-inset-right, 0px);
+    height: calc(var(--bar) + env(safe-area-inset-top, 0px));
+    padding: env(safe-area-inset-top, 0px) env(safe-area-inset-right, 0px) 0
+      env(safe-area-inset-left, 0px);
   }
 
   /* The sessions page covers everything below the bar and scrolls by itself. */
   .wrap[data-arrangement="phone"] .tabs {
-    position: fixed;
-    top: calc(env(safe-area-inset-top, 0px) + var(--bar));
+    position: absolute;
+    top: var(--bar-height, 0px);
     right: 0;
     bottom: 0;
     left: 0;
@@ -374,7 +404,7 @@
     flex-direction: column;
     overflow-y: auto;
     overscroll-behavior: contain;
-    padding-bottom: env(safe-area-inset-bottom, 0px);
+    padding-block: var(--safe-above) env(safe-area-inset-bottom, 0px);
     background: var(--page);
   }
 
@@ -386,15 +416,13 @@
   }
 
   @media (max-height: 480px) {
-    .wrap[data-arrangement="phone"],
-    .wrap[data-arrangement="phone"] :is(main, .main-column) {
+    .wrap[data-arrangement="phone"] :is(.page-pane, main, .main-column) {
       gap: var(--space-1);
     }
-  }
 
-  /* The page behind keeps its place. */
-  html:has(.wrap[data-sessions-open]) {
-    overflow: hidden;
+    .wrap[data-arrangement="phone"] .page-pane {
+      padding-top: var(--space-1);
+    }
   }
 
   /* The start panel's panes stand side by side where there is room for both. */
@@ -415,12 +443,11 @@
     max-width: var(--pane-width);
   }
 
-  /* Over the page the panel covers the workspace, so that the terminal under it keeps its size.
-     --form-top is set where the panel opens below the bar. */
+  /* Over the page the panel covers the workspace, so that the terminal under it keeps its size. */
   .wrap .start-panel.over {
     box-sizing: border-box;
     position: fixed;
-    top: var(--form-top, 0px);
+    top: 0;
     right: 0;
     bottom: 0;
     left: calc(var(--sessions-width) + var(--handle));
@@ -432,10 +459,11 @@
   }
 
   .wrap[data-arrangement="phone"] .start-panel.over {
-    bottom: var(--keyboard-inset, 0px);
+    position: absolute;
+    top: var(--bar-height, 0px);
     left: 0;
     z-index: 6;
-    padding: var(--space-3) 0;
+    padding: calc(var(--space-3) + var(--safe-above)) 0 var(--space-3);
   }
 
   .wrap[data-arrangement="phone"] .start-panel > .pane {
@@ -446,13 +474,8 @@
 
   @media (max-width: 700px) {
     .wrap[data-arrangement="phone"] .start-panel.over {
-      padding-block: 0;
+      padding-block: var(--safe-above) 0;
     }
-  }
-
-  /* The page behind the panel keeps its place. */
-  html:has(.wrap[data-arrangement="phone"] .start-panel.over:not([hidden])) {
-    overflow: hidden;
   }
 
   .wrap[data-sessions-open] .start-panel.over {
@@ -538,43 +561,30 @@
        keyboard, whatever the terminal above does while it rescales. */
     .control-input {
       position: sticky;
-      bottom: var(--keyboard-inset, 0px);
+      bottom: 0;
       z-index: 5;
       margin-inline: calc(-1 * var(--pad-left)) calc(-1 * var(--pad-right));
       padding: 8px var(--pad-right) calc(8px + env(safe-area-inset-bottom, 0px)) var(--pad-left);
       background: var(--bg);
       box-shadow: 0 -1px 0 var(--line);
     }
+
+    /* Nothing that sticks to an edge of the pane covers a field that is typed in elsewhere. */
+    .wrap[data-keyboard="page"] .control-input {
+      position: relative;
+    }
   }
 
-  /* The compact Control view, without a fine pointer: the view fills the visible viewport, with
-     the bar at the top, the message box and the key row at the bottom, and the terminal in the
-     height between. */
-  html.compact {
-    overflow: hidden;
-  }
-
-  /* The bar takes the top edge, and the view what is left below it. --bar-height is the bar's
-     height, safe area included, and 0 without a bar. */
-  .wrap.compact .phone-bar {
-    position: fixed;
-    top: var(--visible-top, 0px);
-    right: 0;
-    left: 0;
-    height: calc(var(--bar) + env(safe-area-inset-top, 0px));
-    margin: 0;
-    padding-top: env(safe-area-inset-top, 0px);
-  }
-
-  .wrap.compact .tabs {
-    top: calc(var(--visible-top, 0px) + env(safe-area-inset-top, 0px) + var(--bar));
+  /* The compact Control view, without a fine pointer: the view fills the visible viewport, also
+     while the page is pinched, with the bar at the top, the message box and the key row at the
+     bottom, and the terminal in the height between. */
+  .wrap.compact {
+    --frame-top: var(--visible-top);
+    --frame-height: var(--visible-height);
   }
 
   .wrap.compact .start-panel.over {
-    top: calc(var(--visible-top, 0px) + var(--bar-height, 0px));
-    bottom: auto;
     z-index: 7;
-    height: calc(var(--visible-height, 100dvh) - var(--bar-height, 0px));
   }
 
   .wrap.compact .control {
@@ -585,8 +595,7 @@
     z-index: 6;
     width: auto;
     height: calc(var(--visible-height, 100%) - var(--bar-height, 0px));
-    padding: max(0px, env(safe-area-inset-top, 0px) - var(--bar-height, 0px)) var(--pad-right) 0
-      var(--pad-left);
+    padding: var(--safe-above) var(--pad-right) 0 var(--pad-left);
     background: var(--bg);
   }
 }

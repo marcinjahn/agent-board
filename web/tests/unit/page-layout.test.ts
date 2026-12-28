@@ -44,6 +44,8 @@ const {
   views,
   keyboardOpen,
   nextKeyboard,
+  keyboardUse,
+  framePlace,
   squeezed,
   SQUEEZED_HEIGHT,
   LOW_WITH_KEYBOARD_HEIGHT,
@@ -1692,6 +1694,45 @@ test("the state passed for the next keyboard state is not changed", function () 
     assert.strictEqual(JSON.stringify(state), before);
     state = freeze(next);
   }
+});
+
+test("the keyboard is open for the session only while one of the session's fields has the focus", function () {
+  let state = closedAt(UPRIGHT);
+  const use = function (input: KeyboardInput, sessionFocused: boolean) {
+    state = nextKeyboard(state, input);
+    return keyboardUse({ open: state.open, sessionFocused });
+  };
+  const { width, closed, open } = UPRIGHT;
+  assert.strictEqual(use(settled(width, closed), false), null);
+  assert.strictEqual(use(moving(width, open), false), "page");
+  assert.strictEqual(use(settled(width, open), false), "page");
+  assert.strictEqual(use(settled(width, open), true), "session");
+  assert.strictEqual(use(settled(width, open), false), "page");
+  assert.strictEqual(use(settled(width, closed), false), null);
+  assert.strictEqual(use(settled(width, open), true), "session");
+  assert.strictEqual(use(settled(width, closed), true), null);
+});
+
+test("the page frame stands on the visible part of the window, wherever that has moved", function () {
+  assert.deepStrictEqual(
+    framePlace({ height: 544, offsetTop: 0, scale: 1 }, 844),
+    { top: 0, height: 544 },
+  );
+  assert.deepStrictEqual(
+    framePlace({ height: 544, offsetTop: 120, scale: 1 }, 844),
+    { top: 120, height: 544 },
+  );
+});
+
+test("a pinch neither moves nor shrinks the page frame", function () {
+  assert.deepStrictEqual(
+    framePlace({ height: 422, offsetTop: 200, scale: 2 }, 844),
+    { top: 0, height: null },
+  );
+});
+
+test("without a visual viewport the page frame has the height of the window", function () {
+  assert.deepStrictEqual(framePlace(null, 844), { top: 0, height: 844 });
 });
 
 test("a frame with room for the whole terminal is as high as the terminal and does not move it", function () {

@@ -82,15 +82,17 @@ export function Page(props: PageProps) {
         onTitle={props.onBarTitle}
         onMenuButton={props.onMenuButton}
       />
-      <SessionsColumn {...props} />
-      <Handle
-        id="sessions-handle"
-        class="sessions-handle"
-        label="Width of the sessions list"
-        controls="sessions"
-        values={props.handleValues["sessions-handle"]}
-      />
-      <Workspace {...props} />
+      <div ref={pane} class="page-pane" id="page-pane">
+        <SessionsColumn {...props} />
+        <Handle
+          id="sessions-handle"
+          class="sessions-handle"
+          label="Width of the sessions list"
+          controls="sessions"
+          values={props.handleValues["sessions-handle"]}
+        />
+        <Workspace {...props} />
+      </div>
       <Sheet
         id="settings"
         label="Settings"
@@ -116,9 +118,16 @@ function usableShortcuts({ snapshot, overview }: PageProps) {
 }
 
 const startBar = createRef<HTMLDivElement>();
+const pane = createRef<HTMLDivElement>();
 const scroller = createRef<HTMLDivElement>();
 
-/* What scrolls the workspace where its columns do not scroll by themselves. */
+/* What scrolls below the bar of a phone; elsewhere it has no box. */
+export function pagePane(): HTMLElement {
+  if (!pane.current) throw new Error("the pane is not on the page");
+  return pane.current;
+}
+
+/* The column of the workspace that holds the Overview; it scrolls by itself on a wide desk. */
 export function mainScroll(): HTMLElement {
   if (!scroller.current) throw new Error("the workspace is not on the page");
   return scroller.current;

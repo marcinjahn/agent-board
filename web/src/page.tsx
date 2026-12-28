@@ -19,11 +19,7 @@ import {
   focusStartButton,
   startButtonHasFocus,
 } from "./components/start-button.tsx";
-import {
-  focusStartForm,
-  isInStartForm,
-  placeStartForm,
-} from "./components/start-form.tsx";
+import { focusStartForm, isInStartForm } from "./components/start-form.tsx";
 import { readRail } from "./components/terminal-rail.tsx";
 import {
   isInControlBar,
@@ -62,13 +58,13 @@ import * as LayoutStore from "./stores/layout.ts";
 import * as StartFormStore from "./stores/start-form.ts";
 
 export { cutAdjustment, cutStrandedAdjustment } from "./components/handle.tsx";
-export { mainScroll } from "./components/page.tsx";
+export { mainScroll, pagePane } from "./components/page.tsx";
 export { barBottom, barHasFocus, barHeight } from "./components/phone-bar.tsx";
 export {
   listScroll,
   revealNewCurrentTab,
 } from "./components/sessions-list.tsx";
-export { isInStartForm, placeStartForm } from "./components/start-form.tsx";
+export { isInStartForm } from "./components/start-form.tsx";
 export { focusRailButton } from "./components/terminal-rail.tsx";
 
 /* Before the first redraw. */
@@ -124,7 +120,6 @@ export function mountPage(): void {
   /* What sits above the terminal moves it, and its place in the page changes its room. */
   const aboveTerminal = new ResizeObserver(() => {
     measureBar();
-    placeStartForm();
     rescaleTerminalSoon();
   });
   aboveTerminal.observe(PhoneBar.barElement());
@@ -377,7 +372,6 @@ function showStartForm(): void {
   if (StartFormStore.start.value.form === "closed") {
     StartForm.openForm();
     drawStartForm();
-    placeStartForm();
   } else {
     revealStartForm();
     focusStartForm();
@@ -387,7 +381,6 @@ function showStartForm(): void {
 function revealStartForm(): void {
   StartForm.setForm("shown");
   drawStartForm();
-  placeStartForm();
 }
 
 export function closeStartForm(): void {

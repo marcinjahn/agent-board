@@ -31,7 +31,6 @@ import {
   drawTogether,
   listScroll,
   measureBar,
-  placeStartForm,
   sessionListHasFocus,
   settleSessionList,
   standControlBar,
@@ -109,7 +108,6 @@ function drawAll(): void {
   } else leaveLists();
   dropCopyAdvice();
   measureBar();
-  placeStartForm();
   if (layoutChanged || resized) rescaleTerminalSoon();
   showControl(controlled);
   settleEndControl();

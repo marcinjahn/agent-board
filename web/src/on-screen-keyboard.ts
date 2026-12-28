@@ -2,17 +2,15 @@
 
 import { messageField } from "./components/message-box.tsx";
 import { searchInput } from "./components/items-frame.tsx";
-import { terminalFrame } from "./components/terminal-frame.tsx";
 import { applyControlParts, rescaleTerminalSoon } from "./control-view.ts";
 import { isInOverview } from "./cursor.ts";
-import { writeCompactView } from "./frame.ts";
+import { writeCompactView, writeKeyboardUse } from "./frame.ts";
 import { finePointer } from "./layout.ts";
 import {
   drawParts,
   drawTogether,
   isInStartForm,
   measureBar,
-  placeStartForm,
   revealNewCurrentTab,
   showSessionMenu,
   standControlBar,
@@ -35,47 +33,48 @@ function isTextField(element: Element): boolean {
   );
 }
 
-/* The message box counts; the terminal's own textarea, also in the Control view, does not. */
+/* The message box and the terminal's own textarea, which stand above the keyboard by themselves. */
+function isSessionField(element: Element): boolean {
+  return (
+    element === messageField() ||
+    element === TerminalStore.terminal.value?.term.textarea
+  );
+}
+
+/* The hidden field that a copy goes through does not count. */
 function isTextEntry(element: Element): boolean {
   return (
     element === searchInput() ||
-    element === messageField() ||
+    isSessionField(element) ||
     (isTextField(element) && (isInOverview(element) || isInStartForm(element)))
   );
 }
 
-/* Only on a touch screen, where a keyboard takes half the view: the page resizes after the
-   field has gained focus, so the field is brought back into view on that resize as well. The
-   message box is pinned above the keyboard anyway; what comes into view with it is the
-   terminal it talks to. */
-function keepFieldInView(): void {
-  const field = document.activeElement;
-  if (!field || !isTextEntry(field) || !matchMedia("(pointer: coarse)").matches)
-    return;
-  /* The compact view is the visible viewport already; the start form over it scrolls by itself. */
-  if (LayoutStore.compact.value && !isInStartForm(field)) return;
-  if (field === messageField())
-    terminalFrame().scrollIntoView({ block: "start" });
-  else field.scrollIntoView({ block: "center" });
+/* The focused field that is brought back into sight whenever the keyboard changes what is seen.
+   Null once the reader has scrolled, as their place then counts. */
+let followed: Element | null = null;
+
+/* Only on a touch screen, where a keyboard takes half the view. */
+function followField(field: Element | null): void {
+  const follows =
+    !!field &&
+    isTextEntry(field) &&
+    !isSessionField(field) &&
+    matchMedia("(pointer: coarse)").matches;
+  followed = follows ? field : null;
 }
 
-/* A keyboard that overlays the page instead of resizing it (iOS Safari) covers the bottom of
-   the layout viewport; the pinned message box and key row are lifted by what is covered. */
-function liftOverKeyboard(viewport: VisualViewport): void {
-  const covered =
-    viewport.scale > 1
-      ? 0
-      : Math.max(
-          0,
-          Math.round(window.innerHeight - viewport.height - viewport.offsetTop),
-        );
-  document.documentElement.style.setProperty(
-    "--keyboard-inset",
-    covered + "px",
-  );
+function leaveField(): void {
+  followed = null;
 }
 
-/* The compact Control view is fixed to the visible viewport. */
+function showFollowedField(): void {
+  if (!followed || followed !== document.activeElement) return;
+  if (window.visualViewport && window.visualViewport.scale > 1) return;
+  followed.scrollIntoView({ block: "center" });
+}
+
+/* The page frame of a phone and the compact Control view stand on the visible viewport. */
 function followVisibleViewport(): void {
   const root = document.documentElement.style;
   root.setProperty(
@@ -83,6 +82,13 @@ function followVisibleViewport(): void {
     (window.visualViewport?.offsetTop ?? 0) + "px",
   );
   root.setProperty("--visible-height", visibleHeight() + "px");
+  const frame = PageLayout.framePlace(
+    window.visualViewport,
+    window.innerHeight,
+  );
+  root.setProperty("--frame-top", frame.top + "px");
+  if (frame.height === null) root.removeProperty("--frame-height");
+  else root.setProperty("--frame-height", frame.height + "px");
   LayoutStore.shortUpright.value = PageLayout.shortUpright({
     width: window.innerWidth,
     height: visibleHeight(),
@@ -104,38 +110,44 @@ function followViewportSize(width: number, height: number): void {
   }, PageLayout.KEYBOARD_SETTLE_MS);
 }
 
-/* Works out again whether the on-screen keyboard is open. When that changes, the compact view
-   takes the parts it shows with or without the keyboard, and the session is resized to the
-   room left once that has settled. The same goes for a keyboard that leaves too little for the bar
-   or for more than the part being typed in, and for which part that is. */
+/* Works out again whether the on-screen keyboard is open and what for. When it opens or closes for
+   the session, the compact view takes the parts it shows with or without the keyboard, and the
+   session is resized to the room left once that has settled. The same goes for a keyboard that
+   leaves too little for the bar or for more than the part being typed in, and for which part that
+   is. A keyboard that is open for another field changes none of this. */
 function updateKeyboard(): void {
   const width = window.innerWidth;
   const height = visibleHeight();
   followViewportSize(width, height);
   const field = document.activeElement;
   const inMessage = field === messageField();
-  const inTerminal =
-    !!field && field === TerminalStore.terminal.value?.term.textarea;
-  const wasOpen = !!LayoutStore.keyboard.value?.open;
+  const wasOpen = LayoutStore.keyboardUse.value === "session";
   const wasLow = LayoutStore.low.value;
   const wasSqueezed = LayoutStore.squeezed.value;
   const hadMessageFocus = LayoutStore.messageFocused.value;
   const keyboard = PageLayout.nextKeyboard(LayoutStore.keyboard.value, {
     finePointer: finePointer.matches,
-    textFocused: inMessage || inTerminal,
+    textFocused: !!field && isTextEntry(field),
     width,
     visibleHeight: height,
     settled: LayoutStore.viewportSettling.value === null,
   });
-  const room = { keyboardOpen: keyboard.open, visibleHeight: height };
+  const use = PageLayout.keyboardUse({
+    open: keyboard.open,
+    sessionFocused: !!field && isSessionField(field),
+  });
+  const open = use === "session";
+  const room = { keyboardOpen: open, visibleHeight: height };
   const low = PageLayout.lowWithKeyboard(room);
   const squeezed = PageLayout.squeezed(room);
   LayoutStore.keyboard.value = keyboard;
+  LayoutStore.keyboardUse.value = use;
+  writeKeyboardUse(use);
   LayoutStore.low.value = low;
   LayoutStore.squeezed.value = squeezed;
   LayoutStore.messageFocused.value = inMessage;
   if (
-    keyboard.open === wasOpen &&
+    open === wasOpen &&
     low === wasLow &&
     squeezed === wasSqueezed &&
     !(low && inMessage !== hadMessageFocus)
@@ -147,40 +159,46 @@ function updateKeyboard(): void {
   });
   standControlBar();
   measureBar();
-  placeStartForm();
   revealNewCurrentTab();
   rescaleTerminalSoon();
+}
+
+/* A keyboard may come in several steps, so each of them brings the field into sight again, once the
+   frame has its new height. */
+function followSize(): void {
+  followVisibleViewport();
+  updateKeyboard();
+  showFollowedField();
 }
 
 /* Follows the window, the visible viewport and the focus from here on, and first works out where
    the page stands. */
 export function followKeyboard(): void {
   document.addEventListener("focusin", ({ relatedTarget }) => {
+    updateKeyboard();
     /* The focus given back after a copy is no move of the user's. */
     if (
       relatedTarget instanceof Element &&
       relatedTarget.classList.contains("clipboard-buffer")
     )
       return;
-    keepFieldInView();
+    followField(document.activeElement);
+    showFollowedField();
   });
-  document.addEventListener("focusin", updateKeyboard);
   /* During focusout the focus has not reached the next field yet. */
   document.addEventListener("focusout", () => setTimeout(updateKeyboard, 0));
+  /* A press on the field that has the focus can open the keyboard again without a focusin. */
+  document.addEventListener("pointerdown", ({ target }) => {
+    if (target instanceof Element && target === document.activeElement)
+      followField(target);
+  });
+  const byReader = { capture: true, passive: true };
+  document.addEventListener("touchmove", leaveField, byReader);
+  document.addEventListener("wheel", leaveField, byReader);
   finePointer.addEventListener("change", updateKeyboard);
-  window.addEventListener("resize", followVisibleViewport);
-  window.addEventListener("resize", updateKeyboard);
-  const viewport = window.visualViewport;
-  if (viewport) {
-    const lift = () => liftOverKeyboard(viewport);
-    viewport.addEventListener("resize", lift);
-    viewport.addEventListener("scroll", lift);
-    viewport.addEventListener("resize", followVisibleViewport);
-    /* After the start form over the compact view has its new height. */
-    viewport.addEventListener("resize", keepFieldInView);
-    viewport.addEventListener("resize", updateKeyboard);
-    viewport.addEventListener("scroll", followVisibleViewport);
-  }
+  window.addEventListener("resize", followSize);
+  window.visualViewport?.addEventListener("resize", followSize);
+  window.visualViewport?.addEventListener("scroll", followVisibleViewport);
   followVisibleViewport();
   updateKeyboard();
 }

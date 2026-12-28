@@ -40,11 +40,10 @@ async function underHeader({
   const header = { id: "made-up/fold", getBoundingClientRect: () => ({ top }) };
   vi.doMock("../../src/page.tsx", () => ({
     mainScroll: () => column,
-    barBottom: () => 0,
+    pagePane: () => null,
   }));
   vi.doMock("../../src/frame.ts", () => ({
-    drawnAs: () => true,
-    barStands: () => false,
+    drawnAs: (arrangement: string) => arrangement === "desk",
   }));
   vi.doMock("../../src/components/tracked-row.ts", () => ({
     rowElement: () => null,
@@ -66,6 +65,56 @@ async function underHeader({
   keepPlace(change, header as unknown as Element);
   return { header: top, scroll: column.scrollTop };
 }
+
+/* What scrolls the Overview in `arrangement` and where its lists are seen, in a window 900 high. */
+async function overviewIn(arrangement: string) {
+  const box = (name: string, top: number, bottom: number) => ({
+    name,
+    getBoundingClientRect: () => ({ top, bottom }),
+  });
+  const column = box("column", 0, 880);
+  vi.doMock("../../src/page.tsx", () => ({
+    mainScroll: () => column,
+    pagePane: () => box("pane", 48, 500),
+  }));
+  vi.doMock("../../src/frame.ts", () => ({
+    drawnAs: (name: string) => name === arrangement,
+  }));
+  vi.doMock("../../src/components/tracked-row.ts", () => ({
+    rowElement: () => null,
+  }));
+  vi.stubGlobal("document", {
+    scrollingElement: box("document", -300, 2000),
+    documentElement: { clientHeight: 900 },
+  });
+  const { areaSeen, scrollerOf } = await import("../../src/place.ts");
+  const scroller = scrollerOf(column as unknown as Element);
+  return {
+    scroller: (scroller as unknown as typeof column).name,
+    area: areaSeen(),
+  };
+}
+
+test("on a phone the pane scrolls, and the lists are seen in its box", async () => {
+  assert.deepStrictEqual(await overviewIn("phone"), {
+    scroller: "pane",
+    area: { top: 48, bottom: 500 },
+  });
+});
+
+test("in a narrow window the document scrolls, and the lists are seen in all of the window", async () => {
+  assert.deepStrictEqual(await overviewIn("narrow"), {
+    scroller: "document",
+    area: { top: 0, bottom: 900 },
+  });
+});
+
+test("at the desk each column scrolls, and the lists are seen in the box of theirs", async () => {
+  assert.deepStrictEqual(await overviewIn("desk"), {
+    scroller: "column",
+    area: { top: 0, bottom: 880 },
+  });
+});
 
 test("a pressed header is scrolled back to where it was", async () => {
   assert.deepStrictEqual(

@@ -3,10 +3,14 @@
    form opens and when a directory is chosen, so no redraw takes a typed text away. */
 
 import { createRef, Fragment } from "preact";
-import type { ComponentChildren, Ref, TargetedSubmitEvent, TargetedWheelEvent } from "preact";
+import type {
+  ComponentChildren,
+  Ref,
+  TargetedSubmitEvent,
+  TargetedWheelEvent,
+} from "preact";
 import { useLayoutEffect, useRef, useState } from "preact/hooks";
 
-import { barStands, writeFormTop } from "../frame.ts";
 import { scrollsWithin } from "../rules/page-layout.ts";
 import { browseDirectories, closeBrowser } from "../start-form.ts";
 import type { StartRequest } from "../start-form.ts";
@@ -15,7 +19,6 @@ import * as StartFormStore from "../stores/start-form.ts";
 import type { StartOffer } from "../stores/start-form.ts";
 import { DirectoryBrowser, DirectoryButton } from "./directory-browser.tsx";
 import { NoticeBox } from "./marks.tsx";
-import { barBottom } from "./phone-bar.tsx";
 
 const panel = createRef<HTMLElement>();
 const directoryField = createRef<HTMLInputElement>();
@@ -56,7 +59,13 @@ export function StartForm({ onClose, onSubmit }: Actions) {
 /* A wheel over the form that is open over the page never scrolls the page behind it. */
 function keepWheel(event: TargetedWheelEvent<HTMLElement>): void {
   const { currentTarget, target, deltaY } = event;
-  if (LayoutStore.parts.value?.form !== "over" || event.ctrlKey || event.metaKey || !deltaY) return;
+  if (
+    LayoutStore.parts.value?.form !== "over" ||
+    event.ctrlKey ||
+    event.metaKey ||
+    !deltaY
+  )
+    return;
   const boxes = [];
   let at = target instanceof Element ? target : null;
   while (at) {
@@ -78,14 +87,21 @@ function Reading() {
   );
 }
 
-function Unread({ problem, onClose }: { problem: string; onClose: () => void }) {
+function Unread({
+  problem,
+  onClose,
+}: {
+  problem: string;
+  onClose: () => void;
+}) {
   const close = useRef<HTMLButtonElement>(null);
   useLayoutEffect(() => focusByDefault(close.current), []);
   return (
     <div class="pane start-form">
       <Pane>
         <NoticeBox tone="bad">
-          {"Could not ask the board server whether a session can be started: " + problem}
+          {"Could not ask the board server whether a session can be started: " +
+            problem}
         </NoticeBox>
         <div class="start-actions">
           <CloseButton button={close} onClose={onClose} />
@@ -146,7 +162,8 @@ function Fields({ offer, onClose, onSubmit }: { offer: StartOffer } & Actions) {
       directory: directoryField.current?.value.trim() ?? "",
       location: chosenIn(event.currentTarget, "start-location"),
     };
-    if (request.location === "cage") request.mode = chosenIn(event.currentTarget, "start-mode");
+    if (request.location === "cage")
+      request.mode = chosenIn(event.currentTarget, "start-mode");
     const text = prompt.current?.value ?? "";
     if (text.trim()) request.prompt = text;
     onSubmit(request);
@@ -156,7 +173,9 @@ function Fields({ offer, onClose, onSubmit }: { offer: StartOffer } & Actions) {
     <>
       <form
         class="pane start-form"
-        onChange={(event) => setLocation(chosenIn(event.currentTarget, "start-location"))}
+        onChange={(event) =>
+          setLocation(chosenIn(event.currentTarget, "start-location"))
+        }
         onSubmit={submit}
       >
         <Pane>
@@ -181,7 +200,11 @@ function Fields({ offer, onClose, onSubmit }: { offer: StartOffer } & Actions) {
                   class="btn quiet"
                   aria-expanded={browser.open ? "true" : "false"}
                   aria-controls="start-browser"
-                  onClick={() => browseDirectories(directoryField.current?.value.trim() ?? "")}
+                  onClick={() =>
+                    browseDirectories(
+                      directoryField.current?.value.trim() ?? "",
+                    )
+                  }
                 >
                   Browse
                 </button>
@@ -257,7 +280,8 @@ function OfferNotice({ offer }: { offer: StartOffer }) {
   if (!offer.available)
     return (
       <NoticeBox tone="bad">
-        {"Sessions cannot be started right now" + (offer.reason ? ": " + offer.reason : "")}
+        {"Sessions cannot be started right now" +
+          (offer.reason ? ": " + offer.reason : "")}
       </NoticeBox>
     );
   return offer.notice ? (
@@ -282,7 +306,10 @@ function RecentDirectories({
       <ul class="path-list" aria-labelledby="start-recent-label">
         {directories.map((directory) => (
           <li key={directory}>
-            <DirectoryButton label={directory} onClick={() => onChoose(directory)} />
+            <DirectoryButton
+              label={directory}
+              onClick={() => onChoose(directory)}
+            />
           </li>
         ))}
       </ul>
@@ -309,14 +336,25 @@ function Choice({
 }) {
   const labelId = name + "-label";
   return (
-    <div class="start-field" id={id} role="radiogroup" aria-labelledby={labelId} hidden={hidden}>
+    <div
+      class="start-field"
+      id={id}
+      role="radiogroup"
+      aria-labelledby={labelId}
+      hidden={hidden}
+    >
       <span class="start-label" id={labelId}>
         {label}
       </span>
       <div class="segments">
         {values.map((value) => (
           <label key={value} class="segment">
-            <input type="radio" name={name} value={value} defaultChecked={value === chosen} />
+            <input
+              type="radio"
+              name={name}
+              value={value}
+              defaultChecked={value === chosen}
+            />
             <span>{value}</span>
           </label>
         ))}
@@ -334,7 +372,8 @@ function chosenIn(form: HTMLFormElement, name: string): string {
 function Course() {
   const course = StartFormStore.course.value;
   if (!course) return null;
-  if (course === "running") return <p class="hint">Opening a window on the desktop…</p>;
+  if (course === "running")
+    return <p class="hint">Opening a window on the desktop…</p>;
   return (
     <>
       <NoticeBox tone="bad">{course.failure}</NoticeBox>
@@ -347,7 +386,7 @@ function Course() {
   );
 }
 
-/* ---------- the focus and the place ---------- */
+/* ---------- the focus ---------- */
 
 /* With a coarse pointer the focus stays where it is: in a text field it would open the on-screen
    keyboard. */
@@ -361,15 +400,4 @@ export function focusStartForm(): void {
 
 export function isInStartForm(node: Node | null): boolean {
   return !!panel.current && panel.current.contains(node);
-}
-
-/* Holds the start form that is open over the page below the bar. Beside a list at the side it
-   starts at the window's top. */
-export function placeStartForm(): void {
-  if (!barStands()) writeFormTop(null);
-  else if (
-    StartFormStore.start.value.form === "shown" &&
-    LayoutStore.parts.value?.form === "over"
-  )
-    writeFormTop(barBottom());
 }

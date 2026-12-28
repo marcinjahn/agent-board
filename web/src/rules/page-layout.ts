@@ -99,7 +99,17 @@ type KeyboardInput = {
   settled: boolean;
 };
 
+/* What an open on-screen keyboard types into: the message box or the terminal of the session, or any
+   other field of the page. */
+type KeyboardUse = "session" | "page";
+
 type KeyboardRoom = { keyboardOpen: boolean; visibleHeight: number };
+
+/* What the browser says of the visible viewport. */
+type VisibleViewport = { height: number; offsetTop: number; scale: number };
+
+/* `height` is null where the style sheet says it. */
+type FramePlace = { top: number; height: number | null };
 
 type PartsInput = {
   finePointer: boolean;
@@ -670,6 +680,29 @@ function settledKeyboard(
   };
 }
 
+/* What the on-screen keyboard is open for, null while it is closed. Only the session's fields change
+   what surrounds the terminal and the size it asks for. */
+function keyboardUse(input: {
+  open: boolean;
+  sessionFocused: boolean;
+}): KeyboardUse | null {
+  if (!input.open) return null;
+  return input.sessionFocused ? "session" : "page";
+}
+
+/* Where the page frame of a phone stands in the window: on its visible part, which ends above an
+   on-screen keyboard and which the browser may have moved down. A pinch shows a part of the page
+   larger, so the frame then keeps the size of the window. `viewport` is null in a browser without a
+   visual viewport. */
+function framePlace(
+  viewport: VisibleViewport | null,
+  windowHeight: number,
+): FramePlace {
+  if (!viewport) return { top: 0, height: windowHeight };
+  if (viewport.scale > 1) return { top: 0, height: null };
+  return { top: viewport.offsetTop, height: viewport.height };
+}
+
 /* Whether the on-screen keyboard leaves so little that only the part being typed in fits. */
 function squeezed(input: KeyboardRoom): boolean {
   return (
@@ -930,7 +963,10 @@ export type {
   KeyboardHeights,
   Keyboard,
   KeyboardInput,
+  KeyboardUse,
   KeyboardRoom,
+  VisibleViewport,
+  FramePlace,
   PartsInput,
   ControlParts,
   PlaceInput,
@@ -969,6 +1005,8 @@ export {
   KEYBOARD_SETTLE_MS,
   keyboardOpen,
   nextKeyboard,
+  keyboardUse,
+  framePlace,
   SQUEEZED_HEIGHT,
   squeezed,
   LOW_WITH_KEYBOARD_HEIGHT,

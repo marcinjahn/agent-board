@@ -2923,9 +2923,6 @@
     .opt {
       overflow-wrap: anywhere;
     }
-    .terminal-frame {
-      scroll-margin-top: calc(8px + env(safe-area-inset-top, 0px));
-    }
   }
 
   .wrap.compact .control-live {
@@ -3016,8 +3013,8 @@
   }
 
   /* The bar above the page: the title that opens the sessions, the view switch and the session
-     menu, each as high as the bar. Everything scrolls under it, so it ends in a line and casts no
-     shadow on what is read below it. */
+     menu, each as high as the bar. Everything scrolls away at its lower edge, so it ends in a
+     line and casts no shadow on what is read below it. */
   .phone-bar {
     display: flex;
     align-items: stretch;
@@ -3174,8 +3171,13 @@
     min-height: 44px;
   }
 
+  /* What scrolls begins below the bar, so none of these keeps clear of the bar itself. */
+  .wrap[data-arrangement="phone"] :is(.view-fold, .group-head, .fold) {
+    scroll-margin-top: calc(84px - var(--bar));
+  }
+
   .wrap[data-arrangement="phone"] .list > li {
-    scroll-margin-top: calc(var(--bar) + var(--space-3) + env(safe-area-inset-top, 0px));
+    scroll-margin-top: var(--space-3);
   }
 
   /* A window as low as a phone with its keyboard out. The bar above names the session, so the

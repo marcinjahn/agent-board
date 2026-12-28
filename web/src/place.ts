@@ -1,10 +1,10 @@
 /* What of the Overview is on screen, and where: it is kept through every change of heights. */
 
 import { rowElement } from "./components/tracked-row.ts";
-import { barStands, drawnAs } from "./frame.ts";
+import { drawnAs } from "./frame.ts";
 import { outlineOf } from "./overview-lists.ts";
 import type { ListsSnapshot } from "./overview-lists.ts";
-import { barBottom, mainScroll } from "./page.tsx";
+import { mainScroll, pagePane } from "./page.tsx";
 import { openRowsOf, stepsBetween } from "./rules/list-outline.ts";
 import * as ListUpdate from "./rules/list-update.ts";
 import type { Area, PlacedRow } from "./rules/list-update.ts";
@@ -81,27 +81,24 @@ export function noteRedraw(): void {
 }
 
 /* What scrolls a column of the workspace, as the page now stands: on a wide desk the column itself,
-   the document otherwise. */
+   on a phone the pane below the bar, the document otherwise. */
 export function scrollerOf(column: Element): Element {
-  return drawnAs("desk") ? column : (document.scrollingElement ?? column);
+  if (drawnAs("desk")) return column;
+  if (drawnAs("phone")) return pagePane();
+  return document.scrollingElement ?? column;
 }
 
 function overviewScroller(): Element {
   return scrollerOf(mainScroll());
 }
 
-/* The part of the window the lists are seen in: that of what scrolls them, below the bar where that
-   sticks to its top. */
+/* The part of the window the lists are seen in: the box of what scrolls them, or all of the window
+   where the document does. */
 export function areaSeen(): Area {
-  const column = mainScroll();
-  if (overviewScroller() === column) {
-    const { top, bottom } = column.getBoundingClientRect();
-    return { top, bottom };
-  }
-  return {
-    top: barStands() ? barBottom() : 0,
-    bottom: document.documentElement.clientHeight,
-  };
+  if (drawnAs("narrow"))
+    return { top: 0, bottom: document.documentElement.clientHeight };
+  const { top, bottom } = overviewScroller().getBoundingClientRect();
+  return { top, bottom };
 }
 
 function whatIsSeen(header: Element | null): Seen {

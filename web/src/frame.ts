@@ -2,7 +2,11 @@
    by which the style sheets lay it out, and the measures they take from the script. */
 
 import { cssValue } from "./css-values.ts";
-import type { Arrangement, ShownViews } from "./rules/page-layout.ts";
+import type {
+  Arrangement,
+  KeyboardUse,
+  ShownViews,
+} from "./rules/page-layout.ts";
 import * as LayoutStore from "./stores/layout.ts";
 
 /* The attributes, classes and style properties of `.wrap` that only this module reads and writes. */
@@ -11,6 +15,7 @@ export const FRAME_ATTRIBUTES = [
   "data-view",
   "data-rail",
   "data-sessions-open",
+  "data-keyboard",
   "compact",
   "squeezed",
   "short-upright",
@@ -18,7 +23,6 @@ export const FRAME_ATTRIBUTES = [
   "--sessions-width",
   "--main-width",
   "--bar-height",
-  "--form-top",
 ] as const;
 
 function wrap(): HTMLElement {
@@ -54,24 +58,23 @@ export function writeSessionsOpen(open: boolean): void {
   wrap().toggleAttribute("data-sessions-open", open);
 }
 
+/* Null while the on-screen keyboard is closed. */
+export function writeKeyboardUse(use: KeyboardUse | null): void {
+  if (use) writeAttribute("data-keyboard", use);
+  else wrap().removeAttribute("data-keyboard");
+}
+
 /* Puts on the page what the layout store says of the compact view and of the room it has. */
 export function writeCompactView(): void {
   const compact = LayoutStore.compact.value;
   wrap().classList.toggle("compact", compact);
-  document.documentElement.classList.toggle("compact", compact);
   wrap().classList.toggle("squeezed", compact && LayoutStore.squeezed.value);
   wrap().classList.toggle("short-upright", LayoutStore.shortUpright.value);
 }
 
-/* The compact view begins below the bar. */
+/* The compact view and what covers the pane begin below the bar. */
 export function writeBarHeight(height: number): void {
   writeProperty("--bar-height", `${height}px`);
-}
-
-/* The upper edge of the start form that is open over the page; null where the style sheet says it. */
-export function writeFormTop(top: number | null): void {
-  if (top === null) wrap().style.removeProperty("--form-top");
-  else writeProperty("--form-top", `${top}px`);
 }
 
 /* Null where a column has no width of its own. */

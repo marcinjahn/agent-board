@@ -9,6 +9,7 @@ import type {
   DividerKey,
   DividerValues,
   Keyboard,
+  KeyboardUse,
   Measures,
   ShownViews,
 } from "../rules/page-layout.ts";
@@ -119,6 +120,9 @@ export const messageFocused = signal(false);
 
 /* What PageLayout.nextKeyboard() returned last, see updateKeyboard(). */
 export const keyboard = signal<Keyboard | null>(null);
+
+/* What the keyboard is open for, null while it is closed. */
+export const keyboardUse = signal<KeyboardUse | null>(null);
 
 /* The size updateKeyboard() saw last. */
 export const viewportSeen = signal<{ width: number; height: number } | null>(
