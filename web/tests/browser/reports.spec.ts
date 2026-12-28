@@ -242,7 +242,8 @@ test("reports to read count with what waits, and a read one is a finished item w
 
   /* Reports alone make a count, and change nothing of the state. */
   const other = tabOf(page, onlyReports);
-  await expect(other.locator(".needs-band")).toHaveText("1 To read");
+  await expect(other.locator(".count")).toHaveText("1");
+  await expect(other.locator(".grouped-line-words")).toHaveText("1 to read");
   await expect(other.locator(".count-mark")).toHaveAttribute(
     "title",
     "To read",
@@ -251,27 +252,33 @@ test("reports to read count with what waits, and a read one is a finished item w
     "aria-label",
     "1 to read",
   );
-  await expect(other.locator(".mark")).toHaveAttribute("title", "Your turn");
+  await expect(other.locator(".grouped-mark")).toHaveClass(/\bneeds\b/);
   /* The list's line of what is below counts the rows marked so. */
-  await expect(other).not.toHaveAttribute("data-waiting");
+  await expect(other).toHaveAttribute("data-waiting", "");
   if (project.name === "phone") {
     await expect(page.locator("#sessions-back .count")).toHaveCount(0);
     await page.goto(`/#${onlyReports}`);
     await expectBarState(page, 1, "Your turn");
     await expectBarWordsInSight(page);
     await page.goto(`/#${sid}`);
+  } else {
+    await page.goto(`/#${onlyReports}`);
+    await expect(head.locator(".state")).toHaveText("Your turn");
+    await page.goto(`/#${sid}`);
   }
 
-  const amber = listed.locator(".needs-band .count");
+  const amber = listed.locator(".count");
   await expect(amber).toHaveAttribute("title", "Needs you · 2 to read");
   await expect(amber).toHaveAttribute(
     "aria-label",
-    "3 in all: 1 need you, 2 to read",
+    "3 in all: 1 needs you, 2 to read",
   );
   const expectNumbers = async (count: number, toRead: number) => {
     const read = toRead ? `${toRead} to read` : "";
-    await expect(listed.locator(".needs-band")).toHaveText(
-      `${count} Needs you${read && ` · ${read}`}`,
+    const needing = `${count - toRead} ${count - toRead === 1 ? "needs" : "need"} you`;
+    await expect(listed.locator(".count")).toHaveText(String(count));
+    await expect(listed.locator(".grouped-line-words")).toHaveText(
+      `${needing}${read && `, ${read}`} · Claude is working`,
     );
     await expect(head.locator(".needs-band .count")).toHaveText(String(count));
     await expect(head.locator(".needs-words")).toContainText("Needs you");
@@ -281,7 +288,7 @@ test("reports to read count with what waits, and a read one is a finished item w
       /* The number's name says its parts in a header of any width. */
       await expect(head.locator(".needs-band .count")).toHaveAttribute(
         "aria-label",
-        `${count} in all: ${count - toRead} need you, ${toRead} to read`,
+        `${count} in all: ${needing}, ${toRead} to read`,
       );
       /* A phone's header names the reports after the time; the desk's, of one line in this
          window, leaves them to the number. */
@@ -400,7 +407,7 @@ async function expectWholeWords(band: Locator): Promise<void> {
   expect(width).toBeLessThanOrEqual(visibleWidth);
 }
 
-test("a count with reports to read among it shows its words whole, in a wide font too", async ({
+test("a count with reports to read among it is shown whole, in a wide font too", async ({
   page,
   sessions,
 }, { project }) => {
@@ -433,19 +440,27 @@ test("a count with reports to read among it shows its words whole, in a wide fon
   };
   const tab = tabOf(page, sid);
   const expectRowWhole = async () => {
-    const [title, band] = [
-      tab.locator(".tab-title"),
-      tab.locator(".needs-band"),
-    ];
-    /* The phone's row has the time too. */
-    await expect(band).toHaveText(
-      /^13 Waiting for you( · 12 min ago)? · 12 to read$/,
+    const [title, line, time, count] = [
+      ".grouped-title",
+      ".grouped-line",
+      ".grouped-line-end",
+      ".count",
+    ].map((part) => tab.locator(part));
+    /* The row's words are cut where they are too long; the number and the time never are. */
+    await expect(line.locator(".grouped-line-words")).toHaveText(
+      "1 needs you, 12 to read",
     );
-    for (const part of [title, band]) await expectWithin(part, tab);
-    expect((await rectangleOf(band)).top).toBeGreaterThanOrEqual(
+    await expect(time).toHaveText("· 12 min ago");
+    await expect(count).toHaveText("13");
+    for (const part of [title, line, time, count])
+      await expectWithin(part, tab);
+    expect((await rectangleOf(line)).top).toBeGreaterThanOrEqual(
       (await rectangleOf(title)).bottom - 1,
     );
-    await expectWholeWords(band);
+    for (const part of [time, count]) {
+      const { width, visibleWidth } = await scrollOf(part);
+      expect(width).toBeLessThanOrEqual(visibleWidth);
+    }
     await expectNoSidewaysScrolling(page);
   };
   const state = page.locator("#bar-state");
@@ -460,7 +475,7 @@ test("a count with reports to read among it shows its words whole, in a wide fon
       await expectBarWordsInSight(page);
       await expect(page.locator("#place-items .count")).toHaveAttribute(
         "aria-label",
-        "13 in all: 1 need you, 12 to read",
+        "13 in all: 1 needs you, 12 to read",
       );
       await expectWithin(
         page.locator("#place-items .count"),

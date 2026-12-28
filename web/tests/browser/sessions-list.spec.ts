@@ -1,0 +1,193 @@
+import type { Page } from "@playwright/test";
+
+import { backToList } from "./navigation";
+import { poll } from "./overview";
+import { expect, test } from "./support/test";
+
+const STARTING = "opening-hours-1";
+
+const question = { kind: "decision", title: "How long is a loan?" };
+
+const working = { state: "working", minutes: 1 } as const;
+const stopped = { state: "stopped", minutes: 2 } as const;
+
+const rowOfSession = (page: Page, sid: string) =>
+  page.locator(`[id="tab-${sid}"]`);
+
+/** Opens the page on the session `sid`, with the sessions list in sight. */
+async function openList(
+  page: Page,
+  sid: string,
+  isMobile: boolean,
+): Promise<void> {
+  await page.goto(`/#${sid}`);
+  if (isMobile) await backToList(page);
+  await expect(page.locator("#tabs")).toBeVisible();
+}
+
+test("each session stands in the group of its state, with its mark and its words", async ({
+  page,
+  board,
+  sessions,
+  isMobile,
+}) => {
+  const [counted, blocked, failed, damaged, busy, finished, yourTurn, ...rest] =
+    await sessions.addAll([
+      { items: { "loan-period": question } },
+      { turn: working },
+      { turn: working },
+      {},
+      { turn: working },
+      { turn: stopped },
+      { turn: stopped },
+      {},
+      { ended: true },
+    ]);
+  const [idle, ended] = rest;
+  const send = (sid: string, event: string, fields: object = {}) =>
+    board.request(`api/sessions/${sid}/events`, {
+      name: sid,
+      event,
+      at: new Date().toISOString(),
+      ...fields,
+    });
+  await send(blocked.sid, "PermissionRequest", {
+    tool: "Bash",
+    description: "Count the returned books",
+    callId: "call-1",
+  });
+  await send(failed.sid, "StopFailure");
+  await board.cli("finished", "--session", finished.sid, "Returns sorted");
+  await page.route(/\/api\/board(\?|$)/, async (route) => {
+    const response = await route.fetch();
+    const reply = await response.json();
+    reply.starting = [{ name: STARTING, directory: "/srv/lending-library" }];
+    await route.fulfill({ response, json: reply });
+  });
+  /* Its Claude Code goes on running while the board cannot be read. */
+  board.addDamagedSession(damaged.sid);
+  await page.clock.install();
+  await openList(page, idle.sid, isMobile);
+
+  const groups = [
+    {
+      id: "sessions-waiting",
+      label: "Waiting for you",
+      rows: [
+        { sid: counted.sid, tone: "needs", words: "1 needs you" },
+        {
+          sid: blocked.sid,
+          tone: "needs",
+          words: /Blocked in the terminal$/,
+        },
+        { sid: failed.sid, tone: "needs", words: "Stopped on an error" },
+        {
+          sid: damaged.sid,
+          tone: "needs",
+          words: "This board could not be read",
+        },
+      ],
+    },
+    {
+      id: "sessions-running",
+      label: "Running",
+      rows: [
+        { sid: busy.sid, tone: "accent", words: "Claude is working" },
+        { sid: `starting:${STARTING}`, tone: "accent", words: "Starting" },
+        { sid: finished.sid, tone: "good", words: "Finished" },
+        { sid: yourTurn.sid, tone: "idle", words: "Your turn" },
+        { sid: idle.sid, tone: "idle", words: "Idle" },
+      ],
+    },
+  ];
+  for (const { id, label, rows } of groups) {
+    const group = page.locator("#" + id);
+    await expect(page.locator(`#${id}-label`)).toHaveText(label);
+    await expect(group.locator(".grouped-number")).toHaveText(
+      String(rows.length),
+    );
+    for (const { sid, tone, words } of rows) {
+      const row = group.locator(`[id="tab-${sid}"]`);
+      await expect(row.locator(".grouped-line-words")).toHaveText(words);
+      await expect(row.locator(".grouped-mark")).toHaveClass(
+        new RegExp(`\\b${tone}\\b`),
+      );
+    }
+  }
+  await expect(rowOfSession(page, counted.sid).locator(".count")).toHaveText(
+    "1",
+  );
+
+  const fold = page.locator("#ended-toggle");
+  const over = rowOfSession(page, ended.sid);
+  await expect(page.locator("#sessions-ended .grouped-number")).toHaveText("1");
+  await expect(fold).toHaveAttribute("aria-expanded", "false");
+  await expect(over).toHaveCount(0);
+  await fold.click();
+  await expect(fold).toHaveAttribute("aria-expanded", "true");
+  await expect(over.locator(".grouped-line-words")).toHaveText("Ended");
+  await expect(over.locator(".grouped-mark")).toHaveClass(/\bfaint\b/);
+  await fold.click();
+  await expect(over).toHaveCount(0);
+
+  /* Long enough without a word from a session that is working. */
+  await page.clock.fastForward("31:00");
+  await expect(
+    rowOfSession(page, busy.sid).locator(".grouped-line-words"),
+  ).toHaveText("Working, no word for 30 min");
+});
+
+test("a row that moves to another group keeps the focus, and a group without rows is absent", async ({
+  page,
+  board,
+  sessions,
+  isMobile,
+}) => {
+  const [first, second] = await sessions.addAll([{}, {}]);
+  await page.clock.install();
+  await openList(page, first.sid, isMobile);
+  const waiting = page.locator("#sessions-waiting");
+  const row = rowOfSession(page, second.sid);
+  await expect(page.locator("#sessions-running")).toBeVisible();
+  await expect(waiting).toHaveCount(0);
+  await expect(page.locator("#sessions-ended")).toHaveCount(0);
+  await row.focus();
+
+  await board.cli(
+    "item",
+    "--session",
+    second.sid,
+    "loan-period",
+    JSON.stringify(question),
+  );
+  await poll(page);
+
+  await expect(waiting.locator(`[id="tab-${second.sid}"]`)).toBeFocused();
+});
+
+test("the line under an overflowing list counts the rows below it, and those that wait", async ({
+  page,
+  sessions,
+  isMobile,
+}) => {
+  test.skip(isMobile, "a phone's list scrolls with the page, with no line");
+  await page.setViewportSize({ width: 1400, height: 400 });
+  const running = 2;
+  const added = await sessions.addAll([
+    ...Array.from({ length: 12 }, () => ({
+      items: { "loan-period": question },
+    })),
+    ...Array.from({ length: running }, () => ({})),
+  ]);
+  await openList(page, added[0].sid, isMobile);
+  await expect(page.locator("#tabs .tab")).toHaveCount(added.length);
+  const line = page.locator("#tabs-more");
+  await expect(line).toBeVisible();
+  await expect(line).toHaveAttribute("data-below", /^[1-9]\d*$/);
+  const below = Number(await line.getAttribute("data-below"));
+
+  /* The rows of the running sessions are the last, so all others below the line wait. */
+  expect(below).toBeGreaterThan(running);
+  await expect(line).toContainText(`${below} more below`);
+  await expect(line.locator(".count")).toHaveText(String(below - running));
+});

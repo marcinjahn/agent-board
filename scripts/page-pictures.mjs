@@ -30,7 +30,8 @@ const USAGE = `usage: node scripts/page-pictures.mjs --out <directory> [options]
   --scene <name>        a scene to take, repeatable (default all)
   --size <W>x<H>        a window size, repeatable (default 1400x900, with --phone 390x844)
   --theme light|dark    one theme (default both)
-  --phone               a coarse pointer, touch and device scale 2
+  --corners soft|square how corners are (default soft)
+  --phone              a coarse pointer, touch and device scale 2
   --page <file>         what the browser gets for / instead of the served page
   --styles              write the computed styles of every element beside each picture
   --serve               start the board, print its address and wait until interrupted`;
@@ -449,6 +450,33 @@ const BOARDS = {
       items: { "loan-period": decision, "renewal-notes": report },
     },
   },
+  /* The three groups of the sessions list, with every mark a row can have. */
+  groups: {
+    asking: {
+      title: "Lending desk: renewals",
+      turn: { state: "stopped", minutes: 4 },
+      items: { "loan-period": decision, "shelf-codes": action },
+    },
+    cards: { title: "Card index scans" },
+    catalogue: {
+      title: "Catalogue migration",
+      turn: {
+        state: "working",
+        minutes: 2,
+        description: "Reading the card index scans",
+      },
+    },
+    rota: {
+      title: "Volunteer rota",
+      turn: { state: "stopped", minutes: 9 },
+    },
+    reminders: {
+      title: "Reminder e-mails",
+      turn: { state: "stopped", minutes: 7 },
+    },
+    newsletter: { title: "Newsletter draft" },
+    inventory: { title: "Yearly inventory", ended: true },
+  },
   none: {},
   over: {
     inventory: { title: "Yearly inventory", ended: true },
@@ -483,8 +511,25 @@ const BOARDS = {
   ),
 };
 
-/* The board file of this session is not JSON, on the board named `main`. */
-const DAMAGED = "damaged";
+/* By board, the sessions whose board file is not JSON. */
+const UNREADABLE = { main: ["damaged"], groups: ["cards"] };
+
+/* By board, what the sessions that finished their work said of it. */
+const FINISHED = { groups: { rota: "The rota of next month is published" } };
+
+/* A host without push notifications, so that a switch that is on subscribes nothing. */
+const NO_PUSH_ANSWERS = {
+  "api/push": {
+    GET: {
+      body: {
+        on: false,
+        reason: "it is set to off",
+        maySubscribe: false,
+        reasonNot: "push notifications are off",
+      },
+    },
+  },
+};
 
 const TERMINAL = {
   output: [
@@ -518,7 +563,9 @@ const TERMINAL = {
    of the pane: its beginning, or its end with `atEnd`.
    What a throwaway board cannot get into is told to the page alone: `added` is what `GET /api/board`
    answers besides (`starting`, and by session fields and items), `answers` what other addresses
-   answer, and `silent` those that never do. The step `lose` cuts the page off the board. */
+   answer, and `silent` those that never do. The step `lose` cuts the page off the board.
+   `stored` is what the browser has stored before the page loads, and `permission` what it says of
+   notifications. */
 const TO_THE_LIST = { click: "#sessions-back", in: ["phone"] };
 
 const SCENES = [
@@ -646,7 +693,28 @@ const SCENES = [
     hash: "loans",
     ready: "#session h1",
     answers: ADDRESS_ANSWERS,
+    permission: "default",
     steps: [TO_THE_LIST, { click: "#settings-open" }],
+    window: true,
+  },
+  {
+    name: "settings-switched-on",
+    board: "main",
+    hash: "loans",
+    ready: "#session h1",
+    answers: { ...ADDRESS_ANSWERS, ...NO_PUSH_ANSWERS },
+    permission: "granted",
+    // Reports are on where nothing is stored for them, which leaves one switch off.
+    stored: { "agent-board.browser-notifications": "on" },
+    steps: [TO_THE_LIST, { click: "#settings-open" }],
+    window: true,
+  },
+  {
+    name: "session-groups",
+    board: "groups",
+    hash: "asking",
+    ready: "#session h1",
+    steps: [TO_THE_LIST, { click: "#ended-toggle" }, { show: "#tabs" }],
     window: true,
   },
   {
@@ -742,7 +810,9 @@ const SCENES = [
 async function startMadeUpBoard(run, binary, name, now) {
   const board = await startBoard(run, { binary, name });
   await board.addSessions(BOARDS[name], now);
-  if (name === "main") board.addDamagedSession(DAMAGED);
+  for (const sid of UNREADABLE[name] ?? []) board.addDamagedSession(sid);
+  for (const [sid, note] of Object.entries(FINISHED[name] ?? {}))
+    await board.cli("finished", "--session", sid, note);
   return board.address;
 }
 
@@ -766,6 +836,22 @@ async function takePicture(browser, job) {
     const isAt = (address) => (url) => url.pathname === `/${address}`;
     tab.on("pageerror", (error) => errors.push(error.message));
     await tab.clock.setFixedTime(job.now);
+    const stored = { ...job.scene.stored };
+    if (job.corners === "square") stored["agent-board.corners"] = job.corners;
+    await tab.addInitScript((entries) => {
+      for (const [key, value] of Object.entries(entries))
+        localStorage.setItem(key, value);
+    }, stored);
+    if (job.scene.permission) {
+      if (job.scene.permission === "granted")
+        await context.grantPermissions(["notifications"]);
+      // A headless browser does not say of itself what a scene needs.
+      await tab.addInitScript((permission) => {
+        Object.defineProperty(Notification, "permission", {
+          get: () => permission,
+        });
+      }, job.scene.permission);
+    }
     if (job.page !== null)
       await tab.route(
         (url) => url.pathname === "/",
@@ -954,6 +1040,7 @@ function parseOptions() {
       scene: { type: "string", multiple: true },
       size: { type: "string", multiple: true },
       theme: { type: "string" },
+      corners: { type: "string", default: "soft" },
       phone: { type: "boolean", default: false },
       page: { type: "string" },
       styles: { type: "boolean", default: false },
@@ -982,6 +1069,8 @@ function parseOptions() {
   );
   if (values.theme && !["light", "dark"].includes(values.theme))
     throw new Error(`a theme is light or dark, not ${values.theme}`);
+  if (!["soft", "square"].includes(values.corners))
+    throw new Error(`corners are soft or square, not ${values.corners}`);
   if (!values.serve && !values.out)
     throw new Error("give --out <directory> or --serve");
 
@@ -1029,7 +1118,8 @@ async function takePictures(run, options, now) {
     for (const viewport of options.sizes)
       for (const theme of options.themes) {
         const size = `${viewport.width}x${viewport.height}${options.phone ? "-phone" : ""}`;
-        const name = `${scene.name}-${size}-${theme}`;
+        const corners = options.corners === "square" ? "-square" : "";
+        const name = `${scene.name}-${size}-${theme}${corners}`;
         try {
           const { styles, notTaken } = await takePicture(browser, {
             url: `${boards.get(scene.board)}#${scene.hash}`,
@@ -1037,6 +1127,7 @@ async function takePictures(run, options, now) {
             viewport,
             theme,
             phone: options.phone,
+            corners: options.corners,
             page: options.page,
             styles: options.styles,
             now,

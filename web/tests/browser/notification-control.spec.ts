@@ -2,6 +2,7 @@ import type { Page } from "@playwright/test";
 
 import { itemRows, rowOf, shelves, storedValue } from "./overview";
 import { openSettings, settingsSheet } from "./settings";
+import { rectangleOf } from "./support/geometry";
 import { standInPermission } from "./support/notification-permission";
 import { expect, test } from "./support/test";
 
@@ -127,24 +128,56 @@ async function standInFailingPushService(page: Page): Promise<void> {
   }, BROWSER_FAILS_KEY);
 }
 
+const SWITCH_NAMES = [
+  "Something needs you",
+  "A turn ends",
+  "A report to read",
+] as const;
+type SwitchName = (typeof SWITCH_NAMES)[number];
+
 const control = (page: Page) => page.locator("#notify");
-const lines = (page: Page) => page.locator("#notify > div > span");
-const buttons = (page: Page) => page.locator("#notify button");
-const button = (page: Page, name: string) =>
-  control(page).getByRole("button", { name, exact: true });
+const switches = (page: Page) => control(page).locator("input.switch");
+const switchOf = (page: Page, name: SwitchName) =>
+  control(page).getByLabel(name, { exact: true });
+/* The words of a switch's row, which a finger or a pointer presses as well as the switch. */
+const wordsOf = (page: Page, name: SwitchName) =>
+  control(page).getByText(name, { exact: true });
+const note = (page: Page) => control(page).locator(".grouped-note");
 
 const failureLine = (page: Page) => control(page).getByText(FAILURE);
 /* What the page says without the settings open. */
 const warnings = (page: Page) => page.locator("#board-warnings");
-const disabledButtons = (page: Page) =>
-  page.locator('#notify button[aria-disabled="true"]');
+const busySwitches = (page: Page) =>
+  page.locator('#notify input[aria-disabled="true"]');
+
+/** Which switches are on, in their order on the page. */
+async function expectSwitches(
+  page: Page,
+  ...on: [boolean, boolean, boolean]
+): Promise<void> {
+  await expect(switches(page)).toHaveCount(SWITCH_NAMES.length);
+  for (const [index, name] of SWITCH_NAMES.entries())
+    await expect(switchOf(page, name), name).toBeChecked({
+      checked: on[index],
+    });
+}
+
+/** The switch is as given and can be pressed again. */
+async function expectSet(
+  page: Page,
+  name: SwitchName,
+  on: boolean,
+): Promise<void> {
+  await expect(switchOf(page, name)).toBeChecked({ checked: on });
+  await expect(switchOf(page, name)).toBeEnabled();
+}
 
 const heldSubscription = (page: Page) =>
   page.evaluate((key) => sessionStorage.getItem(key), SUBSCRIPTION_KEY);
 
 async function subscribeByTap(page: Page): Promise<void> {
-  await button(page, "Turn on browser notifications").click();
-  await expect(button(page, "Turn off browser notifications")).toBeEnabled();
+  await switchOf(page, "Something needs you").click();
+  await expectSet(page, "Something needs you", true);
 }
 
 /**
@@ -213,21 +246,12 @@ test(
     await page.goto("/");
     await openSettings(page, false);
 
-    await expect(lines(page)).toHaveText([
-      "Browser notifications are off.",
-      "When a turn ends: off.",
-      "Reports to read: off.",
-    ]);
-    await expect(buttons(page)).toHaveText(["Turn on", "Turn on", "Turn on"]);
+    await expectSwitches(page, false, false, false);
 
-    await button(page, "Turn on browser notifications").click();
+    await wordsOf(page, "Something needs you").click();
 
-    await expect(lines(page)).toHaveText([
-      "Browser notifications are on.",
-      "When a turn ends: off.",
-      "Reports to read: on.",
-    ]);
-    await expect(button(page, "Turn off browser notifications")).toBeEnabled();
+    await expectSwitches(page, true, false, true);
+    await expectSet(page, "Something needs you", true);
     const first = { needsYou: true, turnEnded: false, reports: true };
     expect(posted()).toEqual([
       ["/subscriptions/check", { endpoint: ENDPOINT, ...first }],
@@ -240,31 +264,18 @@ test(
       "the subscription is made with the host's key",
     ).toEqual(PUBLIC_KEY_BYTES);
 
-    await button(page, "Turn on notifications when a turn ends").click();
+    await switchOf(page, "A turn ends").click();
 
-    await expect(lines(page)).toHaveText([
-      "Browser notifications are on.",
-      "When a turn ends: on.",
-      "Reports to read: on.",
-    ]);
-    await expect(buttons(page)).toHaveText([
-      "Turn off",
-      "Turn off",
-      "Turn off",
-    ]);
-    await expect(
-      button(page, "Turn off notifications when a turn ends"),
-    ).toBeEnabled();
+    await expectSwitches(page, true, true, true);
+    await expectSet(page, "A turn ends", true);
     const all = { needsYou: true, turnEnded: true, reports: true };
     expect(posted()).toEqual([
       ["/subscriptions/check", { endpoint: ENDPOINT, ...all }],
     ]);
 
-    await button(page, "Turn off notifications of reports to read").click();
+    await switchOf(page, "A report to read").click();
 
-    await expect(
-      button(page, "Turn on notifications of reports to read"),
-    ).toBeEnabled();
+    await expectSet(page, "A report to read", false);
     expect(posted()).toEqual([
       ["/subscriptions/check", { endpoint: ENDPOINT, ...all, reports: false }],
     ]);
@@ -274,38 +285,30 @@ test(
     await seen;
     await openSettings(page, false);
 
-    await expect(lines(page)).toHaveText([
-      "Browser notifications are on.",
-      "When a turn ends: on.",
-      "Reports to read: off.",
-    ]);
+    await expectSwitches(page, true, true, false);
     await expect
       .poll(posted, {
         message: "the opening compares, and sends nothing again",
       })
       .toEqual([["/subscriptions/check", { endpoint: ENDPOINT }]]);
 
-    await button(page, "Turn on notifications of reports to read").click();
+    await switchOf(page, "A report to read").click();
 
-    await expect(
-      button(page, "Turn off notifications of reports to read"),
-    ).toBeEnabled();
+    await expectSet(page, "A report to read", true);
     expect(posted()).toEqual([
       ["/subscriptions/check", { endpoint: ENDPOINT, ...all }],
     ]);
 
-    await button(page, "Turn off browser notifications").click();
+    await switchOf(page, "Something needs you").click();
 
-    await expect(button(page, "Turn on browser notifications")).toBeEnabled();
+    await expectSet(page, "Something needs you", false);
     expect(posted()).toEqual([
       ["/subscriptions/check", { endpoint: ENDPOINT, ...all, needsYou: false }],
     ]);
 
-    await button(page, "Turn off notifications when a turn ends").click();
+    await switchOf(page, "A turn ends").click();
 
-    await expect(
-      button(page, "Turn on notifications when a turn ends"),
-    ).toBeEnabled();
+    await expectSet(page, "A turn ends", false);
     expect(posted()).toEqual([
       [
         "/subscriptions/check",
@@ -319,16 +322,10 @@ test(
     ]);
 
     const unseen = boardRequest(page, "");
-    await button(page, "Turn off notifications of reports to read").click();
+    await switchOf(page, "A report to read").click();
 
-    await expect(
-      button(page, "Turn on notifications of reports to read"),
-    ).toBeEnabled();
-    await expect(lines(page)).toHaveText([
-      "Browser notifications are off.",
-      "When a turn ends: off.",
-      "Reports to read: off.",
-    ]);
+    await expectSet(page, "A report to read", false);
+    await expectSwitches(page, false, false, false);
     expect(posted()).toEqual([
       ["/subscriptions/forget", { endpoint: ENDPOINT }],
     ]);
@@ -358,12 +355,8 @@ test(
       { exact: true },
     );
     await expect(pushOff).toBeVisible();
-    await button(page, "Turn on browser notifications").click();
-    await expect(lines(page)).toHaveText([
-      "Browser notifications are on.",
-      "When a turn ends: off.",
-      "Reports to read: on.",
-    ]);
+    await switchOf(page, "Something needs you").click();
+    await expectSwitches(page, true, false, true);
     await expect(pushOff).toBeVisible();
 
     host = {
@@ -376,24 +369,18 @@ test(
     await page.reload();
     await (await answered).finished();
     await openSettings(page, false);
-    await button(page, "Turn on notifications when a turn ends").click();
+    await switchOf(page, "A turn ends").click();
 
-    await expect(lines(page)).toHaveText([
-      "Browser notifications are on.",
-      "When a turn ends: on.",
-      "Reports to read: on.",
-    ]);
-    await expect(
-      button(page, "Turn off notifications when a turn ends"),
-    ).toBeEnabled();
+    await expectSwitches(page, true, true, true);
+    await expectSet(page, "A turn ends", true);
     /* Only the three switches: the caller is told of no reason. */
-    await expect(control(page).locator("> div")).toHaveCount(3);
+    await expect(note(page)).toHaveCount(0);
     expect(posted()).toEqual([]);
   },
 );
 
 test(
-  "a refused subscription is said when the buttons are enabled again",
+  "a refused subscription is said as the switch is put back and can be pressed again",
   { tag: "@any-size" },
   async ({ page }) => {
     let unsubscribing = false;
@@ -413,15 +400,15 @@ test(
     );
     await page.goto("/");
     await openSettings(page, false);
-    await expect(buttons(page)).toHaveText(["Turn on", "Turn on", "Turn on"]);
+    await expectSwitches(page, false, false, false);
     await control(page).evaluate((notify, failure) => {
       const steps: { failure: boolean; enabled: boolean }[] = [];
       Object.assign(window, { notifySteps: steps });
       new MutationObserver(() =>
         steps.push({
           failure: notify.textContent!.includes(failure),
-          enabled: Array.from(notify.querySelectorAll("button")).every(
-            (button) => button.getAttribute("aria-disabled") !== "true",
+          enabled: Array.from(notify.querySelectorAll("input")).every(
+            (input) => input.getAttribute("aria-disabled") !== "true",
           ),
         }),
       ).observe(notify, {
@@ -432,10 +419,11 @@ test(
       });
     }, FAILURE);
 
-    await button(page, "Turn on browser notifications").click();
+    await switchOf(page, "Something needs you").click();
 
     await expect.poll(() => unsubscribing).toBe(true);
-    await expect(disabledButtons(page)).toHaveCount(3);
+    await expect(busySwitches(page)).toHaveCount(3);
+    await expectSwitches(page, true, false, true);
     await expect(failureLine(page)).toHaveCount(0);
 
     letUnsubscribe();
@@ -444,8 +432,9 @@ test(
       FAILURE + "there are too many devices.",
     );
     await expect(warnings(page)).not.toContainText(FAILURE);
-    await expect(buttons(page)).toHaveCount(3);
-    await expect(disabledButtons(page)).toHaveCount(0);
+    /* The reports are on where nothing is stored for them, and the browser now allows it. */
+    await expectSwitches(page, false, false, true);
+    await expect(busySwitches(page)).toHaveCount(0);
     const steps = await page.evaluate(
       () =>
         (
@@ -455,10 +444,10 @@ test(
         ).notifySteps,
     );
     const disabled = steps.findIndex((step) => !step.enabled);
-    expect(disabled, "the disabled buttons were recorded").toBeGreaterThan(-1);
+    expect(disabled, "the busy switches were recorded").toBeGreaterThan(-1);
     expect(
       steps.slice(disabled).filter((step) => step.failure !== step.enabled),
-      "no step has the line or the enabled buttons without the other",
+      "no step has the line or the enabled switches without the other",
     ).toEqual([]);
   },
 );
@@ -506,8 +495,8 @@ test(
     await expect(failureLine(page)).toHaveText(
       FAILURE + "this device was removed.",
     );
-    await expect(buttons(page)).toHaveCount(3);
-    await expect(disabledButtons(page)).toHaveCount(0);
+    await expect(switches(page)).toHaveCount(3);
+    await expect(busySwitches(page)).toHaveCount(0);
   },
 );
 
@@ -587,7 +576,7 @@ test("a switch keeps the focus, and no key of the page acts from it", async ({
     await expect(ticks).toHaveCount(3);
     await expect(page.locator("#main-items input:checked")).toHaveCount(0);
   };
-  const first = buttons(page).first();
+  const first = switchOf(page, "Something needs you");
   await expect(rows).toHaveCount(3);
   await expect(rowOf(page, "shelf-01")).toBeVisible();
   await openSettings(page, isMobile);
@@ -596,20 +585,16 @@ test("a switch keeps the focus, and no key of the page acts from it", async ({
   await first.focus();
   await page.keyboard.press("Space");
 
-  await expect(lines(page)).toHaveText([
-    "Browser notifications are on.",
-    "When a turn ends: off.",
-    "Reports to read: on.",
-  ]);
+  await expectSwitches(page, true, false, true);
   await expect(first).toBeFocused();
 
+  /* A checkbox is turned by Space alone. */
   await page.keyboard.press("Enter");
+  await expectSwitches(page, true, false, true);
 
-  await expect(lines(page)).toHaveText([
-    "Browser notifications are off.",
-    "When a turn ends: off.",
-    "Reports to read: on.",
-  ]);
+  await page.keyboard.press("Space");
+
+  await expectSwitches(page, false, false, true);
   await expect(first).toBeFocused();
   if (!isMobile) await expectNoneTicked();
   await expect(focusedRow).toHaveCount(0);
@@ -621,6 +606,11 @@ test("a switch keeps the focus, and no key of the page acts from it", async ({
   }
   await expect(page.locator("#q:focus")).toHaveCount(0);
 
+  const words = wordsOf(page, "A turn ends");
+  if (isMobile) await words.tap();
+  else await words.click();
+  await expectSwitches(page, false, true, true);
+
   /* A phone's settings lie over the sessions list, where no items are drawn. */
   if (isMobile) {
     await page.keyboard.press("Escape");
@@ -631,7 +621,7 @@ test("a switch keeps the focus, and no key of the page acts from it", async ({
   expect(posted()).toEqual([]);
 });
 
-test("a switch keeps the focus while its press is worked on, and ignores keys until then", async ({
+test("a switch keeps the focus while its press is worked on, and ignores presses until then", async ({
   page,
   isMobile,
 }) => {
@@ -648,32 +638,36 @@ test("a switch keeps the focus while its press is worked on, and ignores keys un
   });
   await page.goto("/");
   await openSettings(page, isMobile);
-  const first = buttons(page).first();
-  const switchedOn = [
-    "Browser notifications are on.",
-    "When a turn ends: off.",
-    "Reports to read: on.",
-  ];
+  const first = switchOf(page, "Something needs you");
+  const expectSwitchedOn = () => expectSwitches(page, true, false, true);
 
   await first.focus();
   await page.keyboard.press("Space");
 
   await expect.poll(() => subscribing).toBe(true);
-  await expect(lines(page)).toHaveText(switchedOn);
-  await expect(disabledButtons(page)).toHaveCount(3);
+  await expectSwitchedOn();
+  await expect(busySwitches(page)).toHaveCount(3);
   await expect(first).toBeFocused();
 
   await page.keyboard.press("Space");
   await page.keyboard.press("Enter");
 
-  await expect(lines(page)).toHaveText(switchedOn);
-  await expect(disabledButtons(page)).toHaveCount(3);
+  await expectSwitchedOn();
+  await expect(busySwitches(page)).toHaveCount(3);
   await expect(first).toBeFocused();
+
+  /* Forced, as a busy switch counts as disabled, which a press would wait out. */
+  const words = wordsOf(page, "A turn ends");
+  if (isMobile) await words.tap({ force: true });
+  else await words.click({ force: true });
+  await expectSwitchedOn();
+  await expect(busySwitches(page)).toHaveCount(3);
+  await first.focus();
 
   letSubscribe();
 
-  await expect(disabledButtons(page)).toHaveCount(0);
-  await expect(lines(page)).toHaveText(switchedOn);
+  await expect(busySwitches(page)).toHaveCount(0);
+  await expectSwitchedOn();
   await expect(first).toBeFocused();
   const on = { needsYou: true, turnEnded: false, reports: true };
   expect(posted(), "the ignored keys have sent nothing").toEqual([
@@ -681,14 +675,10 @@ test("a switch keeps the focus while its press is worked on, and ignores keys un
     ["/subscriptions", { endpoint: ENDPOINT, keys: KEYS, ...on }],
   ]);
 
-  await page.keyboard.press("Enter");
+  await page.keyboard.press("Space");
 
-  await expect(lines(page)).toHaveText([
-    "Browser notifications are off.",
-    "When a turn ends: off.",
-    "Reports to read: on.",
-  ]);
-  await expect(disabledButtons(page)).toHaveCount(0);
+  await expectSwitches(page, false, false, true);
+  await expect(busySwitches(page)).toHaveCount(0);
   await expect(first).toBeFocused();
   expect(posted()).toEqual([
     ["/subscriptions/check", { endpoint: ENDPOINT, ...on, needsYou: false }],
@@ -708,10 +698,72 @@ test("an iPhone's Safari tab is told to add the board to the Home Screen", async
   await openSettings(page, isMobile);
 
   await expect(control(page)).toHaveText(
-    "Add to Home Screen, then open the board from there.",
+    "Notifications on this device Add to Home Screen, then open the board from there.",
   );
   await expect(control(page)).toBeVisible();
-  await expect(buttons(page)).toHaveCount(0);
+  await expect(switches(page)).toHaveCount(0);
+});
+
+test(
+  "a browser that offers no notifications is told so and shown no switch",
+  { tag: "@any-size" },
+  async ({ page }) => {
+    await page.addInitScript(() =>
+      Reflect.deleteProperty(window, "Notification"),
+    );
+    await page.goto("/");
+    await openSettings(page, false);
+
+    await expect(note(page)).toHaveText(
+      "Browser notifications are unavailable: this browser does not offer them.",
+    );
+    await expect(switches(page)).toHaveCount(0);
+  },
+);
+
+test("a switch is shown by a browser that draws one itself and by one that does not", async ({
+  page,
+  openPage,
+  isMobile,
+}, { project }) => {
+  await standInPermission(page);
+  const other = await openPage(project.use);
+  await standInPermission(other);
+  /* Stand-ins for a browser that knows the `switch` attribute and for one that does not. */
+  await page.addInitScript(() =>
+    Object.defineProperty(HTMLInputElement.prototype, "switch", {
+      configurable: true,
+      get(this: HTMLInputElement) {
+        return this.hasAttribute("switch");
+      },
+      set(this: HTMLInputElement, on: boolean) {
+        this.toggleAttribute("switch", on);
+      },
+    }),
+  );
+  await other.addInitScript(() => {
+    Reflect.deleteProperty(HTMLInputElement.prototype, "switch");
+  });
+
+  for (const [shown, drawn] of [
+    [page, false],
+    [other, true],
+  ] as const) {
+    await shown.goto("/");
+    await openSettings(shown, isMobile);
+    await expect(switches(shown)).toHaveCount(3);
+    const first = switchOf(shown, "Something needs you");
+    await expect(first).toBeVisible();
+    await expect(first).toHaveAttribute("switch");
+    if (drawn) await expect(first).toHaveClass(/\bdrawn\b/);
+    else await expect(first).not.toHaveClass(/\bdrawn\b/);
+  }
+  const { width, height } = await rectangleOf(
+    switchOf(other, "Something needs you"),
+  );
+  expect({ width, height }, "the size of a drawn switch").toEqual(
+    isMobile ? { width: 51, height: 31 } : { width: 38, height: 22 },
+  );
 });
 
 test("a tap on a notification opens the session and view it names", async ({

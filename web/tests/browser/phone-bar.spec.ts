@@ -31,6 +31,20 @@ const LONG_TITLE =
   "every shelf of the reading room before the winter opening and write to " +
   "each volunteer about the new lending desk hours and returns";
 
+test("the bar says that a session is idle, and that one has ended", async ({
+  page,
+  sessions,
+}) => {
+  const [idle, ended] = await sessions.addAll([{}, { ended: true }]);
+  const label = page.locator("#bar-label");
+
+  await page.goto(`/#${idle.sid}`);
+  await expect(label).toHaveText("Idle");
+
+  await page.goto(`/#${ended.sid}`);
+  await expect(label).toHaveText("Ended");
+});
+
 const overflows = (locator: Locator) =>
   locator.evaluate(
     (element) =>

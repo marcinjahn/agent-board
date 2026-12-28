@@ -100,9 +100,11 @@ test("at the desk the settings open over the page, which takes no key meanwhile"
 
   await button.click();
 
-  await expect(sheet.locator("#notify button")).toHaveCount(3);
+  await expect(sheet.locator("#notify input.switch")).toHaveCount(3);
   await expect(sheet.locator("#reach")).toContainText(ADDRESS.address);
-  await expect(sheet.locator("#key-list")).toBeVisible();
+  await expect(
+    sheet.getByRole("button", { name: "Keyboard shortcuts", exact: true }),
+  ).toBeVisible();
   await expect(column.locator("#notify, #reach, #key-list")).toHaveCount(0);
   await expect(column.getByText(ADDRESS.address)).toHaveCount(0);
   const closeButton = sheet.getByRole("button", { name: "Close", exact: true });
@@ -126,9 +128,11 @@ test("at the desk the settings open over the page, which takes no key meanwhile"
   }
 
   await button.click();
-  const toggle = sheet.locator("#notify button").first();
+  const toggle = sheet
+    .locator("#notify")
+    .getByLabel("Something needs you", { exact: true });
   await toggle.click();
-  await expect(toggle).toHaveText("Turn off");
+  await expect(toggle).toBeChecked();
   await expect(toggle).toBeEnabled();
   await toggle.focus();
   for (const key of ["j", "k", "h", "l", "/"]) {
@@ -139,13 +143,15 @@ test("at the desk the settings open over the page, which takes no key meanwhile"
       "0",
     );
   }
-  for (const [key, text] of [
-    ["Space", "Turn on"],
-    ["Enter", "Turn off"],
-  ]) {
+  /* A checkbox is turned by Space alone. */
+  for (const [key, checked] of [
+    ["Space", false],
+    ["Enter", false],
+    ["Space", true],
+  ] as const) {
     await page.keyboard.press(key);
-    await expect(toggle).toHaveText(text);
-    await expect(toggle).toBeEnabled();
+    await expect(toggle, key).toBeChecked({ checked });
+    await expect(toggle, key).toBeEnabled();
   }
   await expect(toggle).toBeFocused();
   await expect(page).toHaveURL(address);
@@ -281,4 +287,121 @@ test("the settings open while the board is still being read", async ({
 
   release();
   await expect(newSession).toBeVisible();
+});
+
+const choiceOf = (page: Page, group: "Theme" | "Corners", name: string) =>
+  settingsSheet(page)
+    .getByRole("group", { name: group, exact: true })
+    .getByRole("radio", { name, exact: true });
+
+/** The chosen look as the root carried it when the body got its first element. */
+const firstLook = (page: Page) =>
+  page.evaluate(
+    () => (window as unknown as { firstLook: unknown }).firstLook ?? null,
+  );
+
+test(
+  "a theme and corners apply at once, stay on their device and are there before anything is painted",
+  { tag: "@any-size" },
+  async ({ page, openPage }) => {
+    await page.addInitScript(() => {
+      const observer = new MutationObserver(() => {
+        if (!document.body?.firstElementChild) return;
+        observer.disconnect();
+        const root = document.documentElement;
+        Object.assign(window, {
+          firstLook: {
+            theme: root.getAttribute("data-theme"),
+            corners: root.getAttribute("data-corners"),
+          },
+        });
+      });
+      observer.observe(document, { childList: true, subtree: true });
+    });
+    const root = page.locator("html");
+    await page.goto("/");
+    await expect(root).toHaveAttribute("data-corners", "soft");
+    await expect(root).not.toHaveAttribute("data-theme");
+
+    await openSettings(page, false);
+    await choiceOf(page, "Theme", "Dark").check();
+    await choiceOf(page, "Corners", "Square").check();
+
+    await expect(root).toHaveAttribute("data-theme", "dark");
+    await expect(root).toHaveAttribute("data-corners", "square");
+
+    const other = await openPage(test.info().project.use);
+    const otherRoot = other.locator("html");
+    await other.goto("/");
+    await expect(otherRoot).toHaveAttribute("data-corners", "soft");
+    await expect(otherRoot).not.toHaveAttribute("data-theme");
+    await openSettings(other, false);
+    await choiceOf(other, "Theme", "Light").check();
+    await expect(otherRoot).toHaveAttribute("data-theme", "light");
+
+    await page.reload();
+
+    expect(await firstLook(page)).toEqual({
+      theme: "dark",
+      corners: "square",
+    });
+    await openSettings(page, false);
+    await expect(choiceOf(page, "Theme", "Dark")).toBeChecked();
+    await expect(choiceOf(page, "Corners", "Square")).toBeChecked();
+  },
+);
+
+test("the shortcuts opened from the settings lead back to the page in one step", async ({
+  page,
+  isMobile,
+}) => {
+  test.skip(isMobile, "a touch screen is offered no shortcuts");
+  await page.goto("/");
+  const sheet = settingsSheet(page);
+  const shortcuts = page.locator("#shortcuts");
+
+  for (const [name, back] of [
+    ["a step back", () => page.goBack()],
+    ["Escape", () => page.keyboard.press("Escape")],
+  ] as const)
+    await test.step(name, async () => {
+      await openSettings(page, isMobile);
+      await sheet
+        .getByRole("button", { name: "Keyboard shortcuts", exact: true })
+        .click();
+      await expect(shortcuts).toBeVisible();
+      await expect(sheet).toBeHidden();
+
+      await back();
+
+      await expect(shortcuts).toBeHidden();
+      await expect(sheet).toBeHidden();
+      await expect(settingsButton(page)).toBeFocused();
+    });
+});
+
+test("the sizes of the settings go by the input, not by the size of the window", async ({
+  page,
+  isMobile,
+}) => {
+  await standInPermission(page);
+  /* A touch screen in a wide window, a mouse in one as small as a phone's. */
+  await page.setViewportSize(
+    isMobile ? { width: 1200, height: 800 } : { width: 375, height: 667 },
+  );
+  await page.goto("/");
+  /* The small window heads its sessions list with the button, at the desk too. */
+  await openSettings(page, true);
+  const sheet = settingsSheet(page);
+
+  const { width, height } = await rectangleOf(
+    sheet.locator("#notify input.switch").first(),
+  );
+  expect({ width, height }, "a switch").toEqual(
+    isMobile ? { width: 51, height: 31 } : { width: 38, height: 22 },
+  );
+  const choice = await rectangleOf(
+    sheet.locator("#appearance .choice-track > label").first(),
+  );
+  expect(choice.height, "a choice").toBe(isMobile ? 44 : 28);
 });

@@ -452,6 +452,59 @@ test(
   },
 );
 
+/* The sessions whose rows in the list were rendered since the last call, each named once. */
+function sessionRowsRenderedSince(page: Page) {
+  return page.evaluate(() => {
+    const { renders } = window as unknown as {
+      renders: { sessions: string[] };
+    };
+    const rendered = [...new Set(renders.sessions)].sort();
+    renders.sessions = [];
+    return rendered;
+  });
+}
+
+test(
+  "a press on a session's row renders only the rows it changes",
+  { tag: "@any-size" },
+  async ({ page, sessions }) => {
+    const added = await sessions.addAll([{}, {}, {}]);
+    const [first, second] = added.map(({ sid }) => sid);
+    const replies = await BoardReplies.of(page);
+
+    /* Time stands still, so that no time label falls due between the steps. */
+    const start = new Date("2026-03-04T10:00:00Z");
+    await page.clock.install({ time: start });
+    await page.clock.pauseAt(new Date(start.getTime() + 1000));
+    await page.goto(`/#${first}`);
+    const row = page.locator(`#tab-${second}`);
+
+    await test.step("the counter counts", async () => {
+      await expect(page.locator("#tabs .tab")).toHaveCount(3);
+      expect(await sessionRowsRenderedSince(page)).toEqual(
+        added.map(({ sid }) => sid).sort(),
+      );
+      await replies.read();
+      await replies.read();
+      await sessionRowsRenderedSince(page);
+    });
+
+    await test.step("a press", async () => {
+      await row.click();
+      await expect(row).toHaveAttribute("aria-current", "true");
+      expect(await sessionRowsRenderedSince(page)).toEqual(
+        [first, second].sort(),
+      );
+    });
+
+    await test.step("a poll that finds nothing new", async () => {
+      await replies.read();
+      await replies.read();
+      expect(await sessionRowsRenderedSince(page)).toEqual([]);
+    });
+  },
+);
+
 test(
   "what an extra view draws with the tools is on the page",
   { tag: "@any-size" },

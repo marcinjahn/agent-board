@@ -30,7 +30,7 @@ test(
     const tick = row.getByRole("checkbox");
     await expect(tick).not.toBeChecked();
     const count = page.locator("#session .needs-band .count");
-    const listed = page.locator(`[id="tab-${sid}"] .needs-band .count`);
+    const listed = page.locator(`[id="tab-${sid}"] .count`);
     await expect(count).toHaveText("2");
     await expect(listed).toHaveText("2");
     await expect(page).toHaveTitle(`(2) ${title} - agent-board`);
