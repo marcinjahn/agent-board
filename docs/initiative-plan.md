@@ -36,7 +36,8 @@ The planner is the skill `plan-phases`, the coordinating session follows `implem
 | `phases[].startedAt`    | time; optional                                               | coordinating session: with the status `in_progress`                                          |
 | `phases[].completedAt`  | time; optional                                               | coordinating session: with the status `completed`                                            |
 | `phases[].description`  | text, at most 300 characters; optional                       | planner                                                                                      |
-| `phases[].baseCommit`   | commit id; optional; read from a later version               | coordinating session: when the phase starts, and again at each rebase                        |
+| `phases[].baseCommit`   | commit id; optional                                          | coordinating session: when the phase starts, and again at each rebase                        |
+| `phases[].repository`   | absolute path; optional                                      | planner                                                                                      |
 
 `dropped` and `reverted` are further words for a phase's `status`, written by hand.
 The board shows such a phase in no list and no count.
@@ -63,8 +64,15 @@ fields as the splitter.
 | `tasks[].completedAt`     | time; optional                                                          | coordinating session: with the status `completed`                                                                    |
 | `tasks[].description`     | text, at most 300 characters; optional                                  | splitter                                                                                                             |
 | `tasks[].workspace`       | absolute path; optional                                                 | coordinating session: when the task's own `-task-<id>` workspace is created                                          |
-| `tasks[].baseCommit`      | commit id; optional; read from a later version                          | coordinating session: when that workspace is created, and again when the commit is rewritten                         |
-| `tasks[].commitId`        | commit id; optional; read from a later version                          | coordinating session: when the task's report is accepted, and again when it is rewritten                             |
+| `tasks[].baseCommit`      | commit id; optional                                                     | coordinating session: when that workspace is created, and again when the commit is rewritten                         |
+| `tasks[].commitId`        | commit id; optional                                                     | coordinating session: when the task's report is accepted, and again when it is rewritten                             |
+| `tasks[].commitMessage`   | one line, at most 300 characters; optional                              | splitter                                                                                                             |
+
+A commit id is 40 or 64 lower-case hexadecimal digits. A `commitMessage` is the subject that the
+task's commit is to have; it is compared whole, so a longer one, or one with a control character,
+counts as left out. The server sends none of `repository`, `baseCommit`, `commitId`, `commitMessage`
+and `workspace` to a page; [What is told of the changes](#what-is-told-of-the-changes) says what
+they are read for.
 
 ## The rules
 
@@ -445,6 +453,210 @@ oldest entry goes; the calls stay counted. At most 2,000 agents of a session are
 at most 500 lines. After a restart a call that was open reads as `unknown`, and an open permission
 dialog is lost.
 
+## What is told of the changes
+
+The files that a task or a phase has changed are read from the phase's repository when a request asks
+for them. These are the four addresses, under `/api/sessions/<sid>/initiative/phases/<n>`; all are
+read with `GET`:
+
+| Address                    | Query          | Answers with                                           |
+| -------------------------- | -------------- | ------------------------------------------------------ |
+| `/tasks/<id>/changes`      |                | the changes of the task                                |
+| `/tasks/<id>/changes/file` | `path`         | one file of them, with its diff                        |
+| `/changes`                 |                | the changes of the phase, and the files of each commit |
+| `/changes/file`            | `path`, `task` | one file of the phase, or, with `task`, of that task   |
+
+A request that is wrong is refused: 404 `this session names no initiative`, `the plan has no such
+phase` or `the plan has no such task` (the last also where a task's address names an unknown phase),
+400 `path must name a changed file` or `the file is not one of the changed ones`, and 503 `the
+initiative has not been read yet`. A phase or task id in the address that does not decode matches no
+address. Everything else is answered as `changes`, `file` or `unavailable`.
+
+### The answers
+
+A task, still in its working files. From a commit, `from` is `commit`, `subject` is the commit's
+subject and `url` is its page, where there is one:
+
+```json
+{
+  "changes": {
+    "from": "workingFiles",
+    "files": [
+      {
+        "path": "src/greeting.txt",
+        "change": "modified",
+        "added": 1,
+        "removed": 1,
+        "diff": { "state": "shown", "text": "diff --git a/src/greeting.txt ..." }
+      }
+    ],
+    "moreFiles": 0,
+    "sum": { "files": 1, "added": 1, "removed": 1, "uncounted": 0 }
+  }
+}
+```
+
+A phase. `endsAt` is the subject of its last commit and `compareUrl`, where there is one, the page
+that compares its head with its base. `tasks` has one entry for each commit, the oldest first;
+`task` is left out where it is not certain whose commit it is. The files of an entry have their
+states and never the text of a diff:
+
+```json
+{
+  "changes": {
+    "endsAt": "Add a greeting",
+    "compareUrl": "https://github.com/example/demo/compare/<base>...<head>",
+    "files": [
+      {
+        "path": "greeting.txt",
+        "change": "added",
+        "added": 1,
+        "removed": 0,
+        "diff": { "state": "shown", "text": "diff --git a/greeting.txt ..." }
+      }
+    ],
+    "moreFiles": 0,
+    "sum": { "files": 1, "added": 1, "removed": 0, "uncounted": 0 },
+    "tasks": [
+      {
+        "task": "1",
+        "subject": "Add a greeting",
+        "url": "https://github.com/example/demo/commit/<id>",
+        "files": [
+          {
+            "path": "greeting.txt",
+            "change": "added",
+            "added": 1,
+            "removed": 0,
+            "diff": { "state": "onRequest" }
+          }
+        ],
+        "moreFiles": 0,
+        "sum": { "files": 1, "added": 1, "removed": 0, "uncounted": 0 }
+      }
+    ]
+  }
+}
+```
+
+One file. `path` in the query has to be exactly that of a changed file. A diff that was `folded` or
+`onRequest` comes with its text, unless it may not be shown after all; any other state comes as it
+is. With `task`, `/changes/file` finds that task's changes as the task's own address does.
+
+```json
+{
+  "file": {
+    "path": "new-name.txt",
+    "oldPath": "old-name.txt",
+    "change": "renamed",
+    "added": 0,
+    "removed": 0,
+    "diff": { "state": "shown", "text": "diff --git a/old-name.txt b/new-name.txt ..." }
+  }
+}
+```
+
+Where there is nothing to show:
+
+```json
+{ "unavailable": { "kind": "notRecorded", "reason": "commitNotFound" } }
+```
+
+### A file
+
+- `path` is relative to the top of the repository, and `oldPath` is there for a rename. What is not
+  UTF-8 in a name is replaced, so such a file cannot be asked for.
+- `change` is `added`, `modified`, `deleted`, `renamed` or `typeChanged`; a file in conflict reads
+  `modified`.
+- `added` and `removed` count lines. They are left out together where the lines are not counted: a
+  binary file, a submodule, a file that a filter transforms, one that is not read, and a new file on
+  the deny list.
+- `sum` is over all changed files, those not listed included. `uncounted` says how many of them have
+  no counts. `moreFiles` says how many are not listed.
+
+The states of `diff`:
+
+| `state`     | Meaning                                                                                                                   |
+| ----------- | ------------------------------------------------------------------------------------------------------------------------- |
+| `shown`     | `text` is the diff.                                                                                                       |
+| `folded`    | Kept until asked for, as it is seldom read: lock files, minified files, `vendor/`, `dist/` and files marked as generated. |
+| `onRequest` | Kept until asked for, as the answer holds no more.                                                                        |
+| `tooLarge`  | Over the limits of one diff, or the file is too large to read.                                                            |
+| `binary`    | Not text; `before` and `after`, each where known, are sizes in bytes.                                                     |
+| `notShown`  | Not shown, whatever is asked; `reason` says why.                                                                          |
+
+The reasons of `notShown`: `denied` (the deny list, or content that is or may be that of a denied
+file that is gone), `filtered` (a filter transforms the file), `submodule`, `conflict`, `directory`
+(it took the place of a directory or gave way to one, whose files its diff would hold) and `notRead`
+(it could not be read, or there were too many new files to read them all). The README has [the deny
+list and what it does not recognise](../README.md#the-changes-of-tasks-and-phases).
+
+The kinds of `unavailable`:
+
+| `kind`         | Meaning                                                                             |
+| -------------- | ----------------------------------------------------------------------------------- |
+| `notStarted`   | `git` could not be started.                                                         |
+| `timedOut`     | A call took too long.                                                               |
+| `failed`       | `git` failed.                                                                       |
+| `cannotBeRead` | The repository or the workspace cannot be read.                                     |
+| `notRecorded`  | The plan and the repository do not tell which changes are meant; `reason` says why. |
+| `hasConflict`  | A commit that would be shown has a conflict.                                        |
+| `switchedOff`  | `AGENT_BOARD_TASK_ACTIVITY` is `off`; nothing of the repository is read.            |
+| `busy`         | Other reads of the repository did not end in time.                                  |
+
+The reasons of `notRecorded`: `nothingKnown` (no `repository`, or no workspace and no commit are
+known), `commitNotFound` (no commit of the task is found), `baseNotRecorded` and `baseDoesNotFit` (no
+base gives commits that can be taken as the phase's; the second where a `baseCommit` is recorded).
+
+### How the changes are found
+
+Both need the phase's `repository`.
+
+**A task.** Its workspace is the recorded `workspace`, unless that is the workspace of a fix or a
+review. Else it is the directory named `<phase's workspace>-task-<id>` that an agent of the task
+entered or edited in. Where this is a workspace of the repository, other than the main one:
+
+- If the subject of its `HEAD` is not the task's `commitMessage`, the changes are those of the working
+  files against `HEAD`, new files included.
+- Else they are those of that commit against its first parent.
+
+Otherwise the task's commit is looked for among the phase's commits, found as below: the only one
+whose subject is the task's `commitMessage`, else the one that `commitId` names, if it is among them.
+Where a `baseCommit` is recorded for the task and is not a parent of that commit, none is found.
+
+**A phase.** Its head is the commit of its `commitUrl`, else the head of its pull request as last
+asked from GitHub, whichever the repository holds first. Where it holds neither, and the phase is
+`in_progress`, the head is the `HEAD` of the phase's own workspace, as far as a coordinating agent
+used one. Its commits are those between its base and its head, and the changes of the whole phase are
+those of the head against the base.
+
+**When a range of commits is trusted.** The base is an ancestor of the head, there are at least 1 and
+at most 200 commits between them, and each has as its subject the `commitMessage` of a task of the
+phase, dropped tasks included. The base is the recorded `baseCommit` if the repository holds it and
+it gives such a range. Else it is the merge base of the head and the default branch of the remote
+(`origin`, or the only one), and then the range must also hold the subject of every `completed` task
+of the type `implementation`.
+
+A commit, or the commit it is compared with, that has a `jj` conflict is not shown. `url` and
+`compareUrl` are given only for commits that the remote has, and for a repository on GitHub, as the
+phase's `commitUrl` or `prUrl` names it.
+
+### Limits of an answer
+
+- An answer has about 1 MB of JSON, and a list at most 2,000 files. The diffs that no longer fit are
+  `onRequest`.
+- `git` is asked for at most 200 diffs in one answer; the rest are `onRequest`.
+- One diff is shown up to 2,000 added and removed lines and 200,000 bytes.
+- At most 2,000 new files, and 16 MiB of them, are read for one answer; a new file is read up to
+  1 MiB. The rest are `notRead`, a larger one is `tooLarge`.
+- A changed file above 16 MiB, or beyond 64 MiB of changed content in one read, is told as changed,
+  without its lines and its diff.
+- An ignore or attribute file above 1 MiB fails the read. A split index is not supported.
+- One call of `git` is given 10 seconds. One read of a repository runs at a time, and 4 repositories
+  are read at once; a request waits at most 10 seconds for its turn.
+- The diffs are those of `git`, with two differences: the attributes `ident` and
+  `working-tree-encoding` are not applied to working files.
+
 ## When the checks are asked for again
 
 The board asks GitHub about the pull request of every phase that is not `dropped` or `reverted`, and
@@ -477,6 +689,12 @@ first. An address that a `pr` item of the session already has is not asked for t
   are `completed`, the row says "not started".
 - A review whose findings are all required can briefly read "waits for you: the decision on the
   review", until the coordinating session has recorded the approval.
+- The changes of a phase that was pushed without a recorded `baseCommit`, and is already on the
+  default branch, read "not recorded": its merge base is its own head.
+- A workspace whose commit was rewritten from elsewhere shows changes against the old parent until the
+  next `jj` command in that workspace.
+- A file whose content a filter transforms has no counts and no diff.
+- The working files of a session whose workspace the host cannot open cannot be read.
 
 ## What the section says today
 

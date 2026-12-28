@@ -142,6 +142,8 @@ On the host:
 - systemd with user services (`systemctl --user`), which runs the board server; `install` checks it.
 - `setsid`, which the board uses to start lifelines detached.
 - `jj`, for the update procedure below.
+- `git`, on the server's `PATH`, which the board server runs for [the changes of tasks and
+  phases](#the-changes-of-tasks-and-phases).
 - Python 3, only for the tests of skills that use the Python fixture (`deploy-watch`).
 - Node 22.12 or later with npm, and access to the npm registry (`registry.npmjs.org`), to build the
   page and so the board. The browser tests and the picture script also need Playwright's Chromium:
@@ -263,7 +265,8 @@ and shells first.
   subscriptions, their switches for reports and the list of paired devices, `~/.local/state/agent-board` by default. A server
   with its own `AGENT_BOARD_STATE` needs its own `AGENT_BOARD_PRIVATE_DIR` for push notifications
   and pairing; without it push notifications stay off, and the routes of paired devices answer 409
-  naming the variable.
+  naming the variable. It also cannot read the working files of [a task's
+  changes](#the-changes-of-tasks-and-phases); commits are still read.
 - `AGENT_BOARD_USAGE`: `1`, `true` or `yes` turns reading the [usage of your Claude
   subscriptions](#usage-of-claude-subscriptions) on; `0`, `false`, `no` or no value leaves it off;
   any other value stops the server with a configuration error.
@@ -274,11 +277,17 @@ and shells first.
   anything that is not a whole number as 5, and with usage on the log says so.
 - `AGENT_BOARD_TASK_ACTIVITY`: `full`, the default, keeps the paths of edited files and the command
   text for the timeline of an initiative's task; `off` drops both as they arrive, keeps no timeline
-  file and removes those there are. Any other value stops the server with a configuration error.
+  file and removes those there are. `off` also switches [the changes of tasks and
+  phases](#the-changes-of-tasks-and-phases) off. Any other value stops the server with a
+  configuration error.
+- `AGENT_BOARD_CHANGES_DENY`: more files whose content those changes never show, as name patterns
+  with `*`, separated by commas, such as `*.vault,private/`. It only adds to [the deny
+  list](#the-changes-of-tasks-and-phases). A pattern that ends in `/` names a directory; a `/`
+  anywhere else stops the server with a configuration error.
 
 The server reads its settings when it starts. A new environment file from `install` lists, commented
-out, the three settings of usage, the first two of the three of push notifications and
-`AGENT_BOARD_TASK_ACTIVITY`.
+out, the three settings of usage, the first two of the three of push notifications,
+`AGENT_BOARD_TASK_ACTIVITY` and `AGENT_BOARD_CHANGES_DENY`.
 
 #### Pairing and callers
 
@@ -1175,10 +1184,10 @@ Only these fields are read, and anything else in the files is ignored:
 
 - `<directory>/PHASES.json`: `initiative` (the name shown; without it the directory's name) and
   `phases`, each with `id`, `title`, `dir`, `status`, `blockedBy`, `upstreamGate`, `branch`,
-  `prUrl`, `commitUrl`, `startedAt`, `completedAt` and `description`.
+  `prUrl`, `commitUrl`, `startedAt`, `completedAt`, `description`, `repository` and `baseCommit`.
 - `<directory>/<dir>/TASKS.json`: `tasks`, each with `id`, `title`, `type`, `model`, `status`,
-  `blockedBy`, `startedAt`, `completedAt`, `description` and `review` with `outcome` and
-  `decision`; beside `tasks`, `splitStartedAt`, when the splitting of the phase into tasks started.
+  `blockedBy`, `startedAt`, `completedAt`, `description`, `workspace`, `baseCommit`, `commitId`,
+  `commitMessage` and `review` with `outcome` and `decision`; beside `tasks`, `splitStartedAt`, when the splitting of the phase into tasks started.
   A phase without the file, or with an empty `tasks`, is not split into tasks yet, or is being
   split.
 
@@ -1205,6 +1214,51 @@ missing`, `PHASES.json is too large` or `TASKS.json is not valid JSON`, which ho
 nothing from the file. A problem with `PHASES.json` refuses the naming, or later shows on the
 section's line; one with a phase's directory or `TASKS.json` shows in that phase's row, and the rest
 of the plan is shown.
+
+#### The changes of tasks and phases
+
+The server tells which files a task or a phase of the plan has changed, with their diffs; [the plan
+document](docs/initiative-plan.md#what-is-told-of-the-changes) has the addresses and the answers. It
+reads them only when a request asks for them, and keeps nothing for the next one:
+
+- a task's from the working files of its workspace, or from its commit;
+- a phase's from the commits of the plan's `repository`, between the phase's base and its head.
+
+The host needs `git`. The server never runs `jj` for this, changes nothing in the repository or the
+workspace, and runs no program that a repository names in its configuration, attributes or hooks.
+With `AGENT_BOARD_TASK_ACTIVITY=off` it reads none.
+
+**The deny list.** The content of these files is never shown:
+
+`.env`, `.env.*`, `*.pem`, `*.key`, `*.p12`, `*.pfx`, `*.jks`, `*.keystore`, `*.kdbx`, `id_rsa*`,
+`id_dsa*`, `id_ecdsa*`, `id_ed25519*`, `credentials*`, `secrets*`, `*.secret`, `.npmrc`, `.netrc`,
+`.pypirc`, `*.tfvars`, `*.tfstate*`, and everything below a directory `.ssh/`, `.aws/` or `.gnupg/`.
+
+`*` stands for any characters, and case does not matter. A pattern without `/` is matched against the
+file's own name only, so `secrets*` does not cover `secrets/token.txt`. A renamed file is denied when
+either of its names is. `AGENT_BOARD_CHANGES_DENY` only adds to the list; nothing takes an entry off
+it. A denied file is still listed, with its name and, where `git` counts them, its added and removed
+lines. The list goes by names: **a secret inside a file of another name is shown.**
+
+When a denied file that `git` tracks is gone from the workspace, or from the commits that are shown,
+files that share its content are not shown either. Where the server cannot be sure, it shows no diff
+at all.
+
+A denied file's content is **not** recognised under another name in these cases:
+
+- a file that `git` never tracked;
+- a copy whose original still stands, also when the original was overwritten in place;
+- only a small part of it, less than about a quarter, carried into a larger change;
+- one deleted in an earlier commit than those shown, such as one deleted in one task's commit and
+  brought back under another name in a later task's (the phase's answer recognises that);
+- a plain file moved to a denied name that `git` has not seen: the deletion of the plain file still
+  shows its old content;
+- content that is encoded or mostly rewritten;
+- a `filter` attribute removed together with the file;
+- a change in the short moment of the read.
+
+Whoever can reach the board can read the changes of a session's initiative, as they can read its plan
+today.
 
 ### The deploy hub's view
 
@@ -2874,11 +2928,18 @@ something is written there.
 | Switches for reports  | `<private>/report-notifications.json`                                                                                    | At most one entry a subscription.                                                                                       | No.                                                  |
 | Paired devices        | `<private>/paired-devices.json`                                                                                          | One entry a device, until `devices revoke`.                                                                             | No.                                                  |
 | Timeline files        | `<private>/timelines/<sid>.jsonl`                                                                                        | 5,000 entries. The server's start removes those without a board, and all with the setting off.                          | Yes, with the session's board.                       |
+| Repository reads      | `<private>/repository-reads/read-<random>/`                                                                              | One a running read, removed after it; the server's start removes what was left.                                         | No.                                                  |
 | Owner's channel       | `<runtime>/owner-<port>.channel`                                                                                         | One a port; the next start replaces a left one.                                                                         | No.                                                  |
 | Recordings            | the directory given to `launch --record`                                                                                 | Nothing.                                                                                                                | No.                                                  |
 
 The record of a shell (`.record`) never holds a keystroke, anything the shell or its programs
 printed, or a title.
+
+The directory of a read of [a task's or a phase's changes](#the-changes-of-tasks-and-phases) is a
+small `git` directory with a fixed configuration, rebuilt indexes and tree objects: they hold names,
+modes and ids, never the content of a file. Where there is no private directory, or the directory
+cannot be made in it, commits are read through such a directory in the system's temporary directory,
+and working files are not read. The server's start does not remove one left there.
 
 The list of paired devices holds a digest of each device token, not the token. Pairing codes and
 terminal tickets are kept in memory only.
@@ -3102,6 +3163,11 @@ readable `PHASES.json`. The path is never sent to a page, though the last part o
 name of an initiative whose file gives none. It is stored in the session's board file and goes with
 it; the planning files are never written or deleted.
 
+For [the changes of tasks and phases](#the-changes-of-tasks-and-phases) the server also reads the
+repository that the planning files name, and its workspaces. So whoever can reach the board can read
+the changes of a repository that a planning file on the host names, as far as the user the server
+runs as can read it.
+
 The board server starts `gh`, when it is installed, with the login of the user it runs as, and so
 reaches GitHub with that user's access. It only reads: `gh pr view`, for the state, draft, review
 decision and checks of a pull request, and `gh api graphql`, with a query and never a mutation, for
@@ -3130,6 +3196,11 @@ works on, quoting files and command output included.
 Of a session that works on an initiative they can also see the calls of each task's agents, with
 their descriptions, the paths of the edited files and the command text. With
 `AGENT_BOARD_TASK_ACTIVITY=off` the paths and the command text are left out.
+
+Of such a session they can also read the changes of its tasks and phases, as they can its plan: the
+names of the changed files, their line counts, the text of their diffs and the subjects of commits.
+[The deny list](#the-changes-of-tasks-and-phases) keeps back the content of some files, with the
+limits told there. With `AGENT_BOARD_TASK_ACTIVITY=off` no changes are read.
 
 That comes from session events (see [What a launched session
 reports](#what-a-launched-session-reports)), posted to `POST /api/sessions/<sid>/events`. An event

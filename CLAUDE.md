@@ -106,6 +106,12 @@ task's sheet; neither the paths nor the command text is in a log or a notificati
 text on arrival, and no timeline file is kept. Beyond the timeline file, only the address of a pull
 request is stored in a board file and no text is logged; the server holds the rest in memory at most.
 
+A task's and a phase's changes are not events: when a page asks, the server reads them from the
+task's workspace or the phase's repository with read-only `git` and never `jj`, keeps and logs none
+of it beyond a copy of the workspace's index in the private directory that it removes after the
+read, and never shows the content of a file on the deny list; with `AGENT_BOARD_TASK_ACTIVITY=off`
+it reads none.
+
 Lock order: the lock of the activities (`activity.rs`) is never held across an await and never takes
 the board-write lock, so it may be taken while the board-write lock is held, never the other way
 round.
@@ -116,6 +122,13 @@ await and never takes the board-write lock. An event that tells only of task act
 (`tells_only_of_task_activity`) does not reach a session's derived state or the event log. The routes
 `GET /api/sessions/<sid>/initiative/phases/<n>/tasks/<id>/timeline` and `.../phases/<n>/agents`
 answer with a task's timeline and a phase's agents.
+
+Task and phase changes: the plan's fields they are found with are read in board-core's `initiative`,
+their rules are in board-core's `task_changes.rs` and `task_changes/`, board-server's
+`repository_reads/` reads the repository and `task_changes/` makes the answers. The routes are
+`GET /api/sessions/<sid>/initiative/phases/<n>/tasks/<id>/changes` and `.../phases/<n>/changes`,
+each with a `/file` below it, in `handlers/task_changes.rs`; `docs/initiative-plan.md` describes the
+answers.
 
 The pull request refresh holds the board-write lock to list the pull requests and to write each
 answer, never while `gh` runs or across a spawn, so it looks each item up again before writing.
