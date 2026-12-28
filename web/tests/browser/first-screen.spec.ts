@@ -164,6 +164,11 @@ test("the header is as high with any number of things waiting", async ({
     turn: { state: "working", minutes: 2, description: "Reading the scans" },
   });
   await page.clock.install();
+  /* The desk's Overview at 460 px, whatever the terminal's font is: a header of one line, too
+     narrow to name the reports beside a state. */
+  await page.addInitScript(() =>
+    localStorage.setItem("agent-board.split", "0.4115"),
+  );
   const replies = await BoardReplies.of(page);
   await page.goto(`/#${sid}`);
   await expect(header(page).locator(".state")).toBeVisible();
@@ -314,9 +319,9 @@ test("the header is as high with any number of things waiting", async ({
   }
 
   if (project.name !== "desk") return;
-  /* One view takes this window's width, so the header has room to be one line, in the wide font
-     still. */
-  await page.setViewportSize({ width: 1024, height: 768 });
+  /* With the Control view closed the Overview is wide, so the header has room to be one line, in
+     the wide font still. */
+  await page.locator("#terminal-close").click();
   for (const state of STATES) {
     await expectOneHeight(state, [NOTHING, REPORTS, BOTH], "in a wide header");
     await expect(words).toHaveText(`${wordsWithBoth(state)} · 12 to read`, {

@@ -20,6 +20,8 @@ const HANDLES = [
     key: "agent-board.split",
     /* What is stored for a width is a share of the two views. */
     stored: /^0\.\d{4}$/,
+    /* In this window the column starts as wide as it gets, so it can only be made narrower. */
+    widens: false,
   },
   {
     name: "the sessions list's handle",
@@ -27,6 +29,7 @@ const HANDLES = [
     column: "#sessions",
     key: "agent-board.sessions",
     stored: /^\d{3}$/,
+    widens: true,
   },
 ];
 
@@ -45,7 +48,13 @@ async function drag(page: Page, handle: Locator, distance: number) {
   await page.mouse.up();
 }
 
-for (const { name, handle: id, column: of, key, stored } of HANDLES) {
+for (const { name, handle: id, column: of, key, stored, widens } of HANDLES) {
+  /* The way to drag, and the arrows, from the width the column starts at. */
+  const step = widens ? 1 : -1;
+  const [out, back] = widens
+    ? ["ArrowRight", "ArrowLeft"]
+    : ["ArrowLeft", "ArrowRight"];
+
   test(`${name} is dragged, and the width is there after a reload`, async ({
     page,
     sessions,
@@ -59,13 +68,14 @@ for (const { name, handle: id, column: of, key, stored } of HANDLES) {
     const standard = await widthOf(column);
     expect(await storedValue(page, key)).toBeNull();
 
-    await drag(page, handle, 40);
+    await drag(page, handle, step * 40);
 
-    await expect.poll(() => widthOf(column)).toBeCloseTo(standard + 40, 0);
+    const dragged = standard + step * 40;
+    await expect.poll(() => widthOf(column)).toBeCloseTo(dragged, 0);
     expect(await storedValue(page, key)).toMatch(stored);
     await page.reload();
     await expect(handle).toBeVisible();
-    await expect.poll(() => widthOf(column)).toBeCloseTo(standard + 40, 0);
+    await expect.poll(() => widthOf(column)).toBeCloseTo(dragged, 0);
 
     await handle.dblclick();
 
@@ -92,21 +102,14 @@ for (const { name, handle: id, column: of, key, stored } of HANDLES) {
         .toBeCloseTo(width, 0);
     };
 
-    await press("ArrowRight", standard + 16);
-    await press("Shift+ArrowRight", standard + 96);
-    await press("ArrowLeft", standard + 80);
-    await press("Shift+ArrowLeft", standard);
-    await press("ArrowRight", standard + 16);
+    await press(out, standard + step * 16);
+    await press(`Shift+${out}`, standard + step * 96);
+    await press(back, standard + step * 80);
+    await press(`Shift+${back}`, standard);
+    await press(out, standard + step * 16);
     await page.clock.runFor(KEYS_END_MS);
     expect(await storedValue(page, key)).toMatch(stored);
 
-    await handle.press("Home");
-    await expect(handle).toHaveAttribute(
-      "aria-valuenow",
-      (await handle.getAttribute("aria-valuemin"))!,
-    );
-    const least = await widthOf(column);
-    await press("ArrowLeft", least);
     await handle.press("End");
     await expect(handle).toHaveAttribute(
       "aria-valuenow",
@@ -114,10 +117,18 @@ for (const { name, handle: id, column: of, key, stored } of HANDLES) {
     );
     const most = await widthOf(column);
     await press("ArrowRight", most);
+    /* The narrowest is no column's starting width, so a reload shows what was stored. */
+    await handle.press("Home");
+    await expect(handle).toHaveAttribute(
+      "aria-valuenow",
+      (await handle.getAttribute("aria-valuemin"))!,
+    );
+    const least = await widthOf(column);
+    await press("ArrowLeft", least);
     await page.clock.runFor(KEYS_END_MS);
     await page.reload();
     await expect(handle).toBeVisible();
-    await expect.poll(() => widthOf(column)).toBeCloseTo(most, 0);
+    await expect.poll(() => widthOf(column)).toBeCloseTo(least, 0);
 
     await press("Enter", standard);
     await page.clock.runFor(KEYS_END_MS);
@@ -125,20 +136,21 @@ for (const { name, handle: id, column: of, key, stored } of HANDLES) {
   });
 }
 
-test("the divider leaves the Overview 400 px and the terminal 80 columns", async ({
+test("the divider keeps the Overview between 380 and 500 px, 560 in a roomy window, and the terminal at 80 columns", async ({
   page,
   sessions,
   terminal,
 }) => {
   const { sid } = await sessions.add();
+  await page.setViewportSize({ width: 1133, height: 900 });
   await page.goto(`/#${sid}`);
   await terminal.connected();
   const divider = page.locator("#divider");
-
-  await drag(page, divider, -900);
-  await expect.poll(() => widthOf(page.locator("#main-scroll"))).toBe(400);
+  const overview = page.locator("#main-scroll");
 
   await drag(page, divider, 900);
+  await expect.poll(() => widthOf(overview)).toBe(500);
+  expect(await widthOf(page.locator("#control"))).toBeGreaterThanOrEqual(375);
   await expect(divider).toHaveAttribute(
     "aria-valuetext",
     /, terminal 80 columns$/,
@@ -148,6 +160,13 @@ test("the divider leaves the Overview 400 px and the terminal 80 columns", async
       message: "the columns the session is asked to take",
     })
     .toBe(80);
+
+  await drag(page, divider, -900);
+  await expect.poll(() => widthOf(overview)).toBe(380);
+
+  await page.setViewportSize({ width: 1800, height: 900 });
+  await drag(page, divider, 900);
+  await expect.poll(() => widthOf(overview)).toBe(560);
 });
 
 test("the sessions list is dragged no narrower than 184 px and leaves the views their room", async ({
@@ -169,7 +188,7 @@ test("the sessions list is dragged no narrower than 184 px and leaves the views 
   await expect.poll(() => widthOf(list)).toBe(360);
   expect(await storedValue(page, "agent-board.sessions")).toBe("360");
 
-  await page.setViewportSize({ width: 1280, height: 900 });
+  await page.setViewportSize({ width: 1050, height: 900 });
   await expect.poll(() => widthOf(list)).toBeLessThan(360);
   await expect(page.locator("#divider")).toBeVisible();
   expect(

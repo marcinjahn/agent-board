@@ -518,8 +518,8 @@ test("a count with reports to read among it is shown whole, in a wide font too",
     await expect(head).toBeHidden();
     await expect(page.locator("#place-items .count")).toHaveText("13");
   } else {
-    /* One view takes this window's width, so the header has room to be one line. */
-    await page.setViewportSize({ width: 1024, height: 768 });
+    /* With the Control view closed the Overview is wide, so the header has room to be one line. */
+    await page.locator("#terminal-close").click();
     await expectHeaderWhole();
   }
 });

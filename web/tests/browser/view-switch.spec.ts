@@ -3,68 +3,11 @@ import { rowOf, scrollRowTo, shelves } from "./overview";
 import { rectangleOf } from "./support/geometry";
 import { expect, test } from "./support/test";
 
-/* A mouse's window too narrow for both views side by side, as a phone's always is. */
+/* A mouse's window too narrow for panes, so it shows one place at a time, as a phone does. */
 test.use({
   viewport: async ({ isMobile, viewport }, use) => {
-    await use(isMobile ? viewport : { width: 1024, height: 768 });
+    await use(isMobile ? viewport : { width: 880, height: 700 });
   },
-});
-
-test("a narrow window's header switches between the items and Control, and counts what waits", async ({
-  page,
-  sessions,
-  isMobile,
-}) => {
-  test.skip(isMobile, "a phone has its places at the bottom of the window");
-  const { sid } = await sessions.add({
-    items: {
-      "shelf-labels": {
-        kind: "action",
-        title: "Label the shelves",
-        why: "The new labels are printed.",
-      },
-      "loan-period": { kind: "decision", title: "How long is a loan?" },
-      "shelf-count": {
-        kind: "report",
-        title: "The shelves are counted",
-        body: "Nothing is missing.",
-      },
-    },
-  });
-  await page.goto(`/#${sid}`);
-  await expect(page.locator(".wrap")).toHaveAttribute(
-    "data-arrangement",
-    "narrow",
-  );
-
-  const places = page
-    .locator("#session")
-    .getByRole("group", { name: "Places of the session" });
-  const items = places.getByRole("button", { name: /^Items/ });
-  const control = places.getByRole("button", { name: "Control", exact: true });
-  const lists = rowOf(page, "loan-period");
-  const message = page.locator("#message-box");
-
-  await expect(items).toHaveAttribute("aria-current", "true");
-  await expect(control).not.toHaveAttribute("aria-current", "true");
-  const counted = items.getByLabel("3 in all: 2 need you, 1 to read");
-  await expect(counted).toHaveText("3");
-  await expect(counted).toHaveAttribute("title", "Needs you · 1 to read");
-  await expect(lists).toBeVisible();
-  await expect(message).toBeHidden();
-
-  await control.click();
-  await expect(control).toHaveAttribute("aria-current", "true");
-  await expect(items).not.toHaveAttribute("aria-current", "true");
-  await expect(counted).toHaveText("3");
-  await expect(message).toBeVisible();
-  await expect(lists).toBeHidden();
-
-  await items.click();
-  await expect(items).toHaveAttribute("aria-current", "true");
-  await expect(control).not.toHaveAttribute("aria-current", "true");
-  await expect(lists).toBeVisible();
-  await expect(message).toBeHidden();
 });
 
 test("a desk's switch shows the initiative beside the terminal, and an address opens its place", async ({
@@ -124,12 +67,11 @@ test("the row being read stands where it stood after a visit to the Control view
   const { sid } = await sessions.add({ items: shelves() });
   await page.goto(`/#${sid}`);
   const read = rowOf(page, "shelf-10");
-  /* The other project's window is one whose document scrolls. */
-  await scrollRowTo(page.locator(isMobile ? "#page-pane" : "html"), read, 250);
+  await scrollRowTo(page.locator("#page-pane"), read, 250);
   await read.focus();
   const { top } = await rectangleOf(read);
 
-  /* The header has scrolled away with its switch, so a desk goes by the address. */
+  /* A click on the bar would take the focus itself, so a mouse's window goes by the address. */
   const show = async (place: "items" | "control") => {
     if (isMobile) await openPlace(page, place);
     else

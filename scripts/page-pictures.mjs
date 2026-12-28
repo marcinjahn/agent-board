@@ -554,8 +554,9 @@ const TERMINAL = {
 
 /* `board` is the made-up board a scene is taken on, `hash` the address on it, `ready` what has to
    be on the page before anything else happens, and `steps` what is then done, in order.
-   The page is arranged as `phone`, `narrow` or `desk`. A scene with `arrangements` is taken only in
-   those, and a step with `in` is done only in those; anything else that is missing fails the picture.
+   The page is arranged as `desk` in a window from 900 px wide, else as `phone`. A scene with
+   `arrangements` is taken only in those, and a step with `in` is done only in those, a step with
+   `ifShown` only where what it clicks is shown; anything else that is missing fails the picture.
    The step `show` only waits for what it names.
    `window` pictures the window alone, for a view that is fitted to it. `atEnd` shows the end of
    what scrolls by itself, the column of the desk or the pane of a phone, instead of its beginning.
@@ -567,6 +568,8 @@ const TERMINAL = {
    `stored` is what the browser has stored before the page loads, and `permission` what it says of
    notifications. */
 const TO_THE_LIST = { click: "#sessions-back", in: ["phone"] };
+/* A desk too narrow for three panes starts with the sessions as a rail. */
+const OPEN_THE_SESSIONS = { click: "#sessions-open", ifShown: true };
 
 const SCENES = [
   { name: "waiting", board: "main", hash: "loans", ready: "#session h1" },
@@ -714,7 +717,12 @@ const SCENES = [
     board: "groups",
     hash: "asking",
     ready: "#session h1",
-    steps: [TO_THE_LIST, { click: "#ended-toggle" }, { show: "#tabs" }],
+    steps: [
+      TO_THE_LIST,
+      OPEN_THE_SESSIONS,
+      { click: "#ended-toggle" },
+      { show: "#tabs" },
+    ],
     window: true,
   },
   {
@@ -724,7 +732,7 @@ const SCENES = [
     ready: "#session h1",
     answers: ADDRESS_ANSWERS,
     // A phone has nothing to scan the code with.
-    arrangements: ["desk", "narrow"],
+    arrangements: ["desk"],
     steps: [{ click: "#settings-open" }, { click: ".open-on-phone" }],
     window: true,
   },
@@ -758,7 +766,7 @@ const SCENES = [
     hash: "loans",
     ready: "#session h1",
     // Only a phone keeps the sessions on a page of their own.
-    steps: [TO_THE_LIST, { show: "#tabs" }],
+    steps: [TO_THE_LIST, OPEN_THE_SESSIONS, { show: "#tabs" }],
     window: true,
   },
   {
@@ -783,7 +791,7 @@ const SCENES = [
     hash: "loans",
     ready: "#session h1",
     // A phone has no keyboard to list the keys of.
-    arrangements: ["desk", "narrow"],
+    arrangements: ["desk"],
     steps: [{ press: "?" }, { show: "#shortcuts" }],
     window: true,
   },
@@ -795,6 +803,36 @@ const SCENES = [
     // Only a desk has the terminal beside the Overview.
     arrangements: ["desk"],
     steps: [{ click: "#terminal-close" }],
+  },
+  {
+    name: "sessions-rail",
+    board: "main",
+    hash: "loans",
+    ready: "#session h1",
+    stored: { "agent-board.sessions-pane": "closed" },
+    // Only a desk has panes to close.
+    arrangements: ["desk"],
+  },
+  {
+    name: "both-rails",
+    board: "main",
+    hash: "loans",
+    ready: "#session h1",
+    stored: {
+      "agent-board.sessions-pane": "closed",
+      "agent-board.terminal": "closed",
+    },
+    arrangements: ["desk"],
+  },
+  {
+    name: "no-terminal",
+    board: "main",
+    hash: "loans",
+    ready: "#session h1",
+    added: { sessions: { loans: { controllable: false } } },
+    // A phone leaves the Control view out without a word.
+    arrangements: ["desk"],
+    steps: [{ show: ".no-terminal" }],
   },
   {
     name: "control-end",
@@ -916,6 +954,8 @@ async function takePicture(browser, job) {
     }
     for (const step of steps) {
       if (step.in && !step.in.includes(await arrangement())) continue;
+      if (step.ifShown && !(await tab.locator(step.click).isVisible()))
+        continue;
       if (step.click) {
         await (await find(step.click)).click();
       } else if (step.show) {
@@ -949,19 +989,15 @@ async function takePicture(browser, job) {
     await tab.mouse.move(0, 0);
     // A full-page picture is taken from the document's top, so that what sticks to the window stays
     // in its place. What scrolls by itself is not shown in full, so its end can be asked for: the
-    // column of the desk, the pane of a phone, or the document where only the window is pictured.
-    // Where an element does not scroll, scrolling it does nothing.
-    await tab.evaluate(
-      ({ atEnd, windowAlone }) => {
-        document.activeElement?.blur();
-        const scroll = (scroller, toEnd) =>
-          scroller?.scrollTo(0, toEnd ? scroller.scrollHeight : 0);
-        scroll(document.scrollingElement, atEnd && windowAlone);
-        for (const id of ["main-scroll", "page-pane"])
-          scroll(document.getElementById(id), atEnd);
-      },
-      { atEnd: !!job.scene.atEnd, windowAlone: !!job.scene.window },
-    );
+    // column of the desk or the pane of a phone. Where an element does not scroll, scrolling it does
+    // nothing.
+    await tab.evaluate((atEnd) => {
+      document.activeElement?.blur();
+      for (const id of ["main-scroll", "page-pane"]) {
+        const scroller = document.getElementById(id);
+        scroller?.scrollTo(0, atEnd ? scroller.scrollHeight : 0);
+      }
+    }, !!job.scene.atEnd);
     // Whether the page has been told of the window's size by now is a matter of timing on a phone.
     await tab.evaluate(() => {
       window.visualViewport.dispatchEvent(new Event("resize"));

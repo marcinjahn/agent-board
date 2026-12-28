@@ -27,12 +27,6 @@ async function expectEndInMenuAlone(page: Page) {
   await expect(anyEnd(page)).toHaveCount(0);
 }
 
-const expectArrangement = (page: Page, arrangement: "narrow" | "desk") =>
-  expect(page.locator(".wrap")).toHaveAttribute(
-    "data-arrangement",
-    arrangement,
-  );
-
 test("in each place of a phone's session, End session is in the menu alone", async ({
   page,
   isMobile,
@@ -55,22 +49,6 @@ test("in each place of a phone's session, End session is in the menu alone", asy
   await expectEndInMenuAlone(page);
 });
 
-test("in a narrow window showing Control alone, End session is in the menu alone", async ({
-  page,
-  isMobile,
-  sessions,
-  terminal,
-}) => {
-  test.skip(isMobile, "only a mouse's window is narrow");
-  await page.setViewportSize({ width: 1024, height: 768 });
-  const { sid } = await sessions.add();
-  await page.goto(`/#${sid}/control`);
-  await terminal.connected();
-  await expectArrangement(page, "narrow");
-  await expect(page.locator(".wrap")).toHaveAttribute("data-view", "control");
-  await expectEndInMenuAlone(page);
-});
-
 test("on a desk with the terminal closed, End session is in the menu alone", async ({
   page,
   isMobile,
@@ -80,7 +58,6 @@ test("on a desk with the terminal closed, End session is in the menu alone", asy
   test.skip(isMobile, "only a desk has a terminal to close");
   const { sid } = await sessions.add();
   await openControl(page, terminal, sid);
-  await expectArrangement(page, "desk");
   await page.locator("#terminal-close").click();
   await expect(page.locator("#terminal-open")).toBeVisible();
   await expectEndInMenuAlone(page);

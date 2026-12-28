@@ -32,14 +32,15 @@ test("the view, the folds and the widths that a browser has stored are what the 
         [PLAN, { section: true, completed: true }],
       ]),
       "agent-board.sessions": "300",
-      "agent-board.split": "0.4500",
+      "agent-board.split": "0.3300",
     },
   );
   /* Room for one view only, so the page has to choose one. */
-  await page.setViewportSize({ width: 1024, height: 768 });
+  await page.setViewportSize({ width: 880, height: 768 });
 
-  /* An address that names a session names its view too. */
+  /* There an address without a session is the list, and a row opens at the session's view. */
   await page.goto("/");
+  await page.locator(`[id="tab-${sid}"]`).click();
 
   const wrap = page.locator(".wrap");
   await expect(wrap).toHaveAttribute("data-view", "control");
@@ -54,7 +55,7 @@ test("the view, the folds and the widths that a browser has stored are what the 
     .toBeCloseTo(300, 0);
   await expect(page.locator("#divider")).toHaveAttribute(
     "aria-valuetext",
-    /^Overview 45%/,
+    /^Overview 33%/,
   );
   await openPlace(page, "initiative");
   const section = page.locator('[data-view="initiative"]');

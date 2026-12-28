@@ -89,11 +89,6 @@ const ARRANGEMENTS = [
     closed: true,
   },
   {
-    name: "in a narrow window",
-    viewport: { width: 1024, height: 768 },
-    arrangement: "narrow",
-  },
-  {
     name: "on a phone",
     viewport: { width: 375, height: 667 },
     arrangement: "phone",
@@ -170,7 +165,9 @@ for (const { name, viewport, arrangement, closed = false } of ARRANGEMENTS)
         );
         if (closed) {
           await page.locator("#terminal-close").click();
-          await expect(page.locator(".wrap[data-rail]")).toBeVisible();
+          await expect(
+            page.locator('.wrap[data-rails~="control"]'),
+          ).toBeVisible();
         } else if (arrangement === "desk")
           await expect(page.locator("#control")).toBeVisible();
       });
@@ -319,11 +316,7 @@ for (const { name, viewport, arrangement, closed = false } of ARRANGEMENTS)
       await test.step("a new row above what is read", async () => {
         const read = rowOf(10);
         const scroller = page.locator(
-          arrangement === "desk"
-            ? "#main-scroll"
-            : arrangement === "phone"
-              ? "#page-pane"
-              : "html",
+          arrangement === "desk" ? "#main-scroll" : "#page-pane",
         );
         await scrollRowTo(scroller, read, 300);
         const { top } = await rectangleOf(read);

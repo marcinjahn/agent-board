@@ -1,0 +1,581 @@
+/* The sessions list, the Overview and the Control view side by side from 900 px on, each of the
+   outer two closing to a rail, and one view at a time below that. */
+
+import type { Locator, Page } from "@playwright/test";
+
+import type { Session } from "../../../scripts/lib/throwaway-board.mjs";
+import { BoardReplies, changeSession } from "./board-replies";
+import { openControl, runUntil } from "./control-view";
+import { openPlace, openSessionMenu } from "./navigation";
+import { rowOf, scrollRowTo, shelves, storedValue } from "./overview";
+import { PhoneKeyboard } from "./phone-keyboard";
+import { answerAddresses } from "./settings";
+import { rectangleOf, scrollOf } from "./support/geometry";
+import { expect, test } from "./support/test";
+
+test.skip(({ isMobile }) => isMobile, "a phone shows one view at every size");
+
+const TABLET = { width: 1133, height: 744 };
+const RAIL = 48;
+const SETTLED_MS = 1000;
+
+const LONG_WORD = "catalogue-".repeat(12);
+
+async function keepClosed(page: Page, keys: string[]): Promise<void> {
+  await page.addInitScript((names) => {
+    for (const name of names) localStorage.setItem(name, "closed");
+  }, keys);
+}
+
+async function widthOf(part: Locator): Promise<number> {
+  return (await rectangleOf(part)).width;
+}
+
+/** The buttons and fields whose middle or ends a handle would take the press of. */
+function underAHandle(page: Page): Promise<string[]> {
+  return page.evaluate(() =>
+    [...document.querySelectorAll("button, a, input, textarea, summary")]
+      .filter((control) => {
+        const { left, right, top, height, width } =
+          control.getBoundingClientRect();
+        if (!width || !height || !control.checkVisibility()) return false;
+        return [left + 1, left + width / 2, right - 1].some((x) =>
+          document
+            .elementFromPoint(x, top + height / 2)
+            ?.closest(".divider, .sessions-handle"),
+        );
+      })
+      .map((control) => control.outerHTML.slice(0, 120)),
+  );
+}
+
+/** What of a pane's content reaches out of it on either side. */
+function cutOff(pane: Locator): Promise<string[]> {
+  return pane.evaluate((element) => {
+    const { left, right } = element.getBoundingClientRect();
+    return [
+      ...element.querySelectorAll("button, h1, h2, h3, p, li, [data-item]"),
+    ]
+      .filter((part) => {
+        const shown = part.getBoundingClientRect();
+        return (
+          shown.width > 0 &&
+          (shown.left < left - 0.5 || shown.right > right + 0.5)
+        );
+      })
+      .map((part) => part.outerHTML.slice(0, 120));
+  });
+}
+
+async function dragByTouch(
+  page: Page,
+  from: { x: number; y: number },
+  distance: number,
+): Promise<void> {
+  const devtools = await page.context().newCDPSession(page);
+  const touch = (type: "touchStart" | "touchMove", x: number) =>
+    devtools.send("Input.dispatchTouchEvent", {
+      type,
+      touchPoints: [{ x, y: from.y }],
+    });
+  await touch("touchStart", from.x);
+  await touch("touchMove", from.x + distance / 2);
+  await touch("touchMove", from.x + distance);
+  await devtools.send("Input.dispatchTouchEvent", {
+    type: "touchEnd",
+    touchPoints: [],
+  });
+  await devtools.detach();
+}
+
+test.describe("on a tablet", () => {
+  test.use({ viewport: TABLET, hasTouch: true });
+
+  test("three panes fill the window, and a finger beside the divider drags it", async ({
+    page,
+    sessions,
+    terminal,
+  }) => {
+    const { sid } = await sessions.add({ items: shelves(4) });
+    await page.goto(`/#${sid}`);
+    await terminal.connected();
+    const overview = page.locator("#main-scroll");
+
+    const parts = [
+      "#sessions",
+      "#sessions-handle",
+      "#main-scroll",
+      "#divider",
+      "#control",
+    ];
+    let edge = 0;
+    for (const part of parts) {
+      const shown = await rectangleOf(page.locator(part));
+      expect(shown.left, `where ${part} begins`).toBeCloseTo(edge, 0);
+      expect(shown.bottom, `where ${part} ends`).toBeCloseTo(TABLET.height, 0);
+      edge = shown.right;
+    }
+    expect(edge).toBeCloseTo(TABLET.width, 0);
+    expect(await widthOf(page.locator("#sessions"))).toBe(236);
+    expect(await widthOf(overview)).toBe(380);
+    await expect(page.locator("#places-bar")).toHaveCount(0);
+    await expect(page.locator("#list-foot")).toHaveCount(0);
+
+    await expect
+      .poll(() => terminal.frames("fit").at(-1)?.cols, {
+        message: "the columns the session is asked to take",
+      })
+      .toBe(80);
+    const control = await rectangleOf(page.locator("#control"));
+    const screen = await rectangleOf(
+      page.locator("#terminal-frame .xterm-screen"),
+    );
+    expect(screen.left).toBeGreaterThanOrEqual(control.left);
+    expect(screen.right).toBeLessThanOrEqual(control.right);
+    expect(await underAHandle(page)).toEqual([]);
+
+    const divider = await rectangleOf(page.locator("#divider"));
+    await dragByTouch(page, { x: divider.right + 10, y: 400 }, 60);
+    await expect.poll(() => widthOf(overview)).toBeCloseTo(440, 0);
+    await page.reload();
+    await expect(page.locator("#divider")).toBeVisible();
+    await expect.poll(() => widthOf(overview)).toBeCloseTo(440, 0);
+  });
+
+  test("an open keyboard lowers the panes, and what is typed in stays in sight", async ({
+    page,
+    sessions,
+    terminal,
+  }) => {
+    const keyboard = await PhoneKeyboard.of(page);
+    const questions = Object.fromEntries(
+      Array.from({ length: 8 }, (_, index) => [
+        `question-${index + 1}`,
+        {
+          kind: "decision",
+          title: `Where does shelf ${index + 1} go?`,
+          order: index + 1,
+        },
+      ]),
+    );
+    const { sid } = await sessions.add({
+      items: { ...questions, ...shelves() },
+    });
+    await openControl(page, terminal, sid);
+    const overview = page.locator("#main-scroll");
+    const message = page.locator("#message-text");
+    const keyRow = page.locator("#key-row");
+    const size = () => {
+      const { cols, rows } = terminal.frames("fit").at(-1)!;
+      return { cols: Number(cols), rows: Number(rows) };
+    };
+    const columns = async () =>
+      Promise.all(
+        ["#sessions", "#main-scroll", "#control"].map(async (part) => {
+          const { left, width } = await rectangleOf(page.locator(part));
+          return { part, left, width };
+        }),
+      );
+    const fitted = async (count: number) => {
+      await runUntil(
+        page,
+        `the terminal has asked for ${count} sizes`,
+        () => terminal.frames("fit").length >= count,
+      );
+      await page.clock.runFor(SETTLED_MS);
+      expect(terminal.frames("fit")).toHaveLength(count);
+    };
+    await page.clock.runFor(SETTLED_MS);
+    const whole = size();
+    const widths = await columns();
+
+    const answer = rowOf(page, "question-3").getByRole("textbox", {
+      name: "Your answer",
+    });
+    await answer.tap();
+    await keyboard.leaves({ height: 480, top: 0 });
+    await fitted(2);
+    expect(await columns()).toEqual(widths);
+    expect(size().cols).toBe(whole.cols);
+    expect(size().rows).toBeLessThan(whole.rows);
+    const field = await rectangleOf(answer);
+    const pane = await rectangleOf(overview);
+    expect(field.top).toBeGreaterThanOrEqual(pane.top);
+    expect(field.bottom).toBeLessThanOrEqual(Math.min(pane.bottom, 480));
+    await expect(keyRow).toBeHidden();
+
+    await keyboard.closes();
+    await answer.blur();
+    await fitted(3);
+    expect(size()).toEqual(whole);
+
+    const row = rowOf(page, "shelf-10");
+    await scrollRowTo(overview, row, 200);
+    const { top } = await rectangleOf(row);
+    const moved = async () => Math.abs((await rectangleOf(row)).top - top);
+    await message.tap();
+    await keyboard.leaves({ height: 480, top: 0 });
+    await fitted(4);
+    await expect(keyRow).toBeVisible();
+    expect(await moved()).toBeLessThanOrEqual(1);
+
+    await keyboard.closes();
+    await message.blur();
+    await fitted(5);
+    expect(size()).toEqual(whole);
+    expect(await moved()).toBeLessThanOrEqual(1);
+
+    await message.tap();
+    await keyboard.leaves({ height: 200, top: 0 });
+    await page.clock.runFor(SETTLED_MS);
+    for (const bar of [".start-bar", ".head", ".control-bar"])
+      await expect(page.locator(bar)).toBeHidden();
+    const typed = await rectangleOf(message);
+    expect(typed.top).toBeGreaterThanOrEqual(0);
+    expect(typed.bottom).toBeLessThanOrEqual(200);
+  });
+
+  test("turning the tablet shows the place chosen beside the terminal, and turning back the three panes", async ({
+    page,
+    sessions,
+    terminal,
+  }) => {
+    const { sid } = await sessions.add({
+      initiative: {
+        name: "catalogue-migration",
+        phases: [{ title: "Export the records", status: "in_progress" }],
+      },
+    });
+    await page.goto(`/#${sid}`);
+    await terminal.connected();
+    const initiative = page.locator("#main-initiative");
+    const panes = () =>
+      Promise.all(
+        ["#sessions", "#main-scroll", "#control"].map((part) =>
+          rectangleOf(page.locator(part)),
+        ),
+      );
+    await openPlace(page, "initiative");
+    const before = await panes();
+
+    await page.setViewportSize({
+      width: TABLET.height,
+      height: TABLET.width,
+    });
+
+    await expect(page.locator(".wrap")).toHaveAttribute(
+      "data-arrangement",
+      "phone",
+    );
+    await expect(initiative).toBeVisible();
+    await expect(page.locator("#message-box")).toBeHidden();
+
+    await page.setViewportSize(TABLET);
+
+    await expect(initiative).toBeVisible();
+    await expect(page.locator("#message-box")).toBeVisible();
+    await expect.poll(panes).toEqual(before);
+  });
+});
+
+test("the sessions and Control close to rails by button and by key, and stay closed", async ({
+  page,
+  sessions,
+  terminal,
+}) => {
+  const { sid } = await sessions.add({ items: shelves(4) });
+  await page.setViewportSize(TABLET);
+  await page.goto(`/#${sid}`);
+  await terminal.connected();
+  const entries = await page.evaluate(() => history.length);
+  const overview = page.locator("#main-scroll");
+  const rails = {
+    sessions: page.locator("#sessions-rail"),
+    control: page.locator("#terminal-rail"),
+  };
+  const press = async (button: string) => {
+    await page.locator(button).click();
+    expect(
+      await page.evaluate(() => document.activeElement !== document.body),
+      `a focus after ${button}`,
+    ).toBe(true);
+  };
+  const expectRails = async (sessionsRail: boolean, controlRail: boolean) => {
+    await expect(rails.sessions).toBeVisible({ visible: sessionsRail });
+    await expect(page.locator("#tabs")).toHaveCount(sessionsRail ? 0 : 1);
+    await expect(rails.control).toBeVisible({ visible: controlRail });
+    await expect(page.locator("#control")).toBeVisible({
+      visible: !controlRail,
+    });
+  };
+
+  await press("#sessions-close");
+  await expectRails(true, false);
+  expect(await widthOf(page.locator("#sessions"))).toBe(RAIL);
+  await press("#sessions-open");
+  await expectRails(false, false);
+
+  const beside = await widthOf(overview);
+  await press("#terminal-close");
+  await expectRails(false, true);
+  expect(await widthOf(rails.control)).toBe(RAIL);
+  expect(await widthOf(overview)).toBeGreaterThan(beside);
+  const content = await rectangleOf(page.locator("#app"));
+  const pane = await rectangleOf(overview);
+  const { visibleWidth } = await scrollOf(overview);
+  expect(content.width).toBeLessThanOrEqual(760);
+  expect(content.left - pane.left).toBeCloseTo(
+    pane.left + visibleWidth - content.right,
+    0,
+  );
+  await press("#terminal-open");
+  await expectRails(false, false);
+
+  /* The keys do nothing while the focus is in the Control view, where the button just pressed
+     left it. */
+  await page.locator("#sessions-close").focus();
+  await page.keyboard.press("[");
+  await expectRails(true, false);
+  await expect(page.locator("#sessions-open")).toBeFocused();
+  await page.keyboard.press("]");
+  await expectRails(true, true);
+  await page.reload();
+  await expectRails(true, true);
+  expect(await widthOf(overview)).toBe(TABLET.width - 2 * RAIL);
+  await page.keyboard.press("[");
+  await page.keyboard.press("]");
+  await expectRails(false, false);
+  expect(await page.evaluate(() => history.length)).toBe(entries);
+
+  await page.locator("#message-text").pressSequentially("[]");
+  await expect(page.locator("#message-text")).toHaveValue("[]");
+  await expectRails(false, false);
+  await page.locator("#terminal-frame").click();
+  await page.keyboard.type("[]");
+  await expect.poll(() => terminal.typed()).toContain("[]");
+  await expectRails(false, false);
+});
+
+for (const [name, closed] of [
+  ["Control", ["agent-board.terminal"]],
+  ["the sessions", ["agent-board.sessions-pane"]],
+  [
+    "the sessions and Control",
+    ["agent-board.terminal", "agent-board.sessions-pane"],
+  ],
+] as const) {
+  test(`with ${name} closed, the session can be ended from its menu`, async ({
+    page,
+    sessions,
+  }) => {
+    const { sid } = await sessions.add();
+    await page.setViewportSize(TABLET);
+    await keepClosed(page, [...closed]);
+    await page.goto(`/#${sid}`);
+    await openSessionMenu(page);
+    const end = page.locator("#end-session");
+    await expect(end).toBeInViewport({ ratio: 1 });
+
+    await end.click();
+
+    await expect(page.locator("#end-confirm")).toBeInViewport({ ratio: 1 });
+    await page.locator("#end-cancel").click();
+  });
+}
+
+test("with the sessions closed, the board's warnings are one line over the Overview", async ({
+  page,
+  sessions,
+}) => {
+  const { sid } = await sessions.add();
+  await answerAddresses(page, { wildcardConfigured: true });
+  await page.setViewportSize(TABLET);
+  await keepClosed(page, ["agent-board.sessions-pane"]);
+  await page.goto(`/#${sid}`);
+  const folded = page.locator("#main-scroll #board-warnings.folded");
+  const line = folded.locator(".warnings-line");
+  await expect(line).toBeInViewport({ ratio: 1 });
+
+  await line.click();
+
+  await expect(line).toHaveAttribute("aria-expanded", "true");
+  await expect(folded).toContainText("The board listens on every network");
+
+  await page.locator("#sessions-open").click();
+
+  await expect(page.locator("#sessions #board-warnings")).toContainText(
+    "The board listens on every network",
+  );
+  await expect(page.locator("#board-warnings.folded")).toHaveCount(0);
+});
+
+test.describe("at 900 px", () => {
+  test.use({ viewport: { width: 900, height: 700 }, hasTouch: true });
+
+  test("one of the outer panes is a rail at a time, and nothing in the Overview is cut", async ({
+    page,
+    sessions,
+  }) => {
+    const { sid } = await sessions.add({
+      items: {
+        "shelf-labels": {
+          kind: "action",
+          title: `Label the shelves of ${LONG_WORD}`,
+          why: `The labels are listed in ${LONG_WORD}.`,
+        },
+        "loan-period": {
+          kind: "decision",
+          title: "How long is a loan of a book that another library owns?",
+          options: [
+            { label: "Three weeks, as for the books of this library" },
+            { label: "Whatever the owning library allows" },
+          ],
+        },
+      },
+      initiative: {
+        name: LONG_WORD,
+        phases: [
+          {
+            title: `Export the records of ${LONG_WORD}`,
+            status: "in_progress",
+            description: `The files are named ${LONG_WORD}.`,
+          },
+        ],
+      },
+    });
+    const sessionsRail = page.locator("#sessions-rail");
+    const controlRail = page.locator("#terminal-rail");
+    const overview = page.locator("#main-scroll");
+    await page.goto(`/#${sid}`);
+    await expect(sessionsRail).toBeVisible();
+    await expect(controlRail).toBeHidden();
+
+    await page.locator("#sessions-open").click();
+    await expect(controlRail).toBeVisible();
+    await expect(sessionsRail).toBeHidden();
+
+    await page.locator("#terminal-open").click();
+    await expect(sessionsRail).toBeVisible();
+    await expect(controlRail).toBeHidden();
+
+    expect(await widthOf(overview)).toBe(380);
+    for (const place of ["items", "initiative"] as const) {
+      await openPlace(page, place);
+      const { width, visibleWidth } = await scrollOf(overview);
+      expect(width, `the width of ${place}`).toBeLessThanOrEqual(visibleWidth);
+      expect(await cutOff(overview), `cut off in ${place}`).toEqual([]);
+    }
+  });
+});
+
+for (const hasTouch of [false, true]) {
+  test.describe(`below 900 px, ${hasTouch ? "by touch" : "with a mouse"}`, () => {
+    test.use({ viewport: { width: 880, height: 700 }, hasTouch });
+
+    test("one view shows at a time, its places at the bottom count what waits", async ({
+      page,
+      sessions,
+    }) => {
+      const { sid } = await sessions.add({
+        items: {
+          "shelf-labels": {
+            kind: "action",
+            title: "Label the shelves",
+            why: "The new labels are printed.",
+          },
+          "loan-period": { kind: "decision", title: "How long is a loan?" },
+          "shelf-count": {
+            kind: "report",
+            title: "The shelves are counted",
+            body: "Nothing is missing.",
+          },
+        },
+      });
+      await page.goto(`/#${sid}`);
+      await expect(page.locator(".wrap")).toHaveAttribute(
+        "data-arrangement",
+        "phone",
+      );
+      expect((await rectangleOf(page.locator("#places-bar"))).bottom).toBe(700);
+      const counted = page.getByLabel("3 in all: 2 need you, 1 to read");
+      const items = page.locator("#main-items");
+      const message = page.locator("#message-box");
+      await expect(counted).toHaveText("3");
+      await expect(counted).toHaveAttribute("title", "Needs you · 1 to read");
+      await expect(items).toBeVisible();
+      await expect(message).toBeHidden();
+
+      await openPlace(page, "control");
+      await expect(counted).toHaveText("3");
+      await expect(message).toBeVisible();
+      await expect(items).toBeHidden();
+
+      await openPlace(page, "items");
+      await expect(items).toBeVisible();
+      await expect(message).toBeHidden();
+    });
+  });
+}
+
+test("a session without a terminal has the whole width for its Overview, which says why", async ({
+  page,
+  sessions,
+}) => {
+  const replies = await BoardReplies.of(page);
+  const { sid } = await sessions.add();
+  replies.change((reply) => changeSession(reply, sid, { controllable: false }));
+  await page.setViewportSize(TABLET);
+  await page.goto(`/#${sid}`);
+
+  const why = page.locator("#session .no-terminal");
+  await expect(why).toContainText("has not reported its terminal");
+  await expect(why).toBeInViewport({ ratio: 1 });
+  const title = await rectangleOf(page.locator("#session h1"));
+  expect((await rectangleOf(why)).top).toBeGreaterThanOrEqual(title.bottom);
+  for (const part of ["#control", "#terminal-rail", "#divider"])
+    await expect(page.locator(part)).toBeHidden();
+  expect((await rectangleOf(page.locator("#main-scroll"))).right).toBe(
+    TABLET.width,
+  );
+});
+
+test("a starting session stands beside its terminal, and can be ended from its header", async ({
+  page,
+  terminal,
+}) => {
+  const name = "opening-hours-1";
+  const directory = "/home/reader/opening-hours";
+  await page.route(/\/api\/board(\?|$)/, async (route) => {
+    const response = await route.fetch();
+    const board = await response.json();
+    board.starting = [{ name, directory }];
+    await route.fulfill({ response, json: board });
+  });
+  await page.route(`**/api/start/${name}`, (route) =>
+    route.fulfill({ json: { sid: null, running: true, directory } }),
+  );
+  const asked: string[] = [];
+  await page.route(`**/api/start/${name}/ending`, (route) => {
+    asked.push(route.request().method());
+    return route.fulfill({ json: {} });
+  });
+  await page.setViewportSize(TABLET);
+  await page.goto(`/#starting:${name}`);
+  await terminal.connected();
+
+  const header = page.locator("#session");
+  const sentence = page.getByText("This session is starting.");
+  await expect(header.locator("#control-menu")).toBeVisible();
+  await expect(sentence).toBeInViewport({ ratio: 1 });
+  const head = await rectangleOf(header);
+  expect((await rectangleOf(sentence)).top).toBeGreaterThanOrEqual(head.bottom);
+  expect(head.right).toBeLessThanOrEqual(
+    (await rectangleOf(page.locator("#control"))).left,
+  );
+
+  await openSessionMenu(page);
+  await page.locator("#end-session").click();
+  await page.locator("#end-confirm").click();
+
+  await expect.poll(() => asked).toEqual(["POST"]);
+});

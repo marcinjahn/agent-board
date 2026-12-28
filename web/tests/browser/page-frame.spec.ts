@@ -1,4 +1,4 @@
-import type { Page } from "@playwright/test";
+import type { Locator, Page } from "@playwright/test";
 
 import { openControl, runUntil } from "./control-view";
 import {
@@ -28,14 +28,14 @@ const nextFrame = (page: Page) =>
       ),
   );
 
-/** Waits until the document has stood still for two frames. */
-async function scrollSettled(page: Page): Promise<void> {
+/** Waits until the box has stood still for two frames. */
+async function scrollSettled(box: Locator): Promise<void> {
   await expect
     .poll(async () => {
-      const { top } = await documentOf(page);
-      await nextFrame(page);
-      return (await documentOf(page)).top - top;
-    }, "the document stands still")
+      const { top } = await scrollOf(box);
+      await nextFrame(box.page());
+      return (await scrollOf(box)).top - top;
+    }, "the box stands still")
     .toBe(0);
 }
 
@@ -117,48 +117,45 @@ test("on a phone the content scrolls under the bar, and the document has nothing
   ).toBeGreaterThanOrEqual(-1);
 });
 
-test("in a narrow window the document scrolls, and the open settings hold it", async ({
+test("at the desk the Overview pane scrolls and not the document, and the open settings hold it", async ({
   page,
   sessions,
   isMobile,
 }) => {
-  test.skip(isMobile, "a phone's document never scrolls");
+  test.skip(isMobile, "a phone has no panes");
   await page.setViewportSize({ width: 1000, height: 700 });
   const { sid } = await sessions.add({ items: shelves() });
   await page.goto(`/#${sid}`);
-  await expect(page.locator(".wrap")).toHaveAttribute(
-    "data-arrangement",
-    "narrow",
-  );
   await expect(rowOf(page, "shelf-01")).toBeVisible();
+  /* With the Control view closed the Overview reaches past where the settings open. */
+  await page.locator("#terminal-close").click();
   const whole = await documentOf(page);
-  expect(whole.height).toBeGreaterThan(whole.visibleHeight);
-  /* Over the Overview, beside where the settings open: the sessions column keeps a wheel. */
-  const overOverview = { x: 950, y: 350 };
+  expect(whole.height).toBeLessThanOrEqual(whole.visibleHeight);
+  const pane = page.locator("#main-scroll");
+  const paneTop = async () => (await scrollOf(pane)).top;
+  const { right } = await rectangleOf(pane);
+  const overOverview = { x: right - 40, y: 350 };
   await page.mouse.move(overOverview.x, overOverview.y);
   await page.mouse.wheel(0, 100);
-  await expect
-    .poll(async () => (await documentOf(page)).top, "without the settings")
-    .toBeGreaterThan(0);
-  await scrollSettled(page);
+  await expect.poll(paneTop, "without the settings").toBeGreaterThan(0);
+  await scrollSettled(pane);
   await openSettings(page, isMobile);
   await expect(settingsSheet(page)).toBeVisible();
-  const { top } = await documentOf(page);
+  const top = await paneTop();
 
   await page.mouse.move(overOverview.x, overOverview.y);
   await page.mouse.wheel(0, 300);
   await nextFrame(page);
 
-  expect((await documentOf(page)).top, "while the settings are open").toBe(top);
+  expect(await paneTop(), "while the settings are open").toBe(top);
 
   await page.keyboard.press("Escape");
   await expect(settingsSheet(page)).toBeHidden();
   await expect(settingsButton(page)).toBeFocused();
   await page.mouse.wheel(0, 300);
 
-  await expect
-    .poll(async () => (await documentOf(page)).top, "once they are closed")
-    .toBeGreaterThan(top);
+  await expect.poll(paneTop, "once they are closed").toBeGreaterThan(top);
+  expect((await documentOf(page)).top, "the document's scroll").toBe(0);
 });
 
 test("in a window as narrow as a phone the scroll keys and the wheel over the bar scroll the pane, but not under the menu", async ({
