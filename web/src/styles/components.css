@@ -172,6 +172,12 @@
     margin-inline-start: auto;
   }
 
+  /* Its drawing alone, so as wide as it is high. */
+  .start-bar-buttons > #settings-open {
+    width: var(--control-small);
+    padding: 0;
+  }
+
   /* Every drawing is one of these; what holds it may size it. */
   .icon {
     display: block;

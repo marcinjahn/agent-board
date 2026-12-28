@@ -2,6 +2,7 @@ import type { Page } from "@playwright/test";
 
 import { itemRows, rowOf, shelves, storedValue } from "./decisions-view";
 import { openSettings, settingsSheet } from "./settings";
+import { standInPermission } from "./support/notification-permission";
 import { expect, test } from "./support/test";
 
 /* Base64url, as the host names its key. */
@@ -124,20 +125,6 @@ async function standInFailingPushService(page: Page): Promise<void> {
       return subscribe.call(this, options);
     };
   }, BROWSER_FAILS_KEY);
-}
-
-/** A browser that has not been asked about notifications yet and allows them when it is. */
-async function standInPermission(page: Page): Promise<void> {
-  await page.addInitScript(() => {
-    const KEY = "test.notifications-allowed";
-    Object.defineProperty(Notification, "permission", {
-      get: () => (sessionStorage.getItem(KEY) ? "granted" : "default"),
-    });
-    Notification.requestPermission = async () => {
-      sessionStorage.setItem(KEY, "asked");
-      return "granted";
-    };
-  });
 }
 
 const control = (page: Page) => page.locator("#notify");

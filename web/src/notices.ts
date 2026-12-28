@@ -125,7 +125,10 @@ export function landTap(notice: TappedNotice): void {
     },
   });
   if (!landing) {
-    if (!tap.byAddress) setNote(SESSION_GONE);
+    if (!tap.byAddress) {
+      closeSettings();
+      setNote(SESSION_GONE);
+    }
     return;
   }
   const { sid, view, jump } = landing;

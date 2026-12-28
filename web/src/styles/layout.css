@@ -67,18 +67,22 @@
 
   /* The head of the list at its side, the list, which takes what is left and scrolls, and the
      warnings. */
+  /* In a column too narrow for one line the buttons go under the heading, and the padding keeps the
+     two lines off the head's edges. */
   .wrap:not([data-arrangement="phone"]) .start-bar {
     display: flex;
     flex-wrap: wrap;
+    box-sizing: border-box;
     align-items: center;
     justify-content: space-between;
-    gap: var(--space-2);
+    gap: var(--space-2) var(--space-1);
     min-height: var(--bar);
-    padding: 0 var(--space-2) 0 var(--space-4);
+    padding: var(--space-2) var(--space-2) var(--space-2) var(--space-4);
   }
 
   .start-bar-buttons {
     display: flex;
+    flex-wrap: wrap;
     align-items: center;
     gap: var(--space-1);
   }

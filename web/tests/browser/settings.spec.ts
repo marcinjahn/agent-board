@@ -9,7 +9,9 @@ import {
 } from "./decisions-view";
 import { openSettings, settingsButton, settingsSheet } from "./settings";
 import { rectangleOf, scrollOf } from "./support/geometry";
+import { standInPermission } from "./support/notification-permission";
 import { expect, test } from "./support/test";
+import { useWideFont } from "./support/wide-font";
 
 /* Made up, from a range that is kept for documentation. */
 const ADDRESS = {
@@ -37,14 +39,65 @@ async function answerAddresses(
   );
 }
 
+/** The head of the sessions column is one line where its parts fit, and otherwise two lines with
+ * room around each. How wide the parts are depends on the machine's fonts. */
+async function expectHeadTidy(page: Page): Promise<"one line" | "wrapped"> {
+  const measured = await page.locator("#start-bar").evaluate((head) => {
+    const style = getComputedStyle(head);
+    const title = head.querySelector("h2")!;
+    const group = title.nextElementSibling!;
+    const buttons = [...group.children].map((button) =>
+      button.getBoundingClientRect(),
+    );
+    /* Each part's own width, so that a wrapped head cannot look as if it fits. */
+    const need =
+      title.getBoundingClientRect().width +
+      parseFloat(style.columnGap) +
+      buttons.reduce((sum, button) => sum + button.width, 0) +
+      parseFloat(getComputedStyle(group).columnGap) * (buttons.length - 1);
+    const outer = head.getBoundingClientRect();
+    const heading = title.getBoundingClientRect();
+    const lower = group.getBoundingClientRect();
+    return {
+      need,
+      room:
+        head.clientWidth -
+        parseFloat(style.paddingLeft) -
+        parseFloat(style.paddingRight),
+      height: outer.height,
+      offCentre: Math.abs(
+        heading.top + heading.bottom - lower.top - lower.bottom,
+      ),
+      above: heading.top - outer.top,
+      between: lower.top - heading.bottom,
+      below: outer.bottom - lower.bottom,
+      beyond: lower.right - (outer.right - parseFloat(style.paddingRight)),
+      sizes: buttons.map(({ width, height }) => ({ width, height })),
+    };
+  });
+  const { need, room, sizes } = measured;
+  const message = `the head needs ${need} px and has room for ${room} px`;
+  const [start, settings] = sizes;
+  expect(settings.height, "the buttons' height").toBe(start.height);
+  expect(settings.width, "the settings button's width").toBe(settings.height);
+  expect(measured.beyond, message).toBeLessThanOrEqual(0.5);
+  if (need <= room) {
+    expect(measured.height, message).toBe(48);
+    expect(measured.offCentre, message).toBeLessThanOrEqual(1);
+    return "one line";
+  }
+  for (const side of ["above", "between", "below"] as const)
+    expect(measured[side], `${side}: ${message}`).toBeGreaterThanOrEqual(7.5);
+  return "wrapped";
+}
+
 test("at the desk the settings open over the page, which takes no key meanwhile", async ({
   page,
-  context,
   sessions,
   isMobile,
 }) => {
   test.skip(isMobile, "a phone has no sessions column");
-  await context.grantPermissions(["notifications"]);
+  await standInPermission(page);
   await page.route(/\/api\/push$/, (route) =>
     route.fulfill({
       json: {
@@ -128,6 +181,22 @@ test("at the desk the settings open over the page, which takes no key meanwhile"
   const { width, height } = await rectangleOf(sheet);
   expect(width).toBeLessThanOrEqual(480);
   expect(height).toBeLessThanOrEqual(0.85 * 900);
+
+  await page.keyboard.press("Escape");
+  await page.setViewportSize({ width: 1400, height: 900 });
+  const handle = page.locator("#sessions-handle");
+  for (const font of ["the page's own font", "a wide font"]) {
+    if (font === "a wide font") await useWideFont(page);
+    await test.step(`the column's head, at its first width, in ${font}`, () =>
+      expectHeadTidy(page),
+    );
+    await handle.press("Home");
+    await expect.poll(async () => (await rectangleOf(column)).width).toBe(184);
+    await test.step(`the column's head, at its narrowest, in ${font}`, async () => {
+      expect(await expectHeadTidy(page), "lines of the head").toBe("wrapped");
+    });
+    await handle.press("Enter");
+  }
 });
 
 test("on a phone the settings fill the screen, and one Escape closes one thing", async ({

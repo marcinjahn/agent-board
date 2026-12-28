@@ -155,7 +155,7 @@ test("a browser that refuses the notification breaks nothing", async () => {
   await vi.advanceTimersByTimeAsync(SETTLED_MS);
 });
 
-test("a session that has left the board is said to be gone", async () => {
+test("a session that has left the board is said to be gone, with the settings closed", async () => {
   const { log, read, Notices, BoardStore } = await loaded();
   read();
   BoardStore.moved.value = { old: "a" };
@@ -164,6 +164,7 @@ test("a session that has left the board is said to be gone", async () => {
   assert.deepStrictEqual(log, [
     "settings closed",
     "open a control",
+    "settings closed",
     Notices.SESSION_GONE,
   ]);
 });
