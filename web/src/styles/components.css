@@ -239,6 +239,123 @@
     font-size: var(--text-micro);
   }
 
+  /* The line of a row that is not pressed is a remark, read whole. */
+  .grouped-row.plain .grouped-line-words {
+    white-space: normal;
+  }
+
+  .grouped-note {
+    margin: 0;
+    padding: 6px 28px 0;
+    color: var(--ink-2);
+    font-size: var(--text-note);
+    overflow-wrap: break-word;
+  }
+
+  label.grouped-row {
+    cursor: pointer;
+  }
+
+  .switch {
+    flex: none;
+    width: var(--switch-width);
+    height: var(--switch-height);
+    margin: 0;
+    accent-color: var(--accent);
+    cursor: pointer;
+  }
+
+  .switch:focus-visible {
+    outline-offset: 2px;
+  }
+
+  .switch.drawn {
+    position: relative;
+    appearance: none;
+    border-radius: var(--r-pill);
+    background: var(--fill);
+    box-shadow: inset 0 0 0 1px var(--edge);
+  }
+
+  .switch.drawn::before {
+    content: "";
+    position: absolute;
+    top: 2px;
+    left: 2px;
+    width: calc(var(--switch-height) - 4px);
+    height: calc(var(--switch-height) - 4px);
+    border-radius: max(0px, calc(var(--r-pill) - 2px));
+    background: var(--ink-3);
+  }
+
+  .switch.drawn:checked {
+    background: var(--accent);
+    box-shadow: none;
+  }
+
+  .switch.drawn:checked::before {
+    background: var(--accent-ink);
+    transform: translateX(calc(var(--switch-width) - var(--switch-height)));
+  }
+
+  .choice {
+    min-width: 0;
+    margin: 0;
+    padding: 10px var(--space-3) 12px 14px;
+    border: 0;
+  }
+
+  /* Floated, a legend is laid out as any other box of its fieldset. */
+  .choice > legend {
+    float: left;
+    width: 100%;
+    margin-bottom: 6px;
+    padding: 0;
+    font-size: var(--text-setting);
+  }
+
+  .choice-track {
+    clear: both;
+    display: flex;
+    padding: 2px;
+    border-radius: var(--r-s);
+    background: var(--fill);
+  }
+
+  .choice-track > label {
+    position: relative;
+    flex: 1 1 0;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 0;
+    min-height: var(--choice);
+    border-radius: max(0px, calc(var(--r-s) - 2px));
+    color: var(--ink-2);
+    font-size: var(--text-line);
+    font-weight: 600;
+    cursor: pointer;
+  }
+
+  /* The radio covers its part unseen, so the part shows what the radio is. */
+  .choice-track input {
+    position: absolute;
+    inset: 0;
+    margin: 0;
+    opacity: 0;
+    cursor: pointer;
+  }
+
+  .choice-track > label:has(input:checked) {
+    background: var(--bg-track-selected);
+    color: var(--ink);
+  }
+
+  .choice-track > label:has(input:focus-visible) {
+    outline: 2px solid var(--focus);
+    outline-offset: -2px;
+  }
+
   .tab-list {
     padding-bottom: var(--space-3);
   }
@@ -2130,18 +2247,14 @@
     content: "\200b";
   }
 
-  .settings-group {
-    gap: var(--space-2);
+  /* The groups are surfaces, so they lie on the ground of the page and keep their own distances. */
+  #settings {
+    background: var(--page);
   }
 
-  .settings-group + .settings-group {
-    margin-top: var(--space-3);
-  }
-
-  .reach {
-    margin: 0;
-    font-size: var(--text-small);
-    color: var(--ink-2);
+  #settings .pane-body {
+    gap: 0;
+    padding: 0 0 var(--space-4);
   }
 
   .board-warnings {
@@ -2174,7 +2287,7 @@
       flex-wrap: wrap;
       align-items: flex-start;
       gap: var(--space-3);
-      margin-top: var(--space-2);
+      margin: var(--space-2) var(--space-3) 0;
       padding: var(--space-3);
       border-radius: var(--r);
       background: var(--bg);
@@ -2523,30 +2636,6 @@
     background: var(--well);
     box-shadow: inset 0 0 0 1px var(--line-strong);
     border-radius: var(--r-s);
-  }
-
-  .notify {
-    display: flex;
-    flex-direction: column;
-    gap: var(--space-2);
-    font-size: var(--text-small);
-    color: var(--ink-2);
-    overflow-wrap: break-word;
-  }
-
-  .notify > div {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: var(--space-3);
-  }
-
-  .notify > p {
-    margin: 0;
-  }
-
-  .notify[hidden] {
-    display: none;
   }
 
   /* It belongs to the section above it, so it ends with the room that an open section ends with. */
@@ -3075,7 +3164,6 @@
 
   /* No keyboard to hint at on touch screens */
   @media (hover: none) {
-    .key-hints,
     .search kbd {
       display: none;
     }
@@ -3117,7 +3205,7 @@
       min-width: 44px;
       justify-content: flex-end;
     }
-    .reach a,
+    .grouped-title a,
     .ref a,
     .runs a,
     .body > a,

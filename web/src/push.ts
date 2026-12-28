@@ -75,23 +75,26 @@ function noSwitchOn(): boolean {
 /* Only switching on asks the browser; switching off leaves its permission alone. A press while the
    work of another runs does nothing, so that the two never change the subscription at once. */
 export function switchNotifications(name: keyof Switches, on: boolean): void {
-  if (NotificationStore.notifyAsking.value) return;
+  if (NotificationStore.pendingSwitch.value) return;
   NotificationStore.pushFailure.value = null;
+  const before = NotificationStore.storedSwitches()[name];
+  const carryOut = (work: () => Promise<unknown>) =>
+    carryOutTap(name, on, before, work);
   if (!on) {
     NotificationStore.storeSwitch(name, false);
     if (noSwitchOn()) Remembered.storeValue(Remembered.NOTIFIED_KEY, null);
     if (Remembered.storedValue(Remembered.PUSH_DEVICE_KEY) === null)
       NotificationStore.readSwitchFacts();
-    else carryOutTap(switchPushOff);
+    else carryOut(switchPushOff);
     return;
   }
   if (Notification.permission === "granted") {
     NotificationStore.storeSwitch(name, true);
-    if (pushPossible()) carryOutTap(subscribeByTap);
+    if (pushPossible()) carryOut(subscribeByTap);
     else NotificationStore.readSwitchFacts();
     return;
   }
-  carryOutTap(() =>
+  carryOut(() =>
     Promise.resolve(Notification.requestPermission()).then((result) => {
       if (result !== "granted") return;
       NotificationStore.storeSwitch(name, true);
@@ -101,15 +104,21 @@ export function switchNotifications(name: keyof Switches, on: boolean): void {
   );
 }
 
-/* Keeps the switches from acting until `work` ends, however it ends. It is started at once: a
-   browser asks for permission only while it handles the tap. */
-function carryOutTap(work: () => Promise<unknown>): void {
-  NotificationStore.notifyAsking.value = true;
+/* Shows the switch as tapped and keeps the switches from acting until `work` ends. If it fails, the
+   switch is stored as it was `before`. The work is started at once: a browser asks for permission
+   only while it handles the tap. */
+function carryOutTap(
+  name: keyof Switches,
+  on: boolean,
+  before: boolean,
+  work: () => Promise<unknown>,
+): void {
+  NotificationStore.pendingSwitch.value = { name, on };
   NotificationStore.readSwitchFacts();
   new Promise((resolve) => resolve(work()))
-    .catch(() => {})
+    .catch(() => NotificationStore.storeSwitch(name, before))
     .then(() => {
-      NotificationStore.notifyAsking.value = false;
+      NotificationStore.pendingSwitch.value = null;
       NotificationStore.readSwitchFacts();
     });
 }
@@ -140,7 +149,7 @@ function askPushHost(): Promise<PushReply> {
 export function openPush(): void {
   if (
     NotificationStore.pushOpening.value ||
-    NotificationStore.notifyAsking.value
+    NotificationStore.pendingSwitch.value
   )
     return;
   NotificationStore.pushOpening.value = askPushHost()
@@ -224,7 +233,7 @@ function madeWithKey(
 }
 
 /* `promise`, or a failure after PUSH_WAIT_MS: a browser may never settle the ones it is used for,
-   and the buttons wait for them. */
+   and the switches wait for them. */
 function inTime<Result>(promise: Promise<Result>): Promise<Result> {
   return new Promise((resolve, reject) => {
     const timer = setTimeout(
@@ -235,7 +244,8 @@ function inTime<Result>(promise: Promise<Result>): Promise<Result> {
   });
 }
 
-/* Subscribes this browser with the host's key and has the host hold it. */
+/* Subscribes this browser with the host's key and has the host hold it. A failure is noted and
+   passed on. */
 function subscribePush(publicKey: string, cause: PushCause): Promise<void> {
   return registerWorker()
     .then(() => inTime(navigator.serviceWorker.ready))
@@ -261,7 +271,10 @@ function subscribePush(publicKey: string, cause: PushCause): Promise<void> {
         },
       ),
     )
-    .catch((error) => pushFailed(error, cause));
+    .catch(async (error) => {
+      await pushFailed(error, cause);
+      throw error;
+    });
 }
 
 function checkPush(

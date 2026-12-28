@@ -139,22 +139,99 @@ export function ListRow({
   );
 }
 
-/* A row that is not pressed itself; what can be is its `end`. */
+/* A row that is not pressed itself; what can be is in its name or its `end`. */
 export function PlainRow({
   name,
+  tip,
   line,
   end,
 }: {
   name: ComponentChildren;
+  tip?: string;
   line?: ComponentChildren;
   end?: ComponentChildren;
 }) {
   return (
     <li class="grouped-item">
-      <div class="grouped-row plain">
+      <div class="grouped-row plain" title={tip}>
         <RowText name={name} line={line} />
         {end}
       </div>
+    </li>
+  );
+}
+
+/* A row that is one switch. While `busy` a press changes nothing; the switch is not `disabled`,
+   which would take the focus from it. */
+export function SwitchRow({
+  label,
+  on,
+  busy,
+  onSwitch,
+}: {
+  label: string;
+  on: boolean;
+  busy: boolean;
+  onSwitch: (on: boolean) => void;
+}) {
+  /* A browser that knows the `switch` attribute draws the switch; elsewhere the styles do. */
+  const drawn = !("switch" in HTMLInputElement.prototype);
+  /* Spread, because the attribute is not among those the types know. */
+  const asSwitch = { switch: true };
+  return (
+    <li class="grouped-item">
+      <label class="grouped-row plain">
+        <RowText name={label} />
+        <input
+          type="checkbox"
+          class={drawn ? "switch drawn" : "switch"}
+          {...asSwitch}
+          checked={on}
+          aria-disabled={busy}
+          onClick={(event) => {
+            if (busy) event.preventDefault();
+          }}
+          onChange={(event) => onSwitch(event.currentTarget.checked)}
+        />
+      </label>
+    </li>
+  );
+}
+
+/* A row that chooses one of a few values, all of them in sight under its name. `name` is unique on
+   the page. */
+export function ChoiceRow<Value extends string>({
+  name,
+  label,
+  choices,
+  chosen,
+  onChoose,
+}: {
+  name: string;
+  label: string;
+  choices: readonly { value: Value; words: string }[];
+  chosen: Value;
+  onChoose: (value: Value) => void;
+}) {
+  return (
+    <li class="grouped-item">
+      <fieldset class="choice">
+        <legend>{label}</legend>
+        <div class="choice-track">
+          {choices.map(({ value, words }) => (
+            <label key={value}>
+              <input
+                type="radio"
+                name={name}
+                value={value}
+                checked={value === chosen}
+                onChange={() => onChoose(value)}
+              />
+              <span>{words}</span>
+            </label>
+          ))}
+        </div>
+      </fieldset>
     </li>
   );
 }

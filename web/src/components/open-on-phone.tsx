@@ -1,6 +1,5 @@
-/* Where the board can be opened from other devices, and the panel that brings one of those
-   addresses to a phone. Both stay hidden while the server listens on loopback only. The component
-   draws itself again whenever its store changes. */
+/* The button that opens the panel which brings one of the board's addresses to a phone, and that
+   panel. Both draw themselves again whenever their store changes. */
 
 import { createRef, Fragment } from "preact";
 import { useLayoutEffect, useState } from "preact/hooks";
@@ -10,7 +9,6 @@ import { COPIED_MS, copyText } from "../clipboard.ts";
 import type { Address } from "../payloads.ts";
 import { serverAddress } from "../server.ts";
 import * as AddressStore from "../stores/addresses.ts";
-import type { AddressReading } from "../stores/addresses.ts";
 
 const openButton = createRef<HTMLButtonElement>();
 const chosenButton = createRef<HTMLButtonElement>();
@@ -24,17 +22,36 @@ export function closePhonePanel(): void {
   AddressStore.phoneOpen.value = false;
 }
 
-/* What is in the two elements is made anew for every reading that says something else, and in
-   the panel also for every choice of a link: so the focus, a selected text and "Copied" go. */
-export function OpenOnPhone() {
+/* The address the open panel shows, undefined while it is closed. */
+function shownEntry(others: Address[]): Address | undefined {
+  const selected = AddressStore.phoneSelected.value;
+  return AddressStore.phoneOpen.value
+    ? phoneEntries(others).find((other) => other.address === selected)
+    : undefined;
+}
+
+export function OpenOnPhoneButton({ others }: { others: Address[] }) {
+  return (
+    <button
+      ref={openButton}
+      type="button"
+      class="btn quiet open-on-phone"
+      aria-expanded={shownEntry(others) ? "true" : "false"}
+      aria-controls="phone-panel"
+      onClick={() => togglePhonePanel(others)}
+    >
+      Open on phone
+    </button>
+  );
+}
+
+/* What is in the element is made anew for every reading that says something else and for every
+   choice of a link: so the focus, a selected text and "Copied" go. */
+export function PhonePanelBox() {
   const reading = AddressStore.addressReading.value;
   const [choices, setChoices] = useState(0);
   const others = reading?.others ?? [];
-  const offered = phoneEntries(others);
-  const selected = AddressStore.phoneSelected.value;
-  const entry = AddressStore.phoneOpen.value
-    ? offered.find((other) => other.address === selected)
-    : undefined;
+  const entry = shownEntry(others);
 
   useLayoutEffect(() => {
     focusAfterDraw?.current?.focus();
@@ -48,65 +65,18 @@ export function OpenOnPhone() {
   }
 
   return (
-    <>
-      <p class="reach" id="reach" hidden={!others.length}>
-        {reading && others.length > 0 && (
-          <Fragment key={reading.text}>
-            <Reachable reading={reading} open={!!entry} />
-          </Fragment>
-        )}
-      </p>
-      <div class="phone-panel" id="phone-panel" hidden={!entry}>
-        {reading && entry && (
-          <Fragment key={choices + " " + reading.text}>
-            <PhonePanel
-              entry={entry}
-              offered={offered}
-              others={others}
-              onChoose={choose}
-            />
-          </Fragment>
-        )}
-      </div>
-    </>
-  );
-}
-
-function Reachable({
-  reading,
-  open,
-}: {
-  reading: AddressReading;
-  open: boolean;
-}) {
-  return (
-    <>
-      {"Reachable at "}
-      {reading.others.map((entry, i) => (
-        <>
-          {i > 0 && " \u00b7 "}
-          <ReachableAt
+    <div class="phone-panel" id="phone-panel" hidden={!entry}>
+      {reading && entry && (
+        <Fragment key={choices + " " + reading.text}>
+          <PhonePanel
             entry={entry}
-            publicAllowed={reading.publicAddressesAllowed}
+            offered={phoneEntries(others)}
+            others={others}
+            onChoose={choose}
           />
-        </>
-      ))}
-      {phoneLinkEntry(reading.others) && (
-        <>
-          {" "}
-          <button
-            ref={openButton}
-            type="button"
-            class="btn quiet open-on-phone"
-            aria-expanded={open ? "true" : "false"}
-            aria-controls="phone-panel"
-            onClick={() => togglePhonePanel(reading.others)}
-          >
-            Open on phone
-          </button>
-        </>
+        </Fragment>
       )}
-    </>
+    </div>
   );
 }
 
@@ -115,36 +85,6 @@ function togglePhonePanel(others: Address[]): void {
   const open = !AddressStore.phoneOpen.value;
   if (open && link) AddressStore.phoneSelected.value = link.address;
   AddressStore.phoneOpen.value = open;
-}
-
-function ReachableAt({
-  entry,
-  publicAllowed,
-}: {
-  entry: Address;
-  publicAllowed: boolean;
-}) {
-  const { address, url } = entry;
-  if (entry.class === "public" && entry.listening === false && !publicAllowed)
-    return <span>{address + " (not served, public address)"}</span>;
-  if (entry.listening === false)
-    return (
-      <span title={entry.problem || undefined}>
-        {address + " (not listening yet)"}
-      </span>
-    );
-  if (address === "0.0.0.0") return <>all IPv4 interfaces</>;
-  if (address === "::") return <>all IPv6 interfaces</>;
-  if (!url) return <span>{address + " (public address, no link)"}</span>;
-  const anchor = (
-    <a href={url}>{url.replace(/^http:\/\//, "").replace(/\/$/, "")}</a>
-  );
-  if (entry.class !== "tailnet") return anchor;
-  return (
-    <span>
-      {anchor} (tailnet address, reachable wherever that network reaches)
-    </span>
-  );
 }
 
 function PhonePanel({

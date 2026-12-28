@@ -24,8 +24,11 @@ export type SwitchFacts = { unavailable: string; on: Switches };
 /* What readSwitchFacts() found last, null before the first time. */
 export const switchFacts = signal<SwitchFacts | null>(null);
 
-/* A tap on a notification switch is being carried out. */
-export const notifyAsking = signal(false);
+/* The switch whose tap is being carried out and what it was tapped to, null while none is. */
+export const pendingSwitch = signal<{
+  name: keyof Switches;
+  on: boolean;
+} | null>(null);
 
 /* The last good answer of GET api/push. */
 export const pushHost = signal<PushReply | null>(null);

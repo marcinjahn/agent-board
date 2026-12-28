@@ -76,8 +76,10 @@
      button has a pressed look of its own. */
   button:not(.btn.primary, :disabled, [aria-disabled="true"]):active,
   summary:active,
-  label:has(input:is([type="checkbox"], [type="radio"]):not(:disabled)):active,
-  input:is([type="checkbox"], [type="radio"]):not(:disabled):active {
+  label:has(
+      input:is([type="checkbox"], [type="radio"]):not(:disabled, [aria-disabled="true"])
+    ):active,
+  input:is([type="checkbox"], [type="radio"]):not(:disabled, [aria-disabled="true"]):active {
     background-color: var(--bg-selected) !important;
   }
 

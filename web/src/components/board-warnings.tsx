@@ -65,7 +65,7 @@ function warningsOf(reading: AddressReading): string[] {
    null for none. */
 function failureAtOpening(): string | null {
   const failure = NotificationStore.pushFailure.value;
-  if (NotificationStore.notifyAsking.value || failure?.cause !== "opening")
+  if (NotificationStore.pendingSwitch.value || failure?.cause !== "opening")
     return null;
   return failure.reason;
 }

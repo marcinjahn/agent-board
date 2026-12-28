@@ -19,27 +19,33 @@ afterEach(() => {
 
 type Answer = { status: number; body: unknown };
 
-/* The module in a browser that allows notifications and holds `stored`. `answer` is the host's to
-   each request below `api/push`, which it takes once `hostReady` is; `subscribe` is the push
-   service's. */
+/* The module in a browser that holds `stored` and, if `subscribed`, a subscription. `answer` is the
+   host's to each request below `api/push`, which it takes once `hostReady` is; `subscribe` is the
+   push service's. The browser allows notifications unless `permission` is "default", and then
+   refuses when asked. */
 async function loadedWith({
   stored = {},
   answer = () => ({ status: 200, body: { id: "made-up-id" } }),
   checked = { held: false },
+  checkStatus = 200,
   hostReady,
   subscribe,
+  subscribed = false,
+  permission = "granted",
 }: {
   stored?: Record<string, string>;
   answer?: (path: string) => Answer;
-  /* What the host answers to a check. */
+  /* What the host answers to a check, and with which status. */
   checked?: object;
+  checkStatus?: number;
+  subscribed?: boolean;
+  permission?: NotificationPermission;
   hostReady?: Promise<void>;
   subscribe?: () => Promise<never>;
 }) {
   const values = new Map(Object.entries(stored));
   const posted: string[] = [];
   let asked = 0;
-  let held: object | null = null;
   const subscription = {
     endpoint: ENDPOINT,
     options: {
@@ -51,13 +57,17 @@ async function loadedWith({
       return true;
     },
   };
+  let held: object | null = subscribed ? subscription : null;
   const registration = {
     pushManager: {
       getSubscription: async () => held,
       subscribe: subscribe ?? (async () => (held = subscription)),
     },
   };
-  const Notification = { permission: "granted" };
+  const Notification = {
+    permission,
+    requestPermission: async () => "denied",
+  };
   vi.stubGlobal("Notification", Notification);
   vi.stubGlobal("window", {
     isSecureContext: true,
@@ -89,7 +99,7 @@ async function loadedWith({
     }
     posted.push(path);
     const { status, body } = path.endsWith("/check")
-      ? { status: 200, body: checked }
+      ? { status: checkStatus, body: checked }
       : answer(path);
     return Response.json(body, { status });
   });
@@ -109,8 +119,11 @@ test("a host that refuses the subscription ends it, and its reason is kept", asy
   });
 
   Push.switchNotifications("needsYou", true);
-  assert.strictEqual(Store.notifyAsking.value, true);
-  await vi.waitFor(() => assert.strictEqual(Store.notifyAsking.value, false));
+  assert.deepStrictEqual(Store.pendingSwitch.value, {
+    name: "needsYou",
+    on: true,
+  });
+  await vi.waitFor(() => assert.strictEqual(Store.pendingSwitch.value, null));
 
   assert.deepStrictEqual(Store.pushFailure.value, {
     reason: "not from here",
@@ -118,11 +131,47 @@ test("a host that refuses the subscription ends it, and its reason is kept", asy
   });
   assert.strictEqual(holds(), false);
   assert.strictEqual(values.get(DEVICE), undefined);
+  assert.strictEqual(values.get(NEEDS_YOU), undefined);
   assert.deepStrictEqual(Store.switchFacts.value?.on, {
-    needsYou: true,
+    needsYou: false,
     turnEnded: false,
     reports: true,
   });
+});
+
+test("a switching off that the host does not take leaves the switch on", async () => {
+  const { values, Push, Store } = await loadedWith({
+    stored: { [DEVICE]: "made-up-id", [NEEDS_YOU]: "on" },
+    subscribed: true,
+    checkStatus: 500,
+  });
+
+  Push.switchNotifications("needsYou", false);
+  assert.deepStrictEqual(Store.pendingSwitch.value, {
+    name: "needsYou",
+    on: false,
+  });
+  await vi.waitFor(() => assert.strictEqual(Store.pendingSwitch.value, null));
+
+  assert.strictEqual(values.get(NEEDS_YOU), "on");
+  assert.strictEqual(Store.switchFacts.value?.on.needsYou, true);
+});
+
+test("a permission that is refused leaves the switch off", async () => {
+  const { values, posted, Push, Store } = await loadedWith({
+    permission: "default",
+  });
+
+  Push.switchNotifications("needsYou", true);
+  assert.deepStrictEqual(Store.pendingSwitch.value, {
+    name: "needsYou",
+    on: true,
+  });
+  await vi.waitFor(() => assert.strictEqual(Store.pendingSwitch.value, null));
+
+  assert.strictEqual(values.get(NEEDS_YOU), undefined);
+  assert.strictEqual(Store.switchFacts.value?.on.needsYou, false);
+  assert.deepStrictEqual(posted, []);
 });
 
 test("a push service that never answers frees the switches after its time", async () => {
@@ -132,10 +181,10 @@ test("a push service that never answers frees the switches after its time", asyn
 
   Push.switchNotifications("needsYou", true);
   await vi.advanceTimersByTimeAsync(29_000);
-  assert.strictEqual(Store.notifyAsking.value, true);
+  assert.ok(Store.pendingSwitch.value);
   await vi.advanceTimersByTimeAsync(2_000);
 
-  assert.strictEqual(Store.notifyAsking.value, false);
+  assert.strictEqual(Store.pendingSwitch.value, null);
   assert.deepStrictEqual(Store.pushFailure.value, {
     reason: "",
     cause: "press",
@@ -167,9 +216,9 @@ test("a tap waits for the opening under way and asks the host nothing twice", as
   Push.openPush();
   Push.switchNotifications("turnEnded", true);
   await vi.advanceTimersByTimeAsync(1_000);
-  assert.strictEqual(Store.notifyAsking.value, true);
+  assert.ok(Store.pendingSwitch.value);
   host.resolve();
-  await vi.waitFor(() => assert.strictEqual(Store.notifyAsking.value, false));
+  await vi.waitFor(() => assert.strictEqual(Store.pendingSwitch.value, null));
 
   assert.strictEqual(asked(), 1);
   const once = ["/subscriptions/check", "/subscriptions"];
@@ -188,9 +237,12 @@ test("a press while the work of another runs stores and posts nothing", async ()
   Push.switchNotifications("needsYou", false);
 
   assert.deepStrictEqual(values, stored);
-  assert.strictEqual(Store.notifyAsking.value, true);
+  assert.deepStrictEqual(Store.pendingSwitch.value, {
+    name: "needsYou",
+    on: true,
+  });
   host.resolve();
-  await vi.waitFor(() => assert.strictEqual(Store.notifyAsking.value, false));
+  await vi.waitFor(() => assert.strictEqual(Store.pendingSwitch.value, null));
 
   assert.deepStrictEqual(posted, ["/subscriptions/check", "/subscriptions"]);
   assert.strictEqual(holds(), true);
@@ -228,7 +280,7 @@ test("the switch for reports is on until it is switched off, and only that is st
   assert.strictEqual(stored(), "off");
   assert.strictEqual(Store.storedSwitches().reports, false);
   Push.switchNotifications("reports", true);
-  await vi.waitFor(() => assert.strictEqual(Store.notifyAsking.value, false));
+  await vi.waitFor(() => assert.strictEqual(Store.pendingSwitch.value, null));
   assert.strictEqual(stored(), undefined);
   assert.strictEqual(Store.storedSwitches().reports, true);
 });

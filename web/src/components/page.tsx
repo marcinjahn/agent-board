@@ -88,6 +88,8 @@ export type PageProps = {
   onSettingsEscape: () => void;
   onCloseSettings: () => void;
   onCloseShortcuts: () => void;
+  /** Opens the shortcuts in place of the settings. */
+  onShortcutsFromSettings: () => void;
   onOpenSettings: (opener: HTMLElement) => void;
   onOpenTerminal: () => void;
   onStartButton: () => void;
@@ -151,7 +153,9 @@ export function Page(props: PageProps) {
         onEscape={props.onSettingsEscape}
         onClose={props.onCloseSettings}
       >
-        <BoardSettings shortcuts={shortcuts} />
+        <BoardSettings
+          onShortcuts={shortcuts && props.onShortcutsFromSettings}
+        />
       </Sheet>
       <Sheet
         id="shortcuts"

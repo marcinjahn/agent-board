@@ -40,6 +40,7 @@
     --text-row: 15px;
     --text-line: 13px;
     --text-note: 14px;
+    --text-setting: 13px;
     --leading: 22px;
     --leading-small: 18px;
     --leading-title: 28px;
@@ -62,6 +63,8 @@
     --control: 34px;
     --control-small: 28px;
     --choice: 28px;
+    --switch-width: 38px;
+    --switch-height: 22px;
     --lead: 28px;
     --bar: 48px;
     --places: 56px;
@@ -350,6 +353,9 @@
       --control: 44px;
       --control-small: 44px;
       --choice: 44px;
+      --text-setting: 16px;
+      --switch-width: 51px;
+      --switch-height: 31px;
       --section-head: 64px;
       --section-head-summary: 80px;
       --group-head: 48px;

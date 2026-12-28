@@ -116,6 +116,7 @@ let drawn: PageProps = {
   onSettingsEscape: () => leaveSettings(),
   onCloseSettings: closeSettings,
   onCloseShortcuts: closeShortcuts,
+  onShortcutsFromSettings: openShortcutsFromSettings,
   onOpenSettings: openSettings,
   onOpenTerminal: openTerminal,
   onStartButton: pressStartButton,
@@ -326,21 +327,30 @@ export function openSettings(opener: HTMLElement): void {
 
 export function closeSettings(): void {
   if (!LayoutStore.settingsOpen.value) return;
+  const opener = settingsOpener;
+  hideSettings();
+  tellHistory({ what: "closed", over: "settings" });
+  const options = { preventScroll: true };
+  if (!focusIfSeen(opener, options)) focusOwnSettingsButton(options);
+}
+
+/* Takes the settings off the page and leaves their history entry as it is. */
+function hideSettings(): void {
+  settingsOpener = null;
   /* Not closePhonePanel(), which would take the focus to that panel's button. */
   AddressStore.phoneOpen.value = false;
   LayoutStore.settingsOpen.value = false;
   draw({ settingsOpen: false });
-  tellHistory({ what: "closed", over: "settings" });
-  const opener = settingsOpener;
-  settingsOpener = null;
-  const options = { preventScroll: true };
-  if (focusIfSeen(opener, options) || focusSettingsButton(options)) return;
+}
+
+function focusOwnSettingsButton(options: FocusOptions): void {
+  if (focusSettingsButton(options)) return;
   if (barStands()) PhoneBar.focusBackButton(options);
 }
 
 /* ---------- the keyboard shortcuts ---------- */
 
-/* What had the focus when a key opened them. */
+/* What had the focus when they were opened and gets it back. */
 let shortcutsOpener: Element | null = null;
 
 export function openShortcuts(): void {
@@ -348,6 +358,14 @@ export function openShortcuts(): void {
   tellHistory({ what: "opened", over: "sheet" });
   LayoutStore.shortcutsOpen.value = true;
   draw({ shortcutsOpen: true });
+}
+
+/* Not closeSettings(): the shortcuts take over the entry of the settings they are opened from. */
+function openShortcutsFromSettings(): void {
+  hideSettings();
+  /* The row that was pressed is gone, so closing the shortcuts goes back to the settings button. */
+  focusOwnSettingsButton({ preventScroll: true });
+  openShortcuts();
 }
 
 export function closeShortcuts(): void {
