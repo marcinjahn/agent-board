@@ -1,8 +1,18 @@
 import type { Locator, Page } from "@playwright/test";
 
+import {
+  backButton,
+  backToList,
+  menuButton,
+  openPlace,
+  openSessionMenu,
+  placeButton,
+  sessionMenu,
+} from "./navigation";
 import { shelves } from "./overview";
 import { rectangleOf } from "./support/geometry";
 import { expect, test } from "./support/test";
+import { useWideFont } from "./support/wide-font";
 
 test.skip(({ isMobile }) => !isMobile, "the desk has no bar");
 
@@ -42,135 +52,179 @@ async function expectWhole(box: Locator, parts: Locator[]): Promise<void> {
   }
 }
 
-/**
- * That the one-line state fits its box, or is shortened because the room is used up. A page cannot
- * be asked whether it painted "…", so the computed value is read. Gives whether it is shortened.
- */
-async function expectFitsOrShortened(label: Locator, room: Locator) {
-  const { cut, textOverflow } = await label.evaluate((element) => ({
-    /* Its line is a pixel taller than its box, so only the width tells. */
-    cut: element.scrollWidth > element.clientWidth,
-    textOverflow: getComputedStyle(element).textOverflow,
-  }));
-  if (!cut) return false;
-  expect(textOverflow, "the state").toBe("ellipsis");
-  const { right } = await rectangleOf(label);
-  expect(
-    Math.abs(right - (await rectangleOf(room)).right),
-    "the state is cut where its room ends",
-  ).toBeLessThanOrEqual(1);
-  return true;
-}
-
-/** What holds for the bar whatever the title of the session on screen is. */
-async function expectBar(page: Page, width: number): Promise<void> {
-  const bar = page.locator("#phone-bar");
-  const title = page.locator("#sessions-switch");
-  const views = page.locator("#bar-views button");
-  const menuButton = page.locator("#control-menu");
-  const lead = page.locator("#bar-lead");
-  const name = page.locator("#bar-name");
+/** That nothing of the state's words is cut off: its line is a pixel taller than its box, so only
+    the width tells. */
+async function expectWordsWhole(page: Page): Promise<void> {
   const label = page.locator("#bar-label");
-  const others = page.locator("#bar-others");
-
-  await expect(views).toHaveText([/^Overview\s*\d+$/, "Control"]);
-  await expect(others).toHaveText("+1");
-
-  const { left, top, right } = await rectangleOf(bar);
-  expect([left, top, right]).toEqual([0, 0, width]);
-  await expectWhole(bar, [
-    title,
-    lead,
-    name,
-    others,
-    views.first(),
-    views.last(),
-    menuButton,
-  ]);
-  for (const part of [lead, others, views.first(), views.last(), menuButton])
-    expect(await overflows(part), `${part} is cut off`).toBe(false);
-  const across = [];
-  for (const part of [title, views.first(), views.last(), menuButton])
-    across.push(await rectangleOf(part));
-  for (const [index, part] of across.slice(1).entries())
-    /* The buttons of the view switch share their border. */
-    expect(part.left, "side by side").toBeGreaterThanOrEqual(
-      across[index].right - 1,
-    );
-
-  const room = title.locator(".bar-text");
-  await expectWhole(title, [name, label]);
-  await expectFitsOrShortened(label, room);
-  await label.evaluate((element) => (element.style.letterSpacing = "100px"));
-  await expectWhole(title, [label]);
-  expect(await expectFitsOrShortened(label, room), "a wider state").toBe(true);
-  await label.evaluate((element) => (element.style.letterSpacing = ""));
+  await expectWhole(page.locator("#phone-bar .bar-text"), [label]);
+  expect(
+    await label.evaluate(
+      (element) => element.scrollWidth <= element.clientWidth,
+    ),
+    "the state's words are whole",
+  ).toBe(true);
 }
 
-for (const size of SIZES)
-  test(`the phone's bar, its sessions page and its menu fit a window of ${size.width}x${size.height}`, async ({
-    page,
-    sessions,
-  }) => {
-    const [short, long] = await sessions.addAll([
-      {
-        title: SHORT_TITLE,
-        items: shelves(),
-        turn: { state: "stopped", minutes: 4 },
+/** What holds for the bars whatever the title of the session on screen is. */
+async function expectBars(
+  page: Page,
+  size: { width: number; height: number },
+): Promise<void> {
+  const bar = page.locator("#phone-bar");
+  const places = page.locator("#places-bar");
+  const text = bar.locator(".bar-text");
+  const name = page.locator("#bar-name");
+  const back = backButton(page);
+  const others = back.locator(".count");
+  const items = placeButton(page, "items");
+  const control = placeButton(page, "control");
+
+  await expect(places.locator("button")).toHaveText([/Items$/, "Control"]);
+  await expect(items.locator(".count")).toHaveText(/^\d+$/);
+  await expect(others).toHaveText("1");
+
+  const top = await rectangleOf(bar);
+  expect([top.left, top.top, top.right]).toEqual([0, 0, size.width]);
+  const bottom = await rectangleOf(places);
+  expect([bottom.left, bottom.right, bottom.bottom]).toEqual([
+    0,
+    size.width,
+    size.height,
+  ]);
+  await expectWhole(bar, [back, others, name, menuButton(page)]);
+  await expectWhole(places, [items, control]);
+  for (const part of [back, others, menuButton(page), items, control])
+    expect(await overflows(part), `${part} is cut off`).toBe(false);
+  for (const row of [
+    [back, text, menuButton(page)],
+    [items, control],
+  ]) {
+    const across = [];
+    for (const part of row) across.push(await rectangleOf(part));
+    for (const [index, part] of across.slice(1).entries())
+      expect(part.left, "side by side").toBeGreaterThanOrEqual(
+        across[index].right - 1,
+      );
+  }
+  await expectWordsWhole(page);
+}
+
+test("the bars, the sessions list and the menu fit a phone's windows", async ({
+  page,
+  sessions,
+  terminal,
+}) => {
+  const [short, long] = await sessions.addAll([
+    {
+      title: SHORT_TITLE,
+      items: shelves(),
+      turn: { state: "stopped", minutes: 4 },
+    },
+    {
+      title: LONG_TITLE,
+      items: { "loan-period": { kind: "decision", title: "How long?" } },
+      turn: { state: "stopped", minutes: 9 },
+    },
+  ]);
+  const bar = page.locator("#phone-bar");
+  const name = page.locator("#bar-name");
+  const list = page.locator("#tabs");
+  const foot = page.locator(".list-foot");
+
+  await page.goto(`/#${short.sid}`);
+  await expect(page.locator(".wrap")).toHaveAttribute(
+    "data-arrangement",
+    "phone",
+  );
+  for (const size of SIZES)
+    await test.step(`${size.width}x${size.height}`, async () => {
+      await page.setViewportSize(size);
+      await expect(name).toHaveText(short.title);
+      await expectBars(page, size);
+      expect(await overflows(name), "the short title is cut").toBe(false);
+
+      await backToList(page);
+      await expect(list).toBeVisible();
+      const listed = await rectangleOf(page.locator("#page-pane"));
+      expect([listed.left, listed.top, listed.right]).toEqual([
+        0,
+        (await rectangleOf(bar)).bottom,
+        size.width,
+      ]);
+      const under = await rectangleOf(foot);
+      expect([under.top, under.bottom]).toEqual([listed.bottom, size.height]);
+      await expectWhole(foot, [page.locator("#start-open")]);
+
+      await page.locator(`#tab-${long.sid}`).click();
+      await expect(name).toHaveText(long.title);
+      await expectBars(page, size);
+      expect(await overflows(name), "the long title is shortened").toBe(true);
+      const lines = await name.evaluate(
+        (element) =>
+          element.clientHeight /
+          parseFloat(getComputedStyle(element).lineHeight),
+      );
+      expect(lines, "lines of the long title").toBeLessThanOrEqual(2);
+
+      await openSessionMenu(page);
+      await expect(menuButton(page)).toHaveAttribute("aria-expanded", "true");
+      const menu = sessionMenu(page);
+      const end = page.locator("#end-session");
+      /* The page's frame, which fills the window. */
+      await expectWhole(page.locator(".wrap"), [menu, end]);
+      for (const part of [menu, end])
+        expect(await overflows(part), `${part} is cut off`).toBe(false);
+      await menu.locator(".sheet-close").click();
+      await expect(menu).toBeHidden();
+      await expect(menuButton(page)).toHaveAttribute("aria-expanded", "false");
+
+      await backToList(page);
+      await page.locator(`#tab-${short.sid}`).click();
+    });
+
+  /* What the terminal says has no limit to its length, unlike the state's words. */
+  await openPlace(page, "control");
+  await terminal.connected();
+  terminal.refuse();
+  await terminal.close();
+  const note = page.locator("#bar-note");
+  await expect(note).toBeVisible();
+  await note.evaluate((element) => (element.style.letterSpacing = "100px"));
+  await expectWhole(bar.locator(".bar-text"), [note]);
+  await expect(note).toHaveCSS("text-overflow", "ellipsis");
+  expect(
+    await note.evaluate((element) => element.scrollWidth > element.clientWidth),
+    "a longer note is shortened",
+  ).toBe(true);
+});
+
+test("with ten other sessions waiting and a wide font, the state is whole and the name is cut", async ({
+  page,
+  sessions,
+}) => {
+  const [shown] = await sessions.addAll(
+    Array.from({ length: 11 }, (_, index) => ({
+      title: index ? undefined : LONG_TITLE,
+      items: {
+        "loan-period": { kind: "decision" as const, title: "How long?" },
       },
-      {
-        title: LONG_TITLE,
-        items: { "loan-period": { kind: "decision", title: "How long?" } },
-        turn: { state: "stopped", minutes: 9 },
-      },
-    ]);
-    await page.setViewportSize(size);
-    const bar = page.locator("#phone-bar");
-    const title = page.locator("#sessions-switch");
-    const name = page.locator("#bar-name");
-    const menuButton = page.locator("#control-menu");
-    const menu = page.locator("#control-bar");
-    const list = page.locator("#tabs");
+      turn: { state: "stopped" as const, minutes: 4 + index },
+    })),
+  );
+  await page.setViewportSize({ width: 375, height: 553 });
+  await page.goto(`/#${shown.sid}`);
+  await useWideFont(page);
+  const name = page.locator("#bar-name");
+  await expect(name).toHaveText(shown.title);
+  const others = backButton(page).locator(".count");
+  await expect(others).toHaveText("10");
 
-    await page.goto(`/#${short.sid}`);
-    await expect(page.locator(".wrap")).toHaveAttribute(
-      "data-arrangement",
-      "phone",
-    );
-    await expect(name).toHaveText(short.title);
-    await expectBar(page, size.width);
-    expect(await overflows(name), "the short title is cut").toBe(false);
-
-    await page.goto(`/#${long.sid}`);
-    await expect(name).toHaveText(long.title);
-    await expectBar(page, size.width);
-    expect(await overflows(name), "the long title is shortened").toBe(true);
-    const lines = await name.evaluate(
-      (element) =>
-        element.clientHeight / parseFloat(getComputedStyle(element).lineHeight),
-    );
-    expect(lines, "lines of the long title").toBeLessThanOrEqual(2);
-
-    await title.click();
-    await expect(list).toBeVisible();
-    const listed = await rectangleOf(list);
-    expect([listed.left, listed.top, listed.right, listed.bottom]).toEqual([
-      0,
-      (await rectangleOf(bar)).bottom,
-      size.width,
-      size.height,
-    ]);
-    await title.click();
-    await expect(list).toBeHidden();
-
-    await menuButton.click();
-    await expect(menuButton).toHaveAttribute("aria-expanded", "true");
-    const end = page.locator("#end-session");
-    /* The page's frame, which fills the window. */
-    await expectWhole(page.locator(".wrap"), [menu, end]);
-    for (const part of [menu, end])
-      expect(await overflows(part), `${part} is cut off`).toBe(false);
-    await menuButton.click();
-    await expect(menuButton).toHaveAttribute("aria-expanded", "false");
-    await expect(menu).toBeHidden();
-  });
+  await expectWhole(page.locator("#phone-bar"), [
+    backButton(page),
+    others,
+    name,
+    menuButton(page),
+  ]);
+  await expectWordsWhole(page);
+  expect(await overflows(name), "the name is cut").toBe(true);
+});

@@ -1,5 +1,8 @@
 import type { Page } from "@playwright/test";
 
+import { backButton, backToList } from "./navigation";
+import { expect } from "./support/test";
+
 /* Made up, from a range that is kept for documentation. */
 export const ADDRESS = {
   address: "192.0.2.7",
@@ -32,11 +35,14 @@ export const settingsSheet = (page: Page) =>
 export const settingsButton = (page: Page) =>
   page.getByRole("button", { name: "Board settings", exact: true });
 
-/** Opens the board's settings; on a phone their button is on the sessions page. */
+/** Opens the board's settings; on a phone their button heads the sessions list. */
 export async function openSettings(
   page: Page,
   isMobile: boolean,
 ): Promise<void> {
-  if (isMobile) await page.locator("#sessions-switch").click();
+  if (isMobile) {
+    await expect(backButton(page).or(settingsButton(page))).toBeVisible();
+    if (await backButton(page).isVisible()) await backToList(page);
+  }
   await settingsButton(page).click();
 }

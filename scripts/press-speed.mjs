@@ -36,8 +36,8 @@ const REQUEST_DELAY_MS = 50;
 const RUNS = 5;
 /* Long enough for a press's request, the reading of the board after it and their drawing. */
 const SETTLE_MS = 700;
-/* In milliseconds, higher for the presses that draw more rows. A switch between the views has
-   none. */
+/* In milliseconds, higher for the presses that draw more rows. A switch to another place, to the
+   sessions list or to a session has none. */
 const LIMITS = { tick: 70, section: 80, phase: 70, group: 130 };
 
 /* ---------- the made-up sessions ---------- */
@@ -221,7 +221,7 @@ async function timeOpenings(tab, button) {
 }
 
 /* Returns the times of each kind of press, by its name. */
-async function timePresses(tab) {
+async function timePresses(tab, address) {
   const results = {};
   const plan = tab.locator('[data-view="initiative"]');
   const section = plan.locator(".view-fold");
@@ -239,6 +239,7 @@ async function timePresses(tab) {
     );
 
   // The page asks for the plan when its section is first unfolded, which is not what is timed.
+  await tab.goto(`${address}#${MEASURED}/initiative`);
   await section.tap();
   await group.waitFor();
   await section.tap();
@@ -260,17 +261,32 @@ async function timePresses(tab) {
   // The switches are timed with the most on the page: the plan and its completed phases unfolded.
   await group.tap();
   await tab.waitForTimeout(SETTLE_MS);
-  const views = tab.locator("#bar-views");
-  const control = views.getByRole("button", { name: "Control" });
-  const overview = views.getByRole("button", { name: /^Overview/ });
-  const current = (view) =>
-    `#bar-views button[aria-pressed="true"]:nth-of-type(${view})`;
+  const timePlace = (place) =>
+    timePress(
+      tab,
+      tab.locator(`#place-${place}`),
+      `#place-${place}[aria-current="true"]`,
+    );
   results["to Control"] = [];
-  results["to Overview"] = [];
+  results["to Items"] = [];
+  results["to Initiative"] = [];
   for (let run = 0; run < RUNS; run += 1) {
-    results["to Control"].push(await timePress(tab, control, current(2)));
+    results["to Control"].push(await timePlace("control"));
     await tab.locator("#terminal-frame .xterm-rows").waitFor();
-    results["to Overview"].push(await timePress(tab, overview, current(1)));
+    results["to Items"].push(await timePlace("items"));
+    results["to Initiative"].push(await timePlace("initiative"));
+  }
+
+  await timePlace("items");
+  results["to the list"] = [];
+  results["to a session"] = [];
+  for (let run = 0; run < RUNS; run += 1) {
+    results["to the list"].push(
+      await timePress(tab, tab.locator("#sessions-back"), "#list-foot"),
+    );
+    results["to a session"].push(
+      await timePress(tab, tab.locator(`#tab-${MEASURED}`), "#bar-name"),
+    );
   }
   return results;
 }
@@ -300,7 +316,7 @@ async function measure(browser, address) {
     });
     await tab.goto(`${address}#${MEASURED}`);
     await tab.locator("#chk-action-1").waitFor();
-    const results = await timePresses(tab);
+    const results = await timePresses(tab, address);
     if (errors.length) throw new Error(`the page failed: ${errors.join("; ")}`);
     return results;
   } finally {

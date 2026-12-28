@@ -1,6 +1,7 @@
 import type { Locator, Page } from "@playwright/test";
 
 import { BoardReplies, changeSession } from "./board-replies";
+import { openPlace } from "./navigation";
 import { rowOf } from "./overview";
 import { rectangleOf } from "./support/geometry";
 import { expect, test } from "./support/test";
@@ -16,9 +17,13 @@ const minutesAgo = (minutes: number) =>
 
 const REPOSITORY = "https://github.com/example-library/lending-library";
 
-/** What every section header shows and how it is drawn. */
-function sectionHeaders(page: Page) {
-  return page.locator("#main-items .view-head").evaluateAll((heads) =>
+/* The two places of the Overview, each drawn only while it is the one in sight. */
+const ITEMS = "#main-items";
+const INITIATIVE = "#main-initiative";
+
+/** What every section header of a place shows and how it is drawn. */
+function sectionHeaders(page: Page, place = ITEMS) {
+  return page.locator(`${place} .view-head`).evaluateAll((heads) =>
     heads.map((head) => {
       const title = getComputedStyle(head.querySelector("h2")!);
       const textOf = (selector: string) =>
@@ -38,8 +43,8 @@ function sectionHeaders(page: Page) {
 }
 
 /** The group headers that are seen: the phone keeps that of "Needs you" for a screen reader. */
-function groupHeaders(page: Page) {
-  return page.locator("#main-items .group-head").evaluateAll((heads) =>
+function groupHeaders(page: Page, place: string) {
+  return page.locator(`${place} .group-head`).evaluateAll((heads) =>
     heads
       .filter((head) => head.getBoundingClientRect().height > 1)
       .map((head) => {
@@ -78,8 +83,8 @@ function roomsAboveSections(page: Page): Promise<number[]> {
 }
 
 /** The room above each group that something stands before in its section. */
-function roomsAboveGroups(page: Page): Promise<number[]> {
-  return page.locator("#main-items .group-head").evaluateAll((heads) =>
+function roomsAboveGroups(page: Page, place: string): Promise<number[]> {
+  return page.locator(`${place} .group-head`).evaluateAll((heads) =>
     heads.flatMap((head) => {
       const before = head.closest(".group, .group-row")!.previousElementSibling;
       const { top, height } = head.getBoundingClientRect();
@@ -181,7 +186,6 @@ test("sections, groups and rows each have a look of their own", async ({
   await page.goto(`/#${sid}`);
   await expect(page.locator(".window-notice")).toBeVisible();
   const initiative = page.locator('[data-view="initiative"]');
-  await expect(initiative).toBeVisible();
 
   const history = page.locator("#main-items details.view");
   await expect(history).toHaveCount(2);
@@ -193,20 +197,29 @@ test("sections, groups and rows each have a look of their own", async ({
 
   await page.locator("#finished-prs-toggle").click();
   await page.locator("#done-toggle").click();
-  await initiative.locator(".view-fold").click();
-  await initiative.getByRole("button", { name: /^Completed phases/ }).click();
-  const completed = initiative.locator("li.past ~ li");
-  await expect(completed).toHaveCount(1);
   /* A row of one line: its details are folded away. */
   const oneLine = rowOf(page, "fine-table");
   await oneLine.getByRole("button", { name: "Details of Fines" }).click();
   await expect(oneLine.locator(".row-detail")).toBeHidden();
+  await openPlace(page, "initiative");
+  await initiative.locator(".view-fold").click();
+  await initiative.getByRole("button", { name: /^Completed phases/ }).click();
+  const completed = initiative.locator("li.past ~ li");
+  await expect(completed).toHaveCount(1);
 
-  /* A header under the pointer has a ground of its own. */
-  await page.mouse.move(0, 0);
-
+  /* A header under the pointer has a ground of its own, so the pointer leaves the page. */
   const expectThreeLevels = async (size: string) => {
-    const headers = await sectionHeaders(page);
+    await openPlace(page, "initiative");
+    await page.mouse.move(0, 0);
+    const ofInitiative = {
+      headers: await sectionHeaders(page, INITIATIVE),
+      groups: await groupHeaders(page, INITIATIVE),
+      aboveGroups: await roomsAboveGroups(page, INITIATIVE),
+    };
+    await openPlace(page, "items");
+    await page.mouse.move(0, 0);
+    const ofItems = await sectionHeaders(page);
+    const headers = [...ofItems, ...ofInitiative.headers];
     expect(
       Object.fromEntries(
         headers.map(({ name, amber, neutral }) => [name, { amber, neutral }]),
@@ -247,7 +260,10 @@ test("sections, groups and rows each have a look of their own", async ({
       .evaluate((title) => getComputedStyle(title).fontSize);
     expect(plain[0]).toBeGreaterThan(row.height);
 
-    const groups = await groupHeaders(page);
+    const groups = [
+      ...(await groupHeaders(page, ITEMS)),
+      ...ofInitiative.groups,
+    ];
     expect(groups.map(({ label }) => label)).toEqual(
       expect.arrayContaining([
         "Pull requests, in merge order",
@@ -275,10 +291,13 @@ test("sections, groups and rows each have a look of their own", async ({
     const betweenRows =
       (await rectangleOf(queue.nth(1))).top -
       (await rectangleOf(queue.nth(0))).bottom;
-    const aboveGroups = await roomsAboveGroups(page);
+    const aboveGroups = [
+      ...(await roomsAboveGroups(page, ITEMS)),
+      ...ofInitiative.aboveGroups,
+    ];
     const aboveSections = await roomsAboveSections(page);
     expect(aboveGroups.length).toBeGreaterThan(1);
-    expect(aboveSections).toHaveLength(headers.length - 1);
+    expect(aboveSections).toHaveLength(ofItems.length - 1);
     expect(Math.min(...aboveGroups), `above a group ${size}`).toBeGreaterThan(
       betweenRows,
     );

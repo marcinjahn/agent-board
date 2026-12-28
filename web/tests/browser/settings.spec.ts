@@ -1,5 +1,6 @@
 import type { Page } from "@playwright/test";
 
+import { backToList } from "./navigation";
 import { hold, listsScroller, rowOf, scrollRowTo, shelves } from "./overview";
 import {
   ADDRESS,
@@ -179,16 +180,19 @@ test("on a phone the settings fill the screen, and one Escape closes one thing",
 }) => {
   test.skip(!isMobile, "the desk has no sessions page");
   await page.setViewportSize({ width: 375, height: 667 });
-  const { sid } = await sessions.add({ items: shelves() });
+  const [{ sid }] = await sessions.addAll(
+    Array.from({ length: 20 }, () => ({})),
+  );
   await page.goto(`/#${sid}`);
   const scroller = listsScroller(page, "phone");
   const list = page.locator("#tabs");
   const button = settingsButton(page);
   const sheet = settingsSheet(page);
-  await expect(rowOf(page, "shelf-01")).toBeVisible();
+  await backToList(page);
   await expect(page.locator("#notify, #reach, #key-list")).toHaveCount(0);
-  await scrollRowTo(scroller, rowOf(page, "shelf-10"), 250);
+  await scrollRowTo(scroller, list.locator("[id^='tab-']").nth(10), 250);
   const { top: place } = await scrollOf(scroller);
+  expect(place, "the list is scrolled").toBeGreaterThan(0);
 
   await openSettings(page, isMobile);
 
@@ -205,11 +209,10 @@ test("on a phone the settings fill the screen, and one Escape closes one thing",
   await expect(sheet).toBeHidden();
   await expect(list).toBeVisible();
   await expect(button).toBeFocused();
-  await expect(button).toHaveText("Settings");
 
   await page.keyboard.press("Escape");
 
-  await expect(list).toBeHidden();
+  await expect(list).toBeVisible();
   const { top } = await scrollOf(scroller);
   expect(Math.abs(top - place), "the page keeps its place").toBeLessThanOrEqual(
     1,

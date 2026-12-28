@@ -34,7 +34,7 @@ test(
   "a chosen option is saved, and its row says how far its delivery got",
   { tag: "@any-size" },
   async ({ page, board, sessions }) => {
-    const { sid } = await sessions.add({
+    const { sid, title } = await sessions.add({
       items: { "loan-period": LOAN_PERIOD },
     });
     await page.clock.install();
@@ -54,7 +54,7 @@ test(
     await expect(row).toContainText("Your answer: Four weeks");
     await expect(row).toContainText("Saved. Sending.");
     await expect(again).toHaveCount(0);
-    await expect(page).toHaveTitle("agent-board");
+    await expect(page).toHaveTitle(`${title} - agent-board`);
     await letSave();
     const stored = await board.request(`api/sessions/${sid}`);
     expect(JSON.stringify(stored)).toContain('"answer":"Four weeks"');

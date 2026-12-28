@@ -97,17 +97,39 @@ test("an address with an item opens its session at the item, once", async ({
   await expect(rowOf(page, ITEM)).not.toHaveAttribute("data-landed");
 });
 
-test("an address with an item, followed in the open page, leads to the item", async ({
+test("an address with an item, followed in the open page, leads to the item while it waits and else to its session's top", async ({
   page,
+  board,
   sessions,
 }, testInfo) => {
+  const done = "shelf-11";
   const { first, tapped } = await twoSessions(sessions);
+  await board.cli(
+    "item",
+    "--session",
+    tapped,
+    done,
+    JSON.stringify({ status: "done" }),
+  );
+  const follow = (hash: string) =>
+    page.evaluate((address) => {
+      location.hash = address;
+    }, hash);
   await page.goto(`/#${first}`);
   await expect(rowOf(page, "loan-period")).toBeVisible();
 
-  await page.evaluate((address) => {
-    location.hash = address;
-  }, addressOf(tapped, ITEM).slice(1));
+  await follow(addressOf(tapped, done).slice(1));
+
+  await expect(rowOf(page, "shelf-01")).toBeInViewport();
+  expect((await scrollOf(listsScroller(page, testInfo.project.name))).top).toBe(
+    0,
+  );
+  await expect(page.locator("[data-landed]")).toHaveCount(0);
+
+  await follow(`#${first}`);
+  await expect(rowOf(page, "loan-period")).toBeVisible();
+
+  await follow(addressOf(tapped, ITEM).slice(1));
 
   await expectLanded(page, testInfo.project.name);
 });
@@ -135,31 +157,4 @@ test("a tap the service worker tells of leads to the item", async ({
   await tapInWorker(context, page, tapped, ITEM);
 
   await expectLanded(page, testInfo.project.name);
-});
-
-test("an item that no longer waits opens its session at the top", async ({
-  page,
-  board,
-  sessions,
-}, testInfo) => {
-  const { first, tapped } = await twoSessions(sessions);
-  await board.cli(
-    "item",
-    "--session",
-    tapped,
-    ITEM,
-    JSON.stringify({ status: "done" }),
-  );
-  await page.goto(`/#${first}`);
-  await expect(rowOf(page, "loan-period")).toBeVisible();
-
-  await page.evaluate((address) => {
-    location.hash = address;
-  }, addressOf(tapped, ITEM).slice(1));
-
-  await expect(rowOf(page, "shelf-01")).toBeInViewport();
-  expect((await scrollOf(listsScroller(page, testInfo.project.name))).top).toBe(
-    0,
-  );
-  await expect(page.locator("[data-landed]")).toHaveCount(0);
 });

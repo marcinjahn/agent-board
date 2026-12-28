@@ -1,3 +1,4 @@
+import { backToList } from "./navigation";
 import {
   boardRead,
   holdSaves,
@@ -13,7 +14,7 @@ test(
   "an action is ticked, and a tick the session takes back goes also while an answer is typed",
   { tag: "@any-size" },
   async ({ page, board, sessions }) => {
-    const { sid } = await sessions.add({
+    const { sid, title } = await sessions.add({
       items: {
         "shelf-codes": { kind: "action", title: "Apply the codes", order: 1 },
         "loan-period": {
@@ -32,7 +33,7 @@ test(
     const listed = page.locator(`[id="tab-${sid}"] .needs-band .count`);
     await expect(count).toHaveText("2");
     await expect(listed).toHaveText("2");
-    await expect(page).toHaveTitle("(2) agent-board");
+    await expect(page).toHaveTitle(`(2) ${title} - agent-board`);
     const letSave = await holdSaves(page);
     const posted = page.waitForRequest(
       (request) => request.method() === "POST" && /\/user$/.test(request.url()),
@@ -46,7 +47,7 @@ test(
       await expect(row).toContainText("Marked done. Sending.");
       await expect(count).toHaveText("1");
       await expect(listed).toHaveText("1");
-      await expect(page).toHaveTitle("(1) agent-board");
+      await expect(page).toHaveTitle(`(1) ${title} - agent-board`);
     };
     await expectTicked();
 
@@ -136,8 +137,7 @@ test("an archived session is off the list once another is chosen, which comes on
   ).toContainText(first.title);
   expect((await scrollOf(scroller)).top).toBeGreaterThan(0);
 
-  if (testInfo.project.name === "phone")
-    await page.locator("#sessions-switch").click();
+  if (testInfo.project.name === "phone") await backToList(page);
   await page.locator(`#tab-${second.sid}`).click();
 
   await expect(page.locator("#session h1")).toContainText(second.title);

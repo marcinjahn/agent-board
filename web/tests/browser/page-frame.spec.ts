@@ -1,6 +1,12 @@
 import type { Page } from "@playwright/test";
 
 import { openControl, runUntil } from "./control-view";
+import {
+  backToList,
+  openPlace,
+  openSessionMenu,
+  placeButton,
+} from "./navigation";
 import { itemRows, rowOf, shelves } from "./overview";
 import {
   answerAddresses,
@@ -36,17 +42,28 @@ async function scrollSettled(page: Page): Promise<void> {
 test("on a phone the content scrolls under the bar, and the document has nothing to scroll", async ({
   page,
   sessions,
+  terminal,
   isMobile,
 }) => {
   test.skip(!isMobile, "at the desk the columns scroll");
   await answerAddresses(page, { wildcardConfigured: true });
-  const { sid } = await sessions.add({ items: shelves() });
+  const { sid } = await sessions.add({
+    items: shelves(),
+    initiative: {
+      name: "catalogue-migration",
+      phases: [{ title: "Export the records", status: "in_progress" }],
+    },
+  });
   await page.goto(`/#${sid}`);
   const bar = page.locator("#phone-bar");
   const pane = page.locator("#page-pane");
   const warnings = page.locator("#board-warnings");
+  const paneTop = async () => (await scrollOf(pane)).top;
+  const leftToScroll = async () => {
+    const { top, height, visibleHeight } = await scrollOf(pane);
+    return height - visibleHeight - top;
+  };
   await expect(rowOf(page, "shelf-01")).toBeVisible();
-  await expect(warnings).toContainText("The board listens on every network");
   const place = await rectangleOf(bar);
   expect(place.top).toBe(0);
   const whole = await documentOf(page);
@@ -59,28 +76,45 @@ test("on a phone the content scrolls under the bar, and the document has nothing
   await page.mouse.wheel(0, 100_000);
 
   await expect
-    .poll(async () => {
-      const { top, height, visibleHeight } = await scrollOf(pane);
-      return height - visibleHeight - top;
-    }, "what is left to scroll of the pane")
+    .poll(leftToScroll, "what is left to scroll of the pane")
     .toBeLessThanOrEqual(1);
-  expect((await scrollOf(pane)).top, "the pane is scrolled").toBeGreaterThan(0);
+  expect(await paneTop(), "the pane is scrolled").toBeGreaterThan(0);
   expect((await documentOf(page)).top, "the document's scroll").toBe(0);
   expect(await rectangleOf(bar), "the bar's box").toEqual(place);
+  await expect(itemRows(page).last()).toBeInViewport();
+  await expect(warnings, "among the items").toBeHidden();
 
-  await expect(warnings).toBeInViewport();
+  await page.locator("#bar-name").click();
+  await expect.poll(paneTop, "after a tap on the name").toBe(0);
+  await page.keyboard.press("Control+End");
+  await expect.poll(leftToScroll, "after Ctrl+End").toBeLessThanOrEqual(1);
+  expect(await paneTop(), "after Ctrl+End").toBeGreaterThan(0);
+  await page.keyboard.press("Control+Home");
+  await expect.poll(paneTop, "after Ctrl+Home").toBe(0);
+
+  await openPlace(page, "initiative");
+  await expect(warnings, "under the initiative").toBeHidden();
+  await openPlace(page, "control");
+  await terminal.connected();
+  await expect(warnings, "under the terminal").toBeHidden();
+
+  await backToList(page);
+  await expect(warnings).toContainText("The board listens on every network");
+  await warnings.scrollIntoViewIfNeeded();
   const end = await rectangleOf(warnings);
-  const last = await rectangleOf(itemRows(page).last());
-  expect(end.top, "the warnings follow the lists").toBeGreaterThanOrEqual(
-    last.bottom,
+  expect(end.top, "the warnings follow the list").toBeGreaterThanOrEqual(
+    (await rectangleOf(page.locator("#tabs"))).bottom,
   );
   const padding = await pane.evaluate((element) =>
     parseFloat(getComputedStyle(element).paddingBottom),
   );
+  await expect
+    .poll(leftToScroll, "what is left under the warnings")
+    .toBeLessThanOrEqual(1);
   expect(
-    Math.abs((await rectangleOf(pane)).bottom - padding - end.bottom),
-    "how far the warnings stand from the pane's end",
-  ).toBeLessThanOrEqual(1);
+    (await rectangleOf(pane)).bottom - padding - end.bottom,
+    "the warnings are inside the pane",
+  ).toBeGreaterThanOrEqual(-1);
 });
 
 test("in a narrow window the document scrolls, and the open settings hold it", async ({
@@ -127,7 +161,7 @@ test("in a narrow window the document scrolls, and the open settings hold it", a
     .toBeGreaterThan(top);
 });
 
-test("in a window as narrow as a phone the scroll keys and the wheel over the bar scroll the pane, but not under a cover", async ({
+test("in a window as narrow as a phone the scroll keys and the wheel over the bar scroll the pane, but not under the menu", async ({
   page,
   sessions,
   isMobile,
@@ -155,9 +189,9 @@ test("in a window as narrow as a phone the scroll keys and the wheel over the ba
   await page.mouse.wheel(0, 100);
   await expect.poll(paneTop, "after the wheel").toBe(afterKey + 100);
 
-  const viewButton = page.locator("#view-overview");
-  await viewButton.click();
-  await expect(viewButton).toBeFocused();
+  const items = placeButton(page, "items");
+  await items.click();
+  await expect(items).toBeFocused();
   const pressed = await paneTop();
   await page.keyboard.press("PageDown");
   await expect
@@ -168,15 +202,14 @@ test("in a window as narrow as a phone the scroll keys and the wheel over the ba
   await nextFrame(page);
   expect(await paneTop(), "after Space on the button").toBe(beforeSpace);
 
-  await page.locator("#sessions-switch").click();
-  await expect(page.locator("#tabs")).toBeVisible();
+  await openSessionMenu(page);
   await page.evaluate(() => (document.activeElement as HTMLElement).blur());
   expect(await bodyHasFocus()).toBe(true);
   const covered = await paneTop();
   await page.keyboard.press("PageDown");
   await page.mouse.wheel(0, 100);
   await nextFrame(page);
-  expect(await paneTop(), "under the sessions page").toBe(covered);
+  expect(await paneTop(), "under the menu").toBe(covered);
 });
 
 test("a long press selects the words that are read, not what is pressed as a whole", async ({
@@ -215,6 +248,7 @@ test("a long press selects the words that are read, not what is pressed as a who
   for (const pressed of [
     "#control-menu",
     "#phone-bar",
+    "#places-bar",
     ".view.finished summary",
   ])
     expect(await selection(pressed), pressed).toBe("none");
@@ -260,7 +294,8 @@ test("the terminal asks for the rows that the room between the bar and the input
     );
   });
   /* By touch the inputs stand at the lower end of what is seen, and the terminal has what is
-     above them. With a mouse they follow the terminal, and a margin of 8px is kept under them. */
+     above them. With a mouse they follow the terminal, and a margin of 8px is kept under them,
+     over the bar of the places. */
   let room: number;
   if (isMobile) {
     const inputs = await rectangleOf(page.locator(".control-input"));
@@ -269,7 +304,8 @@ test("the terminal asks for the rows that the room between the bar and the input
     const live = await rectangleOf(page.locator("#control-live"));
     const scrolled = (await scrollOf(page.locator("#page-pane"))).top;
     const under = live.bottom - box.bottom + 8;
-    room = page.viewportSize()!.height - (box.top + scrolled) - under - edges;
+    const places = await rectangleOf(page.locator("#places-bar"));
+    room = places.top - (box.top + scrolled) - under - edges;
   }
 
   expect(box.top, "the terminal is under the bar").toBeGreaterThanOrEqual(

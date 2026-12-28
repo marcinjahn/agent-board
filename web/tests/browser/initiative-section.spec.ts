@@ -40,7 +40,7 @@ const completedGroup = (page: Page) =>
 const foldOf = (row: Locator) => row.locator("button.fold");
 
 async function openSection(page: Page, sid: string): Promise<void> {
-  await page.goto(`/#${sid}`);
+  await page.goto(`/#${sid}/initiative`);
   await section(page).locator(".view-fold").click();
   await expect(rowOf(page, "Phase \\d+").first()).toBeVisible();
 }
@@ -392,76 +392,71 @@ const CHANGES = [
   },
 ];
 
-for (const anchoring of [true, false]) {
-  const how = `${anchoring ? "with" : "without"} the browser's scroll anchoring`;
-
-  for (const { change, read, to, arrived } of CHANGES)
-    test(`the other rows in sight stay in place when the phase being read ${change}, ${how}`, async ({
-      page,
-      board,
-      sessions,
-    }, { project }) => {
-      const { sid } = await sessions.add({ initiative: longPlan() });
-      await page.clock.install();
-      await openSection(page, sid);
-      if (!anchoring)
-        await page.addStyleTag({ content: "* { overflow-anchor: none }" });
-      const row = rowOf(page, `Phase ${read}`);
-      await foldOf(row).click();
-      await expect(row.getByRole("paragraph")).toBeVisible();
-      /* Just under the edge, so that it is the first row in sight. */
-      const edge = await topOfLists(page, project.name);
-      await scrollRowTo(listsScroller(page, project.name), row, edge - 4);
-      const others = await rowsBelow(page, row);
-      expect(others.length, "rows in sight below").toBeGreaterThan(3);
-
-      board.changeInitiative(sid, longPlan({ [read]: to }));
-      await expect(async () => {
-        await poll(page);
-        await arrived(page);
-      }).toPass({ timeout: 15000 });
-
-      for (const { element, name, top } of others) {
-        const now = await element.evaluate((item: Element) => ({
-          top: item.getBoundingClientRect().top,
-          connected: item.isConnected,
-        }));
-        expect(now.connected, `${name} keeps its element`).toBe(true);
-        expect(
-          Math.abs(now.top - top),
-          `how far ${name} moved`,
-        ).toBeLessThanOrEqual(1);
-      }
-    });
-
-  test(`a row stays in place when its description is opened and closed, ${how}`, async ({
-    page,
-    sessions,
-  }, { project }) => {
+for (const anchoring of [true, false])
+  test(`rows stay in place while a description is opened and closed and while the phase being read changes, ${
+    anchoring ? "with" : "without"
+  } the browser's scroll anchoring`, async ({ page, board, sessions }, {
+    project,
+  }) => {
     const { sid } = await sessions.add({ initiative: longPlan() });
+    await page.clock.install();
     await openSection(page, sid);
     if (!anchoring)
       await page.addStyleTag({ content: "* { overflow-anchor: none }" });
-    const row = rowOf(page, "Phase 24");
-    await scrollRowTo(listsScroller(page, project.name), row, 300);
-    const above = rowOf(page, "Phase 23");
-    const places = async () => [
-      (await rectangleOf(above)).top,
-      (await rectangleOf(row)).top,
-    ];
-    const before = await places();
-    const element = await row.elementHandle();
+    const scroller = listsScroller(page, project.name);
 
-    for (const count of [1, 0]) {
-      await foldOf(row).click();
-      await expect(row.getByRole("paragraph")).toHaveCount(count);
-      const now = await places();
-      now.forEach((top, index) =>
-        expect(Math.abs(top - before[index])).toBeLessThanOrEqual(1),
-      );
-      expect(await row.evaluate((now, before) => now === before, element)).toBe(
-        true,
-      );
-    }
+    await test.step("a description is opened and closed", async () => {
+      const row = rowOf(page, "Phase 24");
+      await scrollRowTo(scroller, row, 300);
+      const above = rowOf(page, "Phase 23");
+      const places = async () => [
+        (await rectangleOf(above)).top,
+        (await rectangleOf(row)).top,
+      ];
+      const before = await places();
+      const element = await row.elementHandle();
+      for (const count of [1, 0]) {
+        await foldOf(row).click();
+        await expect(row.getByRole("paragraph")).toHaveCount(count);
+        const now = await places();
+        now.forEach((top, index) =>
+          expect(Math.abs(top - before[index])).toBeLessThanOrEqual(1),
+        );
+        expect(
+          await row.evaluate((now, before) => now === before, element),
+        ).toBe(true);
+      }
+    });
+
+    const changes: Record<number, object> = {};
+    for (const { change, read, to, arrived } of CHANGES)
+      await test.step(`the phase being read ${change}`, async () => {
+        const row = rowOf(page, `Phase ${read}`);
+        await foldOf(row).click();
+        await expect(row.getByRole("paragraph")).toBeVisible();
+        /* Just under the edge, so that it is the first row in sight. */
+        const edge = await topOfLists(page, project.name);
+        await scrollRowTo(scroller, row, edge - 4);
+        const others = await rowsBelow(page, row);
+        expect(others.length, "rows in sight below").toBeGreaterThan(3);
+
+        changes[read] = to;
+        board.changeInitiative(sid, longPlan(changes));
+        await expect(async () => {
+          await poll(page);
+          await arrived(page);
+        }).toPass({ timeout: 15000 });
+
+        for (const { element, name, top } of others) {
+          const now = await element.evaluate((item: Element) => ({
+            top: item.getBoundingClientRect().top,
+            connected: item.isConnected,
+          }));
+          expect(now.connected, `${name} keeps its element`).toBe(true);
+          expect(
+            Math.abs(now.top - top),
+            `how far ${name} moved`,
+          ).toBeLessThanOrEqual(1);
+        }
+      });
   });
-}

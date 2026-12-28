@@ -1,6 +1,7 @@
 import type { Locator, Page } from "@playwright/test";
 
 import { BoardReplies, changeSession } from "./board-replies";
+import { backToList, openPlace } from "./navigation";
 import { rowOf } from "./overview";
 import { rectangleOf } from "./support/geometry";
 import { expect, test } from "./support/test";
@@ -34,9 +35,10 @@ async function expectBelowOneAnother(parts: Locator): Promise<void> {
   expect(tops).toEqual([...tops].sort((one, other) => one - other));
 }
 
-test("what is open stands above the initiative, and what is finished below it", async ({
+test("what is open stands above what is finished, and the initiative in a place of its own", async ({
   page,
   sessions,
+  isMobile,
 }) => {
   const { sid } = await sessions.add({
     items: {
@@ -67,12 +69,17 @@ test("what is open stands above the initiative, and what is finished below it", 
     "Needs you",
     "Pull requests, in merge order",
     "Waiting on others",
-    "Initiative",
-    "catalogue-migration",
     "Closed pull requests",
     "Finished items",
   ]);
   await expectBelowOneAnother(headings);
+
+  /* The desk shows the initiative beside the terminal; a phone goes to it. */
+  if (isMobile) await openPlace(page, "initiative");
+  else await page.goto(`/#${sid}/initiative`);
+  await expect(page.locator("#main-initiative")).toContainText(
+    "catalogue-migration",
+  );
 });
 
 test("a session that works and waits says both, with its decision on the first screen", async ({
@@ -102,7 +109,7 @@ test("a session that works and waits says both, with its decision on the first s
     await page.setViewportSize({ width: 844, height: 390 });
     await expect(option).toBeInViewport({ ratio: 1 });
     await page.setViewportSize(upright);
-    await page.locator("#sessions-switch").click();
+    await backToList(page);
   }
   const listed = page.locator(`[id="tab-${sid}"]`);
   await expect(listed.locator(".mark")).toHaveAttribute(

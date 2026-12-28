@@ -1,5 +1,6 @@
 import type { Page } from "@playwright/test";
 
+import { openPlace } from "./navigation";
 import type { ScriptedTerminal } from "./support/scripted-terminal";
 import { expect } from "./support/test";
 
@@ -82,15 +83,15 @@ export function terminalFocused(page: Page): Promise<boolean> {
     .evaluate((frame) => frame.contains(document.activeElement));
 }
 
-/** Goes to the other view, by the bar of a phone or by the terminal's own buttons at a desk. */
+/** Leaves Control, by the places of a phone or by the terminal's own buttons at a desk. */
 export async function leaveControl(page: Page, isMobile: boolean) {
-  if (isMobile) await page.locator("#bar-views").getByText("Overview").click();
+  if (isMobile) await openPlace(page, "items");
   else await page.locator("#terminal-close").click();
   await expect(page.locator("#message-box")).toBeHidden();
 }
 
 export async function returnToControl(page: Page, isMobile: boolean) {
-  if (isMobile) await page.locator("#bar-views").getByText("Control").click();
+  if (isMobile) await openPlace(page, "control");
   else await page.locator("#terminal-open").click();
   await expect(page.locator("#message-box")).toBeVisible();
 }

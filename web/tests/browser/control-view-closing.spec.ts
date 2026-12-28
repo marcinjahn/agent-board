@@ -1,3 +1,4 @@
+import { openPlace } from "./navigation";
 import {
   listsScroller,
   rowOf,
@@ -114,14 +115,13 @@ test("on a phone the lists are where they were left after a look at the Control 
   const read = rowOf(page, "shelf-10");
   await scrollRowTo(listsScroller(page, "phone"), read, 250);
   const { top } = await rectangleOf(read);
-  const views = page.locator("#bar-views");
 
-  await views.getByRole("button", { name: "Control" }).click();
+  await openPlace(page, "control");
   await terminal.connected();
   await expect(page.locator(".wrap")).toHaveAttribute("data-view", "control");
   await expect(read).toBeHidden();
 
-  await views.getByRole("button", { name: "Overview" }).click();
+  await openPlace(page, "items");
   await expect(page.locator(".wrap")).toHaveAttribute("data-view", "overview");
   await expect
     .poll(async () => Math.abs((await rectangleOf(read)).top - top))

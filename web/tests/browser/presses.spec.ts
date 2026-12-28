@@ -1,16 +1,14 @@
+import { openPlace, placeButton } from "./navigation";
 import { hold, rowOf } from "./overview";
 import { expect, test } from "./support/test";
 
-test.skip(
-  ({ isMobile }) => !isMobile,
-  "the view switch in the bar is a phone's",
-);
+test.skip(({ isMobile }) => !isMobile, "the bar of the places is a phone's");
 
 test("every press is drawn while the server does not answer", async ({
   page,
   sessions,
 }) => {
-  const { sid } = await sessions.add({
+  const { sid, title } = await sessions.add({
     items: {
       "loan-period": {
         kind: "decision",
@@ -46,16 +44,18 @@ test("every press is drawn while the server does not answer", async ({
     .locator("#main-items")
     .getByRole("button", { name: /^Items/ });
   await expect(itemsHead.locator(".count")).toHaveText("2");
-  await expect(page).toHaveTitle("(2) agent-board");
+  await expect(page).toHaveTitle(`(2) ${title} - agent-board`);
 
   /* The page asks for the plan when its section is first unfolded, and keeps it. */
   const initiative = page.locator('[data-view="initiative"]');
   const fold = initiative.locator(".view-fold");
   const group = initiative.getByRole("button", { name: /^Completed phases/ });
+  await openPlace(page, "initiative");
   await fold.click();
   await expect(group).toBeVisible();
   await fold.click();
   await expect(group).toBeHidden();
+  await openPlace(page, "items");
 
   const letAnswer = await hold(page, /\/api\//);
 
@@ -67,8 +67,8 @@ test("every press is drawn while the server does not answer", async ({
       page.locator('#main-items .list.queue [data-item="loan-period"]'),
     ).toHaveCount(0);
     await expect(itemsHead.locator(".count")).toHaveText("1");
-    await expect(page.locator("#bar-lead .count")).toHaveText("1");
-    await expect(page).toHaveTitle("(1) agent-board");
+    await expect(page.locator("#place-items .count")).toHaveText("1");
+    await expect(page).toHaveTitle(`(1) ${title} - agent-board`);
   });
 
   await test.step("an item's fold", async () => {
@@ -80,6 +80,11 @@ test("every press is drawn while the server does not answer", async ({
     await fold.click();
     await expect(fold).toHaveAttribute("aria-expanded", "false");
     await expect(row.locator(".row-detail")).toBeHidden();
+  });
+
+  await test.step("a place", async () => {
+    await openPlace(page, "initiative");
+    await expect(rowOf(page, "shelf-codes")).toBeHidden();
   });
 
   await test.step("a section", async () => {
@@ -96,13 +101,13 @@ test("every press is drawn while the server does not answer", async ({
     await expect(initiative.getByText("Member records")).toBeVisible();
   });
 
-  await test.step("the view switch", async () => {
-    const control = page
-      .locator("#bar-views")
-      .getByRole("button", { name: "Control" });
-    await control.click();
-    await expect(control).toHaveAttribute("aria-pressed", "true");
-    await expect(rowOf(page, "shelf-codes")).toBeHidden();
+  await test.step("the terminal's place", async () => {
+    await placeButton(page, "control").click();
+    await expect(placeButton(page, "control")).toHaveAttribute(
+      "aria-current",
+      "true",
+    );
+    await expect(initiative).toBeHidden();
   });
 
   const saved = page.waitForResponse(/\/user$/);

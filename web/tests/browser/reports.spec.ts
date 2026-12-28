@@ -1,5 +1,6 @@
 import type { Locator, Page } from "@playwright/test";
 
+import { backToList, openPlace } from "./navigation";
 import { holdSaves, listsScroller, poll, rowOf, scrollRowTo } from "./overview";
 import { rectangleOf, scrollOf } from "./support/geometry";
 import { expect, test } from "./support/test";
@@ -134,13 +135,12 @@ test("an unread report shows its first lines, and all of its blocks where it sta
   await expect(forYou(page).locator('[data-item="renewals"]')).toBeVisible();
   await expect(row.locator(".warning-mark")).toHaveText("Warning");
   const tops = [];
-  for (const part of [
-    rowOf(page, "loan-period"),
-    forYou(page),
-    page.locator('[data-view="initiative"]'),
-  ])
+  for (const part of [rowOf(page, "loan-period"), forYou(page)])
     tops.push((await rectangleOf(part)).top);
   expect(tops).toEqual([...tops].sort((one, other) => one - other));
+  await expect(
+    page.locator('#main-items [data-view="initiative"]'),
+  ).toHaveCount(0);
 
   await expect(all).toHaveAttribute("aria-expanded", "false");
   const lineHeight = await text.evaluate((element) =>
@@ -191,52 +191,29 @@ test("an unread report shows its first lines, and all of its blocks where it sta
   expect((await rectangleOf(text)).height).toBeCloseTo(cut.height, 0);
 });
 
-/** The phone's bar shows the number of what waits, and its title is described by the words of the
- * state, which the bar may cut in sight. */
+/** A phone shows what waits in the session on the items' place, and its state in the bar. */
 async function expectBarState(
   page: Page,
   count: number,
   words: string,
 ): Promise<void> {
-  await expect(page.locator("#bar-lead .count")).toHaveText(String(count));
+  await expect(page.locator("#place-items .count")).toHaveText(String(count));
   await expect(page.locator("#bar-label")).toHaveText(words);
-  await expect(page.locator("#sessions-switch")).toHaveAccessibleDescription(
-    new RegExp(words),
-  );
 }
 
-/** The state's words are whole where the bar's title has room for them, and otherwise they have all
- * the room there is. How wide they are depends on the machine's fonts. */
+/** The state's words are never cut, however wide the machine's fonts make them. */
 async function expectBarWordsInSight(page: Page): Promise<void> {
-  const { need, visible, room } = await page
-    .locator("#bar-label")
-    .evaluate((label) => {
-      const title = label.closest("#sessions-switch")!;
-      /* The "+N" chip, which takes no place with nobody to count, or else the fold icon. */
-      const next = [
-        ...title.querySelectorAll(":scope > :is(#bar-others, .icon)"),
-      ].find((part) => part.getClientRects().length > 0)!;
-      return {
-        need: label.scrollWidth,
-        visible: label.clientWidth,
-        /* Measured up to the neighbour, so that whatever narrows the label shows. */
-        room:
-          next.getBoundingClientRect().left -
-          parseFloat(getComputedStyle(title).columnGap) -
-          label.getBoundingClientRect().left,
-      };
-    });
-  expect(
-    visible,
-    `px in sight of the state's words, which need ${need} and have room for ${room}`,
-  ).toBeGreaterThanOrEqual(Math.min(need, room) - 1);
+  await expectWithin(
+    page.locator("#bar-label"),
+    page.locator("#phone-bar .bar-text"),
+  );
 }
 
 test("reports to read count with what waits, and a read one is a finished item whose text is fetched when it is opened", async ({
   page,
   sessions,
 }, { project }) => {
-  const [{ sid }, { sid: onlyReports }] = await sessions.addAll([
+  const [{ sid, title }, { sid: onlyReports }] = await sessions.addAll([
     {
       items: {
         "loan-period": LOAN_PERIOD,
@@ -278,7 +255,7 @@ test("reports to read count with what waits, and a read one is a finished item w
   /* The list's line of what is below counts the rows marked so. */
   await expect(other).not.toHaveAttribute("data-waiting");
   if (project.name === "phone") {
-    await expect(page.locator("#bar-others")).toBeEmpty();
+    await expect(page.locator("#sessions-back .count")).toHaveCount(0);
     await page.goto(`/#${onlyReports}`);
     await expectBarState(page, 1, "Your turn");
     await expectBarWordsInSight(page);
@@ -315,7 +292,7 @@ test("reports to read count with what waits, and a read one is a finished item w
     }
     await expect(head.locator(".state")).toHaveText("Claude is working");
     /* The title adds up both sessions. */
-    await expect(page).toHaveTitle(`(${count + 1}) agent-board`);
+    await expect(page).toHaveTitle(`(${count + 1}) ${title} - agent-board`);
     if (project.name === "phone")
       await expectBarState(page, count, "Claude is working");
   };
@@ -479,20 +456,20 @@ test("a count with reports to read among it shows its words whole, in a wide fon
     if (project.name === "phone") {
       await expectBarState(page, 13, "Waiting for you");
       /* With no other session there is no "+N" chip to take the words' room. */
-      await expect(page.locator("#bar-others")).toBeEmpty();
+      await expect(page.locator("#sessions-back .count")).toHaveCount(0);
       await expectBarWordsInSight(page);
-      await expect(page.locator("#bar-lead .count")).toHaveAttribute(
+      await expect(page.locator("#place-items .count")).toHaveAttribute(
         "aria-label",
         "13 in all: 1 need you, 12 to read",
       );
       await expectWithin(
-        page.locator("#bar-lead .count"),
-        page.locator("#phone-bar"),
+        page.locator("#place-items .count"),
+        page.locator("#places-bar"),
       );
       await expectWithin(state, page.locator("#phone-bar"));
-      await page.locator("#sessions-switch").click();
+      await backToList(page);
       await expectRowWhole();
-      await page.locator("#sessions-switch").click();
+      await tab.click();
     } else {
       const list = await rectangleOf(page.locator("#page-pane > .sessions"));
       expect(list.width).toBeCloseTo(184, 0);
@@ -501,11 +478,10 @@ test("a count with reports to read among it shows its words whole, in a wide fon
   }
 
   if (project.name === "phone") {
-    /* The number is all a remembered Control view shows of the state. */
-    const views = page.locator("#bar-views");
-    await views.getByRole("button", { name: "Control" }).click();
+    /* In Control the number stands on the way to the items. */
+    await openPlace(page, "control");
     await expect(head).toBeHidden();
-    await expect(page.locator("#bar-lead .count")).toHaveText("13");
+    await expect(page.locator("#place-items .count")).toHaveText("13");
   } else {
     /* One view takes this window's width, so the header has room to be one line. */
     await page.setViewportSize({ width: 1024, height: 768 });

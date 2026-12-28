@@ -1,6 +1,7 @@
 import type { Page } from "@playwright/test";
 
 import { runUntil } from "./control-view";
+import { backToList, openSessionMenu, sessionMenu } from "./navigation";
 import { listsScroller, poll, rowOf, scrollRowTo, shelves } from "./overview";
 import { rectangleOf, scrollOf } from "./support/geometry";
 import { expect, test } from "./support/test";
@@ -49,8 +50,9 @@ async function scriptStarts(page: Page) {
   return posted;
 }
 
+/** A phone's button for a new session stands under its sessions list. */
 async function openForm(page: Page, project: string) {
-  if (project === "phone") await page.locator("#sessions-switch").click();
+  if (project === "phone") await backToList(page);
   await page.locator("#start-open").click();
   await expect(page.locator("#start-directory")).toBeVisible();
 }
@@ -69,7 +71,11 @@ test("the start form lies over the page, which keeps its place while the form sc
   const terminal = page.locator("#terminal-frame");
   const before = project === "desk" ? await rectangleOf(terminal) : null;
 
-  await openForm(page, project);
+  /* A phone's button leads away from the session, so the key opens the form over it. */
+  if (project === "phone") {
+    await page.keyboard.press("n");
+    await expect(page.locator("#start-directory")).toBeVisible();
+  } else await openForm(page, project);
 
   const panel = page.locator("#start-panel");
   const over = await rectangleOf(panel);
@@ -169,6 +175,46 @@ test("a start leads to the starting session's terminal, to which the page types 
   expect(terminal.typed()).toBe("");
 });
 
+test("a form left for a session comes back over it when its start fails", async ({
+  page,
+  isMobile,
+  sessions,
+}) => {
+  test.skip(!isMobile, "only a phone's form is put aside");
+  await scriptStarts(page);
+  let fail!: () => void;
+  const failed = new Promise<void>((resolve) => (fail = resolve));
+  await page.route(/\/api\/start$/, async (route) => {
+    if (route.request().method() === "GET") return route.fallback();
+    await failed;
+    await route.fulfill({
+      status: 500,
+      json: { error: "No window could be opened", output: "" },
+    });
+  });
+  const { sid } = await sessions.add();
+  await page.goto("/");
+  await page.locator("#start-open").click();
+  await page.locator("#start-directory").fill(`${HOME}/catalogue`);
+  await page.locator("#start-submit").click();
+
+  await page.evaluate((address) => {
+    location.hash = address;
+  }, sid);
+  const panel = page.locator("#start-panel");
+  await expect(panel).toBeHidden();
+  fail();
+
+  await expect(panel).toBeVisible();
+  await expect(panel).toContainText("No window could be opened");
+  await expect(page.locator("#start-directory")).toHaveValue(
+    `${HOME}/catalogue`,
+  );
+  await page.keyboard.press("Escape");
+  await expect(panel).toBeHidden();
+  await expect(page.locator("#session")).toBeVisible();
+});
+
 test("a starting session that the server no longer knows is said to be so", async ({
   page,
   isMobile,
@@ -207,8 +253,10 @@ test("a starting session that the server no longer knows is said to be so", asyn
     await expect(page.locator("#phone-bar")).toContainText(
       "no longer known; see the menu",
     );
-    await page.locator("#control-menu").click();
+    await openSessionMenu(page);
+    await expect(sessionMenu(page).locator(".menu-state")).toHaveText(note);
+  } else {
+    await expect(state).toBeVisible();
+    await expect(state).toHaveText(note);
   }
-  await expect(state).toBeVisible();
-  await expect(state).toHaveText(note);
 });

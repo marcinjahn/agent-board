@@ -509,6 +509,9 @@ const TERMINAL = {
 
 /* `board` is the made-up board a scene is taken on, `hash` the address on it, `ready` what has to
    be on the page before anything else happens, and `steps` what is then done, in order.
+   The page is arranged as `phone`, `narrow` or `desk`. A scene with `arrangements` is taken only in
+   those, and a step with `in` is done only in those; anything else that is missing fails the picture.
+   The step `show` only waits for what it names.
    `window` pictures the window alone, for a view that is fitted to it. `atEnd` shows the end of
    what scrolls by itself, the column of the desk or the pane of a phone, instead of its beginning.
    With a phone's arrangement the document is as long as the window, so a picture shows one window
@@ -516,6 +519,8 @@ const TERMINAL = {
    What a throwaway board cannot get into is told to the page alone: `added` is what `GET /api/board`
    answers besides (`starting`, and by session fields and items), `answers` what other addresses
    answer, and `silent` those that never do. The step `lose` cuts the page off the board. */
+const TO_THE_LIST = { click: "#sessions-back", in: ["phone"] };
+
 const SCENES = [
   { name: "waiting", board: "main", hash: "loans", ready: "#session h1" },
   {
@@ -546,11 +551,12 @@ const SCENES = [
     board: "main",
     hash: "catalogue",
     ready: "#session h1",
+    steps: [{ click: "#place-initiative" }],
   },
   {
     name: "initiative-open",
     board: "main",
-    hash: "catalogue",
+    hash: "catalogue/initiative",
     ready: "#session h1",
     steps: [{ unfold: true }],
   },
@@ -604,10 +610,7 @@ const SCENES = [
     hash: "loans",
     ready: "#session h1",
     answers: START_ANSWERS,
-    steps: [
-      { click: "#sessions-switch", ifShown: true },
-      { click: "#start-open" },
-    ],
+    steps: [TO_THE_LIST, { click: "#start-open" }],
     window: true,
   },
   {
@@ -617,7 +620,7 @@ const SCENES = [
     ready: "#session h1",
     answers: START_ANSWERS,
     steps: [
-      { click: "#sessions-switch", ifShown: true },
+      TO_THE_LIST,
       { click: "#start-open" },
       { click: ".start-directory button" },
     ],
@@ -630,7 +633,7 @@ const SCENES = [
     ready: "#session h1",
     answers: START_ANSWERS,
     steps: [
-      { click: "#sessions-switch", ifShown: true },
+      TO_THE_LIST,
       { click: "#start-open" },
       { fill: "#start-directory", text: "/srv/reading-room" },
       { click: "#start-submit" },
@@ -643,10 +646,7 @@ const SCENES = [
     hash: "loans",
     ready: "#session h1",
     answers: ADDRESS_ANSWERS,
-    steps: [
-      { click: "#sessions-switch", ifShown: true },
-      { click: "#settings-open" },
-    ],
+    steps: [TO_THE_LIST, { click: "#settings-open" }],
     window: true,
   },
   {
@@ -655,12 +655,9 @@ const SCENES = [
     hash: "loans",
     ready: "#session h1",
     answers: ADDRESS_ANSWERS,
-    // A phone has nothing to scan the code with, so only a desk's picture has the panel.
-    steps: [
-      { click: "#sessions-switch", ifShown: true },
-      { click: "#settings-open" },
-      { click: ".open-on-phone", ifShown: true },
-    ],
+    // A phone has nothing to scan the code with.
+    arrangements: ["desk", "narrow"],
+    steps: [{ click: "#settings-open" }, { click: ".open-on-phone" }],
     window: true,
   },
   { name: "no-sessions", board: "none", hash: "", ready: "#app .blank" },
@@ -693,7 +690,15 @@ const SCENES = [
     hash: "loans",
     ready: "#session h1",
     // Only a phone keeps the sessions on a page of their own.
-    steps: [{ click: "#sessions-switch", ifShown: true }],
+    steps: [TO_THE_LIST, { show: "#tabs" }],
+    window: true,
+  },
+  {
+    name: "menu",
+    board: "main",
+    hash: "loans",
+    ready: "#session h1",
+    steps: [{ click: "#control-menu" }],
     window: true,
   },
   {
@@ -701,7 +706,17 @@ const SCENES = [
     board: "main",
     hash: "loans/control",
     ready: "#terminal-frame .xterm-rows",
-    steps: [{ click: "#control-menu", ifShown: true }],
+    steps: [{ click: "#control-menu" }],
+    window: true,
+  },
+  {
+    name: "shortcuts",
+    board: "main",
+    hash: "loans",
+    ready: "#session h1",
+    // A phone has no keyboard to list the keys of.
+    arrangements: ["desk", "narrow"],
+    steps: [{ press: "?" }, { show: "#shortcuts" }],
     window: true,
   },
   {
@@ -709,7 +724,9 @@ const SCENES = [
     board: "main",
     hash: "loans",
     ready: "#session h1",
-    steps: [{ click: "#terminal-close", ifShown: true }],
+    // Only a desk has the terminal beside the Overview.
+    arrangements: ["desk"],
+    steps: [{ click: "#terminal-close" }],
   },
   {
     name: "control-end",
@@ -717,11 +734,7 @@ const SCENES = [
     hash: "loans/control",
     ready: "#terminal-frame .xterm-rows",
     window: true,
-    // The compact view keeps the control in the session menu.
-    steps: [
-      { click: "#control-menu", ifShown: true },
-      { click: "#end-session" },
-    ],
+    steps: [{ click: "#control-menu" }, { click: "#end-session" }],
   },
 ];
 
@@ -803,27 +816,41 @@ async function takePicture(browser, job) {
       return found;
     };
 
+    const arrangement = async () => {
+      const wrap = await find(".wrap[data-arrangement]");
+      return wrap.getAttribute("data-arrangement");
+    };
+
     await find(job.scene.ready);
     await settle();
-    for (const step of job.scene.steps || []) {
+    const { arrangements, steps = [] } = job.scene;
+    if (arrangements) {
+      const drawn = await arrangement();
+      if (!arrangements.includes(drawn)) return { notTaken: drawn };
+    }
+    for (const step of steps) {
+      if (step.in && !step.in.includes(await arrangement())) continue;
       if (step.click) {
-        if (!step.ifShown || (await tab.locator(step.click).isVisible()))
-          await (await find(step.click)).click();
+        await (await find(step.click)).click();
+      } else if (step.show) {
+        await find(step.show);
+      } else if (step.press) {
+        await tab.keyboard.press(step.press);
       } else if (step.fill) {
         await (await find(step.fill)).fill(step.text);
       } else if (step.lose) {
         await tab.route(isAt("api/board"), (route) => route.abort());
         await find("#note:not(:empty)");
       } else if (step.openFinished) {
-        await find("#app summary");
+        await find("#app summary:visible");
         for (const summary of await tab
-          .locator("#app details:not([open]) > summary")
+          .locator("#app details:not([open]) > summary:visible")
           .all())
           await summary.click();
       } else if (step.unfold) {
         const folds = "#app button:is(.view-fold, .fold, .group-head)";
-        const folded = tab.locator(`${folds}[aria-expanded="false"]`);
-        await find(folds);
+        const folded = tab.locator(`${folds}[aria-expanded="false"]:visible`);
+        await find(`${folds}:visible`);
         // Unfolding one row can bring further folded rows, some only after the server's answer.
         for (let left = 100; left && (await folded.count()); left -= 1) {
           await folded.first().click();
@@ -1004,7 +1031,7 @@ async function takePictures(run, options, now) {
         const size = `${viewport.width}x${viewport.height}${options.phone ? "-phone" : ""}`;
         const name = `${scene.name}-${size}-${theme}`;
         try {
-          const { styles } = await takePicture(browser, {
+          const { styles, notTaken } = await takePicture(browser, {
             url: `${boards.get(scene.board)}#${scene.hash}`,
             scene,
             viewport,
@@ -1020,7 +1047,9 @@ async function takePictures(run, options, now) {
               path.join(out, `${name}.styles.json`),
               JSON.stringify(styles),
             );
-          console.log(name);
+          console.log(
+            notTaken ? `${name}: not taken in a ${notTaken} arrangement` : name,
+          );
         } catch (error) {
           if (!browser.isConnected()) throw new Error("the browser has ended");
           failed += 1;

@@ -1,3 +1,4 @@
+import { openPlace } from "./navigation";
 import { rectangleOf } from "./support/geometry";
 import { expect, test } from "./support/test";
 
@@ -55,6 +56,7 @@ test("the view, the folds and the widths that a browser has stored are what the 
     "aria-valuetext",
     /^Overview 45%/,
   );
+  await openPlace(page, "initiative");
   const section = page.locator('[data-view="initiative"]');
   /* The row's title: the section's note on the phase in progress holds the words too. */
   await expect(

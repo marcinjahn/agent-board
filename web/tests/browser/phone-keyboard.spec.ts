@@ -89,6 +89,7 @@ test("the on-screen keyboard leaves the message box in sight and resizes the ses
       await expectInside(page.locator(part), area);
     }
     await expect(page.locator("#message-text")).toBeFocused();
+    await expect(page.locator("#places-bar")).toBeHidden();
     await expectFrameOn(page, area);
     await expectDocumentStill(page);
   });
@@ -120,6 +121,7 @@ test("the on-screen keyboard leaves the message box in sight and resizes the ses
     const fits = terminal.frames("fit");
     expect(fits).toHaveLength(3);
     expect(fits[2]).toEqual(before);
+    await expect(page.locator("#places-bar")).toBeVisible();
     await expectFrameOn(page, wholeOf(page));
     await expectDocumentStill(page);
   });
@@ -155,7 +157,9 @@ test("the on-screen keyboard leaves the message box in sight and resizes the ses
     const bar = await rectangleOf(page.locator("#phone-bar"));
     expect(bar.top, "the bar's top").toBeCloseTo(0, 0);
     const inputs = await rectangleOf(page.locator(".control-input"));
-    expect(inputs.bottom, "the inputs' end").toBeCloseTo(whole.height, 0);
+    const places = await rectangleOf(page.locator("#places-bar"));
+    expect(places.bottom, "the places' end").toBeCloseTo(whole.height, 0);
+    expect(inputs.bottom, "the inputs' end").toBeCloseTo(places.top, 0);
   };
 
   await test.step("so does one that closes late and without an event, after the focus has left", () =>
@@ -408,6 +412,7 @@ test.describe("with the keyboard open over the Overview", () => {
       await keyboard.leaves(moved);
       await settle();
       await expect(last).toBeFocused();
+      await expect(page.locator("#places-bar")).toBeHidden();
       await expectInSight(last, moved);
     });
 
@@ -449,6 +454,7 @@ test.describe("with the keyboard open over the Overview", () => {
       await keyboard.closes();
       await settle();
       await expectFrameOn(page, wholeOf(page));
+      await expect(page.locator("#places-bar")).toBeVisible();
     });
     expect(terminal.frames("fit"), "sizes sent to the session").toEqual([]);
   });
