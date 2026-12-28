@@ -43,8 +43,9 @@ const starting = {
   directory: "/work",
 } as const;
 
-/* The module on a page that has read its board, with `a` on screen. */
-async function loaded() {
+/* The module on a page that has read its board, with `a` on screen. `refreshed` is what happens
+   while the board is read again. */
+async function loaded(refreshed: () => void = () => {}) {
   let menu: MenuSnapshot | null = null;
   let answer: (response: Response) => void = () => {};
   let fail: (error: Error) => void = () => {};
@@ -75,7 +76,9 @@ async function loaded() {
     inputsNow: () => ({ connected: false, sending: false, preparing: false }),
     rescaleTerminalSoon: () => {},
   }));
-  vi.doMock("../../src/board-reading.ts", () => ({ refresh: async () => {} }));
+  vi.doMock("../../src/board-reading.ts", () => ({
+    refresh: async () => refreshed(),
+  }));
   vi.doMock("../../src/components/end-control.tsx", () => ({
     endControlHasFocus: () => false,
     focusEndControl: () => {},
@@ -173,6 +176,45 @@ test("a refused end says why until the next try", async () => {
     "Could not end this session: no session host",
   );
   end("a");
+  assert.strictEqual(menuOf("a")?.end?.reason, "");
+});
+
+test("a refused end says why after the board is drawn again", async () => {
+  const { menuOf, end } = await loaded(() => menuOf("a"));
+  await end("a")(500, { error: "no session host" });
+  assert.strictEqual(menuOf("a")?.end?.stage, "idle");
+  assert.strictEqual(
+    menuOf("a")?.end?.reason,
+    "Could not end this session: no session host",
+  );
+});
+
+test("a new try begun while the board is read after a refusal stays under way", async () => {
+  let tries = 1;
+  const { menuOf, end } = await loaded(() => {
+    if (tries++ === 1) end("a");
+  });
+  await end("a")(500, { error: "no session host" });
+  assert.strictEqual(menuOf("a")?.end?.stage, "ending");
+  assert.strictEqual(menuOf("a")?.end?.reason, "");
+});
+
+test("an accepted end is still under way while the board is read", async () => {
+  let drawn: string | undefined;
+  const { menuOf, end } = await loaded(() => {
+    drawn = menuOf("a")?.end?.stage;
+  });
+  await end("a")(202);
+  assert.strictEqual(drawn, "ending");
+});
+
+test("a request that fails after its session ended says nothing once the session is resumed", async () => {
+  const { menuOf, endUnsent, Board } = await loaded();
+  const failToSend = endUnsent("a");
+  Board.sessions.value = [session("a", { live: false })];
+  await failToSend();
+  Board.sessions.value = [session("a")];
+  assert.strictEqual(menuOf("a")?.end?.stage, "idle");
   assert.strictEqual(menuOf("a")?.end?.reason, "");
 });
 

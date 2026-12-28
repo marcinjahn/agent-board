@@ -19,6 +19,7 @@ import {
   currentSession,
   displayedTitle,
   endStage,
+  sessionOf,
   startingOver,
 } from "./sessions.ts";
 import type { ListedSession } from "./sessions.ts";
@@ -63,10 +64,11 @@ export function takeBackEnd(): void {
 
 export async function endSession(sid: string): Promise<void> {
   const starting = startingName(sid) !== null;
+  const request = {};
   let accepted = false;
   confirmEnd(null);
   forgetEndError(sid);
-  put(EndingStore.endRequests, sid, {});
+  put(EndingStore.endRequests, sid, request);
   showEndControl();
   requestRedraw();
   const reply = await sendForReply(sessionPath(sid) + "/ending", {}).catch(
@@ -81,20 +83,28 @@ export async function endSession(sid: string): Promise<void> {
     const gone = starting && reply.status === 404;
     if (refused === "this session has ended")
       TerminalStore.terminalEnded.value = sid;
-    else if (!reply.ok && !uncontrollable && !gone)
-      put(
-        EndingStore.endErrors,
+    else if (!reply.ok && !uncontrollable && !gone) {
+      /* Before the refresh: a draw with the request standing forgets the reason. */
+      dropEndRequest(sid, request);
+      setEndError(
         sid,
         "Could not end this session: " + (error || "HTTP " + reply.status),
       );
+    }
     /* A refresh that fails is for the poll to report. */
     await refresh().catch(() => {});
   } else {
-    put(EndingStore.endErrors, sid, "Could not reach the board. Try again.");
+    setEndError(sid, "Could not reach the board. Try again.");
   }
   if (starting && accepted) awaitStartingEnd(sid);
-  else drop(EndingStore.endRequests, sid);
+  else dropEndRequest(sid, request);
   requestRedraw();
+}
+
+/* A new try may have put its own request in the place of this one. */
+function dropEndRequest(sid: string, request: object): void {
+  if (EndingStore.endRequests.value[sid] === request)
+    drop(EndingStore.endRequests, sid);
 }
 
 /* The board says nothing about the ending of a starting session: the session leaves the board
@@ -105,13 +115,14 @@ function awaitStartingEnd(sid: string): void {
   setTimeout(() => {
     if (EndingStore.endRequests.value[sid] !== request) return;
     drop(EndingStore.endRequests, sid);
-    put(
-      EndingStore.endErrors,
-      sid,
-      "Could not end this session: it is still running",
-    );
+    setEndError(sid, "Could not end this session: it is still running");
     requestRedraw();
   }, STARTING_END_MS);
+}
+
+/* A session that is over gets no reason: it would show once the session is resumed. */
+function setEndError(sid: string, reason: string): void {
+  if (sessionOf(sid)?.live) put(EndingStore.endErrors, sid, reason);
 }
 
 function forgetEndError(sid: string): void {
