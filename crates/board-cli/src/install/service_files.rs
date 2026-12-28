@@ -57,6 +57,9 @@ const DEFAULT_ENV_FILE: &str = "\
 #AGENT_BOARD_USAGE_COMMAND=cswap
 # Minutes between two readings. At least 4 are used: cswap answers from its own cache for 3 minutes.
 #AGENT_BOARD_USAGE_REFRESH_MINUTES=5
+# The paths of edited files and the command text are kept for the timeline of an initiative's task.
+# off drops both as they arrive and keeps no timeline file; full is the default.
+#AGENT_BOARD_TASK_ACTIVITY=full
 ";
 
 /// Writes the board service's unit, and creates its environment file when there is none.
@@ -351,6 +354,15 @@ WantedBy=default.target
         ] {
             assert!(DEFAULT_ENV_FILE.lines().any(|set| set == line), "{line}");
         }
+    }
+
+    #[test]
+    fn the_default_environment_file_lists_the_task_activity_setting() {
+        assert!(
+            DEFAULT_ENV_FILE
+                .lines()
+                .any(|line| line == "#AGENT_BOARD_TASK_ACTIVITY=full")
+        );
     }
 
     #[test]

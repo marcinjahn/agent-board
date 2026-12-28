@@ -277,7 +277,8 @@ and shells first.
   file and removes those there are. Any other value stops the server with a configuration error.
 
 The server reads its settings when it starts. A new environment file from `install` lists, commented
-out, the three settings of usage and the first two of the three of push notifications.
+out, the three settings of usage, the first two of the three of push notifications and
+`AGENT_BOARD_TASK_ACTIVITY`.
 
 #### Pairing and callers
 
