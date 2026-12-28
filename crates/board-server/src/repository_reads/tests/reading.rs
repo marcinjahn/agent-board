@@ -82,6 +82,7 @@ async fn new_files_are_listed_under_any_name_and_read_without_following_a_link()
             reads.new_file(&path(name)).await,
             Ok(NewFile::File {
                 size: name.len() as u64,
+                is_executable: false,
                 content: Some(name.into()),
             })
         );
@@ -97,8 +98,37 @@ async fn new_files_are_listed_under_any_name_and_read_without_following_a_link()
 }
 
 #[tokio::test]
+async fn a_file_that_only_the_index_still_has_is_told_as_missing() {
+    let fixture = Fixture::new();
+    fixture.write("workspace/added.txt", "added\n");
+    fixture.git("workspace", &["add", "added.txt"]);
+    let added = fixture.git("workspace", &["rev-parse", ":added.txt"]);
+    fixture.write("workspace/intended.txt", "intended\n");
+    fixture.git("workspace", &["add", "-N", "intended.txt"]);
+    for name in ["added.txt", "intended.txt"] {
+        fs::remove_file(fixture.path("workspace").join(name)).expect("removed");
+    }
+
+    let missing = fixture.workspace().await.missing_files().await;
+
+    let told: Vec<_> = missing
+        .expect("the missing files")
+        .into_iter()
+        .map(|file| (file.path, file.id))
+        .collect();
+    let expected = [
+        (path("added.txt"), ObjectId::new(added.trim_end())),
+        (path("gone.txt"), Some(fixture.id("main:gone.txt"))),
+        (path("intended.txt"), None),
+        (path("old name.txt"), Some(fixture.id("main:old name.txt"))),
+    ];
+    assert_eq!(told, expected);
+}
+
+#[tokio::test]
 async fn a_new_file_that_is_too_large_is_told_by_its_size() {
     let fixture = Fixture::new();
+    fixture.set_mode("workspace/new.txt", 0o755);
     let reads = RepositoryReads::open(ReadSettings {
         file_limit: 3,
         ..fixture.settings()
@@ -112,6 +142,7 @@ async fn a_new_file_that_is_too_large_is_told_by_its_size() {
         read.new_file(&path("new.txt")).await,
         Ok(NewFile::File {
             size: 4,
+            is_executable: true,
             content: None,
         })
     );
@@ -382,7 +413,12 @@ async fn commits_are_read_with_their_order_and_their_changes() {
     assert_eq!(between[0].kind, ChangeKind::Added);
     let content = between[0].new.as_ref().and_then(|side| side.id.clone());
     let content = content.expect("the id of the content");
-    assert_eq!(reads.size(&content).await, Ok(7));
+    let changed = fixture.id("main:changed.txt");
+    let sizes = reads.sizes(&[content.clone(), changed, content.clone()]).await;
+    assert_eq!(sizes, Ok(vec![7, 31, 7]));
+    let missing = ObjectId::new(&"1".repeat(40)).expect("an id");
+    let sizes = reads.sizes(&[content.clone(), missing]).await;
+    assert_eq!(sizes, Err(ReadFailure::CannotBeRead));
     assert_eq!(reads.content(&content).await, Ok(b"second\n".to_vec()));
     assert_eq!(reads.changes_of(&first).await.expect("changes").len(), 3);
     let added = path("second.txt");
@@ -390,9 +426,26 @@ async fn commits_are_read_with_their_order_and_their_changes() {
     assert_eq!(patch, reads.patch_of(&second, &added, None).await);
     assert!(text(&patch.expect("a patch")).ends_with("+second\n"));
 
-    assert_eq!(reads.tree(&second, None).await.expect("a tree").len(), 4);
-    let entry = reads.tree(&second, Some(&added)).await.expect("an entry");
-    assert_eq!(entry[0].id, content);
+    let names = ["changed.txt", "gone.txt", "old name.txt", "second.txt"];
+    let names: Vec<_> = names.into_iter().map(path).collect();
+    assert_eq!(reads.root_names(&second).await, Ok(names));
+}
+
+#[tokio::test]
+async fn the_subject_of_a_commit_is_the_first_line_of_its_message() {
+    let fixture = Fixture::new();
+    for (message, subject) in [
+        ("One\ntwo", "One"),
+        ("\n\n  One \n\ntwo\x1fthree\n", "One"),
+        ("", ""),
+    ] {
+        fixture.git(
+            "repository",
+            &["commit", "-q", "--allow-empty", "--allow-empty-message", "--cleanup=verbatim", "-m", message],
+        );
+        let commit = fixture.commits().await.commit(&fixture.id("main")).await;
+        assert_eq!(commit.expect("a commit").subject, subject);
+    }
 }
 
 #[tokio::test]

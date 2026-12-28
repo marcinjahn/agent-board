@@ -38,6 +38,7 @@ mod starting;
 mod starting_fixture;
 mod state;
 mod task_activities;
+mod task_changes;
 mod terminal;
 #[cfg(feature = "test-support")]
 pub mod test_support;

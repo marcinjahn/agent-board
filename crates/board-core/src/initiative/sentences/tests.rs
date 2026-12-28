@@ -102,7 +102,12 @@ fn nothing_known() -> GithubAnswers {
 fn pull_request(state: PullRequestState, checks: Checks) -> GithubAnswers {
     let mut answers = GithubAnswers::default();
     let address = PullRequest::from_url(PULL_REQUEST).unwrap();
-    answers.set_pull_request(&address, Some(PullRequestAnswer { state, checks }));
+    let answer = PullRequestAnswer {
+        state,
+        checks,
+        head: None,
+    };
+    answers.set_pull_request(&address, Some(answer));
     answers
 }
 

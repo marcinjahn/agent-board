@@ -99,10 +99,12 @@ async fn refresh(
                     reading.as_ref().err(),
                 );
                 let reading = reading.ok();
-                state.plan_answers.note_pull_request(&pull_request, reading);
+                state
+                    .plan_answers
+                    .note_pull_request(&pull_request, reading.clone());
                 if pull_requests.contains(&pull_request) {
                     state
-                        .with_lock(move |locked| write(locked, &pull_request, reading))
+                        .with_lock(move |locked| write(locked, &pull_request, reading.as_ref()))
                         .await?;
                 }
             }
@@ -176,7 +178,7 @@ fn list(locked: &mut Locked<'_>) -> Result<Listed, Error> {
 fn write(
     locked: &mut Locked<'_>,
     pull_request: &PullRequest,
-    reading: Option<PullRequestReading>,
+    reading: Option<&PullRequestReading>,
 ) -> Result<(), Error> {
     let stamp = locked.stamp();
     for (sid, mut board) in refreshed_boards(locked)? {
@@ -226,10 +228,10 @@ fn refreshed_boards(locked: &mut Locked<'_>) -> Result<Vec<(String, Board)>, Err
 
 /// Brings an open item in line with what was read, and says whether that changed it. Without a
 /// reading, only values that came from an earlier one are taken back: the session's own stay.
-fn apply(item: &mut Item<&mut Fields>, reading: Option<PullRequestReading>, stamp: &str) -> bool {
+fn apply(item: &mut Item<&mut Fields>, reading: Option<&PullRequestReading>, stamp: &str) -> bool {
     let before = item.fields().clone();
     match reading {
-        Some(PullRequestReading { state, checks }) => {
+        Some(PullRequestReading { state, checks, .. }) => {
             item.set("prState", state.as_str());
             match checks {
                 Some(checks) => item.set("checks", checks.as_str()),

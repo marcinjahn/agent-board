@@ -88,15 +88,8 @@ impl fmt::Display for ObjectId {
 pub struct Commit {
     pub id: ObjectId,
     pub parents: Vec<ObjectId>,
+    /// The first line of its message.
     pub subject: String,
-}
-
-/// One entry of a directory in a commit.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct TreeEntry {
-    pub mode: u32,
-    pub id: ObjectId,
-    pub path: RepositoryPath,
 }
 
 /// A read of the commits of a repository, which holds the repository's turn. Its working files
@@ -243,7 +236,7 @@ impl CommitReads {
                 "--no-notes",
                 "--no-show-signature",
                 "--no-decorate",
-                "--format=%H%x1f%P%x1f%s",
+                "--format=%H%x1f%P%x1f%B",
             ])
             .arguments([format!("--max-count={most}")])
             .arguments(revisions)
@@ -309,13 +302,22 @@ impl CommitReads {
         only_id(&output).map(Some)
     }
 
-    /// The size of a file's content.
-    pub async fn size(&self, content: &ObjectId) -> Result<u64, ReadFailure> {
-        let call = self.call().arguments(["cat-file", "-s", content.as_str()]);
+    /// The sizes of the contents of files, in their order.
+    pub async fn sizes(&self, contents: &[ObjectId]) -> Result<Vec<u64>, ReadFailure> {
+        if contents.is_empty() {
+            return Ok(Vec::new());
+        }
+        let asked: String = contents.iter().map(|id| format!("{id}\n")).collect();
+        let call = self
+            .call()
+            .arguments(["cat-file", "--batch-check=%(objectsize)"])
+            .input(asked.into_bytes());
         let output = self.git().read(call).await?;
-        std::str::from_utf8(&output)
+        let sizes: Option<Vec<u64>> = std::str::from_utf8(&output)
             .ok()
-            .and_then(|size| size.trim_end().parse().ok())
+            .and_then(|sizes| sizes.lines().map(|size| size.parse().ok()).collect());
+        sizes
+            .filter(|sizes| sizes.len() == contents.len())
             .ok_or(ReadFailure::CannotBeRead)
     }
 
@@ -327,19 +329,14 @@ impl CommitReads {
         self.git().read(call).await
     }
 
-    /// What is at the root of `commit`, or the entry at `path` alone.
-    pub async fn tree(
-        &self,
-        commit: &ObjectId,
-        path: Option<&RepositoryPath>,
-    ) -> Result<Vec<TreeEntry>, ReadFailure> {
+    /// The names of what is at the root of `commit`.
+    pub async fn root_names(&self, commit: &ObjectId) -> Result<Vec<RepositoryPath>, ReadFailure> {
         let call = self
             .call()
-            .arguments(["ls-tree", "-z", commit.as_str(), "--"])
-            .arguments(path.map(RepositoryPath::as_os_str));
+            .arguments(["ls-tree", "-z", "--name-only", commit.as_str(), "--"]);
         let output = self.git().read(call).await?;
         fields(&output)
-            .and_then(|entries| entries.into_iter().map(tree_entry).collect())
+            .and_then(|names| names.into_iter().map(RepositoryPath::new).collect())
             .ok_or(ReadFailure::CannotBeRead)
     }
 
@@ -437,7 +434,12 @@ fn only_id(output: &[u8]) -> Result<ObjectId, ReadFailure> {
 
 fn commit(entry: &[u8]) -> Option<Commit> {
     let mut parts = entry.splitn(3, |byte| *byte == 0x1f);
-    let (id, parents, subject) = (parts.next()?, parts.next()?, parts.next()?);
+    let (id, parents, message) = (parts.next()?, parts.next()?, parts.next()?);
+    let subject = message
+        .split(|byte| *byte == b'\n')
+        .map(<[u8]>::trim_ascii)
+        .find(|line| !line.is_empty())
+        .unwrap_or_default();
     Some(Commit {
         id: ObjectId::from_bytes(id)?,
         parents: parents
@@ -446,16 +448,5 @@ fn commit(entry: &[u8]) -> Option<Commit> {
             .map(ObjectId::from_bytes)
             .collect::<Option<_>>()?,
         subject: String::from_utf8_lossy(subject).into_owned(),
-    })
-}
-
-fn tree_entry(entry: &[u8]) -> Option<TreeEntry> {
-    let tab = entry.iter().position(|byte| *byte == b'\t')?;
-    let mut parts = std::str::from_utf8(&entry[..tab]).ok()?.split(' ');
-    let (mode, _kind, id) = (parts.next()?, parts.next()?, parts.next()?);
-    Some(TreeEntry {
-        mode: u32::from_str_radix(mode, 8).ok()?,
-        id: ObjectId::new(id)?,
-        path: RepositoryPath::new(&entry[tab + 1..])?,
     })
 }

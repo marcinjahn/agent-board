@@ -69,12 +69,21 @@ pub(super) struct Snapshot {
     /// The tree that holds the workspace's `.gitattributes` files alone.
     attributes: ObjectId,
     new_files: Vec<RepositoryPath>,
+    missing: Vec<MissingFile>,
     conflicts: BTreeSet<RepositoryPath>,
     /// Those that are told as changed, but whose content was not read.
     unshown: HashSet<RepositoryPath>,
     /// The contents that no repository holds.
     stored: HashSet<ObjectId>,
     _held: Vec<MemoryFile>,
+}
+
+/// A file that the index knows and the workspace no longer has.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MissingFile {
+    pub path: RepositoryPath,
+    /// Its content in the index; `None` when the index has none, or more than one.
+    pub id: Option<ObjectId>,
 }
 
 /// A tracked file as it goes into the index of the read.
@@ -157,6 +166,7 @@ impl Snapshot {
         Ok(Self {
             attributes,
             new_files,
+            missing: taking.missing,
             conflicts: entries
                 .iter()
                 .filter(|entry| entry.is_in_conflict)
@@ -171,6 +181,11 @@ impl Snapshot {
     /// The new files, in the order of their names.
     pub fn new_files(&self) -> &[RepositoryPath] {
         &self.new_files
+    }
+
+    /// The missing files, without submodules.
+    pub fn missing(&self) -> &[MissingFile] {
+        &self.missing
     }
 
     pub fn is_shown(&self, path: &RepositoryPath) -> bool {
@@ -228,6 +243,7 @@ struct Taking<'a> {
     bytes: usize,
     stored: HashSet<ObjectId>,
     unshown: HashSet<RepositoryPath>,
+    missing: Vec<MissingFile>,
     held: Vec<MemoryFile>,
 }
 
@@ -249,6 +265,7 @@ impl<'a> Taking<'a> {
             bytes: 0,
             stored: HashSet::new(),
             unshown: HashSet::new(),
+            missing: Vec::new(),
             held: Vec::new(),
         };
         taking.store(placeholder, data);
@@ -288,7 +305,15 @@ impl<'a> Taking<'a> {
             let mut to_hash = Vec::new();
             for (entry, now) in read_now.iter().zip(read) {
                 let (mode, id) = match now {
-                    Now::Gone => continue,
+                    Now::Gone => {
+                        if entry.mode != SUBMODULE {
+                            self.missing.push(MissingFile {
+                                path: entry.path.clone(),
+                                id: entry.id.clone(),
+                            });
+                        }
+                        continue;
+                    }
                     Now::File { mode, data } => {
                         to_hash.push(((entry, mode), data));
                         continue;

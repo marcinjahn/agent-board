@@ -7,7 +7,7 @@ use tokio::sync::OnceCell;
 use super::changes::{Attributes, Change, changes};
 use super::commits::{CommitReads, ObjectId, comparison_with, names, read_attributes};
 use super::files::{Found, RepositoryPath, read_up_to};
-use super::snapshot::{Snapshot, Workspace};
+use super::snapshot::{MissingFile, Snapshot, Workspace};
 use super::{ReadFailure, blocking, refused};
 
 /// A read of the working files of a workspace, which holds the repository's turn.
@@ -26,6 +26,7 @@ pub struct WorkspaceReads {
 pub enum NewFile {
     File {
         size: u64,
+        is_executable: bool,
         /// `None` for a file that is larger than is read.
         content: Option<Vec<u8>>,
     },
@@ -102,14 +103,25 @@ impl WorkspaceReads {
         Ok(self.snapshot().await?.new_files().to_vec())
     }
 
+    /// The files that the index knows and the workspace no longer has, also those that `HEAD` does
+    /// not have either. Submodules are left out.
+    pub async fn missing_files(&self) -> Result<Vec<MissingFile>, ReadFailure> {
+        Ok(self.snapshot().await?.missing().to_vec())
+    }
+
     /// A new file as it is at this moment.
     pub async fn new_file(&self, path: &RepositoryPath) -> Result<NewFile, ReadFailure> {
         let workspace = Arc::clone(&self.workspace);
         let path = path.clone();
         let limit = self.commits.shared().file_limit;
         blocking(move || match workspace.tree.find(path.as_os_str())? {
-            Found::File { file, size, .. } => Ok(NewFile::File {
+            Found::File {
+                file,
                 size,
+                is_executable,
+            } => Ok(NewFile::File {
+                size,
+                is_executable,
                 content: read_up_to(file, limit)?,
             }),
             Found::Link(target) => Ok(NewFile::Link { target }),

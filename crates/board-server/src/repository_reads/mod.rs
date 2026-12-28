@@ -10,12 +10,6 @@
 //! [`snapshot`] of them from memory. The few calls that do look at the repository itself
 //! (`rev-parse`, `config`, `remote`, `for-each-ref`) start no program under any configuration.
 
-#![allow(
-    dead_code,
-    unused_imports,
-    reason = "the server does not show the changes of a task yet"
-)]
-
 mod changes;
 mod commits;
 mod files;
@@ -29,7 +23,7 @@ mod new_files;
 mod snapshot;
 mod submodules;
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
 mod turns;
 mod working_files;
 
@@ -44,8 +38,8 @@ use std::time::Duration;
 
 use board_core::private_directory::PrivateDirectory;
 
-pub use self::changes::{Attributes, Change, ChangeKind, Lines, Side};
-pub use self::commits::{Commit, CommitReads, ObjectId, TreeEntry};
+pub use self::changes::{Attributes, Change, ChangeKind, Lines};
+pub use self::commits::{Commit, CommitReads, ObjectId};
 pub use self::files::RepositoryPath;
 use self::files::{Tree, content_of_user, open_file, read_up_to};
 use self::git::{Call, Git};
@@ -53,6 +47,7 @@ use self::ignore_rules::IgnoreList;
 use self::memory::MemoryFile;
 use self::neutral::{MAX_RULES_BYTES, NeutralDirectory, ObjectFormat};
 use self::new_files::IgnoreRules;
+pub use self::snapshot::MissingFile;
 use self::snapshot::{FileSettings, MAX_INDEX_BYTES, Workspace};
 use self::turns::Turns;
 pub use self::working_files::{NewFile, WorkspaceReads};

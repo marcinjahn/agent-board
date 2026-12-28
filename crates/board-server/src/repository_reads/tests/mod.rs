@@ -1,4 +1,4 @@
-mod fixture;
+pub(crate) mod fixture;
 mod like_git;
 mod on_disk;
 mod reading;

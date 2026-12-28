@@ -8,12 +8,13 @@ use std::time::Duration;
 
 use board_core::commit_address::CommitAddress;
 use board_core::pull_request::PullRequest;
+use board_core::task_changes::CommitId;
 use serde::Deserialize;
 use tokio::io::AsyncReadExt;
 use tokio::process::Command;
 
 /// The fields `gh` is asked for, those of [`Answer`].
-const FIELDS: &str = "state,isDraft,reviewDecision,statusCheckRollup";
+const FIELDS: &str = "state,isDraft,reviewDecision,statusCheckRollup,headRefOid";
 
 /// Asks for the checks of one commit, its check runs and commit statuses taken together. The
 /// address goes in as variables only, never into this text.
@@ -48,11 +49,13 @@ impl Default for GithubSettings {
 }
 
 /// What was read of one pull request.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PullRequestReading {
     pub state: PrState,
     /// `None` for a pull request without checks.
     pub checks: Option<Checks>,
+    /// The commit its branch ends at, `None` if the answer names none.
+    pub head: Option<CommitId>,
 }
 
 /// The state of a pull request, as the board's `prState` names it.
@@ -220,6 +223,7 @@ struct Answer {
     is_draft: bool,
     review_decision: Option<String>,
     status_check_rollup: Option<Vec<Check>>,
+    head_ref_oid: Option<String>,
 }
 
 /// One entry of the rollup: a check run, which ends with a `conclusion`, or a commit status,
@@ -240,6 +244,7 @@ fn reading(output: &[u8]) -> Result<PullRequestReading, NotRead> {
             .flatten()
             .map(outcome)
             .max(),
+        head: answer.head_ref_oid.as_deref().and_then(CommitId::from_text),
     })
 }
 
@@ -488,8 +493,24 @@ mod tests {
             Ok(PullRequestReading {
                 state: PrState::Open,
                 checks: None,
+                head: None,
             })
         );
+    }
+
+    #[tokio::test]
+    async fn the_head_of_a_pull_request_is_the_commit_its_answer_names() {
+        for (named, head) in [
+            (format!(r#","headRefOid":"{SHA}""#), CommitId::from_text(SHA)),
+            (String::new(), None),
+            (r#","headRefOid":null"#.to_owned(), None),
+            (r#","headRefOid":"--output=/x""#.to_owned(), None),
+            (r#","headRefOid":"main""#.to_owned(), None),
+        ] {
+            let read = read_from(&format!(r#"printf '%s' '{{"state":"OPEN"{named}}}'"#)).await;
+
+            assert_eq!(read.map(|read| read.head), Ok(head), "{named}");
+        }
     }
 
     #[test]
@@ -607,7 +628,7 @@ printf '%s' '{{"data":{{"repository":{{"object":{{"statusCheckRollup":{{"state":
             &format!(
                 r#"printf '%s\n' "$@" "$GH_PROMPT_DISABLED" "$GH_NO_UPDATE_NOTIFIER" "$NO_COLOR" "${{PATH:+inherited}}" > '{record}'
 readlink /proc/$$/fd/0 /proc/$$/fd/2 >> '{record}'
-printf '%s' '{{"state":"OPEN","isDraft":false,"reviewDecision":"APPROVED","statusCheckRollup":[{{"status":"COMPLETED","conclusion":"SUCCESS"}}]}}'"#,
+printf '%s' '{{"state":"OPEN","isDraft":false,"reviewDecision":"APPROVED","statusCheckRollup":[{{"status":"COMPLETED","conclusion":"SUCCESS"}}],"headRefOid":"{SHA}"}}'"#,
                 record = record.display()
             ),
         );
@@ -619,12 +640,13 @@ printf '%s' '{{"state":"OPEN","isDraft":false,"reviewDecision":"APPROVED","statu
             Ok(PullRequestReading {
                 state: PrState::Approved,
                 checks: Some(Checks::Passing),
+                head: CommitId::from_text(SHA),
             })
         );
         assert_eq!(
             fs::read_to_string(record).expect("recorded"),
             format!(
-                "pr\nview\n{URL}\n--json\nstate,isDraft,reviewDecision,statusCheckRollup\n\
+                "pr\nview\n{URL}\n--json\nstate,isDraft,reviewDecision,statusCheckRollup,headRefOid\n\
                  1\n1\n1\ninherited\n/dev/null\n/dev/null\n"
             )
         );
@@ -699,6 +721,7 @@ printf '{"state":"FAILURE"}]}'"#,
             Ok(PullRequestReading {
                 state: PrState::Merged,
                 checks: Some(Checks::Failing),
+                head: None,
             })
         );
     }

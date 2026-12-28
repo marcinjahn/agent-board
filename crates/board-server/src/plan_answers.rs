@@ -204,6 +204,7 @@ fn pull_request_answer(reading: PullRequestReading) -> PullRequestAnswer {
             }
         },
         checks: told_checks(reading.checks),
+        head: reading.head,
     }
 }
 
@@ -218,6 +219,8 @@ const fn told_checks(checks: Option<Checks>) -> initiative::Checks {
 
 #[cfg(test)]
 mod tests {
+    use board_core::task_changes::CommitId;
+
     use super::*;
 
     fn pull_request(number: usize) -> PullRequest {
@@ -234,6 +237,7 @@ mod tests {
         PullRequestReading {
             state,
             checks: None,
+            head: None,
         }
     }
 
@@ -303,6 +307,24 @@ mod tests {
     }
 
     #[test]
+    fn the_head_of_a_pull_request_is_known_from_its_last_reading() {
+        let answers = PlanAnswers::default();
+        let address = pull_request(1);
+        begin_round(&answers, vec![Address::PullRequest(address.clone())], &[]);
+
+        for head in [CommitId::from_text(&"a".repeat(40)), None] {
+            let read = PullRequestReading {
+                head: head.clone(),
+                ..reading(PrState::Open)
+            };
+            answers.note_pull_request(&address, Some(read));
+
+            let known = answers.known().pull_request(&address).unwrap();
+            assert_eq!(known.head, head);
+        }
+    }
+
+    #[test]
     fn a_finished_pull_request_whose_checks_are_needed_is_asked_about_until_they_are_green() {
         for state in [PrState::Merged, PrState::Closed] {
             for (checks, is_final) in [
@@ -323,7 +345,11 @@ mod tests {
                 let checked = std::slice::from_ref(&address);
                 begin(checked);
 
-                answers.note_pull_request(&address, Some(PullRequestReading { state, checks }));
+                let read = PullRequestReading {
+                    checks,
+                    ..reading(state)
+                };
+                answers.note_pull_request(&address, Some(read));
 
                 let asked = usize::from(!is_final);
                 assert_eq!(begin(checked), asked, "{state:?} {checks:?}");

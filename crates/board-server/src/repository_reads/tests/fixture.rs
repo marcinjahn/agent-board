@@ -189,6 +189,7 @@ impl Fixture {
         }
         let new_files = reads.new_files().await.expect("the new files");
         assert!(new_files.contains(&path("new.txt")));
+        reads.missing_files().await.expect("the missing files");
         reads.new_file(&path("new.txt")).await.expect("a new file");
         reads.size(&path("changed.txt")).await.expect("a size");
         let paths = [path("changed.txt"), path("new.txt")];
@@ -208,9 +209,11 @@ impl Fixture {
         commits.is_ancestor(&first, &second).await.expect("asked");
         commits.merge_base(&first, &second).await.expect("asked");
         commits.remote_head().await.expect("asked");
-        let tree = commits.tree(&second, None).await.expect("a tree");
-        commits.size(&tree[0].id).await.expect("a size");
-        commits.content(&tree[0].id).await.expect("content");
+        commits.root_names(&second).await.expect("names");
+        let content = self.id(&format!("{second}:changed.txt"));
+        let sizes = commits.sizes(std::slice::from_ref(&content)).await;
+        sizes.expect("a size");
+        commits.content(&content).await.expect("content");
         commits.attributes(&second, &paths).await.expect("attributes");
     }
 }

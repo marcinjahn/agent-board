@@ -21,6 +21,7 @@ use crate::session_event::Line;
 use crate::task_activity::{
     Doing, Outcome, PlanSummary, ReadRun, ShownCall, TaskId, TaskSummary, TimelineEvent,
 };
+use crate::task_changes::CommitId;
 use crate::time::format_seconds;
 
 /// A split into tasks that is older than this is taken to have stopped unfinished.
@@ -120,10 +121,12 @@ pub enum Checks {
     NoneReported,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PullRequestAnswer {
     pub state: PullRequestState,
     pub checks: Checks,
+    /// The commit its branch ends at, if GitHub named one.
+    pub head: Option<CommitId>,
 }
 
 /// What GitHub said, by address. What an address without an answer names is not known.
@@ -148,7 +151,7 @@ impl GithubAnswers {
 
     #[must_use]
     pub fn pull_request(&self, address: &PullRequest) -> Option<PullRequestAnswer> {
-        self.pull_requests.get(&pull_request_key(address)).copied()
+        self.pull_requests.get(&pull_request_key(address)).cloned()
     }
 
     #[must_use]

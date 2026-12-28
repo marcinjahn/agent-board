@@ -6,7 +6,6 @@ use super::commits::ObjectId;
 use super::files::RepositoryPath;
 
 const SUBMODULE: u32 = 0o160_000;
-const LINK: u32 = 0o120_000;
 
 /// One changed file.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -50,19 +49,17 @@ impl Change {
     /// Whether it is another commit of a submodule, which is never looked into.
     #[must_use]
     pub fn is_submodule(&self) -> bool {
-        self.has_mode(SUBMODULE)
-    }
-
-    #[must_use]
-    pub fn is_link(&self) -> bool {
-        self.has_mode(LINK)
-    }
-
-    fn has_mode(&self, mode: u32) -> bool {
         [&self.old, &self.new]
             .into_iter()
             .flatten()
-            .any(|side| side.mode == mode)
+            .any(Side::is_submodule)
+    }
+}
+
+impl Side {
+    #[must_use]
+    pub const fn is_submodule(&self) -> bool {
+        self.mode == SUBMODULE
     }
 }
 
