@@ -272,6 +272,9 @@ and shells first.
 - `AGENT_BOARD_USAGE_REFRESH_MINUTES`: the minutes from one reading to the next, a whole number, 5
   by default and at least 4. A wrong value does not stop the server: a number under 4 is taken as 4,
   anything that is not a whole number as 5, and with usage on the log says so.
+- `AGENT_BOARD_TASK_ACTIVITY`: `full`, the default, keeps the paths of edited files and the command
+  text for the timeline of an initiative's task; `off` drops both as they arrive, keeps no timeline
+  file and removes those there are. Any other value stops the server with a configuration error.
 
 The server reads its settings when it starts. A new environment file from `install` lists, commented
 out, the three settings of usage and the first two of the three of push notifications.
@@ -1138,6 +1141,13 @@ Three limits:
 - A review whose findings are all required can briefly read `waits for you: the decision on the
   review`, until the approval is recorded.
 
+A task that is running also says what its agents do, such as `Run the parser tests · 3 min`, `read 4
+files` or `nothing heard for 12 min`, and `waits for you: a permission in the terminal` while a
+permission dialog is open for them, which its phase then says too. The board tells which agents are a
+task's by the jj workspaces they enter or edit in; [docs/initiative-plan.md](docs/initiative-plan.md)
+says where those lie and what the server answers about a task's timeline and a phase's agents. A
+session launched before an update shows less until it is launched again.
+
 #### What it asks GitHub
 
 The server asks through `gh`, as for [the `pr` items](#state-and-checks), for the plans of sessions
@@ -1453,6 +1463,9 @@ text has not been measured. A resume of a conversation that already holds the no
 A session started with `agent-board launch`, or [from the page](#starting-a-session-from-the-page),
 reports its state to the board by itself, on the host and in a cage. It costs the session no tool
 call and no tokens.
+
+It also reports its tool calls and the start and end of its agents, from which the board says [what a
+running task does](#what-a-phase-and-a-task-are-doing).
 
 The reports come from Claude Code hooks that the launcher gives the session in a `--settings`
 argument (the hook set), not from `~/.claude/settings.json`. All but the one of [the start
@@ -2859,6 +2872,7 @@ something is written there.
 | Push subscriptions    | `<private>/push-subscriptions.json`                                                                                      | At most 8; see [Push notifications](#push-notifications).                                                               | No.                                                  |
 | Switches for reports  | `<private>/report-notifications.json`                                                                                    | At most one entry a subscription.                                                                                       | No.                                                  |
 | Paired devices        | `<private>/paired-devices.json`                                                                                          | One entry a device, until `devices revoke`.                                                                             | No.                                                  |
+| Timeline files        | `<private>/timelines/<sid>.jsonl`                                                                                        | 5,000 entries. The server's start removes those without a board, and all with the setting off.                          | Yes, with the session's board.                       |
 | Owner's channel       | `<runtime>/owner-<port>.channel`                                                                                         | One a port; the next start replaces a left one.                                                                         | No.                                                  |
 | Recordings            | the directory given to `launch --record`                                                                                 | Nothing.                                                                                                                | No.                                                  |
 

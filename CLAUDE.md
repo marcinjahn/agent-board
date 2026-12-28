@@ -100,15 +100,22 @@ or writes, and a command's text as one line of at most 500 characters; it includ
 file, no text of a plan, and of a command's output only the address of a pull request and the mark
 that a jj workspace was entered. The session's timeline file in the private directory holds each
 call's tool, description, times and marks, a line for each agent with its task and the agent that
-launched it, and with them the paths and the command text, which are shown on a task's sheet; none of
-it is in a log or a notification. With `AGENT_BOARD_TASK_ACTIVITY=off` the hook sends the same, the
-server drops the paths and the command text on arrival, and no timeline file is kept. Beyond the
-timeline file, only the address of a pull request is stored in a board file and no text is logged;
-the server holds the rest in memory at most.
+launched it, and with them the paths and the command text, which are shown on a task's sheet;
+neither the paths nor the command text is in a log or a notification. With
+`AGENT_BOARD_TASK_ACTIVITY=off` the hook sends the same, the server drops the paths and the command
+text on arrival, and no timeline file is kept. Beyond the timeline file, only the address of a pull
+request is stored in a board file and no text is logged; the server holds the rest in memory at most.
 
 Lock order: the lock of the activities (`activity.rs`) is never held across an await and never takes
 the board-write lock, so it may be taken while the board-write lock is held, never the other way
 round.
+
+Task activity: its rules stand in board-core's `task_activity.rs` and `task_activity/`, and
+board-server holds it in `task_activities.rs`, under a lock of its own that is never held across an
+await and never takes the board-write lock. An event that tells only of task activity
+(`tells_only_of_task_activity`) does not reach a session's derived state or the event log. The routes
+`GET /api/sessions/<sid>/initiative/phases/<n>/tasks/<id>/timeline` and `.../phases/<n>/agents`
+answer with a task's timeline and a phase's agents.
 
 The pull request refresh holds the board-write lock to list the pull requests and to write each
 answer, never while `gh` runs or across a spawn, so it looks each item up again before writing.

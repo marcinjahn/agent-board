@@ -36,6 +36,7 @@ The planner is the skill `plan-phases`, the coordinating session follows `implem
 | `phases[].startedAt`    | time; optional                                               | coordinating session: with the status `in_progress`                                          |
 | `phases[].completedAt`  | time; optional                                               | coordinating session: with the status `completed`                                            |
 | `phases[].description`  | text, at most 300 characters; optional                       | planner                                                                                      |
+| `phases[].baseCommit`   | commit id; optional; read from a later version               | coordinating session: when the phase starts, and again at each rebase                        |
 
 `dropped` and `reverted` are further words for a phase's `status`, written by hand.
 The board shows such a phase in no list and no count.
@@ -61,6 +62,9 @@ fields as the splitter.
 | `tasks[].startedAt`       | time; optional                                                          | coordinating session: with the status `in_progress`                                                                  |
 | `tasks[].completedAt`     | time; optional                                                          | coordinating session: with the status `completed`                                                                    |
 | `tasks[].description`     | text, at most 300 characters; optional                                  | splitter                                                                                                             |
+| `tasks[].workspace`       | absolute path; optional                                                 | coordinating session: when the task's own `-task-<id>` workspace is created                                          |
+| `tasks[].baseCommit`      | commit id; optional; read from a later version                          | coordinating session: when that workspace is created, and again when the commit is rewritten                         |
+| `tasks[].commitId`        | commit id; optional; read from a later version                          | coordinating session: when the task's report is accepted, and again when it is rewritten                             |
 
 ## The rules
 
@@ -135,26 +139,27 @@ fields as the splitter.
 The first line that applies wins. The mark is one of `done`, `running`, `waiting`, `open`, `warn` and
 `other`.
 
-| #  | When                                                                                                                                 | Text                                                                                                                                                                                                                  | Mark                                                               |
-| -- | ------------------------------------------------------------------------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------ |
-| 1  | its `TASKS.json` cannot be read                                                                                                      | the problem's text and since when; if an earlier reading is shown, also its time                                                                                                                                      | `warn`                                                             |
-| 2  | `completed`, a task neither `completed` nor `dropped`                                                                                | "marked done, but Task 13 is not", "marked done, but Tasks 13 and 14 are not"                                                                                                                                         | `warn`                                                             |
-| 3  | `completed`, GitHub says its pull request is open or closed unmerged                                                                 | "done, pull request not merged", "done, pull request closed"                                                                                                                                                          | `done`                                                             |
-| 4  | `completed`, its pull request's state could not be read                                                                              | "done, state of the pull request not known"                                                                                                                                                                           | `done`                                                             |
-| 5  | `completed`                                                                                                                          | "done"                                                                                                                                                                                                                | `done`                                                             |
-| 6  | `pending`, a task in progress or done                                                                                                | "marked not started, but Task 2 is in progress", "marked not started, but Task 1 is done": the first in progress, else the first done                                                                                 | `warn`                                                             |
-| 7  | `pending`, a blocker neither `completed` nor dropped, or the gate is `merged` and GitHub says a blocker's pull request is not merged | "waiting for Phase 4 and 5", with " to be merged" or " to be deployed" by the gate, and an ending of the note on lines 7, 8 and 10                                                                                    | `waiting`                                                          |
-| 8  | `pending`                                                                                                                            | "not started", with an ending of the note on lines 7, 8 and 10                                                                                                                                                        | `open`                                                             |
-| 9  | `in_progress`, a blocker not finished                                                                                                | "in progress, but Phase 5 is not done", "in progress, but Phases 4 and 5 are not done": every unfinished blocker is named                                                                                             | `warn`                                                             |
-| 10 | `in_progress`, no task list                                                                                                          | "in progress, not split into tasks yet"; while the phase is being split, "in progress, being split into tasks" or "in progress, its split into tasks is not finished"                                                 | `running`                                                          |
-| 11 | `in_progress`, an unrecorded step (see the note on line 11)                                                                          | "you did Task 13, but the session has not recorded it", for a `decision` "you answered Task 14, but the session has not recorded it"; with several, "you did Task 13 and 1 more, but the session has not recorded it" | `waiting`; `warn` once closed and the session is idle or has ended |
-| 12 | a review with findings and no decision                                                                                               | "waits for you: the decision on the review"                                                                                                                                                                           | `waiting`                                                          |
-| 13 | a `user` task that is ready                                                                                                          | "waits for you: " and the task's title                                                                                                                                                                                | `waiting`                                                          |
-| 14 | a `delivery` task in progress, or all tasks done with a `commitUrl`; the checks are not green                                        | "waits for CI: running", "CI failed", "no checks reported yet", "waits for CI: state not known"                                                                                                                       | `waiting`; "CI failed" is `warn`                                   |
-| 15 | a task in progress                                                                                                                   | "working: " and the task's title, then ", its session has ended" or ", its session is idle"                                                                                                                           | `running`                                                          |
-| 16 | an open item of the session names the phase                                                                                          | "waits for you: " and the item's title                                                                                                                                                                                | `waiting`                                                          |
-| 17 | tasks left, none in progress                                                                                                         | "next: Task 7 " and its title: the first that is ready, else the first left                                                                                                                                           | `open`                                                             |
-| 18 | all tasks done, none of the above                                                                                                    | "every task is done; the plan does not say what the phase waits for"                                                                                                                                                  | `warn`                                                             |
+| #   | When                                                                                                                                 | Text                                                                                                                                                                                                                  | Mark                                                               |
+| --- | ------------------------------------------------------------------------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------ |
+| 1   | its `TASKS.json` cannot be read                                                                                                      | the problem's text and since when; if an earlier reading is shown, also its time                                                                                                                                      | `warn`                                                             |
+| 2   | `completed`, a task neither `completed` nor `dropped`                                                                                | "marked done, but Task 13 is not", "marked done, but Tasks 13 and 14 are not"                                                                                                                                         | `warn`                                                             |
+| 3   | `completed`, GitHub says its pull request is open or closed unmerged                                                                 | "done, pull request not merged", "done, pull request closed"                                                                                                                                                          | `done`                                                             |
+| 4   | `completed`, its pull request's state could not be read                                                                              | "done, state of the pull request not known"                                                                                                                                                                           | `done`                                                             |
+| 5   | `completed`                                                                                                                          | "done"                                                                                                                                                                                                                | `done`                                                             |
+| 6   | `pending`, a task in progress or done                                                                                                | "marked not started, but Task 2 is in progress", "marked not started, but Task 1 is done": the first in progress, else the first done                                                                                 | `warn`                                                             |
+| 7   | `pending`, a blocker neither `completed` nor dropped, or the gate is `merged` and GitHub says a blocker's pull request is not merged | "waiting for Phase 4 and 5", with " to be merged" or " to be deployed" by the gate, and an ending of the note on lines 7, 8 and 10                                                                                    | `waiting`                                                          |
+| 8   | `pending`                                                                                                                            | "not started", with an ending of the note on lines 7, 8 and 10                                                                                                                                                        | `open`                                                             |
+| 9   | `in_progress`, a blocker not finished                                                                                                | "in progress, but Phase 5 is not done", "in progress, but Phases 4 and 5 are not done": every unfinished blocker is named                                                                                             | `warn`                                                             |
+| 10  | `in_progress`, no task list                                                                                                          | "in progress, not split into tasks yet"; while the phase is being split, "in progress, being split into tasks" or "in progress, its split into tasks is not finished"                                                 | `running`                                                          |
+| 11  | `in_progress`, an unrecorded step (see the note on line 11)                                                                          | "you did Task 13, but the session has not recorded it", for a `decision` "you answered Task 14, but the session has not recorded it"; with several, "you did Task 13 and 1 more, but the session has not recorded it" | `waiting`; `warn` once closed and the session is idle or has ended |
+| 12  | a review with findings and no decision                                                                                               | "waits for you: the decision on the review"                                                                                                                                                                           | `waiting`                                                          |
+| 13  | a `user` task that is ready                                                                                                          | "waits for you: " and the task's title                                                                                                                                                                                | `waiting`                                                          |
+| 13a | a task in progress whose agents wait at a permission dialog (see the task's rows)                                                    | "waits for you: a permission in the terminal"                                                                                                                                                                         | `waiting`                                                          |
+| 14  | a `delivery` task in progress, or all tasks done with a `commitUrl`; the checks are not green                                        | "waits for CI: running", "CI failed", "no checks reported yet", "waits for CI: state not known"                                                                                                                       | `waiting`; "CI failed" is `warn`                                   |
+| 15  | a task in progress                                                                                                                   | "working: " and the task's title, then ", its session has ended" or ", its session is idle"                                                                                                                           | `running`                                                          |
+| 16  | an open item of the session names the phase                                                                                          | "waits for you: " and the item's title                                                                                                                                                                                | `waiting`                                                          |
+| 17  | tasks left, none in progress                                                                                                         | "next: Task 7 " and its title: the first that is ready, else the first left                                                                                                                                           | `open`                                                             |
+| 18  | all tasks done, none of the above                                                                                                    | "every task is done; the plan does not say what the phase waits for"                                                                                                                                                  | `warn`                                                             |
 
 - Lines 3, 4 and 14: what has not been read or cannot be read is not known, and so is a `prUrl`
   that is not a GitHub pull request address.
@@ -204,6 +209,9 @@ The first line that applies wins. The mark is one of `done`, `running`, `waiting
 - Line 15: several tasks in progress give the first and " and 2 more". The session is the one that
   named the initiative. It has ended when it is not live, and is idle when its state is `your_turn`.
   Any other state, or none, adds nothing.
+- Line 15, while a task in progress has agents at work, as the note under the task's rows has it: one
+  task in progress gives "working: ", its title, then " · " and what its row says, left out where
+  that is "in progress". Several give "working: 3 tasks".
 - Line 16 is an item of kind `action` or `decision` that is open and not handed back yet, and whose
   `phase` is the phase's id. Its title, or without one its id, is cut at 300 characters.
 
@@ -221,10 +229,209 @@ status as written" is never said of one.
 | its own review has findings and no decision  | "waits for you: the decision on the review"                                   |
 | a ready `user` task of a phase `in_progress` | "waits for you"                                                               |
 | a `delivery` task in progress                | the text of line 14, else "in progress"                                       |
+| a permission dialog is open for its agents   | "waits for you: a permission in the terminal"                                 |
+| the turn of its task agent is over           | "its agent has reported, not recorded yet", then " · 6 min"                   |
+| a command or a launch of its agents runs     | what it is for, else "a command" or "an agent", then " · 6 min"               |
+| nothing heard of its agents for 10 minutes   | "nothing heard for 12 min"                                                    |
+| reads and searches of an agent came last     | "read a file", "read 4 files"                                                 |
+| any other call of its agents came last       | "edited a file", else what it is for, else "used WebFetch"                    |
 | any other task in progress                   | "in progress", with the words of line 15 about the session                    |
 | `pending` with unsatisfied blockers          | "waiting for Task 3 and 4"; a dropped blocker is satisfied and not named      |
 | `pending`                                    | "not started"                                                                 |
 | anything else                                | the status as written                                                         |
+
+- The six rows from the permission dialog to the last call are those of a task in progress, other
+  than a `delivery`, whose agents are at work: at least one agent is tied to it (see [Where a
+  workspace lies](#where-a-workspace-lies)) and the session is neither ended nor idle. Otherwise the
+  row reads "in progress" with the words about the session. It also reads "in progress" while no call
+  of its agents is known.
+- Their mark is `running`, that of the permission dialog `waiting`.
+- The task agent meant is the one with the latest event. Among several open dialogs or running calls
+  its own comes first. The minutes are whole ones, and are left out under one minute.
+
+## Where a workspace lies
+
+This is a contract between whoever makes the workspaces and the board. The board ties an agent to a
+phase or a task by the workspaces the agent entered, with `workspace.sh enter`, or edited in, with
+`Edit`, `Write` or `NotebookEdit`. Naming a workspace in a command, or reading in it, ties nothing. A
+workspace is told by the form of its path alone, one of:
+
+- `$HOME/code/.jj-workspaces/<group>/<repository>/<name>`
+- `<parent>/.jj-workspaces/<repository>/<name>`
+- `<repository>/.worktrees/<name>`
+
+| Name                           | Whose                                           |
+| ------------------------------ | ----------------------------------------------- |
+| `<slug>-phase-<n>`             | the coordinating agent of phase `<n>`           |
+| `<slug>-phase-<n>-task-<id>`   | the task agent of task `<id>` of that phase     |
+| `<slug>-phase-<n>-fix-<id>`    | an agent that fixes what was found in that task |
+| `<slug>-phase-<n>-review-<id>` | an agent that reviews for that task             |
+
+- `<slug>` is `initiative` of `PHASES.json`, without it the directory's name.
+- A task's `workspace` ties too: the workspace of exactly that path, and, where one of the two lies in
+  `.worktrees`, one of the same name.
+- An agent that used the workspace of one phase is its coordinating agent, whatever task workspaces it
+  used besides. Else an agent that used the workspaces of one task is that task's agent.
+- An agent that used none is a helper of the nearest agent above it, by who launched whom, that used
+  one: of its task, or of its phase.
+- An agent that used the workspaces of several tasks, or of several phases, has no tie.
+- A dropped task keeps its ties: its agents count for its phase.
+
+## What is told of the agents
+
+Both answers are under `/api/sessions/<sid>/initiative/phases/<n>`. Times are
+`YYYY-MM-DDTHH:MM:SSZ`. `stamp` changes when anything else in the answer does. Later versions only
+add members and values.
+
+### A task's timeline
+
+`GET /api/sessions/<sid>/initiative/phases/<n>/tasks/<id>/timeline`, with `?before=` and the value of
+`earlier` for the lines before those of an answer.
+
+```json
+{
+  "stamp": "5f0c2a9b7d41e386",
+  "reports": true,
+  "setting": "full",
+  "tied": true,
+  "now": {
+    "text": "Run the parser tests · 3 min",
+    "mark": "running",
+    "since": "2026-03-04T10:12:00Z"
+  },
+  "lastEventAt": "2026-03-04T10:12:00Z",
+  "waitsOn": null,
+  "calls": { "edits": 3, "commands": 1, "failedCommands": 0, "readsAndSearches": 5, "others": 1 },
+  "launches": 1,
+  "agents": { "taskAgents": 1, "helpers": 1, "atLeast": [], "sum": 2 },
+  "lines": [
+    {
+      "kind": "reads",
+      "at": "2026-03-04T10:01:00Z",
+      "agent": "a1",
+      "text": "read 5 files",
+      "count": 5,
+      "marks": []
+    },
+    {
+      "kind": "edit",
+      "at": "2026-03-04T10:05:00Z",
+      "durationMs": 12,
+      "agent": "a1",
+      "text": "edited a file",
+      "count": 3,
+      "marks": [],
+      "file": "src/parser.rs"
+    },
+    {
+      "kind": "launch",
+      "at": "2026-03-04T10:09:00Z",
+      "durationMs": 40,
+      "agent": "a1",
+      "text": "Check the error texts",
+      "marks": []
+    },
+    {
+      "kind": "helper",
+      "at": "2026-03-04T10:09:01Z",
+      "agent": "b2",
+      "text": "Check the error texts",
+      "marks": []
+    },
+    {
+      "kind": "command",
+      "at": "2026-03-04T10:12:00Z",
+      "agent": "a1",
+      "text": "Run the parser tests",
+      "marks": ["running"],
+      "command": { "text": "cargo test parser" }
+    }
+  ],
+  "callsNotKept": 0,
+  "earlier": null
+}
+```
+
+| Member         | What it says                                                                                                                                           |
+| -------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `reports`      | whether the session reports what its agents do at all                                                                                                  |
+| `setting`      | `full`, or `off` while `AGENT_BOARD_TASK_ACTIVITY` has paths and command text dropped                                                                  |
+| `tied`         | whether any agent is tied to the task                                                                                                                  |
+| `now`          | the sentence and mark of the task's row, only for a task in progress, else null; `since` where the sentence tells of agents and a time is known        |
+| `lastEventAt`  | the latest event of the task's agents; left out when there is none                                                                                     |
+| `waitsOn`      | null, `{"kind": "permission", "since", "tool", "description"}` (the last two where known), or `{"kind": "record", "since"}` for an unrecorded report   |
+| `calls`        | the calls of its agents and helpers, those no longer kept included; `failedCommands` is left out while the session does not send an event of each call |
+| `launches`     | the number of its task agents                                                                                                                          |
+| `agents`       | `taskAgents`, `helpers`, their `sum`, and `atLeast` (below)                                                                                            |
+| `lines`        | at most 500, the newest last                                                                                                                           |
+| `callsNotKept` | how many calls of its agents are not kept any more                                                                                                     |
+| `earlier`      | what to ask with for the lines before these, or null                                                                                                   |
+
+A line has:
+
+- `kind`: `edit`, `command`, `launch` or `call` for a call; `reads` for reads and searches of an agent
+  in a row; `launchedAgain` for a further task agent; `helper`; `resumed` for an agent that was
+  started again; `unreadable` for a message of the session that could not be read.
+- `at`, when it began, and `text`, what it says.
+- `durationMs`, for a call whose duration is known.
+- `agent`, the agent's id; `unreadable` has none.
+- `count`: the reads and searches of a `reads` line, or the edits of one file in a row that a line
+  stands for when they are more than one.
+- `marks`: `running`, `failed`, `interrupted`, `denied` (by the permission rules), `refused` (by the
+  user), `unknown` and `outsideWorkspace` (an edit of a file in no workspace).
+- `command`: `text`, one line of at most 500 characters, with `cut: true` where it was cut.
+- `file`: the path of the edited file in its workspace.
+
+A task that is not in the plan has no timeline, and neither has a dropped one: the answer is 404. A
+`before` that is no `earlier` of an answer gives 400, and a plan that has not been read yet 503.
+
+### A phase's agents
+
+`GET /api/sessions/<sid>/initiative/phases/<n>/agents`
+
+```json
+{
+  "stamp": "1b7e4c0a92d65f38",
+  "coordinatingAgents": 1,
+  "agentsOfTasks": 7,
+  "helpers": 2,
+  "atLeast": ["startNotSeen"],
+  "sum": 10
+}
+```
+
+`agentsOfTasks` are the task agents and helpers of its tasks, dropped ones included. `helpers` are
+those of its coordinating agents that have no tie to a task. A phase that is not in the plan gives 404.
+
+### When a count is "at least"
+
+`atLeast` is empty when the counts are exact as far as the board can tell, else it says why there can
+be more agents:
+
+| Value                  | Why                                                                                                   |
+| ---------------------- | ----------------------------------------------------------------------------------------------------- |
+| `openLaunch`           | one of the counted agents has a launch whose agent is not known: it still runs, or its end was missed |
+| `notEveryCallReported` | the session does not send an event of every call                                                      |
+| `startNotSeen`         | one of the counted agents is known without its start                                                  |
+| `tooManyAgents`        | the session had more agents than are kept                                                             |
+| `begunAnew`            | after a restart of the server nothing of the session's earlier activity could be taken up             |
+
+A count can be short without saying so:
+
+- A helper that a coordinating agent launched for a task, and that never entered or edited in the
+  task's workspace, is counted with the phase.
+- An agent that worked in the workspaces of several tasks is counted with none.
+- Agents whose events were lost while the server was down are not counted.
+- Events that came before the session named the initiative are not kept.
+- An agent that has used no workspace of the plan, and was launched by none that has, is not counted.
+
+### What is kept
+
+At most 1,000 entries of an agent and 5,000 of a session, an entry being a call or a folded run of
+reads and searches. Beyond that the oldest reads and searches are folded into one entry, else the
+oldest entry goes; the calls stay counted. At most 2,000 agents of a session are known. An answer has
+at most 500 lines. After a restart a call that was open reads as `unknown`, and an open permission
+dialog is lost.
 
 ## When the checks are asked for again
 
