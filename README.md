@@ -49,6 +49,11 @@ This repository holds the server and the tools that build and install it.
       once its session registers, or report that it ended or was forgotten).
     - `item-rules.ts`: items (which command blocks an item shows, what its copy controls copy, what
       a search looks through, and which pull requests are finished).
+    - `item-groups.ts`: the groups of a session's items, their order and what stands in each.
+    - `row-lines.ts`: the second line of an item's row and the words for a pull request's state.
+    - `row-marks.ts`: the mark at the start of a row in a grouped list.
+    - `opened-item.ts`: what an item that is open by itself says it is, and which buttons it has.
+    - `view-head.ts`: what stands where in the head of a custom view.
     - `report-text.ts`: the subset of Markdown a report is written in.
     - `read-reports.ts`: the bodies of reports that were read, which the page fetches when one is
       opened.
@@ -76,6 +81,8 @@ This repository holds the server and the tools that build and install it.
       prompt).
     - `initiative-section.ts`: the initiative section (its line, the grouping, order, counting and
       marks of phases and tasks, and the rows).
+    - `step-sentences.ts`: which sentence of a phase or task asks the user, and the parts of one.
+    - `initiative-step.ts`: what is said of one phase or task that is open by itself.
   - `web/src/views.ts`: the page's rules for custom views, the blocks of the Overview that only
     some sessions have (which are drawn, their rows and their folds).
   - `web/src/registered-views.ts`: registers every view module.
@@ -664,10 +671,11 @@ a phone, on the list of sessions), and the button "Open Settings" with that line
 
 #### What a tap on a notification opens
 
-- One about items opens the session's Items, scrolls once to the item and marks its row for
-  a moment. Of several items it goes to the one that has waited longest. An item that no longer waits
-  for you leaves you at the top of the lists instead, as does one that your search hides. If you
-  have scrolled, touched, clicked or typed since the tap, the page is not scrolled.
+- One about items opens the session's Items, scrolls once to the item, marks its row for a moment
+  and opens its sheet. Of several items it goes to the one that has waited longest. An item that no
+  longer waits for you leaves you at the top of the lists instead, with no sheet, as does one that
+  your search hides. If you have scrolled, touched, clicked or typed since the tap, the page is not
+  scrolled and opens nothing.
 - One about reports goes to its report as one about items goes to its item.
 - One about a blocked session opens its Control view, where it has one.
 - One about an ended turn opens the session in Items or the Control view, whichever you used last
@@ -775,50 +783,54 @@ renames and nothing else changes.
 
 ### Items on the page
 
-Below the session's header, the place Items has in this order:
+The place Items is a list of short rows in groups, in this order:
 
-1. the section "Items": the open items, in the groups "Needs you", "Pull requests, in merge order"
-   and "Waiting on others";
-2. the unread [reports](#reports), in the section "For you";
-3. any section that the session has of the kind of the [initiative section](#the-initiative-section),
-   which itself is the place Initiative;
-4. the history: the sections "Closed pull requests" and "Finished items", each closed until you open
-   it;
-5. "Archive session".
+1. "Needs you": the dialogs open in the terminal, then the open decisions and actions;
+2. "To read": the unread [reports](#reports);
+3. what a start from the page had to tell about [the window](#where-the-window-opens), where it
+   told something;
+4. "Pull requests, in merge order";
+5. a group for each block that only some sessions have, such as the rows of a deploy hub. The
+   [initiative](#the-initiative-section) is instead the place Initiative;
+6. "Waiting on others": also an answer of yours that could not be delivered or was not confirmed;
+7. "Finished" with its number, folded: the finished items and, under "Closed pull requests", the
+   pull requests that are merged, closed, done or dropped. Each of the two shows its newest 5, and
+   "Show N more" the rest. It stays open until you select another session, and a search opens it;
+8. "Archive session".
 
-A section's header shows its title and, in a box, a number. That of "Items" is what needs you, amber
-when there is any. Where there is more to say, such as how far a plan has got, a second line under
-the title says it. A group inside a section has a smaller header with its label and number.
+A group with nothing in it is left out. The order is the same whatever waits and at every window
+size. Within "Needs you", the dialogs come first, then the items in the order the session gave them,
+and among equals the one that has waited longest first. Amber marks what waits for you.
 
-The order is the same whatever waits and at every window size. Within "Needs you", the dialogs come
-first, then the items in the order the session gave them, and among equals the one that has waited
-longest first. The label of an item that needs you is amber. The session's header has its
-[count](#the-count-of-a-session) beside every state.
+A row has a mark for the kind of the item, its title in two lines at most, one line that says what it
+asks or holds (such as how many answers a decision has, or the first words of a report) and its age.
+A press on it, or Enter, opens the item by itself in a sheet, which rises from the bottom in a window
+up to 700 px wide and stands in the middle of the pane in a wider one. The sheet has the whole text,
+the commands, the answers to choose from and the buttons. "Close", a press beside the sheet, Escape
+or going back closes it. In a field with text in it, the first Escape only leaves the field.
 
-The search field is there when something is open. With nothing open, `/` still brings it when there
-is finished work or a block of the second kind to search, and so does opening one of the two history sections.
+An item you have answered or ticked moves to "Finished", or to "Waiting on others" while its delivery
+is in trouble. One that the session opens again is back under "Needs you", marked "asked again"
+until the page is loaded again.
+
+The search field is there when the session has an item, or a block that can be searched, and `/`
+moves the focus to it.
 
 The Overview has three copy controls, which work over plain HTTP too:
 
-- An item's id, shown with a copy glyph on every item and report, copies the bare id, to name the item to its
-  session.
+- An item's id, shown with a copy glyph in the head of its sheet, copies the bare id, to name the
+  item to its session.
 - "Copy" on a command block (a command the session wants you to run, on an open item) copies that
   block's text exactly.
 - "Copy for agent" on an action copies the task, with its commands, as a prompt for any agent, which
   then marks the action done on the board.
 
-A pull request is under "Closed pull requests" when it is merged, closed, done or dropped.
-
 The items that stand for [dialogs open in a session's terminal](#dialogs-on-the-board) come first
-under "Needs you", marked `•` instead of a number. While open they count like the items that need
+under "Needs you", with a mark of the terminal. While open they count like the items that need
 you: on the session's tab, on the "Items" button, in the count of the session, on the badge and
 in the title. The session does not write them and they are not stored, so they are not in
 `agent-board show`. They have none of the controls of the session's own items, and nothing is
-delivered for them.
-
-An item of the page's lists folds to its title line with the button at the end of that line, and the
-"Items" heading folds the open items. A search opens what is folded without changing it. The
-folding lasts until the page is loaded again.
+delivered for them: the sheet of one shows what it asks, with "Open Control view".
 
 #### Reports
 
@@ -829,26 +841,26 @@ one line, a body of at most 8,000 characters in Markdown and, if it is a warning
 session](#the-count-of-a-session) and changes no session's state: with reports alone a session is not
 "Waiting for you".
 
-An unread report stands under "For you" with the first six lines of its text, and "Show all" shows
-the rest. It has two buttons:
+An unread report is a row under "To read" with its title and the first words of its text. Its sheet
+has the whole text and two buttons:
 
 - "Got it" marks it read. Nothing is typed into the session.
 - "Reply…" opens a field. "Send reply" types what you wrote into the session, see [Answers from the
   page](#answers-from-the-page), and the session takes it as your next message and acts on it.
 
-A read report is a line under "Finished items", which opens to show its text. A session that writes a report
-open again makes it unread: a reply that was already sent is dropped, and one that was never sent is
-kept.
+A read report is a row under "Finished items", whose sheet shows its text. A session that writes a
+report open again makes it unread: a reply that was already sent is dropped, and one that was never
+sent is kept.
 
 ##### The count of a session
 
 One amber number says what a session has for you: its open decisions and actions that are not handed
 back, its open [dialogs](#dialogs-on-the-board) and its unread reports, except those with a reply
-already sent. It stands on the session's tab, in its header and on the "Items" button, which a phone
-has in its bottom bar, and the number on the icon and in the browser tab's title adds up the sessions on the
-board. The number of the "Items" section holds no report. A row of [the sessions
+already sent. It stands on the session's tab and on the "Items" button, which a phone has in its
+bottom bar, and the number on the icon and in the browser tab's title adds up the sessions on the
+board. The number of the "Needs you" group holds no report. A row of [the sessions
 list](#the-sessions-list) says what the number holds in its second line, such as "2 need you, 1 to
-read". The words beside the number in the header, and its tooltip, say it so:
+read". The number's tooltip says it so:
 
 | What it holds              | Words                                                      |
 | -------------------------- | ---------------------------------------------------------- |
@@ -856,12 +868,8 @@ read". The words beside the number in the header, and its tooltip, say it so:
 | No report                  | Needs you, or Waiting for you in a session that is waiting |
 | Reports and something else | Needs you · 2 to read, or Waiting for you · 2 to read      |
 
-With both, the header of a session that is not waiting says how many are reports where its width
-allows: a wide header as in the table, and a narrow one of two lines, as on a phone, "Needs you"
-beside the whole number and "2 to read" on the line of the time. A header between the two, of one
-line, says "Needs you" alone, and the number's tooltip and
-name say the parts. The "Items" button of a phone's bottom bar shows the whole number without words;
-its tooltip and name say the parts there too.
+The session's header has no count. The "Items" button shows the whole number without words; its
+tooltip and name say the parts.
 
 The text is drawn from a subset of Markdown: headings, bold, italic, inline and fenced code, bulleted
 and numbered lists, tables of at most 20 columns and `https` links, whose address stands beside their
@@ -1076,44 +1084,46 @@ under another id), it runs the command again.
 
 #### What the section shows
 
-It is the session's place Initiative, beside Items. In a window narrower than 900 px it is
-unfolded at first, elsewhere folded. Once you fold or unfold it yourself, the browser
-remembers that, and it applies at every window size.
-Its header has the title "Initiative" and, in the line under it, the initiative's name, which is cut
-where it does not fit, how many phases are done and a meter. Below the header stands the first phase
-in progress with its title, its task count and what it is doing, then when its files last changed,
-for example `40 of 52 phases done` and
-`Phase 45: The Initiative Section, 5 of 12 tasks, waits for CI: running`. Further phases in
-progress are counted, and a problem with the files is named.
+It is the session's place Initiative, beside Items. Its head has the initiative's name, a meter and
+how many phases are done, then the first phase in progress with its task count and what it is doing,
+and when its files last changed, for example `40 of 52 phases done` and `Phase 45, 5 of 12 tasks`
+with `waits for CI: running`. Further phases in progress are counted, and a problem with the files
+is named.
 
-Unfolded, it lists the phases that are not completed, in the order they will be done in, then the
-group "Completed phases" with their number, closed until you open it, which holds the completed
-ones, the latest first. A phase and a task show their number, in a
-small box, and their title. A phase also shows what it is doing, its task count, and its pull
-request or else its branch and a link to its commit. The pull request shows the state and checks of the session's `pr` item with the same
-address. A row also says how much of the phase's files could not be read, since when a file has been
-unreadable and of when the reading shown in its place is, and, for a phase in progress, when its
-files last changed. A phase that is being split into tasks says so, and since when
-(`split started 5 min ago`); once that is more than 24 hours ago, it says that its split into tasks
-is not finished. A phase unfolds to its tasks, each with what it is doing, its type unless it is
-`implementation`, its model and its review result; the first phase in progress is unfolded at first.
-The browser remembers what you folded and unfolded, for the 50 initiatives used last. The rows are
-not items: they have no item numbers, the keyboard cursor passes them and the section is left out while
-you search.
+Below the head, the phases stand in groups:
 
-The order of the phases that are not completed: first the completed ones whose row warns, which stay
-here, then those in progress, then the others, each behind the phases it waits for. A phase that
-waits for one the plan does not have, or in a circle, comes last. Phases that this leaves equal stay
-in the order of the file. The completed ones are ordered by when they ended. Where that is not
-recorded, the time the phase's `TASKS.json` last changed stands in for it, for the order only.
+- "Waiting for you": the phases whose sentence asks you for something;
+- "In work": those in progress or with work under way, and first the completed ones whose row warns;
+- "To come": the others;
+- "Completed" with their number, closed until you open it and again once you select another
+  session.
 
-A phase or a task in progress says when it started (`started 12 min ago`), a completed one when it
-finished and how long it ran (`finished 3 h ago, ran 1 h 20 min`). That is the time from start to
+A row has the number and title of a phase or a task and what it is doing, then for a phase its task
+count, for a task its type unless it is `implementation`, its model and its review result. A button
+shows the tasks of a phase under it; those of the first phase in progress are shown at first, and the
+browser remembers what you showed and hid, for the 50 initiatives used last. A press on the row, or
+Enter, opens the phase or the task by itself in a sheet, as an [item](#items-on-the-page) opens. It
+has the whole sentence, the description as text, and the facts: of a phase what it waits for, its
+tasks, its times, its pull request or else its branch and a link to its commit, how much of its files
+could not be read, since when a file has been unreadable and of when the reading shown in its place
+is, and when its files last changed; of a task its type, model, review result, decision and times.
+The pull request shows the state and checks of the session's `pr` item with the same address. A phase
+that is being split into tasks says so, and since when; once that is more than 24 hours ago, it says
+that its split into tasks is not finished.
+
+The rows are not items: they have no item numbers and no search applies to them. The keyboard cursor
+walks them, and Space shows or hides a phase's tasks.
+
+The order within a group: first those in progress, then the others, each behind the phases it waits
+for. A phase that waits for one the plan does not have, or in a circle, comes last. Phases that this
+leaves equal stay in the order of the file. The completed ones are ordered by when they ended. Where
+that is not recorded, the time the phase's `TASKS.json` last changed stands in for it, for the order
+only.
+
+The row of a phase or a task in progress says how long ago it started, that of a completed one how
+long ago it finished. A sheet also says how long it ran (`ran 1 h 20 min`): the time from start to
 finish on the clock, waits included, rounded down to the minute. Only recorded times are shown, and a
 completed phase whose row warns shows no finish.
-
-A phase or a task that has a description shows it once you unfold its row, as text. A task without
-one does not unfold.
 
 A phase or a task with the status `reverted` or `dropped` is not shown at all, in no list and no
 count. Only `completed` counts as done.
@@ -1211,9 +1221,9 @@ The limits:
 
 A file or directory outside these rules is reported with a fixed sentence, such as `PHASES.json is
 missing`, `PHASES.json is too large` or `TASKS.json is not valid JSON`, which holds no path and
-nothing from the file. A problem with `PHASES.json` refuses the naming, or later shows on the
-section's line; one with a phase's directory or `TASKS.json` shows in that phase's row, and the rest
-of the plan is shown.
+nothing from the file. A problem with `PHASES.json` refuses the naming, or later shows in the
+place's head; one with a phase's directory or `TASKS.json` shows in that phase's row and sheet, and
+the rest of the plan is shown.
 
 #### The changes of tasks and phases
 
@@ -1269,7 +1279,7 @@ today.
 
 ### The deploy hub's view
 
-A session that drives deployments for others, a deploy hub, has a view of its own under its header:
+A session that drives deployments for others, a deploy hub, has a group of its own among its items:
 one row for each pull request or workflow run, with its state, its workflow runs and a note. The rows
 are items of kind `deploy`, and finished ones are grouped below the others.
 
@@ -1548,23 +1558,25 @@ while the server is not running is not reported later.
 #### The states
 
 The page shows the state on the session's tab, its row in [the sessions list](#the-sessions-list),
-in the session's header as a state mark and text, with how long ago it began, and in a window
-narrower than 900 px in the bar at the top of the page (see [On a desk and on a phone](#on-a-desk-and-on-a-phone)).
-The first line that applies wins:
+and in the session's header as a state mark and text, with how long ago it began. In a window
+narrower than 900 px the bar at the top of the page has the mark and text instead (see
+[On a desk and on a phone](#on-a-desk-and-on-a-phone)). A session with something that needs you or
+is to read, or with a board that cannot be read, has the amber square as its mark, whatever its
+state. The first line that applies wins:
 
-| State                       | Meaning                                                                                                                                                   | State mark               | Header, where it differs                     |
-| --------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------ | -------------------------------------------- |
-| Ended                       | The session has ended.                                                                                                                                    | Dash                     | Session ended                                |
-| Ending                      | The session is being ended.                                                                                                                               | Circle with a bar        |                                              |
-| Starting                    | Started [from the page](#starting-a-session-from-the-page) and not registered yet.                                                                        | Dotted circle            |                                              |
-| Blocked in the terminal     | A dialog is open in the terminal: a question, a plan to approve or a permission prompt, of the session or of one of its subagents.                        | Red diamond              |                                              |
-| Working, no word for 30 min | A turn runs as in the next line, and nothing has been heard of the session for more than 30 minutes: no change of its board, its state or its "now" line. | Amber half-filled circle |                                              |
-| Claude is working           | A turn is running, or it ended while a background task still runs.                                                                                        | Green filled circle      |                                              |
-| Waiting for you             | It is your turn, and open decisions or actions on the board wait for you, not yet handed back.                                                            | The session's count      |                                              |
-| Finished                    | It is your turn, and the session reported its work finished (`agent-board finished`) and has begun no new turn since.                                     | Green check mark         |                                              |
-| Stopped on an error         | It is your turn, and the turn ended on an error.                                                                                                          | Red cross                | Your turn: the last turn stopped on an error |
-| Your turn                   | The turn finished or was interrupted, or the session has just started, was cleared or was resumed.                                                        | Purple chevron           |                                              |
-| (no label)                  | None of the above: the session has reported nothing yet. Also a starting session whose terminal may not be connected again, whatever else is known of it. | None                     | Idle                                         |
+| State                       | Meaning                                                                                                                                                   | State mark       | Header, where it differs                     |
+| --------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------- | -------------------------------------------- |
+| Ended                       | The session has ended.                                                                                                                                    | Faint ring       | Session ended                                |
+| Ending                      | The session is being ended.                                                                                                                               | Accent dot       |                                              |
+| Starting                    | Started [from the page](#starting-a-session-from-the-page) and not registered yet.                                                                        | Accent dot       |                                              |
+| Blocked in the terminal     | A dialog is open in the terminal: a question, a plan to approve or a permission prompt, of the session or of one of its subagents.                        | Amber square     |                                              |
+| Working, no word for 30 min | A turn runs as in the next line, and nothing has been heard of the session for more than 30 minutes: no change of its board, its state or its "now" line. | Accent dot       |                                              |
+| Claude is working           | A turn is running, or it ended while a background task still runs.                                                                                        | Accent dot       |                                              |
+| Waiting for you             | It is your turn, and open decisions or actions on the board wait for you, not yet handed back.                                                            | Amber square     |                                              |
+| Finished                    | It is your turn, and the session reported its work finished (`agent-board finished`) and has begun no new turn since.                                     | Green check mark |                                              |
+| Stopped on an error         | It is your turn, and the turn ended on an error.                                                                                                          | Amber square     | Your turn: the last turn stopped on an error |
+| Your turn                   | The turn finished or was interrupted, or the session has just started, was cleared or was resumed.                                                        | Grey ring        |                                              |
+| (no label)                  | None of the above: the session has reported nothing yet. Also a starting session whose terminal may not be connected again, whatever else is known of it. | Grey ring        | Idle                                         |
 
 The header says "may be out of date" in "Working, no word for 30 min" only, and no "how long ago" in
 "Ended", "Ending", "Starting" and "Idle". The header of a starting session is its name alone, and a
@@ -1573,8 +1585,7 @@ seconds, also while no board changes.
 
 A row has the [count of the session](#the-count-of-a-session) at its end when there is any: a
 working session with open items stays "Claude is working", and a finished one with unread reports
-stays "Finished". The header shows a session in "Waiting for you" by its count, which there is the
-mark.
+stays "Finished". The header has no count.
 
 A session has at most one trouble, the first of these that applies. Its row says it in the second
 line, in place of the counts and the state, and its header shows a triangle:
@@ -1585,12 +1596,11 @@ line, in place of the counts and the state, and its header shows a triangle:
 4. the board reports that the session could not be ended: "Could not be ended".
 
 Only the first also shows on an ended session. A failed ending is a trouble, not a state, so the
-header never hides the state for it. The name and tooltip of a state mark and of the trouble sign say
-its label. The mark of a row has no name, as the row's words say what it shows, and the tooltip of a
-row is its title and [the second line](#the-sessions-list). The tooltip of a count says the
+header never hides the state for it. The name and tooltip of the trouble sign say its label. A state
+mark has no name, as the words with it say what it shows, and the tooltip of a row is its title and
+[the second line](#the-sessions-list). The tooltip of a count says the
 [words](#the-count-of-a-session) of the table there, and its name is "1 needs you" or "N need you",
-"N to read" with reports alone, or "C in all: N need you, M to read" with both. A count that stands alone for a waiting session, with no words
-beside it, has the state in front: "Waiting for you, N need you".
+"N to read" with reports alone, or "C in all: N need you, M to read" with both.
 
 "Blocked in the terminal" ends when the dialog is seen to be over:
 
@@ -2004,7 +2014,10 @@ below it scrolls; the page as a whole does not move.
 With a keyboard, `?` opens the list of the page's shortcuts (not in a window narrower than 900 px).
 Among them, `1`, `2` and `3` open Items, Initiative and Control, `n` starts a new session, and side
 by side `[` and `]` close and open the sessions and the Control view. `]` is listed only for a
-session that has a Control view.
+session that has a Control view. `j`, `k` and the arrows walk the rows of items, phases and tasks,
+Enter opens the row by itself, and Escape closes it. Space marks an action done, opens a decision at
+its answer, opens the Control view for a dialog that can be answered there, and shows or hides a
+phase's tasks.
 
 By touch in a window narrower than 900 px, while the on-screen keyboard is open for a field other
 than the message box and the terminal, such as the search, an answer or a field of the start form, what is below the bar
@@ -2040,7 +2053,8 @@ there is any, the [count](#the-count-of-a-session). The second line says the tro
 else what the count holds, and without a count the state, "Idle" when there is none. Where it is
 known, the time follows, such as "Your turn · 5 min ago". After a count and its time the state ends
 the line where the session is blocked, stopped on an error, working, quiet, starting, ending or
-finished, such as "1 needs you · 5 min ago · Claude is working". What the line has no room for is
+finished, such as "1 needs you · 5 min ago · Claude is working", and with only reports to read also
+in "Your turn" and "Idle". What the line has no room for is
 left out whole from its end, so the state after a count goes first, then the time; only what the line
 says first is ever shortened. The row's tooltip has the title and the second line whole.
 
@@ -3034,7 +3048,7 @@ Every corner comes from one of four properties: `--r` (12 px) rounds a surface, 
 control or a box inside one, `--r-x` (6 px) a small label or a bar, and `--r-pill` (22 px) the
 message field, its send button and a switch. With "Corners" set to Square, `data-corners="square"` on
 `<html>` makes all four zero. `--radius-round` gives its round ends to what is round in both: a count
-that stands alone, a number in its box and a phase's number. The state dots are drawn round.
+and a phase's number in its box. The state dots are drawn round.
 
 The colours follow the system's scheme until "Theme" is set to Dark or Light, which `data-theme` on
 `<html>` says. The larger sizes for a finger stand under `@media (pointer: coarse)` alone.

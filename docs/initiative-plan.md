@@ -147,6 +147,10 @@ they are read for.
 The first line that applies wins. The mark is one of `done`, `running`, `waiting`, `open`, `warn` and
 `other`.
 
+The page takes a sentence, of a phase or of a task, as asking the user where its mark is `waiting`
+and it opens with "waits for you" (`web/src/rules/step-sentences.ts`). A new wording for that needs a
+change of the page's rule.
+
 | #   | When                                                                                                                                 | Text                                                                                                                                                                                                                  | Mark                                                               |
 | --- | ------------------------------------------------------------------------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------ |
 | 1   | its `TASKS.json` cannot be read                                                                                                      | the problem's text and since when; if an earlier reading is shown, also its time                                                                                                                                      | `warn`                                                             |

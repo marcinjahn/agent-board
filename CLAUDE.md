@@ -231,9 +231,9 @@ directory to a session's new id. The stored path, `initiativeDir`, is in `SESSIO
 the board file and goes with it, so `board_server::cleanup` has nothing to decide about initiatives,
 and nothing ever deletes the planning files.
 
-On the page the initiative section is the view module `web/src/views/initiative.ts`, drawn by the
-view frame like every custom view. Its rules are in `web/src/rules/initiative-section.ts`; the frame
-has no code of its own for it. `docs/custom-views.md` has its chapter.
+On the page `components/initiative-part.tsx` draws the initiative from the view module
+`web/src/views/initiative.ts`, whose rules are in `web/src/rules/initiative-section.ts`.
+`docs/custom-views.md` has its chapter.
 
 What a phase or a task is doing is decided only in the `sentences` module of
 `board_core::initiative`, from what `board_server::plan_facts` tells of the session and from
@@ -258,14 +258,12 @@ The rows of a written view are items: a row of `deployments` is an item of kind 
 deploy request and the routes in `handlers/deployments.rs` (over `board_core::deployments`) write
 them; the route for items refuses them. All share the step after a write, `board_core::item_write`.
 
-On the page `components/view-frame.tsx` is the frame of every custom view, and
-`components/custom-view.tsx` draws each view in it. Neither knows a view by name: what a view shows is
-decided in its module alone. The rows of a read view are no items: they have no `item`, number or
-`data-item`, and no frame counts them, so code that walks the lists' frames and rows must not
-expect them. The items stand in the same frame (`components/items-frame.tsx`), but are the page's own
-and no registered view; their fold (`itemsFolded` of `stores/rows.ts`) is kept in memory only. So is
-the fold of one item to its title line (`folded` there, drawn by `FoldingRow` of
-`components/row-parts.tsx`), which changes the row in place, so that the row's elements stay.
+On the page `components/custom-view.tsx` draws a view of the place Items as a group
+(`ViewGroup` of `components/view-frame.tsx`). Neither knows a view by name. The rows of a read view
+are no items: they have no `item`, number or `data-item`, and only the initiative's have
+`data-step`, so code that walks the lists' rows must not take each for an item. The page's own
+groups of items (`components/items-frame.tsx`) are no registered view. The folds of "Finished" and
+of "Completed" are kept in memory only.
 
 ## The live board
 
@@ -495,7 +493,8 @@ else.
   | `layout.ts`        | arrangement, keyboard, panes, handles, the open menu, settings and shortcuts    |
   | `notifications.ts` | the notification switches and the subscription to push notifications            |
   | `remembered.ts`    | what the browser remembers from one visit to the next, and its storage          |
-  | `rows.ts`          | what the user has begun, changed, copied or folded in the rows                  |
+  | `opened.ts`        | the row that is open by itself                                                  |
+  | `rows.ts`          | what the user has begun, changed or copied in the rows, and what is asked again |
   | `selection.ts`     | the selected session and what of it is shown                                    |
   | `start-form.ts`    | the form that starts a session, and the starts this page made                   |
   | `tap.ts`           | a tap on a notification: awaited, where it lands and the row it points at       |
@@ -526,12 +525,13 @@ else.
   what it shows), the two
   handles (`handle.tsx`), `#main-scroll` (the start form,
   `start-form.tsx` with `directory-browser.tsx`; the note, `note.tsx`; `#app`, `overview.tsx`
-  with `items-frame.tsx`, `window-notice.tsx` and `custom-view.tsx`),
+  with `items-frame.tsx`, `window-notice.tsx`, `custom-view.tsx` and `initiative-part.tsx`), the
+  sheet of the row that is open (`opened-row.tsx` with `opened-item.tsx` and `opened-step.tsx`),
   `#control` (`control-view.tsx`), its bar `#control-bar` (`control-bar.tsx`), and the rail of a
   closed terminal (`terminal-rail.tsx`), all in `components/`. `components/marks.tsx` has
   the marks, counts and notices they share, and `components/grouped-list.tsx` the building stones of
-  a list drawn as groups of rows (groups, rows, switches and choices), which the sessions list and
-  the three parts of the settings use. `web/src/appearance.ts` alone writes `data-theme` and
+  a list drawn as groups of rows (groups, rows, switches and choices), which the sessions list, the
+  settings and the Overview's lists use. `web/src/appearance.ts` alone writes `data-theme` and
   `data-corners` of `<html>` and the colour of the browser's bars (the `theme-color` metas, which
   `index.html` writes). Beside them, `web/src/frame.ts` alone writes the
   attributes, classes and style properties of `.wrap` and says how the page is drawn,
@@ -576,7 +576,7 @@ else.
   sight again. A field of an item that `rowMark()` leaves out and a row shows all the same is compared
   in `sameItemRow()`. A case of `web/tests/browser/third-view.spec.ts` counts the renders, which
   `web/tests/fixtures/render-count.js` adds to that build: a tick, the board that confirms it, a
-  section's fold and a read that finds nothing new render no more than they change.
+  fold and a read that finds nothing new render no more than they change.
 
 - A press is drawn at once. A new control gets its pressed look and `touch-action: manipulation` from
   the base rules of `styles/base.css` for its element, and `main.ts` has the touch listener without
@@ -605,9 +605,9 @@ else.
   `web/src/page-keys.ts` has the page's one `keydown` listener on the document: it offers a key to the
   open menus, panels and forms in turn, then to the Overview (`takeOverviewKey()` of
   `cursor.ts`), and last to `pane-scroll.ts`. Escape closes one thing: the session menu, the "Open
-  on phone" panel, the settings, the shortcuts, then the start form. While the menu, the settings or
-  the shortcuts are open no other key is taken. `n` starts a session or moves the focus into an open
-  form, `?` opens the shortcuts (not on a phone), and `1`, `2` and `3` go to the places Items,
+  on phone" panel, the settings, the shortcuts, the opened row, then the start form. While the menu,
+  the settings, the shortcuts or a row is open no other key is taken. `n` starts a session or moves
+  the focus into an open form, `?` opens the shortcuts (not on a phone), and `1`, `2` and `3` go to the places Items,
   Initiative and Control, where the session has them; beside the Overview `3` moves the focus to the
   terminal. Side by side, `[` closes and opens the sessions and `]` the Control view, also while the
   focus is in the Control view, except in a field and the terminal.
@@ -633,7 +633,7 @@ else.
   tokens, `--r` (a surface), `--r-s` (a control or a box inside one), `--r-x` (a small label or a
   bar) and `--r-pill` (the message field, its send button and a switch), which
   `data-corners="square"` makes zero; `--radius-round` is for what is round either way, such as a
-  count that stands alone and the number of a phase or task. Sizes for a finger go by
+  count and the box of a phase's number. Sizes for a finger go by
   `pointer: coarse` alone, at any window size; only the terminal's text size goes by the window.
   `--needs`, the amber, fills only what waits for the user. `web/tests/unit/page-contrast.test.js`
   holds the pairs of text and ground in use at a contrast of at least 4.5:1, and the marks that carry
@@ -698,7 +698,7 @@ else.
   has a box only in `phone` (`display: contents` otherwise). There `.wrap` is the page frame, fixed
   in the window with the top bar at its head, the pane below and at the lower edge the bar of places
   or the foot of the sessions list; the start form that opens over the page is placed inside the
-  frame, below the top bar, and the settings, the shortcuts and the session menu are sheets. The
+  frame, below the top bar; the settings, shortcuts, session menu and opened row are sheets. The
   frame stands at `--frame-top` and is `--frame-height` high; without them the style sheet gives it
   the whole window, top 0 and `100dvh`. It is in use from the focus of a field that opens the
   keyboard until, after the focus has left the last one, a wait of `KEYBOARD_SETTLE_MS` without new
@@ -820,8 +820,7 @@ else.
   you", without the selected session, for the phone's back arrow.
 - `session-state.ts` holds the one rule for the state of a session and for
   what the header and the phone's bar show of it, which `session-groups.ts` draws on for its row:
-  the first state that applies, its texts,
-  tone and shape (a drawing of `drawings.ts`), the count, the one trouble sign, since when and the
+  the first state that applies, its texts, the count, the one trouble sign, since when and the
   "now" line (`derivedNow` while Claude works, else the `finishedNote` of finished work). "Finished"
   is told only by `finishedAt`. It exports `shown()` and `stateWords()` and reads no DOM or clock;
   `sessions.ts`, which holds what the stores say of the sessions, gathers its facts in one place
@@ -829,8 +828,9 @@ else.
   30-second timer redraws when a tab's state changed (`sessionStatesChanged()` of `page.tsx`).
   `derivedNow` can hold a tool call's words, so it is inserted as text. The page shows no `excerpt`,
   though the server sends it.
-- The drawings are in `drawings.ts`, and the classes and words of a state mark, a count and a
-  notice in `marks.ts`. Each has a JSX form in `components/marks.tsx`.
+- The drawings are in `drawings.ts`, and the classes and words of a count and a notice in
+  `marks.ts`. `components/marks.tsx` has their JSX forms and the state mark, which
+  `rules/row-marks.ts` chooses.
 - `mirrored-items.ts` holds the page's rules on the `mirroredItems` of a
   session: which are open or just ended (`open()`, `listed()`), what a row shows of one (`lines()`),
   its one line for a notification (`summary()`) and what the search looks through (`searchText()`).
@@ -890,11 +890,11 @@ else.
   is starting. The page never sends anything to the terminal by itself (no Enter, message, start-form text
   or page shortcut) and never moves the focus into it: what the program asks there may be a
   folder-trust question. Only what the user types or presses on the key row reaches it.
-- `search-field.ts` says when the search field is there: while something is open, holds text or has
-  the focus, or while a history section is open and a search could find something.
+- `search-field.ts` says when the search field is there: while the session has an item, a view has
+  rows a search could find, or the field holds text or has the focus.
 - `tapped-notice.ts` says where a tap on a notification takes the reader (`landingOf()`): to its item
-  if that still waits, or is a report still to be read, and is on the page, else to the top of the
-  lists, and nowhere once the reader has scrolled or typed.
+  if that still waits, or is a report still to be read, and is on the page, which then opens, else
+  to the top of the lists, and nowhere once the reader has scrolled or typed.
 - `places.ts` says which places a session has (Items, Initiative, Control), where the reader lands
   and which key goes to each.
 - `fragment.ts` reads and writes what the page's hash names: nothing for the sessions list, else
@@ -908,12 +908,12 @@ else.
   answer options an item shows (`options()`), whether it still has an option as the user was shown it
   (`hasOption()`), what each copy control copies and its button id (the id, a block, the answer, "Copy for
   agent"), what that button reads and is named (`copyLabel()`), what the search looks through, which
-  pull requests are finished, and the order and numbering of list rows. `answerDelivery()` alone says
+  pull requests are finished, and the order and numbering of items. `answerDelivery()` alone says
   what became of an answer on an item, and `requestDelivery()` of a requested deployment; whatever
   shows that reads it and not the item's delivery
-  fields. `tick()` says what a click on an action's box asks of the server, and `tickTakenBack()`
-  whether its row still shows a tick the session has taken back. A stored item is not taken to
-  be well formed. Which `commands` the server accepts is `board_core::commands`.
+  fields. `tick()` says what marking an action done or not done asks of the server, and
+  `askedAgain()` of `item-groups.ts` whether the session has taken that back. A stored item is not
+  taken to be well formed. Which `commands` the server accepts is `board_core::commands`.
 - `list-update.ts` holds the rules by which the Overview's lists change while they are on
   screen: the `steps` that turn one keyed list into another (`steps()`), the `mark`,
   a string of all a row is drawn from (`rowMark()`), the rows in sight, found by measuring as few as
@@ -924,16 +924,14 @@ else.
   outlines (`stepsBetween()`).
 - `read-reports.ts` holds what the page keeps of a read report whose body it fetched, until the
   session writes the report again; `web/src/report-bodies.ts` does the fetching and
-  `components/report-rows.tsx` draws the rows of reports.
-- `initiative-section.ts` holds the rules of the initiative section: which shapes of a session's
-  `initiative` and of its plan the page knows, the section's line, the grouping, the order of both
-  groups (from the server's `ended` and `waitsFor`; the rows' keys keep the file's order), the times
-  of a row, the count of the tasks it lists (the server leaves out the dropped ones), the signs of
-  the marks, the `pr` item of a phase, and the flat list of rows below the line. `ended` may be an
-  estimate and is never shown, and a closed row's model holds no description.
-  `web/src/views/initiative.ts` draws from it. The
-  plan's texts come from files, so they are inserted as text. A plan's pull request address may be
-  `http`, which `safeUrl` refuses, so the row carries its own `href`.
+  `components/report-body.tsx` draws the body.
+- `initiative-section.ts` holds the rules of the initiative: which shapes of a session's
+  `initiative` and of its plan the page knows, the four groups and their order (from the server's
+  `ended` and `waitsFor` and from `step-sentences.ts`; the rows' keys keep the file's order) and the
+  rows. `initiative-step.ts` says what is told of one phase or task opened by itself. `ended` may be
+  an estimate and is never shown. `web/src/views/initiative.ts` draws from these rules. The plan's
+  texts come from files, so they are inserted as text. A plan's pull request address may be `http`,
+  which `safeUrl` refuses, so what shows it carries its own `href`.
 - `time-ago.ts` holds the words for how long ago a time was (`ago()`) and for how long something took
   (`duration()`, finer on purpose).
 - `web/src/views.ts` holds the page's rules for custom views, the blocks of the Overview that
@@ -941,19 +939,20 @@ else.
   the words they add to its title (`labels()`), the rows of a view with its head first, as they are
   now or in a search (`framed()`), the mark of a view's row (`rowMark()`) and the memory of folds,
   also as several tabs share it (`mergedFolds()`).
-- Below a session's header there are three levels, a section, a group inside it and a row, each with
-  a look of its own, set by the `--section-*` and `--group-*` tokens of `styles/tokens.css`. Every
-  section's header is `SectionHeader` (`components/section-header.tsx`, its parts decided by
-  `rules/section-header.ts`) and every group's is `GroupHeader` (`components/group-header.tsx`); a
-  view module makes a group with `tools.group`, never with `tools.row`. A header's number stands in a
-  neutral box (`NumberBox`); only a number of what needs the user, which in a session's count takes
-  in its unread reports, is the amber `Count`. The history,
-  "Closed pull requests" and "Finished items", is two sections that are each a `<details>`. The
-  groups of the sessions list and of the settings are `ListGroup` of `components/grouped-list.tsx`
-  and not these.
-- The view frame is `ViewFrame` of `components/view-frame.tsx`. `CustomViewPart` of
-  `components/custom-view.tsx` fills it, folds through `folds.ts` and hands `draw()` its `tools`,
-  which are all a module may draw with; `view-details.ts` asks for a module's `detail`.
+- The Overview's lists are groups of rows (`ListGroup` of `components/grouped-list.tsx`), and
+  "Finished" and "Completed" are each a folded end of groups (`FoldedEnd`). A view module makes a
+  group with `tools.group`, never with `tools.row`. The number beside a group's name is plain; only a
+  number of what needs the user, which in a session's count takes in its unread reports, is the amber
+  `Count`. `rules/item-groups.ts` decides the groups of items, `rules/view-head.ts` the head of a
+  view, and `rules/row-lines.ts` and `rules/row-marks.ts` a row's second line and mark.
+- A press on a row of an item, a phase or a task opens it by itself in a sheet, which
+  `web/src/sheet-place.ts` keeps in the Overview's pane in a window wider than 700 px.
+  `web/src/opened-row.ts` opens and closes it, also when its row goes, and `components/opened-row.tsx`
+  draws it; `rules/opened-item.ts` decides an item's words and buttons. A press gives it a history
+  entry, a tapped notification none.
+- `CustomViewGroup` of `components/custom-view.tsx` fills `ViewGroup`, folds through `folds.ts` and
+  hands `draw()` its `tools`, which are all a module may draw with; the initiative's also gets
+  `openStep` and draws `StepRow`. `view-details.ts` asks for a module's `detail`.
   A module's row without `itemId` is keyed `<sid>/view/<name>/<row key>`; one with `itemId` is that
   item's row, with the item's key and controls, drawn through `tools.itemRow()`. When its mark
   changes, a row without `itemId` keeps its element and its button and has its content built anew,
@@ -965,16 +964,15 @@ else.
   `web/tests/fixtures/views/<name>.json`: `session`, `detail` where the module has one, and
   `smallest`, the smallest session.
 - The lists are never emptied and filled while they stay on screen: `readLists()` of
-  `overview-lists.ts` says which frames, groups and rows there are to be, and the components render
-  them by key, so a row whose key stays keeps its element, except an item's row in a view, which is
+  `overview-lists.ts` says which groups and rows there are to be, and the components render them by
+  key, so a row that stays in its group keeps its element, except an item's row in a view, which is
   replaced when its mark changes. They stand in three containers of `#app`,
   `main-views` (the header, or what stands in its place), `main-items` and `main-initiative`, which
-  stay the same whether they stand under or beside one another. `main-initiative` has the view
-  `initiative` alone, and the place that is out of sight stays as it was drawn last (`PlaceContent`
-  of `components/overview.tsx`). `main-items` has, in this order whatever waits: the
-  open items ("Needs you", "Pull requests, in merge order", "Waiting on others"), the notice of the
-  start, the unread reports ("For you"), the other custom views, "Closed pull requests" and
-  "Finished items", and "Archive session".
+  stay the same whether they stand under or beside one another. `main-initiative` has the
+  initiative alone, and the place that is out of sight stays as it was drawn last (`PlaceContent`
+  of `components/overview.tsx`). `main-items` has, in this order whatever waits: "Needs you",
+  "To read", the notice of the start, "Pull requests, in merge order", the custom views, "Waiting on
+  others", the folded "Finished" and "Archive session".
   While the Control view stands alone they stay in their containers, hidden and as they were drawn last
   (`hiddenLists` of `stores/drawing.ts`), until another session comes on screen; `lists` is `null`
   then, and whatever acts on rows goes by that.
@@ -985,12 +983,13 @@ else.
   `stores/selection.ts`: while the user types, or presses a control with the mouse
   (`SessionFollow.pressed()`), the redraw waits in `requestRedraw()`, and another session may be
   selected by then. While it waits, `redrawItem()` still draws the row just pressed and what counts
-  it, and `drawTakenBack()` the rows whose tick the session has taken back. Drafts, editing and
-  pending changes are kept by `itemKey()`, and a draft goes only once its answer is saved.
+  it, and `drawTakenBack()` the items whose tick or answer the session has taken back. Drafts,
+  editing and pending changes are kept by `itemKey()`, and a draft goes only once its answer is saved.
   A mirrored item's row is keyed and marked the same way, but it is no item: `itemAt()` finds none
   and it has none of an item's controls and no delivery status: `answerDelivery()` and
-  `offersClose()` give none for its kinds. Its button opens the Control view of the session the row
-  was drawn from (`openControlOf()`), and says so when that session is no longer on the board.
+  `offersClose()` give none for its kinds. The button of its sheet opens the Control view of the
+  session the row was drawn from (`openControlOf()`), and says so when that session is no longer on
+  the board.
 - A pending change is what the user did to an item that the board does not show yet. `save()` of
   `board-changes.ts` draws it before it is sent. `rules/pending-change.ts` says how the item looks
   with it, and `itemsShown()` of `sessions.ts` is the one place that applies it: whatever draws or
@@ -1007,12 +1006,12 @@ else.
   `board-reading.ts`, the rewrite of the time labels every 30 seconds, `sizeColumns()` of
   `layout.ts`, through which every change of the columns' widths passes, and `showPendingRow()`, when
   the row of pending images comes, goes or moves. What is corrected by is the row being looked at, or,
-  where the user folds or unfolds a part of a view or a whole section, the header they pressed:
-  `redraw()` and `keepPlace()` take it, and then only it and the first row in sight, which serves
-  when the header is gone afterwards, are measured before the change. A press on the header of a
-  `<details>` section goes to `changeFinishedFold()` of `folds.ts`, whose redraw opens or closes the
-  section, so that the header is seen before. Which rows are not folded away follows from the lists
-  that are drawn (`openRows()`), for `markCursor()` too. The user's own opening of the start form
+  where the user folds or unfolds something, the button they pressed: `redraw()` and `keepPlace()`
+  take it, and then only it and the first row in sight, which serves when the button is gone
+  afterwards, are measured before the change. A press on "Finished" or "Completed" goes to
+  `changeFinishedFold()` or `changeCompletedFold()` of `folds.ts`, whose redraw opens or closes it,
+  so that the button is seen before. Which rows are not folded away follows from the lists that are
+  drawn (`openRows()`), for `markCursor()` too. The user's own opening of the start form
   does not go through it. At its very top and end the page does what every web page does, on purpose:
   there is no correction at the top, and what the end of the page leaves of one is dropped, so a
   header moves down where folding leaves the page too short to be scrolled as far as before.
