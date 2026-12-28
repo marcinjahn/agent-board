@@ -386,6 +386,22 @@ pub struct ShownCall {
 }
 
 impl ShownCall {
+    #[must_use]
+    pub fn is_edit(&self) -> bool {
+        CallKind::of(self.tool.as_deref()) == CallKind::Edit
+    }
+
+    #[must_use]
+    pub fn is_command(&self) -> bool {
+        CallKind::of(self.tool.as_deref()) == CallKind::Command
+    }
+
+    /// Whether it launches an agent.
+    #[must_use]
+    pub fn is_launch(&self) -> bool {
+        CallKind::of(self.tool.as_deref()) == CallKind::Launch
+    }
+
     /// Whether `next`, the agent's next call, edits the same file and neither went wrong.
     pub(super) fn goes_on_with(&self, next: &Self) -> bool {
         let is_plain = |call: &Self| {

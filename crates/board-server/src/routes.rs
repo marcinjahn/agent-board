@@ -17,6 +17,7 @@ use crate::state::{AppState, Locked};
 use crate::typed_delivery;
 use board_core::board::Fields;
 use board_core::id::is_valid_id;
+use board_core::task_activity::TaskId;
 use board_session_host::socket_dir::SessionName;
 
 /// A session or item id, as [`is_valid_id`] defines it.
@@ -61,6 +62,16 @@ pub(crate) enum Route {
     TakeImage(Id),
     /// The plan of the initiative a session names, whose files are looked at without the board lock.
     Initiative(Id),
+    /// The timeline of a task of that plan, read as the plan is.
+    TaskTimeline {
+        sid: Id,
+        task: TaskId,
+    },
+    /// The number of agents of a phase of that plan, read as the plan is.
+    PhaseAgents {
+        sid: Id,
+        phase: String,
+    },
     /// A session naming its initiative directory or taking it back. The directory is checked before
     /// the board lock is taken.
     NameInitiative(Id),
@@ -165,6 +176,18 @@ impl Route {
             ("GET", ["sessions", sid, "initiative"]) => {
                 return Some(Self::Initiative(Id::parse(sid)?));
             }
+            ("GET", ["sessions", sid, "initiative", "phases", phase, "tasks", task, "timeline"]) => {
+                return Some(Self::TaskTimeline {
+                    sid: Id::parse(sid)?,
+                    task: TaskId::new(*phase, *task),
+                });
+            }
+            ("GET", ["sessions", sid, "initiative", "phases", phase, "agents"]) => {
+                return Some(Self::PhaseAgents {
+                    sid: Id::parse(sid)?,
+                    phase: (*phase).to_owned(),
+                });
+            }
             ("POST", ["sessions", sid, "initiative"]) => {
                 return Some(Self::NameInitiative(Id::parse(sid)?));
             }
@@ -259,6 +282,10 @@ impl Route {
             Self::EndStarting(_) => "POST /api/start/<name>/ending",
             Self::TakeImage(_) => "POST /api/sessions/<sid>/images",
             Self::Initiative(_) => "GET /api/sessions/<sid>/initiative",
+            Self::TaskTimeline { .. } => {
+                "GET /api/sessions/<sid>/initiative/phases/<n>/tasks/<id>/timeline"
+            }
+            Self::PhaseAgents { .. } => "GET /api/sessions/<sid>/initiative/phases/<n>/agents",
             Self::NameInitiative(_) => "POST /api/sessions/<sid>/initiative",
             Self::Start => "POST /api/start",
             Self::StartSignal => "GET /api/start",
@@ -305,6 +332,12 @@ impl Route {
             Self::EndStarting(name) => handlers::ending::end_starting(app, name, remote).await,
             Self::TakeImage(sid) => handlers::images::take(app, sid, input, remote).await,
             Self::Initiative(sid) => handlers::initiative::get(app, sid).await,
+            Self::TaskTimeline { sid, task } => {
+                handlers::initiative::task_timeline(app, sid, task, &input).await
+            }
+            Self::PhaseAgents { sid, phase } => {
+                handlers::initiative::phase_agents(app, sid, phase).await
+            }
             Self::NameInitiative(sid) => handlers::initiative::name(app, sid, &input).await,
             Self::Start => handlers::start::start(app, input, remote).await,
             Self::StartSignal => handlers::start::signal(app).await,

@@ -159,10 +159,6 @@ impl TaskActivities {
 }
 
 /// The questions. They may read the file of a session, but make none.
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "no route shows the task activity yet")
-)]
 impl TaskActivities {
     /// What is told of every task and phase of `plan`. It is kept until the next event of the
     /// session, so it may be asked for often.

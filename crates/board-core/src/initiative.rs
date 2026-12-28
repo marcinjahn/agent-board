@@ -6,6 +6,7 @@
 //! reduced [`Plan`] and [`Summary`] leave this module, and a [`Problem`] never tells a path or
 //! anything a file holds.
 
+mod answers;
 mod open;
 mod plan;
 mod sentences;
@@ -23,6 +24,7 @@ use self::open::{Directory, Identity, OpenFile};
 use self::plan::{PlannedPhase, ReducedPhases, ShownProblem, Tasks, TasksFile};
 use crate::time::format_seconds;
 
+pub use self::answers::{AgentsAnswer, Stamped, TimelineAnswer};
 pub use self::plan::{Plan, Summary};
 pub use self::sentences::{
     Checks, GithubAddresses, GithubAnswers, HandedBackItem, OpenItem, PullRequestAnswer,

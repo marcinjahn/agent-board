@@ -10,7 +10,9 @@ use board_core::board::{Board, Fields, MalformedItem, displayed_title};
 use board_core::config::{Config, PushOff};
 use board_core::deploy::Deploys;
 use board_core::events::{EventLog, PendingEvents};
+use board_core::initiative::Plan;
 use board_core::store::{ListedBoard, LoadError, Store, StoreError, UnreadableBoard};
+use board_core::task_activity::{Cursor, TaskId, Timeline};
 use board_core::time::{epoch_seconds, format_millis, format_seconds};
 use board_core::views;
 use board_session_host::socket_dir::SessionName;
@@ -429,7 +431,10 @@ impl<'a> Locked<'a> {
         }
         match plan {
             Some(plan) => {
-                let summary = self.plan_facts(board, live).tell(&plan).summary();
+                let summary = self
+                    .plan_facts(sid, board, &plan, live)
+                    .tell(&plan)
+                    .summary();
                 view.insert("initiative".to_owned(), serde_json::to_value(summary)?)
             }
             None => view.shift_remove("initiative"),
@@ -439,8 +444,26 @@ impl<'a> Locked<'a> {
 
     /// What the plan of the session's initiative is told with. `live` says whether the session
     /// runs right now.
-    pub fn plan_facts(&self, board: &Board, live: bool) -> PlanFacts {
-        PlanFacts::gather(board, live, &self.app.plan_answers, self.at)
+    pub fn plan_facts(&self, sid: &str, board: &Board, plan: &Plan, live: bool) -> PlanFacts {
+        let activity = self
+            .app
+            .task_activities
+            .summary(sid, &plan.activity_plan());
+        PlanFacts::gather(board, live, &self.app.plan_answers, activity, self.at)
+    }
+
+    /// The lines of a task of the plan, the latest ones or those before `cursor`, and whether the
+    /// setting has the files and commands of the calls dropped.
+    pub fn task_timeline(
+        &self,
+        sid: &str,
+        plan: &Plan,
+        task: &TaskId,
+        cursor: Option<Cursor>,
+    ) -> (Timeline, bool) {
+        let activities = &self.app.task_activities;
+        let timeline = activities.timeline(sid, &plan.activity_plan(), task, cursor);
+        (timeline, activities.is_off())
     }
 
     /// Whether the session is controllable and runs where the images directory can be read.

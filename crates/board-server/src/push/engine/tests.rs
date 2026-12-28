@@ -335,7 +335,7 @@ async fn what_begins_while_the_user_is_away_is_sent_after_it_held_ten_seconds() 
 }
 
 #[tokio::test(start_paused = true)]
-async fn a_push_holds_neither_the_command_nor_a_path_of_the_calls_before_it() {
+async fn a_push_holds_no_command_path_or_activity_of_the_calls_before_it() {
     let stage = Stage::new(Presence::Away);
     stage.subscribe(1);
     let board = Board::from_value(json!({
@@ -372,8 +372,13 @@ async fn a_push_holds_neither_the_command_nor_a_path_of_the_calls_before_it() {
         "repo": "example-owner/example-repo",
         "number": 42,
     });
+    // What a task's row would say of its agent.
+    let mut searched = of_a_call("PreToolUse", "WebSearch");
+    searched["agentId"] = "a".into();
+    searched["description"] = "Look up the wallaby".into();
     for event in [
         of_a_call("PreToolUse", "Bash"),
+        searched,
         opened,
         of_a_call("PostToolUse", "Edit"),
         of_a_call("PermissionRequest", "Bash"),
@@ -388,7 +393,7 @@ async fn a_push_holds_neither_the_command_nor_a_path_of_the_calls_before_it() {
     assert!(!sent.is_empty());
     for push in sent {
         let payload = push.body.to_string();
-        for private in ["quokka", "wombat", "numbat"] {
+        for private in ["quokka", "wombat", "numbat", "wallaby"] {
             assert!(!payload.contains(private), "{private} in {payload}");
         }
     }

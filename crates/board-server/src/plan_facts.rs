@@ -1,10 +1,13 @@
 //! What is known beside an initiative's planning files when a session's plan is told.
 
+use std::sync::Arc;
+
 use board_core::board::{Board, Fields, Item};
 use board_core::derived_state::DerivedState;
 use board_core::initiative::{
     GithubAnswers, HandedBackItem, OpenItem, Plan, SessionFacts, ToldPlan, UserAct,
 };
+use board_core::task_activity::PlanSummary;
 use jiff::Timestamp;
 use serde::Deserialize;
 
@@ -21,8 +24,15 @@ pub(crate) struct PlanFacts {
 }
 
 impl PlanFacts {
-    /// `live` says whether the session of the board runs right now, which is `at`.
-    pub fn gather(board: &Board, live: bool, answers: &PlanAnswers, at: Timestamp) -> Self {
+    /// `live` says whether the session of the board runs right now, which is `at`. `activity` is
+    /// what its agents did for the tasks of the plan.
+    pub fn gather(
+        board: &Board,
+        live: bool,
+        answers: &PlanAnswers,
+        activity: Arc<PlanSummary>,
+        at: Timestamp,
+    ) -> Self {
         let condition = board
             .session()
             .get(DERIVED_STATE)
@@ -42,6 +52,7 @@ impl PlanFacts {
                 condition,
                 open_items,
                 handed_back,
+                activity,
             },
             github: answers.known(),
             at,
@@ -106,7 +117,14 @@ mod tests {
         let board = json!({"session": session, "items": items});
         let board = Board::from_value(board).unwrap();
         let answers = PlanAnswers::default();
-        PlanFacts::gather(&board, true, &answers, Timestamp::UNIX_EPOCH).session
+        PlanFacts::gather(
+            &board,
+            true,
+            &answers,
+            Arc::default(),
+            Timestamp::UNIX_EPOCH,
+        )
+        .session
     }
 
     #[test]

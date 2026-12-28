@@ -9,20 +9,78 @@ use std::time::Instant;
 
 use axum::http::StatusCode;
 use board_core::board::{Board, Fields};
+use board_core::initiative::Plan;
+use board_core::task_activity::{Cursor, TaskId};
 use serde_json::Value;
 
 use crate::error::Error;
 use crate::handlers::sessions;
+use crate::plan_facts::PlanFacts;
 use crate::routes::Id;
 use crate::state::{AppState, Locked};
 
 /// The plan of the initiative the session names, looked at again if that is due, with what is true
 /// of it for this session.
 pub(crate) async fn get(app: Arc<AppState>, sid: Id) -> Result<Value, Error> {
-    let looked_at = sid.clone();
+    let (plan, facts) = looked_at(app, sid, |_, plan, facts| Ok((plan, facts))).await?;
+    Ok(serde_json::to_value(facts.tell(&plan))?)
+}
+
+/// The timeline of a task of that plan, with what is known of its agents. `before` in the query
+/// asks for the lines before the ones an earlier answer began with.
+pub(crate) async fn task_timeline(
+    app: Arc<AppState>,
+    sid: Id,
+    task: TaskId,
+    input: &Fields,
+) -> Result<Value, Error> {
+    let before = match input.get("before") {
+        Some(Value::String(cursor)) => Some(
+            cursor
+                .parse::<Cursor>()
+                .map_err(|refused| Error::bad_request(refused.to_string()))?,
+        ),
+        _ => None,
+    };
+    let session = sid.clone();
+    looked_at(app, sid, move |locked, plan, facts| {
+        let (timeline, is_off) = locked.task_timeline(session.as_str(), &plan, &task, before);
+        let answer = facts
+            .tell(&plan)
+            .task_timeline(&task, is_off, timeline)
+            .ok_or_else(|| Error::not_found("the plan has no such task"))?;
+        Ok(serde_json::to_value(answer)?)
+    })
+    .await
+}
+
+/// How many agents worked for a phase of that plan.
+pub(crate) async fn phase_agents(
+    app: Arc<AppState>,
+    sid: Id,
+    phase: String,
+) -> Result<Value, Error> {
+    looked_at(app, sid, move |_, plan, facts| {
+        let answer = facts
+            .tell(&plan)
+            .phase_agents(&phase)
+            .ok_or_else(|| Error::not_found("the plan has no such phase"))?;
+        Ok(serde_json::to_value(answer)?)
+    })
+    .await
+}
+
+/// Looks at the plan of the initiative the session names, if that is due, and answers with `answer`
+/// under the board-write lock.
+async fn looked_at<R: Send + 'static>(
+    app: Arc<AppState>,
+    sid: Id,
+    answer: impl FnOnce(&mut Locked<'_>, Arc<Plan>, PlanFacts) -> Result<R, Error> + Send + 'static,
+) -> Result<R, Error> {
+    let session = sid.clone();
     let looks = app
         .with_lock(move |locked| {
-            let board = locked.load(&looked_at)?;
+            let board = locked.load(&session)?;
             let directory = directory_to_show(&board)?;
             Ok(locked
                 .app()
@@ -32,21 +90,20 @@ pub(crate) async fn get(app: Arc<AppState>, sid: Id) -> Result<Value, Error> {
         .await?;
     looks.finished().await;
     // The board may have changed during the look, so nothing of it is taken over from before.
-    let (plan, facts) = app
-        .with_lock(move |locked| {
-            let board = locked.load(&sid)?;
-            let directory = directory_to_show(&board)?;
-            let plan = locked.app().initiatives.plan(directory).ok_or_else(|| {
-                Error::rejected(
-                    StatusCode::SERVICE_UNAVAILABLE,
-                    "the initiative has not been read yet",
-                )
-            })?;
-            let live = locked.store().is_live(sid.as_str())?;
-            Ok((plan, locked.plan_facts(&board, live)))
-        })
-        .await?;
-    Ok(serde_json::to_value(facts.tell(&plan))?)
+    app.with_lock(move |locked| {
+        let board = locked.load(&sid)?;
+        let directory = directory_to_show(&board)?;
+        let plan = locked.app().initiatives.plan(directory).ok_or_else(|| {
+            Error::rejected(
+                StatusCode::SERVICE_UNAVAILABLE,
+                "the initiative has not been read yet",
+            )
+        })?;
+        let live = locked.store().is_live(sid.as_str())?;
+        let facts = locked.plan_facts(sid.as_str(), &board, &plan, live);
+        answer(locked, plan, facts)
+    })
+    .await
 }
 
 fn directory_to_show(board: &Board) -> Result<&str, Error> {

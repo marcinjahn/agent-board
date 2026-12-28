@@ -273,7 +273,7 @@ impl CallDetails {
     }
 }
 
-fn absolute_path(path: &str) -> Option<String> {
+pub(crate) fn absolute_path(path: &str) -> Option<String> {
     usable_path(path).filter(|path| path.starts_with('/'))
 }
 

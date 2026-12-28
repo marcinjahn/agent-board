@@ -1,10 +1,11 @@
 //! Says of every phase and task of a plan what it is doing and whom it waits for.
 //!
 //! The sentences and their order are those of `docs/initiative-plan.md`: the first that applies
-//! wins, so the order of the calls in [`Case::phase_says`] and [`Case::task_says`] is the rule.
+//! wins, so the order of the calls in [`Case::phase_says`] and [`Case::task_row`] is the rule.
 
 use std::collections::{HashMap, HashSet};
 use std::hash::{DefaultHasher, Hash, Hasher};
+use std::sync::Arc;
 
 use jiff::{SignedDuration, Timestamp};
 use serde::Serialize;
@@ -16,6 +17,10 @@ use super::plan::{
 use crate::commit_address::CommitAddress;
 use crate::derived_state::Condition;
 use crate::pull_request::PullRequest;
+use crate::session_event::Line;
+use crate::task_activity::{
+    Doing, PlanSummary, ReadRun, ShownCall, TaskId, TaskSummary, TimelineEvent,
+};
 use crate::time::format_seconds;
 
 /// A split into tasks that is older than this is taken to have stopped unfinished.
@@ -28,6 +33,10 @@ const DELIVERY: &str = "delivery";
 const MERGED: &str = "merged";
 const DEPLOYED: &str = "deployed";
 
+/// What a task's row says while nothing is known of what its agents do.
+const IN_PROGRESS_WORDS: &str = "in progress";
+const PERMISSION_WORDS: &str = "a permission in the terminal";
+
 /// What is known of the session that named the initiative.
 #[derive(Debug, Clone, Default)]
 pub struct SessionFacts {
@@ -38,6 +47,8 @@ pub struct SessionFacts {
     pub open_items: Vec<OpenItem>,
     /// Its items that the user handed back and that name a task, in the board's order.
     pub handed_back: Vec<HandedBackItem>,
+    /// What its agents do for the tasks and phases of the plan.
+    pub activity: Arc<PlanSummary>,
 }
 
 /// Why a session is not at work.
@@ -191,12 +202,185 @@ impl Mark {
     }
 }
 
+/// Whom the agents of a task wait for.
+#[derive(Debug, Clone, Serialize)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub(super) enum WaitsOn {
+    /// The user, at a permission dialog in the terminal.
+    Permission {
+        since: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        tool: Option<String>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        description: Option<String>,
+    },
+    /// The coordinating agent, which has not recorded the report of the task's agent.
+    Record { since: String },
+}
+
+/// What belongs to a row's sentence about the task's agents and is no part of the plan's answer.
+#[derive(Debug, Clone)]
+pub(super) struct AtWork {
+    /// Since when the sentence is true, or when the agents were last heard.
+    pub since: Option<Timestamp>,
+    pub waits_on: Option<WaitsOn>,
+}
+
+/// What a task says, and what belongs to that where it tells of the task's agents.
+struct Row {
+    says: Says,
+    at_work: Option<AtWork>,
+}
+
+impl Row {
+    /// What follows the task's title in the sentence of its phase.
+    fn line(&self) -> String {
+        match &self.at_work {
+            Some(_) if self.says.text != IN_PROGRESS_WORDS => format!(" · {}", self.says.text),
+            _ => String::new(),
+        }
+    }
+
+    fn waits_for_permission(&self) -> bool {
+        let waits_on = self.at_work.as_ref().and_then(|it| it.waits_on.as_ref());
+        matches!(waits_on, Some(WaitsOn::Permission { .. }))
+    }
+}
+
+/// The row of a task whose agents are as `summary` has them.
+fn of_agents(summary: &TaskSummary, now: Timestamp) -> Row {
+    let running = |text: String| Mark::Running.says(text);
+    let heard = |since| AtWork {
+        since,
+        waits_on: None,
+    };
+    let (says, at_work) = match summary.doing.at(now) {
+        Doing::WaitsForPermission { dialog, .. } => {
+            let waits_on = WaitsOn::Permission {
+                since: format_seconds(dialog.since),
+                tool: dialog.tool,
+                description: dialog.description.as_ref().map(line_text),
+            };
+            let at_work = AtWork {
+                since: Some(dialog.since),
+                waits_on: Some(waits_on),
+            };
+            (waits_for_you(PERMISSION_WORDS), at_work)
+        }
+        Doing::Reported { since, .. } => {
+            let lasted = for_minutes(since, now);
+            let text = format!("its agent has reported, not recorded yet{lasted}");
+            let waits_on = WaitsOn::Record {
+                since: format_seconds(since),
+            };
+            let at_work = AtWork {
+                since: Some(since),
+                waits_on: Some(waits_on),
+            };
+            (running(text), at_work)
+        }
+        Doing::Runs(call) => {
+            let what = call.description.as_ref().map_or_else(
+                || {
+                    if call.is_launch() {
+                        "an agent".to_owned()
+                    } else {
+                        "a command".to_owned()
+                    }
+                },
+                line_text,
+            );
+            let lasted = call
+                .began
+                .map_or_else(String::new, |began| for_minutes(began, now));
+            (running(format!("{what}{lasted}")), heard(call.began))
+        }
+        Doing::Silent { since } => {
+            let minutes = whole_minutes(since, now);
+            let text = format!("nothing heard for {minutes} min");
+            (running(text), heard(Some(since)))
+        }
+        Doing::ReadAndSearched { calls, .. } => {
+            (running(read_words(calls)), heard(summary.heard))
+        }
+        Doing::Called(call) => {
+            let text = call_words(&call).unwrap_or_else(|| IN_PROGRESS_WORDS.to_owned());
+            (running(text), heard(summary.heard))
+        }
+        Doing::NothingKnown => (running(IN_PROGRESS_WORDS.to_owned()), heard(None)),
+    };
+    Row {
+        says,
+        at_work: Some(at_work),
+    }
+}
+
+fn line_text(line: &Line) -> String {
+    line.as_str().to_owned()
+}
+
+fn whole_minutes(since: Timestamp, now: Timestamp) -> i64 {
+    now.duration_since(since).as_secs() / 60
+}
+
+/// " · 6 min", or nothing for less than a minute.
+fn for_minutes(since: Timestamp, now: Timestamp) -> String {
+    match whole_minutes(since, now) {
+        ..=0 => String::new(),
+        minutes => format!(" · {minutes} min"),
+    }
+}
+
+fn read_words(calls: u64) -> String {
+    match calls {
+        1 => "read a file".to_owned(),
+        calls => format!("read {calls} files"),
+    }
+}
+
+/// What a call was, `None` for one of which not even the tool is known.
+fn call_words(call: &ShownCall) -> Option<String> {
+    if call.is_edit() {
+        return Some("edited a file".to_owned());
+    }
+    let description = call.description.as_ref().map(line_text);
+    description.or_else(|| Some(format!("used {}", call.tool.as_ref()?)))
+}
+
+/// What a line of a task's timeline says.
+pub(super) fn timeline_words(event: &TimelineEvent) -> String {
+    let described = |description: &Option<Line>, otherwise: &str| {
+        description
+            .as_ref()
+            .map_or_else(|| otherwise.to_owned(), line_text)
+    };
+    match event {
+        TimelineEvent::Call(call) => call_words(call).unwrap_or_else(|| "a call".to_owned()),
+        TimelineEvent::Reads(ReadRun {
+            reads, searches, ..
+        }) => read_words(reads + searches),
+        TimelineEvent::LaunchedAgain { description, .. } => {
+            described(description, "launched again")
+        }
+        TimelineEvent::Resumed { .. } => "an agent went on".to_owned(),
+        TimelineEvent::HelperBegan { description, .. } => {
+            described(description, "a helper began")
+        }
+        TimelineEvent::BatchUnreadable => "a message could not be read".to_owned(),
+    }
+}
+
 /// A [`Plan`] with what each of its phases and tasks says, serialised as the page gets it.
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ToldPlan<'a> {
     #[serde(skip)]
     plan: &'a Plan,
+    #[serde(skip)]
+    activity: Arc<PlanSummary>,
+    /// Whether the session reports what its agents do at all.
+    #[serde(skip)]
+    reports: bool,
     slug: &'a str,
     stamp: String,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -231,6 +415,8 @@ struct ToldTask<'a> {
     #[serde(flatten)]
     task: &'a Task,
     says: Says,
+    #[serde(skip)]
+    at_work: Option<AtWork>,
 }
 
 impl Plan {
@@ -266,6 +452,9 @@ impl Plan {
         let phases: Vec<_> = self.phases.iter().map(|phase| facts.told(phase)).collect();
         ToldPlan {
             plan: self,
+            activity: Arc::clone(&session.activity),
+            // Only a session with a hook set has a state, which its end may take away again.
+            reports: session.condition.is_some() || session.activity.has_activity,
             slug: &self.slug,
             stamp: stamp(&self.stamp, &phases),
             changed: self.changed.as_deref(),
@@ -316,6 +505,29 @@ impl ToldPlan<'_> {
         self.plan
             .summary()
             .telling(self.stamp.clone(), current.map(|phase| phase.says.clone()))
+    }
+
+    pub(super) fn activity(&self) -> &PlanSummary {
+        &self.activity
+    }
+
+    pub(super) const fn reports(&self) -> bool {
+        self.reports
+    }
+
+    pub(super) fn has_phase(&self, id: &str) -> bool {
+        self.phases.iter().any(|phase| phase.fields.id == id)
+    }
+
+    /// The task with its sentence and what belongs to that, `None` for one that is not in the
+    /// plan.
+    pub(super) fn task(&self, id: &TaskId) -> Option<(&Task, &Says, Option<&AtWork>)> {
+        self.phases
+            .iter()
+            .filter(|phase| phase.fields.id == id.phase)
+            .flat_map(|phase| phase.tasks.iter().flatten())
+            .find(|told| told.task.id == id.task)
+            .map(|told| (told.task, &told.says, told.at_work.as_ref()))
     }
 }
 
@@ -419,14 +631,16 @@ impl<'a> Facts<'a, '_> {
             ),
             waits_for: self.waits_for(&phase.fields),
         };
+        let rows: Vec<_> = case.tasks.iter().map(|task| case.task_row(task)).collect();
+        let says = case.phase_says(&rows);
         let tasks = phase.tasks.as_ref().map(|tasks| {
-            let told = |task| ToldTask {
+            let told = |(task, row): (&'a Task, Row)| ToldTask {
                 task,
-                says: case.task_says(task),
+                says: row.says,
+                at_work: row.at_work,
             };
-            tasks.iter().map(told).collect()
+            tasks.iter().zip(rows).map(told).collect()
         });
-        let says = case.phase_says();
         let split_started_at = case.being_split_since().map(format_seconds);
         ToldPhase {
             fields: &phase.fields,
@@ -472,7 +686,7 @@ struct Case<'a, 'f> {
 }
 
 impl Case<'_, '_> {
-    fn phase_says(&self) -> Says {
+    fn phase_says(&self, rows: &[Row]) -> Says {
         if let Some(problem) = &self.phase.file.problem {
             return Mark::Warn.says(problem);
         }
@@ -491,8 +705,9 @@ impl Case<'_, '_> {
                 .or_else(|| self.has_unrecorded_steps())
                 .or_else(|| self.waits_for_decision())
                 .or_else(|| self.waits_for_user_task())
+                .or_else(|| waits_for_permission(rows))
                 .or_else(|| self.waits_for_ci())
-                .or_else(|| self.works())
+                .or_else(|| self.works(rows))
                 .or_else(|| self.waits_for_item())
                 .or_else(|| self.next_task())
                 .unwrap_or_else(|| {
@@ -503,16 +718,20 @@ impl Case<'_, '_> {
         }
     }
 
-    fn task_says(&self, task: &Task) -> Says {
+    fn task_row(&self, task: &Task) -> Row {
+        let says = |says| Row {
+            says,
+            at_work: None,
+        };
         if let Some(step) = self.unrecorded_step(task) {
-            return self
-                .mark_of_unrecorded(step.is_closed)
-                .says(match step.act {
-                    UserAct::Did => "done by you, not recorded",
-                    UserAct::Answered => "answered by you, not recorded",
-                });
+            let mark = self
+                .mark_of_unrecorded(step.is_closed);
+            return says(mark.says(match step.act {
+                UserAct::Did => "done by you, not recorded",
+                UserAct::Answered => "answered by you, not recorded",
+            }));
         }
-        match task.status() {
+        says(match task.status() {
             Some(COMPLETED) => Mark::Done.says("done"),
             _ if awaits_decision(task) => decision_awaited(),
             _ if self.phase.status() == Some(IN_PROGRESS) && self.is_ready_for_user(task) => {
@@ -520,13 +739,40 @@ impl Case<'_, '_> {
             }
             Some(IN_PROGRESS) if is_of_type(task, DELIVERY) => self
                 .checks_not_green()
-                .unwrap_or_else(|| Mark::Running.says("in progress")),
-            Some(IN_PROGRESS) => {
-                Mark::Running.says(format!("in progress{}", self.words_about_session()))
-            }
+                .unwrap_or_else(|| Mark::Running.says(IN_PROGRESS_WORDS)),
+            Some(IN_PROGRESS) => return self.in_progress_row(task),
             Some(PENDING) => self.task_waits_or_not_started(task),
             status => as_written(status),
+        })
+    }
+
+    /// The row of a task in progress that its agents work on.
+    fn in_progress_row(&self, task: &Task) -> Row {
+        match self.agents_at_work(task) {
+            Some(summary) => of_agents(summary, self.facts.now),
+            None => {
+                let session = self.words_about_session();
+                Row {
+                    says: Mark::Running.says(format!("{IN_PROGRESS_WORDS}{session}")),
+                    at_work: None,
+                }
+            }
         }
+    }
+
+    /// What is known of the agents of `task`, `None` while none has a tie to it or the session is
+    /// not at work.
+    fn agents_at_work(&self, task: &Task) -> Option<&TaskSummary> {
+        let session = self.facts.session;
+        if session.stop().is_some() {
+            return None;
+        }
+        let id = TaskId::new(&self.phase.fields.id, &task.id);
+        session
+            .activity
+            .tasks
+            .get(&id)
+            .filter(|summary| summary.agents.total() > 0)
     }
 
     fn done_with_tasks_left(&self) -> Option<Says> {
@@ -631,12 +877,28 @@ impl Case<'_, '_> {
             .flatten()
     }
 
-    fn works(&self) -> Option<Says> {
-        let mut in_progress = self.in_progress();
-        let first = name_of(in_progress.next()?);
-        let more = and_more(in_progress.count());
-        let session = self.words_about_session();
-        Some(Mark::Running.says(format!("working: {first}{more}{session}")))
+    fn works(&self, rows: &[Row]) -> Option<Says> {
+        let mut in_progress = self
+            .tasks
+            .iter()
+            .zip(rows)
+            .filter(|(task, _)| task.status() == Some(IN_PROGRESS));
+        let (first, row) = in_progress.next()?;
+        let first = name_of(first);
+        let others = in_progress.count();
+        let has_agents = self
+            .in_progress()
+            .any(|task| self.agents_at_work(task).is_some());
+        let text = match (has_agents, others) {
+            (true, 0) => format!("working: {first}{}", row.line()),
+            (true, others) => format!("working: {} tasks", others + 1),
+            (false, others) => {
+                let more = and_more(others);
+                let session = self.words_about_session();
+                format!("working: {first}{more}{session}")
+            }
+        };
+        Some(Mark::Running.says(text))
     }
 
     fn waits_for_item(&self) -> Option<Says> {
@@ -787,6 +1049,12 @@ fn awaits_decision(task: &Task) -> bool {
     is_of_type(task, VERIFICATION)
         && task.outcome.as_deref().is_some_and(|it| it != "passed")
         && task.decision.as_deref().is_none_or(|it| it == "pending")
+}
+
+fn waits_for_permission(rows: &[Row]) -> Option<Says> {
+    rows.iter()
+        .any(Row::waits_for_permission)
+        .then(|| waits_for_you(PERMISSION_WORDS))
 }
 
 fn decision_awaited() -> Says {

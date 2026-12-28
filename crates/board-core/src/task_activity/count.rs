@@ -2,12 +2,15 @@
 
 use std::collections::BTreeSet;
 
+use serde::Serialize;
+
 use super::agent::Agent;
 use super::call::{CallKind, Counts};
 use super::{Entry, Missing, Outcome, PlannedActivity, TaskId, Tie};
 
 /// Why there can be more agents than were counted.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub enum AtLeast {
     /// One of the agents launched an agent that is not known: the launch still runs, or its end
     /// was not seen.
@@ -23,7 +26,8 @@ pub enum AtLeast {
 }
 
 /// How many agents worked for a task.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct TaskAgents {
     pub task_agents: usize,
     pub helpers: usize,
@@ -39,7 +43,8 @@ impl TaskAgents {
 }
 
 /// How many agents worked for a phase.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct PhaseAgents {
     pub coordinating_agents: usize,
     /// The task agents and helpers of its tasks.
@@ -58,11 +63,13 @@ impl PhaseAgents {
 }
 
 /// How many calls agents made, by what the calls do.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct CallCounts {
     pub edits: u64,
     pub commands: u64,
     /// `None` while the session does not send an event of every call.
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub failed_commands: Option<u64>,
     pub reads_and_searches: u64,
     pub others: u64,

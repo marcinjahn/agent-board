@@ -3,6 +3,8 @@
 
 use std::collections::HashMap;
 
+use jiff::Timestamp;
+
 use super::{CallCounts, LatestDoing, PhaseAgents, PlannedActivity, TaskAgents, TaskId};
 
 /// Of one task.
@@ -13,16 +15,20 @@ pub struct TaskSummary {
     pub calls: CallCounts,
     /// See [`PlannedActivity::workspace`].
     pub workspace: Option<String>,
+    /// The latest event of any of its agents.
+    pub heard: Option<Timestamp>,
 }
 
 /// Of a plan.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct PlanSummary {
     pub tasks: HashMap<TaskId, TaskSummary>,
     /// By the id of the phase.
     pub phases: HashMap<String, PhaseAgents>,
     /// Whether the session sends an event of every call.
     pub reports_every_call: bool,
+    /// Whether anything of what the session's agents did is kept.
+    pub has_activity: bool,
 }
 
 impl PlannedActivity<'_> {
@@ -45,6 +51,7 @@ impl PlannedActivity<'_> {
                 .map(|phase| (phase.id.clone(), self.phase_agents(&phase.id)))
                 .collect(),
             reports_every_call: self.activity.reports_every_call,
+            has_activity: self.activity.reports_every_call || self.activity.kept() > 0,
         }
     }
 
@@ -54,6 +61,11 @@ impl PlannedActivity<'_> {
             agents: self.task_agents(task),
             calls: self.calls(task),
             workspace: self.workspace(task).map(str::to_owned),
+            heard: self
+                .tied_to(task)
+                .iter()
+                .filter_map(|agent| agent.latest())
+                .max(),
         }
     }
 }

@@ -14,7 +14,9 @@ use super::sentences::Says;
 use super::{PlanningFile, Problem};
 use crate::commit_address::CommitAddress;
 use crate::json::to_compact_text;
+use crate::task_activity::{ActivityPhase, ActivityPlan, ActivityTask};
 use crate::time;
+use crate::tool_call::absolute_path;
 
 /// The most characters kept of a title, a branch, a decision and the initiative's name.
 pub(super) const TEXT_CHARS: usize = 300;
@@ -99,6 +101,9 @@ pub(super) struct Task {
     started_at: Option<String>,
     completed_at: Option<String>,
     description: Option<String>,
+    /// The absolute path of its workspace, for the tie to agents: never sent.
+    #[serde(skip)]
+    pub workspace: Option<String>,
 }
 
 /// Why an initiative cannot be read as it is now, and since when.
@@ -209,6 +214,28 @@ impl Plan {
             problem,
             phases,
             dropped,
+        }
+    }
+
+    /// What the agents of a session are tied to. Tasks no longer part of the plan are in it, so
+    /// that their agents still count for their phase.
+    #[must_use]
+    pub fn activity_plan(&self) -> ActivityPlan {
+        let activity_phase = |phase: &PlannedPhase| {
+            let tasks = phase.tasks.iter().flatten().chain(&phase.dropped);
+            ActivityPhase {
+                id: phase.fields.id.clone(),
+                tasks: tasks
+                    .map(|task| ActivityTask {
+                        id: task.id.clone(),
+                        workspace: task.workspace.clone(),
+                    })
+                    .collect(),
+            }
+        };
+        ActivityPlan {
+            slug: self.slug.clone(),
+            phases: self.phases.iter().map(activity_phase).collect(),
         }
     }
 
@@ -471,6 +498,12 @@ fn task(entry: &mut Entry<'_>) -> Option<Task> {
     let started_at = entry.time("startedAt");
     let completed_at = entry.time("completedAt");
     let description = entry.text("description", TEXT_CHARS);
+    // Nothing shown is missing for one that cannot be used, so it is not counted as left out.
+    let workspace = entry
+        .fields
+        .get("workspace")
+        .and_then(Value::as_str)
+        .and_then(absolute_path);
     Some(Task {
         id,
         title,
@@ -483,6 +516,7 @@ fn task(entry: &mut Entry<'_>) -> Option<Task> {
         started_at,
         completed_at,
         description,
+        workspace,
     })
 }
 

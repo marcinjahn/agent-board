@@ -66,6 +66,7 @@ fn working() -> SessionFacts {
         condition: Some(Condition::Working(WorkingReason::Prompt)),
         open_items: Vec::new(),
         handed_back: Vec::new(),
+        activity: Arc::default(),
     }
 }
 
@@ -1291,6 +1292,228 @@ mod task {
                 ]
             );
         }
+    }
+}
+
+mod agents_at_work {
+    use super::*;
+    use crate::session_event::SessionEvent;
+    use crate::task_activity::{FilesAndCommands, TaskActivity};
+
+    const WORKSPACES: &str = "/w/.jj-workspaces/repo";
+
+    /// The event of `agent` at `time` of the day the plan is told on, at 12:00.
+    fn event(kind: &str, agent: &str, time: &str, mut more: Value) -> Value {
+        more["name"] = "work".into();
+        more["event"] = kind.into();
+        more["at"] = format!("2026-03-02T{time}.000Z").into();
+        more["agentId"] = agent.into();
+        more
+    }
+
+    fn begin(agent: &str, time: &str, call: &str, tool: &str, description: Option<&str>) -> Value {
+        let mut more = json!({"tool": tool, "callId": call});
+        if let Some(description) = description {
+            more["description"] = description.into();
+        }
+        event("PreToolUse", agent, time, more)
+    }
+
+    fn end(agent: &str, time: &str, call: &str, tool: &str) -> Value {
+        let more = json!({"tool": tool, "callId": call, "durationMs": 40});
+        event("PostToolUse", agent, time, more)
+    }
+
+    /// `agent` entering the workspace of the task with this id.
+    fn enters(agent: &str, task: u32, time: &str) -> [Value; 2] {
+        let directory = format!("{WORKSPACES}/made-up-phase-9-task-{task}");
+        entering(agent, &directory, time)
+    }
+
+    fn entering(agent: &str, directory: &str, time: &str) -> [Value; 2] {
+        let call = format!("enter-{agent}");
+        let mut began = begin(agent, time, &call, "Bash", None);
+        began["workspaces"] = json!([{"directory": directory, "how": "entered"}]);
+        let mut ended = end(agent, time, &call, "Bash");
+        ended["entered"] = true.into();
+        [began, ended]
+    }
+
+    /// A working session whose agents sent `events`.
+    fn after(phases: &Value, events: &[Value]) -> SessionFacts {
+        let mut activity = TaskActivity::default();
+        for event in events {
+            let event: SessionEvent = serde_json::from_value(event.clone()).unwrap();
+            activity.record(&event, FilesAndCommands::Keep);
+        }
+        let plan = plan_of(phases).activity_plan();
+        SessionFacts {
+            activity: Arc::new(activity.with_plan(&plan).summary()),
+            ..working()
+        }
+    }
+
+    fn documents() -> Value {
+        in_progress(&json!([{"id": 1, "title": "Documents", "status": "in_progress"}]))
+    }
+
+    /// What the only task and its phase say once its agent sent `events` after it entered.
+    fn told_after(events: Vec<Value>) -> (Value, Value) {
+        let events: Vec<_> = enters("a", 1, "11:40:00")
+            .into_iter()
+            .chain(events)
+            .collect();
+        let phases = documents();
+        let told = told(&phases, &after(&phases, &events), &nothing_known());
+        let phase = &told["phases"][0];
+        (phase["tasks"][0]["says"].clone(), phase["says"].clone())
+    }
+
+    #[track_caller]
+    fn assert_task_says(events: Vec<Value>, text: &str) {
+        let (task, phase) = told_after(events);
+        assert_eq!(task, says(text, "running"));
+        let expected = format!("working: Documents · {text}");
+        assert_eq!(phase, says(&expected, "running"));
+    }
+
+    #[test]
+    fn a_running_command_is_told_by_its_description_and_for_how_long() {
+        let tests = Some("Run the page's unit tests");
+        assert_task_says(
+            vec![begin("a", "11:53:30", "c", "Bash", tests)],
+            "Run the page's unit tests · 6 min",
+        );
+        assert_task_says(
+            vec![begin("a", "11:59:30", "c", "Bash", tests)],
+            "Run the page's unit tests",
+        );
+        assert_task_says(
+            vec![begin("a", "11:53:30", "c", "Bash", None)],
+            "a command · 6 min",
+        );
+        assert_task_says(
+            vec![begin("a", "11:53:30", "c", "Agent", None)],
+            "an agent · 6 min",
+        );
+    }
+
+    #[test]
+    fn without_a_running_command_the_last_call_is_told() {
+        let done = |call: &str, tool: &str, description| {
+            [
+                begin("a", "11:55:00", call, tool, description),
+                end("a", "11:55:01", call, tool),
+            ]
+        };
+        assert_task_says(done("e", "Edit", None).to_vec(), "edited a file");
+        let reads = ["r1", "r2", "r3", "r4"];
+        let reads = reads.iter().flat_map(|call| done(call, "Read", None));
+        assert_task_says(reads.collect(), "read 4 files");
+        assert_task_says(
+            done("s", "WebSearch", Some("Look up the format")).to_vec(),
+            "Look up the format",
+        );
+        assert_task_says(done("f", "WebFetch", None).to_vec(), "used WebFetch");
+    }
+
+    #[test]
+    fn ten_minutes_without_an_event_are_told_as_silence() {
+        assert_task_says(
+            vec![
+                begin("a", "11:45:30", "e", "Edit", None),
+                end("a", "11:45:30", "e", "Edit"),
+            ],
+            "nothing heard for 14 min",
+        );
+    }
+
+    #[test]
+    fn a_turn_that_ended_comes_before_a_command_that_still_runs() {
+        assert_task_says(
+            vec![
+                begin("a", "11:50:00", "c", "Bash", Some("Serve the page")),
+                event("SubagentStop", "a", "11:56:30", json!({})),
+            ],
+            "its agent has reported, not recorded yet · 3 min",
+        );
+    }
+
+    #[test]
+    fn a_permission_dialog_comes_first_and_makes_the_phase_wait() {
+        let (task, phase) = told_after(vec![
+            begin("a", "11:50:00", "c", "Bash", Some("Serve the page")),
+            event("SubagentStop", "a", "11:56:30", json!({})),
+            event("PermissionRequest", "a", "11:57:00", json!({"tool": "Bash"})),
+        ]);
+
+        let waits = says("waits for you: a permission in the terminal", "waiting");
+        assert_eq!(task, waits);
+        assert_eq!(phase, waits);
+    }
+
+    #[test]
+    fn several_tasks_are_counted_and_one_that_waits_is_told_first() {
+        let phases = in_progress(&json!([
+            {"id": 1, "title": "Documents", "status": "in_progress"},
+            {"id": 2, "title": "Search", "status": "in_progress"},
+            {"id": 3, "title": "Filters", "status": "in_progress"},
+        ]));
+        let mut events: Vec<Value> = enters("a", 1, "11:58:00").into();
+        events.extend(enters("b", 2, "11:58:00"));
+        events.push(begin("b", "11:53:30", "c", "Bash", Some("Build the index")));
+        let phase_and_tasks = |events: &[Value]| {
+            let told = told(&phases, &after(&phases, events), &nothing_known());
+            let phase = told["phases"][0].clone();
+            let tasks: Vec<_> = (0..3).map(|n| phase["tasks"][n]["says"].clone()).collect();
+            (phase["says"].clone(), tasks)
+        };
+
+        let (phase, tasks) = phase_and_tasks(&events);
+        assert_eq!(phase, says("working: 3 tasks", "running"));
+        assert_eq!(tasks[1], says("Build the index · 6 min", "running"));
+        assert_eq!(tasks[2], says("in progress", "running"));
+
+        events.push(event("PermissionRequest", "b", "11:59:00", json!({"tool": "Bash"})));
+        let (phase, _) = phase_and_tasks(&events);
+        assert_eq!(
+            phase,
+            says("waits for you: a permission in the terminal", "waiting")
+        );
+    }
+
+    #[test]
+    fn a_session_that_does_not_work_is_told_and_not_its_agents() {
+        let phases = documents();
+        let mut events: Vec<Value> = enters("a", 1, "11:58:00").into();
+        events.push(begin("a", "11:59:00", "c", "Bash", Some("Serve the page")));
+        let activity = after(&phases, &events).activity;
+        for session in [idle(), ended()] {
+            let with_activity = SessionFacts {
+                activity: Arc::clone(&activity),
+                ..session.clone()
+            };
+            assert_eq!(
+                told(&phases, &with_activity, &nothing_known())["phases"],
+                told(&phases, &session, &nothing_known())["phases"]
+            );
+        }
+    }
+
+    #[test]
+    fn a_recorded_workspace_ties_an_agent_and_is_in_no_answer() {
+        let directory = format!("{WORKSPACES}/quokka");
+        let phases = in_progress(&json!([
+            {"id": 1, "title": "Documents", "status": "in_progress", "workspace": directory},
+        ]));
+        let mut events: Vec<Value> = entering("a", &directory, "11:58:00").into();
+        events.push(begin("a", "11:53:30", "c", "Bash", Some("Build the index")));
+
+        let told = told(&phases, &after(&phases, &events), &nothing_known());
+
+        let task = &told["phases"][0]["tasks"][0];
+        assert_eq!(task["says"], says("Build the index · 6 min", "running"));
+        assert!(!told.to_string().contains("quokka"), "{told}");
     }
 }
 
