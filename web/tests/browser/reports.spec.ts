@@ -252,9 +252,9 @@ test("reports to read count with what waits, and a read one is a finished item w
     "aria-label",
     "1 to read",
   );
-  await expect(other.locator(".grouped-mark")).toHaveClass(/\bneeds\b/);
-  /* The list's line of what is below counts the rows marked so. */
-  await expect(other).toHaveAttribute("data-waiting", "");
+  await expect(other.locator(".grouped-mark")).toHaveClass(/\bidle\b/);
+  await expect(page.locator("#sessions-running").locator(other)).toHaveCount(1);
+  await expect(other).not.toHaveAttribute("data-waiting");
   if (project.name === "phone") {
     await expect(page.locator("#sessions-back .count")).toHaveCount(0);
     await page.goto(`/#${onlyReports}`);

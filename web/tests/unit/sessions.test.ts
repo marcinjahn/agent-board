@@ -67,8 +67,8 @@ test("the rows stand by group, each group in the order of its sessions", () => {
     Sessions.sessionRows().map((row) => [row.group, row.session.id]),
     [
       ["waiting", "deciding"],
-      ["waiting", "reading"],
       ["running", "idle"],
+      ["running", "reading"],
       ["running", "starting:new"],
       ["ended", "ended"],
     ],
@@ -155,5 +155,40 @@ test("a session with only reports to read shows their number and does not wait f
     { state, count, toRead },
     { state: "your_turn", count: 1, toRead: 1 },
   );
+  const row = Sessions.sessionRows().find((r) => r.session.id === "reading");
+  assert.strictEqual(row?.group, "running");
   assert.strictEqual(Sessions.otherSessionsWaiting(), 0);
+});
+
+test("the back arrow counts the sessions that wait for the user in the list, without the selected one", () => {
+  const doing = (state: string, reason = "") => ({
+    derivedState: { state, since: "2026-01-01T00:00:00Z", reason },
+  });
+  BoardStore.sessions.value = [
+    session("blocked", doing("blocked")),
+    session("failed", doing("your_turn", "error")),
+    session("working", doing("working")),
+    session("reading and deciding"),
+    session("reading"),
+    session("idle"),
+    session("selected"),
+  ];
+  BoardStore.itemsBy.value = {
+    working: [DECISION],
+    "reading and deciding": [REPORT, DECISION],
+    reading: [REPORT],
+    selected: [DECISION],
+  };
+  SelectionStore.sid.value = "selected";
+  const waiting = Sessions.sessionRows().filter((r) => r.group === "waiting");
+  assert.deepStrictEqual(ids(waiting.map((row) => row.session)), [
+    "blocked",
+    "failed",
+    "working",
+    "reading and deciding",
+    "selected",
+  ]);
+  assert.strictEqual(Sessions.otherSessionsWaiting(), 4);
+  SelectionStore.sid.value = null;
+  assert.strictEqual(Sessions.otherSessionsWaiting(), 5);
 });

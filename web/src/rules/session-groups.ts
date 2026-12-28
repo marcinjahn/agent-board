@@ -39,8 +39,8 @@ export const SESSION_GROUPS: readonly { name: SessionGroup; label: string }[] =
 
 const WAITING: readonly StateName[] = ["waiting", "blocked", "error"];
 
-/* The states that the words of a count leave to be said: the others mean that the session waits for
-   what the count counts, or are said by the group. */
+/* The states that the words of a count leave to be said. Of the others, waiting is what the count
+   says, ended is said by the group, and your turn and no state add nothing to what is counted. */
 const SAID_BESIDE_COUNT: readonly StateName[] = [
   "blocked",
   "error",
@@ -61,7 +61,9 @@ const DATED_BY_UPDATE: readonly StateName[] = [
 
 function groupOf(facts: RowFacts): SessionGroup {
   if (facts.state === "ended") return "ended";
-  return facts.unreadable || facts.count > 0 || WAITING.includes(facts.state)
+  return facts.unreadable ||
+    facts.count > facts.toRead ||
+    WAITING.includes(facts.state)
     ? "waiting"
     : "running";
 }

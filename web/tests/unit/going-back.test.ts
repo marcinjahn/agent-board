@@ -1,15 +1,9 @@
 import assert from "node:assert";
-import { afterEach, beforeAll, beforeEach, describe, test, vi } from "vitest";
+import { afterEach, beforeEach, describe, test, vi } from "vitest";
 
 import type { Arrangement } from "../../src/rules/page-layout.ts";
 import { BrowserHistory } from "./browser-history.ts";
 
-/* The first loading of the page's modules takes far longer than any case, so none has it in its own
-   time. */
-beforeAll(async () => {
-  await opened();
-  withoutStandIns();
-});
 beforeEach(() => vi.resetModules());
 afterEach(withoutStandIns);
 
@@ -204,6 +198,11 @@ async function opened({
     },
   };
 }
+
+/* The first loading of the page's modules takes far longer than any case, so none has it in its own
+   time. */
+await opened();
+withoutStandIns();
 
 describe("with one pane in sight", () => {
   test("a session entered from the list has one entry, and its places have none", async () => {

@@ -158,18 +158,17 @@ test.each<[string, Fields, Partial<StateFacts>, string]>([
     "4 need you, 2 to read · Claude is working",
   ],
   [
-    "a finished one",
-    derived("your_turn", { finishedAt: UPDATED }),
-    { count: 1, toRead: 1 },
-    "1 to read · Finished",
-  ],
-  [
     "one that waits for the answer",
     derived("your_turn"),
     { needsYou: 1, count: 1 },
     "1 needs you",
   ],
-  ["an idle one", {}, { count: 3, toRead: 3 }, "3 to read"],
+  [
+    "a working one with an open dialog alone",
+    derived("working"),
+    { needsYou: 0, count: 1, toRead: 0 },
+    "1 needs you · Claude is working",
+  ],
 ])(
   "%s with a count waits for the user and says first what for",
   (_, fields, facts, words) => {
@@ -177,6 +176,42 @@ test.each<[string, Fields, Partial<StateFacts>, string]>([
     assert.deepStrictEqual([row.group, row.words], ["waiting", words]);
   },
 );
+
+test.each<[string, Fields, number, SessionRow["mark"], string]>([
+  [
+    "a working one",
+    derived("working"),
+    1,
+    DOT,
+    "1 to read · Claude is working",
+  ],
+  [
+    "a finished one",
+    derived("your_turn", { finishedAt: UPDATED }),
+    1,
+    CHECK,
+    "1 to read · Finished",
+  ],
+  ["an idle one", {}, 3, RING, "3 to read"],
+])(
+  "%s with reports alone does not wait for the user and says how many there are",
+  (_, fields, toRead, mark, words) => {
+    const row = rowOf(fields, { count: toRead, toRead });
+    assert.deepStrictEqual(
+      [row.group, row.mark, row.words],
+      ["running", mark, words],
+    );
+  },
+);
+
+test.each<[string, Fields]>([
+  ["a blocked one", derived("blocked")],
+  ["one stopped on an error", derived("your_turn", {}, "error")],
+  ["one whose board cannot be read", { unreadable: "broken" }],
+])("%s waits for the user also with reports alone", (_, fields) => {
+  const { group, mark } = rowOf(fields, { count: 1, toRead: 1 });
+  assert.deepStrictEqual([group, mark], ["waiting", SQUARE]);
+});
 
 test("an ended session stays among the ended ones with what it still has for the user", () => {
   const row = rowOf({}, { ended: true, count: 2, toRead: 1 });

@@ -1925,11 +1925,11 @@ goes by the window, one of 700 px or less in width or 480 px or less in height.
 The rows lie in three groups, each headed by its name and number. A group with no session is left
 out.
 
-| Group           | Which sessions                                                                                                    | Mark                                                                                              |
-| --------------- | ----------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------- |
-| Waiting for you | With something in its count, blocked in the terminal, stopped on an error, waiting, or with a board not readable. | Amber square                                                                                      |
-| Running         | Every other session that has not ended, starting ones among them.                                                 | Green check mark when finished, grey ring in "Your turn" and without a state, else an accent dot. |
-| Ended           | The session has ended.                                                                                            | Faint ring                                                                                        |
+| Group           | Which sessions                                                                                                                                                                   | Mark                                                                                              |
+| --------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------- |
+| Waiting for you | With an open decision, action or question, blocked in the terminal, stopped on an error, waiting, or with a board not readable. Reports to read alone do not put a session here. | Amber square                                                                                      |
+| Running         | Every other session that has not ended, starting ones among them.                                                                                                                | Green check mark when finished, grey ring in "Your turn" and without a state, else an accent dot. |
+| Ended           | The session has ended.                                                                                                                                                           | Faint ring                                                                                        |
 
 A row has its mark, the title in at most two lines (whole as a tooltip), a second line and, when
 there is any, the [count](#the-count-of-a-session). The second line says the trouble if there is one.
@@ -1940,8 +1940,7 @@ there is none. Where it is known, the time follows, such as "Your turn · 5 min 
 "Ended" is folded until you press its label; an ended session on screen keeps its row. The keys for
 the previous and the next session follow the order of the list.
 
-The back arrow of a phone's session bar counts only the other sessions in the state "Waiting for
-you", so its number can be lower than that of the group.
+The back arrow of a phone's session bar counts the other sessions of the group "Waiting for you".
 
 #### The settings
 

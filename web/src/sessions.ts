@@ -226,9 +226,10 @@ export function hasBesideTerminal(): boolean {
   return overview && (control || rail) && controlLive();
 }
 
+/* How many sessions the list has in "Waiting for you", without the selected one. */
 export function otherSessionsWaiting(): number {
-  return tabbedSessions().filter(
-    (s) =>
-      s.id !== SelectionStore.sid.value && sessionShown(s).state === "waiting",
+  return sessionRows().filter(
+    ({ group, session }) =>
+      group === "waiting" && session.id !== SelectionStore.sid.value,
   ).length;
 }

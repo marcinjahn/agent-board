@@ -757,8 +757,10 @@ else.
     `readable_from` in `images.rs` decides both what the route takes and `images` in the board payload.
 - `session-groups.ts` holds the rule of how a session stands in the sessions list (`sessionRow()`):
   its group (Waiting for you, Running or Ended), its mark, the words of its second line and the time
-  that ends it. `sessionRows()` of `sessions.ts` puts the rows group by group, the order the list
-  draws and the keys for the previous and next session follow.
+  that ends it. Reports alone do not put a session into "Waiting for you". `sessionRows()` of
+  `sessions.ts` puts the rows group by group, the order the list draws and the keys for the previous
+  and next session follow, and `otherSessionsWaiting()` counts its rows of the group "Waiting for
+  you", without the selected session, for the phone's back arrow.
 - `session-state.ts` holds the one rule for the state of a session and for
   what the header and the phone's bar show of it, which `session-groups.ts` draws on for its row:
   the first state that applies, its texts,
