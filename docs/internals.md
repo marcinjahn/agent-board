@@ -2,6 +2,216 @@
 
 How the parts of the board work inside, for whoever changes the code.
 
+The page is described in [internals/page.md](internals/page.md), the checks, the lints and the tests
+in [internals/tests.md](internals/tests.md). Everything else is here.
+
+## In general
+
+A session started with `agent-board launch` is told how to use the board by the start note; a
+plain `claude` gets nothing. No test runs real `claude`.
+
+The board was called `session-board` before. Which old variable, directory, file or unit stands for
+a new one is decided in `board_core::forwarding` alone: no other code may look for an old directory
+by itself, and `install`'s carry over takes the old name from there.
+
+## The start note
+
+A launched session gets the start note from the `start-note` entry of the hook set (`hook_set.rs`).
+Claude Code waits for it, with a timeout, as for the `event` entries of a session's start and end,
+and unlike theirs its standard output is kept. The note's text is the `NOTE` constant of
+`commands/start_note.rs`, and nowhere else. The hook also appends to the file Claude Code names in
+`CLAUDE_ENV_FILE` (`bash_environment.rs`): the checkout's `bin` at the end of `PATH`, and the
+board's variables that reach only the hook's own command line in a cage. Other hooks write that file
+too, so it is only ever appended to. A headless run (`claude -p`) gets no note, told by the
+undocumented `CLAUDE_CODE_ENTRYPOINT=sdk-cli`: if a later Claude Code drops or renames it, a
+headless run that is a launcher's own program gets the note until `start_note.rs` is updated;
+nothing breaks.
+
+## The current session
+
+The commands on the board of a session (`item`, `show`, `done`, `finished`, `initiative` and every
+verb of `deployment`) act on the session they run in, read from `CLAUDE_CODE_SESSION_ID`, or on the
+one `--session <SID>` names (`commands/current_session.rs`). There is no lookup at the server and no
+walk of processes.
+
+## Session events
+
+A launched session reports what it is doing through the hook set, hooks the launcher gives it in the
+program's one `--settings`. There is one hook set and no setting for it: a launch that cannot give it
+fails before the session host starts anything (`LaunchFailure` in `commands/session_host.rs`), with
+a sentence that names the reason and what to change.
+
+`event`, and the lifeline every launched session's own writes start, act only for the launcher's own
+program. The session host's trampoline gives that program its process id as
+`CLAUDE_AGENT_BOARD_PROGRAM_PID` (`board_session_host::pty`), and `liveness::own_session_pid`
+compares it with the session's process id on the host, which leaves out nested runs. The `CLAUDE_`
+prefix is what lets agent-cage pass it into a cage, so do not rename it to another prefix.
+
+- `board-core`: `session_event.rs` is the event as posted, which only ever gains fields, with the
+  limits of its texts (`Line`, `Passage`); `dialog.rs` the questions and answers of a question
+  dialog; `derived_state.rs` the rules that turn a session's events into the derived state, "now",
+  the excerpt and the open dialogs; `mirrored_item.rs` the item that stands for a dialog and how it
+  ends; `pull_request.rs` the address of a pull request, `automatic_pr.rs` the `pr` items the
+  server makes from events, `delivery_mark.rs` the mark a submitted prompt is searched for, and
+  `typed_delivery.rs` the rules of typing the user's input into the session as a message, all without
+  I/O.
+- `board-cli`: `hook_set.rs` (the entries, all added in `HookSet::new`; its `PostToolBatch` entry is
+  there because no other event reports a plan refused with feedback or a subagent's denied prompt),
+  `claude_settings.rs` (merging with the user's `--settings`), `env_file.rs` (the board's
+  environment file), `pr_commands.rs` (the setting `AGENT_BOARD_PR_COMMANDS`),
+  `commands/session_host/program.rs` (what `launch` gives the program), `hook_event.rs` (reducing a
+  hook's input; a refusal in a batch is known by the start of Claude Code's own text, and one worded
+  otherwise ends its item as `Closed`), `pull_request_call.rs` (the pull request taken from a `Bash`
+  call) and `commands/event.rs` (the `event` hook, which prints nothing, never starts the server and
+  always exits successfully; it sends the registration report of `registration.rs` before a
+  session's start and ends the lifeline at its end; the `start-note` entry is described in "The
+  start note").
+- `board-session-host`: `ProgramSetup` in `host.rs` carries the arguments to the program, and
+  whether the session takes `Deliver` messages.
+- `board-session-host`, shells: a session is of the kind `claude` or `shell` (`SessionKind`; a
+  session host that says none is a `claude`). Nothing that only a Claude session is takes a shell for
+  one: `board-server/src/session_hosts.rs` links no session to the nearest program when that is a
+  shell, and never goes on to an outer one. The hidden `launch-shell` starts a shell's session host
+  without a launching terminal, at 100x30; nothing starts one yet. The session host answers a primary
+  device attributes query (DA1) of a shell itself while no viewer is the one to answer. A snapshot of
+  a shell carries up to 2,000 rows above the screen, in at most 500,000 bytes unless the screen alone
+  takes more (`snapshot.rs`). `host/shell.rs` looks every minute whether the shell is in use (a
+  viewer, a foreground job or any other process of its terminal session; what cannot be told counts
+  as in use) and ends one unused for 12 hours with SIGHUP, then SIGKILL after 10 seconds. It keeps
+  `<name>.record` (`shell_record.rs`): who attached and left and how the shell ended, never anything
+  typed, shown or titled. Tests start a shell with `launch_stand_in` of
+  `crates/board-cli/tests/it/launch_shell.rs`, which runs `launch-shell` on a stand-in program with no
+  terminal.
+- `board-server`: `handlers/events.rs` takes an event, `activity.rs` keeps each session's
+  activity in memory, `handlers/board.rs` puts `mirroredItems` and `excerpt` into the payload (not
+  into the session route, so not into `agent-board show`), `github.rs` runs `gh`, and
+  `pull_request_refresh.rs` is the background task that keeps `prState` and `checks` of open `pr`
+  items current.
+- `board-server`, typed delivery: `typed_delivery.rs` types what is due into the sessions, one run per
+  session, whatever the session is doing. `prompt_turns.rs` lets either one delivery or the pages
+  that hold the prompt write to a session, so everything new that types a message takes a turn there
+  before it connects.
+
+`finishedAt` and `finishedNote` on a session are what `agent-board finished` says, kept until an
+event moves the start of the main turn (`derived_state::begins_turn`); a session write cannot set
+them. `finished` means that the session's own part is done: items for the user can still be open.
+
+The facts of dialogs and ended turns are read in one place on each side: `SessionActivity::shown_at`
+in the server, `MirroredItems` and `SessionState.shown` on the page.
+
+Only reduced events leave the session: the module doc of `hook_event.rs` lists all that is taken of a
+hook's input. Of each tool call that includes the jj workspaces it names, the path of a file it edits
+or writes, and a command's text as one line of at most 500 characters; it includes no content of a
+file, no text of a plan, and of a command's output only the address of a pull request and the mark
+that a jj workspace was entered. The session's timeline file in the private directory holds each
+call's tool, description, times and marks, a line for each agent with the jj workspaces it used and
+the agent that launched it, and with them the paths and the command text, which are shown on a
+task's sheet; neither the paths nor the command text is in a log or a notification. With
+`AGENT_BOARD_TASK_ACTIVITY=off` the hook sends the same, the server drops the paths and the command
+text on arrival, and no timeline file is kept. Beyond the timeline file, only the address of a pull
+request is stored in a board file and no text is logged; the server holds the rest in memory at most.
+
+A task's and a phase's changes are not events: when a page asks, the server reads them from the
+task's workspace or the phase's repository with read-only `git` and never `jj`, keeps and logs none
+of it beyond a copy of the workspace's index in the private directory that it removes after the
+read, and never shows the content of a file on the deny list; with `AGENT_BOARD_TASK_ACTIVITY=off`
+it reads none.
+
+Lock order: the lock of the activities (`activity.rs`) is never held across an await and never takes
+the board-write lock, so it may be taken while the board-write lock is held, never the other way
+round.
+
+Task activity: its rules stand in board-core's `task_activity.rs` and `task_activity/`, and
+board-server holds it in `task_activities.rs`, under a lock of its own that is never held across an
+await and never takes the board-write lock. An event that tells only of task activity
+(`tells_only_of_task_activity`) does not reach a session's derived state or the event log. The routes
+`GET /api/sessions/<sid>/initiative/phases/<n>/tasks/<id>/timeline` and `.../phases/<n>/agents`
+answer with a task's timeline and a phase's agents. The plan's sentences read its summary: what each
+task's agents do, and when the agents of each phase were at work, from which a phase's row says that
+nothing has worked on it.
+
+Task and phase changes: the plan's fields they are found with are read in board-core's `initiative`,
+their rules are in board-core's `task_changes.rs` and `task_changes/`, board-server's
+`repository_reads/` reads the repository and `task_changes/` makes the answers. The routes are
+`GET /api/sessions/<sid>/initiative/phases/<n>/tasks/<id>/changes` and `.../phases/<n>/changes`,
+each with a `/file` below it, in `handlers/task_changes.rs`; `docs/initiative-plan.md` describes the
+answers.
+
+The pull request refresh holds the board-write lock to list the pull requests and to write each
+answer, never while `gh` runs or across a spawn, so it looks each item up again before writing.
+
+A session a test launches is given the whole hook set, as every session is. The `claude` and
+`claude-cage` that `Sandbox::stand_in` writes (`crates/board-cli/tests/it/pty/mod.rs`) take the
+launcher's own arguments before the test's script sees the rest, and end with 97 when they were given
+none. A test of what the launcher gives uses `stand_in_as_given`, and `LaunchedArguments` to take
+them apart.
+
+## Typed delivery
+
+The rules are in `board-core/src/typed_delivery.rs`. Keep them:
+
+- Typing is the only way an input reaches a session, and only the server does it: at once when a
+  request makes an input due, and in the sweep for what becomes due without one.
+- A send is recorded before its first byte is written and is never retried, except when the user
+  asks to send again.
+- A write to an item confirms its input only when the item no longer holds that input. While it does,
+  only the message's mark or the user settles it.
+- An item set `open` again after its input was sent or confirmed holds no input, so a new tick or
+  answer is a new input with its own message.
+- A deploy request is typed as a hand-back is, but its mark leaves the row open: the request is held
+  until the row's state moves on. Its message holds only the parsed address of the pull request and
+  the row's id, never other text of the row or the request.
+- A dialog or an ended turn neither starts a delivery nor holds one up, except that a pause or resume
+  message waits while a question is open, and a submitted prompt with marks changes the derived state
+  as any other prompt does.
+- Nothing about the session or its terminal is checked before typing, except for that wait of a pause
+  or resume message. Only the board's own writes are
+  ordered (`prompt_turns.rs`): an answer given while the page puts an image into the prompt is typed
+  after that image's message. For that, `terminal/release.rs` lets a page's release count only once
+  the session host has answered `ConfirmHandled` with `Handled`.
+- Input the relay accepted is still typed after its page went, and the page's hold on the prompt
+  lasts until then. So is input the page had already sent when a write to it failed, within
+  `UNREAD_LIMIT` (1 s) and the outbox limits. The relay (`terminal/relay.rs`) writes what waits,
+  closes only its writing half and reads on until the session host closes the connection. Never
+  close both halves at once: a session host that cannot write to a viewer removes it and drops the
+  input it has not handled yet.
+- That wait ends at `FINISH_LIMIT` at the latest, and after `STALL_LIMIT` (10 s) without progress. A
+  stop of the server or a revocation cuts it to `HOST_CLOSE_TIMEOUT` (1 s), so every wait there has
+  to watch `closing`. Progress shows in the writes and in the replies to progress marks, a
+  `ConfirmHandled` after every `MARK_INTERVAL` inputs and messages; `release.rs` tells their replies
+  from those to a release. A session host that does not confirm shows none after the last write.
+- The time a session host takes follows the number of inputs more than their size, so the relay
+  stops reading a page above `OUTBOX_LIMIT_COUNT` (512) waiting inputs and messages as well as above
+  `OUTBOX_LIMIT_BYTES` (1 MiB).
+- `finishing.rs` knows which page connections are finishing. A newer connection to the same session
+  host writes nothing until the older ones are done, for `FINISH_LIMIT` at most, and takes its turn
+  at the prompt only after that wait, because the older one may need it. That wait is no stall;
+  waiting for the prompt behind a delivery is one. Input a returning page sends before the old one
+  is noticed as gone (`PAGE_SILENCE_LIMIT`, 6 s) can be typed first.
+- A page that falls behind has its session joined again. The old connection is left in the same way,
+  and what was not written to it goes to the new one after it. Where the old one does not finish,
+  what waits is dropped, since nothing may overtake what the session host may still handle. Input
+  during the first join, or after a lost connection, is dropped as well.
+- What is given up is logged with counts only, never with typed text. A stop of the server logs
+  nothing.
+- One arbiter per session decides about the size of its terminal for all its pages
+  (`terminal/size_arbiter.rs`, the rule alone, with no clock or connection of its own). A page says
+  what it wants with `wantSize`; every page is told who has the size, what it is and what its own
+  latest request came to with `sizeFact`. `terminal/sizes.rs` is the register of the arbiters: the
+  relays of one session's pages share one, which goes with the last of them. What the arbiter says
+  is done under its lock, so no page is told an older fact after a newer one.
+- The arbiter sends each session host connection one size request at a time, followed by a
+  `ConfirmHandled`. The replies do not say what they answer, so `Confirmations` in `release.rs`
+  counts those of size requests, prompt releases and progress marks together, in the order they
+  were sent. Never send a `ConfirmHandled` past it.
+- A session host is believed to confirm when it is a shell's, or once a confirmation was read on
+  that connection; the first size request goes behind a probe for that. A request to such a host is
+  waited for without a time limit. With any other the arbiter goes by the frames that come back, for
+  `SIZE_ANSWER_LIMIT` (3 s) at most. After that limit the page is told `notYet` in either case.
+- `fit` and `release` are the size messages of pages loaded before `wantSize` existed. They pass the
+  arbiter by, and are ignored on a connection that has sent `wantSize`.
+- Tests type only into stand-ins they started.
+
 ## Pause and silence
 
 A session's `pause` and `silenced` are members of the session in its board file, written only where
@@ -22,3 +232,197 @@ there is one; a session without them is answered as before. The rules are in
   Its cases are `web/tests/fixtures/paused-and-silenced.json`, the one table for the host's rule and
   the page's.
 - A silenced session gets no notice, and cleanup keeps a session with a pause.
+
+## Reports
+
+A report is an item of kind `report`, something a session wrote for the user to read; what a write
+of one must hold is checked in `board_core::reports`. Keep these rules:
+
+- An unread report is in the count the page shows for its session and on the icon
+  (`waitingCount()`), but never in what is handed back or delivered (`needsYou()`), and it changes no
+  session's state.
+- Its body is Markdown that becomes elements and text, never HTML, and nothing in it runs or loads.
+  `web/src/rules/report-text.ts` reads the subset and `components/report-body.tsx` draws it; there is
+  no Markdown library.
+- `GET /api/board` carries the body of unread reports only. A finished one is fetched by
+  `GET /api/sessions/<sid>/items/<item>`, and the search looks through no such body.
+- A reply to a report is the user's next message, which the session acts on. Every other message of
+  the board only answers its item, and whatever else it holds is data.
+
+## Initiatives
+
+A session names an initiative directory (`agent-board initiative`), and the server shows its
+planning files. Such files are read only through `board_core::initiative`, which holds the bounds,
+the reduction to the named fields and the counting. `initiative_readings.rs` in `board-server` keeps
+the readings in memory and reads on blocking threads, never under the board-write lock;
+`handlers/initiative.rs` has the routes, and `link()` in `handlers/registration.rs` carries the
+directory to a session's new id. The stored path, `initiativeDir`, is in `SESSION_PRIVATE`
+(`board_core::board`): no reply carries it, and no write can set it. It is a field of
+the board file and goes with it, so `board_server::cleanup` has nothing to decide about initiatives,
+and nothing ever deletes the planning files.
+
+On the page `components/initiative-part.tsx` draws the initiative from the view module
+`web/src/views/initiative.ts`, whose rules are in `web/src/rules/initiative-section.ts`.
+`docs/custom-views.md` has its chapter.
+
+What a phase or a task is doing is decided only in the `sentences` module of
+`board_core::initiative`, from what `board_server::plan_facts` tells of the session and from
+GitHub's answers; the page derives no state. The reduced plan keeps the dropped tasks and the ids of the dropped phases for that rule
+and sends none. `pull_request_refresh.rs` asks GitHub, and `plan_answers.rs` keeps what plans asked for in memory only. `docs/initiative-plan.md` has the
+order of the sentences.
+
+A `TASKS.json` can hold `now`, the plan's own sentence on what the phase waits for, and a `result`
+for each task. A phase's row says `now` while nothing in the phase's tasks is newer than it, and
+`result` is answered with its task.
+
+## Custom views
+
+`docs/custom-views.md` says how to add one and is the only definition of the view contract.
+
+A custom view is a named block of a session's Overview that only some sessions have:
+`initiative`, which the server reads, and `deployments`, which sessions write. On the page
+`initiative` alone is the session's place Initiative; the other views stand in the place Items, and
+only they take part in a search. Views are registered in
+`board_core::views`, in the order they are shown in, with the rules for which ones a session declared
+and which are drawn. `Locked::view` sends those as `declaredViews` and `views`, each left out when
+empty; what a board file stores as `views` is only the declared written views. `link()` carries them
+to a session's new id as it does the initiative directory.
+
+The rows of a written view are items: a row of `deployments` is an item of kind `deploy`. Only a
+deploy request and the routes in `handlers/deployments.rs` (over `board_core::deployments`) write
+them; the route for items refuses them. All share the step after a write, `board_core::item_write`.
+
+On the page `components/custom-view.tsx` draws a view of the place Items as a group
+(`ViewGroup` of `components/view-frame.tsx`). Neither knows a view by name. The rows of a read view
+are no items: they have no `item`, number or `data-item`, and only the initiative's have
+`data-step`, so code that walks the lists' rows must not take each for an item. The page's own
+groups of items (`components/items-frame.tsx`) are no registered view. The fold of "Finished" is
+kept in memory only; "Completed" is a fold of the view `initiative`, stored like its others.
+
+## The live board
+
+The repository's default checkout is the board running on the user's machine:
+`agent-board.service` serves it on port 7433, and its state is in
+`~/.claude/agent-board`. Never work in that checkout. Never run `install`, `scripts/build --into`
+that checkout, or the README's "Updating" steps; only the user does. Never use port 7433, the real
+state directory or the real unit.
+Never use the real `$XDG_RUNTIME_DIR/agent-board` directory either: the control sockets of the
+user's own sessions live there.
+
+To run a server yourself, give it its own `AGENT_BOARD_STATE`, `AGENT_BOARD_PORT`,
+`AGENT_BOARD_PRIVATE_DIR` and `AGENT_BOARD_RUNTIME_DIR`, and stop only the processes you started.
+The server opens its owner's channel in the runtime directory, which must exist. A server with its
+own `AGENT_BOARD_STATE` and no `AGENT_BOARD_PRIVATE_DIR` has no private directory at all, so its
+push notifications stay off, no device pairs with it, and it never reads the subscriptions or the
+paired devices of the user's board.
+
+## Changes under running sessions
+
+Whether a change to the installed board has to wait until every controllable session has ended is
+asked with `board_cli::running_sessions::require_none`. `scripts/build` asks the same of the newly
+built binary's `list`, so its empty-listing line and the way on it prints follow that module.
+
+## Cleaning up
+
+What goes when a session is gone is decided in `board_server::cleanup` only, for the `cleanup`
+command, `POST /api/cleanup` and the server's start. `POST /api/cleanup` is answered on the owner's
+channel only. Whether a request comes over the owner's channel, and whether it comes from this
+machine, is answered by `Caller` (`crates/board-server/src/caller.rs`) only, and a header only ever
+refuses. That holds for the forwarded addresses too: `handlers/push.rs` reads them only to refuse a
+subscription of this machine. A new file or directory in the state directory
+gets a decision there: a new directory has its constant in `board_core::state_directory` and a row
+(`OWNED`, `UNOWNED`) or a decision to keep it, and the README's "What the board writes" says so.
+
+A new route needs its row in the table of kinds of caller (`Route::row` in
+`crates/board-server/src/caller_kinds.rs`), which says whom it is for and whether that is enforced.
+The CLI reaches the owner's channel through `ureq`'s `unversioned` interface
+(`crates/board-cli/src/client/owners_channel.rs`), so look at that file when you upgrade `ureq`.
+
+## Push notifications
+
+The server's push notifications are in `crates/board-server/src/push/`: what is due (`decision.rs`),
+the engine that sends it (`engine.rs`), what a notification says (`notification.rs`), the request and
+its sending (`message.rs`, `sender.rs`), and the key and the subscriptions in the private directory
+(`key.rs`, `subscriptions.rs`, `kept.rs`). The switch for reports of each subscription is in a file
+of its own (`report_switches.rs`), so that the list of subscriptions keeps a format that every
+version of the board reads. Only `push/tls.rs` names the TLS provider. The signal of
+the user's presence is in `board_desktop::presence`. The `push` command goes over the owner's
+channel, and what it asks is still answered on the port.
+
+`GET /api/board?visibleTo=<subscription id>` is how a visible page says that its device has in sight
+what the reply shows. `handlers/board.rs` works out the notices of the reply and hands them to
+`Engine::mark_shown`, so they are not sent to that device. It does so after the board lock is
+released: the engine takes the board lock while it holds `decisions`, so `decisions` is never waited
+for while the board lock is held.
+
+A notification about items says which one a tap opens at: `item` in the message, and `navigate`,
+`<origin>/#<sid>/item/<id>` (`notification.rs`; an id too long for the message is left out). Without
+an item the address is `#<sid>`, and `#<sid>/control` for a blocked session. The service worker
+hands a board window that is already open `sid`, `view` and `item`, and otherwise opens `navigate`.
+The page takes the item out of its address once read, and lands on it once
+(`web/src/rules/tapped-notice.ts`).
+
+A test never sends a push and never contacts Apple's or Google's push hosts, not even for a plain
+request. Tests of the server use `board_server::test_support::PushStandIn` in place of the push
+services and the presence signal. The binary has the real sender, so a test that starts it never
+makes it send while it holds a subscription.
+
+## Usage
+
+The usage of the user's Claude subscriptions is read from `cswap list --json`, only while
+`AGENT_BOARD_USAGE` is on (`board_core::config::UsageSettings`). The server's part is in
+`crates/board-server/src/usage/`: the timer and the reading kept in memory (`collector.rs`), one run
+of the program (`run.rs`), the parser of its output (`reading.rs`), which accounts' use lately rose
+(`activity.rs`), the name an account is shown by (`label.rs`) and the body of `GET /api/usage`
+(`answer.rs`). The `usage` command (`crates/board-cli/src/commands/usage.rs`) only asks the server.
+
+- Only the timer starts a run, never a page load, a request or a command.
+- The board never ends a run, on shutdown or when it stops waiting: a run may be refreshing a login,
+  and one cut short can lose it. Only the unit's own time limit ends it.
+- A run is a transient user unit with the fixed name `agent-board-usage`, outside the board's unit,
+  so that it outlives a restart and no two boards of a user have one at once. Keep the name.
+- `reading.rs` is the only place that sees the program's output. Only the label, the slot number,
+  the status, the figures, their times and ages, and the number of rows left out leave it; the slot
+  number tells accounts apart in memory and is no field of an answer; e-mail and organisation name
+  are read to check the alias and then dropped. Rows are never formatted or logged, and no log line
+  or failure reason holds a path or anything a program printed.
+- Which account is active is worked out in `activity.rs` from the readings the timer already takes,
+  and kept in memory only. The command only shows it, as any other reader of the answer must, and no
+  reading is added or made faster for it.
+- Tests never reach the real `cswap`, `systemd-run` or `systemctl`. `Harness` keeps usage off and
+  gives the server a `systemd-run` and a `systemctl` that do not exist; a test that switches it on
+  passes stand-ins for all three through `Harness::with_usage_runs`, as
+  `crates/board-server/tests/it/usage.rs` does. `Board` puts a `systemd-run` and a `systemctl` that
+  only fail (`tests/it/common/failing_programs.rs`) on its `PATH`; a test that replaces them or that
+  `PATH` also names a stand-in as `AGENT_BOARD_USAGE_COMMAND`.
+
+## CPU and memory of the machine
+
+The CPU and memory of the machine and of each running session are read from the system's files, only
+while somebody asks `GET /api/machine`. The code is in `crates/board-server/src/machine/`: the timer
+and what it keeps in memory (`sampler.rs`), the machine's own figures (`reading.rs`), the processes
+(`processes.rs`) and which session each belongs to (`members.rs`), which session host a session has
+(`identities.rs`), a session's CPU (`session_cpu.rs`) and memory (`session_memory.rs`), the
+container of a cage (`container_record.rs`, `control_group.rs`), and the body of the answer
+(`answer.rs`).
+
+- The feature starts no program, also not `podman` to learn of a container.
+- Only the list of the live sessions is taken under the board lock, and none of the system's files
+  is read there. Session hosts are asked beside the sampling loop, never inside a sample.
+- After a pause every value is measured anew: no sample is compared with one from before the pause.
+- A session's CPU is counted for each process, never as the growth of the sum over its processes. A
+  parent takes over the time of a child it waits for, and the time of a child nobody waits for is
+  gone, so the plain sum falls when a process ends, and time already counted would count again.
+  What a session launched inside another had used by the last sample is taken off the outer one the
+  same way when it ends. The rule and the cases it must hold are in `session_cpu.rs`.
+- The record of a cage's container is `agent-cage/container-<pid>.json`, with the pid of the
+  session's program, in the server's own `XDG_RUNTIME_DIR` (given in
+  `crates/board-cli/src/serve.rs`), never in `AGENT_BOARD_RUNTIME_DIR`. It is believed only after
+  the checks in `container_record.rs`: owner, mode and kind of the opened directory and file, the
+  pid and start time of the program, and a control group that no link leads to, that belongs to the
+  user and that is named after the container. A refused record counts as none.
+- No process name, command line, path, pid or container id reaches an answer, an error or a log
+  line. A log line names a session by its session id alone.
+- Tests give every place the server reads through `MachineSettings` (`stat_file`, `meminfo_file`,
+  `proc_directory`, `control_groups`, `runtime_directory`) and never read the real runtime
+  directory. `Harness` gives a server files that do not exist unless a test sets them.

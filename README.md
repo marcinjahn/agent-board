@@ -8,7 +8,8 @@ This repository holds the server and the tools that build and install it.
 
 ## Repository layout
 
-- `CLAUDE.md`: notes for agents changing the board's code.
+- `CLAUDE.md`: one short page for whoever changes the code: what the project is for, how to build and
+  check it, and the rules not to break, each with the place that has the detail.
 - `web/`: the page and its npm package. Its build, `web/dist`, is what the server serves; the
   binary carries it. The terminal emulator of the Control view is xterm.js (MIT), the package
   `@xterm/xterm` at an exact version.
@@ -108,7 +109,10 @@ This repository holds the server and the tools that build and install it.
     page's packages.
   - `web/tests/`: the page's tests, see [Running the tests](#running-the-tests).
 - `docs/custom-views.md`: how a custom view is made and the only definition of the view contract.
-- `docs/internals.md`: how parts of the board work inside, for whoever changes the code.
+- `docs/initiative-plan.md`: the plan of an initiative and what the server answers of it.
+- `docs/internals.md`: how the parts of the board work inside, for whoever changes the code, with
+  `docs/internals/page.md` on the page and `docs/internals/tests.md` on the checks, the lints and the
+  tests.
 - `bin/agent-board`: a shim that runs `.bin/agent-board`, the CLI that sessions and their hooks
   call.
 - `crates/`: the Cargo workspace that builds the `agent-board` binary: `board-core` (the board's
