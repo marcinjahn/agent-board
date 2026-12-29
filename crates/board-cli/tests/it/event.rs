@@ -14,7 +14,7 @@ use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
@@ -63,12 +63,20 @@ printf '%s' "$(($(date +%s%N) - start))" > "$dir/nanos"
 exit $status
 "#;
 /// A launched `claude` that outlives the command it runs, so that a lifeline can follow it: it
-/// ends when `keep` is removed.
+/// ends when `keep` is removed. Once there is a `next`, it runs the command once more with that
+/// as the input.
 const LASTING_CLAUDE: &str = r#"#!/bin/sh
 dir=${0%/*}
-CLAUDE_AGENT_BOARD_PROGRAM_PID=$$ "$@" <"$dir/stdin" >"$dir/stdout" 2>&1
+export CLAUDE_AGENT_BOARD_PROGRAM_PID=$$
+"$@" <"$dir/stdin" >"$dir/stdout" 2>&1
 printf '%s' "$?" > "$dir/status.part"
 mv "$dir/status.part" "$dir/status"
+while [ -e "$dir/keep" ] && [ ! -e "$dir/next" ]; do sleep 0.05; done
+if [ -e "$dir/next" ]; then
+    "$@" <"$dir/next" >"$dir/next-stdout" 2>&1
+    printf '%s' "$?" > "$dir/next-status.part"
+    mv "$dir/next-status.part" "$dir/next-status"
+fi
 while [ -e "$dir/keep" ]; do sleep 0.05; done
 "#;
 /// Like [`LASTING_CLAUDE`], with the hook of the session's start run next to the command.
@@ -195,67 +203,105 @@ struct Request {
     body: Value,
 }
 
-/// A server on the board's port that answers the events in turn with `events`, the last one
-/// again and again, and every registration report with `registration`.
+/// A server on the board's port that answers the events in turn with `events` and the
+/// registration reports in turn with `registrations`, the last of each again and again. It serves
+/// its connections beside each other, so a reply that is held holds up no other.
 struct StandInServer {
-    requests: Arc<Mutex<Vec<Request>>>,
-    stop: Arc<AtomicBool>,
+    exchanges: Arc<Exchanges>,
     thread: Option<JoinHandle<()>>,
+}
+
+/// What the connections of a [`StandInServer`] share.
+struct Exchanges {
+    events: Vec<Reply>,
+    registrations: Vec<Reply>,
+    requests: Mutex<Vec<Request>>,
+    /// The paths of the requests whose answer is written.
+    answered: Mutex<Vec<String>>,
+    unanswered: Mutex<Vec<TcpStream>>,
+    stop: AtomicBool,
+}
+
+impl Exchanges {
+    fn serve(&self, stream: TcpStream) {
+        stream.set_nonblocking(false).expect("a blocking stream");
+        let Some(request) = read_request(&stream) else {
+            return;
+        };
+        let path = request.path.clone();
+        let reply = {
+            let mut requests = lock(&self.requests);
+            let is_report = path == REGISTRATION;
+            let replies = if is_report {
+                &self.registrations
+            } else {
+                &self.events
+            };
+            let earlier = requests
+                .iter()
+                .filter(|seen| (seen.path == REGISTRATION) == is_report)
+                .count();
+            requests.push(request);
+            replies[earlier.min(replies.len() - 1)]
+        };
+        match reply {
+            Reply::Answer(status, body) => answer(&stream, status, body),
+            Reply::AnswerAfter(delay, body) => {
+                thread::sleep(delay);
+                answer(&stream, 200, body);
+            }
+            Reply::Silence => {
+                lock(&self.unanswered).push(stream);
+                return;
+            }
+        }
+        lock(&self.answered).push(path);
+    }
+}
+
+fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 impl StandInServer {
     fn start(board: &Board, events: &[Reply], registration: Reply) -> Self {
+        Self::start_with_reports(board, events, &[registration])
+    }
+
+    fn start_with_reports(board: &Board, events: &[Reply], registrations: &[Reply]) -> Self {
         let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, board.port)).expect("the port");
         listener
             .set_nonblocking(true)
             .expect("a non-blocking listener");
-        let requests = Arc::new(Mutex::new(Vec::new()));
-        let stop = Arc::new(AtomicBool::new(false));
-        let (seen, stopped, events) = (Arc::clone(&requests), Arc::clone(&stop), events.to_vec());
+        let exchanges = Arc::new(Exchanges {
+            events: events.to_vec(),
+            registrations: registrations.to_vec(),
+            requests: Mutex::default(),
+            answered: Mutex::default(),
+            unanswered: Mutex::default(),
+            stop: AtomicBool::new(false),
+        });
+        let shared = Arc::clone(&exchanges);
         let thread = thread::spawn(move || {
-            let mut unanswered = Vec::new();
-            let mut answered_events = 0;
-            while !stopped.load(Ordering::Relaxed) {
-                let Ok((stream, _)) = listener.accept() else {
-                    thread::sleep(Duration::from_millis(5));
-                    continue;
-                };
-                stream.set_nonblocking(false).expect("a blocking stream");
-                let Some(request) = read_request(&stream) else {
-                    continue;
-                };
-                let reply = if request.path == REGISTRATION {
-                    registration
-                } else {
-                    let reply = events[answered_events.min(events.len() - 1)];
-                    answered_events += 1;
-                    reply
-                };
-                seen.lock()
-                    .unwrap_or_else(PoisonError::into_inner)
-                    .push(request);
-                match reply {
-                    Reply::Answer(status, body) => answer(&stream, status, body),
-                    Reply::AnswerAfter(delay, body) => {
-                        thread::sleep(delay);
-                        answer(&stream, 200, body);
-                    }
-                    Reply::Silence => unanswered.push(stream),
+            let shared = &*shared;
+            thread::scope(|connections| {
+                while !shared.stop.load(Ordering::Relaxed) {
+                    let Ok((stream, _)) = listener.accept() else {
+                        thread::sleep(Duration::from_millis(5));
+                        continue;
+                    };
+                    connections.spawn(move || shared.serve(stream));
                 }
-            }
+            });
         });
         Self {
-            requests,
-            stop,
+            exchanges,
             thread: Some(thread),
         }
     }
 
     fn requests(&self) -> Vec<Request> {
-        self.requests
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .clone()
+        lock(&self.exchanges.requests).clone()
     }
 
     fn paths(&self) -> Vec<String> {
@@ -264,11 +310,17 @@ impl StandInServer {
             .map(|request| request.path)
             .collect()
     }
+
+    fn has_answered(&self, path: &str) -> bool {
+        lock(&self.exchanges.answered)
+            .iter()
+            .any(|answered| answered == path)
+    }
 }
 
 impl Drop for StandInServer {
     fn drop(&mut self) {
-        self.stop.store(true, Ordering::Relaxed);
+        self.exchanges.stop.store(true, Ordering::Relaxed);
         if let Some(thread) = self.thread.take() {
             let _ = thread.join();
         }
@@ -821,19 +873,29 @@ impl<'a> LastingSession<'a> {
             claude,
             process,
         };
+        session.ended_quietly("status", "stdout");
+        session
+    }
+
+    /// Runs the command once more below the same [`LASTING_CLAUDE`], with `stdin`.
+    fn run_again(&self, stdin: &str) {
+        let part = self.claude.file("next.part");
+        fs::write(&part, stdin).expect("the input is written");
+        fs::rename(part, self.claude.file("next")).expect("the input is in place");
+        self.ended_quietly("next-status", "next-stdout");
+    }
+
+    /// Waits for a run to note its `status`, and checks that it succeeded without a word.
+    fn ended_quietly(&self, status: &str, stdout: &str) {
         assert!(
-            wait_until(Duration::from_secs(20), || session
-                .claude
-                .file("status")
-                .exists()),
+            wait_until(Duration::from_secs(20), || self.claude.file(status).exists()),
             "the run did not end"
         );
-        assert_eq!(session.claude.number("status"), 0);
+        assert_eq!(self.claude.number(status), 0);
         assert_eq!(
-            fs::read_to_string(session.claude.file("stdout")).expect("the output"),
+            fs::read_to_string(self.claude.file(stdout)).expect("the output"),
             ""
         );
-        session
     }
 
     fn lifeline(&self) -> PathBuf {
@@ -911,4 +973,45 @@ fn two_registrations_at_the_same_time_leave_one_lifeline() {
     assert!(wait_until(Duration::from_secs(5), || session.lifeline_is_held()));
     assert!(wait_until(Duration::from_secs(15), || session.lifelines() == 1));
     assert!(session.lifeline_is_held());
+}
+
+/// Runs a session's start below a `claude` that stays, and once the server has written the answer
+/// to its report, one more event of the session.
+fn a_start_and_a_later_event<'a>(board: &'a Board, server: &StandInServer) -> LastingSession<'a> {
+    let session = LastingSession::run(board, LASTING_CLAUDE, &start_input());
+    assert!(
+        wait_until(Duration::from_secs(20), || server.has_answered(REGISTRATION)),
+        "the report was not answered"
+    );
+    session.run_again(&stop_input());
+
+    assert_eq!(server.paths(), [REGISTRATION, EVENTS, EVENTS]);
+    let requests = server.requests();
+    assert_eq!(requests[1].body["event"], "SessionStart");
+    assert_eq!(requests[2].body["event"], "Stop");
+    session
+}
+
+#[test]
+fn a_registration_answered_too_late_leaves_a_running_session_without_a_lifeline() {
+    // The hook gives its report 5 seconds.
+    let late = Reply::AnswerAfter(Duration::from_secs(6), r#"{"controllable": true}"#);
+    let board = Board::without_service();
+    let server = StandInServer::start_with_reports(&board, &[TAKEN], &[late, CONTROLLABLE]);
+
+    let session = a_start_and_a_later_event(&board, &server);
+
+    // A hook starts the lifeline before it ends, and both hooks have ended.
+    assert_eq!(session.lifelines(), 0);
+    assert!(!session.lifeline_is_held());
+}
+
+#[test]
+fn a_registration_answered_in_time_leaves_a_running_session_with_a_lifeline() {
+    let board = Board::without_service();
+    let server = StandInServer::start(&board, &[TAKEN], CONTROLLABLE);
+
+    let session = a_start_and_a_later_event(&board, &server);
+
+    assert!(wait_until(Duration::from_secs(5), || session.lifeline_is_held()));
 }
