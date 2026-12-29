@@ -548,12 +548,24 @@ What the place Initiative shows:
 - A phase with tasks has a button that shows them under it. The tasks of the first phase in progress
   are shown at first.
 - A press on the row of a phase or a task opens it by itself in a sheet, which closes as an item's
-  does: its whole sentence, its facts (what it waits for, its times and how long it ran, for a phase
+  does: its whole sentence (for a phase that waits for the user its `short`, in which no title is
+  cut), its facts (what it waits for, its times and how long it ran, for a phase
   its `pr` item's pull request or its branch and commit, for a task its type, model, outcome and
   decision) and its description. A row shows no description. A step without `says`, from an earlier
   server, shows its status as written.
-- A row's sentence is on one line, cut in its middle; in a narrow list it takes two lines and is cut
-  at its end. A phase's task count stays in sight.
+- A row's title and the line under it are read whole, in a list of any width, on as many lines as they
+  need. The line is made of parts: an array of `LinePart` (`web/src/rules/line-parts.ts`), drawn by
+  `web/src/components/line-parts.tsx`. A line breaks between parts first, and none begins or ends with
+  a separator.
+- A phase's line begins with its task count, which never breaks. Then comes "working for 2 h", where
+  the phase is in progress with the mark `running`, and then `short`. A completed phase with an empty
+  `short` says "finished 2 d ago", or "done" without a recorded end. The time of the work is counted
+  from `startedAt`, and while the phase is being split from `splitStartedAt`. Without `short`, as from
+  an earlier server, the whole `text` stands there and no time of the work.
+- One text is limited, to three lines: the `short` of a phase in progress with the mark `waiting`,
+  which holds what the user is asked, at any length. The phase's sheet has it whole.
+- A phase's row has nothing at its right but the arrow or the button of its tasks. A task's line is
+  its sentence, then its type, model and outcome, and its age stands at the right.
 - The sheet of a task also has "Result" (its `result`, above the facts) and, under the facts,
   "Activity", "Timeline" and "Changes". The sheet of a phase has the fact "Agents" and "Changes".
   "Changes" is there for a task that is in progress, completed or blocked, and for a phase that is in

@@ -4,14 +4,11 @@ import { createContext } from "preact";
 import type { ComponentChild } from "preact";
 import { useContext, useRef } from "preact/hooks";
 
-import type {
-  Mark,
-  StepRow as StepRowModel,
-} from "../rules/initiative-section.ts";
+import type { StepRow as StepRowModel } from "../rules/initiative-section.ts";
 import { stepMark } from "../rules/row-marks.ts";
-import { sentenceParts } from "../rules/step-sentences.ts";
 import { ListRow } from "./grouped-list.tsx";
 import type { NumberBox } from "./grouped-list.tsx";
+import { LineParts } from "./line-parts.tsx";
 import { useTrackedRow } from "./tracked-row.ts";
 
 /* Where on the page the row stands. */
@@ -41,9 +38,8 @@ export function StepRow({
   const { entryKey, onFold } = place;
   const ref = useRef<HTMLButtonElement>(null);
   useTrackedRow(ref, entryKey);
-  const { id, mark, age } = row;
+  const { id, mark, parts, age } = row;
   const rowMark = stepMark(mark.kind, mark.forUser);
-  const more = row.more && " · " + row.more;
   const look =
     row.kind === "phase"
       ? { box: { value: id, word: "Phase", tone: boxTone(row) } }
@@ -59,9 +55,7 @@ export function StepRow({
       strong={mark.forUser}
       faint={row.done}
       lineMark={row.kind === "phase" ? rowMark : undefined}
-      line={mark.text && <CutSentence mark={mark} />}
-      {...(row.kind === "phase" ? { lineKept: more } : { lineNext: more })}
-      lineLast={row.last && " · " + row.last}
+      line={parts.length > 0 && <LineParts parts={parts} />}
       age={
         age &&
         time && (
@@ -90,17 +84,4 @@ export function StepRow({
 function boxTone({ mark, done }: ShownStep): NumberBox["tone"] {
   if (mark.forUser) return "needs";
   return done ? "outlined" : "plain";
-}
-
-/* On one line the sentence is cut in its middle, so that the state and the minutes stay in sight. In
-   a narrow list it takes two lines and is cut at its end. */
-function CutSentence({ mark }: { mark: Mark }) {
-  const { start, middle, end } = sentenceParts(mark.text);
-  return (
-    <span class={mark.kind === "warn" ? "cut-sentence warn" : "cut-sentence"}>
-      {start && <span class="cut-kept">{start}</span>}
-      <span class="cut-middle">{middle}</span>
-      {end && <span class="cut-kept">{end}</span>}
-    </span>
-  );
 }

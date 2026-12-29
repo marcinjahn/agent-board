@@ -9,6 +9,12 @@ export type LinePart = {
   since?: string;
   /** When what `text` names happened; how long ago that was follows the text. */
   at?: string;
+  /** What is heard in place of `text`, where the drawn one leaves out what the eye does not need. */
+  spoken?: string;
+  tone?: "warn";
+  /** `whole` never breaks, and `limited` takes three lines at most. Any other part takes the lines
+      that it needs. */
+  look?: "whole" | "limited";
 };
 
 /* A time that is empty or cannot be read is left out, and the text stays. */
@@ -19,5 +25,12 @@ export function partWords({ text, since, at }: LinePart): string {
 
 /* All the parts in one text, for where they are not drawn as parts. */
 export function lineWords(parts: readonly LinePart[]): string {
-  return parts.map(partWords).filter(Boolean).join(", ");
+  return parts
+    .map((part) => partWords({ ...part, text: part.spoken ?? part.text }))
+    .filter(Boolean)
+    .join(", ");
+}
+
+export function saysTime(parts: readonly LinePart[]): boolean {
+  return parts.some(({ since, at }) => !!(since || at));
 }

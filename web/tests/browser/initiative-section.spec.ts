@@ -31,13 +31,9 @@ const LONG_NAME = `${"card-catalogue-".repeat(16)}migration`;
 const REPOSITORY = "https://github.com/example-library/lending-library";
 const COMMIT = `${REPOSITORY}/commit/${"3f9a0c2d".repeat(5)}`;
 const PLAN_REQUEST = /\/api\/sessions\/[^/]+\/initiative$/;
-/* What a phase's and a task's sentence are for, which two lines of a row of a phone hold. The whole
-   sentences are longer than that. The plan's files do not give such sentences to a phase with tasks
-   or a completed task. */
-const PHASE_POINT = "nothing has worked on this since 14:05";
-const PHASE_SENTENCE = `${PHASE_POINT} · Documents`;
-const TASK_POINT = "nothing heard for 25\u00a0min";
-const TASK_SENTENCE = `${TASK_POINT} · Scan the old cards`;
+/** Longer than two lines of a phone. The plan's files give none like it to a completed task. */
+const TASK_SENTENCE =
+  "nothing heard for 25\u00a0min · Scan the old cards of the reading room, of the cellar and of the van";
 /** Longer than a line of a phone, and short enough for two. */
 const HEAD_SENTENCE =
   "nothing has worked on this since 14:05, its next step is not planned · Documents";
@@ -149,101 +145,81 @@ async function expectWholeOnTwoLines(
   expect.soft(cutOff, `how much of ${of} is cut off`).toBeLessThanOrEqual(0.5);
 }
 
-/** All of `point` is in sight in the sentence of `row`, which shows two lines at most and may be cut
- * after them. */
-async function expectPointOnTwoLines(
-  row: Locator,
-  point: string,
-): Promise<void> {
-  const { cutOff, height, lineHeight } = await row.evaluate((row, point) => {
-    const sentence = row.querySelector(".cut-sentence")!;
-    const start = sentence.textContent!.indexOf(point);
-    if (start < 0) throw new Error(`the sentence does not say "${point}"`);
+/** The title of every row and the parts of its line are in sight whole, but for a free text that has
+ * a limit of lines, and no line of parts begins or ends with a separator. */
+async function expectRowsWhole(page: Page): Promise<void> {
+  for (const row of await section(page).locator("[data-step]").all()) {
+    const key = await row.getAttribute("data-step");
+    const parts = await row
+      .locator(".line-part:not(:has(.line-part-limited))")
+      .all();
+    for (const words of [row.locator(".grouped-title"), ...parts]) {
+      const { cutOff } = await inkOf(words, row);
+      expect
+        .soft(cutOff, `cut off in ${key}: "${await words.textContent()}"`)
+        .toBeLessThanOrEqual(0.5);
+    }
 
-    const rectanglesOf = (text: Text, from: number, to: number) => {
-      const range = document.createRange();
-      range.setStart(text, from);
-      range.setEnd(text, to);
-      return [...range.getClientRects()];
-    };
-    /* What is left of the window for `text` by the row and by each parent within it that cuts what
-       leaves it. */
-    const roomOf = (text: Text) => {
-      const room = { left: 0, top: 0, right: Infinity, bottom: Infinity };
-      for (
-        let holder: Element | null = text.parentElement;
-        holder;
-        holder = holder === row ? null : holder.parentElement
-      ) {
-        const { overflowX, overflowY } = getComputedStyle(holder);
-        if (holder !== row && overflowX + overflowY === "visiblevisible")
-          continue;
-        const edges = holder.getBoundingClientRect();
-        room.left = Math.max(room.left, edges.left);
-        room.top = Math.max(room.top, edges.top);
-        room.right = Math.min(room.right, edges.right);
-        room.bottom = Math.min(room.bottom, edges.bottom);
-      }
-      return room;
-    };
-
-    const box = sentence.getBoundingClientRect();
-    const style = getComputedStyle(sentence);
-    const lineHeight = parseFloat(style.lineHeight);
-    let [cutOff, lowest, read] = [0, box.bottom, 0];
-    let isCutAtEnd = false;
-    let endOfPoint = box;
-    const texts = document.createTreeWalker(sentence, NodeFilter.SHOW_TEXT);
-    while (texts.nextNode()) {
-      const text = texts.currentNode as Text;
-      const room = roomOf(text);
-      for (const { bottom } of rectanglesOf(text, 0, text.length)) {
-        lowest = Math.max(lowest, Math.min(bottom, room.bottom));
-        isCutAtEnd ||= bottom > room.bottom + 1;
-      }
-      const from = Math.max(start - read, 0);
-      const to = Math.min(start + point.length - read, text.length);
-      if (from < to)
-        for (const part of rectanglesOf(text, from, to)) {
-          cutOff = Math.max(
-            cutOff,
-            room.left - part.left,
-            part.right - room.right,
-            room.top - part.top,
-            part.bottom - room.bottom,
+    /* A separator stands in the gap before its part, so that of a part which begins a line is
+       outside the line's box. */
+    const { overflow, astray } = await row
+      .locator(".line-parts")
+      .evaluate((line) => {
+        const { columnGap, overflowX } = getComputedStyle(line);
+        const edge = line.getBoundingClientRect().left;
+        const boxes = [...line.children].map((part) =>
+          part.getBoundingClientRect(),
+        );
+        const isAstray = (box: DOMRect, index: number) => {
+          if (index === 0 || Math.abs(box.left - edge) <= 0.5) return false;
+          const before = boxes[index - 1];
+          return (
+            Math.abs(box.top - before.top) > 0.5 ||
+            box.left - before.right < parseFloat(columnGap) - 0.5
           );
-          endOfPoint = part;
-        }
-      read += text.length;
-    }
+        };
+        return {
+          overflow: overflowX,
+          astray: [...line.children]
+            .filter((_, index) => isAstray(boxes[index], index))
+            .map((part) => part.textContent),
+        };
+      });
+    expect.soft(overflow, `the overflow of the line in ${key}`).toBe("clip");
+    expect
+      .soft(astray, `parts of ${key} neither beside another nor at the start`)
+      .toEqual([]);
+    for (const words of await row.locator(".line-part").allTextContents())
+      expect.soft(words, `a part of ${key}`).not.toMatch(/^\s*·|·\s*$/);
+  }
+}
 
-    /* The ellipsis takes the place of the last words of the last line, whose rectangles stay. */
-    if (isCutAtEnd && box.bottom - endOfPoint.bottom < lineHeight / 2) {
-      const canvas = document.createElement("canvas").getContext("2d")!;
-      canvas.font = style.font;
-      const ellipsis = canvas.measureText("…").width;
-      cutOff = Math.max(cutOff, endOfPoint.right + ellipsis - box.right);
-    }
-    return { cutOff, height: lowest - box.top, lineHeight };
-  }, point);
+/** The parts of the row's line stand on one line. */
+async function expectOneLine(row: Locator): Promise<void> {
+  const { height, lineHeight } = await row
+    .locator(".line-parts")
+    .evaluate((line) => ({
+      height: line.getBoundingClientRect().height,
+      lineHeight: parseFloat(getComputedStyle(line).lineHeight),
+    }));
   expect
-    .soft(cutOff, `how much of "${point}" is cut off`)
-    .toBeLessThanOrEqual(0.5);
-  expect
-    .soft(height, `the lines of the sentence with "${point}"`)
-    .toBeLessThanOrEqual(2 * lineHeight + 1);
+    .soft(height, `the height of "${await row.textContent()}"`)
+    .toBeLessThanOrEqual(lineHeight + 1);
+}
+
+/** Beside the text of the row there is at most its arrow. */
+async function expectOnlyArrowAtEnd(row: Locator): Promise<void> {
+  await expect
+    .soft(row.locator(":scope > .grouped-text ~ :not(svg)"))
+    .toHaveCount(0);
 }
 
 /** What the rows and the head of the plan keep in sight in a narrow list. */
 async function expectKeptInNarrowList(page: Page): Promise<void> {
-  await expectPointOnTwoLines(stepRow(page, 3), PHASE_POINT);
-  await expectPointOnTwoLines(stepRow(page, 2, 1), TASK_POINT);
-
-  const asking = stepRow(page, 2);
-  const count = await inkOf(asking.getByText("1 of 2 tasks"), asking);
-  expect
-    .soft(count.cutOff, "how much of the count of tasks is cut off")
-    .toBeLessThanOrEqual(0.5);
+  await expectRowsWhole(page);
+  await expectOneLine(stepRow(page, 3));
+  for (const phase of [1, 2, 3, 4, 5])
+    await expectOnlyArrowAtEnd(stepRow(page, phase));
 
   /* A sentence longer than a line takes the whole one. */
   const head = section(page).getByText(HEAD_SENTENCE, { exact: true });
@@ -273,11 +249,9 @@ async function expectKeptInNarrowList(page: Page): Promise<void> {
       .soft(Math.abs(arrow[side] - chevron[side]), `the arrows' ${side}`)
       .toBeLessThanOrEqual(0.5);
 
-  const ends: number[] = [];
-  for (const row of [stepRow(page, 3), opening])
-    ends.push((await rectangleOf(row.locator(".grouped-age"))).right);
+  const age = await inkOf(opening.locator(".grouped-age"), opening);
   expect
-    .soft(Math.abs(ends[0] - ends[1]), `the ends of the ages: ${ends}`)
+    .soft(age.cutOff, "how much of a task's age is cut off")
     .toBeLessThanOrEqual(0.5);
 }
 
@@ -372,7 +346,11 @@ test("the head and the groups say where the plan stands, and the sheet of a phas
   await page.route(PLAN_REQUEST, async (route) => {
     const response = await route.fetch();
     const sent = await response.json();
-    sent.phases[2].says = { text: PHASE_SENTENCE, mark: "running" };
+    sent.phases[2].says = {
+      text: "working: Import",
+      mark: "running",
+      short: "",
+    };
     sent.phases[1].tasks[0].says = { text: TASK_SENTENCE, mark: "done" };
     /* The only row whose mark is the warning triangle. */
     if (sent.phases[4]) sent.phases[4].says.mark = "warn";
@@ -406,11 +384,13 @@ test("the head and the groups say where the plan stands, and the sheet of a phas
   const asking = stepRow(page, 2);
   await expect(asking).toContainText("waits for you: Install the scanner");
   await expect(asking).toContainText("1 of 2 tasks");
-  await expect(asking).toContainText("started 5 h ago");
+  await expect(asking).not.toContainText("5 h");
   await expect(asking).not.toContainText("loan & its due date");
-  await expect(stepRow(page, 4)).toContainText("waiting for Phase 2");
+  await expect(stepRow(page, 3)).toContainText("0 of 1 task done");
+  await expect(stepRow(page, 3)).toContainText("working for 12 min");
+  await expect(stepRow(page, 4)).toContainText("after 2");
   await expect(stepRow(page, 5)).toContainText(
-    "not started, being split into tasks",
+    "not started · being split into tasks",
   );
   await expect(stepRow(page, 2, 1)).toContainText("finished 4 h ago");
   await expect(stepRow(page, 2, 1)).toContainText("opus");
@@ -473,7 +453,7 @@ test("the head and the groups say where the plan stands, and the sheet of a phas
   await page.clock.fastForward("10:00");
   await poll(page);
   await expect(factOf(page, "Split started")).toHaveText("43 min ago");
-  await expect(stepRow(page, 3)).toContainText("started 22 min ago");
+  await expect(stepRow(page, 3)).toContainText("working for 22 min");
 
   board.changeInitiative(sid, { ...plan, phases: plan.phases.slice(0, -1) });
   await expect(async () => {
@@ -494,6 +474,165 @@ test("the head and the groups say where the plan stands, and the sheet of a phas
   if (project.name === "phone") expect(linesOfLongTitle).toBeGreaterThan(1);
   await useWideFont(page);
   await expectNumbersBesideText(tasks);
+});
+
+/** 300 characters. */
+const FREE_TEXT =
+  `waits for you: ${"Say which of the drawers are to be scanned first, those by the door or those by the stairs. ".repeat(
+    4,
+  )}`
+    .slice(0, 299)
+    .trimEnd()
+    .padEnd(300, "?");
+const LEFT_ALONE = "nothing has worked on this since 05:09";
+const AFTER_EIGHT = "after 1, 2, 3, 4, 5, 6, 7 and\u00a08";
+const EARLIER_SENTENCE =
+  "working: Compare the scans of every drawer with the old cards and note what is missing in the catalogue";
+
+const tasksDone = (done: number, total: number) =>
+  Array.from({ length: total }, (_, index) => ({
+    id: String(index + 1),
+    title: `Drawer ${index + 1}`,
+    status: index < done ? "completed" : "pending",
+  }));
+
+/** Phases as the server sends them. The first one's tasks are unfolded. */
+const SENT_PHASES = [
+  {
+    id: "9",
+    title: "Card index",
+    status: "in_progress",
+    says: { text: "waits for you", mark: "waiting", short: FREE_TEXT },
+    tasks: [
+      {
+        id: "1",
+        title: LONG_TITLE,
+        status: "completed",
+        type: "verification",
+        model: "opus",
+        outcome: "as_planned",
+        completedAt: minutesAgo(220.2),
+        says: { text: TASK_SENTENCE, mark: "done" },
+      },
+    ],
+  },
+  {
+    id: "10",
+    title: LONG_TITLE,
+    status: "in_progress",
+    startedAt: minutesAgo(125),
+    says: { text: "working: Drawer 10", mark: "running", short: "" },
+    tasks: tasksDone(9, 16),
+  },
+  {
+    id: "11",
+    title: "Loan history",
+    status: "in_progress",
+    startedAt: minutesAgo(900),
+    says: {
+      text: `${LEFT_ALONE} · Task 101 Drawer 101`,
+      mark: "warn",
+      short: LEFT_ALONE,
+    },
+    tasks: tasksDone(100, 126),
+  },
+  {
+    id: "12",
+    title: "Fines",
+    status: "in_progress",
+    startedAt: minutesAgo(30),
+    says: { text: EARLIER_SENTENCE, mark: "running" },
+    tasks: tasksDone(1, 2),
+  },
+  {
+    id: "126",
+    title: LONG_TITLE.repeat(3),
+    status: "pending",
+    says: {
+      text: "waiting for Phase 1, 2, 3, 4, 5, 6, 7 and 8",
+      mark: "waiting",
+      short: AFTER_EIGHT,
+    },
+  },
+];
+
+test("a row of the plan is read whole in a narrow list, but for a free text, which its sheet holds whole", async ({
+  page,
+  sessions,
+}, { project }) => {
+  const { sid } = await sessions.add({
+    initiative: {
+      name: NAME,
+      phases: [{ title: "Card index", status: "in_progress" }],
+    },
+  });
+  await page.route(PLAN_REQUEST, async (route) => {
+    const response = await route.fetch();
+    const sent = await response.json();
+    await route.fulfill({ response, json: { ...sent, phases: SENT_PHASES } });
+  });
+  /* The desk's window leaves the Overview and the Control view 1118 px together. */
+  if (project.name === "desk")
+    await page.addInitScript(() =>
+      localStorage.setItem("agent-board.split", "0.3399"),
+    );
+  await openPlan(page, sid);
+
+  const [asking, working, leftAlone, earlier, waiting] = SENT_PHASES.map(
+    ({ id }) => stepRow(page, Number(id)),
+  );
+  await expect(working).toContainText("9 of 16 tasks done, working for 2 h");
+  await expect(leftAlone).toContainText(`100 of 126 tasks done, ${LEFT_ALONE}`);
+  await expect(earlier).toContainText(EARLIER_SENTENCE);
+  await expect(earlier).not.toContainText("working for");
+  await expect(waiting).toContainText(AFTER_EIGHT);
+
+  const expectRows = async () => {
+    await expectRowsWhole(page);
+    for (const row of [asking, working, leftAlone, earlier, waiting])
+      await expectOnlyArrowAtEnd(row);
+
+    const count = leftAlone.locator(".line-part").first();
+    await expect(count).toHaveText("100 of 126 tasks");
+    const line = await rectangleOf(leftAlone.locator(".line-parts"));
+    const { left, top, height } = await rectangleOf(count);
+    expect.soft(left, "the start of the count").toBeCloseTo(line.left, 0);
+    expect.soft(top, "the top of the count").toBeCloseTo(line.top, 0);
+    const freeText = asking.locator(".line-part-limited");
+    const { lineHeight, shown, whole } = await freeText.evaluate((words) => ({
+      lineHeight: parseFloat(getComputedStyle(words).lineHeight),
+      shown: words.clientHeight,
+      whole: words.scrollHeight,
+    }));
+    expect.soft(height, "the count's lines").toBeLessThan(2 * lineHeight - 1);
+    expect
+      .soft(Math.abs(shown - 3 * lineHeight), "the free text's three lines")
+      .toBeLessThanOrEqual(1);
+    expect.soft(whole, "the whole free text").toBeGreaterThan(shown + 1);
+  };
+
+  if (project.name === "desk") {
+    const overview = listsScroller(page, project.name);
+    await expect
+      .poll(async () => (await rectangleOf(overview)).width)
+      .toBe(380);
+    await expectRows();
+  } else
+    for (const width of [320, 375])
+      await test.step(`in a window of ${width} px`, async () => {
+        await page.setViewportSize({ width, height: 667 });
+        await expectRows();
+        await expectNoSidewaysScrolling(page);
+        if (width === 375) await expectOneLine(working);
+      });
+
+  await openStep(page, asking);
+  const state = openedSheet(page).locator(".step-state");
+  await expect(state).toHaveText(FREE_TEXT);
+  const { cutOff } = await inkOf(state.locator(":scope > span").last(), state);
+  expect(cutOff, "how much of the sheet's text is cut off").toBeLessThanOrEqual(
+    0.5,
+  );
 });
 
 test("the chevron's choice outlasts a reload, and the plan says that it loads, that it failed or that it is empty", async ({

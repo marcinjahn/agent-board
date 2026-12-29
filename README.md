@@ -1146,8 +1146,9 @@ leaves equal stay in the order of the file. The completed ones are ordered by wh
 that is not recorded, the time the phase's `TASKS.json` last changed stands in for it, for the order
 only.
 
-The row of a phase or a task in progress says how long ago it started, that of a completed one how
-long ago it finished. A sheet also says how long it ran (`ran 1 h 20 min`): the time from start to
+The row of a phase says first how many of its tasks are done, then, while it is worked on, for how
+long (`9 of 16 tasks · working for 2 h`), and of a completed one how long ago it finished. The row of
+a task says how long ago it started or finished. A sheet also says how long it ran (`ran 1 h 20 min`): the time from start to
 finish on the clock, waits included, rounded down to the minute. Only recorded times are shown, and a
 completed phase whose row warns shows no finish.
 
@@ -1161,9 +1162,10 @@ readings are kept in memory only, so after a restart the files are read anew.
 
 #### What a phase and a task are doing
 
-Each row says it in one sentence with a mark, such as `waiting for Phase 39 to be merged`,
+Each phase and task has one sentence with a mark, such as `waiting for Phase 39 to be merged`,
 `waits for you: the decision on the review`, `CI failed`, `working: ` and a task's title, or `marked
-done, but Task 13 is not`. The server derives the sentence from the files, from GitHub and from the
+done, but Task 13 is not`. The row of a phase says it in short, such as `after 39 is merged`, and
+leaves out what the row shows already; its sheet has the sentence whole. The server derives the sentence from the files, from GitHub and from the
 session. The one exception is the `now` line that a phase's `TASKS.json` can hold, the plan's own
 sentence on what the phase waits for, which is said only while nothing in the phase's tasks
 contradicts it. [docs/initiative-plan.md](docs/initiative-plan.md) has the tables, in the order in

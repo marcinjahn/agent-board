@@ -148,6 +148,19 @@ test("a sheet holds the whole sentence", () => {
   const says = { text, mark: "running" };
   assert.strictEqual(phaseSheet({ says }).mark.text, text);
   assert.strictEqual(taskSheet({ says }).mark.text, text);
+  const more = { ...says, short: "not split into tasks yet" };
+  assert.strictEqual(phaseSheet({ says: more }).mark.text, text);
+});
+
+test("the sheet of a phase that waits for the user says the short words, which hold it whole", () => {
+  const text = "waits for you: Install the scan…";
+  const short = "waits for you: Install the scanner on the shelf";
+  const textOf = (says: Phase["says"]) => phaseSheet({ says }).mark.text;
+  assert.strictEqual(textOf({ text, mark: "waiting", short }), short);
+  for (const none of [undefined, null, ""])
+    assert.strictEqual(textOf({ text, mark: "waiting", short: none }), text);
+  const other = { text: "waiting for Phase 4", mark: "waiting" };
+  assert.strictEqual(textOf({ ...other, short: "after 4" }), other.text);
 });
 
 test("a finish is said of what is finished, with how long it ran where both times are known", () => {

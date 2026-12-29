@@ -1,7 +1,7 @@
 import assert from "node:assert";
 import { afterEach, beforeEach, test, vi } from "vitest";
 
-import { lineWords, partWords } from "../../src/rules/line-parts.ts";
+import { lineWords, partWords, saysTime } from "../../src/rules/line-parts.ts";
 
 const NOW = Date.parse("2026-01-01T12:00:00Z");
 const SIX_MINUTES_AGO = "2026-01-01T11:54:00Z";
@@ -52,4 +52,21 @@ test("a line in one text has all its parts that say something", () => {
     "2 need you, waiting for\u00a06\u00a0min, 100 of 119 phases",
   );
   assert.strictEqual(lineWords([]), "");
+});
+
+test("what is spoken of a part is heard in place of what is drawn", () => {
+  const count = { text: "9 of 16 tasks", spoken: "9 of 16 tasks done" };
+  const working = { text: "working", since: SIX_MINUTES_AGO };
+  assert.strictEqual(partWords(count), "9 of 16 tasks");
+  assert.strictEqual(
+    lineWords([count, working]),
+    "9 of 16 tasks done, working for\u00a06\u00a0min",
+  );
+});
+
+test("a line says a time where one of its parts does", () => {
+  assert.ok(saysTime([{ text: "a" }, { text: "b", since: SIX_MINUTES_AGO }]));
+  assert.ok(saysTime([{ text: "a", at: SIX_MINUTES_AGO }]));
+  assert.ok(!saysTime([{ text: "a" }, { text: "b", since: "" }]));
+  assert.ok(!saysTime([]));
 });

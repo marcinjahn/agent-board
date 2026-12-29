@@ -196,9 +196,17 @@ function sheetOf(step: Phase | Task, facts: (Fact | null)[]) {
   };
 }
 
+/* What a phase asks of the user is whole only in the short words: the full sentence cuts it. */
+function phaseMark(phase: Phase): Mark {
+  const mark = InitiativeSection.stepMark(phase);
+  const short = phase.says?.short;
+  return mark.forUser && short ? { ...mark, text: short } : mark;
+}
+
 function phaseSheet(phase: Phase, items: unknown): StepSheet {
   return {
     ...sheetOf(phase, phaseFacts(phase, items)),
+    mark: phaseMark(phase),
     word: "Phase",
     address: { phase: phase.id, task: null },
     showsChanges:

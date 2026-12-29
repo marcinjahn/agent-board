@@ -11,7 +11,7 @@ import type {
   InitiativeView,
   ViewEntry,
 } from "../overview-lists.ts";
-import { isStepRow } from "../rules/initiative-section.ts";
+import { isStepRow, isTimed } from "../rules/initiative-section.ts";
 import type { GroupKey, StepRow } from "../rules/initiative-section.ts";
 import type { StepTools } from "../views/initiative.ts";
 import { viewTools } from "./custom-view.tsx";
@@ -59,7 +59,7 @@ export class InitiativePart extends DrawnOnChange<InitiativeProps> {
     const stepsOf = (group: GroupKey) =>
       steps
         .filter(({ row }) => row.group === group)
-        .map((entry) => drawn(entry, entry.row.age !== null));
+        .map((entry) => drawn(entry, isTimed(entry.row)));
     const others = rows.filter((entry) => !isStepEntry(entry));
     const current = others.find(({ row }) => kindOf(row) === "current");
     const loading = others.find(({ row }) => kindOf(row) === "loading");

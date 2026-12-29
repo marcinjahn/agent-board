@@ -15,10 +15,20 @@ export function LineParts({ parts }: { parts: readonly LinePart[] }) {
           return words ? (
             <span
               key={index}
-              class="line-part"
+              class={
+                "line-part" +
+                (part.tone ? " " + part.tone : "") +
+                (part.look === "whole" ? " whole" : "")
+              }
               data-ts={part.since || part.at || undefined}
             >
-              {words}
+              {/* A box of its own, because the limit cuts what stands outside it, as the separator
+                  does. */}
+              {part.look === "limited" ? (
+                <span class="line-part-limited">{words}</span>
+              ) : (
+                words
+              )}
             </span>
           ) : null;
         })}

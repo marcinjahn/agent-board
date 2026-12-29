@@ -271,21 +271,14 @@
     color: var(--ink-2);
   }
 
-  /* One line high: what does not fit on it wraps below and is out of sight whole. */
   .grouped-line {
     display: flex;
-    flex-wrap: wrap;
-    align-content: flex-start;
     min-width: 0;
     height: var(--leading-line);
     overflow: clip;
     color: var(--ink-2);
     font-size: var(--text-line);
     line-height: var(--leading-line);
-  }
-
-  .grouped-line:has(> .grouped-line-kept) {
-    flex-wrap: nowrap;
   }
 
   .grouped-line-words {
@@ -295,42 +288,8 @@
     white-space: nowrap;
   }
 
-  .grouped-line-words:has(> .cut-sentence) {
-    display: flex;
-    align-items: center;
-  }
-
-  /* A sentence that is cut in its middle: what stands at its start and at its end stays in sight. */
-  .cut-sentence {
-    display: flex;
-    min-width: 0;
-  }
-
-  .cut-sentence.warn {
-    color: var(--mark-warn);
-  }
-
-  .cut-kept {
-    flex: none;
-    white-space: pre;
-  }
-
-  .cut-middle {
-    min-width: 0;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-
   .grouped-refusal {
     color: var(--mark-bad);
-  }
-
-  .grouped-line-kept,
-  .grouped-line-next,
-  .grouped-line-last {
-    flex: none;
-    white-space: pre;
   }
 
   .grouped-mark {
@@ -346,10 +305,11 @@
     stroke-width: 2;
   }
 
-  /* As large as its drawing, which the words, cut at their box, would otherwise cut too. */
+  /* As large as its drawing, and level with the first line. */
   .grouped-line-words > .grouped-mark {
     width: var(--space-4);
     height: var(--space-4);
+    margin-top: calc((var(--leading-line) - var(--space-4)) / 2);
     margin-right: 3px;
   }
 
@@ -463,7 +423,7 @@
     overflow-wrap: anywhere;
   }
 
-  .grouped-row:is(.plain, .tab) :is(.grouped-line-words, .grouped-line-next, .grouped-line-last) {
+  .grouped-row:is(.plain, .tab) .grouped-line-words {
     white-space: normal;
   }
 
@@ -516,6 +476,48 @@
     left: calc(-1 * var(--part-gap));
     width: var(--part-gap);
     text-align: center;
+  }
+
+  .line-part.warn {
+    color: var(--mark-warn);
+  }
+
+  .line-part.whole {
+    flex: none;
+    white-space: nowrap;
+  }
+
+  .line-part-limited {
+    display: -webkit-box;
+    overflow: hidden;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 3;
+    line-clamp: 3;
+  }
+
+  /* A row of a plan is read whole: its title and its line take the lines that they need. */
+  .grouped-row[data-step] .grouped-title {
+    display: block;
+    overflow: visible;
+    -webkit-line-clamp: none;
+    line-clamp: none;
+  }
+
+  .grouped-row[data-step] .grouped-line {
+    display: block;
+    height: auto;
+    overflow: visible;
+  }
+
+  .grouped-row[data-step] .grouped-line-words {
+    display: flex;
+    align-items: flex-start;
+    overflow: visible;
+    white-space: normal;
+  }
+
+  .grouped-row[data-step] .parts-line {
+    flex: 1 1 auto;
   }
 
   .grouped-note {
@@ -611,27 +613,8 @@
     min-width: 0;
   }
 
-  /* Rows less than 480px wide, without the 12px on either side of them. A sentence takes two lines
-     there, and what follows it stands under it where it does not fit beside it. */
+  /* Rows less than 480px wide, without the 12px on either side of them. */
   @container plan not (min-width: 504px) {
-    .grouped-line,
-    .grouped-line:has(> .grouped-line-kept) {
-      flex-wrap: wrap;
-      column-gap: 0.25em;
-      height: auto;
-      overflow: visible;
-    }
-
-    .grouped-line-words:has(> .cut-sentence) {
-      align-items: flex-start;
-    }
-
-    /* Level with the first line. */
-    .grouped-line-words > .grouped-mark {
-      margin-top: calc((var(--leading-line) - var(--space-4)) / 2);
-    }
-
-    .cut-sentence,
     .plan-sentence {
       display: -webkit-box;
       overflow: hidden;
@@ -640,20 +623,6 @@
       -webkit-box-orient: vertical;
       -webkit-line-clamp: 2;
       line-clamp: 2;
-    }
-
-    .cut-kept,
-    .cut-middle {
-      white-space: normal;
-    }
-
-    .grouped-line-kept,
-    .grouped-line-next,
-    .grouped-line-last {
-      flex: 0 1 auto;
-      min-width: 0;
-      overflow-wrap: anywhere;
-      white-space: normal;
     }
   }
 

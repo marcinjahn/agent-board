@@ -20,6 +20,8 @@ import type {
   Says as SentSays,
 } from "../payloads.ts";
 import type { Folds } from "../views.ts";
+import { saysTime } from "./line-parts.ts";
+import type { LinePart } from "./line-parts.ts";
 import { isUnderWay, waitsForUser } from "./step-sentences.ts";
 import { instant } from "./time-ago.ts";
 
@@ -33,7 +35,8 @@ type Checked<
   Rest extends keyof Sent = never,
 > = Pick<Sent, Needed> & { [Field in Rest]?: Sent[Field] | null };
 
-export type Says = { text: string; mark: string };
+/* `short` is said of a phase alone, and not by an earlier server. */
+export type Says = { text: string; mark: string; short?: string | null };
 
 type Told = { says?: Says | null };
 
@@ -150,9 +153,8 @@ export type CurrentRow = {
 
 export type GroupKey = "waiting" | "work" | "next" | "completed";
 
-/* A phase or a task. `group` is that of the phase, on its tasks too. `more` and `last` follow the
-   sentence: that of a phase, its count of tasks, is always in sight, those of a task on one line only
-   where there is room, `last` going first. */
+/* A phase or a task. `group` is that of the phase, on its tasks too. `parts` are the line under the
+   title. A phase says its time there, so only a task has an `age`. */
 export type StepRow = {
   key: string;
   kind: "phase" | "task";
@@ -164,8 +166,7 @@ export type StepRow = {
   title: string;
   mark: Mark;
   done: boolean;
-  more: string | null;
-  last: string | null;
+  parts: LinePart[];
   age: { word: "started" | "finished"; at: string } | null;
 };
 
@@ -223,7 +224,10 @@ function isProblem(value: unknown): value is Problem | null | undefined {
 function isSays(value: unknown): value is Says | null | undefined {
   return (
     isAbsent(value) ||
-    (isRecord(value) && isText(value.text) && isText(value.mark))
+    (isRecord(value) &&
+      isText(value.text) &&
+      isText(value.mark) &&
+      isOptionalText(value.short))
   );
 }
 
@@ -583,15 +587,74 @@ function keyedPhases(plan: Plan): KeyedPhase[] {
   });
 }
 
-function ageOf(step: Step, finished: boolean): StepRow["age"] {
-  var started = isInProgress(step) ? readable(step.startedAt) : null;
+function ageOf(task: Task): StepRow["age"] {
+  var started = isInProgress(task) ? readable(task.startedAt) : null;
   if (started) return { word: "started", at: started };
-  var ended = finished ? readable(step.completedAt) : null;
+  var ended = isCompleted(task) ? readable(task.completedAt) : null;
   return ended ? { word: "finished", at: ended } : null;
 }
 
-function taskRow(key: string, task: Task, group: GroupKey): StepRow {
+function sentencePart(mark: Mark): LinePart {
+  return mark.kind === "warn"
+    ? { text: mark.text, tone: "warn" }
+    : { text: mark.text };
+}
+
+function said(parts: LinePart[]): LinePart[] {
+  return parts.filter(function (part) {
+    return part.text !== "";
+  });
+}
+
+/* Since when the phase is worked on. Where it is being split into tasks, that is what the work is,
+   and without a readable start of it none is said: the phase's own is another time. */
+function workingPart(phase: Phase): LinePart | null {
+  var splitting = !isAbsent(phase.splitStartedAt);
+  var since = readable(splitting ? phase.splitStartedAt : phase.startedAt);
+  if (since) return { text: "working", since: since };
+  return splitting ? null : { text: "working" };
+}
+
+/* What the short words of the server leave out, because the page has the times. */
+function timePart(phase: Phase, mark: Mark, short: string): LinePart | null {
+  if (isInProgress(phase) && mark.kind === "running") return workingPart(phase);
+  if (!isCompleted(phase) || short) return null;
+  var ended = readable(phase.completedAt);
+  return ended ? { text: "finished", at: ended } : { text: "done" };
+}
+
+/* An earlier server says no short words, and then the whole sentence stands in their place. */
+function phaseSays(phase: Phase): LinePart[] {
+  var mark = stepMark(phase);
+  var short = phase.says && phase.says.short;
+  if (isAbsent(short)) return said([sentencePart(mark)]);
+  var time = timePart(phase, mark, short);
+  var words = sentencePart({ ...mark, text: short });
+  /* What the user is asked is a text of any length, and the only one here. */
+  if (isInProgress(phase) && mark.kind === "waiting") words.look = "limited";
+  var parts = said(time ? [time, words] : [words]);
+  return parts.length ? parts : said([sentencePart(mark)]);
+}
+
+function phaseParts(phase: Phase): LinePart[] {
+  var count = taskCountText(phase);
+  var says = phaseSays(phase);
+  return count
+    ? [{ text: count, spoken: count + " done", look: "whole" }, ...says]
+    : says;
+}
+
+function taskParts(task: Task): LinePart[] {
   var type = task.type !== "implementation" ? task.type : null;
+  return said([
+    sentencePart(stepMark(task)),
+    { text: type || "" },
+    { text: task.model || "" },
+    { text: (task.outcome || "").replace(/_/g, " ") },
+  ]);
+}
+
+function taskRow(key: string, task: Task, group: GroupKey): StepRow {
   return {
     key: key,
     kind: "task",
@@ -603,9 +666,8 @@ function taskRow(key: string, task: Task, group: GroupKey): StepRow {
     title: task.title || "",
     mark: stepMark(task),
     done: isCompleted(task),
-    more: [type, task.model].filter(Boolean).join(" · ") || null,
-    last: task.outcome ? task.outcome.replace(/_/g, " ") : null,
-    age: ageOf(task, isCompleted(task)),
+    parts: taskParts(task),
+    age: ageOf(task),
   };
 }
 
@@ -675,9 +737,8 @@ function rows(summary: Summary, plan: Plan | null, folds: Folds): Row[] {
       title: phase.title || "",
       mark: stepMark(phase),
       done: isFinished(phase),
-      more: taskCountText(phase),
-      last: null,
-      age: ageOf(phase, isFinished(phase)),
+      parts: phaseParts(phase),
+      age: null,
     };
     if (!row.open) return [row];
     return [
@@ -705,6 +766,11 @@ function isStepRow(row: object): row is StepRow {
   return "group" in row;
 }
 
+/* Whether the row says how long ago something was, so that its words change as time goes by. */
+function isTimed(row: StepRow): boolean {
+  return row.age !== null || saysTime(row.parts);
+}
+
 function isCompletedRow<Drawn extends object>(
   row: Drawn,
 ): row is Drawn & CompletedRow {
@@ -713,6 +779,7 @@ function isCompletedRow<Drawn extends object>(
 
 export {
   isStepRow,
+  isTimed,
   isCompletedRow,
   isSummary,
   isPlan,

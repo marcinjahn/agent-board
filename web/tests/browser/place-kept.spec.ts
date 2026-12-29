@@ -321,14 +321,43 @@ test("the row being read stays in place while a motion runs, and nothing moves w
   const longer = "Shelf 2, the one by the window of the reading room ".repeat(
     5,
   );
+  const withLonger = { ...plan.phases[1], title: longer.trim() };
   board.changeInitiative(sid, {
     ...plan,
-    phases: plan.phases.with(1, { ...plan.phases[1], title: longer.trim() }),
+    phases: plan.phases.with(1, withLonger),
   });
   await expect(async () => {
     await poll(page);
     await expect(initiative).toContainText(longer.trim(), { timeout: 1000 });
   }).toPass({ timeout: 15000 });
   expect(await moving()).toBeGreaterThan(0);
+  expect(Math.abs((await rectangleOf(read)).top - top)).toBeLessThanOrEqual(1);
+
+  /* So does one whose sentence grows. What makes a sentence this long moves the phase too, so the
+     words are put into the reply. */
+  const above = initiative.locator('[data-step$="/phase/2"]');
+  const { height } = await rectangleOf(above);
+  const sentence =
+    "after the shelf by the door, the shelf by the stairs and the shelf in the cellar, ".repeat(
+      5,
+    ) + "all of them empty";
+  await page.route(/\/api\/sessions\/[^/]+\/initiative$/, async (route) => {
+    const response = await route.fetch();
+    const sent = await response.json();
+    sent.phases[1].says = { text: sentence, mark: "open", short: sentence };
+    await route.fulfill({ response, json: sent });
+  });
+  /* The page asks for the plan again when it has changed. */
+  board.changeInitiative(sid, {
+    ...plan,
+    phases: plan.phases
+      .with(1, withLonger)
+      .with(2, { ...plan.phases[2], title: "Shelf C" }),
+  });
+  await expect(async () => {
+    await poll(page);
+    await expect(above).toContainText(sentence, { timeout: 1000 });
+  }).toPass({ timeout: 15000 });
+  expect((await rectangleOf(above)).height).toBeGreaterThan(height);
   expect(Math.abs((await rectangleOf(read)).top - top)).toBeLessThanOrEqual(1);
 });
