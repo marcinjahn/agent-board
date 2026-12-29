@@ -385,6 +385,7 @@ mod tests {
     }
 
     #[test]
+    #[expect(clippy::too_many_lines, reason = "one table of every route")]
     fn every_route_is_for_the_kinds_the_table_names() {
         let (get, post, patch) = (Method::GET, Method::POST, Method::PATCH);
         let device: &[(&Method, &str)] = &[
@@ -540,7 +541,10 @@ mod tests {
             let error = row.admit(&caller, session).unwrap_err();
             assert_eq!(
                 error.reply(),
-                Some((StatusCode::FORBIDDEN, "this is not for a session".to_owned()))
+                Some((
+                    StatusCode::FORBIDDEN,
+                    "this is not for a session".to_owned()
+                ))
             );
         }
     }

@@ -989,10 +989,7 @@ mod tests {
             assert_eq!(parse(&Method::GET, path), None, "{path}");
         }
         assert_eq!(parse(&Method::POST, "/api/session-controls"), None);
-        assert_eq!(
-            parse(&Method::GET, "/api/sessions/s.1/resumed-start"),
-            None
-        );
+        assert_eq!(parse(&Method::GET, "/api/sessions/s.1/resumed-start"), None);
         assert_eq!(parse(&Method::POST, "/api/sessions/s%20x/events"), None);
         assert_eq!(parse(&Method::POST, "/api/sessions/s%20x/ending"), None);
         assert_eq!(parse(&Method::POST, "/api/sessions/s/ending/"), None);

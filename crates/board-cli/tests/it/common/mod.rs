@@ -492,6 +492,10 @@ impl Drop for Board {
         if self.runner == Runner::Service {
             self.stand_in.kill_server();
         }
+        // The log goes with the test's directory.
+        if std::thread::panicking() {
+            eprintln!("The log of the board server:\n{}", self.server_log());
+        }
     }
 }
 

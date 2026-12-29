@@ -72,10 +72,8 @@ async fn answer(mut stream: UnixStream, info: SessionInfo, typed: Arc<Mutex<Vec<
         match message {
             Message::Deliver { text } => typed.lock().expect("what was typed").push(text),
             Message::ConfirmHandled => {
-                if protocol::write_message(&mut stream, &Message::Handled)
-                    .await
-                    .is_err()
-                {
+                let confirmed = protocol::write_message(&mut stream, &Message::Handled).await;
+                if confirmed.is_err() {
                     return;
                 }
             }

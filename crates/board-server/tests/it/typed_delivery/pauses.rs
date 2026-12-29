@@ -412,10 +412,7 @@ async fn a_resume_message_waits_for_a_permission_dialog_and_for_a_plan_after_the
         until("typed the answer", || session.host.typed().len() > 1).await;
         tokio::time::sleep(QUIET).await;
         let answer = answer_text("pick", "Which?", "A");
-        assert_eq!(
-            without_marks(&session.host.typed())[1..],
-            [answer.as_str()]
-        );
+        assert_eq!(without_marks(&session.host.typed())[1..], [answer.as_str()]);
         assert_waits_for_a_dialog(&session.shown().await);
 
         dialog.close(&session).await;
@@ -450,7 +447,8 @@ async fn a_resume_message_waits_for_a_permission_dialog_known_from_the_stored_st
 }
 
 #[tokio::test]
-async fn a_dialog_open_across_a_restart_of_the_server_holds_a_resume_message_until_its_batch_ends() {
+async fn a_dialog_open_across_a_restart_of_the_server_holds_a_resume_message_until_its_batch_ends()
+{
     for (opened_by, tool) in [
         ("PermissionRequest", "Bash"),
         ("PreToolUse", "ExitPlanMode"),
@@ -571,10 +569,20 @@ async fn a_resume_message_goes_with_the_end_of_a_dialog_that_was_no_longer_shown
     let batch = json!({"batch": [{"tool": "Bash", "callId": "d1"}]});
     for (own, event, more, is_state_changed) in [
         (None, "PostToolBatch", batch.clone(), false),
-        (Some("a1"), "PostToolBatch", of_thread(Some("a1"), batch), false),
+        (
+            Some("a1"),
+            "PostToolBatch",
+            of_thread(Some("a1"), batch),
+            false,
+        ),
         (None, "Stop", json!({}), true),
         (Some("a1"), "SubagentStop", json!({"agentId": "a1"}), false),
-        (Some("a1"), "Stop", json!({"backgroundRunning": false}), false),
+        (
+            Some("a1"),
+            "Stop",
+            json!({"backgroundRunning": false}),
+            false,
+        ),
         (None, "Interrupt", json!({}), true),
     ] {
         let session = Session::paused().await;
@@ -647,19 +655,24 @@ async fn a_question_behind_a_permission_dialog_holds_the_messages_across_a_resta
 }
 
 #[tokio::test]
-async fn a_dialog_of_a_subagent_that_ended_unseen_holds_a_resume_message_until_the_main_turn_ends() {
+async fn a_dialog_of_a_subagent_that_ended_unseen_holds_a_resume_message_until_the_main_turn_ends()
+{
     let mut session = Session::paused().await;
     let permission = json!({"tool": "Bash", "agentId": "a1"});
     session.take("PermissionRequest", permission).await;
     session.restart_server();
     assert_waits_for_a_dialog(&session.resume().await);
 
-    session.take("Stop", json!({"backgroundRunning": true})).await;
+    session
+        .take("Stop", json!({"backgroundRunning": true}))
+        .await;
     session.take("Stop", json!({})).await;
     session.assert_typed_only(&[PAUSE]).await;
     assert_waits_for_a_dialog(&session.shown().await);
 
-    session.take("Stop", json!({"backgroundRunning": false})).await;
+    session
+        .take("Stop", json!({"backgroundRunning": false}))
+        .await;
     session.until_typed(&[PAUSE, RESUME]).await;
 }
 

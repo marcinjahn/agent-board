@@ -142,10 +142,7 @@ impl ResumedStart {
 
 /// The words the board draws for a paused session. Those of its resumed start win over those of the
 /// pause itself.
-fn words_of_paused(
-    pause: &PauseFacts,
-    resumed_start: Option<&ResumedStart>,
-) -> Cow<'static, str> {
+fn words_of_paused(pause: &PauseFacts, resumed_start: Option<&ResumedStart>) -> Cow<'static, str> {
     resumed_start.map_or_else(|| pause.words().into(), ResumedStart::words)
 }
 

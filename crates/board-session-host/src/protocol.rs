@@ -896,7 +896,10 @@ mod tests {
     #[tokio::test]
     async fn the_session_of_a_resumed_start_tells_its_id_and_any_other_leaves_it_out() {
         for (resumed_start, ending) in [
-            (Some("5eed"), &br#""size_owner":0,"resumed_start":"5eed"}"#[..]),
+            (
+                Some("5eed"),
+                &br#""size_owner":0,"resumed_start":"5eed"}"#[..],
+            ),
             (None, &br#""size_owner":0}"#[..]),
         ] {
             let info = SessionInfo {

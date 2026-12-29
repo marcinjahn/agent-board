@@ -180,8 +180,7 @@ async fn enter(
         if !offered.contains(&location.session_location()) {
             return Err(NotResumable::OtherLocation.into());
         }
-        let (looking, checked, directory) =
-            (Arc::clone(app), sid.clone(), record.link.cwd.clone());
+        let (looking, checked, directory) = (Arc::clone(app), sid.clone(), record.link.cwd.clone());
         tokio::task::spawn_blocking(move || look_at_files(&looking, checked.as_str(), &directory))
             .await??;
         let (checked, expected, resumed_start) =
@@ -461,7 +460,11 @@ mod tests {
         let just_fits = "ż".repeat(200);
         let cut = format!("{just_fits}…");
         let table: [(u8, &[u8], Option<&str>); 7] = [
-            (1, b"the made-up program gave up\r\n", Some("the made-up program gave up")),
+            (
+                1,
+                b"the made-up program gave up\r\n",
+                Some("the made-up program gave up"),
+            ),
             (0, b"first\r\n  last  \r\n\r\n \t \r\n\r\n", Some("last")),
             (1, b"", None),
             (1, b"\r\n  \r\n\t\r\n", None),

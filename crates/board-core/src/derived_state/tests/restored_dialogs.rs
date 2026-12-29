@@ -82,11 +82,7 @@ fn a_restored_dialog_closes_with_the_end_of_a_later_batch_of_its_own_thread() {
             ] {
                 let mut activity = restarted_after(&opening);
 
-                step(
-                    &mut activity,
-                    &of_thread(own, batch(&calls, 20)),
-                    blocked,
-                );
+                step(&mut activity, &of_thread(own, batch(&calls, 20)), blocked);
                 step(
                     &mut activity,
                     &of_thread(own, batch(&calls, 30)),
@@ -367,5 +363,9 @@ fn a_dialog_of_an_unknown_thread_is_kept_as_such_beside_others() {
         &of("a", batch(&[("Bash", "call-1", false)], 40)),
         "blocked/question",
     );
-    step(&mut activity, &tool("PreToolUse", "Bash", 50), "working/call");
+    step(
+        &mut activity,
+        &tool("PreToolUse", "Bash", 50),
+        "working/call",
+    );
 }

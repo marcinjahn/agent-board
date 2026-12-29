@@ -239,7 +239,10 @@ mod tests {
             .map(String::as_str)
             .take_while(|argument| *argument != "--")
             .collect();
-        assert!(options.contains(&"--expand-environment=no"), "{arguments:?}");
+        assert!(
+            options.contains(&"--expand-environment=no"),
+            "{arguments:?}"
+        );
         assert_eq!(arguments.last().map(String::as_str), Some(command));
     }
 
@@ -277,7 +280,14 @@ mod tests {
             first.contains(&"--description=Agent board: session terminal".to_owned()),
             "{first:?}"
         );
-        for word in ["alacritty", "foot", "amber", "cobalt", "orchard", "lighthouse"] {
+        for word in [
+            "alacritty",
+            "foot",
+            "amber",
+            "cobalt",
+            "orchard",
+            "lighthouse",
+        ] {
             assert!(
                 first.iter().all(|argument| !argument.contains(word)),
                 "{word}: {first:?}"

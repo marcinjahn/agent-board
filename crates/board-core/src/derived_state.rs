@@ -271,7 +271,10 @@ impl SessionActivity {
     }
 
     fn mirrored_items(&self, at: Timestamp) -> Vec<MirroredItem> {
-        let open = self.dialogs.iter().filter_map(|dialog| dialog.item.as_ref());
+        let open = self
+            .dialogs
+            .iter()
+            .filter_map(|dialog| dialog.item.as_ref());
         let mut items: Vec<_> = self
             .ended_items
             .iter()
@@ -305,7 +308,7 @@ impl SessionActivity {
         self.move_turn(kind, &thread, event);
         self.update_now(kind, event);
         if let Some(opened) = opened_dialog(kind, event) {
-            self.open(thread, opened, event);
+            self.open(&thread, opened, event);
         }
         self.drop_old_items(event.at);
         self.derive(event.at)
@@ -327,20 +330,21 @@ impl SessionActivity {
             .retain(|opening| !opening.is_proven_over_by(kind, thread, event));
     }
 
-    fn open(&mut self, thread: Thread, kind: DialogKind, event: &SessionEvent) {
+    fn open(&mut self, thread: &Thread, kind: DialogKind, event: &SessionEvent) {
         let opening = Opening::by(event, thread.clone(), kind);
         let stands = self
             .standing
             .iter_mut()
-            .find(|standing| standing.is_of(&thread, kind) && standing.takes_in(event));
+            .find(|standing| standing.is_of(thread, kind) && standing.takes_in(event));
         match stands {
             Some(standing) => standing.merge(opening.clone()),
             None => self.standing.push(opening.clone()),
         }
 
-        let open = self.dialogs.iter_mut().find(|dialog| {
-            dialog.opening.is_of(&thread, kind) && dialog.takes_in_opening(event)
-        });
+        let open = self
+            .dialogs
+            .iter_mut()
+            .find(|dialog| dialog.opening.is_of(thread, kind) && dialog.takes_in_opening(event));
         let Some(Dialog { opening: own, item }) = open else {
             self.dialogs.push(Dialog {
                 opening,

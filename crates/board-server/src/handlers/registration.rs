@@ -521,11 +521,7 @@ fn link(
         .is_some()
         .then(|| pause::resume_with_program(&mut board, sid.as_str(), locked.at()))
         .filter(|resumed| resumed.changed);
-    if given
-        || resumed.is_some()
-        || former.is_some()
-        || board.link().as_ref() != Some(link)
-    {
+    if given || resumed.is_some() || former.is_some() || board.link().as_ref() != Some(link) {
         board.set_link(link);
         locked.store().touch(&mut board)?;
         locked.save(sid.as_str(), &board)?;
@@ -594,18 +590,16 @@ fn going_on(locked: &mut Locked<'_>, sid: &Id, host: &Host) -> Result<GoingOn, E
         );
         None
     };
-    Ok(match earlier {
-        Some(board) => GoingOn {
-            board,
-            started_as: Some(from),
-        },
-        None => {
-            starts.forget(&from);
-            GoingOn {
-                board: own,
-                started_as: None,
-            }
-        }
+    let Some(board) = earlier else {
+        starts.forget(&from);
+        return Ok(GoingOn {
+            board: own,
+            started_as: None,
+        });
+    };
+    Ok(GoingOn {
+        board,
+        started_as: Some(from),
     })
 }
 

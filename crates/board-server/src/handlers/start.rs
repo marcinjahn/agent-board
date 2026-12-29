@@ -119,7 +119,8 @@ fn remember_start(app: &AppState, started: &Started, request: &StartRequest) {
     );
 }
 
-/// Adds the directory, which the user chose, to the recent ones. A start that worked is not failed for it.
+/// Adds the directory, which the user chose, to the recent ones. A start that worked is not failed
+/// for it.
 fn remember_recent(state_dir: &Path, directory: &str) {
     if let Err(error) = RecentDirectories::remember(state_dir, directory) {
         tracing::warn!("cannot remember {directory} as a recent directory: {error}");
@@ -238,12 +239,21 @@ fn event(
     let remote = remote.map(|remote| ("remote", remote_text(remote).into()));
     let directory = ("directory", request.directory.as_str().into());
     let (event, fields) = match &request.given {
-        Given::Nothing => (STARTED, vec![Some(name), Some(location), Some(directory), mode]),
+        Given::Nothing => (
+            STARTED,
+            vec![Some(name), Some(location), Some(directory), mode],
+        ),
         Given::Prompt(prompt) => {
             let prompt = ("prompt", prompt.as_str().into());
             (
                 STARTED,
-                vec![Some(name), Some(location), Some(directory), mode, Some(prompt)],
+                vec![
+                    Some(name),
+                    Some(location),
+                    Some(directory),
+                    mode,
+                    Some(prompt),
+                ],
             )
         }
         Given::Conversation { sid, .. } => {

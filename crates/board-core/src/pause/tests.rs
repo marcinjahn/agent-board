@@ -142,9 +142,7 @@ impl World {
     }
 
     fn answer(&self, second: i64) -> Value {
-        let shown = self
-            .shown(second)
-            .map(|facts| ShownPause::new(facts, None));
+        let shown = self.shown(second).map(|facts| ShownPause::new(facts, None));
         serde_json::to_value(shown).expect("serializes")
     }
 }
