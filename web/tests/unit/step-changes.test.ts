@@ -244,6 +244,131 @@ test("the lines that count as known are those from when the list was asked for",
   assert.deepStrictEqual(work.value?.changes.knownLines, timeline.lines);
 });
 
+const newerEdit = {
+  kind: "edit",
+  at: "2100-01-01T00:00:00.000Z",
+  text: "src/newer.rs",
+  marks: [],
+};
+const withNewerEdit = {
+  ...timeline,
+  stamp: "a newer edit",
+  lines: [...timeline.lines, newerEdit],
+};
+
+/* The sheet of a task in progress, with what its block says of the reading. */
+async function running() {
+  const page = await loaded();
+  const { readingStatus } = await import("../../src/rules/task-changes.ts");
+  page.follow(opened(true));
+  await page.last().answer(timeline);
+  const held = () => page.work.value!.changes;
+  const status = (inProgress: boolean) => {
+    const told = page.work.value!.timeline;
+    const lines = told.state === "told" ? told.answer.lines : [];
+    return readingStatus(held(), { isPhase: false, inProgress, lines });
+  };
+  return { ...page, held, status };
+}
+
+const changesAsked = (asked: { url: string }[]) =>
+  asked.filter(({ url }) => url.endsWith("/changes")).length;
+
+const OVER = { text: "Read while it was in progress", canReadAgain: true };
+const NOTHING = { text: "", canReadAgain: false };
+const CONFLICT = "A commit has a conflict; the files are not listed.";
+
+test("a list read while a task was in progress is offered to be read again once it is over", async () => {
+  const { follow, changes, last, status } = await running();
+  changes.foldChanges();
+  await last().answer(sample);
+  assert.deepStrictEqual(status(true), NOTHING);
+  follow(opened(false));
+  assert.deepStrictEqual(status(false), OVER);
+});
+
+test("an end between the question and the answer counts as an end since", async () => {
+  const { follow, changes, last, status } = await running();
+  changes.foldChanges();
+  const list = last();
+  follow(opened(false));
+  await list.answer(sample);
+  assert.deepStrictEqual(status(false), OVER);
+});
+
+test("a lasting reason keeps its lines, and is offered to be read again after a newer edit", async () => {
+  const { held, changes, last, status } = await running();
+  changes.foldChanges();
+  await last().answer({ unavailable: { kind: "hasConflict" } });
+  assert.deepStrictEqual(held().knownLines, timeline.lines);
+  assert.deepStrictEqual(status(true), {
+    text: CONFLICT,
+    canReadAgain: false,
+  });
+  await vi.advanceTimersByTimeAsync(ROUND_MS);
+  await last().answer(withNewerEdit);
+  assert.deepStrictEqual(status(true), { text: CONFLICT, canReadAgain: true });
+});
+
+test("a lasting reason read while a task was in progress is offered once it is over", async () => {
+  const { follow, changes, last, status } = await running();
+  changes.foldChanges();
+  await last().answer({ unavailable: { kind: "hasConflict" } });
+  follow(opened(false));
+  assert.deepStrictEqual(status(false), {
+    text: CONFLICT,
+    canReadAgain: true,
+  });
+});
+
+test("a lasting reason told before any line was known counts the next lines as known", async () => {
+  const { follow, last, changes, work } = await loaded();
+  follow(opened(true));
+  changes.foldChanges();
+  await last().fail();
+  await last().answer({ unavailable: { kind: "hasConflict" } });
+  await vi.advanceTimersByTimeAsync(ROUND_MS);
+  await last().answer(timeline);
+  assert.deepStrictEqual(work.value?.changes.knownLines, timeline.lines);
+});
+
+test("another reading takes the offer away", async () => {
+  const { follow, changes, last, status } = await running();
+  changes.foldChanges();
+  await last().answer(sample);
+  follow(opened(false));
+  for (const answer of [sample, { unavailable: { kind: "hasConflict" } }]) {
+    changes.readChanges();
+    await last().answer(answer);
+    assert.strictEqual(status(false).canReadAgain, false);
+  }
+});
+
+test("a reason that may pass leaves what was known of the held list", async () => {
+  const { follow, held, changes, last } = await running();
+  changes.foldChanges();
+  await last().answer(sample);
+  await vi.advanceTimersByTimeAsync(ROUND_MS);
+  await last().answer(withNewerEdit);
+  follow(opened(false));
+  changes.readChanges();
+  await last().answer({ unavailable: { kind: "busy" } });
+  assert.deepStrictEqual(held().list, sample.changes);
+  assert.deepStrictEqual(held().knownLines, timeline.lines);
+  assert.strictEqual(held().wasInProgress, true);
+});
+
+test("neither a newer line nor the end of a task asks for the changes", async () => {
+  const { follow, asked, changes, last } = await running();
+  changes.foldChanges();
+  await last().answer(sample);
+  await vi.advanceTimersByTimeAsync(ROUND_MS);
+  await last().answer(withNewerEdit);
+  follow(opened(false));
+  await last().answer({ ...withNewerEdit, stamp: "over" });
+  assert.strictEqual(changesAsked(asked), 1);
+});
+
 test("a closed sheet drops what is on its way, and the next one starts folded", async () => {
   const { work, follow, changes, last } = await withList();
   changes.pressFile(FOLDED);

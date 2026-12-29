@@ -442,47 +442,52 @@ test(
       await route.fulfill({ json: {} });
     });
 
-    await test.step("opening an item", async () => {
-      await openItem(page, "open-3");
-      expect(await rendersSince(page)).toEqual({
-        root: 1,
-        rows: [],
-        sheet: ["open-3"],
+    try {
+      await test.step("opening an item", async () => {
+        await openItem(page, "open-3");
+        expect(await rendersSince(page)).toEqual({
+          root: 1,
+          rows: [],
+          sheet: ["open-3"],
+        });
       });
-    });
 
-    await test.step("a tick", async () => {
-      await page.locator("#chk-open-3").click();
-      await expect(openedSheet(page)).toBeHidden();
-      await expect(rowOf(page, "open-3")).toHaveCount(0);
-      await expect(finished).toContainText("9");
-      expect(await rendersSince(page)).toEqual({
-        root: 1,
-        rows: [],
-        sheet: [null],
+      await test.step("a tick", async () => {
+        await page.locator("#chk-open-3").click();
+        await expect(openedSheet(page)).toBeHidden();
+        await expect(rowOf(page, "open-3")).toHaveCount(0);
+        await expect(finished).toContainText("9");
+        expect(await rendersSince(page)).toEqual({
+          root: 1,
+          rows: [],
+          sheet: [null],
+        });
       });
-    });
 
-    await test.step("the board that confirms it", async () => {
-      const saved = items.map((item) =>
-        item.id === "open-3"
-          ? { ...item, user: { done: true, at: start.toISOString() } }
-          : item,
-      );
-      replies.change((reply) => changeSession(reply, sid, { items: saved }));
-      /* The page reads the board once it has the answer. A poll that starts before then draws the
-         new board but cannot end the pending tick, which takes a second draw. */
-      const ownRead = boardRead(page);
+      await test.step("the board that confirms it", async () => {
+        const saved = items.map((item) =>
+          item.id === "open-3"
+            ? { ...item, user: { done: true, at: start.toISOString() } }
+            : item,
+        );
+        replies.change((reply) => changeSession(reply, sid, { items: saved }));
+        /* The page reads the board once it has the answer. A poll that starts before then draws the
+           new board but cannot end the pending tick, which takes a second draw. */
+        const ownRead = boardRead(page);
+        answer();
+        await (await ownRead).finished();
+        /* The row is folded away, so only the next readings tell that the answer is drawn. */
+        await replies.read();
+        await replies.read();
+        const { root, rows: rendered, sheet } = await rendersSince(page);
+        expect(root).toBeLessThanOrEqual(1);
+        expect(rendered).toEqual([]);
+        expect(sheet).toEqual([]);
+      });
+    } finally {
+      /* The end of the test waits for every held request, also after a failure. */
       answer();
-      await (await ownRead).finished();
-      /* The row is folded away, so only the next readings tell that the answer is drawn. */
-      await replies.read();
-      await replies.read();
-      const { root, rows: rendered, sheet } = await rendersSince(page);
-      expect(root).toBeLessThanOrEqual(1);
-      expect(rendered).toEqual([]);
-      expect(sheet).toEqual([]);
-    });
+    }
 
     let answerPick!: () => void;
     const pickAnswered = new Promise<void>((resolve) => (answerPick = resolve));

@@ -27,8 +27,12 @@ export type StepChanges = {
   list: TaskChanges | PhaseChanges | null;
   /** Why the last answer had no list. */
   unavailable: ChangesUnavailable | null;
-  /** The lines of the timeline that were known when `list` was asked for; null if none were. */
+  /** The lines of the timeline that were known when the shown list, or the lasting reason for
+      none, was asked for; null if none were. */
   knownLines: TimelineLine[] | null;
+  /** Whether the step was in progress when the shown list, or the lasting reason for none, was
+      asked for. */
+  wasInProgress: boolean;
   /** Whether a phase's files are shown under the commit of each task. */
   isByTask: boolean;
   /** The files whose diffs are unfolded, by `fileKey()`. */
@@ -43,6 +47,7 @@ export const NO_CHANGES: StepChanges = {
   list: null,
   unavailable: null,
   knownLines: null,
+  wasInProgress: false,
   isByTask: false,
   unfoldedFiles: new Set(),
   files: new Map(),

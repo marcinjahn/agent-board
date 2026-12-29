@@ -18,11 +18,15 @@ import {
   kindWord,
   lineCounts,
   moreFilesText,
+  NOT_SENT,
   pathParts,
+  readingStatus,
   shownDiff,
+  SWITCHED_OFF,
   unavailableText,
   whyNoDiff,
 } from "../../src/rules/task-changes.ts";
+import type { Reading } from "../../src/rules/task-changes.ts";
 import sample from "../fixtures/payloads/task-changes.ts";
 import timeline from "../fixtures/payloads/task-timeline.ts";
 
@@ -234,6 +238,114 @@ test("the files may have changed since with a new edit or a command that ended",
   );
   assert.ok(hasChangedSince([], [line("edit", 1)]));
 });
+
+const known = [line("edit", 1)];
+const newer = [...known, line("command", 2)];
+
+const reading = (part: Partial<Reading> = {}): Reading => ({
+  isUnfolded: true,
+  request: "answered",
+  list: sample.changes,
+  unavailable: null,
+  knownLines: known,
+  wasInProgress: false,
+  ...part,
+});
+
+const lasting = (part: Partial<Reading> = {}) =>
+  reading({ list: null, unavailable: { kind: "notRecorded" }, ...part });
+
+const NOT_RECORDED = "Its commit is not recorded.";
+
+for (const [step, isPhase] of [
+  ["task", false],
+  ["phase", true],
+] as const) {
+  const finished = { isPhase, inProgress: false, lines: known };
+  const running = { ...finished, inProgress: true };
+
+  test(`a ${step}'s list with a newer edit or command is said to have changed`, () => {
+    const changed = { text: "Changed since", canReadAgain: true };
+    const later = { ...finished, lines: newer };
+    assert.deepStrictEqual(readingStatus(reading(), later), changed);
+    const over = reading({ wasInProgress: true });
+    assert.deepStrictEqual(readingStatus(over, later), changed);
+  });
+
+  test(`a ${step}'s list read while it was in progress says so once it is over`, () => {
+    assert.deepStrictEqual(
+      readingStatus(reading({ wasInProgress: true }), finished),
+      { text: "Read while it was in progress", canReadAgain: true },
+    );
+  });
+
+  test(`a ${step}'s lasting reason is offered to be read again once something is newer`, () => {
+    assert.deepStrictEqual(
+      readingStatus(lasting(), { ...finished, lines: newer }),
+      { text: NOT_RECORDED, canReadAgain: true },
+    );
+  });
+
+  test(`a ${step}'s lasting reason is offered to be read again once it is over`, () => {
+    assert.deepStrictEqual(
+      readingStatus(lasting({ wasInProgress: true }), finished),
+      { text: NOT_RECORDED, canReadAgain: true },
+    );
+  });
+
+  test(`where a ${step}'s changes are switched off, no reading is offered`, () => {
+    const off = lasting({
+      unavailable: { kind: "switchedOff" },
+      wasInProgress: true,
+    });
+    for (const now of [finished, running, { ...finished, lines: newer }])
+      assert.deepStrictEqual(readingStatus(off, now), {
+        text: SWITCHED_OFF,
+        canReadAgain: false,
+      });
+  });
+
+  test(`with nothing newer and no end since, only a running phase's reading is offered again (${step})`, () => {
+    /* A phase in progress can always be read again. */
+    const list = { text: "", canReadAgain: isPhase };
+    assert.deepStrictEqual(readingStatus(reading(), running), list);
+    assert.deepStrictEqual(
+      readingStatus(reading({ wasInProgress: true }), running),
+      list,
+    );
+    assert.deepStrictEqual(readingStatus(reading(), finished), {
+      text: "",
+      canReadAgain: false,
+    });
+    assert.deepStrictEqual(readingStatus(lasting(), finished), {
+      text: NOT_RECORDED,
+      canReadAgain: false,
+    });
+    assert.deepStrictEqual(readingStatus(lasting(), running), {
+      text: NOT_RECORDED,
+      canReadAgain: isPhase,
+    });
+  });
+
+  test(`a ${step}'s reading that failed or is on its way says so, also after its end`, () => {
+    const over = { wasInProgress: true };
+    assert.deepStrictEqual(
+      readingStatus(reading({ ...over, request: "failed" }), finished),
+      { text: NOT_SENT, canReadAgain: true },
+    );
+    assert.deepStrictEqual(
+      readingStatus(
+        lasting({ ...over, unavailable: { kind: "busy" } }),
+        finished,
+      ),
+      { text: "The host is busy reading this repository.", canReadAgain: true },
+    );
+    assert.deepStrictEqual(
+      readingStatus(reading({ ...over, request: "asked" }), finished),
+      { text: "Reading the changes…", canReadAgain: true },
+    );
+  });
+}
 
 test("only what has the parts of an answer is one", () => {
   const { changes } = sample;

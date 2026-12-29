@@ -9,12 +9,10 @@ import { endsAtText } from "../rules/phase-work.ts";
 import {
   changedHead,
   editedHead,
-  hasChangedSince,
-  isPassing,
-  NOT_SENT,
+  readingStatus,
   SWITCHED_OFF,
-  unavailableText,
 } from "../rules/task-changes.ts";
+import type { StepNow } from "../rules/task-changes.ts";
 import { withEarlier } from "../rules/task-timeline.ts";
 import { foldChanges, readChanges } from "../step-changes.ts";
 import * as StepWorkStore from "../stores/step-work.ts";
@@ -139,9 +137,8 @@ export class StepChanges extends Component<StepChangesProps> {
         </h3>
         <Status
           changes={changes}
-          /* What a running phase has changed cannot be told from here, so it can always be read
-             again. */
-          isMoving={isPhase && inProgress}
+          isPhase={isPhase}
+          inProgress={inProgress}
           lines={
             work.timeline.state === "told" ? work.timeline.answer.lines : []
           }
@@ -208,36 +205,14 @@ function Head({
 /* How the reading is doing, with the button for another one where that may bring more. */
 function Status({
   changes,
-  isMoving,
-  lines,
   buttonRef,
-}: {
+  ...step
+}: StepNow & {
   changes: Changes;
-  isMoving: boolean;
-  lines: TaskTimeline["lines"];
   buttonRef: RefObject<HTMLButtonElement | null>;
 }) {
-  const { isUnfolded, request, list, unavailable, knownLines } = changes;
-  const isAsked = request === "asked";
-  let text = "";
-  let canReadAgain = false;
-  if (isAsked || request === "notAsked") {
-    if (isUnfolded) text = "Reading the changes…";
-    canReadAgain = isAsked && !!list;
-  } else if (request === "failed") {
-    text = NOT_SENT;
-    canReadAgain = true;
-  } else if (unavailable) {
-    text = unavailableText(unavailable);
-    canReadAgain =
-      isPassing(unavailable) ||
-      (isMoving && unavailable.kind !== "switchedOff");
-  } else if (knownLines && hasChangedSince(knownLines, lines)) {
-    text = "Changed since";
-    canReadAgain = true;
-  } else {
-    canReadAgain = isMoving;
-  }
+  const { text, canReadAgain } = readingStatus(changes, step);
+  const isAsked = changes.request === "asked";
   if (!text && !canReadAgain) return null;
   return (
     <div class="changes-status">

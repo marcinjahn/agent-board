@@ -263,6 +263,65 @@ function sizeText(bytes: number): string {
     : (bytes / 1_000_000).toFixed(1) + " MB";
 }
 
+/* ---------- how the reading is doing ---------- */
+
+export type Reading = {
+  isUnfolded: boolean;
+  request: "notAsked" | "asked" | "answered" | "failed" | "none";
+  list: TaskChanges | PhaseChanges | null;
+  unavailable: ChangesUnavailable | null;
+  knownLines: TimelineLine[] | null;
+  wasInProgress: boolean;
+};
+
+export type StepNow = {
+  isPhase: boolean;
+  inProgress: boolean;
+  lines: TimelineLine[];
+};
+
+/* The sentence on the reading of the changes, and whether another reading is offered. */
+export function readingStatus(
+  {
+    isUnfolded,
+    request,
+    list,
+    unavailable,
+    knownLines,
+    wasInProgress,
+  }: Reading,
+  { isPhase, inProgress, lines }: StepNow,
+): { text: string; canReadAgain: boolean } {
+  /* What a running phase has changed cannot be told from here, so it can always be read again. */
+  const isMoving = isPhase && inProgress;
+  const isAsked = request === "asked";
+  const isNewer = !!knownLines && hasChangedSince(knownLines, lines);
+  const hasEnded = wasInProgress && !inProgress;
+  let text = "";
+  let canReadAgain = false;
+  if (isAsked || request === "notAsked") {
+    if (isUnfolded) text = "Reading the changes…";
+    canReadAgain = isAsked && !!list;
+  } else if (request === "failed") {
+    text = NOT_SENT;
+    canReadAgain = true;
+  } else if (unavailable) {
+    text = unavailableText(unavailable);
+    canReadAgain =
+      isPassing(unavailable) ||
+      (unavailable.kind !== "switchedOff" && (isMoving || isNewer || hasEnded));
+  } else if (isNewer) {
+    text = "Changed since";
+    canReadAgain = true;
+  } else if (hasEnded) {
+    text = "Read while it was in progress";
+    canReadAgain = true;
+  } else {
+    canReadAgain = isMoving;
+  }
+  return { text, canReadAgain };
+}
+
 /* ---------- why there are none ---------- */
 
 const UNAVAILABLE = new Map<string, string>([

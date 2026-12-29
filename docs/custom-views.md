@@ -567,7 +567,8 @@ What the place Initiative shows:
 - "Changes" is folded at first, and nothing of the changes is asked until it is opened; a diff that
   does not come with the list is asked when its file is opened. Nothing is asked again by itself:
   "Read again" does it, offered where a reading failed in a way that may pass, where a task's agents
-  have edited or run something since, and for a phase in progress.
+  have edited or run something since, where a task or a phase was in progress when its changes were
+  read and no longer is, and for a phase in progress.
 - The list shows git's count. A task's head says until then how many files its agents edited. That
   number counts their edits, not what a command changed, and stands only where it is exact: the
   setting is `full`, the agents are tied and all their lines are held, and each edit has a known

@@ -118,6 +118,28 @@ test("the changes are asked for only once they are unfolded", async () => {
   assert.deepStrictEqual(held().list, sample.changes);
 });
 
+test("what was read while a phase was in progress is offered to be read again once it is over", async () => {
+  const { follow, changes, last, asked, held } = await withSheet(true);
+  const { readingStatus } = await import("../../src/rules/task-changes.ts");
+  const over = () =>
+    readingStatus(held(), { isPhase: true, inProgress: false, lines: [] });
+  changes.foldChanges();
+  await last().answer({ changes: twoTasks });
+  follow(opened(false, null));
+  assert.deepStrictEqual(over(), {
+    text: "Read while it was in progress",
+    canReadAgain: true,
+  });
+  const lists = asked.filter(({ url }) => url.endsWith("/changes"));
+  assert.strictEqual(lists.length, 1);
+
+  follow(opened(true, null));
+  changes.readChanges();
+  await last().answer({ unavailable: { kind: "hasConflict" } });
+  follow(opened(false, null));
+  assert.strictEqual(over().canReadAgain, true);
+});
+
 test("the switch between the forms asks nothing, and lasts while the sheet is open", async () => {
   const { asked, held, changes, follow } = await withList();
   assert.strictEqual(held().isByTask, false);

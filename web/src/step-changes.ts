@@ -23,6 +23,8 @@ import type { StepChanges, Told } from "./stores/step-work.ts";
 
 type Opened = {
   path: string;
+  /** Whether the step is in progress now. */
+  inProgress: boolean;
   /** Whether a reply is one that this step's changes can be read from. */
   isAnswer: typeof isTaskChangesAnswer | typeof isPhaseChangesAnswer;
   /** What is on its way, by address. */
@@ -32,10 +34,19 @@ type Opened = {
 let opened: Opened | null = null;
 
 /* To be called with the step's address when its sheet opens, before anything else here. */
-export function openChanges(path: string, step: "task" | "phase"): void {
+export function openChanges(
+  path: string,
+  step: "task" | "phase",
+  inProgress: boolean,
+): void {
   closeChanges();
   const isAnswer = step === "task" ? isTaskChangesAnswer : isPhaseChangesAnswer;
-  opened = { path, isAnswer, requests: new Map() };
+  opened = { path, inProgress, isAnswer, requests: new Map() };
+}
+
+/* To be called when the step goes into or out of progress. */
+export function followProgress(inProgress: boolean): void {
+  if (opened) opened.inProgress = inProgress;
 }
 
 export function closeChanges(): void {
@@ -47,8 +58,14 @@ export function closeChanges(): void {
    all, and what the agents have done since. */
 export function followTimeline(): void {
   const changes = held();
-  if (changes?.list && !changes.knownLines) change({ knownLines: linesNow() });
+  if (changes && showsAnswer(changes) && !changes.knownLines)
+    change({ knownLines: linesNow() });
   askIfWanted();
+}
+
+/* Whether a list is shown, or a reason for none that another reading is not expected to change. */
+function showsAnswer({ list, unavailable }: StepChanges): boolean {
+  return !!list || (!!unavailable && !isPassing(unavailable));
 }
 
 export function foldChanges(): void {
@@ -66,8 +83,8 @@ function askIfWanted(): void {
 export function readChanges(): void {
   const changes = held();
   if (!opened || !changes || changes.request === "asked" || !mayAsk()) return;
-  const { isAnswer } = opened;
-  const knownLines = linesNow();
+  const { isAnswer, inProgress } = opened;
+  const atAsking = { knownLines: linesNow(), wasInProgress: inProgress };
   change({ request: "asked" });
   void ask(opened, opened.path + "/changes", (reply) => {
     if (reply?.status === 404) {
@@ -75,11 +92,14 @@ export function readChanges(): void {
     } else if (!reply?.ok || !isAnswer(reply.body)) {
       change({ request: "failed" });
     } else if ("changes" in reply.body) {
-      takeList(reply.body.changes, knownLines);
+      takeList(reply.body.changes, atAsking);
     } else {
       const { unavailable } = reply.body;
       change({
-        ...(!isPassing(unavailable) && StepWorkStore.NO_CHANGES),
+        ...(!isPassing(unavailable) && {
+          ...StepWorkStore.NO_CHANGES,
+          ...atAsking,
+        }),
         isUnfolded: held()?.isUnfolded ?? false,
         isByTask: held()?.isByTask ?? false,
         request: "answered",
@@ -93,7 +113,7 @@ export function readChanges(): void {
    answers to the same questions are there. */
 function takeList(
   list: TaskChanges | PhaseChanges,
-  knownLines: StepChanges["knownLines"],
+  atAsking: Pick<StepChanges, "knownLines" | "wasInProgress">,
 ): void {
   const changes = held();
   if (!opened || !changes) return;
@@ -112,7 +132,7 @@ function takeList(
     request: "answered",
     list,
     unavailable: null,
-    knownLines,
+    ...atAsking,
     unfoldedFiles: new Set(unfolded.keys()),
     files: new Map(
       [...changes.files].filter(
