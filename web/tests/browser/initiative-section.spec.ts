@@ -550,6 +550,12 @@ const tasksDone = (done: number, total: number) =>
     status: index < done ? "completed" : "pending",
   }));
 
+/** As long as the plan's own line on what a phase waits for may be. */
+const LONG_WAIT =
+  "waits for the bookbinder, who has the cards of drawer 7 and of each drawer below it. "
+    .repeat(4)
+    .slice(0, 300);
+
 /** Phases as the server sends them. The first one's tasks are unfolded. */
 const SENT_PHASES = [
   {
@@ -567,6 +573,14 @@ const SENT_PHASES = [
         outcome: "as_planned",
         completedAt: minutesAgo(220.2),
         says: { text: TASK_SENTENCE, mark: "done" },
+      },
+      {
+        id: "2",
+        title: LONG_TITLE,
+        status: "in_progress",
+        type: "implementation",
+        model: "opus",
+        says: { text: LONG_WAIT, mark: "waiting" },
       },
     ],
   },
@@ -675,6 +689,14 @@ test("a row of the plan is read whole in a narrow list, but for a free text, whi
       .soft(Math.abs(shown - 3 * lineHeight), "the free text's three lines")
       .toBeLessThanOrEqual(1);
     expect.soft(whole, "the whole free text").toBeGreaterThan(shown + 1);
+
+    const held = stepRow(page, 9, 2);
+    const sentence = held.locator(".line-part").first();
+    await expect(sentence).toHaveText(LONG_WAIT);
+    const { cutOff } = await inkOf(sentence, held);
+    expect
+      .soft(cutOff, "how much of a task's sentence is cut off")
+      .toBeLessThanOrEqual(0.5);
   };
 
   if (project.name === "desk") {

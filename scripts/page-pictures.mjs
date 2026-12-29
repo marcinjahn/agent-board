@@ -1144,6 +1144,84 @@ const BOARDS = {
       },
     },
   },
+  /* Tasks that wait, each saying why or since when it could have started. A phase that an open item
+     names and a session that is idle keep other tasks from saying that the plan gives no reason, so
+     these are apart. */
+  waits: () => ({
+    drawers: {
+      title: "Card drawers",
+      turn: working(2, "Sorting the cards"),
+      items: {
+        "printer-ribbon": {
+          kind: "action",
+          title: "Put a new ribbon into the label printer",
+          why: "The session cannot reach the printer.",
+          phase: "2",
+          task: "2",
+        },
+      },
+      initiative: {
+        name: "card-drawers",
+        phases: [
+          {
+            ...inProgressSince(5, "Rebinding"),
+            now: {
+              text: "waits for the bookbinder, who has the cards of drawer 7",
+              since: ago({ minutes: 20 }),
+            },
+            tasks: [
+              task(1, "Sort the loose cards", "completed", {
+                completedAt: ago({ minutes: 40 }),
+              }),
+              task(2, "Return the cards to drawer 7", "pending", {
+                blockedBy: [1],
+              }),
+              task(3, "Count drawer 7", "pending", { blockedBy: [2] }),
+            ],
+          },
+          {
+            ...inProgressSince(4, "Drawer labels"),
+            tasks: [
+              task(1, "Write the label texts", "completed", {
+                completedAt: ago({ minutes: 30 }),
+              }),
+              task(2, "Print the labels", "pending", { blockedBy: [1] }),
+              task(3, "List the drawers without a label", "pending", {
+                blockedBy: [1],
+              }),
+            ],
+          },
+          {
+            ...inProgressSince(3, "Shelf list"),
+            tasks: [
+              task(1, "Walk the shelves", "completed", {
+                completedAt: ago({ minutes: 59 }),
+              }),
+              task(2, "Type the shelf list", "pending", { blockedBy: [1] }),
+            ],
+          },
+        ],
+      },
+    },
+    atlases: {
+      title: "Atlas cabinet",
+      turn: stopped(30),
+      initiative: {
+        name: "atlas-cabinet",
+        phases: [
+          {
+            ...inProgressSince(2, "Flat drawers"),
+            tasks: [
+              task(1, "Measure the atlases", "completed", {
+                completedAt: ago({ minutes: 50 }),
+              }),
+              task(2, "Plan the drawers", "pending", { blockedBy: [1] }),
+            ],
+          },
+        ],
+      },
+    },
+  }),
   none: {},
   over: {
     inventory: { title: "Yearly inventory", ended: true },
@@ -1463,6 +1541,10 @@ const OPEN_THE_COMPLETED = {
   click: '#initiative-completed-toggle[aria-expanded="false"]',
   ifShown: true,
 };
+
+/* In a window 1400 px wide the two halves share 1118 px: the window less the sessions list's
+   264 px and two handles of 9 px. The Overview's 380 px are 0.3399 of that. */
+const NARROW_PANE = { "agent-board.split": "0.3399" };
 
 const answered = (body) => ({ GET: { body } });
 const OUT_OF_ORDER = { status: 500, body: { error: "out of order" } };
@@ -1818,9 +1900,7 @@ const SCENES = [
     steps: [{ unfold: true }],
   },
   ...[
-    // In a window 1400 px wide the two halves share 1118 px: the window less the sessions list's
-    // 264 px and two handles of 9 px. The Overview's 380 px are 0.3399 of that.
-    ["initiative-narrow-pane", { "agent-board.split": "0.3399" }],
+    ["initiative-narrow-pane", NARROW_PANE],
     ["initiative-alone", { "agent-board.terminal": "closed" }],
   ].map(([name, stored]) => ({
     name,
@@ -1831,6 +1911,22 @@ const SCENES = [
     // Only a desk has panes to size and close.
     arrangements: ["desk"],
     steps: [{ unfold: true }],
+  })),
+  ...[
+    ["task-waits", "drawers"],
+    ["task-waits-idle", "atlases"],
+    [
+      "task-waits-narrow-pane",
+      "drawers",
+      { stored: NARROW_PANE, arrangements: ["desk"] },
+    ],
+  ].map(([name, session, arranged]) => ({
+    name,
+    board: "waits",
+    hash: `${session}/initiative`,
+    ready: SESSION_SHOWN,
+    steps: [{ unfold: true }],
+    ...arranged,
   })),
   {
     name: "phase-waits",

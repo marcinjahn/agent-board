@@ -1179,7 +1179,7 @@ leaves out what the row shows already; its sheet has the sentence whole, and for
 for you the whole of what is asked. The server derives the sentence from the files, from GitHub and
 from the session. The one exception is the `now` line that a phase's `TASKS.json` can hold, the plan's own
 sentence on what the phase waits for, which is said only while nothing in the phase's tasks
-contradicts it. [docs/initiative-plan.md](docs/initiative-plan.md) has the tables, in the order in
+contradicts it. The task that the phase stands at says it too. [docs/initiative-plan.md](docs/initiative-plan.md) has the tables, in the order in
 which they apply, and what writes each field of the files.
 
 A phase in progress whose session is idle says so first, such as `its session is idle · ` and a
@@ -1213,6 +1213,12 @@ permission dialog is open for them, which its phase then says too. The board tel
 task's by the jj workspaces they enter or edit in; [docs/initiative-plan.md](docs/initiative-plan.md)
 says where those lie and what the server answers about a task's timeline and a phase's agents. A
 session launched before an update shows less until it is launched again.
+
+A task that waits says what for, in a phase in progress: `waits for you: ` and the title of an open
+item that names it, or the phase's `now` line and `· since 16:04`. A task that is ready and not
+started says since when, and `ready since 16:04 · its session is idle` (or `has ended`) when that
+holds it up. Where its session is at work, nothing in the phase has been in progress for 10 minutes
+and the board knows no reason, it says `ready since 15:01, not started; the plan does not say why`.
 
 #### What it asks GitHub
 

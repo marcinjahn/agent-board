@@ -72,7 +72,9 @@ fields as the splitter.
 | `now.since`               | time; required with `now.text`                                          | coordinating session: with `now.text`                                                                                |
 
 `now` is the plan's own sentence on what the phase waits for, and `result` says in one sentence what
-came of a task. A program that does not know them ignores them. A `now` that lacks a `text` that is
+came of a task. The board says `now` on the phase, and on the task the phase stands at (see
+[What a task's row says](#what-a-tasks-row-says)). A program that does not know them ignores them.
+A `now` that lacks a `text` that is
 not blank, or a `since` that is a time, cannot be used and counts as one field left out. The board's
 answer about a plan has no `now`; a task there has `result` where the file has one.
 
@@ -93,8 +95,8 @@ they are read for. A task's `baseCommit` is accepted and not used to find its co
 - The tasks after the last verification are the phase's closing steps. A verification is blocked by
   every earlier `implementation` and `verification` task, and by a `user` task only where the
   reviewed work needs it. It never needs a closing step closed.
-- A `user` task is set `completed` only on the user's word or on a fact that shows it, noted with the
-  task. A step the user declines, and a closing step replaced by a fix round, is `dropped`. The board
+- A `user` task is set `completed` only on the user's word or on a fact that shows it, said in its
+  `result`. A step the user declines, and a closing step replaced by a fix round, is `dropped`. The board
   does not show a dropped task, in no list and no count. It may stay in the file or be removed from
   it, and the board reads both. One that stays satisfies a `blockedBy` as a completed one does. The
   id of a removed task is taken out of every `blockedBy` and is not used again. A phase in progress
@@ -123,7 +125,8 @@ they are read for. A task's `baseCommit` is accepted and not used to find its co
   show as `in_progress`.
 - No field says what a task waits for. The board derives that, and what a phase waits for, so it
   cannot lag behind a status. The one exception is the `now` line of a `TASKS.json`, which the board
-  says only while nothing contradicts it (see the note on line 14a).
+  says only while nothing contradicts it (see the note on line 14a, and for a task
+  [What a task's row says](#what-a-tasks-row-says)).
 - A file without the newer fields and types is valid and means what it always meant. A value that
   cannot be used, such as a time or a `description` that is not one, is counted as left out.
 
@@ -289,12 +292,12 @@ user, as the board's own such lines are.
   named the initiative. It has ended when it is not live, and is idle when its state is `your_turn`.
   Any other state, or none, counts as at work. An idle or ended session is named first, "its session
   is idle · " and the title, and the mark is `other`.
-- Line 15, when the agents of every task in progress are silent, so that their rows say "nothing
-  heard for 12 min": the phase says "nothing heard for 12 min · ", with the minutes of the one heard
+- Line 15, when the agents of every task in progress are silent, so that by itself each of their
+  rows says "nothing heard for 12 min": the phase says "nothing heard for 12 min · ", with the minutes of the one heard
   last, then the title, or for several tasks their number as "3 tasks". The mark is `other`.
 - Line 15, otherwise, while a task in progress has agents at work, as the note under the task's rows
-  has it: one task in progress gives "working: ", its title, then " · " and what its row says, left
-  out where that is "in progress". Several give "working: 3 tasks".
+  has it: one task in progress gives "working: ", its title, then " · " and what the task says by
+  itself, left out where that is "in progress". Several give "working: 3 tasks".
 - Line 18: of the `completed` tasks it names the one with the latest `completedAt`, and where none
   has one, the last in the order of the task list.
 - Lines 13, 14b, 15, 17 and 18: a task's title is whole in the `text` of the phase. Where a text is
@@ -334,6 +337,8 @@ status as written" is never said of one.
 | a ready `user` task of a phase `in_progress` | "waits for you"                                                               |
 | a `delivery` task in progress                | the text of line 14, else as any other task in progress                       |
 | a permission dialog is open for its agents   | "waits for you: a permission in the terminal"                                 |
+| an open item names it (see below)            | "waits for you: " and the item's title                                        |
+| in progress, the `now` line holds (below)    | the line's `text`, then " · since 16:04"                                      |
 | the turn of its task agent is over           | "its agent has reported, not recorded yet", then " · 6 min"                   |
 | a command or a launch of its agents runs     | what it is for, else "a command" or "an agent", then " · 6 min"               |
 | nothing heard of its agents for 10 minutes   | "nothing heard for 12 min"                                                    |
@@ -341,11 +346,15 @@ status as written" is never said of one.
 | any other call of its agents came last       | "edited a file", "last: " or "started: " and what it is for, "used WebFetch"  |
 | any other task in progress                   | "its session is idle" or "its session has ended", else "in progress"          |
 | `pending` with unsatisfied blockers          | "waiting for Tasks 3 and 4"; a dropped blocker is satisfied and not named     |
-| `pending`                                    | "not started"                                                                 |
+| `pending`, the `now` line holds (below)      | the line's `text`, then " · since 16:04"                                      |
+| ready `pending`, the session idle or ended   | "ready since 16:04 · its session is idle" or "… · its session has ended"      |
+| ready `pending`, left alone without a reason | "ready since 15:01, not started; the plan does not say why"                   |
+| ready `pending`                              | "ready since 16:04"                                                           |
+| `pending`, otherwise                         | "not started"                                                                 |
 | anything else                                | the status as written                                                         |
 
-- The six rows from the permission dialog to the last call are those of a task in progress, other
-  than a `delivery`, whose agents are at work: at least one agent is tied to it (see [Where a
+- The rows of the permission dialog and of what the agents do, from the turn that is over to the
+  last call, are those of a task in progress, other than a `delivery`, whose agents are at work: at least one agent is tied to it (see [Where a
   workspace lies](#where-a-workspace-lies)) and the session is neither ended nor idle. Otherwise the
   row reads as that of any other task in progress. It reads "in progress" also while no call of its
   agents is known.
@@ -360,6 +369,41 @@ status as written" is never said of one.
   call has run, as a part of its own that is always in sight.
 - A call that has ended is said by its description after "last: ", without minutes. One that still
   runs, and is neither a command nor a launch, is said by its description alone.
+- The rows of an open item, of the `now` line and of a ready `pending` task are said only in a phase
+  `in_progress`. A task is ready by the rule of the notes on a phase's row. "not started" is left
+  for a `pending` task whose phase is not `in_progress` or itself waits for a phase.
+- An open item is said on the task it names with `phase` and `task`, while that task is in progress
+  or is ready and `pending`. It is an item as line 16 has it. Of several, the first in the board's
+  order is said, with its title whole. A `pending` task with an unfinished blocker says "waiting for
+  Task 3" instead.
+- The `now` line holds by the rule of the note on line 14a. Its `text` is trimmed and loses one full
+  stop at its end; the time is its `since`. Every task in progress says it. With no task in
+  progress, only the first ready `pending` task of the list does. Tasks of every type count for
+  that: where the first is a `user` task, which says "waits for you", no task says the line.
+- The mark is `waiting` for an open item and for the `now` line, and `open` for a ready task. A text
+  that opens with "waits for you" is drawn as asking the user, as for a phase (see
+  [What a phase's row says](#what-a-phases-row-says)).
+- The time of "ready since" is the latest `completedAt` of the task's `completed` blockers, and is
+  given only if each of them has one that is not ahead. Without a `completed` blocker it is the
+  `startedAt` of the phase. Without such a time the row says "ready", or for an idle session "ready ·
+  its session is idle".
+- "not started; the plan does not say why" needs all of these:
+  - the task has a time of "ready since";
+  - no task of the phase is in progress;
+  - that time, and every `startedAt` and `completedAt` of the phase's tasks, dropped ones included,
+    is at least 10 minutes old;
+  - the phase has no review that awaits its decision, no unrecorded step and no ready `user` task;
+  - its `now` line does not hold, and no open item names the phase;
+  - the session is at work: it has not ended, and is not idle, waiting at a dialog or in an unknown
+    state.
+
+  Every ready task of the phase then says it, each with its own time of "ready since".
+
+- A time is given as "16:04" in the host's time zone, with the date before it when that is not
+  today. The rows of an open item, of the `now` line and of a ready task have no `short` and no
+  `since` in the task's `says`.
+- The phase's sentence and the `now` of a task's timeline go on telling what the task's agents do,
+  whatever an open item or the `now` line puts on the task's row.
 - The board loses sight of a call that was open when the server restarted. One that began at or after
   the last event told of its agent may still run and is said after "started: "; an earlier one is
   said after "last: ".
@@ -472,7 +516,7 @@ add members and values.
 | `reports`      | whether the session reports what its agents do at all                                                                                                  |
 | `setting`      | `full`, or `off` while `AGENT_BOARD_TASK_ACTIVITY` has paths and command text dropped                                                                  |
 | `tied`         | whether any agent is tied to the task                                                                                                                  |
-| `now`          | the sentence and mark of the task's row, only for a task in progress, else null; `since` where the sentence tells of agents and a time is known        |
+| `now`          | what the task says by itself, with its mark, only for a task in progress, else null; `since` where the sentence tells of agents and a time is known    |
 | `lastEventAt`  | the latest event of the task's agents; left out when there is none                                                                                     |
 | `waitsOn`      | null, `{"kind": "permission", "since", "tool", "description"}` (the last two where known), or `{"kind": "record", "since"}` for an unrecorded report   |
 | `calls`        | the calls of its agents and helpers, those no longer kept included; `failedCommands` is left out while the session does not send an event of each call |
@@ -805,6 +849,15 @@ first. An address that a `pr` item of the session already has is not asked for t
   interrupted or ended in a failure: it cannot know then whether a background task still runs.
 - A coordinating session that works on without starting a task and leaves its `now` line in place
   keeps the line standing.
+- "ready since" is taken from when the session recorded the ends of the blockers. A task added by a
+  later replanning can show a time from before it was written.
+- A wait of one task while its phase goes on with other tasks is not said. Such a task says "ready
+  since".
+- A phase has one `now` line. Where two of its tasks wait for different things, it is said on the
+  first.
+- A call that the board lost sight of at a restart does not end the `now` line.
+- A task can say the `now` line while its session has ended.
+- A task can say "waits for you: …" while its phase says "working: …".
 - The board can tell that the user did a step and the session has not recorded it only for a `user`
   task, in a phase `in_progress`, that an item still on the board names. A step of the user's with an
   older task type and a phase still `pending` are not covered; such a phase goes on reading "not
@@ -836,3 +889,36 @@ only they could tell stands in brackets. Of its completed phases only Phase 1 ha
 | 7     | `pending`     | waiting for Phase 6 to be merged, not split into tasks yet                                                                                                          |
 | 8     | `pending`     | waiting for Phases 4, 5 and 7 to be deployed, not split into tasks yet                                                                                              |
 | 9     | `pending`     | not started, not split into tasks yet                                                                                                                               |
+
+The `TASKS.json` of another invented phase, which is `in_progress`, with the fields that the rows are
+read from:
+
+```json
+{
+  "now": {
+    "text": "waits for the bookbinder, who has the cards of drawer 7",
+    "since": "2026-03-04T15:40:00Z"
+  },
+  "tasks": [
+    {
+      "id": 1,
+      "title": "Sort The Loose Cards",
+      "status": "completed",
+      "blockedBy": [],
+      "completedAt": "2026-03-04T15:20:00Z"
+    },
+    { "id": 2, "title": "Return The Cards", "status": "pending", "blockedBy": [1] },
+    { "id": 3, "title": "Count The Drawer", "status": "pending", "blockedBy": [2] }
+  ]
+}
+```
+
+On a host in UTC, later that day, with no open item and no agent of a task heard of since the line
+was written, the phase's row says "waits for the bookbinder, who has the cards of drawer 7", and the
+rows of its tasks say:
+
+| Task | Status      | What its row says                                                     |
+| ---- | ----------- | --------------------------------------------------------------------- |
+| 1    | `completed` | done                                                                  |
+| 2    | `pending`   | waits for the bookbinder, who has the cards of drawer 7 · since 15:40 |
+| 3    | `pending`   | waiting for Task 2                                                    |
