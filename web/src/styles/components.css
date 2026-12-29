@@ -2336,6 +2336,15 @@
     padding-block: 3px;
   }
 
+  /* What a helper did stands a step in, what a helper's helper did two. */
+  .timeline-line[data-depth="1"] > .timeline-said {
+    padding-left: var(--space-3);
+  }
+
+  .timeline-line[data-depth="2"] > .timeline-said {
+    padding-left: calc(2 * var(--space-3));
+  }
+
   .timeline-clock {
     color: var(--ink-3);
     white-space: nowrap;
@@ -2365,9 +2374,23 @@
     color: var(--ink-2);
   }
 
+  /* As large as its drawing, so that the word after it stands clear of it. */
   .timeline-mark > .grouped-mark {
     align-self: flex-start;
+    width: var(--space-4);
     height: 1lh;
+  }
+
+  /* Holds its unseen text, which would else stand out of the box that scrolls. */
+  .timeline-named {
+    position: relative;
+  }
+
+  .timeline-file {
+    flex: 1 1 100%;
+    margin: 0;
+    padding-left: calc(12px + var(--space-1));
+    color: var(--ink-2);
   }
 
   .step-unfold {
@@ -2422,11 +2445,17 @@
     display: flex;
     flex-wrap: wrap;
     align-items: baseline;
-    gap: 0 var(--space-2);
+    gap: var(--space-1) var(--space-2);
   }
 
   .changes-status {
     color: var(--ink-2);
+  }
+
+  /* It is there before it says something, so that this is announced. Out of the row, it does not
+     push the button in by the gap between them. */
+  .changes-status > [role="status"]:empty {
+    position: absolute;
   }
 
   .changed-files {

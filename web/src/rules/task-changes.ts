@@ -104,14 +104,14 @@ export function editedHead(
 
 export type LineCounts = { added: string; removed: string };
 
-/* Git's count. The parts stand one behind the other. */
+/* Git's count. */
 export function changedHead(
   sum: ChangesSum,
 ): { files: string; notCounted: string } & LineCounts {
   return {
     files: sum.files + " changed",
     ...signed(sum.added, sum.removed),
-    notCounted: sum.uncounted > 0 ? ", " + sum.uncounted + " not counted" : "",
+    notCounted: sum.uncounted > 0 ? sum.uncounted + " not counted" : "",
   };
 }
 
@@ -189,11 +189,15 @@ export function kindWord({ change }: ChangedFile): string {
   return KINDS.get(change) ?? "";
 }
 
-/* Null where the lines were not counted. */
-export function lineCounts({ added, removed }: ChangedFile): LineCounts | null {
-  return added === undefined || removed === undefined
-    ? null
-    : signed(added, removed);
+/* Null where the lines were not counted, and where only the name has changed. */
+export function lineCounts({
+  change,
+  added,
+  removed,
+}: ChangedFile): LineCounts | null {
+  if (added === undefined || removed === undefined) return null;
+  const isOnlyRenamed = change === "renamed" && !added && !removed;
+  return isOnlyRenamed ? null : signed(added, removed);
 }
 
 /* The directory with its last slash, and the name. */
@@ -268,6 +272,7 @@ function sizeText(bytes: number): string {
 export type Reading = {
   isUnfolded: boolean;
   request: "notAsked" | "asked" | "answered" | "failed" | "none";
+  isFirst: boolean;
   list: TaskChanges | PhaseChanges | null;
   unavailable: ChangesUnavailable | null;
   knownLines: TimelineLine[] | null;
@@ -285,7 +290,7 @@ export function readingStatus(
   {
     isUnfolded,
     request,
-    list,
+    isFirst,
     unavailable,
     knownLines,
     wasInProgress,
@@ -301,7 +306,7 @@ export function readingStatus(
   let canReadAgain = false;
   if (isAsked || request === "notAsked") {
     if (isUnfolded) text = "Reading the changes…";
-    canReadAgain = isAsked && !!list;
+    canReadAgain = isAsked && !isFirst;
   } else if (request === "failed") {
     text = NOT_SENT;
     canReadAgain = true;

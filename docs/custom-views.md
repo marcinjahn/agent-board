@@ -552,8 +552,9 @@ What the place Initiative shows:
   does: its whole sentence (for a phase that waits for the user its `short`, in which no title is
   cut), its facts (what it waits for, its times and how long it ran, for a phase
   its `pr` item's pull request or its branch and commit, for a task its type, model, outcome and
-  decision) and its description. A row shows no description. A step without `says`, from an earlier
-  server, shows its status as written.
+  decision) and its description: a task's directly under its sentence, above everything else, a
+  phase's at the end. A row shows no description. A step without `says`, from an earlier server,
+  shows its status as written.
 - A row's title and the line under it are read whole, in a list of any width, on as many lines as they
   need. The line is made of parts: an array of `LinePart` (`web/src/rules/line-parts.ts`), drawn by
   `web/src/components/line-parts.tsx`. A line breaks between parts first, and none begins or ends with
@@ -574,7 +575,9 @@ What the place Initiative shows:
 - "Activity" says of a task in progress what its agents do now, when they were last heard and what
   they wait on, and of any task with tied agents its calls, edited files, agents and launches.
   "Timeline" has their calls line by line in a box that scrolls by itself, with "Earlier" for the
-  lines before them.
+  lines before them. A line says how its call came out only where something is known to be wrong or it
+  still runs: a call that is over without such a mark has no words for it, whether or not its end was
+  told. The lines of a helper stand in by one step and those of a helper's helper by two.
 - A task's timeline, and a phase's agents, are asked when the sheet opens and when the step goes
   into or out of progress, and every 10 seconds while it is in progress or the last request failed.
   A hidden page asks nothing.

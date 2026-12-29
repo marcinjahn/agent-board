@@ -1118,7 +1118,8 @@ count, for a task its type unless it is `implementation`, its model and its revi
 shows the tasks of a phase under it; those of the first phase in progress are shown at first, and the
 browser remembers what you showed and hid, for the 50 initiatives used last. A press on the row, or
 Enter, opens the phase or the task by itself in a sheet, as an [item](#items-on-the-page) opens. It
-has the whole sentence, the description as text, and the facts: of a phase what it waits for, its
+has the whole sentence, the description as text, a task's directly under the sentence and a phase's at
+the end, and the facts: of a phase what it waits for, its
 tasks, its times, its pull request or else its branch and a link to its commit, how much of its files
 could not be read, since when a file has been unreadable and of when the reading shown in its place
 is, and when its files last changed; of a task its type, model, review result, decision and times.

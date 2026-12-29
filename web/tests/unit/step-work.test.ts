@@ -280,6 +280,69 @@ test("as many pages are asked for again when that place moves, and all come in o
   assert.deepStrictEqual(heldTexts(work), ["page 3b", "page 2b"]);
 });
 
+const running = (page: TaskTimeline): TaskTimeline => ({
+  ...page,
+  lines: page.lines.map((line) => ({ ...line, marks: ["running"] })),
+});
+
+/* As `withTwoPages()`, with something that still runs on the nearer page or on both. */
+async function withRunningPages(isOnBoth = false) {
+  const page = await loaded();
+  page.follow(opened());
+  await page.last().answer(paged("new", "c 3"));
+  page.askEarlier();
+  await page.last().answer(running(paged("page 3", "c 2")));
+  page.askEarlier();
+  const further = paged("page 2", "c 1");
+  await page.last().answer(isOnBoth ? running(further) : further);
+  return page;
+}
+
+test("a held page with a running line is asked for again with each round, and no other page is", async () => {
+  const { asked, work, last } = await withRunningPages();
+  const held = work.value;
+  await vi.advanceTimersByTimeAsync(ROUND_MS);
+  await last().answer(paged("new", "c 3"));
+  assert.strictEqual(cursorOf(last()), "c 3");
+  await last().answer(running(paged("page 3", "c 2")));
+  assert.strictEqual(asked.length, 5);
+  assert.strictEqual(work.value, held, "it still runs, so nothing changes");
+
+  await vi.advanceTimersByTimeAsync(ROUND_MS);
+  await last().answer(paged("new", "c 3"));
+  await last().answer(paged("page 3", "c 2"));
+  assert.strictEqual(asked.length, 7);
+  assert.deepStrictEqual(work.value?.earlierPages[0]!.lines[0]!.marks, []);
+  assert.strictEqual(work.value?.earlierPages[1], held?.earlierPages[1]);
+
+  await vi.advanceTimersByTimeAsync(ROUND_MS);
+  await last().answer(paged("new", "c 3"));
+  assert.strictEqual(asked.length, 8, "nothing runs any more");
+});
+
+test("each held page with a running line is asked for at its own place", async () => {
+  const { asked, work, last } = await withRunningPages(true);
+  await vi.advanceTimersByTimeAsync(ROUND_MS);
+  await last().answer(paged("newer", "c 3"));
+  await last().answer(running(paged("page 3", "c 2")));
+  await last().answer(paged("page 2", "c 1"));
+  assert.deepStrictEqual(asked.slice(3).map(cursorOf), [null, "c 3", "c 2"]);
+  assert.deepStrictEqual(
+    work.value?.earlierPages.map(({ lines }) => lines[0]!.marks),
+    [["running"], []],
+  );
+});
+
+test("the pages after one that begins elsewhere now are asked for from there", async () => {
+  const { asked, work, last } = await withRunningPages();
+  await vi.advanceTimersByTimeAsync(ROUND_MS);
+  await last().answer(paged("new", "c 3"));
+  await last().answer(paged("page 3", "c 2b"));
+  await last().answer(paged("page 2b", "c 1"));
+  assert.deepStrictEqual(asked.slice(3).map(cursorOf), [null, "c 3", "c 2b"]);
+  assert.deepStrictEqual(heldTexts(work), ["page 3", "page 2b"]);
+});
+
 test("a page that does not come again leaves all as it was until the next round", async () => {
   const { work, last } = await withTwoPages();
   const held = work.value;

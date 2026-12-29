@@ -54,13 +54,13 @@ function plan(): NonNullable<Session["initiative"]> {
 /** Answers every question about what was done for a task or phase, and keeps what was asked. */
 async function answerStepWork(
   page: Page,
-  answer: (asked: URL) => object,
+  answer: (asked: URL) => object | Promise<object>,
 ): Promise<string[]> {
   const asked: string[] = [];
   await page.route(/\/initiative\/phases\//, async (route) => {
     const url = new URL(route.request().url());
     asked.push(url.pathname.split("/initiative/phases/")[1] + url.search);
-    await route.fulfill({ json: answer(url) });
+    await route.fulfill({ json: await answer(url) });
   });
   return asked;
 }
@@ -140,11 +140,13 @@ test("a task in work shows its timeline at the foot, keeps the reader's place in
         {
           path: ".env",
           change: "modified",
+          added: 1,
+          removed: 1,
           diff: { state: "notShown", reason: "denied", text: secret },
         },
       ],
       moreFiles: 0,
-      sum: { files: 2, added: 1, removed: 0, uncounted: 1 },
+      sum: { files: 2, added: 2, removed: 1, uncounted: 0 },
       from: "workingFiles",
     },
   };
@@ -169,6 +171,11 @@ test("a task in work shows its timeline at the foot, keeps the reader's place in
   expect((await scrollOf(box)).top).toBeGreaterThan(0);
   expect(await fromFoot(box)).toBeLessThan(2);
   await expect(factOf(page, "Last heard")).toHaveText("5 min ago");
+
+  const failed = line("Check the types").locator(".timeline-mark");
+  const triangle = await rectangleOf(failed.locator(".icon"));
+  const word = await rectangleOf(failed.getByText("failed", { exact: true }));
+  expect(word.left).toBeGreaterThan(triangle.right);
 
   told = oneMore;
   await page.clock.fastForward("00:10");
@@ -213,9 +220,13 @@ test("a task in work shows its timeline at the foot, keeps the reader's place in
   expect(body.width).toBeLessThanOrEqual(body.visibleWidth);
   await expectNoSidewaysScrolling(page);
 
-  await expect(
-    sheet.getByRole("listitem").filter({ hasText: ".env" }),
-  ).toContainText("not shown");
+  const inRoot = sheet.getByRole("listitem").filter({ hasText: ".env" });
+  await expect(inRoot).toContainText("not shown");
+  const name = await rectangleOf(inRoot.locator(".changed-name"));
+  const counts = await rectangleOf(inRoot.locator(".changed-counts"));
+  const note = await rectangleOf(inRoot.locator(".changed-note"));
+  expect(Math.abs(counts.top - name.top)).toBeLessThanOrEqual(1);
+  expect(note.top - name.bottom).toBeLessThan(name.height / 2);
   await expect(sheet.getByRole("button", { name: /\.env/ })).toHaveCount(0);
   await expect(sheet).not.toContainText("denied");
   expect(await page.content()).not.toContain(secret);
@@ -270,7 +281,7 @@ test(
 );
 
 test(
-  "a phase's changes show by task what each commit changed, without asking again",
+  "a phase's changes are read again where the button stands, and show by task what each commit changed without asking again",
   { tag: "@any-size" },
   async ({ page, sessions }) => {
     const repository = "https://github.com/example-library/lending-library";
@@ -285,7 +296,7 @@ test(
     const changes: PhaseChanges = {
       files: [{ ...file, diff: { state: "onRequest" } }],
       moreFiles: 0,
-      sum,
+      sum: { ...sum, uncounted: 1 },
       endsAt: "Task 2: Add settings",
       compareUrl,
       tasks: commits.map(({ task, title, hash }) => ({
@@ -297,9 +308,15 @@ test(
         sum,
       })),
     };
+    const secondReading = Promise.withResolvers<object>();
+    const readings = [
+      { unavailable: { kind: "busy" } },
+      secondReading.promise,
+    ].values();
     const asked = await answerStepWork(page, (url) => {
       if (url.pathname.endsWith("/agents")) return phaseAgents;
-      if (url.pathname.endsWith("/changes")) return { changes };
+      if (url.pathname.endsWith("/changes"))
+        return readings.next().value ?? { changes };
       const task = url.searchParams.get("task");
       const text = `@@ -1 +1,2 @@\n one\n+added by task ${task}\n`;
       return { file: { ...file, diff: { state: "shown", text } } };
@@ -312,15 +329,59 @@ test(
 
     const sheet = openedSheet(page);
     await sheet.getByRole("button", { name: "Changes", exact: true }).click();
+
+    const again = sheet.getByRole("button", { name: "Read again" });
+    const status = sheet.locator(".changes-status").getByRole("status");
+    await expect(status).toHaveText(
+      "The host is busy reading this repository.",
+    );
+    const busy = await rectangleOf(status);
+    const besideBusy = await rectangleOf(again);
+    expect(
+      Math.max(besideBusy.left - busy.right, besideBusy.top - busy.bottom),
+    ).toBeGreaterThan(0);
+
+    await again.click();
+    await expect(status).toHaveText("Reading the changes…");
+    await expect(again).toHaveAttribute("aria-disabled", "true");
+    await expect(again).toBeFocused();
+    await page.keyboard.press("Enter");
+    secondReading.resolve({ changes });
     await expect(
       sheet.getByRole("link", { name: "Compare on GitHub" }),
     ).toHaveAttribute("href", compareUrl);
+    await expect(again).toBeFocused();
+    await expect(again).not.toHaveAttribute("aria-disabled");
+    await expect(status).toBeAttached();
+    await expect(status).toHaveText("");
+    const block = await rectangleOf(
+      sheet
+        .locator(".step-work")
+        .filter({ has: page.locator(".changes-head") }),
+    );
+    expect(
+      Math.abs((await rectangleOf(again)).left - block.left),
+    ).toBeLessThanOrEqual(1);
+
+    const parts = sheet.locator(".changes-head .line-part");
+    await expect(parts).toHaveText([
+      /^1 changed/,
+      "1 not counted",
+      "up to Task 2 · Add settings",
+    ]);
+    const places = await Promise.all((await parts.all()).map(rectangleOf));
+    for (const [index, place] of places.slice(1).entries()) {
+      const before = places[index]!;
+      const isOnNextLine = place.top >= before.bottom - 1;
+      expect(isOnNextLine || place.left - before.right > 5).toBe(true);
+    }
+
     await sheet.getByLabel("By task").check();
     for (const { task, title, hash } of commits)
       await expect(
         sheet.getByRole("link", { name: `Task ${task} · ${title}` }),
       ).toHaveAttribute("href", `${repository}/commit/${hash}`);
-    expect(listsAsked()).toBe(1);
+    expect(listsAsked()).toBe(2);
 
     const files = sheet.getByRole("button", { name: /src\/a\.rs/ });
     await expect(files).toHaveCount(2);
@@ -328,6 +389,6 @@ test(
     await files.nth(1).click();
     const diffs = sheet.getByRole("region", { name: "Diff of src/a.rs" });
     await expect(diffs).toHaveText([/added by task 1/, /added by task 2/]);
-    expect(listsAsked()).toBe(1);
+    expect(listsAsked()).toBe(2);
   },
 );

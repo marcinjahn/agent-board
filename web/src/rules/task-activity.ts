@@ -60,7 +60,7 @@ export function activityOf(
   }
   const facts = [
     ...(inProgress ? presentFacts(timeline) : []),
-    text("So far", callsText(timeline.calls)),
+    text(inProgress ? "So far" : "Calls", callsText(timeline.calls)),
     text("Files", filesText(editedFiles(timeline), inProgress)),
     text("Agents", agentsText(timeline.agents)),
     text("Launches", timeline.launches > 1 ? String(timeline.launches) : ""),

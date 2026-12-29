@@ -194,8 +194,42 @@ async function pagesUnder(
   if (timeline.state !== "told" || work?.timeline.state !== "told") return [];
   const { earlier } = timeline.answer;
   return earlier === work.timeline.answer.earlier
-    ? work.earlierPages
+    ? pagesNow(work.earlierPages, earlier, path, signal)
     : pagesFrom(earlier, work.earlierPages.length, path, signal);
+}
+
+/* The held pages, of which the first ends at `cursor`, with what has become of their running lines:
+   the stamp of the newest answer says nothing of those. It is `held` itself where nothing has. */
+async function pagesNow(
+  held: TimelinePage[],
+  cursor: string | null,
+  path: string,
+  signal: AbortSignal,
+): Promise<TimelinePage[] | null> {
+  let pages = held;
+  let before = cursor;
+  for (const [index, page] of held.entries()) {
+    if (hasRunningLine(page)) {
+      const now = (await pagesFrom(before, 1, path, signal))?.[0];
+      if (!now) return null;
+      if (now.earlier !== page.earlier) {
+        const count = held.length - index - 1;
+        const further = await pagesFrom(now.earlier, count, path, signal);
+        return further && [...pages.slice(0, index), now, ...further];
+      }
+      if (!isSamePage(page, now)) pages = pages.with(index, now);
+    }
+    before = page.earlier;
+  }
+  return pages;
+}
+
+function hasRunningLine({ lines }: TimelinePage): boolean {
+  return lines.some(({ marks }) => marks.includes("running"));
+}
+
+function isSamePage(one: TimelinePage, other: TimelinePage): boolean {
+  return JSON.stringify(one) === JSON.stringify(other);
 }
 
 async function pagesFrom(
@@ -253,7 +287,8 @@ function take(
     if (timeline.state === "failed") return;
     if (
       timeline.state === "told" &&
-      timeline.answer.stamp === held.answer.stamp
+      timeline.answer.stamp === held.answer.stamp &&
+      earlierPages === work.earlierPages
     )
       return;
   } else if (held.state === timeline.state) return;

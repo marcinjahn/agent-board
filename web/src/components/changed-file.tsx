@@ -93,15 +93,18 @@ function RowText({ file }: { file: File }) {
   );
 }
 
-/* Cut at its start for the eye. The hidden text is the whole path in one piece. */
+/* Cut at its start for the eye. The hidden text is the whole path in one piece. An empty directory
+   would set the baseline of the row, below that of the name. */
 function Path({ path }: { path: string }) {
   const { directory, name } = pathParts(path);
   return (
     <span class="changed-path">
       <span class="visually-hidden">{path}</span>
-      <span class="changed-directory" aria-hidden="true">
-        <bdi dir="ltr">{directory}</bdi>
-      </span>
+      {directory && (
+        <span class="changed-directory" aria-hidden="true">
+          <bdi dir="ltr">{directory}</bdi>
+        </span>
+      )}
       <span class="changed-name" aria-hidden="true">
         {name}
       </span>

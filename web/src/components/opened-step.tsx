@@ -50,6 +50,7 @@ export function StepContent({
           <span>{mark.text}</span>
         </p>
       )}
+      {!isPhase && <FreeParagraph text={description} />}
       {result && (
         <dl class="step-facts">
           <div class="step-fact long">
@@ -81,7 +82,7 @@ export function StepContent({
           scroller={scroller}
         />
       )}
-      <FreeParagraph text={description} />
+      {isPhase && <FreeParagraph text={description} />}
     </>
   );
 }

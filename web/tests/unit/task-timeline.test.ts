@@ -89,7 +89,6 @@ test("each mark has a drawing and a word, and none is in the colour of what wait
     ["interrupted", "interrupted"],
     ["denied", "not allowed"],
     ["refused", "refused"],
-    ["unknown", "outcome not known"],
     ["outsideWorkspace", "outside its workspace"],
   ];
   for (const [mark, word] of words) {
@@ -105,6 +104,39 @@ test("each mark has a drawing and a word, and none is in the colour of what wait
     "failed",
     "outside its workspace",
   ]);
+});
+
+test("a call that is over says nothing of how it ended, also where nobody told that", () => {
+  for (const kind of ["edit", "command", "launch", "call", "reads", "helper"])
+    for (const marks of [[], ["unknown"]]) {
+      const row = rowOf({ kind, marks, file: "src/numbat.ts" });
+      assert.deepStrictEqual(row.marks, [], kind);
+      assert.ok(!/known|done/.test(row.text + row.spoken), kind);
+    }
+  assert.deepStrictEqual(wordsOf({ marks: ["unknown", "outsideWorkspace"] }), [
+    "outside its workspace",
+  ]);
+});
+
+test("an edit says the name of its file, and the whole path where that is unfolded or heard", () => {
+  const edit = { kind: "edit", text: "edited a file" };
+  const { text, file, spoken } = rowOf({ ...edit, file: "web/src/numbat.ts" });
+  assert.deepStrictEqual(
+    { text, file, spoken },
+    {
+      text: "edited numbat.ts",
+      file: "web/src/numbat.ts",
+      spoken: "edited web/src/numbat.ts",
+    },
+  );
+  for (const row of [
+    rowOf(edit),
+    rowsOf([lineOf({ ...edit, file: "numbat.ts" })], { setting: "off" })[0]!,
+  ])
+    assert.deepStrictEqual(
+      [row.text, row.file, row.spoken],
+      ["edited a file", "", ""],
+    );
 });
 
 test("an unknown mark is left out", () => {
@@ -165,6 +197,34 @@ test("a helper's line names it by what it was begun for", () => {
   assert.deepStrictEqual(
     rows.map(({ agent }) => agent),
     ["", "", "Find the texts", "", "a helper", ""],
+  );
+});
+
+test("a helper's lines stand a step in, and all further ones two, with who launched them", () => {
+  const helper = (agent: string, text: string, launchedBy?: string) =>
+    lineOf({ kind: "helper", agent, text, ...(launchedBy && { launchedBy }) });
+  const rows = rowsOf([
+    lineOf({ agent: "a" }),
+    helper("b", "Find the texts"),
+    lineOf({ agent: "b" }),
+    helper("c", "Read one", "b"),
+    lineOf({ agent: "c" }),
+    helper("d", "Read a part", "c"),
+    lineOf({ agent: "d" }),
+    helper("e", "Read more", "not held"),
+  ]);
+  assert.deepStrictEqual(
+    rows.map(({ depth, launchedBy }) => [depth, launchedBy]),
+    [
+      [0, ""],
+      [1, ""],
+      [1, ""],
+      [2, "launched by Find the texts"],
+      [2, ""],
+      [2, "launched by Read one"],
+      [2, ""],
+      [2, "launched by a helper"],
+    ],
   );
 });
 
@@ -230,6 +290,10 @@ test("the head has the calls with their span, or with the first time where lines
   assert.strictEqual(
     timelineHead(timelineOf(lines, { calls, earlier: "c1" }), NOW),
     "47 calls · since 10:12",
+  );
+  assert.strictEqual(
+    timelineHead(timelineOf(lines, { calls, callsNotKept: 5 }), NOW),
+    "47 calls · kept since 10:12",
   );
   const one = { edits: 1, commands: 0, readsAndSearches: 0, others: 0 };
   assert.strictEqual(

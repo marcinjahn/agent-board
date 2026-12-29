@@ -85,7 +85,7 @@ export function readChanges(): void {
   if (!opened || !changes || changes.request === "asked" || !mayAsk()) return;
   const { isAnswer, inProgress } = opened;
   const atAsking = { knownLines: linesNow(), wasInProgress: inProgress };
-  change({ request: "asked" });
+  change({ request: "asked", isFirst: changes.request === "notAsked" });
   void ask(opened, opened.path + "/changes", (reply) => {
     if (reply?.status === 404) {
       change({ request: "none" });
@@ -95,8 +95,11 @@ export function readChanges(): void {
       takeList(reply.body.changes, atAsking);
     } else {
       const { unavailable } = reply.body;
+      const isLasting = !isPassing(unavailable);
+      /* What is still on its way is for a file of the list that goes. */
+      if (isLasting && opened) dropRequests(opened);
       change({
-        ...(!isPassing(unavailable) && {
+        ...(isLasting && {
           ...StepWorkStore.NO_CHANGES,
           ...atAsking,
         }),

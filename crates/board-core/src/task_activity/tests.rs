@@ -747,6 +747,29 @@ fn a_batch_ends_the_open_calls_begun_before_it_without_a_claim() {
 }
 
 #[test]
+fn a_call_is_done_by_its_own_end_and_not_known_from_its_batch_alone() {
+    let directory = of("sample-phase-2-task-5");
+    let mut events = agent_in("a", "sample-phase-2-task-5", 0);
+    events.extend([
+        edit("a", "e1", &directory, "src/a.rs", 10),
+        command("a", "c1", "tests", 10),
+        end("a", "Edit", "e1", 11),
+        batch(
+            "a",
+            vec![batch_call("Edit", "e1"), batch_call("Bash", "c1")],
+            12,
+        ),
+    ]);
+    assert_reads_back(&events);
+    let activity = activity(events);
+
+    let ended = only_call(&activity, "Edit");
+    assert_eq!((ended.outcome, ended.ended), (Outcome::Done, Some(at(11))));
+    let named = only_call(&activity, "Bash");
+    assert_eq!((named.outcome, named.ended), (Outcome::Unknown, None));
+}
+
+#[test]
 fn a_failed_edit_and_a_denied_call_are_known_from_their_batch() {
     let mut failed = batch_call("Edit", "e1");
     failed.failed = true;

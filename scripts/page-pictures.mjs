@@ -318,14 +318,102 @@ const WORK_PHASES = [
       task(1, "Scan the drawers", "completed", {
         startedAt: ago({ hours: 3 }),
         completedAt: ago({ hours: 1, minutes: 40 }),
+        description:
+          "A picture of every card, front and back, named by its drawer and its place there.",
         result:
           "Every drawer is scanned. Of the 1,204 cards, 17 cannot be read and are listed for the volunteers.",
       }),
       task(2, "Move the records", "in_progress", {
         startedAt: ago({ minutes: 42 }),
+        description:
+          "Each card becomes a record of the catalogue. A card that cannot be read is left out and counted.",
       }),
       task(3, "Check the totals", "pending"),
     ],
+  },
+];
+
+/* What the hooks of that session say of the agent that does its second task. */
+const MOVER = "a1b2c3d4e5f600718";
+const MOVER_WORKSPACE =
+  "/srv/.jj-workspaces/lending-library/card-index-phase-1-task-2";
+
+const editing = (path) => ({
+  tool: "Edit",
+  file: { inWorkspace: { directory: MOVER_WORKSPACE, path } },
+  workspaces: [{ directory: MOVER_WORKSPACE, how: "edited" }],
+});
+
+const running = (description, text) => ({
+  tool: "Bash",
+  description,
+  command: { text },
+});
+
+/* The events of one call that began `minutes` ago: its start, its own end `end`, and the batch that
+   ends with it. */
+function callEvents(callId, minutes, call, end) {
+  const { tool } = call;
+  const of = { agentId: MOVER, callId };
+  return [
+    { event: "PreToolUse", minutes, ...of, ...call },
+    { minutes: minutes - 0.2, ...of, tool, durationMs: 12000, ...end },
+    {
+      event: "PostToolBatch",
+      minutes: minutes - 0.3,
+      agentId: MOVER,
+      batch: [{ ...call, callId, failed: end.event === "PostToolUseFailure" }],
+    },
+  ];
+}
+
+const DONE = { event: "PostToolUse" };
+
+const MOVER_EVENTS = [
+  {
+    event: "PreToolUse",
+    minutes: 41.1,
+    callId: "launch-mover",
+    tool: "Agent",
+    description: "Move the records",
+  },
+  { event: "SubagentStart", minutes: 41, agentId: MOVER },
+  {
+    event: "PostToolUse",
+    minutes: 40.9,
+    callId: "launch-mover",
+    tool: "Agent",
+    launched: { agentId: MOVER, status: "async_launched" },
+  },
+  ...callEvents(
+    "enter",
+    40,
+    {
+      ...running("Enter the workspace", "workspace.sh enter card-index"),
+      workspaces: [{ directory: MOVER_WORKSPACE, how: "entered" }],
+    },
+    { ...DONE, entered: true },
+  ),
+  ...callEvents("read-1", 36, { tool: "Read" }, DONE),
+  ...callEvents("read-2", 35, { tool: "Read" }, DONE),
+  ...callEvents("edit-1", 31, editing("src/cards.py"), DONE),
+  ...callEvents("types", 22, running("Check the types", "python -m mypy src"), {
+    event: "PostToolUseFailure",
+  }),
+  ...callEvents("edit-2", 12, editing("tests/test_cards.py"), DONE),
+  /* The post of its own end was lost, so its batch alone says that it is over. */
+  ...callEvents(
+    "count",
+    8,
+    running("Count the cards of drawer 3", "cards count --drawer 3"),
+    DONE,
+  ).filter(({ event }) => event !== "PostToolUse"),
+  {
+    event: "PreToolUse",
+    minutes: 2.5,
+    agentId: MOVER,
+    callId: "tests",
+    ...running("Run the tests", "python -m pytest"),
   },
 ];
 
@@ -808,6 +896,19 @@ const BOARDS = {
       initiative: { name: "card-index", phases: WORK_PHASES },
     },
   },
+  /* The same plan, whose second task the session's hooks have told of. */
+  reported: {
+    shelving: {
+      title: "Card index migration",
+      events: MOVER_EVENTS,
+      turn: {
+        state: "working",
+        minutes: 2,
+        description: "Moving the records",
+      },
+      initiative: { name: "card-index", phases: WORK_PHASES },
+    },
+  },
   sentences: {
     catalogue: {
       title: "Catalogue migration",
@@ -970,6 +1071,15 @@ const SHEET_SCENES = [
     ...openTask(2),
     { reveal: ACTIVITY_BLOCK },
   ]),
+  /* Nothing is answered in the server's place: its timeline comes from the events of the hooks. */
+  {
+    ...sheetScene("task-reported", {}, [
+      ...openTask(2),
+      { reveal: ACTIVITY_BLOCK },
+    ]),
+    board: "reported",
+  },
+  sheetScene("task-described", taskAnswers(2, TIMELINE_IN_WORK), openTask(2)),
   sheetScene("task-timeline-scrolled", taskAnswers(2, TIMELINE_LONG), [
     ...openTask(2),
     { reveal: '#opened-row .step-work:has(h3:has-text("Timeline"))' },

@@ -59,6 +59,9 @@ test("a task not in progress says only what was done", () => {
   ]);
   for (const name of ["Now", "Last heard", "Waits on"])
     assert.strictEqual(line(name, waiting, false), undefined);
+  assert.strictEqual(line("So far", {}, false), undefined);
+  assert.strictEqual(line("Calls", {}, false), line("So far", {}));
+  assert.strictEqual(line("Calls", {}), undefined);
   assert.strictEqual(line("Files", finished, false), "edited 1 file");
   assert.strictEqual(line("Files", {}, false), "edited 2 files");
 });

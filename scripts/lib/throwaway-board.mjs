@@ -23,12 +23,20 @@ const FAILING_PROGRAMS = [
 ];
 
 /**
- * A made-up session: `items` by id and what its hooks last said (`turn`). `ended` leaves its
- * lifeline free.
+ * What a hook of a session said, `minutes` ago. Its other keys are the fields of the event as the
+ * server takes them.
+ *
+ * @typedef {{event: string, minutes: number, [field: string]: unknown}} HookEvent
+ */
+
+/**
+ * A made-up session: `items` by id, what its hooks said (`events`) and what they last said
+ * (`turn`). `ended` leaves its lifeline free.
  *
  * @typedef {object} Session
  * @property {string} title
  * @property {Record<string, object>} [items]
+ * @property {HookEvent[]} [events] in their order
  * @property {{state: "stopped" | "working", minutes: number, description?: string}} [turn]
  * @property {object[]} [deployments]
  * @property {{name: string, phases: object[]}} [initiative] a phase's `tasks`, `splitStartedAt` and
@@ -396,6 +404,8 @@ class ThrowawayBoard {
       writePlan(plan, session.initiative, new Date(minutesBefore(now, 3)));
       await this.cli("initiative", plan, "--session", sid);
     }
+    for (const event of session.events ?? [])
+      await this.#sendEvent(sid, event, now);
     if (session.turn && !session.ended)
       await this.#sendTurn(sid, session.turn, now);
   }
@@ -433,23 +443,25 @@ class ThrowawayBoard {
   }
 
   async #sendTurn(sid, turn, now) {
-    const send = async (event, minutes, fields) => {
-      const { result } = await this.request(`api/sessions/${sid}/events`, {
-        name: sid,
-        event,
-        at: minutesBefore(now, minutes),
-        ...fields,
-      });
-      if (result !== "taken")
-        throw new Error(`the ${event} event of ${sid} was ${result}`);
-    };
-    await send("UserPromptSubmit", turn.minutes + 1);
-    if (turn.state === "stopped") await send("Stop", turn.minutes);
-    else
-      await send("PreToolUse", turn.minutes, {
-        tool: "Bash",
-        description: turn.description,
-      });
+    const { state, minutes, description } = turn;
+    const prompt = { event: "UserPromptSubmit", minutes: minutes + 1 };
+    await this.#sendEvent(sid, prompt, now);
+    const last =
+      state === "stopped"
+        ? { event: "Stop", minutes }
+        : { event: "PreToolUse", minutes, tool: "Bash", description };
+    await this.#sendEvent(sid, last, now);
+  }
+
+  async #sendEvent(sid, { event, minutes, ...fields }, now) {
+    const { result } = await this.request(`api/sessions/${sid}/events`, {
+      name: sid,
+      event,
+      at: minutesBefore(now, minutes),
+      ...fields,
+    });
+    if (result !== "taken")
+      throw new Error(`the ${event} event of ${sid} was ${result}`);
   }
 }
 

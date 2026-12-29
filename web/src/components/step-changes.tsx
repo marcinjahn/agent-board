@@ -19,6 +19,7 @@ import * as StepWorkStore from "../stores/step-work.ts";
 import type { StepChanges as Changes } from "../stores/step-work.ts";
 import { Counts } from "./changed-file.tsx";
 import { ChangedFiles } from "./changed-files.tsx";
+import { LineParts } from "./line-parts.tsx";
 import { Icon } from "./marks.tsx";
 import { PhaseFiles } from "./phase-files.tsx";
 import { SafeLink } from "./row-parts.tsx";
@@ -177,25 +178,33 @@ function Head({
   if (list) {
     const { files, notCounted, ...counts } = changedHead(list.sum);
     const phase = "tasks" in list ? list : null;
-    const endsAt = phase && endsAtText(phase, inProgress);
-    return (
-      <span class="timeline-head">
-        {files} <Counts counts={counts} />
-        {notCounted}
-        {endsAt && <span> {endsAt}</span>}
-        {phase?.compareUrl && (
+    const parts = [
+      {
+        text: [files, counts.added, counts.removed].join(" "),
+        drawn: (
           <>
-            {" "}
-            <span class="changes-origin">
-              <SafeLink
-                url={phase.compareUrl}
-                label="Compare on GitHub"
-                otherwise=""
-              />
-            </span>
+            {files} <Counts counts={counts} />
           </>
+        ),
+      },
+      { text: notCounted },
+      { text: phase ? endsAtText(phase, inProgress) : "" },
+    ];
+    return (
+      <>
+        <span class="timeline-head">
+          <LineParts parts={parts} />
+        </span>
+        {phase?.compareUrl && (
+          <span class="timeline-head changes-origin">
+            <SafeLink
+              url={phase.compareUrl}
+              label="Compare on GitHub"
+              otherwise=""
+            />
+          </span>
         )}
-      </span>
+      </>
     );
   }
   const edited = timeline && editedHead(timeline, inProgress);

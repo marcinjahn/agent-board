@@ -57,7 +57,7 @@ test("the head says git's count, and how many files are not in it", () => {
   });
   assert.strictEqual(
     changedHead({ ...sum, uncounted: 2 }).notCounted,
-    ", 2 not counted",
+    "2 not counted",
   );
 });
 
@@ -184,6 +184,14 @@ test("a file's row says its kind, its counts and its path in two parts", () => {
     removed: "−0",
   });
   assert.strictEqual(lineCounts(file(diff)), null);
+  const none = { added: 0, removed: 0 };
+  assert.strictEqual(
+    lineCounts(file(diff, { change: "renamed", ...none })),
+    null,
+    "only its name has changed",
+  );
+  assert.ok(lineCounts(file(diff, { change: "renamed", ...none, added: 1 })));
+  assert.ok(lineCounts(file(diff, { change: "added", ...none })));
   assert.deepStrictEqual(pathParts("web/src/numbat.ts"), {
     directory: "web/src/",
     name: "numbat.ts",
@@ -245,6 +253,7 @@ const newer = [...known, line("command", 2)];
 const reading = (part: Partial<Reading> = {}): Reading => ({
   isUnfolded: true,
   request: "answered",
+  isFirst: false,
   list: sample.changes,
   unavailable: null,
   knownLines: known,
@@ -344,6 +353,15 @@ for (const [step, isPhase] of [
       readingStatus(reading({ ...over, request: "asked" }), finished),
       { text: "Reading the changes…", canReadAgain: true },
     );
+  });
+
+  test(`the button for a ${step}'s further reading stays while that runs, with or without a list`, () => {
+    for (const asked of [reading, lasting])
+      for (const isFirst of [true, false])
+        assert.deepStrictEqual(
+          readingStatus(asked({ request: "asked", isFirst }), running),
+          { text: "Reading the changes…", canReadAgain: !isFirst },
+        );
   });
 }
 

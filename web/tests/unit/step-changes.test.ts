@@ -223,6 +223,21 @@ test("a failed reading takes no list away, and can be tried again", async () => 
   assert.strictEqual(asked.length, 7);
 });
 
+test("a lasting reason drops what is on its way for the files of the list it takes away", async () => {
+  const { held, changes, last } = await withList();
+  changes.pressFile(FOLDED);
+  const file = last();
+  changes.readChanges();
+  await last().answer({ unavailable: { kind: "busy" } });
+  assert.ok(!file.signal.aborted, "the list stays");
+
+  changes.readChanges();
+  await last().answer({ unavailable: { kind: "hasConflict" } });
+  assert.ok(file.signal.aborted);
+  await file.answer({ file: read });
+  assert.strictEqual(held().files.size, 0);
+});
+
 test("a server that does not know the question leaves no block", async () => {
   const { held, changes, last } = await withTimeline();
   changes.foldChanges();
@@ -342,6 +357,24 @@ test("another reading takes the offer away", async () => {
     await last().answer(answer);
     assert.strictEqual(status(false).canReadAgain, false);
   }
+});
+
+test("the offer of another reading stays while one runs that no list came before", async () => {
+  const { changes, last, status } = await running();
+  const READING = "Reading the changes…";
+  changes.foldChanges();
+  assert.deepStrictEqual(status(true), { text: READING, canReadAgain: false });
+  await last().fail();
+  const again = { text: READING, canReadAgain: true };
+  for (const kind of ["busy", "hasConflict"]) {
+    changes.readChanges();
+    assert.deepStrictEqual(status(true), again, "before " + kind);
+    await last().answer({ unavailable: { kind } });
+  }
+  changes.readChanges();
+  assert.deepStrictEqual(status(true), again);
+  await last().answer(sample);
+  assert.deepStrictEqual(status(true), NOTHING);
 });
 
 test("a reason that may pass leaves what was known of the held list", async () => {

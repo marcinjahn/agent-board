@@ -23,6 +23,8 @@ export type StepChanges = {
   isUnfolded: boolean;
   /** `failed`: no answer came. `none`: the server has none for the step. */
   request: "notAsked" | "asked" | "answered" | "failed" | "none";
+  /** Whether the reading that is asked for is the first one. */
+  isFirst: boolean;
   /** The newest list that came. It stays while a later reading brings none that may yet come. */
   list: TaskChanges | PhaseChanges | null;
   /** Why the last answer had no list. */
@@ -44,6 +46,7 @@ export type StepChanges = {
 export const NO_CHANGES: StepChanges = {
   isUnfolded: false,
   request: "notAsked",
+  isFirst: true,
   list: null,
   unavailable: null,
   knownLines: null,

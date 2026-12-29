@@ -1,11 +1,18 @@
 /* A line made of parts, each of which stays whole where the line wraps. */
 
+import type { ComponentChildren } from "preact";
+
 import { lineWords, partWords } from "../rules/line-parts.ts";
 import type { LinePart } from "../rules/line-parts.ts";
 
+type DrawnPart = LinePart & {
+  /** What is seen in place of the words, where they are not of one colour. */
+  drawn?: ComponentChildren;
+};
+
 /* The separators are drawn by the style sheet and a part may have no room, so a screen reader gets
    all the parts in one text of its own. */
-export function LineParts({ parts }: { parts: readonly LinePart[] }) {
+export function LineParts({ parts }: { parts: readonly DrawnPart[] }) {
   return (
     <span class="parts-line">
       <span class="visually-hidden">{lineWords(parts)}</span>
@@ -27,7 +34,7 @@ export function LineParts({ parts }: { parts: readonly LinePart[] }) {
               {part.look === "limited" ? (
                 <span class="line-part-limited">{words}</span>
               ) : (
-                words
+                (part.drawn ?? words)
               )}
             </span>
           ) : null;

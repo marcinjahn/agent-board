@@ -138,15 +138,15 @@ export class StepTimeline extends Component<{ timeLabels: number }> {
 
 class Line extends DrawnOnChange<{ row: TimelineRow }> {
   override render({ row }: { row: TimelineRow }) {
-    const { command, text } = row;
+    const { command, file, text } = row;
     return (
-      <li class="timeline-line">
+      <li class="timeline-line" data-depth={row.depth || undefined}>
         <time class="timeline-clock" dateTime={row.at}>
           {row.clock}
         </time>
         <div class="timeline-said">
-          {command ? (
-            <Unfolding text={text} command={command} isCut={row.isCut}>
+          {command || file ? (
+            <Unfolding row={row}>
               <Details row={row} />
             </Unfolding>
           ) : (
@@ -173,20 +173,17 @@ function Details({ row }: { row: TimelineRow }) {
       ))}
       {row.took && <span class="timeline-detail">{row.took}</span>}
       {row.agent && <span class="timeline-detail">{row.agent}</span>}
+      {row.launchedBy && <span class="timeline-detail">{row.launchedBy}</span>}
     </>
   );
 }
 
-/* A text that unfolds to the command it stands for, with `children` beside it. */
+/* A text that unfolds to the command or the file it stands for, with `children` beside it. */
 function Unfolding({
-  text,
-  command,
-  isCut,
+  row: { text, spoken, command, isCut, file },
   children,
 }: {
-  text: string;
-  command: string;
-  isCut: boolean;
+  row: TimelineRow;
   children: ComponentChildren;
 }) {
   const [open, setOpen] = useState(false);
@@ -199,10 +196,18 @@ function Unfolding({
         onClick={() => setOpen(!open)}
       >
         <Icon name="fold" />
-        <span>{text}</span>
+        {spoken ? (
+          <span class="timeline-named">
+            <span class="visually-hidden">{spoken}</span>
+            <span aria-hidden="true">{text}</span>
+          </span>
+        ) : (
+          <span>{text}</span>
+        )}
       </button>
       {children}
-      {open && (
+      {open && file && <p class="timeline-file">{file}</p>}
+      {open && command && (
         <>
           <pre
             class="timeline-command"
