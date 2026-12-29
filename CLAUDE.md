@@ -344,9 +344,9 @@ makes it send while it holds a subscription.
 The usage of the user's Claude subscriptions is read from `cswap list --json`, only while
 `AGENT_BOARD_USAGE` is on (`board_core::config::UsageSettings`). The server's part is in
 `crates/board-server/src/usage/`: the timer and the reading kept in memory (`collector.rs`), one run
-of the program (`run.rs`), the parser of its output (`reading.rs`), the name an account is shown by
-(`label.rs`) and the body of `GET /api/usage` (`answer.rs`). The `usage` command
-(`crates/board-cli/src/commands/usage.rs`) only asks the server.
+of the program (`run.rs`), the parser of its output (`reading.rs`), which accounts' use lately rose
+(`activity.rs`), the name an account is shown by (`label.rs`) and the body of `GET /api/usage`
+(`answer.rs`). The `usage` command (`crates/board-cli/src/commands/usage.rs`) only asks the server.
 
 - Only the timer starts a run, never a page load, a request or a command.
 - The board never ends a run, on shutdown or when it stops waiting: a run may be refreshing a login,

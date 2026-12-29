@@ -2809,15 +2809,38 @@ shown as not current. A limit whose reset time has passed since the reading has 
 nothing newer has been read for three intervals, the whole reading is stale, and the board says why.
 After the computer slept, a reading can be stale until the next run.
 
+The board also tells which accounts are **active**: the used share of the 5-hour or of the weekly
+limit of such an account rose in a reading within the last 20 minutes, or three refresh intervals if
+that is longer. It does not mean that the next request goes to that account, that no other account is
+in use, or that the use was this computer's: any machine or tool on that login moves the same figure.
+Two accounts can be active at once, and use too small to move the figure is not seen. What it tells
+lags by the refresh interval and `cswap`'s own wait, usually 5 to 15 minutes. It is not known after a
+start until two readings could be compared, and whenever `cswap` gave nothing new for longer than
+that span. The board then says that it is not known, and never that an account is not in use.
+
+`GET /api/usage` has three fields for this:
+
+- `activeWithinMinutes`, beside `intervalMinutes`: that span in whole minutes. It is absent only when
+  usage is off.
+- `active`, of an account: `true` if its share rose within the span, `false` if readings were
+  compared within the span and none showed a rise. It is absent when this is not known: nothing was
+  compared yet, the last comparison is older than the span, the account's status is not `ok` or the
+  `state` of the answer is not `ok`.
+- `roseSecondsAgo`, of an account: the whole seconds since the figures in which the last rise was
+  seen. It stays after `active` has become `false` or absent. It is absent when no rise was seen
+  since the board started or since it dropped what it had seen of the account, and when the account's
+  status or the `state` is not `ok`.
+
 `agent-board usage` prints what the running board holds, with times in local time. It runs nothing
 and never starts the board; `GET /api/usage` answers the same as JSON. With made-up accounts:
 
 ```
 $ agent-board usage
 the board read the usage 2 minutes ago; it reads every 5 minutes
-example-one  5 hours: 42%, resets 2030-01-01 15:00  week: 17%, resets 2030-01-05 09:00  2 minutes old
+example-one  5 hours: 42%, resets 2030-01-01 15:00  week: 17%, resets 2030-01-05 09:00  2 minutes old  active: use last rose 2 minutes ago
 example-two  5 hours: ended, nothing newer known  week: 61%, resets 2030-01-03 09:00  6 hours old  not current
 Account 3  sign in again in cswap
+example-four  5 hours: 3%, resets 2030-01-01 14:00  week: 9%, resets 2030-01-06 09:00  4 minutes old  no rise in the last 20 minutes
 ```
 
 The reading is kept in memory only: after a restart there is nothing until the first run ends. No
