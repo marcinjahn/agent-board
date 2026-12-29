@@ -83,6 +83,12 @@ This repository holds the server and the tools that build and install it.
       marks of phases and tasks, and the rows).
     - `step-sentences.ts`: which sentence of a phase or task asks the user, and the parts of one.
     - `initiative-step.ts`: what is said of one phase or task that is open by itself.
+    - `task-activity.ts`: what the agents of a task do and did.
+    - `task-timeline.ts`: the lines of a task's timeline and its head.
+    - `edited-files.ts`: how many files the agents of a task edited.
+    - `task-changes.ts`: the changed files of a task or phase, and why there are none or no diff.
+    - `unified-diff.ts`: the lines of a diff.
+    - `phase-work.ts`: what only the sheet of a phase says.
   - `web/src/views.ts`: the page's rules for custom views, the blocks of the Overview that only
     some sessions have (which are drawn, their rows and their folds).
   - `web/src/registered-views.ts`: registers every view module.
@@ -1109,6 +1115,17 @@ is, and when its files last changed; of a task its type, model, review result, d
 The pull request shows the state and checks of the session's `pr` item with the same address. A phase
 that is being split into tasks says so, and since when; once that is more than 24 hours ago, it says
 that its split into tasks is not finished.
+
+A task's sheet also shows its recorded result, "Activity" (what its agents do now and did so far)
+and "Timeline" (their calls line by line); a phase's sheet says how many agents worked for it. While
+the task or phase is in progress and the page is in sight, the page asks about them every 10 seconds.
+Both sheets can have "Changes", the changed files with their diffs, a phase's also by task. It is
+folded at first, and the server reads the repository for it only once you open it, and again when you
+press "Read again". A file whose content the board does not show is listed by its name, with
+`not shown`. A number of edited files counts the agents' edits, not what their commands changed, and
+is left out where it would not be exact. With `AGENT_BOARD_TASK_ACTIVITY=off` the timeline has no commands, no number of edited
+files is given and "Changes" says that it is switched off (see [The changes of tasks and
+phases](#the-changes-of-tasks-and-phases)).
 
 The rows are not items: they have no item numbers and no search applies to them. The keyboard cursor
 walks them, and Space shows or hides a phase's tasks.

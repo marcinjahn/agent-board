@@ -470,7 +470,14 @@ runs `agent-board initiative <absolute directory>` once, and `--none` takes it b
 - Module: `web/src/views/initiative.ts`. Its rules are in `web/src/rules/`: the head, grouping,
   order, counting, marks and rows in `initiative-section.ts`, what the page reads from a sentence's
   opening words in `step-sentences.ts`, and what one phase or task says by itself in
-  `initiative-step.ts`.
+  `initiative-step.ts`. What the further blocks of a sheet say is in `task-activity.ts`,
+  `task-timeline.ts`, `edited-files.ts`, `task-changes.ts`, `unified-diff.ts` and `phase-work.ts`.
+  `components/opened-step.tsx` draws the sheet, with the blocks of `step-activity.tsx`,
+  `step-timeline.tsx`, `phase-agents.tsx` and `step-changes.tsx` (and, below the last,
+  `phase-files.tsx`, `changed-files.tsx`, `changed-file.tsx` and `file-diff.tsx`).
+  `web/src/step-work.ts` asks for the timeline and the agents, `web/src/step-changes.ts` for the
+  changes and their files, and they alone write `stores/step-work.ts`. The blocks read that store
+  themselves, so that an answer draws nothing else of the page.
 
 What a phase or a task is doing is decided in the server, by `Plan::told` in the `sentences` module
 of `board_core::initiative`, from the files, the answers of GitHub and the facts of the session. It
@@ -516,7 +523,8 @@ phase has:
 
 Each task has `id`, `title`, `type`, `model`, `status`, `blockedBy`, `outcome`, `decision`,
 `startedAt`, `completedAt`, `description` and `says`. `startedAt`, `completedAt` and `description` are
-null where the file has none. `changed`, `readAt`, `problemSince` and `ended` are left out where
+null where the file has none. A task also has `result`, what came of it, left out where the file has
+none. `changed`, `readAt`, `problemSince` and `ended` are left out where
 there is no time to give.
 
 The stamp is made over the sentences as well as the files, so that the page asks for the detail
@@ -543,6 +551,35 @@ What the place Initiative shows:
   its `pr` item's pull request or its branch and commit, for a task its type, model, outcome and
   decision) and its description. A row shows no description. A step without `says`, from an earlier
   server, shows its status as written.
+- A row's sentence is on one line, cut in its middle; in a narrow list it takes two lines and is cut
+  at its end. A phase's task count stays in sight.
+- The sheet of a task also has "Result" (its `result`, above the facts) and, under the facts,
+  "Activity", "Timeline" and "Changes". The sheet of a phase has the fact "Agents" and "Changes".
+  "Changes" is there for a task that is in progress, completed or blocked, and for a phase that is in
+  progress or completed.
+- "Activity" says of a task in progress what its agents do now, when they were last heard and what
+  they wait on, and of any task with tied agents its calls, edited files, agents and launches.
+  "Timeline" has their calls line by line in a box that scrolls by itself, with "Earlier" for the
+  lines before them.
+- A task's timeline, and a phase's agents, are asked when the sheet opens and when the step goes
+  into or out of progress, and every 10 seconds while it is in progress or the last request failed.
+  A hidden page asks nothing.
+- "Changes" is folded at first, and nothing of the changes is asked until it is opened; a diff that
+  does not come with the list is asked when its file is opened. Nothing is asked again by itself:
+  "Read again" does it, offered where a reading failed in a way that may pass, where a task's agents
+  have edited or run something since, and for a phase in progress.
+- The list shows git's count. A task's head says until then how many files its agents edited. That
+  number counts their edits, not what a command changed, and stands only where it is exact: the
+  setting is `full`, the agents are tied and all their lines are held, and each edit has a known
+  outcome. Otherwise no number is given.
+- A phase's files are listed for the whole phase or, with "By task", under each task's commit. The
+  files of a commit of no known task have no diffs there.
+- What cannot be told is said in its place: "The host could not say what was done.", "No activity is
+  known for this task yet." or that the session reports none, "The host did not send the changes." or
+  the reason the server gives for having none. A file without a diff says why; one whose content the
+  board does not show says only `not shown`. With `AGENT_BOARD_TASK_ACTIVITY=off` no command and no
+  number of edited files is shown and "Changes" says that it is switched off; a task's sheet then
+  asks for no changes, and a phase's is told by the server that they are switched off.
 
 How it uses the contract:
 
