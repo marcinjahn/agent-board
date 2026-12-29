@@ -36,10 +36,10 @@ cargo nextest run --locked --workspace
   repository names in its git configuration is run (README, "The changes of tasks and phases").
 - Planning files are read only through `board_core::initiative`, their stored path is in no reply, and
   nothing deletes them (internals, "Initiatives").
-- Only the server types an input into a session. A send is never retried unless the user asks, and
-  typed text is never logged (internals, "Typed delivery"). The page sends nothing by itself to a
-  starting session, and the routes for one reach only session hosts the board started (page,
-  "Starting sessions").
+- Only the server types an input into a session. A send is never retried unless the user asks,
+  typed text is never logged, and a deploy request's message holds only the address and the row's id
+  (internals, "Typed delivery"). The page sends nothing by itself to a starting session, and the
+  routes for one reach only session hosts the board started (page, "Starting sessions").
 - A report's body never becomes HTML, and nothing in it runs or loads (internals, "Reports"). Text of
   plans, dialogs and tool calls is inserted as text (page, "Items, lists and views" and "Sessions on
   the page").
@@ -48,15 +48,15 @@ cargo nextest run --locked --workspace
 - Only `images/directory.rs` writes images, and it follows no links (page, "Sessions on the page").
 - Usage: only the timer starts a run, the board never ends one, and the unit stays `agent-board-usage`.
   Only the named fields leave `reading.rs`; rows are never logged (internals, "Usage").
-- The machine's figures start no program and name no process, path or container (internals, "CPU and
-  memory of the machine").
+- The machine's figures start no program and name no process, path or container, and a container's
+  record counts only after its checks (internals, "CPU and memory of the machine").
 - Agents and tests never run the real `systemctl`, `systemd-run`, `umbriel` or a terminal emulator and
   never open a real window. Tests also never reach the real `gh`, `claude`, `claude-cage`, `podman`,
   clipboard, home or `~/.claude`, and signal only what they started (tests, "Tests"), nor `cswap`
   (internals, "Usage") or a push service (internals, "Push notifications").
 - `end/session_host.rs` alone decides which process `kill --force` may signal (tests, "Tests").
-- Never commit the recording of a real session; transcripts in tests are made up, and a public address
-  a test listens on is a documentation one (tests, "Tests"). Private text in a recorded screen is
-  replaced (page, "Sessions on the page").
+- Never commit the recording of a real session; transcripts in tests are made up, a public address a
+  test listens on is a documentation one, and tests never listen on a private address that is up
+  (tests, "Tests"). Private text in a recorded screen is replaced (page, "Sessions on the page").
 - No `unsafe`; no `unwrap` or `expect` outside tests (tests, "Lints").
 - Never edit or reformat the vendored fonts (page, "xterm.js, the fonts and caching").
