@@ -113,6 +113,88 @@ fn each_form_of_an_account_has_its_line() {
 }
 
 #[test]
+fn a_line_of_a_current_account_ends_with_what_is_known_of_its_use() {
+    let account = |label: &str, of_use: Value| {
+        let mut account = json!({"label": label, "status": "ok"});
+        for (field, value) in of_use.as_object().expect("an object") {
+            account[field] = value.clone();
+        }
+        account
+    };
+    let mut answer = kept(
+        "ok",
+        None,
+        &json!([
+            account("example-one", json!({"active": true, "roseSecondsAgo": 240})),
+            account("example-two", json!({"active": true})),
+            account("example-three", json!({"active": false})),
+            account("example-four", json!({"active": false, "roseSecondsAgo": 7200})),
+            account("example-five", json!({})),
+            account("example-six", json!({"roseSecondsAgo": 7200})),
+            {"label": "example-seven", "status": "stale", "active": true},
+            {"label": "example-eight", "status": "api_key", "reason": "an API key has no limits"},
+        ]),
+    );
+    answer["activeWithinMinutes"] = json!(20);
+
+    assert_eq!(
+        outputs_for(&[answer]),
+        [Output::of(
+            0,
+            "the board read the usage 16 minutes ago; it reads every 5 minutes\n\
+             example-one  5 hours: not known  week: not known  \
+             active: use last rose 4 minutes ago\n\
+             example-two  5 hours: not known  week: not known  active\n\
+             example-three  5 hours: not known  week: not known  \
+             no rise in the last 20 minutes\n\
+             example-four  5 hours: not known  week: not known  \
+             no rise in the last 20 minutes, last rose 2 hours ago\n\
+             example-five  5 hours: not known  week: not known  \
+             whether it is in use is not known yet\n\
+             example-six  5 hours: not known  week: not known  \
+             whether it is in use is not known yet\n\
+             example-seven  5 hours: not known  week: not known  not current\n\
+             example-eight  an API key has no limits\n"
+        )]
+    );
+}
+
+#[test]
+fn a_stale_answer_says_that_the_use_is_not_known() {
+    let mut answer = kept(
+        "stale",
+        Some("no_answer"),
+        &json!([{"label": "example-one", "status": "ok", "ageSeconds": 960}]),
+    );
+    answer["activeWithinMinutes"] = json!(20);
+
+    assert_eq!(
+        outputs_for(&[answer]),
+        [Output::of(
+            0,
+            "the board read the usage 16 minutes ago; it reads every 5 minutes; \
+             stale: cswap gave no answer\n\
+             example-one  5 hours: not known  week: not known  16 minutes old  \
+             whether it is in use is not known yet\n"
+        )]
+    );
+}
+
+#[test]
+fn an_answer_without_a_span_of_activity_says_nothing_of_use() {
+    let answer = kept("ok", None, &json!([{"label": "example-one", "status": "ok"}]));
+
+    assert_eq!(
+        outputs_for(&[answer]),
+        [Output::of(
+            0,
+            "the board read the usage 16 minutes ago; it reads every 5 minutes\n\
+             example-one  5 hours: not known  week: not known\n"
+        )]
+    );
+}
+
+#[test]
 fn each_state_has_its_words() {
     let without_reading = |state: &str, reason: Option<&str>| {
         let mut answer = json!({"enabled": true, "state": state, "intervalMinutes": 5});

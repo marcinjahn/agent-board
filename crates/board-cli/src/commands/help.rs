@@ -429,6 +429,8 @@ pub const USAGE_REPORT_ABOUT: &str =
 pub const USAGE_REPORT_AFTER_HELP: &str =
     "Prints the last reading the board holds. It runs nothing, and it never starts
 the board server.
+\"active\" means that the account's use rose in a recent reading; it lags by the
+time between readings.
 Reading the usage must be switched on: set AGENT_BOARD_USAGE=1 for the board
 server.";
 

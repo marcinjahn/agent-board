@@ -25,6 +25,9 @@ struct Answer {
     reason: Option<String>,
     interval_minutes: Option<u64>,
     read_seconds_ago: Option<u64>,
+    /// How far back a rise makes an account active. An older server, which tells nothing of use,
+    /// leaves it out.
+    active_within_minutes: Option<u64>,
     accounts: Option<Vec<Account>>,
     accounts_left_out: Option<u64>,
 }
@@ -37,6 +40,9 @@ struct Account {
     /// Why the account has no usage to show at all.
     reason: Option<String>,
     age_seconds: Option<u64>,
+    /// Absent when it is not known.
+    active: Option<bool>,
+    rose_seconds_ago: Option<u64>,
     five_hour: Option<Window>,
     seven_day: Option<Window>,
 }
@@ -109,7 +115,9 @@ fn report(answer: &Answer, zone: &TimeZone) -> Option<Vec<String>> {
             Some(
                 [first]
                     .into_iter()
-                    .chain(accounts.iter().map(|account| account_line(account, zone)))
+                    .chain(accounts.iter().map(|account| {
+                        account_line(account, answer.active_within_minutes, zone)
+                    }))
                     .chain(left_out)
                     .collect(),
             )
@@ -117,7 +125,11 @@ fn report(answer: &Answer, zone: &TimeZone) -> Option<Vec<String>> {
     }
 }
 
-fn account_line(account: &Account, zone: &TimeZone) -> String {
+fn account_line(
+    account: &Account,
+    active_within_minutes: Option<u64>,
+    zone: &TimeZone,
+) -> String {
     let label = printable(&account.label);
     if let Some(reason) = &account.reason {
         return format!("{label}  {}", printable(reason));
@@ -129,6 +141,9 @@ fn account_line(account: &Account, zone: &TimeZone) -> String {
         "unknown" => Some("status not known".to_owned()),
         other => Some(printable(other)),
     };
+    let in_use = active_within_minutes
+        .filter(|_| account.status == "ok")
+        .map(|minutes| use_in_words(account, minutes));
     [
         Some(label),
         Some(format!(
@@ -141,11 +156,33 @@ fn account_line(account: &Account, zone: &TimeZone) -> String {
         )),
         account.age_seconds.map(|age| format!("{} old", span(age))),
         status,
+        in_use,
     ]
     .into_iter()
     .flatten()
     .collect::<Vec<_>>()
     .join("  ")
+}
+
+fn use_in_words(account: &Account, active_within_minutes: u64) -> String {
+    let rose = account.rose_seconds_ago.map(span);
+    match account.active {
+        Some(true) => rose.map_or_else(
+            || "active".to_owned(),
+            |ago| format!("active: use last rose {ago} ago"),
+        ),
+        Some(false) => {
+            let no_rise = format!(
+                "no rise in the last {}",
+                counted(active_within_minutes, "minute")
+            );
+            match rose {
+                Some(ago) => format!("{no_rise}, last rose {ago} ago"),
+                None => no_rise,
+            }
+        }
+        None => "whether it is in use is not known yet".to_owned(),
+    }
 }
 
 fn window(window: Option<&Window>, zone: &TimeZone) -> String {
