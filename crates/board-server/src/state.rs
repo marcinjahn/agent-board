@@ -12,7 +12,8 @@ use board_core::deploy::Deploys;
 use board_core::derived_state::SessionActivity;
 use board_core::events::{EventLog, PendingEvents};
 use board_core::initiative::Plan;
-use board_core::pause::{self, ShownPause};
+use board_core::pause;
+use board_core::paused_and_silenced::{RESUME_FAILED, RESUMING, ShownPause};
 use board_core::store::{ListedBoard, LoadError, Store, StoreError, UnreadableBoard};
 use board_core::task_activity::{Cursor, TaskId, Timeline};
 use board_core::time::{epoch_seconds, format_millis, format_seconds};
@@ -47,7 +48,7 @@ use crate::push::engine::{PushEngine, PushParts, PushUnavailable};
 use crate::push::kept::KeptSubscriptions;
 use crate::refused_names::RefusedNames;
 use crate::repository_reads::{ReadSettings, RepositoryReads};
-use crate::resumed_starts::{RESUME_FAILED, RESUMING, ResumedStarts};
+use crate::resumed_starts::ResumedStarts;
 use crate::routes::Id;
 use crate::session_hosts::SessionHostTimings;
 use crate::session_keys::SessionKeys;
@@ -450,7 +451,8 @@ impl<'a> Locked<'a> {
         for member in [RESUMING, RESUME_FAILED] {
             view.shift_remove(member);
         }
-        if let Some((member, value)) = self.app.resumed_starts.shown(sid, live) {
+        if let Some(shown) = self.app.resumed_starts.shown(sid, live) {
+            let (member, value) = shown.member();
             view.insert(member.to_owned(), value);
         }
         match self.displayed_title(sid) {
@@ -520,7 +522,7 @@ impl<'a> Locked<'a> {
     pub fn shown_pause(&self, sid: &str, board: &Board, live: bool) -> Option<ShownPause> {
         let session = board.session();
         let derived = session.get(DERIVED_STATE);
-        self.app.activities.read(sid, derived, |activity| {
+        let facts = self.app.activities.read(sid, derived, |activity| {
             pause::shown(
                 board,
                 activity.derived_state(),
@@ -528,7 +530,12 @@ impl<'a> Locked<'a> {
                 live,
                 self.at,
             )
-        })
+        })?;
+        let resumed_start = self.app.resumed_starts.shown(sid, live);
+        Some(ShownPause::new(
+            facts,
+            resumed_start.as_ref().map(|shown| &shown.start),
+        ))
     }
 
     /// What the plan of the session's initiative is told with. `live` says whether the session

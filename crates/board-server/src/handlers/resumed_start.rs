@@ -16,12 +16,16 @@ use serde_json::{Map, Value, json};
 
 use crate::error::{Error, chain};
 use crate::handlers::{pause, start};
-use crate::resumed_starts::{Attempt, NotResumable, can_be_a_conversation, offered_locations};
+use crate::resumed_starts::{
+    Attempt, NotResumable, RegisteredStart, can_be_a_conversation, offered_locations,
+};
 use crate::routes::Id;
+use crate::session_hosts;
 use crate::start::command::{Given, StartLocation};
 use crate::start::{ResumedStartRequest, StartFailure, StartRequest, Started};
 use crate::starting::{self, Standing};
 use crate::state::{AppState, Locked};
+use crate::typed_delivery;
 
 /// Why a start failed whose session host left no report.
 const ENDED_EARLY: &str = "it ended before it registered";
@@ -74,6 +78,9 @@ async fn check_and_run(
     };
     match start::run_and_record(Arc::clone(&app), request, remote, attempt.naming()).await {
         Ok(started) => {
+            if let Some(identity) = started.identity {
+                attempt.identified(identity);
+            }
             let watch = Watch {
                 app,
                 attempt,
@@ -85,7 +92,11 @@ async fn check_and_run(
         }
         Err(error) => {
             if let Error::Start(failure) = &error {
-                attempt.fail(failure.to_string());
+                if failure.may_come_up_late() {
+                    attempt.give_up(failure.to_string());
+                } else {
+                    attempt.fail(failure.to_string());
+                }
             }
             Err(error)
         }
@@ -220,7 +231,7 @@ impl Watch {
                 ),
             }
             if self.started.identity.is_none() && tokio::time::Instant::now() >= gives_up_at {
-                return self.attempt.fail(NOT_REGISTERED.to_owned());
+                return self.attempt.give_up(NOT_REGISTERED.to_owned());
             }
         }
     }
@@ -283,6 +294,50 @@ impl Watch {
         let report = taken.ok()?.ok()??;
         Some(StartFailure::from(report).to_string())
     }
+}
+
+/// Holds the start of a session that has registered until the session is live or its program has
+/// ended, in the background. One that is neither for long is let go as well, so that its pause is
+/// settled like that of any other session.
+///
+/// A session that is live is given its resume message: the event of its start may have come before
+/// that, and no other may follow while the program waits for the user.
+pub(super) fn watch_registered(app: &Arc<AppState>, start: RegisteredStart, link: Link) {
+    let app = Arc::clone(app);
+    tokio::spawn(async move {
+        let waits = app.start_timings.registration;
+        let gives_up_at = tokio::time::Instant::now() + waits.unwatched;
+        let sockets = app.config.control_sockets.clone().map(SocketDirectory::new);
+        while tokio::time::Instant::now() < gives_up_at {
+            tokio::select! {
+                () = app.shutdown.cancelled() => return,
+                () = tokio::time::sleep(waits.ask_every) => {}
+            }
+            let sid = start.sid().to_owned();
+            match app
+                .with_lock(move |locked| Ok(locked.store().is_live(&sid)?))
+                .await
+            {
+                Ok(true) => {
+                    if let Some(sid) = Id::parse(start.sid()) {
+                        typed_delivery::start(&app, sid);
+                    }
+                    return;
+                }
+                Ok(false) => {}
+                Err(error) => tracing::warn!(
+                    "cannot tell whether session {} is live:\n{}",
+                    start.sid(),
+                    chain(&error)
+                ),
+            }
+            if let Some(sockets) = &sockets
+                && session_hosts::has_ended(sockets, &link.name, link.program_pid).await
+            {
+                return;
+            }
+        }
+    });
 }
 
 /// What a page may offer for one session, as far as its board tells.

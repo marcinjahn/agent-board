@@ -49,6 +49,17 @@ impl StartFailure {
         }
     }
 
+    /// Whether the launcher may run all the same, so that its session can still register.
+    pub const fn may_come_up_late(&self) -> bool {
+        matches!(
+            self,
+            Self::WindowManager(_)
+                | Self::Spawn(SpawnFailure::WindowManager(_))
+                | Self::WindowTimeout(_)
+                | Self::SessionTimeout(_)
+        )
+    }
+
     /// A placement that failed, where `appear` is how long the session had to come up.
     pub fn of_placement(error: PlacementError, appear: Duration) -> Self {
         match error {

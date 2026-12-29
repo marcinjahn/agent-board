@@ -65,7 +65,8 @@ impl Default for StartTimings {
 pub struct RegistrationWaits {
     /// How long to wait between two questions to its session host.
     pub ask_every: Duration,
-    /// How long it has when its session host has no identity by which to ask for it.
+    /// How long it has when its session host has no identity by which to ask for it, and how long a
+    /// session that has registered has to be live.
     pub unwatched: Duration,
 }
 

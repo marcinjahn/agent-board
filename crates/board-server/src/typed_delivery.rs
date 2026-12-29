@@ -187,9 +187,14 @@ fn settle_and_find_due(locked: &mut Locked<'_>) -> Result<Vec<Id>, Error> {
     Ok(sessions)
 }
 
-/// Does to the pause of a session that is not live what the end of its program does.
+/// Does to the pause of a session that is not live what the end of its program does. A session that
+/// has just registered through its resumed start is left alone: its program runs, though it does
+/// not hold its lifeline yet, and its resume message waits for that.
 fn settle_pause(locked: &Locked<'_>, sid: &str, board: &mut Board) -> Result<(), StoreError> {
-    if !pause::exists(board) || locked.store().is_live(sid)? {
+    if !pause::exists(board)
+        || locked.store().is_live(sid)?
+        || locked.app().resumed_starts().has_registered(sid)
+    {
         return Ok(());
     }
     let settled = pause::program_ended(board, sid, locked.at());

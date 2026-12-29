@@ -95,7 +95,7 @@ pub struct PauseFacts {
 }
 
 impl PauseFacts {
-    /// The words the board draws for the pause.
+    /// The words for the pause itself, which those of a resumed start take the place of.
     #[must_use]
     pub const fn words(&self) -> &'static str {
         if self.not_running {
@@ -111,14 +111,6 @@ impl PauseFacts {
             State::Resuming => "Resuming…",
         }
     }
-}
-
-/// The `pause` member of a session in the board's answer.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-pub struct ShownPause {
-    #[serde(flatten)]
-    pub facts: PauseFacts,
-    pub words: &'static str,
 }
 
 /// How far a message to the session has come. A mark is kept whole: it is made from the session's
@@ -314,14 +306,19 @@ impl Record {
         }
     }
 
-    /// Whether `event` happened after what the user last began here. An event from before says
-    /// nothing of it, however late it arrives.
+    /// Whether `event` happened after what was last begun here. An event from before says nothing
+    /// of it, however late it arrives.
     fn is_followed_by(&self, event: &SessionEvent) -> bool {
         let began = self
             .resume
             .as_ref()
             .map_or(self.asked_at, |resume| resume.asked_at);
-        event.at >= began
+        match event.kind() {
+            // A program that registers through a resumed start has the resume message asked for in
+            // that moment, and the event of its own start can be of the same millisecond.
+            Some(HookEvent::SessionStart) => event.at > began,
+            _ => event.at >= began,
+        }
     }
 
     /// Whether the session is at rest, `None` when that is not known.
@@ -500,7 +497,8 @@ pub fn resume(board: &mut Board, sid: &str, at: Timestamp) -> Applied {
     let Some(before) = Record::of(board) else {
         return Applied::unchanged(());
     };
-    if !before.ever_typed {
+    // After a resumed start the resume message is on its way also to a session never told of it.
+    if !before.ever_typed && before.resume.is_none() {
         return end(board, sid);
     }
     let mut after = before.clone();
@@ -518,6 +516,29 @@ pub fn resume(board: &mut Board, sid: &str, at: Timestamp) -> Applied {
             message: Message::Due,
         });
     }
+    Record::replace(
+        Some(&after),
+        Some(&before),
+        board,
+        sid,
+        &["resume_asked"],
+        (),
+    )
+}
+
+/// The board started the session's program again, and it registered. The resume message is due then,
+/// whatever became of the earlier messages, also when none was ever typed: the user asked for the
+/// session to go on. Without a pause it does nothing.
+pub fn resume_with_program(board: &mut Board, sid: &str, at: Timestamp) -> Applied {
+    let Some(before) = Record::of(board) else {
+        return Applied::unchanged(());
+    };
+    let mut after = before.clone();
+    after.end_program(at);
+    after.resume = Some(Resume {
+        asked_at: at,
+        message: Message::Due,
+    });
     Record::replace(
         Some(&after),
         Some(&before),
@@ -679,7 +700,7 @@ pub fn shown(
     question_open: bool,
     live: bool,
     at: Timestamp,
-) -> Option<ShownPause> {
+) -> Option<PauseFacts> {
     let record = Record::of(board)?;
     let state = record.state();
     let message = record.current_message();
@@ -693,7 +714,7 @@ pub fn shown(
             notice_due: !record.worked_again && has_passed(WORKING_AGAIN_AFTER, since, at),
         });
     let rests = live && state == State::Paused && working_again.is_none() && !is_blocked;
-    let facts = PauseFacts {
+    Some(PauseFacts {
         state,
         forced: record.forced,
         asked_at: record.asked_at,
@@ -706,10 +727,6 @@ pub fn shown(
         background_running: record
             .background_count
             .filter(|&count| record.forced && rests && count > 0),
-    };
-    Some(ShownPause {
-        words: facts.words(),
-        facts,
     })
 }
 

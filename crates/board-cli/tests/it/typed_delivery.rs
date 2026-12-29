@@ -354,6 +354,40 @@ fn a_forced_pause_is_typed_as_one_prompt_and_presses_no_other_key() {
     session.quit();
 }
 
+#[test]
+fn a_paused_session_resumed_by_hand_stays_paused_and_silenced_until_the_user_resumes_it() {
+    let world = hooked_world();
+    let session = launched(&world, Location::Host);
+    let sid = session.sid.clone();
+    let press = |what: &str, body: &Value| {
+        let path = format!("/api/sessions/{sid}/{what}");
+        let reply = world.board.http("POST", &path, Some(body));
+        assert_eq!(reply.expect("the server answers").0, 200, "{what}");
+    };
+    press("silenced", &json!({"silenced": true}));
+    press("pause", &json!({"force": false}));
+    session.submit(&session.next_prompt());
+    session.quit();
+
+    let args = ["--resume", sid.as_str()];
+    let resumed = HookedSession::launch_with(&world, "again", Location::Host, &args);
+    resumed.fire(hook_sample("SessionStart--resume"));
+    resumed.wait_for_lifeline();
+
+    thread::sleep(QUIET);
+    resumed.assert_nothing_more_typed();
+    let shown = world.board.page_session(&sid);
+    assert_eq!(shown["pause"]["state"], "paused", "{shown}");
+    assert!(shown["silenced"].is_object(), "{shown}");
+    let board = world.board.api("GET", "board", None);
+    assert_eq!(board["sessions"].as_array().map(Vec::len), Some(1));
+
+    press("resume", &json!({}));
+    let prompt = resumed.next_prompt();
+    assert!(prompt.starts_with("Board: resume"), "{prompt}");
+    resumed.quit();
+}
+
 mod a_message_that_is_not_confirmed {
     use super::*;
 

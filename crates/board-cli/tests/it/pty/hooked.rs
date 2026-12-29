@@ -131,7 +131,7 @@ impl<'a> HookedSession<'a> {
     }
 
     /// Like [`launch`](Self::launch), with `launch_args` behind the `--` of the launcher's own
-    /// arguments.
+    /// arguments. The session has the id that follows a `--resume` among them.
     pub fn launch_with(
         world: &'a LinkedWorld,
         name: &str,
@@ -149,12 +149,17 @@ impl<'a> HookedSession<'a> {
             .split_terminator('\0')
             .map(str::to_owned)
             .collect();
-        let hooks = LaunchedArguments::of(location, &args)
-            .expect("the program is given the hook set")
-            .settings["hooks"]
-            .take();
+        let LaunchedArguments { own, mut settings } =
+            LaunchedArguments::of(location, &args).expect("the program is given the hook set");
+        let hooks = settings["hooks"].take();
+        let resumed = own
+            .iter()
+            .position(|argument| argument == "--resume")
+            .map(|option| own[option + 1].clone());
         Self {
-            sid: format!("{:08x}-9b1d-4e6a-8c3f-2a7d5e0b4c19", std::process::id()),
+            sid: resumed.unwrap_or_else(|| {
+                format!("{:08x}-9b1d-4e6a-8c3f-2a7d5e0b4c19", std::process::id())
+            }),
             world,
             hooks,
             dir,

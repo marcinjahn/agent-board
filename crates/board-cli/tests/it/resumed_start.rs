@@ -130,6 +130,44 @@ fn a_session_that_asks_before_it_registers_is_resuming_until_it_is_answered() {
 }
 
 #[test]
+fn a_paused_session_is_back_on_its_board_and_told_to_carry_on() {
+    const OTHER: &str = "8b1f4c07-2a6d-4e35-b9c8-5d70e3a1f264";
+    for (other, sid) in [(None, ASKED_SESSION_ID), (Some(OTHER), OTHER)] {
+        let starting = Starting::new(&[]);
+        starting.register_resumed(other);
+        let directory = starting.directory_outside_work_roots("harbor-app");
+        write_ended(&starting, "host", &directory);
+        let file = starting.board.board_file(ASKED_SESSION_ID);
+        let mut board: Value =
+            serde_json::from_slice(&fs::read(&file).expect("the board")).expect("JSON");
+        board["session"]["pause"] = json!({
+            "askedAt": "2025-12-15T07:00:00.000Z",
+            "forced": false,
+            "everTyped": true,
+            "workedAgain": false,
+            "pausedAt": "2025-12-15T07:01:00.000Z",
+        });
+        fs::write(&file, board.to_string()).expect("the board file");
+
+        resume(&starting);
+
+        wait_until(
+            || starting.typed().contains("[[board:"),
+            PATIENCE,
+            "the resume message",
+        );
+        let typed = starting.typed();
+        assert_eq!(typed.matches("Board: ").count(), 1, "{typed}");
+        assert!(typed.contains("Board: resume"), "{typed}");
+        let shown = starting.board.page_session(sid);
+        assert_eq!(shown["live"], true);
+        assert_eq!(shown["pause"]["state"], "resuming");
+        let board = starting.board.api("GET", "board", None);
+        assert_eq!(board["sessions"].as_array().map(Vec::len), Some(1));
+    }
+}
+
+#[test]
 fn a_session_that_ends_instead_of_registering_has_failed_until_the_user_ends_it() {
     let (starting, _, mut view) = resumed_and_asking();
 

@@ -81,7 +81,10 @@ pub(super) async fn run_and_record(
     let (worker, requested) = (Arc::clone(&app), request.clone());
     let started = tokio::task::spawn_blocking(move || {
         let prepared = start::prepare(&worker)?;
-        let started = start::run(&worker, &prepared, &requested, named)?;
+        let started = start::run(&worker, &prepared, &requested, |name| {
+            worker.resumed_starts().name_claimed(name);
+            named(name);
+        })?;
         if !matches!(requested.given, Given::Conversation(_)) {
             remember_recent(&worker.config.state_dir, &requested.directory);
         }

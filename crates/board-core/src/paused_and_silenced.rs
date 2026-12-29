@@ -5,6 +5,8 @@
 //! answer has for it. The group and the count it would have without a pause are the reader's own to
 //! work out, and are given to the rule.
 
+use std::borrow::Cow;
+
 use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -28,6 +30,10 @@ const WAITING_GROUP: &str = "waiting";
 
 /// The member of the session that holds the silence.
 const SILENCED: &str = "silenced";
+
+/// The members of the board's answer that tell of a session's resumed start.
+pub const RESUMING: &str = "resuming";
+pub const RESUME_FAILED: &str = "resumeFailed";
 
 /// The silence of a session: nothing it does notifies, and no total counts it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -104,12 +110,70 @@ impl Moved {
     }
 }
 
-/// What a session of the board's answer says of its pause and its silence.
+/// How the resumed start of a session stands while the session is not live.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ResumedStart {
+    UnderWay,
+    Failed { reason: String },
+}
+
+impl ResumedStart {
+    /// The resumed start among the fields of a session. The board's answer gives the reason of a
+    /// failed one as a member of an object; the reason alone is read as well.
+    #[must_use]
+    pub fn of(session: &Fields) -> Option<Self> {
+        if session.get(RESUMING).is_some_and(is_truthy) {
+            return Some(Self::UnderWay);
+        }
+        let failed = session.get(RESUME_FAILED)?;
+        let reason = failed.get("reason").unwrap_or(failed).as_str()?.to_owned();
+        Some(Self::Failed { reason })
+    }
+
+    /// The words of the resumed start.
+    #[must_use]
+    pub fn words(&self) -> Cow<'static, str> {
+        match self {
+            Self::UnderWay => "Resuming…".into(),
+            Self::Failed { reason } => format!("Could not be resumed: {reason}").into(),
+        }
+    }
+}
+
+/// The words the board draws for a paused session. Those of its resumed start win over those of the
+/// pause itself.
+fn words_of_paused(
+    pause: &PauseFacts,
+    resumed_start: Option<&ResumedStart>,
+) -> Cow<'static, str> {
+    resumed_start.map_or_else(|| pause.words().into(), ResumedStart::words)
+}
+
+/// The `pause` member of a session in the board's answer.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct ShownPause {
+    #[serde(flatten)]
+    pub facts: PauseFacts,
+    words: Cow<'static, str>,
+}
+
+impl ShownPause {
+    #[must_use]
+    pub fn new(facts: PauseFacts, resumed_start: Option<&ResumedStart>) -> Self {
+        Self {
+            words: words_of_paused(&facts, resumed_start),
+            facts,
+        }
+    }
+}
+
+/// What a session of the board's answer says of its pause, its silence and its resumed start.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PausedAndSilenced {
     /// The pause; one that cannot be read counts as none.
     pub pause: Option<PauseFacts>,
     pub is_silenced: bool,
+    pub resumed_start: Option<ResumedStart>,
 }
 
 impl PausedAndSilenced {
@@ -125,6 +189,7 @@ impl PausedAndSilenced {
                     ..pause
                 }),
             is_silenced: Silenced::of(session).is_some(),
+            resumed_start: ResumedStart::of(session),
         }
     }
 
@@ -136,10 +201,14 @@ impl PausedAndSilenced {
         (pause.not_running || ordinary != WAITING_GROUP).then_some(GROUP)
     }
 
-    /// The words of the pause.
+    /// The words the board draws for the session.
     #[must_use]
-    pub fn words(&self) -> Option<&'static str> {
-        self.pause.as_ref().map(PauseFacts::words)
+    pub fn words(&self) -> Option<Cow<'static, str>> {
+        let resumed_start = self.resumed_start.as_ref();
+        self.pause.as_ref().map_or_else(
+            || resumed_start.map(ResumedStart::words),
+            |pause| Some(words_of_paused(pause, resumed_start)),
+        )
     }
 
     /// The count to show in place of the `ordinary` one.
@@ -175,24 +244,6 @@ impl PausedAndSilenced {
     #[must_use]
     pub fn background_running(&self) -> Option<u64> {
         self.pause.as_ref()?.background_running
-    }
-}
-
-/// How the resumed start of a session stands while the session is not live.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ResumedStart<'a> {
-    UnderWay,
-    Failed { reason: &'a str },
-}
-
-impl ResumedStart<'_> {
-    /// The words of the resumed start.
-    #[must_use]
-    pub fn words(self) -> String {
-        match self {
-            Self::UnderWay => "Resuming…".to_owned(),
-            Self::Failed { reason } => format!("Could not be resumed: {reason}"),
-        }
     }
 }
 

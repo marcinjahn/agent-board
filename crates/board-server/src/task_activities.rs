@@ -141,6 +141,23 @@ impl TaskActivities {
         }
     }
 
+    /// Gives the session `to` what is held of the session `from`, which it goes on from, in place
+    /// of its own. The file of `from` is left, for [`Self::remove`] to take away.
+    pub fn hand_over(&self, from: &str, to: &str) {
+        let mut sessions = self.sessions();
+        // Read first if it was not yet.
+        self.session(&mut sessions, from);
+        let Some(mut session) = sessions.kept.remove(from) else {
+            return;
+        };
+        if let Some(files) = self.files()
+            && let Err(error) = session.write_anew(files, &file_name(to))
+        {
+            session.file.fail(to, &error);
+        }
+        sessions.kept.insert(to.to_owned(), session);
+    }
+
     fn sessions(&self) -> MutexGuard<'_, Sessions> {
         // A request that panicked elsewhere leaves at most one event half taken in, and the file
         // is only ever added to or replaced whole.

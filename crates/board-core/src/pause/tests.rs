@@ -2,6 +2,7 @@ use serde_json::json;
 
 use super::*;
 use crate::delivery_mark;
+use crate::paused_and_silenced::ShownPause;
 
 const SID: &str = "0a1b2c3d-1111-2222-3333-444455556666";
 
@@ -121,15 +122,13 @@ impl World {
     }
 
     fn shown(&self, second: i64) -> Option<PauseFacts> {
-        let shown = shown(
+        shown(
             &self.board,
             self.activity.derived_state(),
             self.activity.has_open_question(),
             self.live,
             at(second),
-        )?;
-        assert_eq!(shown.words, shown.facts.words());
-        Some(shown.facts)
+        )
     }
 
     fn facts(&self, second: i64) -> PauseFacts {
@@ -149,13 +148,9 @@ impl World {
     }
 
     fn answer(&self, second: i64) -> Value {
-        let shown = shown(
-            &self.board,
-            self.activity.derived_state(),
-            self.activity.has_open_question(),
-            self.live,
-            at(second),
-        );
+        let shown = self
+            .shown(second)
+            .map(|facts| ShownPause::new(facts, None));
         serde_json::to_value(shown).expect("serializes")
     }
 }
@@ -419,6 +414,67 @@ fn resume_asks_again_only_when_its_message_was_not_seen_to_arrive() {
     assert!(world.resume(132));
     assert!(is_message_due(&world.board));
     assert_eq!(world.facts(132).resume_asked_at, Some(at(100)));
+}
+
+#[test]
+fn a_program_started_again_is_told_to_carry_on_whatever_became_of_the_earlier_messages() {
+    let mut due = World::at_work();
+    due.press(false, 0);
+    let mut held = World::at_work();
+    held.on(&of_tool("PreToolUse", "AskUserQuestion", -5));
+    held.press(false, 0);
+    held.on(&of_tool("PostToolUse", "AskUserQuestion", 1));
+    let mut sent = World::at_work();
+    sent.press(true, 0);
+    sent.typed(1);
+    let mut settled = World::at_work();
+    settled.press(false, 0);
+    assert!(program_ended(&mut settled.board, SID, at(2)).changed);
+    let mut resuming = World::paused(false);
+    resuming.resume(30);
+    resuming.typed(31);
+
+    for mut world in [due, held, sent, settled, resuming, World::paused(false)] {
+        let started = resume_with_program(&mut world.board, SID, at(100));
+        assert!(started.changed);
+        assert_eq!(world.facts(100).resume_asked_at, Some(at(100)));
+        assert!(!world.resume(101), "it is on its way already");
+
+        let (text, mark) = world.take(102).expect("the resume message");
+        assert!(text.starts_with(RESUME_MESSAGE));
+        assert_eq!(world.take(103), None);
+        world.on(&delivered(&mark, 104));
+        assert_eq!(world.shown(104), None);
+        assert_eq!(world.take(105), None);
+    }
+
+    let mut unpaused = World::at_work();
+    assert!(!resume_with_program(&mut unpaused.board, SID, at(100)).changed);
+    assert_eq!(unpaused.shown(100), None);
+}
+
+#[test]
+fn only_a_later_start_of_the_program_drops_the_resume_message_of_a_resumed_start() {
+    let registered = || {
+        let mut world = World::paused(false);
+        assert!(resume_with_program(&mut world.board, SID, at(100)).changed);
+        world
+    };
+
+    for own_start in [99, 100] {
+        let mut world = registered();
+        world.on(&started("resume", own_start));
+        assert!(is_message_due(&world.board), "started at {own_start}");
+    }
+
+    let mut later = registered();
+    later.on(&started("resume", 101));
+    assert_eq!(later.state(), Some(State::Paused));
+    assert!(!is_message_due(&later.board));
+
+    let mut ended = registered();
+    ended.on(&ev("SessionEnd", 100));
+    assert!(!is_message_due(&ended.board));
 }
 
 #[test]

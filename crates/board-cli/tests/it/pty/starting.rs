@@ -134,6 +134,34 @@ impl Starting {
         );
     }
 
+    /// Replaces `claude` with a stand-in that reports the session it is given with `--resume`, or
+    /// `other` in its place, and records everything it is typed from its very start on.
+    pub fn register_resumed(&self, other: Option<&str>) {
+        self.desktop.sandbox.stand_in(
+            "claude",
+            &format!(
+                "#!/bin/sh\n\
+                 {START_SESSION}\
+                 /bin/stty raw -echo\n\
+                 printf '\\033[?2004h'\n\
+                 while [ \"$1\" != --resume ]; do shift; done\n\
+                 start_session \"{sid}\"\n\
+                 exec /bin/cat >'{typed}'\n",
+                sid = other.unwrap_or("$2"),
+                typed = self.typed_record().display(),
+            ),
+        );
+    }
+
+    /// What was typed into the stand-in of [`Starting::register_resumed`].
+    pub fn typed(&self) -> String {
+        fs::read_to_string(self.typed_record()).unwrap_or_default()
+    }
+
+    fn typed_record(&self) -> PathBuf {
+        self.reports.path().join("typed")
+    }
+
     /// The record of the keys the stand-in of [`Starting::ask_before_registering`] got.
     pub fn keys_record(&self) -> PathBuf {
         self.reports.path().join("keys")

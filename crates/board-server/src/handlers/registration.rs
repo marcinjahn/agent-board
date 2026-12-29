@@ -8,6 +8,7 @@ use std::time::Instant;
 use axum::http::StatusCode;
 use board_core::board::{Board, Fields, Link};
 use board_core::events::{PendingEvent, PendingEvents};
+use board_core::pause;
 use board_core::paused_and_silenced::Moved;
 use board_core::store::LoadError;
 use board_core::views::{self, VIEWS, ViewKind};
@@ -20,6 +21,8 @@ use serde_json::{Value, json};
 use crate::caller::Credential;
 use crate::error::Error;
 use crate::handlers::new_board;
+use crate::handlers::resumed_start::watch_registered;
+use crate::resumed_starts::RegisteredStart;
 use crate::routes::Id;
 use crate::session_hosts;
 use crate::session_keys::Resolution;
@@ -230,8 +233,8 @@ pub(crate) async fn register(
             link_unless_held(&app, &directory, &sid, &link, reported).await?;
         }
         (link, _) => {
-            let sid = sid.clone();
-            app.with_lock(move |locked| settle(locked, &sid, link.as_ref(), reported))
+            let (starts, sid) = (Arc::clone(&app), sid.clone());
+            app.with_lock(move |locked| settle(&starts, locked, &sid, link.as_ref(), reported))
                 .await?;
         }
     }
@@ -319,13 +322,13 @@ async fn link_unless_held(
     loop {
         let held = {
             let (sid, link, reported) = (sid.clone(), link.clone(), reported.clone());
-            let ended = ended.clone();
+            let (starts, ended) = (Arc::clone(app), ended.clone());
             app.with_lock(move |locked| {
                 let held = link_to_another(locked, &sid, &link)?;
                 if held.is_some() && held != ended {
                     return Ok(held);
                 }
-                settle(locked, &sid, Some(&link), reported)?;
+                settle(&starts, locked, &sid, Some(&link), reported)?;
                 Ok(None)
             })
             .await?
@@ -350,8 +353,10 @@ fn link_to_another(locked: &mut Locked<'_>, sid: &Id, link: &Link) -> Result<Opt
 }
 
 /// Links the session as `to` says, or unlinks it without one, and enters the report in the event
-/// log.
+/// log. A resumed start that has registered so is watched from here on, whatever becomes of the
+/// request.
 fn settle(
+    app: &Arc<AppState>,
     locked: &mut Locked<'_>,
     sid: &Id,
     to: Option<&Link>,
@@ -359,7 +364,10 @@ fn settle(
 ) -> Result<(), Error> {
     let outcome = match to {
         Some(to) => {
-            let released = link(locked, sid, to)?;
+            let (released, start) = link(locked, sid, to)?;
+            if let Some(start) = start {
+                watch_registered(app, start, to.clone());
+            }
             // Under the board lock, so a poll never sees the old board gone without the move,
             // or the linked id still moved away.
             let moves = locked.moves();
@@ -456,12 +464,19 @@ fn is_nested_run(session_host: &SessionInfo, host_pid: u32) -> bool {
 /// The session goes on under the new id, so it is given the initiative directory and the declared
 /// views of the board that loses the link, each unless it has decided on that itself. Its pause and
 /// its silence move there, off the board that loses the link, each unless the new one has its own.
-fn link(locked: &mut Locked<'_>, sid: &Id, link: &Link) -> Result<Vec<Released>, Error> {
-    let mut board = match locked.load(sid) {
-        Ok(board) => board,
-        Err(LoadError::NoBoard { .. }) => new_board(),
-        Err(error) => return Err(error.into()),
-    };
+///
+/// A session that registers through its resumed start goes on with the whole board it had, under
+/// whichever id, and is told to carry on if it was paused. The start is returned.
+fn link(
+    locked: &mut Locked<'_>,
+    sid: &Id,
+    link: &Link,
+) -> Result<(Vec<Released>, Option<RegisteredStart>), Error> {
+    let GoingOn {
+        mut board,
+        started_as,
+    } = going_on(locked, sid, link)?;
+    let former = started_as.as_deref().filter(|&from| from != sid.as_str());
     let mut losing = Vec::new();
     let mut left_behind = Vec::new();
     for (other, listed) in locked.all_boards()? {
@@ -471,7 +486,7 @@ fn link(locked: &mut Locked<'_>, sid: &Id, link: &Link) -> Result<Vec<Released>,
         let same_program = other_board
             .link()
             .is_some_and(|held| is_same_program(&held, link));
-        if other != sid.as_str() && same_program {
+        if other != sid.as_str() && former != Some(other.as_str()) && same_program {
             // Off before the board is judged bare below, as either would keep it.
             let moved = Moved::off(&mut other_board);
             left_behind.push((other_board.seq(), Carried::of(&other_board), moved));
@@ -490,20 +505,97 @@ fn link(locked: &mut Locked<'_>, sid: &Id, link: &Link) -> Result<Vec<Released>,
         // Any of them may hold these, and none keeps them.
         given |= moved.give_to(&mut board);
     }
-    if given || board.link().as_ref() != Some(link) {
+    let resumed = started_as
+        .is_some()
+        .then(|| pause::resume_with_program(&mut board, sid.as_str(), locked.at()))
+        .filter(|resumed| resumed.changed);
+    if given
+        || resumed.is_some()
+        || former.is_some()
+        || board.link().as_ref() != Some(link)
+    {
         board.set_link(link);
         locked.store().touch(&mut board)?;
         locked.save(sid.as_str(), &board)?;
+        if let Some(resumed) = resumed {
+            locked.record(resumed.events);
+        }
     }
+    let start = started_as
+        .as_deref()
+        .and_then(|from| locked.app().resumed_starts().registered(from, sid.as_str()));
     // Only now, so that a failure on the way leaves what moves on one board or on both.
-    losing
-        .into_iter()
-        .map(|(session, other_board)| {
-            locked.save(&session, &other_board)?;
-            let board = release(locked, &session, &other_board);
-            Ok(Released { session, board })
-        })
-        .collect()
+    let mut released = Vec::new();
+    if let Some(from) = former {
+        locked.task_activities().hand_over(from, sid.as_str());
+        released.push(Released {
+            session: from.to_owned(),
+            board: release(locked, from, true),
+        });
+    }
+    for (session, other_board) in losing {
+        locked.save(&session, &other_board)?;
+        let board = release(locked, &session, other_board.is_bare());
+        released.push(Released { session, board });
+    }
+    Ok((released, start))
+}
+
+/// The board a session that registers goes on with.
+struct GoingOn {
+    board: Board,
+    /// The session whose resumed start this is, whose board that is.
+    started_as: Option<String>,
+}
+
+/// The session's own board, made if there is none, or the one of the session whose resumed start
+/// runs the program of `link`. Only a start the server made itself gives a session the board of
+/// another id.
+fn going_on(locked: &mut Locked<'_>, sid: &Id, link: &Link) -> Result<GoingOn, Error> {
+    let own = match locked.load(sid) {
+        Ok(board) => board,
+        Err(LoadError::NoBoard { .. }) => new_board(),
+        Err(error) => return Err(error.into()),
+    };
+    let starts = locked.app().resumed_starts();
+    let Some(from) = starts.session_of(link) else {
+        return Ok(GoingOn {
+            board: own,
+            started_as: None,
+        });
+    };
+    if from == sid.as_str() {
+        return Ok(GoingOn {
+            board: own,
+            started_as: Some(from),
+        });
+    }
+    let earlier = if locked.store().is_live(&from)? {
+        // It was started another time meanwhile, and that program has the board now.
+        None
+    } else if own.is_bare() {
+        // One that cannot be read is logged as it is loaded.
+        Id::parse(&from).and_then(|from| locked.load(&from).ok())
+    } else {
+        tracing::warn!(
+            "session {from} was started again and registered as {sid}, which has a board already: \
+             both boards are kept"
+        );
+        None
+    };
+    Ok(match earlier {
+        Some(board) => GoingOn {
+            board,
+            started_as: Some(from),
+        },
+        None => {
+            starts.forget(&from);
+            GoingOn {
+                board: own,
+                started_as: None,
+            }
+        }
+    })
 }
 
 /// Whether two links are to the same run of a session host.
@@ -511,13 +603,13 @@ fn is_same_program(one: &Link, other: &Link) -> bool {
     one.name == other.name && one.program_pid == other.program_pid
 }
 
-/// Releases a session id whose board has just lost the link: a bare board is deleted with its
-/// lifeline, any other is kept and has its lifeline ended. A failure is logged and does not
-/// stop the link from moving; a bare board that could not be deleted is still there.
-fn release(locked: &Locked<'_>, sid: &str, board: &Board) -> BoardFate {
+/// Releases a session id the session no longer goes by: a board that is not needed any more, as it
+/// is bare or went to the new id whole, is deleted with its lifeline, any other is kept and has its
+/// lifeline ended. A failure is logged and does not stop the link from moving; a board that could
+/// not be deleted is still there.
+fn release(locked: &Locked<'_>, sid: &str, deleting: bool) -> BoardFate {
     // The dialogs and the message its events told of went with the session.
     locked.activities().forget(sid);
-    let deleting = board.is_bare();
     let released = if deleting {
         locked.delete(sid)
     } else {

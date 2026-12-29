@@ -22,6 +22,8 @@ use crate::callers_record::{Host, bearer, pair};
 use crate::common::Reply;
 use crate::start_session::{Desk, LAUNCHER, serve_listings, timings};
 
+mod registering;
+
 const SID: &str = "3f0c6a52-7d1e-4b88-9a41-c2d95e6b7f10";
 /// The name of the session host the session ran in.
 const EARLIER_NAME: &str = "earlier";
@@ -41,9 +43,14 @@ struct Listed {
 
 impl Bench {
     fn new() -> Self {
+        Self::waiting(Duration::from_millis(50))
+    }
+
+    /// A bench whose server lets a start that does not get on go after `unwatched`.
+    fn waiting(unwatched: Duration) -> Self {
         let waits = RegistrationWaits {
             ask_every: Duration::from_millis(10),
-            unwatched: Duration::from_millis(50),
+            unwatched,
         };
         let timings = StartTimings {
             registration: waits,

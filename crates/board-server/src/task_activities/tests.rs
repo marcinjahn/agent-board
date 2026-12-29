@@ -381,6 +381,26 @@ fn a_start_removes_the_files_of_sessions_without_a_board() {
 }
 
 #[test]
+fn a_session_handed_over_to_another_id_keeps_what_is_known_of_its_agents() {
+    let desk = Desk::new();
+    let activities = desk.open_for_new_session();
+    record(&activities, &events_of_three_agents());
+    let known = |activities: &TaskActivities, sid: &str| {
+        ["5", "6"].map(|task| format!("{:?}", summary_of(activities, sid, task)))
+    };
+    let before = known(&activities, SID);
+    desk.give_board("t");
+
+    activities.hand_over(SID, "t");
+    activities.remove(SID);
+
+    assert_eq!(known(&activities, "t"), before);
+    assert!(!desk.file(SID).exists());
+    let reopened = desk.open(TaskActivitySetting::Full);
+    assert_eq!(known(&reopened, "t"), before);
+}
+
+#[test]
 fn a_removed_session_is_forgotten_with_its_file() {
     let desk = Desk::new();
     record(&desk.open_for_new_session(), &events_of_three_agents());
