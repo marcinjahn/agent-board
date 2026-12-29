@@ -123,11 +123,15 @@ test("a sheet knows the address of its step, and whether it is in progress", () 
   assert.strictEqual(phase.inProgress, false);
 });
 
-test("a step has begun when it is in progress, completed or blocked", () => {
+test("a task has changes to show from its begin on, a phase while in progress and when completed", () => {
   for (const status of ["in_progress", "completed", "blocked"])
-    assert.strictEqual(taskSheet({ status }).hasBegun, true, status);
-  for (const status of ["pending", undefined])
-    assert.strictEqual(taskSheet({ status }).hasBegun, false, status);
+    assert.strictEqual(taskSheet({ status }).showsChanges, true, status);
+  for (const status of ["in_progress", "completed"])
+    assert.strictEqual(phaseSheet({ status }).showsChanges, true, status);
+  for (const status of ["pending", undefined]) {
+    assert.strictEqual(taskSheet({ status }).showsChanges, false, status);
+    assert.strictEqual(phaseSheet({ status }).showsChanges, false, status);
+  }
 });
 
 test("a phase and a task of which nothing more is known have a state alone", () => {

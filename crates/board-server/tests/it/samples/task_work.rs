@@ -173,12 +173,17 @@ async fn changes() {
     check("task-changes.ts", "TaskChangesAnswer", &sample);
 
     let mut sample = project.told("phases/1/changes").await;
-    let commit = "https://github.com/example/project/commit/0123456789abcdef0123456789abcdef01234567";
+    let commit =
+        "https://github.com/example/project/commit/0123456789abcdef0123456789abcdef01234567";
     replace(&mut sample, "/changes/tasks/0/url", commit);
     let compared = "https://github.com/example/project/compare/0123456789abcdef...89abcdef01234567";
     replace(&mut sample, "/changes/compareUrl", compared);
     check("phase-changes.ts", "PhaseChangesAnswer", &sample);
 
     let sample = project.told("phases/2/changes").await;
-    check("phase-changes-unavailable.ts", "PhaseChangesAnswer", &sample);
+    check(
+        "phase-changes-unavailable.ts",
+        "PhaseChangesAnswer",
+        &sample,
+    );
 }

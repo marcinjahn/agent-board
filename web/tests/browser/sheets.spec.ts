@@ -151,10 +151,9 @@ test("a sheet on a phone lies over the bar of the places, with its buttons in re
 
   const sheet = await openItem(page, "loan-period");
 
-  expect((await rectangleOf(sheet)).bottom, "the lower edge").toBeCloseTo(
-    667,
-    0,
-  );
+  expect
+    .soft((await rectangleOf(sheet)).bottom, "the lower edge")
+    .toBeCloseTo(667, 0);
   /* A hit on the dialog itself would only be the dimmed page. */
   expect(
     await sheet

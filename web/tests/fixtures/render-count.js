@@ -1,7 +1,7 @@
 /* Counts on `window.renders` the renders of the page's root, of its item rows, by their group and
-   item, of the sheet of the opened row, by the item it shows, of the rows of the sessions list, by
-   their session, of the lines of a timeline, by their text, and of the diffs, by their file.
-   Components are told apart by their props, since the build shortens their names. */
+   item, of the sheet of the opened row, by the item or the key of the step it shows, of the rows of
+   the sessions list, by their session, of the lines of a timeline, by their text, and of the diffs,
+   by their file. Components are told apart by their props, since the build shortens their names. */
 
 import { options } from "preact";
 
@@ -31,6 +31,12 @@ function groupOf(vnode) {
   return above.props.part.key;
 }
 
+/* `opened` is what the sheet is handed: nothing when it is closed. */
+function shownIn(opened) {
+  if (opened?.kind === "step") return opened.key;
+  return opened?.entry.item?.id ?? null;
+}
+
 options.__r = (vnode) => {
   const { props } = vnode;
   // The root hands all its props on to its columns, whatever plain elements stand between them.
@@ -47,7 +53,7 @@ options.__r = (vnode) => {
       id: props.entry.item?.id,
     });
   else if ("entry" in props && "onClose" in props)
-    window.renders.sheet.push(props.entry?.entry.item?.id ?? null);
+    window.renders.sheet.push(shownIn(props.entry));
   else if ("tab" in props && "timeLabels" in props)
     window.renders.sessions.push(props.tab.id);
   // A line hands its row on to plain functions, which are not classes.

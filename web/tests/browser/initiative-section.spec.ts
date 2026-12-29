@@ -31,10 +31,14 @@ const LONG_NAME = `${"card-catalogue-".repeat(16)}migration`;
 const REPOSITORY = "https://github.com/example-library/lending-library";
 const COMMIT = `${REPOSITORY}/commit/${"3f9a0c2d".repeat(5)}`;
 const PLAN_REQUEST = /\/api\/sessions\/[^/]+\/initiative$/;
-/* Each longer than a line of a phone, and short enough for two. The first two are longer than their
-   row, which the plan's files do not give a phase with tasks or a completed task. */
-const PHASE_SENTENCE = "nothing has worked on this since 14:05 · Documents";
-const TASK_SENTENCE = "nothing heard for 25\u00a0min · Scan the old cards";
+/* What a phase's and a task's sentence are for, which two lines of a row of a phone hold. The whole
+   sentences are longer than that. The plan's files do not give such sentences to a phase with tasks
+   or a completed task. */
+const PHASE_POINT = "nothing has worked on this since 14:05";
+const PHASE_SENTENCE = `${PHASE_POINT} · Documents`;
+const TASK_POINT = "nothing heard for 25\u00a0min";
+const TASK_SENTENCE = `${TASK_POINT} · Scan the old cards`;
+/** Longer than a line of a phone, and short enough for two. */
 const HEAD_SENTENCE =
   "nothing has worked on this since 14:05, its next step is not planned · Documents";
 
@@ -145,17 +149,95 @@ async function expectWholeOnTwoLines(
   expect.soft(cutOff, `how much of ${of} is cut off`).toBeLessThanOrEqual(0.5);
 }
 
+/** All of `point` is in sight in the sentence of `row`, which shows two lines at most and may be cut
+ * after them. */
+async function expectPointOnTwoLines(
+  row: Locator,
+  point: string,
+): Promise<void> {
+  const { cutOff, height, lineHeight } = await row.evaluate((row, point) => {
+    const sentence = row.querySelector(".cut-sentence")!;
+    const start = sentence.textContent!.indexOf(point);
+    if (start < 0) throw new Error(`the sentence does not say "${point}"`);
+
+    const rectanglesOf = (text: Text, from: number, to: number) => {
+      const range = document.createRange();
+      range.setStart(text, from);
+      range.setEnd(text, to);
+      return [...range.getClientRects()];
+    };
+    /* What is left of the window for `text` by the row and by each parent within it that cuts what
+       leaves it. */
+    const roomOf = (text: Text) => {
+      const room = { left: 0, top: 0, right: Infinity, bottom: Infinity };
+      for (
+        let holder: Element | null = text.parentElement;
+        holder;
+        holder = holder === row ? null : holder.parentElement
+      ) {
+        const { overflowX, overflowY } = getComputedStyle(holder);
+        if (holder !== row && overflowX + overflowY === "visiblevisible")
+          continue;
+        const edges = holder.getBoundingClientRect();
+        room.left = Math.max(room.left, edges.left);
+        room.top = Math.max(room.top, edges.top);
+        room.right = Math.min(room.right, edges.right);
+        room.bottom = Math.min(room.bottom, edges.bottom);
+      }
+      return room;
+    };
+
+    const box = sentence.getBoundingClientRect();
+    const style = getComputedStyle(sentence);
+    const lineHeight = parseFloat(style.lineHeight);
+    let [cutOff, lowest, read] = [0, box.bottom, 0];
+    let isCutAtEnd = false;
+    let endOfPoint = box;
+    const texts = document.createTreeWalker(sentence, NodeFilter.SHOW_TEXT);
+    while (texts.nextNode()) {
+      const text = texts.currentNode as Text;
+      const room = roomOf(text);
+      for (const { bottom } of rectanglesOf(text, 0, text.length)) {
+        lowest = Math.max(lowest, Math.min(bottom, room.bottom));
+        isCutAtEnd ||= bottom > room.bottom + 1;
+      }
+      const from = Math.max(start - read, 0);
+      const to = Math.min(start + point.length - read, text.length);
+      if (from < to)
+        for (const part of rectanglesOf(text, from, to)) {
+          cutOff = Math.max(
+            cutOff,
+            room.left - part.left,
+            part.right - room.right,
+            room.top - part.top,
+            part.bottom - room.bottom,
+          );
+          endOfPoint = part;
+        }
+      read += text.length;
+    }
+
+    /* The ellipsis takes the place of the last words of the last line, whose rectangles stay. */
+    if (isCutAtEnd && box.bottom - endOfPoint.bottom < lineHeight / 2) {
+      const canvas = document.createElement("canvas").getContext("2d")!;
+      canvas.font = style.font;
+      const ellipsis = canvas.measureText("…").width;
+      cutOff = Math.max(cutOff, endOfPoint.right + ellipsis - box.right);
+    }
+    return { cutOff, height: lowest - box.top, lineHeight };
+  }, point);
+  expect
+    .soft(cutOff, `how much of "${point}" is cut off`)
+    .toBeLessThanOrEqual(0.5);
+  expect
+    .soft(height, `the lines of the sentence with "${point}"`)
+    .toBeLessThanOrEqual(2 * lineHeight + 1);
+}
+
 /** What the rows and the head of the plan keep in sight in a narrow list. */
-async function expectWholeInNarrowList(page: Page): Promise<void> {
-  for (const [row, sentence] of [
-    [stepRow(page, 3), PHASE_SENTENCE],
-    [stepRow(page, 2, 1), TASK_SENTENCE],
-  ] as const)
-    await expectWholeOnTwoLines(
-      row.getByText(sentence, { exact: true }),
-      row,
-      `"${sentence}"`,
-    );
+async function expectKeptInNarrowList(page: Page): Promise<void> {
+  await expectPointOnTwoLines(stepRow(page, 3), PHASE_POINT);
+  await expectPointOnTwoLines(stepRow(page, 2, 1), TASK_POINT);
 
   const asking = stepRow(page, 2);
   const count = await inkOf(asking.getByText("1 of 2 tasks"), asking);
@@ -381,7 +463,7 @@ test("the head and the groups say where the plan stands, and the sheet of a phas
 
   if (project.name === "phone") {
     await page.setViewportSize({ width: 375, height: 667 });
-    await expectWholeInNarrowList(page);
+    await expectKeptInNarrowList(page);
   }
   await useWideFont(page);
   await expectNoSidewaysScrolling(page);

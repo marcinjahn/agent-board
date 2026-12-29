@@ -63,9 +63,7 @@ function CommitFiles({
         <Counts counts={signed(commit.sum.added, commit.sum.removed)} />
       </h4>
       {isUnnamed && commit.files.some(isOnRequest) && (
-        <p class="changes-note">
-          The diffs of these files are shown with “By task” off.
-        </p>
+        <p>The diffs of these files are shown with “By task” off.</p>
       )}
       <ChangedFiles
         list={commit}

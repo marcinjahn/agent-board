@@ -64,7 +64,7 @@ export function isChangedFileAnswer(
     : isUnavailable(sent?.unavailable);
 }
 
-export function isFileList(list: Partial<FileList>): boolean {
+function isFileList(list: Partial<FileList>): boolean {
   const { files, moreFiles, sum } = list;
   return (
     Array.isArray(files) &&

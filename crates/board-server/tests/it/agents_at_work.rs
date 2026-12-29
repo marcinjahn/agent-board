@@ -70,13 +70,7 @@ pub(super) fn event(kind: &str, agent: &str, seconds: i64, mut more: Value) -> V
     more
 }
 
-pub(super) fn begin(
-    agent: &str,
-    seconds: i64,
-    call: &str,
-    tool: &str,
-    description: &str,
-) -> Value {
+pub(super) fn begin(agent: &str, seconds: i64, call: &str, tool: &str, description: &str) -> Value {
     let more = json!({"tool": tool, "callId": call, "description": description});
     event("PreToolUse", agent, seconds, more)
 }

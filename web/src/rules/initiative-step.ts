@@ -51,8 +51,6 @@ export type StepSheet = {
   title: string;
   mark: Mark;
   inProgress: boolean;
-  /** Whether work on it may have changed something: it is in progress, completed or blocked. */
-  hasBegun: boolean;
   /** Whether it has a block for what it changed: a task that has begun, a phase that is in progress
       or completed. */
   showsChanges: boolean;
@@ -193,7 +191,6 @@ function sheetOf(step: Phase | Task, facts: (Fact | null)[]) {
     title: step.title || "",
     mark: InitiativeSection.stepMark(step),
     inProgress: InitiativeSection.isInProgress(step),
-    hasBegun: InitiativeSection.hasBegun(step),
     facts: facts.filter((fact) => fact !== null),
     description: step.description || null,
   };
