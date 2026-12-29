@@ -27,13 +27,13 @@ const ODD_TASK: (&str, &str) = ("t 2/%", "t%202%2F%25");
 ///
 /// The branch `phase` has one commit, "Add settings", of the task 1. The task 2 works on top of it
 /// in a workspace of its own.
-struct Project {
+pub(super) struct Project {
     board: Harness,
     root: TempDir,
 }
 
 impl Project {
-    fn new() -> Self {
+    pub(super) fn new() -> Self {
         Self::with_config(|_| {})
     }
 
@@ -47,11 +47,11 @@ impl Project {
         project
     }
 
-    fn path(&self, name: &str) -> PathBuf {
+    pub(super) fn path(&self, name: &str) -> PathBuf {
         self.root.path().join(name)
     }
 
-    fn write(&self, name: &str, content: &str) {
+    pub(super) fn write(&self, name: &str, content: &str) {
         let path = self.path(name);
         fs::create_dir_all(path.parent().expect("a parent")).expect("a directory");
         fs::write(path, content).expect("written");
@@ -191,7 +191,7 @@ impl Project {
     }
 
     /// Names the plan and gives back the project.
-    async fn named(self) -> Self {
+    pub(super) async fn named(self) -> Self {
         let directory = json!({"directory": self.path("plan")});
         let reply = self.board.post(INITIATIVE, &directory).await;
         assert_eq!(reply.status, StatusCode::OK, "{}", reply.text());
@@ -231,7 +231,7 @@ impl Project {
         reply
     }
 
-    async fn told(&self, below: &str) -> Value {
+    pub(super) async fn told(&self, below: &str) -> Value {
         let reply = self.get(below).await;
         assert_eq!(reply.status, StatusCode::OK, "{below}: {}", reply.text());
         reply.json()

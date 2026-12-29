@@ -49,7 +49,9 @@ pub(super) fn write_plan(directory: &Path) {
          "status": "completed", "blockedBy": [],
          "review": {"outcome": "issues_found", "decision": "approved"},
          "startedAt": "2026-03-02T08:00:00Z", "completedAt": "2026-03-02T08:45:00Z",
-         "description": "The fields to sign in with."},
+         "description": "The fields to sign in with.",
+         "result": "The form is in place, with a field for the name and one for the password. \
+             18 unit tests pass."},
         {"id": 2, "title": "Errors", "type": "implementation", "model": "sonnet",
          "status": "in_progress", "blockedBy": [1], "startedAt": "2026-03-02T08:45:00Z"},
         {"id": 3, "title": "Texts", "type": "decision", "status": "pending", "blockedBy": [2]},

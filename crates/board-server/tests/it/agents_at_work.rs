@@ -15,7 +15,7 @@ use tempfile::TempDir;
 
 const SID: &str = "s";
 const NAME: &str = "work";
-const ROOT: &str = "/w/.jj-workspaces/repo";
+pub(super) const ROOT: &str = "/w/.jj-workspaces/repo";
 const PERMISSION: &str = "waits for you: a permission in the terminal";
 
 /// A live session that carries out an initiative with two phases and three tasks in progress.
@@ -62,7 +62,7 @@ fn ago(seconds: i64) -> String {
     (Timestamp::now() - SignedDuration::from_secs(seconds)).to_string()
 }
 
-fn event(kind: &str, agent: &str, seconds: i64, mut more: Value) -> Value {
+pub(super) fn event(kind: &str, agent: &str, seconds: i64, mut more: Value) -> Value {
     more["name"] = NAME.into();
     more["event"] = kind.into();
     more["at"] = ago(seconds).into();
@@ -70,18 +70,24 @@ fn event(kind: &str, agent: &str, seconds: i64, mut more: Value) -> Value {
     more
 }
 
-fn begin(agent: &str, seconds: i64, call: &str, tool: &str, description: &str) -> Value {
+pub(super) fn begin(
+    agent: &str,
+    seconds: i64,
+    call: &str,
+    tool: &str,
+    description: &str,
+) -> Value {
     let more = json!({"tool": tool, "callId": call, "description": description});
     event("PreToolUse", agent, seconds, more)
 }
 
-fn end(agent: &str, seconds: i64, call: &str, tool: &str) -> Value {
+pub(super) fn end(agent: &str, seconds: i64, call: &str, tool: &str) -> Value {
     let more = json!({"tool": tool, "callId": call, "durationMs": 40});
     event("PostToolUse", agent, seconds, more)
 }
 
 /// The start of `agent` and its entering of the workspace with this directory name.
-fn starts_in(agent: &str, workspace: &str, seconds: i64) -> [Value; 3] {
+pub(super) fn starts_in(agent: &str, workspace: &str, seconds: i64) -> [Value; 3] {
     let call = format!("enter-{agent}");
     let directory = format!("{ROOT}/{workspace}");
     let more = json!({
@@ -148,7 +154,7 @@ fn told_json(reply: &Reply) -> Value {
 }
 
 /// Names the initiative in `initiatives` on a board that has a link for the hooks' events.
-async fn name_initiative(board: &Harness, initiatives: &Path) {
+pub(super) async fn name_initiative(board: &Harness, initiatives: &Path) {
     board.write_board(
         SID,
         &json!({

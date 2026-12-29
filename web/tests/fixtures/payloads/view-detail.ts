@@ -63,6 +63,7 @@ export default {
           "id": "1",
           "model": "opus",
           "outcome": "issues_found",
+          "result": "The form is in place, with a field for the name and one for the password. 18 unit tests pass.",
           "says": {
             "mark": "done",
             "text": "done"

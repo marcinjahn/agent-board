@@ -57,6 +57,7 @@ import {
   listInSight,
 } from "./sessions.ts";
 import type { ListedSession } from "./sessions.ts";
+import { followOpenedStep } from "./step-work.ts";
 import * as BoardStore from "./stores/board.ts";
 import * as DrawingStore from "./stores/drawing.ts";
 import * as LayoutStore from "./stores/layout.ts";
@@ -123,6 +124,7 @@ function drawAll(): void {
     markCursor();
     askForDetails();
   }
+  followOpenedStep(DrawingStore.lists.value);
   dropCopyAdvice();
   measureBar();
   if (layoutChanged || resized) rescaleTerminalSoon();

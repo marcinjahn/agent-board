@@ -106,6 +106,23 @@ test("the sheet of a task says every fact there is, in one order", () => {
   ]);
 });
 
+test("the sheet of a task has its result whole, and none where the plan has no text for it", () => {
+  const result = "Added the form.\n\nThe <b>old</b> one is gone.";
+  assert.strictEqual(taskSheet({ result }).result, result);
+  for (const none of [undefined, null, "", " \n", 7, ["text"]])
+    assert.strictEqual(taskSheet({ result: none }).result, null);
+  assert.strictEqual(phaseSheet({}).result, null);
+});
+
+test("a sheet knows the address of its step, and whether it is in progress", () => {
+  const task = taskSheet({ status: "in_progress" });
+  assert.deepStrictEqual(task.address, { phase: "1", task: "2" });
+  assert.strictEqual(task.inProgress, true);
+  const phase = phaseSheet({ status: "completed" });
+  assert.deepStrictEqual(phase.address, { phase: "1", task: null });
+  assert.strictEqual(phase.inProgress, false);
+});
+
 test("a phase and a task of which nothing more is known have a state alone", () => {
   for (const sheet of [phaseSheet({}), taskSheet({})]) {
     assert.deepStrictEqual(sheet.facts, []);

@@ -116,7 +116,13 @@ export type MirroredItem = {
   description?: string;
   /** Left out while the dialog is open. */
   ended?: {
-    how: "answered" | "approved" | "dismissed" | "rejected" | "denied_or_dismissed" | "closed";
+    how:
+      | "answered"
+      | "approved"
+      | "dismissed"
+      | "rejected"
+      | "denied_or_dismissed"
+      | "closed";
     at: string;
     answers?: { question: string; answer: string }[];
   };
@@ -214,12 +220,201 @@ export type PhaseTask = {
   startedAt?: string | null;
   completedAt?: string | null;
   description?: string | null;
+  /** What came of it, as its session recorded it. */
+  result?: string | null;
   says: Says;
+};
+
+/* Of what was done for a task or a phase of the initiative, each from a route of its own below
+   `GET /api/sessions/{sid}/initiative/phases/{phase}`. */
+
+/** One of the texts `Known`, or one that a newer server has added. */
+type OrNewer<Known extends string> = Known | (string & {});
+
+/** `GET …/tasks/{task}/timeline`: what the agents of a task did. */
+export type TaskTimeline = {
+  /** Changes with everything the answer says. */
+  stamp: string;
+  /** Whether the session reports what its agents do. */
+  reports: boolean;
+  /** With "off" the server keeps neither commands nor the names of files. */
+  setting: OrNewer<"full" | "off">;
+  /** Whether an agent is known to have worked on the task. */
+  tied: boolean;
+  now: (Says & { since?: string }) | null;
+  lastEventAt?: string;
+  waitsOn: WaitsOn | null;
+  calls: CallCounts;
+  launches: number;
+  agents: AgentCounts & { taskAgents: number };
+  lines: TimelineLine[];
+  /** How many calls the server has let go of, which no line tells of. */
+  callsNotKept: number;
+  /** What `?before=` takes for the lines before these; `null` when there are none. */
+  earlier: string | null;
+};
+
+export type WaitsOn = {
+  kind: OrNewer<"permission" | "record">;
+  since: string;
+  /** What asks for a permission. */
+  tool?: string;
+  description?: string;
+};
+
+export type CallCounts = {
+  edits: number;
+  commands: number;
+  /** Of the commands; missing while the session does not report every call. */
+  failedCommands?: number;
+  readsAndSearches: number;
+  others: number;
+};
+
+export type AgentCounts = {
+  helpers: number;
+  sum: number;
+  /** Why there may be more; empty when the counts are exact. */
+  atLeast: OrNewer<
+    | "openLaunch"
+    | "notEveryCallReported"
+    | "startNotSeen"
+    | "tooManyAgents"
+    | "begunAnew"
+  >[];
+};
+
+export type TimelineLine = {
+  kind: OrNewer<
+    | "edit"
+    | "command"
+    | "launch"
+    | "call"
+    | "reads"
+    | "launchedAgain"
+    | "helper"
+    | "resumed"
+    | "unreadable"
+  >;
+  at: string;
+  text: string;
+  durationMs?: number;
+  agent?: string;
+  /** How many calls in a row the line stands for; its marks are those of the last one. */
+  count?: number;
+  marks: OrNewer<
+    | "running"
+    | "failed"
+    | "interrupted"
+    | "denied"
+    | "refused"
+    | "unknown"
+    | "outsideWorkspace"
+  >[];
+  command?: { text: string; cut?: boolean };
+  /** The file's path within its workspace. */
+  file?: string;
+};
+
+/** `GET …/agents`: how many agents worked for a phase. */
+export type PhaseAgents = AgentCounts & {
+  stamp: string;
+  coordinatingAgents: number;
+  agentsOfTasks: number;
+};
+
+/** `GET …/tasks/{task}/changes`: the files a task has changed. */
+export type TaskChangesAnswer =
+  { changes: TaskChanges } | { unavailable: ChangesUnavailable };
+
+/** `GET …/changes`: the files a phase has changed, and which task changed which. */
+export type PhaseChangesAnswer =
+  { changes: PhaseChanges } | { unavailable: ChangesUnavailable };
+
+/** `GET …/changes/file?path=`, of a task or a phase: one file that was on request. */
+export type ChangedFileAnswer =
+  { file: ChangedFile } | { unavailable: ChangesUnavailable };
+
+export type FileList = {
+  files: ChangedFile[];
+  /** How many files the list leaves out. */
+  moreFiles: number;
+  sum: ChangesSum;
+};
+
+export type TaskChanges = FileList & {
+  from: OrNewer<"workingFiles" | "commit">;
+  subject?: string;
+  url?: string;
+};
+
+export type PhaseChanges = FileList & {
+  /** The subject of the last commit. */
+  endsAt: string;
+  compareUrl?: string;
+  /** By commit; one without a `task` belongs to none that is known. */
+  tasks: (FileList & { task?: string; subject: string; url?: string })[];
+};
+
+export type ChangesSum = {
+  files: number;
+  added: number;
+  removed: number;
+  /** How many of the files have no line counts. */
+  uncounted: number;
+};
+
+export type ChangedFile = {
+  path: string;
+  /** Where a renamed file was. */
+  oldPath?: string;
+  change: OrNewer<"added" | "modified" | "deleted" | "renamed" | "typeChanged">;
+  added?: number;
+  removed?: number;
+  diff: FileDiff;
+};
+
+export type FileDiff = {
+  state: OrNewer<
+    "shown" | "folded" | "onRequest" | "tooLarge" | "binary" | "notShown"
+  >;
+  /** Of a diff that is shown. */
+  text?: string;
+  /** The sizes of a binary file in bytes. */
+  before?: number;
+  after?: number;
+  /** Why a diff is not shown. */
+  reason?: OrNewer<
+    "denied" | "filtered" | "submodule" | "conflict" | "directory" | "notRead"
+  >;
+};
+
+export type ChangesUnavailable = {
+  kind: OrNewer<
+    | "notStarted"
+    | "timedOut"
+    | "failed"
+    | "hasConflict"
+    | "switchedOff"
+    | "busy"
+    | "cannotBeRead"
+    | "notRecorded"
+  >;
+  reason?: OrNewer<
+    | "gitTooOld"
+    | "privateDirectoryOpen"
+    | "nothingKnown"
+    | "commitNotFound"
+    | "commitAmbiguous"
+    | "baseNotRecorded"
+    | "baseDoesNotFit"
+  >;
 };
 
 /* Of a start. */
 
-export type CageMode = "auto" | "default" | "accept-edits" | "plan" | "dont-ask" | "bypass";
+export type CageMode =
+  "auto" | "default" | "accept-edits" | "plan" | "dont-ask" | "bypass";
 
 /** `GET /api/start`: what may be started. */
 export type StartReply = {
@@ -246,7 +441,11 @@ export type StartingSessionReply = {
 };
 
 /** `GET /api/directories`. */
-export type DirectoriesReply = { path: string; parent: string | null; directories: string[] };
+export type DirectoriesReply = {
+  path: string;
+  parent: string | null;
+  directories: string[];
+};
 
 /* Of the board's addresses, `GET /api/addresses`. */
 
@@ -270,7 +469,8 @@ export type Address = {
 
 /* Of an image, `POST /api/sessions/{sid}/images`. */
 
-export type ImageMediaType = "image/png" | "image/jpeg" | "image/gif" | "image/webp";
+export type ImageMediaType =
+  "image/png" | "image/jpeg" | "image/gif" | "image/webp";
 
 export type ImageReply = { path: string; type: ImageMediaType; bytes: number };
 
@@ -289,7 +489,13 @@ export type PushSubscriptionReply = { id: string };
 export type PushCheckReply =
   | { held: false }
   /* A server from before reports sends no `reports`. */
-  | { held: true; id: string; needsYou: boolean; turnEnded: boolean; reports?: boolean };
+  | {
+      held: true;
+      id: string;
+      needsYou: boolean;
+      turnEnded: boolean;
+      reports?: boolean;
+    };
 
 /** Any answer that is not a success. */
 export type Refusal = {

@@ -46,8 +46,13 @@ export type Fact = TextFact | TimeFact | LinkFact | PullRequestFact;
 export type StepSheet = {
   word: "Phase" | "Task";
   id: string;
+  /** What the server's routes know the step by: a task has both, a phase its own id alone. */
+  address: { phase: string; task: string | null };
   title: string;
   mark: Mark;
+  inProgress: boolean;
+  /** What came of a task. */
+  result: string | null;
   facts: Fact[];
   description: string | null;
 };
@@ -177,18 +182,32 @@ function taskFacts(task: Task): (Fact | null)[] {
   ];
 }
 
-function sheetOf(
-  word: StepSheet["word"],
-  step: Phase | Task,
-  facts: (Fact | null)[],
-): StepSheet {
+function sheetOf(step: Phase | Task, facts: (Fact | null)[]) {
   return {
-    word,
     id: step.id,
     title: step.title || "",
     mark: InitiativeSection.stepMark(step),
+    inProgress: InitiativeSection.isInProgress(step),
     facts: facts.filter((fact) => fact !== null),
     description: step.description || null,
+  };
+}
+
+function phaseSheet(phase: Phase, items: unknown): StepSheet {
+  return {
+    ...sheetOf(phase, phaseFacts(phase, items)),
+    word: "Phase",
+    address: { phase: phase.id, task: null },
+    result: null,
+  };
+}
+
+function taskSheet(phase: Phase, task: Task): StepSheet {
+  return {
+    ...sheetOf(task, taskFacts(task)),
+    word: "Task",
+    address: { phase: phase.id, task: task.id },
+    result: textOrNull(task.result)?.trim() || null,
   };
 }
 
@@ -200,10 +219,9 @@ export function stepOf(
   items: unknown,
 ): StepSheet | null {
   for (const one of InitiativeSection.keyedPhases(plan)) {
-    if (one.key === key)
-      return sheetOf("Phase", one.phase, phaseFacts(one.phase, items));
+    if (one.key === key) return phaseSheet(one.phase, items);
     const found = one.tasks.find((task) => task.key === key);
-    if (found) return sheetOf("Task", found.task, taskFacts(found.task));
+    if (found) return taskSheet(one.phase, found.task);
   }
   return null;
 }

@@ -13,6 +13,7 @@ import { isOpen } from "./rules/notification-rules.ts";
 import { rowsAround } from "./rules/session-follow.ts";
 import { currentSession, listInSight } from "./sessions.ts";
 import { placeSheet } from "./sheet-place.ts";
+import { followOpenedStep } from "./step-work.ts";
 import * as DrawingStore from "./stores/drawing.ts";
 import * as OpenedStore from "./stores/opened.ts";
 import type { Opened, OpenedRow } from "./stores/opened.ts";
@@ -98,6 +99,7 @@ export function closeLostRow(lists: ListsSnapshot | null): () => void {
 }
 
 function show(lists: ListsSnapshot): void {
+  followOpenedStep(lists);
   DrawingStore.lists.value = lists;
   changeOverview({ lists });
 }

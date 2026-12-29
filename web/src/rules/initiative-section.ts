@@ -60,7 +60,10 @@ export type Task = Told &
     | "startedAt"
     | "completedAt"
     | "description"
-  >;
+  > & {
+    /** Not checked: a plan whose result is no text is still a plan. */
+    result?: unknown;
+  };
 
 export type Phase = Told &
   Checked<
@@ -507,10 +510,14 @@ function stepMark(step: Step): Mark {
       forUser: false,
     };
   return {
-    kind: KINDS.find((kind) => kind === says!.mark) || "other",
+    kind: markKind(says),
     text: says.text,
     forUser: waitsForUser(says),
   };
+}
+
+function markKind(says: Says): MarkKind {
+  return KINDS.find((kind) => kind === says.mark) || "other";
 }
 
 function groupOf(phase: Phase): GroupKey {
@@ -706,7 +713,9 @@ export {
   isPlan,
   planOf,
   isCompleted,
+  isInProgress,
   isFinished,
+  markKind,
   lineOf,
   groups,
   taskCountText,

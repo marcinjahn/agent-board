@@ -86,8 +86,11 @@ export function sendForReply(
 }
 
 /* As sendForReply(), for a GET. */
-export function getForReply(path: string): Promise<Reply> {
-  return request("api/" + path).then(readReply);
+export function getForReply(
+  path: string,
+  signal?: AbortSignal,
+): Promise<Reply> {
+  return request("api/" + path, { signal }).then(readReply);
 }
 
 function readReply(response: Response): Promise<Reply> {

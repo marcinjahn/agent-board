@@ -13,6 +13,7 @@ import {
   PullRequestChips,
   Since,
 } from "./row-parts.tsx";
+import { StepActivity } from "./step-activity.tsx";
 
 export function StepHead({ step }: { step: StepSheet }) {
   return (
@@ -26,7 +27,7 @@ export function StepHead({ step }: { step: StepSheet }) {
 }
 
 export function StepContent({ step }: { step: StepSheet }) {
-  const { mark, facts, description } = step;
+  const { mark, result, facts, description } = step;
   return (
     <>
       {mark.text && (
@@ -35,12 +36,25 @@ export function StepContent({ step }: { step: StepSheet }) {
           <span>{mark.text}</span>
         </p>
       )}
+      {result && (
+        <dl class="step-facts">
+          <div class="step-fact long">
+            <dt>Result</dt>
+            <dd>
+              <FreeParagraph text={result} />
+            </dd>
+          </div>
+        </dl>
+      )}
       {facts.length > 0 && (
         <dl class="step-facts">
           {facts.map((fact) => (
             <FactLine key={fact.name} fact={fact} />
           ))}
         </dl>
+      )}
+      {step.address.task !== null && (
+        <StepActivity inProgress={step.inProgress} />
       )}
       <FreeParagraph text={description} />
     </>
