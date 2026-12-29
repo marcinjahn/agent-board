@@ -79,13 +79,20 @@ impl StartLocation {
     }
 }
 
+/// Whether `directory` is the home directory itself, in whose place a cage has a scratch
+/// directory.
+///
+/// `directory` is canonical; the home is compared as configured, component by component.
+pub(crate) fn is_home(directory: &Path, settings: &StartSettings) -> bool {
+    settings.home.as_deref() == Some(directory)
+}
+
 /// Whether a cage has to be told to mount `directory`, because agent-cage does not already
-/// reach it: it is neither the home directory itself, which a cage replaces with a scratch
-/// directory, nor at or under one of the work roots.
+/// reach it: it is neither the home directory itself nor at or under one of the work roots.
 ///
 /// `directory` is canonical; the roots are compared as configured, component by component.
 pub(crate) fn needs_mount_cwd(directory: &Path, settings: &StartSettings) -> bool {
-    settings.home.as_deref() != Some(directory)
+    !is_home(directory, settings)
         && !settings
             .cage_work_roots
             .iter()

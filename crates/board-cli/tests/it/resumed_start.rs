@@ -46,13 +46,16 @@ fn write_ended(starting: &Starting, location: &str, directory: &Path) {
     .expect("a transcript");
 }
 
-/// Starts the session again and returns the launcher's name.
-fn resume(starting: &Starting) -> String {
-    let path = format!("sessions/{ASKED_SESSION_ID}/resumed-start");
+/// Starts the session again where `body` says and returns the launcher's name.
+fn resume(starting: &Starting, body: &Value) -> String {
     let reply = starting
         .board
-        .post_over_the_owners_channel(&path, &json!({}));
+        .post_over_the_owners_channel(&resumed_start_path(), body);
     reply["name"].as_str().expect("a name").to_owned()
+}
+
+fn resumed_start_path() -> String {
+    format!("sessions/{ASKED_SESSION_ID}/resumed-start")
 }
 
 fn session(starting: &Starting) -> Value {
@@ -65,7 +68,7 @@ fn resumed_and_asking() -> (Starting, String, ControlView) {
     starting.ask_before_registering(ASKED_SESSION_ID);
     let directory = starting.directory_outside_work_roots("harbor-app");
     write_ended(&starting, "host", &directory);
-    let name = resume(&starting);
+    let name = resume(&starting, &json!({}));
     let mut view = ControlView::try_connect_path(starting.board.port, &terminal_by_name(&name))
         .expect("the terminal of the starting session opens");
     view.wait_for_bytes(QUESTION.as_bytes());
@@ -75,12 +78,16 @@ fn resumed_and_asking() -> (Starting, String, ControlView) {
 #[test]
 fn the_program_is_given_the_conversation_in_the_directory_it_ran_in() {
     // The launcher ends a cage's options itself, behind all that it was given.
-    for (location, program, own, end) in [
-        ("host", "claude", &[][..], &[][..]),
+    let in_a_cage: &[&str] = &["--mode", "auto", "--mount-cwd"];
+    for (ran_in, body, location, program, own, end) in [
+        ("host", json!({}), "host", "claude", &[][..], &[][..]),
+        ("cage", json!({}), "cage", "claude-cage", in_a_cage, &["--"]),
         (
+            "host",
+            json!({"location": "cage"}),
             "cage",
             "claude-cage",
-            &["--mode", "auto", "--mount-cwd"],
+            in_a_cage,
             &["--"],
         ),
     ] {
@@ -88,9 +95,9 @@ fn the_program_is_given_the_conversation_in_the_directory_it_ran_in() {
         let starting = Starting::new(&[]);
         starting.record(program);
         let directory = starting.directory_outside_work_roots("harbor-app");
-        write_ended(&starting, location, &directory);
+        write_ended(&starting, ran_in, &directory);
 
-        let name = resume(&starting);
+        let name = resume(&starting, &body);
 
         let recorded = starting.recorded(program);
         assert_eq!(recorded.directory, path_arg(&directory));
@@ -157,7 +164,7 @@ fn a_paused_session_is_back_on_its_board_and_told_to_carry_on() {
         });
         fs::write(&file, board.to_string()).expect("the board file");
 
-        resume(&starting);
+        resume(&starting, &json!({}));
 
         wait_until(
             || starting.typed().contains("[[board:"),
@@ -173,6 +180,35 @@ fn a_paused_session_is_back_on_its_board_and_told_to_carry_on() {
         let board = starting.board.api("GET", "board", None);
         assert_eq!(board["sessions"].as_array().map(Vec::len), Some(1));
     }
+}
+
+#[test]
+fn a_program_that_prints_a_line_and_ends_is_quoted_with_its_exit_status() {
+    const LINE: &str = "made-up stand-in: nothing to carry on with";
+    let starting = Starting::new(&[]);
+    starting.desktop.sandbox.stand_in(
+        "claude-cage",
+        &format!("#!/bin/sh\nprintf '%s\\n' '{LINE}'\nexit 1\n"),
+    );
+    let directory = starting.directory_outside_work_roots("harbor-app");
+    write_ended(&starting, "host", &directory);
+
+    let (status, reply) = starting
+        .board
+        .send_over_the_owners_channel(&resumed_start_path(), &json!({"location": "cage"}));
+
+    assert_eq!(status, 503, "{reply}");
+    let reason =
+        format!("the session ended at once with exit status 1; its last line was \"{LINE}\"");
+    assert_eq!(
+        session(&starting)["resumeFailed"],
+        json!({"reason": reason, "words": format!("Could not be resumed: {reason}")})
+    );
+    let controls = starting.board.api("GET", "session-controls", None);
+    assert_eq!(
+        controls["sessions"][ASKED_SESSION_ID]["locations"],
+        json!(["host", "cage"])
+    );
 }
 
 #[test]

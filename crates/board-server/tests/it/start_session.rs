@@ -12,6 +12,7 @@ use std::time::{Duration, Instant};
 
 use crate::common::{self, Harness};
 use axum::http::StatusCode;
+use board_core::config::Config;
 use board_desktop::placement::Timings;
 use board_desktop::terminal::shell_quote;
 use board_server::StartTimings;
@@ -56,6 +57,15 @@ impl Desk {
     }
 
     pub(crate) fn build(timings: StartTimings, launcher: Option<&str>) -> Self {
+        Self::configured(timings, launcher, |_| {})
+    }
+
+    /// As [`Desk::build`], with the server's configuration changed by `adjust`.
+    pub(crate) fn configured(
+        timings: StartTimings,
+        launcher: Option<&str>,
+        adjust: impl FnOnce(&mut Config),
+    ) -> Self {
         let runtime = tempfile::tempdir().expect("a runtime directory");
         let server_bin = tempfile::tempdir().expect("a directory for the server's programs");
         let desktop_bin = tempfile::tempdir().expect("a directory for the desktop's programs");
@@ -65,9 +75,10 @@ impl Desk {
             .expect("a directory to start in");
         let sockets = runtime.path().join("agent-board");
         let search_path = server_bin.path().as_os_str().to_owned();
-        let adjust = |config: &mut board_core::config::Config| {
+        let adjust = |config: &mut Config| {
             config.control_sockets = Some(sockets);
             config.search_path = Some(search_path);
+            adjust(config);
         };
         let board = match launcher {
             Some(launcher) => Harness::with_start(adjust, launcher, timings),

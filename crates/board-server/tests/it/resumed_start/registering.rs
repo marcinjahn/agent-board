@@ -630,7 +630,8 @@ async fn a_resumed_start_whose_program_refuses_its_options_fails_and_leaves_the_
     let (reply, ()) = tokio::join!(bench.resume(SID, &body), end_at_once);
 
     assert_ne!(reply.status, StatusCode::OK, "{}", reply.text());
-    let reason = "the session ended at once with exit status 1";
+    let reason = "the session ended at once with exit status 1; \
+        its last line was \"error: unknown option '--resumed-start'\"";
     assert_eq!(bench.failure().await, failed(reason));
     assert_eq!(bench.session().await["pause"]["state"], "paused");
     assert_eq!(bench.sessions_and_moves().await.0, [SID]);

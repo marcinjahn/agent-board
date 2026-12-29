@@ -75,6 +75,14 @@ impl Board {
 
     /// A POST to the board's API over the owner's channel that must be answered with status 200.
     pub fn post_over_the_owners_channel(&self, path: &str, body: &Value) -> Value {
+        let (status, reply) = self.send_over_the_owners_channel(path, body);
+        assert_eq!(status, 200, "POST {path}: {reply}");
+        reply
+    }
+
+    /// As [`Board::post_over_the_owners_channel`], for a request that may be refused or fail: the
+    /// status with the answer.
+    pub fn send_over_the_owners_channel(&self, path: &str, body: &Value) -> (u16, Value) {
         let body = body.to_string();
         let mut stream = UnixStream::connect(self.owners_channel()).expect("the owner's channel");
         stream
@@ -90,9 +98,13 @@ impl Board {
         .expect("the request is sent");
         let mut answer = String::new();
         stream.read_to_string(&mut answer).expect("the answer");
-        assert!(answer.starts_with("HTTP/1.1 200 "), "POST {path}: {answer}");
+        let status = answer
+            .split(' ')
+            .nth(1)
+            .and_then(|status| status.parse().ok())
+            .expect("a status");
         let (_, reply) = answer.split_once("\r\n\r\n").expect("a body");
-        serde_json::from_str(reply).expect("a JSON answer")
+        (status, serde_json::from_str(reply).expect("a JSON answer"))
     }
 
     /// What the user hands back of an item, as the page does.

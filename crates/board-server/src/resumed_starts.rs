@@ -7,14 +7,17 @@
 //! under another id gets a board of its own.
 
 use std::collections::HashMap;
+use std::path::Path;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
+use board_core::config::StartSettings;
 use board_core::paused_and_silenced::{RESUME_FAILED, RESUMING, ResumedStart};
 use board_session_host::protocol::SessionLocation;
 use board_session_host::socket_dir::SessionName;
 use serde_json::{Value, json};
 
 use crate::error::Error;
+use crate::start::command::is_home;
 
 /// Why a start failed that was given up without a reason of its own.
 const NOT_FINISHED: &str = "the board server did not finish the start";
@@ -63,9 +66,19 @@ impl From<NotResumable> for Error {
     }
 }
 
-/// The locations in which the conversation of a session that ran in `ran_in` can be opened.
-pub(crate) const fn offered_locations(ran_in: SessionLocation) -> [SessionLocation; 1] {
-    [ran_in]
+/// The locations in which the conversation of a session that ran in `ran_in`, in `directory`, can
+/// be opened: where it ran, and for one of the host also a cage, where the conversation lies at the
+/// same path. That is not so for the home itself.
+pub(crate) fn offered_locations(
+    ran_in: SessionLocation,
+    directory: &Path,
+    settings: &StartSettings,
+) -> &'static [SessionLocation] {
+    match ran_in {
+        SessionLocation::Host if is_home(directory, settings) => &[SessionLocation::Host],
+        SessionLocation::Host => &[SessionLocation::Host, SessionLocation::Cage],
+        SessionLocation::Cage => &[SessionLocation::Cage],
+    }
 }
 
 /// Whether Claude Code can have a conversation of this id. The board takes an id that begins with

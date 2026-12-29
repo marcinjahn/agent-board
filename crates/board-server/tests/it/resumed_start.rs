@@ -12,6 +12,7 @@ use std::time::Duration;
 use axum::body::Body;
 use axum::http::header::{AUTHORIZATION, CONTENT_TYPE};
 use axum::http::{Method, Request, StatusCode};
+use board_core::config::Config;
 use board_desktop::terminal::shell_quote;
 use board_server::{RegistrationWaits, StartTimings};
 use board_session_host::error_file::{self, ErrorReport};
@@ -19,7 +20,7 @@ use serde_json::{Value, json};
 use tokio::task::JoinHandle;
 
 use crate::callers_record::{Host, bearer, pair};
-use crate::common::Reply;
+use crate::common::{Reply, capture_logs, logged};
 use crate::start_session::{Desk, LAUNCHER, serve_listings, timings};
 
 mod registering;
@@ -69,8 +70,22 @@ impl Bench {
         Self::waiting(Duration::from_millis(50))
     }
 
+    /// A bench whose server takes `home` for the home directory.
+    fn with_home(home: &Path) -> Self {
+        let bench = Self::configured(Duration::from_millis(50), |config| {
+            config.start.home = Some(home.to_owned());
+        });
+        bench.write_ended(SID, "host");
+        bench.write_conversation(SID);
+        bench
+    }
+
     /// A bench whose server lets a start that does not get on go after `unwatched`.
     fn waiting(unwatched: Duration) -> Self {
+        Self::configured(unwatched, |_| {})
+    }
+
+    fn configured(unwatched: Duration, adjust: impl FnOnce(&mut Config)) -> Self {
         let waits = RegistrationWaits {
             ask_every: Duration::from_millis(10),
             unwatched,
@@ -79,7 +94,7 @@ impl Bench {
             registration: waits,
             ..timings(Duration::from_secs(5))
         };
-        let desk = Desk::build(timings, Some(LAUNCHER));
+        let desk = Desk::configured(timings, Some(LAUNCHER), adjust);
         let started = desk.runtime.path().join("started");
         let bench = Self { desk, started };
         bench.starts_work();
@@ -298,7 +313,7 @@ fn without_time(mut event: Value) -> Value {
 async fn a_session_that_cannot_be_started_again_is_refused_with_the_first_reason() {
     let bench = Bench::new();
     let gone = bench.desk.runtime.path().join("gone");
-    let mut link_to_gone = bench.link(EARLIER_NAME, "host");
+    let mut link_to_gone = bench.link(EARLIER_NAME, "cage");
     link_to_gone["cwd"] = json!(gone);
     bench.write_linked("live", &Value::Null);
     let _lifeline = bench.live("live");
@@ -318,7 +333,7 @@ async fn a_session_that_cannot_be_started_again_is_refused_with_the_first_reason
         ),
         (
             "elsewhere",
-            json!({"location": "cage"}),
+            json!({"location": "host"}),
             "other_location",
             "its conversation can be opened only where it ran",
         ),
@@ -372,20 +387,17 @@ async fn a_body_with_more_than_a_location_and_a_mode_is_refused() {
 
 #[tokio::test]
 async fn the_launcher_resumes_the_conversation_in_the_directory_on_record() {
-    for (location, body, program_words) in [
-        ("host", json!({}), vec!["--resume", SID]),
-        (
-            "cage",
-            json!({}),
-            vec!["--mode", "auto", "--mount-cwd", "--resume", SID],
-        ),
-        (
-            "cage",
-            json!({"location": "cage", "mode": "plan"}),
-            vec!["--mode", "plan", "--mount-cwd", "--resume", SID],
-        ),
+    let auto = vec!["--mode", "auto", "--mount-cwd", "--resume", SID];
+    let plan = vec!["--mode", "plan", "--mount-cwd", "--resume", SID];
+    let in_plan_mode = json!({"location": "cage", "mode": "plan"});
+    for (ran_in, body, location, program_words) in [
+        ("host", json!({}), "--host", vec!["--resume", SID]),
+        ("host", json!({"location": "cage"}), "--cage", auto.clone()),
+        ("host", in_plan_mode.clone(), "--cage", plan.clone()),
+        ("cage", json!({}), "--cage", auto),
+        ("cage", in_plan_mode, "--cage", plan),
     ] {
-        let bench = Bench::with_ended(location);
+        let bench = Bench::with_ended(ran_in);
         let host = bench.serve_identified_host();
         let (name, directory) = (bench.desk.name(), bench.desk.directory());
 
@@ -393,11 +405,10 @@ async fn the_launcher_resumes_the_conversation_in_the_directory_on_record() {
 
         assert_eq!(reply.status, StatusCode::OK, "{}", reply.text());
         assert_eq!(reply.json(), json!({"name": name.as_str()}));
-        let location = format!("--{location}");
         let starts = bench.starts();
         assert_eq!(starts.len(), 1, "{starts:?}");
         let id = resumed_start_in(&starts[0]).expect("the id of the resumed start");
-        let mut expected = vec![LAUNCHER, "launch", &location, "--name", name.as_str()];
+        let mut expected = vec![LAUNCHER, "launch", location, "--name", name.as_str()];
         expected.extend(["--cwd", directory.to_str().expect("a UTF-8 path")]);
         expected.extend(["--resumed-start", &id, "--"]);
         expected.extend(program_words);
@@ -586,8 +597,57 @@ async fn the_report_of_a_session_host_is_why_the_session_failed() {
 
     assert_eq!(
         bench.failure().await,
-        failed("the session ended at once with exit status 3")
+        failed(
+            "it ended before it registered, with exit status 3; \
+             its last line was \"No conversation found\""
+        )
     );
+}
+
+#[tokio::test]
+async fn a_start_whose_program_ended_at_once_leaves_the_session_on_the_host_to_start_again() {
+    const LINE: &str = "made-up stand-in: nothing to carry on with";
+    capture_logs();
+    let bench = Bench::with_ended("host");
+    let before = bench.desk.board.read_board(SID);
+    let report = ErrorReport::ended(&bench.desk.name(), 1, format!("{LINE}\n").as_bytes());
+    let end_at_once = async {
+        let launched = async {
+            while bench.starts().is_empty() {
+                tokio::time::sleep(Duration::from_millis(1)).await;
+            }
+        };
+        tokio::time::timeout(Duration::from_secs(10), launched)
+            .await
+            .expect("the launcher is run");
+        let sockets = bench.desk.sockets();
+        sockets.ensure().expect("a control-socket directory");
+        error_file::write(&sockets, &report).expect("a report");
+    };
+    let body = json!({"location": "cage"});
+
+    let (reply, ()) = tokio::join!(bench.resume(SID, &body), end_at_once);
+
+    let at_once = "the session ended at once with exit status 1";
+    assert_eq!(reply.status, StatusCode::SERVICE_UNAVAILABLE);
+    assert_eq!(
+        reply.json(),
+        json!({"error": at_once, "output": format!("{LINE}\n")})
+    );
+    let reason = format!("{at_once}; its last line was \"{LINE}\"");
+    assert_eq!(bench.failure().await, failed(&reason));
+    assert_eq!(bench.session().await["live"], false);
+    assert_eq!(bench.desk.board.read_board(SID), before);
+    assert!(logged().contains(at_once), "{}", logged());
+    assert!(!logged().contains(LINE), "{}", logged());
+
+    let host = bench.serve_identified_host();
+    let again = bench.resume(SID, &json!({})).await;
+    host.serving.abort();
+
+    assert_eq!(again.status, StatusCode::OK, "{}", again.text());
+    let starts = bench.starts();
+    assert!(starts[1].contains(&shell_quote("--host")), "{starts:?}");
 }
 
 #[tokio::test]
@@ -604,8 +664,14 @@ async fn a_session_host_that_cannot_be_asked_for_has_a_limited_time_to_register(
 
 #[tokio::test]
 async fn the_session_controls_say_which_sessions_can_be_started_again() {
-    let bench = Bench::with_ended("host");
+    let home = tempfile::tempdir().expect("a home directory");
+    let home = fs::canonicalize(home.path()).expect("a canonical directory");
+    let bench = Bench::with_home(&home);
     let directory = bench.desk.directory();
+    let mut link_to_home = bench.link(EARLIER_NAME, "host");
+    link_to_home["cwd"] = json!(home);
+    bench.write_linked("at-home", &link_to_home);
+    bench.write_conversation("at-home");
     let mut link_to_gone = bench.link(EARLIER_NAME, "cage");
     link_to_gone["cwd"] = json!("/nowhere/app");
     bench.write_linked("elsewhere", &link_to_gone);
@@ -622,15 +688,26 @@ async fn the_session_controls_say_which_sessions_can_be_started_again() {
     assert_eq!(started.status, StatusCode::OK, "{}", started.text());
 
     let controls = bench.controls().await;
+    let in_a_cage = bench.resume("at-home", &json!({"location": "cage"})).await;
     host.serving.abort();
 
+    assert_refused(
+        &in_a_cage,
+        "other_location",
+        "its conversation can be opened only where it ran",
+    );
+    assert_eq!(bench.starts().len(), 1, "only the start of `resumed`");
     let cannot = |why: &str, location: &str, directory: &Value| {
+        let locations = match location {
+            "host" => json!(["host", "cage"]),
+            _ => json!([location]),
+        };
         json!({
             "pausable": false,
             "why": "not_live",
             "resumable": false,
             "whyNotResumable": why,
-            "locations": [location],
+            "locations": locations,
             "location": location,
             "directory": directory,
         })
@@ -642,9 +719,17 @@ async fn the_session_controls_say_which_sessions_can_be_started_again() {
                 "pausable": false,
                 "why": "not_live",
                 "resumable": true,
-                "locations": ["host"],
+                "locations": ["host", "cage"],
                 "location": "host",
                 "directory": directory,
+            },
+            "at-home": {
+                "pausable": false,
+                "why": "not_live",
+                "resumable": true,
+                "locations": ["host"],
+                "location": "host",
+                "directory": home,
             },
             "resumed": cannot("resuming", "host", &json!(directory)),
             "unlinked": {

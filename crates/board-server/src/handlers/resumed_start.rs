@@ -8,6 +8,7 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use board_core::board::{Board, Fields, Link};
+use board_core::config::StartSettings;
 use board_core::transcript;
 use board_session_host::error_file;
 use board_session_host::protocol::SessionLocation;
@@ -32,6 +33,54 @@ use crate::typed_delivery;
 const ENDED_EARLY: &str = "it ended before it registered";
 /// Why a start failed whose session host cannot be asked for.
 const NOT_REGISTERED: &str = "it did not register";
+/// How many characters of a program's line are quoted.
+const QUOTED_LIMIT: usize = 200;
+
+/// When a resumed start learned that it failed.
+#[derive(Debug, Clone, Copy)]
+enum Learned {
+    WhileStarting,
+    ByWatch,
+}
+
+/// Why a resumed start failed, as its session shows it. A program that ended is quoted with the
+/// last line it printed, for the page alone: what a program printed goes into no log.
+fn reason(failure: &StartFailure, learned: Learned) -> String {
+    let StartFailure::Ended { exit_code, output } = failure else {
+        return failure.to_string();
+    };
+    let ended = match learned {
+        Learned::WhileStarting => failure.to_string(),
+        Learned::ByWatch => format!("{ENDED_EARLY}, with exit status {exit_code}"),
+    };
+    match last_line(output) {
+        Some(line) => format!("{ended}; its last line was \"{line}\""),
+        None => ended,
+    }
+}
+
+/// The last line of `output` that is not blank, cut to [`QUOTED_LIMIT`].
+fn last_line(output: &str) -> Option<String> {
+    let line = output
+        .lines()
+        .rev()
+        .map(printable)
+        .find(|line| !line.is_empty())?;
+    Some(match line.char_indices().nth(QUOTED_LIMIT) {
+        Some((end, _)) => format!("{}…", &line[..end]),
+        None => line,
+    })
+}
+
+/// `line` without control characters, where a tab is a space, and trimmed.
+fn printable(line: &str) -> String {
+    let printed: String = line
+        .chars()
+        .map(|character| if character == '\t' { ' ' } else { character })
+        .filter(|character| !character.is_control())
+        .collect();
+    printed.trim().to_owned()
+}
 
 /// Where a session ran, by the board's record of it.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -93,7 +142,7 @@ async fn check_and_run(
         }
         Err(error) => {
             if let Error::Start(failure) = &error {
-                attempt.fail(failure.to_string());
+                attempt.fail(reason(failure, Learned::WhileStarting));
             }
             Err(error)
         }
@@ -123,7 +172,12 @@ async fn enter(
             .with_lock(move |locked| record_of_ended(locked, &checked))
             .await?;
         let location = request.location(record.location)?;
-        if !offered_locations(record.location).contains(&location.session_location()) {
+        let offered = offered_locations(
+            record.location,
+            Path::new(&record.link.cwd),
+            &app.config.start,
+        );
+        if !offered.contains(&location.session_location()) {
             return Err(NotResumable::OtherLocation.into());
         }
         let (looking, checked, directory) =
@@ -246,7 +300,7 @@ impl Watch {
         })
         .await;
         let report = taken.ok()?.ok()??;
-        Some(StartFailure::from(report).to_string())
+        Some(reason(&StartFailure::from(report), Learned::ByWatch))
     }
 }
 
@@ -329,7 +383,7 @@ pub(crate) async fn session_controls(app: Arc<AppState>) -> Result<Value, Error>
                 if let Some(ended) = offer.ended {
                     let has_conversation = can_be_a_conversation(&offer.sid)
                         && app.titles.has_conversation(&offer.sid);
-                    controls.extend(ended.controls(&there, has_conversation));
+                    controls.extend(ended.controls(&there, has_conversation, &app.config.start));
                 }
                 (offer.sid, controls.into())
             })
@@ -357,7 +411,12 @@ fn offers(locked: &mut Locked<'_>) -> Result<Vec<Offer>, Error> {
 }
 
 impl Ended {
-    fn controls(self, there: &HashSet<String>, has_conversation: bool) -> Fields {
+    fn controls(
+        self,
+        there: &HashSet<String>,
+        has_conversation: bool,
+        settings: &StartSettings,
+    ) -> Fields {
         let why = match &self.record {
             _ if self.is_resuming => Some(NotResumable::Resuming),
             None => Some(NotResumable::NoRecord),
@@ -373,7 +432,9 @@ impl Ended {
         let locations: Vec<Value> = self
             .record
             .iter()
-            .flat_map(|record| offered_locations(record.location))
+            .flat_map(|record| {
+                offered_locations(record.location, Path::new(&record.link.cwd), settings)
+            })
             .map(|location| location.to_string().into())
             .collect();
         controls.insert("locations".to_owned(), locations.into());
@@ -382,5 +443,64 @@ impl Ended {
             controls.insert("directory".to_owned(), record.link.cwd.into());
         }
         controls
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use board_session_host::error_file::ErrorReport;
+
+    use super::*;
+
+    const AT_ONCE: &str = "the session ended at once with exit status";
+    const LATER: &str = "it ended before it registered, with exit status";
+
+    #[test]
+    fn a_program_that_ended_is_said_with_its_exit_status_and_its_last_line() {
+        let long = "ż".repeat(250);
+        let just_fits = "ż".repeat(200);
+        let cut = format!("{just_fits}…");
+        let table: [(u8, &[u8], Option<&str>); 7] = [
+            (1, b"the made-up program gave up\r\n", Some("the made-up program gave up")),
+            (0, b"first\r\n  last  \r\n\r\n \t \r\n\r\n", Some("last")),
+            (1, b"", None),
+            (1, b"\r\n  \r\n\t\r\n", None),
+            (1, long.as_bytes(), Some(&cut)),
+            (1, just_fits.as_bytes(), Some(&just_fits)),
+            (
+                1,
+                b"\x1b[31mred\x1b[0m\twords\x07\r\n\x1b[2K\x1b[0m\r\n",
+                Some("red words"),
+            ),
+        ];
+        let name = "work".parse().unwrap();
+
+        for (exit_code, printed, line) in table {
+            let failure = StartFailure::from(ErrorReport::ended(&name, exit_code, printed));
+            let quoted = line.map_or_else(String::new, |line| {
+                format!("; its last line was \"{line}\"")
+            });
+
+            for (learned, ended) in [(Learned::WhileStarting, AT_ONCE), (Learned::ByWatch, LATER)] {
+                assert_eq!(
+                    reason(&failure, learned),
+                    format!("{ended} {exit_code}{quoted}"),
+                    "{learned:?} {printed:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_launcher_that_failed_is_said_in_its_own_words() {
+        let name = "work".parse().unwrap();
+        let failure = StartFailure::from(ErrorReport::failed(&name, "claude-cage is not on PATH"));
+
+        for learned in [Learned::WhileStarting, Learned::ByWatch] {
+            assert_eq!(
+                reason(&failure, learned),
+                "the launcher failed: claude-cage is not on PATH"
+            );
+        }
     }
 }
