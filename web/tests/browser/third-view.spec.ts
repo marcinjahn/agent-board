@@ -8,7 +8,13 @@ import {
   ThrowawayRun,
 } from "../../../scripts/lib/throwaway-board.mjs";
 import { BoardReplies, changeSession } from "./board-replies";
-import { openedSheet, openItem, rowOf, scrollRowTo } from "./overview";
+import {
+  boardRead,
+  openedSheet,
+  openItem,
+  rowOf,
+  scrollRowTo,
+} from "./overview";
 import { rectangleOf, scrollOf } from "./support/geometry";
 import { expect, test as base } from "./support/test";
 
@@ -445,7 +451,11 @@ test(
           : item,
       );
       replies.change((reply) => changeSession(reply, sid, { items: saved }));
+      /* The page reads the board once it has the answer. A poll that starts before then draws the
+         new board but cannot end the pending tick, which takes a second draw. */
+      const ownRead = boardRead(page);
       answer();
+      await (await ownRead).finished();
       /* The row is folded away, so only the next readings tell that the answer is drawn. */
       await replies.read();
       await replies.read();
