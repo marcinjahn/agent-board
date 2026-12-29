@@ -285,8 +285,8 @@ and shells first.
 - `AGENT_BOARD_TASK_ACTIVITY`: `full`, the default, keeps the paths of edited files and the command
   text for the timeline of an initiative's task; `off` drops both as they arrive, keeps no timeline
   file and removes those there are. `off` also switches [the changes of tasks and
-  phases](#the-changes-of-tasks-and-phases) off. Any other value stops the server with a
-  configuration error.
+  phases](#the-changes-of-tasks-and-phases) off, and a phase's row no longer says that nothing has
+  worked on it. Any other value stops the server with a configuration error.
 - `AGENT_BOARD_CHANGES_DENY`: more files whose content those changes never show, as name patterns
   with `*`, separated by commas, such as `*.vault,private/`. It only adds to [the deny
   list](#the-changes-of-tasks-and-phases). A pattern that ends in `/` names a directory; a `/`
@@ -1137,8 +1137,15 @@ readings are kept in memory only, so after a restart the files are read anew.
 Each row says it in one sentence with a mark, such as `waiting for Phase 39 to be merged`,
 `waits for you: the decision on the review`, `CI failed`, `working: ` and a task's title, or `marked
 done, but Task 13 is not`. The server derives the sentence from the files, from GitHub and from the
-session; no field of the files holds it. [docs/initiative-plan.md](docs/initiative-plan.md) has the
-tables, in the order in which they apply, and what writes each field of the files.
+session. The one exception is the `now` line that a phase's `TASKS.json` can hold, the plan's own
+sentence on what the phase waits for, which is said only while nothing in the phase's tasks
+contradicts it. [docs/initiative-plan.md](docs/initiative-plan.md) has the tables, in the order in
+which they apply, and what writes each field of the files.
+
+A phase in progress whose session is idle says so first, such as `its session is idle · ` and a
+task's title, and a task in progress says `its session is idle`. Once nothing has worked on the phase for 10 minutes it warns, such as `nothing has
+worked on this since 14:05`, where the board can know that. A phase with no task left says which one
+finished and that `the next step is not planned yet`.
 
 An item can name the phase it is about, with `"phase"` in its JSON or with
 `agent-board item <ID> --phase <ID of the phase>`. While such a `decision` or `action` is open and
@@ -1196,7 +1203,9 @@ Only these fields are read, and anything else in the files is ignored:
   `prUrl`, `commitUrl`, `startedAt`, `completedAt`, `description`, `repository` and `baseCommit`.
 - `<directory>/<dir>/TASKS.json`: `tasks`, each with `id`, `title`, `type`, `model`, `status`,
   `blockedBy`, `startedAt`, `completedAt`, `description`, `workspace`, `commitId`,
-  `commitMessage` and `review` with `outcome` and `decision`; beside `tasks`, `splitStartedAt`, when the splitting of the phase into tasks started.
+  `commitMessage`, `result` (what came of the task, which the server answers with the task) and
+  `review` with `outcome` and `decision`; beside `tasks`, `splitStartedAt`, when the splitting of the
+  phase into tasks started, and `now` with `text` and `since`.
   A phase without the file, or with an empty `tasks`, is not split into tasks yet, or is being
   split.
 

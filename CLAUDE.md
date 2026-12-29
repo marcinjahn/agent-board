@@ -121,7 +121,9 @@ board-server holds it in `task_activities.rs`, under a lock of its own that is n
 await and never takes the board-write lock. An event that tells only of task activity
 (`tells_only_of_task_activity`) does not reach a session's derived state or the event log. The routes
 `GET /api/sessions/<sid>/initiative/phases/<n>/tasks/<id>/timeline` and `.../phases/<n>/agents`
-answer with a task's timeline and a phase's agents.
+answer with a task's timeline and a phase's agents. The plan's sentences read its summary: what each
+task's agents do, and when the agents of each phase were at work, from which a phase's row says that
+nothing has worked on it.
 
 Task and phase changes: the plan's fields they are found with are read in board-core's `initiative`,
 their rules are in board-core's `task_changes.rs` and `task_changes/`, board-server's
@@ -240,6 +242,10 @@ What a phase or a task is doing is decided only in the `sentences` module of
 GitHub's answers; the page derives no state. The reduced plan keeps the dropped tasks and the ids of the dropped phases for that rule
 and sends none. `pull_request_refresh.rs` asks GitHub, and `plan_answers.rs` keeps what plans asked for in memory only. `docs/initiative-plan.md` has the
 order of the sentences.
+
+A `TASKS.json` can hold `now`, the plan's own sentence on what the phase waits for, and a `result`
+for each task. A phase's row says `now` while nothing in the phase's tasks is newer than it, and
+`result` is answered with its task.
 
 ## Custom views
 
