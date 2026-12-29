@@ -40,12 +40,18 @@ async function scriptDelivery(page: Page, item: string) {
   return (next: string) => (state = next);
 }
 
-/** Runs `check` in a window of a phone's size, then gives the window its own size back. */
+/** Runs `check` in a window of a phone's size, then gives the window its own size back. Both times it
+ * waits for the page to be arranged for the new size, which comes later than the size itself. */
 async function inPhoneWindow(page: Page, check: () => Promise<void>) {
+  const frame = page.locator(".wrap");
   const size = page.viewportSize();
+  const arrangement = (await frame.getAttribute("data-arrangement")) ?? "";
   await page.setViewportSize({ width: 375, height: 667 });
+  await expect(frame).toHaveAttribute("data-arrangement", "phone");
   await check();
-  if (size) await page.setViewportSize(size);
+  if (!size) return;
+  await page.setViewportSize(size);
+  await expect(frame).toHaveAttribute("data-arrangement", arrangement);
 }
 
 /** Expects `line` whole in the window and the sheet, between what scrolls there and the buttons. */
