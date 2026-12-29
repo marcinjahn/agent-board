@@ -2,7 +2,14 @@ import type { Page } from "@playwright/test";
 
 import { runUntil } from "./control-view";
 import { backToList, openSessionMenu, sessionMenu } from "./navigation";
-import { listsScroller, poll, rowOf, scrollRowTo, shelves } from "./overview";
+import {
+  listsScroller,
+  poll,
+  rowOf,
+  scrollRowTo,
+  sessionName,
+  shelves,
+} from "./overview";
 import { rectangleOf, scrollOf } from "./support/geometry";
 import { expect, test } from "./support/test";
 
@@ -190,7 +197,7 @@ test("a form left for a session comes back over it when its start fails", async 
   page,
   isMobile,
   sessions,
-}) => {
+}, { project }) => {
   test.skip(!isMobile, "only a phone's form is put aside");
   await scriptStarts(page);
   let fail!: () => void;
@@ -203,7 +210,7 @@ test("a form left for a session comes back over it when its start fails", async 
       json: { error: "No window could be opened", output: "" },
     });
   });
-  const { sid } = await sessions.add();
+  const { sid, title } = await sessions.add();
   await page.goto("/");
   await page.locator("#start-open").click();
   await page.locator("#start-directory").fill(`${HOME}/catalogue`);
@@ -223,7 +230,9 @@ test("a form left for a session comes back over it when its start fails", async 
   );
   await page.keyboard.press("Escape");
   await expect(panel).toBeHidden();
-  await expect(page.locator("#session")).toBeVisible();
+  const name = sessionName(page, project.name);
+  await expect(name).toBeVisible();
+  await expect(name).toHaveText(title);
 });
 
 test("a starting session that the server no longer knows is said to be so", async ({

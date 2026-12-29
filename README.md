@@ -85,7 +85,8 @@ This repository holds the server and the tools that build and install it.
       prompt).
     - `initiative-section.ts`: the initiative section (its head, the grouping, order, counting and
       marks of phases and tasks, and the rows).
-    - `step-sentences.ts`: which sentence of a phase or task asks the user, and the parts of one.
+    - `step-sentences.ts`: which sentence of a phase or task asks the user, and which says that work
+      is under way.
     - `initiative-step.ts`: what is said of one phase or task that is open by itself.
     - `task-activity.ts`: what the agents of a task do and did.
     - `task-timeline.ts`: the lines of a task's timeline and its head.

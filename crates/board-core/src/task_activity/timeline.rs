@@ -133,7 +133,7 @@ impl TaskActivity {
 
     /// What is known of the call that launched each agent.
     fn launches(&self) -> HashMap<&str, Launch<'_>> {
-        let mut launches: HashMap<&str, Launch<'_>> = HashMap::new();
+        let mut by_agent: HashMap<&str, Launch<'_>> = HashMap::new();
         for entry in self.entries.values() {
             let Entry::Call(call) = entry else {
                 continue;
@@ -141,11 +141,11 @@ impl TaskActivity {
             let Some(launched) = &call.launched else {
                 continue;
             };
-            let launch = launches.entry(launched.agent_id()).or_default();
+            let launch = by_agent.entry(launched.agent_id()).or_default();
             launch.by = call.agent.as_deref().or(launch.by);
             launch.description = call.details.description.as_ref().or(launch.description);
         }
-        launches
+        by_agent
     }
 }
 

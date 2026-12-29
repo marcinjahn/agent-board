@@ -1380,13 +1380,12 @@ const WORK_PHASES_MOVED = [
    What a throwaway board cannot get into is told to the page alone: `added` is what `GET /api/board`
    answers besides (`starting`, and by session fields and items), `answers` what other addresses
    answer (a list is answered in turn, its last entry from then on, and `never` leaves a request
-   waiting), `amended` how the board's own answers of an address are changed, and `silent` those
-   that never answer. The step `lose` cuts the page off the board. The step `reveal` brings what it
-   names to the top of what scrolls around it, `rewind` scrolls a box that scrolls by itself to its
-   beginning, and `scroll` scrolls what scrolls what it names by `share` of the way. The step `ask`
-   has the page ask again as one that comes back into sight does, `plan` writes a session's plan
-   anew, and `keyboard` leaves what a phone's on-screen keyboard would of the window, after which
-   `focused` keeps the focus where the steps left it.
+   waiting), and `silent` those that never answer. The step `lose` cuts the page off the board. The
+   step `reveal` brings what it names to the top of what scrolls around it, `rewind` scrolls a box
+   that scrolls by itself to its beginning, and `scroll` scrolls what scrolls what it names by
+   `share` of the way. The step `ask` has the page ask again as one that comes back into sight does,
+   `plan` writes a session's plan anew, and `keyboard` leaves what a phone's on-screen keyboard would
+   of the window, after which `focused` keeps the focus where the steps left it.
    `stored` is what the browser has stored before the page loads, `permission` what it says of
    notifications, and `contrast` how much contrast it asks for. */
 const TO_THE_LIST = { click: "#sessions-back", in: ["phone"] };
@@ -2202,14 +2201,7 @@ async function takePicture(browser, job) {
           }),
       );
     await routeTerminals(tab, TERMINAL.output);
-    const { added, answers = {}, amended = {}, silent = [] } = job.scene;
-    for (const [address, amend] of Object.entries(amended))
-      await tab.route(isAt(address), async (route) => {
-        const response = await route.fetch();
-        const json = await response.json();
-        amend(json);
-        await route.fulfill({ response, json });
-      });
+    const { added, answers = {}, silent = [] } = job.scene;
     if (added)
       await tab.route(isAt("api/board"), async (route) => {
         const response = await route.fetch();

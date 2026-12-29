@@ -193,7 +193,7 @@ test("items stand in groups in their order, only what waits for the user is ambe
   const quietOfInitiative = [
     completed.locator(".grouped-title"),
     completed.locator(".grouped-line-words"),
-    completed.locator(".grouped-age"),
+    completed.locator(".line-part", { hasText: /\sago$/ }),
     completed.locator(".grouped-box"),
   ];
   const expectReadable = async (texts: Locator[], scheme: string) => {

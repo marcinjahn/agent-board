@@ -1962,6 +1962,7 @@ mod stamps {
     #[test]
     fn a_problem_and_its_end_change_the_stamp() {
         let fixture = Fixture::with_one_task();
+        fixture.date("PHASES.json", -20);
         let mut reading = fixture.read();
         let good = stamp(&reading);
         let content = fs::read_to_string(fixture.root().join("PHASES.json")).unwrap();
@@ -1972,6 +1973,7 @@ mod stamps {
         reading.look(at(2));
         assert_eq!(stamp(&reading), failed);
         fixture.write("PHASES.json", &content);
+        fixture.date("PHASES.json", -20);
         reading.look(at(3));
         assert_eq!(stamp(&reading), good);
     }

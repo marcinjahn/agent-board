@@ -70,6 +70,7 @@ describe("dismissing", () => {
     "../../src/redraw.ts",
     "../../src/place.ts",
     "../../src/board-reading.ts",
+    "../../src/end-session.ts",
     "../../src/selected-session.ts",
     "../../src/opened-row.ts",
     "../../src/components/opened-row.tsx",
@@ -100,6 +101,7 @@ describe("dismissing", () => {
     vi.doMock("../../src/board-reading.ts", () => ({
       refresh: async (settle?: () => void) => settle?.(),
     }));
+    vi.doMock("../../src/end-session.ts", () => ({}));
     vi.doMock("../../src/selected-session.ts", () => ({}));
     vi.doMock("../../src/opened-row.ts", () => ({}));
     vi.doMock("../../src/components/opened-row.tsx", () => ({}));

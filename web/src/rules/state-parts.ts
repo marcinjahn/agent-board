@@ -5,7 +5,7 @@ import type { LinePart } from "./line-parts.ts";
 import { stateWords } from "./session-state.ts";
 import type { ShownState, StateName } from "./session-state.ts";
 
-export type TimedState = Pick<
+type TimedState = Pick<
   ShownState,
   "state" | "label" | "headerText" | "since" | "heard"
 >;

@@ -71,9 +71,8 @@ impl Groups {
 
 /// The mark alone does not tell: a phase that waits for another or for a check has the same one.
 fn waits_for_user(says: &Says) -> bool {
-    let goes_on_with_word = |rest: &str| {
-        rest.starts_with(|next: char| next.is_ascii_alphanumeric() || next == '_')
-    };
+    let goes_on_with_word =
+        |rest: &str| rest.starts_with(|next: char| next.is_ascii_alphanumeric() || next == '_');
     says.mark == Mark::Waiting
         && says
             .text

@@ -6,6 +6,7 @@ import { itemKey } from "../../src/rules/session-follow.ts";
 const MOCKED = [
   "../../src/components/opened-row.tsx",
   "../../src/components/tracked-row.ts",
+  "../../src/end-session.ts",
   "../../src/sheet-place.ts",
   "../../src/page.tsx",
   "../../src/needs-you.ts",
@@ -118,6 +119,7 @@ async function loaded(...items: object[]) {
   vi.doMock("../../src/components/tracked-row.ts", () => ({
     focusRow: (key: string) => focused.push(key) > 0,
   }));
+  vi.doMock("../../src/end-session.ts", () => ({ confirmEnd: () => {} }));
   vi.doMock("../../src/sheet-place.ts", () => ({ placeSheet: () => {} }));
   vi.doMock("../../src/page.tsx", () => ({
     changeOverview: noteDraw,

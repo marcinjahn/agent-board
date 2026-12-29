@@ -832,7 +832,6 @@ impl<'a> Facts<'a, '_> {
             says,
         }
     }
-
 }
 
 /// A step of the user's that the user has done while its task is still unfinished in the plan.
@@ -1075,9 +1074,7 @@ impl Case<'_, '_> {
             .tasks
             .iter()
             .find(|task| self.is_ready_for_user(task))?;
-        Some(
-            waits_for_you(&name_of(task)).with_short(waits_for_you_words(&whole_name_of(task))),
-        )
+        Some(waits_for_you(&name_of(task)).with_short(waits_for_you_words(&whole_name_of(task))))
     }
 
     fn waits_for_ci(&self) -> Option<PhaseSays> {
@@ -1308,9 +1305,9 @@ impl Case<'_, '_> {
                 .says("waits for CI: running")
                 .with_short("waits for CI"),
             Some(Checks::Failing) => Mark::Warn.says("CI failed").short_as_text(),
-            Some(Checks::NoneReported) => Mark::Waiting
-                .says("no checks reported yet")
-                .short_as_text(),
+            Some(Checks::NoneReported) => {
+                Mark::Waiting.says("no checks reported yet").short_as_text()
+            }
             None => Mark::Waiting
                 .says("waits for CI: state not known")
                 .short_as_text(),

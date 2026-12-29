@@ -260,7 +260,8 @@ async function expectKeptInNarrowList(page: Page): Promise<void> {
       .soft(Math.abs(arrow[side] - chevron[side]), `the arrows' ${side}`)
       .toBeLessThanOrEqual(0.5);
 
-  const age = await inkOf(opening.locator(".grouped-age"), opening);
+  /* The word before the time is for a screen reader alone. */
+  const age = await inkOf(opening.locator(".grouped-age .since"), opening);
   expect
     .soft(age.cutOff, "how much of a task's age is cut off")
     .toBeLessThanOrEqual(0.5);

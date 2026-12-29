@@ -75,11 +75,7 @@ fn contradictions_problems_and_other_statuses_are_said_in_full() {
             "TASKS.json is missing",
             "warn",
         ),
-        (
-            json!([{"id": 1, "status": "on_hold"}]),
-            "on hold",
-            "other",
-        ),
+        (json!([{"id": 1, "status": "on_hold"}]), "on hold", "other"),
         (json!([{"id": 1}]), "no status", "other"),
     ] {
         assert_short(&phases, &working(), &nothing_known(), (text, mark), text);
