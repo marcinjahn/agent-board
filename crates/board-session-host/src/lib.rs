@@ -18,6 +18,7 @@ pub mod session_key;
 pub mod shell_record;
 pub mod snapshot;
 pub mod socket_dir;
+pub mod tag_edge;
 pub mod terminal;
 
 #[cfg(test)]

@@ -357,6 +357,7 @@ dependencies = [
  "tempfile",
  "thiserror",
  "tokio",
+ "unicode-width",
  "vt100",
  "vte",
 ]
