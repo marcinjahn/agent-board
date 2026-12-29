@@ -1,5 +1,6 @@
 import type { Locator, Page } from "@playwright/test";
 
+import { BoardReplies, changeSession } from "./board-replies";
 import {
   closeSheet,
   hold,
@@ -124,7 +125,7 @@ test("the head and the groups say where the plan stands, and the sheet of a phas
             title: "Scan",
             status: "completed",
             model: "opus",
-            outcome: "as_planned",
+            review: { outcome: "as_planned" },
             startedAt: minutesAgo(300.4),
             completedAt: minutesAgo(220.2),
             description: ofTask,
@@ -155,10 +156,21 @@ test("the head and the groups say where the plan stands, and the sheet of a phas
         kind: "pr",
         title: "Show due dates to members",
         url: `${REPOSITORY}/pull/41`,
-        prState: "open",
-        checks: "passing",
       },
     },
+  });
+  /* The server takes the state of a pull request from GitHub alone, which no test asks. */
+  const replies = await BoardReplies.of(page);
+  replies.change((reply) => {
+    const session = reply.sessions.find(({ id }) => id === sid);
+    const items = session?.items as { id: string }[];
+    changeSession(reply, sid, {
+      items: items.map((item) =>
+        item.id === "renewal-pr"
+          ? { ...item, prState: "open", checks: "passing" }
+          : item,
+      ),
+    });
   });
   /* A sentence longer than a row, which the plan's files do not give a phase with tasks. */
   await page.route(PLAN_REQUEST, async (route) => {

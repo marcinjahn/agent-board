@@ -164,6 +164,7 @@ test("the keys move one cursor through the rows of both places, into the search 
 
   await openPlace(page, "initiative");
   const step = (path: string) => page.locator(`[data-step$="${path}"]`);
+  await expect(step("/phase/1")).toBeVisible();
   await page.keyboard.press("/");
   await expect(search).toBeHidden();
   await page.keyboard.press("j");
