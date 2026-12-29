@@ -70,6 +70,9 @@ impl ChangesFailure {
                 ReadFailure::TimedOut => Unavailable::TimedOut,
                 ReadFailure::Failed(_) => Unavailable::Failed,
                 ReadFailure::CannotBeRead => Unavailable::CannotBeRead { reason: None },
+                ReadFailure::PrivateDirectoryOpen => Unavailable::CannotBeRead {
+                    reason: Some(Unreadable::PrivateDirectoryOpen),
+                },
                 ReadFailure::GitTooOld => Unavailable::CannotBeRead {
                     reason: Some(Unreadable::GitTooOld),
                 },

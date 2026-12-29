@@ -149,8 +149,8 @@ On the host:
 - systemd with user services (`systemctl --user`), which runs the board server; `install` checks it.
 - `setsid`, which the board uses to start lifelines detached.
 - `jj`, for the update procedure below.
-- `git`, on the server's `PATH`, which the board server runs for [the changes of tasks and
-  phases](#the-changes-of-tasks-and-phases).
+- `git` 2.45 or later, on the server's `PATH`, which the board server runs for [the changes of tasks
+  and phases](#the-changes-of-tasks-and-phases).
 - Python 3, only for the tests of skills that use the Python fixture (`deploy-watch`).
 - Node 22.12 or later with npm, and access to the npm registry (`registry.npmjs.org`), to build the
   page and so the board. The browser tests and the picture script also need Playwright's Chromium:
@@ -1195,7 +1195,7 @@ Only these fields are read, and anything else in the files is ignored:
   `phases`, each with `id`, `title`, `dir`, `status`, `blockedBy`, `upstreamGate`, `branch`,
   `prUrl`, `commitUrl`, `startedAt`, `completedAt`, `description`, `repository` and `baseCommit`.
 - `<directory>/<dir>/TASKS.json`: `tasks`, each with `id`, `title`, `type`, `model`, `status`,
-  `blockedBy`, `startedAt`, `completedAt`, `description`, `workspace`, `baseCommit`, `commitId`,
+  `blockedBy`, `startedAt`, `completedAt`, `description`, `workspace`, `commitId`,
   `commitMessage` and `review` with `outcome` and `decision`; beside `tasks`, `splitStartedAt`, when the splitting of the phase into tasks started.
   A phase without the file, or with an empty `tasks`, is not split into tasks yet, or is being
   split.

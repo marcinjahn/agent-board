@@ -8,6 +8,7 @@ use std::path::PathBuf;
 use std::process::{Command, Output, Stdio};
 use std::time::{Duration, UNIX_EPOCH};
 
+use board_core::task_changes::BranchName;
 use tempfile::TempDir;
 
 use super::super::{
@@ -279,7 +280,13 @@ impl Fixture {
         commits.commits(&first, &second, 9).await.expect("commits");
         commits.is_ancestor(&first, &second).await.expect("asked");
         commits.merge_base(&first, &second).await.expect("asked");
-        commits.remote_head().await.expect("asked");
+        let branch = BranchName::from_text("phase").expect("a name");
+        commits
+            .default_branch_heads(Some(&branch))
+            .await
+            .expect("asked");
+        commits.remote_branch_head(&branch).await.expect("asked");
+        commits.held(second.as_str()).await.expect("asked");
         commits.root_names(&second).await.expect("names");
         let content = self.id(&format!("{second}:changed.txt"));
         let sizes = commits.sizes(std::slice::from_ref(&content)).await;

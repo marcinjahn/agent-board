@@ -30,7 +30,7 @@ The planner is the skill `plan-phases`, the coordinating session follows `implem
 | `phases[].blockedBy`    | list of phase ids                                            | planner                                                                                      |
 | `phases[].upstreamGate` | word: `none`, `merged`, `deployed`                           | planner                                                                                      |
 | `phases[].status`       | word: `pending`, `in_progress`, `completed`                  | planner: `pending`; coordinating session: when the first task starts and when all are closed |
-| `phases[].branch`       | text, at most 300 characters, or null                        | planner: null; coordinating session: when the phase is pushed                                |
+| `phases[].branch`       | text, at most 300 characters, or null                        | planner: null; coordinating session: when the phase is pushed; read to find the changes      |
 | `phases[].prUrl`        | `http` or `https` address, at most 2,048 characters, or null | planner: null; coordinating session: when the pull request is opened                         |
 | `phases[].commitUrl`    | `https://github.com/<owner>/<repo>/commit/<sha>`; optional   | coordinating session: when a phase without a pull request is pushed                          |
 | `phases[].startedAt`    | time; optional                                               | coordinating session: with the status `in_progress`                                          |
@@ -64,7 +64,7 @@ fields as the splitter.
 | `tasks[].completedAt`     | time; optional                                                          | coordinating session: with the status `completed`                                                                    |
 | `tasks[].description`     | text, at most 300 characters; optional                                  | splitter                                                                                                             |
 | `tasks[].workspace`       | absolute path; optional                                                 | coordinating session: when the task's own `-task-<id>` workspace is created                                          |
-| `tasks[].baseCommit`      | commit id; optional                                                     | coordinating session: when that workspace is created, and again when the commit is rewritten                         |
+| `tasks[].baseCommit`      | commit id; optional                                                     | coordinating session: when that workspace is created, and again when the commit is rewritten; unused                 |
 | `tasks[].commitId`        | commit id; optional                                                     | coordinating session: when the task's report is accepted, and again when it is rewritten                             |
 | `tasks[].commitMessage`   | one line, at most 300 characters; optional                              | splitter                                                                                                             |
 
@@ -72,7 +72,7 @@ A commit id is 40 or 64 lower-case hexadecimal digits. A `commitMessage` is the 
 task's commit is to have; it is compared whole, so a longer one, or one with a control character,
 counts as left out. The server sends none of `repository`, `baseCommit`, `commitId`, `commitMessage`
 and `workspace` to a page; [What is told of the changes](#what-is-told-of-the-changes) says what
-they are read for.
+they are read for. A task's `baseCommit` is accepted and not used to find its commit.
 
 ## The rules
 
@@ -608,12 +608,15 @@ The kinds of `unavailable`:
 | `switchedOff`  | `AGENT_BOARD_TASK_ACTIVITY` is `off`; nothing of the repository is read.            |
 | `busy`         | Other reads of the repository did not end in time.                                  |
 
-The one reason of `cannotBeRead` is `gitTooOld`: the host's `git` is older than 2.45, or its version
-cannot be understood. Every other `cannotBeRead` has no `reason`.
+The reasons of `cannotBeRead`: `gitTooOld` (the host's `git` is older than 2.45, or its version
+cannot be understood) and `privateDirectoryOpen` (working files are compared in a directory of the
+server's own, which others can open). Every other `cannotBeRead` has no `reason`.
 
 The reasons of `notRecorded`: `nothingKnown` (no `repository`, or no workspace and no commit are
-known), `commitNotFound` (no commit of the task is found), `baseNotRecorded` and `baseDoesNotFit` (no
-base gives commits that can be taken as the phase's; the second where a `baseCommit` is recorded).
+known), `commitNotFound` (no commit of the task is found), `commitAmbiguous` (a commit has the task's
+subject, but the subject does not tell that it is the task's), `baseNotRecorded` and `baseDoesNotFit`
+(no base gives commits that can be taken as the phase's; the second where a `baseCommit` is
+recorded).
 
 ### How the changes are found
 
@@ -627,26 +630,37 @@ entered or edited in. Where this is a workspace of the repository, other than th
   files against `HEAD`, new files included.
 - Else they are those of that commit against its first parent.
 
-Otherwise the task's commit is looked for among the phase's commits, found as below: the only one
-whose subject is the task's `commitMessage`, else the one that `commitId` names, if it is among them.
-Where a `baseCommit` is recorded for the task and is not a parent of that commit, none is found.
+Otherwise the task's commit is looked for among the phase's commits, found as below. It is the only
+one whose subject is the task's `commitMessage`, unless another task of the phase has that subject
+too. Where the subject does not tell, it is the one that `commitId` names, if it is among them. A
+rebase keeps the subject, so it does not hide a commit.
 
-**A phase.** Its head is the commit of its `commitUrl`, else the head of its pull request as last
-asked from GitHub, whichever the repository holds first. Where it holds neither, and the phase is
-`in_progress`, the head is the `HEAD` of the phase's own workspace, as far as a coordinating agent
-used one. Its commits are those between its base and its head, and the changes of the whole phase are
-those of the head against the base.
+**A phase.** Its recorded head is the commit of its `commitUrl`, else the head of its pull request as
+last asked from GitHub, whichever the repository holds first. Its own workspace, as far as a
+coordinating agent used one, is read while the phase is `in_progress`. Where the repository holds no
+recorded head, the head is the `HEAD` of that workspace. Its commits are those between its base and
+its head, and the changes of the whole phase are those of the head against the base.
+
+**After a rebase.** A rewritten head is shown in place of the recorded one if neither is an ancestor
+of the other, its range is trusted, and it has the subject of every commit of the recorded head's
+range; where that range is not trusted, the new one must hold the subject of every `completed` task
+of the type `implementation`. Looked at are the `HEAD` of the phase's workspace, then the branch of
+the remote that `branch` names.
 
 **When a range of commits is trusted.** The base is an ancestor of the head, there are at least 1 and
 at most 200 commits between them, and each has as its subject the `commitMessage` of a task of the
 phase, dropped tasks included. The base is the recorded `baseCommit` if the repository holds it and
 it gives such a range. Else it is the merge base of the head and the default branch of the remote
 (`origin`, or the only one), and then the range must also hold the subject of every `completed` task
-of the type `implementation`.
+of the type `implementation`. The default branch is the one that the remote's `HEAD` names. Where
+that is missing or leads to no commit, the remote's `branch` of the phase, `main` and `master` are
+tried in this order, until one gives a trusted range. A `branch` that is no plain ref name is not
+used.
 
 A commit, or the commit it is compared with, that has a `jj` conflict is not shown. `url` and
-`compareUrl` are given only for commits that the remote has, and for a repository on GitHub, as the
-phase's `commitUrl` or `prUrl` names it.
+`compareUrl` are given only for commits that the remote is known to have, which are those of a
+recorded head or of what the remote's `branch` of the phase holds, and for a repository on GitHub, as
+the phase's `commitUrl` or `prUrl` names it.
 
 ### Limits of an answer
 

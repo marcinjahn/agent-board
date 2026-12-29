@@ -1614,7 +1614,7 @@ mod looks {
 mod recorded_changes {
     use super::*;
     use crate::commit_address::CommitAddress;
-    use crate::task_changes::{CommitId, RecordedPhase, RecordedTask};
+    use crate::task_changes::{BranchName, CommitId, RecordedPhase, RecordedTask};
 
     fn id(digit: char) -> String {
         digit.to_string().repeat(40)
@@ -1656,6 +1656,7 @@ mod recorded_changes {
             &json!({
                 "repository": "/made-up/walks", "baseCommit": id('1'),
                 "commitUrl": COMMIT, "prUrl": "https://github.com/made-up/walks/pull/3",
+                "branch": "feature/walks",
             }),
             &json!({
                 "baseCommit": id('2'), "commitId": "3".repeat(64),
@@ -1668,13 +1669,13 @@ mod recorded_changes {
             RecordedPhase {
                 repository: Some("/made-up/walks".to_owned()),
                 base: commit('1'),
+                branch: BranchName::from_text("feature/walks"),
                 in_progress: true,
                 commit_url: CommitAddress::from_url(COMMIT),
                 pr_url: Some("https://github.com/made-up/walks/pull/3".to_owned()),
                 tasks: vec![RecordedTask {
                     id: "1".to_owned(),
                     completed_implementation: true,
-                    base: commit('2'),
                     commit: CommitId::from_text(&"3".repeat(64)),
                     message: Some("Task 1: Walk".to_owned()),
                 }],

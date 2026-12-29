@@ -1,4 +1,4 @@
-use board_core::task_changes::NotRecorded;
+use board_core::task_changes::{BranchName, NotRecorded};
 
 use super::super::ChangesFailure;
 use super::super::answer::PhaseAnswer;
@@ -104,6 +104,260 @@ async fn a_phase_in_work_is_read_up_to_the_head_of_its_workspace() {
     assert_is_whole(&answer);
     assert_eq!(answer.link, None);
     assert!(answer.tasks.iter().all(|task| task.link.is_none()));
+}
+
+/// The three commits of [`with_three_commits`], recorded as pushed to the branch `phase` and then
+/// rebased, which the plan does not tell.
+struct Rebased {
+    asked: Asked,
+    recorded: CommitId,
+    head: CommitId,
+    base: CommitId,
+}
+
+fn rebased(fixture: &Fixture) -> Rebased {
+    let mut asked = with_three_commits(fixture);
+    let recorded = commit_id(fixture, "phase");
+    asked.phase.base = Some(commit_id(fixture, "main"));
+    asked.phase.commit_url = Some(address(fixture, "phase"));
+    asked.phase.branch = BranchName::from_text("phase");
+    rebase_phase(fixture);
+    set_remote_head(fixture, "main");
+    Rebased {
+        asked,
+        recorded,
+        head: commit_id(fixture, "phase"),
+        base: commit_id(fixture, "main"),
+    }
+}
+
+/// The phase is worked on in a workspace at `revision`.
+fn add_phase_workspace(fixture: &Fixture, asked: &mut Asked, revision: &str) {
+    let add = ["worktree", "add", "-q", "--detach", "../of the phase"];
+    fixture.git("repository", &[&add[..], &[revision]].concat());
+    asked.phase.in_progress = true;
+    asked.phase_workspace = Some(fixture.path("of the phase"));
+}
+
+/// The pages of the comparison and of the last commit, and the task that the latter is of.
+async fn links_and_task(
+    fixture: &Fixture,
+    asked: &Asked,
+) -> (Option<String>, Option<String>, Option<String>) {
+    let answer = changes(fixture).phase(asked).await.expect("the changes");
+    assert_is_whole(&answer);
+    let last = answer.tasks.last().expect("a commit");
+    (answer.link.clone(), last.link.clone(), last.task.clone())
+}
+
+#[tokio::test]
+async fn a_rebased_phase_is_read_from_the_branch_it_was_pushed_to() {
+    let fixture = Fixture::new();
+    let Rebased {
+        asked,
+        recorded,
+        head,
+        base,
+    } = rebased(&fixture);
+    let third = Some("3".to_owned());
+
+    let (_, link, _) = links_and_task(&fixture, &asked).await;
+    assert_eq!(link, Some(commit_page(&recorded)));
+
+    set_remote_branch(&fixture, "phase", "phase");
+    let links = (
+        Some(compare_page(&base, &head)),
+        Some(commit_page(&head)),
+        third,
+    );
+    assert_eq!(links_and_task(&fixture, &asked).await, links);
+    let of_task = task_of(&asked, &fixture, "3", None);
+    let answer = changes(&fixture).task(&of_task).await.expect("the changes");
+    assert_eq!(answer.link, Some(commit_page(&head)));
+    assert_eq!(names(&answer.changes), ["three.txt"]);
+}
+
+#[tokio::test]
+async fn a_rebased_phase_is_read_from_its_workspace_with_pages_once_it_is_pushed() {
+    let fixture = Fixture::new();
+    let Rebased {
+        mut asked,
+        head,
+        base,
+        ..
+    } = rebased(&fixture);
+    add_phase_workspace(&fixture, &mut asked, "phase");
+    let third = Some("3".to_owned());
+
+    assert_eq!(
+        links_and_task(&fixture, &asked).await,
+        (None, None, third.clone())
+    );
+    let of_task = task_of(&asked, &fixture, "3", None);
+    let answer = changes(&fixture).task(&of_task).await.expect("the changes");
+    assert_eq!(answer.commit.as_deref(), Some(head.as_str()));
+    assert_eq!(answer.link, None);
+
+    set_remote_branch(&fixture, "phase", "phase");
+    let links = (
+        Some(compare_page(&base, &head)),
+        Some(commit_page(&head)),
+        third,
+    );
+    assert_eq!(links_and_task(&fixture, &asked).await, links);
+}
+
+#[tokio::test]
+async fn a_rebased_head_without_all_of_the_pushed_work_is_not_taken() {
+    let fixture = Fixture::new();
+    let Rebased {
+        asked, recorded, ..
+    } = rebased(&fixture);
+    // On the recorded base, so that only what it lacks speaks against it.
+    let onto = ["rebase", "-q", "--onto", "main~", "phase~2", "phase"];
+    fixture.git("repository", &onto);
+    set_remote_branch(&fixture, "phase", "phase");
+
+    let (_, link, _) = links_and_task(&fixture, &asked).await;
+
+    assert_eq!(link, Some(commit_page(&recorded)));
+}
+
+#[tokio::test]
+async fn the_pushed_branch_is_read_where_the_rewrite_in_the_workspace_lacks_work() {
+    let fixture = Fixture::new();
+    let Rebased {
+        mut asked, head, ..
+    } = rebased(&fixture);
+    set_remote_branch(&fixture, "phase", "phase");
+    add_phase_workspace(&fixture, &mut asked, "phase");
+    let without_the_first = ["rebase", "-q", "--onto", "main", "HEAD~2"];
+    fixture.git("of the phase", &without_the_first);
+
+    let (_, link, _) = links_and_task(&fixture, &asked).await;
+
+    assert_eq!(link, Some(commit_page(&head)));
+}
+
+#[tokio::test]
+async fn a_rebased_head_with_a_commit_of_nobody_is_not_taken() {
+    let fixture = Fixture::new();
+    let Rebased {
+        mut asked,
+        recorded,
+        ..
+    } = rebased(&fixture);
+    fixture.write("repository/other.txt", "other\n");
+    fixture.commit("repository", "Something else");
+    add_phase_workspace(&fixture, &mut asked, "phase");
+
+    let (_, link, _) = links_and_task(&fixture, &asked).await;
+
+    assert_eq!(link, Some(commit_page(&recorded)));
+}
+
+#[tokio::test]
+async fn a_workspace_that_did_not_rewrite_the_pushed_commits_leaves_them_as_they_are() {
+    let fixture = Fixture::new();
+    let mut asked = with_three_commits(&fixture);
+    let head = commit_id(&fixture, "phase");
+    asked.phase.base = Some(commit_id(&fixture, "main"));
+    asked.phase.commit_url = Some(address(&fixture, "phase"));
+    asked.phase.tasks.push(RecordedTask {
+        completed_implementation: false,
+        ..finished("4", "Add four")
+    });
+    add_phase_workspace(&fixture, &mut asked, "main");
+    let pushed = (Some("3".to_owned()), Some(commit_page(&head)));
+    let shown = async |fixture: &Fixture, asked: &Asked| {
+        let (_, link, task) = links_and_task(fixture, asked).await;
+        (task, link)
+    };
+
+    // At the base with an empty commit, as one that only coordinates the work is.
+    let empty = [
+        "commit",
+        "-q",
+        "--allow-empty",
+        "--allow-empty-message",
+        "-m",
+        "",
+    ];
+    fixture.git("of the phase", &empty);
+    assert_eq!(shown(&fixture, &asked).await, pushed);
+
+    let behind = fixture.id("phase~");
+    let checkout = ["checkout", "-q", "--detach", behind.as_str()];
+    fixture.git("of the phase", &checkout);
+    assert_eq!(shown(&fixture, &asked).await, pushed);
+
+    let checkout = ["checkout", "-q", "--detach", head.as_str()];
+    fixture.git("of the phase", &checkout);
+    fixture.write("of the phase/four.txt", "four\n");
+    fixture.commit("of the phase", "Add four");
+    assert_eq!(shown(&fixture, &asked).await, pushed);
+}
+
+#[tokio::test]
+async fn an_earlier_commit_in_the_workspace_does_not_stand_in_for_a_pushed_head() {
+    let fixture = Fixture::new();
+    let mut asked = with_three_commits(&fixture);
+    asked.phase.base = Some(commit_id(&fixture, "main"));
+    fixture.write("repository/other.txt", "other\n");
+    fixture.commit("repository", "Something else");
+    asked.phase.commit_url = Some(address(&fixture, "phase"));
+    add_phase_workspace(&fixture, &mut asked, "phase~");
+
+    let no_fit = ChangesFailure::NotRecorded(NotRecorded::BaseDoesNotFit);
+    assert_eq!(failure(&fixture, &asked).await, no_fit);
+}
+
+#[tokio::test]
+async fn without_a_head_of_the_remote_its_likely_default_branch_tells_the_base() {
+    // The recorded branch of the phase, and the branches of the remote.
+    let cases: [(&str, &[(&str, &str)]); 5] = [
+        ("release", &[("release", "main")]),
+        ("phase", &[("phase", "phase"), ("main", "main")]),
+        ("phase", &[("phase", "phase~"), ("main", "main")]),
+        ("gone", &[("main", "main")]),
+        ("gone", &[("master", "main")]),
+    ];
+    for (recorded, branches) in cases {
+        for is_head_broken in [false, true] {
+            let fixture = Fixture::new();
+            let mut asked = with_three_commits(&fixture);
+            asked.phase.commit_url = Some(address(&fixture, "phase"));
+            asked.phase.branch = BranchName::from_text(recorded);
+            for (name, revision) in branches {
+                set_remote_branch(&fixture, name, revision);
+            }
+            if is_head_broken {
+                let head = "refs/remotes/origin/HEAD";
+                let gone = "refs/remotes/origin/nowhere";
+                fixture.git("repository", &["symbolic-ref", head, gone]);
+            }
+
+            let answer = changes(&fixture).phase(&asked).await;
+            assert_is_whole(&answer.expect("the changes"));
+            let of_task = task_of(&asked, &fixture, "1", None);
+            let answer = changes(&fixture).task(&of_task).await;
+            assert_eq!(names(&answer.expect("the changes").changes), ["one.txt"]);
+        }
+    }
+}
+
+#[tokio::test]
+async fn without_any_default_branch_of_the_remote_the_base_is_not_recorded() {
+    let fixture = Fixture::new();
+    let mut asked = with_three_commits(&fixture);
+    asked.phase.commit_url = Some(address(&fixture, "phase"));
+    set_remote_branch(&fixture, "develop", "main");
+
+    let no_base = ChangesFailure::NotRecorded(NotRecorded::BaseNotRecorded);
+    assert_eq!(failure(&fixture, &asked).await, no_base);
+    let of_task = task_of(&asked, &fixture, "1", None);
+    let answer = changes(&fixture).task(&of_task).await;
+    assert_eq!(answer.expect_err("no commit"), no_base);
 }
 
 #[tokio::test]

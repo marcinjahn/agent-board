@@ -2,7 +2,7 @@
 
 use serde::Serialize;
 
-use super::CommitId;
+use super::{BranchName, CommitId};
 use crate::commit_address::CommitAddress;
 
 /// What a plan records of a phase that its changes are found with.
@@ -11,6 +11,8 @@ pub struct RecordedPhase {
     /// The absolute path of its repository.
     pub repository: Option<String>,
     pub base: Option<CommitId>,
+    /// The branch that it was pushed to.
+    pub branch: Option<BranchName>,
     pub in_progress: bool,
     pub commit_url: Option<CommitAddress>,
     pub pr_url: Option<String>,
@@ -23,7 +25,6 @@ pub struct RecordedTask {
     pub id: String,
     /// Whether it is done and was to leave a commit with content.
     pub completed_implementation: bool,
-    pub base: Option<CommitId>,
     pub commit: Option<CommitId>,
     /// The subject its commit is to have.
     pub message: Option<String>,
@@ -37,6 +38,8 @@ pub enum NotRecorded {
     BaseDoesNotFit,
     #[error("the base is not recorded")]
     BaseNotRecorded,
+    #[error("the subject of the task does not tell which commit is its own")]
+    CommitAmbiguous,
     #[error("no commit of the task is found")]
     CommitNotFound,
     #[error("no workspace and no commit are known")]
@@ -46,7 +49,6 @@ pub enum NotRecorded {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Commit {
     pub id: CommitId,
-    pub parents: Vec<CommitId>,
     pub subject: String,
 }
 
@@ -88,30 +90,57 @@ impl Range {
             .all(|task| self.with_subject_of(task).next().is_some())
     }
 
-    fn with_subject_of<'a>(&'a self, task: &'a RecordedTask) -> impl Iterator<Item = &'a Commit> {
+    fn with_subject_of<'a>(&'a self, task: &RecordedTask) -> impl Iterator<Item = &'a Commit> {
         self.commits
             .iter()
-            .filter(|commit| task.message.as_deref() == Some(commit.subject.as_str()))
+            .filter(move |commit| task.message.as_deref() == Some(commit.subject.as_str()))
     }
 
-    /// The task's commit: the only one with its subject, else the recorded one if it is in the
-    /// range, since an id recorded before a rewrite names an old version. `None` also when the
-    /// recorded base of the task is not the parent of that commit.
+    /// Whether this range, which ends at a rewritten head, holds all of the work of the one that
+    /// ends at the earlier head. Where that one cannot be told, all of the finished work has to be
+    /// here.
     #[must_use]
-    pub fn commit_of<'a>(&'a self, task: &'a RecordedTask) -> Option<&'a Commit> {
+    pub fn takes_over(&self, earlier: Option<&Self>, tasks: &[RecordedTask]) -> bool {
+        match earlier {
+            Some(earlier) => earlier.commits.iter().all(|old| {
+                self.commits
+                    .iter()
+                    .any(|commit| commit.subject == old.subject)
+            }),
+            None => self.holds_the_finished_work(tasks),
+        }
+    }
+
+    /// The commit of `task`, one of `tasks`, which are all of the phase: the only one with its
+    /// subject, if no other task has that subject, else the recorded one if it is in the range,
+    /// since an id recorded before a rewrite names an old version.
+    ///
+    /// # Errors
+    ///
+    /// [`NotRecorded`] when neither tells a commit.
+    pub fn commit_of(
+        &self,
+        task: &RecordedTask,
+        tasks: &[RecordedTask],
+    ) -> Result<&Commit, NotRecorded> {
+        let is_shared = tasks
+            .iter()
+            .filter(|other| other.message == task.message)
+            .count()
+            > 1;
         let mut named = self.with_subject_of(task);
-        let only = match (named.next(), named.next()) {
-            (Some(commit), None) => Some(commit),
-            _ => None,
-        };
-        let commit = only.or_else(|| {
-            let recorded = task.commit.as_ref()?;
-            self.commits.iter().find(|commit| commit.id == *recorded)
-        })?;
-        task.base
+        let (first, second) = (named.next(), named.next());
+        if let (Some(only), None, false) = (first, second, is_shared) {
+            return Ok(only);
+        }
+        task.commit
             .as_ref()
-            .is_none_or(|base| commit.parents.contains(base))
-            .then_some(commit)
+            .and_then(|recorded| self.commits.iter().find(|commit| commit.id == *recorded))
+            .ok_or(if first.is_some() {
+                NotRecorded::CommitAmbiguous
+            } else {
+                NotRecorded::CommitNotFound
+            })
     }
 }
 
@@ -125,10 +154,9 @@ mod tests {
         CommitId::from_text(&digit.to_string().repeat(40)).expect("an id")
     }
 
-    fn commit(digit: char, parent: char, subject: &str) -> Commit {
+    fn commit(digit: char, subject: &str) -> Commit {
         Commit {
             id: id(digit),
-            parents: vec![id(parent)],
             subject: subject.to_owned(),
         }
     }
@@ -157,7 +185,7 @@ mod tests {
     }
 
     fn two_tasks() -> Range {
-        range(vec![commit('1', '0', "one"), commit('2', '1', "two")])
+        range(vec![commit('1', "one"), commit('2', "two")])
     }
 
     #[test]
@@ -209,6 +237,12 @@ mod tests {
         assert!(!two_tasks().is_trusted(BaseOrigin::Derived, &tasks));
     }
 
+    /// The commit of `task` where the phase has these tasks and no other.
+    fn found(range: &Range, task: &RecordedTask) -> Result<CommitId, NotRecorded> {
+        let commit = range.commit_of(task, std::slice::from_ref(task));
+        commit.map(|commit| commit.id.clone())
+    }
+
     #[test]
     fn a_tasks_commit_is_the_one_with_its_subject() {
         let range = two_tasks();
@@ -217,30 +251,60 @@ mod tests {
             ..task("two")
         };
 
-        let found = range.commit_of(&recorded_elsewhere).expect("a commit");
-        assert_eq!(found.id, id('2'));
-        assert_eq!(range.commit_of(&task("three")), None);
+        assert_eq!(found(&range, &recorded_elsewhere), Ok(id('2')));
+        assert_eq!(
+            found(&range, &task("three")),
+            Err(NotRecorded::CommitNotFound)
+        );
     }
 
     #[test]
     fn the_recorded_id_counts_where_the_subject_does_not_tell() {
-        let twice = range(vec![commit('1', '0', "one"), commit('2', '1', "one")]);
+        let twice = range(vec![commit('1', "one"), commit('2', "one")]);
         let recorded = |digit| RecordedTask {
             commit: Some(id(digit)),
             ..task("one")
         };
 
-        assert_eq!(twice.commit_of(&task("one")), None);
-        let second = recorded('2');
-        let found = twice.commit_of(&second).expect("a commit");
-        assert_eq!(found.id, id('2'));
+        assert_eq!(
+            found(&twice, &task("one")),
+            Err(NotRecorded::CommitAmbiguous)
+        );
+        assert_eq!(found(&twice, &recorded('2')), Ok(id('2')));
+        assert_eq!(
+            found(&twice, &recorded('9')),
+            Err(NotRecorded::CommitAmbiguous)
+        );
 
         let renamed = RecordedTask {
             message: Some("reworded".to_owned()),
             ..recorded('1')
         };
-        let found = twice.commit_of(&renamed).expect("a commit");
-        assert_eq!(found.id, id('1'));
+        assert_eq!(found(&twice, &renamed), Ok(id('1')));
+    }
+
+    #[test]
+    fn a_subject_that_two_tasks_have_tells_neither_of_them_its_commit() {
+        let range = two_tasks();
+        let other = RecordedTask {
+            id: "other".to_owned(),
+            ..task("one")
+        };
+        let tasks = [task("one"), other];
+
+        assert_eq!(
+            range.commit_of(&tasks[0], &tasks),
+            Err(NotRecorded::CommitAmbiguous)
+        );
+        let recorded = RecordedTask {
+            commit: Some(id('1')),
+            ..task("one")
+        };
+        let tasks = [recorded, tasks[1].clone()];
+        assert_eq!(
+            range.commit_of(&tasks[0], &tasks).map(|commit| &commit.id),
+            Ok(&id('1'))
+        );
     }
 
     #[test]
@@ -250,19 +314,30 @@ mod tests {
             ..task("three")
         };
 
-        assert_eq!(two_tasks().commit_of(&old), None);
+        assert_eq!(found(&two_tasks(), &old), Err(NotRecorded::CommitNotFound));
     }
 
     #[test]
-    fn a_tasks_recorded_base_has_to_be_the_parent_of_its_commit() {
-        let range = two_tasks();
-        let on = |digit| RecordedTask {
-            base: Some(id(digit)),
-            ..task("two")
-        };
+    fn a_range_takes_over_from_an_earlier_one_whose_every_subject_it_has() {
+        let earlier = two_tasks();
+        let rewritten = range(vec![
+            commit('3', "zero"),
+            commit('4', "two"),
+            commit('5', "one"),
+        ]);
+        let tasks = [task("one"), task("two"), task("three")];
 
-        assert!(range.commit_of(&on('1')).is_some());
-        assert_eq!(range.commit_of(&on('0')), None);
+        assert!(rewritten.takes_over(Some(&earlier), &tasks));
+        assert!(!earlier.takes_over(Some(&rewritten), &tasks));
+    }
+
+    #[test]
+    fn without_an_earlier_range_every_finished_implementation_has_to_be_there() {
+        let tasks = [task("one"), task("two"), verification("check")];
+        assert!(two_tasks().takes_over(None, &tasks));
+
+        let tasks = [task("one"), task("two"), task("three")];
+        assert!(!two_tasks().takes_over(None, &tasks));
     }
 
     #[test]
@@ -270,6 +345,7 @@ mod tests {
         let reasons = [
             NotRecorded::BaseDoesNotFit,
             NotRecorded::BaseNotRecorded,
+            NotRecorded::CommitAmbiguous,
             NotRecorded::CommitNotFound,
             NotRecorded::NothingKnown,
         ];
@@ -279,6 +355,7 @@ mod tests {
             json!([
                 "baseDoesNotFit",
                 "baseNotRecorded",
+                "commitAmbiguous",
                 "commitNotFound",
                 "nothingKnown"
             ])

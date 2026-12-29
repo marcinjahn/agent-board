@@ -16,7 +16,7 @@ use super::{PlanningFile, Problem};
 use crate::commit_address::CommitAddress;
 use crate::json::to_compact_text;
 use crate::task_activity::{ActivityPhase, ActivityPlan, ActivityTask};
-use crate::task_changes::{CommitId, RecordedPhase, RecordedTask};
+use crate::task_changes::{BranchName, CommitId, RecordedPhase, RecordedTask};
 use crate::time;
 use crate::tool_call::absolute_path;
 
@@ -113,8 +113,6 @@ pub(super) struct Task {
     /// The absolute path of its workspace, for the tie to agents: never sent.
     #[serde(skip)]
     pub workspace: Option<String>,
-    #[serde(skip)]
-    base_commit: Option<CommitId>,
     #[serde(skip)]
     commit_id: Option<CommitId>,
     #[serde(skip)]
@@ -263,6 +261,11 @@ impl Plan {
         Some(RecordedPhase {
             repository: phase.fields.repository.clone(),
             base: phase.fields.base_commit.clone(),
+            branch: phase
+                .fields
+                .branch
+                .as_deref()
+                .and_then(BranchName::from_text),
             in_progress: phase.status() == Some(IN_PROGRESS),
             commit_url: phase.fields.commit_url.clone(),
             pr_url: phase.fields.pr_url.clone(),
@@ -313,7 +316,6 @@ impl Task {
             id: self.id.clone(),
             completed_implementation: self.status() == Some(COMPLETED)
                 && self.r#type.as_deref() == Some(IMPLEMENTATION),
-            base: self.base_commit.clone(),
             commit: self.commit_id.clone(),
             message: self.commit_message.clone(),
         }
@@ -549,7 +551,6 @@ fn task(entry: &mut Entry<'_>) -> Option<Task> {
     let completed_at = entry.time("completedAt");
     let description = entry.text("description", TEXT_CHARS);
     let workspace = entry.unshown("workspace", |value| absolute_path(value.as_str()?));
-    let base_commit = entry.unshown("baseCommit", commit_id);
     let recorded_commit = entry.unshown("commitId", commit_id);
     let commit_message = entry.unshown("commitMessage", subject);
     Some(Task {
@@ -565,7 +566,6 @@ fn task(entry: &mut Entry<'_>) -> Option<Task> {
         completed_at,
         description,
         workspace,
-        base_commit,
         commit_id: recorded_commit,
         commit_message,
     })

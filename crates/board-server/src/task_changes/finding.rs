@@ -109,17 +109,19 @@ pub async fn task(
         .iter()
         .find(|recorded| recorded.id == task.id)
         .ok_or(NotRecorded::NothingKnown)?;
-    let mut stands_unread = false;
+    let mut unread = None;
     if let Some(workspace) = &task.workspace {
         match reads.workspace(root, workspace).await {
             Ok(workspace) => return in_workspace(workspace, asked, recorded).await,
-            Err(ReadFailure::CannotBeRead) => stands_unread = stands(workspace).await,
+            Err(failure @ (ReadFailure::CannotBeRead | ReadFailure::PrivateDirectoryOpen)) => {
+                unread = stands(workspace).await.then_some(failure);
+            }
             Err(failure) => return Err(failure.into()),
         }
     }
     match in_range(reads, asked, recorded, most_commits).await {
-        Err(ChangesFailure::NotRecorded(_)) if stands_unread => {
-            Err(ReadFailure::CannotBeRead.into())
+        Err(ChangesFailure::NotRecorded(reason)) => {
+            Err(unread.map_or_else(|| reason.into(), Into::into))
         }
         found => found,
     }
@@ -156,11 +158,8 @@ async fn in_range(
     most_commits: usize,
 ) -> Result<FoundTask, ChangesFailure> {
     let open = open_range(reads, asked, most_commits).await?;
-    let id = open
-        .range
-        .commit_of(recorded)
-        .and_then(|commit| ObjectId::new(commit.id.as_str()))
-        .ok_or(NotRecorded::CommitNotFound)?;
+    let found = open.range.commit_of(recorded, &asked.phase.tasks)?;
+    let id = ObjectId::new(found.id.as_str()).ok_or(NotRecorded::CommitNotFound)?;
     let commits = open.reads.commits();
     let commit = commits.commit(&id).await?;
     refuse_conflict(commits, &with_first_parent(&commit)).await?;
@@ -186,11 +185,12 @@ pub async fn phase(
         .iter()
         .filter_map(|commit| {
             let id = ObjectId::new(commit.id.as_str())?;
-            let task = phase.tasks.iter().find(|task| {
+            let mut claiming = phase.tasks.iter().filter(|task| {
                 open.range
-                    .commit_of(task)
-                    .is_some_and(|found| found.id == commit.id)
+                    .commit_of(task, &phase.tasks)
+                    .is_ok_and(|found| found.id == commit.id)
             });
+            let task = claiming.next().filter(|_| claiming.next().is_none());
             Some(FoundCommit {
                 link: commit_link(phase, &id).filter(|_| open.is_pushed),
                 id,
@@ -219,7 +219,7 @@ struct OpenRange {
     head: ObjectId,
     /// The oldest commit first.
     range: Range,
-    /// Whether the remote has the head, and so every commit.
+    /// Whether the remote is known to have the head, and so every commit.
     is_pushed: bool,
 }
 
@@ -229,20 +229,59 @@ async fn open_range(
     most_commits: usize,
 ) -> Result<OpenRange, ChangesFailure> {
     let root = repository_of(&asked.phase)?;
-    let commits = reads.commits(root).await?;
-    let pushed = pushed_head(&commits, asked).await?;
-    let (reads, head, is_pushed) = match pushed {
-        Pushed::Held(head) => (Reads::Commits(Box::new(commits)), head, true),
-        Pushed::Missing | Pushed::NotNamed => {
-            // It holds the repository's turn, which the read of the workspace needs.
-            drop(commits);
-            let is_missing = matches!(pushed, Pushed::Missing);
-            let workspace = own_workspace(reads, root, asked, is_missing).await?;
+    // A read of a workspace waits for the repository's turn, which one of its commits holds, so the
+    // workspace is opened first and also serves what is asked of the commits.
+    let (reads, own_head, unread) = match own_workspace(reads, root, asked).await? {
+        OwnWorkspace::Read(workspace) => {
             let head = workspace.head().clone();
-            (Reads::Workspace(Box::new(workspace)), head, false)
+            (Reads::Workspace(workspace), Some(head), None)
+        }
+        OwnWorkspace::Absent => {
+            let commits = reads.commits(root).await?;
+            (Reads::Commits(Box::new(commits)), None, None)
+        }
+        OwnWorkspace::Unread(failure) => {
+            let commits = reads.commits(root).await?;
+            (Reads::Commits(Box::new(commits)), None, Some(failure))
         }
     };
-    let (base, range) = trusted_range(reads.commits(), &asked.phase, &head, most_commits).await?;
+    let commits = reads.commits();
+    let phase = &asked.phase;
+    let pushed = pushed_head(commits, asked).await?;
+    let tracked = match &phase.branch {
+        Some(branch) => commits.remote_branch_head(branch).await?,
+        None => None,
+    };
+    let found = match &pushed {
+        Pushed::Held(recorded) => {
+            let rewritten = [own_head, tracked.clone()].into_iter().flatten();
+            current_range(commits, phase, recorded, rewritten, most_commits).await?
+        }
+        Pushed::Missing | Pushed::NotNamed => {
+            let Some(head) = own_head else {
+                return Err(match (unread, &pushed) {
+                    (Some(failure), _) => failure.into(),
+                    (None, Pushed::Missing) => ReadFailure::CannotBeRead.into(),
+                    (None, _) => NotRecorded::NothingKnown.into(),
+                });
+            };
+            trusted_range(commits, phase, &head, most_commits)
+                .await?
+                .map(|(base, range)| (base, head, range))
+        }
+    };
+    let Some((base, head, range)) = found else {
+        return Err(if phase.base.is_some() {
+            NotRecorded::BaseDoesNotFit.into()
+        } else {
+            NotRecorded::BaseNotRecorded.into()
+        });
+    };
+    let is_pushed = match (&pushed, &tracked) {
+        (Pushed::Held(recorded), _) if *recorded == head => true,
+        (_, Some(tracked)) => commits.is_ancestor(&head, tracked).await?,
+        (_, None) => false,
+    };
     Ok(OpenRange {
         reads,
         base,
@@ -252,61 +291,93 @@ async fn open_range(
     })
 }
 
-/// The phase's own workspace, while the phase is worked on.
+/// What the phase's own workspace gives while the phase is worked on.
+enum OwnWorkspace {
+    Read(Box<WorkspaceReads>),
+    /// None is known, or it is gone.
+    Absent,
+    Unread(ReadFailure),
+}
+
 async fn own_workspace(
     reads: &RepositoryReads,
     root: &Path,
     asked: &Asked,
-    is_head_missing: bool,
-) -> Result<WorkspaceReads, ChangesFailure> {
-    let unknown: ChangesFailure = if is_head_missing {
-        ReadFailure::CannotBeRead.into()
-    } else {
-        NotRecorded::NothingKnown.into()
-    };
+) -> Result<OwnWorkspace, ReadFailure> {
     let Some(path) = asked
         .phase_workspace
         .as_deref()
         .filter(|_| asked.phase.in_progress)
     else {
-        return Err(unknown);
+        return Ok(OwnWorkspace::Absent);
     };
     match reads.workspace(root, path).await {
-        Ok(workspace) => Ok(workspace),
-        Err(ReadFailure::CannotBeRead) if !stands(path).await => Err(unknown),
-        Err(failure) => Err(failure.into()),
+        Ok(workspace) => Ok(OwnWorkspace::Read(Box::new(workspace))),
+        // What the repository's commits could be read with would fail the same way.
+        Err(
+            failure @ (ReadFailure::Busy | ReadFailure::GitTooOld | ReadFailure::NotStarted(_)),
+        ) => Err(failure),
+        Err(ReadFailure::CannotBeRead | ReadFailure::PrivateDirectoryOpen)
+            if !stands(path).await =>
+        {
+            Ok(OwnWorkspace::Absent)
+        }
+        Err(failure) => Ok(OwnWorkspace::Unread(failure)),
     }
 }
 
-/// The base and the commits of the phase that ends at `head`: from the recorded base, else from
-/// where it left the default branch of the remote.
+/// The base, the head and the commits of the phase whose `recorded` head the repository holds: of
+/// the first of `rewritten` that a rebase made of it, else of the recorded one itself.
+async fn current_range(
+    commits: &CommitReads,
+    phase: &RecordedPhase,
+    recorded: &ObjectId,
+    rewritten: impl Iterator<Item = ObjectId>,
+    most: usize,
+) -> Result<Option<(ObjectId, ObjectId, Range)>, ReadFailure> {
+    let of_recorded = trusted_range(commits, phase, recorded, most).await?;
+    let earlier = of_recorded.as_ref().map(|(_, range)| range);
+    for head in rewritten {
+        // One that descends from the other was not rewritten.
+        if commits.is_ancestor(&head, recorded).await?
+            || commits.is_ancestor(recorded, &head).await?
+        {
+            continue;
+        }
+        if let Some((base, range)) = trusted_range(commits, phase, &head, most).await?
+            && range.takes_over(earlier, &phase.tasks)
+        {
+            return Ok(Some((base, head, range)));
+        }
+    }
+    Ok(of_recorded.map(|(base, range)| (base, recorded.clone(), range)))
+}
+
+/// The base and the commits of the phase that ends at `head`, if they can be taken as its own: from
+/// the recorded base, else from where it left the default branch of the remote.
 async fn trusted_range(
     commits: &CommitReads,
     phase: &RecordedPhase,
     head: &ObjectId,
     most: usize,
-) -> Result<(ObjectId, Range), ChangesFailure> {
+) -> Result<Option<(ObjectId, Range)>, ReadFailure> {
     if let Some(recorded) = &phase.base
-        && let Some(base) = held(commits, recorded).await?
+        && let Some(base) = commits.held(recorded.as_str()).await?
     {
         let range = range_between(commits, &base, head, most).await?;
         if range.is_trusted(BaseOrigin::Recorded, &phase.tasks) {
-            return Ok((base, range));
+            return Ok(Some((base, range)));
         }
     }
-    if let Some(remote) = commits.remote_head().await?
-        && let Some(base) = commits.merge_base(head, &remote).await?
-    {
-        let range = range_between(commits, &base, head, most).await?;
-        if range.is_trusted(BaseOrigin::Derived, &phase.tasks) {
-            return Ok((base, range));
+    for default in commits.default_branch_heads(phase.branch.as_ref()).await? {
+        if let Some(base) = commits.merge_base(head, &default).await? {
+            let range = range_between(commits, &base, head, most).await?;
+            if range.is_trusted(BaseOrigin::Derived, &phase.tasks) {
+                return Ok(Some((base, range)));
+            }
         }
     }
-    Err(if phase.base.is_some() {
-        NotRecorded::BaseDoesNotFit.into()
-    } else {
-        NotRecorded::BaseNotRecorded.into()
-    })
+    Ok(None)
 }
 
 /// The commits between `base` and `head`. When there are more than `most`, the base is taken to be
@@ -334,11 +405,6 @@ async fn range_between(
         .map(|commit| {
             Some(Commit {
                 id: commit_id(&commit.id)?,
-                parents: commit
-                    .parents
-                    .iter()
-                    .map(commit_id)
-                    .collect::<Option<_>>()?,
                 subject: commit.subject,
             })
         })
@@ -365,24 +431,12 @@ async fn pushed_head(commits: &CommitReads, asked: &Asked) -> Result<Pushed, Rea
         .and_then(|address| CommitId::from_text(address.sha()));
     let mut found = Pushed::NotNamed;
     for id in of_commit_url.iter().chain(&asked.pull_request_head) {
-        if let Some(head) = held(commits, id).await? {
+        if let Some(head) = commits.held(id.as_str()).await? {
             return Ok(Pushed::Held(head));
         }
         found = Pushed::Missing;
     }
     Ok(found)
-}
-
-/// The commit `id`, if the repository has it.
-async fn held(commits: &CommitReads, id: &CommitId) -> Result<Option<ObjectId>, ReadFailure> {
-    let Some(id) = ObjectId::new(id.as_str()) else {
-        return Ok(None);
-    };
-    match commits.commit(&id).await {
-        Ok(commit) => Ok(Some(commit.id)),
-        Err(ReadFailure::Failed(_) | ReadFailure::CannotBeRead) => Ok(None),
-        Err(failure) => Err(failure),
-    }
 }
 
 /// The two commits that the changes of `commit` lie between; one for the first of all.

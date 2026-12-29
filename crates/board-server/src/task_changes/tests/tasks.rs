@@ -1,7 +1,7 @@
 use board_core::task_changes::NotRecorded;
 
 use super::super::ChangesFailure;
-use super::super::answer::Sums;
+use super::super::answer::{Sums, Unavailable, Unreadable};
 use super::*;
 use crate::repository_reads::ReadFailure;
 
@@ -131,12 +131,79 @@ async fn of_two_commits_with_one_subject_the_recorded_one_is_the_task_s() {
     let changes = changes(&fixture);
 
     let failure = changes.task(&task_of(&phase, &fixture, "1", None)).await;
-    let not_found = ChangesFailure::NotRecorded(NotRecorded::CommitNotFound);
-    assert_eq!(failure.expect_err("no commit"), not_found);
+    let ambiguous = ChangesFailure::NotRecorded(NotRecorded::CommitAmbiguous);
+    assert_eq!(failure.expect_err("no commit"), ambiguous);
 
     phase.phase.tasks[0].commit = Some(commit_id(&fixture, "phase"));
     let answer = changes.task(&task_of(&phase, &fixture, "1", None)).await;
     assert_eq!(names(&answer.expect("the changes").changes), ["three.txt"]);
+}
+
+#[tokio::test]
+async fn a_subject_that_two_tasks_have_tells_neither_of_them_its_commit() {
+    let fixture = Fixture::new();
+    let mut phase = with_two_commits(&fixture);
+    phase.phase.tasks.push(finished("3", "Add one"));
+    let changes = changes(&fixture);
+    let ambiguous = ChangesFailure::NotRecorded(NotRecorded::CommitAmbiguous);
+
+    for id in ["1", "3"] {
+        let failure = changes.task(&task_of(&phase, &fixture, id, None)).await;
+        assert_eq!(failure.expect_err("no commit"), ambiguous);
+    }
+    let answer = changes.phase(&phase).await.expect("the changes");
+    let of: Vec<_> = answer
+        .tasks
+        .iter()
+        .map(|task| task.task.as_deref())
+        .collect();
+    assert_eq!(of, [None, Some("2")]);
+
+    phase.phase.tasks[0].commit = Some(commit_id(&fixture, "phase~"));
+    let answer = changes.task(&task_of(&phase, &fixture, "1", None)).await;
+    assert_eq!(names(&answer.expect("the changes").changes), ["one.txt"]);
+    let answer = changes.phase(&phase).await.expect("the changes");
+    let of: Vec<_> = answer
+        .tasks
+        .iter()
+        .map(|task| task.task.as_deref())
+        .collect();
+    assert_eq!(of, [Some("1"), Some("2")]);
+}
+
+#[tokio::test]
+async fn a_private_directory_open_to_others_keeps_only_working_files_from_being_read() {
+    let fixture = Fixture::new();
+    let mut phase = with_two_commits(&fixture);
+    phase.phase.tasks.push(finished("3", "Add three"));
+    let add = ["worktree", "add", "-q", "--detach", "../task", "main"];
+    fixture.git("repository", &add);
+    fixture.write("task/three.txt", "three\n");
+    std::fs::create_dir(fixture.path("state/private")).expect("a directory");
+    fixture.set_mode("state/private", 0o755);
+    let changes = changes(&fixture);
+
+    let asked = task_of(&phase, &fixture, "3", Some("task"));
+    let failure = changes.task(&asked).await.expect_err("unread");
+    let reason = Some(Unreadable::PrivateDirectoryOpen);
+    assert_eq!(
+        failure.unavailable(),
+        Some(Unavailable::CannotBeRead { reason })
+    );
+
+    let asked = task_of(&phase, &fixture, "1", Some("task"));
+    let answer = changes.task(&asked).await.expect("the changes");
+    assert_eq!(names(&answer.changes), ["one.txt"]);
+
+    phase.phase.in_progress = true;
+    phase.phase_workspace = Some(fixture.path("task"));
+    let answer = changes.phase(&phase).await.expect("the changes");
+    assert_eq!(names(&answer.changes), ["one.txt", "two.txt"]);
+
+    phase.phase.commit_url = None;
+    let failure = changes.phase(&phase).await.expect_err("no head");
+    let unread = ChangesFailure::CannotBeRead(ReadFailure::PrivateDirectoryOpen);
+    assert_eq!(failure, unread);
 }
 
 #[tokio::test]
@@ -157,22 +224,20 @@ async fn a_commit_that_was_rewritten_is_shown_as_it_is_now() {
 }
 
 #[tokio::test]
-async fn a_commit_on_another_base_than_the_recorded_one_is_not_shown() {
+async fn a_commit_that_was_rebased_is_found_by_its_subject() {
     let fixture = Fixture::new();
     let mut phase = with_two_commits(&fixture);
-    phase.phase.tasks[0].base = phase.phase.base.clone();
     phase.phase.tasks[0].commit = Some(commit_id(&fixture, "phase~"));
-    fixture.git("repository", &["switch", "-q", "main"]);
-    fixture.write("repository/main.txt", "main\n");
-    fixture.commit("repository", "third");
-    fixture.git("repository", &["rebase", "-q", "main", "phase"]);
+    rebase_phase(&fixture);
     phase.phase.base = Some(commit_id(&fixture, "main"));
     phase.phase.commit_url = Some(address(&fixture, "phase"));
+    let changes = changes(&fixture);
 
-    let asked = task_of(&phase, &fixture, "1", None);
-    let failure = changes(&fixture).task(&asked).await.expect_err("no commit");
-    let not_found = ChangesFailure::NotRecorded(NotRecorded::CommitNotFound);
-    assert_eq!(failure, not_found);
+    let asked = task_of(&phase, &fixture, "1", Some("absent"));
+    let answer = changes.task(&asked).await.expect("the changes");
+    assert_eq!(names(&answer.changes), ["one.txt"]);
+    let answer = changes.phase(&phase).await.expect("the changes");
+    assert_eq!(answer.tasks[0].task.as_deref(), Some("1"));
 }
 
 #[tokio::test]

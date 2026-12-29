@@ -6,6 +6,8 @@ use std::os::unix::ffi::{OsStrExt, OsStringExt};
 use std::path::Path;
 use std::sync::Arc;
 
+use board_core::task_changes::BranchName;
+
 use super::changes::{Attributes, Change, changes, fields, values};
 use super::files::RepositoryPath;
 use super::git::{Call, Git};
@@ -282,29 +284,85 @@ impl CommitReads {
         only_id(&output).map(Some)
     }
 
-    /// The commit that the `HEAD` of the remote names: that of `origin`, else of the only remote.
-    /// `None` when there is no such remote, or its `HEAD` is not known here.
-    pub async fn remote_head(&self) -> Result<Option<ObjectId>, ReadFailure> {
-        let root = &self.repository.root;
-        let output = self
-            .git()
-            .read(Call::new(root).arguments(["remote"]))
-            .await?;
-        let remotes = lines(&output);
-        let remote = match &remotes[..] {
-            remotes if remotes.contains(&&b"origin"[..]) => &b"origin"[..],
-            [only] if !only.is_empty() => only,
-            _ => return Ok(None),
-        };
-        let head = [b"refs/remotes/", remote, b"/HEAD"].concat();
-        let call = Call::new(root)
-            .arguments(["for-each-ref", "--count=1", "--format=%(objectname)"])
-            .arguments([OsStr::from_bytes(&head)]);
-        let output = self.git().read(call).await?;
-        if output.is_empty() {
+    /// The commit `id`, if the repository has it.
+    pub async fn held(&self, id: &str) -> Result<Option<ObjectId>, ReadFailure> {
+        let Some(id) = ObjectId::new(id) else {
             return Ok(None);
+        };
+        match self.commit(&id).await {
+            Ok(commit) => Ok(Some(commit.id)),
+            Err(ReadFailure::Failed(_) | ReadFailure::CannotBeRead) => Ok(None),
+            Err(failure) => Err(failure),
         }
-        only_id(&output).map(Some)
+    }
+
+    /// The commits that the default branch of the remote can end at. That is the one its `HEAD`
+    /// names; where that names none that is held here, those of `recorded`, `main` and `master`,
+    /// in this order, as far as the remote has them.
+    pub async fn default_branch_heads(
+        &self,
+        recorded: Option<&BranchName>,
+    ) -> Result<Vec<ObjectId>, ReadFailure> {
+        let Some(remote) = self.remote().await? else {
+            return Ok(Vec::new());
+        };
+        if let Some(head) = self.tracked(&remote, "HEAD").await? {
+            return Ok(vec![head]);
+        }
+        let mut heads = Vec::new();
+        for name in recorded
+            .map(BranchName::as_str)
+            .into_iter()
+            .chain(["main", "master"])
+        {
+            heads.extend(self.tracked(&remote, name).await?);
+        }
+        Ok(heads)
+    }
+
+    /// The commit that the remote is known here to have as `branch`.
+    pub async fn remote_branch_head(
+        &self,
+        branch: &BranchName,
+    ) -> Result<Option<ObjectId>, ReadFailure> {
+        match self.remote().await? {
+            Some(remote) => self.tracked(&remote, branch.as_str()).await,
+            None => Ok(None),
+        }
+    }
+
+    /// `origin`, else the only remote.
+    async fn remote(&self) -> Result<Option<Vec<u8>>, ReadFailure> {
+        let call = Call::new(&self.repository.root).arguments(["remote"]);
+        let output = self.git().read(call).await?;
+        let remote = match &lines(&output)[..] {
+            remotes if remotes.contains(&&b"origin"[..]) => Some(b"origin".to_vec()),
+            [only] if !only.is_empty() => Some(only.to_vec()),
+            _ => None,
+        };
+        Ok(remote)
+    }
+
+    /// The commit of the ref `name` under the remote's refs.
+    async fn tracked(&self, remote: &[u8], name: &str) -> Result<Option<ObjectId>, ReadFailure> {
+        let asked = [b"refs/remotes/", remote, b"/", name.as_bytes()].concat();
+        let call = Call::new(&self.repository.root)
+            .arguments([
+                "for-each-ref",
+                "--count=1",
+                "--format=%(refname)%00%(objectname)",
+            ])
+            .arguments([OsStr::from_bytes(&asked)]);
+        let output = self.git().read(call).await?;
+        // What is asked for is taken as a pattern, which a ref below it matches too.
+        let found = lines(&output).first().and_then(|line| {
+            let end = line.iter().position(|byte| *byte == 0)?;
+            (line[..end] == asked[..]).then(|| &line[end + 1..])
+        });
+        match found.and_then(|id| std::str::from_utf8(id).ok()) {
+            Some(id) => self.held(id).await,
+            None => Ok(None),
+        }
     }
 
     /// The sizes of the contents of files, in their order.

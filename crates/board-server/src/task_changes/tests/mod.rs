@@ -81,13 +81,33 @@ fn task_of(asked: &Asked, fixture: &Fixture, id: &str, workspace: Option<&str>) 
 
 /// Makes `revision` the default branch of the remote, as it was last fetched.
 fn set_remote_head(fixture: &Fixture, revision: &str) {
-    let id = fixture.id(revision);
-    let remote = "https://example.invalid/repository";
-    fixture.git("repository", &["remote", "add", "origin", remote]);
-    let branch = "refs/remotes/origin/main";
-    fixture.git("repository", &["update-ref", branch, id.as_str()]);
+    set_remote_branch(fixture, "main", revision);
     let head = "refs/remotes/origin/HEAD";
+    let branch = "refs/remotes/origin/main";
     fixture.git("repository", &["symbolic-ref", head, branch]);
+}
+
+/// Makes `revision` the branch `name` of the remote, as it was last fetched.
+fn set_remote_branch(fixture: &Fixture, name: &str, revision: &str) {
+    let id = fixture.id(revision);
+    if fixture.git("repository", &["remote"]).is_empty() {
+        let remote = "https://example.invalid/repository";
+        fixture.git("repository", &["remote", "add", "origin", remote]);
+    }
+    let branch = format!("refs/remotes/origin/{name}");
+    fixture.git("repository", &["update-ref", &branch, id.as_str()]);
+}
+
+/// Rebases the branch `phase` onto a new commit of `main`.
+fn rebase_phase(fixture: &Fixture) {
+    fixture.git("repository", &["switch", "-q", "main"]);
+    fixture.write("repository/main.txt", "main\n");
+    fixture.commit("repository", "third");
+    fixture.git("repository", &["rebase", "-q", "main", "phase"]);
+}
+
+fn compare_page(base: &CommitId, head: &CommitId) -> String {
+    format!("https://github.com/owner/repo/compare/{base}...{head}")
 }
 
 fn names(list: &FileList) -> Vec<&str> {

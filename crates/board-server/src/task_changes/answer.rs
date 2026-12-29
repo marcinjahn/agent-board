@@ -43,6 +43,7 @@ pub enum Unavailable {
 #[serde(rename_all = "camelCase")]
 pub enum Unreadable {
     GitTooOld,
+    PrivateDirectoryOpen,
 }
 
 /// The changes of a task.

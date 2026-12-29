@@ -6,6 +6,8 @@ use std::os::unix::fs::symlink;
 use std::path::Path;
 use std::time::Duration;
 
+use board_core::task_changes::BranchName;
+
 use super::super::{
     ChangeKind, Lines, NewFile, ObjectId, ReadFailure, ReadSettings, RepositoryPath,
     RepositoryReads,
@@ -535,29 +537,101 @@ async fn commits_without_a_common_ancestor_have_no_merge_base() {
     assert_eq!(base, Ok(None));
 }
 
+fn add_remote(fixture: &Fixture, name: &str) {
+    fixture.git(
+        "repository",
+        &["remote", "add", name, "https://example.invalid/r"],
+    );
+}
+
 #[tokio::test]
 async fn the_head_of_origin_or_of_the_only_remote_is_told() {
     let fixture = Fixture::new();
     let first = fixture.id("main~1");
     let reads = fixture.commits().await;
-    assert_eq!(reads.remote_head().await, Ok(None));
+    assert_eq!(reads.default_branch_heads(None).await, Ok(vec![]));
 
     let add = |name: &str, revision: &str| {
-        fixture.git(
-            "repository",
-            &["remote", "add", name, "https://example.invalid/r"],
-        );
+        add_remote(&fixture, name);
         let branch = format!("refs/remotes/{name}/main");
         fixture.git("repository", &["update-ref", &branch, revision]);
         let head = format!("refs/remotes/{name}/HEAD");
         fixture.git("repository", &["symbolic-ref", &head, &branch]);
     };
     add("fork", "main~1");
-    assert_eq!(reads.remote_head().await, Ok(Some(first)));
+    assert_eq!(reads.default_branch_heads(None).await, Ok(vec![first]));
     add("other", "main~1");
-    assert_eq!(reads.remote_head().await, Ok(None));
+    assert_eq!(reads.default_branch_heads(None).await, Ok(vec![]));
     add("origin", "main");
-    assert_eq!(reads.remote_head().await, Ok(Some(fixture.id("main"))));
+    let head = fixture.id("main");
+    assert_eq!(reads.default_branch_heads(None).await, Ok(vec![head]));
+}
+
+#[tokio::test]
+async fn without_a_head_of_the_remote_its_likely_default_branches_are_told() {
+    let fixture = Fixture::new();
+    let (first, second) = (fixture.id("main~1"), fixture.id("main"));
+    let reads = fixture.commits().await;
+    add_remote(&fixture, "origin");
+    let set = |name: &str, revision: &str| {
+        let branch = format!("refs/remotes/origin/{name}");
+        fixture.git("repository", &["update-ref", &branch, revision]);
+    };
+    set("master", "main~1");
+    set("main", "main");
+    let recorded = BranchName::from_text("feature").expect("a name");
+
+    let heads = reads.default_branch_heads(Some(&recorded)).await;
+    assert_eq!(heads, Ok(vec![second.clone(), first.clone()]));
+
+    set("feature", "main~1");
+    fixture.git(
+        "repository",
+        &[
+            "symbolic-ref",
+            "refs/remotes/origin/HEAD",
+            "refs/remotes/origin/gone",
+        ],
+    );
+    let heads = reads.default_branch_heads(Some(&recorded)).await;
+    assert_eq!(heads, Ok(vec![first.clone(), second, first]));
+}
+
+#[tokio::test]
+async fn a_branch_of_the_remote_is_found_by_its_whole_name_only() {
+    let fixture = Fixture::new();
+    let reads = fixture.commits().await;
+    add_remote(&fixture, "origin");
+    fixture.git(
+        "repository",
+        &["update-ref", "refs/remotes/origin/feature/walks", "main"],
+    );
+    fixture.git(
+        "repository",
+        &["update-ref", "refs/remotes/origin/HEAD/walks", "main"],
+    );
+    let branch = |name| BranchName::from_text(name).expect("a name");
+
+    let head = reads.remote_branch_head(&branch("feature/walks")).await;
+    assert_eq!(head, Ok(Some(fixture.id("main"))));
+    let head = reads.remote_branch_head(&branch("feature")).await;
+    assert_eq!(head, Ok(None));
+    assert_eq!(reads.default_branch_heads(None).await, Ok(vec![]));
+}
+
+#[tokio::test]
+async fn reading_the_branches_of_a_remote_changes_nothing() {
+    let fixture = Fixture::new();
+    add_remote(&fixture, "origin");
+    fixture.git(
+        "repository",
+        &["update-ref", "refs/remotes/origin/phase", "main"],
+    );
+    let before = fixture.files();
+
+    fixture.read_everything().await;
+
+    assert_eq!(fixture.files(), before);
 }
 
 #[tokio::test]
@@ -656,7 +730,13 @@ async fn without_a_usable_private_directory_only_commits_are_read() {
     fs::create_dir(fixture.path("open")).expect("a directory");
     fixture.set_mode("open", 0o755);
 
-    for private_directory in [None, Some(fixture.path("open"))] {
+    for (private_directory, failure) in [
+        (None, ReadFailure::CannotBeRead),
+        (
+            Some(fixture.path("open")),
+            ReadFailure::PrivateDirectoryOpen,
+        ),
+    ] {
         let reads = RepositoryReads::open(ReadSettings {
             private_directory,
             ..fixture.settings()
@@ -664,7 +744,7 @@ async fn without_a_usable_private_directory_only_commits_are_read() {
         let read = reads
             .workspace(&fixture.path("repository"), &fixture.path("workspace"))
             .await;
-        assert_eq!(read.err(), Some(ReadFailure::CannotBeRead));
+        assert_eq!(read.err(), Some(failure));
         let commits = reads.commits(&fixture.path("repository")).await;
         let commit = commits
             .expect("the repository")

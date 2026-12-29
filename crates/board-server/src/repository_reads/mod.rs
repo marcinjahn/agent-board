@@ -37,7 +37,7 @@ use std::process::ExitStatus;
 use std::sync::Arc;
 use std::time::Duration;
 
-use board_core::private_directory::PrivateDirectory;
+use board_core::private_directory::{PrivateDirectory, PrivateDirectoryError};
 
 pub use self::changes::{Attributes, Change, ChangeKind, Lines};
 pub use self::commits::{Commit, CommitReads, ObjectId};
@@ -131,6 +131,10 @@ pub enum ReadFailure {
     Failed(ExitStatus),
     #[error("this cannot be read")]
     CannotBeRead,
+    /// Working files are compared in a directory of the server's own, which it does not use while
+    /// others can open it.
+    #[error("the private directory is open to others")]
+    PrivateDirectoryOpen,
     #[error("git is too old")]
     GitTooOld,
     #[error("other reads did not end in time")]
@@ -464,15 +468,23 @@ impl Shared {
     }
 }
 
-/// Runs `work` where it may block. Why it failed is not told, as the reason could hold a path.
+/// Runs `work` where it may block. Why it failed is told only as far as it holds no path.
 async fn blocking<T: Send + 'static>(
     work: impl FnOnce() -> io::Result<T> + Send + 'static,
 ) -> Result<T, ReadFailure> {
     match tokio::task::spawn_blocking(work).await {
         Ok(Ok(done)) => Ok(done),
         Ok(Err(error)) if error.kind() == io::ErrorKind::TimedOut => Err(ReadFailure::TimedOut),
+        Ok(Err(error)) if is_of_open_directory(&error) => Err(ReadFailure::PrivateDirectoryOpen),
         Ok(Err(_)) | Err(_) => Err(ReadFailure::CannotBeRead),
     }
+}
+
+fn is_of_open_directory(error: &io::Error) -> bool {
+    matches!(
+        error.get_ref().and_then(|source| source.downcast_ref()),
+        Some(PrivateDirectoryError::OpenToOthers { .. })
+    )
 }
 
 fn refused() -> io::Error {
