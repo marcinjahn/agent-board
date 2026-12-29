@@ -2816,7 +2816,10 @@ in use, or that the use was this computer's: any machine or tool on that login m
 Two accounts can be active at once, and use too small to move the figure is not seen. What it tells
 lags by the refresh interval and `cswap`'s own wait, usually 5 to 15 minutes. It is not known after a
 start until two readings could be compared, and whenever `cswap` gave nothing new for longer than
-that span. The board then says that it is not known, and never that an account is not in use.
+that span. For an account with status `ok`, `agent-board usage` then says that it is not known. For
+an account with any other status, `stale` and `error` among them, the command gives the status or
+the reason and says nothing on use, and the answer leaves `active` and `roseSecondsAgo` out. That
+silence does not mean that the account is not in use; the board never says that of any account.
 
 `GET /api/usage` has three fields for this:
 

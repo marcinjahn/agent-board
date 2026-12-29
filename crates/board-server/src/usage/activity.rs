@@ -18,8 +18,9 @@ const LEAST_RISE: f64 = 0.01;
 /// Takes up the error of floating point, by which 11.01 less 11.0 is below 0.01.
 const TOLERANCE: f64 = 1e-9;
 
-/// `cswap` may ask for an account's usage only every 15 minutes, however often it is run, so three
-/// short intervals alone could be too short for any two observations to be compared.
+/// `cswap` waits 180 to 600 seconds, give or take 10 percent, so up to about 11 minutes, before it
+/// asks for an account's usage anew. The board reads only on its own timer, so two observations can
+/// lie 15 minutes apart, which three short intervals would not cover with certainty.
 const SHORTEST_SPAN: Duration = Duration::from_mins(20);
 
 const SPAN_INTERVALS: u32 = 3;
