@@ -7,6 +7,7 @@ import type { Fact, StepSheet } from "../rules/initiative-step.ts";
 import { stepMark } from "../rules/row-marks.ts";
 import { ago } from "../rules/time-ago.ts";
 import { Mark } from "./marks.tsx";
+import { PhaseAgentsFact } from "./phase-agents.tsx";
 import {
   FreeParagraph,
   OutsideLink,
@@ -40,6 +41,7 @@ export function StepContent({
   scroller: RefObject<HTMLElement | null>;
 }) {
   const { mark, result, facts, description } = step;
+  const isPhase = step.address.task === null;
   return (
     <>
       {mark.text && (
@@ -58,21 +60,26 @@ export function StepContent({
           </div>
         </dl>
       )}
-      {facts.length > 0 && (
+      {(facts.length > 0 || isPhase) && (
         <dl class="step-facts">
           {facts.map((fact) => (
             <FactLine key={fact.name} fact={fact} />
           ))}
+          {isPhase && <PhaseAgentsFact />}
         </dl>
       )}
-      {step.address.task !== null && (
+      {!isPhase && (
         <>
           <StepActivity inProgress={step.inProgress} timeLabels={timeLabels} />
           <StepTimeline timeLabels={timeLabels} />
-          {step.hasBegun && (
-            <StepChanges inProgress={step.inProgress} scroller={scroller} />
-          )}
         </>
+      )}
+      {step.showsChanges && (
+        <StepChanges
+          isPhase={isPhase}
+          inProgress={step.inProgress}
+          scroller={scroller}
+        />
       )}
       <FreeParagraph text={description} />
     </>

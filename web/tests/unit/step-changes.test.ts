@@ -259,6 +259,8 @@ test("a closed sheet drops what is on its way, and the next one starts folded", 
 
   follow(opened(false, "3"));
   await last().answer(timeline);
-  assert.strictEqual(work.value?.changes.isUnfolded, false);
-  assert.strictEqual(work.value?.changes.list, null);
+  /* Read through a function: the type of the value is still narrowed to the null above. */
+  const held = () => work.value?.changes;
+  assert.strictEqual(held()?.isUnfolded, false);
+  assert.strictEqual(held()?.list, null);
 });

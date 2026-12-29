@@ -2,6 +2,7 @@
    server's timeline of the task, whose texts are plain text, never markup. */
 
 import type {
+  AgentCounts,
   CallCounts,
   TaskTimeline,
   TimelineLine,
@@ -112,14 +113,25 @@ export function filesText(files: number | null, inProgress: boolean): string {
 }
 
 function agentsText(agents: TaskTimeline["agents"]): string {
-  const kinds = [
-    counted(agents.taskAgents, "task agent"),
-    counted(agents.helpers, "helper"),
-  ];
-  const told = listed(kinds);
-  if (!told) return "";
-  const sum = kinds.every(Boolean) ? agents.sum + ": " : "";
-  return (agents.atLeast.length ? "at least " : "") + sum + told;
+  return agentsSaid(
+    [
+      counted(agents.taskAgents, "task agent"),
+      counted(agents.helpers, "helper"),
+    ],
+    agents,
+  );
+}
+
+/* The kinds of agents that there are any of, behind their sum where there is more than one kind.
+   Empty where there are none. */
+export function agentsSaid(
+  kinds: string[],
+  { sum, atLeast }: Pick<AgentCounts, "sum" | "atLeast">,
+): string {
+  const present = kinds.filter(Boolean);
+  if (!present.length) return "";
+  const said = present.length > 1 ? sum + ": " : "";
+  return (atLeast.length ? "at least " : "") + said + listed(present);
 }
 
 export function counted(count: number, one: string): string {

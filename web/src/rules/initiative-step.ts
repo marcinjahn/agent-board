@@ -53,6 +53,9 @@ export type StepSheet = {
   inProgress: boolean;
   /** Whether work on it may have changed something: it is in progress, completed or blocked. */
   hasBegun: boolean;
+  /** Whether it has a block for what it changed: a task that has begun, a phase that is in progress
+      or completed. */
+  showsChanges: boolean;
   /** What came of a task. */
   result: string | null;
   facts: Fact[];
@@ -201,6 +204,9 @@ function phaseSheet(phase: Phase, items: unknown): StepSheet {
     ...sheetOf(phase, phaseFacts(phase, items)),
     word: "Phase",
     address: { phase: phase.id, task: null },
+    showsChanges:
+      InitiativeSection.isInProgress(phase) ||
+      InitiativeSection.isCompleted(phase),
     result: null,
   };
 }
@@ -210,6 +216,7 @@ function taskSheet(phase: Phase, task: Task): StepSheet {
     ...sheetOf(task, taskFacts(task)),
     word: "Task",
     address: { phase: phase.id, task: task.id },
+    showsChanges: InitiativeSection.hasBegun(task),
     result: textOrNull(task.result)?.trim() || null,
   };
 }

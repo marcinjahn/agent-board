@@ -5,6 +5,8 @@ import { signal } from "@preact/signals";
 import type {
   ChangedFileAnswer,
   ChangesUnavailable,
+  PhaseAgents,
+  PhaseChanges,
   TaskChanges,
   TaskTimeline,
   TimelineLine,
@@ -15,20 +17,23 @@ import type { TimelinePage } from "../rules/task-timeline.ts";
 export type Told<Answer> =
   { state: "awaited" | "failed" | "none" } | { state: "told"; answer: Answer };
 
-/* The files that a task has changed, which are asked for only when the user unfolds them. */
+/* The files that a task or a phase has changed, which are asked for only when the user unfolds
+   them. */
 export type StepChanges = {
   isUnfolded: boolean;
   /** `failed`: no answer came. `none`: the server has none for the step. */
   request: "notAsked" | "asked" | "answered" | "failed" | "none";
   /** The newest list that came. It stays while a later reading brings none that may yet come. */
-  list: TaskChanges | null;
+  list: TaskChanges | PhaseChanges | null;
   /** Why the last answer had no list. */
   unavailable: ChangesUnavailable | null;
   /** The lines of the timeline that were known when `list` was asked for; null if none were. */
   knownLines: TimelineLine[] | null;
-  /** The paths of the files whose diffs are unfolded. */
+  /** Whether a phase's files are shown under the commit of each task. */
+  isByTask: boolean;
+  /** The files whose diffs are unfolded, by `fileKey()`. */
   unfoldedFiles: ReadonlySet<string>;
-  /** By path, the files that were asked for by themselves. */
+  /** By `fileKey()`, the files that were asked for by themselves. */
   files: ReadonlyMap<string, Told<ChangedFileAnswer>>;
 };
 
@@ -38,16 +43,20 @@ export const NO_CHANGES: StepChanges = {
   list: null,
   unavailable: null,
   knownLines: null,
+  isByTask: false,
   unfoldedFiles: new Set(),
   files: new Map(),
 };
 
 export type StepWork = {
+  /** `none` for a phase, which has no timeline. */
   timeline: Told<TaskTimeline>;
   /** The lines before those of `timeline` that the user asked for, the nearest page first. */
   earlierPages: TimelinePage[];
   /** What became of the user's last wish for a further page. */
   earlierWish: "none" | "asked" | "failed";
+  /** The agents that worked for a phase, once they were told; null for a task. */
+  agents: PhaseAgents | null;
   changes: StepChanges;
 };
 

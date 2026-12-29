@@ -1,12 +1,19 @@
-/* Asks which files the task whose sheet is open has changed. Each ask has the server read the
-   repository, so nothing is asked before the user wants it, and nothing by itself again. */
+/* Asks which files the task or phase whose sheet is open has changed. Each ask has the server read
+   the repository, so nothing is asked before the user wants it, and nothing by itself again. */
 
-import type { ChangedFileAnswer, TaskChanges } from "./payloads.ts";
+import type {
+  ChangedFileAnswer,
+  PhaseChanges,
+  TaskChanges,
+} from "./payloads.ts";
 import {
+  fileKey,
   isChangedFileAnswer,
   isOnRequest,
   isPassing,
+  isPhaseChangesAnswer,
   isTaskChangesAnswer,
+  listedFiles,
   whyNoDiff,
 } from "./rules/task-changes.ts";
 import { getForReply } from "./server.ts";
@@ -16,16 +23,19 @@ import type { StepChanges, Told } from "./stores/step-work.ts";
 
 type Opened = {
   path: string;
+  /** Whether a reply is one that this step's changes can be read from. */
+  isAnswer: typeof isTaskChangesAnswer | typeof isPhaseChangesAnswer;
   /** What is on its way, by address. */
   requests: Map<string, AbortController>;
 };
 
 let opened: Opened | null = null;
 
-/* To be called with the task's address when its sheet opens, before anything else here. */
-export function openChanges(path: string): void {
+/* To be called with the step's address when its sheet opens, before anything else here. */
+export function openChanges(path: string, step: "task" | "phase"): void {
   closeChanges();
-  opened = { path, requests: new Map() };
+  const isAnswer = step === "task" ? isTaskChangesAnswer : isPhaseChangesAnswer;
+  opened = { path, isAnswer, requests: new Map() };
 }
 
 export function closeChanges(): void {
@@ -56,12 +66,13 @@ function askIfWanted(): void {
 export function readChanges(): void {
   const changes = held();
   if (!opened || !changes || changes.request === "asked" || !mayAsk()) return;
+  const { isAnswer } = opened;
   const knownLines = linesNow();
   change({ request: "asked" });
   void ask(opened, opened.path + "/changes", (reply) => {
     if (reply?.status === 404) {
       change({ request: "none" });
-    } else if (!reply?.ok || !isTaskChangesAnswer(reply.body)) {
+    } else if (!reply?.ok || !isAnswer(reply.body)) {
       change({ request: "failed" });
     } else if ("changes" in reply.body) {
       takeList(reply.body.changes, knownLines);
@@ -70,6 +81,7 @@ export function readChanges(): void {
       change({
         ...(!isPassing(unavailable) && StepWorkStore.NO_CHANGES),
         isUnfolded: held()?.isUnfolded ?? false,
+        isByTask: held()?.isByTask ?? false,
         request: "answered",
         unavailable,
       });
@@ -80,53 +92,70 @@ export function readChanges(): void {
 /* The unfolded files stay so. Those whose diffs came by themselves show what they had until the
    answers to the same questions are there. */
 function takeList(
-  list: TaskChanges,
+  list: TaskChanges | PhaseChanges,
   knownLines: StepChanges["knownLines"],
 ): void {
   const changes = held();
   if (!opened || !changes) return;
   dropRequests(opened);
-  const unfolded = list.files.filter(
-    (file) => changes.unfoldedFiles.has(file.path) && whyNoDiff(file) === null,
+  /* By key, since two commits of one task may list the same file. */
+  const unfolded = new Map(
+    listedFiles(list)
+      .filter(
+        ({ key, file }) =>
+          changes.unfoldedFiles.has(key) && whyNoDiff(file) === null,
+      )
+      .map((listed) => [listed.key, listed]),
   );
-  const asked = unfolded.filter(isOnRequest).map(({ path }) => path);
+  const asked = [...unfolded.values()].filter(({ file }) => isOnRequest(file));
   change({
     request: "answered",
     list,
     unavailable: null,
     knownLines,
-    unfoldedFiles: new Set(unfolded.map(({ path }) => path)),
+    unfoldedFiles: new Set(unfolded.keys()),
     files: new Map(
       [...changes.files].filter(
-        ([path, file]) => file.state === "told" && asked.includes(path),
+        ([key, file]) =>
+          file.state === "told" && asked.some((listed) => listed.key === key),
       ),
     ),
   });
-  asked.forEach(readFile);
+  asked.forEach(({ file, task }) => readFile(file.path, task));
+}
+
+export function showByTask(isByTask: boolean): void {
+  change({ isByTask });
 }
 
 /* Folds the diff of a file, or unfolds it. */
-export function pressFile(path: string): void {
+export function pressFile(path: string, task: string | null = null): void {
   const changes = held();
-  const file = changes?.list?.files.find((listed) => listed.path === path);
+  const key = fileKey(task, path);
+  const file =
+    changes?.list &&
+    listedFiles(changes.list).find((listed) => listed.key === key)?.file;
   if (!changes || !file || whyNoDiff(file) !== null) return;
   const unfoldedFiles = new Set(changes.unfoldedFiles);
-  const isUnfolded = !unfoldedFiles.delete(path);
-  if (isUnfolded) unfoldedFiles.add(path);
+  const isUnfolded = !unfoldedFiles.delete(key);
+  if (isUnfolded) unfoldedFiles.add(key);
   change({ unfoldedFiles });
-  const answer = changes.files.get(path);
+  const answer = changes.files.get(key);
   const isMissing = !answer || answer.state === "failed";
-  if (isUnfolded && isOnRequest(file) && isMissing) readFile(path);
+  if (isUnfolded && isOnRequest(file) && isMissing) readFile(path, task);
 }
 
-export function readFile(path: string): void {
+export function readFile(path: string, task: string | null = null): void {
   if (!opened || !mayAsk()) return;
-  if (held()?.files.get(path)?.state !== "told")
-    takeFile(path, { state: "awaited" });
-  const url = opened.path + "/changes/file?path=" + encodeURIComponent(path);
+  const key = fileKey(task, path);
+  if (held()?.files.get(key)?.state !== "told")
+    takeFile(key, { state: "awaited" });
+  const ofTask = task === null ? "" : "&task=" + encodeURIComponent(task);
+  const url =
+    opened.path + "/changes/file?path=" + encodeURIComponent(path) + ofTask;
   void ask(opened, url, (reply) => {
     takeFile(
-      path,
+      key,
       reply?.ok && isChangedFileAnswer(reply.body)
         ? { state: "told", answer: reply.body }
         : { state: "failed" },
@@ -134,9 +163,9 @@ export function readFile(path: string): void {
   });
 }
 
-function takeFile(path: string, answer: Told<ChangedFileAnswer>): void {
+function takeFile(key: string, answer: Told<ChangedFileAnswer>): void {
   const changes = held();
-  if (changes) change({ files: new Map(changes.files).set(path, answer) });
+  if (changes) change({ files: new Map(changes.files).set(key, answer) });
 }
 
 /* Hands over the reply, or null if none came; nothing once the request is dropped. The same is

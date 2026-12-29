@@ -8,6 +8,8 @@ import type {
   ChangesUnavailable,
   FileDiff,
   FileList,
+  PhaseChanges,
+  PhaseChangesAnswer,
   TaskChanges,
   TaskChangesAnswer,
   TaskTimeline,
@@ -34,6 +36,23 @@ export function isTaskChangesAnswer(
   } | null;
   if (!sent?.changes) return isUnavailable(sent?.unavailable);
   return typeof sent.changes.from === "string" && isFileList(sent.changes);
+}
+
+export function isPhaseChangesAnswer(
+  reply: unknown,
+): reply is PhaseChangesAnswer {
+  const sent = reply as {
+    changes?: Partial<PhaseChanges>;
+    unavailable?: unknown;
+  } | null;
+  if (!sent?.changes) return isUnavailable(sent?.unavailable);
+  const { endsAt, tasks } = sent.changes;
+  return (
+    typeof endsAt === "string" &&
+    isFileList(sent.changes) &&
+    Array.isArray(tasks) &&
+    tasks.every((one) => typeof one?.subject === "string" && isFileList(one))
+  );
 }
 
 export function isChangedFileAnswer(
@@ -96,7 +115,7 @@ export function changedHead(
   };
 }
 
-function signed(added: number, removed: number): LineCounts {
+export function signed(added: number, removed: number): LineCounts {
   return { added: "+" + added, removed: "−" + removed };
 }
 
@@ -131,6 +150,32 @@ function lineKey({ at, kind, text, agent, count, marks }: TimelineLine) {
 }
 
 /* ---------- a file ---------- */
+
+/* A file of a list: of the whole list without a `task`, else of that task's part of a phase. */
+export type ListedFile = {
+  key: string;
+  task: string | null;
+  file: ChangedFile;
+};
+
+/* One value for the file at `path` of `task`: no path holds a NUL. */
+export function fileKey(task: string | null, path: string): string {
+  return task === null ? path : task + "\0" + path;
+}
+
+/* The files whose diffs can be asked for. Those of a commit of a phase that belongs to no known
+   task cannot, since there is nothing to name it by. */
+export function listedFiles(list: TaskChanges | PhaseChanges): ListedFile[] {
+  const listed = (task: string | null, files: ChangedFile[]) =>
+    files.map((file) => ({ key: fileKey(task, file.path), task, file }));
+  const commits = "tasks" in list ? list.tasks : [];
+  return [
+    ...listed(null, list.files),
+    ...commits.flatMap(({ task, files }) =>
+      task === undefined ? [] : listed(task, files),
+    ),
+  ];
+}
 
 const KINDS = new Map<string, string>([
   ["added", "added"],

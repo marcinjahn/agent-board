@@ -6,6 +6,7 @@ import type { ButtonHTMLAttributes, ComponentChildren, Ref } from "preact";
 
 import type { RowMark } from "../rules/row-marks.ts";
 import { Icon, Mark } from "./marks.tsx";
+import { Switch } from "./switch.tsx";
 
 /* Opens and closes a group by its label. */
 export type Fold = {
@@ -299,8 +300,7 @@ export function PlainRow({
   );
 }
 
-/* A row that is one switch. While `busy` a press changes nothing; the switch is not `disabled`,
-   which would take the focus from it. */
+/* A row that is one switch. */
 export function SwitchRow({
   label,
   on,
@@ -312,25 +312,11 @@ export function SwitchRow({
   busy: boolean;
   onSwitch: (on: boolean) => void;
 }) {
-  /* A browser that knows the `switch` attribute draws the switch; elsewhere the styles do. */
-  const drawn = !("switch" in HTMLInputElement.prototype);
-  /* Spread, because the attribute is not among those the types know. */
-  const asSwitch = { switch: true };
   return (
     <li class="grouped-item">
       <label class="grouped-row plain">
         <RowText name={label} />
-        <input
-          type="checkbox"
-          class={drawn ? "switch drawn" : "switch"}
-          {...asSwitch}
-          checked={on}
-          aria-disabled={busy}
-          onClick={(event) => {
-            if (busy) event.preventDefault();
-          }}
-          onChange={(event) => onSwitch(event.currentTarget.checked)}
-        />
+        <Switch on={on} busy={busy} onSwitch={onSwitch} />
       </label>
     </li>
   );

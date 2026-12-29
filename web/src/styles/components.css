@@ -2175,6 +2175,11 @@
     font-size: var(--text-note);
   }
 
+  /* A phase has the list before it is known whether there is a fact for it. */
+  .step-facts:empty {
+    display: none;
+  }
+
   .step-fact {
     display: grid;
     grid-template-columns: minmax(0, 1fr) minmax(0, 2fr);
@@ -2388,6 +2393,32 @@
     margin: 0;
     padding: 0;
     list-style: none;
+  }
+
+  .changes-switch {
+    display: flex;
+    align-self: flex-start;
+    align-items: center;
+    gap: var(--space-2);
+  }
+
+  .changes-commit {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-1);
+  }
+
+  .changes-commit > :is(h4, p) {
+    margin: 0;
+  }
+
+  .changes-commit > h4 {
+    font-size: inherit;
+    overflow-wrap: anywhere;
+  }
+
+  .changes-commit > p {
+    color: var(--ink-2);
   }
 
   .changed-row {
@@ -3336,6 +3367,9 @@
     .step-unfold {
       min-width: 44px;
       padding-block: calc((44px - 1lh) / 2);
+    }
+    .changes-switch {
+      min-height: 44px;
     }
     .idc {
       min-width: 44px;

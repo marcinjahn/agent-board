@@ -36,6 +36,7 @@ test("the sheet of a task asks as it opens, and holds the answer", async () => {
     timeline: { state: "told", answer: timeline },
     earlierPages: [],
     earlierWish: "none",
+    agents: null,
     changes: NO_CHANGES,
   });
 });
@@ -144,11 +145,12 @@ test("another task's sheet starts empty, and takes no answer of the one before",
   });
 });
 
-test("the sheet of a phase asks nothing", async () => {
-  const { asked, work, follow } = await loaded();
+test("the sheet of a phase asks only for its agents as it opens", async () => {
+  const { asked, work, follow, last } = await loaded();
   follow(opened(true, null));
-  assert.strictEqual(asked.length, 0);
-  assert.strictEqual(work.value, null);
+  assert.strictEqual(asked.length, 1);
+  assert.ok(last().url.endsWith("/initiative/phases/1%2Fx/agents"), last().url);
+  assert.deepStrictEqual(work.value?.timeline, { state: "none" });
 });
 
 test("an answer with the stamp that is held changes nothing", async () => {

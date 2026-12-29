@@ -22,6 +22,8 @@ import { Icon } from "./marks.tsx";
 
 type ChangedFileProps = {
   file: File;
+  /** Whether the row offers no diff, whatever the file says of one. */
+  isFixed?: boolean;
   isUnfolded: boolean;
   /** What came for the file by itself, if its diff is on request. */
   answer: Told<ChangedFileAnswer> | undefined;
@@ -38,11 +40,18 @@ export class ChangedFile extends DrawnOnChange<ChangedFileProps> {
     this.props.onReadAgain(this.props.file.path);
   };
 
-  override render({ file, isUnfolded, answer, onPress }: ChangedFileProps) {
+  override render({
+    file,
+    isFixed,
+    isUnfolded,
+    answer,
+    onPress,
+  }: ChangedFileProps) {
     const why = whyNoDiff(file);
+    const canUnfold = why === null && !isFixed;
     return (
       <li class="changed-file">
-        {why === null ? (
+        {canUnfold ? (
           <button
             ref={this.button}
             type="button"
@@ -60,7 +69,7 @@ export class ChangedFile extends DrawnOnChange<ChangedFileProps> {
         )}
         {file.oldPath && <p class="changed-note">from {file.oldPath}</p>}
         {why !== null && <p class="changed-note">{why}</p>}
-        {why === null &&
+        {canUnfold &&
           isUnfolded &&
           (isOnRequest(file) ? (
             <AskedDiff answer={answer} onReadAgain={this.readAgain} />

@@ -1,6 +1,9 @@
-/* Asks what was done for the task whose sheet is open, for as long as it is open. */
+/* Asks what was done for the task or phase whose sheet is open, for as long as it is open: the
+   timeline of a task, the agents of a phase. */
 
+import type { PhaseAgents } from "./payloads.ts";
 import type { ListsSnapshot } from "./overview-lists.ts";
+import { isPhaseAgents } from "./rules/phase-work.ts";
 import { isTimeline } from "./rules/task-activity.ts";
 import { withEarlier } from "./rules/task-timeline.ts";
 import type { TimelinePage } from "./rules/task-timeline.ts";
@@ -14,6 +17,7 @@ const EVERY_MS = 10000;
 
 type Followed = {
   path: string;
+  step: "task" | "phase";
   inProgress: boolean;
   isDue: boolean;
   /** Its request that is on its way. */
@@ -36,7 +40,7 @@ export function followSight(): void {
    with null when none is open any more. */
 export function followOpenedStep(lists: ListsSnapshot | null): void {
   const step = lists?.opened?.kind === "step" ? lists.opened.step : null;
-  if (!lists || !step || step.address.task === null) {
+  if (!lists || !step) {
     leave();
     return;
   }
@@ -45,24 +49,26 @@ export function followOpenedStep(lists: ListsSnapshot | null): void {
     sessionPath(lists.sid) +
     "/initiative/phases/" +
     encodeURIComponent(phase) +
-    "/tasks/" +
-    encodeURIComponent(task);
+    (task === null ? "" : "/tasks/" + encodeURIComponent(task));
   if (followed?.path !== path) {
     leave();
+    const kind = task === null ? "phase" : "task";
     followed = {
       path,
+      step: kind,
       inProgress: step.inProgress,
       isDue: true,
       request: null,
       hasFailed: false,
     };
     StepWorkStore.work.value = {
-      timeline: { state: "awaited" },
+      timeline: { state: kind === "task" ? "awaited" : "none" },
       earlierPages: [],
       earlierWish: "none",
+      agents: null,
       changes: StepWorkStore.NO_CHANGES,
     };
-    openChanges(path);
+    openChanges(path, kind);
   } else if (followed.inProgress !== step.inProgress) {
     followed.inProgress = step.inProgress;
     followed.isDue = true;
@@ -105,15 +111,46 @@ async function askNewest(asked: Followed): Promise<void> {
   asked.isDue = false;
   clearTimeout(asked.round);
   asked.round = setTimeout(nextRound, EVERY_MS);
-  const timeline = await timelineAt(asked.path, null, signal);
-  if (signal.aborted) return;
-  const pages = timeline && (await pagesUnder(timeline, asked.path, signal));
+  const newest = asked.step === "task" ? newestTimeline : newestAgents;
+  const hasCome = await newest(asked.path, signal);
   if (signal.aborted) return;
   asked.request = null;
-  asked.hasFailed = !pages;
+  asked.hasFailed = !hasCome;
+  askIfDue();
+}
+
+/* Takes what was done for a task and says whether it came. */
+async function newestTimeline(
+  path: string,
+  signal: AbortSignal,
+): Promise<boolean> {
+  const timeline = await timelineAt(path, null, signal);
+  if (signal.aborted) return false;
+  const pages = timeline && (await pagesUnder(timeline, path, signal));
+  if (signal.aborted) return false;
   if (timeline && pages) take(timeline, pages);
   else take({ state: "failed" }, []);
-  askIfDue();
+  return !!pages;
+}
+
+/* Takes the agents of a phase and says whether an answer came. A failure takes nothing away, and
+   neither does a server that replies 404, which has nothing to tell of them. */
+async function newestAgents(
+  path: string,
+  signal: AbortSignal,
+): Promise<boolean> {
+  const reply = await getForReply(path + "/agents", signal).catch(() => null);
+  if (signal.aborted) return false;
+  if (reply?.status === 404) return true;
+  if (!reply?.ok || !isPhaseAgents(reply.body)) return false;
+  takeAgents(reply.body);
+  return true;
+}
+
+function takeAgents(agents: PhaseAgents): void {
+  const work = StepWorkStore.work.value;
+  if (work && work.agents?.stamp !== agents.stamp)
+    StepWorkStore.work.value = { ...work, agents };
 }
 
 async function askPageBefore(asked: Followed): Promise<void> {
