@@ -12,6 +12,7 @@ use board_session_host::protocol::{self, Message, Role, SessionInfo, SessionKind
 use board_session_host::socket_dir::{SessionName, SocketDirectory};
 use tokio::task::JoinError;
 
+use crate::resumed_starts::KnownProgram;
 use crate::typed_delivery::DeliveryTimings;
 
 /// How long one session host has to send its session information, for a caller of
@@ -60,14 +61,21 @@ pub(crate) async fn session_info(
 /// there and does not say what it runs counts as running.
 pub(crate) async fn has_ended(directory: &SocketDirectory, name: &str, program_pid: u32) -> bool {
     // No session host can have a name that is not valid.
-    let Ok(name) = name.parse::<SessionName>() else {
+    let Ok(name) = name.parse() else {
         return true;
     };
-    match tokio::time::timeout(ASK_TIMEOUT, session_info(directory, &name)).await {
-        Ok(Ok(info)) => info.program_pid != program_pid,
-        Ok(Err(ClientError::NoSuchSession(_))) => true,
-        Ok(Err(_)) => !directory.is_claimed(&name).unwrap_or(true),
-        Err(_) => false,
+    !runs(directory, &KnownProgram::Linked { name, program_pid }).await
+}
+
+/// Whether `program` still runs. A session host that is there and does not say what it runs counts
+/// as running it.
+pub(crate) async fn runs(directory: &SocketDirectory, program: &KnownProgram) -> bool {
+    let name = program.name();
+    match tokio::time::timeout(ASK_TIMEOUT, session_info(directory, name)).await {
+        Ok(Ok(info)) => program.is_told_by(&info),
+        Ok(Err(ClientError::NoSuchSession(_))) => false,
+        Ok(Err(_)) => directory.is_claimed(name).unwrap_or(true),
+        Err(_) => true,
     }
 }
 

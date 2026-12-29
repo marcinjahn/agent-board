@@ -3,6 +3,7 @@
 //! test's process id comes from under it.
 
 use std::sync::Mutex;
+use std::time::Instant;
 
 use board_core::{pause, paused_and_silenced, time};
 use board_session_host::Size;
@@ -208,7 +209,7 @@ impl Bench {
                 link["takesDeliveries"] = json!(true);
                 link["programPid"] = json!(std::process::id());
                 self.write_linked(SID, &link);
-                let name = EARLIER_NAME.parse().expect("a session name");
+                let name = earlier_name();
                 let earlier = self.serve_typing_as(&name, vec![4239, 1], Tells::Nothing);
                 let lifeline = self.live(SID);
                 let question = json!({"tool": "AskUserQuestion", "callId": "c1"});
@@ -218,6 +219,7 @@ impl Bench {
                 let reply = self.desk.board.post(&path, &json!({"force": false})).await;
                 assert_eq!(reply.status, StatusCode::OK, "{}", reply.text());
                 earlier.assert_nothing_typed("held").await;
+                self.end_host_named(&name, earlier.host).await;
                 drop(lifeline);
             }
         }
@@ -570,6 +572,98 @@ async fn a_program_that_dies_between_its_registration_and_its_lifeline_leaves_th
     let _lifeline = bench.live(SID);
     tokio::time::sleep(QUIET).await;
     assert_eq!(*typed.lock().expect("what was typed"), Vec::<String>::new());
+}
+
+/// How long a start that does not get on is watched where no session host can be asked.
+const UNWATCHED: Duration = Duration::from_millis(50);
+
+impl Bench {
+    /// Registers the paused session `SID`, which was started again, and returns once its start was
+    /// looked at many times after `UNWATCHED`, the session being neither live nor let go.
+    async fn register_and_wait_past_unwatched(&self, host: &Typing) {
+        self.register(SID).await;
+        let registered = Instant::now();
+        let pause = self.stored_pause();
+        assert!(pause.is_object(), "{pause}");
+        let answered = &host.host.answered;
+        let asked = answered.load(Ordering::SeqCst);
+        let session = self
+            .session_once("asked for long after", |_| {
+                registered.elapsed() > UNWATCHED * 4
+                    && answered.load(Ordering::SeqCst) > asked + 20
+            })
+            .await;
+        assert_eq!(session["live"], false, "{session}");
+        assert_eq!(session["resuming"]["name"], self.desk.name().as_str());
+        assert_eq!(self.stored_pause(), pause);
+        assert_eq!(host.typed(), Vec::<String>::new());
+    }
+
+    fn stored_pause(&self) -> Value {
+        self.desk.board.read_board(SID)["session"]["pause"].clone()
+    }
+}
+
+#[tokio::test]
+async fn a_registered_start_is_held_for_as_long_as_its_program_runs() {
+    let bench = Bench::sweeping(UNWATCHED);
+    bench.pause_and_end(Paused::Typed).await;
+    let host = bench.serve_typing();
+    bench.start_again().await;
+
+    bench.register_and_wait_past_unwatched(&host).await;
+
+    let second = bench.resume(SID, &json!({})).await;
+    assert_refused(
+        &second,
+        "resuming",
+        "this session is being resumed already",
+    );
+    assert_eq!(bench.starts().len(), 1);
+
+    bench.end_host(host.host).await;
+
+    bench
+        .session_once("paused again", |session| {
+            session.get("resuming").is_none() && session["pause"]["state"] == "paused"
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn a_registered_start_that_is_live_only_after_long_is_told_once_to_carry_on() {
+    let bench = Bench::sweeping(UNWATCHED);
+    bench.pause_and_end(Paused::Typed).await;
+    let host = bench.serve_typing();
+    bench.start_again().await;
+    bench.register_and_wait_past_unwatched(&host).await;
+
+    let _lifeline = bench.live(SID);
+
+    host.mark_of_the_only_resume_message("live after long")
+        .await;
+    assert_eq!(bench.shown(SID).await.get("resuming"), None);
+}
+
+/// As after `/clear`, where the program goes on without its first id ever being live.
+#[tokio::test]
+async fn the_board_a_registered_start_went_on_from_under_another_id_is_not_resuming() {
+    let bench = Bench::sweeping(LONG);
+    let host = bench.serve_typing();
+    bench.start_again().await;
+    bench.register(SID).await;
+    assert!(bench.session().await["resuming"].is_object());
+
+    bench.register(OTHER).await;
+
+    let left = bench
+        .session_once("let go", |session| session.get("resuming").is_none())
+        .await;
+    assert_eq!(left["live"], false, "{left}");
+    assert_eq!(left.get("resumeFailed"), None, "{left}");
+    assert!(!host.host.serving.is_finished(), "its program runs on");
+    let other = bench.desk.board.read_board(OTHER);
+    assert_eq!(other["link"]["name"], bench.desk.name().as_str());
 }
 
 #[tokio::test]

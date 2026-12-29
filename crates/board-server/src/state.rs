@@ -43,6 +43,7 @@ use crate::name_check::schedule::NameCheck;
 use crate::paired_devices::{Clock, PairedDevices};
 use crate::plan_answers::PlanAnswers;
 use crate::plan_facts::PlanFacts;
+use crate::program_checks::ProgramChecks;
 use crate::prompt_turns::PromptTurns;
 use crate::push::engine::{PushEngine, PushParts, PushUnavailable};
 use crate::push::kept::KeptSubscriptions;
@@ -108,6 +109,8 @@ pub(crate) struct AppState {
     /// Shared, as each start under way holds it to end its own state.
     resumed_starts: Arc<ResumedStarts>,
     directory_checks: DirectoryChecks,
+    /// Shared, as each refresh holds it to keep its answer.
+    program_checks: Arc<ProgramChecks>,
     moves: Moves,
     activities: Activities,
     task_activities: TaskActivities,
@@ -144,6 +147,7 @@ impl AppState {
             endings: Endings::default(),
             resumed_starts: Arc::default(),
             directory_checks: DirectoryChecks::default(),
+            program_checks: Arc::default(),
             moves: Moves::default(),
             activities: Activities::default(),
             listen_states: ListenStates::new(config.listen.extra()),
@@ -245,6 +249,10 @@ impl AppState {
 
     pub(crate) const fn directory_checks(&self) -> &DirectoryChecks {
         &self.directory_checks
+    }
+
+    pub(crate) const fn program_checks(&self) -> &Arc<ProgramChecks> {
+        &self.program_checks
     }
 
     /// The number of a new page connection, which no other since the server started has.

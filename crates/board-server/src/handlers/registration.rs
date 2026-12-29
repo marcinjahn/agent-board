@@ -674,7 +674,7 @@ fn going_on(locked: &mut Locked<'_>, sid: &Id, host: &Host) -> Result<GoingOn, E
 }
 
 /// Whether two links are to the same run of a session host.
-fn is_same_program(one: &Link, other: &Link) -> bool {
+pub(super) fn is_same_program(one: &Link, other: &Link) -> bool {
     one.name == other.name && one.program_pid == other.program_pid
 }
 

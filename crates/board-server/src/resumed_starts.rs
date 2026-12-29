@@ -10,9 +10,10 @@ use std::collections::HashMap;
 use std::path::Path;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
+use board_core::board::Link;
 use board_core::config::StartSettings;
 use board_core::paused_and_silenced::{RESUME_FAILED, RESUMING, ResumedStart};
-use board_session_host::protocol::SessionLocation;
+use board_session_host::protocol::{SessionInfo, SessionLocation};
 use board_session_host::socket_dir::SessionName;
 use serde_json::{Value, json};
 
@@ -89,7 +90,7 @@ pub(crate) fn can_be_a_conversation(sid: &str) -> bool {
 
 /// What a resumed start is known by. Its launcher is given it and its session host tells it, so
 /// that a session started by hand is never taken for the one of the start.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub(crate) struct ResumedStartId(String);
 
 impl ResumedStartId {
@@ -108,6 +109,46 @@ impl ResumedStartId {
     /// names are used again, and a session started by hand may have the name of the launcher.
     pub fn is_told_by(&self, told: Option<&str>) -> bool {
         told == Some(self.as_str())
+    }
+}
+
+/// A program the board knows of a session that is not live, which may run without a lifeline.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub(crate) enum KnownProgram {
+    /// The one of the session's link.
+    Linked { name: SessionName, program_pid: u32 },
+    /// The one of a resumed start that failed, whose launcher may run all the same.
+    Launched {
+        name: SessionName,
+        resumed_start: ResumedStartId,
+    },
+}
+
+impl KnownProgram {
+    /// `None` for a link with a name that no session host can have.
+    fn of_link(link: &Link) -> Option<Self> {
+        Some(Self::Linked {
+            name: link.name.parse().ok()?,
+            program_pid: link.program_pid,
+        })
+    }
+
+    /// The name of its session host.
+    pub const fn name(&self) -> &SessionName {
+        match self {
+            Self::Linked { name, .. } | Self::Launched { name, .. } => name,
+        }
+    }
+
+    /// Whether the session host that tells `info` runs this program, and not another one under
+    /// the same name.
+    pub fn is_told_by(&self, info: &SessionInfo) -> bool {
+        match self {
+            Self::Linked { program_pid, .. } => info.program_pid == *program_pid,
+            Self::Launched { resumed_start, .. } => {
+                resumed_start.is_told_by(info.resumed_start.as_deref())
+            }
+        }
     }
 }
 
@@ -271,6 +312,24 @@ impl ResumedStarts {
         )
     }
 
+    /// The programs the board knows of a session with the link `link` that is not live and has no
+    /// resumed start under way: any of them that still runs may have its conversation open.
+    pub fn known_programs(&self, sid: &str, link: Option<&Link>) -> Vec<KnownProgram> {
+        let launched = match self.entries().by_sid.get(sid) {
+            Some(Entry::Failed { launcher, .. }) => {
+                launcher.name.clone().map(|name| KnownProgram::Launched {
+                    name,
+                    resumed_start: launcher.resumed_start.clone(),
+                })
+            }
+            _ => None,
+        };
+        link.and_then(KnownProgram::of_link)
+            .into_iter()
+            .chain(launched)
+            .collect()
+    }
+
     /// Forgets the resumed start of the session, however it stands.
     pub fn forget(&self, sid: &str) {
         self.entries().by_sid.remove(sid);
@@ -337,7 +396,7 @@ impl Entries {
 }
 
 /// A resumed start whose session has registered and is not live yet. It is forgotten when this is
-/// dropped: by then the session is live, or its program has ended.
+/// dropped: by then the session is live, or its program has ended or went on as another session.
 #[derive(Debug)]
 pub(crate) struct RegisteredStart {
     starts: Arc<ResumedStarts>,

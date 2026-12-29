@@ -16,6 +16,7 @@ use board_core::config::Config;
 use board_desktop::terminal::shell_quote;
 use board_server::{RegistrationWaits, StartTimings};
 use board_session_host::error_file::{self, ErrorReport};
+use board_session_host::socket_dir::SessionName;
 use serde_json::{Value, json};
 use tokio::task::JoinHandle;
 
@@ -24,6 +25,7 @@ use crate::common::{Reply, capture_logs, logged};
 use crate::start_session::{Desk, LAUNCHER, serve_listings, timings};
 
 mod registering;
+mod running;
 
 pub(crate) const SID: &str = "3f0c6a52-7d1e-4b88-9a41-c2d95e6b7f10";
 /// The name of the session host the session ran in.
@@ -45,12 +47,16 @@ struct Listed {
 /// Which id of a resumed start a stand-in session host tells.
 #[derive(Debug, Clone, Copy)]
 enum Tells {
-    /// The one its launcher was given by the latest start.
+    /// The one its launcher was given by the latest start since it is served.
     ItsOwn,
     /// One that no start has.
     Another,
     /// None, as that of a session started by hand or of an older program.
     Nothing,
+}
+
+fn earlier_name() -> SessionName {
+    EARLIER_NAME.parse().expect("a session name")
 }
 
 fn terminal_commands(started: &Path) -> Vec<String> {
@@ -187,8 +193,11 @@ impl Bench {
 
     fn told(&self, tells: Tells) -> impl Fn() -> Option<String> + Send + Clone + 'static {
         let started = self.started.clone();
+        let of_others = self.starts().len();
         move || match tells {
-            Tells::ItsOwn => resumed_start_in(terminal_commands(&started).last()?),
+            Tells::ItsOwn => {
+                resumed_start_in(terminal_commands(&started).get(of_others..)?.last()?)
+            }
             Tells::Another => Some("0ddba11".to_owned()),
             Tells::Nothing => None,
         }
@@ -199,9 +208,13 @@ impl Bench {
     }
 
     async fn end_host(&self, host: Listed) {
+        self.end_host_named(&self.desk.name(), host).await;
+    }
+
+    async fn end_host_named(&self, name: &SessionName, host: Listed) {
         host.serving.abort();
         let _ = host.serving.await;
-        fs::remove_file(self.desk.sockets().socket_path(&self.desk.name()))
+        fs::remove_file(self.desk.sockets().socket_path(name))
             .expect("the control socket goes away");
     }
 
@@ -474,6 +487,7 @@ async fn a_paired_device_may_start_a_session_again_and_a_sessions_key_may_not() 
     assert_eq!(bench.starts().len(), 0);
     assert_eq!(bench.desk.board.events().len(), events_before);
 
+    own.end(&bench.desk.sockets(), &earlier_name()).await;
     let host = bench.serve_identified_host();
     let allowed = bench.resume_with(&token).await;
     host.serving.abort();

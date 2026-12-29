@@ -2,6 +2,7 @@
 
 #![allow(clippy::expect_used, reason = "a helper that fails fails its test")]
 
+use std::fs;
 use std::time::Duration;
 
 use axum::body::Body;
@@ -142,6 +143,13 @@ impl Host {
             serving,
             _claim: claim,
         }
+    }
+
+    /// Ends it as a session host ends, which leaves neither its socket nor its claim.
+    pub(crate) async fn end(mut self, directory: &SocketDirectory, name: &SessionName) {
+        self.serving.abort();
+        let _ = (&mut self.serving).await;
+        fs::remove_file(directory.socket_path(name)).expect("the control socket goes away");
     }
 }
 

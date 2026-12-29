@@ -24,6 +24,7 @@ mod paired_devices;
 mod pipeline;
 mod plan_answers;
 mod plan_facts;
+mod program_checks;
 mod prompt_turns;
 mod pull_request_refresh;
 mod push;

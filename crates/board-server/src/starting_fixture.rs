@@ -19,6 +19,7 @@ use tokio_util::sync::CancellationToken;
 
 use crate::handlers::new_board;
 use crate::name_check::NameCheckSettings;
+use crate::start::StartTimings;
 use crate::starting::{HostIdentity, RememberedStart};
 use crate::state::AppState;
 
@@ -64,9 +65,14 @@ pub(crate) fn app_name() -> SessionName {
 
 impl Fixture {
     pub fn new() -> Self {
+        Self::configured(StartTimings::default(), |_| {})
+    }
+
+    /// A state that waits as `timings` say, with the configuration changed by `adjust`.
+    pub fn configured(timings: StartTimings, adjust: impl FnOnce(&mut Config)) -> Self {
         let state = tempfile::tempdir().unwrap();
         let sockets = tempfile::tempdir().unwrap();
-        let config = Config {
+        let mut config = Config {
             state_dir: state.path().to_owned(),
             port: 7433,
             projects_dir: state.path().join("projects"),
@@ -80,11 +86,13 @@ impl Fixture {
             task_activity: TaskActivitySetting::default(),
             changes_deny: board_core::task_changes::DenyList::default(),
         };
-        let app = Arc::new(AppState::new(
+        adjust(&mut config);
+        let app = AppState::new(
             config,
             CancellationToken::new(),
             NameCheckSettings::default(),
-        ));
+        );
+        let app = Arc::new(app.starting_with(None, timings));
         Self {
             _state: state,
             sockets,

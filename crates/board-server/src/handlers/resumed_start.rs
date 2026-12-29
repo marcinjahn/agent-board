@@ -9,17 +9,19 @@ use std::time::Instant;
 
 use board_core::board::{Board, Fields, Link};
 use board_core::config::StartSettings;
+use board_core::store::LoadError;
 use board_core::transcript;
 use board_session_host::error_file;
 use board_session_host::protocol::SessionLocation;
-use board_session_host::socket_dir::SocketDirectory;
+use board_session_host::socket_dir::{SessionName, SocketDirectory};
 use serde_json::{Map, Value, json};
 
 use crate::error::{Error, chain};
+use crate::handlers::registration::is_same_program;
 use crate::handlers::{pause, start};
 use crate::resumed_starts::{
-    Attempt, NotResumable, RegisteredStart, ResumedStartId, can_be_a_conversation,
-    offered_locations,
+    Attempt, KnownProgram, NotResumable, RegisteredStart, ResumedStartId, ResumedStarts,
+    can_be_a_conversation, offered_locations,
 };
 use crate::routes::Id;
 use crate::session_hosts;
@@ -158,8 +160,9 @@ struct Entered {
 
 /// Checks that the session can be started again and enters `resumed_start` as under way.
 ///
-/// The files are looked at without the board-write lock, so what the board says is checked again
-/// under it; a session that ran somewhere else in the meantime is looked at anew.
+/// The session hosts are asked and the files looked at without the board-write lock, so what the
+/// board says is checked again under it; a session that ran somewhere else in the meantime is
+/// looked at anew.
 async fn enter(
     app: &Arc<AppState>,
     sid: &Id,
@@ -168,9 +171,13 @@ async fn enter(
 ) -> Result<Entered, Error> {
     loop {
         let checked = sid.clone();
-        let record = app
-            .with_lock(move |locked| record_of_ended(locked, &checked))
+        let known = app
+            .with_lock(move |locked| known_of_ended(locked, &checked))
             .await?;
+        if runs_any(app, &known.programs).await {
+            return Err(NotResumable::Running.into());
+        }
+        let record = known.record.clone().ok_or(NotResumable::NoRecord)?;
         let location = request.location(record.location)?;
         let offered = offered_locations(
             record.location,
@@ -183,11 +190,10 @@ async fn enter(
         let (looking, checked, directory) = (Arc::clone(app), sid.clone(), record.link.cwd.clone());
         tokio::task::spawn_blocking(move || look_at_files(&looking, checked.as_str(), &directory))
             .await??;
-        let (checked, expected, resumed_start) =
-            (sid.clone(), record.clone(), resumed_start.clone());
+        let (checked, resumed_start) = (sid.clone(), resumed_start.clone());
         let attempt = app
             .with_lock(move |locked| {
-                if record_of_ended(locked, &checked)? != expected {
+                if known_of_ended(locked, &checked)? != known {
                     return Ok(None);
                 }
                 locked
@@ -208,16 +214,47 @@ async fn enter(
     }
 }
 
-/// The record of a session that is not live and is not being started again.
-fn record_of_ended(locked: &mut Locked<'_>, sid: &Id) -> Result<Record, Error> {
+/// What the board knows of a session that is not live and is not being started again.
+#[derive(Debug, PartialEq, Eq)]
+struct KnownOfEnded {
+    record: Option<Record>,
+    /// Those that may run without a lifeline.
+    programs: Vec<KnownProgram>,
+}
+
+impl KnownOfEnded {
+    fn of(board: &Board, sid: &str, resumed_starts: &ResumedStarts) -> Self {
+        Self {
+            record: Record::of(board),
+            programs: resumed_starts.known_programs(sid, board.link().as_ref()),
+        }
+    }
+}
+
+fn known_of_ended(locked: &mut Locked<'_>, sid: &Id) -> Result<KnownOfEnded, Error> {
     let board = locked.load(sid)?;
     if locked.store().is_live(sid.as_str())? {
         return Err(NotResumable::Running.into());
     }
-    if locked.app().resumed_starts().is_under_way(sid.as_str()) {
+    let resumed_starts = locked.app().resumed_starts();
+    if resumed_starts.is_under_way(sid.as_str()) {
         return Err(NotResumable::Resuming.into());
     }
-    Record::of(&board).ok_or_else(|| NotResumable::NoRecord.into())
+    Ok(KnownOfEnded::of(&board, sid.as_str(), resumed_starts))
+}
+
+/// Whether one of `programs` runs right now. It asks their session hosts, so not under the
+/// board-write lock.
+async fn runs_any(app: &AppState, programs: &[KnownProgram]) -> bool {
+    let Some(sockets) = app.config.control_sockets.clone().map(SocketDirectory::new) else {
+        return false;
+    };
+    for program in programs {
+        if session_hosts::runs(&sockets, program).await {
+            return true;
+        }
+    }
+    false
 }
 
 /// Looks on the disk for the directory and the conversation, as what the title reader holds stays
@@ -303,9 +340,10 @@ impl Watch {
     }
 }
 
-/// Holds the start of a session that has registered until the session is live or its program has
-/// ended, in the background. One that is neither for long is let go as well, so that its pause is
-/// settled like that of any other session.
+/// Holds the start of a session that has registered until the session is live, its program has
+/// ended, or its board is gone or linked to another program, in the background. However long the
+/// program runs without a lifeline, the start is held; only where no session host can be asked is
+/// it let go after a while, so that its pause is settled like that of any other session.
 ///
 /// A session that is live is given its resume message: the event of its start may have come before
 /// that, and no other may follow while the program waits for the user.
@@ -315,23 +353,22 @@ pub(super) fn watch_registered(app: &Arc<AppState>, start: RegisteredStart, link
         let waits = app.start_timings.registration;
         let gives_up_at = tokio::time::Instant::now() + waits.unwatched;
         let sockets = app.config.control_sockets.clone().map(SocketDirectory::new);
-        while tokio::time::Instant::now() < gives_up_at {
+        let Some(sid) = Id::parse(start.sid()) else {
+            return;
+        };
+        while sockets.is_some() || tokio::time::Instant::now() < gives_up_at {
             tokio::select! {
                 () = app.shutdown.cancelled() => return,
                 () = tokio::time::sleep(waits.ask_every) => {}
             }
-            let sid = start.sid().to_owned();
+            let (looked_at, expected) = (sid.clone(), link.clone());
             match app
-                .with_lock(move |locked| Ok(locked.store().is_live(&sid)?))
+                .with_lock(move |locked| standing(locked, &looked_at, &expected))
                 .await
             {
-                Ok(true) => {
-                    if let Some(sid) = Id::parse(start.sid()) {
-                        typed_delivery::start(&app, sid);
-                    }
-                    return;
-                }
-                Ok(false) => {}
+                Ok(Standing::Live) => return typed_delivery::start(&app, sid),
+                Ok(Standing::Left) => return,
+                Ok(Standing::Waiting) => {}
                 Err(error) => tracing::warn!(
                     "cannot tell whether session {} is live:\n{}",
                     start.sid(),
@@ -347,6 +384,32 @@ pub(super) fn watch_registered(app: &Arc<AppState>, start: RegisteredStart, link
     });
 }
 
+/// How a session stands that has registered through its resumed start.
+#[derive(Debug, Clone, Copy)]
+enum Standing {
+    Live,
+    /// Its board is gone or linked to another program, as after `/clear`.
+    Left,
+    Waiting,
+}
+
+/// How the session stands that registered with `link`. A board that cannot be read, which is
+/// logged once, does not say that the program left it.
+fn standing(locked: &mut Locked<'_>, sid: &Id, link: &Link) -> Result<Standing, Error> {
+    if locked.store().is_live(sid.as_str())? {
+        return Ok(Standing::Live);
+    }
+    let held = match locked.load(sid) {
+        Ok(board) => board.link(),
+        Err(LoadError::NoBoard { .. }) => None,
+        Err(LoadError::Unreadable(_)) => return Ok(Standing::Waiting),
+    };
+    Ok(match held {
+        Some(held) if is_same_program(&held, link) => Standing::Waiting,
+        _ => Standing::Left,
+    })
+}
+
 /// What a page may offer for one session, as far as its board tells.
 struct Offer {
     sid: String,
@@ -357,7 +420,7 @@ struct Offer {
 }
 
 struct Ended {
-    record: Option<Record>,
+    known: KnownOfEnded,
     is_resuming: bool,
 }
 
@@ -365,16 +428,24 @@ struct Ended {
 ///
 /// The page asks for this often, so the conversations are those the title reader has found, and the
 /// directories are looked at once in a while. Right after the server started the title reader has
-/// read nothing, and every ended session is said to have no conversation until it has.
+/// read nothing, and every ended session is said to have no conversation until it has. The answer
+/// waits for no session host either: it goes by what they last answered.
 pub(crate) async fn session_controls(app: Arc<AppState>) -> Result<Value, Error> {
     let offers = app.with_lock(offers).await?;
     Ok(tokio::task::spawn_blocking(move || {
         let directories: HashSet<String> = offers
             .iter()
-            .filter_map(|offer| offer.ended.as_ref()?.record.as_ref())
+            .filter_map(|offer| offer.ended.as_ref()?.known.record.as_ref())
             .map(|record| record.link.cwd.clone())
             .collect();
         let there = app.directory_checks().there(directories, Instant::now());
+        let programs = offers
+            .iter()
+            .filter_map(|offer| offer.ended.as_ref())
+            .filter(|ended| !ended.is_resuming)
+            .flat_map(|ended| ended.known.programs.iter().cloned())
+            .collect();
+        let running = running_of(&app, programs);
         let sessions: Map<String, Value> = offers
             .into_iter()
             .map(|offer| {
@@ -382,7 +453,12 @@ pub(crate) async fn session_controls(app: Arc<AppState>) -> Result<Value, Error>
                 if let Some(ended) = offer.ended {
                     let has_conversation = can_be_a_conversation(&offer.sid)
                         && app.titles.has_conversation(&offer.sid);
-                    controls.extend(ended.controls(&there, has_conversation, &app.config.start));
+                    controls.extend(ended.controls(
+                        &there,
+                        &running,
+                        has_conversation,
+                        &app.config.start,
+                    ));
                 }
                 (offer.sid, controls.into())
             })
@@ -392,16 +468,37 @@ pub(crate) async fn session_controls(app: Arc<AppState>) -> Result<Value, Error>
     .await?)
 }
 
+/// Those of `programs` that run, by the last answer of their session hosts, which are asked anew
+/// in the background when that is due. It lists the control sockets, so not under the board-write
+/// lock.
+fn running_of(app: &AppState, mut programs: HashSet<KnownProgram>) -> HashSet<KnownProgram> {
+    let Some(sockets) = app.config.control_sockets.clone().map(SocketDirectory::new) else {
+        return HashSet::new();
+    };
+    // Where the sockets cannot be listed, any of the programs may still run.
+    if let Some(names) = session_hosts::with_socket(&sockets) {
+        let names: HashSet<SessionName> = names.into_iter().collect();
+        programs.retain(|program| names.contains(program.name()));
+    }
+    let known = app.program_checks().known(programs, Instant::now());
+    for refresh in known.due {
+        let sockets = sockets.clone();
+        tokio::spawn(async move { refresh.ask(&sockets).await });
+    }
+    known.running
+}
+
 fn offers(locked: &mut Locked<'_>) -> Result<Vec<Offer>, Error> {
     let mut offers = Vec::new();
     for (sid, board) in locked.all_boards()? {
         let Ok(board) = board else { continue };
         let is_live = locked.store().is_live(&sid)?;
+        let resumed_starts = locked.app().resumed_starts();
         offers.push(Offer {
             why: pause::why_not_pausable(&board, is_live),
             ended: (!is_live).then(|| Ended {
-                record: Record::of(&board),
-                is_resuming: locked.app().resumed_starts().is_under_way(&sid),
+                known: KnownOfEnded::of(&board, &sid, resumed_starts),
+                is_resuming: resumed_starts.is_under_way(&sid),
             }),
             sid,
         });
@@ -413,11 +510,16 @@ impl Ended {
     fn controls(
         self,
         there: &HashSet<String>,
+        running: &HashSet<KnownProgram>,
         has_conversation: bool,
         settings: &StartSettings,
     ) -> Fields {
-        let why = match &self.record {
+        let KnownOfEnded { record, programs } = self.known;
+        let why = match &record {
             _ if self.is_resuming => Some(NotResumable::Resuming),
+            _ if programs.iter().any(|program| running.contains(program)) => {
+                Some(NotResumable::Running)
+            }
             None => Some(NotResumable::NoRecord),
             Some(record) if !there.contains(&record.link.cwd) => Some(NotResumable::DirectoryGone),
             Some(_) if !has_conversation => Some(NotResumable::NoConversation),
@@ -428,8 +530,7 @@ impl Ended {
         if let Some(why) = why {
             controls.insert("whyNotResumable".to_owned(), why.kind().into());
         }
-        let locations: Vec<Value> = self
-            .record
+        let locations: Vec<Value> = record
             .iter()
             .flat_map(|record| {
                 offered_locations(record.location, Path::new(&record.link.cwd), settings)
@@ -437,7 +538,7 @@ impl Ended {
             .map(|location| location.to_string().into())
             .collect();
         controls.insert("locations".to_owned(), locations.into());
-        if let Some(record) = self.record {
+        if let Some(record) = record {
             controls.insert("location".to_owned(), record.location.to_string().into());
             controls.insert("directory".to_owned(), record.link.cwd.into());
         }
@@ -447,9 +548,112 @@ impl Ended {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::time::Duration;
+
     use board_session_host::error_file::ErrorReport;
 
     use super::*;
+    use crate::start::{RegistrationWaits, StartTimings};
+    use crate::starting_fixture::{Fixture, answer_listing};
+
+    /// A session whose resumed start has registered and is watched.
+    struct Watched(Fixture);
+
+    impl Watched {
+        const SID: &str = "sid";
+
+        fn new(unwatched: Duration, adjust: impl FnOnce(&mut board_core::config::Config)) -> Self {
+            let timings = StartTimings {
+                registration: RegistrationWaits {
+                    ask_every: Duration::from_millis(10),
+                    unwatched,
+                },
+                ..StartTimings::default()
+            };
+            Self(Fixture::configured(timings, adjust))
+        }
+
+        fn app(&self) -> &Arc<AppState> {
+            &self.0.app
+        }
+
+        fn watch(&self) {
+            self.0.link_board_to_app(Self::SID);
+            let starts = self.app().resumed_starts();
+            let _attempt = starts
+                .begin(Self::SID, ResumedStartId::random().unwrap())
+                .unwrap();
+            let start = starts.registered(Self::SID, Self::SID).unwrap();
+            let board = self.app().lock().store().load(Self::SID).unwrap();
+            watch_registered(self.app(), start, board.link().unwrap());
+        }
+
+        fn is_held(&self) -> bool {
+            self.app().resumed_starts().has_registered(Self::SID)
+        }
+
+        /// Watches it while its program runs, and returns once that was asked for several times.
+        async fn watch_while_its_program_runs(&self) {
+            let listener = self.0.listen_as_app();
+            let answered = Arc::<AtomicUsize>::default();
+            let count = Arc::clone(&answered);
+            tokio::spawn(async move {
+                while let Ok((stream, _)) = listener.accept().await {
+                    answer_listing(stream, SessionLocation::Cage).await;
+                    count.fetch_add(1, Ordering::SeqCst);
+                }
+            });
+            self.watch();
+            until("asked for", || answered.load(Ordering::SeqCst) > 5).await;
+            assert!(self.is_held());
+        }
+    }
+
+    async fn until(what: &str, is_so: impl Fn() -> bool) {
+        for _ in 0..1000 {
+            if is_so() {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        panic!("not {what}");
+    }
+
+    const LONG: Duration = Duration::from_secs(60);
+
+    #[tokio::test]
+    async fn a_registered_start_is_let_go_when_the_board_of_its_session_is_gone() {
+        let watched = Watched::new(LONG, |_| {});
+        watched.watch_while_its_program_runs().await;
+
+        watched.app().lock().delete(Watched::SID).unwrap();
+
+        until("let go", || !watched.is_held()).await;
+    }
+
+    #[tokio::test]
+    async fn a_registered_start_is_let_go_when_the_server_shuts_down() {
+        let watched = Watched::new(LONG, |_| {});
+        watched.watch_while_its_program_runs().await;
+
+        watched.app().shutdown.cancel();
+
+        until("let go", || !watched.is_held()).await;
+    }
+
+    #[tokio::test]
+    async fn a_registered_start_is_let_go_after_a_while_where_no_session_host_can_be_asked() {
+        let unwatched = Duration::from_millis(200);
+        let watched = Watched::new(unwatched, |config| config.control_sockets = None);
+        let began = Instant::now();
+
+        watched.watch();
+
+        assert!(watched.is_held());
+        until("let go", || !watched.is_held()).await;
+        assert!(began.elapsed() >= unwatched, "{:?}", began.elapsed());
+    }
 
     const AT_ONCE: &str = "the session ended at once with exit status";
     const LATER: &str = "it ended before it registered, with exit status";

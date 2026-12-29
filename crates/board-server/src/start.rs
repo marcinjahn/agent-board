@@ -66,7 +66,7 @@ pub struct RegistrationWaits {
     /// How long to wait between two questions to its session host.
     pub ask_every: Duration,
     /// How long it has when its session host has no identity by which to ask for it, and how long a
-    /// session that has registered has to be live.
+    /// session that has registered has to be live where no session host can be asked at all.
     pub unwatched: Duration,
 }
 
