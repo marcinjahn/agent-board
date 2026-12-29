@@ -124,11 +124,11 @@ fn asks_for_report(
             return false;
         }
     }
-    let is_asked = locked.activities().report_wishes().take_turn(
-        sid.as_str(),
-        &event.name,
-        Instant::now(),
-    );
+    let is_asked =
+        locked
+            .activities()
+            .report_wishes()
+            .take_turn(sid.as_str(), &event.name, Instant::now());
     if is_asked {
         let reason = if is_of_link {
             "no_lifeline"

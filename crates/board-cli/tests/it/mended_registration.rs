@@ -10,7 +10,9 @@ use std::time::Duration;
 use serde_json::{Value, json};
 
 use crate::common::Relay;
-use crate::pty::{ASKED_SESSION_ID, PATIENCE, Running, Starting, Terminal, hook_sample, wait_until};
+use crate::pty::{
+    ASKED_SESSION_ID, PATIENCE, Running, Starting, Terminal, hook_sample, wait_until,
+};
 
 /// Far longer than a start takes whose hook gives up on its first report, and than the ten seconds
 /// in which the server asks a session for one report at most.

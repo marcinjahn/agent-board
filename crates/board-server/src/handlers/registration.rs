@@ -369,10 +369,12 @@ async fn link_unless_held(
         let settled = {
             let (sid, host, reported) = (sid.clone(), host.clone(), reported.clone());
             let (starts, ended) = (Arc::clone(app), ended.clone());
-            app.with_lock(move |locked| match link_to_another(locked, &sid, &host.link)? {
-                Some(held) if ended.as_ref() != Some(&held) => Ok(Err(held)),
-                _ => settle(&starts, locked, &sid, Some(&host), again, reported).map(Ok),
-            })
+            app.with_lock(
+                move |locked| match link_to_another(locked, &sid, &host.link)? {
+                    Some(held) if ended.as_ref() != Some(&held) => Ok(Err(held)),
+                    _ => settle(&starts, locked, &sid, Some(&host), again, reported).map(Ok),
+                },
+            )
             .await?
         };
         let held = match settled {
@@ -533,12 +535,7 @@ enum Linking {
 /// whichever id, and is told to carry on if it was paused. The start is returned.
 ///
 /// A repeated report, which `again` tells, changes nothing if there is such another board.
-fn link(
-    locked: &mut Locked<'_>,
-    sid: &Id,
-    host: &Host,
-    again: bool,
-) -> Result<Linking, Error> {
+fn link(locked: &mut Locked<'_>, sid: &Id, host: &Host, again: bool) -> Result<Linking, Error> {
     let link = &host.link;
     let GoingOn {
         mut board,

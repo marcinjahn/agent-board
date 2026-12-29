@@ -589,8 +589,7 @@ impl Bench {
         let asked = answered.load(Ordering::SeqCst);
         let session = self
             .session_once("asked for long after", |_| {
-                registered.elapsed() > UNWATCHED * 4
-                    && answered.load(Ordering::SeqCst) > asked + 20
+                registered.elapsed() > UNWATCHED * 4 && answered.load(Ordering::SeqCst) > asked + 20
             })
             .await;
         assert_eq!(session["live"], false, "{session}");
@@ -614,11 +613,7 @@ async fn a_registered_start_is_held_for_as_long_as_its_program_runs() {
     bench.register_and_wait_past_unwatched(&host).await;
 
     let second = bench.resume(SID, &json!({})).await;
-    assert_refused(
-        &second,
-        "resuming",
-        "this session is being resumed already",
-    );
+    assert_refused(&second, "resuming", "this session is being resumed already");
     assert_eq!(bench.starts().len(), 1);
 
     bench.end_host(host.host).await;

@@ -1064,7 +1064,10 @@ impl<'a> LastingSession<'a> {
     /// Waits for a run to note its `status`, and checks that it succeeded without a word.
     fn ended_quietly(&self, status: &str, stdout: &str) {
         assert!(
-            wait_until(Duration::from_secs(20), || self.claude.file(status).exists()),
+            wait_until(Duration::from_secs(20), || self
+                .claude
+                .file(status)
+                .exists()),
             "the run did not end"
         );
         assert_eq!(self.claude.number(status), 0);
@@ -1156,7 +1159,8 @@ fn two_registrations_at_the_same_time_leave_one_lifeline() {
 fn a_start_and_a_later_event<'a>(board: &'a Board, server: &StandInServer) -> LastingSession<'a> {
     let session = LastingSession::run(board, LASTING_CLAUDE, &start_input());
     assert!(
-        wait_until(Duration::from_secs(20), || server.has_answered(REGISTRATION)),
+        wait_until(Duration::from_secs(20), || server
+            .has_answered(REGISTRATION)),
         "the report was not answered"
     );
     session.run_again(&stop_input());

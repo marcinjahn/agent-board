@@ -81,14 +81,11 @@ impl Relay {
             };
             // A side that hangs up in the middle of a request ends the connection, nothing else.
             let thread = thread::spawn(move || drop(relayed.pass_requests()));
-            opened
-                .lock()
-                .expect("the connections")
-                .push(Connection {
-                    client,
-                    server,
-                    thread,
-                });
+            opened.lock().expect("the connections").push(Connection {
+                client,
+                server,
+                thread,
+            });
         });
         Self {
             port,

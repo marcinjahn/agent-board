@@ -12,7 +12,9 @@ use serde_json::{Value, json};
 use tempfile::TempDir;
 
 use super::linked::{LAUNCH_SIZE, command_on_board};
-use super::{ASKED_SESSION_ID, Desktop, PATIENCE, Running, START_SESSION, Terminal, path_arg, wait_until};
+use super::{
+    ASKED_SESSION_ID, Desktop, PATIENCE, Running, START_SESSION, Terminal, path_arg, wait_until,
+};
 use crate::common::Board;
 
 pub const SECOND_OUTPUT: &str = "DP-3";
