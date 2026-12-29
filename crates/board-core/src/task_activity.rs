@@ -32,7 +32,7 @@ pub use bounds::{MAX_AGENT_ENTRIES, MAX_AGENTS, MAX_ENTRIES};
 pub use call::{Outcome, ReadRun, ShownCall};
 pub use count::{AtLeast, CallCounts, PhaseAgents, TaskAgents};
 pub use now::{Doing, LatestDoing, SILENT_AFTER};
-pub use summary::{PlanSummary, TaskSummary};
+pub use summary::{AgentsWork, PhaseWork, PlanSummary, TaskSummary};
 pub use tie::{ActivityPhase, ActivityPlan, ActivityTask, PlannedActivity, TaskId, Tie};
 pub use timeline::{Cursor, InvalidCursor, MAX_LINES, Timeline, TimelineEvent, TimelineLine};
 

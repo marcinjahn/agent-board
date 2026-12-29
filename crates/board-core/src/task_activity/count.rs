@@ -89,10 +89,7 @@ impl PlannedActivity<'_> {
 
     #[must_use]
     pub fn phase_agents(&self, phase: &str) -> PhaseAgents {
-        let agents = self.agents_with(|tie| match tie {
-            Tie::Task(task) | Tie::TaskHelper(task) => task.phase == phase,
-            Tie::Phase(id) | Tie::PhaseHelper(id) => id == phase,
-        });
+        let agents = self.tied_to_phase(phase);
         let coordinating_agents = self.number_of(&agents, |tie| matches!(tie, Tie::Phase(_)));
         let helpers = self.number_of(&agents, |tie| matches!(tie, Tie::PhaseHelper(_)));
         PhaseAgents {

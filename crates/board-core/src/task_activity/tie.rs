@@ -59,6 +59,13 @@ pub enum Tie {
     PhaseHelper(String),
 }
 
+impl Tie {
+    /// Whether it is that of a task agent or of a helper of one.
+    pub(super) const fn is_to_task(&self) -> bool {
+        matches!(self, Self::Task(_) | Self::TaskHelper(_))
+    }
+}
+
 /// What the workspaces an agent used say of it.
 enum OwnTie {
     Phase(String),
@@ -286,6 +293,14 @@ impl<'a> PlannedActivity<'a> {
     /// The task agents of `task` and its helpers.
     pub(super) fn tied_to(&self, task: &TaskId) -> Vec<&'a Agent> {
         self.agents_with(|tie| matches!(tie, Tie::Task(of) | Tie::TaskHelper(of) if of == task))
+    }
+
+    /// The agents of `phase` itself and of its tasks, and the helpers of both.
+    pub(super) fn tied_to_phase(&self, phase: &str) -> Vec<&'a Agent> {
+        self.agents_with(|tie| match tie {
+            Tie::Task(task) | Tie::TaskHelper(task) => task.phase == phase,
+            Tie::Phase(id) | Tie::PhaseHelper(id) => id == phase,
+        })
     }
 
     /// The agents whose tie `is_meant`, in the order in which they were first heard of.

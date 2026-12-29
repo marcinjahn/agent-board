@@ -20,13 +20,15 @@ use crate::derived_state::Condition;
 use crate::pull_request::PullRequest;
 use crate::session_event::Line;
 use crate::task_activity::{
-    Doing, Outcome, PlanSummary, ReadRun, ShownCall, TaskId, TaskSummary, TimelineEvent,
+    Doing, Outcome, PhaseWork, PlanSummary, ReadRun, ShownCall, TaskId, TaskSummary, TimelineEvent,
 };
 use crate::task_changes::CommitId;
 use crate::time::format_seconds;
 
 /// A split into tasks that is older than this is taken to have stopped unfinished.
 const SPLIT_IS_LATE_AFTER: SignedDuration = SignedDuration::from_hours(24);
+/// How long a phase in progress is quiet until it says that nothing works on it.
+const NOTHING_WORKS_AFTER: SignedDuration = SignedDuration::from_mins(10);
 
 const PENDING: &str = "pending";
 const VERIFICATION: &str = "verification";
@@ -51,12 +53,16 @@ pub struct SessionFacts {
     pub live: bool,
     /// Its derived state, if it has one.
     pub condition: Option<Condition>,
+    /// When it came into that condition.
+    pub since: Option<Timestamp>,
     /// Its items that wait for the user and name a phase, in the board's order.
     pub open_items: Vec<OpenItem>,
     /// Its items that the user handed back and that name a task, in the board's order.
     pub handed_back: Vec<HandedBackItem>,
     /// What its agents do for the tasks and phases of the plan.
     pub activity: Arc<PlanSummary>,
+    /// Whether the setting has the files and commands of its agents' calls dropped.
+    pub activity_is_off: bool,
     /// The host's time zone, for the times in sentences.
     pub zone: TimeZone,
 }
@@ -66,9 +72,11 @@ impl Default for SessionFacts {
         Self {
             live: false,
             condition: None,
+            since: None,
             open_items: Vec::new(),
             handed_back: Vec::new(),
             activity: Arc::default(),
+            activity_is_off: false,
             zone: TimeZone::UTC,
         }
     }
@@ -786,6 +794,7 @@ impl Case<'_, '_> {
                 .or_else(|| waits_for_permission(rows))
                 .or_else(|| self.waits_for_ci())
                 .or_else(|| self.waits_as_written())
+                .or_else(|| self.nothing_works())
                 .or_else(|| self.works(rows))
                 .or_else(|| self.waits_for_item())
                 .or_else(|| self.next_task())
@@ -963,17 +972,82 @@ impl Case<'_, '_> {
             .then(|| Mark::Waiting.says(&line.text))
     }
 
-    /// Whether nothing has happened in the phase since the line was written. Recorded times are in
-    /// whole seconds, so what happened in the same second may have come after it.
+    /// Whether nothing has happened in the tasks of the phase since the line was written. Its
+    /// coordinating agents do not count: one of them writes the line, and is heard of right after.
+    /// Recorded times are in whole seconds, so what happened in the same second may have come after
+    /// it.
     fn still_holds(&self, line: &NowLine) -> bool {
         let written = line.since.as_second();
-        let mut changes = self
-            .tasks
+        line.since <= self.facts.now
+            && self.recorded_times().all(|at| at.as_second() < written)
+            && self.agents_of_tasks_heard().is_none_or(|at| at <= line.since)
+    }
+
+    /// When the plan says that tasks of the phase started and finished, dropped ones included.
+    fn recorded_times(&self) -> impl Iterator<Item = Timestamp> {
+        self.tasks
             .iter()
             .chain(&self.phase.dropped)
             .flat_map(|task| [task.started_at(), task.completed_at()])
-            .flatten();
-        line.since <= self.facts.now && changes.all(|at| at.as_second() < written)
+            .flatten()
+    }
+
+    fn agents_work(&self) -> Option<&PhaseWork> {
+        let id = &self.phase.fields.id;
+        self.facts.session.activity.work.get(id)
+    }
+
+    /// When an agent of a task of the phase, or a helper of one, was last heard of, which is now
+    /// while a call of one runs.
+    fn agents_of_tasks_heard(&self) -> Option<Timestamp> {
+        let work = self.agents_work()?.of_tasks;
+        if work.has_running_call {
+            Some(self.facts.now)
+        } else {
+            work.heard
+        }
+    }
+
+    /// That nobody works on the phase, once that has lasted.
+    fn nothing_works(&self) -> Option<Says> {
+        let now = self.facts.now;
+        let since = self.quiet_since()?;
+        if now.duration_since(since) < NOTHING_WORKS_AFTER {
+            return None;
+        }
+        let at = clock_time(since, now, &self.facts.session.zone);
+        let in_progress: Vec<_> = self.in_progress().collect();
+        Some(Mark::Warn.says(match in_progress.as_slice() {
+            [] => format!("nothing has worked on this since {at}"),
+            [task] => format!(
+                "{} is in progress, but nothing has worked on it since {at}",
+                id_and_title(task)
+            ),
+            tasks => format!(
+                "{} tasks are in progress, but nothing has worked on them since {at}",
+                tasks.len()
+            ),
+        }))
+    }
+
+    /// Since when nobody works on the phase, `None` when somebody may or the board cannot know.
+    fn quiet_since(&self) -> Option<Timestamp> {
+        let session = self.facts.session;
+        let can_know = !session.activity_is_off && session.activity.reports_every_call;
+        let is_idle = matches!(session.stop(), Some(Stop::Idle));
+        if !can_know || !is_idle || self.open_item().is_some() {
+            return None;
+        }
+        let stopped = session.since?;
+        let work = self.agents_work()?.all;
+        // Of a call lost sight of no end is ever seen. It is over once the session has stopped
+        // working after it began.
+        let may_still_run = work.lost_sight_of.is_some_and(|began| began >= stopped);
+        if work.has_running_call || may_still_run {
+            return None;
+        }
+        let latest = work.heard?.max(stopped);
+        Some(self.recorded_times().fold(latest, Timestamp::max))
     }
 
     fn works(&self, rows: &[Row]) -> Option<Says> {
@@ -1017,9 +1091,14 @@ impl Case<'_, '_> {
     }
 
     fn waits_for_item(&self) -> Option<Says> {
+        self.open_item()
+            .map(|item| waits_for_you(&cut(&item.title, TEXT_CHARS)))
+    }
+
+    /// The first item that waits for the user and names the phase.
+    fn open_item(&self) -> Option<&OpenItem> {
         let mut items = self.facts.session.open_items.iter();
-        let item = items.find(|item| item.phase == self.phase.fields.id)?;
-        Some(waits_for_you(&cut(&item.title, TEXT_CHARS)))
+        items.find(|item| item.phase == self.phase.fields.id)
     }
 
     fn next_task(&self) -> Option<Says> {

@@ -26,19 +26,20 @@ pub(crate) struct PlanFacts {
 
 impl PlanFacts {
     /// `live` says whether the session of the board runs right now, which is `at`. `activity` is
-    /// what its agents did for the tasks of the plan.
+    /// what its agents did for the tasks of the plan, `activity_is_off` whether the setting has
+    /// the files and commands of that dropped.
     pub fn gather(
         board: &Board,
         live: bool,
         answers: &PlanAnswers,
         activity: Arc<PlanSummary>,
+        activity_is_off: bool,
         at: Timestamp,
     ) -> Self {
-        let condition = board
+        let derived = board
             .session()
             .get(DERIVED_STATE)
-            .and_then(|stored| DerivedState::deserialize(stored).ok())
-            .map(|derived| derived.condition);
+            .and_then(|stored| DerivedState::deserialize(stored).ok());
         let open_items = board
             .items()
             .filter_map(|(id, item)| open_item(id, &item))
@@ -50,10 +51,12 @@ impl PlanFacts {
         Self {
             session: SessionFacts {
                 live,
-                condition,
+                condition: derived.map(|derived| derived.condition),
+                since: derived.map(|derived| derived.since),
                 open_items,
                 handed_back,
                 activity,
+                activity_is_off,
                 zone: TimeZone::system(),
             },
             github: answers.known(),
@@ -124,6 +127,7 @@ mod tests {
             true,
             &answers,
             Arc::default(),
+            false,
             Timestamp::UNIX_EPOCH,
         )
         .session
@@ -255,17 +259,22 @@ mod tests {
     fn a_stored_state_that_cannot_be_read_counts_as_none() {
         let since = "2025-12-15T07:00:00.000Z";
         let stored = json!({"state": "your_turn", "reason": "finished", "since": since});
-        let condition = |derived: &Value| {
-            let session = json!({"derivedState": derived});
-            facts(&session, &json!({})).condition
+        let state = |session: &Value| {
+            let facts = facts(session, &json!({}));
+            (facts.condition, facts.since)
         };
+        let derived = |stored: &Value| state(&json!({"derivedState": stored}));
 
         assert_eq!(
-            condition(&stored),
-            Some(Condition::YourTurn(YourTurnReason::Finished))
+            derived(&stored),
+            (
+                Some(Condition::YourTurn(YourTurnReason::Finished)),
+                Some(since.parse().unwrap()),
+            )
         );
-        assert_eq!(condition(&json!({"state": "asleep", "since": since})), None);
-        assert_eq!(condition(&json!("your_turn")), None);
-        assert_eq!(facts(&json!({}), &json!({})).condition, None);
+        let asleep = json!({"state": "asleep", "since": since});
+        assert_eq!(derived(&asleep), (None, None));
+        assert_eq!(derived(&json!("your_turn")), (None, None));
+        assert_eq!(state(&json!({})), (None, None));
     }
 }

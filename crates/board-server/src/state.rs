@@ -481,8 +481,15 @@ impl<'a> Locked<'a> {
     /// What the plan of the session's initiative is told with. `live` says whether the session
     /// runs right now.
     pub fn plan_facts(&self, sid: &str, board: &Board, plan: &Plan, live: bool) -> PlanFacts {
-        let activity = self.app.task_activities.summary(sid, &plan.activity_plan());
-        PlanFacts::gather(board, live, &self.app.plan_answers, activity, self.at)
+        let activities = &self.app.task_activities;
+        PlanFacts::gather(
+            board,
+            live,
+            &self.app.plan_answers,
+            activities.summary(sid, &plan.activity_plan()),
+            activities.is_off(),
+            self.at,
+        )
     }
 
     /// The lines of a task of the plan, the latest ones or those before `cursor`, and whether the

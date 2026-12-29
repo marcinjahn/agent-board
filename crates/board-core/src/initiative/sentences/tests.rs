@@ -67,9 +67,11 @@ fn working() -> SessionFacts {
     SessionFacts {
         live: true,
         condition: Some(Condition::Working(WorkingReason::Prompt)),
+        since: None,
         open_items: Vec::new(),
         handed_back: Vec::new(),
         activity: Arc::default(),
+        activity_is_off: false,
         zone: TimeZone::fixed(offset(2)),
     }
 }
@@ -1781,6 +1783,7 @@ mod agents_at_work {
         phases[0]["now"] = json!({"text": "Waits for the vote", "since": "2026-03-02T11:59:30Z"});
         let mut events: Vec<Value> = enters("a", 1, "11:58:00").into();
         events.push(begin("a", "11:59:00", "c", "Bash", Some("Serve the page")));
+        events.push(end("a", "11:59:05", "c", "Bash"));
         let session = after(&phases, &events);
         assert_last(
             &phases,
@@ -1900,6 +1903,449 @@ mod agents_at_work {
             says("Build the index · 6\u{a0}min", "running")
         );
         assert!(!told.to_string().contains("quokka"), "{told}");
+    }
+
+    fn at(time: &str) -> Timestamp {
+        format!("2026-03-02T{time}Z").parse().unwrap()
+    }
+
+    /// The events of `agent`, which worked on `task` until `time`, from a session that reports
+    /// every call.
+    fn worked(agent: &str, task: u32, time: &str) -> Vec<Value> {
+        let mut events = vec![event("SubagentStart", agent, "10:00:00", json!({}))];
+        events.extend(enters(agent, task, time));
+        events
+    }
+
+    /// The events of `agent`, which coordinates the phase and entered its workspace at `time`.
+    fn coordinated(agent: &str, time: &str) -> Vec<Value> {
+        let mut events = vec![event("SubagentStart", agent, "10:00:00", json!({}))];
+        let directory = format!("{WORKSPACES}/made-up-phase-9");
+        events.extend(entering(agent, &directory, time));
+        events
+    }
+
+    /// `agent` launching `helper` in the background.
+    fn launches(agent: &str, helper: &str, time: &str) -> [Value; 3] {
+        let call = format!("launch-{helper}");
+        let mut ended = end(agent, time, &call, "Agent");
+        ended["launched"] = json!({"agentId": helper, "status": "async_launched"});
+        [
+            begin(agent, time, &call, "Agent", Some("Look around")),
+            ended,
+            event("SubagentStart", helper, time, json!({})),
+        ]
+    }
+
+    mod nothing_works {
+        use super::*;
+
+        /// `session`, had it stopped working at `time`.
+        fn idle_since(time: &str, session: SessionFacts) -> SessionFacts {
+            SessionFacts {
+                condition: idle().condition,
+                since: Some(at(time)),
+                ..session
+            }
+        }
+
+        fn phase_text(phases: &Value, session: &SessionFacts) -> String {
+            let told = told(phases, session, &nothing_known());
+            told["phases"][0]["says"]["text"]
+                .as_str()
+                .unwrap()
+                .to_owned()
+        }
+
+        fn is_said(phases: &Value, session: &SessionFacts) -> bool {
+            phase_text(phases, session).contains("nothing has worked on")
+        }
+
+        /// A session of which a phase of [`documents`] says that nothing works on it.
+        fn quiet() -> SessionFacts {
+            let session = after(&documents(), &worked("a", 1, "11:30:00"));
+            idle_since("11:40:00", session)
+        }
+
+        #[test]
+        fn it_is_said_once_the_quiet_has_lasted_ten_minutes() {
+            let one = documents();
+            let several = in_progress(&json!([
+                {"id": 1, "title": "Documents", "status": "in_progress"},
+                {"id": 2, "title": "Search", "status": "in_progress"},
+            ]));
+            let none = in_progress(&json!([{"id": 1, "title": "Documents", "status": "pending"}]));
+            for (phases, text, before, mark_before) in [
+                (
+                    one,
+                    "Task 1 Documents is in progress, but nothing has worked on it since",
+                    "its session is idle · Documents",
+                    "other",
+                ),
+                (
+                    several,
+                    "2 tasks are in progress, but nothing has worked on them since",
+                    "its session is idle · Documents and 1 more",
+                    "other",
+                ),
+                (
+                    none,
+                    "nothing has worked on this since",
+                    "next: Task 1 Documents",
+                    "open",
+                ),
+            ] {
+                let session = after(&phases, &worked("a", 1, "11:30:00"));
+                let assert_since = |since: &str, text: &str, mark: &str| {
+                    let session = idle_since(since, session.clone());
+                    assert_last(&phases, &session, &nothing_known(), text, mark);
+                };
+                assert_since("11:51:00", before, mark_before);
+                assert_since("11:50:01", before, mark_before);
+                assert_since("11:50:00", &format!("{text} 13:50"), "warn");
+                assert_since("11:49:00", &format!("{text} 13:49"), "warn");
+            }
+        }
+
+        #[test]
+        fn the_quiet_starts_after_the_last_event_of_any_agent_of_the_phase() {
+            let phases = documents();
+            let said_since = |time: &str| {
+                let mut events = worked("a", 1, "11:20:00");
+                events.extend(coordinated("b", time));
+                phase_text(&phases, &idle_since("11:25:00", after(&phases, &events)))
+            };
+
+            assert_eq!(
+                said_since("11:50:00"),
+                "Task 1 Documents is in progress, but nothing has worked on it since 13:50"
+            );
+            assert_eq!(said_since("11:51:00"), "its session is idle · Documents");
+        }
+
+        #[test]
+        fn the_quiet_starts_after_the_last_recorded_time_of_any_task() {
+            let session = quiet();
+            for status in ["completed", "dropped"] {
+                for field in ["startedAt", "completedAt"] {
+                    let with_time = |time: &str| {
+                        let mut other = json!({"id": 2, "status": status});
+                        other[field] = format!("2026-03-02T{time}Z").into();
+                        let mut phases = documents();
+                        phases[0]["tasks"].as_array_mut().unwrap().push(other);
+                        phases
+                    };
+                    let since_then = with_time("11:45:00");
+                    let text = phase_text(&since_then, &session);
+                    assert!(text.ends_with("since 13:45"), "{field}: {text}");
+                    assert!(!is_said(&with_time("11:59:00"), &session), "{field}");
+                }
+            }
+
+            let mut just_started = documents();
+            just_started[0]["tasks"][0]["startedAt"] = "2026-03-02T11:59:00Z".into();
+            assert!(!is_said(&just_started, &session));
+        }
+
+        #[test]
+        fn it_needs_a_session_that_stopped_working() {
+            let phases = documents();
+            assert!(is_said(&phases, &quiet()));
+
+            for condition in [
+                Some(Condition::Working(WorkingReason::Prompt)),
+                Some(Condition::Blocked(DialogKind::Question)),
+                Some(Condition::Blocked(DialogKind::Permission)),
+                None,
+            ] {
+                let session = SessionFacts {
+                    condition,
+                    ..quiet()
+                };
+                assert!(!is_said(&phases, &session), "{condition:?}");
+            }
+            let ended = SessionFacts {
+                live: false,
+                ..quiet()
+            };
+            assert!(!is_said(&phases, &ended));
+            let since_an_unknown_time = SessionFacts {
+                since: None,
+                ..quiet()
+            };
+            assert!(!is_said(&phases, &since_an_unknown_time));
+            assert!(!is_said(&phases, &idle_since("12:01:00", quiet())));
+        }
+
+        #[test]
+        fn it_needs_the_setting_and_a_session_that_reports_every_call() {
+            let phases = documents();
+            let off = SessionFacts {
+                activity_is_off: true,
+                ..quiet()
+            };
+            assert!(!is_said(&phases, &off));
+
+            let only_commands: Vec<Value> = enters("a", 1, "11:30:00").into();
+            let not_every_call = idle_since("11:40:00", after(&phases, &only_commands));
+            assert!(!is_said(&phases, &not_every_call));
+        }
+
+        #[test]
+        fn it_needs_an_agent_tied_to_the_phase() {
+            let phases = documents();
+            let untied = [event("SubagentStart", "a", "11:30:00", json!({}))];
+            let session = idle_since("11:40:00", after(&phases, &untied));
+            assert!(!is_said(&phases, &session));
+        }
+
+        #[test]
+        fn it_is_not_said_when_what_the_agents_did_could_not_be_read() {
+            let phases = documents();
+            let read: SessionEvent = serde_json::from_value(json!({
+                "name": "work", "event": "PreToolUse", "at": "2026-03-02T11:30:00.000Z",
+                "tool": "Read", "callId": "r",
+            }))
+            .unwrap();
+            let mut activity = TaskActivity::begun_anew();
+            activity.record(&read, FilesAndCommands::Keep);
+            let summary = activity
+                .with_plan(&plan_of(&phases).activity_plan())
+                .summary();
+            assert!(summary.reports_every_call);
+
+            let session = SessionFacts {
+                activity: Arc::new(summary),
+                ..quiet()
+            };
+            assert!(!is_said(&phases, &session));
+        }
+
+        #[test]
+        fn an_open_item_that_names_the_phase_keeps_it_away() {
+            let phases = documents();
+            let asking = |phase: &str| SessionFacts {
+                open_items: with_item(phase, "Choose").open_items,
+                ..quiet()
+            };
+            assert!(!is_said(&phases, &asking("9")));
+            assert!(is_said(&phases, &asking("8")));
+        }
+
+        #[test]
+        fn a_call_that_still_runs_keeps_it_away_however_long() {
+            let phases = documents();
+            let mut events = worked("a", 1, "11:20:00");
+            events.push(begin("a", "11:30:00", "c", "Bash", Some("Build the index")));
+            let session = idle_since("11:35:00", after(&phases, &events));
+            assert!(!is_said(&phases, &session));
+
+            events.push(end("a", "11:45:00", "c", "Bash"));
+            let session = idle_since("11:35:00", after(&phases, &events));
+            assert!(phase_text(&phases, &session).ends_with("since 13:45"));
+        }
+
+        #[test]
+        fn a_call_of_a_coordinating_agent_or_of_its_helper_keeps_it_away() {
+            let phases = documents();
+            let mut events = worked("a", 1, "11:20:00");
+            events.extend(coordinated("c", "11:21:00"));
+            events.extend(launches("c", "h", "11:22:00"));
+            let is_said_after = |events: &[Value]| {
+                is_said(&phases, &idle_since("11:35:00", after(&phases, events)))
+            };
+            assert!(is_said_after(&events));
+
+            for agent in ["c", "h"] {
+                let mut events = events.clone();
+                events.push(begin(agent, "11:30:00", "call", "Bash", None));
+                assert!(!is_said_after(&events), "{agent} runs a call");
+                events.push(end(agent, "11:55:00", "call", "Bash"));
+                assert!(!is_said_after(&events), "{agent} ended a call");
+            }
+        }
+
+        #[test]
+        fn a_call_lost_sight_of_keeps_it_away_until_the_session_stops_after_its_begin() {
+            let phases = documents();
+            let mut events = worked("a", 1, "11:20:00");
+            events.push(begin("a", "11:30:00", "c", "Bash", Some("Build the index")));
+            let session = after_a_restart(&phases, &events);
+
+            for stopped in ["11:29:59", "11:30:00"] {
+                let session = idle_since(stopped, session.clone());
+                assert!(!is_said(&phases, &session), "{stopped}");
+            }
+            let session = idle_since("11:31:00", session);
+            assert!(phase_text(&phases, &session).ends_with("since 13:31"));
+        }
+
+        #[test]
+        fn work_on_another_phase_keeps_it_away_until_ten_minutes_after_it_stops() {
+            let phases = json!([
+                documents()[0],
+                {"id": 8, "status": "in_progress", "tasks": [{"id": 1, "status": "in_progress"}]},
+            ]);
+            let mut events = worked("a", 1, "11:00:00");
+            let elsewhere = format!("{WORKSPACES}/made-up-phase-8-task-1");
+            events.extend(entering("b", &elsewhere, "11:48:00"));
+            let session = after(&phases, &events);
+
+            assert!(!is_said(&phases, &session));
+            assert!(!is_said(&phases, &idle_since("11:51:00", session.clone())));
+            let text = phase_text(&phases, &idle_since("11:50:00", session));
+            assert!(text.ends_with("since 13:50"), "{text}");
+        }
+
+        #[test]
+        fn a_removed_task_never_makes_the_time_earlier_than_the_work_of_its_agent() {
+            let mut phases = in_progress(&json!([
+                {"id": 1, "title": "Documents", "status": "in_progress"},
+                {"id": 2, "title": "Search", "status": "in_progress"},
+            ]));
+            let mut events = worked("a", 1, "11:45:00");
+            events.extend(worked("b", 2, "11:30:00"));
+            phases[0]["tasks"].as_array_mut().unwrap().remove(0);
+
+            let session = idle_since("11:46:00", after(&phases, &events));
+
+            assert_eq!(session.activity.work["9"].all.heard, Some(at("11:30:00")));
+            assert_eq!(
+                phase_text(&phases, &session),
+                "Task 2 Search is in progress, but nothing has worked on it since 13:46"
+            );
+        }
+
+        #[test]
+        fn the_title_is_cut_at_40_characters_and_may_be_missing() {
+            let whole = "ż".repeat(40);
+            let long = format!("{whole}ż");
+            let cut = format!("{}…", "ż".repeat(39));
+            for (title, shown) in [(&whole, &whole), (&long, &cut)] {
+                let mut phases = documents();
+                phases[0]["tasks"][0]["title"] = title.as_str().into();
+                assert_eq!(
+                    phase_text(&phases, &quiet()),
+                    format!(
+                        "Task 1 {shown} is in progress, but nothing has worked on it since 13:40"
+                    )
+                );
+            }
+
+            let untitled = in_progress(&json!([{"id": 1, "status": "in_progress"}]));
+            assert_eq!(
+                phase_text(&untitled, &quiet()),
+                "Task 1 is in progress, but nothing has worked on it since 13:40"
+            );
+        }
+    }
+
+    mod now_line {
+        use super::*;
+
+        const WAITS: &str = "Waits for the vote";
+
+        /// [`documents`] with a line written at 11:30.
+        fn waiting() -> Value {
+            let mut phases = documents();
+            phases[0]["now"] = json!({"text": WAITS, "since": "2026-03-02T11:30:00Z"});
+            phases
+        }
+
+        fn is_told(events: &[Value]) -> bool {
+            let phases = waiting();
+            let told = told(&phases, &after(&phases, events), &nothing_known());
+            told["phases"][0]["says"] == says(WAITS, "waiting")
+        }
+
+        #[test]
+        fn an_agent_of_a_task_of_the_phase_heard_of_since_outdates_it() {
+            assert!(is_told(&worked("a", 1, "11:29:59")));
+            assert!(is_told(&worked("a", 1, "11:30:00")));
+            assert!(!is_told(&worked("a", 1, "11:30:01")));
+
+            let mut events = worked("a", 1, "11:20:00");
+            let elsewhere = format!("{WORKSPACES}/made-up-phase-8-task-1");
+            events.extend(entering("b", &elsewhere, "11:40:00"));
+            assert!(is_told(&events));
+        }
+
+        #[test]
+        fn a_call_that_still_runs_outdates_it_though_it_began_before() {
+            let mut events = worked("a", 1, "11:20:00");
+            events.push(begin("a", "11:25:00", "c", "Bash", Some("Build the index")));
+            assert!(!is_told(&events));
+
+            events.push(end("a", "11:26:00", "c", "Bash"));
+            assert!(is_told(&events));
+        }
+
+        /// Whether the line is told while a call of `agent` that began after it runs, and once
+        /// that call has ended.
+        fn is_told_during_and_after_a_call(agent: &str, mut events: Vec<Value>) -> [bool; 2] {
+            events.push(begin(agent, "11:40:00", "call", "Edit", None));
+            let during = is_told(&events);
+            events.push(end(agent, "11:41:00", "call", "Edit"));
+            [during, is_told(&events)]
+        }
+
+        #[test]
+        fn a_call_of_a_coordinating_agent_or_of_its_helper_leaves_it_standing() {
+            let mut events = worked("a", 1, "11:20:00");
+            events.extend(coordinated("c", "11:21:00"));
+            events.extend(launches("c", "h", "11:22:00"));
+            for agent in ["c", "h"] {
+                let told = is_told_during_and_after_a_call(agent, events.clone());
+                assert_eq!(told, [true, true], "{agent}");
+            }
+        }
+
+        #[test]
+        fn a_call_of_a_task_agent_or_of_its_helper_outdates_it() {
+            let mut events = coordinated("c", "11:20:00");
+            events.extend(worked("a", 1, "11:21:00"));
+            events.extend(launches("a", "h", "11:22:00"));
+            assert!(is_told(&events));
+            for agent in ["a", "h"] {
+                let told = is_told_during_and_after_a_call(agent, events.clone());
+                assert_eq!(told, [false, false], "{agent}");
+            }
+        }
+
+        #[test]
+        fn while_it_holds_it_is_told_instead_of_that_nothing_works() {
+            let phases = waiting();
+            let quiet_since = |heard: &str| SessionFacts {
+                condition: idle().condition,
+                since: Some(at("11:45:00")),
+                ..after(&phases, &worked("a", 1, heard))
+            };
+            let told_after = |heard: &str, text: &str, mark: &str| {
+                assert_last(&phases, &quiet_since(heard), &nothing_known(), text, mark);
+            };
+
+            told_after("11:20:00", WAITS, "waiting");
+            told_after(
+                "11:40:00",
+                "Task 1 Documents is in progress, but nothing has worked on it since 13:45",
+                "warn",
+            );
+        }
+
+        #[test]
+        fn a_permission_dialog_is_told_before_it_though_nobody_was_heard_of_for_an_hour() {
+            let phases = waiting();
+            let mut events = worked("a", 1, "10:50:00");
+            let asks = json!({"tool": "Bash"});
+            events.push(event("PermissionRequest", "a", "11:00:00", asks));
+            let session = SessionFacts {
+                condition: Some(Condition::Blocked(DialogKind::Permission)),
+                since: Some(at("11:00:00")),
+                ..after(&phases, &events)
+            };
+            let text = "waits for you: a permission in the terminal";
+            assert_last(&phases, &session, &nothing_known(), text, "waiting");
+        }
     }
 }
 

@@ -1259,6 +1259,71 @@ fn a_summary_says_the_same_as_the_single_questions_at_any_moment() {
 }
 
 #[test]
+fn the_work_of_a_phase_is_that_of_every_agent_tied_to_it() {
+    let work = |activity: &TaskActivity, phase: &str| {
+        let summary = activity.with_plan(&plan()).summary();
+        summary.work[phase].all
+    };
+    let heard = |second| AgentsWork {
+        heard: Some(at(second)),
+        ..AgentsWork::default()
+    };
+    let mut events = agent_in("c", "sample-phase-2", 0);
+    // The helper of an agent of a task is heard of last.
+    events.extend(with_helper());
+    assert_eq!(work(&activity(events.clone()), "2"), heard(14));
+    assert_eq!(work(&activity(events.clone()), "20"), AgentsWork::default());
+
+    events.extend([
+        command("c", "c1", "tests", 20),
+        command("a", "c2", "build", 25),
+    ]);
+    let mut running = activity(events.clone());
+    let runs = AgentsWork {
+        has_running_call: true,
+        ..heard(25)
+    };
+    assert_eq!(work(&running, "2"), runs);
+    let lost = AgentsWork {
+        lost_sight_of: Some(at(25)),
+        ..heard(25)
+    };
+    assert_eq!(work(&read_back(&running.all_lines()), "2"), lost);
+
+    events.extend([
+        end("c", "Bash", "c1", 30),
+        end("a", "Bash", "c2", 31),
+        event("SubagentStart", "untied", 40),
+    ]);
+    assert_eq!(work(&activity(events), "2"), heard(31));
+}
+
+#[test]
+fn the_work_on_the_tasks_of_a_phase_leaves_out_its_coordinating_agents_and_their_helpers() {
+    let mut events = with_helper();
+    events.extend(agent_in("c", "sample-phase-2", 20));
+    events.extend([
+        launch("c", "l2", 22),
+        launched("c", "l2", "k", LaunchStatus::AsyncLaunched, 23),
+        event("SubagentStart", "k", 24),
+        command("k", "k1", "tests", 25),
+    ]);
+
+    let work = activity(events).with_plan(&plan()).summary().work["2"];
+
+    let of_tasks = AgentsWork {
+        heard: Some(at(14)),
+        ..AgentsWork::default()
+    };
+    let all = AgentsWork {
+        heard: Some(at(25)),
+        has_running_call: true,
+        ..AgentsWork::default()
+    };
+    assert_eq!(work, PhaseWork { all, of_tasks });
+}
+
+#[test]
 fn a_silence_lasts_ten_minutes() {
     assert_eq!(SILENT_AFTER, SignedDuration::from_secs(600));
 }

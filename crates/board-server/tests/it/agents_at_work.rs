@@ -422,6 +422,51 @@ async fn a_restarted_server_tells_of_the_agents_and_not_that_an_open_call_runs()
 }
 
 #[tokio::test]
+async fn a_phase_says_that_nothing_works_on_it_ten_minutes_after_its_session_stopped() {
+    let work = Work::new().await;
+    let turn = |kind: &str, seconds: i64| json!({"name": NAME, "event": kind, "at": ago(seconds)});
+    let idle = says("its session is idle · Documents", "other");
+
+    work.take(&starts_in("a", "made-up-phase-1-task-1", 1530))
+        .await;
+    work.take(&[turn("Stop", 690)]).await;
+    let plan = work.plan().await;
+    let sentence = &plan["phases"][0]["says"];
+    let text = sentence["text"].as_str().expect("a text");
+    let expected = "Task 1 Documents is in progress, but nothing has worked on it since ";
+    assert!(text.starts_with(expected), "{text}");
+    assert_eq!(sentence["mark"], "warn");
+    assert_eq!(
+        plan["phases"][1]["says"],
+        says("its session is idle · Search and 1 more", "other")
+    );
+
+    work.take(&[turn("UserPromptSubmit", 600)]).await;
+    assert_eq!(
+        work.plan().await["phases"][0]["says"],
+        says("Documents · nothing heard for 25\u{a0}min", "other")
+    );
+
+    work.take(&[turn("Stop", 510)]).await;
+    assert_eq!(work.plan().await["phases"][0]["says"], idle);
+}
+
+#[tokio::test]
+async fn with_task_activity_off_no_phase_says_that_nothing_works_on_it() {
+    let off = Harness::with_config(|config| config.task_activity = TaskActivitySetting::Off);
+    let work = Work::over(off).await;
+    work.take(&starts_in("a", "made-up-phase-1-task-1", 1530))
+        .await;
+    work.take(&[json!({"name": NAME, "event": "Stop", "at": ago(690)})])
+        .await;
+
+    assert_eq!(
+        work.plan().await["phases"][0]["says"],
+        says("its session is idle · Documents", "other")
+    );
+}
+
+#[tokio::test]
 async fn a_session_that_reports_nothing_has_the_plain_sentences() {
     let work = Work::new().await;
 
