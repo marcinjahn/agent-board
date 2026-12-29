@@ -78,7 +78,7 @@ export {
   barHeight,
   focusBackButton,
 } from "./components/phone-bar.tsx";
-export { placesBarHeight } from "./components/places-bar.tsx";
+export { placesBarRoom } from "./components/places-bar.tsx";
 export {
   listScroll,
   revealNewCurrentTab,

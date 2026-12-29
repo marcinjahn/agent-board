@@ -11,6 +11,7 @@ import {
 } from "./initiative";
 import {
   closeSheet,
+  endOfLists,
   hold,
   listsScroller,
   openedSheet,
@@ -789,10 +790,10 @@ async function topOfLists(page: Page, project: string): Promise<number> {
     : (await rectangleOf(page.locator("#phone-bar"))).bottom;
 }
 
-/** The rows in the window below `row`, with their elements and places. */
-async function rowsBelow(page: Page, row: Locator) {
+/** The rows in sight below `row`, with their elements and places. */
+async function rowsBelow(page: Page, project: string, row: Locator) {
   const { bottom } = await rectangleOf(row);
-  const { height } = page.viewportSize()!;
+  const end = await endOfLists(page, project);
   const rows = [];
   for (const locator of await section(page).locator("[data-step]").all()) {
     const element = (await locator.elementHandle())!;
@@ -800,7 +801,7 @@ async function rowsBelow(page: Page, row: Locator) {
       const { top, bottom } = item.getBoundingClientRect();
       return { top, bottom, name: item.getAttribute("data-step")! };
     });
-    if (box.top >= bottom - 1 && box.bottom <= height)
+    if (box.top >= bottom - 1 && box.bottom <= end)
       rows.push({ element, name: box.name, top: box.top });
   }
   return rows;
@@ -892,7 +893,7 @@ test("rows stay in place while a phase's tasks are unfolded and folded and while
         /* Just under the edge, so that it is the first row in sight. */
         const edge = await topOfLists(page, project.name);
         await scrollRowTo(listsScroller(page, project.name), row, edge - 4);
-        const others = await rowsBelow(page, row);
+        const others = await rowsBelow(page, project.name, row);
         expect(
           others.length,
           `rows in sight below, ${anchoring}`,

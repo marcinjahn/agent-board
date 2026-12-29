@@ -57,6 +57,7 @@ import {
   listInSight,
 } from "./sessions.ts";
 import type { ListedSession } from "./sessions.ts";
+import { placeSheet } from "./sheet-place.ts";
 import { followOpenedStep } from "./step-work.ts";
 import * as BoardStore from "./stores/board.ts";
 import * as DrawingStore from "./stores/drawing.ts";
@@ -127,6 +128,8 @@ function drawAll(): void {
   followOpenedStep(DrawingStore.lists.value);
   dropCopyAdvice();
   measureBar();
+  /* The bar of the places may have come or gone, which resizes no pane. */
+  placeSheet();
   if (layoutChanged || resized) rescaleTerminalSoon();
   showControl(controlled);
   settleEndControl();

@@ -1174,7 +1174,7 @@ const NO_MODIFIER = {
 
 test("a key scrolls a box as far as it scrolls a document", function () {
   const by = (key: string, shiftKey = false) =>
-    keyScroll(box(50), { ...NO_MODIFIER, key, shiftKey });
+    keyScroll(box(50), { ...NO_MODIFIER, key, shiftKey }, 100);
   assert.strictEqual(by("ArrowDown"), 40);
   assert.strictEqual(by("ArrowUp"), -40);
   assert.strictEqual(by("PageDown"), 87.5);
@@ -1185,9 +1185,17 @@ test("a key scrolls a box as far as it scrolls a document", function () {
   assert.strictEqual(by("End"), 150);
 });
 
+test("a page is what is seen of the box, while its end stays the end of what it holds", function () {
+  const by = (key: string) => keyScroll(box(50), { ...NO_MODIFIER, key }, 40);
+  assert.strictEqual(by("PageDown"), 35);
+  assert.strictEqual(by(" "), 35);
+  assert.strictEqual(by("ArrowDown"), 40);
+  assert.strictEqual(by("End"), 150);
+});
+
 test("no other key scrolls, nor one with Shift but Space", function () {
   const by = (key: string, shiftKey: boolean) =>
-    keyScroll(box(50), { ...NO_MODIFIER, key, shiftKey });
+    keyScroll(box(50), { ...NO_MODIFIER, key, shiftKey }, 100);
   assert.strictEqual(by("x", false), null);
   for (const key of [
     "ArrowDown",
@@ -1211,7 +1219,7 @@ test("only Ctrl with Home or End and Cmd with an arrow up or down scroll with a 
     const down = Object.fromEntries(names.map((name) => [name, true]));
     for (const key of keys) {
       const event = { ...NO_MODIFIER, ...down, key };
-      const distance = keyScroll(box(50), event);
+      const distance = keyScroll(box(50), event, 100);
       assert.strictEqual(endChord(event) === null, distance === null);
       if (distance !== null) scrolling.push([...names, key, distance]);
     }
@@ -1716,22 +1724,41 @@ test("at rest the page frame and the compact view have no place of their own, wh
       );
 });
 
-/* A phone's window of 390 x 844: the frame fills it, and the pane stands between the two bars. */
+/* A phone's window of 390 x 844: the frame fills it, and the pane reaches from the bar at its head
+   to its end, under the bar of the places. */
 const WINDOW_FRAME = { top: 0, left: 0, width: 390, height: 844 };
-const PANE = { top: 52, left: 0, width: 390, height: 736 };
+const PANE = { top: 52, left: 0, width: 390, height: 792 };
+const PLACES_ROOM = 76;
 
-test("a sheet on a phone covers the page down to the end of the frame, below the bar of the places", function () {
+test("a sheet on a phone has the box above the bar of the places and covers the page down to the end of the frame", function () {
+  const above = { ...PANE, height: 716 };
   for (const viewport of [null, { top: 0, height: 844, scale: 1 }])
-    assert.deepStrictEqual(
-      sheetPlace({
-        arrangement: "phone",
-        pane: PANE,
-        frame: WINDOW_FRAME,
-        inUse: false,
-        viewport,
-      }),
-      { box: PANE, lowerEdge: 844 },
-    );
+    for (const pane of [PANE, above])
+      assert.deepStrictEqual(
+        sheetPlace({
+          arrangement: "phone",
+          pane,
+          frame: WINDOW_FRAME,
+          placesRoom: PLACES_ROOM,
+          inUse: false,
+          viewport,
+        }),
+        { box: above, lowerEdge: 844 },
+      );
+});
+
+test("without the bar of the places a sheet has the whole pane", function () {
+  assert.deepStrictEqual(
+    sheetPlace({
+      arrangement: "phone",
+      pane: PANE,
+      frame: WINDOW_FRAME,
+      placesRoom: 0,
+      inUse: false,
+      viewport: null,
+    }),
+    { box: PANE, lowerEdge: 844 },
+  );
 });
 
 test("a sheet over an open keyboard ends where the visible area does, wherever that has moved", function () {
@@ -1740,6 +1767,7 @@ test("a sheet over an open keyboard ends where the visible area does, wherever t
       arrangement: "phone",
       pane,
       frame,
+      placesRoom: 0,
       inUse: true,
       viewport: { top: 120, height: 544, scale: 1 },
     });
@@ -1763,6 +1791,7 @@ test("a pinch cuts nothing from where a sheet stands", function () {
         arrangement: "phone",
         pane: PANE,
         frame: WINDOW_FRAME,
+        placesRoom: 0,
         inUse,
         viewport: { top: 200, height: 422, scale: 2 },
       }),
@@ -1777,6 +1806,7 @@ test("a sheet beside other panes covers the page no further down than its own pa
       arrangement: "desk",
       pane,
       frame: { top: 0, left: 0, width: 1180, height: 820 },
+      placesRoom: 0,
       inUse,
       viewport: { top: 0, height: 500, scale: 1 },
     });

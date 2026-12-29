@@ -43,6 +43,7 @@ async function underHeader({
   vi.doMock("../../src/page.tsx", () => ({
     mainScroll: () => column,
     pagePane: () => null,
+    placesBarRoom: () => 0,
   }));
   vi.doMock("../../src/frame.ts", () => ({
     drawnAs: (arrangement: string) => arrangement === "desk",
@@ -68,8 +69,9 @@ async function underHeader({
   return { header: top, scroll: column.scrollTop };
 }
 
-/* What scrolls the Overview in `arrangement` and where its lists are seen. */
-async function overviewIn(arrangement: string) {
+/* What scrolls the Overview in `arrangement` and where its lists are seen, with a bar of the places
+   that takes `placesRoom`. */
+async function overviewIn(arrangement: string, placesRoom: number) {
   const box = (name: string, top: number, bottom: number) => ({
     name,
     getBoundingClientRect: () => ({ top, bottom }),
@@ -78,6 +80,7 @@ async function overviewIn(arrangement: string) {
   vi.doMock("../../src/page.tsx", () => ({
     mainScroll: () => column,
     pagePane: () => box("pane", 48, 500),
+    placesBarRoom: () => placesRoom,
   }));
   vi.doMock("../../src/frame.ts", () => ({
     drawnAs: (name: string) => name === arrangement,
@@ -109,6 +112,7 @@ async function scrolledPlaces() {
   vi.doMock("../../src/page.tsx", () => ({
     mainScroll: () => column,
     pagePane: () => null,
+    placesBarRoom: () => 0,
   }));
   vi.doMock("../../src/frame.ts", () => ({
     drawnAs: (arrangement: string) => arrangement === "desk",
@@ -170,15 +174,22 @@ test("a session that comes on screen starts at its top", async () => {
   assert.strictEqual(column.scrollTop, 0);
 });
 
-test("on a phone the pane scrolls, and the lists are seen in its box", async () => {
-  assert.deepStrictEqual(await overviewIn("phone"), {
+test("on a phone the pane scrolls, and the lists are seen in its box down to the bar of the places", async () => {
+  assert.deepStrictEqual(await overviewIn("phone", 76), {
+    scroller: "pane",
+    area: { top: 48, bottom: 424 },
+  });
+});
+
+test("without the bar of the places the lists are seen in the whole pane", async () => {
+  assert.deepStrictEqual(await overviewIn("phone", 0), {
     scroller: "pane",
     area: { top: 48, bottom: 500 },
   });
 });
 
 test("at the desk each column scrolls, and the lists are seen in the box of theirs", async () => {
-  assert.deepStrictEqual(await overviewIn("desk"), {
+  assert.deepStrictEqual(await overviewIn("desk", 0), {
     scroller: "column",
     area: { top: 0, bottom: 880 },
   });

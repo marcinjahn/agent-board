@@ -40,6 +40,13 @@ const CORNER = new RegExp(
 /* What is round whatever corners are chosen. */
 const ROUND = [".count", ".grouped-box"];
 
+/* The one bar that floats has corners of its own, which are only smaller where the others are
+   square. */
+const OWN = {
+  ".places-bar": "var(--places-radius)",
+  ".place-button": "var(--places-mark-radius)",
+};
+
 /* Every declaration of a corner outside the tokens, with the selector of its rule. */
 function corners() {
   return STYLES.filter(({ file }) => file !== TOKENS).flatMap(
@@ -57,11 +64,12 @@ function corners() {
   );
 }
 
-test("every corner is one of the tokens, and only what is round has the round one", () => {
+test("every corner is one of the tokens, only what is round has the round one, and only the floating bar has its own", () => {
   const found = corners()
     .filter(
       ({ selector, value }) =>
         !CORNER.test(value) &&
+        OWN[selector] !== value &&
         !(value === "var(--radius-round)" && ROUND.includes(selector)),
     )
     .map(
@@ -71,12 +79,13 @@ test("every corner is one of the tokens, and only what is round has the round on
   assert.deepStrictEqual(found, []);
 });
 
-test("square corners make every corner token zero", () => {
+test("square corners make every corner token zero, and those of the floating bar small", () => {
   const tokens = STYLES.find(({ file }) => file === TOKENS).text;
-  assert.deepStrictEqual(
-    ruleOf(tokens, ':root[data-corners="square"]'),
-    CORNERS.map((property) => ({ property, value: "0px" })),
-  );
+  assert.deepStrictEqual(ruleOf(tokens, ':root[data-corners="square"]'), [
+    ...CORNERS.map((property) => ({ property, value: "0px" })),
+    { property: "--places-radius", value: "6px" },
+    { property: "--places-mark-radius", value: "2px" },
+  ]);
 });
 
 test("only the tokens hold colours and type sizes", () => {

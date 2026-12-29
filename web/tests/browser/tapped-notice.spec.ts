@@ -1,6 +1,7 @@
 import { BoardReplies, changeSession } from "./board-replies";
 import {
   closeSheet,
+  endOfLists,
   listsScroller,
   openedSheet,
   rowOf,
@@ -31,8 +32,8 @@ const addressOf = (sid: string, item: string) =>
   `/#${encodeURIComponent(sid)}/item/${encodeURIComponent(item)}`;
 
 /**
- * The item's sheet is open, and its row under it is wholly in the window, below what stays at the
- * window's top.
+ * The item's sheet is open, and its row under it is wholly in sight, between what stays at the
+ * window's top and at its lower edge.
  */
 async function expectLanded(page: Page, project: string): Promise<void> {
   await expect(openedSheet(page).locator(".sheet-title")).toHaveText(
@@ -46,7 +47,7 @@ async function expectLanded(page: Page, project: string): Promise<void> {
         ? (await rectangleOf(page.locator("#main-scroll"))).top
         : (await rectangleOf(page.locator("#phone-bar"))).bottom;
     expect(top).toBeGreaterThanOrEqual(head);
-    expect(bottom).toBeLessThanOrEqual(page.viewportSize()!.height);
+    expect(bottom).toBeLessThanOrEqual(await endOfLists(page, project));
   }).toPass();
   expect((await scrollOf(listsScroller(page, project))).top).toBeGreaterThan(0);
 }

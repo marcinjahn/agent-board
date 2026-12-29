@@ -98,6 +98,17 @@ test("the start form lies over the page, which keeps its place while the form sc
       0,
     );
     expect(over.left).toBe(0);
+    const submit = page.locator("#start-submit");
+    await submit.scrollIntoViewIfNeeded();
+    expect(
+      await submit.evaluate((button) => {
+        const { left, top, width, height } = button.getBoundingClientRect();
+        return button.contains(
+          document.elementFromPoint(left + width / 2, top + height / 2),
+        );
+      }),
+      "nothing lies over the form's button",
+    ).toBe(true);
   }
 
   await page.getByRole("button", { name: "Browse" }).click();

@@ -9,7 +9,7 @@ import {
   placeButton,
   sessionMenu,
 } from "./navigation";
-import { shelves } from "./overview";
+import { itemRows, openedSheet, shelves } from "./overview";
 import { rectangleOf } from "./support/geometry";
 import { expect, test } from "./support/test";
 import { useWideFont } from "./support/wide-font";
@@ -21,7 +21,11 @@ const SIZES = [
   { width: 667, height: 331 },
   { width: 412, height: 340 },
   { width: 360, height: 296 },
+  { width: 320, height: 568 },
 ];
+
+/** What is kept free under the bar of the places. */
+const gapUnder = ({ height }: { height: number }) => (height <= 480 ? 4 : 12);
 
 /* Whether a title fits the bar depends on the font, so these two leave no doubt: one is whole in
    any font, the other too long for two lines in any. The board cuts a title at 200 characters. */
@@ -100,13 +104,24 @@ async function expectBars(
   const top = await rectangleOf(bar);
   expect([top.left, top.top, top.right]).toEqual([0, 0, size.width]);
   const bottom = await rectangleOf(places);
-  expect([bottom.left, bottom.right, bottom.bottom]).toEqual([
-    0,
-    size.width,
-    size.height,
-  ]);
+  const gap = gapUnder(size);
+  expect(bottom.bottom, "the places' end").toBeCloseTo(size.height - gap, 0);
+  expect(bottom.height, "the places' height").toBeCloseTo(56, 0);
+  expect(bottom.left, "clear of the left edge").toBeGreaterThanOrEqual(12);
+  expect(bottom.right, "clear of the right edge").toBeLessThanOrEqual(
+    size.width - 12,
+  );
+  expect(
+    Math.abs(bottom.left + bottom.right - size.width) / 2,
+    "how far the places are off the middle",
+  ).toBeLessThanOrEqual(1);
   await expectWhole(bar, [back, others, name, menuButton(page)]);
-  await expectWhole(places, [items, control]);
+  await expectWhole(places, [items, items.locator(".count"), control]);
+  for (const button of [items, control]) {
+    const { width, height } = await rectangleOf(button);
+    expect(width, `the width of ${button}`).toBeGreaterThanOrEqual(44);
+    expect(height, `the height of ${button}`).toBeGreaterThanOrEqual(44);
+  }
   for (const part of [back, others, menuButton(page), items, control])
     expect(await overflows(part), `${part} is cut off`).toBe(false);
   for (const row of [
@@ -121,6 +136,47 @@ async function expectBars(
       );
   }
   await expectWordsWhole(page);
+  await expectFloating(page, gap);
+}
+
+/** What the point hits: the bar of the places itself, the pane or something in it, or neither. */
+const hitAt = (page: Page, x: number, y: number) =>
+  page.evaluate(
+    ([x, y]) => {
+      const hit = document.elementFromPoint(x, y);
+      if (hit?.id === "places-bar") return "the bar";
+      return hit?.closest("#page-pane") ? "the page" : (hit?.id ?? null);
+    },
+    [x, y],
+  );
+
+/** That the bar of the places keeps the presses that miss its buttons, leaves the page those beside
+    it, and lets the last row scroll clear of it. */
+async function expectFloating(page: Page, gap: number): Promise<void> {
+  const places = await rectangleOf(page.locator("#places-bar"));
+  const items = await rectangleOf(placeButton(page, "items"));
+  const middle = (places.top + places.bottom) / 2;
+  const padding = { x: places.left + 2, y: middle };
+  const strip = {
+    x: (items.left + items.right) / 2,
+    y: places.bottom + gap / 2,
+  };
+  expect(await hitAt(page, places.left - 6, middle), "beside").toBe("the page");
+  for (const [name, { x, y }] of Object.entries({ padding, strip })) {
+    expect(await hitAt(page, x, y), name).toBe("the bar");
+    await page.touchscreen.tap(x, y);
+    await expect(openedSheet(page), `after a tap on the ${name}`).toBeHidden();
+    await expect(placeButton(page, "items")).toHaveAttribute(
+      "aria-current",
+      "true",
+    );
+  }
+
+  const pane = page.locator("#page-pane");
+  await pane.evaluate((element) => (element.scrollTop = element.scrollHeight));
+  const last = await rectangleOf(itemRows(page).last());
+  expect(last.bottom, "the last row's end").toBeLessThanOrEqual(places.top - 8);
+  await pane.evaluate((element) => (element.scrollTop = 0));
 }
 
 test("the bars, the sessions list and the menu fit a phone's windows", async ({
@@ -210,6 +266,23 @@ test("the bars, the sessions list and the menu fit a phone's windows", async ({
     await note.evaluate((element) => element.scrollWidth > element.clientWidth),
     "a longer note is shortened",
   ).toBe(true);
+});
+
+test("the bar of the places is blurred glass, and solid where more contrast is asked for", async ({
+  page,
+  sessions,
+}) => {
+  const { sid } = await sessions.add();
+  await page.goto(`/#${sid}`);
+  const places = page.locator("#places-bar");
+  await expect(places).toHaveCSS("border-radius", "28px");
+  await expect(places).toHaveCSS("backdrop-filter", /blur/);
+  await expect(places).toHaveCSS("background-color", /^rgba\(/);
+
+  await page.emulateMedia({ contrast: "more" });
+
+  await expect(places).toHaveCSS("backdrop-filter", "none");
+  await expect(places).toHaveCSS("background-color", /^rgb\(/);
 });
 
 test("with ten other sessions waiting and a wide font, the state is whole and the name is cut", async ({

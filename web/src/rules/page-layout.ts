@@ -125,11 +125,13 @@ type Box = { top: number; left: number; width: number; height: number };
 /* The visible viewport, with its offset in the window as `top`. */
 type SeenViewport = { top: number; height: number; scale: number };
 
-/* `frame` is the page frame, which holds the pane, and `inUse` is frameInUse(). */
+/* `frame` is the page frame, which holds the pane, `placesRoom` what the bar of the places takes of
+   the frame's lower end, and `inUse` is frameInUse(). */
 type SheetPlaceInput = {
   arrangement: Arrangement;
   pane: Box;
   frame: Box;
+  placesRoom: number;
   inUse: boolean;
   viewport: SeenViewport | null;
 };
@@ -810,12 +812,21 @@ function seenBox(box: Box, inUse: boolean, viewport: SeenViewport | null): Box {
   return { top, left, width, height: Math.max(0, bottom - top) };
 }
 
-/* Where a sheet over a pane stands: `box` is what is seen of the pane, and `lowerEdge` is how far
-   down the window the sheet covers the page. On a phone that is the end of the page frame, so that
-   the bar of the places below the pane is covered too. */
+/* Where a sheet over a pane stands: `box` is what is seen of the pane above the bar of the places,
+   and `lowerEdge` is how far down the window the sheet covers the page. On a phone that is the end of
+   the page frame, so that the bar is covered too. */
 function sheetPlace(input: SheetPlaceInput): SheetPlace {
-  const { arrangement, pane, frame, inUse, viewport } = input;
-  const box = seenBox(pane, inUse, viewport);
+  const { arrangement, pane, frame, placesRoom, inUse, viewport } = input;
+  const { top, left, width } = pane;
+  const bottom = Math.min(
+    top + pane.height,
+    frame.top + frame.height - placesRoom,
+  );
+  const box = seenBox(
+    { top, left, width, height: bottom - top },
+    inUse,
+    viewport,
+  );
   const covered =
     arrangement === "phone" ? seenBox(frame, inUse, viewport) : box;
   return { box, lowerEdge: covered.top + covered.height };
@@ -1055,11 +1066,15 @@ function endChord(event: ScrollKey): "Home" | "End" | null {
 }
 
 /* How far a key scrolls a box, as a browser scrolls a document by it; null for a key that does
-   not scroll. */
-function keyScroll(box: ScrollBox, event: ScrollKey): number | null {
+   not scroll. `seen` is the height of the box that nothing floats over. */
+function keyScroll(
+  box: ScrollBox,
+  event: ScrollKey,
+  seen: number,
+): number | null {
   var modified = event.ctrlKey || event.metaKey || event.altKey;
   if (event.shiftKey && event.key !== " ") return null;
-  var page = box.clientHeight * SCROLL_PAGE_SHARE;
+  var page = seen * SCROLL_PAGE_SHARE;
   switch (modified ? endChord(event) : event.key) {
     case "ArrowUp":
       return -SCROLL_LINE;

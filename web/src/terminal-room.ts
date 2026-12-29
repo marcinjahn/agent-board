@@ -1,7 +1,7 @@
 /* The room the terminal has on the page, and its scale and place in it. */
 
 import { controlBox } from "./components/control-view.tsx";
-import { placesBarHeight } from "./components/places-bar.tsx";
+import { placesBarRoom } from "./components/places-bar.tsx";
 import { setFrameHeight, terminalFrame } from "./components/terminal-frame.tsx";
 import { visibleHeight } from "./on-screen-keyboard.ts";
 import { scrollerOf } from "./place.ts";
@@ -28,7 +28,7 @@ function terminalRoom(): TerminalSize.Extent | null {
     frame: frame.getBoundingClientRect(),
     inputsHeight: input.getBoundingClientRect().height,
     contentBottom: live.getBoundingClientRect().bottom,
-    bottomGap: BOTTOM_GAP + placesBarHeight(),
+    bottomGap: Math.max(BOTTOM_GAP, placesBarRoom()),
   });
   return TerminalSize.room({
     width:

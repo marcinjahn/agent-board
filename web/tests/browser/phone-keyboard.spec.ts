@@ -155,8 +155,11 @@ testOnKeptSession(
       expect(bar.top, "the bar's top").toBeCloseTo(0, 0);
       const inputs = await rectangleOf(page.locator(".control-input"));
       const places = await rectangleOf(page.locator("#places-bar"));
-      expect(places.bottom, "the places' end").toBeCloseTo(whole.height, 0);
-      expect(inputs.bottom, "the inputs' end").toBeCloseTo(places.top, 0);
+      expect(places.bottom, "the places' end").toBeCloseTo(
+        whole.height - 12,
+        0,
+      );
+      expect(inputs.bottom, "the inputs' end").toBeCloseTo(places.top - 8, 0);
     };
 
     await test.step("so does one that closes late and without an event, after the focus has left", () =>

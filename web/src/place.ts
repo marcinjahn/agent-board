@@ -4,7 +4,7 @@ import { rowElement } from "./components/tracked-row.ts";
 import { drawnAs } from "./frame.ts";
 import { outlineOf } from "./overview-lists.ts";
 import type { ListsSnapshot } from "./overview-lists.ts";
-import { mainScroll, pagePane } from "./page.tsx";
+import { mainScroll, pagePane, placesBarRoom } from "./page.tsx";
 import { openRowsOf, stepsBetween } from "./rules/list-outline.ts";
 import * as ListUpdate from "./rules/list-update.ts";
 import type { Area, PlacedRow } from "./rules/list-update.ts";
@@ -91,10 +91,11 @@ function overviewScroller(): Element {
   return scrollerOf(mainScroll());
 }
 
-/* The part of the window the lists are seen in: the box of what scrolls them. */
+/* The part of the window the lists are seen in: the box of what scrolls them, down to the bar of the
+   places that floats over its lower end on a phone. */
 export function areaSeen(): Area {
   const { top, bottom } = overviewScroller().getBoundingClientRect();
-  return { top, bottom };
+  return { top, bottom: bottom - placesBarRoom() };
 }
 
 function whatIsSeen(header: Element | null): Seen {

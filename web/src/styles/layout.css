@@ -365,9 +365,11 @@
     /* What is left of the safe area where no bar takes it. --bar-height is the bar's height, safe
        area included, and 0 without a bar. */
     --safe-above: max(0px, env(safe-area-inset-top, 0px) - var(--bar-height, 0px));
-    /* The same below, where the bar of the places takes it while it stands. --places-height is that
-       bar's height, safe area included. */
+    /* The same below, which the bar of the places keeps clear of while it stands. --places-below is
+       the gap under that bar, and --places-height the room it takes of the frame's lower end: the
+       bar with the gaps under and over it. */
     --safe-below: env(safe-area-inset-bottom, 0px);
+    --places-below: max(var(--space-3), env(safe-area-inset-bottom, 0px));
     --places-height: 0px;
     position: fixed;
     top: var(--frame-top, 0px);
@@ -381,7 +383,7 @@
 
   .wrap[data-arrangement="phone"]:not([data-keyboard]):has(> .places-bar) {
     --safe-below: 0px;
-    --places-height: calc(var(--places) + env(safe-area-inset-bottom, 0px));
+    --places-height: calc(var(--places-below) + var(--places) + var(--space-2));
   }
 
   html:has(.wrap[data-arrangement="phone"]) {
@@ -399,8 +401,14 @@
     gap: var(--space-2);
     padding: var(--space-2) var(--pad-right) calc(var(--space-6) + var(--safe-below))
       var(--pad-left);
+    scroll-padding-bottom: var(--places-height);
     overflow-y: auto;
     overscroll-behavior: contain;
+  }
+
+  /* What it holds scrolls under the bar of the places, and its end comes clear of the bar. */
+  .wrap[data-arrangement="phone"]:not([data-keyboard]) .page-pane:has(+ .places-bar) {
+    padding-bottom: calc(var(--places-height) + var(--space-4));
   }
 
   /* Without room to spare the blocks run from edge to edge. */
@@ -439,6 +447,11 @@
     max-width: none;
   }
 
+  /* Keeps the emulator's layers, which go up to 11, below the bar of the places. */
+  .wrap[data-arrangement="phone"] .terminal-frame {
+    isolation: isolate;
+  }
+
   /* What the page has to say stands above the sessions list, and the warnings below everything. */
   .wrap[data-arrangement="phone"] .main-scroll > .note {
     order: -1;
@@ -450,7 +463,7 @@
 
   /* The view ends with the terminal's input, so the pane holds it without scrolling. */
   .wrap[data-arrangement="phone"][data-view="control"]:has(#control-live:not([hidden])) .page-pane {
-    padding-bottom: 0;
+    padding-bottom: var(--places-height);
   }
 
   /* The bar heads the frame from edge to edge, over the pane and the start panel. */
@@ -464,22 +477,36 @@
       env(safe-area-inset-left, 0px);
   }
 
-  /* The bar of the places stands on the frame's lower edge, below what scrolls. */
+  /* The bar of the places floats over what scrolls, in the middle and as wide as its buttons. */
   .places-bar {
-    flex: none;
+    position: absolute;
+    right: max(var(--space-3), env(safe-area-inset-right, 0px));
+    bottom: var(--places-below);
+    left: max(var(--space-3), env(safe-area-inset-left, 0px));
+    z-index: 6;
     display: flex;
-    justify-content: center;
+    gap: var(--space-1);
     box-sizing: border-box;
-    height: var(--places-height);
-    padding: 0 env(safe-area-inset-right, 0px) env(safe-area-inset-bottom, 0px)
-      env(safe-area-inset-left, 0px);
+    width: fit-content;
+    height: var(--places);
+    margin-inline: auto;
+    padding: var(--space-1);
+  }
+
+  /* Takes the presses that miss the buttons, down to the frame's lower edge, so that none of them
+     reaches a row that shows through or under the bar. */
+  .places-bar::after {
+    content: "";
+    position: absolute;
+    inset: 0 0 calc(-1 * var(--places-below));
+    z-index: -1;
   }
 
   .wrap[data-keyboard] .places-bar {
     display: none;
   }
 
-  /* The foot of the sessions list stands there likewise. */
+  /* The foot of the sessions list stands on the frame's lower edge, below what scrolls. */
   .list-foot {
     flex: none;
     display: flex;
@@ -498,6 +525,10 @@
   }
 
   @media (max-height: 480px) {
+    .wrap[data-arrangement="phone"] {
+      --places-below: max(var(--space-1), env(safe-area-inset-bottom, 0px));
+    }
+
     .wrap[data-arrangement="phone"] :is(.page-pane, main, .main-column) {
       gap: var(--space-1);
     }
@@ -553,7 +584,7 @@
     top: var(--bar-height, 0px);
     right: 0;
     left: 0;
-    z-index: 6;
+    z-index: 7;
     padding: calc(var(--space-3) + var(--safe-above)) 0 var(--space-3);
   }
 
@@ -674,7 +705,8 @@
   }
 
   /* It still covers the window, so that a press anywhere closes the sheet. What it dims ends at
-     --sheet-lower-edge, which is below the bar of the places where that stands under the pane. */
+     --sheet-lower-edge, which is below the bar of the places where the box measured ends above
+     it. */
   .sheet.over-pane::backdrop {
     background: linear-gradient(var(--dim), var(--dim)) no-repeat var(--sheet-pane-left, 0px)
       var(--sheet-pane-top, 0px) / var(--sheet-pane-width, 100%)
@@ -740,10 +772,12 @@
   .wrap.compact {
     --frame-top: var(--visible-top, 0px);
     --frame-height: var(--visible-height, 100dvh);
+    background: var(--bg);
   }
 
-  .wrap.compact .start-panel.over {
-    z-index: 7;
+  /* The view ends above the bar of the places, so what it covers must not show beside the bar. */
+  .wrap.compact .page-pane {
+    margin-bottom: var(--places-height);
   }
 
   .wrap.compact .control {
@@ -751,7 +785,7 @@
     top: calc(var(--frame-top) + var(--bar-height, 0px));
     left: 0;
     right: 0;
-    z-index: 6;
+    z-index: 5;
     width: auto;
     height: calc(var(--frame-height) - var(--bar-height, 0px) - var(--places-height, 0px));
     padding: var(--safe-above) var(--pad-right) 0 var(--pad-left);

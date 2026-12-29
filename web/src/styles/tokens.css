@@ -1,10 +1,11 @@
 @layer tokens, base, layout, components;
 
 /* Custom properties only. Light is the default; data-theme on <html> wins over the system setting.
-   Every corner is one of four tokens, told by what it rounds: --r a surface, --r-s a control or a
-   box inside one, --r-x a small label or a bar, --r-pill the message field, its send button and a
-   switch. data-corners="square" on <html> makes all four zero. --radius-round is for what is round
-   in both, such as a number in its box.
+   A corner is a token, told by what it rounds: --r a surface, --r-s a control or a box inside one,
+   --r-x a small label or a bar, --r-pill the message field, its send button and a switch.
+   data-corners="square" on <html> makes these four zero. The floating bar of the places has two of
+   its own, --places-radius and --places-mark-radius for the button of the current place, which are
+   only smaller there. --radius-round is for what is round in both, such as a number in its box.
 
    The page is built of layers, told apart by tone and shadow instead of lines. From the back:
    --page, the ground everything lies on; --bg-sunken, the inside of a field; --bg, a surface;
@@ -66,6 +67,9 @@
     --lead: 28px;
     --bar: 48px;
     --places: 56px;
+    --places-radius: 28px;
+    --places-mark-radius: 24px;
+    --places-blur: blur(16px) saturate(1.5);
     --measure: 680px;
     --measure-alone: 760px;
     --pane-width: 560px;
@@ -140,6 +144,7 @@
     --shade-key: rgb(23 26 31 / 0.16);
     --shine: transparent;
     --dim: rgb(23 26 31 / 0.4);
+    --places-body: rgb(255 255 255 / 0.78);
     --qr-bg: #ffffff;
     --term-bg: #1b1f26;
     --term-fg: #dfe2e6;
@@ -211,6 +216,7 @@
       --shade-key: rgb(255 255 255 / 0.14);
       --shine: rgb(255 255 255 / 0.04);
       --dim: rgb(0 0 0 / 0.6);
+      --places-body: rgb(35 40 49 / 0.86);
       --qr-bg: #ffffff;
       --term-bg: #0b0d10;
       --term-fg: #dfe2e6;
@@ -281,6 +287,7 @@
     --shade-key: rgb(255 255 255 / 0.14);
     --shine: rgb(255 255 255 / 0.04);
     --dim: rgb(0 0 0 / 0.6);
+    --places-body: rgb(35 40 49 / 0.86);
     --qr-bg: #ffffff;
     --term-bg: #0b0d10;
     --term-fg: #dfe2e6;
@@ -308,6 +315,8 @@
     --r-s: 0px;
     --r-x: 0px;
     --r-pill: 0px;
+    --places-radius: 6px;
+    --places-mark-radius: 2px;
   }
 
   /* Touch sizes go by the input alone: a finger at any window size. */

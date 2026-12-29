@@ -819,7 +819,8 @@ and among equals the one that has waited longest first. Amber marks what waits f
 A row has a mark for the kind of the item, its title in two lines at most, one line that says what it
 asks or holds (such as how many answers a decision has, or the first words of a report) and its age.
 A press on it, or Enter, opens the item by itself in a sheet, which rises from the bottom in a window
-up to 700 px wide, over the bar of places, and stands in the middle of the pane in a wider one. The
+up to 700 px wide, over the bar of places, and stands in the middle of the pane in a wider one, above
+that bar where there is one. The
 sheet has the whole text, the commands, the answers to choose from and the buttons. "Close", a press
 beside the sheet, Escape or going back closes it. In a field with text in it, the first Escape only
 leaves the field.
@@ -1903,7 +1904,7 @@ window, a phone or tablet turned, the panes, the on-screen keyboard, the message
 room has settled. A tablet that shows the terminal takes the size like any other page that shows
 one, side by side too. The room is what the terminal has between its top and the bottom of the
 window (the visible viewport by touch), less the message box and the key row under it, and in a
-window narrower than 900 px less the bar of the places; there is no minimum height in pixels, but
+window narrower than 900 px less the bar of the places and the gaps around it; there is no minimum height in pixels, but
 the session never gets fewer than 5 rows. In a window narrower than 900 px it never gets fewer than
 60 columns, and in the Control view of the side-by-side layout never fewer than 80: where the room
 is narrower than that, it shows those columns scaled down. In a narrower window the Control view
@@ -2039,7 +2040,10 @@ below it scrolls; the page as a whole does not move.
   terminal of the open Control view is not connected, the state of the connection stands in place of
   the state. A press on the title scrolls to the top.
 - **A bar at the bottom** switches between the session's [places](#the-control-view): Items, with
-  the number of what waits for you, Initiative and Control.
+  the number of what waits for you, Initiative and Control. It floats in the middle, clear of the
+  window's edges, and what you scroll shows through it, blurred; the end of a list scrolls clear of
+  it. A press on the bar beside its buttons, or just under it, does nothing. Where the system asks
+  for less transparency, more contrast or its own colours, the bar is solid.
 - **Back**, by the arrow, goes from any place to the list. So does the browser's or the system's
   back, which also closes the settings, the menu or the form of a new session first. After a reload
   with one of them open, the first press of back changes nothing you see, and going forward or
@@ -2124,8 +2128,8 @@ With a fine pointer the Control view is also:
 Without a fine pointer, in a window narrower than 900 px, the Control view of a live session fills
 the visible viewport, the part of the window the on-screen keyboard does not cover:
 
-- **The terminal** takes the height between the bar at the top and the bar of the places. There sit the message box (one
-  line, growing while it has the focus), with the "Add images" button at its left and "Send" at its
+- **The terminal** takes the height between the bar at the top and the bar of the places. Just above
+  the bar of the places sit the message box (one line, growing while it has the focus), with the "Add images" button at its left and "Send" at its
   right, and the key row under it. On a screen at most 480 px high and at least 600 px wide, such as a
   phone on its side, the keys stand in the same row as the message box.
 - **While the on-screen keyboard is open** the message box and the key row stay above the keyboard,
@@ -2157,7 +2161,8 @@ Nothing below was tried on a phone or tablet. What you might see:
 - A sheet may stay open after you go back. A press closes it.
 - The bar at the bottom may come back a moment late after the keyboard closes, or show above the
   keyboard for a moment.
-- Its labels may sit close to the line that the phone draws for going home.
+- It may sit close to the line that the phone draws for going home.
+- Its blur may look different in Safari, or make scrolling under it less smooth.
 - An iPhone may give no tick when you press a switch. The switch works either way.
 - In the board opened from the Home Screen, iOS may not draw its own switch as Safari does. You then
   see the browser's drawing or the page's own, and the switch works.
@@ -3245,10 +3250,12 @@ The earlier binary reads boards that the newer one saved.
 The page's colours, spaces, type sizes and fixed sizes are custom properties in
 `web/src/styles/tokens.css`, the dark theme's colours among them; the other stylesheets take them
 from there.
-Every corner comes from one of four properties: `--r` (12 px) rounds a surface, `--r-s` (10 px) a
+Nearly every corner comes from one of four properties: `--r` (12 px) rounds a surface, `--r-s` (10 px) a
 control or a box inside one, `--r-x` (6 px) a small label or a bar, and `--r-pill` (22 px) the
 message field, its send button and a switch. With "Corners" set to Square, `data-corners="square"` on
-`<html>` makes all four zero. `--radius-round` gives its round ends to what is round in both: a count
+`<html>` makes all four zero. The floating bar of the places has two of its own, `--places-radius`
+(28 px) and `--places-mark-radius` (24 px, the button of the current place), which "Square" makes 6
+and 2 px. `--radius-round` gives its round ends to what is round in both: a count
 and a phase's number in its box. The state dots are drawn round.
 
 The colours follow the system's scheme until "Theme" is set to Dark or Light, which `data-theme` on

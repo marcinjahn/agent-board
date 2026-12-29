@@ -13,7 +13,7 @@ import {
   barHeight,
   drawControl,
   drawnControl,
-  placesBarHeight,
+  placesBarRoom,
 } from "./page.tsx";
 import { keepPlace } from "./place.ts";
 import * as ImageAttach from "./rules/image-attach.ts";
@@ -190,7 +190,7 @@ export function pendingPlacement(): PendingPlacement {
       frame.getBoundingClientRect().top -
       view.getBoundingClientRect().top +
       barHeight() +
-      placesBarHeight() +
+      placesBarRoom() +
       (frame.offsetHeight - frame.clientHeight) +
       parseFloat(style.paddingTop) +
       parseFloat(style.paddingBottom),

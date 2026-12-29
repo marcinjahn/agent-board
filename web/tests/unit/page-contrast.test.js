@@ -215,6 +215,9 @@ const GROUNDS = [
     text: ["ink"],
   },
   { token: "well", over: "page", rule: ".start-output", text: ["ink-2"] },
+  /* Anything of the page scrolls under this one: a text is the worst of it, and a count. */
+  { token: "places-body", over: "ink", rule: ".places-bar", text: ["ink-2"] },
+  { token: "places-body", over: "needs", rule: ".places-bar", text: ["ink-2"] },
 ];
 
 /* What is filled and never written on. */

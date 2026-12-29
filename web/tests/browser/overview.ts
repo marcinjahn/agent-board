@@ -5,7 +5,7 @@ import {
   type Response,
 } from "@playwright/test";
 
-import { scrollOf } from "./support/geometry";
+import { rectangleOf, scrollOf } from "./support/geometry";
 import type { Session } from "../../../scripts/lib/throwaway-board.mjs";
 
 /** How often the page asks the server for the board. */
@@ -100,6 +100,13 @@ export function shelves(count = 20): NonNullable<Session["items"]> {
 /** What scrolls the lists: their own column at the desk, the pane on a phone. */
 export function listsScroller(page: Page, project: string): Locator {
   return page.locator(project === "desk" ? "#main-scroll" : "#page-pane");
+}
+
+/** The lower edge of what the lists are seen in: a phone's bar of the places lies over their end. */
+export async function endOfLists(page: Page, project: string): Promise<number> {
+  return project === "desk"
+    ? page.viewportSize()!.height
+    : (await rectangleOf(page.locator("#places-bar"))).top;
 }
 
 /** Scrolls until `row` stands `below` px under the window's top edge. */

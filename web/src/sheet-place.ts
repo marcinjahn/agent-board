@@ -3,19 +3,21 @@
    no pane can hold it. */
 
 import { drawnAs, frameBox } from "./frame.ts";
-import { mainScroll, pagePane } from "./page.tsx";
+import { mainScroll, pagePane, placesBarRoom } from "./page.tsx";
 import { scrollerOf } from "./place.ts";
 import { sheetPlace } from "./rules/page-layout.ts";
 import * as LayoutStore from "./stores/layout.ts";
 import * as OpenedStore from "./stores/opened.ts";
 
-/* To be called when such a sheet opens and after whatever may move or resize the pane. */
+/* To be called when such a sheet opens and after whatever may move or resize the pane, or bring or
+   take away the bar of the places over it. */
 export function placeSheet(): void {
   if (!OpenedStore.opened.value) return;
   const { box, lowerEdge } = sheetPlace({
     arrangement: drawnAs("phone") ? "phone" : "desk",
     pane: scrollerOf(mainScroll()).getBoundingClientRect(),
     frame: frameBox(),
+    placesRoom: placesBarRoom(),
     inUse: LayoutStore.frameInUse.value,
     viewport: LayoutStore.viewportSeen.value,
   });

@@ -360,6 +360,12 @@ test(
     await page.goto("/");
     await expect(root).toHaveAttribute("data-corners", "soft");
     await expect(root).not.toHaveAttribute("data-theme");
+    /* The desk has no bar of the places, so its corners are read where they are set. */
+    const placesRadius = () =>
+      root.evaluate((element) =>
+        getComputedStyle(element).getPropertyValue("--places-radius").trim(),
+      );
+    expect(await placesRadius()).toBe("28px");
 
     await openSettings(page, false);
     await choiceOf(page, "Theme", "Dark").check();
@@ -367,6 +373,7 @@ test(
 
     await expect(root).toHaveAttribute("data-theme", "dark");
     await expect(root).toHaveAttribute("data-corners", "square");
+    expect(await placesRadius()).toBe("6px");
 
     const other = await openPage(test.info().project.use);
     const otherRoot = other.locator("html");

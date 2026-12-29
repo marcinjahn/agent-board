@@ -137,10 +137,13 @@ const LONG_REPORT = {
   },
 };
 
-/** Opens the report and expects its sheet as a panel in the middle of the pane, then closes it. */
-async function expectSheetInMiddle(page: Page, pane: Locator) {
+/** Opens the report and expects its sheet as a panel in the middle of the pane, or of the pane's
+ * part above `end`, then closes it. */
+async function expectSheetInMiddle(page: Page, pane: Locator, end?: number) {
   const panel = await rectangleOf(await openItem(page, "shelf-count"));
-  const box = await rectangleOf(pane);
+  const whole = await rectangleOf(pane);
+  const bottom = end ?? whole.bottom;
+  const box = { ...whole, bottom, height: bottom - whole.top };
   expect(
     Math.abs(panel.left + panel.right - box.left - box.right) / 2,
     "how far the panel is off the middle across",
@@ -648,7 +651,8 @@ test("an opened row is a panel in the middle of the Overview, and on the window'
   const pane = page.locator("#page-pane");
   await page.setViewportSize({ width: 800, height: 900 });
   await openPlace(page, "items");
-  await expectSheetInMiddle(page, pane);
+  const places = await rectangleOf(page.locator("#places-bar"));
+  await expectSheetInMiddle(page, pane, places.top - 8);
   const dimmedTo = await (
     await openItem(page, "shelf-count")
   ).evaluate((sheet) => {
@@ -827,7 +831,9 @@ for (const hasTouch of [false, true]) {
         "data-arrangement",
         "phone",
       );
-      expect((await rectangleOf(page.locator("#places-bar"))).bottom).toBe(700);
+      expect((await rectangleOf(page.locator("#places-bar"))).bottom).toBe(
+        700 - 12,
+      );
       const counted = page
         .locator("#places-bar")
         .getByLabel("3 in all: 2 need you, 1 to read");
