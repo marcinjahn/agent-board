@@ -54,6 +54,27 @@ fn at_work(mut board: Value, state: &str, reason: &str) -> Value {
     board
 }
 
+/// Has the user give the session a title, which its transcript holds.
+fn write_title(board: &Harness, sid: &str, title: &str) {
+    let transcripts = board.path("projects/-home-user-project");
+    fs::create_dir_all(&transcripts).expect("a project directory");
+    let line = json!({"type": "custom-title", "customTitle": title, "sessionId": sid});
+    fs::write(
+        transcripts.join(format!("{sid}.jsonl")),
+        format!("{line}\n"),
+    )
+    .expect("a transcript");
+}
+
+async fn until_titled(board: &Harness, sid: &str, title: &str) {
+    let path = format!("/api/sessions/{sid}");
+    let deadline = Instant::now() + PATIENCE;
+    while board.get(&path).await.json()["displayedTitle"] != title {
+        assert!(Instant::now() < deadline, "the title was never read");
+        tokio::time::sleep(POLL).await;
+    }
+}
+
 /// The live session `s`, which works in the session host `work`.
 struct Session {
     desk: Desk,
@@ -99,11 +120,7 @@ impl Session {
         more["name"] = json!("work");
         more["event"] = json!(event);
         more["at"] = json!(time::format_millis(at));
-        let reply = self
-            .desk
-            .board
-            .post("/api/sessions/s/events", &more)
-            .await;
+        let reply = self.desk.board.post("/api/sessions/s/events", &more).await;
         assert_eq!(reply.json()["result"], "taken", "{more}");
     }
 
@@ -121,7 +138,8 @@ impl Session {
     async fn receive_last(&self) {
         let text = self.host.typed().pop().expect("something was typed");
         let mark = &text[text.find("[[board:").expect("a mark")..];
-        self.take("UserPromptSubmit", json!({"marks": [mark]})).await;
+        self.take("UserPromptSubmit", json!({"marks": [mark]}))
+            .await;
     }
 
     async fn post(&self, action: &str, body: &Value) -> Reply {
@@ -260,7 +278,7 @@ async fn a_question_in_the_terminal_holds_a_message_but_not_the_users_answer() {
         let answer = answer_text("pick", "Which?", "A");
         assert_eq!(
             without_marks(&session.host.typed())[before..],
-            [answer.clone()]
+            [answer.as_str()]
         );
         assert_eq!(session.shown().await["held"], true);
 
@@ -352,8 +370,7 @@ async fn a_message_that_was_not_seen_to_arrive_is_typed_again_by_a_press_only() 
 #[tokio::test]
 async fn a_message_that_could_not_be_typed_waits_for_a_press() {
     let desk = Desk::sweeping();
-    desk.board
-        .write_board("s", &linked("work", &json!({})));
+    desk.board.write_board("s", &linked("work", &json!({})));
     paused_long_ago(&desk.board, "s", false);
     let _live = desk.live("s");
     drop(desk.board.app.spawn_background());
@@ -386,8 +403,7 @@ async fn a_session_that_does_not_answer_is_left_as_it_was() {
         for (action, body) in [("pause", json!({"force": true})), ("resume", json!({}))] {
             let desk = Desk::new();
             let host = desk.host("work", manner);
-            desk.board
-                .write_board("s", &linked("work", &json!({})));
+            desk.board.write_board("s", &linked("work", &json!({})));
             if action == "resume" {
                 paused_long_ago(&desk.board, "s", true);
             }
@@ -425,19 +441,17 @@ async fn pause_all_asks_what_is_at_work_and_tells_of_every_live_session_once() {
         sockets,
     };
     let none = json!({});
+    let working = |name| at_work(linked(name, &none), "working", "prompt");
+    let idle = |name| at_work(linked(name, &none), "your_turn", "finished");
+    let blocked = at_work(linked("blocked", &none), "blocked", "permission");
     for (sid, board) in [
-        ("asked", at_work(linked("asked", &none), "working", "prompt")),
-        (
-            "blocked",
-            at_work(linked("blocked", &none), "blocked", "permission"),
-        ),
-        ("ended", at_work(linked("ended", &none), "working", "prompt")),
-        ("gone", at_work(linked("gone", &none), "working", "prompt")),
-        (
-            "idle",
-            at_work(linked("idle", &none), "your_turn", "finished"),
-        ),
-        ("paused", at_work(linked("paused", &none), "working", "prompt")),
+        ("asked", working("asked")),
+        ("blocked", blocked),
+        ("ended", working("ended")),
+        ("gone", working("gone")),
+        ("idle", idle("idle")),
+        ("idle-gone", idle("idle-gone")),
+        ("paused", working("paused")),
         ("questioned", linked("questioned", &none)),
         ("unlinked", at_work(board_with(&none), "working", "prompt")),
     ] {
@@ -449,6 +463,7 @@ async fn pause_all_asks_what_is_at_work_and_tells_of_every_live_session_once() {
         "blocked",
         "gone",
         "idle",
+        "idle-gone",
         "paused",
         "questioned",
         "unlinked",
@@ -468,18 +483,14 @@ async fn pause_all_asks_what_is_at_work_and_tells_of_every_live_session_once() {
         .post("/api/sessions/questioned/events", &question)
         .await;
     assert_eq!(reply.json()["result"], "taken");
-    let transcripts = desk.board.path("projects/-home-user-project");
-    fs::create_dir_all(&transcripts).expect("a project directory");
-    let title = json!({"type": "custom-title", "customTitle": "Shop", "sessionId": "asked"});
-    fs::write(transcripts.join("asked.jsonl"), format!("{title}\n")).expect("a transcript");
+    write_title(&desk.board, "asked", "Shop");
     drop(desk.board.app.spawn_background());
-    let deadline = Instant::now() + PATIENCE;
-    while desk.board.get("/api/sessions/asked").await.json()["displayedTitle"] != "Shop" {
-        assert!(Instant::now() < deadline, "the title was never read");
-        tokio::time::sleep(POLL).await;
-    }
+    until_titled(&desk.board, "asked", "Shop").await;
 
-    let reply = desk.board.post("/api/pauses", &json!({"force": true})).await;
+    let reply = desk
+        .board
+        .post("/api/pauses", &json!({"force": true}))
+        .await;
 
     assert_eq!(reply.status, StatusCode::OK, "{}", reply.text());
     assert_eq!(
@@ -492,7 +503,7 @@ async fn pause_all_asks_what_is_at_work_and_tells_of_every_live_session_once() {
                 "title": null,
                 "reason": "the session does not answer",
             }],
-            "leftAlone": {"idle": 1, "alreadyPaused": 1, "cannotBePaused": 1, "starting": 0},
+            "leftAlone": {"idle": 2, "alreadyPaused": 1, "cannotBePaused": 1, "starting": 0},
         })
     );
     let expected = |name: &str| match name {
@@ -506,11 +517,10 @@ async fn pause_all_asks_what_is_at_work_and_tells_of_every_live_session_once() {
     for (name, host) in &hosts {
         assert_eq!(without_marks(&host.typed()), expected(name), "{name}");
     }
-    assert!(
-        desk.board.read_board("gone")["session"]
-            .get("pause")
-            .is_none()
-    );
+    for sid in ["gone", "idle", "idle-gone"] {
+        let board = desk.board.read_board(sid);
+        assert!(board["session"].get("pause").is_none(), "{sid}: {board}");
+    }
     assert_eq!(
         requests(&desk.board),
         [json!({
@@ -637,9 +647,7 @@ async fn a_pause_outlives_the_program_and_the_server_until_it_is_resumed() {
     let shown = restarted.get("/api/sessions/s").await.json()["pause"].clone();
     assert_eq!(shown["words"], "Paused");
 
-    let reply = restarted
-        .post("/api/sessions/s/resume", &json!({}))
-        .await;
+    let reply = restarted.post("/api/sessions/s/resume", &json!({})).await;
 
     assert_eq!(reply.status, StatusCode::OK, "{}", reply.text());
     assert_eq!(reply.json()["pause"]["state"], "resuming");

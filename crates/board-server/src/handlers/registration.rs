@@ -240,7 +240,11 @@ pub(crate) async fn register(
     let registered = sid.clone();
     let is_message_to_type = app
         .with_lock(move |locked| match locked.load(&registered) {
-            Ok(board) => Ok(is_pause_message_to_type(locked, registered.as_str(), &board)?),
+            Ok(board) => Ok(is_pause_message_to_type(
+                locked,
+                registered.as_str(),
+                &board,
+            )?),
             Err(LoadError::NoBoard { .. }) => Ok(false),
             Err(error) => Err(error.into()),
         })

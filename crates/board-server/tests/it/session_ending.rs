@@ -383,8 +383,7 @@ fn press_pause(desk: &Desk) {
 }
 
 fn has_pause(desk: &Desk) -> bool {
-    desk.board
-        .change_board("s", |board| pause::exists(board))
+    desk.board.change_board("s", |board| pause::exists(board))
 }
 
 #[tokio::test]

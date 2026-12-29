@@ -222,21 +222,9 @@ impl Route {
             ("GET", ["board"]) => return Some(Self::Board),
             ("POST", ["cleanup"]) => return Some(Self::Cleanup),
             ("POST", ["deploy-requests"]) => return Some(Self::RequestDeploy),
-            ("GET", ["push"]) => return Some(Self::Push(PushRoute::State)),
-            ("POST", ["push", "subscriptions"]) => {
-                return Some(Self::Push(PushRoute::Subscribe));
+            (method, ["push", rest @ ..]) => {
+                return PushRoute::parse(method, rest).map(Self::Push);
             }
-            ("POST", ["push", "subscriptions", "check"]) => {
-                return Some(Self::Push(PushRoute::Check));
-            }
-            ("POST", ["push", "subscriptions", "forget"]) => {
-                return Some(Self::Push(PushRoute::Forget));
-            }
-            ("GET", ["push", "host"]) => return Some(Self::Push(PushRoute::Host)),
-            ("POST", ["push", "subscriptions", "remove"]) => {
-                return Some(Self::Push(PushRoute::Remove));
-            }
-            ("POST", ["push", "test"]) => return Some(Self::Push(PushRoute::Test)),
             ("POST", ["pairing-codes"]) => return Some(Self::Devices(DeviceRoute::MakeCode)),
             ("POST", ["pairing-codes", "redeem"]) => {
                 return Some(Self::Devices(DeviceRoute::Redeem));
@@ -458,6 +446,20 @@ fn decoded(segment: &str) -> Option<String> {
 }
 
 impl PushRoute {
+    /// The route for the `rest` of a path below `/api/push`.
+    fn parse(method: &str, rest: &[&str]) -> Option<Self> {
+        match (method, rest) {
+            ("GET", []) => Some(Self::State),
+            ("POST", ["subscriptions"]) => Some(Self::Subscribe),
+            ("POST", ["subscriptions", "check"]) => Some(Self::Check),
+            ("POST", ["subscriptions", "forget"]) => Some(Self::Forget),
+            ("GET", ["host"]) => Some(Self::Host),
+            ("POST", ["subscriptions", "remove"]) => Some(Self::Remove),
+            ("POST", ["test"]) => Some(Self::Test),
+            _ => None,
+        }
+    }
+
     const fn pattern(self) -> &'static str {
         match self {
             Self::State => "GET /api/push",

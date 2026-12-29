@@ -162,7 +162,10 @@ fn settle_and_find_due(locked: &mut Locked<'_>) -> Result<Vec<Id>, Error> {
         let to_type = settle_pause(locked, &sid, &mut board)
             .and_then(|()| is_pause_message_to_type(locked, &sid, &board))
             .unwrap_or_else(|error| {
-                tracing::error!("cannot settle the pause of session {sid}:\n{}", chain(&error));
+                tracing::error!(
+                    "cannot settle the pause of session {sid}:\n{}",
+                    chain(&error)
+                );
                 false
             });
         if to_type {
@@ -343,12 +346,10 @@ fn take_next(locked: &mut Locked<'_>, sid: &Id) -> Result<Option<(Sent, String)>
     }
 }
 
-fn take_pause_message(
-    locked: &mut Locked<'_>,
-    sid: &Id,
-) -> Result<Option<(Sent, String)>, Error> {
+fn take_pause_message(locked: &mut Locked<'_>, sid: &Id) -> Result<Option<(Sent, String)>, Error> {
     let mut board = locked.load(sid)?;
-    let Some((mark, sent)) = mark_pause_message_sent(locked, sid, &mut board)? else {
+    let Some(MarkedMessage { mark, sent }) = mark_pause_message_sent(locked, sid, &mut board)?
+    else {
         return Ok(None);
     };
     locked.save(sid.as_str(), &board)?;
@@ -356,13 +357,19 @@ fn take_pause_message(
     Ok(sent.value.map(|text| (Sent::PauseMessage { mark }, text)))
 }
 
-/// Marks the message of the pause as sent on `board`, which is still to be saved, and answers its
-/// mark. `None` when it is not to be typed any more.
+/// The message of a pause as it was marked as sent.
+struct MarkedMessage {
+    mark: String,
+    sent: Applied<Option<String>>,
+}
+
+/// Marks the message of the pause as sent on `board`, which is still to be saved. `None` when it
+/// is not to be typed any more.
 fn mark_pause_message_sent(
     locked: &Locked<'_>,
     sid: &Id,
     board: &mut Board,
-) -> Result<Option<(String, Applied<Option<String>>)>, Error> {
+) -> Result<Option<MarkedMessage>, Error> {
     if !is_pause_message_to_type(locked, sid.as_str(), board)? {
         return Ok(None);
     }
@@ -370,7 +377,7 @@ fn mark_pause_message_sent(
     // A number the board never had before, so that no two messages share a mark.
     let mark = mark(sid.as_str(), locked.store().touch(board)?);
     let sent = pause::take_message(board, sid.as_str(), &mark, question_open, locked.at());
-    Ok(sent.changed.then_some((mark, sent)))
+    Ok(sent.changed.then_some(MarkedMessage { mark, sent }))
 }
 
 fn take_input(
@@ -396,7 +403,9 @@ fn record_undeliverable(locked: &mut Locked<'_>, sid: &Id, wanted: &Due) -> Resu
     let mut board = locked.load(sid)?;
     let (tried, failed) = match wanted {
         Due::PauseMessage => {
-            let Some((mark, sent)) = mark_pause_message_sent(locked, sid, &mut board)? else {
+            let Some(MarkedMessage { mark, sent }) =
+                mark_pause_message_sent(locked, sid, &mut board)?
+            else {
                 return Ok(());
             };
             let failed = pause::typing_failed(&mut board, sid.as_str(), &mark);

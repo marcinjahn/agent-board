@@ -101,7 +101,10 @@ pub(crate) fn set_silenced(
                 [
                     ("session", sid.as_str().into()),
                     ("from", pause::FROM.into()),
-                    ("outcome", if silenced { "silenced" } else { "ended" }.into()),
+                    (
+                        "outcome",
+                        if silenced { "silenced" } else { "ended" }.into(),
+                    ),
                 ],
             )
             .into(),

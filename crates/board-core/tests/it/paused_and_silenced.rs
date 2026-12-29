@@ -15,7 +15,7 @@ fn a_session_of_the_boards_answer_is_listed_and_counted_as_every_case_says() {
     let text = fs::read_to_string(file).expect("readable");
     let file: Value = serde_json::from_str(&text).expect("JSON");
     let cases = file["cases"].as_array().expect("cases");
-    assert!(!cases.is_empty());
+    assert_ne!(cases, &Vec::<Value>::new());
 
     for case in cases {
         let rule = PausedAndSilenced::of(case["session"].as_object().expect("a session"));

@@ -102,9 +102,6 @@ impl Error {
     pub fn reply(&self) -> Option<(StatusCode, String)> {
         match self {
             Self::Rejected { status, message } => Some((*status, message.clone())),
-            Self::Refused { .. } | Self::Registered { .. } => {
-                Some((StatusCode::CONFLICT, self.to_string()))
-            }
             Self::Load(LoadError::NoBoard { .. })
             | Self::NoSuchItem(_)
             | Self::Close(CloseError::NoSuchItem(_))
@@ -112,7 +109,9 @@ impl Error {
             | Self::SendAgain(SendAgainError::NoSuchItem(_)) => {
                 Some((StatusCode::NOT_FOUND, self.to_string()))
             }
-            Self::Close(CloseError::NotClosable(_))
+            Self::Refused { .. }
+            | Self::Registered { .. }
+            | Self::Close(CloseError::NotClosable(_))
             | Self::Deployment(DeploymentError::IdTaken(_))
             | Self::SendAgain(SendAgainError::NothingToSendAgain(_))
             | Self::PushSubscriptions(SubscriptionStoreError::Full) => {
