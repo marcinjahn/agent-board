@@ -647,14 +647,18 @@ impl Hosted {
     }
 
     /// Reports session `sid` as the one running under the session host.
-    async fn register(&self, sid: &str) {
-        let reply = self
-            .board
+    async fn report(&self, sid: &str) -> Reply {
+        self.board
             .post(
                 &format!("/api/sessions/{sid}/registration"),
                 &json!({"hostPid": std::process::id(), "cwd": "/work"}),
             )
-            .await;
+            .await
+    }
+
+    /// Reports session `sid`, and expects it to be taken.
+    async fn register(&self, sid: &str) {
+        let reply = self.report(sid).await;
         assert_eq!(reply.json(), json!({"controllable": true}));
     }
 
@@ -866,6 +870,34 @@ async fn a_session_whose_link_moved_takes_its_pause_and_its_silence_along() {
     let shown = hosted.board.get("/api/sessions/new").await.json();
     assert_eq!(shown["pause"]["state"], "paused", "{shown}");
     assert_eq!(shown["silenced"], json!({"since": at(1)}));
+}
+
+#[tokio::test]
+async fn a_link_that_cannot_be_saved_to_the_new_board_leaves_the_old_one_as_it_was() {
+    let hosted = Hosted::new();
+    hosted.register("old").await;
+    let stored = pause_and_silence(&hosted.board, "old", 1);
+    let old = hosted.board.read_board("old");
+    // A board is written to this file first, so a directory in its place fails that save alone.
+    let in_the_way = hosted.board.path("boards/new.tmp");
+    fs::create_dir(&in_the_way).expect("a directory");
+
+    let reply = hosted.report("new").await;
+
+    assert_eq!(
+        reply.status,
+        StatusCode::INTERNAL_SERVER_ERROR,
+        "{}",
+        reply.text()
+    );
+    assert!(hosted.board.path("boards/old.json").exists());
+    assert_eq!(hosted.board.read_board("old"), old);
+
+    fs::remove_dir(&in_the_way).expect("the directory is removed");
+    hosted.register("new").await;
+
+    assert_eq!(stored_pause_and_silence(&hosted.board, "new"), stored);
+    assert!(!hosted.board.path("boards/old.json").exists());
 }
 
 #[tokio::test]

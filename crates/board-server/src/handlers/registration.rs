@@ -462,7 +462,7 @@ fn link(locked: &mut Locked<'_>, sid: &Id, link: &Link) -> Result<Vec<Released>,
         Err(LoadError::NoBoard { .. }) => new_board(),
         Err(error) => return Err(error.into()),
     };
-    let mut released = Vec::new();
+    let mut losing = Vec::new();
     let mut left_behind = Vec::new();
     for (other, listed) in locked.all_boards()? {
         let Ok(mut other_board) = listed else {
@@ -477,12 +477,7 @@ fn link(locked: &mut Locked<'_>, sid: &Id, link: &Link) -> Result<Vec<Released>,
             left_behind.push((other_board.seq(), Carried::of(&other_board), moved));
             other_board.remove_link();
             locked.store().touch(&mut other_board)?;
-            locked.save(&other, &other_board)?;
-            let board = release(locked, &other, &other_board);
-            released.push(Released {
-                session: other,
-                board,
-            });
+            losing.push((other, other_board));
         }
     }
     // Of several boards that lose the link, the one written last is the session's latest.
@@ -500,7 +495,15 @@ fn link(locked: &mut Locked<'_>, sid: &Id, link: &Link) -> Result<Vec<Released>,
         locked.store().touch(&mut board)?;
         locked.save(sid.as_str(), &board)?;
     }
-    Ok(released)
+    // Only now, so that a failure on the way leaves what moves on one board or on both.
+    losing
+        .into_iter()
+        .map(|(session, other_board)| {
+            locked.save(&session, &other_board)?;
+            let board = release(locked, &session, &other_board);
+            Ok(Released { session, board })
+        })
+        .collect()
 }
 
 /// Whether two links are to the same run of a session host.
