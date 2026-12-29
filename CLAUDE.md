@@ -56,7 +56,8 @@ cargo nextest run --locked --workspace
   (internals, "Usage") or a push service (internals, "Push notifications").
 - `end/session_host.rs` alone decides which process `kill --force` may signal (tests, "Tests").
 - Never commit the recording of a real session; transcripts in tests are made up, a public address a
-  test listens on is a documentation one, and tests never listen on a private address that is up
-  (tests, "Tests"). Private text in a recorded screen is replaced (page, "Sessions on the page").
+  test listens on is a documentation one, and tests that run the binary never listen on a private
+  address that is up (tests, "Tests"). Private text in a recorded screen is replaced (page,
+  "Sessions on the page").
 - No `unsafe`; no `unwrap` or `expect` outside tests (tests, "Lints").
 - Never edit or reformat the vendored fonts (page, "xterm.js, the fonts and caching").

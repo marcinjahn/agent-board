@@ -229,8 +229,8 @@ there is one; a session without them is answered as before. The rules are in
   pause or the program ends, or at `/clear`.
 - `paused_and_silenced.rs` says what a pause or a silence changes for a reader: the group, the words,
   whether the count is in a total, whether a notice is due. It works out no ordinary group or count.
-  Its cases are `web/tests/fixtures/paused-and-silenced.json`, the one table for the host's rule and
-  the page's.
+  Its cases are `web/tests/fixtures/paused-and-silenced.json`, the table this rule is held to; the
+  page's rule is to be held to the same one.
 - The server sends no notice for a silenced session, and cleanup keeps a session with a pause.
 
 ## Reports

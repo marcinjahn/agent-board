@@ -41,6 +41,7 @@
   | `rows.ts`          | what the user has begun, changed or copied in the rows, and what is asked again |
   | `selection.ts`     | the selected session and what of it is shown                                    |
   | `start-form.ts`    | the form that starts a session, and the starts this page made                   |
+  | `step-work.ts`     | what the server has told of the work on the step whose sheet is open            |
   | `tap.ts`           | a tap on a notification: awaited, where it lands and the row it points at       |
   | `terminal.ts`      | the terminal of the open Control view and its connection                        |
 
@@ -72,7 +73,9 @@
   handles (`handle.tsx`), `#main-scroll` (the start form,
   `start-form.tsx` with `directory-browser.tsx`; the note, `note.tsx`; `#app`, `overview.tsx`
   with `items-frame.tsx`, `window-notice.tsx`, `custom-view.tsx` and `initiative-part.tsx`), the
-  sheet of the row that is open (`opened-row.tsx` with `opened-item.tsx` and `opened-step.tsx`),
+  sheet of the row that is open (`opened-row.tsx` with `opened-item.tsx` and `opened-step.tsx`,
+  whose blocks are `step-activity.tsx`, `step-timeline.tsx`, `phase-agents.tsx` and
+  `step-changes.tsx`),
   `#control` (`control-view.tsx`), its bar `#control-bar` (`control-bar.tsx`), and the rail of a
   closed terminal (`terminal-rail.tsx`), all in `components/`. `components/marks.tsx` has
   the marks, counts and notices they share, and `components/grouped-list.tsx` the building stones of
