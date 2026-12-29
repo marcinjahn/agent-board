@@ -2646,17 +2646,18 @@ count), and `words` stays `Paused`; the reader adds the number.
 For a session that is not live, the session controls also say whether a [resumed
 start](#starting-an-ended-session-again) can be made of it:
 
-| Member            | What it holds                                                                        |
-| ----------------- | ------------------------------------------------------------------------------------ |
-| `resumable`       | `true` or `false`.                                                                   |
-| `whyNotResumable` | Where it is `false`: `resuming`, `no_record`, `directory_gone` or `no_conversation`. |
-| `locations`       | The session locations it can be started in; empty when the board has no record.      |
-| `location`        | Where it ran, `host` or `cage`; only with a record.                                  |
-| `directory`       | Its directory; only with a record.                                                   |
+| Member            | What it holds                                                                                   |
+| ----------------- | ----------------------------------------------------------------------------------------------- |
+| `resumable`       | `true` or `false`.                                                                              |
+| `whyNotResumable` | Where it is `false`: `resuming`, `running`, `no_record`, `directory_gone` or `no_conversation`. |
+| `locations`       | The session locations it can be started in; empty when the board has no record.                 |
+| `location`        | Where it ran, `host` or `cage`; only with a record.                                             |
+| `directory`       | Its directory; only with a record.                                                              |
 
-The session controls answer from what the server keeps: whether a directory is there can be 10
-seconds old, and right after a start of the server an ended session says `no_conversation` until the
-server has read the conversations.
+`running` means that the session's program still runs although the session is not live. The session
+controls answer from what the server keeps: this answer, and whether a directory is there, can be
+about 10 seconds old, and right after a start of the server an ended session says `no_conversation`
+until the server has read the conversations.
 
 The answer to Pause all has each session it was for in one place:
 
@@ -3759,9 +3760,11 @@ Every registration report (see [Linking to the board](#linking-to-the-board)) is
 It holds the `session` that reported, the `pid` it reported and, when a session host matched, its
 `name`, `location` and `program_pid`. The `outcome` is `linked` (with `released`: each `session` that
 lost the link and what became of its `board`, `deleted` or `kept`), `nested_run` (the answer was
-"not controllable"), `no_session_host` (with `link_removed`: whether a link was removed) or
-`refused` (with `reason`: `not_its_terminal`, `linked_elsewhere` or `key_not_checked`). The
-working directory is never recorded.
+"not controllable"), `no_session_host` (with `link_removed`: whether a link was removed),
+`superseded` or `refused` (with `reason`: `not_its_terminal`, `linked_elsewhere` or
+`key_not_checked`). A repeated report also has `again: true`; [Linking to the
+board](#linking-to-the-board) says what it and `superseded` mean. The working directory is never
+recorded.
 
 A pairing and a revocation are recorded as `device_paired` and `device_revoked` events, each with the
 `device`'s name.
