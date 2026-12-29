@@ -246,6 +246,7 @@ user, as the board's own such lines are.
 
 - Line 14b needs all of these:
   - the session is idle, as the note on line 15 has the word, and sends an event of every call;
+  - the session's last turn was neither interrupted nor ended in a failure;
   - `AGENT_BOARD_TASK_ACTIVITY` is not `off`;
   - no open item of line 16 names the phase;
   - at least one agent is tied to the phase, the coordinating agent and helpers included, and no call
@@ -757,7 +758,8 @@ first. An address that a `pr` item of the session already has is not asked for t
   no agent is tied to, of an ended session, and after a call it lost sight of that may still run.
   Where the session's timeline could not be read, no agent is tied until one is heard of again. It
   also says nothing while the session is at work, be that for hours on another phase, or after a
-  turn that ended with a background task still running.
+  turn that ended with a background task still running. Nor does it say it after a turn that was
+  interrupted or ended in a failure: it cannot know then whether a background task still runs.
 - A coordinating session that works on without starting a task and leaves its `now` line in place
   keeps the line standing.
 - The board can tell that the user did a step and the session has not recorded it only for a `user`
@@ -775,73 +777,19 @@ first. An address that a `pr` item of the session already has is not asked for t
 - A file whose content a filter transforms has no counts and no diff.
 - The working files of a session whose workspace the host cannot open cannot be read.
 
-## What the section says today
+## An example
 
-The rule applied by hand to the plan of the initiative `board-remote-control`, as its files stood on
-2026-12-24. GitHub and the state of the session were not asked; what only they could tell stands in
-brackets.
+The rule applied by hand to an invented plan. GitHub and the state of the session are not asked; what
+only they could tell stands in brackets. Of its completed phases only Phase 1 has a pull request.
 
-| Phase | Status        | What its row says                                                                                                                               |
-| ----- | ------------- | ----------------------------------------------------------------------------------------------------------------------------------------------- |
-| 1     | `completed`   | done [only GitHub can tell whether its pull request is merged; if it is not, the row adds so]                                                   |
-| 2     | `completed`   | done                                                                                                                                            |
-| 3     | `completed`   | done                                                                                                                                            |
-| 4     | `completed`   | done                                                                                                                                            |
-| 5     | `completed`   | done                                                                                                                                            |
-| 6     | `completed`   | done                                                                                                                                            |
-| 7     | `completed`   | done                                                                                                                                            |
-| 8     | `completed`   | done                                                                                                                                            |
-| 9     | `completed`   | done                                                                                                                                            |
-| 10    | `completed`   | done                                                                                                                                            |
-| 11    | `completed`   | done                                                                                                                                            |
-| 12    | `completed`   | done                                                                                                                                            |
-| 13    | `completed`   | done                                                                                                                                            |
-| 14    | `completed`   | done                                                                                                                                            |
-| 15    | `completed`   | done                                                                                                                                            |
-| 16    | `completed`   | done                                                                                                                                            |
-| 17    | `completed`   | done                                                                                                                                            |
-| 18    | `completed`   | done                                                                                                                                            |
-| 19    | `completed`   | done                                                                                                                                            |
-| 20    | `completed`   | done                                                                                                                                            |
-| 21    | `completed`   | done                                                                                                                                            |
-| 22    | `completed`   | done                                                                                                                                            |
-| 23    | `completed`   | done                                                                                                                                            |
-| 24    | `completed`   | done                                                                                                                                            |
-| 25    | `completed`   | done                                                                                                                                            |
-| 26    | `completed`   | done                                                                                                                                            |
-| 27    | `completed`   | done                                                                                                                                            |
-| 28    | `completed`   | done                                                                                                                                            |
-| 29    | `completed`   | done                                                                                                                                            |
-| 30    | `completed`   | done                                                                                                                                            |
-| 31    | `completed`   | done                                                                                                                                            |
-| 32    | `completed`   | done                                                                                                                                            |
-| 33    | `completed`   | marked done, but Task 13 is not                                                                                                                 |
-| 34    | `pending`     | not started, not split into tasks yet                                                                                                           |
-| 35    | `completed`   | done                                                                                                                                            |
-| 36    | `completed`   | done                                                                                                                                            |
-| 37    | `completed`   | done                                                                                                                                            |
-| 38    | `completed`   | done                                                                                                                                            |
-| 39    | `completed`   | done                                                                                                                                            |
-| 40    | `completed`   | done                                                                                                                                            |
-| 41    | `completed`   | done                                                                                                                                            |
-| 42    | `completed`   | done                                                                                                                                            |
-| 43    | `completed`   | done                                                                                                                                            |
-| 44    | `completed`   | done                                                                                                                                            |
-| 45    | `completed`   | done                                                                                                                                            |
-| 46    | `pending`     | waiting for Phase 63 to be merged                                                                                                               |
-| 47    | `completed`   | done                                                                                                                                            |
-| 48    | `completed`   | done                                                                                                                                            |
-| 49    | `pending`     | waiting for Phase 46 to be merged, not split into tasks yet                                                                                     |
-| 50    | `pending`     | waiting for Phase 49 to be merged, not split into tasks yet                                                                                     |
-| 51    | `pending`     | waiting for Phase 50 to be deployed, not split into tasks yet                                                                                   |
-| 52    | `completed`   | done                                                                                                                                            |
-| 53    | `completed`   | done                                                                                                                                            |
-| 54    | `completed`   | done                                                                                                                                            |
-| 55    | `completed`   | done                                                                                                                                            |
-| 56    | `pending`     | waiting for Phase 49, 50 and 51 to be deployed, not split into tasks yet                                                                        |
-| 57    | `pending`     | waiting for Phase 56 to be deployed, not split into tasks yet                                                                                   |
-| 58    | `pending`     | waiting for Phase 56 and 57 to be deployed, not split into tasks yet                                                                            |
-| 59    | `pending`     | waiting for Phase 57 and 58 to be deployed, not split into tasks yet                                                                            |
-| 60    | `pending`     | waiting for Phase 56 and 57 to be deployed, not split into tasks yet                                                                            |
-| 61    | `completed`   | done                                                                                                                                            |
-| 63    | `in_progress` | working: Analyse Plan Contract [only the state of the session can tell whether "its session is idle · " or "its session has ended · " opens it] |
+| Phase | Status        | What its row says                                                                                                                                                                   |
+| ----- | ------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 1     | `completed`   | done [only GitHub can tell whether its pull request is merged; if it is not, the row adds so]                                                                                       |
+| 2     | `completed`   | done                                                                                                                                                                                |
+| 3     | `completed`   | marked done, but Task 6 is not                                                                                                                                                      |
+| 4     | `in_progress` | working: Write The Importer [only the state of the session can tell whether "its session is idle · " or "its session has ended · " opens it]                                        |
+| 5     | `in_progress` | Task 3 Add The Search Field is in progress, but nothing has worked on it since 14:05 [only the session can tell: said while it is idle after a finished turn, else line 15 applies] |
+| 6     | `pending`     | waiting for Phase 4 to be merged                                                                                                                                                    |
+| 7     | `pending`     | waiting for Phase 6 to be merged, not split into tasks yet                                                                                                                          |
+| 8     | `pending`     | waiting for Phase 4, 5 and 7 to be deployed, not split into tasks yet                                                                                                               |
+| 9     | `pending`     | not started, not split into tasks yet                                                                                                                                               |

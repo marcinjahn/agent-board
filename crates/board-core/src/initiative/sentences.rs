@@ -16,7 +16,7 @@ use super::plan::{
     Summary, TEXT_CHARS, Task, TasksFile, cut,
 };
 use crate::commit_address::CommitAddress;
-use crate::derived_state::Condition;
+use crate::derived_state::{Condition, YourTurnReason};
 use crate::pull_request::PullRequest;
 use crate::session_event::Line;
 use crate::task_activity::{
@@ -1037,7 +1037,14 @@ impl Case<'_, '_> {
         let session = self.facts.session;
         let can_know = !session.activity_is_off && session.activity.reports_every_call;
         let is_idle = matches!(session.stop(), Some(Stop::Idle));
-        if !can_know || !is_idle || self.open_item().is_some() {
+        // Which background tasks still run is told only when a turn finishes.
+        let may_run_unseen = matches!(
+            session.condition,
+            Some(Condition::YourTurn(
+                YourTurnReason::Error | YourTurnReason::Interrupted
+            ))
+        );
+        if !can_know || !is_idle || may_run_unseen || self.open_item().is_some() {
             return None;
         }
         let stopped = session.since?;

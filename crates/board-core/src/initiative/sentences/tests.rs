@@ -2083,6 +2083,43 @@ mod agents_at_work {
             assert!(!is_said(&phases, &idle_since("12:01:00", quiet())));
         }
 
+        /// `session`, had its last turn ended for `reason`.
+        fn turn_ended(reason: YourTurnReason, session: SessionFacts) -> SessionFacts {
+            SessionFacts {
+                condition: Some(Condition::YourTurn(reason)),
+                ..session
+            }
+        }
+
+        #[track_caller]
+        fn assert_never_said_after(reason: YourTurnReason) {
+            let phases = documents();
+            let hours_ago = after(&phases, &worked("a", 1, "10:00:00"));
+            for session in [quiet(), idle_since("10:00:00", hours_ago)] {
+                let session = turn_ended(reason, session);
+                assert_eq!(
+                    phase_text(&phases, &session),
+                    "its session is idle · Documents"
+                );
+            }
+        }
+
+        #[test]
+        fn it_is_not_said_after_an_interrupted_turn() {
+            assert_never_said_after(YourTurnReason::Interrupted);
+        }
+
+        #[test]
+        fn it_is_not_said_after_a_turn_that_ended_in_a_failure() {
+            assert_never_said_after(YourTurnReason::Error);
+        }
+
+        #[test]
+        fn it_is_said_of_a_session_that_has_only_started() {
+            let session = turn_ended(YourTurnReason::Started, quiet());
+            assert!(is_said(&documents(), &session));
+        }
+
         #[test]
         fn it_needs_the_setting_and_a_session_that_reports_every_call() {
             let phases = documents();
@@ -2184,6 +2221,18 @@ mod agents_at_work {
             }
             let session = idle_since("11:31:00", session);
             assert!(phase_text(&phases, &session).ends_with("since 13:31"));
+        }
+
+        #[test]
+        fn a_call_lost_sight_of_before_an_interrupted_turn_keeps_it_away() {
+            let phases = documents();
+            let mut events = worked("a", 1, "11:20:00");
+            events.push(begin("a", "11:30:00", "c", "Bash", Some("Build the index")));
+            let session = idle_since("11:31:00", after_a_restart(&phases, &events));
+
+            let session = turn_ended(YourTurnReason::Interrupted, session);
+
+            assert!(!is_said(&phases, &session));
         }
 
         #[test]
