@@ -462,7 +462,11 @@ pub fn press(board: &mut Board, sid: &str, force: bool, at: Timestamp) -> Applie
     let after = match &before {
         None => Record::asked(force, at),
         Some(record) => match record.state() {
-            State::Resuming => Record::asked(force, at),
+            // The agent may still follow the message of the pause being resumed.
+            State::Resuming => Record {
+                ever_typed: record.ever_typed,
+                ..Record::asked(force, at)
+            },
             State::Paused => return Applied::unchanged(()),
             State::Pausing => {
                 let is_missed = record

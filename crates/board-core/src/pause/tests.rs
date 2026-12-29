@@ -373,6 +373,20 @@ fn a_press_while_resuming_starts_a_new_pause_without_the_resume_message() {
 }
 
 #[test]
+fn resume_reaches_a_paused_session_when_a_second_pause_was_not_typed_yet() {
+    let mut world = World::paused(false);
+    world.resume(100);
+    world.press(false, 110);
+    assert!(world.resume(120));
+
+    assert_eq!(world.state(), Some(State::Resuming));
+    assert!(is_message_due(&world.board));
+    let (text, _) = world.take(121).expect("the resume message");
+    assert!(text.starts_with(RESUME_MESSAGE));
+    assert_eq!(world.take(122), None);
+}
+
+#[test]
 fn resume_ends_a_pause_the_session_was_never_told_of() {
     let mut world = World::at_work();
     assert!(!world.resume(0));
