@@ -393,6 +393,8 @@ async function rowsBelow(page: Page, row: Locator) {
   return rows;
 }
 
+/* `arrived` waits only briefly: the server reads a plan at most every two seconds, so the page may
+   have to ask again. */
 const CHANGES = [
   {
     change: "starts and moves up",
@@ -405,7 +407,7 @@ const CHANGES = [
     async arrived(page: Page) {
       await expect(
         page.locator("#initiative-work [data-step]").nth(14),
-      ).toContainText("Shelf 24");
+      ).toContainText("Shelf 24", { timeout: 500 });
     },
   },
   {
@@ -419,28 +421,35 @@ const CHANGES = [
     async arrived(page: Page) {
       await expect(page.locator("#initiative-completed")).toContainText(
         "Completed 2",
+        { timeout: 500 },
       );
-      await expect(stepRow(page, 10)).toHaveCount(0);
+      await expect(stepRow(page, 10)).toHaveCount(0, { timeout: 500 });
     },
   },
 ];
 
-for (const anchoring of [true, false])
-  test(`rows stay in place while a phase's tasks are unfolded and folded and while the phase being read changes, ${
-    anchoring ? "with" : "without"
-  } the browser's scroll anchoring`, async ({ page, board, sessions }, {
-    project,
-  }) => {
-    const { sid } = await sessions.add({ initiative: longPlan() });
+test("rows stay in place while a phase's tasks are unfolded and folded and while the phase being read changes, with and without the browser's scroll anchoring", async ({
+  page: anchoringPage,
+  openPage,
+  board,
+  sessions,
+}, { project }) => {
+  const { sid } = await sessions.add({ initiative: longPlan() });
+  const plainPage = await openPage(project.use);
+  for (const page of [anchoringPage, plainPage]) {
     await page.clock.install();
     await openPlan(page, sid);
-    if (!anchoring)
-      await page.addStyleTag({ content: "* { overflow-anchor: none }" });
-    const scroller = listsScroller(page, project.name);
+  }
+  await plainPage.addStyleTag({ content: "* { overflow-anchor: none }" });
+  const views = [
+    { page: anchoringPage, anchoring: "with scroll anchoring" },
+    { page: plainPage, anchoring: "without scroll anchoring" },
+  ];
 
-    await test.step("a phase's tasks are unfolded and folded", async () => {
+  for (const { page, anchoring } of views)
+    await test.step(`a phase's tasks are unfolded and folded, ${anchoring}`, async () => {
       const row = stepRow(page, 24);
-      await scrollRowTo(scroller, row, 300);
+      await scrollRowTo(listsScroller(page, project.name), row, 300);
       const above = stepRow(page, 23);
       const places = async () => [
         (await rectangleOf(above)).top,
@@ -461,18 +470,27 @@ for (const anchoring of [true, false])
       }
     });
 
-    const changes: Record<number, object> = {};
-    for (const { change, read, to, arrived } of CHANGES)
-      await test.step(`the phase being read ${change}`, async () => {
+  const changes: Record<number, object> = {};
+  for (const { change, read, to, arrived } of CHANGES)
+    await test.step(`the phase being read ${change}`, async () => {
+      const seen = [];
+      for (const { page, anchoring } of views) {
         const row = stepRow(page, read);
         /* Just under the edge, so that it is the first row in sight. */
         const edge = await topOfLists(page, project.name);
-        await scrollRowTo(scroller, row, edge - 4);
+        await scrollRowTo(listsScroller(page, project.name), row, edge - 4);
         const others = await rowsBelow(page, row);
-        expect(others.length, "rows in sight below").toBeGreaterThan(3);
+        expect(
+          others.length,
+          `rows in sight below, ${anchoring}`,
+        ).toBeGreaterThan(3);
+        seen.push({ page, anchoring, others });
+      }
 
-        changes[read] = to;
-        board.changeInitiative(sid, longPlan(changes));
+      changes[read] = to;
+      board.changeInitiative(sid, longPlan(changes));
+
+      for (const { page, anchoring, others } of seen) {
         await expect(async () => {
           await poll(page);
           await arrived(page);
@@ -483,11 +501,14 @@ for (const anchoring of [true, false])
             top: item.getBoundingClientRect().top,
             connected: item.isConnected,
           }));
-          expect(now.connected, `${name} keeps its element`).toBe(true);
+          expect(now.connected, `${name} keeps its element, ${anchoring}`).toBe(
+            true,
+          );
           expect(
             Math.abs(now.top - top),
-            `how far ${name} moved`,
+            `how far ${name} moved, ${anchoring}`,
           ).toBeLessThanOrEqual(1);
         }
-      });
-  });
+      }
+    });
+});

@@ -81,9 +81,10 @@ export function Sheet({
         event.preventDefault();
         onEscape();
       }}
-      /* It also follows a close by the page, which knows of that one. */
-      onClose={() => {
-        if (open) onClose();
+      /* It also follows a close by the page, which knows of that one. The browser sends it some time
+         after the close, when the page may have opened the sheet again. */
+      onClose={(event) => {
+        if (open && !event.currentTarget.open) onClose();
       }}
       onPointerDown={(event) => {
         pressedBeside.current = isBeside(event);
