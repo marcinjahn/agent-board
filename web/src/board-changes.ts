@@ -2,7 +2,11 @@
    notice of its start dismissed. */
 
 import { refresh } from "./board-reading.ts";
-import { isInAnswerForm, isInOpenedRow } from "./components/opened-row.tsx";
+import {
+  isInAnswerForm,
+  isInOpenedRow,
+  showAnswerField,
+} from "./components/opened-row.tsx";
 import { itemAt, keyOf, placeOf, rowKeyOf } from "./item-place.ts";
 import type { ItemRef } from "./item-place.ts";
 import { showNeedsYouCount } from "./needs-you.ts";
@@ -236,6 +240,8 @@ function showUnsaved(of: ItemRef, text: string): void {
       drawRowValues();
     }),
   );
+  /* The words at the foot of the sheet take their room from what scrolls above them. */
+  if (openedOf(of)) showAnswerField();
 }
 
 function drawnMark(key: string): string | null {

@@ -90,3 +90,16 @@ export function focusOpenedRow(part?: string): void {
   if (named && focusIfSeen(named, options)) return;
   body.current?.focus(options);
 }
+
+/* Scrolls the sheet, and nothing around it, only as far as the field for an answer needs to stand
+   whole in sight. */
+export function showAnswerField(): void {
+  const field = body.current?.querySelector(".answer .field");
+  if (!body.current || !field) return;
+  const inner = field.getBoundingClientRect();
+  const outer = body.current.getBoundingClientRect();
+  const above = Math.floor(inner.top - outer.top);
+  const below = Math.ceil(inner.bottom - outer.bottom);
+  const top = above < 0 ? above : Math.max(below, 0);
+  if (top) body.current.scrollBy({ top, behavior: "instant" });
+}

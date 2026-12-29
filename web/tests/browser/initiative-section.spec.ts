@@ -26,6 +26,9 @@ const PLAN_REQUEST = /\/api\/sessions\/[^/]+\/initiative$/;
 const LONG_SENTENCE =
   "working: Rebuild the whole card index of the local history room from the scans of every drawer · 12\u00a0min";
 
+/** Takes two lines in a row of a phone. */
+const LONG_TITLE = "Compare the scans of every drawer with the old cards";
+
 const minutesAgo = (minutes: number) =>
   new Date(Date.now() - minutes * 60000).toISOString();
 
@@ -79,16 +82,59 @@ async function expectTitlesAligned(rows: Locator[]): Promise<void> {
   for (const row of rows)
     starts.push(
       await row.locator(".grouped-title").evaluate((element) => {
-        /* The number of a task stands in the same element, before the title's own text. */
         const words = document.createRange();
-        words.selectNode(element.lastChild!);
+        words.selectNodeContents(element);
         return words.getBoundingClientRect().left;
       }),
     );
+  expectOnePlace(starts, "the starts of the titles");
+}
+
+function expectOnePlace(places: number[], of: string): void {
   expect(
-    Math.max(...starts) - Math.min(...starts),
-    `the starts of the titles: ${starts.join(", ")}`,
+    Math.max(...places) - Math.min(...places),
+    `${of}: ${places.join(", ")}`,
   ).toBeLessThanOrEqual(0.5);
+}
+
+/** The numbers of the rows end at one small distance before their text, all lines of which begin at
+ * one place. Returns how many lines the title of each row takes. */
+async function expectNumbersBesideText(rows: Locator[]): Promise<number[]> {
+  const placesOf = (row: Locator) =>
+    row.evaluate((element) => {
+      const rectanglesOf = (node: Node) => {
+        const range = document.createRange();
+        range.selectNodeContents(node);
+        return [...range.getClientRects()];
+      };
+      const title = rectanglesOf(element.querySelector(".grouped-title")!);
+      const secondLine = element.querySelector(".grouped-line-words")!;
+      /* The digits come last, after the hidden word. */
+      const [digits] = rectanglesOf(
+        element.querySelector(".grouped-row-number")!.lastChild!,
+      );
+      return {
+        titleLines: new Set(title.map(({ top }) => Math.round(top))).size,
+        starts: [
+          ...title.map(({ left }) => left),
+          secondLine.getBoundingClientRect().left,
+        ],
+        gap: title[0].left - digits.right,
+        fromFirstLine: Math.abs(title[0].top - digits.top),
+      };
+    });
+  const places = await Promise.all(rows.map(placesOf));
+  expectOnePlace(
+    places.flatMap(({ starts }) => starts),
+    "the starts of the lines",
+  );
+  const gaps = places.map(({ gap }) => gap);
+  expectOnePlace(gaps, "the gaps after the numbers");
+  expect(Math.min(...gaps)).toBeGreaterThanOrEqual(4);
+  expect(Math.max(...gaps)).toBeLessThanOrEqual(10);
+  for (const { fromFirstLine } of places)
+    expect(fromFirstLine, "level with the first line").toBeLessThanOrEqual(1);
+  return places.map(({ titleLines }) => titleLines);
 }
 
 /** The start and the end of the row's sentence stand whole; its middle is cut. */
@@ -201,7 +247,11 @@ test("the head and the groups say where the plan stands, and the sheet of a phas
     if (withLongerNumbers) {
       const [, { tasks }, , waiting] = sent.phases;
       for (const id of longerNumbers) {
-        tasks.push({ ...tasks[0], id });
+        tasks.push({
+          ...tasks[0],
+          id,
+          title: id === "45" ? LONG_TITLE : tasks[0].title,
+        });
         sent.phases.push({ ...waiting, id });
       }
     }
@@ -306,7 +356,11 @@ test("the head and the groups say where the plan stands, and the sheet of a phas
   await expect(stepRow(page, 126)).toBeVisible();
   await expect(stepRow(page, 2, 126)).toBeVisible();
   await expectTitlesAligned([4, 45, 126].map((phase) => stepRow(page, phase)));
-  await expectTitlesAligned([1, 45, 126].map((task) => stepRow(page, 2, task)));
+  const tasks = [1, 45, 126].map((task) => stepRow(page, 2, task));
+  const [, linesOfLongTitle] = await expectNumbersBesideText(tasks);
+  if (project.name === "phone") expect(linesOfLongTitle).toBeGreaterThan(1);
+  await useWideFont(page);
+  await expectNumbersBesideText(tasks);
 });
 
 test("the chevron's choice outlasts a reload, and the plan says that it loads, that it failed or that it is empty", async ({

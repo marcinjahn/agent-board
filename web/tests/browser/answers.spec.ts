@@ -10,7 +10,7 @@ import {
   poll,
   rowOf,
 } from "./overview";
-import { rectangleOf } from "./support/geometry";
+import { rectangleOf, scrollOf } from "./support/geometry";
 import { expect, test } from "./support/test";
 
 const LOAN_PERIOD = {
@@ -63,6 +63,21 @@ async function expectAboveButtons(sheet: Locator, line: Locator) {
   expect(said.bottom, "above the first button").toBeLessThanOrEqual(
     (await rectangleOf(sheet.locator(".pane-foot").getByRole("button").first()))
       .top,
+  );
+}
+
+/** Expects `field` whole in what scrolls in the sheet, which has to be scrolled for that. */
+async function expectScrolledIntoSight(sheet: Locator, field: Locator) {
+  const body = sheet.locator(".pane-body");
+  expect((await scrollOf(body)).top, "how far it is scrolled").toBeGreaterThan(
+    0,
+  );
+  const inner = await rectangleOf(field);
+  const outer = await rectangleOf(body);
+  expect(inner.top).toBeGreaterThanOrEqual(outer.top);
+  expect(inner.bottom).toBeLessThanOrEqual(outer.bottom);
+  expect(inner.bottom, "above the foot").toBeLessThanOrEqual(
+    (await rectangleOf(sheet.locator(".pane-foot"))).top,
   );
 }
 
@@ -180,8 +195,10 @@ test(
   "a typed answer stays through polls, a refused save and the loss of its item",
   { tag: "@any-size" },
   async ({ page, board, sessions }) => {
+    /* Too long for a phone's sheet to show the field below it without scrolling. */
+    const why = "Members ask for more time with the longer books. ".repeat(30);
     const { sid } = await sessions.add({
-      items: { "loan-period": LOAN_PERIOD },
+      items: { "loan-period": { ...LOAN_PERIOD, why } },
     });
     await page.clock.install();
     const replies = await BoardReplies.of(page);
@@ -220,22 +237,25 @@ test(
     await save.click();
     await expect(sheet).toBeHidden();
 
-    refuse();
     const sentence = "That change was not saved. Try again.";
-    await expect(page.locator("#note")).toHaveText(sentence);
-    expect(
-      (await rectangleOf(page.locator("#note"))).bottom,
-      "the note stands above the groups",
-    ).toBeLessThanOrEqual(
-      (await rectangleOf(page.locator("#items-needs"))).top,
-    );
-    await expect(sheet, "the refused answer comes back").toBeVisible();
-    await expect(answer).toBeFocused();
-    await expect(answer).toHaveValue("Five weeks, six in summer");
-    const refusal = sheet.locator(".pane-foot .unsaved");
-    await expect(refusal).toHaveText(sentence);
-    await expect(row).toContainText(sentence);
-    await inPhoneWindow(page, () => expectAboveButtons(sheet, refusal));
+    await inPhoneWindow(page, async () => {
+      refuse();
+      await expect(page.locator("#note")).toHaveText(sentence);
+      expect(
+        (await rectangleOf(page.locator("#note"))).bottom,
+        "the note stands above the groups",
+      ).toBeLessThanOrEqual(
+        (await rectangleOf(page.locator("#items-needs"))).top,
+      );
+      await expect(sheet, "the refused answer comes back").toBeVisible();
+      await expect(answer).toBeFocused();
+      await expect(answer).toHaveValue("Five weeks, six in summer");
+      const refusal = sheet.locator(".pane-foot .unsaved");
+      await expect(refusal).toHaveText(sentence);
+      await expect(row).toContainText(sentence);
+      await expectScrolledIntoSight(sheet, answer);
+      await expectAboveButtons(sheet, refusal);
+    });
 
     await page.unroute(/\/user$/);
     /* The page asks for the board once the answer is saved, and only then lets go of the draft. */

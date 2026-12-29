@@ -221,7 +221,9 @@ function AgeAfter({ time }: { time: string }) {
   return (
     <>
       {SEPARATOR}
-      <span data-ts={time}>{words}</span>
+      <span class="tab-age" data-ts={time}>
+        {words}
+      </span>
     </>
   );
 }

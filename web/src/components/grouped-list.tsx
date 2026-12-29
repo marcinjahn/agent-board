@@ -142,13 +142,13 @@ export function GroupLabel({
 }
 
 /* A row that is one target, with a second one beside it only where there is an `unfold`. `box`
-   stands in place of the `mark`, `number` quietly before the title. `line` is cut only where it
-   alone does not fit; `lineNext` and `lineLast` follow it in this order, each whole or not at all,
-   the last going first; each brings its own separator. In the rows of the sessions all of them wrap
-   instead. `lineMark` stands before them. `strong` is for what waits for the user and `faint` for
-   what is over. A `nested` row belongs to the one above and begins where the text of that one does.
-   `tip` is the tooltip and `rowRef` gets the button; the other attributes are those of the
-   button. */
+   stands in place of the `mark`, `number` quietly in a column of its own before the text. `line` is
+   cut only where it alone does not fit; `lineNext` and `lineLast` follow it in this order, each
+   whole or not at all, the last going first; each brings its own separator. In the rows of the
+   sessions all of them wrap instead. `lineMark` stands before them. `strong` is for what waits for
+   the user and `faint` for what is over. A `nested` row belongs to the one above and begins where the
+   text of that one does. `tip` is the tooltip and `rowRef` gets the button; the other attributes are
+   those of the button. */
 export function ListRow({
   class: name,
   rowRef,
@@ -191,11 +191,21 @@ export function ListRow({
   chevron?: boolean;
   unfold?: Unfold;
 }) {
+  const text = (
+    <RowText
+      name={title}
+      lineMark={lineMark}
+      line={line}
+      lineNext={lineNext}
+      lineLast={lineLast}
+    />
+  );
   return (
     <li
       class={
         "grouped-item" +
         (box ? " after-box" : indentClass(mark)) +
+        (number ? " after-number" : "") +
         (nested ? " nested" : "") +
         (unfold ? " with-unfold" : "")
       }
@@ -219,24 +229,16 @@ export function ListRow({
         ) : (
           mark && <Mark mark={mark} />
         )}{" "}
-        <RowText
-          name={
-            number ? (
-              <>
-                <span class="grouped-title-number">
-                  <NumberText number={number} />
-                </span>{" "}
-                {title}
-              </>
-            ) : (
-              title
-            )
-          }
-          lineMark={lineMark}
-          line={line}
-          lineNext={lineNext}
-          lineLast={lineLast}
-        />
+        {number ? (
+          <span class="grouped-numbered">
+            <span class="grouped-row-number">
+              <NumberText number={number} />
+            </span>{" "}
+            {text}
+          </span>
+        ) : (
+          text
+        )}
         {age && <span class="grouped-age">{age}</span>}
         {figure && <span class="grouped-figure">{figure}</span>}
         {count}

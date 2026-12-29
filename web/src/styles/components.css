@@ -77,7 +77,8 @@
 
   .grouped-item {
     --grouped-inset: 14px;
-    --grouped-start: var(--grouped-inset);
+    --grouped-number: 0px;
+    --grouped-start: calc(var(--grouped-inset) + var(--grouped-number));
     position: relative;
   }
 
@@ -86,11 +87,13 @@
   }
 
   .grouped-item.after-mark {
-    --grouped-start: calc(var(--grouped-inset) + 10px + var(--space-3));
+    --grouped-start: calc(var(--grouped-inset) + 10px + var(--space-3) + var(--grouped-number));
   }
 
   .grouped-item.after-square {
-    --grouped-start: calc(var(--grouped-inset) + var(--square) + var(--space-3));
+    --grouped-start: calc(
+      var(--grouped-inset) + var(--square) + var(--space-3) + var(--grouped-number)
+    );
   }
 
   .grouped-item.after-box {
@@ -104,6 +107,15 @@
     height: 1px;
     background: var(--line);
     pointer-events: none;
+  }
+
+  .grouped-item.after-number {
+    --grouped-number: calc(var(--number-column) + var(--space-2));
+  }
+
+  /* The column is measured in the digits of the number, so the line needs their size too. */
+  .grouped-item.after-number::before {
+    font-size: var(--text-row);
   }
 
   /* The line would cut the ring of the focus. */
@@ -205,6 +217,25 @@
     transform: rotate(90deg);
   }
 
+  /* The number and the text beside it. A tall row centres both together, so that the number stays
+     level with the first line of the title. */
+  .grouped-numbered {
+    flex: 1 1 auto;
+    display: flex;
+    gap: var(--space-2);
+    min-width: 0;
+  }
+
+  .grouped-row-number {
+    flex: none;
+    width: var(--number-column);
+    color: var(--ink-3);
+    font-size: var(--text-row);
+    font-variant-numeric: tabular-nums;
+    line-height: var(--leading-row);
+    text-align: end;
+  }
+
   .grouped-text {
     flex: 1 1 auto;
     display: flex;
@@ -278,14 +309,6 @@
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
-  }
-
-  /* As wide as three digits, so that every title begins at one place. */
-  .grouped-title-number {
-    display: inline-block;
-    min-width: 2.1em;
-    color: var(--ink-3);
-    font-variant-numeric: tabular-nums;
   }
 
   .grouped-refusal {
@@ -428,6 +451,11 @@
 
   .grouped-row:is(.plain, .tab) :is(.grouped-line-words, .grouped-line-next, .grouped-line-last) {
     white-space: normal;
+  }
+
+  /* It moves to the next line whole: the space before it is not part of it. */
+  .tab-age {
+    white-space: nowrap;
   }
 
   .grouped-note {

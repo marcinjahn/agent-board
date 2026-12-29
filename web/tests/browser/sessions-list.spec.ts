@@ -160,6 +160,36 @@ async function expectWordsWithin(part: Locator, outer: Locator): Promise<void> {
   expect(words.bottom, message).toBeLessThanOrEqual(room.bottom + 1);
 }
 
+/** Narrows the line px by px until the age in it just fits, and expects the age in one piece at every
+ * width. */
+async function expectAgeInOnePiece(line: Locator): Promise<void> {
+  const found = await line.evaluate((element) => {
+    const age = element.querySelector("[data-ts]")!;
+    const words = document.createRange();
+    words.selectNodeContents(age);
+    const own = Math.ceil(words.getBoundingClientRect().width);
+    const full = Math.floor(element.getBoundingClientRect().width);
+    const broken: number[] = [];
+    for (let width = full; width >= own; width--) {
+      element.style.width = `${width}px`;
+      if (words.getClientRects().length !== 1) broken.push(width);
+    }
+    const last = words.getBoundingClientRect();
+    const narrowest = element.getBoundingClientRect();
+    element.style.width = "";
+    return {
+      widths: full - own,
+      broken,
+      beyond: last.right - narrowest.right,
+      below: last.top - narrowest.top,
+    };
+  });
+  expect(found.widths, "how far the line is narrowed").toBeGreaterThan(0);
+  expect(found.broken, "the widths at which the age breaks").toEqual([]);
+  expect(found.beyond, "past the end of the line").toBeLessThanOrEqual(0.5);
+  expect(found.below, "moved to a line below").toBeGreaterThan(10);
+}
+
 test("a row's second line is made of whole parts, and its tooltip has all of it", async ({
   page,
   board,
@@ -247,6 +277,8 @@ test("a row's second line is made of whole parts, and its tooltip has all of it"
       ),
     );
   }
+  for (const { sid } of [counted, countedBusy])
+    await expectAgeInOnePiece(partsOf(sid).line);
 
   if (isMobile) {
     await page.setViewportSize({ width: 844, height: 390 });

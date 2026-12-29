@@ -50,7 +50,7 @@ const boardOf = (...items: object[]) => ({
 
 /* The page with a board of these items drawn, and a server that answers when the test says so.
    `counts` holds each count that the title was given, `draws` what each draw of the lists shows, and
-   `focused` what was given the focus as a row was opened or closed. */
+   `focused` what was given the focus, or brought into sight, as a row was opened or closed. */
 async function loaded(...items: object[]) {
   const requests: Request[] = [];
   vi.stubGlobal(
@@ -113,6 +113,7 @@ async function loaded(...items: object[]) {
     focusOpenedRow: (part?: string) => void focused.push(`sheet ${part}`),
     isInOpenedRow: () => false,
     isInAnswerForm: () => false,
+    showAnswerField: () => void focused.push("answer field in sight"),
   }));
   vi.doMock("../../src/components/tracked-row.ts", () => ({
     focusRow: (key: string) => focused.push(key) > 0,
@@ -381,7 +382,10 @@ test("a refused answer opens its row again at the field, with the text, the reas
   assert.strictEqual(page.sheet(), null);
   await page.last().fail();
   assert.strictEqual(page.sheet()?.key, LOANS);
-  assert.strictEqual(page.focused.at(-1), "sheet ans-" + DECISION.id);
+  assert.deepStrictEqual(page.focused.slice(-2), [
+    "sheet ans-" + DECISION.id,
+    "answer field in sight",
+  ]);
   assert.strictEqual(page.rows.drafts.value[LOANS], "Four weeks");
   assert.strictEqual(page.rows.unsaved.value[LOANS]?.text, NOT_SAVED);
   assert.strictEqual(page.note(), NOT_SAVED);
@@ -393,6 +397,7 @@ test("a refusal leaves another row that was opened meanwhile, and is told on its
   page.open(ACTION.id);
   await page.last().fail();
   assert.strictEqual(page.sheet()?.key, SHELVES);
+  assert.ok(!page.focused.includes("answer field in sight"));
   assert.strictEqual(page.rows.unsaved.value[LOANS]?.text, NOT_SAVED);
   assert.strictEqual(page.rows.drafts.value[LOANS], "Four weeks");
   assert.strictEqual(page.note(), NOT_SAVED);

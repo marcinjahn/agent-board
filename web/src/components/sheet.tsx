@@ -54,6 +54,8 @@ export function Sheet({
 }: SheetProps) {
   const ownDialog = useRef<HTMLDialogElement>(null);
   const dialog = dialogRef ?? ownDialog;
+  const ownBody = useRef<HTMLDivElement>(null);
+  const body = bodyRef ?? ownBody;
   /* Whether the press going on has been beside the sheet at every end of it seen so far. */
   const pressedBeside = useRef(false);
   const title = `${id}-title`;
@@ -61,8 +63,14 @@ export function Sheet({
   useLayoutEffect(() => {
     const element = dialog.current;
     if (!element || element.open === open) return;
-    if (open) element.showModal();
-    else element.close();
+    if (!open) {
+      element.close();
+      return;
+    }
+    element.showModal();
+    /* The body outlives a close, and the browser gives it back where it was scrolled to. It can be
+       scrolled only once it is shown. */
+    if (body.current) body.current.scrollTop = 0;
   }, [open]);
 
   return (
@@ -126,11 +134,7 @@ export function Sheet({
             Close
           </button>
         </div>
-        <div
-          ref={bodyRef}
-          class="pane-body"
-          tabIndex={bodyRef ? -1 : undefined}
-        >
+        <div ref={body} class="pane-body" tabIndex={bodyRef ? -1 : undefined}>
           {open && children}
         </div>
         {foot && <div class="pane-foot">{foot}</div>}

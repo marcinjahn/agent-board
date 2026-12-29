@@ -1,7 +1,7 @@
 import type { Locator } from "@playwright/test";
 
 import { menuButton, openSessionMenu, sessionMenu } from "./navigation";
-import { openedSheet, openItem, rowOf } from "./overview";
+import { closeSheet, openedSheet, openItem, rowOf } from "./overview";
 import { openSettings, settingsSheet } from "./settings";
 import { rectangleOf, scrollOf } from "./support/geometry";
 import { expect, test } from "./support/test";
@@ -127,4 +127,40 @@ test("a sheet that is opened again right after it was closed stays open", async 
     settingsSheet(page),
     page.locator("#settings-open"),
   );
+});
+
+test("a sheet opens at its top, wherever it was scrolled to when it was closed", async ({
+  page,
+  sessions,
+}) => {
+  const report = (title: string) => ({
+    kind: "report",
+    title,
+    body: "Every shelf was counted twice.\n\n".repeat(80),
+  });
+  const { sid } = await sessions.add({
+    items: {
+      "shelf-count": report("The shelves are counted"),
+      "card-count": report("The cards are counted"),
+    },
+  });
+  await page.goto(`/#${sid}`);
+
+  const body = openedSheet(page).locator(".pane-body");
+  const scrollDownAndClose = async () => {
+    await body.evaluate((element) =>
+      element.scrollTo({ top: 600, behavior: "instant" }),
+    );
+    expect((await scrollOf(body)).top).toBe(600);
+    await closeSheet(page);
+  };
+  await openItem(page, "shelf-count");
+  await scrollDownAndClose();
+
+  for (const item of ["card-count", "card-count"]) {
+    const sheet = await openItem(page, item);
+    expect((await scrollOf(body)).top, `${item}: the scroll`).toBe(0);
+    await expect(sheet.locator(".sheet-title")).toBeInViewport({ ratio: 1 });
+    await scrollDownAndClose();
+  }
 });
