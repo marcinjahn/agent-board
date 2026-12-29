@@ -102,7 +102,11 @@
   - The parts of the board's settings (the appearance, the notifications control and this board's
     addresses, with the panel that brings one to a phone), the warnings and the start form stand
     outside the lists, subscribe to the signals they read and redraw themselves. So does the session
-    menu, which follows `LayoutStore.menuOpen`.
+    menu, which follows `LayoutStore.menuOpen`, and so do the blocks of the sheet of a phase or a
+    task that follow `work` of `stores/step-work.ts`, so that an answer draws nothing else of the
+    page: a task's activity, timeline and changes (`step-activity.tsx`, `step-timeline.tsx` and
+    `step-changes.tsx`) and a phase's agents and changes (`phase-agents.tsx` and
+    `step-changes.tsx`).
 
   A redraw renders the page once. `drawAll()` of `redraw.ts` gathers all snapshots within
   `drawTogether()` of `page.tsx`, which renders when it ends; what is gathered there neither measures
