@@ -11,11 +11,12 @@ use board_core::session_tag::SessionTag;
 use board_session_host::Size;
 use board_session_host::protocol::{Message, Role};
 use rustix::process::Signal;
+use serde_json::json;
 
 use crate::pty::{
-    LINE_PROGRAM, PATIENCE, Peer, RawClient, Running, SCREEN_DRAWN, Sandbox, Terminal, contains,
-    frame_type, launch_args, path_arg, report_dir, screen_stand_in, size_stand_in, wait_for_line,
-    wait_until,
+    HookedSession, LINE_PROGRAM, Location, PATIENCE, Peer, RawClient, Running, SCREEN_DRAWN,
+    Sandbox, Terminal, contains, frame_type, hooked_world, launch_args, path_arg, report_dir,
+    screen_stand_in, size_stand_in, wait_for_line, wait_until,
 };
 
 const SIZE: Size = Size { cols: 80, rows: 24 };
@@ -170,6 +171,44 @@ fn only_a_server_that_does_not_view_sets_the_tag_and_an_unknown_word_is_none() {
         PATIENCE,
         "the launching terminal without the tag edge",
     );
+}
+
+#[test]
+fn a_tag_set_on_the_board_brings_the_line_and_it_is_back_when_the_session_is_started_again() {
+    let world = hooked_world();
+    let session = HookedSession::launch(&world, "tagged", Location::Host);
+    session.start();
+    let sid = session.sid.clone();
+    let press = |tag: Option<SessionTag>| {
+        let body = json!({"tag": tag.map(SessionTag::word)});
+        world
+            .board
+            .api("POST", &format!("sessions/{sid}/tag"), Some(&body));
+    };
+    let attached = Terminal::new(LARGER);
+    let _attach = world.sandbox.attach(&attached, "tagged");
+
+    press(Some(SessionTag::Teal));
+    wait_for_edge(&session.terminal, SIZE, SessionTag::Teal);
+    wait_for_edge(&attached, LARGER, SessionTag::Teal);
+
+    press(None);
+    for (terminal, size) in [(&session.terminal, SIZE), (&attached, LARGER)] {
+        wait_until(
+            || shows_no_line(size, &terminal.output()),
+            PATIENCE,
+            "the terminal without the tag edge",
+        );
+    }
+
+    press(Some(SessionTag::Pink));
+    wait_for_edge(&session.terminal, SIZE, SessionTag::Pink);
+    session.quit();
+    let again =
+        HookedSession::launch_with(&world, "tagged", Location::Host, &["--resume", sid.as_str()]);
+    again.start();
+
+    wait_for_edge(&again.terminal, SIZE, SessionTag::Pink);
 }
 
 /// What ends the time of both desktop terminals in the session.

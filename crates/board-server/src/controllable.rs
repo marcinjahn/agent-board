@@ -188,6 +188,7 @@ mod tests {
             usage: UsageSettings::defaults(),
             task_activity: TaskActivitySetting::default(),
             changes_deny: board_core::task_changes::DenyList::default(),
+            tag_edge: true,
         };
         let app = Arc::new(AppState::new(
             config,

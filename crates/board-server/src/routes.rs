@@ -71,6 +71,9 @@ pub(crate) enum Route {
     Resume(Id),
     /// A pause of every session at work, whose session hosts are asked without the board lock.
     PauseAll,
+    /// The session tag of a session, which its session host is told after the board lock is given
+    /// back.
+    SetTag(Id),
     /// What a session's hook tells, which may start a typed delivery.
     TakeEvent(Id),
     /// An image for a controllable session, which is checked and stored without the board lock.
@@ -185,7 +188,6 @@ pub(crate) enum LockedRoute {
     SetDeploymentNote(Id, Id),
     Shutdown,
     SetSilenced(Id),
-    SetTag(Id),
     /// Where the session host of this name, as the request gave it, stands.
     StartedSession(String),
 }
@@ -213,6 +215,7 @@ impl Route {
             ("POST", ["sessions", sid, "pause"]) => return Some(Self::Pause(Id::parse(sid)?)),
             ("POST", ["sessions", sid, "resume"]) => return Some(Self::Resume(Id::parse(sid)?)),
             ("POST", ["pauses"]) => return Some(Self::PauseAll),
+            ("POST", ["sessions", sid, "tag"]) => return Some(Self::SetTag(Id::parse(sid)?)),
             ("POST", ["sessions", sid, "events"]) => {
                 return Some(Self::TakeEvent(Id::parse(sid)?));
             }
@@ -262,7 +265,6 @@ impl Route {
             }
             ("POST", ["sessions", sid, "finished"]) => LockedRoute::Finish(Id::parse(sid)?),
             ("POST", ["sessions", sid, "silenced"]) => LockedRoute::SetSilenced(Id::parse(sid)?),
-            ("POST", ["sessions", sid, "tag"]) => LockedRoute::SetTag(Id::parse(sid)?),
             ("GET", ["sessions", sid, "deployments"]) => LockedRoute::Deployments(Id::parse(sid)?),
             ("GET", ["sessions", sid, "pull-deployments"]) => {
                 LockedRoute::PullDeployments(Id::parse(sid)?)
@@ -332,6 +334,7 @@ impl Route {
             Self::Pause(_) => "POST /api/sessions/<sid>/pause",
             Self::Resume(_) => "POST /api/sessions/<sid>/resume",
             Self::PauseAll => "POST /api/pauses",
+            Self::SetTag(_) => "POST /api/sessions/<sid>/tag",
             Self::TakeEvent(_) => "POST /api/sessions/<sid>/events",
             Self::TakeImage(_) => "POST /api/sessions/<sid>/images",
             Self::Initiative(_) => "GET /api/sessions/<sid>/initiative",
@@ -400,6 +403,7 @@ impl Route {
             Self::Pause(sid) => handlers::pause::pause(app, sid, &input).await,
             Self::Resume(sid) => handlers::pause::resume(app, sid, &input).await,
             Self::PauseAll => handlers::pause::pause_all(app, &input).await,
+            Self::SetTag(sid) => handlers::sessions::set_tag(app, sid, &input).await,
             Self::TakeEvent(sid) => handlers::events::take(app, sid, &input).await,
             Self::TakeImage(sid) => handlers::images::take(app, sid, input, remote).await,
             Self::Initiative(sid) => handlers::initiative::get(app, sid).await,
@@ -554,7 +558,6 @@ impl LockedRoute {
             Self::SetDeploymentNote(..) => "POST /api/sessions/<sid>/deployments/<row>/note",
             Self::Shutdown => "POST /api/shutdown",
             Self::SetSilenced(_) => "POST /api/sessions/<sid>/silenced",
-            Self::SetTag(_) => "POST /api/sessions/<sid>/tag",
             Self::StartedSession(_) => "GET /api/start/<name>",
         }
     }
@@ -577,7 +580,6 @@ impl LockedRoute {
             | Self::SetUserInput(..)
             | Self::DismissWindowNotice(_)
             | Self::SetSilenced(_)
-            | Self::SetTag(_)
             | Self::GetDeployRequest
             | Self::Shutdown
             | Self::StartedSession(_) => None,
@@ -624,7 +626,6 @@ impl LockedRoute {
             }
             Self::Shutdown => Ok(handlers::shutdown::stop(locked)),
             Self::SetSilenced(sid) => handlers::sessions::set_silenced(locked, &sid, input),
-            Self::SetTag(sid) => handlers::sessions::set_tag(locked, &sid, input),
             Self::StartedSession(name) => handlers::start::started_session(locked, &name),
         }
     }
@@ -721,7 +722,7 @@ mod tests {
         );
         assert_eq!(
             parse(&Method::POST, "/api/sessions/s.1/tag"),
-            Some(Route::Locked(LockedRoute::SetTag(id("s.1"))))
+            Some(Route::SetTag(id("s.1")))
         );
         assert_eq!(
             parse(&Method::GET, "/api/session-controls"),

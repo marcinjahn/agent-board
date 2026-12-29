@@ -1,3 +1,5 @@
+use std::sync::Arc;
+
 use board_core::board::{Board, Fields};
 use board_core::events::{PendingEvent, PendingEvents};
 use board_core::json::is_truthy;
@@ -9,7 +11,8 @@ use crate::error::Error;
 use crate::handlers::pause;
 use crate::python;
 use crate::routes::Id;
-use crate::state::Locked;
+use crate::state::{AppState, Locked};
+use crate::tag_edge;
 
 const FINISHED_EVENT: &str = "session_finished";
 /// The most characters of the line a session says its work is complete with.
@@ -114,12 +117,34 @@ pub(crate) fn set_silenced(
     view(locked, sid, &board)
 }
 
-/// Gives the session a session tag, or takes it away with `tag: null`.
-pub(crate) fn set_tag(locked: &mut Locked<'_>, sid: &Id, body: &Fields) -> Result<Value, Error> {
+/// Gives the session a session tag, or takes it away with `tag: null`. Its session host is told of
+/// a change in the background, so the answer does not depend on it.
+pub(crate) async fn set_tag(app: Arc<AppState>, sid: Id, body: &Fields) -> Result<Value, Error> {
     let tag = asked_tag(body)?;
-    let mut board = locked.load(sid)?;
-    if session_tag::set(&mut board, tag) {
-        locked.save(sid.as_str(), &board)?;
+    let tagged = sid.clone();
+    let (changed, reply) = app
+        .with_lock(move |locked| {
+            let mut board = locked.load(&tagged)?;
+            let changed = store_tag(locked, &tagged, &mut board, tag)?;
+            Ok((changed, view(locked, &tagged, &board)))
+        })
+        .await?;
+    if changed {
+        tag_edge::start(&app, sid);
+    }
+    reply
+}
+
+/// Tells whether that changed the board.
+fn store_tag(
+    locked: &Locked<'_>,
+    sid: &Id,
+    board: &mut Board,
+    tag: Option<SessionTag>,
+) -> Result<bool, Error> {
+    let changed = session_tag::set(board, tag);
+    if changed {
+        locked.save(sid.as_str(), board)?;
         locked.record(
             PendingEvent::new(
                 "tag_changed",
@@ -132,7 +157,7 @@ pub(crate) fn set_tag(locked: &mut Locked<'_>, sid: &Id, body: &Fields) -> Resul
             .into(),
         );
     }
-    view(locked, sid, &board)
+    Ok(changed)
 }
 
 fn asked_tag(body: &Fields) -> Result<Option<SessionTag>, Error> {

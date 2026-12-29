@@ -36,11 +36,13 @@ mod resumed_starts;
 mod routes;
 mod session_hosts;
 mod session_keys;
+mod session_runs;
 mod start;
 mod starting;
 #[cfg(test)]
 mod starting_fixture;
 mod state;
+mod tag_edge;
 mod task_activities;
 mod task_changes;
 mod terminal;
@@ -261,27 +263,29 @@ impl App {
         &self.shutdown
     }
 
-    /// Finishes once the terminal relay of every page and every typed delivery has ended, at once
-    /// when there is none. Once the shutdown handle is cancelled, each relay ends after closing
-    /// its page as going away, each typed delivery after the message it is sending, and no new one
-    /// starts.
+    /// Finishes once the terminal relay of every page, every typed delivery and every sending of a
+    /// session tag has ended, at once when there is none. Once the shutdown handle is cancelled,
+    /// each relay ends after closing its page as going away, each of the others after the message
+    /// it is sending, and no new one starts.
     pub async fn connections_closed(&self) {
         self.state.page_relays.close();
         tokio::join!(
             self.state.page_relays.wait(),
-            self.state.typed_deliveries.finished()
+            self.state.typed_deliveries.finished(),
+            self.state.tag_senders.finished()
         );
     }
 
     /// Starts what the server does on its own, apart from answering requests: keeping the titles
     /// that Claude Code gives the sessions, keeping the state and checks of open pull requests
     /// and of what the plans of initiatives name, keeping the images directory within its limits,
-    /// typing the input that is due into its sessions, sending the push notifications that are due,
-    /// when they are on, reading the usage of the Claude subscriptions, when that is on, sampling
-    /// the CPU and memory of the machine and its sessions while they are asked for, and checking
-    /// that the local name is answered with the board's addresses, when the machine has a local
-    /// name. They run on the current Tokio runtime until the shutdown handle is cancelled, and the
-    /// handle returned finishes once all of them have.
+    /// typing the input that is due into its sessions, telling the session hosts the session tags
+    /// once, sending the push notifications that are due, when they are on, reading the usage of
+    /// the Claude subscriptions, when that is on, sampling the CPU and memory of the machine and
+    /// its sessions while they are asked for, and checking that the local name is answered with the
+    /// board's addresses, when the machine has a local name. They run on the current Tokio runtime
+    /// until the shutdown handle is cancelled, and the handle returned finishes once all of them
+    /// have.
     #[must_use]
     pub fn spawn_background(&self) -> Option<JoinHandle<()>> {
         let mut tasks = JoinSet::new();
@@ -304,6 +308,7 @@ impl App {
             self.machine.clone(),
             self.shutdown.clone(),
         ));
+        tasks.spawn(tag_edge::resume(Arc::clone(&self.state)));
         tasks.spawn(typed_delivery::resume(Arc::clone(&self.state)));
         tasks.spawn(typed_delivery::sweep(
             Arc::clone(&self.state),
@@ -368,6 +373,7 @@ mod tests {
             usage: UsageSettings::defaults(),
             task_activity: TaskActivitySetting::default(),
             changes_deny: board_core::task_changes::DenyList::default(),
+            tag_edge: true,
         })
     }
 

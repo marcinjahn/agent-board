@@ -213,6 +213,7 @@ impl Harness {
             usage: UsageSettings::defaults(),
             task_activity: TaskActivitySetting::default(),
             changes_deny: DenyList::default(),
+            tag_edge: true,
         };
         adjust(&mut config);
         let no_user_of_git = ReadSettings {

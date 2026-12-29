@@ -204,9 +204,11 @@ impl Route {
             | Self::RequestDeploy => Row::DEVICE,
             Self::Register(_) | Self::NameInitiative(_) | Self::TakeEvent(_) => Row::SESSION,
             Self::Start => Row::DEVICE.refusing_sessions(),
-            Self::ResumedStart(_) | Self::Pause(_) | Self::Resume(_) | Self::PauseAll => {
-                Row::DEVICE_OR_OWNER.refusing_sessions()
-            }
+            Self::ResumedStart(_)
+            | Self::Pause(_)
+            | Self::Resume(_)
+            | Self::PauseAll
+            | Self::SetTag(_) => Row::DEVICE_OR_OWNER.refusing_sessions(),
             Self::Usage
             | Self::SessionControls
             | Self::TaskTimeline { .. }
@@ -267,7 +269,7 @@ impl LockedRoute {
             // A session archives its own tab.
             Self::GetDeployRequest | Self::SetArchived(_) => Row::SESSION_OR_DEVICE,
             Self::Item(..) | Self::DismissWindowNotice(_) => Row::DEVICE_OR_OWNER,
-            Self::SetSilenced(_) | Self::SetTag(_) => Row::DEVICE_OR_OWNER.refusing_sessions(),
+            Self::SetSilenced(_) => Row::DEVICE_OR_OWNER.refusing_sessions(),
             Self::Shutdown => Row::OWNER,
         }
     }

@@ -27,6 +27,7 @@ use crate::routes::Id;
 use crate::session_hosts;
 use crate::session_keys::Resolution;
 use crate::state::{AppState, Locked};
+use crate::tag_edge;
 use crate::typed_delivery::{self, is_pause_message_to_type};
 
 /// A registration report: `{hostPid, cwd}`, and `again` if it is a repeated report.
@@ -282,6 +283,9 @@ pub(crate) async fn register(
     };
     if matches!(outcome, Outcome::Superseded) {
         return Ok(outcome.reply());
+    }
+    if matches!(outcome, Outcome::Linked { .. }) {
+        tag_edge::start(&app, sid.clone());
     }
     // The message of a pause that moved here from the session's former id may still be due. Input is
     // left to the sweep, as a session that does not hold its lifeline yet cannot be given any.

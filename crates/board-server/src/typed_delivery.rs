@@ -9,8 +9,7 @@
 //! The look through the boards for what is due also settles the pauses of sessions that are not
 //! live, as [`board_core::pause`] decides.
 
-use std::collections::HashMap;
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::Arc;
 use std::time::Duration;
 
 use board_core::board::{Board, Input};
@@ -23,12 +22,12 @@ use board_session_host::client::{ClientError, Connection, HANDSHAKE_TIMEOUT};
 use board_session_host::protocol::{self, Message, ProtocolError, Role};
 use tokio::io::AsyncWriteExt;
 use tokio_util::sync::CancellationToken;
-use tokio_util::task::TaskTracker;
 
 use crate::controllable::{self, Refusal};
 use crate::error::{Error, chain};
 use crate::prompt_turns::DeliveryTurn;
 use crate::routes::Id;
+use crate::session_runs::Place;
 use crate::state::{AppState, Locked};
 
 /// How often the boards are looked through for input that is due and pauses to settle.
@@ -55,62 +54,18 @@ impl Default for DeliveryTimings {
     }
 }
 
-/// The runs under way.
-#[derive(Debug, Default)]
-pub(crate) struct TypedDeliveries {
-    /// The sessions that have a run, and whether it is to look at the board once more before it
-    /// ends. The lock is never held across an await.
-    runs: Mutex<HashMap<String, bool>>,
-    tracker: TaskTracker,
-}
-
-impl TypedDeliveries {
-    /// Finishes once no run is under way. No run starts once the server is asked to stop.
-    pub async fn finished(&self) {
-        self.tracker.close();
-        self.tracker.wait().await;
-    }
-
-    /// Whether a run is to be started for the session. One that has a run is noted instead.
-    fn enter(&self, sid: &Id) -> bool {
-        let mut runs = self.runs();
-        if let Some(look_again) = runs.get_mut(sid.as_str()) {
-            *look_again = true;
-            return false;
-        }
-        runs.insert(sid.as_str().to_owned(), false);
-        true
-    }
-
-    /// Ends the session's run, unless it is to look once more.
-    fn leave(&self, sid: &Id) -> bool {
-        let mut runs = self.runs();
-        if let Some(look_again) = runs.get_mut(sid.as_str())
-            && std::mem::take(look_again)
-        {
-            return false;
-        }
-        runs.remove(sid.as_str());
-        true
-    }
-
-    fn runs(&self) -> MutexGuard<'_, HashMap<String, bool>> {
-        self.runs.lock().unwrap_or_else(PoisonError::into_inner)
-    }
-}
-
 /// Gives the session what is due to it by typed delivery, in the background. It may be called
 /// whenever something may have become due: a run that finds nothing just ends.
 pub(crate) fn start(app: &Arc<AppState>, sid: Id) {
-    if app.shutdown.is_cancelled() || !app.typed_deliveries.enter(&sid) {
+    if app.shutdown.is_cancelled() {
         return;
     }
     let run = Run {
         app: Arc::clone(app),
-        sid,
-        left: false,
+        sid: sid.clone(),
     };
-    app.typed_deliveries.tracker.spawn(run.deliver_all());
+    app.typed_deliveries
+        .start(&sid, |place| run.deliver_all(place));
 }
 
 /// Settles the pauses and starts what was due when the server started, without waiting for the
@@ -205,28 +160,22 @@ fn settle_pause(locked: &Locked<'_>, sid: &str, board: &mut Board) -> Result<(),
     Ok(())
 }
 
-/// The delivery of everything due to one session. Dropping it gives up its place.
+/// The delivery of everything due to one session.
 struct Run {
     app: Arc<AppState>,
     sid: Id,
-    /// Whether the run has given up its place, which another may have taken since.
-    left: bool,
-}
-
-impl Drop for Run {
-    fn drop(&mut self) {
-        if !self.left {
-            self.app.typed_deliveries.runs().remove(self.sid.as_str());
-        }
-    }
 }
 
 impl Run {
-    async fn deliver_all(mut self) {
-        while !self.left {
+    async fn deliver_all(self, mut place: Place) {
+        loop {
             match self.deliver_next().await {
                 Ok(true) => {}
-                Ok(false) => self.left = self.app.typed_deliveries.leave(&self.sid),
+                Ok(false) => {
+                    if place.leave() {
+                        return;
+                    }
+                }
                 Err(error) => {
                     tracing::error!(
                         "the typed delivery to session {} stopped:\n{}",

@@ -33,6 +33,7 @@ mod sessions;
 mod shutdown;
 mod start_information;
 mod start_session;
+mod tag_edge;
 mod task_activity;
 mod task_changes;
 mod terminal_handshake;

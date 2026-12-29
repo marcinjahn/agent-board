@@ -96,6 +96,7 @@ fn config(root: &TempDir, notifications: PushNotifications) -> Config {
         usage: UsageSettings::defaults(),
         task_activity: TaskActivitySetting::default(),
         changes_deny: board_core::task_changes::DenyList::default(),
+        tag_edge: true,
         state_dir,
     }
 }

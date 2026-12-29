@@ -85,6 +85,7 @@ impl Fixture {
             usage: UsageSettings::defaults(),
             task_activity: TaskActivitySetting::default(),
             changes_deny: board_core::task_changes::DenyList::default(),
+            tag_edge: true,
         };
         adjust(&mut config);
         let app = AppState::new(

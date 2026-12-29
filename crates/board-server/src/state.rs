@@ -53,13 +53,13 @@ use crate::resumed_starts::ResumedStarts;
 use crate::routes::Id;
 use crate::session_hosts::SessionHostTimings;
 use crate::session_keys::SessionKeys;
+use crate::session_runs::SessionRuns;
 use crate::start::StartTimings;
 use crate::starting::StartingSessions;
 use crate::task_activities::TaskActivities;
 use crate::task_changes::TaskChanges;
 use crate::terminal::SizeArbiters;
 use crate::titles::Titles;
-use crate::typed_delivery::TypedDeliveries;
 use crate::usage::collector::KeptUsage;
 
 pub(crate) struct AppState {
@@ -84,7 +84,9 @@ pub(crate) struct AppState {
     pub prompt_turns: PromptTurns,
     pub finishing_connections: FinishingConnections,
     pub size_arbiters: SizeArbiters,
-    pub typed_deliveries: TypedDeliveries,
+    pub typed_deliveries: SessionRuns,
+    /// The runs that tell the session hosts the session tags.
+    pub tag_senders: SessionRuns,
     /// The starts that succeeded, from which the starting sessions are worked out.
     pub starting: StartingSessions,
     /// Told whenever an automatic PR item was made. It keeps the news for one who is not waiting
@@ -164,7 +166,8 @@ impl AppState {
             prompt_turns: PromptTurns::default(),
             finishing_connections: FinishingConnections::default(),
             size_arbiters: SizeArbiters::default(),
-            typed_deliveries: TypedDeliveries::default(),
+            typed_deliveries: SessionRuns::default(),
+            tag_senders: SessionRuns::default(),
             starting: StartingSessions::default(),
             automatic_pr_listed: Notify::new(),
             refused_names: RefusedNames::default(),
@@ -687,6 +690,7 @@ mod tests {
             usage: UsageSettings::defaults(),
             task_activity: TaskActivitySetting::default(),
             changes_deny: board_core::task_changes::DenyList::default(),
+            tag_edge: true,
         };
         AppState::new(
             config,

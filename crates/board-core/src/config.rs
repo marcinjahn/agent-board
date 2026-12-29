@@ -49,6 +49,7 @@ const SESSION_OUTPUT: &str = "AGENT_BOARD_SESSION_OUTPUT";
 const CAGE_WORK_ROOTS: &str = "AGENT_BOARD_CAGE_WORK_ROOTS";
 const TASK_ACTIVITY: &str = "AGENT_BOARD_TASK_ACTIVITY";
 const CHANGES_DENY: &str = "AGENT_BOARD_CHANGES_DENY";
+const TAG_EDGE: &str = "AGENT_BOARD_TAG_EDGE";
 
 const DEFAULT_PORT: u16 = 7433;
 const DEFAULT_DEPLOY_OWNERS: &str = "acmegroup";
@@ -183,6 +184,9 @@ pub struct Config {
     pub task_activity: TaskActivitySetting,
     /// The files whose content is never shown among the changes of a task.
     pub changes_deny: DenyList,
+    /// Whether the session hosts are told the session tags, which they draw as the tag edge. When
+    /// it is off, each is told that its session has none.
+    pub tag_edge: bool,
 }
 
 /// Why push notifications are off.
@@ -506,6 +510,7 @@ impl Config {
             changes_deny: settings
                 .get(CHANGES_DENY)
                 .map_or_else(|| Ok(DenyList::default()), parse_changes_deny)?,
+            tag_edge: settings.get(TAG_EDGE).map_or(Ok(true), parse_switch)?,
         })
     }
 }
@@ -781,6 +786,7 @@ mod tests {
                 usage: UsageSettings::defaults(),
                 task_activity: TaskActivitySetting::Full,
                 changes_deny: DenyList::default(),
+                tag_edge: true,
             }
         );
     }
@@ -882,6 +888,7 @@ mod tests {
             (USAGE_REFRESH_MINUTES, ""),
             (TASK_ACTIVITY, ""),
             (CHANGES_DENY, ""),
+            (TAG_EDGE, ""),
         ])
         .expect("empty values fall back to the defaults");
         assert_eq!(config, load(&[]).expect("defaults are valid"));
@@ -1574,6 +1581,24 @@ mod tests {
     }
 
     #[test]
+    fn the_tag_edge_is_on_unless_it_is_switched_off() {
+        assert!(load(&[]).expect("valid").tag_edge);
+        for (word, on) in [("1", true), (" Yes ", true), ("0", false), ("No", false)] {
+            let config = load(&[(TAG_EDGE, word)]).expect("valid");
+            assert_eq!(config.tag_edge, on, "{word:?}");
+        }
+        let error = load(&[(TAG_EDGE, "off")]).expect_err("not a switch");
+        assert!(
+            matches!(
+                &error,
+                ConfigError::InvalidSwitch { variable, value }
+                    if variable == TAG_EDGE && value == "off"
+            ),
+            "{error}"
+        );
+    }
+
+    #[test]
     fn the_usage_command_is_cswap_unless_one_is_named() {
         assert_eq!(usage(&[]).command, "cswap");
         for empty in ["", "  "] {
@@ -1719,6 +1744,7 @@ mod tests {
                 usage: UsageSettings::defaults(),
                 task_activity: TaskActivitySetting::Off,
                 changes_deny: DenyList::default(),
+                tag_edge: true,
             }
         );
     }
