@@ -1,9 +1,11 @@
 use board_core::board::{Board, Fields};
 use board_core::events::{PendingEvent, PendingEvents};
 use board_core::json::is_truthy;
+use board_core::paused_and_silenced;
 use serde_json::Value;
 
 use crate::error::Error;
+use crate::handlers::pause;
 use crate::python;
 use crate::routes::Id;
 use crate::state::Locked;
@@ -78,6 +80,32 @@ pub(crate) fn dismiss_window_notice(
     let board = locked.load(sid)?;
     if let Some(link) = board.link() {
         locked.app().starting.dismiss_window_notice(&link);
+    }
+    view(locked, sid, &board)
+}
+
+/// Silences the session, or ends that with `silenced: false`.
+pub(crate) fn set_silenced(
+    locked: &mut Locked<'_>,
+    sid: &Id,
+    body: &Fields,
+) -> Result<Value, Error> {
+    let silenced = pause::flag(body, "silenced")?;
+    let mut board = locked.load(sid)?;
+    let set = paused_and_silenced::set_silenced(&mut board, sid.as_str(), silenced, locked.at());
+    if set.changed {
+        locked.save(sid.as_str(), &board)?;
+        locked.record(
+            PendingEvent::new(
+                "silence_changed",
+                [
+                    ("session", sid.as_str().into()),
+                    ("from", pause::FROM.into()),
+                    ("outcome", if silenced { "silenced" } else { "ended" }.into()),
+                ],
+            )
+            .into(),
+        );
     }
     view(locked, sid, &board)
 }

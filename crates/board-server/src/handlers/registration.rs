@@ -24,6 +24,7 @@ use crate::routes::Id;
 use crate::session_hosts;
 use crate::session_keys::Resolution;
 use crate::state::{AppState, Locked};
+use crate::typed_delivery::{self, is_pause_message_to_type};
 
 /// A registration report: `{hostPid, cwd}`.
 #[derive(Debug, PartialEq, Eq)]
@@ -229,9 +230,23 @@ pub(crate) async fn register(
             link_unless_held(&app, &directory, &sid, &link, reported).await?;
         }
         (link, _) => {
+            let sid = sid.clone();
             app.with_lock(move |locked| settle(locked, &sid, link.as_ref(), reported))
                 .await?;
         }
+    }
+    // The message of a pause that moved here from the session's former id may still be due. Input is
+    // left to the sweep, as a session that does not hold its lifeline yet cannot be given any.
+    let registered = sid.clone();
+    let is_message_to_type = app
+        .with_lock(move |locked| match locked.load(&registered) {
+            Ok(board) => Ok(is_pause_message_to_type(locked, registered.as_str(), &board)?),
+            Err(LoadError::NoBoard { .. }) => Ok(false),
+            Err(error) => Err(error.into()),
+        })
+        .await?;
+    if is_message_to_type {
+        typed_delivery::start(&app, sid);
     }
     Ok(json!({"controllable": controllable}))
 }

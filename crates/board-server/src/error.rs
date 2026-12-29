@@ -21,6 +21,13 @@ pub(crate) enum Error {
     /// A request the board turns down, with the reply it is given.
     #[error("{message}")]
     Rejected { status: StatusCode, message: String },
+    /// A request that the state of its session does not allow, with the word by which a page tells
+    /// the reasons apart.
+    #[error("{message}")]
+    Refused {
+        kind: &'static str,
+        message: &'static str,
+    },
     /// A request by name for a starting session that has registered since, as the session `sid`.
     #[error("this session has registered")]
     Registered { sid: String },
@@ -95,7 +102,9 @@ impl Error {
     pub fn reply(&self) -> Option<(StatusCode, String)> {
         match self {
             Self::Rejected { status, message } => Some((*status, message.clone())),
-            Self::Registered { .. } => Some((StatusCode::CONFLICT, self.to_string())),
+            Self::Refused { .. } | Self::Registered { .. } => {
+                Some((StatusCode::CONFLICT, self.to_string()))
+            }
             Self::Load(LoadError::NoBoard { .. })
             | Self::NoSuchItem(_)
             | Self::Close(CloseError::NoSuchItem(_))
@@ -149,6 +158,14 @@ impl Error {
     pub fn sid(&self) -> Option<&str> {
         match self {
             Self::Registered { sid } => Some(sid),
+            _ => None,
+        }
+    }
+
+    /// The word for the reason of a refusal, answered next to the message.
+    pub const fn kind(&self) -> Option<&'static str> {
+        match self {
+            Self::Refused { kind, .. } => Some(*kind),
             _ => None,
         }
     }

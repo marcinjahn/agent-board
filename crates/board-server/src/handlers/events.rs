@@ -1,6 +1,7 @@
 //! A session event, from which the board derives what the session is doing and which pull
 //! requests it lists.
 
+use std::sync::Arc;
 use std::time::Instant;
 
 use board_core::automatic_pr;
@@ -18,35 +19,62 @@ use serde_json::Value;
 
 use crate::error::Error;
 use crate::routes::Id;
-use crate::state::Locked;
+use crate::state::{AppState, Locked};
+use crate::typed_delivery::is_pause_message_to_type;
 
 const EVENT: &str = "session_event";
 /// The session's field with the state its hook set tells, which a session without one never has.
 pub(crate) const DERIVED_STATE: &str = "derivedState";
 
 /// Takes in an event of a linked session. Any other is refused in the reply and leaves no trace.
-pub(crate) fn take(locked: &mut Locked<'_>, sid: &Id, body: &Fields) -> Result<Value, Error> {
+pub(crate) async fn take(app: Arc<AppState>, sid: Id, body: &Fields) -> Result<Value, Error> {
     let event = SessionEvent::deserialize(body)
         .map_err(|error| Error::bad_request(format!("not a session event: {error}")))?;
-    let result = apply(locked, sid, &event)?;
+    let of = sid.clone();
+    let Applying {
+        result,
+        lets_pause_message_in,
+    } = app
+        .with_lock(move |locked| apply(locked, &of, &event))
+        .await?;
+    if lets_pause_message_in {
+        crate::typed_delivery::start(&app, sid);
+    }
     Ok(serde_json::to_value(SessionEventReply { result })?)
 }
 
-fn apply(locked: &mut Locked<'_>, sid: &Id, event: &SessionEvent) -> Result<EventResult, Error> {
+/// What came of an event.
+struct Applying {
+    result: EventResult,
+    /// Whether the message of the session's pause is to be typed now. The end of a question lets
+    /// in one that it held.
+    lets_pause_message_in: bool,
+}
+
+impl From<EventResult> for Applying {
+    fn from(result: EventResult) -> Self {
+        Self {
+            result,
+            lets_pause_message_in: false,
+        }
+    }
+}
+
+fn apply(locked: &mut Locked<'_>, sid: &Id, event: &SessionEvent) -> Result<Applying, Error> {
     // A late event of a session that moved on, whose board may be kept or gone.
     if locked.moves().is_moved(sid.as_str(), Instant::now()) {
-        return Ok(EventResult::Dropped);
+        return Ok(EventResult::Dropped.into());
     }
     let mut board = match locked.load(sid) {
         Ok(board) => board,
-        Err(LoadError::NoBoard { .. }) => return Ok(EventResult::NoLink),
+        Err(LoadError::NoBoard { .. }) => return Ok(EventResult::NoLink.into()),
         Err(error) => return Err(error.into()),
     };
     let Some(link) = board.link() else {
-        return Ok(EventResult::NoLink);
+        return Ok(EventResult::NoLink.into());
     };
     if link.name != event.name {
-        return Ok(EventResult::Dropped);
+        return Ok(EventResult::Dropped.into());
     }
     if board.initiative_dir().is_some() {
         locked.task_activities().record(sid.as_str(), event);
@@ -54,7 +82,7 @@ fn apply(locked: &mut Locked<'_>, sid: &Id, event: &SessionEvent) -> Result<Even
     // Every call of a tool sends such events: too many for the event log, and the state, the board
     // and its file have nothing of them.
     if event.tells_only_of_task_activity() {
-        return Ok(EventResult::Taken);
+        return Ok(EventResult::Taken.into());
     }
 
     let stored = board.session().get(DERIVED_STATE).cloned();
@@ -104,7 +132,10 @@ fn apply(locked: &mut Locked<'_>, sid: &Id, event: &SessionEvent) -> Result<Even
         locked.record(confirmed.events);
     }
     locked.record(paused.events);
-    Ok(EventResult::Taken)
+    Ok(Applying {
+        result: EventResult::Taken,
+        lets_pause_message_in: is_pause_message_to_type(locked, sid.as_str(), &board)?,
+    })
 }
 
 /// Makes the automatic PR item of a pull request the board does not list, and says whether it

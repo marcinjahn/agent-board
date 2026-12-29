@@ -9,6 +9,7 @@ use std::time::Instant;
 use board_core::board::{Board, Fields, MalformedItem, displayed_title};
 use board_core::config::{Config, PushOff};
 use board_core::deploy::Deploys;
+use board_core::derived_state::SessionActivity;
 use board_core::events::{EventLog, PendingEvents};
 use board_core::initiative::Plan;
 use board_core::pause::{self, ShownPause};
@@ -484,7 +485,17 @@ impl<'a> Locked<'a> {
         Ok(view)
     }
 
-    fn shown_pause(&self, sid: &str, board: &Board, live: bool) -> Option<ShownPause> {
+    /// Whether a question waits in the session's terminal, which typed text would answer.
+    pub fn has_open_question(&self, sid: &str, board: &Board) -> bool {
+        self.app.activities.read(
+            sid,
+            board.session().get(DERIVED_STATE),
+            SessionActivity::has_open_question,
+        )
+    }
+
+    /// The pause of the session as the API shows it, `None` without one.
+    pub fn shown_pause(&self, sid: &str, board: &Board, live: bool) -> Option<ShownPause> {
         let session = board.session();
         let derived = session.get(DERIVED_STATE);
         self.app.activities.read(sid, derived, |activity| {

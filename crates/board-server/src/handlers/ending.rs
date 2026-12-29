@@ -6,6 +6,7 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use axum::http::Method;
+use board_core::pause;
 use board_session_host::end::{self, Podman};
 use board_session_host::socket_dir::{SessionName, SocketDirectory};
 use jiff::Timestamp;
@@ -13,7 +14,7 @@ use serde_json::{Value, json};
 
 use crate::controllable::{self, Refusal};
 use crate::ending::{Begun, EndingKey, Outcome};
-use crate::error::Error;
+use crate::error::{Error, chain};
 use crate::pipeline::{nothing_at, remote_text};
 use crate::routes::Id;
 use crate::starting::{self, Standing, StartingSession};
@@ -35,15 +36,54 @@ pub(crate) async fn end(
     let session = match controllable::resolve(&app, &sid).await {
         Ok(session) => session,
         Err(Refusal::Board(error)) => return Err(error),
-        Err(refusal) => return Err(refuse(&app, &key, remote, refusal.into()).await),
+        Err(refusal) => {
+            if end_pause(&app, &sid, IfLive::Leave).await? {
+                let mut fields = request_fields(&key, None, remote);
+                fields.push(("outcome", "pause_ended".into()));
+                record(&app, vec![fields]).await;
+                return Ok(json!({"pauseEnded": true}));
+            }
+            return Err(refuse(&app, &key, remote, refusal.into()).await);
+        }
     };
     let ending = Ending {
-        app,
+        app: Arc::clone(&app),
         key,
         name: session.name().clone(),
         directory: session.directory().clone(),
     };
-    Ok(ending.begin(remote))
+    // Begun first, as no pause can be asked for from then on. The ending goes on when the pause
+    // cannot be ended, so it is answered all the same.
+    let reply = ending.begin(remote);
+    if let Err(error) = end_pause(&app, &sid, IfLive::End).await {
+        tracing::error!("cannot end the pause of session {sid}:\n{}", chain(&error));
+    }
+    Ok(reply)
+}
+
+/// What becomes of the pause of a session that is live.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum IfLive {
+    End,
+    Leave,
+}
+
+/// Ends the pause of the session, and tells whether it did.
+async fn end_pause(app: &Arc<AppState>, sid: &Id, if_live: IfLive) -> Result<bool, Error> {
+    let sid = sid.clone();
+    app.with_lock(move |locked| {
+        if if_live == IfLive::Leave && locked.store().is_live(sid.as_str())? {
+            return Ok(false);
+        }
+        let mut board = locked.load(&sid)?;
+        let ended = pause::end(&mut board, sid.as_str());
+        if ended.changed {
+            locked.save(sid.as_str(), &board)?;
+            locked.record(ended.events);
+        }
+        Ok(ended.changed)
+    })
+    .await
 }
 
 /// Ends the starting session `name` as [`end`] ends a session. A name under which a session has

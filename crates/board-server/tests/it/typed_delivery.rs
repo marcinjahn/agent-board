@@ -28,6 +28,8 @@ use tokio_tungstenite::tungstenite::Message as PageMessage;
 use tokio_tungstenite::tungstenite::client::IntoClientRequest;
 use tokio_tungstenite::{WebSocketStream, client_async};
 
+mod pauses;
+
 const PROGRAM_PID: u32 = 48211;
 /// Longer than anything a test waits for takes.
 const PATIENCE: Duration = Duration::from_secs(15);

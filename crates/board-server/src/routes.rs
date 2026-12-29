@@ -21,7 +21,7 @@ use board_core::task_activity::TaskId;
 use board_session_host::socket_dir::SessionName;
 
 /// A session or item id, as [`is_valid_id`] defines it.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub(crate) struct Id(String);
 
 impl Id {
@@ -58,6 +58,15 @@ pub(crate) enum Route {
     EndSession(Id),
     /// A request to end a starting session, answered and carried out as [`Route::EndSession`] is.
     EndStarting(SessionName),
+    /// A pause of a session, whose session host is asked without the board lock before it is
+    /// recorded.
+    Pause(Id),
+    /// The end of a pause, asked for as [`Route::Pause`] is.
+    Resume(Id),
+    /// A pause of every session at work, whose session hosts are asked without the board lock.
+    PauseAll,
+    /// What a session's hook tells, which may start a typed delivery.
+    TakeEvent(Id),
     /// An image for a controllable session, which is checked and stored without the board lock.
     TakeImage(Id),
     /// The plan of the initiative a session names, whose files are looked at without the board lock.
@@ -169,7 +178,9 @@ pub(crate) enum LockedRoute {
     ReportDeploymentRun(Id, Id),
     SetDeploymentNote(Id, Id),
     Shutdown,
-    TakeEvent(Id),
+    SetSilenced(Id),
+    /// Which sessions a page may offer to pause.
+    SessionControls,
     /// Where the session host of this name, as the request gave it, stands.
     StartedSession(String),
 }
@@ -189,6 +200,12 @@ impl Route {
             }
             ("POST", ["sessions", sid, "ending"]) => {
                 return Some(Self::EndSession(Id::parse(sid)?));
+            }
+            ("POST", ["sessions", sid, "pause"]) => return Some(Self::Pause(Id::parse(sid)?)),
+            ("POST", ["sessions", sid, "resume"]) => return Some(Self::Resume(Id::parse(sid)?)),
+            ("POST", ["pauses"]) => return Some(Self::PauseAll),
+            ("POST", ["sessions", sid, "events"]) => {
+                return Some(Self::TakeEvent(Id::parse(sid)?));
             }
             ("POST", ["sessions", sid, "images"]) => {
                 return Some(Self::TakeImage(Id::parse(sid)?));
@@ -247,7 +264,8 @@ impl Route {
                 LockedRoute::DismissWindowNotice(Id::parse(sid)?)
             }
             ("POST", ["sessions", sid, "finished"]) => LockedRoute::Finish(Id::parse(sid)?),
-            ("POST", ["sessions", sid, "events"]) => LockedRoute::TakeEvent(Id::parse(sid)?),
+            ("POST", ["sessions", sid, "silenced"]) => LockedRoute::SetSilenced(Id::parse(sid)?),
+            ("GET", ["session-controls"]) => LockedRoute::SessionControls,
             ("GET", ["sessions", sid, "deployments"]) => LockedRoute::Deployments(Id::parse(sid)?),
             ("GET", ["sessions", sid, "pull-deployments"]) => {
                 LockedRoute::PullDeployments(Id::parse(sid)?)
@@ -312,6 +330,10 @@ impl Route {
             Self::Register(_) => "POST /api/sessions/<sid>/registration",
             Self::EndSession(_) => "POST /api/sessions/<sid>/ending",
             Self::EndStarting(_) => "POST /api/start/<name>/ending",
+            Self::Pause(_) => "POST /api/sessions/<sid>/pause",
+            Self::Resume(_) => "POST /api/sessions/<sid>/resume",
+            Self::PauseAll => "POST /api/pauses",
+            Self::TakeEvent(_) => "POST /api/sessions/<sid>/events",
             Self::TakeImage(_) => "POST /api/sessions/<sid>/images",
             Self::Initiative(_) => "GET /api/sessions/<sid>/initiative",
             Self::TaskTimeline { .. } => {
@@ -345,7 +367,7 @@ impl Route {
     /// them, as it is what gives a session its tab.
     pub const fn tab(&self) -> Option<&Id> {
         match self {
-            Self::NameInitiative(sid) => Some(sid),
+            Self::NameInitiative(sid) | Self::TakeEvent(sid) => Some(sid),
             Self::Locked(route) => route.tab(),
             _ => None,
         }
@@ -372,6 +394,10 @@ impl Route {
             }
             Self::EndSession(sid) => handlers::ending::end(app, sid, remote).await,
             Self::EndStarting(name) => handlers::ending::end_starting(app, name, remote).await,
+            Self::Pause(sid) => handlers::pause::pause(app, sid, &input).await,
+            Self::Resume(sid) => handlers::pause::resume(app, sid, &input).await,
+            Self::PauseAll => handlers::pause::pause_all(app, &input).await,
+            Self::TakeEvent(sid) => handlers::events::take(app, sid, &input).await,
             Self::TakeImage(sid) => handlers::images::take(app, sid, input, remote).await,
             Self::Initiative(sid) => handlers::initiative::get(app, sid).await,
             Self::TaskTimeline { sid, task } => {
@@ -510,7 +536,8 @@ impl LockedRoute {
             Self::ReportDeploymentRun(..) => "POST /api/sessions/<sid>/deployments/<row>/run",
             Self::SetDeploymentNote(..) => "POST /api/sessions/<sid>/deployments/<row>/note",
             Self::Shutdown => "POST /api/shutdown",
-            Self::TakeEvent(_) => "POST /api/sessions/<sid>/events",
+            Self::SetSilenced(_) => "POST /api/sessions/<sid>/silenced",
+            Self::SessionControls => "GET /api/session-controls",
             Self::StartedSession(_) => "GET /api/start/<name>",
         }
     }
@@ -528,11 +555,12 @@ impl LockedRoute {
             | Self::AddDeployment(sid)
             | Self::SetDeploymentState(sid, _)
             | Self::ReportDeploymentRun(sid, _)
-            | Self::SetDeploymentNote(sid, _)
-            | Self::TakeEvent(sid) => Some(sid),
+            | Self::SetDeploymentNote(sid, _) => Some(sid),
             Self::Item(..)
             | Self::SetUserInput(..)
             | Self::DismissWindowNotice(_)
+            | Self::SetSilenced(_)
+            | Self::SessionControls
             | Self::GetDeployRequest
             | Self::Shutdown
             | Self::StartedSession(_) => None,
@@ -578,7 +606,8 @@ impl LockedRoute {
                 handlers::deployments::set_note(locked, &sid, &row, input)
             }
             Self::Shutdown => Ok(handlers::shutdown::stop(locked)),
-            Self::TakeEvent(sid) => handlers::events::take(locked, &sid, input),
+            Self::SetSilenced(sid) => handlers::sessions::set_silenced(locked, &sid, input),
+            Self::SessionControls => handlers::pause::session_controls(locked),
             Self::StartedSession(name) => handlers::start::started_session(locked, &name),
         }
     }
@@ -658,7 +687,24 @@ mod tests {
         );
         assert_eq!(
             parse(&Method::POST, "/api/sessions/s.1/events"),
-            Some(Route::Locked(LockedRoute::TakeEvent(id("s.1"))))
+            Some(Route::TakeEvent(id("s.1")))
+        );
+        assert_eq!(
+            parse(&Method::POST, "/api/sessions/s.1/pause"),
+            Some(Route::Pause(id("s.1")))
+        );
+        assert_eq!(
+            parse(&Method::POST, "/api/sessions/s.1/resume"),
+            Some(Route::Resume(id("s.1")))
+        );
+        assert_eq!(parse(&Method::POST, "/api/pauses"), Some(Route::PauseAll));
+        assert_eq!(
+            parse(&Method::POST, "/api/sessions/s.1/silenced"),
+            Some(Route::Locked(LockedRoute::SetSilenced(id("s.1"))))
+        );
+        assert_eq!(
+            parse(&Method::GET, "/api/session-controls"),
+            Some(Route::Locked(LockedRoute::SessionControls))
         );
         assert_eq!(
             parse(&Method::POST, "/api/sessions/s.1/window-notice"),
@@ -917,7 +963,16 @@ mod tests {
             let path = "/api/sessions/s/initiative";
             assert_eq!(parse(&method, path), None, "{method}");
         }
-        assert_eq!(parse(&Method::GET, "/api/sessions/s/events"), None);
+        for path in [
+            "/api/pauses",
+            "/api/sessions/s/events",
+            "/api/sessions/s/pause",
+            "/api/sessions/s/resume",
+            "/api/sessions/s/silenced",
+        ] {
+            assert_eq!(parse(&Method::GET, path), None, "{path}");
+        }
+        assert_eq!(parse(&Method::POST, "/api/session-controls"), None);
         assert_eq!(parse(&Method::POST, "/api/sessions/s%20x/events"), None);
         assert_eq!(parse(&Method::POST, "/api/sessions/s%20x/ending"), None);
         assert_eq!(parse(&Method::POST, "/api/sessions/s/ending/"), None);

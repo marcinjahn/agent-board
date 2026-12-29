@@ -232,7 +232,9 @@ fn each_change_is_told_once_with_the_session_it_is_of() {
     );
     let mark = world.typed(1);
     let failed = typing_failed(&mut world.board, SID, &mark);
-    assert_eq!(names(failed), ["pause_typed_failed"]);
+    let input = failed.events.iter().next().map(|event| &event.fields()[1]);
+    assert_eq!(input, Some(&("input", json!("pause"))));
+    assert_eq!(names(failed), ["typed_failed"]);
     let ended = program_ended(&mut world.board, SID, at(2));
     assert_eq!(names(ended), ["paused"]);
     assert_eq!(

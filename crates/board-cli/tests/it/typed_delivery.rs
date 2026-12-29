@@ -335,6 +335,25 @@ mod a_hand_back {
     }
 }
 
+#[test]
+fn a_forced_pause_is_typed_as_one_prompt_and_presses_no_other_key() {
+    let world = hooked_world();
+    let session = launched(&world, Location::Host);
+    let path = format!("/api/sessions/{}/pause", session.sid);
+
+    let reply = world
+        .board
+        .http("POST", &path, Some(&json!({"force": true})));
+
+    assert_eq!(reply.expect("the server answers").0, 200);
+    let prompt = session.next_prompt();
+    assert!(prompt.starts_with("Board: pause now. "), "{prompt}");
+    session.submit(&prompt);
+    thread::sleep(QUIET);
+    session.assert_nothing_more_typed();
+    session.quit();
+}
+
 mod a_message_that_is_not_confirmed {
     use super::*;
 

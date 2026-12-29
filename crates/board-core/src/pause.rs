@@ -417,6 +417,16 @@ impl Record {
                 .collect(),
         }
     }
+
+    /// The event `name` of the typing of the current message, told as that of an input is.
+    fn typing_event(&self, name: &'static str, sid: &str) -> PendingEvent {
+        let input = if self.resume.is_some() {
+            "resume"
+        } else {
+            "pause"
+        };
+        PendingEvent::new(name, [("session", sid.into()), ("input", input.into())])
+    }
 }
 
 /// Whether the session of the board has a pause, whatever its state.
@@ -550,14 +560,9 @@ pub fn take_message(
     }
     after.ever_typed = true;
     let text = format!("{} {mark}", after.message_text());
-    Record::replace(
-        Some(&after),
-        Some(&before),
-        board,
-        sid,
-        &["pause_typed_sent"],
-        Some(text),
-    )
+    let mut sent = Record::replace(Some(&after), Some(&before), board, sid, &[], Some(text));
+    sent.events = after.typing_event("typed_sent", sid).into();
+    sent
 }
 
 /// The typing of the message with `mark` failed. Part of it may have reached the session.
@@ -578,14 +583,11 @@ pub fn typing_failed(board: &mut Board, sid: &str, mark: &str) -> Applied {
             mark: mark.to_owned(),
         };
     }
-    Record::replace(
-        Some(&after),
-        Some(&before),
-        board,
-        sid,
-        &["pause_typed_failed"],
-        (),
-    )
+    let mut failed = Record::replace(Some(&after), Some(&before), board, sid, &[], ());
+    if failed.changed {
+        failed.events = after.typing_event("typed_failed", sid).into();
+    }
+    failed
 }
 
 /// The session's program was found not to run.

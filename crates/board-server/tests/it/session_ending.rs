@@ -12,6 +12,7 @@ use crate::common::{Harness, Reply};
 use axum::body::Body;
 use axum::extract::ConnectInfo;
 use axum::http::{Method, StatusCode, header};
+use board_core::pause;
 use board_server::SessionHostTimings;
 use board_session_host::end::EndTimings;
 use board_session_host::socket_dir::{NameClaim, SessionName, SocketDirectory};
@@ -371,6 +372,70 @@ async fn a_linked_session_that_is_not_live_has_ended() {
         })]
     );
     assert_eq!(desk.shown("s").await, None);
+}
+
+/// Has Pause pressed on the board of session `s`, whose message is not typed yet.
+fn press_pause(desk: &Desk) {
+    let pressed = desk.board.change_board("s", |board| {
+        pause::press(board, "s", false, jiff::Timestamp::now())
+    });
+    assert!(pressed.changed);
+}
+
+fn has_pause(desk: &Desk) -> bool {
+    desk.board
+        .change_board("s", |board| pause::exists(board))
+}
+
+#[tokio::test]
+async fn ending_a_paused_session_that_is_not_live_ends_its_pause() {
+    let desk = Desk::new();
+    desk.linked("s", "work");
+    press_pause(&desk);
+
+    let reply = desk.end("s").await;
+
+    assert_eq!(reply.status, StatusCode::OK, "{}", reply.text());
+    assert_eq!(reply.json(), json!({"pauseEnded": true}));
+    assert!(!has_pause(&desk));
+    assert_eq!(
+        desk.end_requests(),
+        [json!({
+            "event": "end_requested",
+            "session": "s",
+            "remote": "127.0.0.1",
+            "outcome": "pause_ended",
+        })]
+    );
+    assert_eq!(desk.shown("s").await, None);
+}
+
+#[tokio::test]
+async fn a_refused_ending_leaves_the_pause() {
+    let desk = Desk::without_control_sockets();
+    desk.linked("s", "work");
+    press_pause(&desk);
+    let _lifeline = desk.live("s");
+
+    let reply = desk.end("s").await;
+
+    assert_eq!(reply.status, StatusCode::CONFLICT);
+    assert_eq!(reply.error(), NOT_CONTROLLABLE);
+    assert!(has_pause(&desk));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_accepted_ending_ends_the_pause_and_leaves_nothing_to_type() {
+    let desk = Desk::giving_up_soon();
+    desk.linked("s", "work");
+    press_pause(&desk);
+    let _lifeline = desk.live("s");
+    let _host = desk.stalled("work");
+
+    let reply = desk.end("s").await;
+
+    assert_eq!(reply.json(), json!({"ending": {"state": "ending"}}));
+    assert!(!has_pause(&desk));
 }
 
 #[tokio::test(flavor = "multi_thread")]

@@ -125,6 +125,9 @@ fn failure(parts: &Parts, error: &Error) -> Reply {
         if let Some(sid) = error.sid() {
             body["sid"] = sid.into();
         }
+        if let Some(kind) = error.kind() {
+            body["kind"] = kind.into();
+        }
         return Reply::json(status, &body);
     }
     let (method, path) = (&parts.method, parts.uri.path());
@@ -445,6 +448,19 @@ mod tests {
             reply.body,
             br#"{"error": "this session has registered", "sid": "s"}"#
         );
+    }
+
+    #[test]
+    fn a_refusal_is_answered_with_its_kind() {
+        let error = Error::Refused {
+            kind: "not_paused",
+            message: "no",
+        };
+
+        let reply = failure(&parts(), &error);
+
+        assert_eq!(reply.status, StatusCode::CONFLICT);
+        assert_eq!(reply.body, br#"{"error": "no", "kind": "not_paused"}"#);
     }
 
     #[test]

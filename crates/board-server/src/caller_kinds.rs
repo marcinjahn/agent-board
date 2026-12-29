@@ -189,8 +189,11 @@ impl Route {
             | Self::Directories
             | Self::Board
             | Self::RequestDeploy => Row::DEVICE,
-            Self::Register(_) | Self::NameInitiative(_) => Row::SESSION,
+            Self::Register(_) | Self::NameInitiative(_) | Self::TakeEvent(_) => Row::SESSION,
             Self::Usage
+            | Self::Pause(_)
+            | Self::Resume(_)
+            | Self::PauseAll
             | Self::TaskTimeline { .. }
             | Self::PhaseAgents { .. }
             | Self::TaskChanges { .. }
@@ -242,14 +245,16 @@ impl LockedRoute {
             | Self::AddDeployment(_)
             | Self::SetDeploymentState(..)
             | Self::ReportDeploymentRun(..)
-            | Self::SetDeploymentNote(..)
-            | Self::TakeEvent(_) => Row::SESSION,
+            | Self::SetDeploymentNote(..) => Row::SESSION,
             // It tells of the boards of other sessions, so it is enforced although its neighbours
             // are not.
             Self::PullDeployments(_) => Row::SESSION.of_own_tab(),
             // A session archives its own tab.
             Self::GetDeployRequest | Self::SetArchived(_) => Row::SESSION_OR_DEVICE,
-            Self::Item(..) | Self::DismissWindowNotice(_) => Row::DEVICE_OR_OWNER,
+            Self::Item(..)
+            | Self::DismissWindowNotice(_)
+            | Self::SetSilenced(_)
+            | Self::SessionControls => Row::DEVICE_OR_OWNER,
             Self::Shutdown => Row::OWNER,
         }
     }
@@ -424,6 +429,11 @@ mod tests {
                     (&get, "/api/usage"),
                     (&get, "/api/sessions/s/items/i"),
                     (&post, "/api/sessions/s/window-notice"),
+                    (&post, "/api/sessions/s/pause"),
+                    (&post, "/api/sessions/s/resume"),
+                    (&post, "/api/pauses"),
+                    (&post, "/api/sessions/s/silenced"),
+                    (&get, "/api/session-controls"),
                     (&get, "/api/sessions/s/initiative/phases/1/tasks/2/timeline"),
                     (&get, "/api/sessions/s/initiative/phases/1/agents"),
                     (&get, "/api/sessions/s/initiative/phases/1/tasks/2/changes"),

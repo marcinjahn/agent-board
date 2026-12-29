@@ -295,6 +295,55 @@ async fn what_begins_while_the_user_is_at_the_host_is_sent_once_when_the_user_is
 }
 
 #[tokio::test(start_paused = true)]
+async fn a_silenced_session_sends_nothing() {
+    let stage = Stage::new(Presence::Away);
+    stage.subscribe(1);
+    stage.run().await;
+    let items = json!({"a": {"kind": "decision", "title": "Decide a", "status": "open"}});
+
+    stage.write(
+        &json!({"archived": false, "silenced": {"since": "2025-12-15T07:00:00.000Z"}}),
+        &items,
+    );
+    seconds(600).await;
+    assert_eq!(stage.texts(), [""; 0]);
+
+    stage.write(&json!({"archived": false}), &items);
+    seconds(600).await;
+    assert_eq!(stage.sent().len(), 1);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_paused_session_that_works_again_is_told_of_once() {
+    let stage = Stage::new(Presence::Away);
+    stage.subscribe(1);
+    stage.run().await;
+    let session = json!({
+        "archived": false,
+        "derivedState": {
+            "state": "working",
+            "reason": "prompt",
+            "since": "2025-12-15T07:10:00.000Z",
+        },
+        "pause": {
+            "askedAt": "2025-12-15T07:00:00.000Z",
+            "forced": false,
+            "everTyped": true,
+            "workedAgain": false,
+            "pausedAt": "2025-12-15T07:01:00.000Z",
+            "workingSince": "2025-12-15T07:10:00.000Z",
+        },
+    });
+
+    stage.write(&session, &json!({}));
+    seconds(600).await;
+    stage.write(&session, &json!({}));
+    seconds(600).await;
+
+    assert_eq!(stage.texts(), ["Paused, but working again"]);
+}
+
+#[tokio::test(start_paused = true)]
 async fn what_is_answered_while_the_user_is_at_the_host_is_not_sent() {
     let stage = Stage::new(Presence::AtHost);
     stage.subscribe(1);
@@ -385,7 +434,7 @@ async fn a_push_holds_no_command_path_or_activity_of_the_calls_before_it() {
         of_a_call("PermissionRequest", "Bash"),
     ] {
         let fields = event.as_object().expect("an object");
-        let reply = events::take(&mut stage.state.lock(), &sid, fields);
+        let reply = events::take(Arc::clone(&stage.state), sid.clone(), fields).await;
         assert_eq!(reply.expect("a reply"), json!({"result": "taken"}));
     }
     seconds(60).await;

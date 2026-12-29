@@ -145,6 +145,12 @@ impl Endings {
         requests
     }
 
+    /// Whether the session is being ended right now.
+    pub fn is_under_way(&self, sid: &str) -> bool {
+        let key = EndingKey::Session(sid.to_owned());
+        matches!(self.entries().get(&key), Some(Entry::Ending { .. }))
+    }
+
     /// What the session shows of its ending, if anything. `live` is whether the session still
     /// runs: an ending that is over is shown only while it does, and what is no longer shown is
     /// forgotten.
