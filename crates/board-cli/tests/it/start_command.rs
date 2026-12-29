@@ -468,7 +468,14 @@ fn the_plain_integration_hands_the_command_to_systemd_run_and_never_calls_the_wi
     assert_eq!(
         (options, shell, flag),
         (
-            ["--user", "--collect", "--quiet", "--"].as_slice(),
+            [
+                "--user",
+                "--collect",
+                "--quiet",
+                "--description=Agent board: session terminal",
+                "--"
+            ]
+            .as_slice(),
             &"/bin/sh",
             &"-c"
         )

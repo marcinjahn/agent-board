@@ -35,7 +35,11 @@ impl PlainPlacement {
     fn start_unit(&self, command: &str) -> Result<(), PlacementError> {
         let mut systemd_run = Command::new(&self.systemd_run);
         systemd_run
-            .args(["--user", "--collect", "--quiet", "--", "/bin/sh", "-c"])
+            .args(["--user", "--collect", "--quiet"])
+            // Without one the unit is described by its command line, which the user manager
+            // writes into the journal.
+            .arg("--description=Agent board: session terminal")
+            .args(["--", "/bin/sh", "-c"])
             .arg(command);
         let finished = process::run(systemd_run, self.timings.request).map_err(|error| {
             program_failure(match error {
@@ -199,12 +203,55 @@ mod tests {
                 "--user",
                 "--collect",
                 "--quiet",
+                "--description=Agent board: session terminal",
                 "--",
                 "/bin/sh",
                 "-c",
                 "alacritty -e 'launch' 'it'"
             ]
         );
+    }
+
+    #[test]
+    fn the_unit_is_described_without_anything_of_its_command() {
+        let environment = UserEnvironment::default();
+        let [first, second] = [
+            "alacritty -e 'launch' '--name' 'amber' '--cwd' '/work/orchard'",
+            "foot 'launch' '--name' 'cobalt' '--cwd' '/srv/lighthouse'",
+        ]
+        .map(|command| {
+            let stand_in = StandIn::new("exit 0");
+            PlainPlacement::new(stand_in.path(), quick())
+                .open(
+                    &Opening {
+                        command,
+                        session_output: None,
+                        environment: &environment,
+                    },
+                    &mut Scripted::new([Ok(Some(vec![1]))]),
+                )
+                .expect("session opens");
+            let mut arguments = stand_in.arguments();
+            let end_of_options = arguments
+                .iter()
+                .position(|argument| argument == "--")
+                .expect("options end");
+            assert_eq!(arguments.last().map(String::as_str), Some(command));
+            arguments.truncate(end_of_options);
+            arguments
+        });
+
+        assert_eq!(first, second);
+        assert!(
+            first.contains(&"--description=Agent board: session terminal".to_owned()),
+            "{first:?}"
+        );
+        for word in ["alacritty", "foot", "amber", "cobalt", "orchard", "lighthouse"] {
+            assert!(
+                first.iter().all(|argument| !argument.contains(word)),
+                "{word}: {first:?}"
+            );
+        }
     }
 
     #[test]
