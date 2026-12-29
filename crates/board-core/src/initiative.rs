@@ -296,6 +296,7 @@ impl Reading {
                     tasks: good.map(|good| good.content.listed.clone()),
                     dropped: good.map_or_else(Vec::new, |good| good.content.dropped.clone()),
                     split_started_at: good.and_then(|good| good.content.split_started_at),
+                    now: good.and_then(|good| good.content.now.clone()),
                     file: TasksFile {
                         changed: good.and_then(Good::changed),
                         left_out: good.and_then(|good| good.content.left_out),

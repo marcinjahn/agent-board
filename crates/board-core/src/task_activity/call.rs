@@ -30,8 +30,10 @@ pub enum Outcome {
     Denied,
     /// The user refused it in its dialog.
     Refused,
-    /// It is over or was lost sight of, and nothing says how it ended.
+    /// It is over, and nothing says how it ended.
     Unknown,
+    /// It ran when it was last seen, and nobody saw what became of it since.
+    LostSight,
 }
 
 /// What a call does, by its tool.
@@ -289,12 +291,11 @@ impl Call {
             Outcome::Interrupted
         } else if self.ended.is_some() {
             Outcome::Done
-        } else if self.named.is_some()
-            || self.is_read_back
-            || self.began.is_none_or(|began| Some(began) < settled)
-        {
+        } else if self.named.is_some() || self.began.is_none_or(|began| Some(began) < settled) {
             // A batch does not mark every failure, so it says no more than that the call is over.
             Outcome::Unknown
+        } else if self.is_read_back {
+            Outcome::LostSight
         } else {
             Outcome::Running
         }
@@ -403,7 +404,7 @@ impl ShownCall {
             CallKind::of(call.tool.as_deref()) == CallKind::Edit
                 && matches!(
                     call.outcome,
-                    Outcome::Running | Outcome::Done | Outcome::Unknown
+                    Outcome::Running | Outcome::Done | Outcome::Unknown | Outcome::LostSight
                 )
         };
         is_plain(self)

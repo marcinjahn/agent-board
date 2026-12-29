@@ -9,6 +9,7 @@ use board_core::initiative::{
 };
 use board_core::task_activity::PlanSummary;
 use jiff::Timestamp;
+use jiff::tz::TimeZone;
 use serde::Deserialize;
 
 use crate::handlers::events::DERIVED_STATE;
@@ -53,6 +54,7 @@ impl PlanFacts {
                 open_items,
                 handed_back,
                 activity,
+                zone: TimeZone::system(),
             },
             github: answers.known(),
             at,

@@ -1,3 +1,4 @@
+use jiff::tz::offset;
 use jiff::{SignedDuration, Timestamp};
 use serde_json::{Value, json};
 
@@ -31,6 +32,7 @@ fn plan_of(phases: &Value) -> Plan {
                 .get("tasks")
                 .map(|_| plan::tasks(written, now()).unwrap());
             let split_started_at = reduced.as_ref().and_then(|tasks| tasks.split_started_at);
+            let now = reduced.as_ref().and_then(|tasks| tasks.now.clone());
             let (tasks, dropped) = reduced.map_or_else(
                 || (None, Vec::new()),
                 |reduced| (Some(reduced.listed), reduced.dropped),
@@ -40,6 +42,7 @@ fn plan_of(phases: &Value) -> Plan {
                 tasks,
                 dropped,
                 split_started_at,
+                now,
                 file: TasksFile {
                     changed: None,
                     left_out: None,
@@ -67,6 +70,7 @@ fn working() -> SessionFacts {
         open_items: Vec::new(),
         handed_back: Vec::new(),
         activity: Arc::default(),
+        zone: TimeZone::fixed(offset(2)),
     }
 }
 
@@ -158,7 +162,7 @@ fn task_sentences(phases: &Value, session: &SessionFacts, github: &GithubAnswers
     tasks.iter().map(|task| task["says"].clone()).collect()
 }
 
-const EVERY_TASK_DONE: &str = "every task is done; the plan does not say what the phase waits for";
+const NO_TASK_LEFT: &str = "no task is left; the next step is not planned yet";
 const DECISION: &str = "waits for you: the decision on the review";
 
 mod any_phase {
@@ -485,6 +489,9 @@ mod phase_in_progress {
             let session = with_item("9", "Choose");
             let text = "in progress, not split into tasks yet";
             assert_last(&phase, &session, &nothing_known(), text, "running");
+            for stopped in [idle(), ended()] {
+                assert_last(&phase, &stopped, &nothing_known(), text, "other");
+            }
         }
     }
 
@@ -710,15 +717,16 @@ mod phase_in_progress {
             );
         }
         let green = commit(Checks::Passing);
-        assert_last(&pushed, &working(), &green, EVERY_TASK_DONE, "warn");
+        let nothing_planned = "Task 1 is finished; the next step is not planned yet";
+        assert_last(&pushed, &working(), &green, nothing_planned, "open");
         let failing = pull_request(PullRequestState::Open, Checks::Failing);
         let with_pull_request = phase(json!({"prUrl": PULL_REQUEST}));
         assert_last(
             &with_pull_request,
             &working(),
             &failing,
-            EVERY_TASK_DONE,
-            "warn",
+            nothing_planned,
+            "open",
         );
     }
 
@@ -752,33 +760,35 @@ mod phase_in_progress {
             &in_progress(&json!(tasks)),
             &idle(),
             &nothing_known(),
-            "working: Build it and 2 more, its session is idle",
-            "running",
+            "its session is idle · Build it and 2 more",
+            "other",
         );
     }
 
     #[test]
-    fn work_tells_of_a_session_that_does_not_work() {
+    fn a_session_that_does_not_work_is_told_before_the_task_and_not_as_running() {
         let phase = in_progress(&json!([{"id": 1, "title": "Build it", "status": "in_progress"}]));
         let with_condition = |condition| SessionFacts {
             condition,
             ..working()
         };
         for (session, text) in [
-            (ended(), "working: Build it, its session has ended"),
-            (idle(), "working: Build it, its session is idle"),
-            (working(), "working: Build it"),
-            (
-                with_condition(Some(Condition::Working(WorkingReason::Background))),
-                "working: Build it",
-            ),
-            (
-                with_condition(Some(Condition::Blocked(DialogKind::Question))),
-                "working: Build it",
-            ),
-            (with_condition(None), "working: Build it"),
+            (ended(), "its session has ended · Build it"),
+            (idle(), "its session is idle · Build it"),
         ] {
+            assert_last(&phase, &session, &nothing_known(), text, "other");
+        }
+        for condition in [
+            Some(Condition::Working(WorkingReason::Prompt)),
+            Some(Condition::Working(WorkingReason::Background)),
+            Some(Condition::Blocked(DialogKind::Question)),
+            None,
+        ] {
+            let session = with_condition(condition);
+            let text = "working: Build it";
             assert_last(&phase, &session, &nothing_known(), text, "running");
+            let rows = task_sentences(&phase, &session, &nothing_known());
+            assert_eq!(rows, [says("in progress", "running")]);
         }
     }
 
@@ -884,6 +894,210 @@ mod phase_in_progress {
             "next: Task 3",
             "open",
         );
+    }
+}
+
+mod now_line {
+    use super::*;
+
+    const WAITS: &str = "Waits for the vote on the colours";
+    const SINCE: &str = "2026-03-02T11:00:00Z";
+
+    /// A phase in progress with `tasks` and with `line` on what it waits for.
+    fn with_line(line: &Value, tasks: &Value) -> Value {
+        let mut phases = in_progress(tasks);
+        phases[0]["now"] = line.clone();
+        phases
+    }
+
+    fn line_since(since: &str) -> Value {
+        json!({"text": WAITS, "since": since})
+    }
+
+    fn open_task() -> Value {
+        json!({"id": 1, "title": "Build it", "status": "pending"})
+    }
+
+    #[test]
+    fn it_is_told_as_written_before_work_an_open_item_and_the_next_task() {
+        for tasks in [
+            json!([{"id": 1, "title": "Build it", "status": "in_progress"}]),
+            json!([open_task()]),
+            json!([{"id": 1, "status": "completed"}]),
+        ] {
+            let phases = with_line(&line_since(SINCE), &tasks);
+            for session in [working(), with_item("9", "Choose"), idle(), ended()] {
+                assert_last(&phases, &session, &nothing_known(), WAITS, "waiting");
+            }
+        }
+    }
+
+    #[test]
+    fn it_comes_after_a_step_of_the_user_and_a_review() {
+        let user_task = json!([{"id": 1, "type": "user", "title": "Try it", "status": "pending"}]);
+        let ready = with_line(&line_since(SINCE), &user_task);
+        assert_says(&ready, "waits for you: Try it", "waiting");
+
+        let done = SessionFacts {
+            handed_back: vec![HandedBackItem {
+                phase: "9".to_owned(),
+                task: "1".to_owned(),
+                act: UserAct::Did,
+                is_open: true,
+            }],
+            ..working()
+        };
+        let text = "you did Task 1, but the session has not recorded it";
+        assert_last(&ready, &done, &nothing_known(), text, "waiting");
+
+        let review = json!([{
+            "id": 1, "type": "verification", "status": "completed",
+            "review": {"outcome": "issues_found"},
+        }]);
+        let reviewed = with_line(&line_since(SINCE), &review);
+        assert_says(&reviewed, DECISION, "waiting");
+    }
+
+    #[test]
+    fn it_comes_after_checks_that_are_not_green() {
+        let tasks = json!([{"id": 1, "type": "delivery", "status": "in_progress"}]);
+        let mut phases = with_line(&line_since(SINCE), &tasks);
+        phases[0]["commitUrl"] = COMMIT.into();
+        for (checks, text, mark) in [
+            (Checks::Running, "waits for CI: running", "waiting"),
+            (Checks::Failing, "CI failed", "warn"),
+            (Checks::Passing, WAITS, "waiting"),
+        ] {
+            assert_last(&phases, &working(), &commit(checks), text, mark);
+        }
+    }
+
+    #[test]
+    fn a_task_that_began_or_ended_since_outdates_it() {
+        for status in ["completed", "dropped", "reverted"] {
+            for field in ["startedAt", "completedAt"] {
+                for (at, holds) in [
+                    ("2026-03-02T10:59:59Z", true),
+                    ("2026-03-02T11:00:00Z", false),
+                    ("2026-03-02T11:00:01Z", false),
+                ] {
+                    let mut changed = json!({"id": 2, "status": status});
+                    changed[field] = at.into();
+                    let tasks = json!([open_task(), changed]);
+                    // Written late in its second: the recorded times of tasks have none of that.
+                    let phases = with_line(&line_since("2026-03-02T11:00:00.900Z"), &tasks);
+                    let (text, mark) = if holds {
+                        (WAITS, "waiting")
+                    } else {
+                        ("next: Task 1 Build it", "open")
+                    };
+                    assert_says(&phases, text, mark);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn one_from_the_future_is_not_told_before_its_time() {
+        for (since, text, mark) in [
+            ("2026-03-02T12:00:00Z", WAITS, "waiting"),
+            ("2026-03-02T12:00:01Z", "next: Task 1 Build it", "open"),
+        ] {
+            let phases = with_line(&line_since(since), &json!([open_task()]));
+            assert_says(&phases, text, mark);
+        }
+    }
+
+    #[test]
+    fn one_that_cannot_be_used_is_not_told() {
+        for line in [
+            json!(WAITS),
+            json!({"since": SINCE}),
+            json!({"text": 5, "since": SINCE}),
+            json!({"text": " ", "since": SINCE}),
+            json!({"text": WAITS}),
+            json!({"text": WAITS, "since": "just now"}),
+        ] {
+            let phases = with_line(&line, &json!([open_task()]));
+            assert_says(&phases, "next: Task 1 Build it", "open");
+        }
+    }
+
+    #[test]
+    fn a_phase_that_is_not_in_progress_does_not_tell_it() {
+        for (status, text, mark) in [
+            ("pending", "not started", "open"),
+            ("completed", "marked done, but Task 1 is not", "warn"),
+        ] {
+            let mut phases = with_line(&line_since(SINCE), &json!([open_task()]));
+            phases[0]["status"] = status.into();
+            assert_says(&phases, text, mark);
+        }
+    }
+
+    #[test]
+    fn it_is_cut_at_300_characters() {
+        let whole = "ż".repeat(300);
+        let cut = format!("{}…", "ż".repeat(299));
+        for (text, shown) in [(whole.clone(), &whole), (format!("{whole}ż"), &cut)] {
+            let line = json!({"text": text, "since": SINCE});
+            assert_says(&with_line(&line, &json!([open_task()])), shown, "waiting");
+        }
+    }
+}
+
+mod no_task_left {
+    use super::*;
+
+    #[test]
+    fn it_names_the_task_that_finished_last_and_when() {
+        // The zone of the session is two hours ahead of UTC.
+        for (at, shown) in [
+            ("2026-03-02T11:05:00Z", "13:05"),
+            ("2026-03-01T22:00:00Z", "00:00"),
+            ("2026-03-01T21:59:59Z", "2026-03-01 23:59"),
+        ] {
+            let phases = in_progress(&json!([
+                {"id": 1, "status": "completed", "completedAt": "2026-02-27T08:00:00Z"},
+                {"id": 17, "title": "Fix Pane Keys", "status": "completed", "completedAt": at},
+                {"id": 3, "status": "completed", "completedAt": "2026-02-28T08:00:00Z"},
+                {"id": 4, "status": "completed"},
+                {"id": 5, "status": "dropped", "completedAt": "2026-03-02T11:59:00Z"},
+            ]));
+            let finished = format!("Task 17 Fix Pane Keys finished at {shown}");
+            let text = format!("{finished}; the next step is not planned yet");
+            assert_says(&phases, &text, "open");
+        }
+    }
+
+    #[test]
+    fn without_a_time_it_names_the_last_finished_task_of_the_plan() {
+        assert_says(
+            &in_progress(&json!([
+                {"id": 1, "title": "Draw", "status": "completed"},
+                {"id": 17, "title": "Fix Pane Keys", "status": "completed"},
+                {"id": 18, "status": "dropped"},
+            ])),
+            "Task 17 Fix Pane Keys is finished; the next step is not planned yet",
+            "open",
+        );
+    }
+
+    #[test]
+    fn without_a_finished_task_it_says_that_none_is_left() {
+        let phases = in_progress(&json!([{"id": 1, "status": "dropped"}]));
+        assert_says(&phases, NO_TASK_LEFT, "open");
+    }
+
+    #[test]
+    fn the_title_is_cut_at_40_characters() {
+        let whole = "ż".repeat(40);
+        let cut = format!("{}…", "ż".repeat(39));
+        for (title, shown) in [(whole.clone(), &whole), (format!("{whole}ż"), &cut)] {
+            let phases = in_progress(&json!([{"id": 1, "title": title, "status": "completed"}]));
+            let text = format!("Task 1 {shown} is finished; the next step is not planned yet");
+            assert_says(&phases, &text, "open");
+        }
     }
 }
 
@@ -1159,9 +1373,15 @@ mod unrecorded_step {
         let done = Some(says("done", "done"));
         let not_started = Some(says("not started", "open"));
         for (kind, status, phase_text, phase_mark, row) in [
-            ("user", "completed", EVERY_TASK_DONE, "warn", done),
-            ("user", "dropped", EVERY_TASK_DONE, "warn", None),
-            ("user", "reverted", EVERY_TASK_DONE, "warn", None),
+            (
+                "user",
+                "completed",
+                "Task 13 is finished; the next step is not planned yet",
+                "open",
+                done,
+            ),
+            ("user", "dropped", NO_TASK_LEFT, "open", None),
+            ("user", "reverted", NO_TASK_LEFT, "open", None),
             (
                 "implementation",
                 "pending",
@@ -1302,7 +1522,7 @@ mod task {
         assert_eq!(
             task_sentences(&pushed, &idle(), &commit(Checks::Failing)),
             [
-                says("in progress, its session is idle", "running"),
+                says("its session is idle", "other"),
                 says("CI failed", "warn"),
             ]
         );
@@ -1310,13 +1530,17 @@ mod task {
             (pushed, commit(Checks::Passing)),
             (phases(json!({})), nothing_known()),
         ] {
-            assert_eq!(
-                task_sentences(&phases, &ended(), &github),
-                [
-                    says("in progress, its session has ended", "running"),
-                    says("in progress", "running"),
-                ]
-            );
+            for (session, mark, text) in [
+                (working(), "running", "in progress"),
+                (idle(), "other", "its session is idle"),
+                (ended(), "other", "its session has ended"),
+            ] {
+                let row = says(text, mark);
+                assert_eq!(
+                    task_sentences(&phases, &session, &github),
+                    [row.clone(), row]
+                );
+            }
         }
     }
 }
@@ -1477,21 +1701,104 @@ mod agents_at_work {
         let silence = "nothing heard for 14\u{a0}min";
 
         let (task, phase) = told_after(events.to_vec());
-        assert_eq!(task, says(silence, "running"));
+        assert_eq!(task, says(silence, "other"));
         assert_eq!(phase, says(&format!("Documents · {silence}"), "other"));
 
         let phases = in_progress(&json!([
             {"id": 1, "title": "Documents", "status": "in_progress"},
             {"id": 2, "title": "Search", "status": "in_progress"},
         ]));
-        let events: Vec<_> = enters("a", 1, "11:40:00")
+        let mut events: Vec<_> = enters("a", 1, "11:40:00")
             .into_iter()
             .chain(events)
             .collect();
-        let told = told(&phases, &after(&phases, &events), &nothing_known());
-        let phase = &told["phases"][0];
-        assert_eq!(phase["tasks"][0]["says"], says(silence, "running"));
+        let one_silent = told(&phases, &after(&phases, &events), &nothing_known());
+        let phase = &one_silent["phases"][0];
+        assert_eq!(phase["tasks"][0]["says"], says(silence, "other"));
+        assert_eq!(phase["tasks"][1]["says"], says("in progress", "running"));
         assert_eq!(phase["says"], says("working: 2 tasks", "running"));
+
+        events.extend(enters("b", 2, "11:43:00"));
+        let all_silent = told(&phases, &after(&phases, &events), &nothing_known());
+        let phase = &all_silent["phases"][0];
+        let longer = says("nothing heard for 17\u{a0}min", "other");
+        assert_eq!(phase["tasks"][0]["says"], says(silence, "other"));
+        assert_eq!(phase["tasks"][1]["says"], longer);
+        assert_eq!(phase["says"], says(&format!("2 tasks · {silence}"), "other"));
+    }
+
+    /// As [`after`], once the server has started again since.
+    fn after_a_restart(phases: &Value, events: &[Value]) -> SessionFacts {
+        let mut before = TaskActivity::default();
+        for event in events {
+            let event: SessionEvent = serde_json::from_value(event.clone()).unwrap();
+            before.record(&event, FilesAndCommands::Keep);
+        }
+        let lines = before.all_lines();
+        let activity = TaskActivity::from_lines(lines.iter().map(String::as_str));
+        let plan = plan_of(phases).activity_plan();
+        SessionFacts {
+            activity: Arc::new(activity.with_plan(&plan).summary()),
+            ..working()
+        }
+    }
+
+    #[test]
+    fn a_call_whose_end_nobody_saw_is_told_by_its_start_until_it_is_silent() {
+        let phases = documents();
+        let whole = "ż".repeat(60);
+        let long = format!("{whole}ż");
+        let cut = format!("{}…", "ż".repeat(59));
+        for (description, shown) in [(&whole, &whole), (&long, &cut)] {
+            for (time, text, phase_text, mark) in [
+                (
+                    "11:53:30",
+                    format!("started: {shown}"),
+                    format!("working: Documents · started: {shown}"),
+                    "running",
+                ),
+                (
+                    "11:45:30",
+                    "nothing heard for 14\u{a0}min".to_owned(),
+                    "Documents · nothing heard for 14\u{a0}min".to_owned(),
+                    "other",
+                ),
+            ] {
+                let mut events: Vec<Value> = enters("a", 1, "11:40:00").into();
+                events.push(begin("a", time, "c", "Bash", Some(description)));
+                let session = after_a_restart(&phases, &events);
+                let told = told(&phases, &session, &nothing_known());
+                let phase = &told["phases"][0];
+                assert_eq!(phase["tasks"][0]["says"], says(&text, mark));
+                assert_eq!(phase["says"], says(&phase_text, mark));
+            }
+        }
+    }
+
+    #[test]
+    fn a_line_on_what_the_phase_waits_for_comes_after_a_permission_dialog_and_before_work() {
+        let mut phases = documents();
+        phases[0]["now"] = json!({"text": "Waits for the vote", "since": "2026-03-02T11:59:30Z"});
+        let mut events: Vec<Value> = enters("a", 1, "11:58:00").into();
+        events.push(begin("a", "11:59:00", "c", "Bash", Some("Serve the page")));
+        let session = after(&phases, &events);
+        assert_last(
+            &phases,
+            &session,
+            &nothing_known(),
+            "Waits for the vote",
+            "waiting",
+        );
+
+        events.push(event(
+            "PermissionRequest",
+            "a",
+            "11:59:10",
+            json!({"tool": "Bash"}),
+        ));
+        let session = after(&phases, &events);
+        let text = "waits for you: a permission in the terminal";
+        assert_last(&phases, &session, &nothing_known(), text, "waiting");
     }
 
     #[test]
@@ -1612,7 +1919,7 @@ mod dropped_task {
         for (status, blockers, text, mark) in [
             ("pending", json!([]), "not started", "open"),
             ("pending", json!([5]), "waiting for Phase 5", "waiting"),
-            ("in_progress", json!([]), EVERY_TASK_DONE, "warn"),
+            ("in_progress", json!([]), NO_TASK_LEFT, "open"),
             ("completed", json!([]), "done", "done"),
         ] {
             let phases = phases(status, blockers);
@@ -1708,7 +2015,11 @@ mod being_split {
     fn a_phase_in_progress_says_so() {
         for (since, split) in STARTS {
             let phases = split_since(since, "in_progress", &json!([]), None);
-            assert_split_told(&phases, since, &format!("in progress{split}"), "running");
+            let text = format!("in progress{split}");
+            assert_split_told(&phases, since, &text, "running");
+            for stopped in [idle(), ended()] {
+                assert_last(&phases, &stopped, &nothing_known(), &text, "other");
+            }
         }
     }
 
@@ -1744,7 +2055,7 @@ mod being_split {
             ("pending", "pending", "not started", "open"),
             ("pending", "dropped", "not started", "open"),
             ("in_progress", "pending", "next: Task 1", "open"),
-            ("in_progress", "dropped", EVERY_TASK_DONE, "warn"),
+            ("in_progress", "dropped", NO_TASK_LEFT, "open"),
         ] {
             let mut phases = split_since(JUST_STARTED, status, &json!([]), None);
             phases[1]["tasks"] = json!([{"id": 1, "status": task}]);
@@ -1994,7 +2305,8 @@ mod made_up_manifests {
             {"id": 2, "type": "verification", "status": "completed", "blockedBy": [1]},
         ]));
         for session in [working(), idle(), ended()] {
-            assert_last(&phases, &session, &nothing_known(), EVERY_TASK_DONE, "warn");
+            let text = "Task 2 is finished; the next step is not planned yet";
+            assert_last(&phases, &session, &nothing_known(), text, "open");
         }
     }
 }

@@ -209,6 +209,6 @@ const fn outcome_mark(outcome: Outcome) -> Option<&'static str> {
         Outcome::Interrupted => Some("interrupted"),
         Outcome::Denied => Some("denied"),
         Outcome::Refused => Some("refused"),
-        Outcome::Unknown => Some("unknown"),
+        Outcome::Unknown | Outcome::LostSight => Some("unknown"),
     }
 }

@@ -396,25 +396,28 @@ async fn each_session_is_told_the_plan_by_its_own_state() {
     }
 
     let mut stamps = Vec::new();
-    for (sid, phase, task) in [
+    for (sid, phase, task, mark) in [
         (
             "idle",
-            "working: Build, its session is idle",
-            "in progress, its session is idle",
+            "its session is idle · Build",
+            "its session is idle",
+            "other",
         ),
-        ("working", "working: Build", "in progress"),
+        ("working", "working: Build", "in progress", "running"),
         (
             "ended",
-            "working: Build, its session has ended",
-            "in progress, its session has ended",
+            "its session has ended · Build",
+            "its session has ended",
+            "other",
         ),
     ] {
         desk.name(sid, &directory).await;
         let (summary, plan) = desk.told(sid).await;
-        let says = json!({"text": phase, "mark": "running"});
+        let says = json!({"text": phase, "mark": mark});
         assert_eq!(summary["current"]["says"], says);
         assert_eq!(plan["phases"][1]["says"], says);
-        assert_eq!(plan["phases"][1]["tasks"][0]["says"]["text"], task);
+        let row = json!({"text": task, "mark": mark});
+        assert_eq!(plan["phases"][1]["tasks"][0]["says"], row);
         assert!(!stamps.contains(&plan["stamp"]), "{sid}");
         stamps.push(plan["stamp"].clone());
     }
@@ -433,7 +436,7 @@ async fn a_split_under_way_is_told_by_the_summary_and_the_plan() {
     let (summary, plan) = desk.told("s").await;
 
     let text = "in progress, its split into tasks is not finished";
-    let says = json!({"text": text, "mark": "running"});
+    let says = json!({"text": text, "mark": "other"});
     assert_eq!(summary["current"]["says"], says);
     assert_eq!(plan["phases"][1]["says"], says);
     assert_eq!(plan["phases"][1]["splitStartedAt"], "2026-03-02T09:00:00Z");

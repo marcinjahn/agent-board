@@ -1132,11 +1132,35 @@ fn a_call_read_back_without_its_end_does_not_run_and_its_end_still_joins_it() {
     let Doing::Called(call) = doing(&after, 11) else {
         panic!("not a call");
     };
-    assert_eq!(call.outcome, Outcome::Unknown);
+    assert_eq!(call.outcome, Outcome::LostSight);
+    assert_eq!(doing(&after, 610), Doing::Silent { since: at(10) });
     after.record(&end("a", "Bash", "c1", 20), FilesAndCommands::Keep);
     let call = only_call(&after, "Bash");
     assert_eq!((call.outcome, call.ended), (Outcome::Done, Some(at(20))));
     assert_eq!(call.command, CommandLine::new("tests"));
+}
+
+#[test]
+fn a_call_read_back_that_was_over_already_is_not_lost_sight_of() {
+    let mut events = agent_in("a", "sample-phase-2-task-5", 0);
+    events.push(command("a", "c1", "tests", 10));
+    events.push(batch("a", Vec::new(), 12));
+
+    let after = read_back(&activity(events).all_lines());
+
+    assert_eq!(only_call(&after, "Bash").outcome, Outcome::Unknown);
+}
+
+#[test]
+fn a_launch_read_back_without_its_end_can_have_an_agent_that_is_not_counted() {
+    let mut events = agent_in("a", "sample-phase-2-task-5", 0);
+    events.push(launch("a", "l1", 10));
+
+    let after = read_back(&activity(events).all_lines());
+
+    assert_eq!(only_call(&after, "Agent").outcome, Outcome::LostSight);
+    let agents = after.with_plan(&plan()).task_agents(&task("5"));
+    assert!(agents.at_least.contains(&AtLeast::OpenLaunch));
 }
 
 #[test]

@@ -111,6 +111,6 @@ fn the_closing_steps_of_the_example_say_whom_the_phase_waits_for() {
     );
     assert_eq!(
         says_with(&pushed, [done, done, done, done, done, now]),
-        json!({"text": "working: Check The Host, its session has ended", "mark": "running"})
+        json!({"text": "its session has ended · Check The Host", "mark": "other"})
     );
 }

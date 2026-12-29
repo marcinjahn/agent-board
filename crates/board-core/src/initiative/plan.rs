@@ -65,7 +65,16 @@ pub(super) struct Tasks {
     pub dropped: Vec<Task>,
     /// Since when the file says that the phase is being split into tasks.
     pub split_started_at: Option<Timestamp>,
+    pub now: Option<NowLine>,
     pub left_out: Option<LeftOut>,
+}
+
+/// The plan's own sentence on what a phase waits for.
+#[derive(Debug, Clone)]
+pub(super) struct NowLine {
+    pub text: String,
+    /// When it was written.
+    pub since: Timestamp,
 }
 
 /// A phase as `PHASES.json` has it. `dir` is for finding its tasks and is not shown.
@@ -110,6 +119,9 @@ pub(super) struct Task {
     started_at: Option<String>,
     completed_at: Option<String>,
     description: Option<String>,
+    /// What came of it, in one sentence.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    result: Option<String>,
     /// The absolute path of its workspace, for the tie to agents: never sent.
     #[serde(skip)]
     pub workspace: Option<String>,
@@ -142,6 +154,9 @@ pub(super) struct PlannedPhase {
     /// As the `TASKS.json` has it, whatever has become of the split.
     #[serde(skip)]
     pub split_started_at: Option<Timestamp>,
+    /// As the `TASKS.json` has it, whether or not it still holds.
+    #[serde(skip)]
+    pub now: Option<NowLine>,
     #[serde(flatten)]
     pub file: TasksFile,
 }
@@ -311,6 +326,14 @@ impl Task {
         self.status.as_deref()
     }
 
+    pub fn started_at(&self) -> Option<Timestamp> {
+        recorded_time(self.started_at.as_deref())
+    }
+
+    pub fn completed_at(&self) -> Option<Timestamp> {
+        recorded_time(self.completed_at.as_deref())
+    }
+
     fn recorded(&self) -> RecordedTask {
         RecordedTask {
             id: self.id.clone(),
@@ -354,6 +377,11 @@ impl PlannedPhase {
     }
 }
 
+/// The time that [`Entry::time`] wrote as `text`.
+fn recorded_time(text: Option<&str>) -> Option<Timestamp> {
+    time::parse(text?).ok()
+}
+
 /// Whether what has this status is no longer part of the plan.
 fn is_left_out(status: Option<&str>) -> bool {
     status.is_some_and(|status| LEFT_OUT.contains(&status))
@@ -381,15 +409,16 @@ pub(super) fn phases(document: &Value) -> Result<ReducedPhases, Problem> {
 /// Reduces the content of a `TASKS.json` that is looked at `now`.
 pub(super) fn tasks(document: &Value, now: Timestamp) -> Result<Tasks, Problem> {
     let mut left_out = LeftOut::default();
-    let split_started_at = document.as_object().and_then(|fields| {
+    let (split_started_at, now_line) = document.as_object().map_or((None, None), |fields| {
         let mut file = Entry {
             fields,
             unusable: &mut left_out.fields,
         };
-        file.take("splitStartedAt", |value| {
+        let split_started_at = file.take("splitStartedAt", |value| {
             let at = time::parse(value.as_str()?).ok()?;
             (at.duration_since(now) <= CLOCK_TOLERANCE).then_some(at)
-        })
+        });
+        (split_started_at, file.take("now", now_line))
     });
     let (entries, left_out) = reduce_entries(document, PlanningFile::Tasks, task, left_out)?;
     let (dropped, listed) = entries
@@ -399,7 +428,19 @@ pub(super) fn tasks(document: &Value, now: Timestamp) -> Result<Tasks, Problem> 
         listed,
         dropped,
         split_started_at,
+        now: now_line,
         left_out,
+    })
+}
+
+/// A sentence that does not say when it was written is none, since it could not be told from an
+/// outdated one.
+fn now_line(value: &Value) -> Option<NowLine> {
+    let text = value.get("text")?.as_str()?;
+    let since = time::parse(value.get("since")?.as_str()?).ok()?;
+    (!text.trim().is_empty()).then(|| NowLine {
+        text: cut(text, TEXT_CHARS),
+        since,
     })
 }
 
@@ -550,6 +591,7 @@ fn task(entry: &mut Entry<'_>) -> Option<Task> {
     let started_at = entry.time("startedAt");
     let completed_at = entry.time("completedAt");
     let description = entry.text("description", TEXT_CHARS);
+    let result = entry.text("result", TEXT_CHARS);
     let workspace = entry.unshown("workspace", |value| absolute_path(value.as_str()?));
     let recorded_commit = entry.unshown("commitId", commit_id);
     let commit_message = entry.unshown("commitMessage", subject);
@@ -565,6 +607,7 @@ fn task(entry: &mut Entry<'_>) -> Option<Task> {
         started_at,
         completed_at,
         description,
+        result,
         workspace,
         commit_id: recorded_commit,
         commit_message,

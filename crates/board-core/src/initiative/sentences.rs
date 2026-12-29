@@ -7,12 +7,13 @@ use std::collections::{HashMap, HashSet};
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::sync::Arc;
 
+use jiff::tz::TimeZone;
 use jiff::{SignedDuration, Timestamp};
 use serde::Serialize;
 
 use super::plan::{
-    COMPLETED, IN_PROGRESS, LeftOut, PhaseFields, Plan, PlannedPhase, ShownProblem, Summary,
-    TEXT_CHARS, Task, TasksFile, cut,
+    COMPLETED, IN_PROGRESS, LeftOut, NowLine, PhaseFields, Plan, PlannedPhase, ShownProblem,
+    Summary, TEXT_CHARS, Task, TasksFile, cut,
 };
 use crate::commit_address::CommitAddress;
 use crate::derived_state::Condition;
@@ -45,7 +46,7 @@ const TITLE_CHARS: usize = 40;
 const NO_BREAK_SPACE: char = '\u{a0}';
 
 /// What is known of the session that named the initiative.
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone)]
 pub struct SessionFacts {
     pub live: bool,
     /// Its derived state, if it has one.
@@ -56,6 +57,21 @@ pub struct SessionFacts {
     pub handed_back: Vec<HandedBackItem>,
     /// What its agents do for the tasks and phases of the plan.
     pub activity: Arc<PlanSummary>,
+    /// The host's time zone, for the times in sentences.
+    pub zone: TimeZone,
+}
+
+impl Default for SessionFacts {
+    fn default() -> Self {
+        Self {
+            live: false,
+            condition: None,
+            open_items: Vec::new(),
+            handed_back: Vec::new(),
+            activity: Arc::default(),
+            zone: TimeZone::UTC,
+        }
+    }
 }
 
 /// Why a session is not at work.
@@ -63,6 +79,15 @@ pub struct SessionFacts {
 enum Stop {
     Ended,
     Idle,
+}
+
+impl Stop {
+    const fn words(self) -> &'static str {
+        match self {
+            Self::Ended => "its session has ended",
+            Self::Idle => "its session is idle",
+        }
+    }
 }
 
 impl SessionFacts {
@@ -239,8 +264,8 @@ pub(super) struct AtWork {
 struct Row {
     says: Says,
     at_work: Option<AtWork>,
-    /// Whether nothing has been heard of the task's agents for long.
-    is_silent: bool,
+    /// Since when nothing has been heard of the task's agents, if that is long.
+    silent_since: Option<Timestamp>,
 }
 
 impl Row {
@@ -266,7 +291,10 @@ fn of_agents(summary: &TaskSummary, now: Timestamp) -> Row {
         waits_on: None,
     };
     let doing = summary.doing.at(now);
-    let is_silent = matches!(doing, Doing::Silent { .. });
+    let silent_since = match doing {
+        Doing::Silent { since } => Some(since),
+        _ => None,
+    };
     let (says, at_work) = match doing {
         Doing::WaitsForPermission { dialog, .. } => {
             let waits_on = WaitsOn::Permission {
@@ -308,11 +336,10 @@ fn of_agents(summary: &TaskSummary, now: Timestamp) -> Row {
                 .map_or_else(String::new, |began| for_minutes(began, now));
             (running(format!("{what}{lasted}")), heard(call.began))
         }
-        Doing::Silent { since } => {
-            let lasted = minutes(whole_minutes(since, now));
-            let text = format!("nothing heard for {lasted}");
-            (running(text), heard(Some(since)))
-        }
+        Doing::Silent { since } => (
+            Mark::Other.says(silence_words(since, now)),
+            heard(Some(since)),
+        ),
         Doing::ReadAndSearched { calls, .. } => (running(read_words(calls)), heard(summary.heard)),
         Doing::Called(call) => {
             let text = last_call_words(&call).unwrap_or_else(|| IN_PROGRESS_WORDS.to_owned());
@@ -323,8 +350,23 @@ fn of_agents(summary: &TaskSummary, now: Timestamp) -> Row {
     Row {
         says,
         at_work: Some(at_work),
-        is_silent,
+        silent_since,
     }
+}
+
+fn silence_words(since: Timestamp, now: Timestamp) -> String {
+    format!("nothing heard for {}", minutes(whole_minutes(since, now)))
+}
+
+/// "14:05", with its date before it when that is not the day of `now` in the `zone`.
+fn clock_time(at: Timestamp, now: Timestamp, zone: &TimeZone) -> String {
+    let at = at.to_zoned(zone.clone());
+    let format = if at.date() == now.to_zoned(zone.clone()).date() {
+        "%H:%M"
+    } else {
+        "%Y-%m-%d %H:%M"
+    };
+    at.strftime(format).to_string()
 }
 
 fn line_text(line: &Line) -> String {
@@ -369,15 +411,16 @@ fn call_words(call: &ShownCall) -> Option<String> {
 }
 
 /// What a row says of the last call. A description alone would read like that of a call that still
-/// runs, so that of one that is over is marked as such.
+/// runs, so that of one that is over is marked as such, and of one that may still run only that it
+/// began.
 fn last_call_words(call: &ShownCall) -> Option<String> {
     match &call.description {
         Some(description) if !call.is_edit() => {
             let description = description_text(description);
-            Some(if call.outcome == Outcome::Running {
-                description
-            } else {
-                format!("last: {description}")
+            Some(match call.outcome {
+                Outcome::Running => description,
+                Outcome::LostSight => format!("started: {description}"),
+                _ => format!("last: {description}"),
             })
         }
         _ => call_words(call),
@@ -742,13 +785,11 @@ impl Case<'_, '_> {
                 .or_else(|| self.waits_for_user_task())
                 .or_else(|| waits_for_permission(rows))
                 .or_else(|| self.waits_for_ci())
+                .or_else(|| self.waits_as_written())
                 .or_else(|| self.works(rows))
                 .or_else(|| self.waits_for_item())
                 .or_else(|| self.next_task())
-                .unwrap_or_else(|| {
-                    Mark::Warn
-                        .says("every task is done; the plan does not say what the phase waits for")
-                }),
+                .unwrap_or_else(|| self.next_step_not_planned()),
             status => as_written(status),
         }
     }
@@ -757,7 +798,7 @@ impl Case<'_, '_> {
         let says = |says| Row {
             says,
             at_work: None,
-            is_silent: false,
+            silent_since: None,
         };
         if let Some(step) = self.unrecorded_step(task) {
             let mark = self.mark_of_unrecorded(step.is_closed);
@@ -774,24 +815,25 @@ impl Case<'_, '_> {
             }
             Some(IN_PROGRESS) if is_of_type(task, DELIVERY) => self
                 .checks_not_green()
-                .unwrap_or_else(|| Mark::Running.says(IN_PROGRESS_WORDS)),
-            Some(IN_PROGRESS) => return self.in_progress_row(task),
+                .unwrap_or_else(|| self.in_progress_or_stopped()),
+            Some(IN_PROGRESS) => {
+                if let Some(summary) = self.agents_at_work(task) {
+                    return of_agents(summary, self.facts.now);
+                }
+                self.in_progress_or_stopped()
+            }
             Some(PENDING) => self.task_waits_or_not_started(task),
             status => as_written(status),
         })
     }
 
-    /// The row of a task in progress that its agents work on.
-    fn in_progress_row(&self, task: &Task) -> Row {
-        if let Some(summary) = self.agents_at_work(task) {
-            return of_agents(summary, self.facts.now);
-        }
-        let session = self.words_about_session();
-        Row {
-            says: Mark::Running.says(format!("{IN_PROGRESS_WORDS}{session}")),
-            at_work: None,
-            is_silent: false,
-        }
+    /// What a task in progress says while nothing is known of its agents: nobody works on it when
+    /// its session does not.
+    fn in_progress_or_stopped(&self) -> Says {
+        self.facts.session.stop().map_or_else(
+            || Mark::Running.says(IN_PROGRESS_WORDS),
+            |stop| Mark::Other.says(stop.words()),
+        )
     }
 
     /// What is known of the agents of `task`, `None` while none has a tie to it or the session is
@@ -864,8 +906,11 @@ impl Case<'_, '_> {
     }
 
     fn not_split(&self) -> Option<Says> {
-        (!self.is_split())
-            .then(|| Mark::Running.says(format!("in progress{}", self.words_about_split())))
+        let mark = match self.facts.session.stop() {
+            Some(_) => Mark::Other,
+            None => Mark::Running,
+        };
+        (!self.is_split()).then(|| mark.says(format!("in progress{}", self.words_about_split())))
     }
 
     fn has_unrecorded_steps(&self) -> Option<Says> {
@@ -911,31 +956,64 @@ impl Case<'_, '_> {
             .flatten()
     }
 
+    /// What the plan itself says the phase waits for, while that holds.
+    fn waits_as_written(&self) -> Option<Says> {
+        let line = self.phase.now.as_ref()?;
+        self.still_holds(line)
+            .then(|| Mark::Waiting.says(&line.text))
+    }
+
+    /// Whether nothing has happened in the phase since the line was written. Recorded times are in
+    /// whole seconds, so what happened in the same second may have come after it.
+    fn still_holds(&self, line: &NowLine) -> bool {
+        let written = line.since.as_second();
+        let mut changes = self
+            .tasks
+            .iter()
+            .chain(&self.phase.dropped)
+            .flat_map(|task| [task.started_at(), task.completed_at()])
+            .flatten();
+        line.since <= self.facts.now && changes.all(|at| at.as_second() < written)
+    }
+
     fn works(&self, rows: &[Row]) -> Option<Says> {
-        let mut in_progress = self
+        let in_progress: Vec<_> = self
             .tasks
             .iter()
             .zip(rows)
-            .filter(|(task, _)| task.status() == Some(IN_PROGRESS));
-        let (first, row) = in_progress.next()?;
+            .filter(|(task, _)| task.status() == Some(IN_PROGRESS))
+            .collect();
+        let ((first, row), others) = in_progress.split_first()?;
         let first = name_of(first);
-        let others = in_progress.count();
+        let more = and_more(others.len());
+        if let Some(stop) = self.facts.session.stop() {
+            return Some(Mark::Other.says(format!("{} · {first}{more}", stop.words())));
+        }
+        let count = in_progress.len();
+        // `None` as soon as one of them is not silent.
+        let silences: Option<Vec<_>> = in_progress
+            .iter()
+            .map(|(_, row)| row.silent_since)
+            .collect();
+        if let Some(latest) = silences.and_then(|silences| silences.into_iter().max()) {
+            let silent = if others.is_empty() {
+                first
+            } else {
+                format!("{count} tasks")
+            };
+            let silence = silence_words(latest, self.facts.now);
+            return Some(Mark::Other.says(format!("{silent} · {silence}")));
+        }
         let has_agents = self
             .in_progress()
             .any(|task| self.agents_at_work(task).is_some());
-        let text = match (has_agents, others) {
-            (true, 0) if row.is_silent => {
-                return Some(Mark::Other.says(format!("{first}{}", row.line())));
-            }
-            (true, 0) => format!("working: {first}{}", row.line()),
-            (true, others) => format!("working: {} tasks", others + 1),
-            (false, others) => {
-                let more = and_more(others);
-                let session = self.words_about_session();
-                format!("working: {first}{more}{session}")
-            }
-        };
-        Some(Mark::Running.says(text))
+        Some(Mark::Running.says(if !has_agents {
+            format!("working: {first}{more}")
+        } else if others.is_empty() {
+            format!("working: {first}{}", row.line())
+        } else {
+            format!("working: {count} tasks")
+        }))
     }
 
     fn waits_for_item(&self) -> Option<Says> {
@@ -949,8 +1027,29 @@ impl Case<'_, '_> {
             .tasks_left()
             .find(|task| self.is_ready(task))
             .or_else(|| self.tasks_left().next())?;
-        let title = short_title(task).map_or_else(String::new, |title| format!(" {title}"));
-        Some(Mark::Open.says(format!("next: Task {}{title}", task.id)))
+        Some(Mark::Open.says(format!("next: {}", id_and_title(task))))
+    }
+
+    /// For a phase without a task left. Of the finished tasks it names the one that finished last,
+    /// by the recorded times, or else by the order of the plan.
+    fn next_step_not_planned(&self) -> Says {
+        let finished = || {
+            self.tasks
+                .iter()
+                .filter(|task| task.status() == Some(COMPLETED))
+        };
+        let last_timed = finished()
+            .filter_map(|task| Some((task, task.completed_at()?)))
+            .max_by_key(|(_, at)| *at);
+        let before = if let Some((task, at)) = last_timed {
+            let at = clock_time(at, self.facts.now, &self.facts.session.zone);
+            format!("{} finished at {at}", id_and_title(task))
+        } else if let Some(task) = finished().next_back() {
+            format!("{} is finished", id_and_title(task))
+        } else {
+            "no task is left".to_owned()
+        };
+        Mark::Open.says(format!("{before}; the next step is not planned yet"))
     }
 
     fn task_waits_or_not_started(&self, task: &Task) -> Says {
@@ -1066,14 +1165,6 @@ impl Case<'_, '_> {
             Some(_) => ", being split into tasks",
         }
     }
-
-    fn words_about_session(&self) -> &'static str {
-        match self.facts.session.stop() {
-            Some(Stop::Ended) => ", its session has ended",
-            Some(Stop::Idle) => ", its session is idle",
-            None => "",
-        }
-    }
 }
 
 fn is_of_type(task: &Task, name: &str) -> bool {
@@ -1118,6 +1209,12 @@ fn short_title(task: &Task) -> Option<String> {
 /// The task's title, or its id for one without a title.
 fn name_of(task: &Task) -> String {
     short_title(task).unwrap_or_else(|| format!("Task {}", task.id))
+}
+
+/// "Task 17 Fix Pane Keys", or "Task 17" for one without a title.
+fn id_and_title(task: &Task) -> String {
+    let title = short_title(task).map_or_else(String::new, |title| format!(" {title}"));
+    format!("Task {}{title}", task.id)
 }
 
 /// " and 2 more", or nothing for no others.

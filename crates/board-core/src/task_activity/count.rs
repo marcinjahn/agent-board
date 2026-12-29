@@ -141,7 +141,10 @@ impl PlannedActivity<'_> {
             };
             call.kind() == CallKind::Launch
                 && call.launched.is_none()
-                && matches!(activity.outcome(call), Outcome::Running | Outcome::Unknown)
+                && matches!(
+                    activity.outcome(call),
+                    Outcome::Running | Outcome::Unknown | Outcome::LostSight
+                )
         });
         let is_start_missing = agents.iter().any(|agent| agent.record.starts.is_empty());
         [

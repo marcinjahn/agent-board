@@ -827,6 +827,120 @@ mod split {
     }
 }
 
+mod now_line {
+    use super::*;
+
+    const WAITS: &str = "Waits for the vote on the colours";
+    const NEXT: &str = "next: Task 1 Build it";
+
+    /// An initiative with one phase in progress, whose `TASKS.json` has a task and says `now`.
+    fn with_line(now: &Value) -> Fixture {
+        let phases = json!([{"id": 1, "dir": "one", "status": "in_progress"}]);
+        let fixture = Fixture::with_phases(&phases);
+        let tasks = json!([{"id": 1, "title": "Build it", "status": "pending"}]);
+        let tasks_file = json!({"now": now, "tasks": tasks});
+        fixture.write("one/TASKS.json", &tasks_file.to_string());
+        fixture
+    }
+
+    /// The phase as told at `at(0)`, read from a `TASKS.json` that says `now`.
+    fn phase_with(now: &Value) -> Value {
+        told(&with_line(now).read(), 0)["phases"][0].clone()
+    }
+
+    #[test]
+    fn it_is_told_in_the_sentence_of_its_phase_alone() {
+        let phase = phase_with(&json!({"text": WAITS, "since": shown(-60)}));
+        assert_eq!(phase["says"], json!({"text": WAITS, "mark": "waiting"}));
+        assert_eq!(phase["leftOut"], Value::Null);
+        assert_eq!(phase.get("now"), None);
+    }
+
+    #[test]
+    fn one_that_cannot_be_used_is_left_out_and_counted_once() {
+        let since = shown(-60);
+        for now in [
+            json!(WAITS),
+            json!({}),
+            json!({"since": since}),
+            json!({"text": 5, "since": since}),
+            json!({"text": " ", "since": since}),
+            json!({"text": WAITS}),
+            json!({"text": WAITS, "since": 5}),
+            json!({"text": WAITS, "since": "soon"}),
+        ] {
+            let phase = phase_with(&now);
+            assert_eq!(phase["says"]["text"], NEXT, "{now}");
+            let left_out = json!({"entries": 0, "fields": 1});
+            assert_eq!(phase["leftOut"], left_out, "{now}");
+        }
+    }
+
+    #[test]
+    fn null_is_not_left_out() {
+        let phase = phase_with(&Value::Null);
+        assert_eq!(phase["says"]["text"], NEXT);
+        assert_eq!(phase["leftOut"], Value::Null);
+    }
+
+    #[test]
+    fn one_from_the_future_is_kept_until_its_time_comes() {
+        let reading = with_line(&json!({"text": WAITS, "since": shown(600)})).read();
+        for (second, text) in [(599, NEXT), (600, WAITS)] {
+            let phase = &told(&reading, second)["phases"][0];
+            assert_eq!(phase["says"]["text"], text);
+            assert_eq!(phase["leftOut"], Value::Null);
+        }
+    }
+}
+
+mod task_result {
+    use super::*;
+
+    #[test]
+    fn it_is_shown_and_cut_at_300_characters() {
+        let whole = "ż".repeat(300);
+        let cut = format!("{}…", "ż".repeat(299));
+        for (written, shown) in [
+            ("The page is drawn.".to_owned(), "The page is drawn."),
+            (whole.clone(), whole.as_str()),
+            (format!("{whole}ż"), cut.as_str()),
+        ] {
+            let task = reduced_task(&json!({"id": 1, "result": written}));
+            assert_eq!(task["result"], shown);
+        }
+    }
+
+    #[test]
+    fn a_task_without_one_does_not_have_the_field() {
+        for task in [json!({"id": 1}), json!({"id": 1, "result": null})] {
+            assert_eq!(reduced_task(&task).get("result"), None, "{task}");
+        }
+    }
+
+    #[test]
+    fn one_that_is_no_text_is_left_out_and_counted() {
+        let fixture = Fixture::with_one_task();
+        fixture.write_tasks("one", &json!([{"id": 1, "result": {}}]));
+        let phase = plan(&fixture.read())["phases"][0].clone();
+        assert_eq!(phase["tasks"][0].get("result"), None);
+        assert_eq!(phase["leftOut"], json!({"entries": 0, "fields": 1}));
+    }
+
+    #[test]
+    fn it_changes_no_sentence() {
+        let sentences = |result: &Value| {
+            let phases = json!([{"id": 1, "dir": "one", "status": "in_progress"}]);
+            let fixture = Fixture::with_phases(&phases);
+            let task = json!({"id": 1, "status": "completed", "result": result});
+            fixture.write_tasks("one", &json!([task]));
+            let phase = told(&fixture.read(), 0)["phases"][0].clone();
+            (phase["says"].clone(), phase["tasks"][0]["says"].clone())
+        };
+        assert_eq!(sentences(&json!("Drawn.")), sentences(&Value::Null));
+    }
+}
+
 mod counting {
     use super::*;
 
