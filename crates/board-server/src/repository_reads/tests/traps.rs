@@ -3,6 +3,9 @@
 //! Each test sets one trap, makes every call of a read, and then shows with plain `git` that the
 //! trap does work.
 //!
+//! Some traps keep an address under `.invalid`, because their controls need a remote address. That
+//! name can never resolve, so no control reaches a network.
+//!
 //! The configuration keys by which a repository can make `git` 2.56.1 start a program, from its
 //! manual. A read asks the repository itself with `rev-parse`, `config`, `remote` and
 //! `for-each-ref`; its other calls have a git directory with a configuration of its own.

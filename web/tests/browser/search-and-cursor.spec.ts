@@ -200,7 +200,6 @@ test(
           kind: "action",
           title: `Confirm return ${index + 1}`,
           status: "done",
-          resolvedAt: new Date(Date.now() - (index + 1) * 60000).toISOString(),
         },
       ]),
     );
@@ -216,8 +215,8 @@ test(
     await expect(rows).toHaveCount(5);
     await page.getByRole("button", { name: "Show 2 more" }).click();
     await expect(rows).toHaveCount(7);
-    await expect(rowOf(page, "returned-6")).toBeFocused();
-
+    /* The first of the two that were asked for, whichever items the server's times put there. */
+    await expect(rows.nth(5)).toBeFocused();
     await search.fill("confirm");
     await expect(rowOf(page, "loan-period")).toHaveCount(0);
     await header.click();
