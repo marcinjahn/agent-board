@@ -12,6 +12,7 @@ use super::start::StartDesk;
 use super::{answered, bind, check, live, relocate, replace, serve_session_host};
 use super::{session_info, session_name, until};
 use crate::common::Harness;
+use board_core::session_tag::SessionTag;
 use board_core::time::format_millis;
 use board_session_host::protocol::{SessionInfo, SessionLocation};
 use jiff::{SignedDuration, Timestamp};
@@ -304,6 +305,10 @@ fn write_boards(board: &Harness, plan: &Path, no_plan: &Path) {
     for sid in ["reports", "audit"] {
         board.write_board(sid, &linked(sid, "host", 4242, &session, &json!({})));
     }
+
+    let session = json!({"tag": SessionTag::Teal.word()});
+    let payments = linked("payments", "host", 4242, &session, &json!({}));
+    board.write_board("payments", &payments);
 
     let session = json!({
         "archived": true, "updatedAt": NOW, "finishedAt": NOW, "finishedNote": "Both are live.",

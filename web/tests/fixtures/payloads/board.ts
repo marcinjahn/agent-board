@@ -422,6 +422,7 @@ export default {
       "live": true,
       "location": "host",
       "needsYou": 0,
+      "tag": "teal",
       "windowNotice": "This session's window has no workspace of its own, because the monitors are powered off; it will appear on the workspace a monitor shows when the monitors come on"
     },
     {

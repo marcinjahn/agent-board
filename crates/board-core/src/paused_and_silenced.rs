@@ -16,6 +16,7 @@ use crate::delivery::Applied;
 use crate::events::PendingEvent;
 use crate::json::is_truthy;
 use crate::pause::{self, PauseFacts};
+use crate::session_tag::{self, SessionTag};
 use crate::time;
 
 /// The key of the group of the paused sessions.
@@ -72,16 +73,17 @@ pub fn set_silenced(board: &mut Board, sid: &str, silenced: bool, at: Timestamp)
     Applied::changed(PendingEvent::new(name, [("session", sid.into())]))
 }
 
-/// The pause and the silence of a session, taken off its board as they are stored there. A session
-/// that goes on under a new id keeps both, and each is on one board only.
+/// The pause, the silence and the session tag of a session, taken off its board. A session that
+/// goes on under a new id keeps each, and each is on one board only.
 #[derive(Debug)]
 pub struct Moved {
     pause: Option<Value>,
     silence: Option<Value>,
+    tag: Option<SessionTag>,
 }
 
 impl Moved {
-    /// Takes both off the board of the id the session had.
+    /// Takes each off the board of the id the session had.
     #[must_use]
     pub fn off(board: &mut Board) -> Self {
         let pause = pause::take(board);
@@ -92,7 +94,12 @@ impl Moved {
         if silence.is_some() {
             session.remove(SILENCED);
         }
-        Self { pause, silence }
+        let tag = session_tag::take(board);
+        Self {
+            pause,
+            silence,
+            tag,
+        }
     }
 
     /// Gives the board each that it has none of itself, and tells whether that was anything.
@@ -106,7 +113,8 @@ impl Moved {
         if let Some(silence) = silence {
             session.set(SILENCED, silence);
         }
-        pause_given || silence_given
+        let tag_given = self.tag.is_some_and(|tag| session_tag::give(board, tag));
+        pause_given || silence_given || tag_given
     }
 }
 

@@ -267,7 +267,7 @@ impl LockedRoute {
             // A session archives its own tab.
             Self::GetDeployRequest | Self::SetArchived(_) => Row::SESSION_OR_DEVICE,
             Self::Item(..) | Self::DismissWindowNotice(_) => Row::DEVICE_OR_OWNER,
-            Self::SetSilenced(_) => Row::DEVICE_OR_OWNER.refusing_sessions(),
+            Self::SetSilenced(_) | Self::SetTag(_) => Row::DEVICE_OR_OWNER.refusing_sessions(),
             Self::Shutdown => Row::OWNER,
         }
     }
@@ -463,6 +463,7 @@ mod tests {
                     (&post, "/api/sessions/s/resume"),
                     (&post, "/api/pauses"),
                     (&post, "/api/sessions/s/silenced"),
+                    (&post, "/api/sessions/s/tag"),
                 ],
             ),
             (Row::OWNER.enforced(), &[(&get, "/api/callers")]),

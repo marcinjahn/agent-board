@@ -528,8 +528,9 @@ enum Linking {
 /// released, and returned in the order they were.
 ///
 /// The session goes on under the new id, so it is given the initiative directory and the declared
-/// views of the board that loses the link, each unless it has decided on that itself. Its pause and
-/// its silence move there, off the board that loses the link, each unless the new one has its own.
+/// views of the board that loses the link, each unless it has decided on that itself. Its pause,
+/// its silence and its session tag move there, off the board that loses the link, each unless the
+/// new one has its own.
 ///
 /// A session that registers through its resumed start goes on with the whole board it had, under
 /// whichever id, and is told to carry on if it was paused. The start is returned.

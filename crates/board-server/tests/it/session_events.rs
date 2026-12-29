@@ -10,6 +10,7 @@ use axum::http::{Method, StatusCode, header};
 use board_core::pause;
 use board_core::paused_and_silenced::set_silenced;
 use board_core::session_event::SessionEvent;
+use board_core::session_tag::{self, SessionTag};
 use board_core::time;
 use board_session_host::Size;
 use board_session_host::protocol::{
@@ -975,6 +976,46 @@ async fn a_pause_and_a_silence_of_the_new_session_itself_stay_when_a_link_moves_
         stored_pause_and_silence(&hosted.board, "old"),
         [json!(null), json!(null)]
     );
+}
+
+fn stored_tag(board: &Harness, sid: &str) -> Value {
+    board.read_board(sid)["session"]["tag"].clone()
+}
+
+#[tokio::test]
+async fn a_session_whose_link_moved_takes_its_tag_along() {
+    let hosted = Hosted::new();
+    hosted.register("old").await;
+    // The tag is all the old board holds, so nothing of that board is left.
+    hosted.board.change_board("old", |board| {
+        assert!(session_tag::set(board, Some(SessionTag::Teal)));
+    });
+
+    hosted.register("new").await;
+
+    assert_eq!(
+        stored_tag(&hosted.board, "new"),
+        SessionTag::Teal.word(),
+        "the new board"
+    );
+    assert!(!hosted.board.path("boards/old.json").exists());
+}
+
+#[tokio::test]
+async fn the_new_sessions_own_tag_stays_when_a_link_moves_to_it() {
+    let hosted = Hosted::new();
+    let tagged = |tag: SessionTag| json!({"title": "Work", "tag": tag.word()});
+    hosted
+        .board
+        .write_board("old", &linked(&tagged(SessionTag::Sky), &json!({})));
+    let mut new = linked(&tagged(SessionTag::Pink), &json!({}));
+    new.as_object_mut().expect("an object").remove("link");
+    hosted.board.write_board("new", &new);
+
+    hosted.register("new").await;
+
+    assert_eq!(stored_tag(&hosted.board, "new"), SessionTag::Pink.word());
+    assert_eq!(stored_tag(&hosted.board, "old"), json!(null));
 }
 
 #[tokio::test]

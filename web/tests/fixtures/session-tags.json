@@ -1,0 +1,4 @@
+{
+  "words": ["sky", "teal", "lime", "pink", "purple"],
+  "none": ["red", "Teal", "SKY", " lime", "", 32, null, ["pink"]]
+}

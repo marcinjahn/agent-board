@@ -1,5 +1,5 @@
-//! The routes that start, pause, resume and silence sessions: a session is refused there, and a
-//! caller without a credential is served.
+//! The routes that start, pause, resume, silence and tag sessions: a session is refused there,
+//! and a caller without a credential is served.
 
 #![allow(clippy::expect_used, reason = "a helper that fails fails its test")]
 
@@ -9,6 +9,7 @@ use std::sync::Arc;
 use axum::body::Body;
 use axum::http::header::{AUTHORIZATION, CONTENT_TYPE};
 use axum::http::{Method, StatusCode};
+use board_core::session_tag::SessionTag;
 use board_core::{pause, time};
 use board_session_host::socket_dir::SessionName;
 use serde_json::{Value, json};
@@ -31,15 +32,17 @@ enum Action {
     Resume,
     PauseAll,
     Silence,
+    Tag,
 }
 
-const ACTIONS: [Action; 6] = [
+const ACTIONS: [Action; 7] = [
     Action::ResumedStart,
     Action::Start,
     Action::Pause,
     Action::Resume,
     Action::PauseAll,
     Action::Silence,
+    Action::Tag,
 ];
 
 /// A board on which each of the actions has something to do: an ended session that can be started
@@ -129,6 +132,10 @@ impl Sessions {
                 format!("/api/sessions/{WORKING}/silenced"),
                 json!({"silenced": true}),
             ),
+            Action::Tag => (
+                format!("/api/sessions/{WORKING}/tag"),
+                json!({"tag": SessionTag::Teal.word()}),
+            ),
         };
         let mut request = self
             .bench
@@ -162,7 +169,7 @@ fn status_and_body(reply: &Reply) -> (StatusCode, Value) {
 }
 
 #[tokio::test]
-async fn a_sessions_key_is_refused_where_sessions_are_started_paused_resumed_and_silenced() {
+async fn a_sessions_key_is_refused_where_sessions_are_started_paused_silenced_and_tagged() {
     let sessions = Sessions::new();
     let board = &sessions.bench.desk.board;
     let own = Host::serve(&sessions.bench.desk.sockets(), "own");
@@ -221,6 +228,7 @@ async fn a_caller_without_a_credential_is_served_there() {
             Action::Resume => assert_eq!(answer, json!({"pause": null})),
             Action::PauseAll => assert_eq!(answer["asked"][0]["sid"], WORKING, "{answer}"),
             Action::Silence => assert!(answer["silenced"]["since"].is_string(), "{answer}"),
+            Action::Tag => assert_eq!(answer["tag"], SessionTag::Teal.word(), "{answer}"),
         }
     }
 

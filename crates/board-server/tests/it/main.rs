@@ -28,6 +28,7 @@ mod samples;
 mod session_ending;
 mod session_events;
 mod session_key;
+mod session_tag;
 mod sessions;
 mod shutdown;
 mod start_information;

@@ -30,6 +30,7 @@ pub mod pull_request;
 pub mod recent;
 pub mod reports;
 pub mod session_event;
+pub mod session_tag;
 pub mod settings;
 pub mod state_directory;
 pub mod store;

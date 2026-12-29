@@ -2,6 +2,7 @@ use board_core::board::{Board, Fields};
 use board_core::events::{PendingEvent, PendingEvents};
 use board_core::json::is_truthy;
 use board_core::paused_and_silenced;
+use board_core::session_tag::{self, SessionTag};
 use serde_json::Value;
 
 use crate::error::Error;
@@ -111,6 +112,40 @@ pub(crate) fn set_silenced(
         );
     }
     view(locked, sid, &board)
+}
+
+/// Gives the session a session tag, or takes it away with `tag: null`.
+pub(crate) fn set_tag(locked: &mut Locked<'_>, sid: &Id, body: &Fields) -> Result<Value, Error> {
+    let tag = asked_tag(body)?;
+    let mut board = locked.load(sid)?;
+    if session_tag::set(&mut board, tag) {
+        locked.save(sid.as_str(), &board)?;
+        locked.record(
+            PendingEvent::new(
+                "tag_changed",
+                [
+                    ("session", sid.as_str().into()),
+                    ("from", pause::FROM.into()),
+                    ("tag", tag.map(SessionTag::word).into()),
+                ],
+            )
+            .into(),
+        );
+    }
+    view(locked, sid, &board)
+}
+
+fn asked_tag(body: &Fields) -> Result<Option<SessionTag>, Error> {
+    let asked = match body.get("tag") {
+        Some(Value::Null) => Some(None),
+        Some(Value::String(word)) => SessionTag::from_word(word).map(Some),
+        _ => None,
+    };
+    asked.filter(|_| body.len() == 1).ok_or_else(|| {
+        Error::bad_request(
+            "the request must be {\"tag\": \"<a session tag>\"} or {\"tag\": null}",
+        )
+    })
 }
 
 pub(super) fn view(locked: &Locked<'_>, sid: &Id, board: &Board) -> Result<Value, Error> {
