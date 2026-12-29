@@ -1,10 +1,9 @@
-/* The items of the session as groups of rows, with the search field above them, and the foot of the
-   place. A row opens its item by itself. */
+/* The items of the session as groups of rows, with the search field above them. A row opens its item
+   by itself. */
 
 import { createRef } from "preact";
 import { useLayoutEffect, useRef } from "preact/hooks";
 
-import { archive, askToArchive, keepSession } from "../board-changes.ts";
 import { searchBlurred, searchFocused, setQuery } from "../cursor.ts";
 import { changeFinishedFold, showWholeSection } from "../folds.ts";
 import { rowId } from "../item-place.ts";
@@ -18,7 +17,6 @@ import { str } from "../rules/notification-rules.ts";
 import type { RowLine } from "../rules/row-lines.ts";
 import { itemMark } from "../rules/row-marks.ts";
 import { ago } from "../rules/time-ago.ts";
-import { sessionOf } from "../sessions.ts";
 import * as SelectionStore from "../stores/selection.ts";
 import { DrawnOnChange } from "./drawn-on-change.ts";
 import { FoldedEnd, ListGroup, ListRow, MoreRow } from "./grouped-list.tsx";
@@ -266,52 +264,4 @@ function timeOf(entry: ItemEntry): string {
   return state === "done" || state === "dropped"
     ? str(item.resolvedAt)
     : str(item.createdAt) || str(item.updatedAt);
-}
-
-/* Its buttons are for the session it was drawn for: while a redraw is held back another one may be
-   selected. */
-export function Foot({
-  sid,
-  confirming,
-}: {
-  sid: string;
-  confirming: boolean;
-}) {
-  return (
-    <ul class="grouped-rows foot" role="list">
-      {confirming ? (
-        <li key="confirm" class="grouped-item">
-          <div class="grouped-row plain">
-            <button
-              class="btn quiet"
-              type="button"
-              id="archive-keep"
-              onClick={keepSession}
-            >
-              Keep
-            </button>
-            <button
-              class="btn quiet danger"
-              type="button"
-              id="archive-confirm"
-              onClick={() => {
-                if (sessionOf(sid)) archive(sid);
-              }}
-            >
-              Archive this session
-            </button>
-          </div>
-        </li>
-      ) : (
-        <ListRow
-          key="ask"
-          class="plain"
-          id="archive"
-          faint
-          title="Archive session"
-          onClick={() => askToArchive(sid)}
-        />
-      )}
-    </ul>
-  );
 }

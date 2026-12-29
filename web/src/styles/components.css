@@ -1359,7 +1359,7 @@
   }
 
   /* A quiet button on the ground itself has no surface of its own. */
-  :is(.foot, .window-notice) .btn.quiet:not(.danger) {
+  .window-notice .btn.quiet:not(.danger) {
     background: transparent;
   }
 
@@ -1524,7 +1524,7 @@
   /* Only a pointer that hovers leaves no hover behind after a press. */
   @media (hover: hover) {
     .btn:where(:not(:disabled, [aria-disabled="true"])):hover,
-    :is(.foot, .window-notice) .btn.quiet:where(:not(:disabled, [aria-disabled="true"])):hover,
+    .window-notice .btn.quiet:where(:not(:disabled, [aria-disabled="true"])):hover,
     button.fold:hover {
       background: var(--bg-hover);
     }
@@ -2833,10 +2833,6 @@
     flex: none;
   }
 
-  .foot {
-    margin-top: var(--space-5);
-  }
-
   .keys {
     margin: 0;
     display: flex;
@@ -2989,6 +2985,10 @@
     min-height: 44px;
   }
 
+  .control-actions:not(:empty) + .control-actions:not(:empty) {
+    margin-top: 8px;
+  }
+
   /* Stands where the Control view's bar has its last control. */
   .terminal-rail {
     display: flex;
@@ -3068,7 +3068,8 @@
   }
 
   .end-status,
-  .end-reason {
+  .end-reason,
+  .archive-reason {
     font-size: var(--text-small);
     overflow-wrap: anywhere;
   }
@@ -3077,7 +3078,8 @@
     color: var(--ink-2);
   }
 
-  .end-reason {
+  .end-reason,
+  .archive-reason {
     color: var(--mark-bad);
   }
 

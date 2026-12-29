@@ -1,6 +1,11 @@
-/* Ending a session from its End session control. */
+/* Ending a session from its End session control, and drawing the session's menu that holds it. */
 
 import { refresh } from "./board-reading.ts";
+import {
+  archiveControlHasFocus,
+  focusArchiveControl,
+} from "./components/archive-control.tsx";
+import type { ArchiveSnapshot } from "./components/archive-control.tsx";
 import {
   endControlHasFocus,
   focusEndControl,
@@ -26,6 +31,7 @@ import type { ListedSession } from "./sessions.ts";
 import * as BoardStore from "./stores/board.ts";
 import * as EndingStore from "./stores/ending.ts";
 import { drop, put } from "./stores/keyed.ts";
+import * as SelectionStore from "./stores/selection.ts";
 import * as TerminalStore from "./stores/terminal.ts";
 
 const CONFIRM_MS = 5000;
@@ -52,7 +58,10 @@ export function confirmEnd(sid: string | null): void {
   }, CONFIRM_MS);
 }
 
+/* The menu asks one question at a time. */
 export function askToEnd(sid: string): void {
+  SelectionStore.confirmArchive.value = null;
+  SelectionStore.archiveFailed.value = null;
   confirmEnd(sid);
   showEndControl();
 }
@@ -149,19 +158,41 @@ function showEndControl(): void {
    the end. Gives what is to follow once it is drawn. */
 export function drawEndControl(): () => void {
   const end = readEnd(endControlSession());
-  const focused = endControlHasFocus();
+  const refocus = keptMenuFocus();
   if (!drawMenu(readMenu(end))) return () => {};
   drawControl({ ending: end?.stage === "ending", inputs: inputsNow() });
   return () => {
-    if (focused) focusEndControl();
+    refocus();
     rescaleTerminalSoon();
   };
+}
+
+/* To be called before a draw of the menu, which gives a control new buttons; what it returns, after,
+   keeps the focus on that control. */
+function keptMenuFocus(): () => void {
+  if (endControlHasFocus()) return focusEndControl;
+  if (archiveControlHasFocus()) return focusArchiveControl;
+  return () => {};
 }
 
 function readMenu(end: EndSnapshot | null): MenuSnapshot | null {
   const session =
     BoardStore.phase.value === "ready" ? currentSession() : undefined;
-  return session ? { sid: session.id, usable: controlLive(), end } : null;
+  if (!session) return null;
+  const live = controlLive();
+  const archive = readArchive(session);
+  return { sid: session.id, usable: live || !!archive, live, end, archive };
+}
+
+/* A starting session and one whose board cannot be read show no items and cannot be archived. */
+function readArchive(session: ListedSession): ArchiveSnapshot | null {
+  if (session.starting || session.unreadable) return null;
+  const sid = session.id;
+  return {
+    sid,
+    confirming: SelectionStore.confirmArchive.value === sid,
+    failed: SelectionStore.archiveFailed.value === sid,
+  };
 }
 
 /* Forgets what was asked for another session, and the failure of this one once a new end of it is

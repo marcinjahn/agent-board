@@ -7,13 +7,19 @@ import {
   isInOpenedRow,
   showAnswerField,
 } from "./components/opened-row.tsx";
+import { confirmEnd } from "./end-session.ts";
 import { itemAt, keyOf, placeOf, rowKeyOf } from "./item-place.ts";
 import type { ItemRef } from "./item-place.ts";
 import { showNeedsYouCount } from "./needs-you.ts";
 import { closeOpenedRow, closeOpenedRowWith, openRow } from "./opened-row.ts";
 import { markOf, outlineOf } from "./overview-lists.ts";
 import type { OpenedItem } from "./overview-lists.ts";
-import { drawRowValues, drawTogether, setNote } from "./page.tsx";
+import {
+  closeSessionMenu,
+  drawRowValues,
+  drawTogether,
+  setNote,
+} from "./page.tsx";
 import { keepPlace } from "./place.ts";
 import { redraw, redrawItem, requestRedraw } from "./redraw.ts";
 import * as ItemRules from "./rules/item-rules.ts";
@@ -274,24 +280,38 @@ export function dismissWindowNotice(sid: string): void {
 
 /* ---------- archiving ---------- */
 
+/* The menu asks one question at a time. */
 export function askToArchive(sid: string): void {
+  confirmEnd(null);
   SelectionStore.confirmArchive.value = sid;
+  SelectionStore.archiveFailed.value = null;
   redraw();
 }
 
 export function keepSession(): void {
   SelectionStore.confirmArchive.value = null;
+  SelectionStore.archiveFailed.value = null;
   redraw();
 }
 
-export function archive(sid: string): void {
-  send("sessions/" + sid + "/archived", { archived: true }).then(
+export function archive(sid: string): Promise<void> {
+  /* Gone from the menu until this try fails as well, so that it is announced again. */
+  if (SelectionStore.archiveFailed.value) {
+    SelectionStore.archiveFailed.value = null;
+    redraw();
+  }
+  return send("sessions/" + sid + "/archived", { archived: true }).then(
     async () => {
       await readWritten();
       selectNone();
       chooseSession();
+      /* The address may still name the archived session, which then stays on screen. */
+      if (SelectionStore.sid.value === sid) closeSessionMenu();
       requestRedraw();
     },
-    () => setNote("Could not archive this session. Try again."),
+    () => {
+      SelectionStore.archiveFailed.value = sid;
+      requestRedraw();
+    },
   );
 }

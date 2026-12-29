@@ -147,6 +147,7 @@ function select(sid: string | null): void {
   SelectionStore.doneOpen.value = false;
   SelectionStore.finishedWhole.value = [];
   SelectionStore.confirmArchive.value = null;
+  SelectionStore.archiveFailed.value = null;
 }
 
 /* Takes the items of the selected session as they are to be shown. */

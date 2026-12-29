@@ -1,7 +1,12 @@
 import type { Locator, Page } from "@playwright/test";
 
 import { BoardReplies, changeSession } from "./board-replies";
-import { openPlace } from "./navigation";
+import {
+  closeSessionMenu,
+  openPlace,
+  openSessionMenu,
+  sessionMenu,
+} from "./navigation";
 import { openedSheet, rowOf } from "./overview";
 import { isAmber } from "./support/amber";
 import { rectangleOf, scrollOf } from "./support/geometry";
@@ -134,8 +139,9 @@ test("items stand in groups in their order, only what waits for the user is ambe
     items.locator("#items-waiting"),
     finished.locator("#items-finished-items"),
     finished.locator("#items-finished-prs"),
-    items.locator("#archive"),
+    finished.locator("#items-finished-prs [data-item]").last(),
   ]);
+  await expect(items.locator("#archive")).toHaveCount(0);
   await expect(deployments).toContainText("Print shelf labels");
   await deployments.getByText("Print shelf labels").click();
   await expect(openedSheet(page)).toBeHidden();
@@ -153,9 +159,6 @@ test("items stand in groups in their order, only what waits for the user is ambe
         (await rectangleOf(row)).height,
         `the height of a row ${size}`,
       ).toBeGreaterThanOrEqual(touch ? 60 : 50);
-    expect(
-      (await rectangleOf(items.locator("#archive"))).height,
-    ).toBeGreaterThanOrEqual(touch ? 48 : 38);
 
     const title = rowOf(page, "shelf-codes").getByText(LONG_TITLE);
     const lineHeight = await title.evaluate((element) =>
@@ -172,6 +175,13 @@ test("items stand in groups in their order, only what waits for the user is ambe
     );
   };
   await expectRows("at the project's size");
+
+  await openSessionMenu(page);
+  expect(
+    (await rectangleOf(sessionMenu(page).locator("#archive"))).height,
+    "the height of the menu's Archive session",
+  ).toBeGreaterThanOrEqual(touch ? 44 : 34);
+  await closeSessionMenu(page);
 
   const quiet = [
     items.locator(".grouped-label"),

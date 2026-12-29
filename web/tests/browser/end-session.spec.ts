@@ -7,6 +7,7 @@ import {
   menuButton,
   openSessionMenu,
   placeButton,
+  sessionMenu,
 } from "./navigation";
 import { rowOf, shelves } from "./overview";
 import { expect, test } from "./support/test";
@@ -102,7 +103,11 @@ test("a session that has to be stopped by force is shown as ending until it has 
   await expect(page.locator("#control")).toBeHidden();
   await expect(page.locator("#terminal-frame")).toBeHidden();
   await expect(page.locator("#message-box")).toBeHidden();
-  await expect(menuButton(page)).toHaveAttribute("aria-disabled", "true");
+  await expect(sessionMenu(page)).toBeHidden();
+  await openSessionMenu(page);
+  await expect(sessionMenu(page).locator("#archive")).toHaveText(
+    "Archive session",
+  );
   await expect(page.locator("#control-actions button")).toHaveCount(0);
 });
 

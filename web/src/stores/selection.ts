@@ -54,3 +54,6 @@ export const showEnded = signal(false);
 
 /* The sid whose archiving asks to be confirmed. */
 export const confirmArchive = signal<string | null>(null);
+
+/* The sid whose last request to be archived failed. */
+export const archiveFailed = signal<string | null>(null);

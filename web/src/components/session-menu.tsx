@@ -1,12 +1,14 @@
-/* The menu of the session on screen with its button: the end of the session and, on a phone, what the
-   terminal says. Both follow `LayoutStore.menuOpen` by themselves, so that opening the menu draws
-   nothing else of the page. */
+/* The menu of the session on screen with its button: the archiving and the end of the session and, on
+   a phone, what the terminal says. Both follow `LayoutStore.menuOpen` by themselves, so that opening
+   the menu draws nothing else of the page. */
 
 import { createRef } from "preact";
 import { useLayoutEffect, useRef } from "preact/hooks";
 
 import { focusIfSeen } from "../focus.ts";
 import * as LayoutStore from "../stores/layout.ts";
+import { ArchiveControl, focusArchiveControl } from "./archive-control.tsx";
+import type { ArchiveSnapshot } from "./archive-control.tsx";
 import { EndControl, focusEndControl } from "./end-control.tsx";
 import type { EndSnapshot } from "./end-control.tsx";
 import { Icon } from "./marks.tsx";
@@ -15,10 +17,24 @@ import { Sheet } from "./sheet.tsx";
 export type MenuSnapshot = {
   /** The session the menu is of. */
   sid: string;
-  /** The menu of a session that is not live holds nothing. */
+  /** The menu holds something. */
   usable: boolean;
+  /** The session has its terminal. */
+  live: boolean;
   end: EndSnapshot | null;
+  /** Null where the session cannot be archived. */
+  archive: ArchiveSnapshot | null;
 };
+
+/* The menu with nothing asked and no failure said; the same object where that is so already. */
+export function withNothingAsked(menu: MenuSnapshot): MenuSnapshot {
+  const { archive } = menu;
+  if (!archive?.confirming && !archive?.failed) return menu;
+  return {
+    ...menu,
+    archive: { sid: archive.sid, confirming: false, failed: false },
+  };
+}
 
 type MenuActions = { onToggle: () => void; onClose: () => void };
 
@@ -59,7 +75,7 @@ export function SessionMenu({
   const box = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
     if (!open) return;
-    focusEndControl();
+    focusFirstEntry();
     const closeBeside = ({ target }: PointerEvent) => {
       if (target instanceof Node && !box.current?.contains(target)) onClose();
     };
@@ -80,7 +96,7 @@ export function SessionMenu({
           role="dialog"
           aria-label="Session menu"
         >
-          <EndControl end={menu.end} />
+          <MenuEntries menu={menu} />
         </div>
       )}
     </div>
@@ -100,6 +116,10 @@ export function SessionMenuSheet({
   const open = LayoutStore.menuOpen.value;
   /* The browser would give it to what had it before, which a tap on iOS does not make the button. */
   useOnceClosed(open, focusMenuButton);
+  /* After the sheet has opened, which gives the focus to its "Close". */
+  useLayoutEffect(() => {
+    if (open) focusFirstEntry();
+  }, [open]);
   return (
     <Sheet
       id={MENU_ID}
@@ -108,14 +128,27 @@ export function SessionMenuSheet({
       width={SHEET_WIDTH}
       onClose={onClose}
     >
-      {terminalState && (
+      {menu?.live && terminalState && (
         <p class="menu-state" role="status">
           {terminalState}
         </p>
       )}
-      <EndControl end={menu && menu.end} />
+      <MenuEntries menu={menu} />
     </Sheet>
   );
+}
+
+function MenuEntries({ menu }: { menu: MenuSnapshot | null }) {
+  return (
+    <>
+      <ArchiveControl archive={menu && menu.archive} />
+      <EndControl end={menu && menu.end} />
+    </>
+  );
+}
+
+function focusFirstEntry(): void {
+  if (!focusArchiveControl()) focusEndControl();
 }
 
 function useOnceClosed(open: boolean, act: () => void): void {

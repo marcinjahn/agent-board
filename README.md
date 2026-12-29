@@ -810,8 +810,7 @@ The place Items is a list of short rows in groups, in this order:
 6. "Waiting on others": also an answer of yours that could not be delivered or was not confirmed;
 7. "Finished" with its number, folded: the finished items and, under "Closed pull requests", the
    pull requests that are merged, closed, done or dropped. Each of the two shows its newest 5, and
-   "Show N more" the rest. It stays open until you select another session, and a search opens it;
-8. "Archive session".
+   "Show N more" the rest. It stays open until you select another session, and a search opens it.
 
 A group with nothing in it is left out. The order is the same whatever waits and at every window
 size. Within "Needs you", the dialogs come first, then the items in the order the session gave them,
@@ -2046,8 +2045,9 @@ below it scrolls; the page as a whole does not move.
   with one of them open, the first press of back changes nothing you see, and going forward or
   reloading opens none of them again. If you tap a notification while the open page shows the list,
   the system's back from the session it opens leaves the page instead. The arrow goes to the list.
-- **The menu** holds the state of the connection and "End session" (see [Ending a session from the
-  page](#ending-a-session-from-the-page)). It is off for a session that is not live.
+- **The menu** holds "Archive session" and, while the session is live, the state of the connection
+  and "End session" (see [Ending a session from the page](#ending-a-session-from-the-page)). It is
+  off for a session whose board cannot be read.
 - **The settings** open from the Settings button. In a window of 700 px or less they fill the screen
   and have a "Sessions" back button; in a wider one "Close" closes them. Escape closes them too.
 
@@ -2235,7 +2235,8 @@ of the panes and reaches 12 px into the pane at its left and 23 px into the one 
   new `sid`, the focus stays in the terminal only if it was there. `[` and `]` close and open the
   sessions and the Control view, also while the focus is in the Control view, but not in a field or
   in the terminal, nor while a sheet or the session menu is open.
-- **End session** is in the session's menu, the `⋯` button of its header.
+- **Archive session** and **End session** are in the session's menu, the `⋯` button of its header.
+  "Archive session" is there for an ended session too, and asks before it does anything.
 - **The header** stays full, with the state and what the session is doing now, in the Overview.
 
 ### Images

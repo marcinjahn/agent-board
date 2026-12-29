@@ -189,8 +189,6 @@ export type ListsSnapshot = {
   /** The search field heads the items. */
   search: boolean;
   query: string;
-  /** Archiving the session asks to be confirmed. */
-  confirmArchive: boolean;
   /** Null where none is open, or the page has no such row in this place any more. */
   opened: OpenedEntry | null;
 };
@@ -219,7 +217,6 @@ export function readLists(
     empty: emptySentence(session, parts),
     search: readSearch(session),
     query: SelectionStore.query.value,
-    confirmArchive: SelectionStore.confirmArchive.value === session.id,
     opened:
       readOpened(session, place, row) ??
       (place === "items" && row && before?.opened?.key === row.key

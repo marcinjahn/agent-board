@@ -12,7 +12,7 @@ import type {
 import { CustomViewGroup } from "./custom-view.tsx";
 import { DrawnOnChange } from "./drawn-on-change.ts";
 import { InitiativePart } from "./initiative-part.tsx";
-import { FinishedItems, Foot, ItemGroup, Search } from "./items-frame.tsx";
+import { FinishedItems, ItemGroup, Search } from "./items-frame.tsx";
 import { PageStateText } from "./page-states.tsx";
 import type { PageState } from "./page-states.tsx";
 import type { RowValues } from "./row-values.ts";
@@ -84,8 +84,8 @@ type ItemsLists = Omit<
 
 /* What the items' place draws, which a change of anything else leaves alone. */
 function itemsOf(lists: ListsSnapshot): ItemsLists {
-  const { sid, parts, empty, search, query, confirmArchive } = lists;
-  return { sid, parts, empty, search, query, confirmArchive };
+  const { sid, parts, empty, search, query } = lists;
+  return { sid, parts, empty, search, query };
 }
 
 type ContentProps = {
@@ -123,7 +123,6 @@ class ItemsContent extends PlaceContent<ContentProps & ItemsLists> {
             timeLabels={timeLabels}
           />
         ))}
-        <Foot sid={sid} confirming={lists.confirmArchive} />
       </>
     );
   }

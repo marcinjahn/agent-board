@@ -1,8 +1,10 @@
 import assert from "node:assert";
-import { afterEach, beforeEach, test, vi } from "vitest";
+import { afterEach, beforeEach, describe, test, vi } from "vitest";
 
+import type { PageProps } from "../../src/components/page.tsx";
 import type { MenuSnapshot } from "../../src/components/session-menu.tsx";
 import type { Session } from "../../src/payloads.ts";
+import { BrowserHistory } from "./browser-history.ts";
 
 const MOCKED = [
   "../../src/page.tsx",
@@ -11,6 +13,12 @@ const MOCKED = [
   "../../src/control-view.ts",
   "../../src/board-reading.ts",
   "../../src/components/end-control.tsx",
+  "../../src/components/archive-control.tsx",
+  "../../src/sheet-place.ts",
+  "../../src/terminal.ts",
+  "../../src/view-details.ts",
+  "../../src/needs-you.ts",
+  "preact",
 ];
 
 beforeEach(() => {
@@ -83,6 +91,10 @@ async function loaded(refreshed: () => void = () => {}) {
     endControlHasFocus: () => false,
     focusEndControl: () => {},
   }));
+  vi.doMock("../../src/components/archive-control.tsx", () => ({
+    archiveControlHasFocus: () => false,
+    focusArchiveControl: () => false,
+  }));
   const End = await import("../../src/end-session.ts");
   const Board = await import("../../src/stores/board.ts");
   const Layout = await import("../../src/stores/layout.ts");
@@ -135,11 +147,57 @@ test("the end is offered for the live session on screen in every arrangement", a
   }
 });
 
-test("the menu of a session without a terminal holds nothing, and without a session there is none", async () => {
+const unasked = (sid: string) => ({ sid, confirming: false, failed: false });
+
+test("the menu of a live session offers its end and its archiving", async () => {
+  const { menuOf } = await loaded();
+  const menu = menuOf("a");
+  assert.strictEqual(menu?.usable, true);
+  assert.strictEqual(menu?.live, true);
+  assert.deepStrictEqual(menu?.archive, unasked("a"));
+});
+
+test("the menu of a session without a terminal holds its archiving alone, and without a session there is none", async () => {
   const { menuOf } = await loaded();
   for (const sid of ["over", "apart"])
-    assert.deepStrictEqual(menuOf(sid), { sid, usable: false, end: null });
+    assert.deepStrictEqual(menuOf(sid), {
+      sid,
+      usable: true,
+      live: false,
+      end: null,
+      archive: unasked(sid),
+    });
   assert.strictEqual(menuOf(null), null);
+});
+
+test("a starting session is not archived, and the menu of an unreadable one holds nothing", async () => {
+  const { menuOf, Board } = await loaded();
+  assert.strictEqual(menuOf("starting:new")?.archive, null);
+  assert.strictEqual(menuOf("starting:new")?.usable, true);
+  Board.sessions.value = [
+    { ...session("broken"), unreadable: "not JSON" } as Session,
+  ];
+  assert.deepStrictEqual(menuOf("broken"), {
+    sid: "broken",
+    usable: false,
+    live: false,
+    end: null,
+    archive: null,
+  });
+});
+
+test("the menu says the question of the archiving and its failure, and asking to end takes both back", async () => {
+  const { menuOf, askToEnd, Selection } = await loaded();
+  Selection.confirmArchive.value = "a";
+  Selection.archiveFailed.value = "a";
+  assert.deepStrictEqual(menuOf("a")?.archive, {
+    sid: "a",
+    confirming: true,
+    failed: true,
+  });
+  assert.deepStrictEqual(menuOf("b")?.archive, unasked("b"));
+  askToEnd("a");
+  assert.deepStrictEqual(menuOf("a")?.archive, unasked("a"));
 });
 
 test("the end is not offered for a starting session that is over", async () => {
@@ -311,4 +369,183 @@ test("a starting session left before its end timed out says so when it is back o
     menuOf("starting:new")?.end?.reason,
     "Could not end this session: it is still running",
   );
+});
+
+/* The page at the session a, drawn nowhere, with its menu open. */
+async function menuOnThePage() {
+  let archived = false;
+  let refused = false;
+  const board = () => ({
+    sessions: ["a", "b"].map((id) =>
+      session(id, { archived: id === "a" && archived }),
+    ),
+  });
+  vi.stubGlobal("fetch", async (path: string) => {
+    if (path.startsWith("api/board"))
+      return new Response(JSON.stringify(board()));
+    if (refused) return new Response("{}", { status: 500 });
+    archived = true;
+    return new Response("{}");
+  });
+  const browser = new BrowserHistory("#a");
+  let arrangement = "desk";
+  const wrap = { getAttribute: () => arrangement };
+  vi.stubGlobal("HTMLElement", class {});
+  vi.stubGlobal("document", {
+    visibilityState: "visible",
+    activeElement: null,
+    getElementById: () => null,
+    querySelector: (selector: string) => (selector === ".wrap" ? wrap : null),
+    querySelectorAll: () => [],
+    addEventListener: () => {},
+  });
+  vi.stubGlobal("history", browser);
+  vi.stubGlobal("location", browser.location);
+  vi.stubGlobal("window", {
+    localStorage: { getItem: () => null, setItem() {}, removeItem() {} },
+    addEventListener: browser.addEventListener,
+    setTimeout: (act: () => void, ms: number) => setTimeout(act, ms),
+  });
+  vi.stubGlobal("matchMedia", () => ({
+    matches: false,
+    addEventListener() {},
+  }));
+  let drawn: PageProps | undefined;
+  vi.doMock("preact", async (original) => ({
+    ...(await original<typeof import("preact")>()),
+    render: (page: { props: PageProps }) => {
+      drawn = page.props;
+    },
+  }));
+  vi.doMock("../../src/needs-you.ts", () => ({ showNeedsYouCount: () => {} }));
+  vi.doMock("../../src/place.ts", () => ({
+    keepPlace: (change: () => void) => change(),
+    openRows: () => [],
+  }));
+  /* Of a redraw, only what it does to the menu. */
+  let redrawn = () => {};
+  vi.doMock("../../src/redraw.ts", () => ({
+    redraw: () => redrawn(),
+    requestRedraw: () => redrawn(),
+  }));
+  vi.doMock("../../src/control-view.ts", async (original) => ({
+    ...(await original<object>()),
+    rescaleTerminalSoon: () => {},
+  }));
+  vi.doMock("../../src/sheet-place.ts", () => ({ placeSheet: () => {} }));
+  vi.doMock("../../src/terminal.ts", () => ({
+    handOverTerminal: () => {},
+    resumeTerminal: () => {},
+    showTerminalState: () => {},
+    terminalConnection: () => null,
+  }));
+  vi.doMock("../../src/view-details.ts", () => ({
+    reviewDetails: () => {},
+    askForDetails: () => {},
+  }));
+
+  const Layout = await import("../../src/stores/layout.ts");
+  Layout.arrangement.value = "desk";
+  const Board = await import("../../src/stores/board.ts");
+  const Selection = await import("../../src/stores/selection.ts");
+  const Reading = await import("../../src/board-reading.ts");
+  const Page = await import("../../src/page.tsx");
+  const Changes = await import("../../src/board-changes.ts");
+  const End = await import("../../src/end-session.ts");
+  const { openHistory } = await import("../../src/page-history.ts");
+  const draw = () => End.drawEndControl()();
+
+  Reading.followAddress();
+  openHistory();
+  await Reading.refresh();
+  redrawn = draw;
+  draw();
+  Layout.menuOpen.value = true;
+
+  return {
+    ...Changes,
+    ...End,
+    Page,
+    Layout,
+    Board,
+    Selection,
+    menu: () => drawn!.menu!,
+    draw,
+    refuse: () => {
+      refused = true;
+    },
+  };
+}
+
+type OnThePage = Awaited<ReturnType<typeof menuOnThePage>>;
+
+const WAYS_TO_CLOSE: Record<string, (page: OnThePage) => unknown> = {
+  "by itself": ({ Page }) => Page.closeSessionMenu(),
+  "by going back": ({ Page }) => Page.closeOverlays(["sheet"]),
+  "for the settings": ({ Page }) => Page.openSettings({} as HTMLElement),
+  "for another session": ({ Page, menu }) =>
+    Page.drawMenu({ ...menu(), sid: "b", archive: unasked("b") }),
+  "when its session stops being live": ({ Page, menu }) =>
+    Page.drawMenu({ ...menu(), live: false, end: null }),
+};
+
+describe("the menu on the page", { timeout: 30_000 }, () => {
+  beforeEach(() => {
+    vi.useRealTimers();
+  });
+
+  for (const [way, close] of Object.entries(WAYS_TO_CLOSE))
+    test(`closed ${way}, it forgets the question and the failure`, async () => {
+      const page = await menuOnThePage();
+      page.askToArchive("a");
+      page.Selection.archiveFailed.value = "a";
+      page.draw();
+      assert.deepStrictEqual(page.menu().archive, {
+        sid: "a",
+        confirming: true,
+        failed: true,
+      });
+
+      close(page);
+      assert.strictEqual(page.Layout.menuOpen.value, false);
+      assert.strictEqual(page.Selection.confirmArchive.value, null);
+      assert.strictEqual(page.Selection.archiveFailed.value, null);
+      const { sid, archive } = page.menu();
+      assert.deepStrictEqual(archive, unasked(sid));
+    });
+
+  test("asking one of its two questions takes back the other", async () => {
+    const page = await menuOnThePage();
+    page.askToArchive("a");
+    page.askToEnd("a");
+    assert.strictEqual(page.menu().end?.stage, "confirming");
+    assert.deepStrictEqual(page.menu().archive, unasked("a"));
+
+    page.askToArchive("a");
+    assert.strictEqual(page.menu().end?.stage, "idle");
+    assert.strictEqual(page.menu().archive?.confirming, true);
+  });
+
+  test("it closes once the session is archived, which stays selected", async () => {
+    const page = await menuOnThePage();
+    page.askToArchive("a");
+    await page.archive("a");
+    assert.strictEqual(page.Layout.menuOpen.value, false);
+    assert.strictEqual(page.Selection.sid.value, "a");
+    assert.deepStrictEqual(page.menu().archive, unasked("a"));
+  });
+
+  test("it stays open and says that the session was not archived, and the page's note does not", async () => {
+    const page = await menuOnThePage();
+    page.askToArchive("a");
+    page.refuse();
+    await page.archive("a");
+    assert.strictEqual(page.Layout.menuOpen.value, true);
+    assert.deepStrictEqual(page.menu().archive, {
+      sid: "a",
+      confirming: true,
+      failed: true,
+    });
+    assert.strictEqual(page.Board.note.value, "");
+  });
 });

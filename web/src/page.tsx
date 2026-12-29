@@ -15,6 +15,7 @@ import type { PageProps } from "./components/page.tsx";
 import * as PhoneBar from "./components/phone-bar.tsx";
 import { placesBarHasFocus } from "./components/places-bar.tsx";
 import { readRowValues } from "./components/row-values.ts";
+import { withNothingAsked } from "./components/session-menu.tsx";
 import type { MenuSnapshot } from "./components/session-menu.tsx";
 import * as SessionsList from "./components/sessions-list.tsx";
 import type { MoreBelow } from "./components/sessions-list.tsx";
@@ -67,6 +68,7 @@ import type { StartRequest } from "./start-form.ts";
 import * as AddressStore from "./stores/addresses.ts";
 import * as BoardStore from "./stores/board.ts";
 import * as LayoutStore from "./stores/layout.ts";
+import * as SelectionStore from "./stores/selection.ts";
 import * as StartFormStore from "./stores/start-form.ts";
 
 export { cutAdjustment, cutStrandedAdjustment } from "./components/handle.tsx";
@@ -237,7 +239,15 @@ export function drawParts(): ControlParts {
 /* Changes what the session's menu holds, and says whether anything of it is new. The menu of
    another session, or of one that is live no more, does not stay open. */
 export function drawMenu(menu: MenuSnapshot | null): boolean {
-  if (!menu?.usable || menu.sid !== drawn.menu?.sid) closeSessionMenu();
+  const stays =
+    !!menu?.usable &&
+    menu.sid === drawn.menu?.sid &&
+    (menu.live || !drawn.menu.live);
+  if (!stays && LayoutStore.menuOpen.value) {
+    closeSessionMenu();
+    /* It was read while the menu was open. */
+    menu = menu && withNothingAsked(menu);
+  }
   const changed = JSON.stringify(menu) !== JSON.stringify(drawn.menu);
   if (changed) draw({ menu });
   return changed;
@@ -323,8 +333,17 @@ function toggleSessionMenu(): void {
 
 export function closeSessionMenu(): void {
   if (!LayoutStore.menuOpen.value) return;
-  LayoutStore.menuOpen.value = false;
+  putSessionMenuAway();
   tellHistory({ what: "closed", over: "sheet" });
+}
+
+/* Closes the menu, which forgets what it asked and said, and leaves its history entry as it is. */
+function putSessionMenuAway(): void {
+  LayoutStore.menuOpen.value = false;
+  SelectionStore.confirmArchive.value = null;
+  SelectionStore.archiveFailed.value = null;
+  const menu = drawn.menu && withNothingAsked(drawn.menu);
+  if (menu !== drawn.menu) draw({ menu });
 }
 
 function openTerminal(): void {
@@ -371,7 +390,7 @@ let settingsOpener: HTMLElement | null = null;
 export function openSettings(opener: HTMLElement): void {
   settingsOpener = opener;
   /* Not closeSessionMenu(): the settings take over the entry of the menu they are opened from. */
-  LayoutStore.menuOpen.value = false;
+  putSessionMenuAway();
   tellHistory({ what: "opened", over: "settings" });
   LayoutStore.settingsOpen.value = true;
   draw({ settingsOpen: true });

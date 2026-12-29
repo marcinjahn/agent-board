@@ -1,4 +1,4 @@
-import { backToList } from "./navigation";
+import { backToList, openSessionMenu, sessionMenu } from "./navigation";
 import {
   boardRead,
   closeSheet,
@@ -11,7 +11,7 @@ import {
   sessionName,
   shelves,
 } from "./overview";
-import { rectangleOf, scrollOf } from "./support/geometry";
+import { scrollOf } from "./support/geometry";
 import { expect, test } from "./support/test";
 
 test(
@@ -130,30 +130,29 @@ test("an archived session is off the list once another is chosen, which comes on
   await expect(rowOf(page, "shelf-01")).toBeVisible();
   const scroller = listsScroller(page, testInfo.project.name);
   const name = sessionName(page, testInfo.project.name);
-  const archive = page.getByRole("button", { name: "Archive session" });
-  const confirm = page.getByRole("button", { name: "Archive this session" });
+  const menu = sessionMenu(page);
+  const archive = menu.getByRole("button", { name: "Archive session" });
+  const confirm = menu.getByRole("button", { name: "Archive this session" });
   const archived = async () => {
     const { sessions: all } = await board.request("api/board");
     return all.find(({ id }: { id: string }) => id === first.sid).archived;
   };
 
+  await openSessionMenu(page);
   await archive.click();
-  expect(
-    (await rectangleOf(confirm)).top,
-    "the question stands after the last item",
-  ).toBeGreaterThanOrEqual((await rectangleOf(rowOf(page, "shelf-20"))).bottom);
-  await page.getByRole("button", { name: "Keep" }).click();
+  await menu.getByRole("button", { name: "Keep" }).click();
   await expect(confirm).toHaveCount(0);
   expect(await archived()).toBe(false);
 
   await archive.click();
   await confirm.click();
   await expect.poll(archived).toBe(true);
-  await expect(archive).toBeVisible();
+  await expect(menu).toBeHidden();
   await expect(
     name,
     "the address still names the archived session",
   ).toContainText(first.title);
+  await rowOf(page, "shelf-20").scrollIntoViewIfNeeded();
   expect((await scrollOf(scroller)).top).toBeGreaterThan(0);
 
   if (testInfo.project.name === "phone") await backToList(page);

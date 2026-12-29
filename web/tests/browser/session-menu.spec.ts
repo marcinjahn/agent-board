@@ -83,7 +83,7 @@ test("for a session that is starting, End session is in the menu alone", async (
 });
 
 test(
-  "a session that is not live offers no end, in its menu or elsewhere",
+  "the menu of a session that is not live holds Archive session alone, and no end is anywhere",
   { tag: "@any-size" },
   async ({ page, sessions }) => {
     const replies = await BoardReplies.of(page);
@@ -92,11 +92,10 @@ test(
       changeSession(reply, sid, { live: false, controllable: false }),
     );
     await page.goto(`/#${sid}`);
-    await expect(menuButton(page)).toHaveAttribute("aria-disabled", "true");
-    /* Playwright waits for an element that says it is disabled; the press goes to it all the same. */
-    await menuButton(page).click({ force: true });
-    await expect(menuButton(page)).toHaveAttribute("aria-expanded", "false");
-    await expect(sessionMenu(page)).toBeHidden();
+    await expect(page.locator("#archive")).toHaveCount(0);
+    await openSessionMenu(page);
+    await expect(sessionMenu(page).locator("#archive")).toBeFocused();
+    await expect(sessionMenu(page).locator(".menu-state")).toHaveCount(0);
     await expect(anyEnd(page)).toHaveCount(0);
   },
 );
