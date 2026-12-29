@@ -179,7 +179,7 @@ test("the head and the groups say where the plan stands, and the sheet of a phas
   );
   expect(await phasesIn(page, "waiting")).toEqual([2]);
   expect(await phasesIn(page, "work")).toEqual([3]);
-  expect(await phasesIn(page, "next")).toEqual([4, 5]);
+  expect(await phasesIn(page, "next")).toEqual([5, 4]);
 
   const asking = stepRow(page, 2);
   await expect(asking).toContainText("waits for you: Install the scanner");

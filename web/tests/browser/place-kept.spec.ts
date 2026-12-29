@@ -22,7 +22,7 @@ for (const { layout, project, closed } of LAYOUTS)
       sessions,
     }, testInfo) => {
       test.skip(testInfo.project.name !== project, `the layout of ${project}`);
-      const { sid } = await sessions.add({ items: shelves() });
+      const { sid } = await sessions.add({ items: shelves(40) });
       const change = (id: string, item: object) =>
         board.cli("item", "--session", sid, id, JSON.stringify(item));
       await page.clock.install();

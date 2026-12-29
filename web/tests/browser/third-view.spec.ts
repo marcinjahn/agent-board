@@ -390,6 +390,10 @@ test(
     const start = new Date("2026-03-04T10:00:00Z");
     await page.clock.install({ time: start });
     await page.clock.pauseAt(new Date(start.getTime() + 1000));
+    /* The readings move the clock on, and a terminal that stays silent for so long is drawn anew. */
+    await page.addInitScript(() =>
+      localStorage.setItem("agent-board.terminal", "closed"),
+    );
     await page.goto(`/#${sid}`);
     const rows = page.locator("#main-items button[data-item]");
     const finished = page.locator("#finished-toggle");
@@ -451,9 +455,15 @@ test(
       expect(sheet).toEqual([]);
     });
 
+    let answerPick!: () => void;
+    const pickAnswered = new Promise<void>((resolve) => (answerPick = resolve));
+    /* Unanswered until the last count, so that nothing but the presses is counted. */
+    await page.route("**/items/pick/user", async (route) => {
+      await pickAnswered;
+      await route.fulfill({ json: {} });
+    });
+
     await test.step("answering in the sheet", async () => {
-      /* Left unanswered, so that nothing but the press is counted. */
-      await page.route("**/items/pick/user", () => {});
       await openItem(page, "pick");
       expect(await rendersSince(page)).toEqual({
         root: 1,
@@ -492,6 +502,7 @@ test(
         sheet: [],
       });
     });
+    answerPick();
   },
 );
 

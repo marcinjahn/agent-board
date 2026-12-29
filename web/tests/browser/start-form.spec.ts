@@ -63,7 +63,7 @@ test("the start form lies over the page, which keeps its place while the form sc
 }, testInfo) => {
   const project = testInfo.project.name;
   await scriptStarts(page);
-  const { sid } = await sessions.add({ items: shelves() });
+  const { sid } = await sessions.add({ items: shelves(40) });
   await page.goto(`/#${sid}`);
   const scroller = listsScroller(page, project);
   await scrollRowTo(scroller, rowOf(page, "shelf-10"), 250);

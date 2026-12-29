@@ -82,7 +82,7 @@ test.describe("at the desk", () => {
     sessions,
     terminal,
   }) => {
-    const { sid } = await sessions.add({ items: shelves() });
+    const { sid } = await sessions.add({ items: shelves(40) });
     await page.goto(`/#${sid}`);
     await terminal.connected();
     await page.addStyleTag({ content: "* { overflow-anchor: none }" });

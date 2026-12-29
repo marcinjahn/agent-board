@@ -307,7 +307,7 @@ test.describe("on a tablet", () => {
     expect((await scrollOf(rail)).top).toBe(put);
   });
 
-  test("three panes fill the window, and a finger beside the divider drags it", async ({
+  test("three panes fill the window, and a finger beside a handle drags it but on a row opens the row", async ({
     page,
     sessions,
     terminal,
@@ -353,12 +353,32 @@ test.describe("on a tablet", () => {
     expect(screen.right).toBeLessThanOrEqual(control.right);
     expect(await underAHandle(page)).toEqual([]);
 
+    const lastShelf = rowOf(page, "shelf-04");
+    const touched = await rectangleOf(lastShelf);
+    await page.touchscreen.tap(touched.left + 5, middleOf(touched));
+    await expect(openedSheet(page)).toContainText("Label shelf 04");
+    await closeSheet(page);
+    expect(await widthOf(page.locator("#sessions"))).toBe(236);
+
     const divider = await rectangleOf(page.locator("#divider"));
     await dragByTouch(page, { x: divider.right + 10, y: 400 }, 60);
     await expect.poll(() => widthOf(overview)).toBeCloseTo(440, 0);
     await page.reload();
     await expect(page.locator("#divider")).toBeVisible();
     await expect.poll(() => widthOf(overview)).toBeCloseTo(440, 0);
+
+    /* Between two groups of rows, as far from the handle as the touch on the row was. */
+    const report = rowOf(page, "shelf-count");
+    await report.scrollIntoViewIfNeeded();
+    const above = await rectangleOf(lastShelf);
+    const below = await rectangleOf(report);
+    expect(below.top - above.bottom).toBeGreaterThan(10);
+    await dragByTouch(
+      page,
+      { x: above.left + 5, y: (above.bottom + below.top) / 2 },
+      -40,
+    );
+    await expect.poll(() => widthOf(page.locator("#sessions"))).toBe(196);
   });
 
   test("an open keyboard lowers the panes, and what is typed in stays in sight", async ({
