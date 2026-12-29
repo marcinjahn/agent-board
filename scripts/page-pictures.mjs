@@ -251,6 +251,269 @@ const PHASES = [
   { title: "Fax notices", status: "dropped" },
 ];
 
+/* ---------- the work done for a task and a phase, as answered ---------- */
+
+/* The plan of the session whose sheets are pictured. */
+const WORK_PHASES = [
+  {
+    title: "Card index",
+    status: "in_progress",
+    startedAt: ago({ hours: 3 }),
+    tasks: [
+      task(1, "Scan the drawers", "completed", {
+        startedAt: ago({ hours: 3 }),
+        completedAt: ago({ hours: 1, minutes: 40 }),
+        result:
+          "Every drawer is scanned. Of the 1,204 cards, 17 cannot be read and are listed for the volunteers.",
+      }),
+      task(2, "Move the records", "in_progress", {
+        startedAt: ago({ minutes: 42 }),
+      }),
+      task(3, "Check the totals", "pending"),
+    ],
+  },
+];
+
+function line(minutes, kind, text, more = {}) {
+  return { kind, at: ago({ minutes }), text, marks: [], ...more };
+}
+
+function timeline(more) {
+  return {
+    stamp: "made-up",
+    reports: true,
+    setting: "full",
+    tied: true,
+    now: null,
+    lastEventAt: ago({ minutes: 1 }),
+    waitsOn: null,
+    calls: { edits: 0, commands: 0, readsAndSearches: 0, others: 0 },
+    launches: 0,
+    agents: { helpers: 0, sum: 0, atLeast: [], taskAgents: 1 },
+    lines: [],
+    callsNotKept: 0,
+    earlier: null,
+    ...more,
+  };
+}
+
+const WORK_DONE = {
+  calls: { edits: 3, commands: 2, readsAndSearches: 4, others: 0 },
+  agents: { helpers: 0, sum: 1, atLeast: [], taskAgents: 1 },
+};
+
+const TIMELINE_IN_WORK = timeline({
+  ...WORK_DONE,
+  waitsOn: {
+    kind: "permission",
+    since: ago({ minutes: 3 }),
+    tool: "Bash",
+    description: "Count the cards of drawer 3",
+  },
+  lines: [
+    line(40, "reads", "read 4 files", { count: 4 }),
+    line(31, "edit", "edited a file", { file: "src/cards.py", count: 2 }),
+    line(22, "command", "Check the types", {
+      command: { text: "python -m mypy src" },
+      durationMs: 9000,
+      marks: ["failed"],
+    }),
+    line(12, "edit", "edited a file", { file: "tests/test_cards.py" }),
+    line(2, "command", "Run the tests", {
+      command: { text: "python -m pytest" },
+      marks: ["running"],
+    }),
+  ],
+});
+
+const TIMELINE_LONG = timeline({
+  calls: { edits: 0, commands: 10, readsAndSearches: 50, others: 0 },
+  lines: Array.from({ length: 60 }, (_, index) =>
+    index % 6 === 1
+      ? line(60 - index, "command", `Count drawer ${index}`, {
+          command: {
+            text: [
+              `cards count --drawer ${index} \\`,
+              "  --with-margin-notes \\",
+              "  --list-unreadable",
+            ].join("\n"),
+          },
+          durationMs: 4000,
+        })
+      : line(60 - index, "reads", `read card ${index + 1} of the index`),
+  ),
+});
+
+/* The server names no parent of a helper, so helpers of helpers show as lines and in the count. */
+const TIMELINE_HELPERS = timeline({
+  calls: { edits: 0, commands: 0, readsAndSearches: 6, others: 0 },
+  launches: 3,
+  agents: {
+    helpers: 3,
+    sum: 4,
+    atLeast: ["startNotSeen"],
+    taskAgents: 1,
+  },
+  lines: [
+    line(20, "launch", "Scan the drawers one by one", { agent: "a" }),
+    line(19, "helper", "Scan the drawers one by one", { agent: "b" }),
+    line(18, "launch", "Read the margin notes", { agent: "b" }),
+    line(17, "helper", "", { agent: "c" }),
+    line(14, "launch", "Compare the card numbers", { agent: "c" }),
+    line(13, "helper", "", { agent: "d" }),
+    line(9, "reads", "read 6 files", { agent: "d", count: 6 }),
+  ],
+});
+
+const TIMELINE_FINISHED = timeline({
+  ...WORK_DONE,
+  lastEventAt: ago({ hours: 1, minutes: 40 }),
+  lines: [
+    line(170, "reads", "read 4 files", { count: 4 }),
+    line(130, "edit", "edited a file", { file: "src/cards.py" }),
+    line(101, "command", "Run the tests", {
+      command: { text: "python -m pytest" },
+      durationMs: 41000,
+    }),
+  ],
+});
+
+const TIMELINE_OFF = timeline({
+  ...WORK_DONE,
+  setting: "off",
+  lines: [
+    line(31, "edit", "edited a file"),
+    line(22, "command", "used Bash", { durationMs: 9000 }),
+  ],
+});
+
+const COMMIT_URL = `https://github.com/${DEPLOY_OWNER}/lending-library/commit/${"5c1e07ab".repeat(5)}`;
+
+const CARDS_FILE = {
+  path: "src/cards.py",
+  change: "modified",
+  added: 3,
+  removed: 1,
+  diff: {
+    state: "shown",
+    text: [
+      "@@ -1,3 +1,5 @@",
+      " def move(card):",
+      "-    return card.text",
+      "+    if card.unreadable:",
+      "+        return None",
+      "+    return card.text.strip()",
+      " ",
+      "",
+    ].join("\n"),
+  },
+};
+
+const CHANGED_FILES = [
+  CARDS_FILE,
+  {
+    path: "docs/drawers.md",
+    oldPath: "docs/boxes.md",
+    change: "renamed",
+    added: 0,
+    removed: 0,
+    diff: { state: "shown", text: "" },
+  },
+  {
+    path: "scans/card-0007.png",
+    change: "modified",
+    diff: { state: "binary", before: 18211, after: 20480 },
+  },
+  {
+    path: "data/card-index.csv",
+    change: "added",
+    added: 48000,
+    removed: 0,
+    diff: { state: "tooLarge" },
+  },
+  {
+    path: ".env",
+    change: "modified",
+    added: 1,
+    removed: 1,
+    diff: { state: "notShown", reason: "denied" },
+  },
+];
+
+const CHANGED_SUM = { files: 5, added: 48004, removed: 2, uncounted: 1 };
+
+const TASK_CHANGES = {
+  changes: {
+    files: CHANGED_FILES,
+    moreFiles: 0,
+    sum: CHANGED_SUM,
+    from: "commit",
+    subject: "Move the first drawers",
+    url: COMMIT_URL,
+  },
+};
+
+const PHASE_CHANGES = {
+  changes: {
+    files: CHANGED_FILES,
+    moreFiles: 0,
+    sum: CHANGED_SUM,
+    endsAt: "Tidy the imports",
+    tasks: [
+      {
+        task: "1",
+        subject: "Move the first drawers",
+        url: COMMIT_URL,
+        files: CHANGED_FILES,
+        moreFiles: 0,
+        sum: CHANGED_SUM,
+      },
+      {
+        subject: "Tidy the imports",
+        files: [
+          {
+            path: "src/imports.py",
+            change: "modified",
+            added: 2,
+            removed: 2,
+            diff: { state: "onRequest" },
+          },
+        ],
+        moreFiles: 0,
+        sum: { files: 1, added: 2, removed: 2, uncounted: 0 },
+      },
+    ],
+  },
+};
+
+const PHASE_AGENTS = {
+  stamp: "made-up",
+  sum: 6,
+  helpers: 3,
+  atLeast: [],
+  coordinatingAgents: 1,
+  agentsOfTasks: 2,
+};
+
+/* One for each text that says why there are no changes. */
+const UNAVAILABLE = [
+  { kind: "notStarted" },
+  { kind: "timedOut" },
+  { kind: "failed" },
+  { kind: "cannotBeRead" },
+  { kind: "notRecorded" },
+  { kind: "hasConflict" },
+  { kind: "switchedOff" },
+  { kind: "busy" },
+  { kind: "cannotBeRead", reason: "gitTooOld" },
+  { kind: "cannotBeRead", reason: "privateDirectoryOpen" },
+  { kind: "notRecorded", reason: "nothingKnown" },
+  { kind: "notRecorded", reason: "commitNotFound" },
+  { kind: "notRecorded", reason: "commitAmbiguous" },
+  { kind: "notRecorded", reason: "baseNotRecorded" },
+  { kind: "notRecorded", reason: "baseDoesNotFit" },
+];
+
 const DEPLOYMENTS = [
   { number: 31, title: "Show the due date on receipts", state: "succeeded" },
   { number: 32, title: "Send a reminder two days before", state: "failed" },
@@ -479,6 +742,17 @@ const BOARDS = {
     newsletter: { title: "Newsletter draft" },
     inventory: { title: "Yearly inventory", ended: true },
   },
+  work: {
+    shelving: {
+      title: "Card index migration",
+      turn: {
+        state: "working",
+        minutes: 2,
+        description: "Moving the records",
+      },
+      initiative: { name: "card-index", phases: WORK_PHASES },
+    },
+  },
   none: {},
   over: {
     inventory: { title: "Yearly inventory", ended: true },
@@ -566,7 +840,10 @@ const TERMINAL = {
    of the pane: its beginning, or its end with `atEnd`.
    What a throwaway board cannot get into is told to the page alone: `added` is what `GET /api/board`
    answers besides (`starting`, and by session fields and items), `answers` what other addresses
-   answer, and `silent` those that never do. The step `lose` cuts the page off the board.
+   answer, `amended` how the board's own answers of an address are changed, and `silent` those that
+   never answer. The step `lose` cuts the page off the board. The step `reveal` brings what it names
+   to the top of what scrolls around it, and `rewind` scrolls a box that scrolls by itself to its
+   beginning.
    `stored` is what the browser has stored before the page loads, and `permission` what it says of
    notifications. */
 const TO_THE_LIST = { click: "#sessions-back", in: ["phone"] };
@@ -574,6 +851,144 @@ const TO_THE_LIST = { click: "#sessions-back", in: ["phone"] };
 const OPEN_THE_SESSIONS = { click: "#sessions-open", ifShown: true };
 /* The bar names the session where it stands, the header elsewhere. */
 const SESSION_SHOWN = "#bar-name:visible, #session h1:visible";
+
+const WORK_ADDRESS = "api/sessions/shelving/initiative/phases/1";
+const ACTIVITY_BLOCK = '#opened-row .step-work:has(h3:text-is("Activity"))';
+const TIMELINE_BOX = "#opened-row .timeline-box";
+const CHANGES_HEAD = "#opened-row .changes-head";
+
+const answered = (body) => ({ GET: { body } });
+
+const taskAnswers = (number, told, changes) => ({
+  [`${WORK_ADDRESS}/tasks/${number}/timeline`]: answered(told),
+  ...(changes && {
+    [`${WORK_ADDRESS}/tasks/${number}/changes`]: answered(changes),
+  }),
+});
+
+const PHASE_ANSWERS = {
+  [`${WORK_ADDRESS}/agents`]: answered(PHASE_AGENTS),
+  [`${WORK_ADDRESS}/changes`]: answered(PHASE_CHANGES),
+};
+
+const OPEN_THE_TASKS = {
+  click: '[aria-label="Tasks of phase 1"][aria-expanded="false"]',
+  ifShown: true,
+};
+const openTask = (number) => [
+  OPEN_THE_TASKS,
+  { click: `[data-step$="/phase/1/task/${number}"]` },
+];
+const UNFOLD_CHANGES = [
+  { click: `${CHANGES_HEAD} button` },
+  { reveal: CHANGES_HEAD },
+];
+
+/* A sheet of the session with the plan of `WORK_PHASES`. */
+const sheetScene = (name, answers, steps) => ({
+  name,
+  board: "work",
+  hash: "shelving/initiative",
+  ready: SESSION_SHOWN,
+  answers,
+  steps,
+  window: true,
+});
+
+/* A task's sheet with its activity, its timeline at its foot, and the sheets of the other states. */
+const SHEET_SCENES = [
+  sheetScene("task-in-work", taskAnswers(2, TIMELINE_IN_WORK), [
+    ...openTask(2),
+    { reveal: ACTIVITY_BLOCK },
+  ]),
+  sheetScene("task-timeline-scrolled", taskAnswers(2, TIMELINE_LONG), [
+    ...openTask(2),
+    { reveal: '#opened-row .step-work:has(h3:has-text("Timeline"))' },
+    { rewind: TIMELINE_BOX },
+    { click: `${TIMELINE_BOX} .step-unfold` },
+  ]),
+  sheetScene("task-helpers", taskAnswers(2, TIMELINE_HELPERS), [
+    ...openTask(2),
+    { reveal: ACTIVITY_BLOCK },
+  ]),
+  sheetScene("task-changes", taskAnswers(1, TIMELINE_FINISHED, TASK_CHANGES), [
+    ...openTask(1),
+    ...UNFOLD_CHANGES,
+    { click: '#opened-row .changed-row:has-text("src/cards.py")' },
+    { reveal: CHANGES_HEAD },
+  ]),
+  sheetScene("task-finished", taskAnswers(1, TIMELINE_FINISHED), openTask(1)),
+  sheetScene(
+    "task-untied",
+    taskAnswers(2, timeline({ tied: false, lastEventAt: undefined })),
+    openTask(2),
+  ),
+  sheetScene(
+    "task-not-reporting",
+    taskAnswers(
+      2,
+      timeline({ reports: false, tied: false, lastEventAt: undefined }),
+    ),
+    openTask(2),
+  ),
+  sheetScene("task-activity-off", taskAnswers(2, TIMELINE_OFF), [
+    ...openTask(2),
+    { reveal: ACTIVITY_BLOCK },
+  ]),
+  sheetScene("phase-agents", PHASE_ANSWERS, [
+    { click: '[data-step$="/phase/1"]' },
+  ]),
+  sheetScene("phase-changes", PHASE_ANSWERS, [
+    { click: '[data-step$="/phase/1"]' },
+    ...UNFOLD_CHANGES,
+  ]),
+  sheetScene("phase-changes-by-task", PHASE_ANSWERS, [
+    { click: '[data-step$="/phase/1"]' },
+    ...UNFOLD_CHANGES,
+    { click: "#opened-row .changes-switch" },
+    { reveal: CHANGES_HEAD },
+  ]),
+  ...UNAVAILABLE.map((unavailable) =>
+    sheetScene(
+      ["unavailable", unavailable.kind, unavailable.reason]
+        .filter(Boolean)
+        .join("-"),
+      taskAnswers(1, TIMELINE_FINISHED, { unavailable }),
+      [...openTask(1), ...UNFOLD_CHANGES],
+    ),
+  ),
+];
+
+/* Sentences as the server words them, too long for one line of a phone's rows, and a warning. */
+const ROW_SENTENCES = {
+  name: "rows-with-sentences",
+  board: "main",
+  hash: "catalogue/initiative",
+  ready: SESSION_SHOWN,
+  amended: {
+    "api/board": (board) => {
+      const session = board.sessions.find(({ id }) => id === "catalogue");
+      const current = session?.initiative?.current;
+      if (current)
+        current.says = {
+          text: "nothing has worked on this since 14:05, its next step is not planned · Card index",
+          mark: "running",
+        };
+    },
+    "api/sessions/catalogue/initiative": ({ phases }) => {
+      phases[2].says = {
+        text: "nothing has worked on this since 14:05 · Loan history",
+        mark: "running",
+      };
+      phases[3].tasks[0].says = {
+        text: "nothing heard for 25\u00a0min · Scan the old cards",
+        mark: "done",
+      };
+      phases[4].says.mark = "warn";
+    },
+  },
+  steps: [{ unfold: true }],
+};
 
 const SCENES = [
   { name: "waiting", board: "main", hash: "loans", ready: SESSION_SHOWN },
@@ -917,6 +1332,8 @@ const SCENES = [
     window: true,
     steps: [{ click: "#control-menu" }, { click: "#end-session" }],
   },
+  ...SHEET_SCENES,
+  ROW_SENTENCES,
 ];
 
 /* Starts the made-up board `name`, its times counted back from `now`, and returns its address. */
@@ -975,7 +1392,14 @@ async function takePicture(browser, job) {
           }),
       );
     await routeTerminals(tab, TERMINAL.output);
-    const { added, answers = {}, silent = [] } = job.scene;
+    const { added, answers = {}, amended = {}, silent = [] } = job.scene;
+    for (const [address, amend] of Object.entries(amended))
+      await tab.route(isAt(address), async (route) => {
+        const response = await route.fetch();
+        const json = await response.json();
+        amend(json);
+        await route.fulfill({ response, json });
+      });
     if (added)
       await tab.route(isAt("api/board"), async (route) => {
         const response = await route.fetch();
@@ -1035,6 +1459,14 @@ async function takePicture(browser, job) {
         await (await find(step.click)).click();
       } else if (step.show) {
         await find(step.show);
+      } else if (step.reveal) {
+        const revealed = await find(step.reveal);
+        await revealed.evaluate((element) =>
+          element.scrollIntoView({ block: "start" }),
+        );
+      } else if (step.rewind) {
+        const box = await find(step.rewind);
+        await box.evaluate((element) => element.scrollTo(0, 0));
       } else if (step.press) {
         await tab.keyboard.press(step.press);
       } else if (step.fill) {

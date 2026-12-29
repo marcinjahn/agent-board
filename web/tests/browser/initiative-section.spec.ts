@@ -2,6 +2,14 @@ import type { Locator, Page } from "@playwright/test";
 
 import { BoardReplies, changeSession } from "./board-replies";
 import {
+  expectNoSidewaysScrolling,
+  factOf,
+  openPlan,
+  openStep,
+  section,
+  stepRow,
+} from "./initiative";
+import {
   closeSheet,
   hold,
   listsScroller,
@@ -10,7 +18,7 @@ import {
   scrollRowTo,
 } from "./overview";
 import { isAmber } from "./support/amber";
-import { rectangleOf, scrollOf } from "./support/geometry";
+import { inkOf, rectangleOf, scrollOf } from "./support/geometry";
 import { expect, test } from "./support/test";
 import { useWideFont } from "./support/wide-font";
 import type { Session } from "../../../scripts/lib/throwaway-board.mjs";
@@ -23,22 +31,18 @@ const LONG_NAME = `${"card-catalogue-".repeat(16)}migration`;
 const REPOSITORY = "https://github.com/example-library/lending-library";
 const COMMIT = `${REPOSITORY}/commit/${"3f9a0c2d".repeat(5)}`;
 const PLAN_REQUEST = /\/api\/sessions\/[^/]+\/initiative$/;
-const LONG_SENTENCE =
-  "working: Rebuild the whole card index of the local history room from the scans of every drawer · 12\u00a0min";
+/* Each longer than a line of a phone, and short enough for two. The first two are longer than their
+   row, which the plan's files do not give a phase with tasks or a completed task. */
+const PHASE_SENTENCE = "nothing has worked on this since 14:05 · Documents";
+const TASK_SENTENCE = "nothing heard for 25\u00a0min · Scan the old cards";
+const HEAD_SENTENCE =
+  "nothing has worked on this since 14:05, its next step is not planned · Documents";
 
 /** Takes two lines in a row of a phone. */
 const LONG_TITLE = "Compare the scans of every drawer with the old cards";
 
 const minutesAgo = (minutes: number) =>
   new Date(Date.now() - minutes * 60000).toISOString();
-
-const section = (page: Page) => page.locator('[data-view="initiative"]');
-
-/** The row of a phase, or of one of its tasks. */
-const stepRow = (page: Page, phase: number, task?: number) =>
-  section(page).locator(
-    `[data-step$="/phase/${phase}${task === undefined ? "" : `/task/${task}`}"]`,
-  );
 
 const unfoldOf = (page: Page, phase: number) =>
   section(page).getByRole("button", { name: `Tasks of phase ${phase}` });
@@ -51,30 +55,6 @@ const phasesIn = (page: Page, group: "waiting" | "work" | "next") =>
       return phase ? [Number(phase[1])] : [];
     }),
   );
-
-/** What the open sheet says under `name`. */
-const factOf = (page: Page, name: string) =>
-  openedSheet(page)
-    .getByRole("term")
-    .filter({ hasText: new RegExp(`^${name}$`) })
-    .locator("xpath=following-sibling::dd");
-
-async function openStep(page: Page, row: Locator): Promise<void> {
-  await row.click();
-  await expect(openedSheet(page)).toBeVisible();
-}
-
-async function openPlan(page: Page, sid: string): Promise<void> {
-  await page.goto(`/#${sid}/initiative`);
-  await expect(section(page).locator("[data-step]").first()).toBeVisible();
-}
-
-async function expectNoSidewaysScrolling(page: Page): Promise<void> {
-  for (const scroller of ["html", "#page-pane", "#main-scroll"]) {
-    const { width, visibleWidth } = await scrollOf(page.locator(scroller));
-    expect(width, `the width of ${scroller}`).toBeLessThanOrEqual(visibleWidth);
-  }
-}
 
 /** The titles of the rows begin at one distance from the window's edge, whatever stands before them. */
 async function expectTitlesAligned(rows: Locator[]): Promise<void> {
@@ -147,22 +127,76 @@ async function expectNumbersBesideText(rows: Locator[]): Promise<number[]> {
   return places.map(({ titleLines }) => titleLines);
 }
 
-/** The start and the end of the row's sentence stand whole; its middle is cut. */
-async function expectCutInTheMiddle(row: Locator): Promise<void> {
-  const box = await rectangleOf(row);
-  for (const kept of ["working:", "· 12 min"]) {
-    const part = row.getByText(kept);
-    const { width, visibleWidth } = await scrollOf(part);
-    expect(width, `how much of "${kept}" is cut`).toBeLessThanOrEqual(
-      visibleWidth,
+/** All of `words` is in sight within `outer`, on two lines at most. */
+async function expectWholeOnTwoLines(
+  words: Locator,
+  outer: Locator,
+  of: string,
+): Promise<void> {
+  const { height, visibleHeight } = await scrollOf(words);
+  expect.soft(height, `the height of ${of}`).toBeLessThanOrEqual(visibleHeight);
+  const lineHeight = await words.evaluate((element) =>
+    parseFloat(getComputedStyle(element).lineHeight),
+  );
+  expect
+    .soft(visibleHeight, `the lines of ${of}`)
+    .toBeLessThanOrEqual(2 * lineHeight + 1);
+  const { cutOff } = await inkOf(words, outer);
+  expect.soft(cutOff, `how much of ${of} is cut off`).toBeLessThanOrEqual(0.5);
+}
+
+/** What the rows and the head of the plan keep in sight in a narrow list. */
+async function expectWholeInNarrowList(page: Page): Promise<void> {
+  for (const [row, sentence] of [
+    [stepRow(page, 3), PHASE_SENTENCE],
+    [stepRow(page, 2, 1), TASK_SENTENCE],
+  ] as const)
+    await expectWholeOnTwoLines(
+      row.getByText(sentence, { exact: true }),
+      row,
+      `"${sentence}"`,
     );
-    const place = await rectangleOf(part);
-    expect(place.width).toBeGreaterThan(0);
-    expect(place.left).toBeGreaterThanOrEqual(box.left);
-    expect(place.right).toBeLessThanOrEqual(box.right);
-  }
-  const middle = await scrollOf(row.getByText("Rebuild the whole card index"));
-  expect(middle.width).toBeGreaterThan(middle.visibleWidth);
+
+  const asking = stepRow(page, 2);
+  const count = await inkOf(asking.getByText("1 of 2 tasks"), asking);
+  expect
+    .soft(count.cutOff, "how much of the count of tasks is cut off")
+    .toBeLessThanOrEqual(0.5);
+
+  /* A sentence longer than a line takes the whole one. */
+  const head = section(page).getByText(HEAD_SENTENCE, { exact: true });
+  const line = head.locator("xpath=..");
+  await expectWholeOnTwoLines(head, line, "the head's sentence");
+  expect
+    .soft((await rectangleOf(head)).width, "the width of the head's sentence")
+    .toBeGreaterThanOrEqual((await rectangleOf(line)).width - 1);
+
+  const warned = stepRow(page, 5);
+  const triangle = await inkOf(
+    warned.locator(".grouped-line-words svg"),
+    warned,
+  );
+  expect
+    .soft(triangle.cutOff, "how much of the warning triangle is cut off")
+    .toBeLessThanOrEqual(0.5);
+
+  const unfolding = unfoldOf(page, 3);
+  const opening = stepRow(page, 2, 1);
+  const [arrow, chevron] = [
+    await inkOf(unfolding.locator("svg"), unfolding),
+    await inkOf(opening.locator(":scope > svg"), opening),
+  ];
+  for (const side of ["width", "height"] as const)
+    expect
+      .soft(Math.abs(arrow[side] - chevron[side]), `the arrows' ${side}`)
+      .toBeLessThanOrEqual(0.5);
+
+  const ends: number[] = [];
+  for (const row of [stepRow(page, 3), opening])
+    ends.push((await rectangleOf(row.locator(".grouped-age"))).right);
+  expect
+    .soft(Math.abs(ends[0] - ends[1]), `the ends of the ages: ${ends}`)
+    .toBeLessThanOrEqual(0.5);
 }
 
 test("the head and the groups say where the plan stands, and the sheet of a phase or a task says the rest", async ({
@@ -238,6 +272,10 @@ test("the head and the groups say where the plan stands, and the sheet of a phas
   replies.change((reply) => {
     const session = reply.sessions.find(({ id }) => id === sid);
     const items = session?.items as { id: string }[];
+    const initiative = session?.initiative as
+      { current?: { says?: { text: string; mark: string } } } | undefined;
+    if (initiative?.current)
+      initiative.current.says = { text: HEAD_SENTENCE, mark: "running" };
     changeSession(reply, sid, {
       items: items.map((item) =>
         item.id === "renewal-pr"
@@ -252,8 +290,10 @@ test("the head and the groups say where the plan stands, and the sheet of a phas
   await page.route(PLAN_REQUEST, async (route) => {
     const response = await route.fetch();
     const sent = await response.json();
-    /* A sentence longer than a row, which the plan's files do not give a phase with tasks. */
-    sent.phases[2].says = { text: LONG_SENTENCE, mark: "running" };
+    sent.phases[2].says = { text: PHASE_SENTENCE, mark: "running" };
+    sent.phases[1].tasks[0].says = { text: TASK_SENTENCE, mark: "done" };
+    /* The only row whose mark is the warning triangle. */
+    if (sent.phases[4]) sent.phases[4].says.mark = "warn";
     if (withLongerNumbers) {
       const [, { tasks }, , waiting] = sent.phases;
       for (const id of longerNumbers) {
@@ -339,11 +379,11 @@ test("the head and the groups say where the plan stands, and the sheet of a phas
   await expect(factOf(page, "Waits for")).toHaveText("Phase 2");
   await closeSheet(page);
 
-  await useWideFont(page);
   if (project.name === "phone") {
     await page.setViewportSize({ width: 375, height: 667 });
-    await expectCutInTheMiddle(stepRow(page, 3));
+    await expectWholeInNarrowList(page);
   }
+  await useWideFont(page);
   await expectNoSidewaysScrolling(page);
 
   await openStep(page, stepRow(page, 5));

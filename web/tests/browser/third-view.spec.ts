@@ -7,6 +7,12 @@ import {
   runProgram,
   ThrowawayRun,
 } from "../../../scripts/lib/throwaway-board.mjs";
+import type {
+  TaskChangesAnswer,
+  TaskTimeline,
+  TimelineLine,
+} from "../../src/payloads";
+import timelineSample from "../fixtures/payloads/task-timeline";
 import { BoardReplies, changeSession } from "./board-replies";
 import {
   boardRead,
@@ -357,6 +363,19 @@ function rendersSince(page: Page) {
   });
 }
 
+/* The lines of a timeline and the diffs that it counted since the last call. */
+function workRendersSince(page: Page) {
+  return page.evaluate(() => {
+    const { renders } = window as unknown as {
+      renders: { lines: string[]; diffs: string[] };
+    };
+    const counted = { lines: renders.lines, diffs: renders.diffs };
+    renders.lines = [];
+    renders.diffs = [];
+    return counted;
+  });
+}
+
 test(
   "a press and a poll render no more of the page than they change",
   { tag: "@any-size" },
@@ -510,6 +529,97 @@ test(
         root: 0,
         rows: [],
         sheet: [],
+      });
+    });
+
+    const lines: TimelineLine[] = Array.from({ length: 5 }, (_, index) => ({
+      kind: "call",
+      at: `2026-03-02T08:0${index}:00.000Z`,
+      text: `filed card ${index + 1}`,
+      marks: [],
+    }));
+    let told: TaskTimeline = {
+      ...timelineSample,
+      lines,
+      earlier: null,
+      waitsOn: null,
+    };
+    const added = Array.from({ length: 2000 }, (_, index) => `+card ${index}`);
+    const changes: TaskChangesAnswer = {
+      changes: {
+        files: [
+          {
+            path: "src/cards.txt",
+            change: "added",
+            added: added.length,
+            removed: 0,
+            diff: {
+              state: "shown",
+              text: `@@ -0,0 +1,${added.length} @@\n${added.join("\n")}\n`,
+            },
+          },
+        ],
+        moreFiles: 0,
+        sum: { files: 1, added: added.length, removed: 0, uncounted: 0 },
+        from: "workingFiles",
+      },
+    };
+    await page.route(/\/initiative\/phases\//, (route) =>
+      route.fulfill({
+        json: route.request().url().endsWith("/changes") ? changes : told,
+      }),
+    );
+    /* The next asking of the timeline of an open sheet. */
+    const askTimeline = async () => {
+      const answered = page.waitForResponse(/\/timeline$/);
+      await page.clock.runFor(10000);
+      await (await answered).finished();
+    };
+
+    await test.step("opening a task's sheet and a diff in it", async () => {
+      const work = await sessions.add({
+        initiative: {
+          name: "crate-shelving",
+          phases: [
+            {
+              title: "Shelving",
+              status: "in_progress",
+              tasks: [{ id: 1, title: "Shelve", status: "in_progress" }],
+            },
+          ],
+        },
+      });
+      await replies.read();
+      await page.goto(`/#${work.sid}/initiative`);
+      await page.locator('[data-step$="/phase/1/task/1"]').click();
+      const sheet = openedSheet(page);
+      await expect(sheet).toContainText("filed card 5");
+      await sheet.getByRole("button", { name: "Changes", exact: true }).click();
+      await sheet.getByRole("button", { name: /src\/cards\.txt/ }).click();
+      await expect(sheet).toContainText("card 1999");
+      const { lines: drawn, diffs } = await workRendersSince(page);
+      expect(new Set(drawn).size).toBe(lines.length);
+      expect(diffs).toEqual(["src/cards.txt"]);
+    });
+
+    await test.step("an answer that says the same", async () => {
+      /* The second asking tells that the first answer is taken. */
+      await askTimeline();
+      await askTimeline();
+      expect(await workRendersSince(page)).toEqual({ lines: [], diffs: [] });
+    });
+
+    await test.step("an answer with another last line", async () => {
+      told = {
+        ...told,
+        stamp: "stamp-2",
+        lines: [...lines.slice(0, -1), { ...lines[4], text: "shelved card 5" }],
+      };
+      await askTimeline();
+      await expect(openedSheet(page)).toContainText("shelved card 5");
+      expect(await workRendersSince(page)).toEqual({
+        lines: ["shelved card 5"],
+        diffs: [],
       });
     });
     answerPick();

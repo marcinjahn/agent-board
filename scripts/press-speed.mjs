@@ -37,8 +37,11 @@ const RUNS = 5;
 /* Long enough for a press's request, the reading of the board after it and their drawing. */
 const SETTLE_MS = 700;
 /* In milliseconds, higher for the presses that draw more rows. The opening of a phase's sheet, a
-   switch to another place, to the sessions list or to a session has none. */
+   switch to another place, to the sessions list or to a session, and what is timed in the sheet of a
+   task with much work have none. */
 const LIMITS = { tick: 70, open: 80, phase: 70, group: 130 };
+const TIMELINE_LINES = 500;
+const DIFF_LINES = 2000;
 
 /* ---------- the made-up sessions ---------- */
 
@@ -170,6 +173,62 @@ const TERMINAL_OUTPUT = times(
   (number) => `\x1b[32m●\x1b[0m Read(records/cabinet-${number}.csv)`,
 ).join("\r\n");
 
+/* ---------- the work of the task in progress, as answered ---------- */
+
+const MEASURED_TASK = `/phase/${COMPLETED_PHASES + 1}/task/2`;
+
+/* A timeline of `length` lines, each length with a stamp of its own. */
+function timeline(length) {
+  return {
+    stamp: `lines-${length}`,
+    reports: true,
+    setting: "full",
+    tied: true,
+    now: null,
+    lastEventAt: ago(1),
+    waitsOn: null,
+    calls: { edits: 0, commands: 0, readsAndSearches: 0, others: length },
+    launches: 0,
+    agents: { helpers: 0, sum: 0, atLeast: [], taskAgents: 1 },
+    lines: times(length, (number) => ({
+      kind: "call",
+      at: "2026-03-02T09:00:00.000Z",
+      text: `filed card ${number} of the card index`,
+      marks: [],
+    })),
+    callsNotKept: 0,
+    earlier: null,
+  };
+}
+
+const CHANGES = {
+  changes: {
+    files: [
+      {
+        path: "src/cards.txt",
+        change: "added",
+        added: DIFF_LINES,
+        removed: 0,
+        diff: {
+          state: "shown",
+          text: [
+            `@@ -0,0 +1,${DIFF_LINES} @@`,
+            ...times(DIFF_LINES, (number) => `+card ${number}`),
+            "",
+          ].join("\n"),
+        },
+      },
+    ],
+    moreFiles: 0,
+    sum: { files: 1, added: DIFF_LINES, removed: 0, uncounted: 0 },
+    from: "workingFiles",
+  },
+};
+
+function requestDelay() {
+  return new Promise((resolve) => setTimeout(resolve, REQUEST_DELAY_MS));
+}
+
 /* ---------- the presses ---------- */
 
 /* Taps `target` and returns how long it was from the browser's time stamp of the tap to after the
@@ -232,6 +291,114 @@ async function timeSheetOpenings(tab, row) {
     await tab.waitForTimeout(SETTLE_MS);
   }
   return measured;
+}
+
+/* Like `timePress`, for what may be drawn only once an answer has come: from the time stamp of the
+   first event of `type` that `act` brings about to after the paint that follows the first match of
+   `shows`. */
+async function timeUntilShown(tab, type, act, shows) {
+  await tab.waitForTimeout(SETTLE_MS);
+  await tab.evaluate(
+    ([type, shows]) => {
+      window.shownAfter = undefined;
+      addEventListener(
+        type,
+        (event) => {
+          const observer = new MutationObserver(() => {
+            if (!document.querySelector(shows)) return;
+            observer.disconnect();
+            requestAnimationFrame(() =>
+              setTimeout(() => {
+                window.shownAfter = performance.now() - event.timeStamp;
+              }),
+            );
+          });
+          observer.observe(document, {
+            subtree: true,
+            childList: true,
+            attributes: true,
+          });
+        },
+        { capture: true, once: true },
+      );
+    },
+    [type, shows],
+  );
+  await act();
+  const time = await tab.waitForFunction(() => window.shownAfter);
+  await tab.waitForTimeout(SETTLE_MS);
+  return time.jsonValue();
+}
+
+function setHidden(tab, hidden) {
+  return tab.evaluate((hidden) => {
+    Object.defineProperty(document, "hidden", {
+      configurable: true,
+      get: () => hidden,
+    });
+    document.dispatchEvent(new Event("visibilitychange"));
+  }, hidden);
+}
+
+/* Times the sheet of a task with a long timeline: its opening, the drawing of one more line, for
+   which the page asks as it comes back into sight, and the unfolding of a long diff. */
+async function timeTaskSheet(tab, address) {
+  let told = timeline(TIMELINE_LINES);
+  await tab.route(
+    new RegExp(`/initiative/phases/${COMPLETED_PHASES + 1}/tasks/2/`),
+    async (route) => {
+      await requestDelay();
+      const isChanges = route.request().url().endsWith("/changes");
+      await route.fulfill({ json: isChanges ? CHANGES : told }).catch(() => {});
+    },
+  );
+  await tab.goto(`${address}#${MEASURED}/initiative`);
+  const row = tab.locator(`#initiative-work [data-step$="${MEASURED_TASK}"]`);
+  const sheet = tab.locator("#opened-row");
+  const line = (number) =>
+    `#opened-row[open] .timeline-lines > :nth-child(${number})`;
+  const results = { "long timeline": [], "sheet's tick": [], "long diff": [] };
+
+  for (let run = 0; run < RUNS; run += 1) {
+    if (run) {
+      await sheet.getByRole("button", { name: "Close", exact: true }).tap();
+      await tab.waitForTimeout(SETTLE_MS);
+    }
+    await row.scrollIntoViewIfNeeded();
+    results["long timeline"].push(
+      await timeUntilShown(tab, "click", () => row.tap(), line(TIMELINE_LINES)),
+    );
+  }
+
+  for (let run = 1; run <= RUNS; run += 1) {
+    await setHidden(tab, true);
+    told = timeline(TIMELINE_LINES + run);
+    results["sheet's tick"].push(
+      await timeUntilShown(
+        tab,
+        "visibilitychange",
+        () => setHidden(tab, false),
+        line(TIMELINE_LINES + run),
+      ),
+    );
+  }
+
+  await sheet.getByRole("button", { name: "Changes", exact: true }).tap();
+  const file = sheet.getByRole("button", { name: /src\/cards\.txt/ });
+  for (let run = 0; run < RUNS; run += 1) {
+    await file.scrollIntoViewIfNeeded();
+    results["long diff"].push(
+      await timeUntilShown(
+        tab,
+        "click",
+        () => file.tap(),
+        `#opened-row .diff-lines > :nth-child(${DIFF_LINES})`,
+      ),
+    );
+    await file.tap();
+    await tab.waitForTimeout(SETTLE_MS);
+  }
+  return results;
 }
 
 /* Returns the times of each kind of press, by its name. */
@@ -320,7 +487,7 @@ async function measure(browser, address) {
     const errors = [];
     tab.on("pageerror", (error) => errors.push(error.message));
     await tab.route("**/*", async (route) => {
-      await new Promise((resolve) => setTimeout(resolve, REQUEST_DELAY_MS));
+      await requestDelay();
       // A request still waiting when the context closes has nothing to go on to.
       await route.continue().catch(() => {});
     });
@@ -331,7 +498,11 @@ async function measure(browser, address) {
     });
     await tab.goto(`${address}#${MEASURED}`);
     await tab.locator("#it-action-1").waitFor();
-    const results = await timePresses(tab, address);
+    const results = {
+      ...(await timePresses(tab, address)),
+      // Last, so that nothing of it is in the presses' times.
+      ...(await timeTaskSheet(tab, address)),
+    };
     if (errors.length) throw new Error(`the page failed: ${errors.join("; ")}`);
     return results;
   } finally {

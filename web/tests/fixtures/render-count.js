@@ -1,11 +1,18 @@
 /* Counts on `window.renders` the renders of the page's root, of its item rows, by their group and
-   item, of the sheet of the opened row, by the item it shows, and of the rows of the sessions list,
-   by their session. Components are told apart by their props, since the build shortens their
-   names. */
+   item, of the sheet of the opened row, by the item it shows, of the rows of the sessions list, by
+   their session, of the lines of a timeline, by their text, and of the diffs, by their file.
+   Components are told apart by their props, since the build shortens their names. */
 
 import { options } from "preact";
 
-window.renders = { root: 0, rows: [], sheet: [], sessions: [] };
+window.renders = {
+  root: 0,
+  rows: [],
+  sheet: [],
+  sessions: [],
+  lines: [],
+  diffs: [],
+};
 
 /* `__r` is what the built Preact calls before a component renders, and `__` is its name for a
    vnode's parent. */
@@ -43,5 +50,10 @@ options.__r = (vnode) => {
     window.renders.sheet.push(props.entry?.entry.item?.id ?? null);
   else if ("tab" in props && "timeLabels" in props)
     window.renders.sessions.push(props.tab.id);
+  // A line hands its row on to plain functions, which are not classes.
+  else if (props.row?.clock !== undefined && vnode.type.prototype?.render)
+    window.renders.lines.push(props.row.text);
+  else if ("path" in props && "text" in props)
+    window.renders.diffs.push(props.path);
   beforeRender?.(vnode);
 };
