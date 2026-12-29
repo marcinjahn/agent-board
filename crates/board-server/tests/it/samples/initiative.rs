@@ -4,7 +4,7 @@ use std::fs::{self, File};
 use std::path::Path;
 use std::time::{Duration, SystemTime};
 
-use super::{answered, check, replace, until};
+use super::{answered, check, replace, text_at, until};
 use crate::common::Harness;
 use serde_json::{Value, json};
 use tempfile::TempDir;
@@ -105,6 +105,15 @@ async fn view_detail() {
     replace(&mut sample, "/phases/1/readAt", "2026-03-02T10:00:00.000Z");
     let since = "/phases/6/problemSince";
     replace(&mut sample, since, "2026-03-02T10:00:00.000Z");
+    // The clock time is that of the machine's own zone.
+    let ready = "/phases/1/tasks/3/says/text";
+    let text = text_at(&mut sample, ready);
+    assert!(
+        text.starts_with("ready since ") && text.ends_with(" · its session has ended"),
+        "{text}"
+    );
+    let text = "ready since 2026-03-02 08:00 · its session has ended";
+    replace(&mut sample, ready, text);
     check("view-detail.ts", "InitiativeDetail", &sample);
 }
 

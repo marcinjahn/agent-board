@@ -361,6 +361,10 @@ impl PlannedPhase {
         self.fields.status.as_deref()
     }
 
+    pub fn started_at(&self) -> Option<Timestamp> {
+        recorded_time(self.fields.started_at.as_deref())
+    }
+
     /// When a completed phase ended, by the best that is known: the recorded time, else the last
     /// change of its `TASKS.json`, which may be later than the end.
     pub fn ended(&self) -> Option<&str> {

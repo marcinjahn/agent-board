@@ -692,6 +692,7 @@ async fn a_manifest_without_the_newer_fields_gives_what_it_gave_and_what_is_told
     };
     let done = json!({"text": "done", "mark": "done"});
     let next = json!({"text": "next: Task 2 Open", "mark": "open", "short": "next: Task 2"});
+    let ready = json!({"text": "ready · its session has ended", "mark": "open"});
     assert_eq!(
         plan,
         json!({
@@ -712,7 +713,7 @@ async fn a_manifest_without_the_newer_fields_gives_what_it_gave_and_what_is_told
                     "changed": changed, "leftOut": null, "problem": null, "says": next,
                     "tasks": [
                         task("1", "Done", "completed", done.clone()),
-                        task("2", "Open", "pending", json!({"text": "not started", "mark": "open"})),
+                        task("2", "Open", "pending", ready),
                     ],
                 },
             ],

@@ -123,7 +123,7 @@ export default {
           "outcome": null,
           "says": {
             "mark": "open",
-            "text": "not started"
+            "text": "ready since 2026-03-02 08:00 · its session has ended"
           },
           "startedAt": null,
           "status": "pending",

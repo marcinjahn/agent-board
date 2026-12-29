@@ -208,6 +208,7 @@ fn short(phases: &Value, session: &SessionFacts) -> String {
 }
 
 mod short;
+mod waiting_task;
 
 mod any_phase {
     use super::*;
@@ -1271,7 +1272,7 @@ mod unrecorded_step {
                 &phases,
                 &session,
                 &[
-                    says("not started", "open"),
+                    says("ready", "open"),
                     says("done by you, not recorded", "waiting"),
                 ],
             );
@@ -1435,7 +1436,7 @@ mod unrecorded_step {
     fn a_task_that_is_finished_or_no_step_of_the_user_has_none() {
         let session = handed_back(&[("13", Did, false)]);
         let done = Some(says("done", "done"));
-        let not_started = Some(says("not started", "open"));
+        let ready = Some(says("ready", "open"));
         for (kind, status, phase_text, phase_mark, row) in [
             (
                 "user",
@@ -1451,15 +1452,9 @@ mod unrecorded_step {
                 "pending",
                 "next: Task 13",
                 "open",
-                not_started.clone(),
+                ready.clone(),
             ),
-            (
-                "verification",
-                "pending",
-                "next: Task 13",
-                "open",
-                not_started,
-            ),
+            ("verification", "pending", "next: Task 13", "open", ready),
         ] {
             let phases = in_progress(&json!([{"id": 13, "type": kind, "status": status}]));
             assert_phase(&phases, &session, phase_text, phase_mark);
@@ -1550,7 +1545,7 @@ mod task {
                 says("waits for you", "waiting"),
                 says("waiting for Tasks 3 and 4", "waiting"),
                 says("in progress", "running"),
-                says("not started", "open"),
+                says("ready", "open"),
                 says("waiting for Task none such", "waiting"),
                 says("on hold", "other"),
                 says("no status", "other"),
@@ -1617,7 +1612,7 @@ mod agents_at_work {
     const WORKSPACES: &str = "/w/.jj-workspaces/repo";
 
     /// The event of `agent` at `time` of the day the plan is told on, at 12:00.
-    fn event(kind: &str, agent: &str, time: &str, mut more: Value) -> Value {
+    pub(super) fn event(kind: &str, agent: &str, time: &str, mut more: Value) -> Value {
         more["name"] = "work".into();
         more["event"] = kind.into();
         more["at"] = format!("2026-03-02T{time}.000Z").into();
@@ -1625,7 +1620,13 @@ mod agents_at_work {
         more
     }
 
-    fn begin(agent: &str, time: &str, call: &str, tool: &str, description: Option<&str>) -> Value {
+    pub(super) fn begin(
+        agent: &str,
+        time: &str,
+        call: &str,
+        tool: &str,
+        description: Option<&str>,
+    ) -> Value {
         let mut more = json!({"tool": tool, "callId": call});
         if let Some(description) = description {
             more["description"] = description.into();
@@ -1633,13 +1634,13 @@ mod agents_at_work {
         event("PreToolUse", agent, time, more)
     }
 
-    fn end(agent: &str, time: &str, call: &str, tool: &str) -> Value {
+    pub(super) fn end(agent: &str, time: &str, call: &str, tool: &str) -> Value {
         let more = json!({"tool": tool, "callId": call, "durationMs": 40});
         event("PostToolUse", agent, time, more)
     }
 
     /// `agent` entering the workspace of the task with this id.
-    fn enters(agent: &str, task: u32, time: &str) -> [Value; 2] {
+    pub(super) fn enters(agent: &str, task: u32, time: &str) -> [Value; 2] {
         let directory = format!("{WORKSPACES}/made-up-phase-9-task-{task}");
         entering(agent, &directory, time)
     }
@@ -1654,7 +1655,7 @@ mod agents_at_work {
     }
 
     /// A working session whose agents sent `events`.
-    fn after(phases: &Value, events: &[Value]) -> SessionFacts {
+    pub(super) fn after(phases: &Value, events: &[Value]) -> SessionFacts {
         let mut activity = TaskActivity::default();
         for event in events {
             let event: SessionEvent = serde_json::from_value(event.clone()).unwrap();
@@ -2040,7 +2041,7 @@ mod agents_at_work {
 
     /// The events of `agent`, which worked on `task` until `time`, from a session that reports
     /// every call.
-    fn worked(agent: &str, task: u32, time: &str) -> Vec<Value> {
+    pub(super) fn worked(agent: &str, task: u32, time: &str) -> Vec<Value> {
         let mut events = vec![event("SubagentStart", agent, "10:00:00", json!({}))];
         events.extend(enters(agent, task, time));
         events
@@ -2587,7 +2588,7 @@ mod dropped_task {
     fn of_a_repeated_id_the_worst_entry_still_counts() {
         for (status, text, mark) in [
             ("pending", "waiting for Task 1", "waiting"),
-            ("completed", "not started", "open"),
+            ("completed", "ready", "open"),
         ] {
             let phases = in_progress(&json!([
                 {"id": 1, "status": "dropped"},

@@ -334,10 +334,25 @@ pub(super) struct AtWork {
 
 /// What a task says, and what belongs to that where it tells of the task's agents.
 struct Row {
+    /// What the task says by itself, which its phase and its timeline go by.
     says: TaskSays,
+    /// What the plan shows in place of that: what the task waits for, told by an open item or by
+    /// the plan's own line.
+    shown_instead: Option<Says>,
     at_work: Option<AtWork>,
     /// Since when nothing has been heard of the task's agents, if that is long.
     silent_since: Option<Timestamp>,
+}
+
+impl From<Says> for Row {
+    fn from(says: Says) -> Self {
+        Self {
+            says: says.into(),
+            shown_instead: None,
+            at_work: None,
+            silent_since: None,
+        }
+    }
 }
 
 impl Row {
@@ -422,6 +437,7 @@ fn of_agents(summary: &TaskSummary, now: Timestamp) -> Row {
     };
     Row {
         says,
+        shown_instead: None,
         at_work: Some(at_work),
         silent_since,
     }
@@ -560,7 +576,11 @@ struct ToldPhase<'a> {
 struct ToldTask<'a> {
     #[serde(flatten)]
     task: &'a Task,
+    /// What its row shows.
     says: TaskSays,
+    /// What it says by itself.
+    #[serde(skip)]
+    own: Says,
     #[serde(skip)]
     at_work: Option<AtWork>,
 }
@@ -658,19 +678,19 @@ impl ToldPlan<'_> {
         self.phases.iter().any(|phase| phase.fields.id == id)
     }
 
-    /// The task with its sentence and what belongs to that, `None` for one that is not in the
-    /// plan.
+    /// The task with what it says by itself and what belongs to that, `None` for one that is not
+    /// in the plan.
     pub(super) fn task(&self, id: &TaskId) -> Option<(&Task, &Says, Option<&AtWork>)> {
         self.phases
             .iter()
             .filter(|phase| phase.fields.id == id.phase)
             .flat_map(|phase| phase.tasks.iter().flatten())
             .find(|told| told.task.id == id.task)
-            .map(|told| (told.task, &told.says.says, told.at_work.as_ref()))
+            .map(|told| (told.task, &told.own, told.at_work.as_ref()))
     }
 }
 
-/// A stamp of the plan with the stamp `plan`, everything its phases and tasks say, what its
+/// A stamp of the plan with the stamp `plan`, everything its phases and tasks show, what its
 /// phases wait for, which an answer of GitHub alone can change, and since when they are being
 /// split.
 fn stamp(plan: &str, phases: &[ToldPhase<'_>]) -> String {
@@ -846,7 +866,8 @@ impl<'a> Facts<'a, '_> {
         let tasks = phase.tasks.as_ref().map(|tasks| {
             let told = |(task, row): (&'a Task, Row)| ToldTask {
                 task,
-                says: row.says,
+                own: row.says.says.clone(),
+                says: row.shown_instead.map_or(row.says, TaskSays::from),
                 at_work: row.at_work,
             };
             tasks.iter().zip(rows).map(told).collect()
@@ -916,36 +937,171 @@ impl Case<'_, '_> {
     }
 
     fn task_row(&self, task: &Task) -> Row {
-        let says = |says: Says| Row {
-            says: says.into(),
-            at_work: None,
-            silent_since: None,
-        };
+        let before_all = self
+            .done_or_up_to_the_user(task)
+            .or_else(|| self.delivery_waits_for_ci(task));
+        if let Some(says) = before_all {
+            return says.into();
+        }
+        let row = self.own_row(task);
+        if row.waits_for_permission() {
+            return row;
+        }
+        Row {
+            shown_instead: self
+                .task_waits_for_item(task)
+                .or_else(|| self.task_waits_as_written(task)),
+            ..row
+        }
+    }
+
+    fn done_or_up_to_the_user(&self, task: &Task) -> Option<Says> {
         if let Some(step) = self.unrecorded_step(task) {
             let mark = self.mark_of_unrecorded(step.is_closed);
-            return says(mark.says(match step.act {
+            return Some(mark.says(match step.act {
                 UserAct::Did => "done by you, not recorded",
                 UserAct::Answered => "answered by you, not recorded",
             }));
         }
-        says(match task.status() {
-            Some(COMPLETED) => Mark::Done.says("done"),
-            _ if awaits_decision(task) => decision_awaited(),
-            _ if self.phase.status() == Some(IN_PROGRESS) && self.is_ready_for_user(task) => {
-                Mark::Waiting.says("waits for you")
-            }
-            Some(IN_PROGRESS) if is_of_type(task, DELIVERY) => self
-                .checks_not_green()
-                .map_or_else(|| self.in_progress_or_stopped(), |checks| checks.says),
-            Some(IN_PROGRESS) => {
-                if let Some(summary) = self.agents_at_work(task) {
-                    return of_agents(summary, self.facts.now);
-                }
-                self.in_progress_or_stopped()
-            }
-            Some(PENDING) => self.task_waits_or_not_started(task),
-            status => as_written(status),
+        if task.status() == Some(COMPLETED) {
+            Some(Mark::Done.says("done"))
+        } else if awaits_decision(task) {
+            Some(decision_awaited())
+        } else if self.is_in_progress() && self.is_ready_for_user(task) {
+            Some(Mark::Waiting.says("waits for you"))
+        } else {
+            None
+        }
+    }
+
+    fn delivery_waits_for_ci(&self, task: &Task) -> Option<Says> {
+        let delivers = task.status() == Some(IN_PROGRESS) && is_of_type(task, DELIVERY);
+        delivers
+            .then(|| self.checks_not_green())
+            .flatten()
+            .map(|checks| checks.says)
+    }
+
+    /// What the task says by itself: what its agents do, whom it waits for by the plan, or since
+    /// when it is ready.
+    fn own_row(&self, task: &Task) -> Row {
+        match task.status() {
+            Some(IN_PROGRESS) => self
+                .agents_at_work(task)
+                .filter(|_| !is_of_type(task, DELIVERY))
+                .map_or_else(
+                    || self.in_progress_or_stopped().into(),
+                    |summary| of_agents(summary, self.facts.now),
+                ),
+            Some(PENDING) => self
+                .waits_for_tasks(task)
+                .or_else(|| self.ready(task))
+                .unwrap_or_else(|| Mark::Open.says("not started"))
+                .into(),
+            status => as_written(status).into(),
+        }
+    }
+
+    /// That an open item asks the user for something the task needs.
+    fn task_waits_for_item(&self, task: &Task) -> Option<Says> {
+        let can_go_on = task.status() == Some(IN_PROGRESS) || self.is_ready(task);
+        if !self.is_in_progress() || !can_go_on {
+            return None;
+        }
+        self.open_items_on(task)
+            .next()
+            .map(|item| waits_for_you(&item.title))
+    }
+
+    /// What the plan itself says the phase waits for, on the tasks that this holds up: those in
+    /// progress, or without one the task that would be next.
+    fn task_waits_as_written(&self, task: &Task) -> Option<Says> {
+        let line = self.standing_line()?;
+        let is_held_up = if self.in_progress().next().is_some() {
+            task.status() == Some(IN_PROGRESS)
+        } else {
+            let next = self.tasks.iter().find(|task| self.is_ready(task));
+            next.is_some_and(|next| std::ptr::eq(next, task))
+        };
+        is_held_up.then(|| {
+            let text = line.text.trim();
+            let text = text.strip_suffix('.').unwrap_or(text);
+            let since = self.clock_time(line.since);
+            Mark::Waiting.says(format!("{text} · since {since}"))
         })
+    }
+
+    /// The plan's own line on what the phase waits for, while the phase is in progress and the
+    /// line holds.
+    fn standing_line(&self) -> Option<&NowLine> {
+        let line = self.phase.now.as_ref()?;
+        (self.is_in_progress() && self.still_holds(line)).then_some(line)
+    }
+
+    /// What a task that could start says, `None` for one that could not.
+    fn ready(&self, task: &Task) -> Option<Says> {
+        if !self.is_in_progress() || !self.is_ready(task) {
+            return None;
+        }
+        let since = self.ready_since(task);
+        let ready = since.map_or_else(
+            || "ready".to_owned(),
+            |since| format!("ready since {}", self.clock_time(since)),
+        );
+        let text = if let Some(stop) = self.facts.session.stop() {
+            format!("{ready} · {}", stop.words())
+        } else if since.is_some_and(|since| self.is_left_without_a_reason(since)) {
+            format!("{ready}, not started; the plan does not say why")
+        } else {
+            ready
+        };
+        Some(Mark::Open.says(text))
+    }
+
+    /// Since when nothing in the plan keeps the task, which is ready, from starting: the end of
+    /// its last blocker, or the start of the phase for one that waited for none. `None` when any
+    /// of these times is not known or is ahead.
+    fn ready_since(&self, task: &Task) -> Option<Timestamp> {
+        let is_past = |at: &Timestamp| *at <= self.facts.now;
+        let ends: Option<Vec<_>> = self
+            .tasks
+            .iter()
+            .filter(|other| other.status() == Some(COMPLETED))
+            .filter(|other| task.blocked_by.contains(&other.id))
+            .map(|blocker| blocker.completed_at().filter(is_past))
+            .collect();
+        ends?
+            .into_iter()
+            .max()
+            .or_else(|| self.phase.started_at().filter(is_past))
+    }
+
+    /// Whether a task that is ready since `ready_since` has long been left alone by a session at
+    /// work, and nothing the board knows of tells why.
+    fn is_left_without_a_reason(&self, ready_since: Timestamp) -> bool {
+        let session = self.facts.session;
+        let is_working =
+            session.live && matches!(session.condition, Some(Condition::Working(_)));
+        let last_change = self.recorded_times().fold(ready_since, Timestamp::max);
+        let waits_for_user = |task: &Task| {
+            awaits_decision(task)
+                || self.unrecorded_step(task).is_some()
+                || self.is_ready_for_user(task)
+        };
+        is_working
+            && self.facts.now.duration_since(last_change) >= NOTHING_WORKS_AFTER
+            && self.in_progress().next().is_none()
+            && !self.tasks.iter().any(waits_for_user)
+            && self.standing_line().is_none()
+            && self.open_item().is_none()
+    }
+
+    fn is_in_progress(&self) -> bool {
+        self.phase.status() == Some(IN_PROGRESS)
+    }
+
+    fn clock_time(&self, at: Timestamp) -> String {
+        clock_time(at, self.facts.now, &self.facts.session.zone)
     }
 
     /// What a task in progress says while nothing is known of its agents: nobody works on it when
@@ -1274,6 +1430,14 @@ impl Case<'_, '_> {
         items.find(|item| item.phase == self.phase.fields.id)
     }
 
+    /// The items that wait for the user and name `task`.
+    fn open_items_on(&self, task: &Task) -> impl Iterator<Item = &OpenItem> {
+        let items = self.facts.session.open_items.iter();
+        items.filter(|item| {
+            item.phase == self.phase.fields.id && item.task.as_ref() == Some(&task.id)
+        })
+    }
+
     fn next_task(&self) -> Option<PhaseSays> {
         let task = self
             .tasks_left()
@@ -1311,12 +1475,10 @@ impl Case<'_, '_> {
             .with_short(short)
     }
 
-    fn task_waits_or_not_started(&self, task: &Task) -> Says {
+    fn waits_for_tasks(&self, task: &Task) -> Option<Says> {
         let blockers = self.standings.unfinished(&task.blocked_by);
-        if blockers.is_empty() {
-            return Mark::Open.says("not started");
-        }
-        Mark::Waiting.says(format!("waiting for {}", named("Task", &blockers)))
+        (!blockers.is_empty())
+            .then(|| Mark::Waiting.says(format!("waiting for {}", named("Task", &blockers))))
     }
 
     /// What the checks of the phase's commit say, without one those of its pull request. `None`
@@ -1359,7 +1521,7 @@ impl Case<'_, '_> {
     /// The step of the user's that `task` stands for, if the user has done it and the plan does
     /// not say so. An item that asks for it anew means that it is still to be done.
     fn unrecorded_step(&self, task: &Task) -> Option<UnrecordedStep> {
-        if self.phase.status() != Some(IN_PROGRESS)
+        if !self.is_in_progress()
             || !is_of_type(task, USER)
             || Standing::of(task.status()) != Standing::Unfinished
         {
@@ -1367,11 +1529,7 @@ impl Case<'_, '_> {
         }
         let phase = &self.phase.fields.id;
         let session = self.facts.session;
-        let is_asked_for = session
-            .open_items
-            .iter()
-            .any(|item| item.phase == *phase && item.task.as_ref() == Some(&task.id));
-        if is_asked_for {
+        if self.open_items_on(task).next().is_some() {
             return None;
         }
         let mut items = session
