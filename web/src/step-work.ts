@@ -6,6 +6,7 @@ import { withEarlier } from "./rules/task-timeline.ts";
 import type { TimelinePage } from "./rules/task-timeline.ts";
 import { getForReply, sessionPath } from "./server.ts";
 import type { Reply } from "./server.ts";
+import { closeChanges, followTimeline, openChanges } from "./step-changes.ts";
 import * as StepWorkStore from "./stores/step-work.ts";
 import type { StepWork } from "./stores/step-work.ts";
 
@@ -59,7 +60,9 @@ export function followOpenedStep(lists: ListsSnapshot | null): void {
       timeline: { state: "awaited" },
       earlierPages: [],
       earlierWish: "none",
+      changes: StepWorkStore.NO_CHANGES,
     };
+    openChanges(path);
   } else if (followed.inProgress !== step.inProgress) {
     followed.inProgress = step.inProgress;
     followed.isDue = true;
@@ -72,6 +75,7 @@ function leave(): void {
   clearTimeout(followed.round);
   followed.request?.abort();
   followed = null;
+  closeChanges();
   StepWorkStore.work.value = null;
 }
 
@@ -211,4 +215,5 @@ function take(
       return;
   } else if (held.state === timeline.state) return;
   StepWorkStore.work.value = { ...work, timeline, earlierPages };
+  followTimeline();
 }

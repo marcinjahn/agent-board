@@ -69,7 +69,12 @@ export class OpenedRow extends RowDrawnOnChange<OpenedRowProps> {
         {/* The key has the field of another item begin with its own draft. */}
         {item && <ItemContent key={item.opened.key} {...item} />}
         {step && (
-          <StepContent key={entry?.key} step={step} timeLabels={timeLabels} />
+          <StepContent
+            key={entry?.key}
+            step={step}
+            timeLabels={timeLabels}
+            scroller={body}
+          />
         )}
       </Sheet>
     );

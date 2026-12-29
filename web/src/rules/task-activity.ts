@@ -105,7 +105,8 @@ function callsText(calls: CallCounts): string {
   ]);
 }
 
-function filesText(files: number | null, inProgress: boolean): string {
+/* Empty where the number is not known. */
+export function filesText(files: number | null, inProgress: boolean): string {
   if (!files) return "";
   return "edited " + counted(files, "file") + (inProgress ? " so far" : "");
 }
@@ -121,7 +122,7 @@ function agentsText(agents: TaskTimeline["agents"]): string {
   return (agents.atLeast.length ? "at least " : "") + sum + told;
 }
 
-function counted(count: number, one: string): string {
+export function counted(count: number, one: string): string {
   if (!count) return "";
   return count + " " + one + (count === 1 ? "" : "s");
 }

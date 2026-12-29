@@ -2325,7 +2325,7 @@
     height: 1lh;
   }
 
-  .timeline-unfold {
+  .step-unfold {
     display: flex;
     align-items: baseline;
     gap: var(--space-1);
@@ -2337,7 +2337,7 @@
     cursor: pointer;
   }
 
-  .timeline-unfold > .icon {
+  .step-unfold > .icon {
     flex: none;
     align-self: flex-start;
     width: 12px;
@@ -2345,11 +2345,11 @@
     color: var(--ink-3);
   }
 
-  .timeline-unfold[aria-expanded="true"] > .icon {
+  .step-unfold[aria-expanded="true"] > .icon {
     transform: rotate(90deg);
   }
 
-  .timeline-unfold > span {
+  .step-unfold > span {
     min-width: 0;
   }
 
@@ -2370,6 +2370,136 @@
 
   .timeline-cut {
     flex: 1 1 100%;
+  }
+
+  .changes-head,
+  .changes-status {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 0 var(--space-2);
+  }
+
+  .changes-status {
+    color: var(--ink-2);
+  }
+
+  .changed-files {
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+
+  .changed-row {
+    box-sizing: border-box;
+    width: 100%;
+    gap: var(--space-2);
+    padding-block: 3px;
+  }
+
+  /* As far in as a row that unfolds has its text. */
+  .changed-row.fixed {
+    display: flex;
+    align-items: baseline;
+    padding-left: calc(12px + var(--space-2));
+  }
+
+  .changed-kind {
+    flex: none;
+    color: var(--ink-2);
+  }
+
+  .changed-path {
+    position: relative;
+    display: flex;
+    flex: 1 1 auto;
+    min-width: 0;
+    white-space: nowrap;
+  }
+
+  /* From right to left, so that what is too long is cut at its start. It gives way before the name
+     does. */
+  .changed-directory {
+    flex: 0 9999 auto;
+    min-width: 0;
+    overflow: hidden;
+    color: var(--ink-2);
+    direction: rtl;
+    text-overflow: ellipsis;
+  }
+
+  .changed-name {
+    flex: 0 1 auto;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .changed-counts {
+    flex: none;
+    white-space: nowrap;
+  }
+
+  .changed-added {
+    color: var(--mark-good);
+  }
+
+  .changed-removed {
+    color: var(--mark-bad);
+  }
+
+  .changed-note {
+    margin: 0;
+    padding: 0 0 3px calc(12px + var(--space-2));
+    color: var(--ink-3);
+    overflow-wrap: anywhere;
+  }
+
+  .diff {
+    margin-block: var(--space-1) var(--space-2);
+    overflow-x: auto;
+    overscroll-behavior-x: contain;
+    border: 1px solid var(--line-strong);
+    border-radius: var(--r-s);
+    font-family: var(--font-mono);
+    font-size: var(--text-small);
+    line-height: 1.5;
+    white-space: pre;
+    tab-size: 4;
+  }
+
+  /* As wide as the longest line, so that every line is filled to its end. */
+  .diff-lines {
+    width: max-content;
+    min-width: 100%;
+  }
+
+  .diff-line {
+    background: var(--bg-raised);
+    color: var(--ink);
+  }
+
+  .diff-line.added {
+    background: var(--tint-ok);
+  }
+
+  .diff-line.removed {
+    background: var(--tint-bad);
+  }
+
+  .diff-line:is(.hunk, .note) {
+    color: var(--ink-3);
+  }
+
+  /* The numbers and the sign, which stay in sight when the line is scrolled sideways. */
+  .diff-line::before {
+    content: attr(data-gutter);
+    position: sticky;
+    left: 0;
+    display: inline-block;
+    padding-inline: var(--space-1) var(--space-2);
+    background: inherit;
+    color: var(--ink-3);
   }
 
   .start-browser > :is(.note, .hint) {
@@ -3202,8 +3332,8 @@
       min-height: 44px;
       padding-block: 10px;
     }
-    /* Not by its height, so that its first line stays level with the time. */
-    .timeline-unfold {
+    /* Not by its height, so that its first line stays level with what is beside it. */
+    .step-unfold {
       min-width: 44px;
       padding-block: calc((44px - 1lh) / 2);
     }
@@ -3214,6 +3344,7 @@
     .grouped-title a,
     .ref a,
     .runs a,
+    .changes-origin > a,
     .body > a {
       display: inline-flex;
       align-items: center;

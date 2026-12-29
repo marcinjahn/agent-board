@@ -1,0 +1,261 @@
+import assert from "node:assert";
+import { test } from "vitest";
+
+import type {
+  ChangedFile,
+  FileDiff,
+  TaskTimeline,
+  TimelineLine,
+} from "../../src/payloads.ts";
+import {
+  changedHead,
+  editedHead,
+  hasChangedSince,
+  isChangedFileAnswer,
+  isOnRequest,
+  isPassing,
+  isTaskChangesAnswer,
+  kindWord,
+  lineCounts,
+  moreFilesText,
+  pathParts,
+  shownDiff,
+  unavailableText,
+  whyNoDiff,
+} from "../../src/rules/task-changes.ts";
+import sample from "../fixtures/payloads/task-changes.ts";
+import timeline from "../fixtures/payloads/task-timeline.ts";
+
+const file = (
+  diff: FileDiff,
+  more: Partial<ChangedFile> = {},
+): ChangedFile => ({
+  path: "src/numbat.ts",
+  change: "modified",
+  diff,
+  ...more,
+});
+
+test("the head says what the agents edited, where that is known", () => {
+  assert.strictEqual(editedHead(timeline, true), "edited 2 files so far");
+  assert.strictEqual(editedHead(timeline, false), "edited 2 files");
+  const notWhole: TaskTimeline = { ...timeline, callsNotKept: 3 };
+  assert.strictEqual(editedHead(notWhole, true), "");
+});
+
+test("the head says git's count, and how many files are not in it", () => {
+  const sum = { files: 7, added: 212, removed: 48, uncounted: 0 };
+  assert.deepStrictEqual(changedHead(sum), {
+    files: "7 changed",
+    added: "+212",
+    removed: "−48",
+    notCounted: "",
+  });
+  assert.strictEqual(
+    changedHead({ ...sum, uncounted: 2 }).notCounted,
+    ", 2 not counted",
+  );
+});
+
+test("every reason for no changes has its text", () => {
+  const texts: [string, string | undefined, string][] = [
+    ["notStarted", undefined, "Git could not be started on the host."],
+    ["timedOut", undefined, "Reading the changes took too long."],
+    ["failed", undefined, "The host could not read the changes."],
+    ["cannotBeRead", undefined, "Its changes cannot be read."],
+    ["cannotBeRead", "newer", "Its changes cannot be read."],
+    [
+      "cannotBeRead",
+      "gitTooOld",
+      "The host's git is too old to read the changes.",
+    ],
+    [
+      "cannotBeRead",
+      "privateDirectoryOpen",
+      "The board's private directory is open to others, so nothing is read.",
+    ],
+    ["notRecorded", "nothingKnown", "Where its changes are is not known."],
+    ["notRecorded", "commitNotFound", "Its commit was not found in its phase."],
+    [
+      "notRecorded",
+      "commitAmbiguous",
+      "Which commit is its own is not certain.",
+    ],
+    ["notRecorded", "baseNotRecorded", "Its base is not recorded."],
+    ["notRecorded", "baseDoesNotFit", "Its base does not fit its commits."],
+    ["notRecorded", undefined, "Its commit is not recorded."],
+    ["notRecorded", "newer", "Its commit is not recorded."],
+    [
+      "hasConflict",
+      undefined,
+      "A commit has a conflict; the files are not listed.",
+    ],
+    ["switchedOff", undefined, "Switched off in the board's configuration."],
+    ["busy", undefined, "The host is busy reading this repository."],
+    ["newer", undefined, "The host could not read the changes."],
+  ];
+  for (const [kind, reason, text] of texts)
+    assert.strictEqual(unavailableText({ kind, reason }), text);
+});
+
+test("only what may pass is worth another reading", () => {
+  for (const kind of ["notStarted", "timedOut", "failed", "busy"])
+    assert.ok(isPassing({ kind }), kind);
+  for (const kind of [
+    "cannotBeRead",
+    "notRecorded",
+    "hasConflict",
+    "switchedOff",
+    "newer",
+  ])
+    assert.ok(!isPassing({ kind }), kind);
+});
+
+test("a diff is there to unfold where it is shown or on request", () => {
+  const shown = file({ state: "shown", text: "@@ -1 +1 @@" });
+  assert.strictEqual(whyNoDiff(shown), null);
+  assert.ok(!isOnRequest(shown));
+  assert.deepStrictEqual(shownDiff(shown), { text: "@@ -1 +1 @@" });
+  for (const state of ["folded", "onRequest"]) {
+    assert.strictEqual(whyNoDiff(file({ state })), null);
+    assert.ok(isOnRequest(file({ state })));
+  }
+});
+
+test("every other file says why it has no diff", () => {
+  const whys: [FileDiff, string][] = [
+    [{ state: "tooLarge" }, "too large to show"],
+    [
+      { state: "binary", before: 12_000, after: 14_400 },
+      "binary, 12 kB → 14 kB",
+    ],
+    [{ state: "binary", after: 9 }, "binary, 9 bytes"],
+    [{ state: "binary", before: 1 }, "binary, 1 byte"],
+    [{ state: "binary", after: 2_340_000 }, "binary, 2.3 MB"],
+    [{ state: "binary" }, "binary"],
+    [{ state: "notShown", reason: "denied" }, "not shown"],
+    [
+      { state: "notShown", reason: "filtered" },
+      "not shown: a filter transforms this file",
+    ],
+    [{ state: "notShown", reason: "submodule" }, "not shown: a submodule"],
+    [{ state: "notShown", reason: "conflict" }, "not shown: it has a conflict"],
+    [{ state: "notShown", reason: "directory" }, "not shown: a directory"],
+    [
+      { state: "notShown", reason: "notRead" },
+      "not shown: a new file, not read yet",
+    ],
+    [{ state: "notShown", reason: "newer" }, "not shown"],
+    [{ state: "notShown" }, "not shown"],
+    [{ state: "newer" }, "not shown"],
+    [{ state: "shown" }, "not shown"],
+  ];
+  for (const [diff, why] of whys)
+    assert.strictEqual(whyNoDiff(file(diff)), why, JSON.stringify(diff));
+});
+
+test("a text that comes with another state than shown is not handed out", () => {
+  for (const state of [
+    "folded",
+    "onRequest",
+    "tooLarge",
+    "binary",
+    "notShown",
+    "newer",
+  ])
+    assert.ok(!("text" in shownDiff(file({ state, text: "numbat" }))), state);
+});
+
+test("a file's row says its kind, its counts and its path in two parts", () => {
+  const diff = { state: "shown" };
+  const kinds = [
+    ["added", "added"],
+    ["deleted", "deleted"],
+    ["renamed", "renamed"],
+    ["typeChanged", "type changed"],
+    ["modified", ""],
+    ["newer", ""],
+  ];
+  for (const [change, word] of kinds)
+    assert.strictEqual(kindWord(file(diff, { change })), word);
+  assert.deepStrictEqual(lineCounts(file(diff, { added: 3, removed: 0 })), {
+    added: "+3",
+    removed: "−0",
+  });
+  assert.strictEqual(lineCounts(file(diff)), null);
+  assert.deepStrictEqual(pathParts("web/src/numbat.ts"), {
+    directory: "web/src/",
+    name: "numbat.ts",
+  });
+  assert.deepStrictEqual(pathParts("numbat.ts"), {
+    directory: "",
+    name: "numbat.ts",
+  });
+});
+
+test("the end of the list says how many files it leaves out", () => {
+  assert.strictEqual(moreFilesText(40), "and 40 more files");
+  assert.strictEqual(moreFilesText(1), "and 1 more file");
+  assert.strictEqual(moreFilesText(0), "");
+});
+
+const line = (
+  kind: string,
+  minute: number,
+  marks: string[] = [],
+): TimelineLine => ({
+  kind,
+  at: new Date(Date.UTC(2026, 2, 2, 9, minute)).toISOString(),
+  text: "a line",
+  marks,
+});
+
+test("the files may have changed since with a new edit or a command that ended", () => {
+  const known = [line("edit", 1), line("command", 2, ["running"])];
+  const since = (...more: TimelineLine[]) =>
+    hasChangedSince(known, [...known, ...more]);
+  assert.ok(!since());
+  assert.ok(since(line("edit", 3)));
+  assert.ok(since(line("command", 3)));
+  assert.ok(since(line("command", 3, ["failed"])));
+  assert.ok(!since(line("command", 3, ["running"])));
+  assert.ok(!since(line("command", 3, ["denied"])));
+  assert.ok(!since(line("edit", 3, ["failed"])));
+  assert.ok(!since(line("edit", 3, ["outsideWorkspace"])));
+  assert.ok(!since(line("reads", 3), line("launch", 4)));
+  assert.ok(
+    hasChangedSince(known, [line("edit", 1), line("command", 2)]),
+    "the command that was running has ended",
+  );
+  assert.ok(
+    hasChangedSince(known, [{ ...line("edit", 1), count: 2 }]),
+    "a line stands for one more edit",
+  );
+  assert.ok(
+    !hasChangedSince(known, [line("edit", 0), ...known]),
+    "a line from before those that were known",
+  );
+  assert.ok(hasChangedSince([], [line("edit", 1)]));
+});
+
+test("only what has the parts of an answer is one", () => {
+  const { changes } = sample;
+  assert.ok(isTaskChangesAnswer(sample));
+  assert.ok(isTaskChangesAnswer({ unavailable: { kind: "busy" } }));
+  for (const reply of [
+    null,
+    "text",
+    {},
+    { unavailable: {} },
+    { changes: {} },
+    { changes: { ...changes, from: undefined } },
+    { changes: { ...changes, files: [{ path: "a" }] } },
+    { changes: { ...changes, sum: { files: 1 } } },
+  ])
+    assert.ok(!isTaskChangesAnswer(reply), JSON.stringify(reply));
+
+  assert.ok(isChangedFileAnswer({ file: changes.files[0] }));
+  assert.ok(isChangedFileAnswer({ unavailable: { kind: "busy" } }));
+  for (const reply of [null, {}, { file: { path: "a" } }, { unavailable: 1 }])
+    assert.ok(!isChangedFileAnswer(reply), JSON.stringify(reply));
+});

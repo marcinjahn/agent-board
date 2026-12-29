@@ -409,6 +409,10 @@ function isInProgress(step: Step): boolean {
   return step.status === "in_progress";
 }
 
+function hasBegun(step: Step): boolean {
+  return isInProgress(step) || isCompleted(step) || step.status === "blocked";
+}
+
 /* A completed phase that warns is not put away with the finished ones. */
 function isFinished(phase: Phase): boolean {
   return isCompleted(phase) && !(phase.says && phase.says.mark === "warn");
@@ -714,6 +718,7 @@ export {
   planOf,
   isCompleted,
   isInProgress,
+  hasBegun,
   isFinished,
   markKind,
   lineOf,

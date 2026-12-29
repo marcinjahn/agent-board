@@ -116,7 +116,16 @@ const GROUNDS = [
   {
     token: "bg-selected",
     rule: ".picked",
-    text: ["ink", "ink-2", "ink-3", "accent", "danger", "past-ink", "mark-bad"],
+    text: [
+      "ink",
+      "ink-2",
+      "ink-3",
+      "accent",
+      "danger",
+      "past-ink",
+      "mark-good",
+      "mark-bad",
+    ],
     marks: ROW_MARKS,
   },
   {
@@ -128,7 +137,15 @@ const GROUNDS = [
   {
     token: "bg-raised",
     rule: ".sheet",
-    text: ["ink", "ink-2", "ink-3", "accent", "mark-warn", "mark-bad"],
+    text: [
+      "ink",
+      "ink-2",
+      "ink-3",
+      "accent",
+      "mark-good",
+      "mark-warn",
+      "mark-bad",
+    ],
     marks: ["edge", ...STATE_MARKS],
   },
   {
@@ -169,9 +186,9 @@ const GROUNDS = [
     text: ["ink"],
   },
   { token: "tint-neutral", rule: ".chip", text: ["ink", "ink-2"] },
-  { token: "tint-ok", rule: ".chip.ok", text: ["mark-good"] },
+  { token: "tint-ok", rule: ".chip.ok", text: ["ink", "ink-3", "mark-good"] },
   { token: "tint-warn", rule: ".chip.warn", text: ["ink", "mark-warn"] },
-  { token: "tint-bad", rule: ".chip.bad", text: ["ink", "mark-bad"] },
+  { token: "tint-bad", rule: ".chip.bad", text: ["ink", "ink-3", "mark-bad"] },
   { token: "tint-turn", rule: ".chip.merged, .chip.turn", text: ["mark-turn"] },
   { token: "needs", rule: ".count", text: ["needs-ink"] },
   { token: "accent", rule: ".btn.primary", text: ["accent-ink"] },

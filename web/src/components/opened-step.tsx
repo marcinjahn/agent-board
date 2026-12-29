@@ -1,7 +1,7 @@
 /* What the sheet of a phase or a task of the initiative shows: its state in whole words, then its
    parts one under the other. */
 
-import type { ComponentChildren } from "preact";
+import type { ComponentChildren, RefObject } from "preact";
 
 import type { Fact, StepSheet } from "../rules/initiative-step.ts";
 import { stepMark } from "../rules/row-marks.ts";
@@ -14,6 +14,7 @@ import {
   Since,
 } from "./row-parts.tsx";
 import { StepActivity } from "./step-activity.tsx";
+import { StepChanges } from "./step-changes.tsx";
 import { StepTimeline } from "./step-timeline.tsx";
 
 export function StepHead({ step }: { step: StepSheet }) {
@@ -27,13 +28,16 @@ export function StepHead({ step }: { step: StepSheet }) {
   );
 }
 
-/* `timeLabels` is another number when the sheet is to say anew how long ago something was. */
+/* `timeLabels` is another number when the sheet is to say anew how long ago something was;
+   `scroller` is what scrolls the sheet. */
 export function StepContent({
   step,
   timeLabels,
+  scroller,
 }: {
   step: StepSheet;
   timeLabels: number;
+  scroller: RefObject<HTMLElement | null>;
 }) {
   const { mark, result, facts, description } = step;
   return (
@@ -65,6 +69,9 @@ export function StepContent({
         <>
           <StepActivity inProgress={step.inProgress} timeLabels={timeLabels} />
           <StepTimeline timeLabels={timeLabels} />
+          {step.hasBegun && (
+            <StepChanges inProgress={step.inProgress} scroller={scroller} />
+          )}
         </>
       )}
       <FreeParagraph text={description} />

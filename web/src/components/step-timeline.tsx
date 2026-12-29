@@ -194,7 +194,7 @@ function Unfolding({
     <>
       <button
         type="button"
-        class="timeline-unfold"
+        class="step-unfold"
         aria-expanded={open ? "true" : "false"}
         onClick={() => setOpen(!open)}
       >

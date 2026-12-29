@@ -36,7 +36,10 @@ function hasEveryLine(timeline: TaskTimeline): boolean {
 
 /* The marks of a line that stands for several edits are those of the last one: the ones before it
    may have been done. */
-function editedNoFileOfTask({ marks, count = 1 }: TimelineLine): boolean {
+export function editedNoFileOfTask({
+  marks,
+  count = 1,
+}: TimelineLine): boolean {
   return (
     marks.includes("outsideWorkspace") ||
     (count === 1 && marks.some((mark) => EDITED_NOTHING.includes(mark)))
