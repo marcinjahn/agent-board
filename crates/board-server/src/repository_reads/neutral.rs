@@ -198,3 +198,60 @@ fn unique_name() -> io::Result<String> {
     }
     Ok(name)
 }
+
+#[cfg(test)]
+mod tests {
+    use std::os::unix::fs::PermissionsExt;
+
+    use super::*;
+
+    fn mode(path: &Path) -> u32 {
+        let metadata = fs::symlink_metadata(path).expect("metadata");
+        metadata.permissions().mode() & 0o777
+    }
+
+    #[test]
+    fn the_directory_of_a_read_is_open_to_its_owner_alone() {
+        let root = tempfile::tempdir().expect("a temporary directory");
+        let common = root.path().join("common");
+        fs::create_dir(&common).expect("a directory");
+
+        let neutral = NeutralDirectory::in_directory(root.path(), ObjectFormat::Sha1, &common)
+            .expect("a neutral directory");
+
+        assert_eq!(mode(neutral.path()), 0o700);
+    }
+
+    #[test]
+    fn a_directory_that_is_already_there_is_refused() {
+        let root = tempfile::tempdir().expect("a temporary directory");
+        let taken = root.path().join("taken");
+        fs::create_dir(&taken).expect("a directory");
+
+        let error = create_directory(&taken).expect_err("refused");
+
+        assert_eq!(error.kind(), io::ErrorKind::AlreadyExists);
+    }
+
+    #[test]
+    fn a_link_that_is_already_there_is_refused_and_its_target_stays() {
+        let root = tempfile::tempdir().expect("a temporary directory");
+        let target = root.path().join("target");
+        let link = root.path().join("link");
+        fs::create_dir(&target).expect("a directory");
+        fs::set_permissions(&target, fs::Permissions::from_mode(0o755)).expect("a mode");
+        fs::write(target.join("file"), "content").expect("written");
+        symlink(&target, &link).expect("a link");
+
+        let error = create_directory(&link).expect_err("refused");
+
+        assert_eq!(error.kind(), io::ErrorKind::AlreadyExists);
+        assert_eq!(fs::read_link(&link).expect("still a link"), target);
+        assert_eq!(mode(&target), 0o755);
+        assert_eq!(fs::read_dir(&target).expect("listed").count(), 1);
+        assert_eq!(
+            fs::read_to_string(target.join("file")).expect("content"),
+            "content"
+        );
+    }
+}

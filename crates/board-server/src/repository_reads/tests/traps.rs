@@ -2,6 +2,63 @@
 //!
 //! Each test sets one trap, makes every call of a read, and then shows with plain `git` that the
 //! trap does work.
+//!
+//! The configuration keys by which a repository can make `git` 2.56.1 start a program, from its
+//! manual. A read asks the repository itself with `rev-parse`, `config`, `remote` and
+//! `for-each-ref`; its other calls have a git directory with a configuration of its own.
+//!
+//! Held by a test:
+//!
+//! - `filter.<driver>.clean`: [`a_clean_filter_does_not_run`]
+//! - `filter.<driver>.smudge`: [`a_smudge_filter_does_not_run`]
+//! - `filter.<driver>.process`: [`a_required_process_filter_does_not_run`]
+//! - `diff.external`: [`an_external_diff_does_not_run`]
+//! - `diff.<driver>.command`: [`the_command_of_a_diff_driver_does_not_run`]
+//! - `diff.<driver>.textconv`: [`a_text_conversion_does_not_run`]
+//! - `core.fsmonitor`: [`a_file_system_monitor_does_not_run`], and in a submodule
+//!   [`a_submodule_is_not_entered`]
+//! - `core.hooksPath`: [`a_hook_of_a_configured_directory_does_not_run`]
+//! - `hook.<name>.command` with `hook.<name>.event`:
+//!   [`a_hook_named_in_the_configuration_does_not_run`]
+//! - `core.pager`, `pager.<cmd>`: [`a_pager_does_not_run`]
+//! - `alias.*`: [`an_alias_does_not_run`]
+//! - `core.sshCommand`: [`an_ssh_command_does_not_run`]
+//! - `core.gitProxy`: [`a_git_proxy_does_not_run`]
+//! - `credential.helper`, `credential.<url>.helper`: [`a_credential_helper_does_not_run`]
+//! - `include.path`: [`a_program_of_an_included_file_does_not_run`]
+//! - `includeIf.<condition>.path`: [`a_program_of_a_conditionally_included_file_does_not_run`]
+//! - `core.attributesFile`, which leads to a driver:
+//!   [`a_program_named_through_a_configured_attributes_file_does_not_run`]
+//! - `extensions.partialClone`, `remote.<name>.promisor`, by which a missing object is fetched:
+//!   [`a_missing_object_is_not_fetched`]
+//!
+//! Not reached by any call of a read:
+//!
+//! - `remote.<name>.url` (as `ext::`), `.vcs`, `.uploadpack`, `url.<base>.insteadOf`,
+//!   `protocol.allow`, `protocol.<name>.allow`, `core.askPass`: for a connection only. `remote`
+//!   lists names, `for-each-ref` reads local refs, and nothing is fetched (see above).
+//! - `remote.<name>.receivepack`, `url.<base>.pushInsteadOf`, `core.alternateRefsCommand`,
+//!   `receive.procReceiveRefs`, `uploadpack.packObjectsHook`, `fetch.bundleURI`: for a fetch or a
+//!   push, or the other side of one.
+//! - `gpg.program`, `gpg.<format>.program`, `gpg.ssh.defaultKeyCommand`, and `log.showSignature`,
+//!   which asks for them: `log` and `show` get `--no-show-signature`, their formats ask for no
+//!   signature, and nothing is signed or merged.
+//! - `merge.<driver>.driver`: no call merges contents. `merge-base` finds a commit, and `show`
+//!   compares a merge with its first parent.
+//! - `core.editor`, `sequence.editor`, `interactive.diffFilter`: no call edits or asks.
+//! - `diff.tool`, `diff.guitool`, `difftool.<tool>.cmd` and `.path`, `merge.tool`,
+//!   `merge.guitool`, `mergetool.<tool>.cmd` and `.path`, `guitool.<name>.cmd`: no tool is run.
+//! - `help.browser`, `web.browser`, `browser.<tool>.cmd` and `.path`, `man.viewer`,
+//!   `man.<tool>.cmd` and `.path`, `instaweb.*`: `help` and `instaweb` are not run.
+//! - `help.autoCorrect`: for a mistyped command only.
+//! - `gc.recentObjectsHook`, `maintenance.auto`: no call starts `gc` or `maintenance`.
+//! - `submodule.<name>.update` with `!`: `submodule update` is not run.
+//! - `imap.tunnel`, `sendemail.*`: no mail is sent.
+//! - `trailer.<key-alias>.cmd` and `.command`: no call adds a trailer or formats one.
+//! - `tar.<format>.command`: `archive` is not run.
+//! - `gitcvs.dbDriver`: `cvsserver` is not run.
+//! - `init.templateDir`, from which hooks are copied: `init` and `clone` are not run.
+//! - `trace2.*Target`, which names no program: not read from a repository.
 
 use std::fs;
 use std::path::Path;
@@ -25,12 +82,26 @@ impl Fixture {
         self.path("marks/ran").exists()
     }
 
-    async fn assert_runs_only_in(&self, control: &[&str]) {
+    /// Whether `git` runs a hook that its configuration names, which it does from 2.54.
+    fn git_runs_configured_hooks(&self) -> bool {
+        let output = self.git("", &["version"]);
+        let version = output.split_whitespace().nth(2).expect("a version");
+        let mut numbers = version
+            .split('.')
+            .map(|number| number.parse::<u32>().expect("a number"));
+        (numbers.next(), numbers.next()) >= (Some(2), Some(54))
+    }
+
+    async fn assert_does_not_run_in_a_read(&self) {
         // What set the trap may have sprung it.
         let _ = fs::remove_file(self.path("marks/ran"));
 
         self.read_everything().await;
         assert!(!self.has_run(), "the trap ran in a read");
+    }
+
+    async fn assert_runs_only_in(&self, control: &[&str]) {
+        self.assert_does_not_run_in_a_read().await;
 
         self.try_git("workspace", control);
         assert!(self.has_run(), "the trap does not work");
@@ -120,6 +191,21 @@ async fn a_hook_of_the_repository_does_not_run() {
     fs::copy(fixture.trap(""), hooks.join("post-index-change")).expect("a hook");
 
     fixture.assert_runs_only_in(&["add", "changed.txt"]).await;
+}
+
+/// `core.hooksPath` does not turn off a hook that the configuration names itself.
+#[tokio::test]
+async fn a_hook_named_in_the_configuration_does_not_run() {
+    let fixture = Fixture::new();
+    fixture.configure("hook.trap.command", &fixture.trap(""));
+    fixture.configure("hook.trap.event", "post-index-change");
+
+    if fixture.git_runs_configured_hooks() {
+        fixture.assert_runs_only_in(&["add", "changed.txt"]).await;
+    } else {
+        fixture.assert_does_not_run_in_a_read().await;
+        eprintln!("the control is left out: this `git` is older than 2.54");
+    }
 }
 
 /// `git` starts a pager for a terminal only, so the control shows that it would be the trap.
