@@ -17,13 +17,18 @@ use crate::context::Context;
 use crate::hook_event;
 use crate::hook_input::{current_dir, real_home_dir};
 use crate::liveness;
-use crate::registration::{REPORT_TIMEOUT, Report, send_registration};
+use crate::registration::{REPORT_TIMEOUT, Repeated, Report, send_registration};
 
 /// What one post of an event may take.
 const POST_TIMEOUT: Duration = Duration::from_millis(800);
 /// Claude Code waits for an `Interrupt` hook, so everything it does has to be over this long after
 /// its start.
 const INTERRUPT_DEADLINE: Duration = Duration::from_millis(900);
+/// Claude Code gives up on the hook of a session's start after 10 seconds.
+const START_DEADLINE: Duration = Duration::from_secs(9);
+/// How long a run waits for the lifeline it started to be held: until then the server takes the
+/// session for one that is not live, and would ask for the report again.
+const LIFELINE_TIMEOUT: Duration = Duration::from_secs(1);
 
 /// When the hook's process started.
 #[derive(Debug, Clone, Copy)]
@@ -46,9 +51,10 @@ impl Stamp {
 /// board server. `further_command` is the command of a hook entry that names one.
 ///
 /// The start of a session is preceded by its registration report, because a session that is
-/// started again may run under another session host than the one the server knows. For any other
-/// event the report is only sent to a server that has no link for the session, followed by the
-/// event once more. The end of a session also ends its lifeline, whether or not a server runs.
+/// started again may run under another session host than the one the server knows. Unless that
+/// report was answered, one is sent after the event when the server has no link for the session or
+/// asks for a repeated report, followed by the event once more if the server did not take it. The
+/// end of a session sends no report, and also ends its lifeline, whether or not a server runs.
 ///
 /// A hook must not disturb its session: this never starts the board server and exits successfully
 /// whatever goes wrong. It prints nothing but the reason when the server refuses the report of a
@@ -78,10 +84,18 @@ fn report(name: Option<&OsStr>, further_command: Option<&OsStr>, started: Stamp)
 
     let event = &report.event;
     let deadline = Deadline::of(event, started);
-    let register = || {
+    let register = |repeated| {
         let cwd = report.cwd.as_deref()?;
         let timeout = deadline.limit(REPORT_TIMEOUT)?;
-        Some(send_registration(&ctx, &report.sid, host_pid, cwd, timeout))
+        let answer = send_registration(&ctx, &report.sid, host_pid, cwd, repeated, timeout);
+        if let Report::Taken {
+            lifeline: Some(lifeline),
+        } = &answer
+            && let Some(limit) = deadline.limit_before_a_post(LIFELINE_TIMEOUT)
+        {
+            liveness::wait_until_held(lifeline, limit);
+        }
+        Some(answer)
     };
     let post = || post(&ctx, &report.sid, event, deadline);
 
@@ -91,27 +105,44 @@ fn report(name: Option<&OsStr>, further_command: Option<&OsStr>, started: Stamp)
         post()?;
         return Some(());
     }
-    match event.kind() {
-        Some(HookEvent::SessionStart) => {
-            // The server may know the session already, so the event is worth posting either way.
-            if let Some(Report::Refused(reason)) = register() {
-                // A closed standard output leaves the user without the reason, nothing more.
-                let _ = writeln!(io::stdout().lock(), "{}", shown_to_the_user(&reason));
-            }
-            post()?;
-        }
+    // The server may know the session already, so its start is worth posting whatever became of
+    // the report before it.
+    let answered = match event.kind() {
         Some(HookEvent::SessionEnd) => {
             let _ = Store::new(&ctx.endpoint.state_dir).end_lifeline(&report.sid);
             post()?;
+            return Some(());
         }
-        _ => {
-            if post()? == EventResult::NoLink {
-                if register()? != Report::Taken {
-                    return None;
-                }
-                post()?;
+        Some(HookEvent::SessionStart) => match register(Repeated::No) {
+            Some(Report::Refused(reason)) => {
+                // A closed standard output leaves the user without the reason, nothing more.
+                let _ = writeln!(io::stdout().lock(), "{}", shown_to_the_user(&reason));
+                true
             }
-        }
+            Some(Report::Taken { .. }) => true,
+            Some(Report::NotTaken) | None => false,
+        },
+        _ => false,
+    };
+    let reply = post()?;
+    if answered {
+        return Some(());
+    }
+    let repeated = match reply {
+        // After `/clear` the link is on the old id's board, from which a repeated report could not
+        // take it.
+        SessionEventReply {
+            result: EventResult::NoLink,
+            ..
+        } => Repeated::No,
+        SessionEventReply {
+            report_wanted: true,
+            ..
+        } => Repeated::Yes,
+        _ => return Some(()),
+    };
+    if matches!(register(repeated)?, Report::Taken { .. }) && reply.result != EventResult::Taken {
+        post()?;
     }
     Some(())
 }
@@ -121,7 +152,12 @@ fn shown_to_the_user(reason: &str) -> String {
     json!({"systemMessage": format!("agent-board: {reason}")}).to_string()
 }
 
-fn post(ctx: &Context, sid: &str, event: &SessionEvent, deadline: Deadline) -> Option<EventResult> {
+fn post(
+    ctx: &Context,
+    sid: &str,
+    event: &SessionEvent,
+    deadline: Deadline,
+) -> Option<SessionEventReply> {
     let body = serde_json::to_string(event).ok()?;
     let reply = Client::of_session(ctx)
         .post_without_starting(
@@ -130,8 +166,7 @@ fn post(ctx: &Context, sid: &str, event: &SessionEvent, deadline: Deadline) -> O
             deadline.limit(POST_TIMEOUT)?,
         )
         .ok()?;
-    let reply: SessionEventReply = serde_json::from_str(&reply).ok()?;
-    Some(reply.result)
+    serde_json::from_str(&reply).ok()
 }
 
 /// When everything a run does for its event has to be over, if it has to at all: an event that
@@ -141,19 +176,32 @@ struct Deadline(Option<Instant>);
 
 impl Deadline {
     fn of(event: &SessionEvent, started: Stamp) -> Self {
-        Self(
-            (event.kind() == Some(HookEvent::Interrupt))
-                .then(|| started.instant + INTERRUPT_DEADLINE),
-        )
+        let whole_run = match event.kind() {
+            Some(HookEvent::Interrupt) => Some(INTERRUPT_DEADLINE),
+            Some(HookEvent::SessionStart) => Some(START_DEADLINE),
+            _ => None,
+        };
+        Self(whole_run.map(|whole_run| started.instant + whole_run))
     }
 
     /// How long a request that may take `timeout` by itself may take now, or `None` when there
     /// is no time left for it.
     fn limit(self, timeout: Duration) -> Option<Duration> {
+        self.limit_with_rest(timeout, Duration::ZERO)
+    }
+
+    /// [`Deadline::limit`] for a wait that leaves the time for one post of the event after it.
+    fn limit_before_a_post(self, timeout: Duration) -> Option<Duration> {
+        self.limit_with_rest(timeout, POST_TIMEOUT)
+    }
+
+    fn limit_with_rest(self, timeout: Duration, rest: Duration) -> Option<Duration> {
         let Some(end) = self.0 else {
             return Some(timeout);
         };
-        let left = end.saturating_duration_since(Instant::now());
+        let left = end
+            .saturating_duration_since(Instant::now())
+            .saturating_sub(rest);
         (!left.is_zero()).then(|| timeout.min(left))
     }
 }

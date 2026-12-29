@@ -1,5 +1,6 @@
 //! The registration report, which tells the board server the processes a session runs in.
 
+use std::path::PathBuf;
 use std::time::Duration;
 
 use serde_json::{Value, json};
@@ -18,11 +19,20 @@ const REFUSED: [u16; 2] = [403, 503];
 /// What became of a registration report.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Report {
-    Taken,
+    /// The server took it. `lifeline` is the file of the session's lifeline, unless it gets none.
+    Taken { lifeline: Option<PathBuf> },
     /// The server refused it for its session key, for the reason in this sentence.
     Refused(String),
     /// No server took it, for any other reason.
     NotTaken,
+}
+
+/// Whether a registration report is a repeated one, which the server asked for. The server takes
+/// no link from another session's board for it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Repeated {
+    No,
+    Yes,
 }
 
 /// Sends the registration report of session `sid`, giving the server `timeout` to answer, and
@@ -32,17 +42,20 @@ pub(crate) fn send_registration(
     sid: &str,
     host_pid: u32,
     cwd: &str,
+    repeated: Repeated,
     timeout: Duration,
 ) -> Report {
-    let body = json!({"hostPid": host_pid, "cwd": cwd}).to_string();
+    let mut body = json!({"hostPid": host_pid, "cwd": cwd});
+    if repeated == Repeated::Yes {
+        body["again"] = Value::Bool(true);
+    }
     let path = format!("sessions/{sid}/registration");
-    match Client::of_session(ctx).post_without_starting(&path, &body, timeout) {
-        Ok(reply) => {
-            if is_controllable(&reply) {
-                liveness::keep_alive(ctx, sid);
-            }
-            Report::Taken
-        }
+    match Client::of_session(ctx).post_without_starting(&path, &body.to_string(), timeout) {
+        Ok(reply) => Report::Taken {
+            lifeline: is_controllable(&reply)
+                .then(|| liveness::keep_alive(ctx, sid))
+                .flatten(),
+        },
         Err(error) => not_taken(error, ctx.authorization.is_some()),
     }
 }

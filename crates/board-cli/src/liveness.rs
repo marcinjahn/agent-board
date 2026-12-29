@@ -2,7 +2,10 @@
 
 use std::env;
 use std::iter;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::thread::sleep;
+use std::time::{Duration, Instant};
 
 use board_core::config::SESSION_KEY_VARIABLE;
 use board_core::lifeline::is_live;
@@ -16,6 +19,8 @@ use crate::context::Context;
 
 /// The variable agent-cage sets to the pid, on the host, of the wrapper that started the cage.
 const CAGE_HOST_PID: &str = "AGENT_CAGE_HOST_PID";
+/// How often a lifeline that was just started is looked at.
+const HELD_POLL: Duration = Duration::from_millis(5);
 
 /// The Claude Code process this process runs under, as a tool command or as a hook: the nearest
 /// ancestor named `claude`. Without one, the value of `CLAUDE_PID`, which is passed on as it is.
@@ -144,23 +149,19 @@ fn claude_ancestors(
 /// that no session host started, gets none.
 ///
 /// This never fails the command that calls it: a session that gets no lifeline is only shown as
-/// not running.
-pub fn keep_alive(ctx: &Context, sid: &str) {
-    if own_session_pid(program_pid().as_deref(), session_pid_on_host).is_none() {
-        return;
+/// not running. A lifeline that was started may not be held yet on return, which
+/// [`wait_until_held`] waits for with the returned file. `None` says that the session gets none.
+pub(crate) fn keep_alive(ctx: &Context, sid: &str) -> Option<PathBuf> {
+    own_session_pid(program_pid().as_deref(), session_pid_on_host)?;
+    let lifeline = Store::new(&ctx.endpoint.state_dir).lifeline_file(sid);
+    if is_held(&lifeline) {
+        return Some(lifeline);
     }
-    let store = Store::new(&ctx.endpoint.state_dir);
-    // A lifeline file that cannot be probed is left to whatever holds it.
-    if is_live(&store.lifeline_file(sid)).unwrap_or(true) {
-        return;
-    }
-    let Some(pid) = claude_pid() else {
-        return;
-    };
+    let pid = claude_pid()?;
     // The lifeline is started through the checkout's launcher, which is the entry point that the
     // installation keeps current, and not through the running binary. `setsid -f` returns at once,
     // so waiting for it only reaps it.
-    let _ = Command::new("setsid")
+    let started = Command::new("setsid")
         .arg("-f")
         .arg(ctx.checkout.agent_board())
         .args(["lifeline", sid, &pid])
@@ -169,7 +170,26 @@ pub fn keep_alive(ctx: &Context, sid: &str) {
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null())
-        .status();
+        .status()
+        .ok()?;
+    started.success().then_some(lifeline)
+}
+
+/// Waits until a process holds `lifeline`, for `limit` at most.
+pub(crate) fn wait_until_held(lifeline: &Path, limit: Duration) {
+    let end = Instant::now() + limit;
+    while !is_held(lifeline) {
+        let left = end.saturating_duration_since(Instant::now());
+        if left.is_zero() {
+            return;
+        }
+        sleep(HELD_POLL.min(left));
+    }
+}
+
+/// Whether a process holds `lifeline`. One that cannot be probed is left to whatever holds it.
+fn is_held(lifeline: &Path) -> bool {
+    is_live(lifeline).unwrap_or(true)
 }
 
 #[cfg(test)]

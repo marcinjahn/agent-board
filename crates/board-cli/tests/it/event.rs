@@ -19,6 +19,7 @@ use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
 use crate::common::*;
+use board_core::config::SESSION_KEY_VARIABLE;
 use board_core::lifeline::is_live;
 use board_core::time;
 use jiff::Timestamp;
@@ -192,7 +193,19 @@ enum Reply {
 }
 
 const TAKEN: Reply = Reply::Answer(200, r#"{"result": "taken"}"#);
+const TAKEN_AND_ASKED: Reply = Reply::Answer(200, r#"{"result": "taken", "reportWanted": true}"#);
+const DROPPED: Reply = Reply::Answer(200, r#"{"result": "dropped"}"#);
+const DROPPED_AND_ASKED: Reply =
+    Reply::Answer(200, r#"{"result": "dropped", "reportWanted": true}"#);
 const NO_LINK: Reply = Reply::Answer(200, r#"{"result": "no_link"}"#);
+/// How a server that failed answers.
+const FAILED: Reply = Reply::Answer(500, "oops");
+/// How a server refuses a report for its session key.
+const REFUSED: Reply = Reply::Answer(403, r#"{"error": "not yours"}"#);
+const WITH_A_KEY: [(&str, &str); 1] = [(SESSION_KEY_VARIABLE, "a-made-up-key")];
+/// An answer to a report that comes well after the hook gave up on it, which it does after about
+/// 5 seconds.
+const TOO_LATE: Reply = Reply::AnswerAfter(Duration::from_secs(7), r#"{"controllable": true}"#);
 const CONTROLLABLE: Reply = Reply::Answer(200, r#"{"controllable": true}"#);
 const NOT_CONTROLLABLE: Reply = Reply::Answer(200, r#"{"controllable": false}"#);
 
@@ -201,6 +214,8 @@ const NOT_CONTROLLABLE: Reply = Reply::Answer(200, r#"{"controllable": false}"#)
 struct Request {
     path: String,
     body: Value,
+    /// Whether the session's lifeline was held when the request arrived.
+    live: bool,
 }
 
 /// A server on the board's port that answers the events in turn with `events` and the
@@ -215,6 +230,7 @@ struct StandInServer {
 struct Exchanges {
     events: Vec<Reply>,
     registrations: Vec<Reply>,
+    lifeline: PathBuf,
     requests: Mutex<Vec<Request>>,
     /// The paths of the requests whose answer is written.
     answered: Mutex<Vec<String>>,
@@ -225,7 +241,7 @@ struct Exchanges {
 impl Exchanges {
     fn serve(&self, stream: TcpStream) {
         stream.set_nonblocking(false).expect("a blocking stream");
-        let Some(request) = read_request(&stream) else {
+        let Some(request) = read_request(&stream, &self.lifeline) else {
             return;
         };
         let path = request.path.clone();
@@ -276,6 +292,7 @@ impl StandInServer {
         let exchanges = Arc::new(Exchanges {
             events: events.to_vec(),
             registrations: registrations.to_vec(),
+            lifeline: lifeline_file(board, SID),
             requests: Mutex::default(),
             answered: Mutex::default(),
             unanswered: Mutex::default(),
@@ -327,8 +344,9 @@ impl Drop for StandInServer {
     }
 }
 
-/// The request on `stream`, or `None` for a connection that sends none.
-fn read_request(stream: &TcpStream) -> Option<Request> {
+/// The request on `stream`, of the session with this `lifeline`, or `None` for a connection that
+/// sends none.
+fn read_request(stream: &TcpStream, lifeline: &Path) -> Option<Request> {
     let mut reader = BufReader::new(stream);
     let mut line = String::new();
     reader.read_line(&mut line).ok()?;
@@ -353,6 +371,7 @@ fn read_request(stream: &TcpStream) -> Option<Request> {
     Some(Request {
         path,
         body: serde_json::from_slice(&body).expect("a JSON body"),
+        live: is_live(lifeline).unwrap_or(false),
     })
 }
 
@@ -729,6 +748,159 @@ fn an_interrupt_has_one_deadline_for_everything() {
     }
 }
 
+/// Checks that `request` is a registration report, and a repeated one.
+fn assert_repeated_report(request: &Request, host_pid: u64) {
+    assert_eq!(request.path, REGISTRATION);
+    assert_eq!(
+        request.body,
+        json!({"hostPid": host_pid, "cwd": CWD, "again": true})
+    );
+}
+
+#[test]
+fn a_dropped_event_whose_reply_asks_for_a_report_is_posted_once_more_after_it() {
+    for (stdin, before) in [
+        (stop_input(), &[][..]),
+        (start_input(), &[REGISTRATION][..]),
+    ] {
+        // The second reply asks as well, which is not followed.
+        for second in [TAKEN, DROPPED_AND_ASKED, NO_LINK] {
+            let board = Board::without_service();
+            let registrations = if before.is_empty() {
+                &[NOT_CONTROLLABLE][..]
+            } else {
+                &[FAILED, NOT_CONTROLLABLE]
+            };
+            let server = StandInServer::start_with_reports(
+                &board,
+                &[DROPPED_AND_ASKED, second],
+                registrations,
+            );
+
+            let claude = event(&board, &stdin);
+
+            let paths = [before, &[EVENTS, REGISTRATION, EVENTS]].concat();
+            assert_eq!(server.paths(), paths, "{second:?}");
+            let requests = &server.requests()[before.len()..];
+            assert_repeated_report(&requests[1], claude.number("pid"));
+            assert_eq!(requests[2].body, requests[0].body);
+        }
+    }
+}
+
+#[test]
+fn a_start_without_a_link_whose_report_failed_sends_an_unmarked_one() {
+    let board = Board::without_service();
+    let server =
+        StandInServer::start_with_reports(&board, &[NO_LINK, TAKEN], &[FAILED, NOT_CONTROLLABLE]);
+
+    event(&board, &start_input());
+
+    assert_eq!(server.paths(), [REGISTRATION, EVENTS, REGISTRATION, EVENTS]);
+    let requests = server.requests();
+    assert_eq!(requests[2].body, requests[0].body);
+}
+
+#[test]
+fn a_refused_repeated_report_ends_the_run_without_a_word() {
+    for reply in [TAKEN_AND_ASKED, DROPPED_AND_ASKED] {
+        for (stdin, registrations, paths) in [
+            (stop_input(), &[REFUSED][..], &[EVENTS, REGISTRATION][..]),
+            (
+                start_input(),
+                &[FAILED, REFUSED],
+                &[REGISTRATION, EVENTS, REGISTRATION],
+            ),
+        ] {
+            let board = Board::without_service();
+            let server = StandInServer::start_with_reports(&board, &[reply], registrations);
+            let claude = Claude::launched();
+
+            event_under(&board, &[&claude], &[NAME], &stdin, &WITH_A_KEY);
+
+            assert_eq!(server.paths(), paths, "{reply:?}");
+            let requests = server.requests();
+            let last = requests.last().expect("a report");
+            assert_repeated_report(last, claude.number("pid"));
+        }
+    }
+}
+
+#[test]
+fn a_reply_that_does_not_ask_for_a_report_is_followed_by_none() {
+    for reply in [TAKEN, DROPPED] {
+        for (stdin, paths) in [
+            (stop_input(), &[EVENTS][..]),
+            (start_input(), &[REGISTRATION, EVENTS]),
+        ] {
+            let board = Board::without_service();
+            let server = StandInServer::start(&board, &[reply], FAILED);
+
+            event(&board, &stdin);
+
+            assert_eq!(server.paths(), paths, "{reply:?}");
+        }
+    }
+}
+
+#[test]
+fn a_start_whose_report_was_answered_sends_no_second_one() {
+    let sentence = json!({"systemMessage": "agent-board: not yours"});
+    for (registration, printed) in [
+        (NOT_CONTROLLABLE, String::new()),
+        (REFUSED, format!("{sentence}\n")),
+    ] {
+        for reply in [TAKEN_AND_ASKED, DROPPED_AND_ASKED, NO_LINK] {
+            let board = Board::without_service();
+            let server = StandInServer::start(&board, &[reply], registration);
+
+            let output = board.sb_detached_under(
+                &[&Claude::launched().path()],
+                &["event", NAME],
+                &start_input(),
+                &WITH_A_KEY,
+            );
+
+            assert_eq!(output, Output::of(0, &printed), "{reply:?}");
+            assert_eq!(server.paths(), [REGISTRATION, EVENTS], "{reply:?}");
+        }
+    }
+}
+
+#[test]
+fn a_start_has_one_deadline_for_everything() {
+    let board = Board::without_service();
+    let server = StandInServer::start(&board, &[TAKEN_AND_ASKED], Reply::Silence);
+
+    let claude = event(&board, &start_input());
+
+    // Claude Code gives up on the hook then.
+    let limit = Duration::from_secs(10);
+    assert!(claude.took() < limit, "{:?}", claude.took());
+    assert_eq!(server.paths(), [REGISTRATION, EVENTS, REGISTRATION]);
+}
+
+#[test]
+fn an_interrupt_ends_in_time_though_a_repeated_report_is_not_answered() {
+    let board = Board::without_service();
+    let server = StandInServer::start(&board, &[TAKEN_AND_ASKED], Reply::Silence);
+
+    let claude = event(&board, &input("Interrupt", &json!({})));
+
+    assert!(claude.took() < IN_TIME, "{:?}", claude.took());
+    assert_eq!(server.paths(), [EVENTS, REGISTRATION]);
+}
+
+#[test]
+fn a_subagents_event_is_followed_by_no_report_the_reply_asks_for() {
+    let board = Board::without_service();
+    let server = StandInServer::start(&board, &[DROPPED_AND_ASKED], CONTROLLABLE);
+
+    event(&board, &input("Stop", &json!({"agent_id": "a1"})));
+
+    assert_eq!(server.paths(), [EVENTS]);
+}
+
 #[test]
 fn any_number_of_arguments_is_taken_without_a_word() {
     let board = Board::without_service();
@@ -766,9 +938,13 @@ fn the_further_command_reaches_the_event() {
     assert_eq!(requests[0].body["pullRequest"]["url"], address);
 }
 
+fn lifeline_file(board: &Board, sid: &str) -> PathBuf {
+    board.state().join("lifelines").join(sid)
+}
+
 /// Leaves a lifeline file of session `sid` that no process holds.
 fn lifeline_in(board: &Board, sid: &str) -> PathBuf {
-    let file = board.state().join("lifelines").join(sid);
+    let file = lifeline_file(board, sid);
     fs::create_dir_all(file.parent().expect("a directory")).expect("the lifelines directory");
     fs::write(&file, "").expect("a lifeline");
     file
@@ -899,7 +1075,7 @@ impl<'a> LastingSession<'a> {
     }
 
     fn lifeline(&self) -> PathBuf {
-        self.board.state().join("lifelines").join(SID)
+        lifeline_file(self.board, SID)
     }
 
     fn lifeline_is_held(&self) -> bool {
@@ -985,25 +1161,56 @@ fn a_start_and_a_later_event<'a>(board: &'a Board, server: &StandInServer) -> La
     );
     session.run_again(&stop_input());
 
-    assert_eq!(server.paths(), [REGISTRATION, EVENTS, EVENTS]);
     let requests = server.requests();
+    assert_eq!(
+        server.paths().get(..3),
+        Some(&[REGISTRATION, EVENTS, EVENTS].map(str::to_owned)[..])
+    );
     assert_eq!(requests[1].body["event"], "SessionStart");
     assert_eq!(requests[2].body["event"], "Stop");
     session
 }
 
 #[test]
-fn a_registration_answered_too_late_leaves_a_running_session_without_a_lifeline() {
-    // The hook gives its report 5 seconds.
-    let late = Reply::AnswerAfter(Duration::from_secs(6), r#"{"controllable": true}"#);
+fn a_registration_answered_too_late_is_mended_by_the_next_event() {
     let board = Board::without_service();
-    let server = StandInServer::start_with_reports(&board, &[TAKEN], &[late, CONTROLLABLE]);
+    let server = StandInServer::start_with_reports(
+        &board,
+        &[TAKEN, TAKEN_AND_ASKED],
+        &[TOO_LATE, CONTROLLABLE],
+    );
 
     let session = a_start_and_a_later_event(&board, &server);
 
-    // A hook starts the lifeline before it ends, and both hooks have ended.
-    assert_eq!(session.lifelines(), 0);
-    assert!(!session.lifeline_is_held());
+    let requests = server.requests();
+    assert_eq!(requests.len(), 4, "{requests:?}");
+    assert_repeated_report(&requests[3], session.process.id().into());
+    assert!(wait_until(Duration::from_secs(5), || session.lifeline_is_held()));
+}
+
+#[test]
+fn a_registration_answered_too_late_is_mended_within_the_same_start() {
+    let board = Board::without_service();
+    let server =
+        StandInServer::start_with_reports(&board, &[TAKEN_AND_ASKED], &[TOO_LATE, CONTROLLABLE]);
+
+    let session = LastingSession::run(&board, LASTING_CLAUDE, &start_input());
+
+    assert_eq!(server.paths(), [REGISTRATION, EVENTS, REGISTRATION]);
+    assert_repeated_report(&server.requests()[2], session.process.id().into());
+    assert!(wait_until(Duration::from_secs(5), || session.lifeline_is_held()));
+}
+
+#[test]
+fn the_lifeline_is_held_before_the_start_is_posted() {
+    let board = Board::without_service();
+    let server = StandInServer::start(&board, &[TAKEN], CONTROLLABLE);
+
+    let _session = LastingSession::run(&board, LASTING_CLAUDE, &start_input());
+
+    assert_eq!(server.paths(), [REGISTRATION, EVENTS]);
+    let live: Vec<bool> = server.requests().iter().map(|seen| seen.live).collect();
+    assert_eq!(live, [false, true]);
 }
 
 #[test]
@@ -1013,5 +1220,6 @@ fn a_registration_answered_in_time_leaves_a_running_session_with_a_lifeline() {
 
     let session = a_start_and_a_later_event(&board, &server);
 
+    assert_eq!(server.requests().len(), 3);
     assert!(wait_until(Duration::from_secs(5), || session.lifeline_is_held()));
 }
