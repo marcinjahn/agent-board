@@ -780,7 +780,7 @@ Below the session's header, the place Items has in this order:
 1. the section "Items": the open items, in the groups "Needs you", "Pull requests, in merge order"
    and "Waiting on others";
 2. the unread [reports](#reports), in the section "For you";
-3. any section that the session has of the kind of the [initiative section](#initiative-section),
+3. any section that the session has of the kind of the [initiative section](#the-initiative-section),
    which itself is the place Initiative;
 4. the history: the sections "Closed pull requests" and "Finished items", each closed until you open
    it;
@@ -1224,9 +1224,16 @@ reads them only when a request asks for them, and keeps nothing for the next one
 - a task's from the working files of its workspace, or from its commit;
 - a phase's from the commits of the plan's `repository`, between the phase's base and its head.
 
-The host needs `git`. The server never runs `jj` for this, changes nothing in the repository or the
-workspace, and runs no program that a repository names in its configuration, attributes or hooks.
-With `AGENT_BOARD_TASK_ACTIVITY=off` it reads none.
+The host needs `git` 2.45 or later. With an older one, or one whose version the server cannot
+understand, the changes are answered as ones that cannot be read, with the reason `gitTooOld`. The
+server never runs `jj` for this, changes nothing in the repository or the workspace, and runs no
+program that a repository names in its configuration, attributes or hooks. With
+`AGENT_BOARD_TASK_ACTIVITY=off` it reads none.
+
+To tell which files are new, the server also reads your own list of ignored files as ignore rules:
+the one that `core.excludesFile` of your `git` configuration names, or else `git/ignore` in your
+configuration directory, unless the repository names a list among its own files. Nothing of it
+reaches an answer.
 
 **The deny list.** The content of these files is never shown:
 
@@ -1796,7 +1803,7 @@ The board page can show a controllable session's terminal, live, and type into i
 to three places:
 
 - **Items:** the board's items.
-- **Initiative:** the [initiative section](#initiative-section), for a session that has one.
+- **Initiative:** the [initiative section](#the-initiative-section), for a session that has one.
 - **Control:** the terminal, the Control view, for a live controllable session.
 
 In a window 900 px wide or more, by touch as with a mouse or trackpad, Items or Initiative and the

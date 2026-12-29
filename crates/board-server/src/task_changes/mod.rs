@@ -18,7 +18,7 @@ use std::path::PathBuf;
 
 use board_core::task_changes::{CommitId, DenyList, NotRecorded, RecordedPhase};
 
-pub use self::answer::{Answer, ChangedFile, PhaseAnswer, TaskAnswer, Unavailable};
+pub use self::answer::{Answer, ChangedFile, PhaseAnswer, TaskAnswer, Unavailable, Unreadable};
 use self::answer::{FileList, ShownFrom, TaskFiles};
 use self::budget::Budget;
 use self::comparison::Comparison;
@@ -69,7 +69,10 @@ impl ChangesFailure {
                 ReadFailure::NotStarted(_) => Unavailable::NotStarted,
                 ReadFailure::TimedOut => Unavailable::TimedOut,
                 ReadFailure::Failed(_) => Unavailable::Failed,
-                ReadFailure::CannotBeRead => Unavailable::CannotBeRead,
+                ReadFailure::CannotBeRead => Unavailable::CannotBeRead { reason: None },
+                ReadFailure::GitTooOld => Unavailable::CannotBeRead {
+                    reason: Some(Unreadable::GitTooOld),
+                },
                 ReadFailure::Busy => Unavailable::Busy,
             },
         })

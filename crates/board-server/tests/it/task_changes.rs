@@ -417,6 +417,28 @@ async fn a_git_that_fails_is_told_as_failed() {
 }
 
 #[tokio::test]
+async fn a_git_that_is_too_old_is_told_as_why_nothing_can_be_read() {
+    let project = Project::new();
+    let program = project.script(
+        "old",
+        "case \"$*\" in *' -C / version') echo git version 2.44.9 ;; *) exec git \"$@\" ;; esac",
+    );
+    let project = project
+        .reading_with(&program, Duration::from_secs(10))
+        .named()
+        .await;
+
+    for below in QUESTIONS {
+        let reply = project.told(below).await;
+        assert_eq!(
+            reply["unavailable"],
+            json!({"kind": "cannotBeRead", "reason": "gitTooOld"}),
+            "{below}"
+        );
+    }
+}
+
+#[tokio::test]
 async fn without_git_no_changes_are_told_and_the_board_still_is() {
     let project = Project::new();
     let missing = project.path("no-git");

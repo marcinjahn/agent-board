@@ -643,9 +643,9 @@ async fn attribute_tree(
     let place = commits.neutral().attribute_index();
     write_index(commits, place.clone(), index).await?;
     let call = commits
-        .call()
+        .call_without_repository_objects()
         .variable("GIT_INDEX_FILE", place)
-        .arguments(["write-tree"]);
+        .arguments(["write-tree", "--missing-ok"]);
     let output = commits.git().read(call).await?;
     ObjectId::from_bytes(output.trim_ascii_end()).ok_or(ReadFailure::CannotBeRead)
 }

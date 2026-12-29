@@ -132,12 +132,17 @@ impl CommitReads {
 
     /// A call that has the neutral directory as its git directory, and no working files.
     pub(super) fn call(&self) -> Call {
+        self.call_without_repository_objects().variable(
+            "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+            quoted(&self.repository.common.join("objects")),
+        )
+    }
+
+    /// The call for a command that writes objects. `git` renews the time of a file that already
+    /// holds an object it is asked to write, so it must not find the repository's.
+    pub(super) fn call_without_repository_objects(&self) -> Call {
         Call::new(self.neutral.path())
             .variable("GIT_DIR", self.neutral.path())
-            .variable(
-                "GIT_ALTERNATE_OBJECT_DIRECTORIES",
-                quoted(&self.repository.common.join("objects")),
-            )
             .setting("core.attributesFile=/dev/null")
             .setting("core.excludesFile=/dev/null")
     }

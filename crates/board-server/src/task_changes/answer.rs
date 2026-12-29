@@ -25,7 +25,10 @@ pub enum Unavailable {
     NotStarted,
     TimedOut,
     Failed,
-    CannotBeRead,
+    CannotBeRead {
+        #[serde(skip_serializing_if = "Option::is_none")]
+        reason: Option<Unreadable>,
+    },
     NotRecorded {
         reason: NotRecorded,
     },
@@ -33,6 +36,13 @@ pub enum Unavailable {
     /// Nothing of the work on tasks is kept, by the server's setting.
     SwitchedOff,
     Busy,
+}
+
+/// What is known about why something cannot be read.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Unreadable {
+    GitTooOld,
 }
 
 /// The changes of a task.

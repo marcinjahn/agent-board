@@ -25,6 +25,7 @@ mod submodules;
 #[cfg(test)]
 pub(crate) mod tests;
 mod turns;
+mod version;
 mod working_files;
 
 use std::env;
@@ -130,6 +131,8 @@ pub enum ReadFailure {
     Failed(ExitStatus),
     #[error("this cannot be read")]
     CannotBeRead,
+    #[error("git is too old")]
+    GitTooOld,
     #[error("other reads did not end in time")]
     Busy,
 }
@@ -337,6 +340,7 @@ struct HandedSettings {
 
 impl Shared {
     async fn repository(&self, root: &Path) -> Result<Repository, ReadFailure> {
+        self.git.require_supported().await?;
         let given = root.to_owned();
         let root = blocking(move || given.canonicalize()).await?;
         let output = self

@@ -598,11 +598,14 @@ The kinds of `unavailable`:
 | `notStarted`   | `git` could not be started.                                                         |
 | `timedOut`     | A call took too long.                                                               |
 | `failed`       | `git` failed.                                                                       |
-| `cannotBeRead` | The repository or the workspace cannot be read.                                     |
+| `cannotBeRead` | The repository or the workspace cannot be read; `reason` says why where it can.     |
 | `notRecorded`  | The plan and the repository do not tell which changes are meant; `reason` says why. |
 | `hasConflict`  | A commit that would be shown has a conflict.                                        |
 | `switchedOff`  | `AGENT_BOARD_TASK_ACTIVITY` is `off`; nothing of the repository is read.            |
 | `busy`         | Other reads of the repository did not end in time.                                  |
+
+The one reason of `cannotBeRead` is `gitTooOld`: the host's `git` is older than 2.45, or its version
+cannot be understood. Every other `cannotBeRead` has no `reason`.
 
 The reasons of `notRecorded`: `nothingKnown` (no `repository`, or no workspace and no commit are
 known), `commitNotFound` (no commit of the task is found), `baseNotRecorded` and `baseDoesNotFit` (no

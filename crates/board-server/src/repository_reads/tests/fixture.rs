@@ -1,11 +1,12 @@
 //! A repository with a workspace of its own, in a temporary directory.
 
 use std::collections::BTreeMap;
-use std::fs;
+use std::fs::{self, File};
 use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::{MetadataExt, PermissionsExt};
 use std::path::PathBuf;
 use std::process::{Command, Output, Stdio};
+use std::time::{Duration, UNIX_EPOCH};
 
 use tempfile::TempDir;
 
@@ -24,7 +25,68 @@ pub fn path(path: &str) -> RepositoryPath {
     RepositoryPath::new(path.as_bytes()).expect("a path in a repository")
 }
 
+/// How the repository holds its objects.
+#[derive(Debug, Clone, Copy)]
+pub enum Objects {
+    Loose,
+    Packed,
+}
+
 impl Fixture {
+    /// A [`Fixture::new`] whose repository already holds a tree of nothing but the
+    /// `.gitattributes` of `directory`: the one of that directory in `main`, or for `""` the root
+    /// of the branch `alone`. The branch `phase` adds a generated `{directory}result.out` to
+    /// `main` in the commit "Add all". The workspace `task`, at `main`, has it as a new file.
+    pub fn with_attributes_alone(directory: &str, objects: Objects) -> Self {
+        let fixture = Self::new();
+        let rules = format!("{directory}.gitattributes");
+        let made = format!("{directory}result.out");
+        let repository_git = |arguments: &[&str]| drop(fixture.git("repository", arguments));
+        let write = |tree: &str, name: &str, content: &str| {
+            let file = fixture.path(tree).join(name);
+            fs::create_dir_all(file.parent().expect("a directory")).expect("directories");
+            fs::write(file, content).expect("written");
+        };
+        let attributes = "*.out linguist-generated\n";
+        if directory.is_empty() {
+            repository_git(&["switch", "-q", "--orphan", "alone"]);
+            write("repository", &rules, attributes);
+            fixture.commit("repository", "Only attributes");
+            repository_git(&["switch", "-q", "main"]);
+        }
+        write("repository", &rules, attributes);
+        fixture.commit("repository", "Add attributes");
+        repository_git(&["switch", "-q", "-c", "phase"]);
+        write("repository", &made, "made\n");
+        fixture.commit("repository", "Add all");
+        repository_git(&["switch", "-q", "main"]);
+        repository_git(&["worktree", "add", "-q", "--detach", "../task", "main"]);
+        write("task", &made, "made\n");
+        write("task", "changed.txt", "changed\n");
+        if matches!(objects, Objects::Packed) {
+            repository_git(&["repack", "-q", "-a", "-d"]);
+        }
+        fixture
+    }
+
+    /// Gives every file that holds objects of the repository a time long past, so that a renewed
+    /// one shows.
+    pub fn age_objects(&self) {
+        let long_ago = UNIX_EPOCH + Duration::from_secs(1_000_000_000);
+        let mut directories = vec![self.path("repository/.git/objects")];
+        while let Some(directory) = directories.pop() {
+            for entry in fs::read_dir(directory).expect("listed") {
+                let path = entry.expect("an entry").path();
+                if path.is_dir() {
+                    directories.push(path);
+                } else {
+                    let file = File::open(path).expect("opened");
+                    file.set_modified(long_ago).expect("a time");
+                }
+            }
+        }
+    }
+
     pub fn new() -> Self {
         Self::with_format("sha1")
     }
@@ -132,8 +194,13 @@ impl Fixture {
     }
 
     pub async fn workspace(&self) -> WorkspaceReads {
+        self.read_workspace("workspace").await
+    }
+
+    /// As [`Fixture::workspace`], for the workspace in the directory `name`.
+    pub async fn read_workspace(&self, name: &str) -> WorkspaceReads {
         RepositoryReads::open(self.settings())
-            .workspace(&self.path("repository"), &self.path("workspace"))
+            .workspace(&self.path("repository"), &self.path(name))
             .await
             .expect("the workspace")
     }
