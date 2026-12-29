@@ -21,6 +21,8 @@ pub struct Reading {
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Account {
+    /// Tells accounts of different readings apart; it is never shown or logged.
+    pub slot: u64,
     pub label: Label,
     pub status: AccountStatus,
 }
@@ -138,6 +140,7 @@ pub fn read(output: &[u8]) -> Result<Reading, ReadingFailure> {
 fn account(number: u64, row: Object<'_>) -> Account {
     let private = [row.text("email"), row.text("organizationName")];
     Account {
+        slot: number,
         label: Label::new(number, row.text("alias"), private),
         status: status(row),
     }

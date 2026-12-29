@@ -7,6 +7,7 @@ use jiff::Timestamp;
 use tokio::time::Instant;
 use tokio_util::sync::CancellationToken;
 
+use super::activity::{self, Activities};
 use super::reading::Reading;
 use super::run::{self, Outcome, RunFailure, UsageRunSettings};
 use crate::state::AppState;
@@ -27,6 +28,8 @@ pub struct UsageSnapshot {
     /// Whether a run is alive: one this server waits for, or the one for whose sake its last start
     /// was refused.
     pub run_under_way: bool,
+    /// What the readings so far tell of the use of the accounts in the last one.
+    pub activities: Activities,
 }
 
 type Clock = Arc<dyn Fn() -> Timestamp + Send + Sync>;
@@ -60,11 +63,14 @@ impl KeptUsage {
     }
 
     /// Keeps what came of a run that ended `now`, and logs when failures start, change or end.
-    fn note(&self, outcome: Outcome, now: Timestamp) {
+    /// `setting` is the set time from one reading to the next.
+    fn note(&self, outcome: Outcome, now: Timestamp, setting: Duration) {
         let mut kept = self.lock();
         kept.run_under_way = matches!(outcome, Outcome::UnderWay);
         match outcome {
             Outcome::Read(reading) => {
+                kept.activities
+                    .update(&reading, now, activity::span(setting));
                 kept.last = Some((reading, now));
                 if kept.failure.take().is_some() {
                     tracing::info!("the usage of the Claude subscriptions can be read again");
@@ -116,7 +122,7 @@ async fn collect<R: Future<Output = Outcome>>(
         kept.begin_run();
         let outcome = start_run().await;
         interval = interval_after(&outcome, interval, setting);
-        kept.note(outcome, clock());
+        kept.note(outcome, clock(), setting);
         tokio::time::sleep_until(next_tick(started, interval, Instant::now())).await;
     }
 }
@@ -146,6 +152,8 @@ mod tests {
     use std::cell::RefCell;
     use std::collections::VecDeque;
 
+    use serde_json::{Value, json};
+
     use super::super::reading::{self, ReadingFailure};
     use super::*;
 
@@ -153,12 +161,37 @@ mod tests {
     const FIVE_MINUTES: Duration = Duration::from_mins(5);
     const MISSING: Outcome = Outcome::Failed(RunFailure::ToolNotFound);
 
+    fn reading_of(rows: &Value) -> Reading {
+        let answer = json!({"schemaVersion": 1, "accounts": rows});
+        reading::read(answer.to_string().as_bytes()).unwrap()
+    }
+
     fn reading_with(accounts: usize) -> Reading {
         let rows: Vec<_> = (1..=accounts)
-            .map(|number| serde_json::json!({"number": number}))
+            .map(|number| json!({"number": number}))
             .collect();
-        let answer = serde_json::json!({"schemaVersion": 1, "accounts": rows});
-        reading::read(answer.to_string().as_bytes()).unwrap()
+        reading_of(&json!(rows))
+    }
+
+    /// A healthy row whose figure was taken at the time of the reading.
+    fn used(number: u64, percent: f64) -> Value {
+        json!({
+            "number": number,
+            "usageStatus": "ok",
+            "usage": {"fiveHour": {"pct": percent}},
+            "usageAgeSeconds": 0,
+        })
+    }
+
+    fn note_rows(kept: &KeptUsage, minute: i64, rows: &Value) {
+        let outcome = Outcome::Read(reading_of(rows));
+        kept.note(outcome, at(minute * 60), FIVE_MINUTES);
+    }
+
+    fn is_active(kept: &KeptUsage, slot: u64, minute: i64) -> Option<bool> {
+        let activities = kept.snapshot().activities;
+        let span = activity::span(FIVE_MINUTES);
+        activities.of(slot)?.is_active(at(minute * 60), span)
     }
 
     fn read() -> Outcome {
@@ -242,23 +275,23 @@ mod tests {
         assert_eq!(kept.snapshot(), UsageSnapshot::default());
 
         kept.begin(at(1));
-        kept.note(MISSING, at(2));
+        kept.note(MISSING, at(2), FIVE_MINUTES);
         let snapshot = kept.snapshot();
         assert_eq!(snapshot.started_at, Some(at(1)));
         assert_eq!(snapshot.last, None);
         assert_eq!(snapshot.failure, Some(RunFailure::ToolNotFound));
 
-        kept.note(Outcome::Read(reading_with(1)), at(3));
+        kept.note(Outcome::Read(reading_with(1)), at(3), FIVE_MINUTES);
         assert_eq!(kept.snapshot().failure, None);
 
         let no_answer = RunFailure::Reading(ReadingFailure::NoAnswer);
-        kept.note(Outcome::Failed(no_answer), at(4));
-        kept.note(Outcome::UnderWay, at(5));
+        kept.note(Outcome::Failed(no_answer), at(4), FIVE_MINUTES);
+        kept.note(Outcome::UnderWay, at(5), FIVE_MINUTES);
         let snapshot = kept.snapshot();
         assert_eq!(snapshot.last, Some((reading_with(1), at(3))));
         assert_eq!(snapshot.failure, Some(no_answer));
 
-        kept.note(Outcome::Read(reading_with(2)), at(6));
+        kept.note(Outcome::Read(reading_with(2)), at(6), FIVE_MINUTES);
         assert_eq!(
             kept.snapshot(),
             UsageSnapshot {
@@ -266,8 +299,121 @@ mod tests {
                 last: Some((reading_with(2), at(6))),
                 failure: None,
                 run_under_way: false,
+                activities: Activities::default(),
             }
         );
+    }
+
+    #[test]
+    fn accounts_are_told_apart_by_their_slots_and_several_can_be_active() {
+        let kept = KeptUsage::default();
+        note_rows(
+            &kept,
+            0,
+            &json!([used(1, 10.0), used(2, 50.0), used(3, 30.0)]),
+        );
+        for slot in 1..=3 {
+            assert_eq!(is_active(&kept, slot, 0), None, "{slot}");
+        }
+
+        note_rows(
+            &kept,
+            5,
+            &json!([used(3, 31.0), used(2, 50.0), used(1, 11.0)]),
+        );
+
+        assert_eq!(is_active(&kept, 1, 5), Some(true));
+        assert_eq!(is_active(&kept, 2, 5), Some(false));
+        assert_eq!(is_active(&kept, 3, 5), Some(true));
+    }
+
+    #[test]
+    fn accounts_that_share_a_slot_are_not_observed() {
+        let kept = KeptUsage::default();
+        note_rows(&kept, 0, &json!([used(1, 10.0)]));
+
+        note_rows(&kept, 5, &json!([used(1, 11.0), used(1, 50.0)]));
+        assert_eq!(is_active(&kept, 1, 5), None);
+
+        note_rows(&kept, 10, &json!([used(1, 12.0)]));
+        assert_eq!(is_active(&kept, 1, 10), None);
+        note_rows(&kept, 15, &json!([used(1, 13.0)]));
+        assert_eq!(is_active(&kept, 1, 15), Some(true));
+    }
+
+    #[test]
+    fn an_account_that_cannot_be_used_or_is_gone_starts_anew() {
+        for rows in [
+            json!([{"number": 1, "usageStatus": "relogin_required"}]),
+            json!([{"number": 1, "usageStatus": "no_credentials"}]),
+            json!([{"number": 1, "usageStatus": "api_key"}]),
+            json!([used(2, 10.0)]),
+            json!([]),
+        ] {
+            let kept = KeptUsage::default();
+            note_rows(&kept, 0, &json!([used(1, 10.0)]));
+            note_rows(&kept, 5, &json!([used(1, 11.0)]));
+            assert_eq!(is_active(&kept, 1, 5), Some(true));
+
+            note_rows(&kept, 10, &rows);
+            assert_eq!(is_active(&kept, 1, 10), None, "{rows}");
+            note_rows(&kept, 15, &json!([used(1, 12.0)]));
+            assert_eq!(is_active(&kept, 1, 15), None, "{rows}");
+            note_rows(&kept, 20, &json!([used(1, 12.0)]));
+            assert_eq!(is_active(&kept, 1, 20), Some(false), "{rows}");
+        }
+    }
+
+    #[test]
+    fn an_account_without_current_usage_keeps_its_observation() {
+        for row in [
+            json!({
+                "number": 1,
+                "usageStatus": "unavailable",
+                "lastGoodUsage": {"fiveHour": {"pct": 90.0}},
+                "lastGoodAgeSeconds": 0,
+            }),
+            json!({"number": 1, "usageStatus": "unavailable"}),
+            json!({"number": 1, "usageStatus": "something_new"}),
+        ] {
+            let kept = KeptUsage::default();
+            note_rows(&kept, 0, &json!([used(1, 10.0)]));
+            let before = kept.snapshot().activities;
+
+            note_rows(&kept, 5, &json!([row]));
+            assert_eq!(kept.snapshot().activities, before, "{row}");
+
+            note_rows(&kept, 10, &json!([used(1, 11.0)]));
+            assert_eq!(is_active(&kept, 1, 10), Some(true), "{row}");
+        }
+    }
+
+    #[test]
+    fn a_run_without_a_reading_changes_no_activity() {
+        let kept = KeptUsage::default();
+        note_rows(&kept, 0, &json!([used(1, 10.0)]));
+        note_rows(&kept, 5, &json!([used(1, 11.0)]));
+        let before = kept.snapshot().activities;
+
+        kept.begin_run();
+        assert_eq!(kept.snapshot().activities, before);
+        for outcome in [MISSING, Outcome::UnderWay] {
+            kept.note(outcome, at(600), FIVE_MINUTES);
+            assert_eq!(kept.snapshot().activities, before);
+        }
+    }
+
+    #[test]
+    fn an_account_starts_anew_when_the_clock_was_set_back() {
+        let kept = KeptUsage::default();
+        note_rows(&kept, 60, &json!([used(1, 10.0)]));
+        note_rows(&kept, 65, &json!([used(1, 11.0)]));
+
+        note_rows(&kept, 30, &json!([used(1, 12.0)]));
+        assert_eq!(is_active(&kept, 1, 30), None);
+
+        note_rows(&kept, 35, &json!([used(1, 13.0)]));
+        assert_eq!(is_active(&kept, 1, 35), Some(true));
     }
 
     #[tokio::test(start_paused = true)]

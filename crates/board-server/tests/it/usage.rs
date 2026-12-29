@@ -399,7 +399,12 @@ async fn a_request_neither_waits_for_a_run_nor_starts_one() {
 
     assert_eq!(
         reader.board.get("/api/usage").await.json(),
-        json!({"enabled": true, "state": "no_reading_yet", "intervalMinutes": 60})
+        json!({
+            "enabled": true,
+            "state": "no_reading_yet",
+            "intervalMinutes": 60,
+            "activeWithinMinutes": 180,
+        })
     );
     manager.release();
     reader.until_label("example-one").await;
@@ -432,6 +437,7 @@ async fn a_request_tells_ages_by_the_clock_of_the_readings() {
             "enabled": true,
             "state": "ok",
             "intervalMinutes": 5,
+            "activeWithinMinutes": 20,
             "readSecondsAgo": 600,
             "accounts": [{
                 "label": "example-one",
@@ -448,6 +454,35 @@ async fn a_request_tells_ages_by_the_clock_of_the_readings() {
     assert_eq!(answer["state"], "stale");
     assert_eq!(answer["reason"], "no_recent_run");
     assert_eq!(answer["accounts"][0]["fiveHour"], json!({"ended": true}));
+}
+
+#[tokio::test]
+async fn an_account_whose_use_rose_between_readings_is_active() {
+    let manager = UserManager::new();
+    let clock = Clock::new();
+    let reading_clock = clock.clone();
+    let settings = UsageRunSettings {
+        clock: Arc::new(move || reading_clock.time()),
+        ..manager.settings()
+    };
+    let reader = Reader::start_with(manager.tool(), SHORT, settings);
+    reader.until_label("example-one").await;
+    let mut higher = accounts("example-two");
+    higher["accounts"][0]["usage"]["fiveHour"]["pct"] = json!(12.0);
+    manager.answers(&higher);
+    // Otherwise a run with the lower figure could still end at the later time and hide the rise.
+    reader.until_label("example-two").await;
+    let answer = reader.board.get("/api/usage").await.json();
+    assert_eq!(answer["accounts"][0].get("active"), None);
+
+    clock.move_to("2030-01-01T04:05:00Z");
+    let read_at = || reader.usage().last.map(|(_, taken_at)| taken_at);
+    until(|| read_at() == Some(clock.time()), "a later reading").await;
+
+    let answer = reader.board.get("/api/usage").await.json();
+    assert_eq!(answer["state"], "ok");
+    assert_eq!(answer["accounts"][0]["active"], true);
+    assert_eq!(answer["accounts"][0]["roseSecondsAgo"], 1);
 }
 
 #[tokio::test]

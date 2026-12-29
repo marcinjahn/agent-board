@@ -7,7 +7,9 @@ use jiff::Timestamp;
 use serde::Serialize;
 use serde_json::{Value, json};
 
+use super::activity::{self, Activity};
 use super::collector::UsageSnapshot;
+use super::elapsed;
 use super::reading::{Account, AccountStatus, Reading, Usage, Window};
 
 /// A reading that nothing newer has replaced for this many intervals is stale.
@@ -20,6 +22,7 @@ struct UsageAnswer {
     #[serde(flatten)]
     state: State,
     interval_minutes: u64,
+    active_within_minutes: u64,
     #[serde(flatten)]
     reading: Option<ReadingAnswer>,
 }
@@ -51,10 +54,21 @@ struct AccountAnswer {
     reason: Option<&'static str>,
     #[serde(skip_serializing_if = "Option::is_none")]
     age_seconds: Option<u64>,
+    #[serde(flatten)]
+    activity: ActivityAnswer,
     #[serde(skip_serializing_if = "Option::is_none")]
     five_hour: Option<WindowAnswer>,
     #[serde(skip_serializing_if = "Option::is_none")]
     seven_day: Option<WindowAnswer>,
+}
+
+#[derive(Default, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct ActivityAnswer {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    active: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    rose_seconds_ago: Option<u64>,
 }
 
 #[derive(Serialize)]
@@ -95,33 +109,56 @@ pub(crate) fn build(snapshot: &UsageSnapshot, settings: &UsageSettings, now: Tim
         Some((reading, _)) if reading.accounts.is_empty() => State::NoAccounts,
         Some(_) => State::Ok,
     };
+    let active_within = activity::span(settings.refresh);
+    let reading_is_current = matches!(state, State::Ok);
+    let activity_of = |account: &Account| match snapshot.activities.of(account.slot) {
+        Some(activity) if reading_is_current && matches!(account.status, AccountStatus::Ok(_)) => {
+            activity_answer(activity, active_within, now)
+        }
+        _ => ActivityAnswer::default(),
+    };
     let answer = UsageAnswer {
         enabled: true,
         state,
         interval_minutes: settings.refresh.as_secs() / 60,
-        reading: last.map(|(reading, age)| reading_answer(reading, age, now)),
+        active_within_minutes: active_within.as_secs() / 60,
+        reading: last.map(|(reading, age)| reading_answer(reading, age, now, activity_of)),
     };
     json!(answer)
 }
 
-/// The time from `then` to `now`; none if the clock was set back in between.
-fn elapsed(then: Timestamp, now: Timestamp) -> Duration {
-    Duration::try_from(now.duration_since(then)).unwrap_or_default()
-}
-
-fn reading_answer(reading: &Reading, age: Duration, now: Timestamp) -> ReadingAnswer {
+fn reading_answer(
+    reading: &Reading,
+    age: Duration,
+    now: Timestamp,
+    activity_of: impl Fn(&Account) -> ActivityAnswer,
+) -> ReadingAnswer {
     ReadingAnswer {
         read_seconds_ago: age.as_secs(),
         accounts: reading
             .accounts
             .iter()
-            .map(|account| account_answer(account, age, now))
+            .map(|account| account_answer(account, age, now, activity_of(account)))
             .collect(),
         accounts_left_out: reading.left_out,
     }
 }
 
-fn account_answer(account: &Account, since_reading: Duration, now: Timestamp) -> AccountAnswer {
+fn activity_answer(activity: &Activity, active_within: Duration, now: Timestamp) -> ActivityAnswer {
+    ActivityAnswer {
+        active: activity.is_active(now, active_within),
+        rose_seconds_ago: activity
+            .rose_at()
+            .map(|rose_at| elapsed(rose_at, now).as_secs()),
+    }
+}
+
+fn account_answer(
+    account: &Account,
+    since_reading: Duration,
+    now: Timestamp,
+    activity: ActivityAnswer,
+) -> AccountAnswer {
     let (status, reason, usage) = match &account.status {
         AccountStatus::Ok(usage) => ("ok", None, Some(usage)),
         AccountStatus::Stale(usage) => ("stale", None, Some(usage)),
@@ -145,6 +182,7 @@ fn account_answer(account: &Account, since_reading: Duration, now: Timestamp) ->
         age_seconds: usage
             .and_then(|usage| usage.age)
             .map(|age| age.saturating_add(since_reading).as_secs()),
+        activity,
         five_hour: window(|usage| usage.five_hour.as_ref()),
         seven_day: window(|usage| usage.seven_day.as_ref()),
     }
@@ -191,12 +229,23 @@ mod tests {
     }
 
     fn kept(rows: &Value) -> UsageSnapshot {
-        UsageSnapshot {
+        kept_after([(0, rows.clone())])
+    }
+
+    /// What is kept after readings of the given rows, each at its seconds from [`TAKEN_AT`].
+    fn kept_after(readings: impl IntoIterator<Item = (i64, Value)>) -> UsageSnapshot {
+        let mut snapshot = UsageSnapshot {
             started_at: Some(taken_at()),
-            last: Some((reading_of(rows), taken_at())),
-            failure: None,
-            run_under_way: false,
+            ..UsageSnapshot::default()
+        };
+        for (seconds, rows) in readings {
+            let (reading, read_at) = (reading_of(&rows), later(seconds));
+            snapshot
+                .activities
+                .update(&reading, read_at, activity::span(INTERVAL));
+            snapshot.last = Some((reading, read_at));
         }
+        snapshot
     }
 
     fn failed(snapshot: UsageSnapshot) -> UsageSnapshot {
@@ -226,8 +275,31 @@ mod tests {
         })
     }
 
+    /// A healthy row with another figure for the five hours, taken `age` seconds before the reading.
+    fn used(number: u64, five_hour: f64, age: u32) -> Value {
+        let mut row = healthy(number);
+        row["usage"]["fiveHour"]["pct"] = json!(five_hour);
+        row["usageAgeSeconds"] = json!(age);
+        row
+    }
+
     fn answer_at(snapshot: &UsageSnapshot, seconds: i64) -> Value {
         build(snapshot, &on(), later(seconds))
+    }
+
+    /// `active` and `roseSecondsAgo` of the account at `index`.
+    fn activity_at(
+        snapshot: &UsageSnapshot,
+        seconds: i64,
+        index: usize,
+    ) -> (Option<Value>, Option<Value>) {
+        let answer = answer_at(snapshot, seconds);
+        let account = &answer["accounts"][index];
+        assert!(account.is_object(), "no account {index} in {answer}");
+        (
+            account.get("active").cloned(),
+            account.get("roseSecondsAgo").cloned(),
+        )
     }
 
     #[test]
@@ -251,6 +323,7 @@ mod tests {
                 "enabled": true,
                 "state": "ok",
                 "intervalMinutes": 5,
+                "activeWithinMinutes": 20,
                 "readSecondsAgo": 42,
                 "accounts": [
                     {
@@ -276,7 +349,12 @@ mod tests {
         let waiting = UsageSnapshot::default();
         assert_eq!(
             answer_at(&waiting, 3600),
-            json!({"enabled": true, "state": "no_reading_yet", "intervalMinutes": 5})
+            json!({
+                "enabled": true,
+                "state": "no_reading_yet",
+                "intervalMinutes": 5,
+                "activeWithinMinutes": 20,
+            })
         );
 
         assert_eq!(
@@ -286,6 +364,7 @@ mod tests {
                 "state": "not_available",
                 "reason": "tool_error",
                 "intervalMinutes": 5,
+                "activeWithinMinutes": 20,
             })
         );
     }
@@ -432,5 +511,117 @@ mod tests {
 
         assert_eq!(answer["accounts"].as_array().map(Vec::len), Some(8));
         assert_eq!(answer["accountsLeftOut"], 4);
+    }
+
+    #[test]
+    fn an_account_whose_use_rose_is_active_and_one_whose_use_did_not_is_not() {
+        let first = json!([used(1, 11.0, 1), used(2, 3.0, 200)]);
+        let second = json!([used(1, 12.0, 1), used(2, 3.0, 200)]);
+
+        let once = kept_after([(-300, first.clone())]);
+        for index in [0, 1] {
+            assert_eq!(activity_at(&once, -258, index), (None, None), "{index}");
+        }
+
+        let twice = kept_after([(-300, first), (0, second)]);
+        assert_eq!(
+            activity_at(&twice, 42, 0),
+            (Some(json!(true)), Some(json!(43)))
+        );
+        assert_eq!(activity_at(&twice, 42, 1), (Some(json!(false)), None));
+    }
+
+    #[test]
+    fn active_lapses_by_the_age_of_the_figures_and_the_last_rise_stays() {
+        let rise = [
+            (-300, json!([used(1, 11.0, 1)])),
+            (0, json!([used(1, 12.0, 1)])),
+        ];
+        let same_figures_again = (900, json!([used(1, 12.0, 901)]));
+        let new_figures = (900, json!([used(1, 12.0, 1)]));
+
+        for (last, lapsed) in [
+            (same_figures_again, None),
+            (new_figures, Some(json!(false))),
+        ] {
+            let snapshot = kept_after(rise.iter().cloned().chain([last]));
+            assert_eq!(
+                activity_at(&snapshot, 1199, 0),
+                (Some(json!(true)), Some(json!(1200)))
+            );
+            assert_eq!(
+                activity_at(&snapshot, 1200, 0),
+                (lapsed, Some(json!(1201)))
+            );
+        }
+    }
+
+    #[test]
+    fn only_a_healthy_account_of_a_current_reading_has_an_activity() {
+        let rise = [
+            (-300, json!([used(1, 11.0, 1)])),
+            (0, json!([used(1, 12.0, 1)])),
+        ];
+        let known = (Some(json!(true)), Some(json!(900)));
+        let risen = kept_after(rise.clone());
+        assert_eq!(activity_at(&risen, 899, 0), known);
+        assert_eq!(answer_at(&risen, 900)["state"], "stale");
+        assert_eq!(activity_at(&risen, 900, 0), (None, None));
+
+        let last_good = json!({
+            "number": 1,
+            "usageStatus": "unavailable",
+            "lastGoodUsage": {"fiveHour": {"pct": 12.0}},
+            "lastGoodAgeSeconds": 301.0,
+        });
+        for (row, status) in [
+            (last_good, "stale"),
+            (json!({"number": 1, "usageStatus": "unavailable"}), "error"),
+            (json!({"number": 1}), "unknown"),
+        ] {
+            let snapshot = kept_after(rise.iter().cloned().chain([(300, json!([row]))]));
+            let answer = answer_at(&snapshot, 300);
+            assert_eq!(answer["state"], "ok");
+            assert_eq!(answer["accounts"][0]["status"], status);
+            assert_eq!(activity_at(&snapshot, 300, 0), (None, None), "{status}");
+        }
+    }
+
+    #[test]
+    fn every_state_tells_for_how_long_an_account_counts_as_active() {
+        let reading = kept(&json!([healthy(1)]));
+        let longer_interval = UsageSettings {
+            refresh: Duration::from_mins(10),
+            ..on()
+        };
+        for (snapshot, seconds, state) in [
+            (UsageSnapshot::default(), 0, "no_reading_yet"),
+            (failed(UsageSnapshot::default()), 0, "not_available"),
+            (kept(&json!([])), 0, "no_accounts"),
+            (reading.clone(), 0, "ok"),
+            (reading, 1800, "stale"),
+        ] {
+            for (settings, minutes) in [(&on(), 20), (&longer_interval, 30)] {
+                let answer = build(&snapshot, settings, later(seconds));
+                assert_eq!(answer["state"], state, "{minutes}");
+                assert_eq!(answer["activeWithinMinutes"], minutes, "{state}");
+            }
+        }
+    }
+
+    #[test]
+    fn an_answer_holds_no_slot_and_no_earlier_figure() {
+        let snapshot = kept_after([
+            (-300, json!([used(4711, 11.0625, 1)])),
+            (0, json!([used(4711, 12.0, 1)])),
+        ]);
+
+        let answer = answer_at(&snapshot, 0);
+
+        assert_eq!(answer["accounts"][0]["active"], true);
+        let body = answer.to_string();
+        for hidden in ["4711", "11.0625"] {
+            assert!(!body.contains(hidden), "{hidden} in {body}");
+        }
     }
 }
