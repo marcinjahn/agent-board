@@ -433,8 +433,11 @@ async fn a_phase_says_that_nothing_works_on_it_ten_minutes_after_its_session_sto
     let plan = work.plan().await;
     let sentence = &plan["phases"][0]["says"];
     let text = sentence["text"].as_str().expect("a text");
-    let expected = "Task 1 Documents is in progress, but nothing has worked on it since ";
-    assert!(text.starts_with(expected), "{text}");
+    assert!(
+        text.starts_with("nothing has worked on this since "),
+        "{text}"
+    );
+    assert!(text.ends_with(" · Task 1 Documents"), "{text}");
     assert_eq!(sentence["mark"], "warn");
     assert_eq!(
         plan["phases"][1]["says"],
@@ -444,7 +447,7 @@ async fn a_phase_says_that_nothing_works_on_it_ten_minutes_after_its_session_sto
     work.take(&[turn("UserPromptSubmit", 600)]).await;
     assert_eq!(
         work.plan().await["phases"][0]["says"],
-        says("Documents · nothing heard for 25\u{a0}min", "other")
+        says("nothing heard for 25\u{a0}min · Documents", "other")
     );
 
     work.take(&[turn("Stop", 510)]).await;

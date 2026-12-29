@@ -1144,8 +1144,8 @@ which they apply, and what writes each field of the files.
 
 A phase in progress whose session is idle says so first, such as `its session is idle · ` and a
 task's title, and a task in progress says `its session is idle`. Once nothing has worked on the phase for 10 minutes it warns, such as `nothing has
-worked on this since 14:05`, where the board can know that. A phase with no task left says which one
-finished and that `the next step is not planned yet`.
+worked on this since 14:05`, where the board can know that. A phase with no task left says
+`next step not planned yet`, then which one finished.
 
 An item can name the phase it is about, with `"phase"` in its JSON or with
 `agent-board item <ID> --phase <ID of the phase>`. While such a `decision` or `action` is open and

@@ -157,6 +157,23 @@ fn in_progress(tasks: &Value) -> Value {
     json!([{"id": 9, "status": "in_progress", "tasks": tasks}])
 }
 
+/// About what a row shows of a sentence on a phone 375 pixels wide.
+const SEEN_ON_A_PHONE: usize = 28;
+
+/// A title that fits its cut and one far longer than that.
+fn short_and_long_titles() -> [String; 2] {
+    ["Documents".to_owned(), "Documents ".repeat(30)]
+}
+
+/// Asserts that a row that cuts the sentence of the first of `phases` still shows `point`.
+#[track_caller]
+fn assert_point_is_seen(phases: &Value, session: &SessionFacts, point: &str) {
+    let told = told(phases, session, &nothing_known());
+    let text = told["phases"][0]["says"]["text"].as_str().unwrap();
+    let seen: String = text.chars().take(SEEN_ON_A_PHONE).collect();
+    assert!(seen.contains(point), "{text}");
+}
+
 /// What the tasks of the only one of `phases` say.
 fn task_sentences(phases: &Value, session: &SessionFacts, github: &GithubAnswers) -> Vec<Value> {
     let told = told(phases, session, github);
@@ -164,7 +181,7 @@ fn task_sentences(phases: &Value, session: &SessionFacts, github: &GithubAnswers
     tasks.iter().map(|task| task["says"].clone()).collect()
 }
 
-const NO_TASK_LEFT: &str = "no task is left; the next step is not planned yet";
+const NO_TASK_LEFT: &str = "next step not planned yet · no task is left";
 const DECISION: &str = "waits for you: the decision on the review";
 
 mod any_phase {
@@ -719,7 +736,7 @@ mod phase_in_progress {
             );
         }
         let green = commit(Checks::Passing);
-        let nothing_planned = "Task 1 is finished; the next step is not planned yet";
+        let nothing_planned = "next step not planned yet · Task 1 finished";
         assert_last(&pushed, &working(), &green, nothing_planned, "open");
         let failing = pull_request(PullRequestState::Open, Checks::Failing);
         let with_pull_request = phase(json!({"prUrl": PULL_REQUEST}));
@@ -1067,7 +1084,7 @@ mod no_task_left {
                 {"id": 5, "status": "dropped", "completedAt": "2026-03-02T11:59:00Z"},
             ]));
             let finished = format!("Task 17 Fix Pane Keys finished at {shown}");
-            let text = format!("{finished}; the next step is not planned yet");
+            let text = format!("next step not planned yet · {finished}");
             assert_says(&phases, &text, "open");
         }
     }
@@ -1080,9 +1097,38 @@ mod no_task_left {
                 {"id": 17, "title": "Fix Pane Keys", "status": "completed"},
                 {"id": 18, "status": "dropped"},
             ])),
-            "Task 17 Fix Pane Keys is finished; the next step is not planned yet",
+            "next step not planned yet · Task 17 Fix Pane Keys finished",
             "open",
         );
+    }
+
+    const NOT_PLANNED: &str = "next step not planned yet";
+
+    #[test]
+    fn a_cut_row_still_says_it_before_a_task_with_a_finishing_time() {
+        for title in short_and_long_titles() {
+            let phases = in_progress(&json!([{
+                "id": 1, "title": title, "status": "completed",
+                "completedAt": "2026-03-02T11:05:00Z",
+            }]));
+            assert_point_is_seen(&phases, &working(), NOT_PLANNED);
+        }
+    }
+
+    #[test]
+    fn a_cut_row_still_says_it_before_a_task_without_a_finishing_time() {
+        for title in short_and_long_titles() {
+            let phases = in_progress(&json!([{"id": 1, "title": title, "status": "completed"}]));
+            assert_point_is_seen(&phases, &working(), NOT_PLANNED);
+        }
+    }
+
+    #[test]
+    fn a_cut_row_still_says_it_without_a_finished_task() {
+        for title in short_and_long_titles() {
+            let phases = in_progress(&json!([{"id": 1, "title": title, "status": "dropped"}]));
+            assert_point_is_seen(&phases, &working(), NOT_PLANNED);
+        }
     }
 
     #[test]
@@ -1097,7 +1143,7 @@ mod no_task_left {
         let cut = format!("{}…", "ż".repeat(39));
         for (title, shown) in [(whole.clone(), &whole), (format!("{whole}ż"), &cut)] {
             let phases = in_progress(&json!([{"id": 1, "title": title, "status": "completed"}]));
-            let text = format!("Task 1 {shown} is finished; the next step is not planned yet");
+            let text = format!("next step not planned yet · Task 1 {shown} finished");
             assert_says(&phases, &text, "open");
         }
     }
@@ -1378,7 +1424,7 @@ mod unrecorded_step {
             (
                 "user",
                 "completed",
-                "Task 13 is finished; the next step is not planned yet",
+                "next step not planned yet · Task 13 finished",
                 "open",
                 done,
             ),
@@ -1707,7 +1753,7 @@ mod agents_at_work {
 
         let (task, phase) = told_after(events.to_vec());
         assert_eq!(task, says(silence, "other"));
-        assert_eq!(phase, says(&format!("Documents · {silence}"), "other"));
+        assert_eq!(phase, says(&format!("{silence} · Documents"), "other"));
 
         let phases = in_progress(&json!([
             {"id": 1, "title": "Documents", "status": "in_progress"},
@@ -1731,8 +1777,37 @@ mod agents_at_work {
         assert_eq!(phase["tasks"][1]["says"], longer);
         assert_eq!(
             phase["says"],
-            says(&format!("2 tasks · {silence}"), "other")
+            says(&format!("{silence} · 2 tasks"), "other")
         );
+    }
+
+    /// Phase 9 with `count` tasks in progress, all titled `title` and silent for 25 minutes.
+    fn all_silent(title: &str, count: u32) -> (Value, SessionFacts) {
+        let tasks: Vec<_> = (1..=count)
+            .map(|id| json!({"id": id, "title": title, "status": "in_progress"}))
+            .collect();
+        let phases = in_progress(&json!(tasks));
+        let events: Vec<Value> = (1..=count)
+            .flat_map(|id| enters(&format!("agent-{id}"), id, "11:35:00"))
+            .collect();
+        let session = after(&phases, &events);
+        (phases, session)
+    }
+
+    #[test]
+    fn a_cut_row_still_says_how_long_nothing_was_heard_of_one_task() {
+        for title in short_and_long_titles() {
+            let (phases, session) = all_silent(&title, 1);
+            assert_point_is_seen(&phases, &session, "nothing heard for 25\u{a0}min");
+        }
+    }
+
+    #[test]
+    fn a_cut_row_still_says_how_long_nothing_was_heard_of_several_tasks() {
+        for title in short_and_long_titles() {
+            let (phases, session) = all_silent(&title, 3);
+            assert_point_is_seen(&phases, &session, "nothing heard for 25\u{a0}min");
+        }
     }
 
     /// As [`after`], once the server has started again since.
@@ -1768,7 +1843,7 @@ mod agents_at_work {
                 (
                     "11:45:30",
                     "nothing heard for 14\u{a0}min".to_owned(),
-                    "Documents · nothing heard for 14\u{a0}min".to_owned(),
+                    "nothing heard for 14\u{a0}min · Documents".to_owned(),
                     "other",
                 ),
             ] {
@@ -1973,6 +2048,35 @@ mod agents_at_work {
             idle_since("11:40:00", session)
         }
 
+        /// Asserts it of a quiet phase with `count` tasks of the status `status`.
+        #[track_caller]
+        fn assert_warning_is_seen(status: &str, count: u32) {
+            for title in short_and_long_titles() {
+                let tasks: Vec<_> = (1..=count)
+                    .map(|id| json!({"id": id, "title": title, "status": status}))
+                    .collect();
+                let phases = in_progress(&json!(tasks));
+                let session = after(&phases, &worked("a", 1, "11:30:00"));
+                let session = idle_since("11:40:00", session);
+                assert_point_is_seen(&phases, &session, "nothing has worked on this");
+            }
+        }
+
+        #[test]
+        fn a_cut_row_still_warns_with_no_task_in_progress() {
+            assert_warning_is_seen("pending", 1);
+        }
+
+        #[test]
+        fn a_cut_row_still_warns_with_one_task_in_progress() {
+            assert_warning_is_seen("in_progress", 1);
+        }
+
+        #[test]
+        fn a_cut_row_still_warns_with_several_tasks_in_progress() {
+            assert_warning_is_seen("in_progress", 2);
+        }
+
         #[test]
         fn it_is_said_once_the_quiet_has_lasted_ten_minutes() {
             let one = documents();
@@ -1981,35 +2085,31 @@ mod agents_at_work {
                 {"id": 2, "title": "Search", "status": "in_progress"},
             ]));
             let none = in_progress(&json!([{"id": 1, "title": "Documents", "status": "pending"}]));
-            for (phases, text, before, mark_before) in [
+            for (phases, left_alone, before, mark_before) in [
                 (
                     one,
-                    "Task 1 Documents is in progress, but nothing has worked on it since",
+                    " · Task 1 Documents",
                     "its session is idle · Documents",
                     "other",
                 ),
                 (
                     several,
-                    "2 tasks are in progress, but nothing has worked on them since",
+                    " · 2 tasks in progress",
                     "its session is idle · Documents and 1 more",
                     "other",
                 ),
-                (
-                    none,
-                    "nothing has worked on this since",
-                    "next: Task 1 Documents",
-                    "open",
-                ),
+                (none, "", "next: Task 1 Documents", "open"),
             ] {
                 let session = after(&phases, &worked("a", 1, "11:30:00"));
                 let assert_since = |since: &str, text: &str, mark: &str| {
                     let session = idle_since(since, session.clone());
                     assert_last(&phases, &session, &nothing_known(), text, mark);
                 };
+                let warns = |at: &str| format!("nothing has worked on this since {at}{left_alone}");
                 assert_since("11:51:00", before, mark_before);
                 assert_since("11:50:01", before, mark_before);
-                assert_since("11:50:00", &format!("{text} 13:50"), "warn");
-                assert_since("11:49:00", &format!("{text} 13:49"), "warn");
+                assert_since("11:50:00", &warns("13:50"), "warn");
+                assert_since("11:49:00", &warns("13:49"), "warn");
             }
         }
 
@@ -2024,7 +2124,7 @@ mod agents_at_work {
 
             assert_eq!(
                 said_since("11:50:00"),
-                "Task 1 Documents is in progress, but nothing has worked on it since 13:50"
+                "nothing has worked on this since 13:50 · Task 1 Documents"
             );
             assert_eq!(said_since("11:51:00"), "its session is idle · Documents");
         }
@@ -2043,7 +2143,7 @@ mod agents_at_work {
                     };
                     let since_then = with_time("11:45:00");
                     let text = phase_text(&since_then, &session);
-                    assert!(text.ends_with("since 13:45"), "{field}: {text}");
+                    assert!(text.contains("since 13:45 · "), "{field}: {text}");
                     assert!(!is_said(&with_time("11:59:00"), &session), "{field}");
                 }
             }
@@ -2185,7 +2285,7 @@ mod agents_at_work {
 
             events.push(end("a", "11:45:00", "c", "Bash"));
             let session = idle_since("11:35:00", after(&phases, &events));
-            assert!(phase_text(&phases, &session).ends_with("since 13:45"));
+            assert!(phase_text(&phases, &session).contains("since 13:45 · "));
         }
 
         #[test]
@@ -2220,7 +2320,7 @@ mod agents_at_work {
                 assert!(!is_said(&phases, &session), "{stopped}");
             }
             let session = idle_since("11:31:00", session);
-            assert!(phase_text(&phases, &session).ends_with("since 13:31"));
+            assert!(phase_text(&phases, &session).contains("since 13:31 · "));
         }
 
         #[test]
@@ -2249,7 +2349,7 @@ mod agents_at_work {
             assert!(!is_said(&phases, &session));
             assert!(!is_said(&phases, &idle_since("11:51:00", session.clone())));
             let text = phase_text(&phases, &idle_since("11:50:00", session));
-            assert!(text.ends_with("since 13:50"), "{text}");
+            assert!(text.contains("since 13:50 · "), "{text}");
         }
 
         #[test]
@@ -2267,7 +2367,7 @@ mod agents_at_work {
             assert_eq!(session.activity.work["9"].all.heard, Some(at("11:30:00")));
             assert_eq!(
                 phase_text(&phases, &session),
-                "Task 2 Search is in progress, but nothing has worked on it since 13:46"
+                "nothing has worked on this since 13:46 · Task 2 Search"
             );
         }
 
@@ -2284,16 +2384,14 @@ mod agents_at_work {
                 phases[0]["tasks"][0]["title"] = title.as_str().into();
                 assert_eq!(
                     phase_text(&phases, &quiet()),
-                    format!(
-                        "Task 1 {shown} is in progress, but nothing has worked on it since 13:40"
-                    )
+                    format!("nothing has worked on this since 13:40 · Task 1 {shown}")
                 );
             }
 
             let untitled = in_progress(&json!([{"id": 1, "status": "in_progress"}]));
             assert_eq!(
                 phase_text(&untitled, &quiet()),
-                "Task 1 is in progress, but nothing has worked on it since 13:40"
+                "nothing has worked on this since 13:40 · Task 1"
             );
         }
     }
@@ -2385,7 +2483,7 @@ mod agents_at_work {
             told_after("11:20:00", WAITS, "waiting");
             told_after(
                 "11:40:00",
-                "Task 1 Documents is in progress, but nothing has worked on it since 13:45",
+                "nothing has worked on this since 13:45 · Task 1 Documents",
                 "warn",
             );
         }
@@ -2809,7 +2907,7 @@ mod made_up_manifests {
             {"id": 2, "type": "verification", "status": "completed", "blockedBy": [1]},
         ]));
         for session in [working(), idle(), ended()] {
-            let text = "Task 2 is finished; the next step is not planned yet";
+            let text = "next step not planned yet · Task 2 finished";
             assert_last(&phases, &session, &nothing_known(), text, "open");
         }
     }

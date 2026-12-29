@@ -2,6 +2,9 @@
 //!
 //! The sentences and their order are those of `docs/initiative-plan.md`: the first that applies
 //! wins, so the order of the calls in [`Case::phase_says`] and [`Case::task_row`] is the rule.
+//!
+//! A narrow row cuts a sentence at its end, so one that warns of quiet, tells of silence or of a
+//! step that is not planned says that before it names a task.
 
 use std::collections::{HashMap, HashSet};
 use std::hash::{DefaultHasher, Hash, Hasher};
@@ -1019,17 +1022,12 @@ impl Case<'_, '_> {
         }
         let at = clock_time(since, now, &self.facts.session.zone);
         let in_progress: Vec<_> = self.in_progress().collect();
-        Some(Mark::Warn.says(match in_progress.as_slice() {
-            [] => format!("nothing has worked on this since {at}"),
-            [task] => format!(
-                "{} is in progress, but nothing has worked on it since {at}",
-                id_and_title(task)
-            ),
-            tasks => format!(
-                "{} tasks are in progress, but nothing has worked on them since {at}",
-                tasks.len()
-            ),
-        }))
+        let left_alone = match in_progress.as_slice() {
+            [] => String::new(),
+            [task] => format!(" · {}", id_and_title(task)),
+            tasks => format!(" · {} tasks in progress", tasks.len()),
+        };
+        Some(Mark::Warn.says(format!("nothing has worked on this since {at}{left_alone}")))
     }
 
     /// Since when nobody works on the phase, `None` when somebody may or the board cannot know.
@@ -1085,7 +1083,7 @@ impl Case<'_, '_> {
                 format!("{count} tasks")
             };
             let silence = silence_words(latest, self.facts.now);
-            return Some(Mark::Other.says(format!("{silent} · {silence}")));
+            return Some(Mark::Other.says(format!("{silence} · {silent}")));
         }
         let has_agents = self
             .in_progress()
@@ -1129,15 +1127,15 @@ impl Case<'_, '_> {
         let last_timed = finished()
             .filter_map(|task| Some((task, task.completed_at()?)))
             .max_by_key(|(_, at)| *at);
-        let before = if let Some((task, at)) = last_timed {
+        let last = if let Some((task, at)) = last_timed {
             let at = clock_time(at, self.facts.now, &self.facts.session.zone);
             format!("{} finished at {at}", id_and_title(task))
         } else if let Some(task) = finished().next_back() {
-            format!("{} is finished", id_and_title(task))
+            format!("{} finished", id_and_title(task))
         } else {
             "no task is left".to_owned()
         };
-        Mark::Open.says(format!("{before}; the next step is not planned yet"))
+        Mark::Open.says(format!("next step not planned yet · {last}"))
     }
 
     fn task_waits_or_not_started(&self, task: &Task) -> Says {

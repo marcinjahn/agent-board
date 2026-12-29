@@ -181,11 +181,11 @@ user, as the board's own such lines are.
 | 13a | a task in progress whose agents wait at a permission dialog (see the task's rows)                                                    | "waits for you: a permission in the terminal"                                                                                                                                                                         | `waiting`                                                          |
 | 14  | a `delivery` task in progress, or all tasks done with a `commitUrl`; the checks are not green                                        | "waits for CI: running", "CI failed", "no checks reported yet", "waits for CI: state not known"                                                                                                                       | `waiting`; "CI failed" is `warn`                                   |
 | 14a | `in_progress`, the file's `now` line still holds (see the note on line 14a)                                                          | the line's `text`                                                                                                                                                                                                     | `waiting`                                                          |
-| 14b | `in_progress`, nothing has worked on the phase for 10 minutes (see the note on line 14b)                                             | "nothing has worked on this since 14:05", "Task 13 Fix Pane Keys is in progress, but nothing has worked on it since 14:05", "3 tasks are in progress, but nothing has worked on them since 14:05"                     | `warn`                                                             |
-| 15  | a task in progress                                                                                                                   | "working: " and the task's title; "its session is idle · " or "its session has ended · " and the title; or the title, " · " and "nothing heard for 12 min"                                                            | `running`; `other` where it says no "working"                      |
+| 14b | `in_progress`, nothing has worked on the phase for 10 minutes (see the note on line 14b)                                             | "nothing has worked on this since 14:05", then, with tasks in progress, " · Task 13 Fix Pane Keys" or " · 3 tasks in progress"                                                                                        | `warn`                                                             |
+| 15  | a task in progress                                                                                                                   | "working: " and the task's title; "its session is idle · " or "its session has ended · " and the title; or "nothing heard for 12 min", " · " and the title                                                            | `running`; `other` where it says no "working"                      |
 | 16  | an open item of the session names the phase                                                                                          | "waits for you: " and the item's title                                                                                                                                                                                | `waiting`                                                          |
 | 17  | tasks left, none in progress                                                                                                         | "next: Task 7 " and its title: the first that is ready, else the first left                                                                                                                                           | `open`                                                             |
-| 18  | all tasks done, none of the above                                                                                                    | "Task 5 Add The Parser finished at 14:05; the next step is not planned yet"; without a recorded time "Task 5 Add The Parser is finished; …", without a finished task "no task is left; …"                             | `open`                                                             |
+| 18  | all tasks done, none of the above                                                                                                    | "next step not planned yet · Task 5 Add The Parser finished at 14:05"; without a recorded time "… · Task 5 Add The Parser finished", without a finished task "… · no task is left"                                    | `open`                                                             |
 
 - Lines 3, 4 and 14: what has not been read or cannot be read is not known, and so is a `prUrl`
   that is not a GitHub pull request address.
@@ -256,8 +256,9 @@ user, as the board's own such lines are.
 
   The time it names is the latest of: the last event of those agents, the time the session became
   idle, and every `startedAt` and `completedAt` of the phase's tasks, dropped ones included. The line
-  is said once that time is 10 minutes old. With one task in progress it names that task, with more
-  their number. It comes before lines 15 to 18, so it also stands in place of "next: …".
+  is said once that time is 10 minutes old. After the time, with one task in progress it names that
+  task, with more their number. It comes before lines 15 to 18, so it also stands in place of
+  "next: …".
 
 - Lines 14b and 18 give a time as "14:05" in the host's time zone, with the date before it,
   "2026-03-04 14:05", when that is not today.
@@ -266,8 +267,8 @@ user, as the board's own such lines are.
   Any other state, or none, counts as at work. An idle or ended session is named first, "its session
   is idle · " and the title, and the mark is `other`.
 - Line 15, when the agents of every task in progress are silent, so that their rows say "nothing
-  heard for 12 min": the phase says the title, or for several tasks their number as "3 tasks", then
-  " · nothing heard for 12 min", with the minutes of the one heard last. The mark is `other`.
+  heard for 12 min": the phase says "nothing heard for 12 min · ", with the minutes of the one heard
+  last, then the title, or for several tasks their number as "3 tasks". The mark is `other`.
 - Line 15, otherwise, while a task in progress has agents at work, as the note under the task's rows
   has it: one task in progress gives "working: ", its title, then " · " and what its row says, left
   out where that is "in progress". Several give "working: 3 tasks".
@@ -782,14 +783,14 @@ first. An address that a `pr` item of the session already has is not asked for t
 The rule applied by hand to an invented plan. GitHub and the state of the session are not asked; what
 only they could tell stands in brackets. Of its completed phases only Phase 1 has a pull request.
 
-| Phase | Status        | What its row says                                                                                                                                                                   |
-| ----- | ------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 1     | `completed`   | done [only GitHub can tell whether its pull request is merged; if it is not, the row adds so]                                                                                       |
-| 2     | `completed`   | done                                                                                                                                                                                |
-| 3     | `completed`   | marked done, but Task 6 is not                                                                                                                                                      |
-| 4     | `in_progress` | working: Write The Importer [only the state of the session can tell whether "its session is idle · " or "its session has ended · " opens it]                                        |
-| 5     | `in_progress` | Task 3 Add The Search Field is in progress, but nothing has worked on it since 14:05 [only the session can tell: said while it is idle after a finished turn, else line 15 applies] |
-| 6     | `pending`     | waiting for Phase 4 to be merged                                                                                                                                                    |
-| 7     | `pending`     | waiting for Phase 6 to be merged, not split into tasks yet                                                                                                                          |
-| 8     | `pending`     | waiting for Phase 4, 5 and 7 to be deployed, not split into tasks yet                                                                                                               |
-| 9     | `pending`     | not started, not split into tasks yet                                                                                                                                               |
+| Phase | Status        | What its row says                                                                                                                                                   |
+| ----- | ------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 1     | `completed`   | done [only GitHub can tell whether its pull request is merged; if it is not, the row adds so]                                                                       |
+| 2     | `completed`   | done                                                                                                                                                                |
+| 3     | `completed`   | marked done, but Task 6 is not                                                                                                                                      |
+| 4     | `in_progress` | working: Write The Importer [only the state of the session can tell whether "its session is idle · " or "its session has ended · " opens it]                        |
+| 5     | `in_progress` | nothing has worked on this since 14:05 · Task 3 Add The Search Field [only the session can tell: said while it is idle after a finished turn, else line 15 applies] |
+| 6     | `pending`     | waiting for Phase 4 to be merged                                                                                                                                    |
+| 7     | `pending`     | waiting for Phase 6 to be merged, not split into tasks yet                                                                                                          |
+| 8     | `pending`     | waiting for Phase 4, 5 and 7 to be deployed, not split into tasks yet                                                                                               |
+| 9     | `pending`     | not started, not split into tasks yet                                                                                                                               |
