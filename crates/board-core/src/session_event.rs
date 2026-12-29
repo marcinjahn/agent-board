@@ -344,6 +344,13 @@ pub struct SessionEvent {
     /// Whether a background task still runs at the end of a turn.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub background_running: Option<bool>,
+    /// How many background tasks still run at the end of a turn.
+    #[serde(
+        default,
+        deserialize_with = "optional_number",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub background_count: Option<u64>,
     /// How a session started, as given.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub source: Option<String>,
@@ -487,6 +494,7 @@ impl SessionEvent {
             tool: None,
             report: None,
             background_running: None,
+            background_count: None,
             source: None,
             description: None,
             subject: None,
@@ -651,7 +659,7 @@ mod tests {
     const FULL: &str = concat!(
         r#"{"name":"work","event":"PreToolUse","at":"2025-12-15T07:05:45.123Z","#,
         r#""agentId":"a1","tool":"Bash","report":true,"backgroundRunning":false,"#,
-        r#""source":"resume","description":"Run the tests","subject":"Write the parser","#,
+        r#""backgroundCount":2,"source":"resume","description":"Run the tests","subject":"Write the parser","#,
         r#""pullRequest":{"url":"https://github.com/example-owner/example-repo/pull/42","#,
         r#""repo":"example-owner/example-repo","number":42}}"#
     );
@@ -666,6 +674,7 @@ mod tests {
             tool: Some("Bash".to_owned()),
             report: Some(true),
             background_running: Some(false),
+            background_count: Some(2),
             source: Some("resume".to_owned()),
             description: Line::new("Run the tests"),
             subject: Line::new("Write the parser"),
@@ -1217,6 +1226,15 @@ mod tests {
             for value in &wrong {
                 assert_eq!(event_with(field, value.clone()), full(), "{field}: {value}");
             }
+        }
+    }
+
+    #[test]
+    fn a_background_count_that_is_no_count_reads_as_absent() {
+        for value in [json!(null), json!("2"), json!(-1), json!(1.5), json!(true)] {
+            let event = event_with("backgroundCount", value.clone());
+            assert_eq!(event.background_count, None, "{value}");
+            assert_eq!(event.background_running, Some(false), "{value}");
         }
     }
 

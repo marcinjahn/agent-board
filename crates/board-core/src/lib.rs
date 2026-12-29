@@ -22,6 +22,8 @@ pub mod listen;
 pub mod local_name;
 pub mod mirrored_item;
 pub mod notices;
+pub mod pause;
+pub mod paused_and_silenced;
 pub mod private_directory;
 pub mod procfs;
 pub mod pull_request;

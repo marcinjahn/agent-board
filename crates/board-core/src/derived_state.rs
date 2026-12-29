@@ -171,6 +171,10 @@ impl SessionActivity {
                 phase,
                 started_at: derived.turn_started_at,
                 excerpt: None,
+                only_background: match phase {
+                    Phase::Working(_) => None,
+                    Phase::YourTurn(_) => Some(false),
+                },
             }),
             last_turn_event: Some(derived.since),
             dialogs: dialog
@@ -192,6 +196,27 @@ impl SessionActivity {
     #[must_use]
     pub const fn derived_state(&self) -> Option<&DerivedState> {
         self.derived.as_ref()
+    }
+
+    /// Whether a question is open in the terminal, also behind another dialog.
+    #[must_use]
+    pub fn has_open_question(&self) -> bool {
+        self.dialogs
+            .iter()
+            .any(|dialog| dialog.kind == DialogKind::Question)
+    }
+
+    /// Whether the turn ended and nothing but its background tasks goes on; `None` when that is
+    /// not known. The derived state cannot tell: it keeps the reason the work began with.
+    pub(crate) fn is_only_background(&self) -> Option<bool> {
+        self.turn
+            .as_ref()
+            .map_or(Some(false), |turn| turn.only_background)
+    }
+
+    /// Whether no event that moves the turn is known that is later than `event`.
+    pub(crate) fn is_up_to(&self, event: &SessionEvent) -> bool {
+        self.last_turn_event.is_none_or(|last| event.at >= last)
     }
 
     /// The latest thing the session said it is doing.
@@ -323,10 +348,13 @@ impl SessionActivity {
         } else if kind == HookEvent::PreToolUse
             && *thread == Thread::Main
             && self.last_turn_event.is_none_or(|last| event.at > last)
-            && !self.turn.as_ref().is_some_and(Turn::is_working)
         {
-            let phase = Phase::Working(WorkingReason::Call);
-            self.turn = Some(Turn::moved(self.turn.as_ref(), phase, event.at));
+            if let Some(turn) = self.turn.as_mut().filter(|turn| turn.is_working()) {
+                turn.only_background = Some(false);
+            } else {
+                let phase = Phase::Working(WorkingReason::Call);
+                self.turn = Some(Turn::moved(self.turn.as_ref(), phase, event.at));
+            }
         }
     }
 
@@ -414,6 +442,9 @@ struct Turn {
     started_at: Option<Timestamp>,
     /// The end of the last message, once the turn has finished.
     excerpt: Option<Passage>,
+    /// Whether only background tasks go on. `None` for a working turn that was restored: the
+    /// stored reason is the one the work began with.
+    only_background: Option<bool>,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -440,6 +471,7 @@ impl Turn {
                 previous.and_then(|turn| turn.started_at)
             },
             excerpt: None,
+            only_background: Some(matches!(phase, Phase::Working(WorkingReason::Background))),
         }
     }
 

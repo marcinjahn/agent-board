@@ -67,7 +67,7 @@ impl Notification {
     pub fn of_notice(notice: &Notice) -> Self {
         let shown = notice.shown();
         let (urgency, lifetime) = match notice.kind {
-            Kind::Items | Kind::Blocked => (Urgency::High, NEEDS_YOU_LIFETIME),
+            Kind::Items | Kind::Blocked | Kind::WorkingAgain => (Urgency::High, NEEDS_YOU_LIFETIME),
             Kind::Reports => (Urgency::Normal, REPORT_LIFETIME),
             Kind::Turn => (Urgency::Normal, TURN_LIFETIME),
         };

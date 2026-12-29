@@ -241,7 +241,7 @@ impl Key {
 
 const fn is_on(switches: Switches, kind: Kind) -> bool {
     match kind {
-        Kind::Items | Kind::Blocked => switches.needs_you,
+        Kind::Items | Kind::Blocked | Kind::WorkingAgain => switches.needs_you,
         Kind::Reports => switches.reports,
         Kind::Turn => switches.turn_ended,
     }

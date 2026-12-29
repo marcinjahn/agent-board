@@ -831,6 +831,32 @@ fn a_restored_dialog_gives_way_to_a_new_one() {
 }
 
 #[test]
+fn a_question_is_open_from_its_call_to_its_answer_also_behind_another_dialog() {
+    let mut activity = after([
+        ev("UserPromptSubmit", 10),
+        of("a", tool("PermissionRequest", "Bash", 20)),
+    ]);
+    assert!(!activity.has_open_question());
+
+    activity.apply(&tool("PreToolUse", QUESTION, 30));
+    assert_eq!(shown(&activity), "blocked/permission");
+    assert!(activity.has_open_question());
+
+    activity.apply(&tool("PostToolUse", QUESTION, 40));
+    assert_eq!(shown(&activity), "blocked/permission");
+    assert!(!activity.has_open_question());
+}
+
+#[test]
+fn a_restored_block_by_a_question_alone_counts_as_an_open_question() {
+    for (reason, is_open) in [("question", true), ("plan", false), ("permission", false)] {
+        let activity = restored("blocked", reason);
+        assert_eq!(activity.has_open_question(), is_open, "{reason}");
+    }
+    assert!(!restored("working", "prompt").has_open_question());
+}
+
+#[test]
 fn now_is_the_latest_description_or_subject_of_any_thread() {
     let mut activity = SessionActivity::default();
     for (event, expected) in [

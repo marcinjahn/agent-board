@@ -14,10 +14,13 @@ use serde_json::Value;
 use crate::board::{Fields, Item};
 use crate::derived_state::DialogKind;
 use crate::json::is_truthy;
+use crate::paused_and_silenced::PausedAndSilenced;
+use crate::time;
 
 const BLOCKED_TEXT: &str = "Blocked in the terminal";
 const TURN_ENDED_TEXT: &str = "Its turn ended";
 const TURN_FAILED_TEXT: &str = "Its turn stopped on an error";
+const WORKING_AGAIN_TEXT: &str = "Paused, but working again";
 /// What the board calls a session it shows no title for.
 pub const UNTITLED_SESSION: &str = "Untitled session";
 const UNTITLED_ITEM: &str = "Untitled item";
@@ -34,6 +37,9 @@ pub enum Kind {
     Blocked,
     /// A turn that ended.
     Turn,
+    /// A paused session that works again.
+    #[serde(rename = "workingAgain")]
+    WorkingAgain,
 }
 
 impl Kind {
@@ -43,6 +49,7 @@ impl Kind {
             Self::Reports => "reports",
             Self::Blocked => "blocked",
             Self::Turn => "turn",
+            Self::WorkingAgain => "workingAgain",
         }
     }
 }
@@ -153,7 +160,7 @@ impl Notice {
         let ids = ids.join(",");
         let tag = match self.kind {
             Kind::Items => format!("agent-board {} {ids}", self.sid),
-            Kind::Reports | Kind::Blocked | Kind::Turn => {
+            Kind::Reports | Kind::Blocked | Kind::Turn | Kind::WorkingAgain => {
                 format!("agent-board {} {} {ids}", self.sid, self.kind.as_str())
             }
         };
@@ -184,8 +191,9 @@ impl Notice {
     }
 }
 
-/// The notices of one session of the board's payload: of its items, its reports, its block and its
-/// ended turn, in that order. A session that is archived or not live has none.
+/// The notices of one session of the board's payload: of its items, its reports, its block, its
+/// ended turn and its work under a pause, in that order. A session that is archived, silenced or
+/// not live has none, and the turns of one with a pause end without a notice.
 #[must_use]
 pub fn notices(session: &Value) -> Vec<Notice> {
     let Some(fields) = session.as_object() else {
@@ -193,6 +201,10 @@ pub fn notices(session: &Value) -> Vec<Notice> {
     };
     let is_set = |key: &str| fields.get(key).is_some_and(is_truthy);
     if is_set("archived") || !is_set("live") {
+        return Vec::new();
+    }
+    let control = PausedAndSilenced::of(fields);
+    if control.is_silenced {
         return Vec::new();
     }
     let session = Session {
@@ -203,7 +215,8 @@ pub fn notices(session: &Value) -> Vec<Notice> {
         session.notice_of_items(Kind::Items, Item::awaits_user),
         session.notice_of_items(Kind::Reports, Item::is_unread_report),
         session.blocked_notice(),
-        session.turn_notice(),
+        session.turn_notice().filter(|_| control.pause.is_none()),
+        session.working_again_notice(&control),
     ]
     .into_iter()
     .flatten()
@@ -335,6 +348,19 @@ impl Session<'_> {
             waiting: None,
         };
         Some(Notice::new(self, Kind::Turn, vec![turn]))
+    }
+
+    /// Known by the time of the pause, so that there is one in each pause.
+    fn working_again_notice(&self, control: &PausedAndSilenced) -> Option<Notice> {
+        let pause = control.pause.as_ref().filter(|_| control.is_notice_due())?;
+        let asked_at = time::format_millis(pause.asked_at);
+        let work = Entry {
+            key: self.key(&format!("workingAgain/{asked_at}")),
+            id: asked_at,
+            text: WORKING_AGAIN_TEXT.to_owned(),
+            waiting: None,
+        };
+        Some(Notice::new(self, Kind::WorkingAgain, vec![work]))
     }
 }
 

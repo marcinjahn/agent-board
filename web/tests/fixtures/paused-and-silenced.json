@@ -1,0 +1,457 @@
+{
+  "cases": [
+    {
+      "name": "a session without a pause or a silence keeps its group and its count",
+      "session": { "live": true },
+      "ordinary": { "group": "running", "count": 2 },
+      "expected": {
+        "group": null,
+        "words": null,
+        "count": 2,
+        "inTotal": true,
+        "noticeDue": false,
+        "backgroundRunning": null
+      }
+    },
+    {
+      "name": "a pausing session is with the paused ones",
+      "session": {
+        "live": true,
+        "pause": { "state": "pausing", "forced": false, "askedAt": "2026-12-29T10:00:00.000Z" }
+      },
+      "ordinary": { "group": "running", "count": 2 },
+      "expected": {
+        "group": "paused",
+        "words": "Pausing…",
+        "count": 2,
+        "inTotal": true,
+        "noticeDue": false,
+        "backgroundRunning": null
+      }
+    },
+    {
+      "name": "a held pause waits for the question in the terminal",
+      "session": {
+        "live": true,
+        "pause": {
+          "state": "pausing",
+          "forced": false,
+          "askedAt": "2026-12-29T10:00:00.000Z",
+          "held": true
+        }
+      },
+      "ordinary": { "group": "running", "count": 1 },
+      "expected": {
+        "group": "paused",
+        "words": "Pausing… waits for the question in the terminal",
+        "count": 1,
+        "inTotal": true,
+        "noticeDue": false,
+        "backgroundRunning": null
+      }
+    },
+    {
+      "name": "a pause whose message was not seen to arrive says so",
+      "session": {
+        "live": true,
+        "pause": {
+          "state": "pausing",
+          "forced": true,
+          "askedAt": "2026-12-29T10:00:00.000Z",
+          "unseen": true
+        }
+      },
+      "ordinary": { "group": "running", "count": 1 },
+      "expected": {
+        "group": "paused",
+        "words": "Pausing… the message was not seen to arrive",
+        "count": 1,
+        "inTotal": true,
+        "noticeDue": false,
+        "backgroundRunning": null
+      }
+    },
+    {
+      "name": "a paused session is with the paused ones",
+      "session": {
+        "live": true,
+        "pause": {
+          "state": "paused",
+          "forced": false,
+          "askedAt": "2026-12-29T10:00:00.000Z",
+          "pausedAt": "2026-12-29T10:01:30.000Z"
+        }
+      },
+      "ordinary": { "group": "running", "count": 2 },
+      "expected": {
+        "group": "paused",
+        "words": "Paused",
+        "count": 2,
+        "inTotal": true,
+        "noticeDue": false,
+        "backgroundRunning": null
+      }
+    },
+    {
+      "name": "a paused session that works again for less than two minutes gives no notice",
+      "session": {
+        "live": true,
+        "pause": {
+          "state": "paused",
+          "forced": false,
+          "askedAt": "2026-12-29T10:00:00.000Z",
+          "pausedAt": "2026-12-29T10:01:30.000Z",
+          "workingAgain": { "since": "2026-12-29T10:30:00.000Z" }
+        }
+      },
+      "ordinary": { "group": "running", "count": 1 },
+      "expected": {
+        "group": "paused",
+        "words": "Paused, working again",
+        "count": 1,
+        "inTotal": true,
+        "noticeDue": false,
+        "backgroundRunning": null
+      }
+    },
+    {
+      "name": "a paused session whose work goes on for two minutes gives a notice",
+      "session": {
+        "live": true,
+        "pause": {
+          "state": "paused",
+          "forced": false,
+          "askedAt": "2026-12-29T10:00:00.000Z",
+          "pausedAt": "2026-12-29T10:01:30.000Z",
+          "workingAgain": { "since": "2026-12-29T10:30:00.000Z", "noticeDue": true }
+        }
+      },
+      "ordinary": { "group": "running", "count": 1 },
+      "expected": {
+        "group": "paused",
+        "words": "Paused, working again",
+        "count": 1,
+        "inTotal": true,
+        "noticeDue": true,
+        "backgroundRunning": null
+      }
+    },
+    {
+      "name": "a paused session that is not running counts nothing",
+      "session": {
+        "live": false,
+        "pause": {
+          "state": "paused",
+          "forced": false,
+          "askedAt": "2026-12-29T10:00:00.000Z",
+          "pausedAt": "2026-12-29T10:01:30.000Z",
+          "notRunning": true
+        }
+      },
+      "ordinary": { "group": "ended", "count": 3 },
+      "expected": {
+        "group": "paused",
+        "words": "Paused, its Claude Code is not running",
+        "count": 0,
+        "inTotal": true,
+        "noticeDue": false,
+        "backgroundRunning": null
+      }
+    },
+    {
+      "name": "a session that ended while pausing is paused and not running",
+      "session": {
+        "live": false,
+        "pause": {
+          "state": "pausing",
+          "forced": false,
+          "askedAt": "2026-12-29T10:00:00.000Z",
+          "notRunning": true
+        }
+      },
+      "ordinary": { "group": "ended", "count": 0 },
+      "expected": {
+        "group": "paused",
+        "words": "Paused, its Claude Code is not running",
+        "count": 0,
+        "inTotal": true,
+        "noticeDue": false,
+        "backgroundRunning": null
+      }
+    },
+    {
+      "name": "a paused session that is not running is with the paused ones also when it would wait for the user",
+      "session": {
+        "live": false,
+        "pause": {
+          "state": "paused",
+          "forced": false,
+          "askedAt": "2026-12-29T10:00:00.000Z",
+          "pausedAt": "2026-12-29T10:01:30.000Z",
+          "notRunning": true
+        }
+      },
+      "ordinary": { "group": "waiting", "count": 2 },
+      "expected": {
+        "group": "paused",
+        "words": "Paused, its Claude Code is not running",
+        "count": 0,
+        "inTotal": true,
+        "noticeDue": false,
+        "backgroundRunning": null
+      }
+    },
+    {
+      "name": "a resuming session is with the paused ones",
+      "session": {
+        "live": true,
+        "pause": {
+          "state": "resuming",
+          "forced": false,
+          "askedAt": "2026-12-29T10:00:00.000Z",
+          "pausedAt": "2026-12-29T10:01:30.000Z",
+          "resumeAskedAt": "2026-12-29T11:00:00.000Z"
+        }
+      },
+      "ordinary": { "group": "running", "count": 1 },
+      "expected": {
+        "group": "paused",
+        "words": "Resuming…",
+        "count": 1,
+        "inTotal": true,
+        "noticeDue": false,
+        "backgroundRunning": null
+      }
+    },
+    {
+      "name": "a held resume waits for the question in the terminal",
+      "session": {
+        "live": true,
+        "pause": {
+          "state": "resuming",
+          "forced": false,
+          "askedAt": "2026-12-29T10:00:00.000Z",
+          "pausedAt": "2026-12-29T10:01:30.000Z",
+          "resumeAskedAt": "2026-12-29T11:00:00.000Z",
+          "held": true
+        }
+      },
+      "ordinary": { "group": "running", "count": 1 },
+      "expected": {
+        "group": "paused",
+        "words": "Resuming… waits for the question in the terminal",
+        "count": 1,
+        "inTotal": true,
+        "noticeDue": false,
+        "backgroundRunning": null
+      }
+    },
+    {
+      "name": "a resume whose message was not seen to arrive has no other words",
+      "session": {
+        "live": true,
+        "pause": {
+          "state": "resuming",
+          "forced": false,
+          "askedAt": "2026-12-29T10:00:00.000Z",
+          "pausedAt": "2026-12-29T10:01:30.000Z",
+          "resumeAskedAt": "2026-12-29T11:00:00.000Z",
+          "unseen": true
+        }
+      },
+      "ordinary": { "group": "running", "count": 1 },
+      "expected": {
+        "group": "paused",
+        "words": "Resuming…",
+        "count": 1,
+        "inTotal": true,
+        "noticeDue": false,
+        "backgroundRunning": null
+      }
+    },
+    {
+      "name": "a paused session that waits for the user stays with the waiting ones",
+      "session": {
+        "live": true,
+        "pause": {
+          "state": "paused",
+          "forced": false,
+          "askedAt": "2026-12-29T10:00:00.000Z",
+          "pausedAt": "2026-12-29T10:01:30.000Z"
+        }
+      },
+      "ordinary": { "group": "waiting", "count": 1 },
+      "expected": {
+        "group": null,
+        "words": "Paused",
+        "count": 1,
+        "inTotal": true,
+        "noticeDue": false,
+        "backgroundRunning": null
+      }
+    },
+    {
+      "name": "a forced pause tells how many background tasks still run",
+      "session": {
+        "live": true,
+        "pause": {
+          "state": "paused",
+          "forced": true,
+          "askedAt": "2026-12-29T10:00:00.000Z",
+          "pausedAt": "2026-12-29T10:01:30.000Z",
+          "backgroundRunning": 2
+        }
+      },
+      "ordinary": { "group": "running", "count": 1 },
+      "expected": {
+        "group": "paused",
+        "words": "Paused",
+        "count": 1,
+        "inTotal": true,
+        "noticeDue": false,
+        "backgroundRunning": 2
+      }
+    },
+    {
+      "name": "a gentle pause whose background tasks still run is not paused yet",
+      "session": {
+        "live": true,
+        "derivedState": {
+          "state": "working",
+          "reason": "background",
+          "since": "2026-12-29T10:01:00.000Z"
+        },
+        "pause": { "state": "pausing", "forced": false, "askedAt": "2026-12-29T10:00:00.000Z" }
+      },
+      "ordinary": { "group": "running", "count": 1 },
+      "expected": {
+        "group": "paused",
+        "words": "Pausing…",
+        "count": 1,
+        "inTotal": true,
+        "noticeDue": false,
+        "backgroundRunning": null
+      }
+    },
+    {
+      "name": "a forced pause after an interrupted turn tells no number of background tasks",
+      "session": {
+        "live": true,
+        "derivedState": {
+          "state": "your_turn",
+          "reason": "interrupted",
+          "since": "2026-12-29T10:01:30.000Z"
+        },
+        "pause": {
+          "state": "paused",
+          "forced": true,
+          "askedAt": "2026-12-29T10:00:00.000Z",
+          "pausedAt": "2026-12-29T10:01:30.000Z"
+        }
+      },
+      "ordinary": { "group": "running", "count": 0 },
+      "expected": {
+        "group": "paused",
+        "words": "Paused",
+        "count": 0,
+        "inTotal": true,
+        "noticeDue": false,
+        "backgroundRunning": null
+      }
+    },
+    {
+      "name": "a silenced session keeps its group and its count and is in no total",
+      "session": { "live": true, "silenced": { "since": "2026-12-29T10:00:00.000Z" } },
+      "ordinary": { "group": "waiting", "count": 3 },
+      "expected": {
+        "group": null,
+        "words": null,
+        "count": 3,
+        "inTotal": false,
+        "noticeDue": false,
+        "backgroundRunning": null
+      }
+    },
+    {
+      "name": "a silenced session that is not running keeps its group and its count",
+      "session": { "live": false, "silenced": { "since": "2026-12-29T10:00:00.000Z" } },
+      "ordinary": { "group": "ended", "count": 1 },
+      "expected": {
+        "group": null,
+        "words": null,
+        "count": 1,
+        "inTotal": false,
+        "noticeDue": false,
+        "backgroundRunning": null
+      }
+    },
+    {
+      "name": "a silenced and paused session gives no notice of working again",
+      "session": {
+        "live": true,
+        "silenced": { "since": "2026-12-29T09:00:00.000Z" },
+        "pause": {
+          "state": "paused",
+          "forced": false,
+          "askedAt": "2026-12-29T10:00:00.000Z",
+          "pausedAt": "2026-12-29T10:01:30.000Z",
+          "workingAgain": { "since": "2026-12-29T10:30:00.000Z", "noticeDue": true }
+        }
+      },
+      "ordinary": { "group": "running", "count": 2 },
+      "expected": {
+        "group": "paused",
+        "words": "Paused, working again",
+        "count": 2,
+        "inTotal": false,
+        "noticeDue": false,
+        "backgroundRunning": null
+      }
+    },
+    {
+      "name": "a silenced and paused session that waits for the user stays with the waiting ones",
+      "session": {
+        "live": true,
+        "silenced": { "since": "2026-12-29T09:00:00.000Z" },
+        "pause": {
+          "state": "paused",
+          "forced": false,
+          "askedAt": "2026-12-29T10:00:00.000Z",
+          "pausedAt": "2026-12-29T10:01:30.000Z"
+        }
+      },
+      "ordinary": { "group": "waiting", "count": 2 },
+      "expected": {
+        "group": null,
+        "words": "Paused",
+        "count": 2,
+        "inTotal": false,
+        "noticeDue": false,
+        "backgroundRunning": null
+      }
+    },
+    {
+      "name": "a silenced and paused session that is not running counts nothing",
+      "session": {
+        "live": false,
+        "silenced": { "since": "2026-12-29T09:00:00.000Z" },
+        "pause": {
+          "state": "paused",
+          "forced": false,
+          "askedAt": "2026-12-29T10:00:00.000Z",
+          "pausedAt": "2026-12-29T10:01:30.000Z",
+          "notRunning": true
+        }
+      },
+      "ordinary": { "group": "ended", "count": 2 },
+      "expected": {
+        "group": "paused",
+        "words": "Paused, its Claude Code is not running",
+        "count": 0,
+        "inTotal": false,
+        "noticeDue": false,
+        "backgroundRunning": null
+      }
+    }
+  ]
+}

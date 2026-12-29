@@ -20,6 +20,99 @@ fn told(notice: &Notice) -> Value {
     told
 }
 
+/// A live session with an open item and an unread report, and `members` beside them.
+fn session(derived: &Value, members: &Value) -> Value {
+    let mut session = json!({
+        "id": "s-1",
+        "live": true,
+        "displayedTitle": "Fix the search",
+        "derivedState": derived,
+        "items": [
+            {"id": "choose", "kind": "decision", "title": "Choose one", "status": "open"},
+            {"id": "found", "kind": "report", "title": "What was found", "status": "open"},
+        ],
+    });
+    for (key, value) in members.as_object().expect("members") {
+        session[key] = value.clone();
+    }
+    session
+}
+
+fn kinds(session: &Value) -> Vec<Value> {
+    notices(session)
+        .iter()
+        .map(|notice| serde_json::to_value(notice.kind).expect("serializes"))
+        .collect()
+}
+
+fn working_again(notice_due: bool) -> Value {
+    json!({"pause": {
+        "state": "paused",
+        "forced": false,
+        "words": "Paused, working again",
+        "askedAt": "2026-12-29T10:00:00.000Z",
+        "pausedAt": "2026-12-29T10:01:30.000Z",
+        "workingAgain": {"since": "2026-12-29T10:30:00.000Z", "noticeDue": notice_due},
+    }})
+}
+
+#[test]
+fn a_pause_keeps_back_the_notice_of_an_ended_turn_alone() {
+    let ended =
+        json!({"state": "your_turn", "reason": "finished", "since": "2026-12-29T10:01:30.000Z"});
+    let blocked =
+        json!({"state": "blocked", "reason": "question", "since": "2026-12-29T10:01:30.000Z"});
+    let pause = json!({"pause": {
+        "state": "paused", "forced": false, "words": "Paused",
+        "askedAt": "2026-12-29T10:00:00.000Z", "pausedAt": "2026-12-29T10:01:30.000Z",
+    }});
+
+    let running = session(&ended, &json!({}));
+    assert_eq!(kinds(&running), ["items", "reports", "turn"]);
+    assert_eq!(kinds(&session(&ended, &pause)), ["items", "reports"]);
+    assert_eq!(
+        kinds(&session(&blocked, &pause)),
+        ["items", "reports", "blocked"]
+    );
+}
+
+#[test]
+fn a_silenced_session_gives_no_notice_of_any_kind() {
+    let blocked =
+        json!({"state": "blocked", "reason": "question", "since": "2026-12-29T10:01:30.000Z"});
+    let mut members = working_again(true);
+    members["silenced"] = json!({"since": "2026-12-29T09:00:00.000Z"});
+    assert_eq!(notices(&session(&blocked, &members)), []);
+}
+
+#[test]
+fn work_under_a_pause_gives_one_notice_known_by_the_time_of_the_pause() {
+    let working =
+        json!({"state": "working", "reason": "report", "since": "2026-12-29T10:30:00.000Z"});
+    let early = session(&working, &working_again(false));
+    assert_eq!(kinds(&early), ["items", "reports"]);
+
+    let due = notices(&session(&working, &working_again(true)));
+    assert_eq!(
+        told(due.last().expect("a notice")),
+        json!({
+            "sid": "s-1",
+            "title": "Fix the search",
+            "kind": "workingAgain",
+            "keys": ["s-1/workingAgain/2026-12-29T10:00:00.000Z"],
+            "entries": [{
+                "key": "s-1/workingAgain/2026-12-29T10:00:00.000Z",
+                "id": "2026-12-29T10:00:00.000Z",
+                "text": "Paused, but working again",
+            }],
+            "body": "Paused, but working again",
+            "tag": "agent-board s-1 workingAgain 2026-12-29T10:00:00.000Z",
+            "view": null,
+            "item": null,
+        })
+    );
+}
+
 #[test]
 fn the_sessions_of_a_boards_payload_give_the_notices_of_every_case() {
     let cases = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../web/tests/fixtures/notices");

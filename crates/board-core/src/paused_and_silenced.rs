@@ -1,0 +1,186 @@
+//! What a pause and a silence change of how a session is listed, counted and told of.
+//!
+//! The page has the same rule; the cases in `web/tests/fixtures/paused-and-silenced.json` hold both
+//! to it. A session is taken as the JSON the board's answer has for it. The group and the count it
+//! would have without a pause are the reader's own to work out, and are given to the rule.
+
+use jiff::Timestamp;
+use serde::{Deserialize, Serialize};
+
+use crate::board::{Board, Fields};
+use crate::delivery::Applied;
+use crate::events::PendingEvent;
+use crate::json::is_truthy;
+use crate::pause::PauseFacts;
+use crate::time;
+
+/// The key of the group of the paused sessions.
+pub const GROUP: &str = "paused";
+/// The title of that group.
+pub const GROUP_TITLE: &str = "Paused";
+/// The keys of the groups it stands between: "Running" before it and "Ended" after it.
+pub const GROUP_PLACE: (&str, &str) = ("running", "ended");
+
+/// The ordinary group of the sessions that wait for the user.
+const WAITING_GROUP: &str = "waiting";
+
+/// The member of the session that holds the silence.
+const SILENCED: &str = "silenced";
+
+/// The silence of a session: nothing it does notifies, and no total counts it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Silenced {
+    #[serde(with = "time::millis")]
+    pub since: Timestamp,
+}
+
+impl Silenced {
+    /// The silence among the fields of a session; one that cannot be read counts as none.
+    #[must_use]
+    pub fn of(session: &Fields) -> Option<Self> {
+        Self::deserialize(session.get(SILENCED)?).ok()
+    }
+}
+
+/// Silences the session, or ends its silence. A silenced session keeps the time it was silenced at
+/// first.
+pub fn set_silenced(board: &mut Board, sid: &str, silenced: bool, at: Timestamp) -> Applied {
+    let mut session = board.session_mut();
+    let name = if silenced {
+        if Silenced::of(session.fields()).is_some() {
+            return Applied::unchanged(());
+        }
+        let mut silence = Fields::new();
+        silence.insert("since".to_owned(), time::format_millis(at).into());
+        session.set(SILENCED, silence);
+        "silenced"
+    } else {
+        if session.get(SILENCED).is_none() {
+            return Applied::unchanged(());
+        }
+        session.remove(SILENCED);
+        "silence_ended"
+    };
+    Applied::changed(PendingEvent::new(name, [("session", sid.into())]))
+}
+
+/// What a session of the board's answer says of its pause and its silence.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PausedAndSilenced {
+    /// The pause; one that cannot be read counts as none.
+    pub pause: Option<PauseFacts>,
+    pub is_silenced: bool,
+}
+
+impl PausedAndSilenced {
+    #[must_use]
+    pub fn of(session: &Fields) -> Self {
+        let is_live = session.get("live").is_some_and(is_truthy);
+        Self {
+            pause: session
+                .get("pause")
+                .and_then(|pause| PauseFacts::deserialize(pause).ok())
+                .map(|pause| PauseFacts {
+                    not_running: pause.not_running || !is_live,
+                    ..pause
+                }),
+            is_silenced: Silenced::of(session).is_some(),
+        }
+    }
+
+    /// The group that takes the place of the `ordinary` one, if any does. A paused session that
+    /// waits for the user stays where the user looks for it.
+    #[must_use]
+    pub fn group(&self, ordinary: &str) -> Option<&'static str> {
+        let pause = self.pause.as_ref()?;
+        (pause.not_running || ordinary != WAITING_GROUP).then_some(GROUP)
+    }
+
+    /// The words of the pause.
+    #[must_use]
+    pub fn words(&self) -> Option<&'static str> {
+        self.pause.as_ref().map(PauseFacts::words)
+    }
+
+    /// The count to show in place of the `ordinary` one.
+    #[must_use]
+    pub fn count(&self, ordinary: u64) -> u64 {
+        if self.pause.as_ref().is_some_and(|pause| pause.not_running) {
+            0
+        } else {
+            ordinary
+        }
+    }
+
+    /// Whether the session's count is part of a total.
+    #[must_use]
+    pub const fn is_in_total(&self) -> bool {
+        !self.is_silenced
+    }
+
+    /// Whether the user is to be told that the paused session works again.
+    #[must_use]
+    pub fn is_notice_due(&self) -> bool {
+        !self.is_silenced
+            && self.pause.as_ref().is_some_and(|pause| {
+                !pause.not_running
+                    && pause
+                        .working_again
+                        .as_ref()
+                        .is_some_and(|working| working.notice_due)
+            })
+    }
+
+    /// How many background tasks still run, when the answer says so.
+    #[must_use]
+    pub fn background_running(&self) -> Option<u64> {
+        self.pause.as_ref()?.background_running
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::*;
+
+    fn at(text: &str) -> Timestamp {
+        time::parse(text).expect("a time")
+    }
+
+    #[test]
+    fn a_silence_keeps_its_first_time_and_leaves_the_pause_alone() {
+        let pause = json!({"any": "thing"});
+        let mut board =
+            Board::from_value(json!({"session": {"pause": pause}, "items": {}})).expect("a board");
+
+        let first = set_silenced(&mut board, "s", true, at("2026-12-29T10:00:00.000Z"));
+        assert!(first.changed);
+        let again = set_silenced(&mut board, "s", true, at("2026-12-29T11:00:00.000Z"));
+        assert!(!again.changed);
+        assert_eq!(
+            board.session().get("silenced"),
+            Some(&json!({"since": "2026-12-29T10:00:00.000Z"}))
+        );
+
+        assert!(set_silenced(&mut board, "s", false, at("2026-12-29T12:00:00.000Z")).changed);
+        assert!(!set_silenced(&mut board, "s", false, at("2026-12-29T12:00:00.000Z")).changed);
+        assert_eq!(board.session().get("silenced"), None);
+        assert_eq!(board.session().get("pause"), Some(&pause));
+    }
+
+    #[test]
+    fn members_that_cannot_be_read_count_as_none() {
+        for (pause, silenced) in [
+            (json!(null), json!(null)),
+            (json!("paused"), json!(true)),
+            (json!({}), json!({})),
+            (json!({"state": "asleep"}), json!({"since": "today"})),
+        ] {
+            let session = json!({"live": true, "pause": pause, "silenced": silenced});
+            let read = PausedAndSilenced::of(session.as_object().expect("an object"));
+            assert_eq!(read.pause, None, "{session}");
+            assert!(!read.is_silenced, "{session}");
+        }
+    }
+}
