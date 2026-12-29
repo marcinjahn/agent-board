@@ -18,7 +18,7 @@ use futures_util::future::join_all;
 use serde_json::{Map, Value, json};
 
 use crate::controllable::{self, Refusal};
-use crate::error::Error;
+use crate::error::{Error, chain};
 use crate::handlers::events::DERIVED_STATE;
 use crate::routes::Id;
 use crate::starting::Answering;
@@ -227,12 +227,35 @@ impl Standing {
     }
 }
 
+/// Why a pause of all sessions did not reach a session at work.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum NotReached {
+    NotAnswering,
+    NotSaved,
+}
+
+impl NotReached {
+    const fn kind(self) -> &'static str {
+        match self {
+            Self::NotAnswering => "not_answering",
+            Self::NotSaved => "not_saved",
+        }
+    }
+
+    fn reason(self) -> String {
+        match self {
+            Self::NotAnswering => Refusal::NotAnswering.to_string(),
+            Self::NotSaved => "the pause could not be saved".to_owned(),
+        }
+    }
+}
+
 /// What a pause of all sessions did, by session.
 #[derive(Debug, Default)]
 struct PausedAll {
     asked: Vec<Id>,
     held: Vec<Id>,
-    not_reached: Vec<Id>,
+    not_reached: Vec<(Id, NotReached)>,
     already_paused: usize,
     cannot_be_paused: usize,
     idle: usize,
@@ -240,8 +263,34 @@ struct PausedAll {
 }
 
 impl PausedAll {
+    /// Records the press on the board of the session and files the session under what came of it.
+    fn press(&mut self, locked: &Locked<'_>, sid: Id, mut board: Board, force: bool) {
+        let pressed = pause::press(&mut board, sid.as_str(), force, locked.at());
+        if pressed.changed
+            && let Err(error) = locked.save(sid.as_str(), &board)
+        {
+            tracing::error!("cannot save the pause of session {sid}:\n{}", chain(&error));
+            self.not_reached.push((sid, NotReached::NotSaved));
+        } else if locked.has_open_question(sid.as_str(), &board) {
+            self.held.push(sid);
+        } else {
+            self.asked.push(sid);
+        }
+    }
+
     fn event(&self, force: bool) -> PendingEvent {
         let sids = |sessions: &[Id]| sessions.iter().map(Id::as_str).collect::<Vec<_>>().into();
+        let not_reached: Vec<&str> = self
+            .not_reached
+            .iter()
+            .map(|(sid, _)| sid.as_str())
+            .collect();
+        let not_saved: Vec<&str> = self
+            .not_reached
+            .iter()
+            .filter(|(_, why)| *why == NotReached::NotSaved)
+            .map(|(sid, _)| sid.as_str())
+            .collect();
         PendingEvent::new(
             "pause_all_requested",
             [
@@ -250,25 +299,29 @@ impl PausedAll {
                 ("outcome", "accepted".into()),
                 ("asked", sids(&self.asked)),
                 ("held", sids(&self.held)),
-                ("notReached", sids(&self.not_reached)),
+                ("notReached", not_reached.into()),
+                ("notSaved", not_saved.into()),
             ],
         )
     }
 
     fn reply(&self, locked: &Locked<'_>) -> Value {
-        let named = |sessions: &[Id]| -> Vec<Value> {
-            sessions
-                .iter()
-                .map(|sid| json!({"sid": sid.as_str(), "title": locked.displayed_title(sid.as_str())}))
-                .collect()
-        };
-        let mut not_reached = named(&self.not_reached);
-        for session in &mut not_reached {
-            session["reason"] = Refusal::NotAnswering.to_string().into();
-        }
+        let named =
+            |sid: &Id| json!({"sid": sid.as_str(), "title": locked.displayed_title(sid.as_str())});
+        let all_named = |sessions: &[Id]| sessions.iter().map(named).collect::<Vec<_>>();
+        let not_reached: Vec<Value> = self
+            .not_reached
+            .iter()
+            .map(|(sid, why)| {
+                let mut session = named(sid);
+                session["reason"] = why.reason().into();
+                session["kind"] = why.kind().into();
+                session
+            })
+            .collect();
         json!({
-            "asked": named(&self.asked),
-            "held": named(&self.held),
+            "asked": all_named(&self.asked),
+            "held": all_named(&self.held),
             "notReached": not_reached,
             "leftAlone": {
                 "idle": self.idle,
@@ -340,39 +393,41 @@ fn live_boards(locked: &mut Locked<'_>) -> Result<Vec<(Id, Board)>, StoreError> 
 }
 
 /// Records the press for every session at work whose session host answered.
+///
+/// Whatever can fail the request comes before the first save, so that no error hides a pause that
+/// was recorded.
 fn press_all(
     locked: &mut Locked<'_>,
     force: bool,
     answers: &HashMap<Id, bool>,
     answering: &Answering,
 ) -> Result<PausedAll, Error> {
-    let mut all = PausedAll::default();
-    for (sid, mut board) in live_boards(locked)? {
-        match Standing::of(locked, sid.as_str(), &board) {
-            Standing::AlreadyPaused => all.already_paused += 1,
-            Standing::CannotBePaused => all.cannot_be_paused += 1,
-            Standing::Idle => all.idle += 1,
-            Standing::AtWork if answers.get(&sid) != Some(&true) => all.not_reached.push(sid),
-            Standing::AtWork => {
-                let pressed = pause::press(&mut board, sid.as_str(), force, locked.at());
-                if pressed.changed {
-                    locked.save(sid.as_str(), &board)?;
-                }
-                if locked.has_open_question(sid.as_str(), &board) {
-                    all.held.push(sid);
-                } else {
-                    all.asked.push(sid);
-                }
-            }
-        }
-    }
-    all.starting = locked
+    let boards = live_boards(locked)?;
+    let starting = locked
         .app()
         .starting
         .listed(answering, |name| {
             locked.linked_session(name).map(|session| session.is_some())
         })?
         .len();
+    let mut all = PausedAll {
+        starting,
+        ..PausedAll::default()
+    };
+    for (sid, board) in boards {
+        match Standing::of(locked, sid.as_str(), &board) {
+            Standing::AlreadyPaused => all.already_paused += 1,
+            Standing::CannotBePaused => all.cannot_be_paused += 1,
+            Standing::Idle => all.idle += 1,
+            Standing::AtWork => match answers.get(&sid) {
+                // It could not be paused yet when the session hosts were asked, so nothing is
+                // known of its own.
+                None => {}
+                Some(false) => all.not_reached.push((sid, NotReached::NotAnswering)),
+                Some(true) => all.press(locked, sid, board, force),
+            },
+        }
+    }
     locked.record(all.event(force).into());
     Ok(all)
 }

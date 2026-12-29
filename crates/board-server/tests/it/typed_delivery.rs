@@ -69,6 +69,7 @@ enum Manner {
 struct Heard {
     /// The messages delivered and the input of pages, in the order they came.
     typed: Mutex<Vec<String>>,
+    connected: AtomicUsize,
     joined: AtomicUsize,
 }
 
@@ -83,6 +84,10 @@ struct Host {
 impl Host {
     fn typed(&self) -> Vec<String> {
         self.heard.typed.lock().expect("what was typed").clone()
+    }
+
+    fn connected(&self) -> usize {
+        self.heard.connected.load(Ordering::SeqCst)
     }
 
     fn joined(&self) -> usize {
@@ -246,6 +251,7 @@ impl Desk {
             let closing = Arc::clone(&closing);
             async move {
                 while let Ok((stream, _)) = listener.accept().await {
+                    heard.connected.fetch_add(1, Ordering::SeqCst);
                     tokio::spawn(play_host(
                         stream,
                         manner,

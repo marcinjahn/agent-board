@@ -2580,13 +2580,19 @@ The answer to Pause all has each session it was for in one place:
 {
   "asked": [{ "sid": "…", "title": "…" }],
   "held": [{ "sid": "…", "title": "…" }],
-  "notReached": [{ "sid": "…", "title": "…", "reason": "the session does not answer" }],
+  "notReached": [
+    { "sid": "…", "title": "…", "reason": "the session does not answer", "kind": "not_answering" }
+  ],
   "leftAlone": { "idle": 3, "alreadyPaused": 1, "cannotBePaused": 0, "starting": 0 }
 }
 ```
 
 All four members and all four counts are always there, and `title` is `null` for a session without
-one.
+one. The `kind` of an entry in `notReached` is `not_answering` where the session host was asked and
+did not answer, or `not_saved`, with the `reason` "the pause could not be saved", where it answered
+but the pause could not be written to the session's board. Nothing is typed into either, and a pause
+that could not be saved does not stop those of the other sessions. A session that could first be
+paused while the others were being asked is left out of the answer, and is not paused.
 
 A pause or a resume that is refused answers `{"error": "<words>", "kind": "<kind>"}`, without `kind`
 for 503:
@@ -3542,8 +3548,9 @@ requests, each with `from` (`a page`) and `outcome`:
 - `pause_requested` (with `session` and `force`) and `resume_requested` (with `session`): the
   `outcome` is `asked`, `held`, `unchanged`, `pause_ended` (Resume ended a pause of which the session
   was never told) or `refused` (with `error` and `status`, for 409 and 503);
-- `pause_all_requested` (with `force`): the `outcome` is `accepted`, and `asked`, `held` and
-  `notReached` are lists of session ids;
+- `pause_all_requested` (with `force`): the `outcome` is `accepted`, and `asked`, `held`,
+  `notReached` and `notSaved` are lists of session ids. `notSaved` has those of `notReached` whose
+  pause could not be saved;
 - `silence_changed` (with `session`): the `outcome` is `silenced` or `ended`. A request that changes
   nothing is not recorded.
 

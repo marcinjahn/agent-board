@@ -515,6 +515,7 @@ async fn pause_all_asks_what_is_at_work_and_tells_of_every_live_session_once() {
                 "sid": "gone",
                 "title": null,
                 "reason": "the session does not answer",
+                "kind": "not_answering",
             }],
             "leftAlone": {"idle": 2, "alreadyPaused": 1, "cannotBePaused": 1, "starting": 0},
         })
@@ -544,8 +545,112 @@ async fn pause_all_asks_what_is_at_work_and_tells_of_every_live_session_once() {
             "asked": ["asked", "blocked"],
             "held": ["questioned"],
             "notReached": ["gone"],
+            "notSaved": [],
         })]
     );
+}
+
+#[tokio::test]
+async fn pause_all_goes_on_past_a_session_whose_pause_cannot_be_saved() {
+    capture_logs();
+    let desk = Desk::new();
+    let sids = ["first", "second", "third"];
+    for sid in sids {
+        let board = at_work(linked(sid, &json!({})), "working", "prompt");
+        desk.board.write_board(sid, &board);
+    }
+    let _lifelines = sids.map(|sid| desk.live(sid));
+    let [first, second, third] = sids.map(|name| desk.host(name, Manner::Takes));
+    // A board is written to this file first, and then renamed.
+    let in_the_way = desk.board.path("boards/second.tmp");
+    fs::create_dir(&in_the_way).expect("a directory in the way");
+
+    let reply = desk
+        .board
+        .post("/api/pauses", &json!({"force": false}))
+        .await;
+
+    assert_eq!(reply.status, StatusCode::OK, "{}", reply.text());
+    assert_eq!(
+        reply.json(),
+        json!({
+            "asked": [{"sid": "first", "title": null}, {"sid": "third", "title": null}],
+            "held": [],
+            "notReached": [{
+                "sid": "second",
+                "title": null,
+                "reason": "the pause could not be saved",
+                "kind": "not_saved",
+            }],
+            "leftAlone": {"idle": 0, "alreadyPaused": 0, "cannotBePaused": 0, "starting": 0},
+        })
+    );
+    for host in [&first, &third] {
+        until_typed_texts(host, &typed_as(&[PAUSE])).await;
+    }
+    tokio::time::sleep(QUIET).await;
+    assert_eq!(second.typed(), Vec::<String>::new());
+    let board = desk.board.read_board("second");
+    assert!(board["session"].get("pause").is_none(), "{board}");
+    assert_eq!(
+        requests(&desk.board),
+        [json!({
+            "event": "pause_all_requested",
+            "force": false,
+            "from": "a page",
+            "outcome": "accepted",
+            "asked": ["first", "third"],
+            "held": [],
+            "notReached": ["second"],
+            "notSaved": ["second"],
+        })]
+    );
+    let log = logged();
+    let (_, causes) = log
+        .split_once("cannot save the pause of session second:\n")
+        .expect("the failure is logged");
+    assert!(causes.contains("Is a directory"), "{log}");
+    assert_eq!(log.matches("cannot save the pause").count(), 1, "{log}");
+}
+
+#[tokio::test]
+async fn pause_all_leaves_out_a_session_that_became_pausable_while_the_others_were_asked() {
+    let desk = Desk::new();
+    let none = json!({});
+    let hanging = at_work(linked("hanging", &none), "working", "prompt");
+    desk.board.write_board("hanging", &hanging);
+    desk.board.write_board("late", &board_with(&none));
+    let _lifelines = ["hanging", "late"].map(|sid| desk.live(sid));
+    let hanging = desk.host("hanging", Manner::Hangs);
+    let late = desk.host("late", Manner::Takes);
+
+    let body = json!({"force": false});
+    let (reply, ()) = tokio::join!(desk.board.post("/api/pauses", &body), async {
+        until("asked the hanging session", || hanging.connected() > 0).await;
+        let pausable = at_work(linked("late", &none), "working", "prompt");
+        desk.board.write_board("late", &pausable);
+        hanging.close_one();
+    });
+
+    assert_eq!(reply.status, StatusCode::OK, "{}", reply.text());
+    assert_eq!(
+        reply.json(),
+        json!({
+            "asked": [],
+            "held": [],
+            "notReached": [{
+                "sid": "hanging",
+                "title": null,
+                "reason": "the session does not answer",
+                "kind": "not_answering",
+            }],
+            "leftAlone": {"idle": 0, "alreadyPaused": 0, "cannotBePaused": 0, "starting": 0},
+        })
+    );
+    tokio::time::sleep(QUIET).await;
+    assert_eq!(late.typed(), Vec::<String>::new());
+    let board = desk.board.read_board("late");
+    assert!(board["session"].get("pause").is_none(), "{board}");
 }
 
 #[tokio::test]
