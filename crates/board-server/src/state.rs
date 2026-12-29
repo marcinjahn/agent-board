@@ -9,7 +9,7 @@ use std::time::Instant;
 use board_core::board::{Board, Fields, MalformedItem, displayed_title};
 use board_core::config::{Config, PushOff};
 use board_core::deploy::Deploys;
-use board_core::derived_state::SessionActivity;
+use board_core::derived_state::{SessionActivity, remove_open_dialogs};
 use board_core::events::{EventLog, PendingEvents};
 use board_core::initiative::Plan;
 use board_core::pause;
@@ -446,6 +446,9 @@ impl<'a> Locked<'a> {
         let mut view = board.view(sid, live, epoch_seconds(self.at))?;
         if let Some(ending) = ending {
             view.insert("ending".to_owned(), ending);
+        }
+        if let Some(derived_state) = view.get_mut(DERIVED_STATE) {
+            remove_open_dialogs(derived_state);
         }
         // All derived here alone: a value stored in a board file is never shown.
         for member in [RESUMING, RESUME_FAILED] {

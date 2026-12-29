@@ -140,6 +140,10 @@ impl Desk {
         self.shown().await.get("derivedNow").cloned()
     }
 
+    fn stored_state(&self) -> Value {
+        self.board.read_board("s")["session"]["derivedState"].clone()
+    }
+
     fn stored_text(&self) -> String {
         fs::read_to_string(self.board.path("boards/s.json")).expect("board file")
     }
@@ -243,11 +247,12 @@ async fn each_turn_event_shows_in_the_payload_and_the_stored_board() {
     ] {
         desk.take(&event).await;
         assert_eq!(desk.state().await, expected, "after {event}");
-        assert_eq!(
-            desk.board.read_board("s")["session"]["derivedState"],
-            expected,
-            "after {event}"
-        );
+        let mut stored = expected;
+        if stored["state"] == "blocked" {
+            stored["openDialogs"] =
+                json!([{"kind": "permission", "openedAt": at(8), "tool": "Bash"}]);
+        }
+        assert_eq!(desk.stored_state(), stored, "after {event}");
     }
 }
 
@@ -409,12 +414,41 @@ async fn a_change_of_the_turn_start_alone_is_saved() {
 
     desk.take(&event("UserPromptSubmit", 1)).await;
 
-    let expected = state("blocked", "permission", 2, Some(1));
+    let mut expected = state("blocked", "permission", 2, Some(1));
     assert_eq!(desk.state().await, expected);
-    assert_eq!(
-        desk.board.read_board("s")["session"]["derivedState"],
-        expected
-    );
+    expected["openDialogs"] = json!([{"kind": "permission", "openedAt": at(2), "tool": "Bash"}]);
+    assert_eq!(desk.stored_state(), expected);
+}
+
+#[tokio::test]
+async fn a_dialog_that_opens_behind_another_is_stored_but_in_no_answer() {
+    let desk = Desk::new();
+    desk.take(&event("UserPromptSubmit", 1)).await;
+    desk.take(&event_with(
+        "PermissionRequest",
+        2,
+        &json!({"tool": "Bash", "agentId": "a1", "description": DESCRIPTION}),
+    ))
+    .await;
+    let blocked = state("blocked", "permission", 2, Some(1));
+    assert_eq!(desk.state().await, blocked);
+
+    let ask = json!({
+        "tool": "AskUserQuestion",
+        "callId": "c1",
+        "questions": [{"question": SUBJECT,"options": [{"label": "Red"}]}],
+    });
+    desk.take(&event_with("PreToolUse", 3, &ask)).await;
+
+    let mut stored = blocked.clone();
+    stored["openDialogs"] = json!([
+        {"kind": "permission", "openedAt": at(2), "agentId": "a1", "tool": "Bash"},
+        {"kind": "question", "openedAt": at(3), "callId": "c1"},
+    ]);
+    assert_eq!(desk.stored_state(), stored);
+    assert_eq!(desk.state().await, blocked);
+    let one = desk.board.get("/api/sessions/s").await.json();
+    assert_eq!(one["derivedState"], blocked);
 }
 
 #[tokio::test]
@@ -548,12 +582,12 @@ async fn events_posted_at_once_are_both_taken_in() {
 
         tokio::join!(desk.take(&prompt), desk.take(&permission));
 
-        let expected = state("blocked", "permission", 2, Some(1));
+        let mut expected = state("blocked", "permission", 2, Some(1));
         assert_eq!(desk.state().await, expected);
-        assert_eq!(
-            desk.board.read_board("s")["session"]["derivedState"],
-            expected
-        );
+        expected["openDialogs"] = json!([
+            {"kind": "permission", "openedAt": at(2), "agentId": "a1", "tool": "Bash"},
+        ]);
+        assert_eq!(desk.stored_state(), expected);
         assert_eq!(desk.board.events().len(), 2);
     }
 }

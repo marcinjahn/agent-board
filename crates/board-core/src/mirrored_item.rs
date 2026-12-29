@@ -131,12 +131,8 @@ impl MirroredItem {
             && (self.kind == DialogKind::Permission || self.is_of_another_call(event))
     }
 
-    /// Whether both call ids are known and differ.
     fn is_of_another_call(&self, event: &SessionEvent) -> bool {
-        self.call_id
-            .as_ref()
-            .zip(event.call_id.as_ref())
-            .is_some_and(|(own, other)| own != other)
+        is_another_call(self.call_id.as_deref(), event)
     }
 
     /// The call of a finished batch that had this item's dialog. A question or a plan has the id of
@@ -242,6 +238,12 @@ impl MirroredItem {
     pub(crate) const fn opening_order(&self) -> (Timestamp, u64) {
         (self.opened_at, self.number)
     }
+}
+
+/// Whether `event` is of another call than `own`: both ids are known and differ.
+pub(crate) fn is_another_call(own: Option<&str>, event: &SessionEvent) -> bool {
+    own.zip(event.call_id.as_deref())
+        .is_some_and(|(own, other)| own != other)
 }
 
 /// Whether an interrupt refused what a dialog asked, rather than stopping a call that runs. One

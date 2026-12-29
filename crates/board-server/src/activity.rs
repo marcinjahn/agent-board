@@ -1,13 +1,13 @@
 //! What each session's events say it is doing, by session id.
 //!
-//! The derived state is also in the board file, from which a restarted server takes it up again.
-//! What the session is doing "now", its mirrored items and its excerpt are held in memory only,
+//! The derived state is also in the board file, with every open dialog and whose it is, and a
+//! restarted server takes it up again from there. What the session is doing "now", its mirrored items and its excerpt are held in memory only,
 //! so a restart forgets them.
 
 use std::collections::HashMap;
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
-use board_core::derived_state::{DerivedState, Now, SessionActivity, ShownActivity};
+use board_core::derived_state::{Now, SessionActivity, ShownActivity, StoredState};
 use board_core::session_event::SessionEvent;
 use jiff::Timestamp;
 use serde_json::Value;
@@ -26,20 +26,21 @@ impl Activities {
         self.sessions.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// Takes in an event of the session and gives the derived state it leads to. The first event
-    /// since the server started continues from `stored`, the derived state in the board file.
+    /// Takes in an event of the session and gives the derived state it leads to, as it is to be
+    /// stored. The first event since the server started continues from `stored`, the derived state
+    /// in the board file.
     pub fn apply(
         &self,
         sid: &str,
         event: &SessionEvent,
         stored: Option<&Value>,
-    ) -> Option<DerivedState> {
+    ) -> Option<StoredState> {
         let mut sessions = self.sessions();
         let activity = sessions
             .entry(sid.to_owned())
             .or_insert_with(|| restored(stored));
         activity.apply(event);
-        activity.derived_state().copied()
+        activity.stored_state()
     }
 
     /// What `ask` reads from the session's activity. While no event was taken in since the server
@@ -96,7 +97,7 @@ mod tests {
         }
     }
 
-    fn state(derived: Option<DerivedState>) -> Value {
+    fn state(derived: Option<StoredState>) -> Value {
         json!(derived.expect("a derived state"))["state"].clone()
     }
 

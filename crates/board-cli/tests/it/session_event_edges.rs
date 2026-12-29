@@ -171,7 +171,13 @@ fn assert_state_survives_a_restart(world: &LinkedWorld, sid: &str) {
     restart(&world.board);
 
     assert_eq!(derived(world, sid), before);
-    assert_eq!(board_json(world, sid)["session"]["derivedState"], before);
+    let mut stored = board_json(world, sid)["session"]["derivedState"].clone();
+    let dialogs = stored
+        .as_object_mut()
+        .expect("a stored state")
+        .remove("openDialogs");
+    assert_eq!(dialogs.is_some(), before["state"] == "blocked");
+    assert_eq!(stored, before);
     let shown = world.board.page_session(sid);
     assert!(shown.get("derivedNow").is_none(), "{shown}");
 }
@@ -199,7 +205,10 @@ fn a_restarted_server_shows_the_stored_state_and_goes_on_from_it() {
     session.fire(sample("PermissionRequest--ask-user-question"));
     assert_state(&world, &sid, "blocked", "question");
     assert_state_survives_a_restart(&world, &sid);
+    // It may be a call that runs beside the question's.
     session.fire(sample("PreToolUse--bash-description"));
+    assert_state(&world, &sid, "blocked", "question");
+    session.fire(sample("PostToolUse--ask-user-question-answered"));
     assert_state(&world, &sid, "working", "call");
 
     assert_nothing_private(&world);

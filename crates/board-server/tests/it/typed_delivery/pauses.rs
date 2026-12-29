@@ -445,6 +445,93 @@ async fn a_resume_message_waits_for_a_permission_dialog_known_from_the_stored_st
 }
 
 #[tokio::test]
+async fn a_dialog_open_across_a_restart_of_the_server_holds_a_resume_message_until_its_batch_ends() {
+    for (opened_by, tool) in [
+        ("PermissionRequest", "Bash"),
+        ("PreToolUse", "ExitPlanMode"),
+        ("PreToolUse", "AskUserQuestion"),
+    ] {
+        for own in [json!({}), json!({"agentId": "a1"})] {
+            // The fields of an event of the thread whose dialog it is.
+            let of_own = |mut event: Value| {
+                if let Some(agent) = own.get("agentId") {
+                    event["agentId"] = agent.clone();
+                }
+                event
+            };
+            let mut session = Session::paused().await;
+            session
+                .take(opened_by, of_own(json!({"tool": tool, "callId": "d1"})))
+                .await;
+            session.restart_server();
+            assert_eq!(session.resume().await["held"], true);
+
+            // A call that runs beside the dialog's, and another thread at work.
+            for beside in [
+                of_own(json!({"tool": "Bash", "callId": "d2"})),
+                json!({"tool": "Bash", "callId": "e1", "agentId": "a2"}),
+            ] {
+                session.take("PreToolUse", beside.clone()).await;
+                session.take("PostToolUse", beside).await;
+            }
+            session.assert_typed_only(&[PAUSE]).await;
+            assert_eq!(session.shown().await["held"], true, "{tool} of {own}");
+
+            let batch = json!([{"tool": tool, "callId": "d1"}, {"tool": "Bash", "callId": "d2"}]);
+            session
+                .take("PostToolBatch", of_own(json!({"batch": batch})))
+                .await;
+
+            session.until_typed(&[PAUSE, RESUME]).await;
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_question_behind_a_permission_dialog_holds_the_messages_across_a_restart_of_the_server() {
+    let permission = json!({"tool": "Bash", "agentId": "a1"});
+    let batch = json!({"agentId": "a1", "batch": [{"tool": "Bash", "callId": "d1"}]});
+
+    let mut session = Session::paused().await;
+    session.take("PermissionRequest", permission.clone()).await;
+    session.open_question().await;
+    session.restart_server();
+    assert_waits_for_a_question(&session.resume().await);
+    session.take("PostToolBatch", batch.clone()).await;
+    session.assert_typed_only(&[PAUSE]).await;
+    assert_waits_for_a_question(&session.shown().await);
+    session.close_question().await;
+    session.until_typed(&[PAUSE, RESUME]).await;
+
+    let mut session = Session::new().await;
+    session.take("PermissionRequest", permission).await;
+    session.open_question().await;
+    session.restart_server();
+    assert_eq!(session.pause(false).await["held"], true);
+    session.take("PostToolBatch", batch).await;
+    session.assert_typed_only(&[]).await;
+    session.close_question().await;
+    session.until_typed(&[PAUSE]).await;
+}
+
+#[tokio::test]
+async fn a_dialog_of_a_subagent_that_ended_unseen_holds_a_resume_message_until_the_main_turn_ends() {
+    let mut session = Session::paused().await;
+    let permission = json!({"tool": "Bash", "agentId": "a1"});
+    session.take("PermissionRequest", permission).await;
+    session.restart_server();
+    assert_waits_for_a_dialog(&session.resume().await);
+
+    session.take("Stop", json!({"backgroundRunning": true})).await;
+    session.take("Stop", json!({})).await;
+    session.assert_typed_only(&[PAUSE]).await;
+    assert_waits_for_a_dialog(&session.shown().await);
+
+    session.take("Stop", json!({"backgroundRunning": false})).await;
+    session.until_typed(&[PAUSE, RESUME]).await;
+}
+
+#[tokio::test]
 async fn a_resume_message_waits_for_a_permission_dialog_and_for_the_question_behind_it() {
     for is_question_closed_first in [true, false] {
         let session = Session::paused().await;

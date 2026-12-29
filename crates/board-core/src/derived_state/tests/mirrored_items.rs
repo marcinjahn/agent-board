@@ -15,14 +15,6 @@ fn answers() -> Vec<Answer> {
     vec![Answer::new("Which colour?", "Red").expect("an answer")]
 }
 
-/// The event as one of the call `call_id`.
-fn by_call(call_id: &str, event: SessionEvent) -> SessionEvent {
-    SessionEvent {
-        call_id: Some(call_id.to_owned()),
-        ..event
-    }
-}
-
 fn ask(call_id: &str, ms: i64) -> SessionEvent {
     SessionEvent {
         questions: questions(),

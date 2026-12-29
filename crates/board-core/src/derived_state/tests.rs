@@ -5,6 +5,7 @@ use crate::session_event::BatchCall;
 
 mod excerpt;
 mod mirrored_items;
+mod restored_dialogs;
 
 const QUESTION: &str = "AskUserQuestion";
 const PLAN: &str = "ExitPlanMode";
@@ -22,6 +23,14 @@ fn ev(event: &str, ms: i64) -> SessionEvent {
 fn of(agent: &str, event: SessionEvent) -> SessionEvent {
     SessionEvent {
         agent_id: Some(agent.to_owned()),
+        ..event
+    }
+}
+
+/// The event as one of the call `call_id`.
+fn by_call(call_id: &str, event: SessionEvent) -> SessionEvent {
+    SessionEvent {
+        call_id: Some(call_id.to_owned()),
         ..event
     }
 }

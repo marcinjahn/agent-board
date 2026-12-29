@@ -15,9 +15,12 @@ use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use crate::mirrored_item::MirroredItem;
+pub use self::stored::{StoredState, remove_open_dialogs};
+use crate::mirrored_item::{MirroredItem, is_another_call};
 use crate::session_event::{HookEvent, Line, Passage, SessionEvent};
 use crate::time;
+
+mod stored;
 
 /// The most mirrored items that are kept after their end.
 const MAX_ENDED_ITEMS: usize = 5;
@@ -90,7 +93,8 @@ impl Condition {
     }
 }
 
-/// The derived state as it is stored and shown.
+/// The derived state as it is shown. What is stored is a [`StoredState`], which this can be read
+/// from too.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DerivedState {
@@ -156,15 +160,27 @@ impl SessionActivity {
     /// when it cannot be read.
     #[must_use]
     pub fn from_stored(stored: &Value) -> Self {
-        DerivedState::deserialize(stored).map_or_else(|_| Self::default(), Self::restored)
+        DerivedState::deserialize(stored).map_or_else(
+            |_| Self::default(),
+            |derived| Self::restored(derived, stored::open_dialogs(stored)),
+        )
     }
 
-    fn restored(derived: DerivedState) -> Self {
-        let (phase, dialog) = match derived.condition {
-            Condition::Working(reason) => (Phase::Working(reason), None),
-            Condition::YourTurn(reason) => (Phase::YourTurn(reason), None),
+    /// The activity that `derived` tells of. `listed` are the open dialogs stored with it, which
+    /// count only while it is blocked.
+    fn restored(derived: DerivedState, listed: Vec<Dialog>) -> Self {
+        let (phase, dialogs) = match derived.condition {
+            Condition::Working(reason) => (Phase::Working(reason), Vec::new()),
+            Condition::YourTurn(reason) => (Phase::YourTurn(reason), Vec::new()),
             // The turn beneath a dialog is not stored; a dialog mostly comes from a call.
-            Condition::Blocked(kind) => (Phase::Working(WorkingReason::Call), Some(kind)),
+            Condition::Blocked(kind) => {
+                let dialogs = if listed.is_empty() {
+                    vec![Dialog::of_unknown_thread(kind, derived.since)]
+                } else {
+                    listed
+                };
+                (Phase::Working(WorkingReason::Call), dialogs)
+            }
         };
         Self {
             turn: Some(Turn {
@@ -177,15 +193,7 @@ impl SessionActivity {
                 },
             }),
             last_turn_event: Some(derived.since),
-            dialogs: dialog
-                .map(|kind| Dialog {
-                    thread: None,
-                    kind,
-                    opened_at: derived.since,
-                    item: None,
-                })
-                .into_iter()
-                .collect(),
+            dialogs,
             derived: Some(derived),
             ..Self::default()
         }
@@ -196,6 +204,13 @@ impl SessionActivity {
     #[must_use]
     pub const fn derived_state(&self) -> Option<&DerivedState> {
         self.derived.as_ref()
+    }
+
+    /// The derived state as it is to be stored.
+    #[must_use]
+    pub fn stored_state(&self) -> Option<StoredState> {
+        self.derived
+            .map(|derived| StoredState::new(derived, &self.dialogs))
     }
 
     /// Whether a question is open in the terminal, also behind another dialog.
@@ -243,10 +258,7 @@ impl SessionActivity {
     }
 
     fn mirrored_items(&self, at: Timestamp) -> Vec<MirroredItem> {
-        let open = self
-            .dialogs
-            .iter()
-            .filter_map(|dialog| dialog.item.as_ref());
+        let open = self.dialogs.iter().filter_map(|dialog| dialog.asked.item());
         let mut items: Vec<_> = self
             .ended_items
             .iter()
@@ -295,27 +307,31 @@ impl SessionActivity {
             .extract_if(.., |dialog| dialog.is_closed_by(kind, thread, event));
         self.ended_items.extend(
             closed
-                .filter_map(|dialog| dialog.item)
+                .filter_map(|dialog| dialog.asked.into_item())
                 .map(|item| item.ended_by(event)),
         );
     }
 
     fn open(&mut self, thread: Thread, kind: DialogKind, event: &SessionEvent) {
         let thread = Some(thread);
-        let open = self
-            .dialogs
-            .iter_mut()
-            .find(|dialog| dialog.thread == thread && dialog.kind == kind);
+        let open = self.dialogs.iter_mut().find(|dialog| {
+            dialog.thread == thread && dialog.kind == kind && dialog.takes_in_opening(event)
+        });
         if let Some(dialog) = open {
             dialog.opened_at = dialog.opened_at.min(event.at);
-            if let Some(item) = &mut dialog.item {
-                if item.gives_way_to(event) {
+            match &mut dialog.asked {
+                Asked::Shown(item) if item.gives_way_to(event) => {
                     let next = MirroredItem::opened_by(event, kind, self.items_made);
                     self.items_made += 1;
                     let previous = std::mem::replace(item, next);
                     self.ended_items.push(previous.replaced_by(event));
-                } else {
-                    item.fill_in(event);
+                }
+                Asked::Shown(item) => item.fill_in(event),
+                Asked::Restored { call_id, .. } => {
+                    let mut item = MirroredItem::opened_by(event, kind, self.items_made);
+                    self.items_made += 1;
+                    item.call_id = item.call_id.or_else(|| call_id.take());
+                    dialog.asked = Asked::Shown(item);
                 }
             }
         } else {
@@ -323,7 +339,7 @@ impl SessionActivity {
                 thread,
                 kind,
                 opened_at: event.at,
-                item: Some(MirroredItem::opened_by(event, kind, self.items_made)),
+                asked: Asked::Shown(MirroredItem::opened_by(event, kind, self.items_made)),
             });
             self.items_made += 1;
         }
@@ -533,16 +549,69 @@ fn starts_afresh(event: &SessionEvent) -> bool {
 /// A dialog open in the terminal.
 #[derive(Debug, Clone)]
 struct Dialog {
-    /// `None` when it was restored from a stored state, which does not say whose it is.
+    /// `None` when it was restored from a stored state that does not say whose it is.
     thread: Option<Thread>,
     kind: DialogKind,
     /// The earliest stamp of what opened it; the item has its own, which may be later.
     opened_at: Timestamp,
-    /// `None` when it was restored: nothing is known of what it asks.
-    item: Option<MirroredItem>,
+    asked: Asked,
+}
+
+/// What is known of what a dialog asks.
+#[derive(Debug, Clone)]
+enum Asked {
+    /// The dialog was seen to open.
+    Shown(MirroredItem),
+    /// The dialog was restored from a stored state, which has only what its call is known by.
+    Restored {
+        call_id: Option<String>,
+        tool: Option<String>,
+    },
+}
+
+impl Asked {
+    const fn item(&self) -> Option<&MirroredItem> {
+        match self {
+            Self::Shown(item) => Some(item),
+            Self::Restored { .. } => None,
+        }
+    }
+
+    fn into_item(self) -> Option<MirroredItem> {
+        match self {
+            Self::Shown(item) => Some(item),
+            Self::Restored { .. } => None,
+        }
+    }
 }
 
 impl Dialog {
+    const fn of_unknown_thread(kind: DialogKind, opened_at: Timestamp) -> Self {
+        Self {
+            thread: None,
+            kind,
+            opened_at,
+            asked: Asked::Restored {
+                call_id: None,
+                tool: None,
+            },
+        }
+    }
+
+    /// Whether `event`, which opens a dialog of the same thread and kind, belongs to this one
+    /// rather than to one beside it. A restored dialog gives way to no other: the event does not
+    /// tell that it is over.
+    fn takes_in_opening(&self, event: &SessionEvent) -> bool {
+        match &self.asked {
+            Asked::Shown(_) => true,
+            // Nothing ties two permission requests together but that they are one and the same.
+            Asked::Restored { tool, .. } if self.kind == DialogKind::Permission => {
+                event.at == self.opened_at && event.tool == *tool
+            }
+            Asked::Restored { call_id, .. } => !is_another_call(call_id.as_deref(), event),
+        }
+    }
+
     fn is_closed_by(&self, kind: HookEvent, thread: &Thread, event: &SessionEvent) -> bool {
         if event.at <= self.opened_at {
             return false;
@@ -553,9 +622,21 @@ impl Dialog {
             _ => false,
         };
         closes_all
-            || match &self.thread {
-                None => self.is_closed_by_any(kind, thread, event),
-                Some(own) => own == thread && self.is_closed_by_own(kind, thread, event),
+            || match (&self.thread, &self.asked) {
+                (None, _) => self.is_closed_by_any(kind, thread, event),
+                (Some(own), Asked::Shown(item)) => {
+                    own == thread && self.is_closed_by_own(item, kind, thread, event)
+                }
+                (Some(own), Asked::Restored { call_id, .. }) if own == thread => {
+                    self.is_proven_over_by_own(call_id.as_deref(), kind, thread, event)
+                }
+                // Its subagent is gone, and may have ended while no server listened.
+                (Some(own), Asked::Restored { .. }) => {
+                    *own != Thread::Main
+                        && *thread == Thread::Main
+                        && kind == HookEvent::Stop
+                        && event.background_running == Some(false)
+                }
             }
     }
 
@@ -583,16 +664,42 @@ impl Dialog {
         }
     }
 
-    /// Whether an event of the dialog's own thread closes it.
-    fn is_closed_by_own(&self, kind: HookEvent, thread: &Thread, event: &SessionEvent) -> bool {
+    /// Whether an event of its own thread proves that a restored dialog is over. Its end may have
+    /// come while no server listened, so what follows it has to tell. A thread runs one batch of
+    /// calls at a time, and a batch ends only once every dialog of its calls is over: one that ended
+    /// after the dialog opened was the dialog's own or a later one. The start or the end of a single
+    /// call proves nothing, since the calls of a batch run side by side.
+    fn is_proven_over_by_own(
+        &self,
+        call_id: Option<&str>,
+        kind: HookEvent,
+        thread: &Thread,
+        event: &SessionEvent,
+    ) -> bool {
+        thread.ends_turn_with(kind)
+            || match kind {
+                // One that names no call could not be read.
+                HookEvent::PostToolBatch => !event.batch.is_empty(),
+                HookEvent::PostToolUse => {
+                    DialogKind::of_tool(event) == Some(self.kind)
+                        && !is_another_call(call_id, event)
+                }
+                _ => false,
+            }
+    }
+
+    /// Whether an event of the dialog's own thread closes it, whose item is `item`.
+    fn is_closed_by_own(
+        &self,
+        item: &MirroredItem,
+        kind: HookEvent,
+        thread: &Thread,
+        event: &SessionEvent,
+    ) -> bool {
         // Only a batch tells of a call that was refused or failed, and its report can be lost, so
         // the end of the turn closes the dialog too.
         thread.ends_turn_with(kind)
-            || (kind == HookEvent::PostToolBatch
-                && self
-                    .item
-                    .as_ref()
-                    .is_some_and(|item| item.is_over_with_batch(event)))
+            || (kind == HookEvent::PostToolBatch && item.is_over_with_batch(event))
             || match self.kind {
                 DialogKind::Question | DialogKind::Plan => {
                     kind == HookEvent::PostToolUse && DialogKind::of_tool(event) == Some(self.kind)
