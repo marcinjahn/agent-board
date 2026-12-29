@@ -22,6 +22,7 @@ mod pull_request_refresh;
 mod push;
 mod qr;
 mod registration;
+mod report_wishes;
 mod resumed_start;
 mod samples;
 mod session_ending;

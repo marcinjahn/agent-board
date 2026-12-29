@@ -29,12 +29,15 @@ use crate::session_keys::Resolution;
 use crate::state::{AppState, Locked};
 use crate::typed_delivery::{self, is_pause_message_to_type};
 
-/// A registration report: `{hostPid, cwd}`.
+/// A registration report: `{hostPid, cwd}`, and `again` if it is a repeated report.
 #[derive(Debug, PartialEq, Eq)]
 struct Registration {
     /// The session's process id on the host.
     host_pid: u32,
     cwd: String,
+    /// Whether the server asked for it, so that it may come late: it takes no link from another
+    /// board.
+    again: bool,
 }
 
 impl Registration {
@@ -49,7 +52,16 @@ impl Registration {
             Some(Value::String(cwd)) if !cwd.is_empty() => cwd.clone(),
             _ => return Err(Error::bad_request("cwd must be a non-empty string")),
         };
-        Ok(Self { host_pid, cwd })
+        let again = match body.get("again") {
+            None => false,
+            Some(Value::Bool(again)) => *again,
+            Some(_) => return Err(Error::bad_request("again must be true or false")),
+        };
+        Ok(Self {
+            host_pid,
+            cwd,
+            again,
+        })
     }
 }
 
@@ -105,9 +117,15 @@ struct Host {
 
 /// What a registration report came to.
 enum Outcome {
-    Linked { released: Vec<Released> },
+    Linked {
+        released: Vec<Released>,
+    },
+    /// A repeated report changed nothing, as another board holds the link by now.
+    Superseded,
     NestedRun,
-    NoSessionHost { link_removed: bool },
+    NoSessionHost {
+        link_removed: bool,
+    },
 }
 
 /// The outcome of a report that is refused, in the event log.
@@ -145,8 +163,9 @@ impl Refusal {
                 "the board's tab of this session belongs to another terminal that still runs: end \
                  that one, then resume this session again"
             }
-            // An event of a session without a link has its hook report the session again. One of a
-            // session that is still linked to an earlier terminal does not.
+            // An event of a session without a link has its hook report the session again, and so does
+            // one of a session that is still linked to an earlier terminal, unless it is live. That
+            // report may fail as this one did.
             Self::KeyNotChecked => {
                 "the board could not check this session's key just now, so its tab was left as it \
                  is: if the tab does not show this terminal after your next prompt, resume this \
@@ -179,9 +198,15 @@ impl Outcome {
     const fn name(&self) -> &'static str {
         match self {
             Self::Linked { .. } => "linked",
+            Self::Superseded => "superseded",
             Self::NestedRun => "nested_run",
             Self::NoSessionHost { .. } => "no_session_host",
         }
+    }
+
+    /// The answer to the report.
+    fn reply(&self) -> Value {
+        json!({"controllable": matches!(self, Self::Linked { .. })})
     }
 }
 
@@ -193,6 +218,9 @@ impl Outcome {
 /// A report with a session key links the session only to the session host that made the key, and
 /// takes no board from another one that still runs. Without a control socket directory no key can
 /// be resolved, so the report is served as one without a key.
+///
+/// A repeated report links the session unless another board holds the link by then: that is of the
+/// id the session goes by now.
 pub(crate) async fn register(
     app: Arc<AppState>,
     sid: Id,
@@ -210,14 +238,15 @@ pub(crate) async fn register(
         resolve(&app, shown.as_ref()),
     );
     let session_host = session_host?;
-    let mut reported = reported_fields(&sid, registration.host_pid, session_host.as_ref());
+    let mut reported = reported_fields(&sid, &registration, session_host.as_ref());
     if session_host
         .as_ref()
         .is_some_and(|info| is_nested_run(info, registration.host_pid))
     {
-        reported.push(("outcome", Outcome::NestedRun.name().into()));
+        let outcome = Outcome::NestedRun;
+        reported.push(("outcome", outcome.name().into()));
         record_outside_lock(&app, reported).await;
-        return Ok(json!({"controllable": false}));
+        return Ok(outcome.reply());
     }
     match resolved.map(|resolved| Origin::of(resolved, session_host.as_ref())) {
         None | Some(Origin::ItsTerminal) => {}
@@ -228,7 +257,7 @@ pub(crate) async fn register(
             return Err(refuse(&app, reported, Refusal::KeyNotChecked).await);
         }
     }
-    let controllable = session_host.is_some();
+    let again = registration.again;
     let host = session_host.map(|info| Host {
         link: Link {
             name: info.name,
@@ -239,15 +268,20 @@ pub(crate) async fn register(
         },
         resumed_start: info.resumed_start,
     });
-    match (host, shown) {
+    let outcome = match (host, shown) {
         (Some(host), Some((directory, _))) => {
-            link_unless_held(&app, &directory, &sid, &host, reported).await?;
+            link_unless_held(&app, &directory, &sid, &host, again, reported).await?
         }
         (host, _) => {
             let (starts, sid) = (Arc::clone(&app), sid.clone());
-            app.with_lock(move |locked| settle(&starts, locked, &sid, host.as_ref(), reported))
-                .await?;
+            app.with_lock(move |locked| {
+                settle(&starts, locked, &sid, host.as_ref(), again, reported)
+            })
+            .await?
         }
+    };
+    if matches!(outcome, Outcome::Superseded) {
+        return Ok(outcome.reply());
     }
     // The message of a pause that moved here from the session's former id may still be due. Input is
     // left to the sweep, as a session that does not hold its lifeline yet cannot be given any.
@@ -266,7 +300,7 @@ pub(crate) async fn register(
     if is_message_to_type {
         typed_delivery::start(&app, sid);
     }
-    Ok(json!({"controllable": controllable}))
+    Ok(outcome.reply())
 }
 
 /// Where a report with a session key comes from.
@@ -327,25 +361,23 @@ async fn link_unless_held(
     directory: &SocketDirectory,
     sid: &Id,
     host: &Host,
+    again: bool,
     reported: Vec<(&'static str, Value)>,
-) -> Result<(), Error> {
+) -> Result<Outcome, Error> {
     let mut ended: Option<Link> = None;
     loop {
-        let held = {
+        let settled = {
             let (sid, host, reported) = (sid.clone(), host.clone(), reported.clone());
             let (starts, ended) = (Arc::clone(app), ended.clone());
-            app.with_lock(move |locked| {
-                let held = link_to_another(locked, &sid, &host.link)?;
-                if held.is_some() && held != ended {
-                    return Ok(held);
-                }
-                settle(&starts, locked, &sid, Some(&host), reported)?;
-                Ok(None)
+            app.with_lock(move |locked| match link_to_another(locked, &sid, &host.link)? {
+                Some(held) if ended.as_ref() != Some(&held) => Ok(Err(held)),
+                _ => settle(&starts, locked, &sid, Some(&host), again, reported).map(Ok),
             })
             .await?
         };
-        let Some(held) = held else {
-            return Ok(());
+        let held = match settled {
+            Ok(outcome) => return Ok(outcome),
+            Err(held) => held,
         };
         if !session_hosts::has_ended(directory, &held.name, held.program_pid).await {
             return Err(refuse(app, reported, Refusal::LinkedElsewhere).await);
@@ -371,30 +403,34 @@ fn settle(
     locked: &mut Locked<'_>,
     sid: &Id,
     to: Option<&Host>,
+    again: bool,
     reported: Vec<(&'static str, Value)>,
-) -> Result<(), Error> {
+) -> Result<Outcome, Error> {
     let outcome = match to {
-        Some(to) => {
-            let (released, start) = link(locked, sid, to)?;
-            if let Some(start) = start {
-                watch_registered(app, start, to.link.clone());
+        Some(to) => match link(locked, sid, to, again)? {
+            Linking::Superseded => Outcome::Superseded,
+            Linking::Linked { released, start } => {
+                if let Some(start) = start {
+                    watch_registered(app, start, to.link.clone());
+                }
+                locked.activities().report_wishes().linked(sid.as_str());
+                // Under the board lock, so a poll never sees the old board gone without the move,
+                // or the linked id still moved away.
+                let moves = locked.moves();
+                // A resumed id may take the link without releasing any board.
+                moves.forget(sid.as_str());
+                for from in &released {
+                    moves.record(&from.session, sid.as_str(), Instant::now());
+                }
+                Outcome::Linked { released }
             }
-            // Under the board lock, so a poll never sees the old board gone without the move,
-            // or the linked id still moved away.
-            let moves = locked.moves();
-            // A resumed id may take the link without releasing any board.
-            moves.forget(sid.as_str());
-            for from in &released {
-                moves.record(&from.session, sid.as_str(), Instant::now());
-            }
-            Outcome::Linked { released }
-        }
+        },
         None => Outcome::NoSessionHost {
             link_removed: unlink(locked, sid)?,
         },
     };
     locked.record(PendingEvents::from(registration_event(reported, &outcome)));
-    Ok(())
+    Ok(outcome)
 }
 
 /// Enters the refused report in the event log and gives the answer to it.
@@ -409,14 +445,20 @@ async fn refuse(
     Error::rejected(refusal.status(), refusal.message())
 }
 
-/// The fields of the entry that are known before the outcome is: who reported and, when there is
-/// one, the session host it runs under.
+/// The fields of the entry that are known before the outcome is: who reported, whether that is a
+/// repeated report and, when there is one, the session host it runs under.
 fn reported_fields(
     sid: &Id,
-    host_pid: u32,
+    registration: &Registration,
     session_host: Option<&SessionInfo>,
 ) -> Vec<(&'static str, Value)> {
-    let mut fields = vec![("session", sid.as_str().into()), ("pid", host_pid.into())];
+    let mut fields = vec![
+        ("session", sid.as_str().into()),
+        ("pid", registration.host_pid.into()),
+    ];
+    if registration.again {
+        fields.push(("again", true.into()));
+    }
     if let Some(info) = session_host {
         fields.extend([
             ("name", info.name.as_str().into()),
@@ -443,7 +485,7 @@ fn registration_event(mut fields: Vec<(&'static str, Value)>, outcome: &Outcome)
         Outcome::NoSessionHost { link_removed } => {
             fields.push(("link_removed", (*link_removed).into()));
         }
-        Outcome::Linked { .. } | Outcome::NestedRun => {}
+        Outcome::Linked { .. } | Outcome::Superseded | Outcome::NestedRun => {}
     }
     PendingEvent::new(EVENT, fields)
 }
@@ -468,6 +510,17 @@ fn is_nested_run(session_host: &SessionInfo, host_pid: u32) -> bool {
     session_host.location == SessionLocation::Host && host_pid != session_host.program_pid
 }
 
+/// What came of linking a session.
+enum Linking {
+    Linked {
+        released: Vec<Released>,
+        /// The resumed start that registered with it.
+        start: Option<RegisteredStart>,
+    },
+    /// Another board holds the link, which a repeated report does not take.
+    Superseded,
+}
+
 /// Links the session's board, created if there is none, and takes the link from every other
 /// board, since a session host runs one session at a time. The boards that lose the link are
 /// released, and returned in the order they were.
@@ -478,15 +531,19 @@ fn is_nested_run(session_host: &SessionInfo, host_pid: u32) -> bool {
 ///
 /// A session that registers through its resumed start goes on with the whole board it had, under
 /// whichever id, and is told to carry on if it was paused. The start is returned.
+///
+/// A repeated report, which `again` tells, changes nothing if there is such another board.
 fn link(
     locked: &mut Locked<'_>,
     sid: &Id,
     host: &Host,
-) -> Result<(Vec<Released>, Option<RegisteredStart>), Error> {
+    again: bool,
+) -> Result<Linking, Error> {
     let link = &host.link;
     let GoingOn {
         mut board,
         started_as,
+        given_up,
     } = going_on(locked, sid, host)?;
     let former = started_as.as_deref().filter(|&from| from != sid.as_str());
     let mut losing = Vec::new();
@@ -499,6 +556,9 @@ fn link(
             .link()
             .is_some_and(|held| is_same_program(&held, link));
         if other != sid.as_str() && former != Some(other.as_str()) && same_program {
+            if again {
+                return Ok(Linking::Superseded);
+            }
             // Off before the board is judged bare below, as either would keep it.
             let moved = Moved::off(&mut other_board);
             left_behind.push((other_board.seq(), Carried::of(&other_board), moved));
@@ -506,6 +566,9 @@ fn link(
             locked.store().touch(&mut other_board)?;
             losing.push((other, other_board));
         }
+    }
+    if let Some(from) = given_up {
+        locked.app().resumed_starts().forget(&from);
     }
     // Of several boards that lose the link, the one written last is the session's latest.
     left_behind.sort_by_key(|(seq, ..)| Reverse(*seq));
@@ -546,7 +609,7 @@ fn link(
         let board = release(locked, &session, other_board.is_bare());
         released.push(Released { session, board });
     }
-    Ok((released, start))
+    Ok(Linking::Linked { released, start })
 }
 
 /// The board a session that registers goes on with.
@@ -554,10 +617,14 @@ struct GoingOn {
     board: Board,
     /// The session whose resumed start this is, whose board that is.
     started_as: Option<String>,
+    /// The session whose resumed start this is, but whose board stays with its id: that start is
+    /// to be forgotten.
+    given_up: Option<String>,
 }
 
 /// The session's own board, made if there is none, or the one of the session whose resumed start
 /// started `host`. Only a start the server made itself gives a session the board of another id.
+/// Nothing is changed yet.
 fn going_on(locked: &mut Locked<'_>, sid: &Id, host: &Host) -> Result<GoingOn, Error> {
     let own = match locked.load(sid) {
         Ok(board) => board,
@@ -569,12 +636,14 @@ fn going_on(locked: &mut Locked<'_>, sid: &Id, host: &Host) -> Result<GoingOn, E
         return Ok(GoingOn {
             board: own,
             started_as: None,
+            given_up: None,
         });
     };
     if from == sid.as_str() {
         return Ok(GoingOn {
             board: own,
             started_as: Some(from),
+            given_up: None,
         });
     }
     let earlier = if locked.store().is_live(&from)? {
@@ -591,15 +660,16 @@ fn going_on(locked: &mut Locked<'_>, sid: &Id, host: &Host) -> Result<GoingOn, E
         None
     };
     let Some(board) = earlier else {
-        starts.forget(&from);
         return Ok(GoingOn {
             board: own,
             started_as: None,
+            given_up: Some(from),
         });
     };
     Ok(GoingOn {
         board,
         started_as: Some(from),
+        given_up: None,
     })
 }
 
@@ -735,9 +805,27 @@ mod tests {
             Ok(Registration {
                 host_pid: 48230,
                 cwd: "/home/user/code/api".to_owned(),
+                again: false,
             })
         );
         assert!(parse(&json!({"hostPid": u32::MAX, "cwd": "/"})).is_ok());
+    }
+
+    #[test]
+    fn a_report_is_a_repeated_one_only_when_it_says_so() {
+        let parse_again = |again: Value| {
+            parse(&json!({"hostPid": 48230, "cwd": "/work", "again": again}))
+                .map(|report| report.again)
+        };
+        assert_eq!(parse_again(json!(true)), Ok(true));
+        assert_eq!(parse_again(json!(false)), Ok(false));
+        for again in [Value::Null, json!(1), json!("true"), json!([true])] {
+            assert_eq!(
+                parse_again(again.clone()),
+                Err("again must be true or false".to_owned()),
+                "{again}"
+            );
+        }
     }
 
     #[test]

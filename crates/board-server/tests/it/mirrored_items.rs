@@ -111,7 +111,7 @@ fn harness() -> Harness {
 
 async fn take(board: &Harness, event: &Value) {
     let reply = board.post(EVENTS, event).await;
-    assert_eq!(reply.json(), json!({"result": "taken"}), "{event}");
+    assert_eq!(reply.json()["result"], "taken", "{event}");
 }
 
 /// The session as the board poll shows it.

@@ -32,12 +32,12 @@ fn at(second: u32) -> String {
     format!("2025-12-15T07:00:{second:02}.000Z")
 }
 
-fn event(name: &str, second: u32) -> Value {
+pub(crate) fn event(name: &str, second: u32) -> Value {
     json!({"name": NAME, "event": name, "at": at(second)})
 }
 
 /// The event with the fields of `more` added.
-fn event_with(name: &str, second: u32, more: &Value) -> Value {
+pub(crate) fn event_with(name: &str, second: u32, more: &Value) -> Value {
     let mut event = event(name, second);
     for (key, value) in more.as_object().expect("an object") {
         event[key] = value.clone();
@@ -58,7 +58,7 @@ fn call(second: u32) -> Value {
 }
 
 /// A board linked to session host `work`, whose session holds the fields of `session`.
-fn linked(session: &Value, items: &Value) -> Value {
+pub(crate) fn linked(session: &Value, items: &Value) -> Value {
     json!({
         "version": 1,
         "seq": 3,
@@ -117,7 +117,15 @@ impl Desk {
     async fn take(&self, event: &Value) {
         let reply = self.post(event).await;
         assert_eq!(reply.status, StatusCode::OK, "{}", reply.text());
-        assert_eq!(reply.json(), json!({"result": "taken"}));
+        assert_eq!(reply.json()["result"], "taken");
+    }
+
+    /// What the event log holds besides the wishes for a registration report, which the server has
+    /// with the events of this session, as it is not live.
+    fn recorded(&self) -> Vec<Value> {
+        let mut recorded = self.board.events();
+        recorded.retain(|entry| entry["event"] != "report_wanted");
+        recorded
     }
 
     /// The session as the board poll shows it.
@@ -184,16 +192,19 @@ async fn a_session_without_a_board_or_a_link_is_answered_and_nothing_is_kept() {
 async fn an_event_under_another_name_is_dropped_without_a_trace() {
     let desk = Desk::new();
     desk.take(&event("UserPromptSubmit", 1)).await;
-    let (stored, log, shown) = (desk.stored_text(), desk.log_text(), desk.shown().await);
+    let (stored, log, shown) = (desk.stored_text(), desk.recorded(), desk.shown().await);
 
     let mut other = call(2);
     other["name"] = "other".into();
     let reply = desk.post(&other).await;
 
     assert_eq!(reply.status, StatusCode::OK);
-    assert_eq!(reply.json(), json!({"result": "dropped"}));
+    assert_eq!(
+        reply.json(),
+        json!({"result": "dropped", "reportWanted": true})
+    );
     assert_eq!(desk.stored_text(), stored);
-    assert_eq!(desk.log_text(), log);
+    assert_eq!(desk.recorded(), log);
     assert_eq!(desk.shown().await, shown);
 }
 
@@ -207,7 +218,7 @@ async fn an_unknown_event_is_taken_and_changes_nothing() {
 
     assert_eq!(desk.stored_text(), stored);
     assert_eq!(desk.shown().await, shown);
-    assert_eq!(desk.board.events().len(), 1);
+    assert_eq!(desk.recorded().len(), 1);
 }
 
 #[tokio::test]
@@ -394,7 +405,7 @@ async fn an_event_that_changes_nothing_is_recorded_but_not_saved() {
         desk.take(&event).await;
     }
     assert_eq!(desk.stored_text(), stored);
-    assert_eq!(desk.board.events().len(), 4);
+    assert_eq!(desk.recorded().len(), 4);
 
     desk.take(&event("Stop", 5)).await;
     assert_ne!(desk.stored_text(), stored);
@@ -463,8 +474,7 @@ async fn an_entry_holds_the_session_the_hook_event_and_the_tool() {
     .await;
 
     let entries: Vec<Value> = desk
-        .board
-        .events()
+        .recorded()
         .into_iter()
         .map(|mut entry| {
             let logged = entry.as_object_mut().expect("an entry").remove("at");
@@ -588,7 +598,7 @@ async fn events_posted_at_once_are_both_taken_in() {
             {"kind": "permission", "openedAt": at(2), "agentId": "a1", "tool": "Bash"},
         ]);
         assert_eq!(desk.stored_state(), expected);
-        assert_eq!(desk.board.events().len(), 2);
+        assert_eq!(desk.recorded().len(), 2);
     }
 }
 
@@ -650,14 +660,14 @@ async fn the_header_checks_of_the_other_routes_apply() {
 }
 
 /// A board server that finds a stand-in session host `work`, whose program is this test.
-struct Hosted {
-    board: Harness,
+pub(crate) struct Hosted {
+    pub(crate) board: Harness,
     host: JoinHandle<()>,
     _sockets: TempDir,
 }
 
 impl Hosted {
-    fn new() -> Self {
+    pub(crate) fn new() -> Self {
         let sockets = tempfile::tempdir().expect("a control-socket directory");
         let path = sockets.path().to_owned();
         let name = NAME.parse().expect("a session name");
@@ -682,16 +692,26 @@ impl Hosted {
 
     /// Reports session `sid` as the one running under the session host.
     async fn report(&self, sid: &str) -> Reply {
+        self.report_with(sid, &json!({})).await
+    }
+
+    /// Repeats the report of session `sid`, as the server asked for it.
+    pub(crate) async fn report_again(&self, sid: &str) -> Reply {
+        self.report_with(sid, &json!({"again": true})).await
+    }
+
+    async fn report_with(&self, sid: &str, more: &Value) -> Reply {
+        let mut body = json!({"hostPid": std::process::id(), "cwd": "/work"});
+        for (key, value) in more.as_object().expect("an object") {
+            body[key] = value.clone();
+        }
         self.board
-            .post(
-                &format!("/api/sessions/{sid}/registration"),
-                &json!({"hostPid": std::process::id(), "cwd": "/work"}),
-            )
+            .post(&format!("/api/sessions/{sid}/registration"), &body)
             .await
     }
 
     /// Reports session `sid`, and expects it to be taken.
-    async fn register(&self, sid: &str) {
+    pub(crate) async fn register(&self, sid: &str) {
         let reply = self.report(sid).await;
         assert_eq!(reply.json(), json!({"controllable": true}));
     }
@@ -1067,7 +1087,7 @@ async fn a_call_that_opened_a_pull_request_reaches_the_state_and_the_log() {
 
     assert_eq!(desk.state().await["state"], "working");
     assert_eq!(desk.item_ids().await, [PULL_ITEM]);
-    let logged = desk.board.events();
+    let logged = desk.recorded();
     assert_eq!(logged.len(), 1, "{logged:?}");
     assert_eq!(logged[0]["hook_event"], "PostToolUse");
     assert_eq!(logged[0]["tool"], "Bash");
@@ -1099,7 +1119,7 @@ async fn the_command_and_the_paths_of_a_call_are_in_no_log() {
         desk.take(&event).await;
     }
 
-    assert_eq!(desk.board.events().len(), 3);
+    assert_eq!(desk.recorded().len(), 3);
     for text in [desk.log_text(), logged(), desk.stored_text()] {
         for private in ["quokka", "wombat", "numbat"] {
             assert!(!text.contains(private), "{private} in {text}");
@@ -1128,7 +1148,10 @@ async fn an_event_that_is_not_taken_lists_nothing() {
     let stored = desk.stored_text();
     let mut other = opened(1);
     other["name"] = "other".into();
-    assert_eq!(desk.post(&other).await.json(), json!({"result": "dropped"}));
+    assert_eq!(
+        desk.post(&other).await.json(),
+        json!({"result": "dropped", "reportWanted": true})
+    );
     assert_eq!(desk.stored_text(), stored);
 
     let board = Harness::new();

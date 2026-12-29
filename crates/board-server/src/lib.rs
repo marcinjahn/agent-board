@@ -29,6 +29,7 @@ mod pull_request_refresh;
 mod push;
 mod python;
 mod refused_names;
+mod report_wishes;
 mod repository_reads;
 mod resumed_starts;
 mod routes;

@@ -161,8 +161,21 @@ impl Bench {
 
     /// The hook of the program registers it as the session `sid`.
     async fn register(&self, sid: &str) {
+        self.register_saying(sid, false).await;
+    }
+
+    /// The hook reports the session `sid` again, as the server asked for it.
+    async fn register_again(&self, sid: &str) {
+        self.register_saying(sid, true).await;
+    }
+
+    async fn register_saying(&self, sid: &str, again: bool) {
         let path = format!("/api/sessions/{sid}/registration");
-        let body = json!({"hostPid": std::process::id(), "cwd": self.desk.directory()});
+        let body = json!({
+            "hostPid": std::process::id(),
+            "cwd": self.desk.directory(),
+            "again": again,
+        });
         let reply = self.desk.board.post(&path, &body).await;
         assert_eq!(reply.json(), json!({"controllable": true}), "{sid}");
     }
@@ -309,6 +322,60 @@ async fn a_session_started_again_keeps_its_whole_board_under_the_id_it_registers
         assert_eq!(shown.get("resuming"), None);
         assert_eq!(shown.get("resumeFailed"), None);
     }
+}
+
+#[tokio::test]
+async fn a_repeated_report_of_a_registered_resumed_start_changes_nothing() {
+    for sid in [SID, OTHER] {
+        let bench = Bench::sweeping(LONG);
+        bench.pause_and_end(Paused::Typed).await;
+        let host = bench.serve_typing();
+        bench.start_again().await;
+        bench.register(sid).await;
+        let stored = bench.desk.board.read_board(sid);
+        let on_board = bench.sessions_and_moves().await;
+
+        bench.register_again(sid).await;
+
+        assert_eq!(bench.desk.board.read_board(sid), stored, "{sid}");
+        assert_eq!(bench.sessions_and_moves().await, on_board, "{sid}");
+        let lifeline = bench.live(sid);
+        host.mark_of_the_only_resume_message(sid).await;
+        // The start is over once the session was seen live, and only another one would show again
+        // when it is not.
+        assert_eq!(bench.shown(sid).await["live"], true);
+
+        bench.register_again(sid).await;
+        drop(lifeline);
+
+        let shown = bench.shown(sid).await;
+        assert_eq!(shown["live"], false, "{shown}");
+        assert_eq!(shown.get("resuming"), None, "{shown}");
+        host.mark_of_the_only_resume_message(sid).await;
+        let resumed = bench.desk.board.events();
+        let resumed = resumed
+            .iter()
+            .filter(|entry| entry["event"] == "registration")
+            .map(|entry| entry["outcome"].as_str().expect("an outcome"));
+        assert_eq!(resumed.collect::<Vec<_>>(), ["linked"; 3], "{sid}");
+    }
+}
+
+/// The first report of the start was lost, so only the repeated one tells of the new id.
+#[tokio::test]
+async fn the_board_a_resumed_start_goes_on_with_does_not_hold_back_its_repeated_report() {
+    let bench = Bench::sweeping(LONG);
+    let _host = bench.serve_typing();
+    bench.start_again().await;
+    let mut link = bench.link(bench.desk.name().as_str(), "host");
+    link["programPid"] = json!(std::process::id());
+    bench.write_linked(SID, &link);
+
+    bench.register_again(OTHER).await;
+
+    let (sessions, moved) = bench.sessions_and_moves().await;
+    assert_eq!(sessions, [OTHER]);
+    assert_eq!(moved, json!({SID: OTHER}));
 }
 
 #[tokio::test]

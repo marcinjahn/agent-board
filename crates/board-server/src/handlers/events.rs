@@ -11,7 +11,7 @@ use board_core::derived_state::begins_turn;
 use board_core::events::{PendingEvent, PendingEvents};
 use board_core::pause;
 use board_core::pull_request::PullRequest;
-use board_core::session_event::{EventResult, SessionEvent, SessionEventReply};
+use board_core::session_event::{EventResult, HookEvent, SessionEvent, SessionEventReply};
 use board_core::store::LoadError;
 use board_core::typed_delivery;
 use serde::Deserialize;
@@ -23,16 +23,19 @@ use crate::state::{AppState, Locked};
 use crate::typed_delivery::is_pause_message_to_type;
 
 const EVENT: &str = "session_event";
+const REPORT_WANTED: &str = "report_wanted";
 /// The session's field with the state its hook set tells, which a session without one never has.
 pub(crate) const DERIVED_STATE: &str = "derivedState";
 
-/// Takes in an event of a linked session. Any other is refused in the reply and leaves no trace.
+/// Takes in an event of a linked session. Any other is refused in the reply and leaves no trace,
+/// unless the server asks for a registration report with it.
 pub(crate) async fn take(app: Arc<AppState>, sid: Id, body: &Fields) -> Result<Value, Error> {
     let event = SessionEvent::deserialize(body)
         .map_err(|error| Error::bad_request(format!("not a session event: {error}")))?;
     let of = sid.clone();
     let Applying {
         result,
+        report_wanted,
         lets_pause_message_in,
     } = app
         .with_lock(move |locked| apply(locked, &of, &event))
@@ -40,12 +43,17 @@ pub(crate) async fn take(app: Arc<AppState>, sid: Id, body: &Fields) -> Result<V
     if lets_pause_message_in {
         crate::typed_delivery::start(&app, sid);
     }
-    Ok(serde_json::to_value(SessionEventReply { result })?)
+    Ok(serde_json::to_value(SessionEventReply {
+        result,
+        report_wanted,
+    })?)
 }
 
 /// What came of an event.
 struct Applying {
     result: EventResult,
+    /// Whether the hook is asked for the session's registration report.
+    report_wanted: bool,
     /// Whether the message of the session's pause is to be typed now. The end of a dialog lets in
     /// one that it held.
     lets_pause_message_in: bool,
@@ -55,6 +63,7 @@ impl From<EventResult> for Applying {
     fn from(result: EventResult) -> Self {
         Self {
             result,
+            report_wanted: false,
             lets_pause_message_in: false,
         }
     }
@@ -65,7 +74,7 @@ fn apply(locked: &mut Locked<'_>, sid: &Id, event: &SessionEvent) -> Result<Appl
     if locked.moves().is_moved(sid.as_str(), Instant::now()) {
         return Ok(EventResult::Dropped.into());
     }
-    let mut board = match locked.load(sid) {
+    let board = match locked.load(sid) {
         Ok(board) => board,
         Err(LoadError::NoBoard { .. }) => return Ok(EventResult::NoLink.into()),
         Err(error) => return Err(error.into()),
@@ -73,8 +82,79 @@ fn apply(locked: &mut Locked<'_>, sid: &Id, event: &SessionEvent) -> Result<Appl
     let Some(link) = board.link() else {
         return Ok(EventResult::NoLink.into());
     };
-    if link.name != event.name {
-        return Ok(EventResult::Dropped.into());
+    let is_of_link = link.name == event.name;
+    // Before the event is taken or dropped: a start counts also when it is dropped, and most events
+    // are of calls of tools.
+    let report_wanted = asks_for_report(locked, sid, event, is_of_link);
+    let applying = if is_of_link {
+        take_in(locked, sid, board, event)?
+    } else {
+        EventResult::Dropped.into()
+    };
+    Ok(Applying {
+        report_wanted,
+        ..applying
+    })
+}
+
+/// Whether the server asks for the session's registration report with its reply to this event: the
+/// session runs, as it sends events, but is not live, so a report of it was missed.
+fn asks_for_report(
+    locked: &mut Locked<'_>,
+    sid: &Id,
+    event: &SessionEvent,
+    is_of_link: bool,
+) -> bool {
+    if !event.is_of_own_thread() {
+        return false;
+    }
+    match event.kind() {
+        Some(HookEvent::SessionEnd) => return false,
+        Some(HookEvent::SessionStart) => locked
+            .activities()
+            .report_wishes()
+            .started(sid.as_str(), event.at),
+        _ => {}
+    }
+    match locked.store().is_live(sid.as_str()) {
+        Ok(false) => {}
+        Ok(true) => return false,
+        Err(error) => {
+            tracing::warn!("cannot tell whether session {sid} is live: {error}");
+            return false;
+        }
+    }
+    let is_asked = locked.activities().report_wishes().take_turn(
+        sid.as_str(),
+        &event.name,
+        Instant::now(),
+    );
+    if is_asked {
+        let reason = if is_of_link {
+            "no_lifeline"
+        } else {
+            "other_session_host"
+        };
+        locked.record(PendingEvents::from(PendingEvent::new(
+            REPORT_WANTED,
+            vec![("session", sid.as_str().into()), ("reason", reason.into())],
+        )));
+    }
+    is_asked
+}
+
+/// Takes in an event that comes from the session host the session is linked to.
+fn take_in(
+    locked: &mut Locked<'_>,
+    sid: &Id,
+    mut board: Board,
+    event: &SessionEvent,
+) -> Result<Applying, Error> {
+    if event.kind() == Some(HookEvent::SessionEnd) && event.agent_id.is_none() {
+        locked
+            .activities()
+            .report_wishes()
+            .ended(sid.as_str(), event.at);
     }
     if board.initiative_dir().is_some() {
         locked.task_activities().record(sid.as_str(), event);
@@ -134,6 +214,7 @@ fn apply(locked: &mut Locked<'_>, sid: &Id, event: &SessionEvent) -> Result<Appl
     locked.record(paused.events);
     Ok(Applying {
         result: EventResult::Taken,
+        report_wanted: false,
         lets_pause_message_in: is_pause_message_to_type(locked, sid.as_str(), &board)?,
     })
 }

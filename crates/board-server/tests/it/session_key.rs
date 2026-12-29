@@ -166,14 +166,20 @@ impl Host {
 }
 
 async fn register(board: &Harness, sid: &str, authorization: Option<&str>) -> Reply {
+    let report = json!({"hostPid": own_pid(), "cwd": CWD});
+    send(board, sid, authorization, &report).await
+}
+
+async fn send(board: &Harness, sid: &str, authorization: Option<&str>, report: &Value) -> Reply {
     let mut request = board
         .request(Method::POST, &format!("/api/sessions/{sid}/registration"))
         .header(header::CONTENT_TYPE, "application/json");
     if let Some(authorization) = authorization {
         request = request.header(header::AUTHORIZATION, authorization);
     }
-    let report = json!({"hostPid": own_pid(), "cwd": CWD}).to_string();
-    let request = request.body(Body::from(report)).expect("a request");
+    let request = request
+        .body(Body::from(report.to_string()))
+        .expect("a request");
     board.send(request).await
 }
 
@@ -275,6 +281,28 @@ async fn a_live_session_cannot_take_the_board_of_another_with_its_own_key() {
     assert_eq!(desk.board_text("theirs"), theirs);
     assert_eq!(desk.board_text("mine"), mine);
     assert_eq!(desk.outcomes(), [linked(), refused("linked_elsewhere")]);
+}
+
+#[tokio::test]
+async fn a_repeated_registration_report_of_a_second_program_is_refused_as_its_first_one() {
+    let desk = Desk::new();
+    let own = desk.host("own", own_pid());
+    let _other = desk.host("other", ELSEWHERE);
+    desk.board
+        .write_board("s", &board_with(Some(("other", ELSEWHERE))));
+    let before = desk.board_text("s");
+    let key = bearer(&own.key);
+
+    for again in [false, true] {
+        let report = json!({"hostPid": own_pid(), "cwd": CWD, "again": again});
+        let reply = send(&desk.board, "s", Some(&key), &report).await;
+        assert_refused(&reply, LINKED_ELSEWHERE);
+    }
+
+    assert_eq!(desk.board_text("s"), before);
+    assert_eq!(desk.outcomes(), vec![refused("linked_elsewhere"); 2]);
+    let last = desk.board.events().pop().expect("an entry");
+    assert_eq!(last["again"], true);
 }
 
 #[tokio::test]

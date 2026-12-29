@@ -13,11 +13,14 @@ use board_core::session_event::SessionEvent;
 use jiff::Timestamp;
 use serde_json::Value;
 
+use crate::report_wishes::ReportWishes;
+
 /// The activities, behind a lock of its own. It is never held across an await and never takes the
 /// board-write lock, so that lock may be held while taking it.
 #[derive(Debug, Default)]
 pub(crate) struct Activities {
     sessions: Mutex<HashMap<String, SessionActivity>>,
+    report_wishes: ReportWishes,
 }
 
 impl Activities {
@@ -69,8 +72,14 @@ impl Activities {
         Some(self.sessions().get(sid)?.shown_at(at))
     }
 
+    /// For which sessions the server may ask for a registration report.
+    pub const fn report_wishes(&self) -> &ReportWishes {
+        &self.report_wishes
+    }
+
     pub fn forget(&self, sid: &str) {
         self.sessions().remove(sid);
+        self.report_wishes.forget(sid);
     }
 }
 

@@ -523,6 +523,13 @@ impl SessionEvent {
         HookEvent::from_name(&self.event)
     }
 
+    /// Whether the event is known to be of the session's own thread. One that could not be read to
+    /// its end may be a subagent's.
+    #[must_use]
+    pub const fn is_of_own_thread(&self) -> bool {
+        self.agent_id.is_none() && !self.unreadable
+    }
+
     /// Whether the event tells only what an agent of the session does, and nothing of the
     /// session's state, its dialogs or its pull requests.
     #[must_use]
@@ -551,7 +558,7 @@ pub enum EventResult {
     /// The session has no board, or its board has no link.
     NoLink,
     /// The session has moved to another id, or the event's name is not the one in the link;
-    /// nothing was recorded.
+    /// nothing of it was recorded.
     Dropped,
 }
 
@@ -559,6 +566,13 @@ pub enum EventResult {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SessionEventReply {
     pub result: EventResult,
+    /// Whether the server asks for the session's registration report, as the session is not live.
+    #[serde(
+        rename = "reportWanted",
+        default,
+        skip_serializing_if = "std::ops::Not::not"
+    )]
+    pub report_wanted: bool,
 }
 
 fn optional_line<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Option<Line>, D::Error> {
@@ -1322,13 +1336,26 @@ mod tests {
     }
 
     #[test]
-    fn replies_name_their_result() {
-        for (result, body) in [
-            (EventResult::Taken, r#"{"result":"taken"}"#),
-            (EventResult::NoLink, r#"{"result":"no_link"}"#),
-            (EventResult::Dropped, r#"{"result":"dropped"}"#),
+    fn replies_name_their_result_and_only_a_wish_for_a_report() {
+        for (result, report_wanted, body) in [
+            (EventResult::Taken, false, r#"{"result":"taken"}"#),
+            (EventResult::NoLink, false, r#"{"result":"no_link"}"#),
+            (EventResult::Dropped, false, r#"{"result":"dropped"}"#),
+            (
+                EventResult::Taken,
+                true,
+                r#"{"result":"taken","reportWanted":true}"#,
+            ),
+            (
+                EventResult::Dropped,
+                true,
+                r#"{"result":"dropped","reportWanted":true}"#,
+            ),
         ] {
-            let reply = SessionEventReply { result };
+            let reply = SessionEventReply {
+                result,
+                report_wanted,
+            };
             assert_eq!(serde_json::to_string(&reply).expect("serialises"), body);
             assert_eq!(
                 serde_json::from_str::<SessionEventReply>(body).expect("parses"),
