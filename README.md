@@ -108,6 +108,7 @@ This repository holds the server and the tools that build and install it.
     page's packages.
   - `web/tests/`: the page's tests, see [Running the tests](#running-the-tests).
 - `docs/custom-views.md`: how a custom view is made and the only definition of the view contract.
+- `docs/internals.md`: how parts of the board work inside, for whoever changes the code.
 - `bin/agent-board`: a shim that runs `.bin/agent-board`, the CLI that sessions and their hooks
   call.
 - `crates/`: the Cargo workspace that builds the `agent-board` binary: `board-core` (the board's
@@ -696,6 +697,10 @@ A click on a [browser notification](#browser-notifications) does the same.
   subscription is off, ended turns, only when that switch is on, and reports, unless that switch is
   off. Blocked sessions and ended turns need the hook set. A report's notification has the session
   and the report's title, never its text.
+- A [silenced](#pausing-and-silencing-a-session) session gets none. While a session has a pause, no
+  ended turn of it is told of. A paused session that works again for two unbroken minutes is told of
+  once in a pause, as "Paused, but working again", under "Something needs you". The notifications
+  that an open board page raises itself do not know of pauses and silences yet.
 - Only while you are away: nobody gave the PC keyboard or mouse input for 120 s
   (`AGENT_BOARD_AWAY_AFTER_SECONDS`), as the compositor's idle signal tells it. **A locked screen
   alone does not count as away.** With no signal from the compositor you count as away, and every
@@ -1512,10 +1517,13 @@ The launcher tells the session all this in the start note, which a hook of the h
 context. The hook runs at every start, resume, `/clear` and compaction. On a resume Claude Code adds
 the note only if the conversation does not already hold the same text. The text is the same for every
 session: it holds no session id. It has the session record as a [report](#reports) what you are to
-read, and act on your reply to one. It also has the session ask its decisions in plain text (an open
-question dialog would take a typed answer as its own), put the commands you must run on the item, and
-never put secrets on the board. Only the main session writes to the board; a subagent does so only
-for a row a skill hands it. You see nothing of the note in the terminal.
+read, and act on your reply to one. It says that a message which begins `Board: pause` or
+`Board: resume` comes from a button you pressed (see [Pausing and silencing a
+session](#pausing-and-silencing-a-session)), and that the session is to do what it says. It also has
+the session ask its decisions in plain text (an open question dialog would take a typed answer as its
+own), put the commands you must run on the item, and never put secrets on the board. Only the main
+session writes to the board; a subagent does so only for a row a skill hands it. You see nothing of
+the note in the terminal.
 
 The same hook adds the checkout's `bin` directory to the end of `PATH` for the session's later Bash
 commands, on the host and in a cage, through the file Claude Code names in `CLAUDE_ENV_FILE`, so the
@@ -1552,7 +1560,7 @@ nothing, and that items reach the right board after `/clear` and after `/compact
 run each, on sonnet only: that is not enough to rely on. The sessions rarely ran `--help`, so a field
 the note does not name was mostly left out.
 
-The note is 1,912 characters long with the command on the `PATH`. It cost 528 input tokens at every
+The note is 2,023 characters long with the command on the `PATH`. It cost 528 input tokens at every
 start, measured in one run on each of the two models before the note told of reports; the present
 text has not been measured. A resume of a conversation that already holds the note adds none.
 
@@ -2467,6 +2475,128 @@ linked to a tab cannot be ended from the page, unless it is a starting session; 
 is dropped, and a polite stage already sent still takes effect; `agent-board kill` remains
 available.
 
+Ending a session this way also ends its [pause](#pausing-and-silencing-a-session), which
+`agent-board kill` leaves. For a session that has a pause and does not run any more, `POST
+/api/sessions/<sid>/ending` ends the pause only and answers 200 `{"pauseEnded": true}`; the page's
+control is off for such a session. A request that is refused leaves the pause.
+
+### Pausing and silencing a session
+
+The board server can pause a session, resume it and silence it. **The page has no controls for this
+yet, and shows nothing of a pause or a silence before it has them.** Until then there are the
+requests below; you see the typed messages in the terminal, and [push
+notifications](#when-one-is-sent) follow the pause and the silence.
+
+A pause asks the agent to stop, by a fixed message that the board types into the session. It has two
+strengths:
+
+- **Pause**, the gentle one, tells the agent to start nothing new, to let its agents stop at their
+  next safe point, to tell you where each piece of work stands, and to wait.
+- **Force pause** is a message too, and presses no key. It tells the agent not to let the work in
+  hand run to its end, to have its agents wrap up now, and to leave long background commands running.
+
+A session is paused once it has the message and its turn has ended. A gentle pause also waits until
+no background task runs. A forced pause does not, and says how many still run. A session with a
+dialog open in the terminal is not paused yet.
+
+| The board says                                     | When                                                                      |
+| -------------------------------------------------- | ------------------------------------------------------------------------- |
+| "Pausing…"                                         | From the press until the session is paused.                               |
+| "Pausing… waits for the question in the terminal"  | A question is open there.                                                 |
+| "Pausing… the message was not seen to arrive"      | It could not be typed, or was typed 30 seconds ago and has not been seen. |
+| "Paused"                                           | The session is paused.                                                    |
+| "Paused, working again"                            | A turn runs in a paused session.                                          |
+| "Paused, its Claude Code is not running"           | A session with a pause, whatever its stage, does not run.                 |
+| "Resuming…"                                        | From the press of Resume until the session has the resume message.        |
+| "Resuming… waits for the question in the terminal" | A question is open there.                                                 |
+
+- **A question holds the message.** Text typed while a question is open in the terminal would answer
+  it, so a pause or resume message is typed once the question is closed.
+- **Pressing again.** Where the message was not seen to arrive, the same press types it again. Force
+  pause turns a gentle pause that is still "Pausing…" into a forced one. Pause on a paused session
+  changes nothing, and Pause while it is "Resuming…" begins a new pause.
+- **What ends a pause:** the resume message, once the session has it; a prompt of your own, typed in
+  the terminal or sent from the page; "End session"; and Resume where no pause message was ever
+  typed.
+- **What leaves it:** the end of the program, a restart of the board server, an answer from the board
+  and `/clear`. At the end of the program and at `/clear`, a session that was "Pausing…" or
+  "Resuming…" is paused from then on, and a message it was not seen to have is dropped. A session
+  that goes on under a new id keeps its pause and its silence.
+- **Pause all** pauses every live session that works or is blocked. Idle sessions are left alone,
+  with nothing typed or recorded, and so are those that have a pause already, those that cannot be
+  paused and those that are still starting. Sessions that do not run are not counted.
+- **Which sessions** can be paused: a live one that was launched with the launcher, takes typed
+  messages and is not being ended.
+
+A silenced session sends no push notification, until you end the silence. The notifications that an
+open board page raises itself are not held back yet. A silence does not touch a pause, and any session
+with a board can be silenced, whether it runs or not.
+
+#### The requests
+
+For whoever builds on them. A session in the board's answers has these two members, each only where
+there is one:
+
+```json
+"pause": {"state": "pausing", "forced": false, "words": "Pausing…", "askedAt": "2026-12-29T10:00:00.000Z"},
+"silenced": {"since": "2026-12-29T10:00:00.000Z"}
+```
+
+| Member of `pause`   | What it holds                                                                                                        |
+| ------------------- | -------------------------------------------------------------------------------------------------------------------- |
+| `state`             | `pausing`, `paused` or `resuming`.                                                                                   |
+| `forced`            | Whether the latest press that changed the pause message was Force pause.                                             |
+| `words`             | The words of the table above.                                                                                        |
+| `askedAt`           | The first press of this pause.                                                                                       |
+| `pausedAt`          | Once it was paused; written once.                                                                                    |
+| `resumeAskedAt`     | While resuming.                                                                                                      |
+| `held`              | Only `true`: the message waits for a question in the terminal.                                                       |
+| `unseen`            | Only `true`: the message could not be typed, or was not seen to arrive within 30 seconds.                            |
+| `workingAgain`      | While a paused session works: `{"since": "…"}`, with `"noticeDue": true` from two unbroken minutes, once in a pause. |
+| `notRunning`        | Only `true`.                                                                                                         |
+| `backgroundRunning` | The number of background tasks, commands and agents alike, that still run in a force-paused session at rest.         |
+
+`backgroundRunning` is left out when it is 0 or not known (a session whose hooks are older than this
+count), and `words` stays `Paused`; the reader adds the number.
+
+| Request                                                              | Answer                                                                                              |
+| -------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------- |
+| `POST /api/sessions/<sid>/pause` with `{"force": true\|false}`       | `{"pause": {…}}`, with `held` where the message waits.                                              |
+| `POST /api/sessions/<sid>/resume` with no body                       | `{"pause": {"state": "resuming", …}}`, or `{"pause": null}` where no pause message was ever typed.  |
+| `POST /api/pauses` with `{"force": true\|false}`                     | Pause all, as below.                                                                                |
+| `POST /api/sessions/<sid>/silenced` with `{"silenced": true\|false}` | The session, as the request that archives it answers it.                                            |
+| `GET /api/session-controls`                                          | `{"sessions": {"<sid>": {"pausable": true}, "<sid2>": {"pausable": false, "why": "not_launched"}}}` |
+
+`why` is `not_live`, `not_launched` or `takes_no_messages`. A session that is being ended still says
+`"pausable": true`, though a press on it is refused.
+
+The answer to Pause all has each session it was for in one place:
+
+```json
+{
+  "asked": [{ "sid": "…", "title": "…" }],
+  "held": [{ "sid": "…", "title": "…" }],
+  "notReached": [{ "sid": "…", "title": "…", "reason": "the session does not answer" }],
+  "leftAlone": { "idle": 3, "alreadyPaused": 1, "cannotBePaused": 0, "starting": 0 }
+}
+```
+
+All four members and all four counts are always there, and `title` is `null` for a session without
+one.
+
+A pause or a resume that is refused answers `{"error": "<words>", "kind": "<kind>"}`, without `kind`
+for 503:
+
+| Status | `kind`             | `error`                                                                         | When                                                                                                |
+| ------ | ------------------ | ------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------- |
+| 409    | `cannot_be_paused` | "cannot be paused from the board"                                               | No link, a link that takes no messages, a session being ended, or, for Pause, one that is not live. |
+| 409    | `not_paused`       | "the session has no pause"                                                      | Resume without a pause.                                                                             |
+| 409    | `not_running`      | "Start it in its directory with the launcher and `--resume`, then press Resume" | Resume of a session that is not live.                                                               |
+| 503    |                    | "the session does not answer"                                                   | Its session host does not answer. Nothing is recorded.                                              |
+
+Resume checks `not_paused`, `not_running` and `cannot_be_paused` in this order. A body other than the
+one named is answered with 400, a session without a board with 404.
+
 ## Starting a session from the page
 
 The "New session" button opens a form that starts a session on the desktop of the machine the board
@@ -2958,6 +3088,12 @@ written.
 
 The record of a shell that has ended goes by age too, counted from its last change.
 
+**Paused sessions.** A session with a [pause](#pausing-and-silencing-a-session) is kept, however old
+it is. The listing and the report of a removal count those that would otherwise go, as "1 paused
+session kept" or "3 paused sessions kept". To give one up, end its pause with `POST
+/api/sessions/<sid>/ending` (the page has no control for it yet). A silenced session is removed as
+any other.
+
 A dead session goes with its board, registration record, lifeline and images, so its ended tab
 disappears from the board. Leftovers of the same age go too: files and directories of the board that
 belong to nothing any more (the table below).
@@ -3196,6 +3332,13 @@ terminate and then killed, and for a cage session the container is removed, with
 asked anything and without any unsaved work being saved. Like every endpoint that writes, it takes
 only JSON and goes through the `Host` header check, which keep web pages out and nothing else.
 
+Until every request needs a credential, the routes that [pause and silence
+sessions](#pausing-and-silencing-a-session) answer whoever reaches the port: any program on the PC, a
+session in a cage, a device on a network the board listens on. What that adds: a fixed message can be
+typed into any session that can be paused, though ending one is open today already; and, new in kind,
+a session can silence itself or another session, which shows in the events log and stops that
+session's push notifications until you end the silence. No route takes a word of a message.
+
 `POST /api/cleanup` (see [Cleaning up](#cleaning-up)) lists and removes what the board keeps for dead
 sessions and its leftovers, and nothing else. It is answered over the owner's channel only; on the
 port it gets 403.
@@ -3280,7 +3423,7 @@ reports](#what-a-launched-session-reports)), posted to `POST /api/sessions/<sid>
 holds only the session's name, the hook event's name and time and, where they apply:
 
 - the subagent's id, the tool's name, whether a prompt is the report of a background task, whether a
-  background task still runs, how the session started and why a turn was interrupted;
+  background task still runs and how many, how the session started and why a turn was interrupted;
 - of each tool call its id, how long it took, whether it was interrupted, the id of an agent it
   launched with whether that one runs on or is done, and the mark that it entered a jj workspace;
 - the jj workspaces a call names in its paths or its command, at most 8 of them, each with whether
@@ -3386,7 +3529,22 @@ checks, it does not stop a program that sends any `Origin` it likes.
 Typed delivery is recorded in the event log too, as `typed_sent`, `typed_failed`, `sent_again`,
 `closed_by_user`, `report_read` (you pressed "Got it" on a report) and `confirmed` (with `seen` set
 to `typed`, or to `null` when a write ended an input that was never typed), each with the session,
-the item and the number of the input, never the message.
+the item and the number of the input, never the message. For a pause or resume message, `typed_sent`
+and `typed_failed` hold the session and `input` (`pause` or `resume`) instead.
+
+A [pause and a silence](#pausing-and-silencing-a-session) are recorded as four events of the
+requests, each with `from` (`a page`) and `outcome`:
+
+- `pause_requested` (with `session` and `force`) and `resume_requested` (with `session`): the
+  `outcome` is `asked`, `held`, `unchanged`, `pause_ended` (Resume ended a pause of which the session
+  was never told) or `refused` (with `error` and `status`, for 409 and 503);
+- `pause_all_requested` (with `force`): the `outcome` is `accepted`, and `asked`, `held` and
+  `notReached` are lists of session ids;
+- `silence_changed` (with `session`): the `outcome` is `silenced` or `ended`. A request that changes
+  nothing is not recorded.
+
+What happens to a pause afterwards is recorded as `pause_confirmed` (the session has the message),
+`paused` and `pause_ended`, each with the `session`.
 
 Messages and key input from the Control view are recorded in `events.jsonl` in the state directory
 (the log moves to `events.jsonl.1` when it grows past 4 MiB). A `message` event holds the
@@ -3404,8 +3562,9 @@ Every request to end a session that reached a session with a board is recorded t
 `end_requested` event, with the session, the session host's name (not for a refused request), the
 remote address of the requester when known, and the `outcome`: `ended` (the program ended when
 asked to, or was already ending), `killed` (the forced stage was needed), `gone` (the session was
-already gone), `failed` (with the reason in `error`) or `refused` (with the refusal in `error` and
-`status` 409: the session is not controllable, or has ended). A request that joined an ending
+already gone), `failed` (with the reason in `error`), `refused` (with the refusal in `error` and
+`status` 409: the session is not controllable, or has ended) or `pause_ended` (the session did not
+run, and only its pause was ended; no session host's name). A request that joined an ending
 already under way has `joined` set to `true`, and is recorded when that ending finishes, with the
 same outcome. A request to end a starting session by its name is recorded the same way, with the
 session host's name and no session, a refused one included (`status` 409: it has registered); a name
