@@ -1080,8 +1080,7 @@ impl Case<'_, '_> {
     /// work, and nothing the board knows of tells why.
     fn is_left_without_a_reason(&self, ready_since: Timestamp) -> bool {
         let session = self.facts.session;
-        let is_working =
-            session.live && matches!(session.condition, Some(Condition::Working(_)));
+        let is_working = session.live && matches!(session.condition, Some(Condition::Working(_)));
         let last_change = self.recorded_times().fold(ready_since, Timestamp::max);
         let waits_for_user = |task: &Task| {
             awaits_decision(task)

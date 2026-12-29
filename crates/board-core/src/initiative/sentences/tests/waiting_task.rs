@@ -277,11 +277,7 @@ mod open_item {
             item(Some("4"), "Choose"),
             of_another_phase,
         ];
-        assert_rows(
-            &in_progress(&tasks),
-            &asking(working(), &items),
-            &expected,
-        );
+        assert_rows(&in_progress(&tasks), &asking(working(), &items), &expected);
     }
 
     #[test]
@@ -369,11 +365,7 @@ mod ready {
             json!([{"id": 1, "status": "completed", "completedAt": yesterday}]),
             json!([{"id": 1, "status": "completed"}]),
         ];
-        let since = [
-            "ready since 13:52",
-            "ready since 2026-03-01 13:54",
-            "ready",
-        ];
+        let since = ["ready since 13:52", "ready since 2026-03-01 13:54", "ready"];
         for (blockers, since) in blockers.iter().zip(since) {
             for (session, stopped) in [
                 (idle(), "its session is idle"),
