@@ -194,6 +194,11 @@ pub struct SessionInfo {
     /// know the messages.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub takes_deliveries: bool,
+    /// The id of the resumed start whose launcher this is, as the board server gave it. An
+    /// identifier and no secret. Left out for any other session, and by a session host that does
+    /// not know the member.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub resumed_start: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -664,6 +669,7 @@ mod tests {
             ],
             size_owner: Some(0),
             takes_deliveries: false,
+            resumed_start: None,
         }
     }
 
@@ -888,6 +894,67 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn the_session_of_a_resumed_start_tells_its_id_and_any_other_leaves_it_out() {
+        for (resumed_start, ending) in [
+            (Some("5eed"), &br#""size_owner":0,"resumed_start":"5eed"}"#[..]),
+            (None, &br#""size_owner":0}"#[..]),
+        ] {
+            let info = SessionInfo {
+                resumed_start: resumed_start.map(str::to_owned),
+                ..session_info()
+            };
+            let mut written = Vec::new();
+
+            write_message(&mut written, &Message::SessionInfo(info.clone()))
+                .await
+                .unwrap();
+
+            assert!(written.ends_with(ending), "{resumed_start:?}");
+            assert_eq!(
+                read_all(&written).await.unwrap(),
+                [Message::SessionInfo(info)]
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn a_reader_that_does_not_know_the_id_of_a_resumed_start_reads_the_rest() {
+        #[derive(Debug, PartialEq, Deserialize)]
+        struct WithoutTheId {
+            name: String,
+            location: SessionLocation,
+            program_pid: u32,
+            session_host_pids: Vec<u32>,
+            size_owner: Option<u64>,
+            #[serde(default)]
+            takes_deliveries: bool,
+        }
+        let info = SessionInfo {
+            takes_deliveries: true,
+            resumed_start: Some("5eed".to_owned()),
+            ..session_info()
+        };
+        let mut written = Vec::new();
+
+        write_message(&mut written, &Message::SessionInfo(info))
+            .await
+            .unwrap();
+
+        let payload = &written[LENGTH_BYTES + TYPE_BYTES..];
+        assert_eq!(
+            serde_json::from_slice::<WithoutTheId>(payload).unwrap(),
+            WithoutTheId {
+                name: "api".to_owned(),
+                location: SessionLocation::Cage,
+                program_pid: 4242,
+                session_host_pids: vec![4240, 4100, 4099, 1],
+                size_owner: Some(0),
+                takes_deliveries: true,
+            }
+        );
+    }
+
+    #[tokio::test]
     async fn an_unknown_type_between_two_known_ones_is_skipped() {
         let mut bytes = frame(4, b"before");
         bytes.extend(frame(999, b"from a later version"));
@@ -972,6 +1039,7 @@ mod tests {
                     }],
                     size_owner: None,
                     takes_deliveries: false,
+                    resumed_start: None,
                 }),
                 Message::ViewerSize(size(90, 30)),
                 Message::TakeSize(size(46, 30)),

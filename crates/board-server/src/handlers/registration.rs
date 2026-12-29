@@ -95,6 +95,14 @@ impl Carried {
     }
 }
 
+/// The session host a session is linked to.
+#[derive(Clone)]
+struct Host {
+    link: Link,
+    /// The id of the resumed start it says it was started by.
+    resumed_start: Option<String>,
+}
+
 /// What a registration report came to.
 enum Outcome {
     Linked { released: Vec<Released> },
@@ -221,20 +229,23 @@ pub(crate) async fn register(
         }
     }
     let controllable = session_host.is_some();
-    let link = session_host.map(|info| Link {
-        name: info.name,
-        program_pid: info.program_pid,
-        location: info.location.to_string(),
-        cwd: registration.cwd,
-        takes_deliveries: info.takes_deliveries,
+    let host = session_host.map(|info| Host {
+        link: Link {
+            name: info.name,
+            program_pid: info.program_pid,
+            location: info.location.to_string(),
+            cwd: registration.cwd,
+            takes_deliveries: info.takes_deliveries,
+        },
+        resumed_start: info.resumed_start,
     });
-    match (link, shown) {
-        (Some(link), Some((directory, _))) => {
-            link_unless_held(&app, &directory, &sid, &link, reported).await?;
+    match (host, shown) {
+        (Some(host), Some((directory, _))) => {
+            link_unless_held(&app, &directory, &sid, &host, reported).await?;
         }
-        (link, _) => {
+        (host, _) => {
             let (starts, sid) = (Arc::clone(&app), sid.clone());
-            app.with_lock(move |locked| settle(&starts, locked, &sid, link.as_ref(), reported))
+            app.with_lock(move |locked| settle(&starts, locked, &sid, host.as_ref(), reported))
                 .await?;
         }
     }
@@ -308,27 +319,27 @@ async fn resolve(
     Some(resolved)
 }
 
-/// Links the session to `link` unless its board is linked to another session host that still runs.
+/// Links the session to `host` unless its board is linked to another session host that still runs.
 /// Whether that one has ended is asked without the board lock, so the link is looked at again under
 /// it, and the session host of a link that is new by then is asked in its turn.
 async fn link_unless_held(
     app: &Arc<AppState>,
     directory: &SocketDirectory,
     sid: &Id,
-    link: &Link,
+    host: &Host,
     reported: Vec<(&'static str, Value)>,
 ) -> Result<(), Error> {
     let mut ended: Option<Link> = None;
     loop {
         let held = {
-            let (sid, link, reported) = (sid.clone(), link.clone(), reported.clone());
+            let (sid, host, reported) = (sid.clone(), host.clone(), reported.clone());
             let (starts, ended) = (Arc::clone(app), ended.clone());
             app.with_lock(move |locked| {
-                let held = link_to_another(locked, &sid, &link)?;
+                let held = link_to_another(locked, &sid, &host.link)?;
                 if held.is_some() && held != ended {
                     return Ok(held);
                 }
-                settle(&starts, locked, &sid, Some(&link), reported)?;
+                settle(&starts, locked, &sid, Some(&host), reported)?;
                 Ok(None)
             })
             .await?
@@ -359,14 +370,14 @@ fn settle(
     app: &Arc<AppState>,
     locked: &mut Locked<'_>,
     sid: &Id,
-    to: Option<&Link>,
+    to: Option<&Host>,
     reported: Vec<(&'static str, Value)>,
 ) -> Result<(), Error> {
     let outcome = match to {
         Some(to) => {
             let (released, start) = link(locked, sid, to)?;
             if let Some(start) = start {
-                watch_registered(app, start, to.clone());
+                watch_registered(app, start, to.link.clone());
             }
             // Under the board lock, so a poll never sees the old board gone without the move,
             // or the linked id still moved away.
@@ -470,12 +481,13 @@ fn is_nested_run(session_host: &SessionInfo, host_pid: u32) -> bool {
 fn link(
     locked: &mut Locked<'_>,
     sid: &Id,
-    link: &Link,
+    host: &Host,
 ) -> Result<(Vec<Released>, Option<RegisteredStart>), Error> {
+    let link = &host.link;
     let GoingOn {
         mut board,
         started_as,
-    } = going_on(locked, sid, link)?;
+    } = going_on(locked, sid, host)?;
     let former = started_as.as_deref().filter(|&from| from != sid.as_str());
     let mut losing = Vec::new();
     let mut left_behind = Vec::new();
@@ -549,16 +561,15 @@ struct GoingOn {
 }
 
 /// The session's own board, made if there is none, or the one of the session whose resumed start
-/// runs the program of `link`. Only a start the server made itself gives a session the board of
-/// another id.
-fn going_on(locked: &mut Locked<'_>, sid: &Id, link: &Link) -> Result<GoingOn, Error> {
+/// started `host`. Only a start the server made itself gives a session the board of another id.
+fn going_on(locked: &mut Locked<'_>, sid: &Id, host: &Host) -> Result<GoingOn, Error> {
     let own = match locked.load(sid) {
         Ok(board) => board,
         Err(LoadError::NoBoard { .. }) => new_board(),
         Err(error) => return Err(error.into()),
     };
     let starts = locked.app().resumed_starts();
-    let Some(from) = starts.session_of(link) else {
+    let Some(from) = starts.session_of(host.resumed_start.as_deref()) else {
         return Ok(GoingOn {
             board: own,
             started_as: None,
@@ -660,6 +671,7 @@ mod tests {
             viewers: Vec::new(),
             size_owner: None,
             takes_deliveries: false,
+            resumed_start: None,
         }
     }
 

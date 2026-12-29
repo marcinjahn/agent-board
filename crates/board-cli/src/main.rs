@@ -47,6 +47,7 @@ fn main() -> ExitCode {
             name,
             cwd,
             record,
+            resumed_start,
             args,
             ..
         } => {
@@ -59,6 +60,7 @@ fn main() -> ExitCode {
                 name.as_deref(),
                 cwd.as_deref(),
                 record,
+                resumed_start,
                 location,
                 &args,
             ))

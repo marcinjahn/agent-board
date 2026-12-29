@@ -9,14 +9,12 @@
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
-use board_core::board::Link;
 use board_core::paused_and_silenced::{RESUME_FAILED, RESUMING, ResumedStart};
 use board_session_host::protocol::SessionLocation;
 use board_session_host::socket_dir::SessionName;
 use serde_json::{Value, json};
 
 use crate::error::Error;
-use crate::starting::HostIdentity;
 
 /// Why a start failed that was given up without a reason of its own.
 const NOT_FINISHED: &str = "the board server did not finish the start";
@@ -76,36 +74,52 @@ pub(crate) fn can_be_a_conversation(sid: &str) -> bool {
     !sid.starts_with('-')
 }
 
+/// What a resumed start is known by. Its launcher is given it and its session host tells it, so
+/// that a session started by hand is never taken for the one of the start.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct ResumedStartId(String);
+
+impl ResumedStartId {
+    pub fn random() -> Result<Self, getrandom::Error> {
+        let mut bytes = [0; 16];
+        getrandom::fill(&mut bytes)?;
+        // Not base64, which may begin with a hyphen and so look like an option to the launcher.
+        Ok(Self(format!("{:032x}", u128::from_ne_bytes(bytes))))
+    }
+
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+
+    /// Whether a session host that tells `told` was started by this start. Nothing else says so:
+    /// names are used again, and a session started by hand may have the name of the launcher.
+    pub fn is_told_by(&self, told: Option<&str>) -> bool {
+        told == Some(self.as_str())
+    }
+}
+
 /// The launcher of a resumed start.
 #[derive(Debug, Clone)]
 struct Launcher {
-    name: SessionName,
-    /// The program its session host runs, once that is known.
-    program_pid: Option<u32>,
-    /// Whether its program may still register. Names are used again, so without this the session of
-    /// a later launcher could be taken for that of this one.
-    may_register: bool,
-}
-
-impl Launcher {
-    fn runs(&self, link: &Link) -> bool {
-        self.may_register
-            && self.name.as_str() == link.name
-            && self.program_pid.is_none_or(|pid| pid == link.program_pid)
-    }
+    resumed_start: ResumedStartId,
+    /// Its name, once that is claimed.
+    name: Option<SessionName>,
 }
 
 #[derive(Debug)]
 enum Entry {
     UnderWay {
         attempt: u64,
-        /// The launcher, once its name is claimed.
-        launcher: Option<Launcher>,
+        launcher: Launcher,
     },
     /// The session has registered and is not live yet.
-    Registered { attempt: u64, name: SessionName },
+    Registered {
+        attempt: u64,
+        name: Option<SessionName>,
+    },
+    /// The launcher may run all the same, and its session register late.
     Failed {
-        launcher: Option<Launcher>,
+        launcher: Launcher,
         reason: String,
         /// Whether the session was seen live since. The failure is over then, though it is kept
         /// until the session has ended.
@@ -116,14 +130,7 @@ enum Entry {
 impl Entry {
     const fn launcher(&self) -> Option<&Launcher> {
         match self {
-            Self::UnderWay { launcher, .. } | Self::Failed { launcher, .. } => launcher.as_ref(),
-            Self::Registered { .. } => None,
-        }
-    }
-
-    const fn launcher_mut(&mut self) -> Option<&mut Launcher> {
-        match self {
-            Self::UnderWay { launcher, .. } | Self::Failed { launcher, .. } => launcher.as_mut(),
+            Self::UnderWay { launcher, .. } | Self::Failed { launcher, .. } => Some(launcher),
             Self::Registered { .. } => None,
         }
     }
@@ -178,9 +185,9 @@ impl ResumedStarts {
         self.0.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// Enters a start of the session as under way, which also clears an earlier failure. `None`
-    /// when one is under way already.
-    pub fn begin(self: &Arc<Self>, sid: &str) -> Option<Attempt> {
+    /// Enters the start `resumed_start` of the session as under way, which also clears an earlier
+    /// failure. `None` when one is under way already.
+    pub fn begin(self: &Arc<Self>, sid: &str, resumed_start: ResumedStartId) -> Option<Attempt> {
         let mut entries = self.entries();
         if entries.is_under_way(sid) {
             return None;
@@ -190,7 +197,10 @@ impl ResumedStarts {
             sid.to_owned(),
             Entry::UnderWay {
                 attempt: number,
-                launcher: None,
+                launcher: Launcher {
+                    resumed_start,
+                    name: None,
+                },
             },
         );
         Some(Attempt {
@@ -205,25 +215,17 @@ impl ResumedStarts {
         self.entries().is_under_way(sid)
     }
 
-    /// Notes that a start claimed the launcher's name `name`: an earlier launcher of this name is
-    /// gone, and its program can no longer register.
-    pub fn name_claimed(&self, name: &SessionName) {
-        for entry in self.entries().by_sid.values_mut() {
-            if let Some(launcher) = entry.launcher_mut()
-                && launcher.name == *name
-            {
-                launcher.may_register = false;
-            }
-        }
-    }
-
-    /// The session whose resumed start runs the program of `link`, also when the start was given up
-    /// before its program registered.
-    pub fn session_of(&self, link: &Link) -> Option<String> {
+    /// The session whose resumed start has the id `told` by a session host, also when the start
+    /// failed before its session registered.
+    pub fn session_of(&self, told: Option<&str>) -> Option<String> {
         self.entries()
             .by_sid
             .iter()
-            .find(|(_, entry)| entry.launcher().is_some_and(|launcher| launcher.runs(link)))
+            .find(|(_, entry)| {
+                entry
+                    .launcher()
+                    .is_some_and(|launcher| launcher.resumed_start.is_told_by(told))
+            })
             .map(|(sid, _)| sid.clone())
     }
 
@@ -268,7 +270,7 @@ impl ResumedStarts {
             return None;
         };
         let failure = Failure {
-            name: launcher.as_ref().map(|launcher| launcher.name.clone()),
+            name: launcher.name.clone(),
         };
         entries.by_sid.remove(sid);
         Some(failure)
@@ -280,26 +282,14 @@ impl ResumedStarts {
         let mut entries = self.entries();
         let (start, name) = match entries.by_sid.get_mut(sid)? {
             Entry::UnderWay { .. } if live => return None,
-            Entry::UnderWay { launcher, .. } => (
-                ResumedStart::UnderWay,
-                launcher.as_ref().map(|launcher| launcher.name.clone()),
-            ),
+            Entry::UnderWay { launcher, .. } => (ResumedStart::UnderWay, launcher.name.clone()),
             Entry::Registered { .. } if live => {
                 entries.by_sid.remove(sid);
                 return None;
             }
-            Entry::Registered { name, .. } => (ResumedStart::UnderWay, Some(name.clone())),
-            Entry::Failed {
-                launcher, was_live, ..
-            } if live => {
+            Entry::Registered { name, .. } => (ResumedStart::UnderWay, name.clone()),
+            Entry::Failed { was_live, .. } if live => {
                 *was_live = true;
-                // The session runs in another terminal, so a name alone no longer tells whose
-                // registration comes.
-                if let Some(launcher) = launcher
-                    && launcher.program_pid.is_none()
-                {
-                    launcher.may_register = false;
-                }
                 return None;
             }
             Entry::Failed { was_live: true, .. } => {
@@ -312,7 +302,7 @@ impl ResumedStarts {
                 ResumedStart::Failed {
                     reason: reason.clone(),
                 },
-                launcher.as_ref().map(|launcher| launcher.name.clone()),
+                launcher.name.clone(),
             ),
         };
         Some(Shown { start, name })
@@ -361,8 +351,8 @@ impl Drop for RegisteredStart {
     }
 }
 
-/// One resumed start that is under way. It is failed when it is dropped, unless it is
-/// [over](Self::over) or was failed with a reason: whatever ends its task ends its state.
+/// One resumed start that is under way. It is failed when it is dropped, unless its session has
+/// registered or it was failed with a reason: whatever ends its task ends its state.
 #[derive(Debug)]
 pub(crate) struct Attempt {
     starts: Arc<ResumedStarts>,
@@ -371,10 +361,6 @@ pub(crate) struct Attempt {
 }
 
 impl Attempt {
-    pub fn sid(&self) -> &str {
-        &self.sid
-    }
-
     /// What notes the launcher's name of this start.
     pub fn naming(&self) -> impl FnOnce(&SessionName) + Send + 'static {
         let (starts, sid, number) = (Arc::clone(&self.starts), self.sid.clone(), self.number);
@@ -383,71 +369,31 @@ impl Attempt {
                 starts.entries().by_sid.get_mut(&sid)
                 && *attempt == number
             {
-                *launcher = Some(Launcher {
-                    name: claimed.clone(),
-                    program_pid: None,
-                    may_register: true,
-                });
+                launcher.name = Some(claimed.clone());
             }
-        }
-    }
-
-    /// Notes the session host that came up, by which its session is told from one of a later
-    /// launcher of the same name.
-    pub fn identified(&self, identity: HostIdentity) {
-        let mut entries = self.starts.entries();
-        if self.is_in(&entries)
-            && let Some(launcher) = entries
-                .by_sid
-                .get_mut(&self.sid)
-                .and_then(Entry::launcher_mut)
-        {
-            launcher.program_pid = Some(identity.program_pid);
         }
     }
 
     /// Whether this start is still the one under way and has not registered.
     pub fn is_under_way(&self) -> bool {
-        self.is_in(&self.starts.entries())
-    }
-
-    /// Notes that the session registered.
-    pub fn over(self) {
-        let mut entries = self.starts.entries();
-        if self.is_in(&entries) {
-            entries.by_sid.remove(&self.sid);
-        }
-    }
-
-    /// Fails the start, whose program is gone or never ran.
-    pub fn fail(self, reason: String) {
-        self.end(reason, false);
-    }
-
-    /// Fails the start though its program may still run, and register late.
-    pub fn give_up(self, reason: String) {
-        self.end(reason, true);
-    }
-
-    fn is_in(&self, entries: &Entries) -> bool {
         matches!(
-            entries.by_sid.get(&self.sid),
+            self.starts.entries().by_sid.get(&self.sid),
             Some(Entry::UnderWay { attempt, .. }) if *attempt == self.number
         )
     }
 
-    fn end(&self, reason: String, may_register: bool) {
+    pub fn fail(self, reason: String) {
+        self.end(reason);
+    }
+
+    fn end(&self, reason: String) {
         let mut entries = self.starts.entries();
         if let Some(entry) = entries.by_sid.get_mut(&self.sid)
             && let Entry::UnderWay { attempt, launcher } = entry
             && *attempt == self.number
         {
-            let launcher = launcher.take().map(|launcher| Launcher {
-                may_register: launcher.may_register && may_register,
-                ..launcher
-            });
             *entry = Entry::Failed {
-                launcher,
+                launcher: launcher.clone(),
                 reason,
                 was_live: false,
             };
@@ -457,7 +403,7 @@ impl Attempt {
 
 impl Drop for Attempt {
     fn drop(&mut self) {
-        self.end(NOT_FINISHED.to_owned(), true);
+        self.end(NOT_FINISHED.to_owned());
     }
 }
 
@@ -474,49 +420,41 @@ mod tests {
         }
     }
 
-    fn link(name: &str, program_pid: u32) -> Link {
-        Link {
-            name: name.to_owned(),
-            program_pid,
-            location: "host".to_owned(),
-            cwd: "/work/app".to_owned(),
-            takes_deliveries: true,
-        }
+    fn id() -> ResumedStartId {
+        ResumedStartId::random().unwrap()
     }
 
     #[test]
     fn a_later_launcher_of_the_same_name_is_not_taken_for_the_one_of_a_failed_start() {
         let starts = Arc::new(ResumedStarts::default());
         let name: SessionName = "app".parse().unwrap();
-        let named = || {
-            let attempt = starts.begin(SID).unwrap();
+        let (first, second) = (id(), id());
+        let failed = |resumed_start: &ResumedStartId| {
+            let attempt = starts.begin(SID, resumed_start.clone()).unwrap();
             attempt.naming()(&name);
-            attempt
+            attempt.fail("slow".to_owned());
         };
 
-        named().give_up("slow".to_owned());
-        assert_eq!(starts.session_of(&link("app", 7)).as_deref(), Some(SID));
-        assert_eq!(starts.session_of(&link("other", 7)), None);
-        starts.name_claimed(&name);
-        assert_eq!(starts.session_of(&link("app", 7)), None);
+        failed(&first);
+        assert_eq!(starts.session_of(None), None);
+        assert_eq!(starts.session_of(Some(second.as_str())), None);
+        assert_eq!(
+            starts.session_of(Some(first.as_str())).as_deref(),
+            Some(SID)
+        );
 
-        named().fail("it ended".to_owned());
-        assert_eq!(starts.session_of(&link("app", 7)), None);
-
-        let attempt = named();
-        attempt.identified(HostIdentity {
-            session_host_pid: 6,
-            program_pid: 7,
-        });
-        attempt.give_up("slow".to_owned());
-        assert_eq!(starts.session_of(&link("app", 8)), None);
-        assert_eq!(starts.session_of(&link("app", 7)).as_deref(), Some(SID));
+        failed(&second);
+        assert_eq!(starts.session_of(Some(first.as_str())), None);
+        assert_eq!(
+            starts.session_of(Some(second.as_str())).as_deref(),
+            Some(SID)
+        );
     }
 
     #[test]
     fn a_start_whose_task_panics_has_failed() {
         let starts = Arc::new(ResumedStarts::default());
-        let attempt = starts.begin(SID).unwrap();
+        let attempt = starts.begin(SID, id()).unwrap();
 
         let task = std::thread::spawn(move || {
             let _attempt = attempt;
@@ -525,13 +463,13 @@ mod tests {
 
         assert!(task.join().is_err());
         assert_eq!(shown_reason(&starts).as_deref(), Some(NOT_FINISHED));
-        assert!(starts.begin(SID).is_some(), "it can be tried again");
+        assert!(starts.begin(SID, id()).is_some(), "it can be tried again");
     }
 
     #[test]
     fn a_failure_is_over_once_the_session_was_live() {
         let starts = Arc::new(ResumedStarts::default());
-        starts.begin(SID).unwrap().fail("no".to_owned());
+        starts.begin(SID, id()).unwrap().fail("no".to_owned());
         assert_eq!(shown_reason(&starts).as_deref(), Some("no"));
 
         assert_eq!(starts.shown(SID, true), None);

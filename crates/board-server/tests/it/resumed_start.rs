@@ -4,7 +4,7 @@
 #![allow(clippy::expect_used, reason = "a helper that fails fails its test")]
 
 use std::fs::{self, File};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
@@ -39,6 +39,29 @@ pub(crate) struct Bench {
 struct Listed {
     serving: JoinHandle<()>,
     answered: Arc<AtomicUsize>,
+}
+
+/// Which id of a resumed start a stand-in session host tells.
+#[derive(Debug, Clone, Copy)]
+enum Tells {
+    /// The one its launcher was given by the latest start.
+    ItsOwn,
+    /// One that no start has.
+    Another,
+    /// None, as that of a session started by hand or of an older program.
+    Nothing,
+}
+
+fn terminal_commands(started: &Path) -> Vec<String> {
+    let text = fs::read_to_string(started).unwrap_or_default();
+    text.lines().map(str::to_owned).collect()
+}
+
+/// The id of the resumed start in a terminal command.
+fn resumed_start_in(command: &str) -> Option<String> {
+    let mut words = command.split(' ').map(|word| word.trim_matches('\''));
+    words.find(|word| *word == "--resumed-start")?;
+    words.next().map(str::to_owned)
 }
 
 impl Bench {
@@ -141,9 +164,19 @@ impl Bench {
             &self.desk.sockets(),
             &self.desk.name(),
             pids,
+            self.told(Tells::ItsOwn),
             Arc::clone(&answered),
         );
         Listed { serving, answered }
+    }
+
+    fn told(&self, tells: Tells) -> impl Fn() -> Option<String> + Send + Clone + 'static {
+        let started = self.started.clone();
+        move || match tells {
+            Tells::ItsOwn => resumed_start_in(terminal_commands(&started).last()?),
+            Tells::Another => Some("0ddba11".to_owned()),
+            Tells::Nothing => None,
+        }
     }
 
     fn serve_identified_host(&self) -> Listed {
@@ -186,8 +219,7 @@ impl Bench {
 
     /// The terminal command of each start.
     pub(crate) fn starts(&self) -> Vec<String> {
-        let text = fs::read_to_string(&self.started).unwrap_or_default();
-        text.lines().map(str::to_owned).collect()
+        terminal_commands(&self.started)
     }
 
     fn assert_nothing_started(&self, case: &str) {
@@ -362,14 +394,18 @@ async fn the_launcher_resumes_the_conversation_in_the_directory_on_record() {
         assert_eq!(reply.status, StatusCode::OK, "{}", reply.text());
         assert_eq!(reply.json(), json!({"name": name.as_str()}));
         let location = format!("--{location}");
+        let starts = bench.starts();
+        assert_eq!(starts.len(), 1, "{starts:?}");
+        let id = resumed_start_in(&starts[0]).expect("the id of the resumed start");
         let mut expected = vec![LAUNCHER, "launch", &location, "--name", name.as_str()];
-        expected.extend(["--cwd", directory.to_str().expect("a UTF-8 path"), "--"]);
+        expected.extend(["--cwd", directory.to_str().expect("a UTF-8 path")]);
+        expected.extend(["--resumed-start", &id, "--"]);
         expected.extend(program_words);
         let quoted: Vec<String> = expected.into_iter().map(shell_quote).collect();
         let quoted = quoted.join(" ");
-        let starts = bench.starts();
-        assert_eq!(starts.len(), 1, "{starts:?}");
         assert!(starts[0].ends_with(&quoted), "{starts:?} without {quoted}");
+        let answers = [bench.session().await, bench.desk.board.read_board(SID)];
+        assert!(!json!(answers).to_string().contains(&id), "{answers:?}");
         host.serving.abort();
     }
 }
@@ -563,36 +599,6 @@ async fn a_session_host_that_cannot_be_asked_for_has_a_limited_time_to_register(
 
     assert_eq!(started.status, StatusCode::OK, "{}", started.text());
     assert_eq!(bench.failure().await, failed("it did not register"));
-    host.serving.abort();
-}
-
-#[tokio::test]
-async fn a_session_is_resuming_until_it_registers() {
-    let bench = Bench::with_ended("host");
-    let host = bench.serve_identified_host();
-    let started = bench.resume(SID, &json!({})).await;
-    assert_eq!(started.status, StatusCode::OK, "{}", started.text());
-
-    let asked = host.answered.load(Ordering::SeqCst);
-    let session = bench
-        .session_once("asked for several times", |_| {
-            host.answered.load(Ordering::SeqCst) > asked + 5
-        })
-        .await;
-    assert_eq!(session["resuming"]["name"], bench.desk.name().as_str());
-
-    let link = bench.link(bench.desk.name().as_str(), "host");
-    bench.write_linked(SID, &link);
-    let lifeline = bench.live(SID);
-    assert_eq!(bench.session().await.get("resuming"), None);
-    drop(lifeline);
-
-    let session = bench
-        .session_once("over its start", |session| {
-            session.get("resuming").is_none()
-        })
-        .await;
-    assert_eq!(session.get("resumeFailed"), None);
     host.serving.abort();
 }
 

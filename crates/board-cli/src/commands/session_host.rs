@@ -53,7 +53,9 @@ const COLUMN_GAP: &str = "  ";
 
 /// Runs the program of `location`, given `args`, as a controllable session, in the directory
 /// `cwd` or else the one the launcher runs in. The session is named `name`, or after that
-/// directory when it is not given. Returns the program's exit status.
+/// directory when it is not given. `resumed_start` is the id of the resumed start this launcher
+/// belongs to, which its session host tells and the program is not given. Returns the program's exit
+/// status.
 ///
 /// A launcher given a name leaves its error in the error file of that name when it fails, and
 /// removes the one an earlier launcher of the name left.
@@ -67,6 +69,7 @@ pub fn run_launch(
     name: Option<&str>,
     cwd: Option<&Path>,
     record: Option<PathBuf>,
+    resumed_start: Option<String>,
     location: SessionLocation,
     args: &[OsString],
 ) -> Result<ExitCode, Failure> {
@@ -77,7 +80,15 @@ pub fn run_launch(
         let _ = error_file::remove(&socket_dir, name);
     }
 
-    let hosted = host_session(&socket_dir, name.clone(), cwd, record, location, args);
+    let hosted = host_session(
+        &socket_dir,
+        name.clone(),
+        cwd,
+        record,
+        resumed_start,
+        location,
+        args,
+    );
     hosted.map(ExitCode::from).map_err(|error| {
         if let Some(name) = &name {
             leave_error(&socket_dir, &ErrorReport::failed(name, error.to_string()));
@@ -154,6 +165,7 @@ fn host_session(
     name: Option<SessionName>,
     cwd: Option<&Path>,
     record: Option<PathBuf>,
+    resumed_start: Option<String>,
     location: SessionLocation,
     args: &[OsString],
 ) -> Result<u8, LaunchFailure> {
@@ -185,6 +197,7 @@ fn host_session(
         location,
         directory,
         session_host_pids: procfs::self_and_ancestors(std::process::id(), procfs::parent),
+        resumed_start,
     })?)
 }
 
@@ -620,6 +633,7 @@ mod tests {
                     .collect(),
                 size_owner: Some(0),
                 takes_deliveries: false,
+                resumed_start: None,
             }),
         }
     }

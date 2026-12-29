@@ -193,6 +193,7 @@ fn info(name: &SessionName, program_pid: u32) -> SessionInfo {
         viewers: Vec::new(),
         size_owner: None,
         takes_deliveries: false,
+        resumed_start: None,
     }
 }
 

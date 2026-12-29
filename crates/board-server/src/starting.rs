@@ -138,7 +138,11 @@ impl StartingSessions {
     /// Asks the session host of the start of `name` alone, as [`Self::ask`] asks all of them, and
     /// returns the identity that answered. `None` when no start of that name is remembered or its
     /// session host is not answering.
-    async fn ask_one(&self, sockets: &SocketDirectory, name: &SessionName) -> Option<HostIdentity> {
+    pub async fn ask_one(
+        &self,
+        sockets: &SocketDirectory,
+        name: &SessionName,
+    ) -> Option<HostIdentity> {
         let identity = self.remembered().get(name)?.identity;
         self.answers(name, identity, session_hosts::session_info(sockets, name))
             .await
@@ -336,6 +340,7 @@ mod tests {
             viewers: Vec::new(),
             size_owner: None,
             takes_deliveries: false,
+            resumed_start: None,
         }
     }
 

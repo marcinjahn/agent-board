@@ -17,13 +17,14 @@ use serde_json::{Map, Value, json};
 use crate::error::{Error, chain};
 use crate::handlers::{pause, start};
 use crate::resumed_starts::{
-    Attempt, NotResumable, RegisteredStart, can_be_a_conversation, offered_locations,
+    Attempt, NotResumable, RegisteredStart, ResumedStartId, can_be_a_conversation,
+    offered_locations,
 };
 use crate::routes::Id;
 use crate::session_hosts;
 use crate::start::command::{Given, StartLocation};
 use crate::start::{ResumedStartRequest, StartFailure, StartRequest, Started};
-use crate::starting::{self, Standing};
+use crate::starting::HostIdentity;
 use crate::state::{AppState, Locked};
 use crate::typed_delivery;
 
@@ -69,22 +70,22 @@ async fn check_and_run(
     request: ResumedStartRequest,
     remote: Option<IpAddr>,
 ) -> Result<Started, Error> {
-    let entered = enter(&app, &sid, &request).await?;
+    let resumed_start = ResumedStartId::random().map_err(Error::ResumedStartId)?;
+    let entered = enter(&app, &sid, &request, &resumed_start).await?;
     let attempt = entered.attempt;
     let request = StartRequest {
-        directory: entered.record.link.cwd.clone(),
+        directory: entered.record.link.cwd,
         location: entered.location,
-        given: Given::Conversation(sid.as_str().to_owned()),
+        given: Given::Conversation {
+            sid: sid.as_str().to_owned(),
+            resumed_start,
+        },
     };
     match start::run_and_record(Arc::clone(&app), request, remote, attempt.naming()).await {
         Ok(started) => {
-            if let Some(identity) = started.identity {
-                attempt.identified(identity);
-            }
             let watch = Watch {
                 app,
                 attempt,
-                ran: entered.record.link,
                 started: started.clone(),
             };
             tokio::spawn(watch.run());
@@ -92,11 +93,7 @@ async fn check_and_run(
         }
         Err(error) => {
             if let Error::Start(failure) = &error {
-                if failure.may_come_up_late() {
-                    attempt.give_up(failure.to_string());
-                } else {
-                    attempt.fail(failure.to_string());
-                }
+                attempt.fail(failure.to_string());
             }
             Err(error)
         }
@@ -110,7 +107,7 @@ struct Entered {
     location: StartLocation,
 }
 
-/// Checks that the session can be started again and enters the start as under way.
+/// Checks that the session can be started again and enters `resumed_start` as under way.
 ///
 /// The files are looked at without the board-write lock, so what the board says is checked again
 /// under it; a session that ran somewhere else in the meantime is looked at anew.
@@ -118,6 +115,7 @@ async fn enter(
     app: &Arc<AppState>,
     sid: &Id,
     request: &ResumedStartRequest,
+    resumed_start: &ResumedStartId,
 ) -> Result<Entered, Error> {
     loop {
         let checked = sid.clone();
@@ -132,7 +130,8 @@ async fn enter(
             (Arc::clone(app), sid.clone(), record.link.cwd.clone());
         tokio::task::spawn_blocking(move || look_at_files(&looking, checked.as_str(), &directory))
             .await??;
-        let (checked, expected) = (sid.clone(), record.clone());
+        let (checked, expected, resumed_start) =
+            (sid.clone(), record.clone(), resumed_start.clone());
         let attempt = app
             .with_lock(move |locked| {
                 if record_of_ended(locked, &checked)? != expected {
@@ -141,7 +140,7 @@ async fn enter(
                 locked
                     .app()
                     .resumed_starts()
-                    .begin(checked.as_str())
+                    .begin(checked.as_str(), resumed_start)
                     .map(Some)
                     .ok_or_else(|| NotResumable::Resuming.into())
             })
@@ -187,20 +186,12 @@ fn look_at_files(app: &AppState, sid: &str, directory: &str) -> Result<(), Error
         .ok_or_else(|| NotResumable::NoConversation.into())
 }
 
-/// The watch over a start that worked, until its session has registered or is gone.
+/// The watch over a start that worked, until its session has registered, which ends the attempt, or
+/// is gone.
 struct Watch {
     app: Arc<AppState>,
     attempt: Attempt,
-    /// The link of the session when the start was entered.
-    ran: Link,
     started: Started,
-}
-
-/// What a look at the start found.
-enum Found {
-    Waiting,
-    Registered,
-    Gone,
 }
 
 impl Watch {
@@ -215,66 +206,29 @@ impl Watch {
             if !self.attempt.is_under_way() {
                 return;
             }
-            match self.look().await {
-                Ok(Found::Registered) => return self.attempt.over(),
-                Ok(Found::Gone) => {
+            match self.started.identity {
+                Some(identity) if self.is_gone(identity).await => {
                     let reason = self.reported().await;
                     return self
                         .attempt
                         .fail(reason.unwrap_or_else(|| ENDED_EARLY.to_owned()));
                 }
-                Ok(Found::Waiting) => {}
-                Err(error) => tracing::warn!(
-                    "cannot tell whether session {} has registered:\n{}",
-                    self.attempt.sid(),
-                    chain(&error)
-                ),
-            }
-            if self.started.identity.is_none() && tokio::time::Instant::now() >= gives_up_at {
-                return self.attempt.give_up(NOT_REGISTERED.to_owned());
+                None if tokio::time::Instant::now() >= gives_up_at => {
+                    return self.attempt.fail(NOT_REGISTERED.to_owned());
+                }
+                _ => {}
             }
         }
     }
 
-    /// Where the start stands. A session host without an identity is not asked, so its start is
-    /// never found gone.
-    async fn look(&self) -> Result<Found, Error> {
-        let name = &self.started.name;
-        let is_there = match self.started.identity {
-            None => true,
-            Some(identity) => match starting::resolve(&self.app, name).await? {
-                Standing::Registered { .. } => return Ok(Found::Registered),
-                Standing::Starting(session) => session.identity == identity,
-                // Also a session host that did not answer in time, which stays remembered.
-                Standing::Unknown => self.app.starting.remembers(name, identity),
-            },
-        };
-        if self.has_registered().await? {
-            return Ok(Found::Registered);
+    /// Whether the session host has ended. One that does not answer in time has not.
+    async fn is_gone(&self, identity: HostIdentity) -> bool {
+        let (starting, name) = (&self.app.starting, &self.started.name);
+        if let Some(path) = self.app.config.control_sockets.clone() {
+            // Asking forgets the start of a session host that is gone.
+            starting.ask_one(&SocketDirectory::new(path), name).await;
         }
-        Ok(if is_there {
-            Found::Waiting
-        } else {
-            Found::Gone
-        })
-    }
-
-    /// Whether the session was linked to this start's session host since the start was entered,
-    /// also when it has ended again.
-    async fn has_registered(&self) -> Result<bool, Error> {
-        let sid = self.attempt.sid().to_owned();
-        let (ran, name) = (self.ran.clone(), self.started.name.clone());
-        self.app
-            .with_lock(move |locked| {
-                let boards = locked.all_boards()?;
-                Ok(boards.into_iter().any(|(listed, board)| {
-                    listed == sid
-                        && board.ok().and_then(|board| board.link()).is_some_and(|link| {
-                            link != ran && link.name == name.as_str()
-                        })
-                }))
-            })
-            .await
+        !starting.remembers(name, identity)
     }
 
     /// What the session host left to say of its end. A later start under the same name has the

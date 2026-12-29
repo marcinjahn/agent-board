@@ -133,6 +133,7 @@ pub fn session_info(name: &SessionName) -> SessionInfo {
         }],
         size_owner: Some(0),
         takes_deliveries: false,
+        resumed_start: None,
     }
 }
 

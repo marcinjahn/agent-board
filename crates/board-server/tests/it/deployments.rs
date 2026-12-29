@@ -444,6 +444,7 @@ impl Hosted {
             viewers: Vec::new(),
             size_owner: None,
             takes_deliveries: false,
+            resumed_start: None,
         };
         let name = info.name.parse().expect("a session name");
         let socket = SocketDirectory::new(path.clone()).socket_path(&name);

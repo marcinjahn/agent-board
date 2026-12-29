@@ -245,6 +245,7 @@ impl Desk {
             viewers: Vec::new(),
             size_owner: None,
             takes_deliveries,
+            resumed_start: None,
         };
         let task = tokio::spawn({
             let heard = Arc::clone(&heard);

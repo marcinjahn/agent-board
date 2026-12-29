@@ -96,6 +96,9 @@ pub struct LaunchOptions {
     pub directory: PathBuf,
     /// The launcher's own process id followed by its ancestors, nearest first.
     pub session_host_pids: Vec<u32>,
+    /// The id of the resumed start this launcher belongs to. The session host tells it; the
+    /// program is not given it.
+    pub resumed_start: Option<String>,
 }
 
 /// What a shell is started with. It is no session of the board: it gets no session key, no process
@@ -188,6 +191,7 @@ pub fn launch_shell(options: ShellOptions) -> Result<u8, LaunchError> {
         location: SessionLocation::Host,
         directory: options.directory,
         session_host_pids: options.session_host_pids,
+        resumed_start: None,
     };
     run_to_the_end(options, SessionKind::Shell, None)
 }
@@ -283,6 +287,7 @@ async fn run(
                 program_pid,
                 session_host_pids: options.session_host_pids,
                 takes_deliveries: setup.takes_deliveries,
+                resumed_start: options.resumed_start,
             },
             launching,
             master,

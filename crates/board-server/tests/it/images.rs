@@ -135,6 +135,7 @@ impl Desk {
                     viewers: Vec::new(),
                     size_owner: None,
                     takes_deliveries: false,
+                    resumed_start: None,
                 };
                 protocol::write_message(&mut stream, &Message::SessionInfo(info))
                     .await

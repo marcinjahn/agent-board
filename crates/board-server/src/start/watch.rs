@@ -7,6 +7,7 @@ use board_session_host::protocol::SessionInfo;
 use board_session_host::socket_dir::{SessionName, SocketDirectory};
 
 use super::failure::StartFailure;
+use crate::resumed_starts::ResumedStartId;
 use crate::session_hosts::{ASK_TIMEOUT, session_info};
 use crate::starting::HostIdentity;
 
@@ -15,16 +16,23 @@ use crate::starting::HostIdentity;
 pub(crate) struct LauncherWatch<'a> {
     directory: &'a SocketDirectory,
     name: &'a SessionName,
+    /// The resumed start the launcher is of, if it is of one.
+    resumed_start: Option<&'a ResumedStartId>,
     /// What the session host said first, once it answered.
     answer: Option<SessionInfo>,
     failure: Option<StartFailure>,
 }
 
 impl<'a> LauncherWatch<'a> {
-    pub fn new(directory: &'a SocketDirectory, name: &'a SessionName) -> Self {
+    pub const fn new(
+        directory: &'a SocketDirectory,
+        name: &'a SessionName,
+        resumed_start: Option<&'a ResumedStartId>,
+    ) -> Self {
         Self {
             directory,
             name,
+            resumed_start,
             answer: None,
             failure: None,
         }
@@ -46,10 +54,14 @@ impl<'a> LauncherWatch<'a> {
         }
     }
 
-    /// The identity of the session host that answered, `None` before it answered or when it did
-    /// not report its own process id.
+    /// The identity of the session host that answered, `None` before it answered, when it did not
+    /// report its own process id or when it is not the one of the resumed start.
     pub fn identity(&self) -> Option<HostIdentity> {
-        self.answer.as_ref().and_then(HostIdentity::of)
+        let answer = self.answer.as_ref()?;
+        let is_its_own = self
+            .resumed_start
+            .is_none_or(|id| id.is_told_by(answer.resumed_start.as_deref()));
+        is_its_own.then(|| HostIdentity::of(answer)).flatten()
     }
 
     /// The session host's session information, asked of it once its control socket exists.
@@ -117,6 +129,16 @@ mod tests {
         name: &SessionName,
         ancestry: Vec<u32>,
     ) -> thread::JoinHandle<Role> {
+        serve_once_telling(directory, name, ancestry, None)
+    }
+
+    /// As [`serve_once`], for a session host that tells `resumed_start`.
+    fn serve_once_telling(
+        directory: &SocketDirectory,
+        name: &SessionName,
+        ancestry: Vec<u32>,
+        resumed_start: Option<String>,
+    ) -> thread::JoinHandle<Role> {
         let listener = StdUnixListener::bind(directory.socket_path(name)).unwrap();
         listener.set_nonblocking(true).unwrap();
         let name = name.to_string();
@@ -142,6 +164,7 @@ mod tests {
                     viewers: Vec::new(),
                     size_owner: None,
                     takes_deliveries: false,
+                    resumed_start,
                 };
                 protocol::write_message(&mut stream, &Message::SessionInfo(info))
                     .await
@@ -156,7 +179,7 @@ mod tests {
         let runtime = tempfile::tempdir().unwrap();
         let directory = directory(&runtime);
         let name = work();
-        let mut watch = LauncherWatch::new(&directory, &name);
+        let mut watch = LauncherWatch::new(&directory, &name, None);
 
         assert_eq!(watch.session_host(), Ok(None));
     }
@@ -167,7 +190,7 @@ mod tests {
         let directory = directory(&runtime);
         let name = work();
         drop(StdUnixListener::bind(directory.socket_path(&name)).unwrap());
-        let mut watch = LauncherWatch::new(&directory, &name);
+        let mut watch = LauncherWatch::new(&directory, &name, None);
 
         assert_eq!(watch.session_host(), Ok(None));
     }
@@ -178,7 +201,7 @@ mod tests {
         let directory = directory(&runtime);
         let name = work();
         let host = serve_once(&directory, &name, vec![4240, 4100, 1]);
-        let mut watch = LauncherWatch::new(&directory, &name);
+        let mut watch = LauncherWatch::new(&directory, &name, None);
 
         let first = watch.session_host();
         let role = host.join().unwrap();
@@ -196,7 +219,7 @@ mod tests {
         let directory = directory(&runtime);
         let name = work();
         let host = serve_once(&directory, &name, vec![4240, 4100, 1]);
-        let mut watch = LauncherWatch::new(&directory, &name);
+        let mut watch = LauncherWatch::new(&directory, &name, None);
         assert_eq!(watch.identity(), None);
 
         watch.session_host().unwrap();
@@ -217,7 +240,7 @@ mod tests {
         let directory = directory(&runtime);
         let name = work();
         let host = serve_once(&directory, &name, Vec::new());
-        let mut watch = LauncherWatch::new(&directory, &name);
+        let mut watch = LauncherWatch::new(&directory, &name, None);
 
         assert_eq!(watch.session_host(), Ok(Some(Vec::new())));
         host.join().unwrap();
@@ -226,12 +249,34 @@ mod tests {
     }
 
     #[test]
+    fn a_resumed_start_has_the_identity_only_of_the_session_host_that_tells_its_id() {
+        let id = ResumedStartId::random().unwrap();
+        let another = ResumedStartId::random().unwrap();
+        for (told, is_its_own) in [
+            (Some(id.as_str().to_owned()), true),
+            (Some(another.as_str().to_owned()), false),
+            (None, false),
+        ] {
+            let runtime = tempfile::tempdir().unwrap();
+            let directory = directory(&runtime);
+            let name = work();
+            let host = serve_once_telling(&directory, &name, vec![4240], told.clone());
+            let mut watch = LauncherWatch::new(&directory, &name, Some(&id));
+
+            assert_eq!(watch.session_host(), Ok(Some(vec![4240])), "{told:?}");
+            host.join().unwrap();
+
+            assert_eq!(watch.identity().is_some(), is_its_own, "{told:?}");
+        }
+    }
+
+    #[test]
     fn the_launcher_s_report_stops_the_watch_and_is_kept() {
         let runtime = tempfile::tempdir().unwrap();
         let directory = directory(&runtime);
         let name = work();
         let host = serve_once(&directory, &name, vec![4240]);
-        let mut watch = LauncherWatch::new(&directory, &name);
+        let mut watch = LauncherWatch::new(&directory, &name, None);
         assert_eq!(watch.session_host(), Ok(Some(vec![4240])));
         host.join().unwrap();
         error_file::write(&directory, &ErrorReport::ended(&name, 3, b"gone")).unwrap();
@@ -255,7 +300,7 @@ mod tests {
         let directory = directory(&runtime);
         let name = work();
         std::fs::write(directory.error_path(&name), "not json").unwrap();
-        let watch = LauncherWatch::new(&directory, &name);
+        let watch = LauncherWatch::new(&directory, &name, None);
 
         let failure = watch.reported().unwrap().to_string();
 

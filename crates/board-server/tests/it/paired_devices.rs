@@ -612,6 +612,7 @@ async fn joined_host(listener: &UnixListener) -> UnixStream {
         viewers: Vec::new(),
         size_owner: None,
         takes_deliveries: true,
+        resumed_start: None,
     };
     protocol::write_message(&mut host, &Message::SessionInfo(info))
         .await

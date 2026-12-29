@@ -110,7 +110,8 @@ pub(crate) struct Started {
     pub placed: Placed,
     /// The session output that could not be used, and the output used instead.
     pub fallback: Option<OutputFallback>,
-    /// The identity of its session host, `None` when that did not report its own process id.
+    /// The identity of its session host, `None` when that did not report its own process id or, for
+    /// a resumed start, did not tell the id of the start.
     pub identity: Option<HostIdentity>,
 }
 
@@ -311,7 +312,7 @@ pub(crate) fn run(
         session_output: settings.session_output.as_deref(),
         environment: &prepared.environment,
     };
-    let mut watch = LauncherWatch::new(&prepared.sockets, &name);
+    let mut watch = LauncherWatch::new(&prepared.sockets, &name, request.given.resumed_start());
     let opened = open(prepared, &opening, &mut watch).map_err(|error| {
         watch
             .take_failure()

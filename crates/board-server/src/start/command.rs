@@ -8,6 +8,8 @@ use board_core::config::StartSettings;
 use board_session_host::protocol::SessionLocation;
 use board_session_host::socket_dir::SessionName;
 
+use crate::resumed_starts::ResumedStartId;
+
 /// The permission modes of a session in a cage, named as agent-cage names them.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub(crate) enum CageMode {
@@ -96,9 +98,23 @@ pub(crate) enum Given {
     Nothing,
     /// The first prompt.
     Prompt(String),
-    /// The conversation to resume, by its session id. The id does not begin with a hyphen, which
-    /// would make it an option.
-    Conversation(String),
+    /// The conversation to resume.
+    Conversation {
+        /// Its session id, which does not begin with a hyphen, as that would make it an option.
+        sid: String,
+        /// The resumed start this is, which the launcher is told and the program is not.
+        resumed_start: ResumedStartId,
+    },
+}
+
+impl Given {
+    /// The id of the resumed start, `None` for a start from the page's form.
+    pub const fn resumed_start(&self) -> Option<&ResumedStartId> {
+        match self {
+            Self::Conversation { resumed_start, .. } => Some(resumed_start),
+            Self::Nothing | Self::Prompt(_) => None,
+        }
+    }
 }
 
 /// The words that follow the terminal command: the launcher, its options and the program's
@@ -127,8 +143,12 @@ pub(crate) fn launcher_words(
         name.to_string(),
         "--cwd".to_owned(),
         directory.to_owned(),
-        "--".to_owned(),
     ];
+    if let Some(resumed_start) = given.resumed_start() {
+        words.push("--resumed-start".to_owned());
+        words.push(resumed_start.as_str().to_owned());
+    }
+    words.push("--".to_owned());
     match location {
         StartLocation::Host => {}
         StartLocation::Cage(mode) => {
@@ -145,7 +165,7 @@ pub(crate) fn launcher_words(
     match given {
         Given::Nothing => {}
         Given::Prompt(prompt) => words.extend(["--".to_owned(), prompt.clone()]),
-        Given::Conversation(sid) => words.extend(["--resume".to_owned(), sid.clone()]),
+        Given::Conversation { sid, .. } => words.extend(["--resume".to_owned(), sid.clone()]),
     }
     words
 }
@@ -317,14 +337,22 @@ mod tests {
 
     #[test]
     fn a_conversation_to_resume_is_an_option_with_no_separator_of_its_own() {
-        let given = Given::Conversation("s-1".to_owned());
+        let resumed_start = ResumedStartId::random().unwrap();
+        let id = resumed_start.as_str().to_owned();
+        let given = Given::Conversation {
+            sid: "s-1".to_owned(),
+            resumed_start,
+        };
         let host = words_given("/srv/project", StartLocation::Host, &given);
         let cage = words_given("/srv/project", StartLocation::Cage(CageMode::Plan), &given);
 
-        assert_eq!(strs(&host)[7..], ["--", "--resume", "s-1"]);
+        let told_to_the_launcher = ["--resumed-start", id.as_str(), "--"];
+        assert_eq!(strs(&host)[7..10], told_to_the_launcher);
+        assert_eq!(strs(&cage)[7..10], told_to_the_launcher);
+        assert_eq!(strs(&host)[10..], ["--resume", "s-1"]);
         assert_eq!(
-            strs(&cage)[7..],
-            ["--", "--mode", "plan", "--mount-cwd", "--resume", "s-1"]
+            strs(&cage)[10..],
+            ["--mode", "plan", "--mount-cwd", "--resume", "s-1"]
         );
     }
 

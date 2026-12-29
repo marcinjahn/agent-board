@@ -81,11 +81,8 @@ pub(super) async fn run_and_record(
     let (worker, requested) = (Arc::clone(&app), request.clone());
     let started = tokio::task::spawn_blocking(move || {
         let prepared = start::prepare(&worker)?;
-        let started = start::run(&worker, &prepared, &requested, |name| {
-            worker.resumed_starts().name_claimed(name);
-            named(name);
-        })?;
-        if !matches!(requested.given, Given::Conversation(_)) {
+        let started = start::run(&worker, &prepared, &requested, named)?;
+        if !matches!(requested.given, Given::Conversation { .. }) {
             remember_recent(&worker.config.state_dir, &requested.directory);
         }
         Ok::<_, StartFailure>(started)
@@ -100,13 +97,13 @@ pub(super) async fn run_and_record(
     Ok(started)
 }
 
-/// Remembers the start with the identity of its session host. A start whose session host did not
-/// report its own process id has no identity and is not remembered.
+/// Remembers the start with the identity of its session host. A start without one is not
+/// remembered.
 fn remember_start(app: &AppState, started: &Started, request: &StartRequest) {
     let Some(identity) = started.identity else {
         tracing::warn!(
-            "the session host of {} did not report its own process id, so the start is not \
-             remembered",
+            "the session host that answers as {} did not say that it is the one of this start, so \
+             the start is not remembered",
             started.name
         );
         return;
@@ -249,7 +246,7 @@ fn event(
                 vec![Some(name), Some(location), Some(directory), mode, Some(prompt)],
             )
         }
-        Given::Conversation(sid) => {
+        Given::Conversation { sid, .. } => {
             let session = ("session", sid.as_str().into());
             let from = ("from", FROM.into());
             (

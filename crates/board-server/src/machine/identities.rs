@@ -252,6 +252,7 @@ mod tests {
             viewers: Vec::new(),
             size_owner: None,
             takes_deliveries: false,
+            resumed_start: None,
         }
     }
 

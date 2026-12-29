@@ -85,6 +85,7 @@ impl Sessions {
                 &bench.desk.sockets(),
                 &name,
                 Vec::new(),
+                || None,
                 Arc::default(),
             ));
             live(board, sid)
@@ -106,6 +107,7 @@ impl Sessions {
             &self.bench.desk.sockets(),
             &self.bench.desk.name(),
             vec![4240, 1],
+            || None,
             Arc::default(),
         ));
     }

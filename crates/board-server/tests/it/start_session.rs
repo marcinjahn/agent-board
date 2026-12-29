@@ -132,15 +132,16 @@ fn executable(directory: &Path, name: &str, body: &str) {
 
 /// Stands in for the session host of `name`, answering every listing with its information.
 fn serve_session_host(directory: &SocketDirectory, name: &SessionName) -> JoinHandle<()> {
-    serve_listings(directory, name, vec![4240, 1], Arc::default())
+    serve_listings(directory, name, vec![4240, 1], || None, Arc::default())
 }
 
-/// As [`serve_session_host`], with the processes the session host reports of itself, and counting
-/// the answers in `answered`.
+/// As [`serve_session_host`], with the processes the session host reports of itself and the id of a
+/// resumed start it tells, and counting the answers in `answered`.
 pub(crate) fn serve_listings(
     directory: &SocketDirectory,
     name: &SessionName,
     session_host_pids: Vec<u32>,
+    resumed_start: impl Fn() -> Option<String> + Send + 'static,
     answered: Arc<AtomicUsize>,
 ) -> JoinHandle<()> {
     directory.ensure().expect("a control-socket directory");
@@ -166,6 +167,7 @@ pub(crate) fn serve_listings(
                 viewers: Vec::new(),
                 size_owner: None,
                 takes_deliveries: false,
+                resumed_start: resumed_start(),
             };
             let _ = protocol::write_message(&mut stream, &Message::SessionInfo(info)).await;
             answered.fetch_add(1, Ordering::SeqCst);

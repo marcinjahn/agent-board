@@ -165,6 +165,8 @@ pub enum Command {
         cwd: Option<PathBuf>,
         #[arg(long, hide = true)]
         record: Option<PathBuf>,
+        #[arg(long, hide = true)]
+        resumed_start: Option<String>,
         #[arg(trailing_var_arg = true, allow_hyphen_values = true, help = help::LAUNCH_ARGS_HELP)]
         args: Vec<OsString>,
     },
@@ -1176,6 +1178,7 @@ The board:
             name: name.map(str::to_owned),
             cwd: None,
             record: None,
+            resumed_start: None,
             args: os_strings(args),
         }
     }
@@ -1205,6 +1208,7 @@ The board:
                 name: None,
                 cwd: None,
                 record: Some(PathBuf::from("/tmp/rec")),
+                resumed_start: None,
                 args: vec![],
             }
         );
@@ -1216,6 +1220,7 @@ The board:
                 name: None,
                 cwd: None,
                 record: Some(PathBuf::from("/tmp/rec")),
+                resumed_start: None,
                 args: vec![],
             }
         );
@@ -1239,9 +1244,26 @@ The board:
                 name: Some("x".to_owned()),
                 cwd: Some(PathBuf::from("rel/dir with 'quotes'")),
                 record: None,
+                resumed_start: None,
                 args: os_strings(&["-c"]),
             }
         );
+    }
+
+    #[test]
+    fn launch_takes_the_id_of_a_resumed_start_which_is_no_word_for_the_program() {
+        let line = ["--resumed-start", "5eed", "--", "--resume", "x"];
+        let Command::Launch {
+            resumed_start,
+            args,
+            ..
+        } = launch(&line)
+        else {
+            unreachable!("a launch command");
+        };
+
+        assert_eq!(resumed_start.as_deref(), Some("5eed"));
+        assert_eq!(args, os_strings(&["--resume", "x"]));
     }
 
     #[test]
@@ -1635,9 +1657,11 @@ The board:
     }
 
     #[test]
-    fn the_help_of_launch_does_not_show_the_recording() {
+    fn the_help_of_launch_does_not_show_its_internal_options() {
         let text = help(&["launch", "--help"]);
-        assert!(!text.contains("record"), "{text}");
+        for option in ["record", "resumed"] {
+            assert!(!text.contains(option), "{text}");
+        }
     }
 
     #[test]
@@ -1699,7 +1723,7 @@ The board:
         for option in launch.get_arguments() {
             assert_eq!(
                 option.is_hide_set(),
-                option.get_id() == "record",
+                ["record", "resumed_start"].contains(&option.get_id().as_str()),
                 "{}",
                 option.get_id()
             );

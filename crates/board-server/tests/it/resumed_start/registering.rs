@@ -110,8 +110,9 @@ impl Bench {
         bench
     }
 
-    /// Serves the session host `name`, which reports the processes `pids` of itself.
-    fn serve_typing_as(&self, name: &SessionName, pids: Vec<u32>) -> Typing {
+    /// Serves the session host `name`, which reports the processes `pids` of itself and the id of a
+    /// resumed start as `tells` says.
+    fn serve_typing_as(&self, name: &SessionName, pids: Vec<u32>, tells: Tells) -> Typing {
         let directory = self.desk.sockets();
         directory.ensure().expect("a control-socket directory");
         let listener = UnixListener::bind(directory.socket_path(name)).expect("a control socket");
@@ -126,7 +127,9 @@ impl Bench {
             viewers: Vec::new(),
             size_owner: None,
             takes_deliveries: true,
+            resumed_start: None,
         };
+        let told = self.told(tells);
         let typed = Arc::<Mutex<Vec<String>>>::default();
         let answered = Arc::<AtomicUsize>::default();
         let serving = tokio::spawn({
@@ -134,7 +137,11 @@ impl Bench {
             async move {
                 while let Ok((stream, _)) = listener.accept().await {
                     answered.fetch_add(1, Ordering::SeqCst);
-                    tokio::spawn(answer(stream, info.clone(), Arc::clone(&typed)));
+                    let info = SessionInfo {
+                        resumed_start: told(),
+                        ..info.clone()
+                    };
+                    tokio::spawn(answer(stream, info, Arc::clone(&typed)));
                 }
             }
         });
@@ -146,7 +153,7 @@ impl Bench {
 
     /// Serves the session host of the next start.
     fn serve_typing(&self) -> Typing {
-        self.serve_typing_as(&self.desk.name(), vec![4240, 1])
+        self.serve_typing_as(&self.desk.name(), vec![4240, 1], Tells::ItsOwn)
     }
 
     async fn start_again(&self) {
@@ -191,7 +198,7 @@ impl Bench {
                 link["programPid"] = json!(std::process::id());
                 self.write_linked(SID, &link);
                 let name = EARLIER_NAME.parse().expect("a session name");
-                let earlier = self.serve_typing_as(&name, vec![4239, 1]);
+                let earlier = self.serve_typing_as(&name, vec![4239, 1], Tells::Nothing);
                 let lifeline = self.live(SID);
                 let question = json!({"tool": "AskUserQuestion", "callId": "c1"});
                 self.report(SID, EARLIER_NAME, "PreToolUse", Timestamp::now(), question)
@@ -217,6 +224,21 @@ impl Bench {
             .map(|session| session["id"].as_str().expect("an id").to_owned())
             .collect();
         (ids, board["moved"].clone())
+    }
+
+    /// The session that `host` runs as `sid` got no board but its own, and `SID` is paused still.
+    async fn assert_as_started_by_hand(&self, host: &Typing, sid: &str, case: &str) {
+        host.assert_nothing_typed(case).await;
+        let (mut sessions, moved) = self.sessions_and_moves().await;
+        sessions.sort();
+        let expected = if sid == SID {
+            vec![SID]
+        } else {
+            vec![SID, OTHER]
+        };
+        assert_eq!(sessions, expected, "{case}");
+        assert_eq!(moved, json!({}), "{case}");
+        assert_eq!(self.session().await["pause"]["state"], "paused", "{case}");
     }
 
     async fn shown(&self, sid: &str) -> Value {
@@ -289,6 +311,30 @@ async fn a_session_started_again_keeps_its_whole_board_under_the_id_it_registers
         assert_eq!(shown.get("resuming"), None);
         assert_eq!(shown.get("resumeFailed"), None);
     }
+}
+
+#[tokio::test]
+async fn a_session_is_resuming_until_it_has_registered_and_is_live() {
+    let bench = Bench::sweeping(LONG);
+    let host = bench.serve_typing().host;
+    bench.start_again().await;
+
+    let asked = host.answered.load(Ordering::SeqCst);
+    let session = bench
+        .session_once("asked for several times", |_| {
+            host.answered.load(Ordering::SeqCst) > asked + 5
+        })
+        .await;
+    assert_eq!(session["resuming"]["name"], bench.desk.name().as_str());
+
+    bench.register(SID).await;
+    let lifeline = bench.live(SID);
+    assert_eq!(bench.session().await.get("resuming"), None);
+    drop(lifeline);
+
+    let session = bench.session().await;
+    assert_eq!(session.get("resuming"), None);
+    assert_eq!(session.get("resumeFailed"), None);
 }
 
 #[tokio::test]
@@ -461,7 +507,7 @@ async fn a_start_that_failed_as_it_did_not_register_is_the_sessions_when_it_does
     for sid in [SID, OTHER] {
         let bench = Bench::sweeping(Duration::from_secs(1));
         bench.pause_and_end(Paused::Typed).await;
-        let host = bench.serve_typing_as(&bench.desk.name(), Vec::new());
+        let host = bench.serve_typing_as(&bench.desk.name(), Vec::new(), Tells::ItsOwn);
         bench.start_again().await;
         assert_eq!(bench.failure().await, failed("it did not register"));
 
@@ -527,21 +573,83 @@ async fn a_session_started_by_hand_stays_paused_and_takes_no_other_board() {
         let bench = Bench::sweeping(LONG);
         bench.pause_and_end(Paused::Typed).await;
         let name = "by-hand".parse().expect("a session name");
-        let host = bench.serve_typing_as(&name, vec![4240, 1]);
+        let host = bench.serve_typing_as(&name, vec![4240, 1], Tells::Nothing);
 
         bench.register(sid).await;
         let _lifeline = bench.live(sid);
 
-        host.assert_nothing_typed(sid).await;
-        let (mut sessions, moved) = bench.sessions_and_moves().await;
-        sessions.sort();
-        let expected = if sid == SID {
-            vec![SID]
-        } else {
-            vec![SID, OTHER]
-        };
-        assert_eq!(sessions, expected);
-        assert_eq!(moved, json!({}));
-        assert_eq!(bench.session().await["pause"]["state"], "paused");
+        bench.assert_as_started_by_hand(&host, sid, sid).await;
     }
+}
+
+#[tokio::test]
+async fn a_session_started_by_hand_under_the_name_of_a_resumed_start_is_not_taken_for_it() {
+    for tells in [Tells::Nothing, Tells::Another] {
+        for under_way in [false, true] {
+            for sid in [SID, OTHER] {
+                let case = format!("tells {tells:?}, under way {under_way}, as {sid}");
+                let (unwatched, pids) = if under_way {
+                    (LONG, vec![4240, 1])
+                } else {
+                    (Duration::from_millis(50), Vec::new())
+                };
+                let bench = Bench::sweeping(unwatched);
+                bench.pause_and_end(Paused::Typed).await;
+                let host = bench.serve_typing_as(&bench.desk.name(), pids, tells);
+                bench.start_again().await;
+                if !under_way {
+                    assert_eq!(bench.failure().await, failed("it did not register"));
+                }
+
+                bench.register(sid).await;
+                let _lifeline = bench.live(sid);
+
+                bench.assert_as_started_by_hand(&host, sid, &case).await;
+            }
+        }
+    }
+}
+
+/// A launcher that does not know the option of the id gives it to the program, which ends at once.
+#[tokio::test]
+async fn a_resumed_start_whose_program_refuses_its_options_fails_and_leaves_the_session_paused() {
+    let bench = Bench::sweeping(LONG);
+    bench.pause_and_end(Paused::Typed).await;
+    let output = b"error: unknown option '--resumed-start'\n";
+    let report = ErrorReport::ended(&bench.desk.name(), 1, output);
+    let end_at_once = async {
+        while bench.starts().is_empty() {
+            tokio::time::sleep(Duration::from_millis(1)).await;
+        }
+        let sockets = bench.desk.sockets();
+        sockets.ensure().expect("a control-socket directory");
+        error_file::write(&sockets, &report).expect("a report");
+    };
+    let body = json!({});
+
+    let (reply, ()) = tokio::join!(bench.resume(SID, &body), end_at_once);
+
+    assert_ne!(reply.status, StatusCode::OK, "{}", reply.text());
+    let reason = "the session ended at once with exit status 1";
+    assert_eq!(bench.failure().await, failed(reason));
+    assert_eq!(bench.session().await["pause"]["state"], "paused");
+    assert_eq!(bench.sessions_and_moves().await.0, [SID]);
+}
+
+#[tokio::test]
+async fn a_resumed_start_whose_session_host_tells_no_id_ends_without_its_session() {
+    let bench = Bench::sweeping(Duration::from_millis(50));
+    bench.pause_and_end(Paused::Typed).await;
+    let host = bench.serve_typing_as(&bench.desk.name(), vec![4240, 1], Tells::Nothing);
+    bench.start_again().await;
+
+    assert_eq!(bench.failure().await, failed("it did not register"));
+    bench.register(SID).await;
+    let _lifeline = bench.live(SID);
+
+    bench.assert_as_started_by_hand(&host, SID, "no id").await;
+    let shown = bench.shown(SID).await;
+    assert_eq!(shown["live"], true);
+    assert_eq!(shown.get("resuming"), None);
+    assert_eq!(shown.get("resumeFailed"), None);
 }

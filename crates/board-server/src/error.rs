@@ -59,6 +59,8 @@ pub(crate) enum Error {
     Task(#[from] JoinError),
     #[error(transparent)]
     Start(#[from] StartFailure),
+    #[error("cannot make an id for the start")]
+    ResumedStartId(#[source] getrandom::Error),
     #[error("the images directory cannot be used")]
     ImagesDirectory(#[source] io::Error),
     #[error(transparent)]
@@ -139,6 +141,7 @@ impl Error {
             | Self::Serialize(_)
             | Self::MissingAsset(_)
             | Self::Task(_)
+            | Self::ResumedStartId(_)
             | Self::ImagesDirectory(_)
             | Self::PushSubscriptions(_)
             | Self::PushKey(_) => None,

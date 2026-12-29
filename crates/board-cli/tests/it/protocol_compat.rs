@@ -426,6 +426,7 @@ fn attach_ignores_what_it_does_not_know_and_leaves_with_the_exit_status() {
         }],
         size_owner: Some(0),
         takes_deliveries: false,
+        resumed_start: None,
     };
     let _host = ScriptedSessionHost::start(
         &sandbox,

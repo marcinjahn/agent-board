@@ -95,8 +95,16 @@ fn the_program_is_given_the_conversation_in_the_directory_it_ran_in() {
         let recorded = starting.recorded(program);
         assert_eq!(recorded.directory, path_arg(&directory));
         assert_eq!(recorded.arguments, words(&[&arguments[..], end].concat()));
+        // The launcher alone is told which start this is, before the words for the program.
+        let mut given = starting.terminal_words();
+        let option = given
+            .iter()
+            .position(|word| word == "--resumed-start")
+            .expect("the id of the resumed start");
+        let told: Vec<String> = given.drain(option..option + 2).collect();
+        assert_eq!(given[option], "--", "{told:?}");
         assert_eq!(
-            starting.terminal_words(),
+            given,
             starting.launcher_words(&format!("--{location}"), &name, &directory, &arguments)
         );
     }

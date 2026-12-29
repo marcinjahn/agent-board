@@ -276,6 +276,7 @@ mod tests {
                 program_pid: child.id().unwrap(),
                 session_host_pids: vec![std::process::id()],
                 takes_deliveries: false,
+                resumed_start: None,
             },
             launching: None,
             input: master::spawn_input_writer(Arc::clone(&master)),

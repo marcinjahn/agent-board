@@ -145,6 +145,7 @@ impl Machine {
             viewers: Vec::new(),
             size_owner: None,
             takes_deliveries: false,
+            resumed_start: None,
         };
         tokio::spawn(async move {
             while let Ok((mut stream, _)) = listener.accept().await {

@@ -121,6 +121,7 @@ pub(super) struct Identity {
     /// The session host's own process id followed by its ancestors, nearest first.
     pub(super) session_host_pids: Vec<u32>,
     pub(super) takes_deliveries: bool,
+    pub(super) resumed_start: Option<String>,
 }
 
 impl Identity {
@@ -141,6 +142,7 @@ impl Identity {
             viewers,
             size_owner: size_owner.map(|id| id.0),
             takes_deliveries: self.takes_deliveries,
+            resumed_start: self.resumed_start.clone(),
         }
     }
 }
@@ -1090,6 +1092,7 @@ mod tests {
                 program_pid: 4242,
                 session_host_pids: vec![4240],
                 takes_deliveries,
+                resumed_start: None,
             },
             launching,
             master: Arc::new(Master::new(program_terminal.pty.into_master()).unwrap()),
@@ -1564,6 +1567,7 @@ mod tests {
             program_pid: 4242,
             session_host_pids: vec![4240, 4100, 1],
             takes_deliveries: true,
+            resumed_start: Some("5eed".to_owned()),
         };
         let size = Size {
             cols: 113,
@@ -1588,6 +1592,7 @@ mod tests {
                 viewers,
                 size_owner: Some(0),
                 takes_deliveries: true,
+                resumed_start: Some("5eed".to_owned()),
             }
         );
     }
