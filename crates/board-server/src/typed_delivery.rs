@@ -14,7 +14,6 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use board_core::board::{Board, Input};
-use board_core::delivery::Applied;
 use board_core::delivery_mark::mark;
 use board_core::pause;
 use board_core::store::{LoadError, StoreError};
@@ -348,36 +347,31 @@ fn take_next(locked: &mut Locked<'_>, sid: &Id) -> Result<Option<(Sent, String)>
 
 fn take_pause_message(locked: &mut Locked<'_>, sid: &Id) -> Result<Option<(Sent, String)>, Error> {
     let mut board = locked.load(sid)?;
-    let Some(MarkedMessage { mark, sent }) = mark_pause_message_sent(locked, sid, &mut board)?
-    else {
+    let Some(mark) = pause_message_mark(locked, sid, &mut board)? else {
         return Ok(None);
     };
+    let question_open = locked.has_open_question(sid.as_str(), &board);
+    let sent = pause::take_message(&mut board, sid.as_str(), &mark, question_open, locked.at());
+    if !sent.changed {
+        return Ok(None);
+    }
     locked.save(sid.as_str(), &board)?;
     locked.record(sent.events);
     Ok(sent.value.map(|text| (Sent::PauseMessage { mark }, text)))
 }
 
-/// The message of a pause as it was marked as sent.
-struct MarkedMessage {
-    mark: String,
-    sent: Applied<Option<String>>,
-}
-
-/// Marks the message of the pause as sent on `board`, which is still to be saved. `None` when it
-/// is not to be typed any more.
-fn mark_pause_message_sent(
+/// A mark for the message of the pause, for `board`, which is still to be saved. `None` when the
+/// message is not to be typed any more.
+fn pause_message_mark(
     locked: &Locked<'_>,
     sid: &Id,
     board: &mut Board,
-) -> Result<Option<MarkedMessage>, Error> {
+) -> Result<Option<String>, Error> {
     if !is_pause_message_to_type(locked, sid.as_str(), board)? {
         return Ok(None);
     }
-    let question_open = locked.has_open_question(sid.as_str(), board);
     // A number the board never had before, so that no two messages share a mark.
-    let mark = mark(sid.as_str(), locked.store().touch(board)?);
-    let sent = pause::take_message(board, sid.as_str(), &mark, question_open, locked.at());
-    Ok(sent.changed.then_some(MarkedMessage { mark, sent }))
+    Ok(Some(mark(sid.as_str(), locked.store().touch(board)?)))
 }
 
 fn take_input(
@@ -401,15 +395,16 @@ fn take_input(
 /// Records that `wanted`, which was not sent, cannot be, unless it is not due any more.
 fn record_undeliverable(locked: &mut Locked<'_>, sid: &Id, wanted: &Due) -> Result<(), Error> {
     let mut board = locked.load(sid)?;
-    let (tried, failed) = match wanted {
+    let events = match wanted {
         Due::PauseMessage => {
-            let Some(MarkedMessage { mark, sent }) =
-                mark_pause_message_sent(locked, sid, &mut board)?
-            else {
+            let Some(mark) = pause_message_mark(locked, sid, &mut board)? else {
                 return Ok(());
             };
-            let failed = pause::typing_failed(&mut board, sid.as_str(), &mark);
-            (sent.events, failed)
+            let failed = pause::undeliverable(&mut board, sid.as_str(), &mark, locked.at());
+            if !failed.changed {
+                return Ok(());
+            }
+            vec![failed.events]
         }
         Due::Input(input) => {
             let now = epoch_seconds(locked.at());
@@ -418,12 +413,13 @@ fn record_undeliverable(locked: &mut Locked<'_>, sid: &Id, wanted: &Due) -> Resu
                 return Ok(());
             }
             let failed = record_failed(&mut board, sid.as_str(), input);
-            (sent.events, failed)
+            vec![sent.events, failed.events]
         }
     };
     locked.save(sid.as_str(), &board)?;
-    locked.record(tried);
-    locked.record(failed.events);
+    for told in events {
+        locked.record(told);
+    }
     Ok(())
 }
 

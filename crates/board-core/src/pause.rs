@@ -565,6 +565,30 @@ pub fn take_message(
     sent
 }
 
+/// The message that is due could not be delivered: it is kept as failed with `mark`. None of it
+/// reached the session, so unlike a failed typing it does not count as typed.
+pub fn undeliverable(board: &mut Board, sid: &str, mark: &str, at: Timestamp) -> Applied {
+    let Some(before) = Record::of(board) else {
+        return Applied::unchanged(());
+    };
+    let mut after = before.clone();
+    match after.current_message_mut() {
+        Some(message @ Message::Due) => {
+            *message = Message::Failed {
+                sent_at: at,
+                mark: mark.to_owned(),
+            };
+        }
+        _ => return Applied::unchanged(()),
+    }
+    let mut failed = Record::replace(Some(&after), Some(&before), board, sid, &[], ());
+    failed.events = ["typed_sent", "typed_failed"]
+        .into_iter()
+        .map(|name| after.typing_event(name, sid))
+        .collect();
+    failed
+}
+
 /// The typing of the message with `mark` failed. Part of it may have reached the session.
 pub fn typing_failed(board: &mut Board, sid: &str, mark: &str) -> Applied {
     let Some(before) = Record::of(board) else {

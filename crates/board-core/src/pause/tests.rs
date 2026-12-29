@@ -321,6 +321,28 @@ fn a_press_asks_again_when_the_message_failed_or_was_not_seen_to_arrive() {
 }
 
 #[test]
+fn a_message_that_could_not_be_delivered_does_not_count_as_typed() {
+    for typed_before in [false, true] {
+        let mut world = World::at_work();
+        world.press(false, 0);
+        if typed_before {
+            world.typed(1);
+            world.press(true, 2);
+        }
+
+        let failed = undeliverable(&mut world.board, SID, "[[board:s-2]]", at(3));
+
+        let names: Vec<_> = failed.events.iter().map(PendingEvent::name).collect();
+        assert_eq!(names, ["typed_sent", "typed_failed"]);
+        assert!(world.facts(3).unseen);
+        assert!(!is_message_due(&world.board));
+        assert!(world.resume(4));
+        assert_eq!(world.state(), typed_before.then_some(State::Resuming));
+        assert_eq!(is_message_due(&world.board), typed_before);
+    }
+}
+
+#[test]
 fn a_message_that_arrives_late_or_after_a_failed_typing_is_still_confirmed() {
     let mut late = World::at_work();
     late.press(false, 0);

@@ -615,6 +615,31 @@ async fn resuming_a_session_that_was_never_told_of_the_pause_types_nothing() {
 }
 
 #[tokio::test]
+async fn resuming_a_session_whose_pause_message_never_reached_it_types_nothing() {
+    let session = Session::new().await;
+    session.open_question().await;
+    session.pause(false).await;
+    let name: SessionName = "work".parse().expect("a session name");
+    let socket = SocketDirectory::new(session.desk.sockets.path().to_owned()).socket_path(&name);
+    let unreachable = socket.with_extension("away");
+    fs::rename(&socket, &unreachable).expect("the socket is moved away");
+
+    session.close_question().await;
+    until("told of the failure", || {
+        let events = session.desk.board.events();
+        events.iter().any(|event| event["event"] == "typed_failed")
+    })
+    .await;
+    fs::rename(&unreachable, &socket).expect("the socket is moved back");
+    assert_eq!(session.shown().await["unseen"], true);
+
+    assert_eq!(session.resume().await, Value::Null);
+
+    session.assert_typed_only(&[]).await;
+    assert_eq!(session.shown().await, Value::Null);
+}
+
+#[tokio::test]
 async fn a_held_message_is_dropped_by_the_users_own_prompt_and_by_a_restart() {
     for (event, more, state) in [
         ("UserPromptSubmit", json!({}), Value::Null),
