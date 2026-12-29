@@ -353,10 +353,14 @@ of the program (`run.rs`), the parser of its output (`reading.rs`), which accoun
   and one cut short can lose it. Only the unit's own time limit ends it.
 - A run is a transient user unit with the fixed name `agent-board-usage`, outside the board's unit,
   so that it outlives a restart and no two boards of a user have one at once. Keep the name.
-- `reading.rs` is the only place that sees the program's output. Only the label, the status, the
-  figures, their times and ages, and the number of rows left out leave it; e-mail and organisation
-  name are read to check the alias and then dropped. Rows are never formatted or logged, and no log
-  line or failure reason holds a path or anything a program printed.
+- `reading.rs` is the only place that sees the program's output. Only the label, the slot number,
+  the status, the figures, their times and ages, and the number of rows left out leave it; the slot
+  number tells accounts apart in memory and is no field of an answer; e-mail and organisation name
+  are read to check the alias and then dropped. Rows are never formatted or logged, and no log line
+  or failure reason holds a path or anything a program printed.
+- Which account is active is worked out in `activity.rs` from the readings the timer already takes,
+  and kept in memory only. The command only shows it, as any other reader of the answer must, and no
+  reading is added or made faster for it.
 - Tests never reach the real `cswap`, `systemd-run` or `systemctl`. `Harness` keeps usage off and
   gives the server a `systemd-run` and a `systemctl` that do not exist; a test that switches it on
   passes stand-ins for all three through `Harness::with_usage_runs`, as
