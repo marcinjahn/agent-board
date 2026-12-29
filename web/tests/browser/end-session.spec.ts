@@ -10,6 +10,7 @@ import {
   sessionMenu,
 } from "./navigation";
 import { rowOf, shelves } from "./overview";
+import { rectangleOf, scrollOf } from "./support/geometry";
 import { expect, test } from "./support/test";
 
 async function countEndings(page: Page, status = 200, json: object = {}) {
@@ -109,6 +110,41 @@ test("a session that has to be stopped by force is shown as ending until it has 
     "Archive session",
   );
   await expect(page.locator("#control-actions button")).toHaveCount(0);
+});
+
+test("what went wrong with a session stands in words beside its sign, in its header", async ({
+  page,
+  isMobile,
+  sessions,
+}) => {
+  if (isMobile) await page.setViewportSize({ width: 320, height: 568 });
+  const replies = await BoardReplies.of(page);
+  const { sid } = await sessions.add({ items: shelves(1) });
+  replies.change((reply) =>
+    changeSession(reply, sid, {
+      ending: { state: "failed", reason: "podman is missing" },
+    }),
+  );
+  await page.goto(`/#${sid}`);
+
+  const header = page.locator("#session");
+  const trouble = header.locator(
+    isMobile ? ".head-quiet > .head-trouble" : ".state-line > .head-trouble",
+  );
+  await expect(trouble).toBeVisible();
+  await expect(trouble).toHaveText("Could not be ended");
+  await expect(trouble).toHaveClass(/\bbad\b/);
+  const sign = trouble.locator(".trouble");
+  await expect(sign).toBeVisible();
+  await expect(sign).toHaveAttribute("aria-hidden", "true");
+  const words = await rectangleOf(trouble);
+  const box = await rectangleOf(header);
+  expect(words.left).toBeGreaterThanOrEqual(box.left);
+  expect(words.right).toBeLessThanOrEqual(box.right);
+  expect(words.bottom).toBeLessThanOrEqual(box.bottom);
+  expect((await scrollOf(trouble)).width).toBeLessThanOrEqual(
+    Math.ceil(words.width),
+  );
 });
 
 test("an ending that fails says why, also with the menu closed, and can be asked for again", async ({

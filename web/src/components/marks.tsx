@@ -6,7 +6,6 @@ import { ICON_ATTRIBUTES, pathsOf } from "../drawings.ts";
 import type { DrawingName } from "../drawings.ts";
 import * as Marks from "../marks.ts";
 import type { RowMark } from "../rules/row-marks.ts";
-import type { Trouble } from "../rules/session-state.ts";
 
 export function Icon({ name }: { name: DrawingName }) {
   return (
@@ -60,14 +59,6 @@ export function Count({
 export function PlaceCount({ counted }: { counted: Marks.Counted }) {
   if (!counted.count) return null;
   return <span {...Marks.placeCountAttributes(counted)}>{counted.count}</span>;
-}
-
-export function TroubleSign({ trouble }: { trouble: Trouble }) {
-  return (
-    <i {...Marks.troubleAttributes(trouble)}>
-      <Icon name={Marks.troubleDrawing(trouble.tone)} />
-    </i>
-  );
 }
 
 export function SignBeside({ tone }: { tone: Marks.SignTone }) {

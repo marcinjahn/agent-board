@@ -55,13 +55,19 @@ function countLabel(counted: Counted): string {
   return (mixed ? count + " in all: " : "") + waitingWords(counted);
 }
 
+/* Reports ask nothing of the user, so a count of them alone does not have the colour of what
+   waits. */
+function countClass({ count, toRead }: WaitingCount): string {
+  return count > 0 && count === toRead ? "count quiet" : "count";
+}
+
 /* The count of what waits for the user. `alone` says that no words beside it say the state, so its
    label has to where the state is that the session waits. */
 export function countAttributes(counted: Counted, alone?: boolean) {
   const state = alone ? waitingLabel(counted) : "";
   const label = countLabel(counted);
   return {
-    class: "count count-mark",
+    class: countClass(counted) + " count-mark",
     role: "img" as const,
     title: countTitle(counted),
     "aria-label": state ? state + ", " + label : label,
@@ -89,7 +95,7 @@ export function placeAttributes(place: Place, current: Place) {
 /* The count on such a button. */
 export function placeCountAttributes(counted: Counted) {
   return {
-    class: "count",
+    class: countClass(counted),
     title: countTitle(counted),
     "aria-label": countLabel(counted),
   };
@@ -97,15 +103,6 @@ export function placeCountAttributes(counted: Counted) {
 
 export function troubleDrawing(tone: SignTone): DrawingName {
   return `trouble-${tone}`;
-}
-
-export function troubleAttributes(trouble: Trouble) {
-  return {
-    class: "trouble " + trouble.tone,
-    role: "img" as const,
-    title: trouble.text,
-    "aria-label": trouble.text,
-  };
 }
 
 /* A trouble sign beside words that say the trouble, so for the eye alone. */

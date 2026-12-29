@@ -100,14 +100,17 @@ const CASES: Record<StateName, Case> = {
       ...derived("your_turn", 6 * MINUTE),
       finishedAt: before(6 * MINUTE),
     }),
-    row: ["Finished 6 min ago"],
-    header: ["Finished 6 min ago"],
+    row: ["Finished", "finished 6 min ago"],
+    header: ["Finished", "finished 6 min ago"],
     bar: "Finished",
   },
   error: {
     given: stateOf(derived("your_turn", 6 * MINUTE, { reason: "error" })),
-    row: ["Stopped on an error 6 min ago"],
-    header: ["Your turn: the last turn stopped on an error 6 min ago"],
+    row: ["Stopped on an error", "stopped 6 min ago"],
+    header: [
+      "Your turn: the last turn stopped on an error",
+      "stopped 6 min ago",
+    ],
     bar: "Stopped on an error",
   },
   your_turn: {
@@ -173,6 +176,12 @@ test("a time that is missing or cannot be read is left out and the words stay", 
       [given("blocked"), ["Blocked in the terminal"]],
       [given("your_turn", {}, { needsYou: 1 }), ["waiting"]],
       [given("your_turn", { finishedAt: before(HOUR) }), ["Finished"]],
+      [
+        stateOf({
+          derivedState: { state: "your_turn", since, reason: "error" },
+        }),
+        ["Stopped on an error"],
+      ],
       [given("your_turn"), ["Your turn"]],
       [given("unknown"), ["Idle"]],
       [given("your_turn", {}, { ended: true }), ["Ended"]],
@@ -180,6 +189,22 @@ test("a time that is missing or cannot be read is left out and the words stay", 
     for (const [state, row] of cases)
       assert.deepStrictEqual(said(rowStateParts(state, false)), row);
   }
+});
+
+test("what happened within the last minute happened just now", () => {
+  const finished = stateOf({
+    ...derived("your_turn", 1000),
+    finishedAt: before(1000),
+  });
+  const stopped = stateOf(derived("your_turn", 1000, { reason: "error" }));
+  assert.deepStrictEqual(said(rowStateParts(finished, false)), [
+    "Finished",
+    "finished just now",
+  ]);
+  assert.deepStrictEqual(said(rowStateParts(stopped, false)), [
+    "Stopped on an error",
+    "stopped just now",
+  ]);
 });
 
 test("a state in its first minute has no time yet", () => {

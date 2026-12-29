@@ -90,6 +90,22 @@ test("the bar names the state of a session that is idle or over", async () => {
   assert.deepStrictEqual(readBarTitle()?.label, { text: "Ended" });
 });
 
+const WORKING_WITH_A_QUESTION: Session = {
+  ...ending,
+  ending: undefined,
+  needsYou: 1,
+  updatedAt: new Date().toISOString(),
+  derivedState: { state: "working", since: "2026-01-01T09:00:00.000Z" },
+};
+const AT_WORK = { drawing: "disc", tone: "accent" };
+
+test("the bar marks a session that works as working, whatever else waits in it", async () => {
+  const { Board } = await loaded("phone");
+  const { readBarTitle } = await import("../../src/components/phone-bar.tsx");
+  Board.sessions.value = [WORKING_WITH_A_QUESTION];
+  assert.deepStrictEqual(readBarTitle()?.mark, AT_WORK);
+});
+
 /* What the header holds beside the terminal. */
 async function headerOf(session: Session) {
   const { Layout } = await loaded("desk");
@@ -111,6 +127,11 @@ async function headerOf(session: Session) {
 test("the header says that the session is ending", async () => {
   const header = await headerOf(ending);
   assert.strictEqual(header?.state.headerText, "Ending…");
+});
+
+test("the header marks a session that works as working, whatever else waits in it", async () => {
+  const header = await headerOf(WORKING_WITH_A_QUESTION);
+  assert.deepStrictEqual(header?.mark, AT_WORK);
 });
 
 test("side by side the header says why a session has no terminal, and nothing for one that has", async () => {

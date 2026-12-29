@@ -8,6 +8,7 @@ import type { ComponentChildren } from "preact";
 import { barStands } from "../frame.ts";
 import { partWords } from "../rules/line-parts.ts";
 import type { LinePart } from "../rules/line-parts.ts";
+import { stateMark } from "../rules/row-marks.ts";
 import type { RowMark } from "../rules/row-marks.ts";
 import { barPart } from "../rules/state-parts.ts";
 import {
@@ -15,7 +16,6 @@ import {
   displayedTitle,
   isEnded,
   otherSessionsWaiting,
-  rowOfSession,
   sessionShown,
 } from "../sessions.ts";
 import type { ListedSession } from "../sessions.ts";
@@ -54,7 +54,7 @@ export function readBarTitle(): BarTitle | null {
     name: displayedTitle(session),
     label: note || !shown ? null : barPart(shown),
     note,
-    mark: !note && shown ? rowOfSession(session, shown).mark : null,
+    mark: !note && shown ? stateMark(shown.state) : null,
     others: otherSessionsWaiting(),
   };
 }

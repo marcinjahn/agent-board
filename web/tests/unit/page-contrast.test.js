@@ -191,6 +191,7 @@ const GROUNDS = [
   { token: "tint-bad", rule: ".chip.bad", text: ["ink", "ink-3", "mark-bad"] },
   { token: "tint-turn", rule: ".chip.merged, .chip.turn", text: ["mark-turn"] },
   { token: "needs", rule: ".count", text: ["needs-ink"] },
+  { token: "fill", rule: ".count.quiet", text: ["ink-2"] },
   { token: "accent", rule: ".btn.primary", text: ["accent-ink"] },
   {
     token: "accent-hover",

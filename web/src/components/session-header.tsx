@@ -6,15 +6,15 @@ import type { ComponentChildren } from "preact";
 
 import { barStands, drawnAs } from "../frame.ts";
 import { overviewPlace } from "../rules/places.ts";
+import { stateMark } from "../rules/row-marks.ts";
 import type { RowMark } from "../rules/row-marks.ts";
-import type { ShownState } from "../rules/session-state.ts";
+import type { ShownState, Trouble } from "../rules/session-state.ts";
 import { headerParts } from "../rules/state-parts.ts";
 import { placesOnScreen } from "../session-places.ts";
 import type { PlacesOnScreen } from "../session-places.ts";
 import {
   displayedTitle,
   isEnded,
-  rowOfSession,
   sessionShown,
   whyNoTerminal,
 } from "../sessions.ts";
@@ -22,7 +22,7 @@ import type { ListedSession } from "../sessions.ts";
 import * as LayoutStore from "../stores/layout.ts";
 import * as Views from "../views.ts";
 import { LineParts } from "./line-parts.tsx";
-import { Mark, SignBeside, TroubleSign } from "./marks.tsx";
+import { Mark, NoticeContent, SignBeside } from "./marks.tsx";
 import { PlaceSwitch } from "./place-switch.tsx";
 
 type Titled = { title: string; labels: string[] };
@@ -101,7 +101,7 @@ function readContent(session: ListedSession): HeaderContent {
     noTerminal: drawnAs("desk") ? whyNoTerminal(session) : "",
     ...titled,
     state,
-    mark: rowOfSession(session, state).mark,
+    mark: stateMark(state.state),
   };
 }
 
@@ -190,6 +190,15 @@ function QuietLine({
   );
 }
 
+/* What went wrong with the session. */
+function TroubleWords({ text, tone }: Trouble) {
+  return (
+    <span class={"head-trouble " + tone}>
+      <NoticeContent tone={tone}>{text}</NoticeContent>
+    </span>
+  );
+}
+
 function Full({
   underBar,
   places,
@@ -203,7 +212,7 @@ function Full({
   Titled &
   SessionFacts &
   WithMenu) {
-  const trouble = state.trouble && <TroubleSign trouble={state.trouble} />;
+  const trouble = state.trouble && <TroubleWords {...state.trouble} />;
   return (
     <>
       {underBar ? (

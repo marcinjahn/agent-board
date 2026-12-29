@@ -14,58 +14,52 @@ import { standInPermission } from "./support/notification-permission";
 import { expect, test } from "./support/test";
 import { useWideFont } from "./support/wide-font";
 
-/** The head of the sessions column is one line where its parts fit, and otherwise two lines with
- * room around each. How wide the parts are depends on the machine's fonts. */
-async function expectHeadTidy(page: Page): Promise<"one line" | "wrapped"> {
-  const measured = await page.locator("#start-bar").evaluate((head) => {
-    const style = getComputedStyle(head);
-    const title = head.querySelector("h2")!;
-    const group = title.nextElementSibling!;
-    const buttons = [...group.children].map((button) =>
-      button.getBoundingClientRect(),
-    );
-    /* Each part's own width, so that a wrapped head cannot look as if it fits. */
-    const need =
-      title.getBoundingClientRect().width +
-      parseFloat(style.columnGap) +
-      buttons.reduce((sum, button) => sum + button.width, 0) +
-      parseFloat(getComputedStyle(group).columnGap) * (buttons.length - 1);
-    const outer = head.getBoundingClientRect();
-    const heading = title.getBoundingClientRect();
-    const lower = group.getBoundingClientRect();
-    return {
-      need,
-      room:
-        head.clientWidth -
-        parseFloat(style.paddingLeft) -
-        parseFloat(style.paddingRight),
-      height: outer.height,
-      offCentre: Math.abs(
-        heading.top + heading.bottom - lower.top - lower.bottom,
-      ),
-      above: heading.top - outer.top,
-      between: lower.top - heading.bottom,
-      below: outer.bottom - lower.bottom,
-      beyond: lower.right - (outer.right - parseFloat(style.paddingRight)),
-      sizes: buttons.map(({ width, height }) => ({ width, height })),
-    };
-  });
-  const { need, room, sizes } = measured;
-  const message = `the head needs ${need} px and has room for ${room} px`;
-  const [start, settings, close] = sizes;
+/** Expects the head of the sessions column in one line, or with the heading and the button that
+ * closes the column over the other two buttons, and room around each line. */
+async function expectHeadTidy(
+  page: Page,
+  form: "one line" | "wrapped",
+): Promise<void> {
+  const head = page.locator("#start-bar");
+  const outer = await rectangleOf(head);
+  const edge =
+    outer.right -
+    (await head.evaluate((element) =>
+      parseFloat(getComputedStyle(element).paddingRight),
+    ));
+  const [heading, start, settings, close] = [
+    await rectangleOf(head.locator("h2")),
+    await rectangleOf(head.locator("#start-open")),
+    await rectangleOf(head.locator("#settings-open")),
+    await rectangleOf(head.locator("#sessions-close")),
+  ];
+  const parts = { outer, heading, start, settings, close };
+  const message = JSON.stringify(parts);
   expect(settings.height, "the buttons' height").toBe(start.height);
   expect(settings.width, "the settings button's width").toBe(settings.height);
   expect(close.height, "the close button's height").toBe(start.height);
   expect(close.width, "the close button's width").toBe(close.height);
-  expect(measured.beyond, message).toBeLessThanOrEqual(0.5);
-  if (need <= room) {
-    expect(measured.height, message).toBe(48);
-    expect(measured.offCentre, message).toBeLessThanOrEqual(1);
-    return "one line";
+  for (const { right } of [start, settings, close])
+    expect(right, message).toBeLessThanOrEqual(edge + 0.5);
+
+  const offCentre = (one: typeof heading, other: typeof heading) =>
+    Math.abs(one.top + one.bottom - other.top - other.bottom);
+  expect(offCentre(heading, close), message).toBeLessThanOrEqual(1);
+  expect(close.left, message).toBeGreaterThanOrEqual(heading.right);
+  if (form === "one line") {
+    expect(outer.height, message).toBe(48);
+    for (const button of [start, settings])
+      expect(offCentre(heading, button), message).toBeLessThanOrEqual(1);
+    return;
   }
-  for (const side of ["above", "between", "below"] as const)
-    expect(measured[side], `${side}: ${message}`).toBeGreaterThanOrEqual(7.5);
-  return "wrapped";
+  const upper = Math.max(heading.bottom, close.bottom);
+  const room = {
+    above: Math.min(heading.top, close.top) - outer.top,
+    between: Math.min(start.top, settings.top) - upper,
+    below: outer.bottom - Math.max(start.bottom, settings.bottom),
+  };
+  for (const [side, height] of Object.entries(room))
+    expect(height, `${side}: ${message}`).toBeGreaterThanOrEqual(7.5);
 }
 
 test("at the desk the settings open over the page, which takes no key meanwhile", async ({
@@ -179,13 +173,20 @@ test("at the desk the settings open over the page, which takes no key meanwhile"
   for (const font of ["the page's own font", "a wide font"]) {
     if (font === "a wide font") await useWideFont(page);
     await test.step(`the column's head, at its first width, in ${font}`, () =>
-      expectHeadTidy(page));
-    await handle.press("Home");
-    await expect.poll(async () => (await rectangleOf(column)).width).toBe(184);
-    await test.step(`the column's head, at its narrowest, in ${font}`, async () => {
-      expect(await expectHeadTidy(page), "lines of the head").toBe("wrapped");
-    });
+      expectHeadTidy(page, "wrapped"));
+    for (const { key, width, form } of [
+      { key: "Home", width: 184, form: "wrapped" },
+      { key: "End", width: 360, form: "one line" },
+    ] as const) {
+      await handle.press(key);
+      await expect
+        .poll(async () => (await rectangleOf(column)).width)
+        .toBe(width);
+      await test.step(`the column's head, ${width} px wide, in ${font}`, () =>
+        expectHeadTidy(page, form));
+    }
     await handle.press("Enter");
+    await expect.poll(async () => (await rectangleOf(column)).width).toBe(236);
   }
 });
 

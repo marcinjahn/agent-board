@@ -11,6 +11,7 @@ import {
   rowOf,
   scrollRowTo,
 } from "./overview";
+import { isAmber } from "./support/amber";
 import { rectangleOf, scrollOf } from "./support/geometry";
 import { expect, test } from "./support/test";
 import { useWideFont } from "./support/wide-font";
@@ -261,6 +262,7 @@ test("reports to read count with what waits, and a read one is a finished item w
     "aria-label",
     "1 to read",
   );
+  expect(await isAmber(other.locator(".count")), "a count to read").toBe(false);
   await expect(other.locator(".grouped-mark")).toHaveClass(/\bidle\b/);
   await expect(page.locator("#sessions-running").locator(other)).toHaveCount(1);
   await expect(other).not.toHaveAttribute("data-waiting");
@@ -269,7 +271,11 @@ test("reports to read count with what waits, and a read one is a finished item w
     await page.goto(`/#${onlyReports}`);
     await expectBarState(page, 1, "Your turn");
     await expectBarWordsInSight(page);
+    const placeCount = page.locator("#place-items .count");
+    expect(await isAmber(placeCount), "a place's count to read").toBe(false);
     await page.goto(`/#${sid}`);
+    await expectBarState(page, 3, "Claude is working");
+    expect(await isAmber(placeCount), "a place's count that waits").toBe(true);
   } else {
     await page.goto(`/#${onlyReports}`);
     await expect(head.locator(".state-label .line-part")).toHaveText([
@@ -284,6 +290,7 @@ test("reports to read count with what waits, and a read one is a finished item w
     "aria-label",
     "3 in all: 1 needs you, 2 to read",
   );
+  expect(await isAmber(amber), "a count with a decision in it").toBe(true);
   const expectNumbers = async (count: number, unreadCount: number) => {
     const read = unreadCount ? `${unreadCount} to read` : "";
     const needing = `${count - unreadCount} ${count - unreadCount === 1 ? "needs" : "need"} you`;
@@ -466,8 +473,7 @@ test("the state and a count with reports to read among it are shown whole, in a 
     ]);
     await expect(count).toHaveText("13");
     for (const part of [title, line, count]) await expectWithin(part, tab);
-    /* The count leads the line; the state after it may have no room in a list this narrow. */
-    await expectWithin(parts.first(), line);
+    for (const part of await parts.all()) await expectWithin(part, line);
     expect((await rectangleOf(line)).top).toBeGreaterThanOrEqual(
       (await rectangleOf(title)).bottom - 1,
     );

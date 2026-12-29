@@ -3,6 +3,7 @@ import type { Locator, Page } from "@playwright/test";
 import { BoardReplies, changeSession } from "./board-replies";
 import { backToList, openPlace } from "./navigation";
 import { rowOf, sessionName } from "./overview";
+import { isAmber } from "./support/amber";
 import { rectangleOf } from "./support/geometry";
 import { expect, test } from "./support/test";
 
@@ -109,6 +110,12 @@ test("a session that works and waits says both, with its decision on the first s
       ? /^Claude is working for\s\d+\smin$/
       : "Claude is working",
   );
+  /* The mark beside the state is that of the state alone, unlike the one of the row below. */
+  const mark = page.locator(
+    project.name === "desk" ? "#session-mark" : "#bar-mark",
+  );
+  await expect(mark).toHaveClass(/\baccent\b/);
+  expect(await isAmber(mark), "the state's mark is amber").toBe(false);
   /* What Claude does at the moment is not said. */
   await expect(header(page)).not.toContainText("Writing the renewal form");
   await expect(header(page).locator(".caption")).toHaveCount(0);
@@ -162,9 +169,13 @@ test("the header of a session at your turn has none of Claude's last message, an
     }),
   );
   await replies.read();
-  await expect(stateOf(page, project.name)).toHaveText(
-    desk ? /^Finished \d+\smin\sago$/ : "Finished",
-  );
+  const state = stateOf(page, project.name);
+  if (desk)
+    await expect(state.locator(".line-part")).toHaveText([
+      "Finished",
+      /^finished \d+\smin\sago$/,
+    ]);
+  else await expect(state).toHaveText("Finished");
   const result = header(page).locator(".result-line");
   await expect(result.locator(".caption")).toHaveText("Result");
   await expect(result.locator(".result")).toHaveText(NOTE);

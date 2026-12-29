@@ -6,6 +6,7 @@ import type { InitiativeSummary } from "../payloads.ts";
 import type { LinePart } from "./line-parts.ts";
 import { sessionMark } from "./row-marks.ts";
 import type { RowMark } from "./row-marks.ts";
+import { waitsForUser } from "./session-state.ts";
 import type { ShownState, StateName } from "./session-state.ts";
 import { rowStateParts, rowStateText } from "./state-parts.ts";
 
@@ -42,8 +43,6 @@ export const SESSION_GROUPS: readonly { name: SessionGroup; label: string }[] =
     { name: "ended", label: "Ended" },
   ];
 
-const WAITING: readonly StateName[] = ["waiting", "blocked", "error"];
-
 /* The states that the words of a count leave to be said. Of the others, ended is said by the
    group, and your turn and no state add nothing to a count with something that needs the user. */
 const SAID_BESIDE_COUNT: readonly StateName[] = [
@@ -64,7 +63,7 @@ function groupOf(facts: RowFacts): SessionGroup {
   if (facts.state === "ended") return "ended";
   return facts.unreadable ||
     facts.count > facts.toRead ||
-    WAITING.includes(facts.state)
+    waitsForUser(facts.state)
     ? "waiting"
     : "running";
 }

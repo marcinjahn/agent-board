@@ -4,6 +4,7 @@
 import type { DrawingName } from "../drawings.ts";
 import type { MarkKind } from "./initiative-section.ts";
 import type { SessionGroup } from "./session-groups.ts";
+import { waitsForUser } from "./session-state.ts";
 import type { StateName } from "./session-state.ts";
 
 export type RowMark = {
@@ -29,9 +30,15 @@ const KINDS: Partial<Record<string, DrawingName>> = {
   waiting: "clock",
 };
 
+/* The mark of a session's row, which also tells of what waits beside the state. */
 export function sessionMark(group: SessionGroup, state: StateName): RowMark {
-  if (group === "waiting") return WAITS_FOR_USER;
-  if (group === "ended") return { drawing: "small-ring", tone: "faint" };
+  return group === "waiting" ? WAITS_FOR_USER : stateMark(state);
+}
+
+/* The mark of the state alone, for where it stands beside the words of the state. */
+export function stateMark(state: StateName): RowMark {
+  if (waitsForUser(state)) return WAITS_FOR_USER;
+  if (state === "ended") return { drawing: "small-ring", tone: "faint" };
   if (state === "finished") return DONE;
   if (state === "your_turn" || state === "none")
     return { drawing: "small-ring", tone: "idle" };

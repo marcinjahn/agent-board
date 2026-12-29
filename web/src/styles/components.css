@@ -250,17 +250,20 @@
     font-weight: 400;
   }
 
-  /* A title takes two lines at most. */
-  .grouped-title {
+  /* A title takes two lines at most, in a row and in the bar of a phone. */
+  :is(.grouped-title, .bar-name) {
     display: -webkit-box;
     overflow: hidden;
     overflow-wrap: anywhere;
-    font-size: var(--text-row);
-    font-weight: 400;
-    line-height: var(--leading-row);
     -webkit-box-orient: vertical;
     -webkit-line-clamp: 2;
     line-clamp: 2;
+  }
+
+  .grouped-title {
+    font-size: var(--text-row);
+    font-weight: 400;
+    line-height: var(--leading-row);
   }
 
   .grouped-row.strong :is(.grouped-title, .grouped-row-number) {
@@ -429,20 +432,6 @@
 
   .grouped-row.tab .grouped-line-words {
     display: block;
-  }
-
-  /* Two lines at most: a part that would begin a third is out of sight whole. */
-  .grouped-row.tab .line-parts {
-    max-height: calc(2 * var(--leading-line));
-  }
-
-  /* The first part may itself be longer than the two lines, as the text of a trouble can be. */
-  .grouped-row.tab .line-part:first-child {
-    display: -webkit-box;
-    overflow: hidden;
-    -webkit-box-orient: vertical;
-    -webkit-line-clamp: 2;
-    line-clamp: 2;
   }
 
   /* Holds the unseen text of its parts, which would else stand out of what scrolls around it. */
@@ -852,9 +841,9 @@
     color: var(--mark-bad);
   }
 
-  /* A count of what waits for the user, reports to read included, is filled with the colour kept
-     for that, wherever it stands. The edge gives it its shape on a light surface. One figure is as
-     wide as it is high; more figures get the room of a round end. */
+  /* A count of what waits for the user is filled with the colour kept for that, wherever it stands.
+     The edge gives it its shape on a light surface. One figure is as wide as it is high; more
+     figures get the room of a round end. */
   .count {
     flex: none;
     box-sizing: border-box;
@@ -869,6 +858,13 @@
     text-align: center;
     font-variant-numeric: tabular-nums;
     border-radius: var(--radius-round);
+  }
+
+  /* Reports alone are there to be read, and nothing waits for the user. */
+  .count.quiet {
+    background: var(--fill);
+    box-shadow: none;
+    color: var(--ink-2);
   }
 
   /* The session's header, which stands on the page itself. */
@@ -947,6 +943,27 @@
   .state-label {
     font-weight: 600;
     overflow-wrap: anywhere;
+  }
+
+  .head-trouble {
+    display: flex;
+    align-items: flex-start;
+    gap: var(--space-1);
+    min-width: 0;
+    overflow-wrap: anywhere;
+  }
+
+  .head-trouble.warn {
+    color: var(--mark-warn);
+  }
+
+  .head-trouble.bad {
+    color: var(--mark-bad);
+  }
+
+  /* On the middle of the first line. */
+  .head-trouble > .trouble {
+    margin-top: calc((1lh - var(--space-4)) / 2);
   }
 
   /* What the header says under the bar of a phone. */
@@ -3545,18 +3562,17 @@
     padding-block: 4px;
   }
 
-  /* The bar above the page, whose buttons are as high as it is. Everything scrolls away at its lower
-     edge, so it ends in a line and casts no shadow on what is read below it. */
+  /* The bar above the page. Everything scrolls away at its lower edge, so it ends in a line and casts
+     no shadow on what is read below it. */
   .phone-bar {
     display: flex;
-    align-items: stretch;
+    align-items: center;
     background: var(--bg);
     box-shadow: inset 0 -1px 0 var(--line-strong);
   }
 
   .bar-heading {
     flex: 1 1 0;
-    align-self: center;
     min-width: 0;
     padding-inline: var(--space-3);
     font-size: var(--text-title);
@@ -3570,14 +3586,19 @@
     flex-direction: column;
     justify-content: center;
     min-width: 0;
+    min-height: var(--bar);
     padding-inline: var(--space-1);
   }
 
   .bar-name {
-    overflow: hidden;
     font-size: var(--text-bar);
     font-weight: 650;
     line-height: 22px;
+  }
+
+  /* The terminal needs the height more than the name does. */
+  .wrap[data-arrangement="phone"][data-view="control"] .bar-name {
+    display: block;
     text-overflow: ellipsis;
     white-space: nowrap;
   }
@@ -3606,6 +3627,7 @@
 
   .phone-bar > .btn {
     min-width: 44px;
+    height: var(--bar);
     padding-inline: var(--space-2);
     border: 0;
     background: transparent;

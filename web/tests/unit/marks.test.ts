@@ -79,6 +79,21 @@ test("a count of items without a session's state says that they need the user", 
   });
 });
 
+test("a count is quiet only where all it counts is there to be read", () => {
+  const isQuiet = ({ class: classes }: { class: string }) =>
+    classes.split(" ").includes("quiet");
+  for (const [count, toRead, quiet] of [
+    [2, 2, true],
+    [3, 2, false],
+    [1, 0, false],
+  ] as const) {
+    const name = `${toRead} of ${count} to read`;
+    const counted = { count, toRead };
+    assert.strictEqual(isQuiet(countAttributes(counted)), quiet, name);
+    assert.strictEqual(isQuiet(placeCountAttributes(counted)), quiet, name);
+  }
+});
+
 test("only a bad notice has a class of its own", () => {
   assert.strictEqual(noticeClass("bad"), "note bad");
   assert.strictEqual(noticeClass("warn"), "note");

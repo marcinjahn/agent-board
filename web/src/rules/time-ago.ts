@@ -15,7 +15,7 @@ export function ago(iso: string): string {
   const time = Date.parse(iso);
   if (isNaN(time)) return "";
   const minutes = Math.max(0, Math.round((Date.now() - time) / 60000));
-  if (minutes < 1) return "just now";
+  if (minutes < 1) return "just" + NO_BREAK + "now";
   return inOneUnit(minutes, Math.round) + NO_BREAK + "ago";
 }
 

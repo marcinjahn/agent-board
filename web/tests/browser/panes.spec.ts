@@ -166,8 +166,11 @@ async function expectSheetInMiddleBesideTerminal(page: Page) {
 }
 
 /** The heading with the button that closes the pane at the right edge, and below them the other two
- * buttons side by side with room to spare. */
-async function expectHeadInTwoRows(page: Page): Promise<void> {
+ * buttons side by side with `spare` px of room beside them. */
+async function expectHeadInTwoRows(
+  page: Page,
+  { spare }: { spare: number },
+): Promise<void> {
   const bar = page.locator("#start-bar");
   await expect(bar.locator("#start-open")).toBeVisible();
   const heading = await rectangleOf(bar.locator("h2"));
@@ -187,7 +190,7 @@ async function expectHeadInTwoRows(page: Page): Promise<void> {
   expect(Math.abs(middleOf(settings) - middleOf(start))).toBeLessThanOrEqual(1);
   expect(settings.left).toBeGreaterThanOrEqual(start.right);
   expect(edge - settings.right, "the room beside them").toBeGreaterThanOrEqual(
-    16,
+    spare,
   );
 
   const pane = await rectangleOf(page.locator("#sessions"));
@@ -236,6 +239,23 @@ async function expectControlBarInOneRow(
   return state;
 }
 
+for (const { width, spare } of [
+  { width: 184, spare: -0.5 },
+  { width: 236, spare: 16 },
+])
+  testOnKeptSession(
+    `with a mouse the sessions' head has two rows in a list of ${width} px, the close button beside the heading`,
+    async ({ page, keptSession: { sid } }) => {
+      await page.addInitScript(
+        (stored) => localStorage.setItem("agent-board.sessions", stored),
+        String(width),
+      );
+      await page.goto(`/#${sid}`);
+      await expect.poll(() => widthOf(page.locator("#sessions"))).toBe(width);
+      await expectHeadInTwoRows(page, { spare });
+    },
+  );
+
 test.describe("on a tablet", () => {
   test.use({ viewport: TABLET, hasTouch: true });
 
@@ -243,7 +263,7 @@ test.describe("on a tablet", () => {
     "the sessions' head has its close button beside the heading and the others in a row below",
     async ({ page, keptSession: { sid } }) => {
       await page.goto(`/#${sid}`);
-      await expectHeadInTwoRows(page);
+      await expectHeadInTwoRows(page, { spare: 16 });
     },
   );
 
@@ -734,7 +754,7 @@ test.describe("at 900 px", () => {
     async ({ page, keptSession: { sid } }) => {
       await page.goto(`/#${sid}`);
       await page.locator("#sessions-open").click();
-      await expectHeadInTwoRows(page);
+      await expectHeadInTwoRows(page, { spare: 16 });
     },
   );
 

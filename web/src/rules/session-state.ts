@@ -223,4 +223,9 @@ function stateWords(state: Pick<ShownState, "label" | "headerText">): string {
   return state.label || state.headerText;
 }
 
-export { shown, stateWords };
+/* Whether the state itself is that the session goes on only when the user does something. */
+function waitsForUser(state: StateName): boolean {
+  return state === "waiting" || state === "blocked" || state === "error";
+}
+
+export { shown, stateWords, waitsForUser };

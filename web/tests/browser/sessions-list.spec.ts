@@ -12,6 +12,11 @@ const question = { kind: "decision", title: "How long is a loan?" };
 const working = { state: "working", minutes: 1 } as const;
 const stopped = { state: "stopped", minutes: 2 } as const;
 
+const STOPPED_ON_ERROR = [
+  "Stopped on an error",
+  /^stopped (just\snow|\d+\smin\sago)$/,
+];
+
 const rowOfSession = (page: Page, sid: string) =>
   page.locator(`[id="tab-${sid}"]`);
 
@@ -84,7 +89,7 @@ test("each session stands in the group of its state, with its mark and its words
         {
           sid: failed.sid,
           tone: "needs",
-          parts: [/^Stopped on an error (just now|\d+\smin\sago)$/],
+          parts: STOPPED_ON_ERROR,
         },
         {
           sid: damaged.sid,
@@ -106,7 +111,7 @@ test("each session stands in the group of its state, with its mark and its words
         {
           sid: finished.sid,
           tone: "good",
-          parts: [/^Finished \d+\smin\sago$/],
+          parts: ["Finished", /^finished \d+\smin\sago$/],
         },
         {
           sid: yourTurn.sid,
@@ -116,7 +121,7 @@ test("each session stands in the group of its state, with its mark and its words
         {
           sid: idle.sid,
           tone: "idle",
-          parts: ["Idle", /^last active (just now|\d+\smin\sago)$/],
+          parts: ["Idle", /^last active (just\snow|\d+\smin\sago)$/],
         },
       ],
     },
@@ -148,7 +153,7 @@ test("each session stands in the group of its state, with its mark and its words
   await expect(fold).toHaveAttribute("aria-expanded", "true");
   await expect(over.locator(".line-part")).toHaveText([
     "Ended",
-    /^last active (just now|\d+\smin\sago)$/,
+    /^last active (just\snow|\d+\smin\sago)$/,
   ]);
   await expect(over.locator(".grouped-mark")).toHaveClass(/\bfaint\b/);
   await fold.click();
@@ -161,15 +166,11 @@ test("each session stands in the group of its state, with its mark and its words
   ]);
 });
 
-/** Expects the parts of a row's second line on two lines at most, with every separator between two
- * parts that stand side by side, and each time in one piece. Returns the texts of the parts that
- * have no room. */
-async function expectWholeParts(
-  line: Locator,
-  message: string,
-): Promise<string[]> {
-  const { box, lineHeight, gap, cutsSideways, parts } = await line.evaluate(
-    (element) => {
+/** Expects all the parts under a row's title in sight to their last words, with every separator
+ * between two parts that stand side by side, and each time in one piece. */
+async function expectWholeParts(line: Locator, message: string): Promise<void> {
+  const { row, box, lineHeight, gap, cutsSideways, parts } =
+    await line.evaluate((element) => {
       const style = getComputedStyle(element);
       const boxOf = (measured: Element | Range) => {
         const { left, top, right, bottom, width, height } =
@@ -177,6 +178,7 @@ async function expectWholeParts(
         return { left, top, right, bottom, width, height };
       };
       return {
+        row: boxOf(element.closest(".tab")!),
         box: boxOf(element),
         lineHeight: parseFloat(style.lineHeight),
         gap: parseFloat(style.columnGap),
@@ -185,6 +187,9 @@ async function expectWholeParts(
           const words = document.createRange();
           words.selectNodeContents(part);
           const text = part.textContent!;
+          /* Lines that are cut off are among these too. */
+          const lastLine = [...words.getClientRects()].at(-1)!;
+          const lastWords = (lastLine.top + lastLine.bottom) / 2;
           /* The words of a time are joined by no-break spaces. */
           const time = /[^ ]*\u00a0[^ ]*/.exec(text);
           const tops = new Set<number>();
@@ -197,41 +202,35 @@ async function expectWholeParts(
             for (const { top } of words.getClientRects())
               tops.add(Math.round(top));
           }
-          return { text, ...boxOf(part), timeLines: tops.size };
+          return { text, ...boxOf(part), lastWords, timeLines: tops.size };
         }),
       };
-    },
-  );
+    });
   const tolerance = 0.5;
-  const about = `${message}: ${JSON.stringify({ box, parts })}`;
-  expect(box.height, about).toBeLessThanOrEqual(2 * lineHeight + tolerance);
+  const about = `${message}: ${JSON.stringify({ row, box, parts })}`;
   expect(cutsSideways, about).toBe(true);
+  expect(parts.length, about).toBeGreaterThan(0);
+  expect(box.bottom, about).toBeLessThanOrEqual(row.bottom + tolerance);
 
-  const inSight = parts.filter(({ top }) => top < box.bottom - tolerance);
-  expect(inSight.length, about).toBeGreaterThan(0);
-  /* What has no room is left out from the end. */
-  expect(inSight, about).toEqual(parts.slice(0, inSight.length));
-
-  for (const [index, part] of inSight.entries()) {
+  for (const [index, part] of parts.entries()) {
     const which = `"${part.text}", ${about}`;
-    const before = inSight[index - 1];
+    const before = parts[index - 1];
     const beginsLine = !before || part.top > before.top + tolerance;
     /* The separator stands in the gap on the left of its part, so that of a part which begins a
        line is outside the box and cut off. */
     const from = beginsLine ? box.left : before.right + gap;
     expect(Math.abs(part.left - from), which).toBeLessThanOrEqual(tolerance);
     expect(part.right, which).toBeLessThanOrEqual(box.right + tolerance);
+    expect(part.bottom, which).toBeLessThanOrEqual(box.bottom + tolerance);
+    expect(part.lastWords, which).toBeLessThan(part.bottom);
     /* Only a part that fills its line may go on in the next one. */
-    if (part.width < box.width - tolerance) {
+    if (part.width < box.width - tolerance)
       expect(part.height, which).toBeLessThanOrEqual(lineHeight + tolerance);
-      expect(part.bottom, which).toBeLessThanOrEqual(box.bottom + tolerance);
-    }
     if (part.text.includes("\u00a0")) expect(part.timeLines, which).toBe(1);
   }
-  return parts.slice(inSight.length).map(({ text }) => text);
 }
 
-test("a row's parts stay whole, a time never breaks, and its tooltip has all of them", async ({
+test("a row's parts are all in sight, a time never breaks, and its tooltip has all of them", async ({
   page,
   board,
   sessions,
@@ -245,9 +244,10 @@ test("a row's parts stay whole, a time never breaks, and its tooltip has all of 
       { title: "Loan records", status: "in_progress" },
     ],
   };
-  const [counted, failed, busy, countedBusy, toRead, planned, countedPlanned] =
+  const [counted, failed, blocked, busy, countedBusy, toRead, ...planning] =
     await sessions.addAll([
       { items, turn: stopped },
+      { turn: working },
       { turn: working },
       { turn: working },
       { items, turn: working },
@@ -270,6 +270,15 @@ test("a row's parts stay whole, a time never breaks, and its tooltip has all of 
     event: "StopFailure",
     at: new Date().toISOString(),
   });
+  await board.request(`api/sessions/${blocked.sid}/events`, {
+    name: blocked.sid,
+    event: "PermissionRequest",
+    at: new Date().toISOString(),
+    tool: "Bash",
+    description: "Count the returned books",
+    callId: "call-1",
+  });
+  const [planned, countedPlanned] = planning;
   await openList(page, counted.sid, isMobile);
 
   const waits = /^waiting for\s\d+\smin$/;
@@ -277,9 +286,10 @@ test("a row's parts stay whole, a time never breaks, and its tooltip has all of 
   const progress = ["Working", "1 of 2 phases", "1 in work"];
   const rows = [
     { session: counted, said: ["1 needs you", waits] },
+    { session: failed, said: STOPPED_ON_ERROR },
     {
-      session: failed,
-      said: [/^Stopped on an error (just now|\d+\smin\sago)$/],
+      session: blocked,
+      said: ["1 needs you", /^Blocked in the terminal( for\s\d+\smin)?$/],
     },
     { session: busy, said: [works] },
     { session: countedBusy, said: ["1 needs you", works] },
@@ -287,16 +297,11 @@ test("a row's parts stay whole, a time never breaks, and its tooltip has all of 
     { session: planned, said: progress },
     { session: countedPlanned, said: ["1 needs you", ...progress] },
   ];
-  const expectRowsWhole = async (
-    where: string,
-    { allInSight = false } = {},
-  ) => {
+  const expectRowsWhole = async (where: string) => {
     for (const { session, said } of rows) {
       const line = rowOfSession(page, session.sid).locator(".line-parts");
-      const message = `${session.title}, ${where}`;
       await expect(line.locator(".line-part")).toHaveText(said);
-      const leftOut = await expectWholeParts(line, message);
-      if (allInSight) expect(leftOut, message).toEqual([]);
+      await expectWholeParts(line, `${session.title}, ${where}`);
     }
   };
 
@@ -330,14 +335,50 @@ test("a row's parts stay whole, a time never breaks, and its tooltip has all of 
   await page.setViewportSize({ width: 320, height: 667 });
   await expectRowsWhole("a phone of 320 px");
   await page.setViewportSize({ width: 375, height: 667 });
-  await expectRowsWhole("a phone of 375 px", { allInSight: true });
+  await expectRowsWhole("a phone of 375 px");
   await page.setViewportSize({ width: 844, height: 390 });
-  await expectRowsWhole("a phone on its side", { allInSight: true });
+  await expectRowsWhole("a phone on its side");
 
   /* Here the list stands at the side, narrower than on a phone. */
   await page.setViewportSize({ width: 1133, height: 744 });
   await expect(page.locator("#session h1")).toBeVisible();
   await expectRowsWhole("a list at the side");
+});
+
+test("a long title is whole in the header beside the list, and has two lines in its row", async ({
+  page,
+  sessions,
+  isMobile,
+}) => {
+  test.skip(isMobile, "a phone's header does not hold the title");
+  await page.setViewportSize({ width: 1400, height: 900 });
+  const { sid, title } = await sessions.add({
+    title:
+      "Move the local history archive and its card index downstairs, then " +
+      "renumber every shelf of the reading room before the winter opening and " +
+      "tell the volunteers",
+  });
+  await page.goto(`/#${sid}`);
+  const header = page.locator("#session");
+  const heading = header.locator("h1");
+  await expect(heading).toHaveText(title);
+  const cut = await heading.evaluate(
+    (element) =>
+      element.scrollWidth > element.clientWidth ||
+      element.scrollHeight > element.clientHeight + 1,
+  );
+  expect(cut, "the title in the header is cut").toBe(false);
+  expect((await rectangleOf(heading)).bottom).toBeLessThanOrEqual(
+    (await rectangleOf(header)).bottom,
+  );
+
+  const listed = rowOfSession(page, sid).locator(".grouped-title");
+  await expect(listed).toHaveText(title);
+  const lines = await listed.evaluate(
+    (element) =>
+      element.clientHeight / parseFloat(getComputedStyle(element).lineHeight),
+  );
+  expect(Math.round(lines), "lines of the title in its row").toBe(2);
 });
 
 test("a row that moves to another group keeps the focus, and a group without rows is absent", async ({

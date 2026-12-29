@@ -269,6 +269,79 @@ test("the bars, the sessions list and the menu fit a phone's windows", async ({
   ).toBe(true);
 });
 
+const linesOfName = (page: Page) =>
+  page
+    .locator("#bar-name")
+    .evaluate(
+      (element) =>
+        element.clientHeight / parseFloat(getComputedStyle(element).lineHeight),
+    );
+
+test("a long title has two lines in the bar over the items and the initiative, and one over the terminal", async ({
+  page,
+  sessions,
+  terminal,
+}) => {
+  const initiative = {
+    name: "catalogue-migration",
+    phases: [{ title: "Export the records", status: "in_progress" }],
+  };
+  const [short, long] = await sessions.addAll([
+    { title: SHORT_TITLE, initiative },
+    { title: LONG_TITLE.slice(0, 150).trim(), initiative },
+  ]);
+  const name = page.locator("#bar-name");
+  const bar = page.locator("#phone-bar");
+  const buttons = [backButton(page), menuButton(page)];
+  const sizesOfButtons = async () => {
+    const sizes = [];
+    for (const button of buttons) {
+      const { width, height } = await rectangleOf(button);
+      sizes.push({ width, height });
+    }
+    return sizes;
+  };
+  const expectPaneAtBarsEnd = async () =>
+    expect((await rectangleOf(page.locator("#page-pane"))).top).toBeCloseTo(
+      (await rectangleOf(bar)).bottom,
+      0,
+    );
+
+  for (const size of [
+    { width: 320, height: 568 },
+    { width: 375, height: 667 },
+  ])
+    await test.step(`${size.width}x${size.height}`, async () => {
+      await page.setViewportSize(size);
+      await page.goto(`/#${short.sid}`);
+      await expect(name).toHaveText(short.title);
+      expect(await linesOfName(page), "lines of a short title").toBe(1);
+      expect((await rectangleOf(bar)).height, "the least height").toBe(48);
+      await expectPaneAtBarsEnd();
+      const sizes = await sizesOfButtons();
+
+      await page.goto(`/#${long.sid}`);
+      await expect(name).toHaveText(long.title);
+      for (const place of ["items", "initiative"] as const) {
+        await openPlace(page, place);
+        expect(await linesOfName(page), `lines over ${place}`).toBe(2);
+        expect((await rectangleOf(bar)).height).toBeGreaterThan(48);
+        await expectWhole(bar, [...buttons, name]);
+        await expectWordsWhole(page);
+        await expectPaneAtBarsEnd();
+        expect(await sizesOfButtons()).toEqual(sizes);
+      }
+
+      await openPlace(page, "control");
+      await terminal.connected();
+      await expect(name).toHaveCSS("text-overflow", "ellipsis");
+      expect(await linesOfName(page), "lines over the terminal").toBe(1);
+      expect(await overflows(name), "the name is cut").toBe(true);
+      expect((await rectangleOf(bar)).height).toBe(48);
+      await openPlace(page, "items");
+    });
+});
+
 /** Where the words of a button are, one rectangle for each line of them. */
 const linesOf = (button: Locator) =>
   button.evaluate((element) => {

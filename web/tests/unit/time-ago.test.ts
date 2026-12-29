@@ -58,7 +58,7 @@ test("what a call took is said from a second on, in two units at most", () => {
 test("a time in the future was just now", () => {
   assert.strictEqual(
     ago(new Date(Date.now() + HOUR * 1000).toISOString()),
-    "just now",
+    "just\u00a0now",
   );
 });
 
@@ -70,14 +70,14 @@ test("each wording of a time up to 999 days has one of four forms, none of which
   for (const age of ages)
     assert.match(
       ago(after(-age)),
-      /^(just now|\d{1,2}\u00a0(min|h)\u00a0ago|\d{1,3}\u00a0d\u00a0ago)$/,
+      /^(just\u00a0now|\d{1,2}\u00a0(min|h)\u00a0ago|\d{1,3}\u00a0d\u00a0ago)$/,
     );
 });
 
 test("a time is said in the unit it fills, rounded to the nearest", () => {
   vi.useFakeTimers({ now: Date.parse(START) });
   const expected: [seconds: number, text: string][] = [
-    [29 * SECOND, "just now"],
+    [29 * SECOND, "just\u00a0now"],
     [6 * MINUTE, "6\u00a0min\u00a0ago"],
     [59 * MINUTE, "59\u00a0min\u00a0ago"],
     [100 * MINUTE, "2\u00a0h\u00a0ago"],

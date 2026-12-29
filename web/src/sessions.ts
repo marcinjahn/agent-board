@@ -95,8 +95,9 @@ export function tabbedSessions(): ListedSession[] {
 export type RowOfSession = SessionRow &
   SessionState.WaitingCount & { session: ListedSession };
 
-/* How `session`, of which `shown` is shown, stands in the sessions list. Its mark is the one the
-   session has wherever it is marked. */
+/* How `session`, of which `shown` is shown, stands in the sessions list. Its mark is for its row and
+   for the rail: it also tells of open items, so it may differ from the mark of the state, which
+   stands beside the state's words. */
 export function rowOfSession(
   session: ListedSession,
   shown: SessionState.ShownState,

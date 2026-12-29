@@ -83,7 +83,7 @@ const STATES: Record<
     row: {
       group: "waiting",
       mark: SQUARE,
-      parts: [{ text: "Stopped on an error", at: SINCE }],
+      parts: [{ text: "Stopped on an error" }, { text: "stopped", at: SINCE }],
       words: ["Stopped on an error"],
     },
   },
@@ -128,7 +128,7 @@ const STATES: Record<
     row: {
       group: "running",
       mark: CHECK,
-      parts: [{ text: "Finished", at: SINCE }],
+      parts: [{ text: "Finished" }, { text: "finished", at: SINCE }],
       words: ["Finished"],
     },
   },
@@ -239,7 +239,7 @@ test.each<[string, Fields, number, SessionRow["mark"], string[], string[]]>([
     1,
     CHECK,
     ["1 to read", "Finished"],
-    ["1 to read", "Finished"],
+    ["1 to read", "Finished", "finished"],
   ],
   [
     "an idle one",

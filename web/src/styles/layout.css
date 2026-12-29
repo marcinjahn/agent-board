@@ -90,24 +90,43 @@
 
   /* The head of the list at its side, the list, which takes what is left and scrolls, and the
      warnings. */
-  /* In a column too narrow for one line the buttons go under the heading, and the padding keeps the
-     two lines off the head's edges. */
+  /* The button that closes the pane fills the heading's line, and the other two stand below it. The
+     padding keeps the two lines off the head's edges. */
   .wrap[data-arrangement="desk"] .start-bar {
+    container-type: inline-size;
     display: flex;
     flex-wrap: wrap;
     box-sizing: border-box;
     align-items: center;
-    justify-content: space-between;
     gap: var(--space-2) var(--space-1);
     min-height: var(--bar);
     padding: var(--space-2) var(--space-2) var(--space-2) var(--space-4);
   }
 
   .start-bar-buttons {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: var(--space-1);
+    display: contents;
+  }
+
+  .sessions-title {
+    flex: 1 0 calc(100% - var(--control-small) - var(--space-1));
+  }
+
+  .start-bar-buttons > :is(#start-open, #settings-open) {
+    order: 1;
+  }
+
+  /* One line, where the column has room for the heading and all three buttons also in a wide font.
+     The larger buttons of a touch screen never have it. */
+  @media not (pointer: coarse) {
+    @container (min-width: 300px) {
+      .sessions-title {
+        flex-basis: auto;
+      }
+
+      .start-bar-buttons > :is(#start-open, #settings-open) {
+        order: 0;
+      }
+    }
   }
 
   .wrap[data-arrangement="desk"] .sessions > .tabs {
@@ -303,25 +322,6 @@
       flex: none;
     }
 
-    /* The buttons are too wide for one line of the narrowest column by touch, so the one that closes
-       the pane stands beside the heading. That line is always full: a wider column brings no other
-       button up to it. */
-    .wrap[data-arrangement="desk"] .start-bar {
-      justify-content: flex-start;
-    }
-
-    .wrap[data-arrangement="desk"] .start-bar-buttons {
-      display: contents;
-    }
-
-    .wrap[data-arrangement="desk"] .sessions-title {
-      flex: 1 0 calc(100% - var(--control-small) - var(--space-1));
-    }
-
-    .wrap[data-arrangement="desk"] .start-bar-buttons > :is(#start-open, #settings-open) {
-      order: 1;
-    }
-
     .wrap.low-panes .start-bar {
       display: none;
     }
@@ -474,7 +474,7 @@
     z-index: 8;
     flex: none;
     box-sizing: border-box;
-    height: calc(var(--bar) + env(safe-area-inset-top, 0px));
+    min-height: calc(var(--bar) + env(safe-area-inset-top, 0px));
     padding: env(safe-area-inset-top, 0px) env(safe-area-inset-right, 0px) 0
       env(safe-area-inset-left, 0px);
   }
