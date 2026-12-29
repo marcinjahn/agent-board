@@ -64,6 +64,9 @@ This repository holds the server and the tools that build and install it.
       show of it.
     - `session-groups.ts`: how a session stands in the sessions list (its group, its mark and what
       its second line says).
+    - `state-parts.ts`: which time belongs to a session's state, and how its row, header and bar say
+      it.
+    - `line-parts.ts`: how the parts of a line are worded.
     - `sessions-rail.ts`: what the rail of the closed sessions list shows.
     - `board-warnings.ts`: the one line the warnings are folded into beside that rail.
     - `appearance.ts`: the chosen theme and corners, and which colour scheme the page shows.
@@ -80,7 +83,7 @@ This repository holds the server and the tools that build and install it.
       goes and in what form, which wait at the message box, what becomes of Ctrl+V, how a new image
       label is read from the terminal's screen, and the order in which images and a Send go into the
       prompt).
-    - `initiative-section.ts`: the initiative section (its line, the grouping, order, counting and
+    - `initiative-section.ts`: the initiative section (its head, the grouping, order, counting and
       marks of phases and tasks, and the rows).
     - `step-sentences.ts`: which sentence of a phase or task asks the user, and the parts of one.
     - `initiative-step.ts`: what is said of one phase or task that is open by itself.
@@ -145,6 +148,8 @@ This repository holds the server and the tools that build and install it.
   `scripts/lib/` starts that board, for this script, the next one and the browser tests.
 - `scripts/press-speed.mjs`: measures how soon the page shows a press, on such a board with a large
   session, and fails when a kind of press is over its limit. Run it on an otherwise idle computer.
+  With `--scroll` it also counts the frames of a scroll under the bar of places, blurred and solid,
+  and those over 33 ms.
 - `scripts/render-rasters`: generates the favicon's rasters.
 - `tests/support.py`: the Python fixture that `deploy-watch`'s tests load to run a real board; it
   starts the board with `bin/agent-board serve`. Every board test is in Rust, except the page's,
@@ -1100,11 +1105,10 @@ under another id), it runs the command again.
 
 #### What the section shows
 
-It is the session's place Initiative, beside Items. Its head has the initiative's name, a meter and
-how many phases are done, then the first phase in progress with its task count and what it is doing,
-and when its files last changed, for example `40 of 52 phases done` and `Phase 45, 5 of 12 tasks`
-with `waits for CI: running`. Further phases in progress are counted, and a problem with the files
-is named.
+It is the session's place Initiative, beside Items. Its head has the initiative's name, a meter with
+how many phases are done, such as `40 of 52 completed`, and the number of phases "Waiting for you",
+"In work" and "To come". Under them stands at most one warning: what kept the files from being read
+whole, with the times of day, or else which phase, or how many phases, have a warning.
 
 Below the head, the phases stand in groups:
 
@@ -1113,9 +1117,11 @@ Below the head, the phases stand in groups:
 - "To come": the others;
 - "Completed" with their number, closed until you open it.
 
-A row has the number and title of a phase or a task and what it is doing, then for a phase its task
-count, for a task its type unless it is `implementation`, its model and its review result. A button
-shows the tasks of a phase under it; those of the first phase in progress are shown at first, and the
+A row has the number and title of a phase or a task and a line under them. A phase's line says what
+is told [below](#what-a-phase-and-a-task-are-doing), a task's what it is doing, its type unless it is
+`implementation`, its model and its review result. The title and the line are read whole. Only what a
+phase in progress asks of you is limited, to three lines; its sheet has it whole. A button shows the
+tasks of a phase under it; those of the first phase in progress are shown at first, and the
 browser remembers what you showed and hid, for the 50 initiatives used last. A press on the row, or
 Enter, opens the phase or the task by itself in a sheet, as an [item](#items-on-the-page) opens. It
 has the whole sentence, the description as text, a task's directly under the sentence and a phase's at
@@ -1147,9 +1153,10 @@ leaves equal stay in the order of the file. The completed ones are ordered by wh
 that is not recorded, the time the phase's `TASKS.json` last changed stands in for it, for the order
 only.
 
-The row of a phase says first how many of its tasks are done, then, while it is worked on, for how
-long (`9 of 16 tasks · working for 2 h`), and of a completed one how long ago it finished. The row of
-a task says how long ago it started or finished. A sheet also says how long it ran (`ran 1 h 20 min`): the time from start to
+The line of a phase says first how many of its tasks are done, then, while it is worked on, for how
+long (`9 of 16 tasks · working for 2 h`), and in short what it is doing. A completed phase with
+nothing else to say says how long ago it finished. The row of a task says at its right how long ago
+it started or finished. A sheet also says how long it ran (`ran 1 h 20 min`): the time from start to
 finish on the clock, waits included, rounded down to the minute. Only recorded times are shown, and a
 completed phase whose row warns shows no finish.
 
@@ -1166,8 +1173,9 @@ readings are kept in memory only, so after a restart the files are read anew.
 Each phase and task has one sentence with a mark, such as `waiting for Phase 39 to be merged`,
 `waits for you: the decision on the review`, `CI failed`, `working: ` and a task's title, or `marked
 done, but Task 13 is not`. The row of a phase says it in short, such as `after 39 is merged`, and
-leaves out what the row shows already; its sheet has the sentence whole. The server derives the sentence from the files, from GitHub and from the
-session. The one exception is the `now` line that a phase's `TASKS.json` can hold, the plan's own
+leaves out what the row shows already; its sheet has the sentence whole, and for a phase that waits
+for you the whole of what is asked. The server derives the sentence from the files, from GitHub and
+from the session. The one exception is the `now` line that a phase's `TASKS.json` can hold, the plan's own
 sentence on what the phase waits for, which is said only while nothing in the phase's tasks
 contradicts it. [docs/initiative-plan.md](docs/initiative-plan.md) has the tables, in the order in
 which they apply, and what writes each field of the files.
@@ -1505,7 +1513,7 @@ A launched session has the hook set (see [What a launched session
 reports](#what-a-launched-session-reports)). With it, the board does this by itself:
 
 - the session's tab and its title;
-- its state and the "now" line;
+- its state, and the line it gave when it said that it finished;
 - the dialogs and permission prompts open in its terminal, and the end of a turn with the end of the
   last message;
 - typing your [answers](#answers-from-the-page) into the session;
@@ -1516,7 +1524,7 @@ you can take (merging a pull request is one), and to say that it is finished, wi
 finished ['<one line>']`. `finished` means that the session's own part is done; items for you can
 still be open. The board stores it, with the line (cut at 500 characters), until the session's next
 turn begins. A message sent while the session is still working begins no turn, so it stays then. The
-page shows the session as "Finished", with the line.
+page shows the session as "Finished", with the line [under "Result"](#the-closing-note).
 
 #### The start note
 
@@ -1599,37 +1607,40 @@ while the server is not running is not reported later.
 #### The states
 
 The page shows the state on the session's tab, its row in [the sessions list](#the-sessions-list),
-and in the session's header as a state mark and text, with how long ago it began. In a window
-narrower than 900 px the bar at the top of the page has the mark and text instead (see
+and in the session's header as a state mark and text, with a time where there is one. In a window
+narrower than 900 px the bar at the top of the page has the mark and text instead, with a time only
+in "Working, no word" (see
 [On a desk and on a phone](#on-a-desk-and-on-a-phone)). A session with something that needs you or
 is to read, or with a board that cannot be read, has the amber square as its mark, whatever its
 state. The first line that applies wins:
 
-| State                       | Meaning                                                                                                                                                   | State mark       | Header, where it differs                     |
-| --------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------- | -------------------------------------------- |
-| Ended                       | The session has ended.                                                                                                                                    | Faint ring       | Session ended                                |
-| Ending                      | The session is being ended.                                                                                                                               | Accent dot       |                                              |
-| Starting                    | Started [from the page](#starting-a-session-from-the-page) and not registered yet.                                                                        | Accent dot       |                                              |
-| Blocked in the terminal     | A dialog is open in the terminal: a question, a plan to approve or a permission prompt, of the session or of one of its subagents.                        | Amber square     |                                              |
-| Working, no word for 30 min | A turn runs as in the next line, and nothing has been heard of the session for more than 30 minutes: no change of its board, its state or its "now" line. | Accent dot       |                                              |
-| Claude is working           | A turn is running, or it ended while a background task still runs.                                                                                        | Accent dot       |                                              |
-| Waiting for you             | It is your turn, and open decisions or actions on the board wait for you, not yet handed back.                                                            | Amber square     |                                              |
-| Finished                    | It is your turn, and the session reported its work finished (`agent-board finished`) and has begun no new turn since.                                     | Green check mark |                                              |
-| Stopped on an error         | It is your turn, and the turn ended on an error.                                                                                                          | Amber square     | Your turn: the last turn stopped on an error |
-| Your turn                   | The turn finished or was interrupted, or the session has just started, was cleared or was resumed.                                                        | Grey ring        |                                              |
-| (no label)                  | None of the above: the session has reported nothing yet. Also a starting session whose terminal may not be connected again, whatever else is known of it. | Grey ring        | Idle                                         |
+| State                   | Meaning                                                                                                                                                   | State mark       | Header, where it differs                     |
+| ----------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------- | -------------------------------------------- |
+| Ended                   | The session has ended.                                                                                                                                    | Faint ring       | Session ended                                |
+| Ending                  | The session is being ended.                                                                                                                               | Accent dot       |                                              |
+| Starting                | Started [from the page](#starting-a-session-from-the-page) and not registered yet.                                                                        | Accent dot       |                                              |
+| Blocked in the terminal | A dialog is open in the terminal: a question, a plan to approve or a permission prompt, of the session or of one of its subagents.                        | Amber square     |                                              |
+| Working, no word        | A turn runs as in the next line, and nothing has been heard of the session for more than 30 minutes: no change of its board or its state, and no call.    | Accent dot       |                                              |
+| Claude is working       | A turn is running, or it ended while a background task still runs.                                                                                        | Accent dot       |                                              |
+| Waiting for you         | It is your turn, and open decisions or actions on the board wait for you, not yet handed back.                                                            | Amber square     |                                              |
+| Finished                | It is your turn, and the session reported its work finished (`agent-board finished`) and has begun no new turn since.                                     | Green check mark |                                              |
+| Stopped on an error     | It is your turn, and the turn ended on an error.                                                                                                          | Amber square     | Your turn: the last turn stopped on an error |
+| Your turn               | The turn finished or was interrupted, or the session has just started, was cleared or was resumed.                                                        | Grey ring        |                                              |
+| (no label)              | None of the above: the session has reported nothing yet. Also a starting session whose terminal may not be connected again, whatever else is known of it. | Grey ring        | Idle                                         |
 
-The header says "may be out of date" in "Working, no word for 30 min" only, and no "how long ago" in
-"Ended", "Ending", "Starting" and "Idle". The header of a starting session is its name alone, and a
-board that cannot be read has a header of its own. A state that time alone changes shows within 30
-seconds, also while no board changes.
+The header says after the state for how long it has lasted, such as `Claude is working · for 3 min`
+or `Your turn · for 5 min`; in "Working, no word" that is how long nothing was heard. "Finished" and
+"Stopped on an error" say how long ago that was. "Session ended" and "Idle" say when the session was
+last heard of, as `last active 5 min ago`, and "Ending" and "Starting" have no time. The header of a
+starting session is its name alone, and a board that cannot be read has a header of its own. A state
+that time alone changes shows within 30 seconds, also while no board changes.
 
 A row has the [count of the session](#the-count-of-a-session) at its end when there is any: a
 working session with open items stays "Claude is working", and a finished one with unread reports
 stays "Finished". The header has no count.
 
-A session has at most one trouble, the first of these that applies. Its row says it in the second
-line, in place of the counts and the state, and its header shows a triangle:
+A session has at most one trouble, the first of these that applies. The second line of its row says
+that and nothing else, and its header shows a triangle:
 
 1. the board could not be read: "This board could not be read";
 2. an answer or a deploy request could not be delivered: "Could not deliver.";
@@ -1688,13 +1699,14 @@ with `…` in front when something was cut. It goes when the next turn starts. A
 error, one that you interrupted and one that ended while a background task still runs have none. A
 restart of the board server forgets it.
 
-#### The "now" line
+#### The closing note
 
-While Claude is working, the "now" line is the latest thing the session said it is doing: the
-description of a `Bash` or `Agent` call, a subagent's included, or the subject of a task it created.
-In every other state the line is the outcome the session gave with `agent-board finished`, until a
-new turn begins; without one there is no line. What comes from the calls is kept in the server's
-memory only, so a restart of the server forgets it until the next call. The state itself is in the
+The line a session gives with `agent-board finished` stands in its header under "Result", until a new
+turn begins. It is not shown while Claude works.
+
+The server also sends what a working session said it is doing: the description of a `Bash` or `Agent`
+call, a subagent's included, or the subject of a task it created. The page does not show it, but
+counts it as word of the session. It is kept in the server's memory only. The state itself is in the
 board file and survives a restart.
 
 #### A `--settings` of your own
@@ -2044,7 +2056,8 @@ below it scrolls; the page as a whole does not move.
   the number of what waits for you, Initiative and Control. It floats in the middle, clear of the
   window's edges, and what you scroll shows through it, blurred; the end of a list scrolls clear of
   it. A press on the bar beside its buttons, or just under it, does nothing. Where the system asks
-  for less transparency, more contrast or its own colours, the bar is solid.
+  for less transparency, more contrast or its own colours, the bar is solid. Should a device stutter
+  under the blur, `--places-blur: none` in `web/src/styles/tokens.css` takes it away.
 - **Back**, by the arrow, goes from any place to the list. So does the browser's or the system's
   back, which also closes the settings, the menu or the form of a new session first. After a reload
   with one of them open, the first press of back changes nothing you see, and going forward or
@@ -2052,7 +2065,7 @@ below it scrolls; the page as a whole does not move.
   the system's back from the session it opens leaves the page instead. The arrow goes to the list.
 - **The menu** holds "Archive session" and, while the session is live, the state of the connection
   and "End session" (see [Ending a session from the page](#ending-a-session-from-the-page)). It is
-  off for a session whose board cannot be read.
+  off for a session whose board cannot be read. A starting session has no "Archive session".
 - **The settings** open from the Settings button. In a window of 700 px or less they fill the screen
   and have a "Sessions" back button; in a wider one "Close" closes them. Escape closes them too.
 
@@ -2093,15 +2106,21 @@ out.
 | Running         | Every other session that has not ended, starting ones among them.                                                                                                                | Green check mark when finished, grey ring in "Your turn" and without a state, else an accent dot. |
 | Ended           | The session has ended.                                                                                                                                                           | Faint ring                                                                                        |
 
-A row has its mark, the title in at most two lines, a second line and, when
+A row has its mark, the title in at most two lines, a second line of at most two lines and, when
 there is any, the [count](#the-count-of-a-session). The second line says the trouble if there is one,
-else what the count holds, and without a count the state, "Idle" when there is none. Where it is
-known, the time follows, such as "Your turn · 5 min ago". After a count and its time the state ends
-the line where the session is blocked, stopped on an error, working, quiet, starting, ending or
-finished, such as "1 needs you · 5 min ago · Claude is working", and with only reports to read also
-in "Your turn" and "Idle". What the line has no room for is
-left out whole from its end, so the state after a count goes first, then the time; only what the line
-says first is ever shortened. The row's tooltip has the title and the second line whole.
+and nothing else. Otherwise it says, in this order:
+
+- **What waits,** what the count holds, such as "2 need you, 1 to read".
+- **The state** with [its time](#the-states), such as "Your turn for 5 min". A row says "Working",
+  "No word" and "waiting" for "Claude is working", "Working, no word" and "Waiting for you". Beside an
+  initiative, "Working" has no time. After a count the state is said only where the session is
+  waiting, blocked, stopped on an error, working, quiet, starting, ending or finished, and with only
+  reports to read also in "Your turn" and "Idle".
+- **How far its initiative is,** such as "3 of 8 phases · 2 in work", with "1 waits for you" where the
+  session has no count. It is left out while the files have a problem.
+
+What does not fit is left out whole from the end; only what the line says first is ever shortened.
+The row's tooltip has the title and the second line whole.
 
 "Ended" is folded until you press its label; an ended session on screen keeps its row. The keys for
 the previous and the next session follow the order of the list.
@@ -2243,7 +2262,8 @@ of the panes and reaches 12 px into the pane at its left and 23 px into the one 
   in the terminal, nor while a sheet or the session menu is open.
 - **Archive session** and **End session** are in the session's menu, the `⋯` button of its header.
   "Archive session" is there for an ended session too, and asks before it does anything.
-- **The header** stays full, with the state and what the session is doing now, in the Overview.
+- **The header** stays full in the Overview: the title, the state with its time and, under "Result",
+  [the closing note](#the-closing-note).
 
 ### Images
 

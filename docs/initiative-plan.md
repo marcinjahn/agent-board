@@ -202,6 +202,12 @@ user, as the board's own such lines are.
   - The last "and" and the number after it are joined by a no-break space, as a number and its unit
     are.
 - Any other `status` has its text as its short form.
+- **What the page adds to the short form** on a phase's row: before it the task count, such as "9 of
+  16 tasks", and then "working for 2 h" where the phase is in progress with the mark `running`,
+  counted from `startedAt`, and while it is being split from `splitStartedAt`. A completed phase with
+  an empty `short` says "finished 2 d ago", or "done" without a recorded end. The `short` of a phase
+  in progress with the mark `waiting` has three lines at most on the row; the phase's sheet has it
+  whole.
 - Lines 3, 4 and 14: what has not been read or cannot be read is not known, and so is a `prUrl`
   that is not a GitHub pull request address.
 - Lines 7 and 8 end with ", not split into tasks yet" when the phase has no task list. A list that is
@@ -289,11 +295,12 @@ user, as the board's own such lines are.
   out where that is "in progress". Several give "working: 3 tasks".
 - Line 18: of the `completed` tasks it names the one with the latest `completedAt`, and where none
   has one, the last in the order of the task list.
-- Lines 13, 14b, 15, 17 and 18: a task's title is cut at 40 characters, `…` included, in the sentence
-  of the phase; the task's own `title` stays whole. A cut never parts a grapheme and leaves no space
-  before the `…`.
+- Lines 13, 14b, 15, 17 and 18: a task's title is cut at 40 characters, `…` included, in the `text`
+  of the phase; the task's own `title` stays whole, and no short form holds a cut one. A cut never
+  parts a grapheme and leaves no space before the `…`.
 - Line 16 is an item of kind `action` or `decision` that is open and not handed back yet, and whose
-  `phase` is the phase's id. Its title, or without one its id, is cut at 300 characters.
+  `phase` is the phase's id. Its title, or without one its id, is cut at 300 characters in `text`;
+  the short form has it whole.
 
 ## The groups of the phases
 

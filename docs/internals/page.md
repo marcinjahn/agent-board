@@ -61,8 +61,8 @@
   do before anything looks up or wires an element, and has what other modules ask of it. Its parts
   are the top bar of a phone
   (`phone-bar.tsx`), its bar of places (`places-bar.tsx`), the foot of its sessions list, the session
-  menu (`session-menu.tsx` with `end-control.tsx`: a panel in the session's header, a sheet on a
-  phone), the sheet of keyboard shortcuts, the sessions column (the start button, `start-button.tsx`; the settings button,
+  menu (`session-menu.tsx` with `archive-control.tsx` and `end-control.tsx`: a panel in the
+  session's header, a sheet on a phone), the sheet of keyboard shortcuts, the sessions column (the start button, `start-button.tsx`; the settings button,
   `settings-button.tsx`; the list, `sessions-list.tsx`; the warnings, `board-warnings.tsx`; side by
   side also the button that closes the column, and in its place when closed the sessions rail,
   `sessions-rail.tsx`, with the warnings folded at the head of `#main-scroll`), the
@@ -193,7 +193,9 @@
   tokens, `--r` (a surface), `--r-s` (a control or a box inside one), `--r-x` (a small label or a
   bar) and `--r-pill` (the message field, its send button and a switch), which
   `data-corners="square"` makes zero; `--radius-round` is for what is round either way, such as a
-  count and the box of a phase's number. Sizes for a finger go by
+  count and the box of a phase's number. The bar of places has two of its own, `--places-radius`
+  (the bar) and `--places-mark-radius` (the mark of the selected place), which square corners make
+  6 and 2 px, not zero. Sizes for a finger go by
   `pointer: coarse` alone, at any window size; only the terminal's text size goes by the window.
   `--needs`, the amber, fills only what waits for the user. `web/tests/unit/page-contrast.test.js`
   holds the pairs of text and ground in use at a contrast of at least 4.5:1, and the marks that carry
@@ -241,7 +243,7 @@
   (`terminalFrame()`, the cursor's row), how high the message box's field is on a phone or tablet,
   where it grows only while the terminal keeps its fewest rows (`messageBoxHeight()`), whether the start form's boxes can still scroll under
   one (`scrollsWithin()`), how far a key or a turn of the wheel scrolls the pane (`keyScroll()`,
-  `wheelScroll()`) and which keys press a focused button instead (`pressesButton()`), whether the on-screen keyboard is open (`keyboardOpen()` for one measure,
+  whose page goes by the height that is seen, and `wheelScroll()`) and which keys press a focused button instead (`pressesButton()`), whether the on-screen keyboard is open (`keyboardOpen()` for one measure,
   `nextKeyboard()` over time, which remembers heights by window width and records them only once
   width and height have been still for `KEYBOARD_SETTLE_MS`, kept shorter than the `settleMs` of
   `terminal-size.ts` so that the session is resized once), the
@@ -256,11 +258,11 @@
   sessions list or rail, `#main-scroll` and `#control` each by themselves, in `phone` the pane
   `#page-pane`. The document does not scroll.
   `scrollerOf()` of `place.ts` is the only code that names what scrolls a view: take
-  `overviewScroller()` and `areaSeen()` (that element's box), never the
-  window's scroll. `#page-pane` stands around the sessions column, the handle and the workspace and
+  `overviewScroller()` and `areaSeen()` (that element's box, on a phone less the room of the bar
+  of places over its lower end, `placesBarRoom()`), never the window's scroll. `#page-pane` stands around the sessions column, the handle and the workspace and
   has a box only in `phone` (`display: contents` otherwise). There `.wrap` is the page frame, fixed
-  in the window with the top bar at its head, the pane below and at the lower edge the bar of places
-  or the foot of the sessions list; the start form that opens over the page is placed inside the
+  in the window with the top bar at its head and the pane below; at the lower edge the bar of places
+  floats over the pane, or the foot of the sessions list stands; the start form that opens over the page is placed inside the
   frame, below the top bar; the settings, shortcuts, session menu and opened row are sheets. The
   frame stands at `--frame-top` and is `--frame-height` high; without them the style sheet gives it
   the whole window, top 0 and `100dvh`. It is in use from the focus of a field that opens the
@@ -379,21 +381,26 @@
     `board_server::cleanup` removes there, the directories of session hosts that are gone.
     `readable_from` in `images.rs` decides both what the route takes and `images` in the board payload.
 - `session-groups.ts` holds the rule of how a session stands in the sessions list (`sessionRow()`):
-  its group (Waiting for you, Running or Ended), its mark and its second line: the words, the time
-  that follows them and, on a row with a count, the state that may end the line. Reports alone do not put a session into "Waiting for you". `sessionRows()` of
+  its group (Waiting for you, Running or Ended), its mark and its second line, as parts (what waits,
+  the state with its time, how far the initiative is; a trouble is the only part) and as words with
+  no time in them. `state-parts.ts` says which time belongs to a state and makes the parts of it for
+  the row, the header and the phone's bar; a part holds its time as data, and `line-parts.ts` words
+  it where it is drawn. Reports alone do not put a session into "Waiting for you". `sessionRows()` of
   `sessions.ts` puts the rows group by group, the order the list draws and the keys for the previous
   and next session follow, and `otherSessionsWaiting()` counts its rows of the group "Waiting for
   you", without the selected session, for the phone's back arrow.
 - `session-state.ts` holds the one rule for the state of a session and for
   what the header and the phone's bar show of it, which `session-groups.ts` draws on for its row:
-  the first state that applies, its texts, the count, the one trouble sign, since when and the
-  "now" line (`derivedNow` while Claude works, else the `finishedNote` of finished work). "Finished"
+  the first state that applies, its texts, the count, the one trouble sign, since when, when the
+  session was last heard from and the result (the `finishedNote` of finished work, none while Claude
+  works). "Finished"
   is told only by `finishedAt`. It exports `shown()` and `stateWords()` and reads no DOM or clock;
   `sessions.ts`, which holds what the stores say of the sessions, gathers its facts in one place
   (`sessionShown()`), and the page only draws. Time alone can make a session quiet, so the page's
   30-second timer redraws when a tab's state changed (`sessionStatesChanged()` of `page.tsx`).
-  `derivedNow` can hold a tool call's words, so it is inserted as text. The page shows no `excerpt`,
-  though the server sends it.
+  The result is the session's own words, so it is inserted as text. Of `derivedNow` the page reads
+  only the time, for when the session was last heard from. The page shows neither its text nor an
+  `excerpt`, though the server sends both.
 - The drawings are in `drawings.ts`, and the classes and words of a count and a notice in
   `marks.ts`. `components/marks.tsx` has their JSX forms and the state mark, which
   `rules/row-marks.ts` chooses.
@@ -502,13 +509,14 @@
   `components/report-body.tsx` draws the body.
 - `initiative-section.ts` holds the rules of the initiative: which shapes of a session's
   `initiative` and of its plan the page knows, the four groups and their order (from the server's
-  `ended` and `waitsFor` and from `step-sentences.ts`; the rows' keys keep the file's order) and the
-  rows. `initiative-step.ts` says what is told of one phase or task opened by itself. `ended` may be
+  `ended` and `waitsFor` and from `step-sentences.ts`; the rows' keys keep the file's order), the
+  head (its count, figures and warning) and the rows. `initiative-step.ts` says what is told of one phase or task opened by itself. `ended` may be
   an estimate and is never shown. `web/src/views/initiative.ts` draws from these rules. The plan's
   texts come from files, so they are inserted as text. A plan's pull request address may be `http`,
   which `safeUrl` refuses, so what shows it carries its own `href`.
-- `time-ago.ts` holds the words for how long ago a time was (`ago()`) and for how long something took
-  (`duration()`, finer on purpose).
+- `time-ago.ts` holds the words for how long ago a time was (`ago()`), how long something has lasted
+  (`lasting()`, rounded down), the time of day, with the day where it is another one
+  (`clockText()`), and how long something took (`duration()`, finer on purpose).
 - `web/src/views.ts` holds the page's rules for custom views, the blocks of the Overview that
   only some sessions have: the registry of view modules, which of them a session draws (`compose()`),
   the words they add to its title (`labels()`), the rows of a view with its head first, as they are
@@ -521,7 +529,8 @@
   `Count`. `rules/item-groups.ts` decides the groups of items, `rules/view-head.ts` the head of a
   view, and `rules/row-lines.ts` and `rules/row-marks.ts` a row's second line and mark.
 - A press on a row of an item, a phase or a task opens it by itself in a sheet, which
-  `web/src/sheet-place.ts` keeps in the Overview's pane in a window wider than 700 px.
+  `web/src/sheet-place.ts` keeps, in a window wider than 700 px, in the part of the Overview's pane
+  above the bar of places.
   `web/src/opened-row.ts` opens and closes it, also when its row goes, and `components/opened-row.tsx`
   draws it; `rules/opened-item.ts` decides an item's words and buttons. A press gives it a history
   entry, a tapped notification none.
@@ -547,7 +556,7 @@
   initiative alone, and the place that is out of sight stays as it was drawn last (`PlaceContent`
   of `components/overview.tsx`). `main-items` has, in this order whatever waits: "Needs you",
   "To read", the notice of the start, "Pull requests, in merge order", the custom views, "Waiting on
-  others", the folded "Finished" and "Archive session".
+  others" and the folded "Finished".
   While the Control view stands alone they stay in their containers, hidden and as they were drawn last
   (`hiddenLists` of `stores/drawing.ts`), until another session comes on screen; `lists` is `null`
   then, and whatever acts on rows goes by that.

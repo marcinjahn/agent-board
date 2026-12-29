@@ -499,6 +499,8 @@ The summary:
 | `currentCount` | the number of phases in progress                                                                 |
 | `problem`      | null, or `reason`, `since` and, when an earlier reading is shown, `readAt`                       |
 
+The page reads neither `current` nor `currentCount`; the server sends them all the same.
+
 A dropped or reverted phase is neither in the summary (`total`, `counts`) nor among the detail's
 `phases`.
 
@@ -534,10 +536,13 @@ again when only an answer of GitHub or the state of the session has changed what
 
 What the place Initiative shows:
 
-- The head has the slug as its heading, "2 of 11 phases done" with a bar of the same two numbers, the
-  phase in progress with its sentence and the time its files last changed, and the notes. A problem
-  with the files is a note with the tone `warn` and the time `since`, with `readAt` a second one.
-  What was left out of `PHASES.json` is a further note. The whole view does not fold.
+- The head has the slug as its heading, "2 of 11 completed" with a bar of the same two numbers, three
+  figures and at most one warning. The figures are the numbers of phases "Waiting for you", "In work"
+  and "To come". They are those of the detail's phases, and before the detail is there those of the
+  summary's `groups`; without either, as with an earlier server, there are none. The warning is a
+  problem with the files, with "since" its time of day, then "shows the reading of" that of `readAt`,
+  and what was left out of `PHASES.json`. Without any of these it says that a phase, or how many
+  phases, have a warning. The whole view does not fold.
 - The phases stand in groups: "Waiting for you" (the sentence asks the user), "In work" (in progress,
   completed with the mark `warn`, or work on it under way), "To come" (the rest) and, folded at the
   end, "Completed" with its number of phases. A group without a phase is left out. Completed phases
@@ -577,7 +582,9 @@ What the place Initiative shows:
   "Timeline" has their calls line by line in a box that scrolls by itself, with "Earlier" for the
   lines before them. A line says how its call came out only where something is known to be wrong or it
   still runs: a call that is over without such a mark has no words for it, whether or not its end was
-  told. The lines of a helper stand in by one step and those of a helper's helper by two.
+  told. The end of a call comes from a hook event of its own; a session started with an older,
+  narrower set of hooks reports it only through the event of the whole batch. The lines of a helper
+  stand in by one step and those of a helper's helper by two.
 - A task's timeline, and a phase's agents, are asked when the sheet opens and when the step goes
   into or out of progress, and every 10 seconds while it is in progress or the last request failed.
   A hidden page asks nothing.
@@ -601,9 +608,10 @@ What the place Initiative shows:
 
 How it uses the contract:
 
-- `kind` is "Initiative" and `title` the slug. `count` says "2 of 11 phases done", and `progress`
+- `kind` is "Initiative" and `title` the slug. `count` says "2 of 11 completed", and `progress`
   holds the same two numbers. Both are left out where the files could not be read and nothing is
-  known of the phases. The place draws the `title` as its heading.
+  known of the phases, and so are the `figures`. The place draws the `title` as its heading, and all
+  `notes` as one warning.
 - `foldScope` is the slug, so the folds survive a new session id. "Completed" is one of them, with
   the key `completed`, and is closed until the user opens it.
 - `summary` returns `null` until there is a valid summary.
