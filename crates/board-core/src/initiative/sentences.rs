@@ -478,6 +478,12 @@ fn minutes(count: i64) -> String {
     format!("{count}{NO_BREAK_SPACE}min")
 }
 
+/// Joins two parts of a task's row so that no line of it begins or ends with the dot: the page
+/// gets one sentence and may wrap it at any ordinary space.
+fn kept_in_line(first: &str, second: &str) -> String {
+    format!("{first}{NO_BREAK_SPACE}·{NO_BREAK_SPACE}{second}")
+}
+
 fn read_words(calls: u64) -> String {
     match calls {
         1 => "read a file".to_owned(),
@@ -1027,7 +1033,7 @@ impl Case<'_, '_> {
             let text = line.text.trim();
             let text = text.strip_suffix('.').unwrap_or(text);
             let since = self.clock_time(line.since);
-            Mark::Waiting.says(format!("{text} · since {since}"))
+            Mark::Waiting.says(kept_in_line(text, &format!("since {since}")))
         })
     }
 
@@ -1049,7 +1055,7 @@ impl Case<'_, '_> {
             |since| format!("ready since {}", self.clock_time(since)),
         );
         let text = if let Some(stop) = self.facts.session.stop() {
-            format!("{ready} · {}", stop.words())
+            kept_in_line(&ready, stop.words())
         } else if since.is_some_and(|since| self.is_left_without_a_reason(since)) {
             format!("{ready}, not started; the plan does not say why")
         } else {

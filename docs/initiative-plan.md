@@ -362,7 +362,9 @@ status as written" is never said of one.
   A row that says "its session is idle" or "its session has ended" has the mark `other`.
 - The task agent meant is the one with the latest event. Among several open dialogs or running calls
   its own comes first. The minutes are whole ones, and are left out under one minute.
-- In every sentence, the number and `min` are joined by a no-break space (U+00A0).
+- In every sentence, the number and `min` are joined by a no-break space (U+00A0). So is the "·" to
+  what stands before and after it in a task's "… · since 16:04" and "ready … · its session …", so
+  that no line begins or ends with the dot. The dots of a phase's row have ordinary spaces.
 - A call's description is whole, up to the 200 characters of a line, in the sentence of a task's row,
   and so of its phase, as in the timeline's lines and `waitsOn`; the minutes follow it. The page
   shows a running call's description in a task's row in two lines at most, and beside it how long the

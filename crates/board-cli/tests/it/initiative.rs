@@ -211,7 +211,7 @@ fn a_named_initiative_is_answered_with_its_summary_and_plan() {
             "startedAt": null,
             "completedAt": null,
             "description": null,
-            "says": {"text": "ready · its session has ended", "mark": "open"},
+            "says": {"text": "ready\u{a0}·\u{a0}its session has ended", "mark": "open"},
         })
     );
 }

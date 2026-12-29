@@ -6,7 +6,7 @@ use super::*;
 use crate::task_activity::Timeline;
 
 const VOTE: &str = "Waits for the vote on the shelves";
-const VOTE_SHOWN: &str = "Waits for the vote on the shelves · since 13:30";
+const VOTE_SHOWN: &str = "Waits for the vote on the shelves\u{a0}·\u{a0}since 13:30";
 const PERMISSION: &str = "waits for you: a permission in the terminal";
 
 /// `time` of the day the plan is told on, at 12:00, which is 14:00 in the zone of the session.
@@ -80,7 +80,10 @@ mod now_line {
         ]));
         for (session, second) in [
             (working(), "ready since 13:00"),
-            (ended(), "ready since 13:00 · its session has ended"),
+            (
+                ended(),
+                "ready since 13:00\u{a0}·\u{a0}its session has ended",
+            ),
         ] {
             assert_rows(
                 &phases,
@@ -178,7 +181,7 @@ mod now_line {
         ] {
             let line = json!({"now": {"text": text, "since": today("11:30:00")}});
             let phases = phase_with(&line, &json!([{"id": 1, "status": "pending"}]));
-            let shown = format!("{shown} · since 13:30");
+            let shown = format!("{shown}\u{a0}·\u{a0}since 13:30");
             assert_rows(&phases, &working(), &[(&shown, "waiting")]);
         }
     }
@@ -187,7 +190,7 @@ mod now_line {
     fn one_of_another_day_has_its_date() {
         let line = json!({"now": {"text": VOTE, "since": "2026-03-01T11:30:00Z"}});
         let phases = phase_with(&line, &json!([{"id": 1, "status": "pending"}]));
-        let shown = format!("{VOTE} · since 2026-03-01 13:30");
+        let shown = format!("{VOTE}\u{a0}·\u{a0}since 2026-03-01 13:30");
         assert_rows(&phases, &working(), &[(&shown, "waiting")]);
     }
 
@@ -371,7 +374,7 @@ mod ready {
                 (idle(), "its session is idle"),
                 (ended(), "its session has ended"),
             ] {
-                let text = format!("{since} · {stopped}");
+                let text = format!("{since}\u{a0}·\u{a0}{stopped}");
                 assert_eq!(last_row(blockers, &session), says(&text, "open"));
             }
         }
@@ -508,7 +511,11 @@ mod gap {
         }
         let background = Condition::Working(WorkingReason::Background);
         assert_first(&[], &in_condition(Some(background)), UNEXPLAINED);
-        assert_first(&[], &idle(), "ready since 13:00 · its session is idle");
+        assert_first(
+            &[],
+            &idle(),
+            "ready since 13:00\u{a0}·\u{a0}its session is idle",
+        );
     }
 }
 
