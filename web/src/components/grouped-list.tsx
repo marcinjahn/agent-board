@@ -5,6 +5,8 @@ import { toChildArray } from "preact";
 import type { ButtonHTMLAttributes, ComponentChildren, Ref } from "preact";
 
 import type { RowMark } from "../rules/row-marks.ts";
+import { taggedEnding } from "../rules/session-tag.ts";
+import type { SessionTag } from "../rules/session-tag.ts";
 import { Icon, Mark } from "./marks.tsx";
 import { Switch } from "./switch.tsx";
 
@@ -146,8 +148,8 @@ export function GroupLabel({
    stands in place of the `mark`, `number` quietly in a column of its own before the text. `line`
    takes the lines that it needs, and `lineMark` stands before it. `strong` is for what waits for the
    user and `faint` for what is over. A `nested` row belongs to the one above and, where the window
-   has room, begins where the text of that one does. `tip` is the tooltip and `rowRef` gets the
-   button; the other attributes are those of the button. */
+   has room, begins where the text of that one does. `tag` is drawn as the tag edge. `tip` is the
+   tooltip and `rowRef` gets the button; the other attributes are those of the button. */
 export function ListRow({
   class: name,
   rowRef,
@@ -156,6 +158,7 @@ export function ListRow({
   number,
   title,
   tip,
+  tag,
   strong,
   faint,
   nested,
@@ -174,6 +177,7 @@ export function ListRow({
   number?: RowNumber;
   title: string;
   tip?: string;
+  tag?: SessionTag | null;
   strong?: boolean;
   faint?: boolean;
   nested?: boolean;
@@ -202,7 +206,8 @@ export function ListRow({
           "grouped-row" +
           (name ? " " + name : "") +
           (strong ? " strong" : "") +
-          (faint ? " faint" : "")
+          (faint ? " faint" : "") +
+          (tag ? " tag-edge tag-" + tag : "")
         }
         title={tip}
         {...attributes}
@@ -227,6 +232,7 @@ export function ListRow({
         {figure && <span class="grouped-figure">{figure}</span>}
         {count}
         {chevron && <Icon name="chevron" />}
+        {tag && <span class="visually-hidden">{taggedEnding(tag)}</span>}
       </button>
       {unfold && (
         <button

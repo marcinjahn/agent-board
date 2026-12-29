@@ -14,6 +14,7 @@ import { itemRows, openedSheet, shelves } from "./overview";
 import { rectangleOf } from "./support/geometry";
 import { expect, test } from "./support/test";
 import { useWideFont } from "./support/wide-font";
+import { giveTag } from "./tagged-sessions";
 
 test.skip(({ isMobile }) => !isMobile, "the desk has no bar");
 
@@ -36,18 +37,29 @@ const LONG_TITLE =
   "every shelf of the reading room before the winter opening and write to " +
   "each volunteer about the new lending desk hours and returns";
 
-test("the bar says that a session is idle, and that one has ended", async ({
+test("the bar says that a session is idle, and that one has ended, with a square for the tag of the one that has one", async ({
   page,
+  board,
   sessions,
 }) => {
   const [idle, ended] = await sessions.addAll([{}, { ended: true }]);
+  await giveTag(board, idle.sid, "teal");
   const label = page.locator("#bar-label");
+  const square = page.locator("#phone-bar .tag-square");
 
   await page.goto(`/#${idle.sid}`);
   await expect(label).toHaveText("Idle");
+  await expect(square).toHaveAccessibleName("tagged teal");
+  const { bottom, left, right, top } = await rectangleOf(square);
+  const name = await rectangleOf(page.locator("#bar-name"));
+  expect(right, "the square's end").toBeLessThanOrEqual(name.left);
+  expect(right - left, "the square's width").toBeCloseTo(10, 0);
+  expect(top, "the square's upper edge").toBeGreaterThanOrEqual(name.top);
+  expect(bottom, "the square's lower edge").toBeLessThanOrEqual(name.bottom);
 
   await page.goto(`/#${ended.sid}`);
   await expect(label).toHaveText("Ended");
+  await expect(square).toHaveCount(0);
 });
 
 const overflows = (locator: Locator) =>

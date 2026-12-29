@@ -859,6 +859,68 @@
     color: var(--ink-2);
   }
 
+  /* A session tag has two forms only: the tag edge at the start of a session's button, and a small
+     square. Never a mark, a count, the fill of a chip or the ground of a row: those tell a state, and
+     a tag tells none. */
+  .tag-edge::before {
+    content: "";
+    position: absolute;
+    /* As far in as the round corners of what holds the button cut nothing off, and clear of the ring
+       of its focus. */
+    inset: 4px auto 4px 4px;
+    width: 3px;
+    border-radius: var(--r-x);
+    pointer-events: none;
+  }
+
+  .tag-square {
+    flex: none;
+  }
+
+  .tag-square::before {
+    content: "";
+    display: block;
+    width: 10px;
+    height: 10px;
+    border-radius: max(0px, calc(var(--r-x) - 2px));
+  }
+
+  .tag-sky::before {
+    background: var(--tag-sky);
+  }
+
+  .tag-teal::before {
+    background: var(--tag-teal);
+  }
+
+  .tag-lime::before {
+    background: var(--tag-lime);
+  }
+
+  .tag-pink::before {
+    background: var(--tag-pink);
+  }
+
+  .tag-purple::before {
+    background: var(--tag-purple);
+  }
+
+  .tag-none::before {
+    box-shadow: inset 0 0 0 1px var(--edge);
+  }
+
+  .session-tag {
+    display: inline-flex;
+    align-items: baseline;
+    gap: var(--space-1);
+    color: var(--ink-2);
+    font-size: var(--text-small);
+    font-weight: 400;
+    line-height: var(--leading-small);
+    letter-spacing: normal;
+    white-space: nowrap;
+  }
+
   /* The session's header, which stands on the page itself. */
   .head {
     display: flex;
@@ -3033,6 +3095,41 @@
     margin-top: 8px;
   }
 
+  .tag-label {
+    color: var(--ink-2);
+    font-size: var(--text-small);
+    line-height: var(--leading-small);
+  }
+
+  .tag-choices {
+    display: grid;
+    grid-template-columns: repeat(3, auto);
+    gap: var(--space-1);
+  }
+
+  .tag-choice {
+    justify-content: flex-start;
+    padding: 0 var(--space-1);
+    font-weight: 400;
+  }
+
+  .tag-choice[aria-checked="true"] {
+    background: var(--bg-selected);
+  }
+
+  /* Keeps its room while it is not drawn, so that choosing another tag moves nothing. */
+  .tag-check {
+    flex: none;
+    width: var(--space-3);
+    margin-inline-start: auto;
+  }
+
+  .tag-check > .icon {
+    width: var(--space-3);
+    height: var(--space-3);
+    stroke-width: 2;
+  }
+
   /* Stands where the Control view's bar has its last control. */
   .terminal-rail {
     display: flex;
@@ -3073,6 +3170,7 @@
   }
 
   .rail-session {
+    position: relative;
     display: flex;
     flex: none;
     align-items: center;
@@ -3113,7 +3211,8 @@
 
   .end-status,
   .end-reason,
-  .archive-reason {
+  .archive-reason,
+  .tag-reason {
     font-size: var(--text-small);
     overflow-wrap: anywhere;
   }
@@ -3123,7 +3222,8 @@
   }
 
   .end-reason,
-  .archive-reason {
+  .archive-reason,
+  .tag-reason {
     color: var(--mark-bad);
   }
 
@@ -3592,6 +3692,21 @@
     font-size: var(--text-bar);
     font-weight: 650;
     line-height: 22px;
+  }
+
+  .bar-tagged {
+    display: flex;
+    gap: var(--space-1);
+  }
+
+  /* On the middle of the name's first line. */
+  .bar-tagged > .tag-square {
+    margin-top: 6px;
+  }
+
+  .bar-tagged > .bar-name {
+    flex: 1 1 0;
+    min-width: 0;
   }
 
   /* The terminal needs the height more than the name does. */

@@ -4,6 +4,7 @@ import { beforeEach, test } from "vitest";
 import type { Item, Session } from "../../src/payloads.ts";
 import * as Sessions from "../../src/sessions.ts";
 import * as BoardStore from "../../src/stores/board.ts";
+import * as RowStore from "../../src/stores/rows.ts";
 import * as SelectionStore from "../../src/stores/selection.ts";
 
 function session(id: string, fields: Partial<Session> = {}): Session {
@@ -36,6 +37,7 @@ beforeEach(() => {
   ];
   BoardStore.starting.value = [starting];
   BoardStore.itemsBy.value = {};
+  RowStore.pendingTags.value = {};
   SelectionStore.sid.value = null;
   SelectionStore.showEnded.value = false;
   SelectionStore.startingShown.value = null;
@@ -71,6 +73,31 @@ test("the rows stand by group, each group in the order of its sessions", () => {
       ["running", "reading"],
       ["running", "starting:new"],
       ["ended", "ended"],
+    ],
+  );
+});
+
+test("a row has the tag of the board, or the one the user just chose, and none for an unknown word", () => {
+  BoardStore.starting.value = [];
+  BoardStore.sessions.value = [
+    session("tagged", { tag: "teal" }),
+    session("plain"),
+    session("unknown", { tag: "ochre" }),
+    session("chosen", { tag: "teal" }),
+    session("removed", { tag: "teal" }),
+  ];
+  RowStore.pendingTags.value = {
+    chosen: { tag: "pink", answeredAt: null },
+    removed: { tag: null, answeredAt: null },
+  };
+  assert.deepStrictEqual(
+    Sessions.sessionRows().map((row) => [row.session.id, row.tag]),
+    [
+      ["tagged", "teal"],
+      ["plain", null],
+      ["unknown", null],
+      ["chosen", "pink"],
+      ["removed", null],
     ],
   );
 });

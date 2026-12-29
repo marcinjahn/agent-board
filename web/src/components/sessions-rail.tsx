@@ -5,6 +5,7 @@ import { Component, createRef } from "preact";
 import type { RefObject } from "preact";
 
 import { openFromList } from "../open-session.ts";
+import { taggedEnding } from "../rules/session-tag.ts";
 import { openSessionsName } from "../rules/sessions-rail.ts";
 import type {
   RailSession,
@@ -130,16 +131,17 @@ type RailButtonProps = {
 };
 
 function RailButton({ session, buttonRef }: RailButtonProps) {
-  const { id, title, state, mark, current } = session;
+  const { id, title, state, mark, current, tag } = session;
+  const words = state + taggedEnding(tag);
   return (
     <button
       ref={buttonRef}
       type="button"
-      class="rail-session"
+      class={"rail-session" + (tag ? " tag-edge tag-" + tag : "")}
       id={"rail-tab-" + id}
-      aria-label={title + ", " + state}
+      aria-label={title + ", " + words}
       aria-current={current ? "true" : undefined}
-      title={title + "\n" + state}
+      title={title + "\n" + words}
       onClick={() => openFromList(id)}
     >
       <Mark mark={mark} />

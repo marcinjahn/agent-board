@@ -116,9 +116,14 @@ function showBoard(text: string, settle?: () => void): void {
   const ended = Object.entries(RowStore.pending.value).filter(([, change]) =>
     endedBy(change, BoardStore.shownRead.value),
   );
-  if (!changed && !settle && !ended.length && !BoardStore.offline.value) return;
+  const endedTags = Object.entries(RowStore.pendingTags.value).filter(
+    ([, change]) => endedBy(change, BoardStore.shownRead.value),
+  );
+  const settled = ended.length > 0 || endedTags.length > 0;
+  if (!changed && !settle && !settled && !BoardStore.offline.value) return;
   keepPlace(() => {
     for (const [key] of ended) drop(RowStore.pending, key);
+    for (const [sid] of endedTags) drop(RowStore.pendingTags, sid);
     if (BoardStore.offline.value) {
       BoardStore.offline.value = false;
       setNote("");
@@ -128,7 +133,7 @@ function showBoard(text: string, settle?: () => void): void {
       applyBoard(JSON.parse(text));
     } else if (ended.length) readItems();
     if (settle) settle();
-    if (changed || settle || ended.length) requestRedraw();
+    if (changed || settle || settled) requestRedraw();
   });
 }
 

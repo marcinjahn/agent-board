@@ -12,6 +12,11 @@ import {
 } from "./components/end-control.tsx";
 import type { EndSnapshot } from "./components/end-control.tsx";
 import type { MenuSnapshot } from "./components/session-menu.tsx";
+import {
+  focusTagControl,
+  tagControlHasFocus,
+} from "./components/tag-control.tsx";
+import type { TagSnapshot } from "./components/tag-control.tsx";
 import { inputsNow, rescaleTerminalSoon } from "./control-view.ts";
 import { drawControl, drawMenu, drawTogether } from "./page.tsx";
 import type { Refusal } from "./payloads.ts";
@@ -26,6 +31,7 @@ import {
   endStage,
   sessionOf,
   startingOver,
+  tagShown,
 } from "./sessions.ts";
 import type { ListedSession } from "./sessions.ts";
 import * as BoardStore from "./stores/board.ts";
@@ -172,6 +178,7 @@ export function drawEndControl(): () => void {
 function keptMenuFocus(): () => void {
   if (endControlHasFocus()) return focusEndControl;
   if (archiveControlHasFocus()) return focusArchiveControl;
+  if (tagControlHasFocus()) return focusTagControl;
   return () => {};
 }
 
@@ -188,6 +195,17 @@ function readMenu(end: EndSnapshot | null): MenuSnapshot | null {
     live,
     end,
     archive,
+    tag: readTag(session),
+  };
+}
+
+/* Without a board that can be read there is nothing to keep the tag. */
+function readTag(session: ListedSession): TagSnapshot | null {
+  if (session.starting || session.unreadable) return null;
+  return {
+    sid: session.id,
+    chosen: tagShown(session),
+    failed: SelectionStore.tagFailed.value === session.id,
   };
 }
 

@@ -15,6 +15,8 @@ import * as SessionFollow from "./rules/session-follow.ts";
 import { SESSION_GROUPS, sessionRow } from "./rules/session-groups.ts";
 import type { SessionRow } from "./rules/session-groups.ts";
 import * as SessionState from "./rules/session-state.ts";
+import { sessionTag } from "./rules/session-tag.ts";
+import type { SessionTag } from "./rules/session-tag.ts";
 import * as BoardStore from "./stores/board.ts";
 import * as EndingStore from "./stores/ending.ts";
 import * as LayoutStore from "./stores/layout.ts";
@@ -93,7 +95,16 @@ export function tabbedSessions(): ListedSession[] {
 }
 
 export type RowOfSession = SessionRow &
-  SessionState.WaitingCount & { session: ListedSession };
+  SessionState.WaitingCount & {
+    session: ListedSession;
+    tag: SessionTag | null;
+  };
+
+/* The tag the user gave last, also before the board on the page has it. */
+export function tagShown(session: ListedSession): SessionTag | null {
+  const pending = RowStore.pendingTags.value[session.id];
+  return pending ? pending.tag : sessionTag(session.tag);
+}
 
 /* How `session`, of which `shown` is shown, stands in the sessions list. Its mark is for its row and
    for the rail: it also tells of open items, so it may differ from the mark of the state, which
@@ -117,6 +128,7 @@ export function sessionRows(): RowOfSession[] {
       session,
       count: shown.count,
       toRead: shown.toRead,
+      tag: tagShown(session),
       ...rowOfSession(session, shown),
     };
   });

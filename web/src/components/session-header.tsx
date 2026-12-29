@@ -9,6 +9,8 @@ import { overviewPlace } from "../rules/places.ts";
 import { stateMark } from "../rules/row-marks.ts";
 import type { RowMark } from "../rules/row-marks.ts";
 import type { ShownState, Trouble } from "../rules/session-state.ts";
+import { taggedWords } from "../rules/session-tag.ts";
+import type { SessionTag } from "../rules/session-tag.ts";
 import { headerParts } from "../rules/state-parts.ts";
 import { placesOnScreen } from "../session-places.ts";
 import type { PlacesOnScreen } from "../session-places.ts";
@@ -16,6 +18,7 @@ import {
   displayedTitle,
   isEnded,
   sessionShown,
+  tagShown,
   whyNoTerminal,
 } from "../sessions.ts";
 import type { ListedSession } from "../sessions.ts";
@@ -25,7 +28,7 @@ import { LineParts } from "./line-parts.tsx";
 import { Mark, NoticeContent, SignBeside } from "./marks.tsx";
 import { PlaceSwitch } from "./place-switch.tsx";
 
-type Titled = { title: string; labels: string[] };
+type Titled = { title: string; labels: string[]; tag: SessionTag | null };
 
 type SessionFacts = {
   state: ShownState;
@@ -85,6 +88,7 @@ function readContent(session: ListedSession): HeaderContent {
   const titled = {
     title: displayedTitle(session),
     labels: Views.labels(session, Views.registered()),
+    tag: tagShown(session),
   };
   const state = sessionShown(session);
   if (session.starting)
@@ -157,7 +161,7 @@ function HeadTop({
   );
 }
 
-function Title({ title, labels }: Titled) {
+function Title({ title, labels, tag }: Titled) {
   return (
     <h1>
       {title}
@@ -167,6 +171,15 @@ function Title({ title, labels }: Titled) {
           <span class="chip">{label}</span>
         </>
       ))}
+      {tag && (
+        <>
+          {" "}
+          <span class="session-tag" role="img" aria-label={taggedWords(tag)}>
+            <span class={"tag-square tag-" + tag} />
+            {tag}
+          </span>
+        </>
+      )}
     </h1>
   );
 }
@@ -205,6 +218,7 @@ function Full({
   noTerminal,
   title,
   labels,
+  tag,
   state,
   mark,
   menu,
@@ -221,7 +235,7 @@ function Full({
         <>
           <HeadTop menu={menu}>
             <div class="session-top">
-              <Title title={title} labels={labels} />
+              <Title title={title} labels={labels} tag={tag} />
             </div>
           </HeadTop>
           <div class="state-line">

@@ -49,6 +49,12 @@ const boardOf = (...items: object[]) => ({
   ],
 });
 
+/* The board without items whose first session has this tag. */
+function taggedBoard(tag?: string) {
+  const [first, ...others] = boardOf().sessions;
+  return { sessions: [{ ...first, tag }, ...others] };
+}
+
 /* The page with a board of these items drawn, and a server that answers when the test says so.
    `counts` holds each count that the title was given, `draws` what each draw of the lists shows, and
    `focused` what was given the focus, or brought into sight, as a row was opened or closed. */
@@ -162,7 +168,8 @@ async function loaded(...items: object[]) {
   const { closeLostRow, openRow } = await import("../../src/opened-row.ts");
   const { outlineOf, readLists } = await import("../../src/overview-lists.ts");
   const { rowsOf } = await import("../../src/rules/list-outline.ts");
-  const { currentSession } = await import("../../src/sessions.ts");
+  const { currentSession, sessionOf, tagShown } =
+    await import("../../src/sessions.ts");
   readAnew = () => {
     const session = currentSession();
     const lists = session ? readLists(session, drawing.lists.value) : null;
@@ -210,6 +217,10 @@ async function loaded(...items: object[]) {
       readAnew();
     },
     posts: () => requests.filter(({ path }) => path.endsWith("/user")),
+    /** The writes of a tag, in the order they were sent. */
+    tagPosts: () => requests.filter(({ path }) => path.endsWith("/tag")),
+    tag: () => tagShown(sessionOf(SID)!),
+    tagFailed: () => selection.tagFailed.value,
     note: () => board.note.value,
     shown,
     given: (id: string) =>
@@ -499,4 +510,124 @@ test("a change of an item that the board no longer has is not sent, and says so"
     page.note(),
     "Not saved: this item is no longer on the board.",
   );
+});
+
+const TAG_PATH = `api/sessions/${SID}/tag`;
+const NO_SESSION = { error: "no such session" };
+
+/* The page once it has read a board whose first session has this tag. */
+async function taggedPage(tag?: string) {
+  const page = await loaded();
+  const reads = page.reading.refresh();
+  await page.last().answer(taggedBoard(tag));
+  await reads;
+  return {
+    ...page,
+    bodies: () => page.tagPosts().map(({ body }) => body),
+  };
+}
+
+test("a tag is shown before the server is asked, and stays until a board has it", async () => {
+  const page = await taggedPage();
+  page.setTag(SID, "teal");
+  assert.strictEqual(page.tag(), "teal");
+  assert.deepStrictEqual(
+    page.tagPosts().map(({ path, body }) => ({ path, body })),
+    [{ path: TAG_PATH, body: { tag: "teal" } }],
+  );
+
+  await page.last().answer({});
+  assert.match(page.last().path, /^api\/board/);
+  assert.strictEqual(page.tag(), "teal");
+  /* Another page changed it before this board was read. */
+  await page.last().answer(taggedBoard("pink"));
+  assert.strictEqual(page.tag(), "pink");
+  assert.deepStrictEqual(page.rows.pendingTags.value, {});
+});
+
+test("a tag is removed with null, and the choice that is marked already sends nothing", async () => {
+  const page = await taggedPage("teal");
+  page.setTag(SID, "teal");
+  assert.deepStrictEqual(page.bodies(), []);
+
+  page.setTag(SID, null);
+  assert.strictEqual(page.tag(), null);
+  page.setTag(SID, null);
+  assert.deepStrictEqual(page.bodies(), [{ tag: null }]);
+});
+
+test("a board whose read was under way when the tag was written does not take it back", async () => {
+  const page = await taggedPage();
+  const early = page.reading.refresh();
+  const underWay = page.last();
+  page.setTag(SID, "teal");
+  await page.last().answer({});
+  const later = page.last();
+
+  await underWay.answer(taggedBoard());
+  await early;
+  assert.strictEqual(page.tag(), "teal");
+  await later.answer(taggedBoard("teal"));
+  assert.strictEqual(page.tag(), "teal");
+  assert.deepStrictEqual(page.rows.pendingTags.value, {});
+});
+
+test("tags chosen while one is written wait for it, and only the last of them is sent", async () => {
+  const page = await taggedPage();
+  page.setTag(SID, "teal");
+  const first = page.last();
+  page.setTag(SID, "lime");
+  page.setTag(SID, "pink");
+  assert.strictEqual(page.tag(), "pink");
+  assert.deepStrictEqual(page.bodies(), [{ tag: "teal" }]);
+
+  await first.answer({});
+  assert.strictEqual(page.tag(), "pink");
+  assert.deepStrictEqual(page.bodies(), [{ tag: "teal" }, { tag: "pink" }]);
+  await page.last().answer({});
+  await page.last().answer(taggedBoard("pink"));
+  assert.strictEqual(page.tag(), "pink");
+  assert.strictEqual(page.tagPosts().length, 2);
+});
+
+test("going back to the tag of the board while another is written writes that one as well", async () => {
+  const page = await taggedPage("sky");
+  page.setTag(SID, "teal");
+  const first = page.last();
+  page.setTag(SID, "sky");
+  await first.answer({});
+  assert.deepStrictEqual(page.bodies(), [{ tag: "teal" }, { tag: "sky" }]);
+  assert.strictEqual(page.tag(), "sky");
+});
+
+test("a tag that was not saved is taken back and called failed until the next choice", async () => {
+  const page = await taggedPage("sky");
+  const answers: ((post: Request) => Promise<void>)[] = [
+    (post) => post.fail(),
+    (post) => post.answer(NO_SESSION, 404),
+    (post) => post.answer({ error: "out of order" }, 500),
+  ];
+  for (const answer of answers) {
+    page.setTag(SID, "teal");
+    assert.strictEqual(page.tagFailed(), null);
+    await answer(page.last());
+    assert.strictEqual(page.tag(), "sky");
+    assert.strictEqual(page.tagFailed(), SID);
+    assert.strictEqual(page.note(), "");
+    await page.last().answer(taggedBoard("sky"));
+  }
+  page.setTag(SID, "sky");
+  assert.strictEqual(page.tagFailed(), null);
+  assert.strictEqual(page.tagPosts().length, answers.length);
+});
+
+test("a tag chosen while one that fails is written is sent, and the failure is not told", async () => {
+  const page = await taggedPage();
+  page.setTag(SID, "teal");
+  const first = page.last();
+  page.setTag(SID, "pink");
+  await first.fail();
+  assert.strictEqual(page.tag(), "pink");
+  assert.strictEqual(page.tagFailed(), null);
+  assert.deepStrictEqual(page.bodies(), [{ tag: "teal" }, { tag: "pink" }]);
 });

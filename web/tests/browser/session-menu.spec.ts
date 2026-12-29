@@ -3,20 +3,27 @@ import type { Locator, Page } from "@playwright/test";
 import { BoardReplies, changeSession } from "./board-replies";
 import { openControl } from "./control-view";
 import {
+  backToList,
   closeSessionMenu,
   menuButton,
   openPlace,
   openSessionMenu,
   sessionMenu,
 } from "./navigation";
-import { shelves } from "./overview";
+import { hold, shelves } from "./overview";
 import { rectangleOf, scrollOf } from "./support/geometry";
 import { expect, test } from "./support/test";
+import { colourOf, edgeOf, TAG_ROUTE } from "./tagged-sessions";
 
 const STARTING = "opening-hours-1";
 
 const anyEnd = (page: Page) =>
   page.locator("button", { hasText: "End session" });
+
+const tagChoices = (page: Page) => sessionMenu(page).getByRole("radio");
+
+const tagChoice = (page: Page, name: string) =>
+  sessionMenu(page).getByRole("radio", { name, exact: true });
 
 /** The end of the session is nowhere while the menu is closed, and only in the menu while it is open. */
 async function expectEndInMenuAlone(page: Page) {
@@ -81,10 +88,14 @@ test("for a session that is starting, End session is in the menu alone", async (
   await page.goto(`/#starting:${STARTING}`);
   await terminal.connected();
   await expectEndInMenuAlone(page);
+
+  await openSessionMenu(page);
+  await expect(sessionMenu(page).locator("#end-session")).toBeVisible();
+  await expect(tagChoices(page)).toHaveCount(0);
 });
 
 test(
-  "the menu of a session that is not live holds Archive session alone, and no end is anywhere",
+  "the menu of a session that is not live holds its tag and Archive session, and no end is anywhere",
   { tag: "@any-size" },
   async ({ page, sessions }) => {
     const replies = await BoardReplies.of(page);
@@ -95,11 +106,198 @@ test(
     await page.goto(`/#${sid}`);
     await expect(page.locator("#archive")).toHaveCount(0);
     await openSessionMenu(page);
-    await expect(sessionMenu(page).locator("#archive")).toBeFocused();
+    await expect(tagChoice(page, "None")).toBeFocused();
+    await expect(tagChoices(page)).toHaveCount(6);
+    await expect(sessionMenu(page).locator("#archive")).toBeVisible();
     await expect(sessionMenu(page).locator(".menu-state")).toHaveCount(0);
     await expect(anyEnd(page)).toHaveCount(0);
   },
 );
+
+/** The bodies of the requests that set a tag, in the order they are sent from now on. */
+function tagsSent(page: Page): unknown[] {
+  const bodies: unknown[] = [];
+  page.on("request", (request) => {
+    if (TAG_ROUTE.test(request.url())) bodies.push(request.postDataJSON());
+  });
+  return bodies;
+}
+
+/** Expects one choice alone to be marked as the session's tag. */
+async function expectChosen(page: Page, name: string): Promise<void> {
+  await expect(tagChoice(page, name)).toHaveAttribute("aria-checked", "true");
+  await expect(
+    sessionMenu(page).locator('[role="radio"][aria-checked="true"]'),
+  ).toHaveCount(1);
+  await expect(tagChoice(page, name).locator(".tag-check .icon")).toBeVisible();
+  await expect(sessionMenu(page).locator(".tag-check .icon")).toHaveCount(1);
+}
+
+/** The tag where the session is named: in the phone's bar, or in the header. */
+const namedTag = (page: Page, isMobile: boolean) =>
+  page.locator(
+    isMobile ? "#phone-bar .tag-square" : "#session h1 .session-tag",
+  );
+
+const rowOfSession = (page: Page, sid: string) =>
+  page.locator(`[id="tab-${sid}"]`);
+
+test("a tag chosen in the menu is on the row and beside the name at once, and None takes it away", async ({
+  page,
+  isMobile,
+  sessions,
+}) => {
+  const { sid } = await sessions.add();
+  const sent = tagsSent(page);
+  await page.goto(`/#${sid}`);
+  await openSessionMenu(page);
+  await expect(sessionMenu(page).getByRole("radiogroup")).toHaveAccessibleName(
+    "Tag",
+  );
+  await expect(tagChoices(page)).toHaveText([
+    "None",
+    "Sky",
+    "Teal",
+    "Lime",
+    "Pink",
+    "Purple",
+  ]);
+  await expectChosen(page, "None");
+  await expect(namedTag(page, isMobile)).toHaveCount(0);
+  if (isMobile)
+    for (const choice of await tagChoices(page).all())
+      expect(
+        (await rectangleOf(choice)).height,
+        "a choice's height",
+      ).toBeGreaterThanOrEqual(44);
+
+  /* What these keys send would come before the first press. */
+  for (const [key, name] of [
+    ["ArrowRight", "Sky"],
+    ["ArrowDown", "Teal"],
+    ["ArrowLeft", "Sky"],
+    ["ArrowUp", "None"],
+    ["ArrowLeft", "Purple"],
+  ]) {
+    await page.keyboard.press(key);
+    await expect(tagChoice(page, name)).toBeFocused();
+  }
+  await expectChosen(page, "None");
+
+  await tagChoice(page, "Teal").click();
+  await expect(namedTag(page, isMobile)).toHaveAccessibleName("tagged teal");
+  await expectChosen(page, "Teal");
+  await expect(tagChoice(page, "Teal")).toBeFocused();
+  await expect(sessionMenu(page)).toBeVisible();
+  await expect.poll(() => sent).toEqual([{ tag: "teal" }]);
+
+  const row = rowOfSession(page, sid);
+  if (isMobile) {
+    await closeSessionMenu(page);
+    await backToList(page);
+  }
+  await expect(row).toHaveAttribute("title", /, tagged teal$/);
+  expect((await edgeOf(row)).colour).toBe(await colourOf(page, "teal"));
+  if (isMobile) {
+    await row.click();
+    await openSessionMenu(page);
+    await expect(tagChoice(page, "Teal")).toBeFocused();
+  }
+
+  await tagChoice(page, "None").click();
+  await expect(namedTag(page, isMobile)).toHaveCount(0);
+  await expectChosen(page, "None");
+  await expect(tagChoice(page, "None")).toBeFocused();
+  await expect.poll(() => sent).toEqual([{ tag: "teal" }, { tag: null }]);
+  if (isMobile) {
+    await closeSessionMenu(page);
+    await backToList(page);
+  }
+  await expect(row).not.toHaveAttribute("title", /tagged/);
+  expect((await edgeOf(row)).drawn).toBe(false);
+});
+
+test("of tags chosen while one is being written, the last is the session's", async ({
+  page,
+  isMobile,
+  sessions,
+}) => {
+  const { sid } = await sessions.add();
+  const release = await hold(page, TAG_ROUTE);
+  const sent = tagsSent(page);
+  await page.goto(`/#${sid}`);
+  await openSessionMenu(page);
+  await tagChoice(page, "Sky").click();
+  await expect.poll(() => sent).toEqual([{ tag: "sky" }]);
+  await tagChoice(page, "Lime").click();
+  await tagChoice(page, "Pink").click();
+  await expectChosen(page, "Pink");
+
+  const written = page.waitForResponse(
+    (response) =>
+      TAG_ROUTE.test(response.url()) &&
+      response.request().postDataJSON().tag === "pink",
+  );
+  release();
+  expect((await written).ok()).toBe(true);
+  expect(sent).toEqual([{ tag: "sky" }, { tag: "pink" }]);
+  await expectChosen(page, "Pink");
+  await page.reload();
+  await expect(namedTag(page, isMobile)).toHaveAccessibleName("tagged pink");
+});
+
+test("a tag that the board refuses is taken back, and the menu says so until the next one", async ({
+  page,
+  isMobile,
+  sessions,
+}) => {
+  const { sid } = await sessions.add();
+  await page.route(TAG_ROUTE, (route) =>
+    route.fulfill({ status: 500, json: { error: "out of order" } }),
+  );
+  await page.goto(`/#${sid}`);
+  await openSessionMenu(page);
+  const reason = sessionMenu(page).locator(".tag-reason");
+  await expect(reason).toHaveCount(0);
+
+  await tagChoice(page, "Lime").click();
+  await expect(reason).toHaveText("Could not set the tag. Try again.");
+  await expect(reason).toHaveRole("alert");
+  await expectChosen(page, "None");
+  await expect(namedTag(page, isMobile)).toHaveCount(0);
+  await expect(tagChoice(page, "Lime")).toBeFocused();
+
+  await page.unroute(TAG_ROUTE);
+  await tagChoice(page, "Lime").click();
+  await expect(reason).toHaveCount(0);
+  await expect(namedTag(page, isMobile)).toHaveAccessibleName("tagged lime");
+  await expectChosen(page, "Lime");
+});
+
+test("a tag that the page does not know is shown as none", async ({
+  page,
+  isMobile,
+  sessions,
+}) => {
+  const replies = await BoardReplies.of(page);
+  const { sid } = await sessions.add();
+  replies.change((reply) =>
+    changeSession(reply, sid, {
+      displayedTitle: "Count the atlases",
+      tag: "ochre",
+    }),
+  );
+  await page.goto(`/#${sid}`);
+  await openSessionMenu(page);
+  await expectChosen(page, "None");
+  await expect(namedTag(page, isMobile)).toHaveCount(0);
+  await closeSessionMenu(page);
+  if (isMobile) await backToList(page);
+  const row = rowOfSession(page, sid);
+  await expect(row).toHaveAttribute("title", /^Count the atlases/);
+  await expect(row).not.toHaveAttribute("title", /tagged/);
+  expect((await edgeOf(row)).drawn).toBe(false);
+});
 
 /** A title with this many characters, of which the board takes 200 at most. */
 const titleOf = (length: number) =>
@@ -316,17 +514,22 @@ test("the keyboard goes through the buttons of a phone's menu and passes over it
   await openSessionMenu(page);
   const menu = sessionMenu(page);
   const archive = menu.locator("#archive");
+  const tag = tagChoice(page, "None");
   await expect(titleInMenu(page, title)).toBeVisible();
-  await expect(archive).toBeFocused();
+  await expect(tag).toBeFocused();
 
+  await page.keyboard.press("Tab");
+  await expect(archive).toBeFocused();
   await page.keyboard.press("Tab");
   await expect(menu.locator("#end-session")).toBeFocused();
   await page.keyboard.press("Shift+Tab");
   await expect(archive).toBeFocused();
   await page.keyboard.press("Shift+Tab");
+  await expect(tag).toBeFocused();
+  await page.keyboard.press("Shift+Tab");
   await expect(menu.locator(".sheet-close")).toBeFocused();
   await page.keyboard.press("Tab");
-  await expect(archive).toBeFocused();
+  await expect(tag).toBeFocused();
 });
 
 test("on a desk the menu does not repeat the title of the header above it", async ({

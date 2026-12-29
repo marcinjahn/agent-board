@@ -57,3 +57,6 @@ export const confirmArchive = signal<string | null>(null);
 
 /* The sid whose last request to be archived failed. */
 export const archiveFailed = signal<string | null>(null);
+
+/* The sid whose last chosen tag was not saved. */
+export const tagFailed = signal<string | null>(null);

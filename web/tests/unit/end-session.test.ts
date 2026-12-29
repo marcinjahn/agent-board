@@ -14,6 +14,7 @@ const MOCKED = [
   "../../src/board-reading.ts",
   "../../src/components/end-control.tsx",
   "../../src/components/archive-control.tsx",
+  "../../src/components/tag-control.tsx",
   "../../src/sheet-place.ts",
   "../../src/terminal.ts",
   "../../src/view-details.ts",
@@ -95,9 +96,14 @@ async function loaded(refreshed: () => void = () => {}) {
     archiveControlHasFocus: () => false,
     focusArchiveControl: () => false,
   }));
+  vi.doMock("../../src/components/tag-control.tsx", () => ({
+    tagControlHasFocus: () => false,
+    focusTagControl: () => false,
+  }));
   const End = await import("../../src/end-session.ts");
   const Board = await import("../../src/stores/board.ts");
   const Layout = await import("../../src/stores/layout.ts");
+  const Rows = await import("../../src/stores/rows.ts");
   const Selection = await import("../../src/stores/selection.ts");
   Board.phase.value = "ready";
   Board.sessions.value = [
@@ -131,7 +137,7 @@ async function loaded(refreshed: () => void = () => {}) {
       await ended;
     };
   }
-  return { ...End, menuOf, end, endUnsent, Board, Layout, Selection };
+  return { ...End, menuOf, end, endUnsent, Board, Layout, Rows, Selection };
 }
 
 test("the end is offered for the live session on screen in every arrangement", async () => {
@@ -148,6 +154,7 @@ test("the end is offered for the live session on screen in every arrangement", a
 });
 
 const unasked = (sid: string) => ({ sid, confirming: false, failed: false });
+const untagged = (sid: string) => ({ sid, chosen: null, failed: false });
 
 test("the menu of a live session offers its end and its archiving", async () => {
   const { menuOf } = await loaded();
@@ -157,7 +164,7 @@ test("the menu of a live session offers its end and its archiving", async () => 
   assert.deepStrictEqual(menu?.archive, unasked("a"));
 });
 
-test("the menu of a session without a terminal holds its archiving alone, and without a session there is none", async () => {
+test("the menu of a session without a terminal holds its tag and its archiving, and without a session there is none", async () => {
   const { menuOf } = await loaded();
   for (const sid of ["over", "apart"])
     assert.deepStrictEqual(menuOf(sid), {
@@ -167,12 +174,35 @@ test("the menu of a session without a terminal holds its archiving alone, and wi
       live: false,
       end: null,
       archive: unasked(sid),
+      tag: untagged(sid),
     });
   assert.strictEqual(menuOf(null), null);
 });
 
-test("a starting session is not archived, and the menu of an unreadable one holds nothing", async () => {
+test("the menu marks the tag of its session, or the one the user just chose, and none for an unknown word", async () => {
+  const { menuOf, Board, Rows, Selection } = await loaded();
+  Board.sessions.value = [
+    session("a", { tag: "teal" }),
+    session("over", { live: false, tag: "pink" }),
+    session("unknown", { tag: "ochre" }),
+  ];
+  assert.strictEqual(menuOf("a")?.tag?.chosen, "teal");
+  assert.strictEqual(menuOf("over")?.tag?.chosen, "pink");
+  assert.strictEqual(menuOf("unknown")?.tag?.chosen, null);
+
+  Rows.pendingTags.value = { a: { tag: "lime", answeredAt: null } };
+  Selection.tagFailed.value = "over";
+  assert.deepStrictEqual(menuOf("a")?.tag, {
+    sid: "a",
+    chosen: "lime",
+    failed: false,
+  });
+  assert.strictEqual(menuOf("over")?.tag?.failed, true);
+});
+
+test("a starting session is neither tagged nor archived, and the menu of an unreadable one holds nothing", async () => {
   const { menuOf, Board } = await loaded();
+  assert.strictEqual(menuOf("starting:new")?.tag, null);
   assert.strictEqual(menuOf("starting:new")?.archive, null);
   assert.strictEqual(menuOf("starting:new")?.usable, true);
   Board.sessions.value = [
@@ -185,6 +215,7 @@ test("a starting session is not archived, and the menu of an unreadable one hold
     live: false,
     end: null,
     archive: null,
+    tag: null,
   });
 });
 
@@ -510,7 +541,12 @@ const WAYS_TO_CLOSE: Record<string, (page: OnThePage) => unknown> = {
   "by going back": ({ Page }) => Page.closeOverlays(["sheet"]),
   "for the settings": ({ Page }) => Page.openSettings({} as HTMLElement),
   "for another session": ({ Page, menu }) =>
-    Page.drawMenu({ ...menu(), sid: "b", archive: unasked("b") }),
+    Page.drawMenu({
+      ...menu(),
+      sid: "b",
+      archive: unasked("b"),
+      tag: untagged("b"),
+    }),
   "when its session stops being live": ({ Page, menu }) =>
     Page.drawMenu({ ...menu(), live: false, end: null }),
 };
@@ -521,11 +557,13 @@ describe("the menu on the page", { timeout: 30_000 }, () => {
   });
 
   for (const [way, close] of Object.entries(WAYS_TO_CLOSE))
-    test(`closed ${way}, it forgets the question and the failure`, async () => {
+    test(`closed ${way}, it forgets the question and the failures`, async () => {
       const page = await menuOnThePage();
       page.askToArchive("a");
       page.Selection.archiveFailed.value = "a";
+      page.Selection.tagFailed.value = "a";
       page.draw();
+      assert.strictEqual(page.menu().tag?.failed, true);
       assert.deepStrictEqual(page.menu().archive, {
         sid: "a",
         confirming: true,
@@ -536,8 +574,10 @@ describe("the menu on the page", { timeout: 30_000 }, () => {
       assert.strictEqual(page.Layout.menuOpen.value, false);
       assert.strictEqual(page.Selection.confirmArchive.value, null);
       assert.strictEqual(page.Selection.archiveFailed.value, null);
-      const { sid, archive } = page.menu();
+      assert.strictEqual(page.Selection.tagFailed.value, null);
+      const { sid, archive, tag } = page.menu();
       assert.deepStrictEqual(archive, unasked(sid));
+      assert.deepStrictEqual(tag, untagged(sid));
     });
 
   test("asking one of its two questions takes back the other", async () => {

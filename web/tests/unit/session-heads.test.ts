@@ -106,6 +106,14 @@ test("the bar marks a session that works as working, whatever else waits in it",
   assert.deepStrictEqual(readBarTitle()?.mark, AT_WORK);
 });
 
+test("the bar has the tag of a tagged session, and none for another", async () => {
+  const { Board } = await loaded("phone");
+  const { readBarTitle } = await import("../../src/components/phone-bar.tsx");
+  assert.strictEqual(readBarTitle()?.tag, null);
+  Board.sessions.value = [{ ...ending, tag: "teal" }];
+  assert.strictEqual(readBarTitle()?.tag, "teal");
+});
+
 /* What the header holds beside the terminal. */
 async function headerOf(session: Session) {
   const { Layout } = await loaded("desk");
@@ -132,6 +140,11 @@ test("the header says that the session is ending", async () => {
 test("the header marks a session that works as working, whatever else waits in it", async () => {
   const header = await headerOf(WORKING_WITH_A_QUESTION);
   assert.deepStrictEqual(header?.mark, AT_WORK);
+});
+
+test("the header has the tag of a tagged session, and none for another", async () => {
+  assert.strictEqual((await headerOf({ ...ending, tag: "teal" }))?.tag, "teal");
+  assert.strictEqual((await headerOf(ending))?.tag, null);
 });
 
 test("side by side the header says why a session has no terminal, and nothing for one that has", async () => {

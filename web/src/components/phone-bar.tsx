@@ -10,6 +10,8 @@ import { partWords } from "../rules/line-parts.ts";
 import type { LinePart } from "../rules/line-parts.ts";
 import { stateMark } from "../rules/row-marks.ts";
 import type { RowMark } from "../rules/row-marks.ts";
+import { taggedWords } from "../rules/session-tag.ts";
+import type { SessionTag } from "../rules/session-tag.ts";
 import { barPart } from "../rules/state-parts.ts";
 import {
   currentSession,
@@ -17,6 +19,7 @@ import {
   isEnded,
   otherSessionsWaiting,
   sessionShown,
+  tagShown,
 } from "../sessions.ts";
 import type { ListedSession } from "../sessions.ts";
 import * as BoardStore from "../stores/board.ts";
@@ -27,6 +30,7 @@ import { Icon, Mark } from "./marks.tsx";
 /* What the bar says of the session on screen. */
 export type BarTitle = {
   name: string;
+  tag: SessionTag | null;
   /** The state; null where `note` stands in its place, or it is not known. */
   label: LinePart | null;
   /** What the terminal says while it is not connected, else "". */
@@ -52,6 +56,7 @@ export function readBarTitle(): BarTitle | null {
   const note = shown?.state === "ending" ? "" : terminalNote(session);
   return {
     name: displayedTitle(session),
+    tag: tagShown(session),
     label: note || !shown ? null : barPart(shown),
     note,
     mark: !note && shown ? stateMark(shown.state) : null,
@@ -156,15 +161,29 @@ function BackButton({
 
 /* The session's name over its state. */
 function TitleContent({
-  title: { name, label, note, mark },
+  title: { name, tag, label, note, mark },
 }: {
   title: BarTitle;
 }) {
+  const nameText = (
+    <span class="bar-name" id="bar-name">
+      {name}
+    </span>
+  );
   return (
     <>
-      <span class="bar-name" id="bar-name">
-        {name}
-      </span>
+      {tag ? (
+        <span class="bar-tagged">
+          <span
+            class={"tag-square tag-" + tag}
+            role="img"
+            aria-label={taggedWords(tag)}
+          />
+          {nameText}
+        </span>
+      ) : (
+        nameText
+      )}
       <span class="bar-state" id="bar-state" hidden={!label && !note}>
         {mark && <Mark id="bar-mark" mark={mark} />}
         {note ? (

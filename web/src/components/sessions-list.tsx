@@ -12,6 +12,8 @@ import type { Arrangement } from "../rules/page-layout.ts";
 import { SESSION_GROUPS } from "../rules/session-groups.ts";
 import type { SessionRow } from "../rules/session-groups.ts";
 import type { WaitingCount } from "../rules/session-state.ts";
+import { taggedEnding } from "../rules/session-tag.ts";
+import type { SessionTag } from "../rules/session-tag.ts";
 import {
   displayedTitle,
   endedSessions,
@@ -35,6 +37,7 @@ type Tab = SessionRow &
     id: string;
     title: string;
     current: boolean;
+    tag: SessionTag | null;
     /** The row leads to a page of its own. */
     leadsOn: boolean;
   };
@@ -198,7 +201,8 @@ class Row extends Component<RowProps> {
         class="tab"
         mark={tab.mark}
         title={tab.title}
-        tip={tab.title + "\n" + lineWords(tab.parts)}
+        tip={tab.title + "\n" + lineWords(tab.parts) + taggedEnding(tab.tag)}
+        tag={tab.tag}
         strong={waiting}
         faint={tab.group === "ended"}
         line={<LineParts parts={tab.parts} />}

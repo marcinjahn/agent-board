@@ -1,5 +1,5 @@
-/* The menu of the session on screen with its button: the archiving and the end of the session and, on
-   a phone, before them the session's whole title and what the terminal says. Both follow
+/* The menu of the session on screen with its button: the tag, the archiving and the end of the session
+   and, on a phone, before them the session's whole title and what the terminal says. Both follow
    `LayoutStore.menuOpen` by themselves, so that opening the menu draws nothing else of the page. */
 
 import { createRef } from "preact";
@@ -13,6 +13,8 @@ import { EndControl, focusEndControl } from "./end-control.tsx";
 import type { EndSnapshot } from "./end-control.tsx";
 import { Icon } from "./marks.tsx";
 import { Sheet } from "./sheet.tsx";
+import { focusTagControl, TagControl } from "./tag-control.tsx";
+import type { TagSnapshot } from "./tag-control.tsx";
 
 export type MenuSnapshot = {
   /** The session the menu is of. */
@@ -25,15 +27,18 @@ export type MenuSnapshot = {
   end: EndSnapshot | null;
   /** Null where the session cannot be archived. */
   archive: ArchiveSnapshot | null;
+  /** Null where the session cannot be tagged. */
+  tag: TagSnapshot | null;
 };
 
 /* The menu with nothing asked and no failure said; the same object where that is so already. */
 export function withNothingAsked(menu: MenuSnapshot): MenuSnapshot {
-  const { archive } = menu;
-  if (!archive?.confirming && !archive?.failed) return menu;
+  const { archive, tag } = menu;
+  if (!archive?.confirming && !archive?.failed && !tag?.failed) return menu;
   return {
     ...menu,
-    archive: { sid: archive.sid, confirming: false, failed: false },
+    archive: archive && { ...archive, confirming: false, failed: false },
+    tag: tag && { ...tag, failed: false },
   };
 }
 
@@ -145,6 +150,7 @@ export function SessionMenuSheet({
 function MenuEntries({ menu }: { menu: MenuSnapshot | null }) {
   return (
     <>
+      <TagControl tag={menu && menu.tag} />
       <ArchiveControl archive={menu && menu.archive} />
       <EndControl end={menu && menu.end} />
     </>
@@ -152,7 +158,7 @@ function MenuEntries({ menu }: { menu: MenuSnapshot | null }) {
 }
 
 function focusFirstEntry(): void {
-  if (!focusArchiveControl()) focusEndControl();
+  if (!focusTagControl() && !focusArchiveControl()) focusEndControl();
 }
 
 function useOnceClosed(open: boolean, act: () => void): void {

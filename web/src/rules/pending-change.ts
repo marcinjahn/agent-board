@@ -37,12 +37,16 @@ export function changed(item: Item, { patch, at }: PendingChange): Item {
       updatedAt: at,
     };
   if ("sendAgain" in patch) return { ...undelivered, pending: true };
-  if ("done" in patch && !patch.done) return { ...undelivered, user: { done: false } };
+  if ("done" in patch && !patch.done)
+    return { ...undelivered, user: { done: false } };
   return { ...undelivered, user: { ...patch, at }, pending: true };
 }
 
 /** Whether the board of this read ends the change. A read that was under way when the write was
  * answered may have been taken before it, so only one started later is known to have the change. */
-export function endedBy({ answeredAt }: PendingChange, read: number): boolean {
+export function endedBy(
+  { answeredAt }: Pick<PendingChange, "answeredAt">,
+  read: number,
+): boolean {
   return answeredAt !== null && read > answeredAt;
 }

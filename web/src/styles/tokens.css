@@ -18,7 +18,8 @@
    --needs and --needs-ink are the fill and the text of what waits for the user, and nothing else is
    filled with that colour: a count of reports to read alone is quiet. --mark-warn is a warning that
    asks nothing of the user, so it is kept apart from them. --tint-* are the quiet fills of the other
-   states. */
+   states. --tag-* are the session tags the user gives, which stand for no state: they are kept apart
+   from each other, also for eyes that see fewer colours, and from the colours of the states. */
 @layer tokens {
   :root {
     color-scheme: light;
@@ -132,6 +133,11 @@
     --mark-warn: #9c4606;
     --mark-bad: #b42323;
     --mark-turn: #6d2fd6;
+    --tag-sky: #1486d6;
+    --tag-teal: #00695f;
+    --tag-lime: #648c00;
+    --tag-pink: #d94a92;
+    --tag-purple: #5b2aa8;
     --danger: #b42323;
     --tint-neutral: var(--fill);
     --tint-ok: #dff2e4;
@@ -205,6 +211,11 @@
       --mark-warn: #dbd76f;
       --mark-bad: #ff6b63;
       --mark-turn: #b794ff;
+      --tag-sky: #6cc5ff;
+      --tag-teal: #1ca593;
+      --tag-lime: #b6e434;
+      --tag-pink: #ff9ac8;
+      --tag-purple: #a274f0;
       --danger: #ff6b63;
       --tint-ok: #173221;
       --tint-warn: #32311a;
@@ -276,6 +287,11 @@
     --mark-warn: #dbd76f;
     --mark-bad: #ff6b63;
     --mark-turn: #b794ff;
+    --tag-sky: #6cc5ff;
+    --tag-teal: #1ca593;
+    --tag-lime: #b6e434;
+    --tag-pink: #ff9ac8;
+    --tag-purple: #a274f0;
     --danger: #ff6b63;
     --tint-ok: #173221;
     --tint-warn: #32311a;

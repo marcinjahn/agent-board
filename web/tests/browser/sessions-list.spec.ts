@@ -4,6 +4,8 @@ import { backToList } from "./navigation";
 import { poll } from "./overview";
 import { rectangleOf } from "./support/geometry";
 import { expect, test } from "./support/test";
+import { addTaggedSessions, colourOf, edgeOf } from "./tagged-sessions";
+import type { Tag } from "./tagged-sessions";
 
 const STARTING = "opening-hours-1";
 
@@ -29,6 +31,19 @@ async function openList(
   await page.goto(`/#${sid}`);
   if (isMobile) await backToList(page);
   await expect(page.locator("#tabs")).toBeVisible();
+}
+
+/** Loads the page anew with a list of `width` px, on a desk. */
+async function setListWidth(page: Page, width: number): Promise<void> {
+  await page.evaluate(
+    (stored) => localStorage.setItem("agent-board.sessions", stored),
+    String(width),
+  );
+  await page.reload();
+  const list = page.locator("#page-pane > .sessions");
+  await expect
+    .poll(async () => Math.round((await rectangleOf(list)).width))
+    .toBe(width);
 }
 
 test("each session stands in the group of its state, with its mark and its words", async ({
@@ -318,15 +333,7 @@ test("a row's parts are all in sight, a time never breaks, and its tooltip has a
 
   if (!isMobile) {
     for (const width of [184, 236]) {
-      await page.evaluate(
-        (stored) => localStorage.setItem("agent-board.sessions", stored),
-        String(width),
-      );
-      await page.reload();
-      const list = page.locator("#page-pane > .sessions");
-      await expect
-        .poll(async () => Math.round((await rectangleOf(list)).width))
-        .toBe(width);
+      await setListWidth(page, width);
       await expectRowsWhole(`a list of ${width} px`);
     }
     return;
@@ -343,6 +350,113 @@ test("a row's parts are all in sight, a time never breaks, and its tooltip has a
   await page.setViewportSize({ width: 1133, height: 744 });
   await expect(page.locator("#session h1")).toBeVisible();
   await expectRowsWhole("a list at the side");
+});
+
+/** Expects the tag edge of a row in the colour of its tag, and no corner of its group to cut it. */
+async function expectWholeEdge(row: Locator, tag: Tag): Promise<void> {
+  const edge = await edgeOf(row);
+  const about = `the edge of ${tag}: ${JSON.stringify(edge)}`;
+  expect(edge.drawn, about).toBe(true);
+  expect(edge.colour, about).toBe(await colourOf(row.page(), tag));
+  expect(edge.width, about).toBe(3);
+  const { height } = await rectangleOf(row);
+  expect(edge.top + edge.height + edge.bottom, about).toBeCloseTo(height, 0);
+
+  const corner = await row.evaluate((element) =>
+    parseFloat(
+      getComputedStyle(element.closest(".grouped-rows")!).borderTopLeftRadius,
+    ),
+  );
+  /* The round end of the edge is a circle, whose farthest point from the middle of the group's own
+     round corner has to be within that corner. */
+  const round = Math.min(edge.radius, edge.width / 2);
+  for (const inset of [edge.top, edge.bottom]) {
+    const across = Math.max(0, corner - edge.left - round);
+    const down = Math.max(0, corner - inset - round);
+    if (across && down)
+      expect(Math.hypot(across, down) + round, about).toBeLessThanOrEqual(
+        corner,
+      );
+  }
+}
+
+test("a tag is an edge on its session's row that moves nothing, and is said in the tooltip and in the header", async ({
+  page,
+  board,
+  sessions,
+  isMobile,
+}) => {
+  const { sky, teal, untagged, lime, pink, purple, counted, ended } =
+    await addTaggedSessions(board, sessions);
+  await openList(page, untagged.sid, isMobile);
+
+  const expectSameText = async (where: string) => {
+    const [tagged, plain] = [teal, untagged].map(({ sid }) =>
+      rowOfSession(page, sid),
+    );
+    /* Both say how long ago they were active, and the minute may turn between two readings. */
+    await expect(async () => {
+      expect(await tagged.locator(".line-part").allTextContents()).toEqual(
+        await plain.locator(".line-part").allTextContents(),
+      );
+      const text = await rectangleOf(tagged.locator(".grouped-text"));
+      const plainText = await rectangleOf(plain.locator(".grouped-text"));
+      expect(text.left, `the text's start, ${where}`).toBeCloseTo(
+        plainText.left,
+        1,
+      );
+      expect(text.width, `the text's width, ${where}`).toBeCloseTo(
+        plainText.width,
+        1,
+      );
+      expect(
+        (await rectangleOf(tagged)).height,
+        `the row's height, ${where}`,
+      ).toBeCloseTo((await rectangleOf(plain)).height, 1);
+    }).toPass({ timeout: 5000 });
+  };
+  if (isMobile)
+    for (const width of [375, 320]) {
+      await page.setViewportSize({ width, height: 667 });
+      await expectSameText(`a phone of ${width} px`);
+    }
+  else
+    for (const width of [184, 236]) {
+      await setListWidth(page, width);
+      await expect(rowOfSession(page, teal.sid)).toBeVisible();
+      await expectSameText(`a list of ${width} px`);
+    }
+
+  await page.locator("#ended-toggle").click();
+  for (const [{ sid }, tag] of [
+    [sky, "sky"],
+    [teal, "teal"],
+    [lime, "lime"],
+    [pink, "pink"],
+    [purple, "purple"],
+    [counted, "pink"],
+    [ended, "sky"],
+  ] as const) {
+    const row = rowOfSession(page, sid);
+    await expect(row).toHaveAttribute("title", new RegExp(`, tagged ${tag}$`));
+    await expect(row).toHaveAccessibleName(new RegExp(`tagged ${tag}`));
+    await expectWholeEdge(row, tag);
+  }
+  const running = page.locator("#sessions-running .tab");
+  await expect(running.first()).toHaveId(`tab-${sky.sid}`);
+  await expect(running.last()).toHaveId(`tab-${purple.sid}`);
+
+  const plain = rowOfSession(page, untagged.sid);
+  await expect(plain).not.toHaveAttribute("title", /tagged/);
+  expect((await edgeOf(plain)).drawn).toBe(false);
+
+  if (isMobile) return;
+  const tagInHeader = page.locator("#session h1 .session-tag");
+  await expect(page.locator("#session h1")).toHaveText(untagged.title);
+  await expect(tagInHeader).toHaveCount(0);
+  await rowOfSession(page, teal.sid).click();
+  await expect(tagInHeader).toHaveText("teal");
+  await expect(tagInHeader).toHaveAccessibleName("tagged teal");
 });
 
 test("a long title is whole in the header beside the list, and has two lines in its row", async ({

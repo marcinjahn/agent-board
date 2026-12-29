@@ -8,7 +8,8 @@ import path from "node:path";
 import { test } from "vitest";
 
 import { STYLES } from "./page-files.js";
-import { declarations, ruleOf, withoutComments } from "./style-rules.js";
+import { declarations, withoutComments } from "./style-rules.js";
+import { colourOf, contrast, LIGHT, THEMES } from "./theme-colours.js";
 
 const LEAST_FOR_TEXT = 4.5;
 const LEAST_FOR_MARKS = 3;
@@ -40,10 +41,18 @@ const SHAPES = {
   "needs-edge": ".grouped-mark.needs .edged",
   "ink-3": ".switch.drawn::before",
   "accent-ink": ".switch.drawn:checked::before",
+  "tag-sky": ".tag-sky::before",
+  "tag-teal": ".tag-teal::before",
+  "tag-lime": ".tag-lime::before",
+  "tag-pink": ".tag-pink::before",
+  "tag-purple": ".tag-purple::before",
 };
+
+const TAGS = ["tag-sky", "tag-teal", "tag-lime", "tag-pink", "tag-purple"];
 
 /* The marks of a list's row whose ink is no ink of a text there. */
 const ROW_MARKS = [
+  ...TAGS,
   "needs-edge",
   "accent",
   "mark-good",
@@ -146,7 +155,7 @@ const GROUNDS = [
       "mark-warn",
       "mark-bad",
     ],
-    marks: ["edge", ...STATE_MARKS],
+    marks: ["edge", ...STATE_MARKS, ...TAGS],
   },
   {
     token: "bg-head",
@@ -160,7 +169,7 @@ const GROUNDS = [
       "mark-warn",
       "mark-bad",
     ],
-    marks: STATE_MARKS,
+    marks: [...STATE_MARKS, ...TAGS],
   },
   {
     token: "bg-sunken",
@@ -228,6 +237,7 @@ const WITHOUT_TEXT = {
   "ink-3": "the knob of a switch that is off",
   "accent-ink": "the knob of a switch that is on",
   "mark-good": "the amount of a bar",
+  ...Object.fromEntries(TAGS.map((tag) => [tag, "a tag edge or its square"])),
   dim: "what covers the page under a sheet",
   "qr-bg": "the ground of a picture to scan",
   "term-bg": "the terminal, which has colours of its own",
@@ -239,20 +249,6 @@ const PALER_WITHOUT_TEXT = [
   '.pending-image[data-state="sending"] img',
 ];
 
-const TOKENS = withoutComments(
-  fs.readFileSync(path.join(STYLES, "tokens.css"), "utf8"),
-);
-
-const LIGHT = tokensOf(":root");
-const THEMES = {
-  light: LIGHT,
-  "dark by the system": {
-    ...LIGHT,
-    ...tokensOf(':root:not([data-theme="light"])'),
-  },
-  "dark by choice": { ...LIGHT, ...tokensOf(':root[data-theme="dark"]') },
-};
-
 const RULES = ["base.css", "layout.css", "components.css"].flatMap((file) =>
   [
     ...withoutComments(
@@ -263,51 +259,6 @@ const RULES = ["base.css", "layout.css", "components.css"].flatMap((file) =>
     declared: declarations(body),
   })),
 );
-
-function tokensOf(selector) {
-  return Object.fromEntries(
-    ruleOf(TOKENS, selector).map(({ property, value }) => [
-      property.replace(/^--/, ""),
-      value,
-    ]),
-  );
-}
-
-/* The colour as red, green, blue and how much it covers, or null where the value is no colour. */
-function colourOf(theme, token) {
-  const value = theme[token];
-  const other = value?.match(/^var\(--([\w-]+)\)$/);
-  if (other) return colourOf(theme, other[1]);
-  const hex = value?.match(/^#([\da-f]{2})([\da-f]{2})([\da-f]{2})$/i);
-  if (hex) return [...hex.slice(1).map((part) => parseInt(part, 16)), 1];
-  const rgb = value?.match(/^rgb\((\d+) (\d+) (\d+) \/ ([\d.]+)\)$/);
-  return rgb ? rgb.slice(1).map(Number) : null;
-}
-
-function laidOver(top, below) {
-  const share = top[3];
-  return below.map((part, index) =>
-    index === 3 ? 1 : top[index] * share + part * (1 - share),
-  );
-}
-
-function luminance(colour) {
-  const [red, green, blue] = colour.slice(0, 3).map((part) => {
-    const share = part / 255;
-    return share <= 0.04045 ? share / 12.92 : ((share + 0.055) / 1.055) ** 2.4;
-  });
-  return 0.2126 * red + 0.7152 * green + 0.0722 * blue;
-}
-
-function contrast(theme, ink, { token, over }) {
-  const own = colourOf(theme, token);
-  const ground = over ? laidOver(own, colourOf(theme, over)) : own;
-  assert.strictEqual(ground[3], 1, `--${token} names what it lies over`);
-  const [darker, lighter] = [colourOf(theme, ink), ground]
-    .map(luminance)
-    .sort((one, other) => one - other);
-  return (lighter + 0.05) / (darker + 0.05);
-}
 
 /* Each pair under `least` in a theme, with its contrast rounded down. */
 function tooFaint(inksOf, least) {

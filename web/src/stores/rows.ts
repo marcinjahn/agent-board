@@ -6,6 +6,7 @@ import { signal } from "@preact/signals";
 import type { ItemRef } from "../item-place.ts";
 import type { PendingChange } from "../rules/pending-change.ts";
 import type { ReadReport } from "../rules/read-reports.ts";
+import type { SessionTag } from "../rules/session-tag.ts";
 
 export type Unsaved = { text: string; mark: string };
 
@@ -37,3 +38,9 @@ export const readReports = signal<Record<string, ReadReport>>({});
 
 /* By sid, the notices of a start that the user dismissed and the board on the page may still have. */
 export const noticesDismissed = signal<Record<string, true>>({});
+
+/* By sid, the tags that the board on the page does not have yet, see tagShown(). `answeredAt` is null
+   exactly while a write for the session is under way. */
+export const pendingTags = signal<
+  Record<string, { tag: SessionTag | null } & Pick<PendingChange, "answeredAt">>
+>({});

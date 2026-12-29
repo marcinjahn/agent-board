@@ -1,4 +1,4 @@
-/* What the user changes on the board: the items of the rows, the session archived and the
+/* What the user changes on the board: the items of the rows, the session archived or tagged and the
    notice of its start dismissed. */
 
 import { refresh } from "./board-reading.ts";
@@ -26,9 +26,10 @@ import * as ItemRules from "./rules/item-rules.ts";
 import { rowsOf } from "./rules/list-outline.ts";
 import * as NotificationRules from "./rules/notification-rules.ts";
 import type { Patch } from "./rules/pending-change.ts";
+import type { SessionTag } from "./rules/session-tag.ts";
 import { chooseSession, readItems, selectNone } from "./selected-session.ts";
 import { postJson } from "./server.ts";
-import { needsYouCount } from "./sessions.ts";
+import { needsYouCount, sessionOf, tagShown } from "./sessions.ts";
 import * as BoardStore from "./stores/board.ts";
 import * as DrawingStore from "./stores/drawing.ts";
 import { drop, put } from "./stores/keyed.ts";
@@ -276,6 +277,50 @@ export function dismissWindowNotice(sid: string): void {
       });
     },
   );
+}
+
+/* ---------- the tag ---------- */
+
+/* Shows the tag at once, then writes it. While a write for the session is under way the tag only
+   waits for it, so that the last one chosen is the last one written. */
+export function setTag(sid: string, tag: SessionTag | null): void {
+  const session = sessionOf(sid);
+  if (!session) return;
+  const failedBefore = SelectionStore.tagFailed.value !== null;
+  SelectionStore.tagFailed.value = null;
+  if (tag === tagShown(session)) {
+    if (failedBefore) redraw();
+    return;
+  }
+  const underWay = RowStore.pendingTags.value[sid]?.answeredAt === null;
+  put(RowStore.pendingTags, sid, { tag, answeredAt: null });
+  redraw();
+  if (!underWay) void writeTag(sid);
+}
+
+async function writeTag(sid: string): Promise<void> {
+  const chosen = RowStore.pendingTags.value[sid];
+  if (!chosen) return;
+  const { tag } = chosen;
+  const saved = await send("sessions/" + sid + "/tag", { tag }).then(
+    () => true,
+    () => false,
+  );
+  const last = RowStore.pendingTags.value[sid] ?? chosen;
+  if (last !== chosen && !(saved && last.tag === tag)) return writeTag(sid);
+  if (saved)
+    put(RowStore.pendingTags, sid, {
+      tag,
+      answeredAt: BoardStore.reads.value,
+    });
+  else
+    keepPlace(() => {
+      drop(RowStore.pendingTags, sid);
+      SelectionStore.tagFailed.value = sid;
+      requestRedraw();
+    });
+  /* After a failure as well: a tag written just before it is not on the page yet. */
+  await readWritten();
 }
 
 /* ---------- archiving ---------- */

@@ -15,6 +15,7 @@ function row(id: string, group: ListedRow["group"]): ListedRow {
     mark: { drawing: "ring", tone: "idle" },
     words: ["State of " + id],
     current: false,
+    tag: null,
   };
 }
 
@@ -40,6 +41,17 @@ test("a session of the rail says what waits and its state, as its row does", () 
   assert.deepStrictEqual(
     rail.sessions.map((session) => session.state),
     ["2 to read · Working", "Working"],
+  );
+});
+
+test("a session of the rail has the tag of its row", () => {
+  const rail = sessionsRail([
+    { ...row("a", "waiting"), tag: "teal" },
+    row("b", "running"),
+  ]);
+  assert.deepStrictEqual(
+    rail.sessions.map((session) => session.tag),
+    ["teal", null],
   );
 });
 

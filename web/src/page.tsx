@@ -342,6 +342,7 @@ function putSessionMenuAway(): void {
   LayoutStore.menuOpen.value = false;
   SelectionStore.confirmArchive.value = null;
   SelectionStore.archiveFailed.value = null;
+  SelectionStore.tagFailed.value = null;
   const menu = drawn.menu && withNothingAsked(drawn.menu);
   if (menu !== drawn.menu) draw({ menu });
 }

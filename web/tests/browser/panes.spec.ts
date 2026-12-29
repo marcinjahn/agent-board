@@ -18,6 +18,7 @@ import { PhoneKeyboard } from "./phone-keyboard";
 import { answerAddresses } from "./settings";
 import { rectangleOf, scrollOf } from "./support/geometry";
 import { expect, test, testOnKeptSession } from "./support/test";
+import { colourOf, edgeOf } from "./tagged-sessions";
 
 test.skip(({ isMobile }) => isMobile, "a phone shows one view at every size");
 
@@ -323,10 +324,27 @@ test.describe("on a tablet", () => {
       (await rectangleOf(rail)).top,
     );
     replies.change((reply) =>
-      changeSession(reply, first, { displayedTitle: "Count the atlases" }),
+      changeSession(reply, first, {
+        displayedTitle: "Count the atlases",
+        tag: "teal",
+      }),
     );
     await expect(markOf(first)).toHaveAttribute("title", /^Count the atlases/);
     expect((await scrollOf(rail)).top).toBe(put);
+
+    await expect(markOf(first)).toHaveAttribute("title", /, tagged teal$/);
+    await expect(markOf(first)).toHaveAccessibleName(/, tagged teal$/);
+    expect(await edgeOf(markOf(first))).toMatchObject({
+      drawn: true,
+      colour: await colourOf(page, "teal"),
+      width: 3,
+    });
+    await expect(markOf(last)).not.toHaveAttribute("title", /tagged/);
+    expect((await edgeOf(markOf(last))).drawn).toBe(false);
+    const tagged = await rectangleOf(markOf(first));
+    const untagged = await rectangleOf(markOf(last));
+    expect(tagged.width).toBeCloseTo(untagged.width, 1);
+    expect(tagged.height).toBeCloseTo(untagged.height, 1);
   });
 
   test("three panes fill the window, and a finger beside a handle drags it but on a row opens the row", async ({

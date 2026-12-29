@@ -50,6 +50,8 @@ export type Session = {
   excerpt?: string;
   /** What the start had to tell about the session's window, until the user dismisses it. */
   windowNotice?: string;
+  /** The word of the session tag, absent where there is none. */
+  tag?: string;
 
   derivedState?: unknown;
   archived?: unknown;
