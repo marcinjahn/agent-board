@@ -15,10 +15,12 @@ const FAILING_PROGRAMS = [
   "alacritty",
   "claude",
   "claude-cage",
+  "cswap",
   "gh",
   "podman",
   "systemctl",
   "systemd-run",
+  "tailscale",
   "umbriel",
 ];
 
@@ -42,6 +44,8 @@ const FAILING_PROGRAMS = [
  * @property {{name: string, phases: object[]}} [initiative] a phase's `tasks`, `splitStartedAt` and
  *   `now` go to its `TASKS.json`, its other keys to `PHASES.json`
  * @property {boolean} [ended]
+ * @property {number} [updated] how many minutes ago its board was last written; else its place in
+ *   the list
  */
 
 /* ---------- a run ---------- */
@@ -254,7 +258,10 @@ class ThrowawayBoard {
     Object.keys(sessions).forEach((sid, index) => {
       const file = this.#boardFile(sid);
       const board = JSON.parse(fs.readFileSync(file, "utf8"));
-      board.session.updatedAt = minutesBefore(now, index + 1);
+      board.session.updatedAt = minutesBefore(
+        now,
+        sessions[sid].updated ?? index + 1,
+      );
       writeFile(file, JSON.stringify(board));
     });
 
@@ -279,6 +286,20 @@ class ThrowawayBoard {
     const plan = this.#planDirectory(sid);
     const { mtimeMs } = fs.statSync(path.join(plan, "PHASES.json"));
     writePlan(plan, initiative, new Date(mtimeMs + 1000));
+  }
+
+  /**
+   * Breaks the plan of a session that was added with one, after the server has read it, so that the
+   * last good reading is what it still shows.
+   *
+   * @param {string} sid
+   */
+  async damagePlan(sid) {
+    await this.request(`api/sessions/${sid}/initiative`);
+    const file = path.join(this.#planDirectory(sid), "PHASES.json");
+    const changed = new Date(fs.statSync(file).mtimeMs + 1000);
+    writeFile(file, '{"initiative": ');
+    fs.utimesSync(file, changed, changed);
   }
 
   /**

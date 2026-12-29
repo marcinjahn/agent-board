@@ -8,7 +8,9 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 
+import { PhoneKeyboard } from "../web/tests/browser/phone-keyboard.ts";
 import { openBrowser, routeTerminals } from "./lib/browser.mjs";
+import { decision, MANY_BOARD, MANY_SHOWN } from "./lib/many-board.mjs";
 import {
   DEPLOY_OWNER,
   endAtSignals,
@@ -27,7 +29,9 @@ const USAGE = `usage: node scripts/page-pictures.mjs --out <directory> [options]
 
   --binary <path>       the board binary (default target/debug/agent-board)
   --out <directory>     where the pictures go
-  --scene <name>        a scene to take, repeatable (default all)
+  --scene <name>        a scene to take, repeatable (default all); among them are the places and
+                        the sessions list with every kind of row, the menus, the states of the
+                        sheets, the bar of places when solid, and a phone's keyboard
   --size <W>x<H>        a window size, repeatable (default 1400x900, with --phone 390x844)
   --theme light|dark    one theme (default both)
   --corners soft|square how corners are (default soft)
@@ -37,25 +41,6 @@ const USAGE = `usage: node scripts/page-pictures.mjs --out <directory> [options]
   --serve               start the board, print its address and wait until interrupted`;
 
 /* ---------- the made-up sessions ---------- */
-
-const decision = {
-  kind: "decision",
-  title: "How long may a member keep a borrowed book?",
-  why: "The reminder schedule and the overdue report both depend on the loan period.",
-  unblocks: "Reminder e-mails",
-  options: [
-    {
-      label: "Three weeks",
-      detail: "What the printed rules of the library say today.",
-    },
-    {
-      label: "Four weeks",
-      detail: "Fewer renewals at the desk, longer waits for popular titles.",
-    },
-  ],
-  recommended: "Three weeks",
-  order: 1,
-};
 
 const action = {
   kind: "action",
@@ -352,16 +337,16 @@ const running = (description, text) => ({
 
 /* The events of one call that began `minutes` ago: its start, its own end `end`, and the batch that
    ends with it. */
-function callEvents(callId, minutes, call, end) {
+function callEvents(callId, minutes, call, end, agentId = MOVER) {
   const { tool } = call;
-  const of = { agentId: MOVER, callId };
+  const of = { agentId, callId };
   return [
     { event: "PreToolUse", minutes, ...of, ...call },
     { minutes: minutes - 0.2, ...of, tool, durationMs: 12000, ...end },
     {
       event: "PostToolBatch",
       minutes: minutes - 0.3,
-      agentId: MOVER,
+      agentId,
       batch: [{ ...call, callId, failed: end.event === "PostToolUseFailure" }],
     },
   ];
@@ -369,31 +354,40 @@ function callEvents(callId, minutes, call, end) {
 
 const DONE = { event: "PostToolUse" };
 
-const MOVER_EVENTS = [
-  {
-    event: "PreToolUse",
-    minutes: 41.1,
-    callId: "launch-mover",
-    tool: "Agent",
-    description: "Move the records",
-  },
-  { event: "SubagentStart", minutes: 41, agentId: MOVER },
-  {
-    event: "PostToolUse",
-    minutes: 40.9,
-    callId: "launch-mover",
-    tool: "Agent",
-    launched: { agentId: MOVER, status: "async_launched" },
-  },
-  ...callEvents(
-    "enter",
-    40,
+/* The events of an agent launched `minutes` ago, up to its entering its task's workspace. */
+function agentInWorkspace(agentId, directory, minutes, description) {
+  const callId = `launch-${agentId}`;
+  return [
     {
-      ...running("Enter the workspace", "workspace.sh enter card-index"),
-      workspaces: [{ directory: MOVER_WORKSPACE, how: "entered" }],
+      event: "PreToolUse",
+      minutes: minutes + 0.1,
+      callId,
+      tool: "Agent",
+      description,
     },
-    { ...DONE, entered: true },
-  ),
+    { event: "SubagentStart", minutes, agentId },
+    {
+      event: "PostToolUse",
+      minutes: minutes - 0.1,
+      callId,
+      tool: "Agent",
+      launched: { agentId, status: "async_launched" },
+    },
+    ...callEvents(
+      `enter-${agentId}`,
+      minutes - 1,
+      {
+        ...running("Enter the workspace", "workspace.sh enter"),
+        workspaces: [{ directory, how: "entered" }],
+      },
+      { ...DONE, entered: true },
+      agentId,
+    ),
+  ];
+}
+
+const MOVER_EVENTS = [
+  ...agentInWorkspace(MOVER, MOVER_WORKSPACE, 41, "Move the records"),
   ...callEvents("read-1", 36, { tool: "Read" }, DONE),
   ...callEvents("read-2", 35, { tool: "Read" }, DONE),
   ...callEvents("edit-1", 31, editing("src/cards.py"), DONE),
@@ -781,6 +775,195 @@ const ADDRESS_ANSWERS = {
   "made-up-code": { GET: { type: "image/svg+xml", body: QR_CODE } },
 };
 
+/* ---------- the made-up plan of every row the Initiative place can draw ---------- */
+
+/* 300 characters, the most the server takes. */
+const OWN_TEXT =
+  "waits for the bookbinder, who has the cards of drawers 7 to 9 until Thursday; the records of " +
+  "the first six drawers are compared with the printed catalogue meanwhile, the margin notes that " +
+  "nobody can read are photographed again, and the volunteers were asked to look for the two cards " +
+  "lost in the move";
+
+/* `total` tasks of which the first `completed` are done. */
+function countedTasks(completed, total) {
+  return Array.from({ length: total }, (_, index) =>
+    task(
+      index + 1,
+      `Move drawer ${index + 1}`,
+      index < completed ? "completed" : "pending",
+    ),
+  );
+}
+
+const inProgressSince = (hours, title) => ({
+  title,
+  status: "in_progress",
+  startedAt: ago({ hours }),
+});
+
+const FIGURE_PHASES = [
+  {
+    ...inProgressSince(3, "Member records"),
+    tasks: [
+      task(1, "Import", "completed"),
+      task(2, "Match the card numbers", "in_progress", {
+        startedAt: ago({ minutes: 20 }),
+      }),
+      task(3, "Check the totals", "pending"),
+    ],
+  },
+  {
+    title: "Shelf labels",
+    status: "in_progress",
+    tasks: [
+      task(1, "Choose the label size", "pending", {
+        type: "user",
+        model: undefined,
+      }),
+    ],
+  },
+  {
+    ...inProgressSince(3, "Card index"),
+    now: { text: OWN_TEXT, since: ago({ minutes: 5 }) },
+    tasks: [
+      task(1, "Scan the drawers", "in_progress", {
+        startedAt: ago({ minutes: 30 }),
+      }),
+      task(2, "Move the records", "pending"),
+    ],
+  },
+  {
+    ...inProgressSince(2, "Overdue report"),
+    tasks: [
+      task(1, "Write the report", "in_progress", {
+        startedAt: ago({ minutes: 50 }),
+      }),
+    ],
+  },
+  { ...inProgressSince(1, "Opening hours") },
+  {
+    title: "Holds queue",
+    status: "pending",
+    splitStartedAt: ago({ hours: 2 }),
+  },
+  {
+    title: "Public search",
+    status: "pending",
+    blockedBy: [1],
+    upstreamGate: "merged",
+  },
+  {
+    title: "Self-service kiosk",
+    status: "pending",
+    blockedBy: [2],
+    upstreamGate: "deployed",
+  },
+  {
+    title: "Branch launch",
+    status: "pending",
+    blockedBy: [1, 2, 3, 4, 5, 6, 7, 8],
+  },
+  {
+    title: "Printed catalogue",
+    status: "completed",
+    startedAt: ago({ days: 3 }),
+    completedAt: ago({ days: 2 }),
+    tasks: countedTasks(3, 3),
+  },
+  {
+    id: 126,
+    title: "Returns desk",
+    status: "in_progress",
+    tasks: countedTasks(104, 130),
+  },
+];
+
+const workspaceOf = (name) => `/srv/.jj-workspaces/lending-library/${name}`;
+
+/* Its agent was last heard of 25 minutes ago, while the session goes on. */
+const UNHEARD_EVENTS = agentInWorkspace(
+  "b2c3d4e5f60071829",
+  workspaceOf("reading-room-phase-4-task-1"),
+  26,
+  "Write the report",
+);
+
+/* Its agent was last heard of 40 minutes ago, and the session stopped without it. */
+const IDLE_EVENTS = agentInWorkspace(
+  "c3d4e5f6007182930",
+  workspaceOf("shelf-survey-phase-1-task-1"),
+  41,
+  "Survey the shelves",
+);
+
+/* ---------- the made-up sessions of every kind ---------- */
+
+const BLOCKED_EVENTS = [
+  { event: "UserPromptSubmit", minutes: 6 },
+  {
+    event: "PermissionRequest",
+    minutes: 5,
+    tool: "Bash",
+    description: "Count the returned books",
+    callId: "call-1",
+  },
+];
+
+const FAILED_EVENTS = [
+  { event: "UserPromptSubmit", minutes: 8 },
+  { event: "StopFailure", minutes: 7 },
+];
+
+const stopped = (minutes) => ({ state: "stopped", minutes });
+const working = (minutes, description) => ({
+  state: "working",
+  minutes,
+  description,
+});
+
+const KINDS_BOARD = {
+  cards: {
+    title: "Card index migration",
+    turn: working(2, "Moving the records"),
+    initiative: { name: "card-index", phases: WORK_PHASES },
+  },
+  renewals: {
+    title: "Online renewals",
+    turn: working(2, "Writing the renewal form"),
+  },
+  shelves: {
+    title: "Shelf count",
+    turn: working(45, "Counting the shelves"),
+    updated: 45,
+  },
+  barcodes: { title: "Barcode import", events: BLOCKED_EVENTS },
+  loans: {
+    title: "Catalogue migration",
+    turn: stopped(4),
+    items: { "loan-period": decision, "shelf-codes": action },
+    initiative: { name: "catalogue-migration", phases: PHASES },
+  },
+  desk: {
+    title: "Lending desk",
+    turn: stopped(5),
+    items: { "loan-period": decision },
+  },
+  reports: {
+    title: "Stock report",
+    turn: stopped(6),
+    items: { "renewal-notes": report },
+  },
+  rota: { title: "Volunteer rota", turn: stopped(9) },
+  imports: { title: "Member import", events: FAILED_EVENTS },
+  reminders: { title: "Reminder e-mails", turn: stopped(7) },
+  newsletter: { title: "Newsletter draft" },
+  inventory: {
+    title: "Yearly inventory",
+    ended: true,
+    items: { "count-sheets": action },
+  },
+};
+
 const BOARDS = {
   main: {
     loans: {
@@ -928,40 +1111,100 @@ const BOARDS = {
     inventory: { title: "Yearly inventory", ended: true },
     "old-rota": { title: "Volunteer rota of last year", ended: true },
   },
-  many: Object.fromEntries(
-    [
-      "Acquisitions",
-      "Reading room bookings",
-      "Story hour sign-up",
-      "Donation intake",
-      "Inter-library loans",
-      "Volunteer rota",
-      "Printer quotas",
-      "Local history archive",
-      "Audio book licences",
-      "Summer reading challenge",
-      "Accessibility review of the public catalogue terminals",
-      "Opening hours page",
-      "Damaged book repairs",
-      "Member card design",
-      "Annual report",
-    ].map((title, index) => [
-      `desk-${String(index + 1).padStart(2, "0")}`,
-      {
-        title,
-        turn: { state: index % 3 ? "stopped" : "working", minutes: index + 1 },
-        items: index % 4 === 1 ? { "loan-period": decision } : {},
-        ended: index % 7 === 6,
+  many: MANY_BOARD,
+  kinds: KINDS_BOARD,
+  figures: {
+    survey: {
+      title: "Reading room",
+      events: UNHEARD_EVENTS,
+      turn: working(2, "Matching the card numbers"),
+      initiative: { name: "reading-room", phases: FIGURE_PHASES },
+    },
+    quiet: {
+      title: "Shelf survey",
+      events: IDLE_EVENTS,
+      turn: stopped(30),
+      initiative: {
+        name: "shelf-survey",
+        phases: [
+          {
+            ...inProgressSince(3, "Survey"),
+            tasks: [
+              task(1, "Survey the shelves", "in_progress", {
+                startedAt: ago({ hours: 3 }),
+              }),
+            ],
+          },
+        ],
       },
-    ]),
-  ),
+    },
+  },
+  /* Plans whose phases are all in one group. */
+  edges: {
+    "to-come": {
+      title: "Self-service kiosk",
+      turn: stopped(3),
+      initiative: {
+        name: "kiosk",
+        phases: [
+          { title: "Draw the screens", status: "pending" },
+          { title: "Lend at the kiosk", status: "pending", blockedBy: [1] },
+        ],
+      },
+    },
+    "all-done": {
+      title: "Receipts",
+      turn: stopped(9),
+      initiative: {
+        name: "receipts",
+        phases: ["Print the due date", "Send by e-mail"].map((title) => ({
+          title,
+          status: "completed",
+          tasks: countedTasks(2, 2),
+        })),
+      },
+    },
+  },
+  /* Plans of which the header has something to say. */
+  plans: {
+    warned: {
+      title: "Loan history",
+      turn: stopped(3),
+      initiative: {
+        name: "loan-history",
+        phases: ["Import the loans", "Check the totals"].map((title) => ({
+          title,
+          status: "completed",
+          tasks: countedTasks(1, 2),
+        })),
+      },
+    },
+    "damaged-plan": {
+      title: "Holds queue",
+      turn: stopped(5),
+      initiative: {
+        name: "holds-queue",
+        phases: [{ title: "Store the holds", status: "pending" }],
+      },
+    },
+  },
 };
 
 /* By board, the sessions whose board file is not JSON. */
-const UNREADABLE = { main: ["damaged"], groups: ["cards"] };
+const UNREADABLE = {
+  main: ["damaged"],
+  groups: ["cards"],
+  kinds: ["damaged"],
+};
 
 /* By board, what the sessions that finished their work said of it. */
-const FINISHED = { groups: { rota: "The rota of next month is published" } };
+const FINISHED = {
+  groups: { rota: "The rota of next month is published" },
+  kinds: { rota: "The rota of next month is published" },
+};
+
+/* By board, the sessions whose plan breaks after it has been read. */
+const DAMAGED_PLANS = { plans: ["damaged-plan"] };
 
 /* A host without push notifications, so that a switch that is on subscribes nothing. */
 const NO_PUSH_ANSWERS = {
@@ -996,6 +1239,132 @@ const TERMINAL = {
   ].join("\r\n"),
 };
 
+/* ---------- the states of a task's and a phase's sheet ---------- */
+
+const WORKING_CHANGES = {
+  changes: {
+    files: CHANGED_FILES,
+    moreFiles: 0,
+    sum: CHANGED_SUM,
+    from: "workingFiles",
+  },
+};
+
+const NO_CHANGES = {
+  changes: {
+    files: [],
+    moreFiles: 0,
+    sum: { files: 0, added: 0, removed: 0, uncounted: 0 },
+    from: "workingFiles",
+  },
+};
+
+const MORE_CHANGES = {
+  changes: {
+    ...TASK_CHANGES.changes,
+    moreFiles: 12,
+    sum: { files: 17, added: 48231, removed: 63, uncounted: 1 },
+  },
+};
+
+const withheld = (path, reason, change = "modified") => ({
+  path,
+  change,
+  diff: { state: "notShown", reason },
+});
+
+const WITHHELD_CHANGES = {
+  changes: {
+    ...TASK_CHANGES.changes,
+    files: [
+      withheld("data/covers.psd", "filtered"),
+      withheld("vendor/marc-records", "submodule"),
+      withheld("src/loans.py", "conflict"),
+      withheld("scans/drawer-3", "directory", "added"),
+      withheld("data/members.db", "notRead"),
+      {
+        path: "src/boxes.py",
+        change: "deleted",
+        added: 0,
+        removed: 2,
+        diff: {
+          state: "shown",
+          text: "@@ -1,2 +0,0 @@\n-def boxes():\n-    return []\n",
+        },
+      },
+      {
+        path: "docs/current",
+        change: "typeChanged",
+        added: 1,
+        removed: 1,
+        diff: { state: "onRequest" },
+      },
+    ],
+    sum: { files: 7, added: 1, removed: 3, uncounted: 5 },
+  },
+};
+
+/* What the timeline says once one more file has been edited. */
+const TIMELINE_EDITED_SINCE = {
+  ...TIMELINE_IN_WORK,
+  stamp: "made-up-later",
+  lines: [
+    ...TIMELINE_IN_WORK.lines,
+    line(0, "edit", "edited a file", { file: "src/totals.py" }),
+  ],
+};
+
+const TIMELINE_WITH_EARLIER = timeline({
+  ...WORK_DONE,
+  lines: TIMELINE_IN_WORK.lines,
+  earlier: "made-up-cursor",
+});
+
+const TIMELINE_NOT_KEPT = timeline({
+  ...WORK_DONE,
+  lines: TIMELINE_IN_WORK.lines,
+  callsNotKept: 40,
+});
+
+const TIMELINE_MARKS = timeline({
+  calls: { edits: 1, commands: 3, readsAndSearches: 0, others: 0 },
+  lines: [
+    line(12, "command", "Count the cards of every drawer", {
+      command: { text: "cards count --all" },
+      marks: ["interrupted"],
+    }),
+    line(9, "command", "Remove the old index", {
+      command: { text: "rm -r index.old" },
+      marks: ["denied"],
+    }),
+    line(6, "edit", "edited a file", {
+      file: "src/cards.py",
+      marks: ["refused"],
+    }),
+  ],
+});
+
+const NO_AGENTS = {
+  stamp: "made-up",
+  sum: 0,
+  helpers: 0,
+  atLeast: [],
+  coordinatingAgents: 0,
+  agentsOfTasks: 0,
+};
+
+/* The plan of `WORK_PHASES` with its second task done. */
+const WORK_PHASES_MOVED = [
+  {
+    ...WORK_PHASES[0],
+    tasks: WORK_PHASES[0].tasks.map((known) =>
+      known.id === 2
+        ? { ...known, status: "completed", completedAt: ago({ minutes: 1 }) }
+        : known,
+    ),
+  },
+];
+
 /* ---------- scenes ---------- */
 
 /* `board` is the made-up board a scene is taken on, `hash` the address on it, `ready` what has to
@@ -1007,15 +1376,19 @@ const TERMINAL = {
    `window` pictures the window alone, for a view that is fitted to it. `atEnd` shows the end of
    what scrolls by itself, the column of the desk or the pane of a phone, instead of its beginning.
    With a phone's arrangement the document is as long as the window, so a picture shows one window
-   of the pane: its beginning, or its end with `atEnd`.
+   of the pane: its beginning, its end with `atEnd`, or with `scrolled` that share of the way down.
    What a throwaway board cannot get into is told to the page alone: `added` is what `GET /api/board`
    answers besides (`starting`, and by session fields and items), `answers` what other addresses
-   answer, `amended` how the board's own answers of an address are changed, and `silent` those that
-   never answer. The step `lose` cuts the page off the board. The step `reveal` brings what it names
-   to the top of what scrolls around it, and `rewind` scrolls a box that scrolls by itself to its
-   beginning.
-   `stored` is what the browser has stored before the page loads, and `permission` what it says of
-   notifications. */
+   answer (a list is answered in turn, its last entry from then on, and `never` leaves a request
+   waiting), `amended` how the board's own answers of an address are changed, and `silent` those
+   that never answer. The step `lose` cuts the page off the board. The step `reveal` brings what it
+   names to the top of what scrolls around it, `rewind` scrolls a box that scrolls by itself to its
+   beginning, and `scroll` scrolls what scrolls what it names by `share` of the way. The step `ask`
+   has the page ask again as one that comes back into sight does, `plan` writes a session's plan
+   anew, and `keyboard` leaves what a phone's on-screen keyboard would of the window, after which
+   `focused` keeps the focus where the steps left it.
+   `stored` is what the browser has stored before the page loads, `permission` what it says of
+   notifications, and `contrast` how much contrast it asks for. */
 const TO_THE_LIST = { click: "#sessions-back", in: ["phone"] };
 /* A desk too narrow for three panes starts with the sessions as a rail. */
 const OPEN_THE_SESSIONS = { click: "#sessions-open", ifShown: true };
@@ -1024,10 +1397,18 @@ const SESSION_SHOWN = "#bar-name:visible, #session h1:visible";
 
 const WORK_ADDRESS = "api/sessions/shelving/initiative/phases/1";
 const ACTIVITY_BLOCK = '#opened-row .step-work:has(h3:text-is("Activity"))';
+const TIMELINE_BLOCK = '#opened-row .step-work:has(h3:has-text("Timeline"))';
 const TIMELINE_BOX = "#opened-row .timeline-box";
 const CHANGES_HEAD = "#opened-row .changes-head";
 
+/* The group of the completed phases, where it is folded. */
+const OPEN_THE_COMPLETED = {
+  click: '#initiative-completed-toggle[aria-expanded="false"]',
+  ifShown: true,
+};
+
 const answered = (body) => ({ GET: { body } });
+const OUT_OF_ORDER = { status: 500, body: { error: "out of order" } };
 
 const taskAnswers = (number, told, changes) => ({
   [`${WORK_ADDRESS}/tasks/${number}/timeline`]: answered(told),
@@ -1082,7 +1463,7 @@ const SHEET_SCENES = [
   sheetScene("task-described", taskAnswers(2, TIMELINE_IN_WORK), openTask(2)),
   sheetScene("task-timeline-scrolled", taskAnswers(2, TIMELINE_LONG), [
     ...openTask(2),
-    { reveal: '#opened-row .step-work:has(h3:has-text("Timeline"))' },
+    { reveal: TIMELINE_BLOCK },
     { rewind: TIMELINE_BOX },
     { click: `${TIMELINE_BOX} .step-unfold` },
   ]),
@@ -1127,6 +1508,131 @@ const SHEET_SCENES = [
     { click: "#opened-row .changes-switch" },
     { reveal: CHANGES_HEAD },
   ]),
+  /* Its changes are from the working files, so it also says that they are not committed yet. */
+  sheetScene(
+    "task-changes-changed-since",
+    {
+      [`${WORK_ADDRESS}/tasks/2/timeline`]: {
+        GET: [{ body: TIMELINE_IN_WORK }, { body: TIMELINE_EDITED_SINCE }],
+      },
+      [`${WORK_ADDRESS}/tasks/2/changes`]: answered(WORKING_CHANGES),
+    },
+    [
+      ...openTask(2),
+      ...UNFOLD_CHANGES,
+      { ask: true },
+      { show: '#opened-row .changes-status:has-text("Changed since")' },
+    ],
+  ),
+  sheetScene(
+    "task-changes-read-in-progress",
+    taskAnswers(2, TIMELINE_IN_WORK, WORKING_CHANGES),
+    [
+      ...openTask(2),
+      ...UNFOLD_CHANGES,
+      { plan: { sid: "shelving", phases: WORK_PHASES_MOVED } },
+      {
+        show: '#opened-row .changes-status:has-text("Read while it was in progress")',
+      },
+    ],
+  ),
+  ...[
+    ["task-changes-none", NO_CHANGES],
+    ["task-changes-more", MORE_CHANGES],
+    ["task-changes-withheld", WITHHELD_CHANGES],
+  ].map(([name, changes]) =>
+    sheetScene(name, taskAnswers(1, TIMELINE_FINISHED, changes), [
+      ...openTask(1),
+      ...UNFOLD_CHANGES,
+    ]),
+  ),
+  sheetScene(
+    "task-changes-failed",
+    {
+      ...taskAnswers(1, TIMELINE_FINISHED),
+      [`${WORK_ADDRESS}/tasks/1/changes`]: { GET: OUT_OF_ORDER },
+    },
+    [...openTask(1), ...UNFOLD_CHANGES],
+  ),
+  sheetScene(
+    "phase-changes-reading-again",
+    {
+      ...PHASE_ANSWERS,
+      [`${WORK_ADDRESS}/changes`]: {
+        GET: [{ body: PHASE_CHANGES }, { never: true }],
+      },
+    },
+    [
+      { click: '[data-step$="/phase/1"]' },
+      ...UNFOLD_CHANGES,
+      { click: "#opened-row .changes-status button" },
+      { show: '#opened-row .changes-status:has-text("Reading the changes")' },
+    ],
+  ),
+  sheetScene("task-timeline-earlier", taskAnswers(2, TIMELINE_WITH_EARLIER), [
+    ...openTask(2),
+    { reveal: TIMELINE_BLOCK },
+    { rewind: TIMELINE_BOX },
+  ]),
+  /* The earlier lines are asked for at the timeline's own address, the second time it is asked. */
+  sheetScene(
+    "task-timeline-earlier-failed",
+    {
+      [`${WORK_ADDRESS}/tasks/2/timeline`]: {
+        GET: [{ body: TIMELINE_WITH_EARLIER }, OUT_OF_ORDER],
+      },
+    },
+    [
+      ...openTask(2),
+      { reveal: TIMELINE_BLOCK },
+      { rewind: TIMELINE_BOX },
+      { click: "#opened-row .timeline-earlier button" },
+      { show: '#opened-row :text("The host did not send them")' },
+    ],
+  ),
+  ...[
+    ["task-timeline-not-kept", TIMELINE_NOT_KEPT],
+    ["task-timeline-marks", TIMELINE_MARKS],
+  ].map(([name, told]) =>
+    sheetScene(name, taskAnswers(2, told), [
+      ...openTask(2),
+      { reveal: TIMELINE_BLOCK },
+      { rewind: TIMELINE_BOX },
+    ]),
+  ),
+  sheetScene(
+    "phase-no-agents",
+    { ...PHASE_ANSWERS, [`${WORK_ADDRESS}/agents`]: answered(NO_AGENTS) },
+    [{ click: '[data-step$="/phase/1"]' }],
+  ),
+  sheetScene(
+    "phase-changes-off",
+    {
+      ...PHASE_ANSWERS,
+      [`${WORK_ADDRESS}/changes`]: answered({
+        unavailable: { kind: "switchedOff" },
+      }),
+    },
+    [{ click: '[data-step$="/phase/1"]' }, ...UNFOLD_CHANGES],
+  ),
+  {
+    name: "phase-completed",
+    board: "main",
+    hash: "catalogue/initiative",
+    ready: SESSION_SHOWN,
+    answers: {
+      "api/sessions/catalogue/initiative/phases/1/agents":
+        answered(PHASE_AGENTS),
+      "api/sessions/catalogue/initiative/phases/1/changes":
+        answered(PHASE_CHANGES),
+    },
+    steps: [
+      OPEN_THE_COMPLETED,
+      { click: '[data-step$="/phase/1"]' },
+      ...UNFOLD_CHANGES,
+    ],
+    window: true,
+  },
   ...UNAVAILABLE.map((unavailable) =>
     sheetScene(
       ["unavailable", unavailable.kind, unavailable.reason]
@@ -1146,6 +1652,26 @@ const ROW_SENTENCES = {
   ready: SESSION_SHOWN,
   steps: [{ unfold: true }],
 };
+
+/* The sessions list with a row of every kind, the ended ones unfolded. */
+function kindsScene(name, { steps = [], ...more } = {}) {
+  return {
+    name,
+    board: "kinds",
+    hash: "loans",
+    ready: SESSION_SHOWN,
+    added: { starting: [STARTING] },
+    steps: [
+      TO_THE_LIST,
+      OPEN_THE_SESSIONS,
+      { click: "#ended-toggle" },
+      { show: "#tabs" },
+      ...steps,
+    ],
+    window: true,
+    ...more,
+  };
+}
 
 const SCENES = [
   { name: "waiting", board: "main", hash: "loans", ready: SESSION_SHOWN },
@@ -1212,8 +1738,8 @@ const SCENES = [
     board: "main",
     hash: "loans",
     ready: SESSION_SHOWN,
-    steps: [{ click: "#archive" }],
-    atEnd: true,
+    steps: [{ click: "#control-menu" }, { click: "#archive" }],
+    window: true,
   },
   {
     name: "initiative",
@@ -1399,7 +1925,130 @@ const SCENES = [
     ready: SESSION_SHOWN,
     steps: [{ lose: true }],
   },
-  { name: "many", board: "many", hash: "desk-01", ready: SESSION_SHOWN },
+  { name: "many", board: "many", hash: MANY_SHOWN, ready: SESSION_SHOWN },
+  ...[
+    ["many-middle", { scrolled: 0.5 }, 0.5],
+    ["many-end", { atEnd: true }, 1],
+  ].map(([name, pane, share]) => ({
+    name,
+    board: "many",
+    hash: MANY_SHOWN,
+    ready: SESSION_SHOWN,
+    ...pane,
+    // A desk has the sessions beside the session, and they scroll too.
+    steps: [{ scroll: "#tab-list", share, in: ["desk"] }],
+    window: true,
+  })),
+  {
+    name: "control-keyboard",
+    board: "main",
+    hash: "loans/control",
+    ready: "#terminal-frame .xterm-rows",
+    arrangements: ["phone"],
+    steps: [{ click: "#message-text" }, { keyboard: { height: 480, top: 0 } }],
+    focused: true,
+    window: true,
+  },
+  {
+    name: "bar-solid",
+    board: "main",
+    hash: "loans",
+    ready: SESSION_SHOWN,
+    arrangements: ["phone"],
+    contrast: "more",
+    window: true,
+  },
+  kindsScene("session-kinds"),
+  kindsScene("session-kinds-end", {
+    steps: [{ scroll: "#tab-list", share: 1 }],
+  }),
+  kindsScene("session-kinds-narrow", {
+    stored: { "agent-board.sessions": "184" },
+    arrangements: ["desk"],
+  }),
+  ...[
+    ["header-finished", "rota"],
+    ["header-working", "renewals"],
+    ["header-ended", "inventory"],
+  ].map(([name, sid]) => ({
+    name,
+    board: "kinds",
+    hash: sid,
+    ready: SESSION_SHOWN,
+    window: true,
+  })),
+  {
+    name: "menu-ended",
+    board: "main",
+    hash: "inventory",
+    ready: SESSION_SHOWN,
+    steps: [{ click: "#control-menu" }],
+    window: true,
+  },
+  {
+    name: "items-end",
+    board: "main",
+    hash: "loans",
+    ready: SESSION_SHOWN,
+    atEnd: true,
+  },
+  {
+    name: "items-end-ended",
+    board: "main",
+    hash: "inventory",
+    ready: SESSION_SHOWN,
+    atEnd: true,
+  },
+  ...[
+    ["initiative-states", false],
+    ["initiative-states-end", true],
+  ].map(([name, atEnd]) => ({
+    name,
+    board: "figures",
+    hash: "survey/initiative",
+    ready: SESSION_SHOWN,
+    steps: [OPEN_THE_TASKS, OPEN_THE_COMPLETED],
+    atEnd,
+  })),
+  {
+    name: "phase-own-text",
+    board: "figures",
+    hash: "survey/initiative",
+    ready: SESSION_SHOWN,
+    steps: [{ click: '[data-step$="/phase/3"]' }],
+    window: true,
+  },
+  {
+    name: "initiative-nothing-worked",
+    board: "figures",
+    hash: "quiet/initiative",
+    ready: SESSION_SHOWN,
+  },
+  {
+    name: "one-group-to-come",
+    board: "edges",
+    hash: "to-come/initiative",
+    ready: SESSION_SHOWN,
+  },
+  {
+    name: "one-group-completed",
+    board: "edges",
+    hash: "all-done/initiative",
+    ready: SESSION_SHOWN,
+    steps: [OPEN_THE_COMPLETED],
+  },
+  {
+    name: "plan-warned",
+    board: "plans",
+    hash: "warned/initiative",
+    ready: SESSION_SHOWN,
+  },
+  {
+    name: "plan-problem",
+    board: "plans",
+    hash: "damaged-plan/initiative",
+    ready: SESSION_SHOWN,
+  },
   {
     name: "control",
     board: "main",
@@ -1493,19 +2142,21 @@ const SCENES = [
   ROW_SENTENCES,
 ];
 
-/* Starts the made-up board `name`, its times counted back from `now`, and returns its address. */
+/* Starts the made-up board `name`, its times counted back from `now`. */
 async function startMadeUpBoard(run, binary, name, now) {
   const board = await startBoard(run, { binary, name });
   await board.addSessions(BOARDS[name], now);
   for (const sid of UNREADABLE[name] ?? []) board.addDamagedSession(sid);
   for (const [sid, note] of Object.entries(FINISHED[name] ?? {}))
     await board.cli("finished", "--session", sid, note);
-  return board.address;
+  for (const sid of DAMAGED_PLANS[name] ?? []) await board.damagePlan(sid);
+  return board;
 }
 
 /* ---------- the browser ---------- */
 
-/* Takes the picture `job` describes and returns the computed styles it asks for. */
+/* Takes the picture `job` describes and returns the computed styles it asks for. A scene that
+   changes its board's plan has it written back, for the scenes after it. */
 async function takePicture(browser, job) {
   const context = await browser.newContext({
     viewport: job.viewport,
@@ -1514,9 +2165,11 @@ async function takePicture(browser, job) {
     isMobile: job.phone,
     colorScheme: job.theme,
     reducedMotion: "reduce",
+    contrast: job.scene.contrast,
     locale: "en-GB",
     timezoneId: "UTC",
   });
+  let changedPlan = null;
   try {
     const tab = await context.newPage();
     const errors = [];
@@ -1569,16 +2222,26 @@ async function takePicture(browser, job) {
         }
         await route.fulfill({ response, json: board });
       });
-    for (const [address, byMethod] of Object.entries(answers))
+    for (const [address, byMethod] of Object.entries(answers)) {
+      const asked = {};
       await tab.route(isAt(address), (route) => {
-        const answer = byMethod[route.request().method()];
+        const method = route.request().method();
+        const inTurn = [byMethod[method]].flat();
+        asked[method] = (asked[method] ?? 0) + 1;
+        const answer = inTurn[Math.min(asked[method], inTurn.length) - 1];
+        if (answer.never) return;
         return route.fulfill({
           status: answer.status || 200,
           contentType: answer.type || "application/json",
           body: answer.type ? answer.body : JSON.stringify(answer.body),
         });
       });
+    }
     for (const address of silent) await tab.route(isAt(address), () => {});
+    const { arrangements, steps = [] } = job.scene;
+    const keyboard = steps.some((step) => step.keyboard)
+      ? await PhoneKeyboard.of(tab)
+      : null;
     await tab.goto(job.url);
 
     const settle = async () => {
@@ -1603,7 +2266,6 @@ async function takePicture(browser, job) {
 
     await find(job.scene.ready);
     await settle();
-    const { arrangements, steps = [] } = job.scene;
     if (arrangements) {
       const drawn = await arrangement();
       if (!arrangements.includes(drawn)) return { notTaken: drawn };
@@ -1624,6 +2286,33 @@ async function takePicture(browser, job) {
       } else if (step.rewind) {
         const box = await find(step.rewind);
         await box.evaluate((element) => element.scrollTo(0, 0));
+      } else if (step.scroll) {
+        const named = await find(step.scroll);
+        await named.evaluate((element, share) => {
+          let box = element;
+          while (
+            box &&
+            !(
+              box.scrollHeight > box.clientHeight &&
+              /auto|scroll/.test(getComputedStyle(box).overflowY)
+            )
+          )
+            box = box.parentElement;
+          box?.scrollTo(0, share * (box.scrollHeight - box.clientHeight));
+        }, step.share);
+      } else if (step.ask) {
+        await tab.evaluate(() => {
+          document.dispatchEvent(new Event("visibilitychange"));
+        });
+      } else if (step.plan) {
+        const { sid, phases } = step.plan;
+        changedPlan = sid;
+        job.board.changeInitiative(sid, {
+          ...job.sessions[sid].initiative,
+          phases,
+        });
+      } else if (step.keyboard) {
+        await keyboard.leaves(step.keyboard);
       } else if (step.press) {
         await tab.keyboard.press(step.press);
       } else if (step.fill) {
@@ -1646,16 +2335,25 @@ async function takePicture(browser, job) {
     // What was pressed last is not drawn as hovered or focused.
     await tab.mouse.move(0, 0);
     // A full-page picture is taken from the document's top, so that what sticks to the window stays
-    // in its place. What scrolls by itself is not shown in full, so its end can be asked for: the
-    // column of the desk or the pane of a phone. Where an element does not scroll, scrolling it does
-    // nothing.
-    await tab.evaluate((atEnd) => {
-      document.activeElement?.blur();
-      for (const id of ["main-scroll", "page-pane"]) {
-        const scroller = document.getElementById(id);
-        scroller?.scrollTo(0, atEnd ? scroller.scrollHeight : 0);
-      }
-    }, !!job.scene.atEnd);
+    // in its place. What scrolls by itself is not shown in full, so another part of it can be asked
+    // for: of the column of the desk or the pane of a phone. Where an element does not scroll,
+    // scrolling it does nothing.
+    await tab.evaluate(
+      ({ share, focused }) => {
+        if (!focused) document.activeElement?.blur();
+        for (const id of ["main-scroll", "page-pane"]) {
+          const scroller = document.getElementById(id);
+          scroller?.scrollTo(
+            0,
+            share * (scroller.scrollHeight - scroller.clientHeight),
+          );
+        }
+      },
+      {
+        share: job.scene.atEnd ? 1 : (job.scene.scrolled ?? 0),
+        focused: job.scene.focused,
+      },
+    );
     // Whether the page has been told of the window's size by now is a matter of timing on a phone.
     await tab.evaluate(() => {
       window.visualViewport.dispatchEvent(new Event("resize"));
@@ -1721,6 +2419,11 @@ async function takePicture(browser, job) {
     return { styles };
   } finally {
     await context.close();
+    if (changedPlan)
+      job.board.changeInitiative(
+        changedPlan,
+        job.sessions[changedPlan].initiative,
+      );
   }
 }
 
@@ -1783,8 +2486,8 @@ function parseOptions() {
 
 async function serve(run, options, now) {
   const scene = options.scene ? options.scenes[0] : SCENES[0];
-  const address = await startMadeUpBoard(run, options.binary, scene.board, now);
-  console.log(`${address}#${scene.hash}`);
+  const board = await startMadeUpBoard(run, options.binary, scene.board, now);
+  console.log(`${board.address}#${scene.hash}`);
   console.log("Press Ctrl+C to stop.");
   // The signal handlers end the program; the timer keeps it running until then.
   await new Promise(() => setInterval(() => {}, 60000));
@@ -1816,7 +2519,9 @@ async function takePictures(run, options, now) {
         const name = `${scene.name}-${size}-${theme}${corners}`;
         try {
           const { styles, notTaken } = await takePicture(browser, {
-            url: `${boards.get(scene.board)}#${scene.hash}`,
+            url: `${boards.get(scene.board).address}#${scene.hash}`,
+            board: boards.get(scene.board),
+            sessions: BOARDS[scene.board],
             scene,
             viewport,
             theme,

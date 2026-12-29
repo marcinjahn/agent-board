@@ -2,7 +2,7 @@
 // Measures how soon the page shows a press, on a throwaway board with a large made-up session, at a
 // phone's size with a slowed processor and a delayed network. It ends with 1 when the median of a
 // press is over its limit. The times depend on the computer and on what else it does, so the load is
-// printed with them.
+// printed with them. It can also count the slow frames of a scroll under the bar of places.
 
 import fs from "node:fs";
 import os from "node:os";
@@ -11,6 +11,7 @@ import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 
 import { openBrowser, routeTerminals } from "./lib/browser.mjs";
+import { MANY_BOARD, MANY_SHOWN } from "./lib/many-board.mjs";
 import {
   DEPLOY_OWNER,
   endAtSignals,
@@ -23,9 +24,11 @@ const REPOSITORY = path.resolve(
   "..",
 );
 
-const USAGE = `usage: node scripts/press-speed.mjs [--binary <path>]
+const USAGE = `usage: node scripts/press-speed.mjs [--binary <path>] [--scroll]
 
   --binary <path>   the board binary (default target/debug/agent-board)
+  --scroll          also scroll a session of a board with many, once with the bar of places
+                    blurred and once solid, and print the frames of each and those over 33 ms
 
 It needs the page built into the binary ("npm run build" in web/ before "cargo build -p board-cli";
 a debug build reads web/dist as it is now), the Playwright package and its browser.`;
@@ -42,6 +45,11 @@ const SETTLE_MS = 700;
 const LIMITS = { tick: 70, open: 80, phase: 70, group: 130 };
 const TIMELINE_LINES = 500;
 const DIFF_LINES = 2000;
+/* A scroll goes down, up and down again, by this much each frame. */
+const SCROLL_STEP_PX = 12;
+const SCROLL_PASSES = 3;
+/* Two frames of a screen that draws 60 a second. */
+const SLOW_FRAME_MS = 33;
 
 /* ---------- the made-up sessions ---------- */
 
@@ -123,6 +131,15 @@ const PHASES = times(PHASE_COUNT, (number) => {
     title: `Records of cabinet ${number}`,
     status,
     description: "Every record of the cabinet is found by the catalogue.",
+    // A sentence too long for one line of a row, so that rows that wrap are measured too.
+    ...(status === "in_progress" && {
+      now: {
+        text:
+          "waits for the bookbinder: the cards of drawers 7 to 12 come back on Thursday, and " +
+          "the records of the first six drawers are compared with the catalogue until then",
+        since: ago(10),
+      },
+    }),
     ...(status !== "pending" && {
       startedAt: ago((PHASE_COUNT - number) * 60 + 90),
     }),
@@ -473,7 +490,9 @@ async function timePresses(tab, address) {
   return results;
 }
 
-async function measure(browser, address) {
+/* Runs `act` on a tab of a phone's size with a slowed processor, and returns what it returns.
+   `options` are further ones of the browser's context. */
+async function onSlowPhone(browser, options, act) {
   const context = await browser.newContext({
     viewport: VIEWPORT,
     deviceScaleFactor: 2,
@@ -481,33 +500,88 @@ async function measure(browser, address) {
     isMobile: true,
     locale: "en-GB",
     timezoneId: "UTC",
+    ...options,
   });
   try {
     const tab = await context.newPage();
     const errors = [];
     tab.on("pageerror", (error) => errors.push(error.message));
+    const session = await context.newCDPSession(tab);
+    await session.send("Emulation.setCPUThrottlingRate", {
+      rate: CPU_SLOWDOWN,
+    });
+    const result = await act(tab);
+    if (errors.length) throw new Error(`the page failed: ${errors.join("; ")}`);
+    return result;
+  } finally {
+    await context.close();
+  }
+}
+
+/* Scrolls the session's pane under the bar of places, and returns the time of each frame of it. */
+function timeScroll(browser, address, contrast) {
+  return onSlowPhone(browser, { contrast }, async (tab) => {
+    await tab.goto(`${address}#${MANY_SHOWN}`);
+    await tab.locator("#it-aisle-1").waitFor();
+    await tab.locator(".places-bar").waitFor();
+    await tab.waitForTimeout(SETTLE_MS);
+    return tab.locator("#page-pane").evaluate(
+      (pane, { step, passes }) =>
+        new Promise((resolve, reject) => {
+          const end = pane.scrollHeight - pane.clientHeight;
+          if (end <= 0) {
+            reject(new Error("the pane has nothing to scroll"));
+            return;
+          }
+          const frames = [];
+          let pass = 0;
+          let last;
+          function frame(time) {
+            if (last !== undefined) frames.push(time - last);
+            last = time;
+            const down = pass % 2 === 0;
+            pane.scrollTop += down ? step : -step;
+            if (down ? pane.scrollTop >= end - 1 : pane.scrollTop <= 0)
+              pass += 1;
+            if (pass < passes) requestAnimationFrame(frame);
+            else resolve(frames);
+          }
+          requestAnimationFrame(frame);
+        }),
+      { step: SCROLL_STEP_PX, passes: SCROLL_PASSES },
+    );
+  });
+}
+
+async function reportScrolling(browser, address) {
+  for (const [name, contrast] of [
+    ["blurred", "no-preference"],
+    ["solid", "more"],
+  ]) {
+    const frames = await timeScroll(browser, address, contrast);
+    const slow = frames.filter((time) => time > SLOW_FRAME_MS).length;
+    console.log(
+      `scroll, ${name.padEnd(7)} ${frames.length} frames, ${slow} over ${SLOW_FRAME_MS} ms`,
+    );
+  }
+}
+
+function measure(browser, address) {
+  return onSlowPhone(browser, {}, async (tab) => {
     await tab.route("**/*", async (route) => {
       await requestDelay();
       // A request still waiting when the context closes has nothing to go on to.
       await route.continue().catch(() => {});
     });
     await routeTerminals(tab, TERMINAL_OUTPUT);
-    const session = await context.newCDPSession(tab);
-    await session.send("Emulation.setCPUThrottlingRate", {
-      rate: CPU_SLOWDOWN,
-    });
     await tab.goto(`${address}#${MEASURED}`);
     await tab.locator("#it-action-1").waitFor();
-    const results = {
+    return {
       ...(await timePresses(tab, address)),
       // Last, so that nothing of it is in the presses' times.
       ...(await timeTaskSheet(tab, address)),
     };
-    if (errors.length) throw new Error(`the page failed: ${errors.join("; ")}`);
-    return results;
-  } finally {
-    await context.close();
-  }
+  });
 }
 
 /* ---------- the run ---------- */
@@ -542,6 +616,7 @@ async function main() {
   const { values } = parseArgs({
     options: {
       binary: { type: "string" },
+      scroll: { type: "boolean", default: false },
       help: { type: "boolean", default: false },
     },
   });
@@ -564,6 +639,11 @@ async function main() {
     );
     console.log(`before: ${machineLoad()}`);
     const over = report(await measure(browser, board.address));
+    if (values.scroll) {
+      const many = await startBoard(run, { binary, name: "many" });
+      await many.addSessions(MANY_BOARD);
+      await reportScrolling(browser, many.address);
+    }
     console.log(`after:  ${machineLoad()}`);
     if (over.length) throw new Error(`over the limit: ${over.join(", ")}`);
   } finally {
