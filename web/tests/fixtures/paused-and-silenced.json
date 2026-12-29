@@ -247,6 +247,55 @@
       }
     },
     {
+      "name": "a held resume waits for the dialog in the terminal",
+      "session": {
+        "live": true,
+        "pause": {
+          "state": "resuming",
+          "forced": false,
+          "askedAt": "2026-12-29T10:00:00.000Z",
+          "pausedAt": "2026-12-29T10:01:30.000Z",
+          "resumeAskedAt": "2026-12-29T11:00:00.000Z",
+          "held": true,
+          "heldBy": "dialog"
+        }
+      },
+      "ordinary": { "group": "running", "count": 1 },
+      "expected": {
+        "group": "paused",
+        "words": "Resuming… waits for the dialog in the terminal",
+        "count": 1,
+        "inTotal": true,
+        "noticeDue": false,
+        "backgroundRunning": null
+      }
+    },
+    {
+      "name": "a resumed start that failed wins over a resume that waits for a dialog",
+      "session": {
+        "live": true,
+        "resumeFailed": { "reason": "it did not register" },
+        "pause": {
+          "state": "resuming",
+          "forced": false,
+          "askedAt": "2026-12-29T10:00:00.000Z",
+          "pausedAt": "2026-12-29T10:01:30.000Z",
+          "resumeAskedAt": "2026-12-29T11:00:00.000Z",
+          "held": true,
+          "heldBy": "dialog"
+        }
+      },
+      "ordinary": { "group": "running", "count": 1 },
+      "expected": {
+        "group": "paused",
+        "words": "Could not be resumed: it did not register",
+        "count": 1,
+        "inTotal": true,
+        "noticeDue": false,
+        "backgroundRunning": null
+      }
+    },
+    {
       "name": "a resume whose message was not seen to arrive has no other words",
       "session": {
         "live": true,

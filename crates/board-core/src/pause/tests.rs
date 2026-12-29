@@ -110,8 +110,8 @@ impl World {
     fn take(&mut self, second: i64) -> Option<(String, String)> {
         self.marks += 1;
         let mark = delivery_mark::mark(SID, self.marks);
-        let question_open = self.activity.has_open_question();
-        let taken = take_message(&mut self.board, SID, &mark, question_open, at(second));
+        let held = is_held(&self.board, &self.activity);
+        let taken = take_message(&mut self.board, SID, &mark, held, at(second));
         assert_eq!(taken.changed, taken.value.is_some());
         taken.value.map(|text| (text, mark))
     }
@@ -122,13 +122,7 @@ impl World {
     }
 
     fn shown(&self, second: i64) -> Option<PauseFacts> {
-        shown(
-            &self.board,
-            self.activity.derived_state(),
-            self.activity.has_open_question(),
-            self.live,
-            at(second),
-        )
+        shown(&self.board, &self.activity, self.live, at(second))
     }
 
     fn facts(&self, second: i64) -> PauseFacts {

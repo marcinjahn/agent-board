@@ -511,25 +511,32 @@ impl<'a> Locked<'a> {
 
     /// Whether a question waits in the session's terminal, which typed text would answer.
     pub fn has_open_question(&self, sid: &str, board: &Board) -> bool {
-        self.app.activities.read(
-            sid,
-            board.session().get(DERIVED_STATE),
-            SessionActivity::has_open_question,
-        )
+        self.read_activity(sid, board, SessionActivity::has_open_question)
+    }
+
+    /// Whether what is open in the session's terminal keeps the message of its pause from being
+    /// typed.
+    pub fn is_pause_message_held(&self, sid: &str, board: &Board) -> bool {
+        self.read_activity(sid, board, |activity| pause::is_held(board, activity))
+    }
+
+    /// What `ask` reads from the activity of the session.
+    fn read_activity<T>(
+        &self,
+        sid: &str,
+        board: &Board,
+        ask: impl FnOnce(&SessionActivity) -> T,
+    ) -> T {
+        let session = board.session();
+        self.app
+            .activities
+            .read(sid, session.get(DERIVED_STATE), ask)
     }
 
     /// The pause of the session as the API shows it, `None` without one.
     pub fn shown_pause(&self, sid: &str, board: &Board, live: bool) -> Option<ShownPause> {
-        let session = board.session();
-        let derived = session.get(DERIVED_STATE);
-        let facts = self.app.activities.read(sid, derived, |activity| {
-            pause::shown(
-                board,
-                activity.derived_state(),
-                activity.has_open_question(),
-                live,
-                self.at,
-            )
+        let facts = self.read_activity(sid, board, |activity| {
+            pause::shown(board, activity, live, self.at)
         })?;
         let resumed_start = self.app.resumed_starts.shown(sid, live);
         Some(ShownPause::new(

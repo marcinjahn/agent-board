@@ -206,6 +206,12 @@ impl SessionActivity {
             .any(|dialog| dialog.kind == DialogKind::Question)
     }
 
+    /// Whether any dialog is open in the terminal, of the session or of one of its subagents.
+    #[must_use]
+    pub fn has_open_dialog(&self) -> bool {
+        !self.dialogs.is_empty()
+    }
+
     /// Whether the turn ended and nothing but its background tasks goes on; `None` when that is
     /// not known. The derived state cannot tell: it keeps the reason the work began with.
     pub(crate) fn is_only_background(&self) -> Option<bool> {

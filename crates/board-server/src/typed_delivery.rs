@@ -3,8 +3,8 @@
 //!
 //! What is due and what is recorded of it is decided in [`board_core::typed_delivery`] and
 //! [`board_core::pause`]. Here is what carries it out: at most one run per session, which gives
-//! what is due one after the other, each over a connection of its own. Only an open question is
-//! looked for before, and it holds only the message of a pause.
+//! what is due one after the other, each over a connection of its own. Only an open dialog is
+//! looked for before, and it holds only the message of a pause or a resume.
 //!
 //! The look through the boards for what is due also settles the pauses of sessions that are not
 //! live, as [`board_core::pause`] decides.
@@ -311,7 +311,7 @@ enum Sent {
     Input(Input),
 }
 
-/// Whether the pause or resume message of the session is to be typed now: it is due, no question
+/// Whether the pause or resume message of the session is to be typed now: it is due, nothing
 /// holds it, and there is a running program to type it into.
 pub(crate) fn is_pause_message_to_type(
     locked: &Locked<'_>,
@@ -320,12 +320,12 @@ pub(crate) fn is_pause_message_to_type(
 ) -> Result<bool, StoreError> {
     Ok(pause::is_message_due(board)
         && board.link().is_some_and(|link| link.takes_deliveries)
-        && !locked.has_open_question(sid, board)
+        && !locked.is_pause_message_held(sid, board)
         && locked.store().is_live(sid)?)
 }
 
 /// The first thing to type now, none once the server stops. The message of a pause goes ahead of
-/// the user's inputs, unless a question holds it.
+/// the user's inputs, unless it is held.
 fn next_due(locked: &mut Locked<'_>, sid: &Id) -> Result<Option<Due>, Error> {
     if locked.app().shutdown.is_cancelled() {
         return Ok(None);
@@ -355,8 +355,8 @@ fn take_pause_message(locked: &mut Locked<'_>, sid: &Id) -> Result<Option<(Sent,
     let Some(mark) = pause_message_mark(locked, sid, &mut board)? else {
         return Ok(None);
     };
-    let question_open = locked.has_open_question(sid.as_str(), &board);
-    let sent = pause::take_message(&mut board, sid.as_str(), &mark, question_open, locked.at());
+    let held = locked.is_pause_message_held(sid.as_str(), &board);
+    let sent = pause::take_message(&mut board, sid.as_str(), &mark, held, locked.at());
     if !sent.changed {
         return Ok(None);
     }

@@ -10,7 +10,7 @@ use board_session_host::protocol::{
     self, Hello, Message, Role, SessionInfo, SessionKind, SessionLocation,
 };
 use board_session_host::socket_dir::SessionName;
-use jiff::Timestamp;
+use jiff::{SignedDuration, Timestamp};
 use tokio::net::{UnixListener, UnixStream};
 
 use super::*;
@@ -344,6 +344,72 @@ async fn a_paused_session_is_told_once_to_carry_on_when_its_resumed_start_is_liv
 
         assert_eq!(bench.shown(SID).await.get("pause"), None, "{case}");
         assert_eq!(host.typed().len(), 1, "{case}");
+    }
+}
+
+#[tokio::test]
+async fn a_resume_message_waits_for_a_permission_dialog_and_for_a_plan_of_a_resumed_start() {
+    for (opened_by, closed_by, tool) in [
+        ("PermissionRequest", "PreToolUse", "Bash"),
+        ("PreToolUse", "PostToolUse", "ExitPlanMode"),
+    ] {
+        let bench = Bench::sweeping(LONG);
+        bench.pause_and_end(Paused::Typed).await;
+        let host = bench.serve_typing();
+        bench.start_again().await;
+        let began = Timestamp::now();
+        bench.register(SID).await;
+        let name = bench.desk.name();
+        let after = |millis| began + SignedDuration::from_millis(millis);
+        let start = json!({"source": "resume"});
+        bench
+            .report(SID, name.as_str(), "SessionStart", began, start)
+            .await;
+        let call = json!({"tool": tool, "callId": "d1"});
+        bench
+            .report(SID, name.as_str(), opened_by, after(1), call.clone())
+            .await;
+
+        let _lifeline = bench.live(SID);
+
+        host.assert_nothing_typed(tool).await;
+        let pause = bench.shown(SID).await["pause"].clone();
+        assert_eq!(pause["held"], true, "{pause}");
+        assert_eq!(pause["heldBy"], "dialog", "{pause}");
+
+        bench
+            .report(SID, name.as_str(), closed_by, after(2), call)
+            .await;
+
+        host.mark_of_the_only_resume_message(tool).await;
+    }
+}
+
+#[tokio::test]
+async fn a_dialog_the_earlier_program_left_open_holds_a_resume_message_until_the_new_one_starts() {
+    for sid in [SID, OTHER] {
+        let bench = Bench::sweeping(LONG);
+        bench.pause_and_end(Paused::Typed).await;
+        let opened = Timestamp::now() - SignedDuration::from_secs(1);
+        let call = json!({"tool": "Bash"});
+        bench
+            .report(SID, EARLIER_NAME, "PermissionRequest", opened, call)
+            .await;
+        let host = bench.serve_typing();
+        bench.start_again().await;
+        let began = Timestamp::now();
+        bench.register(sid).await;
+        let _lifeline = bench.live(sid);
+        host.assert_nothing_typed(sid).await;
+        assert_eq!(bench.shown(sid).await["pause"]["heldBy"], "dialog");
+
+        let name = bench.desk.name();
+        let start = json!({"source": "resume"});
+        bench
+            .report(sid, name.as_str(), "SessionStart", began, start)
+            .await;
+
+        host.mark_of_the_only_resume_message(sid).await;
     }
 }
 

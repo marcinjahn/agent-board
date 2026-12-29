@@ -315,17 +315,163 @@ async fn a_question_in_the_terminal_holds_a_message_but_not_the_users_answer() {
     }
 }
 
+/// A dialog that is no question, by the events that open and close it.
+struct Dialog {
+    opened_by: &'static str,
+    closed_by: &'static str,
+    tool: &'static str,
+}
+
+impl Dialog {
+    const PERMISSION: Self = Self {
+        opened_by: "PermissionRequest",
+        closed_by: "PreToolUse",
+        tool: "Bash",
+    };
+    const PLAN: Self = Self {
+        opened_by: "PreToolUse",
+        closed_by: "PostToolUse",
+        tool: "ExitPlanMode",
+    };
+
+    async fn open(&self, session: &Session) {
+        let call = json!({"tool": self.tool, "callId": "d1"});
+        session.take(self.opened_by, call).await;
+    }
+
+    async fn close(&self, session: &Session) {
+        let call = json!({"tool": self.tool, "callId": "d1"});
+        session.take(self.closed_by, call).await;
+    }
+}
+
+fn assert_waits_for_a_dialog(shown: &Value) {
+    assert_eq!(shown["held"], true, "{shown}");
+    assert_eq!(shown["heldBy"], "dialog", "{shown}");
+    assert_eq!(
+        shown["words"],
+        "Resuming… waits for the dialog in the terminal"
+    );
+}
+
+fn assert_waits_for_a_question(shown: &Value) {
+    assert_eq!(shown["held"], true, "{shown}");
+    assert!(shown.get("heldBy").is_none(), "{shown}");
+    assert_eq!(
+        shown["words"],
+        "Resuming… waits for the question in the terminal"
+    );
+}
+
 #[tokio::test]
-async fn a_permission_dialog_does_not_hold_the_message() {
-    let session = Session::new().await;
-    session
-        .take("PermissionRequest", json!({"tool": "Bash"}))
-        .await;
+async fn a_permission_dialog_and_a_plan_hold_neither_a_pause_message_nor_an_answer() {
+    for dialog in [Dialog::PERMISSION, Dialog::PLAN] {
+        let session = Session::with_items(&json!({"pick": decision("Which?")})).await;
+        dialog.open(&session).await;
 
-    let asked = session.pause(false).await;
+        let asked = session.pause(false).await;
 
-    assert!(asked.get("held").is_none(), "{asked}");
-    session.until_typed(&[PAUSE]).await;
+        assert!(asked.get("held").is_none(), "{asked}");
+        assert!(asked.get("heldBy").is_none(), "{asked}");
+        session.until_typed(&[PAUSE]).await;
+        session
+            .desk
+            .hand_back("s", "pick", &json!({"answer": "A"}))
+            .await;
+        until("typed the answer", || session.host.typed().len() > 1).await;
+        assert_eq!(
+            without_marks(&session.host.typed())[1],
+            answer_text("pick", "Which?", "A")
+        );
+    }
+}
+
+#[tokio::test]
+async fn a_resume_message_waits_for_a_permission_dialog_and_for_a_plan_after_the_button() {
+    for dialog in [Dialog::PERMISSION, Dialog::PLAN] {
+        let session = Session::paused().await;
+        let mut board = session.desk.board.read_board("s");
+        board["items"] = json!({"pick": decision("Which?")});
+        session.desk.board.write_board("s", &board);
+        dialog.open(&session).await;
+
+        let shown = session.resume().await;
+
+        assert_waits_for_a_dialog(&shown);
+        let outcome = requests(&session.desk.board).pop().expect("a request");
+        assert_eq!(outcome["outcome"], "held");
+        session
+            .desk
+            .hand_back("s", "pick", &json!({"answer": "A"}))
+            .await;
+        until("typed the answer", || session.host.typed().len() > 1).await;
+        tokio::time::sleep(QUIET).await;
+        let answer = answer_text("pick", "Which?", "A");
+        assert_eq!(
+            without_marks(&session.host.typed())[1..],
+            [answer.as_str()]
+        );
+        assert_waits_for_a_dialog(&session.shown().await);
+
+        dialog.close(&session).await;
+
+        until("typed the message", || session.host.typed().len() > 2).await;
+        tokio::time::sleep(QUIET).await;
+        assert_eq!(
+            without_marks(&session.host.typed())[1..],
+            [answer, format!("{RESUME} ")]
+        );
+        let shown = session.shown().await;
+        assert!(shown.get("held").is_none(), "{shown}");
+        assert!(shown.get("heldBy").is_none(), "{shown}");
+    }
+}
+
+#[tokio::test]
+async fn a_resume_message_waits_for_a_permission_dialog_known_from_the_stored_state_alone() {
+    let mut session = Session::paused().await;
+    Dialog::PERMISSION.open(&session).await;
+    session.restart_server();
+
+    assert_waits_for_a_dialog(&session.resume().await);
+    // A batch does not tell whether it had the dialog's call.
+    session.take("PostToolBatch", json!({})).await;
+    session.assert_typed_only(&[PAUSE]).await;
+
+    session.take("Stop", json!({})).await;
+
+    session.until_typed(&[PAUSE, RESUME]).await;
+    session.assert_typed_only(&[PAUSE, RESUME]).await;
+}
+
+#[tokio::test]
+async fn a_resume_message_waits_for_a_permission_dialog_and_for_the_question_behind_it() {
+    for is_question_closed_first in [true, false] {
+        let session = Session::paused().await;
+        let call = json!({"tool": "Bash", "agentId": "a1"});
+        session.take("PermissionRequest", call.clone()).await;
+        session.open_question().await;
+
+        assert_waits_for_a_question(&session.resume().await);
+
+        if is_question_closed_first {
+            session.close_question().await;
+            assert_waits_for_a_dialog(&session.shown().await);
+        } else {
+            session.take("PreToolUse", call.clone()).await;
+            assert_waits_for_a_question(&session.shown().await);
+        }
+        session.assert_typed_only(&[PAUSE]).await;
+
+        if is_question_closed_first {
+            session.take("PreToolUse", call).await;
+        } else {
+            session.close_question().await;
+        }
+
+        session.until_typed(&[PAUSE, RESUME]).await;
+        session.assert_typed_only(&[PAUSE, RESUME]).await;
+    }
 }
 
 #[tokio::test]

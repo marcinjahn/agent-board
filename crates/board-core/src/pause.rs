@@ -15,7 +15,7 @@ use serde_json::Value;
 
 use crate::board::{Board, Fields};
 use crate::delivery::Applied;
-use crate::derived_state::{Condition, DerivedState, SessionActivity};
+use crate::derived_state::{Condition, SessionActivity};
 use crate::events::PendingEvent;
 use crate::session_event::{HookEvent, SessionEvent};
 use crate::time;
@@ -56,6 +56,13 @@ pub struct WorkingAgain {
     pub notice_due: bool,
 }
 
+/// What a held message waits for, where that is no question.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum HeldBy {
+    Dialog,
+}
+
 /// What the board's answer says of a pause, without the words for it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -78,9 +85,11 @@ pub struct PauseFacts {
         skip_serializing_if = "Option::is_none"
     )]
     pub resume_asked_at: Option<Timestamp>,
-    /// Whether the message waits for a question in the terminal.
+    /// Whether the message waits for what is open in the terminal.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub held: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub held_by: Option<HeldBy>,
     /// Whether the message could not be typed, or was not seen to arrive in time.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub unseen: bool,
@@ -107,6 +116,9 @@ impl PauseFacts {
             State::Pausing => "Pausing…",
             State::Paused if self.working_again.is_some() => "Paused, working again",
             State::Paused => "Paused",
+            State::Resuming if self.held_by.is_some() => {
+                "Resuming… waits for the dialog in the terminal"
+            }
             State::Resuming if self.held => "Resuming… waits for the question in the terminal",
             State::Resuming => "Resuming…",
         }
@@ -191,6 +203,13 @@ struct Resume {
     #[serde(with = "time::millis")]
     asked_at: Timestamp,
     message: Message,
+}
+
+/// What in the terminal keeps a message from being typed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Hold {
+    Question,
+    OtherDialog,
 }
 
 /// The pause as it is stored.
@@ -303,6 +322,18 @@ impl Record {
             (State::Resuming, _) => RESUME_MESSAGE,
             (_, true) => FORCED_PAUSE_MESSAGE,
             (_, false) => PAUSE_MESSAGE,
+        }
+    }
+
+    /// Text typed at an open question becomes its answer, so no message is typed there. The resume
+    /// message waits for a plan and a permission too.
+    fn hold(&self, activity: &SessionActivity) -> Option<Hold> {
+        if activity.has_open_question() {
+            Some(Hold::Question)
+        } else if self.state() == State::Resuming && activity.has_open_dialog() {
+            Some(Hold::OtherDialog)
+        } else {
+            None
         }
     }
 
@@ -555,19 +586,25 @@ pub fn end(board: &mut Board, sid: &str) -> Applied {
     Record::replace(None, before.as_ref(), board, sid, &["pause_ended"], ())
 }
 
-/// Whether a message waits to be typed, also one that a question holds.
+/// Whether a message waits to be typed, also one that is held.
 #[must_use]
 pub fn is_message_due(board: &Board) -> bool {
     Record::of(board).is_some_and(|record| record.current_message() == Some(&Message::Due))
 }
 
+/// Whether what is open in the terminal keeps the message of the pause from being typed.
+#[must_use]
+pub fn is_held(board: &Board, activity: &SessionActivity) -> bool {
+    Record::of(board).is_some_and(|record| record.hold(activity).is_some())
+}
+
 /// Takes the message that is due for typing, with `mark` at its end, and records it as sent. There
-/// is none while a question is open in the terminal: what is typed then would answer it.
+/// is none while it is held, as [`is_held`] tells.
 pub fn take_message(
     board: &mut Board,
     sid: &str,
     mark: &str,
-    question_open: bool,
+    held: bool,
     at: Timestamp,
 ) -> Applied<Option<String>> {
     let Some(before) = Record::of(board) else {
@@ -575,7 +612,7 @@ pub fn take_message(
     };
     let mut after = before.clone();
     match after.current_message_mut() {
-        Some(message @ Message::Due) if !question_open => {
+        Some(message @ Message::Due) if !held => {
             *message = Message::Sent {
                 sent_at: at,
                 mark: mark.to_owned(),
@@ -696,16 +733,19 @@ pub fn apply_event(
 #[must_use]
 pub fn shown(
     board: &Board,
-    derived: Option<&DerivedState>,
-    question_open: bool,
+    activity: &SessionActivity,
     live: bool,
     at: Timestamp,
 ) -> Option<PauseFacts> {
     let record = Record::of(board)?;
     let state = record.state();
     let message = record.current_message();
-    let is_blocked =
-        derived.is_some_and(|derived| matches!(derived.condition, Condition::Blocked(_)));
+    let hold = record
+        .hold(activity)
+        .filter(|_| live && message == Some(&Message::Due));
+    let is_blocked = activity
+        .derived_state()
+        .is_some_and(|derived| matches!(derived.condition, Condition::Blocked(_)));
     let working_again = record
         .working_since
         .filter(|_| live && state == State::Paused)
@@ -720,7 +760,8 @@ pub fn shown(
         asked_at: record.asked_at,
         paused_at: record.paused_at,
         resume_asked_at: record.resume.as_ref().map(|resume| resume.asked_at),
-        held: live && question_open && message == Some(&Message::Due),
+        held: hold.is_some(),
+        held_by: (hold == Some(Hold::OtherDialog)).then_some(HeldBy::Dialog),
         unseen: live && message.is_some_and(|message| message.is_missed(at)),
         working_again,
         not_running: !live,
