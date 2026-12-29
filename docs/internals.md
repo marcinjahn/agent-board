@@ -165,9 +165,9 @@ The rules are in `board-core/src/typed_delivery.rs`. Keep them:
   message waits while a question is open, and a submitted prompt with marks changes the derived state
   as any other prompt does.
 - Nothing about the session or its terminal is checked before typing, except for that wait of a pause
-  or resume message. Only the board's own writes are
-  ordered (`prompt_turns.rs`): an answer given while the page puts an image into the prompt is typed
-  after that image's message. For that, `terminal/release.rs` lets a page's release count only once
+  or resume message, which also needs a running program that takes messages. Only the board's own
+  writes are ordered (`prompt_turns.rs`): an answer given while the page puts an image into the
+  prompt is typed after that image's message. For that, `terminal/release.rs` lets a page's release count only once
   the session host has answered `ConfirmHandled` with `Handled`.
 - Input the relay accepted is still typed after its page went, and the page's hold on the prompt
   lasts until then. So is input the page had already sent when a write to it failed, within
@@ -226,12 +226,12 @@ there is one; a session without them is answered as before. The rules are in
   board answer and `/clear` leave it. When a session's id changes, both records move to the new
   board.
 - A pause or resume message is held while a question is open in the terminal, and dropped when the
-  pause or the program ends.
+  pause or the program ends, or at `/clear`.
 - `paused_and_silenced.rs` says what a pause or a silence changes for a reader: the group, the words,
   whether the count is in a total, whether a notice is due. It works out no ordinary group or count.
   Its cases are `web/tests/fixtures/paused-and-silenced.json`, the one table for the host's rule and
   the page's.
-- A silenced session gets no notice, and cleanup keeps a session with a pause.
+- The server sends no notice for a silenced session, and cleanup keeps a session with a pause.
 
 ## Reports
 

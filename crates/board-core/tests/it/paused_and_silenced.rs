@@ -1,4 +1,5 @@
-//! The rule of a paused and a silenced session, by the cases the page's tests read too.
+//! The rule of a paused and a silenced session, by its case file: the table this rule is held to,
+//! and the page's rule is to be held to the same one.
 
 #![allow(clippy::expect_used, reason = "a helper that fails fails its test")]
 
