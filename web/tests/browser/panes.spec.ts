@@ -628,7 +628,7 @@ test("the sessions and Control close to rails by button and by key, and stay clo
   await expectRails(false, false);
 });
 
-test("an opened row is a panel in the middle of the Overview, and on its lower edge where the window is as narrow as a phone's", async ({
+test("an opened row is a panel in the middle of the Overview, and on the window's lower edge where that is as narrow as a phone's", async ({
   page,
   sessions,
   terminal,
@@ -649,14 +649,26 @@ test("an opened row is a panel in the middle of the Overview, and on its lower e
   await page.setViewportSize({ width: 800, height: 900 });
   await openPlace(page, "items");
   await expectSheetInMiddle(page, pane);
+  const dimmedTo = await (
+    await openItem(page, "shelf-count")
+  ).evaluate((sheet) => {
+    const { backgroundPositionY, backgroundSize } = getComputedStyle(
+      sheet,
+      "::backdrop",
+    );
+    return (
+      parseFloat(backgroundPositionY) + parseFloat(backgroundSize.split(" ")[1])
+    );
+  });
+  expect(dimmedTo, "the end of the dimming, below the bar").toBeCloseTo(900, 0);
+  await closeSheet(page);
 
   await page.setViewportSize({ width: 375, height: 667 });
   const panel = await rectangleOf(await openItem(page, "shelf-count"));
-  const box = await rectangleOf(pane);
   expect(panel.left, "the panel's left side").toBeCloseTo(0, 0);
   expect(panel.right, "the panel's right side").toBeCloseTo(375, 0);
-  expect(panel.bottom, "the panel's lower edge").toBeCloseTo(box.bottom, 0);
-  expect(panel.height).toBeLessThanOrEqual(0.92 * box.height + 0.5);
+  expect(panel.bottom, "the panel's lower edge").toBeCloseTo(667, 0);
+  expect(panel.height).toBeLessThanOrEqual(0.92 * 667 + 0.5);
 });
 
 for (const [name, closed] of [

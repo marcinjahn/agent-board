@@ -15,8 +15,8 @@ type SheetProps = {
   head?: ComponentChildren;
   /** Stays in sight below what scrolls. */
   foot?: ComponentChildren;
-  /** What the sheet belongs to. Over a pane it takes its place and its height from
-      `placeSheet()`. */
+  /** What the sheet belongs to. Over a pane it takes its place, its height and how far down it
+      covers the page from `placeSheet()`. */
   over?: "page" | "pane";
   dialogRef?: RefObject<HTMLDialogElement | null>;
   /** What scrolls. With this it can have the focus, so that the keys scroll it. */

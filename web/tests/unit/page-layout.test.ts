@@ -50,6 +50,7 @@ const {
   frameInUse,
   framePlace,
   compactPlace,
+  sheetPlace,
   squeezed,
   SQUEEZED_HEIGHT,
   LOW_WITH_KEYBOARD_HEIGHT,
@@ -1713,6 +1714,77 @@ test("at rest the page frame and the compact view have no place of their own, wh
         null,
         JSON.stringify(viewport),
       );
+});
+
+/* A phone's window of 390 x 844: the frame fills it, and the pane stands between the two bars. */
+const WINDOW_FRAME = { top: 0, left: 0, width: 390, height: 844 };
+const PANE = { top: 52, left: 0, width: 390, height: 736 };
+
+test("a sheet on a phone covers the page down to the end of the frame, below the bar of the places", function () {
+  for (const viewport of [null, { top: 0, height: 844, scale: 1 }])
+    assert.deepStrictEqual(
+      sheetPlace({
+        arrangement: "phone",
+        pane: PANE,
+        frame: WINDOW_FRAME,
+        inUse: false,
+        viewport,
+      }),
+      { box: PANE, lowerEdge: 844 },
+    );
+});
+
+test("a sheet over an open keyboard ends where the visible area does, wherever that has moved", function () {
+  const place = (pane: typeof PANE, frame: typeof PANE) =>
+    sheetPlace({
+      arrangement: "phone",
+      pane,
+      frame,
+      inUse: true,
+      viewport: { top: 120, height: 544, scale: 1 },
+    });
+  const paneAbove = { top: 172, left: 0, width: 390, height: 492 };
+  const frameAbove = { top: 120, left: 0, width: 390, height: 544 };
+  assert.deepStrictEqual(place(paneAbove, frameAbove), {
+    box: paneAbove,
+    lowerEdge: 664,
+  });
+  assert.deepStrictEqual(
+    place(PANE, WINDOW_FRAME),
+    { box: { top: 120, left: 0, width: 390, height: 544 }, lowerEdge: 664 },
+    "a page that does not stand on the visible area yet",
+  );
+});
+
+test("a pinch cuts nothing from where a sheet stands", function () {
+  for (const inUse of [true, false])
+    assert.deepStrictEqual(
+      sheetPlace({
+        arrangement: "phone",
+        pane: PANE,
+        frame: WINDOW_FRAME,
+        inUse,
+        viewport: { top: 200, height: 422, scale: 2 },
+      }),
+      { box: PANE, lowerEdge: 844 },
+    );
+});
+
+test("a sheet beside other panes covers the page no further down than its own pane", function () {
+  const pane = { top: 60, left: 300, width: 480, height: 700 };
+  const place = (inUse: boolean) =>
+    sheetPlace({
+      arrangement: "desk",
+      pane,
+      frame: { top: 0, left: 0, width: 1180, height: 820 },
+      inUse,
+      viewport: { top: 0, height: 500, scale: 1 },
+    });
+  assert.deepStrictEqual(place(false), { box: pane, lowerEdge: 760 });
+  assert.deepStrictEqual(place(true), {
+    box: { ...pane, height: 440 },
+    lowerEdge: 500,
+  });
 });
 
 /* Where the frame stands over an open keyboard after each step, from rest. */

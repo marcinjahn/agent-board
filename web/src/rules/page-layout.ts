@@ -122,6 +122,20 @@ type VisibleViewport = { height: number; offsetTop: number; scale: number };
 /* In the window, in CSS pixels. */
 type Box = { top: number; left: number; width: number; height: number };
 
+/* The visible viewport, with its offset in the window as `top`. */
+type SeenViewport = { top: number; height: number; scale: number };
+
+/* `frame` is the page frame, which holds the pane, and `inUse` is frameInUse(). */
+type SheetPlaceInput = {
+  arrangement: Arrangement;
+  pane: Box;
+  frame: Box;
+  inUse: boolean;
+  viewport: SeenViewport | null;
+};
+
+type SheetPlace = { box: Box; lowerEdge: number };
+
 /* `height` is null where the style sheet says it. */
 type FramePlace = { top: number; height: number | null };
 
@@ -787,17 +801,24 @@ function compactPlace(
 
 /* What is seen of a box of the window above an on-screen keyboard. `viewport` counts only while the
    frame is in use, see framePlace(), and not while the page is pinched. */
-function seenBox(
-  box: Box,
-  inUse: boolean,
-  viewport: { top: number; height: number; scale: number } | null,
-): Box {
+function seenBox(box: Box, inUse: boolean, viewport: SeenViewport | null): Box {
   const { left, width } = box;
   if (!inUse || !viewport || viewport.scale > 1)
     return { top: box.top, left, width, height: box.height };
   const top = Math.max(box.top, viewport.top);
   const bottom = Math.min(box.top + box.height, viewport.top + viewport.height);
   return { top, left, width, height: Math.max(0, bottom - top) };
+}
+
+/* Where a sheet over a pane stands: `box` is what is seen of the pane, and `lowerEdge` is how far
+   down the window the sheet covers the page. On a phone that is the end of the page frame, so that
+   the bar of the places below the pane is covered too. */
+function sheetPlace(input: SheetPlaceInput): SheetPlace {
+  const { arrangement, pane, frame, inUse, viewport } = input;
+  const box = seenBox(pane, inUse, viewport);
+  const covered =
+    arrangement === "phone" ? seenBox(frame, inUse, viewport) : box;
+  return { box, lowerEdge: covered.top + covered.height };
 }
 
 /* Whether the on-screen keyboard leaves so little that only the part being typed in fits. */
@@ -1123,6 +1144,8 @@ export type {
   KeyboardRoom,
   VisibleViewport,
   FramePlace,
+  SheetPlaceInput,
+  SheetPlace,
   PartsInput,
   ControlParts,
   PlaceInput,
@@ -1169,7 +1192,7 @@ export {
   frameInUse,
   framePlace,
   compactPlace,
-  seenBox,
+  sheetPlace,
   SQUEEZED_HEIGHT,
   squeezed,
   LOW_WITH_KEYBOARD_HEIGHT,

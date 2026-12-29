@@ -129,6 +129,62 @@ test("a sheet that is opened again right after it was closed stays open", async 
   );
 });
 
+test("a sheet on a phone lies over the bar of the places, with its buttons in reach", async ({
+  page,
+  isMobile,
+  sessions,
+}) => {
+  test.skip(!isMobile, "the bar of the places is a phone's");
+  const { sid } = await sessions.add({
+    items: {
+      "loan-period": {
+        kind: "decision",
+        title: "How long is a loan?",
+        options: [{ label: "Four weeks" }, { label: "Six weeks" }],
+      },
+    },
+  });
+  await page.setViewportSize({ width: 375, height: 667 });
+  await page.goto(`/#${sid}`);
+  const bar = await rectangleOf(page.locator("#places-bar"));
+  expect(bar.height, "the bar's height").toBeGreaterThan(0);
+
+  const sheet = await openItem(page, "loan-period");
+
+  expect((await rectangleOf(sheet)).bottom, "the lower edge").toBeCloseTo(
+    667,
+    0,
+  );
+  /* A hit on the dialog itself would only be the dimmed page. */
+  expect(
+    await sheet
+      .locator(".sheet-box")
+      .evaluate(
+        (box, { x, y }) => box.contains(document.elementFromPoint(x, y)),
+        {
+          x: (bar.left + bar.right) / 2,
+          y: (bar.top + bar.bottom) / 2,
+        },
+      ),
+    "what the sheet holds covers the bar",
+  ).toBe(true);
+
+  const buttons = await sheet.locator(".pane-foot").getByRole("button").all();
+  expect(buttons.length).toBeGreaterThan(0);
+  for (const button of buttons) {
+    await expect(button).toBeInViewport({ ratio: 1 });
+    expect(
+      await button.evaluate((element) => {
+        const { left, top, width, height } = element.getBoundingClientRect();
+        return element.contains(
+          document.elementFromPoint(left + width / 2, top + height / 2),
+        );
+      }),
+      "a press on the button's middle reaches it",
+    ).toBe(true);
+  }
+});
+
 test("a sheet opens at its top, wherever it was scrolled to when it was closed", async ({
   page,
   sessions,

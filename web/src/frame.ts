@@ -60,6 +60,11 @@ export function barStands(): boolean {
   return drawnAs("phone");
 }
 
+/* Where the frame stands in the window. */
+export function frameBox(): DOMRect {
+  return wrap().getBoundingClientRect();
+}
+
 /* Null while the on-screen keyboard is closed. */
 export function writeKeyboardUse(use: KeyboardUse | null): void {
   if (use) writeAttribute("data-keyboard", use);

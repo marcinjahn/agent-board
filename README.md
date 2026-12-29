@@ -811,9 +811,10 @@ and among equals the one that has waited longest first. Amber marks what waits f
 A row has a mark for the kind of the item, its title in two lines at most, one line that says what it
 asks or holds (such as how many answers a decision has, or the first words of a report) and its age.
 A press on it, or Enter, opens the item by itself in a sheet, which rises from the bottom in a window
-up to 700 px wide and stands in the middle of the pane in a wider one. The sheet has the whole text,
-the commands, the answers to choose from and the buttons. "Close", a press beside the sheet, Escape
-or going back closes it. In a field with text in it, the first Escape only leaves the field.
+up to 700 px wide, over the bar of places, and stands in the middle of the pane in a wider one. The
+sheet has the whole text, the commands, the answers to choose from and the buttons. "Close", a press
+beside the sheet, Escape or going back closes it. In a field with text in it, the first Escape only
+leaves the field.
 
 An item you have answered or ticked moves to "Finished", or to "Waiting on others" while its delivery
 is in trouble. One that the session opens again is back under "Needs you", marked "asked again"
