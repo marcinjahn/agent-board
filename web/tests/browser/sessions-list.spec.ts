@@ -161,7 +161,7 @@ async function expectWordsWithin(part: Locator, outer: Locator): Promise<void> {
 }
 
 /** Narrows the line px by px until the age in it just fits, and expects the age in one piece at every
- * width. */
+ * width. In a line of half that width the age breaks, and all of it stays within the line. */
 async function expectAgeInOnePiece(line: Locator): Promise<void> {
   const found = await line.evaluate((element) => {
     const age = element.querySelector("[data-ts]")!;
@@ -176,18 +176,36 @@ async function expectAgeInOnePiece(line: Locator): Promise<void> {
     }
     const last = words.getBoundingClientRect();
     const narrowest = element.getBoundingClientRect();
+    element.style.width = `${Math.floor(own / 2)}px`;
+    const wrapped = words.getBoundingClientRect();
+    const tooNarrow = element.getBoundingClientRect();
+    const tops = [...words.getClientRects()].map(({ top }) => Math.round(top));
     element.style.width = "";
     return {
       widths: full - own,
       broken,
       beyond: last.right - narrowest.right,
       below: last.top - narrowest.top,
+      wrappedLines: new Set(tops).size,
+      wrappedBeyond: Math.max(
+        tooNarrow.left - wrapped.left,
+        wrapped.right - tooNarrow.right,
+        wrapped.bottom - tooNarrow.bottom,
+      ),
     };
   });
   expect(found.widths, "how far the line is narrowed").toBeGreaterThan(0);
   expect(found.broken, "the widths at which the age breaks").toEqual([]);
   expect(found.beyond, "past the end of the line").toBeLessThanOrEqual(0.5);
   expect(found.below, "moved to a line below").toBeGreaterThan(10);
+  expect(
+    found.wrappedLines,
+    "the lines of an age wider than its line",
+  ).toBeGreaterThan(1);
+  expect(
+    found.wrappedBeyond,
+    "past the edges of a line narrower than the age",
+  ).toBeLessThanOrEqual(0.5);
 }
 
 test("a row's second line is made of whole parts, and its tooltip has all of it", async ({

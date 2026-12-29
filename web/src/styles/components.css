@@ -113,9 +113,12 @@
     --grouped-number: calc(var(--number-column) + var(--space-2));
   }
 
-  /* The column is measured in the digits of the number, so the line needs their size too. */
-  .grouped-item.after-number::before {
+  /* The column of the numbers is measured in digits, so what is placed by it needs one font in every
+     row: the bold one, whose digits are the wider in some fonts. */
+  .grouped-item.after-number::before,
+  .grouped-numbered {
     font-size: var(--text-row);
+    font-weight: 600;
   }
 
   /* The line would cut the ring of the focus. */
@@ -221,16 +224,15 @@
      level with the first line of the title. */
   .grouped-numbered {
     flex: 1 1 auto;
-    display: flex;
+    display: grid;
+    grid-template-columns: var(--number-column) minmax(0, 1fr);
     gap: var(--space-2);
     min-width: 0;
   }
 
   .grouped-row-number {
-    flex: none;
-    width: var(--number-column);
     color: var(--ink-3);
-    font-size: var(--text-row);
+    font-weight: 400;
     font-variant-numeric: tabular-nums;
     line-height: var(--leading-row);
     text-align: end;
@@ -241,6 +243,7 @@
     display: flex;
     flex-direction: column;
     min-width: 0;
+    font-weight: 400;
   }
 
   /* A title takes two lines at most. */
@@ -256,7 +259,7 @@
     line-clamp: 2;
   }
 
-  .grouped-row.strong .grouped-title {
+  .grouped-row.strong :is(.grouped-title, .grouped-row-number) {
     font-weight: 600;
   }
 
@@ -453,9 +456,9 @@
     white-space: normal;
   }
 
-  /* It moves to the next line whole: the space before it is not part of it. */
+  /* It moves to the next line whole, and breaks only in a line narrower than itself. */
   .tab-age {
-    white-space: nowrap;
+    display: inline-block;
   }
 
   .grouped-note {

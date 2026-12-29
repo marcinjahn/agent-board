@@ -98,7 +98,7 @@ function expectOnePlace(places: number[], of: string): void {
 }
 
 /** The numbers of the rows end at one small distance before their text, all lines of which begin at
- * one place. Returns how many lines the title of each row takes. */
+ * one place, and are as bold as the title. Returns how many lines the title of each row takes. */
 async function expectNumbersBesideText(rows: Locator[]): Promise<number[]> {
   const placesOf = (row: Locator) =>
     row.evaluate((element) => {
@@ -113,7 +113,15 @@ async function expectNumbersBesideText(rows: Locator[]): Promise<number[]> {
       const [digits] = rectanglesOf(
         element.querySelector(".grouped-row-number")!.lastChild!,
       );
+      const [numberWeight, titleWeight] = [
+        ".grouped-row-number",
+        ".grouped-title",
+      ].map(
+        (part) => getComputedStyle(element.querySelector(part)!).fontWeight,
+      );
       return {
+        numberWeight,
+        titleWeight,
         titleLines: new Set(title.map(({ top }) => Math.round(top))).size,
         starts: [
           ...title.map(({ left }) => left),
@@ -132,8 +140,10 @@ async function expectNumbersBesideText(rows: Locator[]): Promise<number[]> {
   expectOnePlace(gaps, "the gaps after the numbers");
   expect(Math.min(...gaps)).toBeGreaterThanOrEqual(4);
   expect(Math.max(...gaps)).toBeLessThanOrEqual(10);
-  for (const { fromFirstLine } of places)
+  for (const { fromFirstLine, numberWeight, titleWeight } of places) {
     expect(fromFirstLine, "level with the first line").toBeLessThanOrEqual(1);
+    expect(numberWeight, "as bold as the title").toBe(titleWeight);
+  }
   return places.map(({ titleLines }) => titleLines);
 }
 
@@ -356,7 +366,8 @@ test("the head and the groups say where the plan stands, and the sheet of a phas
   await expect(stepRow(page, 126)).toBeVisible();
   await expect(stepRow(page, 2, 126)).toBeVisible();
   await expectTitlesAligned([4, 45, 126].map((phase) => stepRow(page, phase)));
-  const tasks = [1, 45, 126].map((task) => stepRow(page, 2, task));
+  /* The last one waits for the user. */
+  const tasks = [1, 45, 126, 2].map((task) => stepRow(page, 2, task));
   const [, linesOfLongTitle] = await expectNumbersBesideText(tasks);
   if (project.name === "phone") expect(linesOfLongTitle).toBeGreaterThan(1);
   await useWideFont(page);
