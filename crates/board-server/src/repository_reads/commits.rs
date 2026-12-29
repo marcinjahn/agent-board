@@ -90,6 +90,8 @@ impl fmt::Display for ObjectId {
 pub struct Commit {
     pub id: ObjectId,
     pub parents: Vec<ObjectId>,
+    /// When it was committed, in seconds since the Unix epoch; `None` where `git` tells no number.
+    pub committed_at: Option<u64>,
     /// The first line of its message.
     pub subject: String,
 }
@@ -243,7 +245,8 @@ impl CommitReads {
                 "--no-notes",
                 "--no-show-signature",
                 "--no-decorate",
-                "--format=%H%x1f%P%x1f%B",
+                // The message can hold the separator, so it stays the last field.
+                "--format=%H%x1f%P%x1f%ct%x1f%B",
             ])
             .arguments([format!("--max-count={most}")])
             .arguments(revisions)
@@ -506,8 +509,9 @@ fn only_id(output: &[u8]) -> Result<ObjectId, ReadFailure> {
 }
 
 fn commit(entry: &[u8]) -> Option<Commit> {
-    let mut parts = entry.splitn(3, |byte| *byte == 0x1f);
-    let (id, parents, message) = (parts.next()?, parts.next()?, parts.next()?);
+    let mut parts = entry.splitn(4, |byte| *byte == 0x1f);
+    let (id, parents) = (parts.next()?, parts.next()?);
+    let (time, message) = (parts.next()?, parts.next()?);
     let subject = message
         .split(|byte| *byte == b'\n')
         .map(<[u8]>::trim_ascii)
@@ -520,6 +524,9 @@ fn commit(entry: &[u8]) -> Option<Commit> {
             .filter(|parent| !parent.is_empty())
             .map(ObjectId::from_bytes)
             .collect::<Option<_>>()?,
+        committed_at: std::str::from_utf8(time)
+            .ok()
+            .and_then(|time| time.parse().ok()),
         subject: String::from_utf8_lossy(subject).into_owned(),
     })
 }

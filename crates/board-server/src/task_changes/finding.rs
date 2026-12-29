@@ -123,6 +123,12 @@ pub async fn task(
         Err(ChangesFailure::NotRecorded(reason)) => {
             Err(unread.map_or_else(|| reason.into(), Into::into))
         }
+        // The workspace told why, which says more than a failure that names no reason.
+        Err(ChangesFailure::CannotBeRead(ReadFailure::CannotBeRead))
+            if unread == Some(ReadFailure::PrivateDirectoryOpen) =>
+        {
+            Err(ReadFailure::PrivateDirectoryOpen.into())
+        }
         found => found,
     }
 }
@@ -327,7 +333,8 @@ async fn own_workspace(
 }
 
 /// The base, the head and the commits of the phase whose `recorded` head the repository holds: of
-/// the first of `rewritten` that a rebase made of it, else of the recorded one itself.
+/// the first of `rewritten` that a rebase made of it and that was committed later than it, else of
+/// the recorded one itself.
 async fn current_range(
     commits: &CommitReads,
     phase: &RecordedPhase,
@@ -337,7 +344,16 @@ async fn current_range(
 ) -> Result<Option<(ObjectId, ObjectId, Range)>, ReadFailure> {
     let of_recorded = trusted_range(commits, phase, recorded, most).await?;
     let earlier = of_recorded.as_ref().map(|(_, range)| range);
+    let recorded_at = commits.commit(recorded).await?.committed_at;
     for head in rewritten {
+        // What the recorded one was rewritten from, such as in a workspace left behind, is older.
+        let committed_at = commits.commit(&head).await?.committed_at;
+        let is_later = committed_at
+            .zip(recorded_at)
+            .is_some_and(|(committed_at, recorded_at)| committed_at > recorded_at);
+        if !is_later {
+            continue;
+        }
         // One that descends from the other was not rewritten.
         if commits.is_ancestor(&head, recorded).await?
             || commits.is_ancestor(recorded, &head).await?

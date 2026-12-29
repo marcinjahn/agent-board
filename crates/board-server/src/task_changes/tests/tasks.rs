@@ -1,4 +1,4 @@
-use board_core::task_changes::NotRecorded;
+use board_core::task_changes::{CommitId, NotRecorded};
 
 use super::super::ChangesFailure;
 use super::super::answer::{Sums, Unavailable, Unreadable};
@@ -202,6 +202,24 @@ async fn a_private_directory_open_to_others_keeps_only_working_files_from_being_
 
     phase.phase.commit_url = None;
     let failure = changes.phase(&phase).await.expect_err("no head");
+    let unread = ChangesFailure::CannotBeRead(ReadFailure::PrivateDirectoryOpen);
+    assert_eq!(failure, unread);
+}
+
+#[tokio::test]
+async fn an_open_private_directory_is_told_where_the_commits_give_no_reason_of_their_own() {
+    let fixture = Fixture::new();
+    let mut phase = with_two_commits(&fixture);
+    phase.phase.commit_url = None;
+    phase.pull_request_head = CommitId::from_text(&"a".repeat(40));
+    let add = ["worktree", "add", "-q", "--detach", "../task", "main"];
+    fixture.git("repository", &add);
+    std::fs::create_dir(fixture.path("state/private")).expect("a directory");
+    fixture.set_mode("state/private", 0o755);
+
+    let asked = task_of(&phase, &fixture, "1", Some("task"));
+    let failure = changes(&fixture).task(&asked).await.expect_err("unread");
+
     let unread = ChangesFailure::CannotBeRead(ReadFailure::PrivateDirectoryOpen);
     assert_eq!(failure, unread);
 }

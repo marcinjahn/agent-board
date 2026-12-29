@@ -6,6 +6,7 @@ use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::{MetadataExt, PermissionsExt};
 use std::path::PathBuf;
 use std::process::{Command, Output, Stdio};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, UNIX_EPOCH};
 
 use board_core::task_changes::BranchName;
@@ -20,6 +21,8 @@ use super::super::{
 /// `old name.txt` moved to `new name.txt`, `gone.txt` deleted and `new.txt` new.
 pub struct Fixture {
     root: TempDir,
+    /// The committer time of the next run of `git`, so that what is committed later is newer.
+    clock: AtomicU64,
 }
 
 pub fn path(path: &str) -> RepositoryPath {
@@ -95,6 +98,7 @@ impl Fixture {
     pub fn with_format(format: &str) -> Self {
         let fixture = Self {
             root: tempfile::tempdir().expect("temporary directory"),
+            clock: AtomicU64::new(1_700_000_000),
         };
         for name in ["home", "marks", "state"] {
             fs::create_dir(fixture.path(name)).expect("a directory");
@@ -148,6 +152,11 @@ impl Fixture {
 
     /// Runs the real `git` in the directory `name`, whether it ends well or not.
     pub fn try_git(&self, name: &str, arguments: &[&str]) -> Output {
+        let now = self.clock.fetch_add(60, Ordering::Relaxed);
+        self.run_git(name, arguments, now)
+    }
+
+    fn run_git(&self, name: &str, arguments: &[&str], committed_at: u64) -> Output {
         Command::new("git")
             .env_clear()
             .env("PATH", std::env::var_os("PATH").expect("a search path"))
@@ -159,6 +168,7 @@ impl Fixture {
             .env("GIT_AUTHOR_EMAIL", "example@example.com")
             .env("GIT_COMMITTER_NAME", "Example")
             .env("GIT_COMMITTER_EMAIL", "example@example.com")
+            .env("GIT_COMMITTER_DATE", format!("@{committed_at} +0000"))
             .arg("-C")
             .arg(self.path(name))
             .args(arguments)
@@ -168,9 +178,12 @@ impl Fixture {
     }
 
     pub fn git(&self, name: &str, arguments: &[&str]) -> String {
-        let output = self.try_git(name, arguments);
-        assert!(output.status.success(), "{arguments:?}: {output:?}");
-        String::from_utf8(output.stdout).expect("text")
+        text_of(self.try_git(name, arguments), arguments)
+    }
+
+    /// As [`Fixture::git`], with what it commits committed at `time`, in seconds.
+    pub fn git_at(&self, name: &str, arguments: &[&str], time: u64) -> String {
+        text_of(self.run_git(name, arguments, time), arguments)
     }
 
     pub fn commit(&self, name: &str, subject: &str) {
@@ -243,8 +256,9 @@ impl Fixture {
         files
     }
 
-    /// Makes every kind of call that a read has.
-    pub async fn read_everything(&self) {
+    /// Makes every kind of call that a read has, and gives back where it found the branch `phase`
+    /// of the remote.
+    pub async fn read_everything(&self) -> Option<ObjectId> {
         let (first, second) = (self.id("main^{/first}"), self.id("main^{/second}"));
         let reads = self.workspace().await;
         let changes = reads.changes().await.expect("the changes");
@@ -285,7 +299,7 @@ impl Fixture {
             .default_branch_heads(Some(&branch))
             .await
             .expect("asked");
-        commits.remote_branch_head(&branch).await.expect("asked");
+        let tracked = commits.remote_branch_head(&branch).await.expect("asked");
         commits.held(second.as_str()).await.expect("asked");
         commits.root_names(&second).await.expect("names");
         let content = self.id(&format!("{second}:changed.txt"));
@@ -296,5 +310,11 @@ impl Fixture {
             .attributes(&second, &paths)
             .await
             .expect("attributes");
+        tracked
     }
+}
+
+fn text_of(output: Output, arguments: &[&str]) -> String {
+    assert!(output.status.success(), "{arguments:?}: {output:?}");
+    String::from_utf8(output.stdout).expect("text")
 }

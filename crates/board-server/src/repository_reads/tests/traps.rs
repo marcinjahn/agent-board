@@ -63,10 +63,33 @@
 use std::fs;
 use std::path::Path;
 
+use board_core::task_changes::BranchName;
+
 use super::super::{ReadSettings, RepositoryReads};
 use super::fixture::{Fixture, path};
 
 impl Fixture {
+    /// A [`Fixture::new`] with a remote, a repository next to it, that has the branch `phase`, so
+    /// that a read also looks up the refs of a remote.
+    fn with_remote() -> Self {
+        let fixture = Self::new();
+        fixture.git("", &["init", "-q", "--bare", "remote.git"]);
+        let remote = fixture.path("remote.git");
+        let remote = remote.to_str().expect("text");
+        fixture.git("repository", &["remote", "add", "origin", remote]);
+        fixture.git(
+            "repository",
+            &["push", "-q", "origin", "main", "main:phase"],
+        );
+        fixture
+    }
+
+    /// Makes every call of a read, among them one that finds a commit of the remote.
+    async fn read_with_remote(&self) {
+        let found = self.read_everything().await;
+        assert!(found.is_some(), "the remote's branch was not found");
+    }
+
     /// A program that leaves a mark and then runs `text`.
     fn trap(&self, text: &str) -> String {
         let mark = self.path("marks/ran");
@@ -96,7 +119,7 @@ impl Fixture {
         // What set the trap may have sprung it.
         let _ = fs::remove_file(self.path("marks/ran"));
 
-        self.read_everything().await;
+        self.read_with_remote().await;
         assert!(!self.has_run(), "the trap ran in a read");
     }
 
@@ -110,7 +133,7 @@ impl Fixture {
 
 #[tokio::test]
 async fn a_clean_filter_does_not_run() {
-    let fixture = Fixture::new();
+    let fixture = Fixture::with_remote();
     fixture.configure("filter.trap.clean", &fixture.trap("cat"));
     fixture.write("workspace/.gitattributes", "* filter=trap\n");
 
@@ -119,7 +142,7 @@ async fn a_clean_filter_does_not_run() {
 
 #[tokio::test]
 async fn a_smudge_filter_does_not_run() {
-    let fixture = Fixture::new();
+    let fixture = Fixture::with_remote();
     fixture.configure("filter.trap.smudge", &fixture.trap("cat"));
     fixture.write("workspace/.gitattributes", "* filter=trap\n");
 
@@ -130,7 +153,7 @@ async fn a_smudge_filter_does_not_run() {
 
 #[tokio::test]
 async fn a_required_process_filter_does_not_run() {
-    let fixture = Fixture::new();
+    let fixture = Fixture::with_remote();
     fixture.configure("filter.trap.process", &fixture.trap("exit 1"));
     fixture.configure("filter.trap.required", "true");
     fixture.write("workspace/.gitattributes", "* filter=trap\n");
@@ -140,7 +163,7 @@ async fn a_required_process_filter_does_not_run() {
 
 #[tokio::test]
 async fn an_external_diff_does_not_run() {
-    let fixture = Fixture::new();
+    let fixture = Fixture::with_remote();
     fixture.configure("diff.external", &fixture.trap(""));
 
     fixture.assert_runs_only_in(&["diff", "HEAD"]).await;
@@ -148,7 +171,7 @@ async fn an_external_diff_does_not_run() {
 
 #[tokio::test]
 async fn the_command_of_a_diff_driver_does_not_run() {
-    let fixture = Fixture::new();
+    let fixture = Fixture::with_remote();
     fixture.configure("diff.trap.command", &fixture.trap(""));
     fixture.write("workspace/.gitattributes", "* diff=trap\n");
 
@@ -157,7 +180,7 @@ async fn the_command_of_a_diff_driver_does_not_run() {
 
 #[tokio::test]
 async fn a_text_conversion_does_not_run() {
-    let fixture = Fixture::new();
+    let fixture = Fixture::with_remote();
     fixture.configure("diff.trap.textconv", &fixture.trap("cat \"$1\""));
     fixture.write("workspace/.gitattributes", "* diff=trap\n");
 
@@ -166,7 +189,7 @@ async fn a_text_conversion_does_not_run() {
 
 #[tokio::test]
 async fn a_file_system_monitor_does_not_run() {
-    let fixture = Fixture::new();
+    let fixture = Fixture::with_remote();
     fixture.configure("core.fsmonitor", &fixture.trap(""));
 
     fixture.assert_runs_only_in(&["status"]).await;
@@ -174,7 +197,7 @@ async fn a_file_system_monitor_does_not_run() {
 
 #[tokio::test]
 async fn a_hook_of_a_configured_directory_does_not_run() {
-    let fixture = Fixture::new();
+    let fixture = Fixture::with_remote();
     fs::create_dir(fixture.path("hooks")).expect("a directory");
     fs::copy(fixture.trap(""), fixture.path("hooks/post-index-change")).expect("a hook");
     let hooks = fixture.path("hooks");
@@ -185,7 +208,7 @@ async fn a_hook_of_a_configured_directory_does_not_run() {
 
 #[tokio::test]
 async fn a_hook_of_the_repository_does_not_run() {
-    let fixture = Fixture::new();
+    let fixture = Fixture::with_remote();
     let hooks = fixture.path("repository/.git/hooks");
     fs::create_dir_all(&hooks).expect("a directory");
     fs::copy(fixture.trap(""), hooks.join("post-index-change")).expect("a hook");
@@ -196,7 +219,7 @@ async fn a_hook_of_the_repository_does_not_run() {
 /// `core.hooksPath` does not turn off a hook that the configuration names itself.
 #[tokio::test]
 async fn a_hook_named_in_the_configuration_does_not_run() {
-    let fixture = Fixture::new();
+    let fixture = Fixture::with_remote();
     fixture.configure("hook.trap.command", &fixture.trap(""));
     fixture.configure("hook.trap.event", "post-index-change");
 
@@ -211,14 +234,14 @@ async fn a_hook_named_in_the_configuration_does_not_run() {
 /// `git` starts a pager for a terminal only, so the control shows that it would be the trap.
 #[tokio::test]
 async fn a_pager_does_not_run() {
-    let fixture = Fixture::new();
+    let fixture = Fixture::with_remote();
     let trap = fixture.trap("cat");
     fixture.configure("core.pager", &trap);
     for command in ["diff", "show", "log", "config", "remote", "for-each-ref"] {
         fixture.configure(&format!("pager.{command}"), &trap);
     }
 
-    fixture.read_everything().await;
+    fixture.read_with_remote().await;
 
     assert!(!fixture.has_run());
     assert_eq!(
@@ -229,7 +252,7 @@ async fn a_pager_does_not_run() {
 
 #[tokio::test]
 async fn an_alias_does_not_run() {
-    let fixture = Fixture::new();
+    let fixture = Fixture::with_remote();
     let trap = format!("!{}", fixture.trap(""));
     for command in [
         "trap",
@@ -257,7 +280,7 @@ async fn an_alias_does_not_run() {
 
 #[tokio::test]
 async fn an_ssh_command_does_not_run() {
-    let fixture = Fixture::new();
+    let fixture = Fixture::with_remote();
     fixture.configure("core.sshCommand", &fixture.trap("exit 1"));
     fixture.configure("remote.origin.url", "ssh://example.invalid/repository");
 
@@ -266,7 +289,7 @@ async fn an_ssh_command_does_not_run() {
 
 #[tokio::test]
 async fn a_git_proxy_does_not_run() {
-    let fixture = Fixture::new();
+    let fixture = Fixture::with_remote();
     fixture.configure("core.gitProxy", &fixture.trap("exit 1"));
     fixture.configure("remote.origin.url", "git://example.invalid/repository");
 
@@ -275,7 +298,7 @@ async fn a_git_proxy_does_not_run() {
 
 #[tokio::test]
 async fn a_credential_helper_does_not_run() {
-    let fixture = Fixture::new();
+    let fixture = Fixture::with_remote();
     fixture.configure("credential.helper", &fixture.trap(""));
     fixture.configure("remote.origin.url", "https://example.invalid/repository");
     // `credential fill` reads what it is asked for from its input, which an alias can give it.
@@ -289,7 +312,7 @@ async fn a_credential_helper_does_not_run() {
 
 #[tokio::test]
 async fn a_program_of_an_included_file_does_not_run() {
-    let fixture = Fixture::new();
+    let fixture = Fixture::with_remote();
     let trap = fixture.trap("");
     fixture.write(
         "workspace/included",
@@ -303,7 +326,7 @@ async fn a_program_of_an_included_file_does_not_run() {
 
 #[tokio::test]
 async fn a_program_of_a_conditionally_included_file_does_not_run() {
-    let fixture = Fixture::new();
+    let fixture = Fixture::with_remote();
     let trap = fixture.trap("");
     fixture.write(
         "workspace/included",
@@ -317,7 +340,7 @@ async fn a_program_of_a_conditionally_included_file_does_not_run() {
 
 #[tokio::test]
 async fn a_program_named_through_a_configured_attributes_file_does_not_run() {
-    let fixture = Fixture::new();
+    let fixture = Fixture::with_remote();
     fixture.configure("filter.trap.clean", &fixture.trap("cat"));
     fixture.write("attributes", "* filter=trap\n");
     let attributes = fixture.path("attributes");
@@ -328,7 +351,7 @@ async fn a_program_named_through_a_configured_attributes_file_does_not_run() {
 
 #[tokio::test]
 async fn a_program_named_through_the_attributes_of_the_tree_does_not_run() {
-    let fixture = Fixture::new();
+    let fixture = Fixture::with_remote();
     let trap = fixture.trap("cat \"$1\"");
     fixture.configure("diff.trap.textconv", &trap);
     // Committed, so that the reads of commits meet them as well.
@@ -341,7 +364,7 @@ async fn a_program_named_through_the_attributes_of_the_tree_does_not_run() {
 
 #[tokio::test]
 async fn a_program_named_through_the_attributes_of_the_repository_does_not_run() {
-    let fixture = Fixture::new();
+    let fixture = Fixture::with_remote();
     fixture.configure("filter.trap.clean", &fixture.trap("cat"));
     fs::create_dir_all(fixture.path("repository/.git/info")).expect("a directory");
     fixture.write("repository/.git/info/attributes", "* filter=trap\n");
@@ -351,7 +374,7 @@ async fn a_program_named_through_the_attributes_of_the_repository_does_not_run()
 
 #[tokio::test]
 async fn a_submodule_is_not_entered() {
-    let fixture = Fixture::new();
+    let fixture = Fixture::with_remote();
     fixture.git("", &["init", "-q", "inner"]);
     fixture.write("inner/file", "one\n");
     fixture.commit("inner", "inner");
@@ -395,7 +418,7 @@ async fn a_submodule_is_not_entered() {
 
 #[tokio::test]
 async fn a_missing_object_is_not_fetched() {
-    let fixture = Fixture::new();
+    let fixture = Fixture::with_remote();
     fixture.configure("core.sshCommand", &fixture.trap("exit 1"));
     fixture.configure("remote.origin.url", "ssh://example.invalid/repository");
     fixture.configure("remote.origin.promisor", "true");
@@ -418,7 +441,7 @@ async fn a_missing_object_is_not_fetched() {
 /// repository for, and then does what it was asked for.
 #[tokio::test]
 async fn a_filter_that_appears_right_before_a_comparison_does_not_run() {
-    let fixture = Fixture::new();
+    let fixture = Fixture::with_remote();
     let trap = fixture.trap("cat");
     let place = |name: &str| fixture.path(name).display().to_string();
     let program = fixture.script(
@@ -451,8 +474,11 @@ exec git "$@""#,
     assert!(!Path::new(&place("set")).exists());
     let changes = read.changes().await.expect("the changes");
     let patch = read.patch(&path("changed.txt"), None).await;
+    let branch = BranchName::from_text("phase").expect("a name");
+    let tracked = read.commits().remote_branch_head(&branch).await;
 
     assert!(fixture.path("set").exists());
+    assert!(tracked.expect("asked").is_some());
     assert!(
         changes
             .iter()

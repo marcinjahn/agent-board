@@ -641,11 +641,12 @@ coordinating agent used one, is read while the phase is `in_progress`. Where the
 recorded head, the head is the `HEAD` of that workspace. Its commits are those between its base and
 its head, and the changes of the whole phase are those of the head against the base.
 
-**After a rebase.** A rewritten head is shown in place of the recorded one if neither is an ancestor
-of the other, its range is trusted, and it has the subject of every commit of the recorded head's
-range; where that range is not trusted, the new one must hold the subject of every `completed` task
-of the type `implementation`. Looked at are the `HEAD` of the phase's workspace, then the branch of
-the remote that `branch` names.
+**After a rebase.** A rewritten head is shown in place of the recorded one only if it was committed
+later than that one; where both were committed at the same time, the recorded one stays. Neither may
+be an ancestor of the other, the range of the rewritten one must be trusted, and it must have the
+subject of every commit of the recorded head's range; where that range is not trusted, the new one
+must hold the subject of every `completed` task of the type `implementation`. Looked at are the
+`HEAD` of the phase's workspace, then the branch of the remote that `branch` names.
 
 **When a range of commits is trusted.** The base is an ancestor of the head, there are at least 1 and
 at most 200 commits between them, and each has as its subject the `commitMessage` of a task of the

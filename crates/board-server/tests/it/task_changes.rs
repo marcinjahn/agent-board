@@ -157,6 +157,7 @@ impl Project {
             with("5", "five", json!({"repository": repository.join("sub")})),
             with("6", "six", json!({"commitUrl": pushed("conflict")})),
             with(ODD_PHASE.0, "odd", json!({})),
+            with("7", "seven", json!({})),
         ];
         for (dir, tasks) in [
             ("one", tasks("1", "2")),
@@ -169,6 +170,13 @@ impl Project {
                 json!([{"id": "1", "title": "Conflict", "commitMessage": "Add conflict"}]),
             ),
             ("odd", tasks("1", ODD_TASK.0)),
+            (
+                "seven",
+                json!([
+                    {"id": "1", "title": "Settings", "commitMessage": "Add settings"},
+                    {"id": "2", "title": "More settings", "commitMessage": "Add settings"},
+                ]),
+            ),
         ] {
             let file = json!({"tasks": tasks}).to_string();
             self.write(&format!("plan/{dir}/TASKS.json"), &file);
@@ -395,9 +403,25 @@ async fn what_cannot_be_told_is_answered_with_its_kind() {
         ("phases/4/changes", not_recorded("baseNotRecorded")),
         ("phases/5/changes", json!({"kind": "cannotBeRead"})),
         ("phases/6/changes", json!({"kind": "hasConflict"})),
+        ("phases/7/tasks/1/changes", not_recorded("commitAmbiguous")),
     ] {
         assert_eq!(project.told(below).await["unavailable"], told, "{below}");
     }
+}
+
+#[tokio::test]
+async fn a_private_directory_open_to_others_is_told_as_why_working_files_cannot_be_read() {
+    let project = Project::new().named().await;
+    let private = project.board.dir.path().join("private");
+    fs::create_dir_all(&private).expect("a directory");
+    fs::set_permissions(&private, Permissions::from_mode(0o755)).expect("mode");
+
+    let reply = project.told("phases/1/tasks/2/changes").await;
+
+    assert_eq!(
+        reply["unavailable"],
+        json!({"kind": "cannotBeRead", "reason": "privateDirectoryOpen"})
+    );
 }
 
 #[tokio::test]

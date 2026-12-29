@@ -3,6 +3,7 @@ use board_core::task_changes::{BranchName, NotRecorded};
 use super::super::ChangesFailure;
 use super::super::answer::PhaseAnswer;
 use super::*;
+use crate::repository_reads::ObjectId;
 
 const PULL_REQUEST: &str = "https://github.com/owner/repo/pull/1";
 
@@ -310,6 +311,96 @@ async fn an_earlier_commit_in_the_workspace_does_not_stand_in_for_a_pushed_head(
 
     let no_fit = ChangesFailure::NotRecorded(NotRecorded::BaseDoesNotFit);
     assert_eq!(failure(&fixture, &asked).await, no_fit);
+}
+
+/// Rebases the three commits of [`with_three_commits`] and records the new base and head, and gives
+/// back the head that they were rebased from.
+fn rebase_and_record(fixture: &Fixture, asked: &mut Asked) -> ObjectId {
+    let left = fixture.id("phase");
+    rebase_phase(fixture);
+    set_remote_head(fixture, "main");
+    asked.phase.base = Some(commit_id(fixture, "main"));
+    asked.phase.commit_url = Some(address(fixture, "phase"));
+    left
+}
+
+/// That the phase is told as it ends at `head`, with the page of that commit.
+async fn assert_ends_at(fixture: &Fixture, asked: &Asked, head: &CommitId) {
+    let (compare, last, _) = links_and_task(fixture, asked).await;
+    let base = asked.phase.base.as_ref().expect("a recorded base");
+    assert_eq!(compare, Some(compare_page(base, head)));
+    assert_eq!(last, Some(commit_page(head)));
+}
+
+#[tokio::test]
+async fn a_workspace_left_at_an_older_head_does_not_stand_in_for_the_recorded_one() {
+    let fixture = Fixture::new();
+    let mut asked = with_three_commits(&fixture);
+    add_phase_workspace(&fixture, &mut asked, "phase");
+    rebase_and_record(&fixture, &mut asked);
+
+    assert_ends_at(&fixture, &asked, &commit_id(&fixture, "phase")).await;
+}
+
+#[tokio::test]
+async fn a_branch_of_the_remote_left_at_an_older_head_does_not_stand_in_for_the_recorded_one() {
+    let fixture = Fixture::new();
+    let mut asked = with_three_commits(&fixture);
+    asked.phase.branch = BranchName::from_text("phase");
+    let left = rebase_and_record(&fixture, &mut asked);
+    set_remote_branch(&fixture, "phase", left.as_str());
+
+    let (compare, _, _) = links_and_task(&fixture, &asked).await;
+
+    let base = asked.phase.base.as_ref().expect("a recorded base");
+    let head = commit_id(&fixture, "phase");
+    assert_eq!(compare, Some(compare_page(base, &head)));
+}
+
+#[tokio::test]
+async fn a_fix_pushed_from_elsewhere_is_shown_while_the_phase_workspace_is_behind() {
+    let fixture = Fixture::new();
+    let mut asked = with_three_commits(&fixture);
+    asked.phase.branch = BranchName::from_text("phase");
+    add_phase_workspace(&fixture, &mut asked, "phase");
+    rebase_phase(&fixture);
+    set_remote_head(&fixture, "main");
+    fixture.write("repository/three.txt", "three\nfixed\n");
+    fixture.git(
+        "repository",
+        &["commit", "-q", "-a", "--amend", "--no-edit"],
+    );
+    set_remote_branch(&fixture, "phase", "phase");
+    asked.phase.base = Some(commit_id(&fixture, "main"));
+    asked.phase.commit_url = Some(address(&fixture, "phase"));
+    let head = commit_id(&fixture, "phase");
+
+    assert_ends_at(&fixture, &asked, &head).await;
+    let answer = changes(&fixture).phase(&asked).await.expect("the changes");
+    assert!(text(named(&answer.changes, "three.txt")).contains("+fixed"));
+    let of_task = task_of(&asked, &fixture, "3", None);
+    let answer = changes(&fixture).task(&of_task).await.expect("the changes");
+    assert_eq!(answer.commit.as_deref(), Some(head.as_str()));
+    assert!(text(named(&answer.changes, "three.txt")).contains("+fixed"));
+}
+
+#[tokio::test]
+async fn of_two_heads_committed_at_the_same_time_the_recorded_one_is_shown() {
+    const TIME: u64 = 1_800_000_000;
+    let fixture = Fixture::new();
+    let mut asked = with_three_commits(&fixture);
+    let amend = ["commit", "-q", "-a", "--amend", "--no-edit"];
+    fixture.git_at("repository", &amend, TIME);
+    let recorded = commit_id(&fixture, "phase");
+    asked.phase.base = Some(commit_id(&fixture, "main"));
+    asked.phase.commit_url = Some(address(&fixture, "phase"));
+    add_phase_workspace(&fixture, &mut asked, "phase");
+    fixture.write("of the phase/three.txt", "three, rewritten\n");
+    fixture.git_at("of the phase", &amend, TIME);
+
+    let (_, last, _) = links_and_task(&fixture, &asked).await;
+
+    assert_eq!(last, Some(commit_page(&recorded)));
 }
 
 #[tokio::test]
