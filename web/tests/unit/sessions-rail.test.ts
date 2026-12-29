@@ -13,8 +13,7 @@ function row(id: string, group: ListedRow["group"]): ListedRow {
     group,
     title: "Session " + id,
     mark: { drawing: "ring", tone: "idle" },
-    words: "State of " + id,
-    stateAfter: "",
+    words: ["State of " + id],
     current: false,
   };
 }
@@ -33,14 +32,14 @@ test("the rail lists the sessions that have not ended, in the list's order, and 
   assert.strictEqual(rail.waiting, 2);
 });
 
-test("a session of the rail says its state with what follows the state on its row", () => {
+test("a session of the rail says what waits and its state, as its row does", () => {
   const rail = sessionsRail([
-    { ...row("a", "running"), words: "Working", stateAfter: "2 reports" },
-    { ...row("b", "running"), words: "Working" },
+    { ...row("a", "running"), words: ["2 to read", "Working"] },
+    { ...row("b", "running"), words: ["Working"] },
   ]);
   assert.deepStrictEqual(
     rail.sessions.map((session) => session.state),
-    ["Working · 2 reports", "Working"],
+    ["2 to read · Working", "Working"],
   );
 });
 

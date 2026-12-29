@@ -52,14 +52,32 @@ async function loaded(arrangement: Arrangement) {
 test("the bar says that the session is ending", async () => {
   await loaded("phone");
   const { readBarTitle } = await import("../../src/components/phone-bar.tsx");
-  assert.strictEqual(readBarTitle()?.label, "Ending…");
+  assert.deepStrictEqual(readBarTitle()?.label, { text: "Ending…" });
+});
+
+test("the bar gives the time since a working session was last heard of as a time, to be worded where it is drawn", async () => {
+  const { Board } = await loaded("phone");
+  const { readBarTitle } = await import("../../src/components/phone-bar.tsx");
+  const heard = "2026-01-01T10:00:00.000Z";
+  Board.sessions.value = [
+    {
+      ...ending,
+      ending: undefined,
+      updatedAt: heard,
+      derivedState: { state: "working", since: "2026-01-01T09:00:00.000Z" },
+    },
+  ];
+  assert.deepStrictEqual(readBarTitle()?.label, {
+    text: "Working, no word",
+    since: heard,
+  });
 });
 
 test("the bar names the state of a session that is idle or over", async () => {
   const { Board } = await loaded("phone");
   const { readBarTitle } = await import("../../src/components/phone-bar.tsx");
   Board.sessions.value = [{ ...ending, ending: undefined }];
-  assert.strictEqual(readBarTitle()?.label, "Idle");
+  assert.deepStrictEqual(readBarTitle()?.label, { text: "Idle" });
   Board.sessions.value = [
     {
       id: "a",
@@ -69,7 +87,7 @@ test("the bar names the state of a session that is idle or over", async () => {
       items: [],
     },
   ];
-  assert.strictEqual(readBarTitle()?.label, "Ended");
+  assert.deepStrictEqual(readBarTitle()?.label, { text: "Ended" });
 });
 
 /* What the header holds beside the terminal. */

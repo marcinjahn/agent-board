@@ -455,8 +455,8 @@
     font-size: var(--text-micro);
   }
 
-  /* The line of a row that is not pressed is a remark, and that of a session says all that waits
-     there: both are read whole, as running text. */
+  /* The line of a row that is not pressed is a remark, which is read whole, as running text. That of
+     a session wraps between its parts. */
   .grouped-row:is(.plain, .tab) .grouped-line {
     display: block;
     height: auto;
@@ -467,9 +467,55 @@
     white-space: normal;
   }
 
-  /* It moves to the next line whole, and breaks only in a line narrower than itself. */
-  .tab-age {
-    display: inline-block;
+  .grouped-row.tab .grouped-line-words {
+    display: block;
+  }
+
+  /* Two lines at most: a part that would begin a third is out of sight whole. */
+  .grouped-row.tab .line-parts {
+    max-height: calc(2 * var(--leading-line));
+  }
+
+  /* The first part may itself be longer than the two lines, as the text of a trouble can be. */
+  .grouped-row.tab .line-part:first-child {
+    display: -webkit-box;
+    overflow: hidden;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    line-clamp: 2;
+  }
+
+  /* Holds the unseen text of its parts, which would else stand out of what scrolls around it. */
+  .parts-line {
+    position: relative;
+    display: block;
+    min-width: 0;
+  }
+
+  .line-parts {
+    --part-gap: 0.9em;
+    display: flex;
+    flex-wrap: wrap;
+    column-gap: var(--part-gap);
+    overflow: clip;
+  }
+
+  /* A part goes to the next line whole, and breaks only in a line narrower than itself. */
+  .line-part {
+    position: relative;
+    min-width: 0;
+    max-width: 100%;
+    overflow-wrap: anywhere;
+  }
+
+  /* In the gap on the left of its part. That of a part which begins a line is outside the box, which
+     cuts it off, so that no line begins or ends with one. */
+  .line-part + .line-part::before {
+    content: "·";
+    position: absolute;
+    left: calc(-1 * var(--part-gap));
+    width: var(--part-gap);
+    text-align: center;
   }
 
   .grouped-note {
@@ -950,18 +996,7 @@
     line-height: var(--leading-small);
   }
 
-  /* What keeps a place is an unseen copy of the widest text that can stand there, so the place is
-     wide enough in any font. A copy has no height. */
-  .ago::after {
-    height: 0;
-    overflow: clip;
-    visibility: hidden;
-    font-size: var(--text-small);
-    font-variant-numeric: tabular-nums;
-    white-space: pre;
-  }
-
-  .now-line {
+  .result-line {
     display: grid;
     grid-template-columns: minmax(var(--space-12), max-content) minmax(0, 1fr);
     align-items: baseline;
@@ -973,35 +1008,14 @@
     font-size: var(--text-micro);
   }
 
-  .now {
+  .result {
     overflow-wrap: anywhere;
   }
 
-  .ago,
   .since {
     color: var(--ink-2);
     font-size: var(--text-small);
-  }
-
-  .since {
     white-space: nowrap;
-  }
-
-  /* As wide at any age, so that a minute that passes never moves it to a line of its own or back.
-     Where even that line is too narrow, the words wrap. */
-  .ago {
-    min-width: 0;
-    font-variant-numeric: tabular-nums;
-  }
-
-  .ago::after {
-    content: attr(data-widest);
-    display: block;
-  }
-
-  .ago.stale {
-    color: var(--ink);
-    font-weight: 600;
   }
 
   /* A chip is a word on the quiet fill of its tone, without a frame. */
@@ -3372,11 +3386,6 @@
 
   /* The layout of a phone upright or on its side. */
   @media (max-width: 700px), (max-height: 480px) {
-    /* The title, and when it was updated on a line of its own. */
-    .session-top {
-      display: grid;
-    }
-
     .start-field {
       grid-template-columns: minmax(0, 1fr);
     }

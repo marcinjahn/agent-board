@@ -1,12 +1,9 @@
 import assert from "node:assert";
-import { test } from "vitest";
+import { afterEach, test, vi } from "vitest";
 
-import {
-  ago,
-  duration,
-  tookFor,
-  WIDEST_AGO,
-} from "../../src/rules/time-ago.ts";
+import { ago, duration, lasting, tookFor } from "../../src/rules/time-ago.ts";
+
+afterEach(() => vi.useRealTimers());
 
 const START = "2026-01-01T10:00:00Z";
 const SECOND = 1;
@@ -65,17 +62,49 @@ test("a time in the future was just now", () => {
   );
 });
 
-test("each wording of a time up to 999 days has one of the widest in its form", () => {
+test("each wording of a time up to 999 days has one of four forms, none of which can break inside its time", () => {
   const every = (unit: number, count: number) =>
     Array.from({ length: count }, (_, index) => index * unit);
   const ages = [...every(MINUTE, 60), ...every(HOUR, 24), ...every(DAY, 1000)];
-  for (const age of ages) {
-    const text = ago(new Date(Date.now() - age * 1000).toISOString());
-    const covered = WIDEST_AGO.some((widest) =>
-      new RegExp(
-        "^" + widest.replace(/0+/, (zeros) => `\\d{1,${zeros.length}}`) + "$",
-      ).test(text),
+  vi.useFakeTimers({ now: Date.parse(START) });
+  for (const age of ages)
+    assert.match(
+      ago(after(-age)),
+      /^(just now|\d{1,2}\u00a0(min|h)\u00a0ago|\d{1,3}\u00a0d\u00a0ago)$/,
     );
-    assert.ok(covered, text);
-  }
+});
+
+test("a time is said in the unit it fills, rounded to the nearest", () => {
+  vi.useFakeTimers({ now: Date.parse(START) });
+  const expected: [seconds: number, text: string][] = [
+    [29 * SECOND, "just now"],
+    [6 * MINUTE, "6\u00a0min\u00a0ago"],
+    [59 * MINUTE, "59\u00a0min\u00a0ago"],
+    [100 * MINUTE, "2\u00a0h\u00a0ago"],
+    [23 * HOUR, "23\u00a0h\u00a0ago"],
+    [40 * HOUR, "2\u00a0d\u00a0ago"],
+  ];
+  for (const [seconds, text] of expected)
+    assert.strictEqual(ago(after(-seconds)), text);
+  assert.strictEqual(ago("soon"), "");
+});
+
+test("what lasts is said from a minute on, in one unit, rounded down and without a place to break", () => {
+  vi.useFakeTimers({ now: Date.parse(START) });
+  const expected: [seconds: number, text: string][] = [
+    [-HOUR, ""],
+    [0, ""],
+    [59 * SECOND, ""],
+    [60 * SECOND, "for\u00a01\u00a0min"],
+    [5 * MINUTE + 59 * SECOND, "for\u00a05\u00a0min"],
+    [59 * MINUTE + 59 * SECOND, "for\u00a059\u00a0min"],
+    [60 * MINUTE, "for\u00a01\u00a0h"],
+    [119 * MINUTE, "for\u00a01\u00a0h"],
+    [23 * HOUR + 59 * MINUTE, "for\u00a023\u00a0h"],
+    [24 * HOUR, "for\u00a01\u00a0d"],
+    [95 * HOUR, "for\u00a03\u00a0d"],
+  ];
+  for (const [seconds, text] of expected)
+    assert.strictEqual(lasting(after(-seconds)), text, `${seconds} s`);
+  for (const none of ["", "soon"]) assert.strictEqual(lasting(none), "");
 });

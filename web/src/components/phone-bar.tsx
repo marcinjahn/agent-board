@@ -6,8 +6,10 @@ import { createRef } from "preact";
 import type { ComponentChildren } from "preact";
 
 import { barStands } from "../frame.ts";
+import { partWords } from "../rules/line-parts.ts";
+import type { LinePart } from "../rules/line-parts.ts";
 import type { RowMark } from "../rules/row-marks.ts";
-import { stateWords } from "../rules/session-state.ts";
+import { barPart } from "../rules/state-parts.ts";
 import {
   currentSession,
   displayedTitle,
@@ -25,8 +27,8 @@ import { Icon, Mark } from "./marks.tsx";
 /* What the bar says of the session on screen. */
 export type BarTitle = {
   name: string;
-  /** The state in words; "" where `note` stands in its place. */
-  label: string;
+  /** The state; null where `note` stands in its place, or it is not known. */
+  label: LinePart | null;
   /** What the terminal says while it is not connected, else "". */
   note: string;
   /** Null where `note` stands in the state's place, or the state is not known. */
@@ -50,7 +52,7 @@ export function readBarTitle(): BarTitle | null {
   const note = shown?.state === "ending" ? "" : terminalNote(session);
   return {
     name: displayedTitle(session),
-    label: note || !shown ? "" : stateWords(shown),
+    label: note || !shown ? null : barPart(shown),
     note,
     mark: !note && shown ? rowOfSession(session, shown).mark : null,
     others: otherSessionsWaiting(),
@@ -171,7 +173,7 @@ function TitleContent({
           </span>
         ) : (
           <span class="bar-label" id="bar-label">
-            {label}
+            {label && partWords(label)}
           </span>
         )}
       </span>

@@ -104,7 +104,7 @@ export function rowOfSession(
   return sessionRow({
     ...shown,
     unreadable: !!session.unreadable,
-    updatedAt: typeof session.updatedAt === "string" ? session.updatedAt : "",
+    initiative: session.initiative,
   });
 }
 

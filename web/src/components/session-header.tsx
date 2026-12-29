@@ -5,11 +5,10 @@
 import type { ComponentChildren } from "preact";
 
 import { barStands, drawnAs } from "../frame.ts";
-import * as NotificationRules from "../rules/notification-rules.ts";
 import { overviewPlace } from "../rules/places.ts";
 import type { RowMark } from "../rules/row-marks.ts";
 import type { ShownState } from "../rules/session-state.ts";
-import { ago, WIDEST_AGO } from "../rules/time-ago.ts";
+import { headerParts } from "../rules/state-parts.ts";
 import { placesOnScreen } from "../session-places.ts";
 import type { PlacesOnScreen } from "../session-places.ts";
 import {
@@ -22,6 +21,7 @@ import {
 import type { ListedSession } from "../sessions.ts";
 import * as LayoutStore from "../stores/layout.ts";
 import * as Views from "../views.ts";
+import { LineParts } from "./line-parts.tsx";
 import { Mark, SignBeside, TroubleSign } from "./marks.tsx";
 import { PlaceSwitch } from "./place-switch.tsx";
 
@@ -30,7 +30,6 @@ type Titled = { title: string; labels: string[] };
 type SessionFacts = {
   state: ShownState;
   mark: RowMark;
-  updatedAt: string;
 };
 
 type Places = {
@@ -103,7 +102,6 @@ function readContent(session: ListedSession): HeaderContent {
     ...titled,
     state,
     mark: rowOfSession(session, state).mark,
-    updatedAt: NotificationRules.str(session.updatedAt),
   };
 }
 
@@ -200,77 +198,41 @@ function Full({
   labels,
   state,
   mark,
-  updatedAt,
   menu,
 }: Headed & { noTerminal: string } & Places &
   Titled &
   SessionFacts &
   WithMenu) {
-  const since = ago(state.since);
-  const updated = updatedAt && (
-    <UpdatedLabel at={updatedAt} stale={state.state === "quiet"} />
-  );
   const trouble = state.trouble && <TroubleSign trouble={state.trouble} />;
   return (
     <>
       {underBar ? (
-        <QuietLine labels={labels}>
-          {(trouble || updated) && (
-            <>
-              {trouble}
-              {updated}
-            </>
-          )}
-        </QuietLine>
+        <QuietLine labels={labels}>{trouble}</QuietLine>
       ) : (
         <>
           <HeadTop menu={menu}>
             <div class="session-top">
               <Title title={title} labels={labels} />
-              {updated}
             </div>
           </HeadTop>
           <div class="state-line">
             <Mark id="session-mark" mark={mark} />
-            <span class="state-label">{state.headerText}</span>
+            <span class="state-label">
+              <LineParts parts={headerParts(state)} />
+            </span>
             {trouble}
-            {since && (
-              <span
-                class="since"
-                data-ts={state.since}
-                title={new Date(state.since).toLocaleString()}
-              >
-                {since}
-              </span>
-            )}
           </div>
         </>
       )}
-      {state.now && (
-        <div class="now-line">
-          <span class="caption">Now</span>
-          <span class="now">{state.now}</span>
+      {state.result && (
+        <div class="result-line">
+          <span class="caption">Result</span>
+          <span class="result">{state.result}</span>
         </div>
       )}
       {noTerminal && <p class="no-terminal">{noTerminal}</p>}
       {places && <PlaceSwitch {...places} />}
     </>
-  );
-}
-
-function UpdatedLabel({ at, stale }: { at: string; stale: boolean }) {
-  const time = ago(at);
-  const label = (words: string) =>
-    "Updated " + words + (stale ? ", may be out of date" : "");
-  return (
-    <span
-      class={stale ? "ago stale" : "ago"}
-      data-stale={stale ? "" : undefined}
-      data-ts={at}
-      data-widest={WIDEST_AGO.map(label).join("\n")}
-    >
-      {time && label(time)}
-    </span>
   );
 }
 

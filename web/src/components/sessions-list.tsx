@@ -4,15 +4,14 @@ import { Component, createRef } from "preact";
 import { useLayoutEffect } from "preact/hooks";
 
 import { barStands } from "../frame.ts";
-import { SEPARATOR } from "../marks.ts";
 import { openFromList, toggleEnded } from "../open-session.ts";
 import { pagePane } from "../page.tsx";
+import { lineWords } from "../rules/line-parts.ts";
 import * as PageLayout from "../rules/page-layout.ts";
 import type { Arrangement } from "../rules/page-layout.ts";
 import { SESSION_GROUPS } from "../rules/session-groups.ts";
 import type { SessionRow } from "../rules/session-groups.ts";
 import type { WaitingCount } from "../rules/session-state.ts";
-import { ago } from "../rules/time-ago.ts";
 import {
   displayedTitle,
   endedSessions,
@@ -27,6 +26,7 @@ import * as DrawingStore from "../stores/drawing.ts";
 import * as LayoutStore from "../stores/layout.ts";
 import * as SelectionStore from "../stores/selection.ts";
 import { ListGroup, ListRow } from "./grouped-list.tsx";
+import { LineParts } from "./line-parts.tsx";
 import { Count } from "./marks.tsx";
 
 /* What the row of a session or of a starting session shows. */
@@ -198,12 +198,10 @@ class Row extends Component<RowProps> {
         class="tab"
         mark={tab.mark}
         title={tab.title}
-        tip={tab.title + "\n" + secondLine(tab)}
+        tip={tab.title + "\n" + lineWords(tab.parts)}
         strong={waiting}
         faint={tab.group === "ended"}
-        line={tab.words}
-        lineNext={<AgeAfter time={tab.time} />}
-        lineLast={tab.stateAfter && SEPARATOR + tab.stateAfter}
+        line={<LineParts parts={tab.parts} />}
         count={tab.count > 0 && <Count counted={tab} />}
         chevron={tab.leadsOn}
         aria-current={tab.current ? "true" : undefined}
@@ -212,25 +210,6 @@ class Row extends Component<RowProps> {
       />
     );
   }
-}
-
-/* How long ago `time` was, as it follows other words; nothing where it is not known. */
-function AgeAfter({ time }: { time: string }) {
-  const words = ago(time);
-  if (words === "") return null;
-  return (
-    <>
-      {SEPARATOR}
-      <span class="tab-age" data-ts={time}>
-        {words}
-      </span>
-    </>
-  );
-}
-
-/* The second line of a row in one piece, for its tooltip. */
-function secondLine({ words, stateAfter, time }: Tab): string {
-  return [words, ago(time), stateAfter].filter(Boolean).join(SEPARATOR);
 }
 
 /* The line at the lower edge of the list. */

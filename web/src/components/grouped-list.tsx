@@ -146,11 +146,11 @@ export function GroupLabel({
    stands in place of the `mark`, `number` quietly in a column of its own before the text. `line` is
    cut only where it alone does not fit; `lineNext` and `lineLast` follow it in this order, each
    whole or not at all, the last going first; each brings its own separator. `lineKept`, before those
-   two, is always in sight, and `line` gives way to it. In the rows of the sessions and of a narrow
-   plan all of them wrap instead. `lineMark` stands before them. `strong` is for what waits for
-   the user and `faint` for what is over. A `nested` row belongs to the one above and begins where the
-   text of that one does. `tip` is the tooltip and `rowRef` gets the button; the other attributes are
-   those of the button. */
+   two, is always in sight, and `line` gives way to it. In the rows of a narrow plan all of them wrap
+   instead, and `line` alone does in those of the sessions. `lineMark` stands before them. `strong`
+   is for what waits for the user and `faint` for what is over. A `nested` row belongs to the one
+   above and begins where the text of that one does. `tip` is the tooltip and `rowRef` gets the
+   button; the other attributes are those of the button. */
 export function ListRow({
   class: name,
   rowRef,

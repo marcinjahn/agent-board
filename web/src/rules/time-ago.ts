@@ -1,17 +1,30 @@
+/* Keeps the words of one time on one line. */
+const NO_BREAK = "\u00a0";
+
 /* How long ago `iso` was, in words; "" where it is no time. */
 export function ago(iso: string): string {
   const time = Date.parse(iso);
   if (isNaN(time)) return "";
   const minutes = Math.max(0, Math.round((Date.now() - time) / 60000));
   if (minutes < 1) return "just now";
-  if (minutes < 60) return minutes + " min ago";
-  const hours = Math.round(minutes / 60);
-  if (hours < 24) return hours + " h ago";
-  return Math.round(hours / 24) + " d ago";
+  return inOneUnit(minutes, Math.round) + NO_BREAK + "ago";
 }
 
-/* The widest wording of each form `ago()` has, where all figures are equally wide. */
-export const WIDEST_AGO = ["just now", "00 min ago", "00 h ago", "000 d ago"];
+/* For how long something has lasted that began at `iso`, rounded down, so that it never says more
+   than has passed; "" under a minute and where `iso` is no time. */
+export function lasting(iso: string): string {
+  const time = Date.parse(iso);
+  const minutes = Math.floor((Date.now() - time) / 60000);
+  return minutes >= 1 ? "for" + NO_BREAK + inOneUnit(minutes, Math.floor) : "";
+}
+
+/* `minutes` in the largest unit that they fill, each larger one rounded by `round`. */
+function inOneUnit(minutes: number, round: (value: number) => number): string {
+  if (minutes < 60) return minutes + NO_BREAK + "min";
+  const hours = round(minutes / 60);
+  if (hours < 24) return hours + NO_BREAK + "h";
+  return round(hours / 24) + NO_BREAK + "d";
+}
 
 type Time = string | null | undefined;
 

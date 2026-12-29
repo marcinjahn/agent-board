@@ -105,7 +105,7 @@ const EXAMPLES: Record<StateName, [Fields, Partial<StateFacts>]> = {
 
 test("each state has its label and header text", () => {
   const stopped = "Your turn: the last turn stopped on an error";
-  const quiet = "Working, no word for 30 min";
+  const quiet = "Working, no word";
   const cases: [StateName, string, string][] = [
     ["ended", "Ended", "Session ended"],
     ["ending", "Ending…", "Ending…"],
@@ -211,7 +211,7 @@ test("finished goes when the server clears it", () => {
   for (const finishedAt of [undefined, null, ""]) {
     const result = show(session("your_turn", { ...FINISHED, finishedAt }));
     assert.strictEqual(result.state, "your_turn", String(finishedAt));
-    assert.strictEqual(result.now, "", String(finishedAt));
+    assert.strictEqual(result.result, "", String(finishedAt));
   }
 });
 
@@ -240,6 +240,29 @@ test("a working session is quiet once nothing was heard for more than 30 minutes
       derivedNow: { text: DOING, at: heard },
     };
     assert.strictEqual(stateOf(value), expected, name);
+  }
+});
+
+test("a session was last heard of at the latest of its times that can be read", () => {
+  const [early, middle, late] = [8, 9, 10].map((hour) =>
+    new Date(Date.UTC(2026, 2, 1, hour)).toISOString(),
+  );
+  const cases: [string, unknown, unknown, unknown, string][] = [
+    ["its last write", late, early, middle, late],
+    ["the start of its state", early, late, middle, late],
+    ["what it did last", early, middle, late, late],
+    ["unreadable beside readable", "soon", early, {}, early],
+    ["none", undefined, undefined, undefined, ""],
+    ["none readable", "soon", 12, {}, ""],
+  ];
+  for (const [name, updatedAt, since, at, expected] of cases) {
+    const value = {
+      updatedAt,
+      derivedState: { state: "working", since },
+      derivedNow: { text: DOING, at },
+    };
+    assert.strictEqual(show(value).heard, expected, name);
+    assert.strictEqual(show(value, { ended: true }).heard, expected, name);
   }
 });
 
@@ -345,7 +368,7 @@ test("a failed ending changes nothing but the trouble", () => {
   }
 });
 
-test("each state has its time and now line", () => {
+test("each state has its time and the result of finished work, and none says what Claude does", () => {
   const told = {
     derivedNow: { text: DOING, at: SINCE },
   };
@@ -355,22 +378,16 @@ test("each state has its time and now line", () => {
     ["ended", session("your_turn", done), { ended: true }, "", OUTCOME],
     ["ended", session("working", done), { ended: true }, "", OUTCOME],
     ["ended", session("working", told), { ended: true }, "", ""],
-    ["ending", session("working", told), ending, "", DOING],
+    ["ending", session("working", told), ending, "", ""],
     ["ending", session("blocked", told), ending, "", ""],
     ["ending", session("your_turn", told), ending, "", ""],
     ["ending", session("your_turn", done), ending, "", OUTCOME],
     ["ending", session("your_turn", { ...told, ...ERROR }), ending, "", ""],
     ["starting", STARTING, {}, "", ""],
     ["blocked", session("blocked", told), {}, SINCE, ""],
-    [
-      "quiet",
-      session("working", told),
-      { now: NOW + 60 * MINUTE },
-      SINCE,
-      DOING,
-    ],
-    ["working", session("working", told), {}, SINCE, DOING],
-    ["working", session("working", done), {}, SINCE, DOING],
+    ["quiet", session("working", told), { now: NOW + 60 * MINUTE }, SINCE, ""],
+    ["working", session("working", told), {}, SINCE, ""],
+    ["working", session("working", done), {}, SINCE, ""],
     ["waiting", session("your_turn", told), { needsYou: 1 }, SINCE, ""],
     ["waiting", session("your_turn", done), { needsYou: 1 }, SINCE, OUTCOME],
     [
@@ -397,13 +414,14 @@ test("each state has its time and now line", () => {
     [...new Set(cases.map(([state]) => state))],
     Object.keys(EXAMPLES),
   );
-  cases.forEach(([state, value, own, since, now], index) => {
-    const result = show(value, own);
+  cases.forEach(([state, value, own, since, outcome], index) => {
+    const given = show(value, own);
     assert.deepStrictEqual(
-      [result.state, result.since, result.now],
-      [state, since, now],
+      [given.state, given.since, given.result],
+      [state, since, outcome],
       `${state}, case ${index}`,
     );
+    assert.ok(!JSON.stringify(given).includes(DOING), `${state}, ${index}`);
   });
 });
 
@@ -473,14 +491,14 @@ test("a malformed field reads as absent", () => {
     const name = JSON.stringify(value);
     const done = session("your_turn", { ...FINISHED, finishedNote: value });
     assert.strictEqual(show(done).state, "finished", name);
-    assert.strictEqual(show(done).now, "", name);
+    assert.strictEqual(show(done).result, "", name);
     const working = session("working", {
       derived: { since: value },
       derivedNow: { text: value, at: value },
     });
     assert.strictEqual(show(working).state, "working", name);
     assert.strictEqual(show(working).since, "", name);
-    assert.strictEqual(show(working).now, "", name);
+    assert.strictEqual(show(working).result, "", name);
     const reason = session("your_turn", { derived: { reason: value } });
     assert.strictEqual(show(reason).state, "your_turn", name);
   }

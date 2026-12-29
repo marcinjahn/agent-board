@@ -249,7 +249,10 @@ test("reports to read count with what waits, and a read one is a finished item w
   /* Reports alone make a count, and change nothing of the state. */
   const other = tabOf(page, onlyReports);
   await expect(other.locator(".count")).toHaveText("1");
-  await expect(other.locator(".grouped-line-words")).toHaveText("1 to read");
+  await expect(other.locator(".line-part")).toHaveText([
+    "1 to read",
+    /^Your turn for\s\d+\smin$/,
+  ]);
   await expect(other.locator(".count-mark")).toHaveAttribute(
     "title",
     "To read",
@@ -269,7 +272,9 @@ test("reports to read count with what waits, and a read one is a finished item w
     await page.goto(`/#${sid}`);
   } else {
     await page.goto(`/#${onlyReports}`);
-    await expect(head.locator(".state-label")).toHaveText("Your turn");
+    await expect(head.locator(".state-label .line-part")).toHaveText([
+      /^Your turn for\s\d+\smin$/,
+    ]);
     await page.goto(`/#${sid}`);
   }
 
@@ -283,20 +288,18 @@ test("reports to read count with what waits, and a read one is a finished item w
     const read = unreadCount ? `${unreadCount} to read` : "";
     const needing = `${count - unreadCount} ${count - unreadCount === 1 ? "needs" : "need"} you`;
     await expect(listed.locator(".count")).toHaveText(String(count));
-    await expect(listed.locator(".grouped-line-words")).toHaveText(
+    await expect(listed.locator(".line-part")).toHaveText([
       `${needing}${read && `, ${read}`}`,
-    );
-    await expect(listed.locator(".grouped-line-last")).toHaveText(
-      "· Claude is working",
-    );
+      /^Working for\s\d+\smin$/,
+    ]);
     /* The title adds up both sessions. */
     await expect(page).toHaveTitle(`(${count + 1}) ${title} - agent-board`);
     if (project.name === "phone")
       await expectBarState(page, count, "Claude is working");
     else
-      await expect(head.locator(".state-label")).toHaveText(
-        "Claude is working",
-      );
+      await expect(head.locator(".state-label .line-part")).toHaveText([
+        /^Claude is working for\s\d+\smin$/,
+      ]);
   };
   await expectNumbers(3, 2);
   const unread = toRead(page).locator(".grouped-number");
@@ -428,7 +431,10 @@ test("the state and a count with reports to read among it are shown whole, in a 
   const expectHeaderWhole = async () => {
     if (project.name !== "phone") {
       const state = head.locator(".state-label");
-      await expect(state).toHaveText("Waiting for you");
+      await expect(state.locator(".line-part")).toHaveText([
+        "Waiting for you",
+        /^for\s\d+\smin$/,
+      ]);
       await expect(state).toBeInViewport({ ratio: 1 });
       for (const part of ["h1", ".state-label"])
         await expectWithin(head.locator(part), head);
@@ -439,26 +445,29 @@ test("the state and a count with reports to read among it are shown whole, in a 
   const expectRowWhole = async () => {
     await expect(tab).toHaveAttribute(
       "title",
-      `${TITLE}\n1 needs you, 12 to read · 12 min ago`,
+      new RegExp(
+        `^${TITLE}\\n1 needs you, 12 to read, waiting for\\u00a0\\d+\\u00a0min$`,
+      ),
     );
     await expect(tab).toHaveAccessibleName(
       new RegExp(
-        `^${TITLE} 1 needs you, 12 to read\\s*·\\s*12 min ago\\s*13 in all: 1 needs you, 12 to read$`,
+        `^${TITLE}\\s+1 needs you, 12 to read, waiting for\\s\\d+\\smin\\s*13 in all: 1 needs you, 12 to read$`,
       ),
     );
-    const [title, line, time, count] = [
+    const [title, line, count] = [
       ".grouped-title",
       ".grouped-line",
-      ".grouped-line-next",
       ".count",
     ].map((part) => tab.locator(part));
-    /* The words and the time wrap where the row has no room for them on one line. */
-    const words = line.locator(".grouped-line-words");
-    await expect(words).toHaveText("1 needs you, 12 to read");
-    await expect(time).toHaveText("· 12 min ago");
+    const parts = line.locator(".line-part");
+    await expect(parts).toHaveText([
+      "1 needs you, 12 to read",
+      /^waiting for\s\d+\smin$/,
+    ]);
     await expect(count).toHaveText("13");
     for (const part of [title, line, count]) await expectWithin(part, tab);
-    for (const part of [words, time]) await expectWithin(part, line);
+    /* The count leads the line; the state after it may have no room in a list this narrow. */
+    await expectWithin(parts.first(), line);
     expect((await rectangleOf(line)).top).toBeGreaterThanOrEqual(
       (await rectangleOf(title)).bottom - 1,
     );

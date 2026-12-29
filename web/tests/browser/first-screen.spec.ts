@@ -28,7 +28,9 @@ const header = (page: Page) => page.locator("#session");
 
 /** What says how the session is doing: the bar where it heads the page, else the header. */
 const stateOf = (page: Page, project: string) =>
-  page.locator(project === "desk" ? "#session .state-label" : "#bar-label");
+  page.locator(
+    project === "desk" ? "#session .state-label .line-parts" : "#bar-label",
+  );
 
 /** The elements in the order of the page also stand below one another. */
 async function expectBelowOneAnother(parts: Locator): Promise<void> {
@@ -101,8 +103,15 @@ test("a session that works and waits says both, with its decision on the first s
   const decision = rowOf(page, "loan-period");
   await page.goto(`/#${sid}`);
 
-  await expect(stateOf(page, project.name)).toHaveText("Claude is working");
-  await expect(header(page)).toContainText("Writing the renewal form");
+  /* The bar says the state alone; how long it has lasted has no room there. */
+  await expect(stateOf(page, project.name)).toHaveText(
+    project.name === "desk"
+      ? /^Claude is working for\s\d+\smin$/
+      : "Claude is working",
+  );
+  /* What Claude does at the moment is not said. */
+  await expect(header(page)).not.toContainText("Writing the renewal form");
+  await expect(header(page).locator(".caption")).toHaveCount(0);
   await expect(page.locator("#items-needs")).toContainText("Needs you");
   await expect(decision).toBeInViewport({ ratio: 1 });
 
@@ -115,14 +124,14 @@ test("a session that works and waits says both, with its decision on the first s
   }
   const listed = page.locator(`[id="tab-${sid}"]`);
   await expect(listed.locator(".grouped-mark")).toHaveClass(/\bneeds\b/);
-  await expect(listed.locator(".grouped-line-words")).toHaveText("1 needs you");
-  await expect(listed.locator(".grouped-line-last")).toHaveText(
-    "· Claude is working",
-  );
+  await expect(listed.locator(".line-part")).toHaveText([
+    "1 needs you",
+    /^Working for\s\d+\smin$/,
+  ]);
   await expect(listed.locator(".count")).toHaveText("1");
 });
 
-test("the header of a session at your turn has none of Claude's last message", async ({
+test("the header of a session at your turn has none of Claude's last message, and that of finished work its result", async ({
   page,
   sessions,
 }, { project }) => {
@@ -136,11 +145,29 @@ test("the header of a session at your turn has none of Claude's last message", a
   await page.goto(`/#${sid}`);
 
   await expect(sessionName(page, project.name)).toHaveText(title);
-  await expect(stateOf(page, project.name)).toHaveText("Your turn");
-  /* The bar says the state alone; how long it has lasted has no room there. */
-  if (project.name === "desk")
-    await expect(header(page).locator(".since")).toHaveText("4 min ago");
-  await expect(header(page).locator(".ago")).toHaveText(/^Updated /);
+  const desk = project.name === "desk";
+  await expect(stateOf(page, project.name)).toHaveText(
+    desk ? /^Your turn for\s\d+\smin$/ : "Your turn",
+  );
+  await expect(header(page)).not.toContainText("Updated");
+  await expect(header(page).locator(".result-line")).toHaveCount(0);
+  await expect(page.locator("body")).not.toContainText(EXCERPT);
+
+  const NOTE = "Members can renew a loan online.";
+  replies.change((reply) =>
+    changeSession(reply, sid, {
+      excerpt: EXCERPT,
+      finishedAt: new Date().toISOString(),
+      finishedNote: NOTE,
+    }),
+  );
+  await replies.read();
+  await expect(stateOf(page, project.name)).toHaveText(
+    desk ? /^Finished \d+\smin\sago$/ : "Finished",
+  );
+  const result = header(page).locator(".result-line");
+  await expect(result.locator(".caption")).toHaveText("Result");
+  await expect(result.locator(".result")).toHaveText(NOTE);
   await expect(page.locator("body")).not.toContainText(EXCERPT);
 });
 
@@ -154,7 +181,9 @@ for (const { width, split } of [
     sessions,
   }, { project }) => {
     test.skip(project.name !== "desk", "a phone has no Overview of that width");
-    const { sid } = await sessions.add();
+    const { sid } = await sessions.add({
+      turn: { state: "stopped", minutes: 4 },
+    });
     await page.clock.install();
     await page.addInitScript(
       (share) => localStorage.setItem("agent-board.split", share),
@@ -168,24 +197,28 @@ for (const { width, split } of [
       .toBe(width);
 
     const heights: Record<string, number> = {};
-    for (const [time, age] of [
-      ["just now", 0],
-      ["59 min ago", 59 * MINUTE],
-      ["23 h ago", 23 * HOUR],
-      ["120 d ago", 120 * DAY],
-    ] as const) {
+    for (const { round, age } of [
+      { round: 1, age: 0 },
+      { round: 2, age: 59 * MINUTE },
+      { round: 3, age: 23 * HOUR },
+      { round: 4, age: 120 * DAY },
+    ]) {
       const now = await page.evaluate(() => Date.now());
+      /* A name of its own tells when the reply is on the page. */
+      const name = `Reading room ${round}`;
       replies.change((reply) =>
         changeSession(reply, sid, {
+          displayedTitle: name,
           updatedAt: new Date(now - age).toISOString(),
         }),
       );
       await replies.read();
-      await expect(header(page).locator(".ago")).toHaveText(`Updated ${time}`);
-      heights[time] = (await rectangleOf(header(page))).height;
+      await expect(sessionName(page, project.name)).toHaveText(name);
+      await expect(header(page)).not.toContainText("Updated");
+      heights[name] = (await rectangleOf(header(page))).height;
     }
     expect(
       new Set(Object.values(heights)).size,
-      `heights by age: ${JSON.stringify(heights)}`,
+      `heights by round: ${JSON.stringify(heights)}`,
     ).toBe(1);
   });

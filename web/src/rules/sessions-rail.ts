@@ -4,16 +4,17 @@ import { SEPARATOR } from "../marks.ts";
 import type { SessionRow } from "./session-groups.ts";
 
 /* What the rail takes of a row of the sessions list. */
-export type ListedRow = Pick<
-  SessionRow,
-  "group" | "mark" | "words" | "stateAfter"
-> & { id: string; title: string; current: boolean };
+export type ListedRow = Pick<SessionRow, "group" | "mark" | "words"> & {
+  id: string;
+  title: string;
+  current: boolean;
+};
 
 export type RailSession = Pick<
   ListedRow,
   "id" | "title" | "mark" | "current"
 > & {
-  /** Without the age, which the rail does not keep up to date. */
+  /** Without a time, which the rail does not keep up to date. */
   state: string;
 };
 
@@ -28,12 +29,12 @@ export function sessionsRail(rows: readonly ListedRow[]): SessionsRailSnapshot {
     waiting: rows.filter((row) => row.group === "waiting").length,
     sessions: rows
       .filter((row) => row.group !== "ended")
-      .map(({ id, title, mark, current, words, stateAfter }) => ({
+      .map(({ id, title, mark, current, words }) => ({
         id,
         title,
         mark,
         current,
-        state: [words, stateAfter].filter(Boolean).join(SEPARATOR),
+        state: words.join(SEPARATOR),
       })),
   };
 }

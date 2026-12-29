@@ -53,20 +53,22 @@ export type ShownState = Required<Look> &
     state: StateName;
     trouble: Trouble | null;
     since: string;
-    now: string;
+    heard: string;
+    result: string;
   };
 
 var QUIET_AFTER_MIN = 30;
 
 var DERIVED_STATES: unknown[] = ["working", "blocked", "your_turn"];
 
-/* What is shown of each state. `headerText` is there only where it is not the label. */
+/* What is shown of each state, without its time. `headerText` is there only where it is not the
+   label. */
 var STATES: Record<StateName, Look> = {
   ended: { label: "Ended", headerText: "Session ended" },
   ending: { label: "Ending…" },
   starting: { label: "Starting" },
   blocked: { label: "Blocked in the terminal" },
-  quiet: { label: "Working, no word for " + QUIET_AFTER_MIN + " min" },
+  quiet: { label: "Working, no word" },
   working: { label: "Claude is working" },
   waiting: { label: "Waiting for you" },
   finished: { label: "Finished" },
@@ -168,10 +170,15 @@ function troubleOf(session: StoredSession, facts: StateFacts): Trouble | null {
   return null;
 }
 
-function nowLine(session: StoredSession, facts: StateFacts): string {
-  if (!facts.ended && derivedOf(session).state === "working")
-    return text(object(session.derivedNow).text);
+/* The outcome of finished work. While Claude works again it is that of earlier work. */
+function resultOf(session: StoredSession, facts: StateFacts): string {
+  if (!facts.ended && derivedOf(session).state === "working") return "";
   return text(session.finishedAt) ? text(session.finishedNote) : "";
+}
+
+function heardOf(session: StoredSession): string {
+  var at = heardAt(session);
+  return isNaN(at) ? "" : new Date(at).toISOString();
 }
 
 function sinceOf(session: StoredSession, state: StateName): string {
@@ -188,12 +195,12 @@ function sinceOf(session: StoredSession, state: StateName): string {
    `count`: the number shown, which has the mirrored items and the reports to read too, and
    `toRead`: those reports alone; neither decides the state. `deliveries`: what ItemRules says of
    the deliveries of its items, without the nulls. `now`: the time in milliseconds.
-   The answer is `{state, label, headerText, count, toRead, trouble, since, now}`:
-   `state` is a name in STATES; `label` is its text on a tab and `headerText` the one in the
-   header; `trouble` is `{text, tone}` or null; `since` is when
-   the derived state began, or empty; `now` is the "now" line: while Claude is working what it
-   does, else the outcome of finished work, empty when there is none. It may come from the
-   session's tool calls, so it is inserted as text, never as HTML. */
+   The answer is `{state, label, headerText, count, toRead, trouble, since, heard, result}`:
+   `state` is a name in STATES; `label` is its text where the session is named and `headerText` the
+   one in the header; `trouble` is `{text, tone}` or null; `since` is when the derived state began,
+   or empty; `heard` is when the session was last heard of, or empty; `result` is the outcome of
+   finished work, empty when there is none. It is the session's own words, so it is inserted as
+   text, never as HTML. */
 function shown(session: unknown, facts: StateFacts): ShownState {
   var known: StoredSession = object(session);
   var state = stateOf(known, facts);
@@ -206,7 +213,8 @@ function shown(session: unknown, facts: StateFacts): ShownState {
     toRead: facts.toRead,
     trouble: troubleOf(known, facts),
     since: sinceOf(known, state),
-    now: nowLine(known, facts),
+    heard: heardOf(known),
+    result: resultOf(known, facts),
   };
 }
 
