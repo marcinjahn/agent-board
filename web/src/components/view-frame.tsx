@@ -101,7 +101,7 @@ function SummaryLine({ name, text, share }: Summary) {
   );
 }
 
-export function HeadNotes({ notes }: { notes: ShownNote[] }) {
+function HeadNotes({ notes }: { notes: ShownNote[] }) {
   return (
     <>
       {notes.map(({ text, tone, since }, index) => (

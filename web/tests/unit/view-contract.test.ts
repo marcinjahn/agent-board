@@ -243,13 +243,14 @@ const HEADS: [
   name: string,
   kind: string | null,
   progress: Views.Progress | null,
+  figures: number[] | null,
 ][] = [
-  ["initiative", "Initiative", { done: 1, total: 5 }],
-  ["deployments", null, null],
+  ["initiative", "Initiative", { done: 1, total: 5 }, [0, 2, 2]],
+  ["deployments", null, null, null],
 ];
 
-for (const [name, kind, progress] of HEADS) {
-  test(`the head of the view ${name} has the kind and the progress of its model`, async () => {
+for (const [name, kind, progress, figures] of HEADS) {
+  test(`the head of the view ${name} has the kind, the progress and the figures of its model`, async () => {
     const { session, detail }: Sample = JSON.parse(
       fs.readFileSync(path.join(SAMPLES, `${name}.json`), "utf8"),
     );
@@ -266,6 +267,11 @@ for (const [name, kind, progress] of HEADS) {
     assert.ok(frame);
     assert.strictEqual(frame.rows[0].kind, kind);
     assert.deepStrictEqual(frame.rows[0].progress, progress);
+    const head = frame.rows[0] as Views.HeadRow;
+    assert.deepStrictEqual(
+      head.figures && head.figures.map(({ value }) => value),
+      figures,
+    );
   });
 }
 

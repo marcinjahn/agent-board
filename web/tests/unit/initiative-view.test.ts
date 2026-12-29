@@ -1,6 +1,6 @@
 import assert from "node:assert";
 import type { VNode } from "preact";
-import { test } from "vitest";
+import { afterEach, beforeEach, test, vi } from "vitest";
 
 import type { Plan, Summary } from "../../src/rules/initiative-section.ts";
 import view from "../../src/views/initiative.ts";
@@ -36,8 +36,6 @@ const SUMMARY: Summary = {
   stamp: "1",
   total: 9,
   counts: { completed: 3, in_progress: 1, pending: 5 },
-  current: { id: "4", title: "Scan", done: 1, total: 2, split: true },
-  currentCount: 1,
   problem: null,
 };
 
@@ -58,35 +56,61 @@ const PLAN: Plan = {
 const modelOf = (more: Partial<Summary> = {}, plan: Plan | null = PLAN) =>
   view.model({ ...SUMMARY, ...more }, plan, folds({}));
 
-/* The lines that the head draws of the phases in progress. */
-function currentLines(more: Partial<Summary>): string[] {
-  const row = modelOf(more).rows.find(({ kind }) => kind === "current")!;
-  const drawn = view.draw(row, drawingTools().tools) as unknown as Drawn;
-  return drawn.children.map(text);
-}
+const figures = (waiting: number, work: number, next: number) => [
+  { label: "Waiting for you", value: waiting, forUser: true },
+  { label: "In work", value: work },
+  { label: "To come", value: next },
+];
 
-test("the head names the plan and how many of its phases are done", () => {
-  const { title, count, progress, notes, empty } = modelOf();
-  assert.strictEqual(title, "card-index");
-  assert.strictEqual(count, "3 of 9 phases done");
-  assert.deepStrictEqual(progress, { done: 3, total: 9 });
-  assert.deepStrictEqual(notes, []);
-  assert.strictEqual(empty, "No phases in the plan");
+const local = (hour: number, minute: number) =>
+  new Date(2026, 0, 1, hour, minute).toISOString();
+
+const warned = (id: string) => ({
+  id,
+  status: "completed",
+  says: { text: "CI failed", mark: "warn" },
+});
+
+beforeEach(() => {
+  vi.useFakeTimers({ now: new Date(2026, 0, 1, 16, 0) });
+});
+
+afterEach(() => {
+  vi.useRealTimers();
+});
+
+test("the head names the plan, how many of its phases are completed and how many stand in each group", () => {
+  const model = modelOf();
+  assert.strictEqual(model.title, "card-index");
+  assert.strictEqual(model.count, "0 of 1 completed");
+  assert.deepStrictEqual(model.progress, { done: 0, total: 1 });
+  assert.deepStrictEqual(model.figures, figures(0, 1, 0));
+  assert.deepStrictEqual(model.notes, []);
+  assert.strictEqual(model.empty, "No phases in the plan");
+});
+
+test("the head has the server's figures until the plan has arrived", () => {
+  const groups = { waiting: 1, work: 2, next: 3, completed: 3 };
+  assert.deepStrictEqual(modelOf({ groups }, null).figures, figures(1, 2, 3));
+  const earlier = modelOf({}, null);
+  assert.strictEqual(earlier.count, "3 of 9 completed");
+  assert.strictEqual(earlier.figures, null);
+  assert.deepStrictEqual(earlier.notes, []);
 });
 
 test("a plan that cannot be read says why, since when and whose reading is shown", () => {
   const problem = {
     reason: "PHASES.json is not valid.",
-    since: "2026-01-01T10:00:00Z",
-    readAt: "2026-01-01T09:00:00Z",
+    since: local(14, 5),
+    readAt: local(9, 45),
   };
   assert.deepStrictEqual(modelOf({ problem }).notes, [
-    { text: "PHASES.json is not valid.", tone: "warn", since: problem.since },
-    { text: "shows the reading of", tone: "warn", since: problem.readAt },
+    { text: "PHASES.json is not valid. since 14:05", tone: "warn" },
+    { text: "shows the reading of 09:45", tone: "warn" },
   ]);
-  assert.strictEqual(
-    modelOf({ problem: { ...problem, readAt: null } }).notes!.length,
-    1,
+  assert.deepStrictEqual(
+    modelOf({ problem: { ...problem, since: null, readAt: null } }).notes,
+    [{ text: "PHASES.json is not valid.", tone: "warn" }],
   );
 });
 
@@ -97,23 +121,19 @@ test("the head says what of the plan was left out", () => {
   ]);
 });
 
-test("the phases in progress take two lines at most", () => {
-  const current = SUMMARY.current!;
-  const says = { text: "working: Sort the cards", mark: "running" };
-  const changed = "2026-01-01T11:00:00Z";
-
-  assert.deepStrictEqual(
-    currentLines({ current: { ...current, says, changed }, currentCount: 3 }),
-    [
-      "Phase 4, 1 of 2 tasks, and 2 more in progress",
-      `working: Sort the cards · files last changed <${changed}>`,
-    ],
-  );
-  assert.deepStrictEqual(currentLines({ current: { ...current, changed } }), [
-    "Phase 4, 1 of 2 tasks",
-    `files last changed <${changed}>`,
+test("the head has one warning, of what could not be read before that of the phases", () => {
+  const one = { ...PLAN, phases: [...PLAN.phases, warned("120")] };
+  assert.deepStrictEqual(modelOf({}, one).notes, [
+    { text: "Phase 120 has a warning", tone: "warn" },
   ]);
-  assert.deepStrictEqual(currentLines({}), ["Phase 4, 1 of 2 tasks"]);
+  const two = { ...one, phases: [...one.phases, warned("121")] };
+  assert.deepStrictEqual(modelOf({}, two).notes, [
+    { text: "2 phases have a warning", tone: "warn" },
+  ]);
+  const unread = { ...two, leftOut: { entries: 0, fields: 1 } };
+  assert.deepStrictEqual(modelOf({}, unread).notes, [
+    { text: "1 field could not be read", tone: "warn" },
+  ]);
 });
 
 test("a plan that has not arrived is said to be loading", () => {
@@ -124,7 +144,7 @@ test("a plan that has not arrived is said to be loading", () => {
 
 test("a phase and a task open under their own keys, with the time of the phase drawn", () => {
   const { tools, opened } = drawingTools();
-  const steps = modelOf().rows.filter(({ kind }) => kind !== "current");
+  const steps = modelOf().rows;
   const drawn = steps.map(
     (row) =>
       view.draw(row, tools) as VNode<{ time: unknown; onOpen: () => void }>,

@@ -532,10 +532,6 @@
     cursor: pointer;
   }
 
-  .plan {
-    container: plan / inline-size;
-  }
-
   /* What the plan comes to, above its groups. */
   .plan-head {
     display: flex;
@@ -549,13 +545,11 @@
 
   .plan-title {
     display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 6px var(--space-3);
+    flex-direction: column;
+    gap: 6px;
   }
 
   .plan-title > h2 {
-    flex: 1 0 100%;
     margin: 0;
     color: var(--ink);
     font-size: var(--text-title);
@@ -564,9 +558,16 @@
     overflow-wrap: anywhere;
   }
 
+  .plan-progress {
+    display: flex;
+    align-items: center;
+    gap: var(--space-3);
+  }
+
   .plan-bar {
     --share: 0;
-    flex: 0 1 200px;
+    flex: 1 1 0;
+    min-width: 0;
     height: 8px;
     overflow: hidden;
     border-radius: var(--r-pill);
@@ -582,53 +583,47 @@
   }
 
   .plan-count {
+    flex: none;
     margin: 0;
     font-size: var(--text-note);
-  }
-
-  .plan-current > p {
-    margin: 0;
-  }
-
-  .plan-about,
-  .plan-sentence {
-    min-width: 0;
-    overflow: hidden;
-    text-overflow: ellipsis;
+    font-variant-numeric: tabular-nums;
     white-space: nowrap;
   }
 
-  /* The gap stands for the space before a separator, which is dropped at the start of a line. */
-  .plan-says {
-    display: flex;
-    flex-wrap: wrap;
-    column-gap: 0.25em;
+  /* Equal columns, so that each figure keeps its place whatever the numbers are. */
+  .plan-figures {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: var(--space-3);
+    max-width: 360px;
+    margin: 0;
+    padding: 0;
+    list-style: none;
   }
 
-  .plan-sentence.warn {
-    color: var(--mark-warn);
-  }
-
-  .plan-changed {
-    min-width: 0;
-  }
-
-  /* Rows less than 480px wide, without the 12px on either side of them. */
-  @container plan not (min-width: 504px) {
-    .plan-sentence {
-      display: -webkit-box;
-      overflow: hidden;
-      overflow-wrap: anywhere;
-      white-space: normal;
-      -webkit-box-orient: vertical;
-      -webkit-line-clamp: 2;
-      line-clamp: 2;
-    }
-  }
-
-  .plan-notes {
+  .plan-figures > li {
+    position: relative;
     display: flex;
     flex-direction: column;
+    align-items: flex-start;
+    gap: 2px;
+    color: var(--ink);
+    overflow-wrap: anywhere;
+  }
+
+  .plan-figures > li.zero {
+    color: var(--ink-2);
+  }
+
+  .plan-figure-label {
+    color: var(--ink-2);
+  }
+
+  .plan-warning {
+    display: flex;
+    align-items: flex-start;
+    margin: 0;
+    color: var(--mark-warn);
     overflow-wrap: anywhere;
   }
 
@@ -1838,7 +1833,7 @@
   }
 
   .chip > .trouble,
-  :is(.view-line, .plan-notes) .trouble {
+  :is(.view-line, .plan-warning) .trouble {
     margin-inline-end: var(--space-1);
     vertical-align: top;
   }

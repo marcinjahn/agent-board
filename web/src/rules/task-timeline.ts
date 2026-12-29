@@ -2,7 +2,7 @@
 
 import type { TaskTimeline, TimelineLine } from "../payloads.ts";
 import type { RowMark } from "./row-marks.ts";
-import { duration, instant, tookFor } from "./time-ago.ts";
+import { clockText, duration, instant, tookFor } from "./time-ago.ts";
 import { sameFields, takeOverList } from "./unchanged.ts";
 
 /* Lines before those of the newest answer. */
@@ -66,15 +66,6 @@ const MARKS = new Map<string, LineMark>([
     },
   ],
 ]);
-
-const CLOCK = new Intl.DateTimeFormat("en-GB", {
-  hour: "2-digit",
-  minute: "2-digit",
-});
-const DAY = new Intl.DateTimeFormat("en-GB", {
-  day: "numeric",
-  month: "short",
-});
 
 /* The newest answer with the lines of the pages before it, the nearest page first. */
 export function withEarlier(
@@ -202,14 +193,4 @@ function markOf(
 /* The text of the reads has their number in it. */
 function countText({ kind, count = 1 }: TimelineLine): string {
   return count > 1 && kind !== "reads" ? "×" + count : "";
-}
-
-/* The time of day in the user's zone, after the day where that is not the day of `beside`. */
-function clockText(at: string, beside: number): string {
-  const time = instant(at);
-  if (time === null) return "";
-  const clock = CLOCK.format(time);
-  const isSameDay =
-    new Date(time).toDateString() === new Date(beside).toDateString();
-  return isSameDay ? clock : DAY.format(time) + " " + clock;
 }

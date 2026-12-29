@@ -10,16 +10,16 @@
    plain text, never markup. */
 
 import type {
-  CurrentPhase,
   InitiativeDetail,
   InitiativeSummary,
   LeftOut,
   Phase as SentPhase,
+  PhaseGroups,
   PhaseTask,
   PlanProblem,
   Says as SentSays,
 } from "../payloads.ts";
-import type { Folds } from "../views.ts";
+import type { Figure, Folds, Progress } from "../views.ts";
 import { saysTime } from "./line-parts.ts";
 import type { LinePart } from "./line-parts.ts";
 import { isUnderWay, waitsForUser } from "./step-sentences.ts";
@@ -42,13 +42,11 @@ type Told = { says?: Says | null };
 
 export type Problem = Checked<PlanProblem, "reason", "since" | "readAt">;
 
-export type Current = Told &
-  Checked<CurrentPhase, "id" | "done" | "total" | "split", "title" | "changed">;
-
 export type Summary = Checked<
   InitiativeSummary,
-  "slug" | "stamp" | "total" | "counts" | "currentCount"
-> & { current?: Current | null; problem?: Problem | null };
+  "slug" | "stamp" | "total" | "counts",
+  "groups"
+> & { problem?: Problem | null };
 
 export type Task = Told &
   Checked<
@@ -103,25 +101,13 @@ export type Plan = Checked<InitiativeDetail, "slug" | "stamp", "leftOut"> & {
   phases: Phase[];
 };
 
-/* The phase in progress: its `sentence`, the `tone` of one that warns, and when its files last
-   `changed`. */
-export type CurrentLine = {
-  id: string;
-  title: string | null;
-  tasks: string | null;
-  sentence: string | null;
-  tone: "warn" | null;
-  changed: string | null;
-};
-
-export type Progress = { done: number; total: number };
-
 export type Line = {
   slug: string;
-  phases: string | null;
+  /** How many of the phases are completed, in words. */
+  count: string | null;
   progress: Progress | null;
-  current: CurrentLine | null;
-  more: string | null;
+  /** Null until the groups of the phases are known. */
+  figures: Figure[] | null;
   problem: {
     reason: string;
     since: string | null;
@@ -141,17 +127,18 @@ export type Mark = { kind: MarkKind; text: string; forUser: boolean };
 
 export type LoadingRow = { key: string; kind: "loading"; text: string };
 
-/* What the head says of the phases in progress: which one and how far it is, and its sentence. */
-export type CurrentRow = {
-  key: string;
-  kind: "current";
-  about: string;
-  sentence: string | null;
-  tone: "warn" | null;
-  changed: string | null;
+export type GroupKey = keyof PhaseGroups;
+
+/* What the head and the headings of the groups call them. */
+const GROUP_LABELS: Record<GroupKey, string> = {
+  waiting: "Waiting for you",
+  work: "In work",
+  next: "To come",
+  completed: "Completed",
 };
 
-export type GroupKey = "waiting" | "work" | "next" | "completed";
+/* The groups that are not folded away, in the order they stand in. */
+const OPEN_GROUP_KEYS: GroupKey[] = ["waiting", "work", "next"];
 
 /* A phase or a task. `group` is that of the phase, on its tasks too. `parts` are the line under the
    title. A phase says its time there, so only a task has an `age`. */
@@ -180,7 +167,7 @@ export type CompletedRow = {
   count: number;
 };
 
-export type Row = LoadingRow | CurrentRow | StepRow | CompletedRow;
+export type Row = LoadingRow | StepRow | CompletedRow;
 
 /* A phase and its tasks under the keys that their rows and their folds have. */
 export type KeyedPhase = {
@@ -238,17 +225,13 @@ function isLeftOut(value: unknown): value is LeftOut | null | undefined {
   );
 }
 
-function isCurrent(value: unknown): value is Current | null | undefined {
+function isGroups(value: unknown): value is PhaseGroups | null | undefined {
   return (
     isAbsent(value) ||
     (isRecord(value) &&
-      isText(value.id) &&
-      isOptionalText(value.title) &&
-      isCount(value.done) &&
-      isCount(value.total) &&
-      typeof value.split === "boolean" &&
-      isOptionalText(value.changed) &&
-      isSays(value.says))
+      Object.keys(GROUP_LABELS).every(function (group) {
+        return isCount(value[group]);
+      }))
   );
 }
 
@@ -263,8 +246,7 @@ function isSummary(value: unknown): value is Summary {
     Object.keys(value.counts).every(function (status) {
       return isCount((value.counts as Fields)[status]);
     }) &&
-    isCurrent(value.current) &&
-    isCount(value.currentCount) &&
+    isGroups(value.groups) &&
     isProblem(value.problem)
   );
 }
@@ -356,22 +338,26 @@ function leftOutText(leftOut: LeftOut | null | undefined): string | null {
   return parts.length ? parts.join(" and ") + " could not be read" : null;
 }
 
-function currentOf(current: Current): CurrentLine {
-  var says = current.says || null;
-  return {
-    id: current.id,
-    title: current.title || null,
-    tasks:
-      current.split && current.total
-        ? progress(current.done, current.total, "task")
-        : null,
-    sentence: (says && says.text) || null,
-    tone: says && says.mark === "warn" ? "warn" : null,
-    changed: current.changed || null,
-  };
+/* How many phases of the plan are in each group. */
+function groupCounts(plan: Plan): PhaseGroups {
+  var counts = { waiting: 0, work: 0, next: 0, completed: 0 };
+  plan.phases.forEach(function (phase) {
+    counts[groupOf(phase)] += 1;
+  });
+  return counts;
 }
 
-function lineOf(summary: Summary): Line {
+function figuresOf(groups: PhaseGroups): Figure[] {
+  return OPEN_GROUP_KEYS.map(function (group) {
+    var figure: Figure = { label: GROUP_LABELS[group], value: groups[group] };
+    if (group === "waiting") figure.forUser = true;
+    return figure;
+  });
+}
+
+/* The numbers are those of the drawn plan, so that the head and the headings below it cannot
+   differ. Before it has arrived they are the server's, and an earlier server counts no groups. */
+function lineOf(summary: Summary, plan: Plan | null): Line {
   var problem = summary.problem
     ? {
         reason: summary.problem.reason,
@@ -384,26 +370,33 @@ function lineOf(summary: Summary): Line {
     Object.keys(summary.counts).every(function (status) {
       return summary.counts[status] === 0;
     });
+  var drawn = plan && plan.phases.length ? plan : null;
   var line: Line = {
     slug: summary.slug,
-    phases: null,
+    count: null,
     progress: null,
-    current: null,
-    more: null,
+    figures: null,
     problem: problem,
   };
-  if (problem && empty) return line;
-  line.progress = {
-    done: summary.counts.completed || 0,
-    total: summary.total,
-  };
-  line.phases =
-    progress(line.progress.done, line.progress.total, "phase") + " done";
-  if (!summary.current) return line;
-  line.current = currentOf(summary.current);
-  if (summary.currentCount > 1)
-    line.more = "and " + (summary.currentCount - 1) + " more in progress";
+  if (!drawn && problem && empty) return line;
+  var groups = drawn ? groupCounts(drawn) : summary.groups || null;
+  var done = groups ? groups.completed : summary.counts.completed || 0;
+  var total = drawn ? drawn.phases.length : summary.total;
+  line.progress = { done: done, total: total };
+  line.count = done + " of " + total + " completed";
+  line.figures = groups && figuresOf(groups);
   return line;
+}
+
+/* That phases of the plan warn, wherever they stand. */
+function warnedText(plan: Plan): string | null {
+  var warned = plan.phases.filter(function (phase) {
+    return stepMark(phase).kind === "warn";
+  });
+  if (!warned.length) return null;
+  return warned.length === 1
+    ? "Phase " + warned[0]!.id + " has a warning"
+    : warned.length + " phases have a warning";
 }
 
 function isCompleted(step: Step): boolean {
@@ -544,7 +537,7 @@ function openGroups(open: Phase[]): Phase[] {
   var others = open.filter(function (phase) {
     return !isCompleted(phase);
   });
-  return (["waiting", "work", "next"] as GroupKey[]).flatMap(function (group) {
+  return OPEN_GROUP_KEYS.flatMap(function (group) {
     return first.concat(others).filter(function (phase) {
       return groupOf(phase) === group;
     });
@@ -671,23 +664,6 @@ function taskRow(key: string, task: Task, group: GroupKey): StepRow {
   };
 }
 
-function currentRow(summary: Summary, planned: boolean): CurrentRow | null {
-  var line = lineOf(summary);
-  var current = line.current;
-  if (!current) return null;
-  var name = "Phase " + current.id;
-  /* Below the head the phase's own row says its title. */
-  if (!planned && current.title) name += ": " + current.title;
-  return {
-    key: "current",
-    kind: "current",
-    about: [name, current.tasks, line.more].filter(Boolean).join(", "),
-    sentence: current.sentence,
-    tone: current.tone,
-    changed: current.changed,
-  };
-}
-
 function completedRow(count: number, folds: Folds): CompletedRow {
   var key = "completed";
   return {
@@ -700,17 +676,12 @@ function completedRow(count: number, folds: Folds): CompletedRow {
   };
 }
 
-/* The rows of the place, in order: what the head says of the phases in progress, the open phases,
-   and what the completed ones are folded under, with them after it while it is open. `plan` is null
-   until it has arrived, and `folds` says what is unfolded, under the row's `key`. */
-function rows(summary: Summary, plan: Plan | null, folds: Folds): Row[] {
-  var current = currentRow(summary, !!plan);
-  var head: Row[] = current ? [current] : [];
+/* The rows of the place, in order: the open phases, and what the completed ones are folded under,
+   with them after it while it is open. `plan` is null until it has arrived, and `folds` says what
+   is unfolded, under the row's `key`. */
+function rows(plan: Plan | null, folds: Folds): Row[] {
   if (!plan)
-    return [
-      ...head,
-      { key: "loading", kind: "loading", text: "Loading the plan" },
-    ];
+    return [{ key: "loading", kind: "loading", text: "Loading the plan" }];
 
   if (!plan.phases.length) return [];
 
@@ -751,10 +722,9 @@ function rows(summary: Summary, plan: Plan | null, folds: Folds): Row[] {
 
   var grouped = groups(plan);
   var steps = openGroups(grouped.open).flatMap(phaseRows);
-  if (!grouped.completed.length) return [...head, ...steps];
+  if (!grouped.completed.length) return steps;
   var end = completedRow(grouped.completed.length, folds);
   return [
-    ...head,
     ...steps,
     end,
     ...(end.open ? grouped.completed.flatMap(phaseRows) : []),
@@ -790,6 +760,9 @@ export {
   isFinished,
   markKind,
   lineOf,
+  warnedText,
+  GROUP_LABELS,
+  OPEN_GROUP_KEYS,
   groupOf,
   groups,
   taskCountText,

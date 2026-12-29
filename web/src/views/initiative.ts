@@ -2,11 +2,12 @@
    rules are in `initiative-section.ts`; this is how they fill the place Initiative. */
 
 import { h } from "preact";
-import type { JSX, VNode } from "preact";
+import type { JSX } from "preact";
 
 import { StepRow } from "../components/step-row.tsx";
 import * as InitiativeSection from "../rules/initiative-section.ts";
-import type { CurrentRow, Line, Plan } from "../rules/initiative-section.ts";
+import type { Line, Plan } from "../rules/initiative-section.ts";
+import { clockText } from "../rules/time-ago.ts";
 import * as Views from "../views.ts";
 import type {
   Folds,
@@ -34,42 +35,60 @@ function model(
   detail: unknown,
   folds: Folds,
 ): ViewModel<Row> {
-  var line = InitiativeSection.lineOf(summary);
   var plan = InitiativeSection.planOf(summary, detail);
+  var line = InitiativeSection.lineOf(summary, plan);
   return {
     title: line.slug,
     kind: "Initiative",
-    count: line.phases,
+    count: line.count,
     progress: line.progress,
+    figures: line.figures,
     empty: "No phases in the plan",
     notes: notesOf(line, plan),
-    rows: InitiativeSection.rows(summary, plan, folds).map(function (row) {
+    rows: InitiativeSection.rows(plan, folds).map(function (row) {
       return Object.assign({}, row, { rowMark: Views.rowMark(row) });
     }),
   };
 }
 
+/* The one warning of the head, the first that applies: what kept the plan from being read whole,
+   else that phases of it warn. Their times are times of day, so that none reads as a bare age. */
 function notesOf(line: Line, plan: Plan | null): Note[] {
+  var unread = unreadNotes(line, plan);
+  if (unread.length) return unread;
+  var warned = plan && InitiativeSection.warnedText(plan);
+  return warned ? [{ text: warned, tone: "warn" }] : [];
+}
+
+function unreadNotes(line: Line, plan: Plan | null): Note[] {
   var problem = line.problem;
+  var since = problem && problem.since ? timeOfDay(problem.since) : "";
+  var readAt = problem && problem.readAt ? timeOfDay(problem.readAt) : "";
   var leftOut = plan && InitiativeSection.leftOutText(plan.leftOut);
   return [
-    problem && { text: problem.reason, tone: "warn", since: problem.since },
-    problem &&
-      problem.readAt && {
-        text: "shows the reading of",
-        tone: "warn",
-        since: problem.readAt,
-      },
-    leftOut && { text: leftOut, tone: "warn" },
-  ].filter(Boolean) as Note[];
+    problem && since ? problem.reason + " since " + since : problem?.reason,
+    readAt && "shows the reading of " + readAt,
+    leftOut,
+  ]
+    .filter(Boolean)
+    .map(function (text) {
+      return { text: text as string, tone: "warn" };
+    });
+}
+
+function timeOfDay(at: string): string {
+  return clockText(at, Date.now());
 }
 
 function draw(row: Row, tools: StepTools): JSX.Element {
   if (row.kind === "loading")
     return tools.element("p", { class: "empty", text: row.text });
-  if (row.kind === "current") return current(row, tools);
   if (row.kind === "completed")
-    return tools.group({ open: row.open }, "Completed", row.count);
+    return tools.group(
+      { open: row.open },
+      InitiativeSection.GROUP_LABELS.completed,
+      row.count,
+    );
   /* Which way a fold starts is not drawn, and the row's mark leaves it out too. */
   var { defaultOpen, ...shown } = row;
   return h(StepRow, {
@@ -79,36 +98,6 @@ function draw(row: Row, tools: StepTools): JSX.Element {
       tools.openStep(row.key);
     },
   });
-}
-
-/* The time of the last change stands behind the sentence where both fit whole, else under it. */
-function current(row: CurrentRow, tools: StepTools): VNode {
-  var changed = row.changed && tools.time(row.changed);
-  return tools.element(
-    "div",
-    { class: "plan-current" },
-    tools.element("p", { class: "plan-about", text: row.about }),
-    row.sentence || changed
-      ? tools.element(
-          "p",
-          { class: "plan-says" },
-          row.sentence
-            ? tools.element("span", {
-                class: row.tone ? "plan-sentence " + row.tone : "plan-sentence",
-                text: row.sentence,
-              })
-            : null,
-          changed
-            ? tools.element(
-                "span",
-                { class: "plan-changed" },
-                (row.sentence ? " · " : "") + "files last changed ",
-                changed,
-              )
-            : null,
-        )
-      : null,
-  );
 }
 
 export default {

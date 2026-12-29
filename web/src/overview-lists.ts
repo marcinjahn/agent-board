@@ -49,6 +49,7 @@ import * as SelectionStore from "./stores/selection.ts";
 import { canBeSearched, detailOf, framedView, viewKey } from "./view-frames.ts";
 import * as Views from "./views.ts";
 import type {
+  Figure,
   HeadRow,
   Progress,
   ShownNote,
@@ -101,6 +102,7 @@ export type FrameHead = {
   kind: string | null;
   count: number | string | null;
   progress: Progress | null;
+  figures: Figure[] | null;
   notes: ShownNote[];
   foldable: boolean;
   open: boolean;
@@ -531,11 +533,22 @@ function headOf({
   kind,
   count,
   progress,
+  figures,
   notes,
   foldable,
   open,
 }: HeadRow): FrameHead {
-  return { mark: rowMark, title, kind, count, progress, notes, foldable, open };
+  return {
+    mark: rowMark,
+    title,
+    kind,
+    count,
+    progress,
+    figures,
+    notes,
+    foldable,
+    open,
+  };
 }
 
 /* The mark of an item's row is also of the item, because the page adds controls of its own to what

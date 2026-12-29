@@ -1,6 +1,15 @@
 /* Keeps the words of one time on one line. */
 const NO_BREAK = "\u00a0";
 
+const CLOCK = new Intl.DateTimeFormat("en-GB", {
+  hour: "2-digit",
+  minute: "2-digit",
+});
+const DAY = new Intl.DateTimeFormat("en-GB", {
+  day: "numeric",
+  month: "short",
+});
+
 /* How long ago `iso` was, in words; "" where it is no time. */
 export function ago(iso: string): string {
   const time = Date.parse(iso);
@@ -32,6 +41,17 @@ type Time = string | null | undefined;
 export function instant(time: Time): number | null {
   const parsed = Date.parse(time ?? "");
   return isNaN(parsed) ? null : parsed;
+}
+
+/* The time of day in the user's zone, after the day where that is not the day of `beside`; "" where
+   `at` is no time. */
+export function clockText(at: string, beside: number): string {
+  const time = instant(at);
+  if (time === null) return "";
+  const clock = CLOCK.format(time);
+  const isSameDay =
+    new Date(time).toDateString() === new Date(beside).toDateString();
+  return isSameDay ? clock : DAY.format(time) + " " + clock;
 }
 
 /* How long it took from `start` to `end`, rounded down to the minute and in two units at most;

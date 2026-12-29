@@ -11,8 +11,14 @@ import type {
   InitiativeView,
   ViewEntry,
 } from "../overview-lists.ts";
-import { isStepRow, isTimed } from "../rules/initiative-section.ts";
+import {
+  GROUP_LABELS,
+  isStepRow,
+  isTimed,
+  OPEN_GROUP_KEYS,
+} from "../rules/initiative-section.ts";
 import type { GroupKey, StepRow } from "../rules/initiative-section.ts";
+import type { Figure, ShownNote } from "../views.ts";
 import type { StepTools } from "../views/initiative.ts";
 import { viewTools } from "./custom-view.tsx";
 import type { RowPlace } from "./custom-view.tsx";
@@ -20,9 +26,11 @@ import { DrawnOnChange, RowDrawnOnChange } from "./drawn-on-change.ts";
 import { FoldedEnd, ListGroup } from "./grouped-list.tsx";
 import { ownValues } from "./row-values.ts";
 import type { RowValues } from "./row-values.ts";
+import { LineParts } from "./line-parts.tsx";
+import { SignBeside } from "./marks.tsx";
 import { StepPlaceContext } from "./step-row.tsx";
 import { useTrackedRow } from "./tracked-row.ts";
-import { HeadNotes, titleIdOf } from "./view-frame.tsx";
+import { titleIdOf } from "./view-frame.tsx";
 
 type InitiativeProps = {
   sid: string;
@@ -32,12 +40,6 @@ type InitiativeProps = {
 };
 
 type StepEntry = ViewEntry & { row: StepRow };
-
-const OPEN_GROUPS: { key: GroupKey; label: string }[] = [
-  { key: "waiting", label: "Waiting for you" },
-  { key: "work", label: "In work" },
-  { key: "next", label: "To come" },
-];
 
 export class InitiativePart extends DrawnOnChange<InitiativeProps> {
   override render(props: InitiativeProps) {
@@ -57,12 +59,10 @@ export class InitiativePart extends DrawnOnChange<InitiativeProps> {
     );
     const steps = rows.filter(isStepEntry);
     const stepsOf = (group: GroupKey) =>
-      steps
-        .filter(({ row }) => row.group === group)
-        .map((entry) => drawn(entry, isTimed(entry.row)));
-    const others = rows.filter((entry) => !isStepEntry(entry));
-    const current = others.find(({ row }) => kindOf(row) === "current");
-    const loading = others.find(({ row }) => kindOf(row) === "loading");
+      steps.filter(({ row }) => row.group === group);
+    const drawnSteps = (entries: StepEntry[]) =>
+      entries.map((entry) => drawn(entry, isTimed(entry.row)));
+    const loading = rows.find(({ row }) => kindOf(row) === "loading");
     return (
       <section
         class="plan"
@@ -71,12 +71,8 @@ export class InitiativePart extends DrawnOnChange<InitiativeProps> {
       >
         <div class="plan-head">
           <PlanTitle frameKey={key} head={head} />
-          {current && drawn(current, true)}
-          {head.notes.length > 0 && (
-            <div class="plan-notes">
-              <HeadNotes notes={head.notes} />
-            </div>
-          )}
+          {head.figures && <PlanFigures figures={head.figures} />}
+          {head.notes.length > 0 && <PlanWarning notes={head.notes} />}
         </div>
         {empty && <p class="empty">{empty}</p>}
         {loading &&
@@ -85,12 +81,17 @@ export class InitiativePart extends DrawnOnChange<InitiativeProps> {
           ) : (
             <p class="empty">{"The plan could not be loaded: " + failure}</p>
           ))}
-        {OPEN_GROUPS.map(({ key: group, label }) => {
-          const drawnSteps = stepsOf(group);
+        {OPEN_GROUP_KEYS.map((group) => {
+          const entries = stepsOf(group);
           return (
-            drawnSteps.length > 0 && (
-              <ListGroup key={group} id={"initiative-" + group} label={label}>
-                {drawnSteps}
+            entries.length > 0 && (
+              <ListGroup
+                key={group}
+                id={"initiative-" + group}
+                label={GROUP_LABELS[group]}
+                number={entries.filter(({ row }) => row.kind === "phase").length}
+              >
+                {drawnSteps(entries)}
               </ListGroup>
             )
           );
@@ -98,7 +99,7 @@ export class InitiativePart extends DrawnOnChange<InitiativeProps> {
         {end && (
           <FoldedEnd
             id="initiative-completed"
-            label="Completed"
+            label={GROUP_LABELS.completed}
             number={end.count}
             fold={{
               id: "initiative-completed-toggle",
@@ -108,7 +109,7 @@ export class InitiativePart extends DrawnOnChange<InitiativeProps> {
             }}
           >
             <ul class="grouped-rows" role="list" aria-label="Completed phases">
-              {stepsOf("completed")}
+              {drawnSteps(stepsOf("completed"))}
             </ul>
           </FoldedEnd>
         )}
@@ -133,15 +134,55 @@ function PlanTitle({ frameKey, head }: { frameKey: string; head: FrameHead }) {
   return (
     <div class="plan-title" ref={ref}>
       <h2 id={titleIdOf(frameKey)}>{title}</h2>
-      {progress && progress.total > 0 && (
-        <span
-          class="plan-bar"
-          aria-hidden="true"
-          style={{ "--share": (progress.done / progress.total).toFixed(2) }}
-        />
+      {count !== null && (
+        <div class="plan-progress">
+          {progress && progress.total > 0 && (
+            <span
+              class="plan-bar"
+              aria-hidden="true"
+              style={{
+                "--share": (progress.done / progress.total).toFixed(2),
+              }}
+            />
+          )}
+          <p class="plan-count">{count}</p>
+        </div>
       )}
-      {count !== null && <p class="plan-count">{count}</p>}
     </div>
+  );
+}
+
+/* A label and its number would be heard apart, so each pair has one text of its own. */
+function PlanFigures({ figures }: { figures: Figure[] }) {
+  return (
+    <ul class="plan-figures" role="list">
+      {figures.map(({ label, value, forUser }) => (
+        <li key={label} class={value ? undefined : "zero"}>
+          <span class="visually-hidden">{label + " " + value}</span>
+          <span
+            class={
+              "grouped-box plan-figure" + (forUser && value ? " needs" : "")
+            }
+            aria-hidden="true"
+          >
+            {value}
+          </span>
+          <span class="plan-figure-label" aria-hidden="true">
+            {label}
+          </span>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+function PlanWarning({ notes }: { notes: ShownNote[] }) {
+  const parts = notes.map(({ text }) => ({ text, tone: "warn" as const }));
+  return (
+    <p class="plan-warning">
+      <SignBeside tone="warn" />
+      <LineParts parts={parts} />
+    </p>
   );
 }
 

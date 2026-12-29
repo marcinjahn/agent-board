@@ -42,11 +42,15 @@ export type ViewModule<
 /* How much of what a view shows is done. */
 export type Progress = { done: number; total: number };
 
+/* One number of a view with what it counts. `forUser` where what is counted waits for the user. */
+export type Figure = { label: string; value: number; forUser?: boolean };
+
 export type ViewModel<Row extends ViewRow = ViewRow> = {
   title: string;
   kind?: string;
   count: number | string | null;
   progress?: Progress | null;
+  figures?: Figure[] | null;
   empty: string;
   notes?: Note[];
   rows: Row[];
@@ -130,6 +134,7 @@ export type HeadRow = {
   kind: string | null;
   count: number | string | null;
   progress: Progress | null;
+  figures: Figure[] | null;
   notes: ShownNote[];
 };
 
@@ -300,6 +305,7 @@ function framed<Summary, Detail, Row extends ViewRow>(
     kind: model.kind || null,
     count: model.count,
     progress: model.progress && model.progress.total ? model.progress : null,
+    figures: model.figures || null,
     notes: notes,
   });
   return { scope: scope, rows: [head, ...rows] };

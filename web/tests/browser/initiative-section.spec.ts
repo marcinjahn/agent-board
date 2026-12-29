@@ -34,10 +34,6 @@ const PLAN_REQUEST = /\/api\/sessions\/[^/]+\/initiative$/;
 /** Longer than two lines of a phone. The plan's files give none like it to a completed task. */
 const TASK_SENTENCE =
   "nothing heard for 25\u00a0min · Scan the old cards of the reading room, of the cellar and of the van";
-/** Longer than a line of a phone, and short enough for two. */
-const HEAD_SENTENCE =
-  "nothing has worked on this since 14:05, its next step is not planned · Documents";
-
 /** Takes two lines in a row of a phone. */
 const LONG_TITLE = "Compare the scans of every drawer with the old cards";
 
@@ -127,23 +123,43 @@ async function expectNumbersBesideText(rows: Locator[]): Promise<number[]> {
   return places.map(({ titleLines }) => titleLines);
 }
 
-/** All of `words` is in sight within `outer`, on two lines at most. */
-async function expectWholeOnTwoLines(
-  words: Locator,
-  outer: Locator,
-  of: string,
-): Promise<void> {
-  const { height, visibleHeight } = await scrollOf(words);
-  expect.soft(height, `the height of ${of}`).toBeLessThanOrEqual(visibleHeight);
-  const lineHeight = await words.evaluate((element) =>
-    parseFloat(getComputedStyle(element).lineHeight),
+/** The figures of the head stand on one row, each column whole and inside the window. Returns where
+ * the columns begin. */
+async function figurePlaces(page: Page): Promise<number[]> {
+  const columns = section(page).locator(".plan-figures > li");
+  await expect(columns).toHaveCount(3);
+  const boxes = [];
+  for (const column of await columns.all()) {
+    boxes.push(await rectangleOf(column));
+    const { width, visibleWidth } = await scrollOf(column);
+    expect.soft(width, "a figure's width").toBeLessThanOrEqual(visibleWidth);
+  }
+  expectOnePlace(
+    boxes.map(({ top }) => top),
+    "the tops of the figures",
   );
-  expect
-    .soft(visibleHeight, `the lines of ${of}`)
-    .toBeLessThanOrEqual(2 * lineHeight + 1);
-  const { cutOff } = await inkOf(words, outer);
-  expect.soft(cutOff, `how much of ${of} is cut off`).toBeLessThanOrEqual(0.5);
+  expect(boxes[2]!.right).toBeLessThanOrEqual(page.viewportSize()!.width);
+  const grid = await rectangleOf(section(page).locator(".plan-figures"));
+  const title = await rectangleOf(section(page).locator(".plan-title h2"));
+  expect(grid.width, "the largest width").toBeLessThanOrEqual(360);
+  expectOnePlace([title.left, grid.left], "the start of the figures");
+  await expect(columns.getByRole("button")).toHaveCount(0);
+  await expect(section(page).locator(".plan-count")).toHaveCSS(
+    "white-space",
+    "nowrap",
+  );
+  return boxes.map(({ left }) => left);
 }
+
+/** What a screen reader hears of the figures, each with its label. */
+const figuresOf = (page: Page) =>
+  section(page).locator(".plan-figures .visually-hidden");
+
+const headingsOf = (page: Page) =>
+  section(page).locator(".grouped-head .grouped-label");
+
+const colourOf = (locator: Locator) =>
+  locator.evaluate((element) => getComputedStyle(element).color);
 
 /** The title of every row and the parts of its line are in sight whole, but for a free text that has
  * a limit of lines, and no line of parts begins or ends with a separator. */
@@ -221,13 +237,7 @@ async function expectKeptInNarrowList(page: Page): Promise<void> {
   for (const phase of [1, 2, 3, 4, 5])
     await expectOnlyArrowAtEnd(stepRow(page, phase));
 
-  /* A sentence longer than a line takes the whole one. */
-  const head = section(page).getByText(HEAD_SENTENCE, { exact: true });
-  const line = head.locator("xpath=..");
-  await expectWholeOnTwoLines(head, line, "the head's sentence");
-  expect
-    .soft((await rectangleOf(head)).width, "the width of the head's sentence")
-    .toBeGreaterThanOrEqual((await rectangleOf(line)).width - 1);
+  await figurePlaces(page);
 
   const warned = stepRow(page, 5);
   const triangle = await inkOf(
@@ -328,10 +338,6 @@ test("the head and the groups say where the plan stands, and the sheet of a phas
   replies.change((reply) => {
     const session = reply.sessions.find(({ id }) => id === sid);
     const items = session?.items as { id: string }[];
-    const initiative = session?.initiative as
-      { current?: { says?: { text: string; mark: string } } } | undefined;
-    if (initiative?.current)
-      initiative.current.says = { text: HEAD_SENTENCE, mark: "running" };
     changeSession(reply, sid, {
       items: items.map((item) =>
         item.id === "renewal-pr"
@@ -373,10 +379,23 @@ test("the head and the groups say where the plan stands, and the sheet of a phas
   await expect(
     section(page).getByRole("heading", { name: LONG_NAME }),
   ).toBeVisible();
-  await expect(section(page)).toContainText("1 of 5 phases done");
-  await expect(section(page)).toContainText(
-    "Phase 2, 1 of 2 tasks, and 1 more in progress",
+  await expect(section(page)).toContainText("1 of 5 completed");
+  await expect(figuresOf(page)).toHaveText([
+    "Waiting for you 1",
+    "In work 1",
+    "To come 2",
+  ]);
+  await expect(headingsOf(page)).toHaveText([
+    "Waiting for you 1",
+    "In work 1",
+    "To come 2",
+  ]);
+  await expect(section(page).locator(".plan-warning")).toContainText(
+    "Phase 5 has a warning",
   );
+  expect(
+    await isAmber(section(page).locator(".plan-figures > li").first()),
+  ).toBe(true);
   expect(await phasesIn(page, "waiting")).toEqual([2]);
   expect(await phasesIn(page, "work")).toEqual([3]);
   expect(await phasesIn(page, "next")).toEqual([5, 4]);
@@ -445,6 +464,7 @@ test("the head and the groups say where the plan stands, and the sheet of a phas
     await page.setViewportSize({ width: 375, height: 667 });
     await expectKeptInNarrowList(page);
   }
+  const placesOfFigures = await figurePlaces(page);
   await useWideFont(page);
   await expectNoSidewaysScrolling(page);
 
@@ -467,6 +487,14 @@ test("the head and the groups say where the plan stands, and the sheet of a phas
   await page.reload();
   await expect(stepRow(page, 126)).toBeVisible();
   await expect(stepRow(page, 2, 126)).toBeVisible();
+  /* Other numbers leave every figure where it was. */
+  await expect(figuresOf(page)).toHaveText([
+    "Waiting for you 1",
+    "In work 1",
+    "To come 3",
+  ]);
+  for (const [column, left] of (await figurePlaces(page)).entries())
+    expectOnePlace([placesOfFigures[column]!, left], `figure ${column + 1}`);
   await expectTitlesAligned([4, 45, 126].map((phase) => stepRow(page, phase)));
   /* The last one waits for the user. */
   const tasks = [1, 45, 126, 2].map((task) => stepRow(page, 2, task));
@@ -587,7 +615,19 @@ test("a row of the plan is read whole in a narrow list, but for a free text, whi
   await expect(earlier).not.toContainText("working for");
   await expect(waiting).toContainText(AFTER_EIGHT);
 
+  await expect(headingsOf(page)).toHaveText([
+    "Waiting for you 1",
+    "In work 3",
+    "To come 1",
+  ]);
+  await expect(figuresOf(page)).toHaveText([
+    "Waiting for you 1",
+    "In work 3",
+    "To come 1",
+  ]);
+
   const expectRows = async () => {
+    await figurePlaces(page);
     await expectRowsWhole(page);
     for (const row of [asking, working, leftAlone, earlier, waiting])
       await expectOnlyArrowAtEnd(row);
@@ -661,10 +701,22 @@ test("the chevron's choice outlasts a reload, and the plan says that it loads, t
   const release = await hold(page, PLAN_REQUEST);
   await page.goto(`/#${sid}/initiative`);
   await expect(section(page)).toContainText("Loading the plan");
+  /* The server has counted the groups before the plan is there. */
+  const figures = ["Waiting for you 0", "In work 1", "To come 1"];
+  await expect(section(page)).toContainText("0 of 2 completed");
+  await expect(figuresOf(page)).toHaveText(figures);
   release();
 
   await expect(stepRow(page, 1, 1)).toBeVisible();
   await expect(stepRow(page, 2, 1)).toHaveCount(0);
+  await expect(figuresOf(page)).toHaveText(figures);
+  await expect(headingsOf(page)).toHaveText(["In work 1", "To come 1"]);
+  await expect(section(page).locator(".plan-warning")).toHaveCount(0);
+  const [zero, one] = await section(page).locator(".plan-figures > li").all();
+  const secondary = await colourOf(zero!.locator(".plan-figure-label"));
+  expect(await colourOf(zero!.locator(".plan-figure"))).toBe(secondary);
+  expect(await colourOf(one!.locator(".plan-figure"))).not.toBe(secondary);
+  expect(await isAmber(zero!)).toBe(false);
   await expect(unfoldOf(page, 2)).toHaveAttribute("aria-expanded", "false");
   /* The chevron is a button of its own, which the keyboard reaches and presses. */
   await unfoldOf(page, 2).focus();

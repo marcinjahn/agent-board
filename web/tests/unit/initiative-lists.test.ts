@@ -97,6 +97,33 @@ test("the completed phases are counted, and in sight only once they are unfolded
   assert.deepStrictEqual(lists().initiative!.end, { ...end, open: true });
 });
 
+const headFigures = () =>
+  lists().initiative!.head.figures?.map(({ label, value }) => [label, value]);
+
+test("the head counts what the groups of the drawn plan hold", () => {
+  const { head, end } = lists().initiative!;
+  assert.strictEqual(head.count, "2 of 3 completed");
+  assert.strictEqual(end!.count, 2);
+  assert.deepStrictEqual(headFigures(), [
+    ["Waiting for you", 0],
+    ["In work", 1],
+    ["To come", 0],
+  ]);
+});
+
+test("the head has the server's figures while the plan is not there", () => {
+  const groups = { waiting: 0, work: 1, next: 0, completed: 2 };
+  const initiative = { ...SESSION.initiative!, groups };
+  BoardStore.sessions.value = [{ ...SESSION, initiative }];
+  BoardStore.details.value = {};
+  const shown = readLists(BoardStore.sessions.value[0]!, null).initiative!;
+  assert.strictEqual(shown.head.count, "2 of 3 completed");
+  assert.deepStrictEqual(
+    shown.head.figures!.map(({ value }) => value),
+    [0, 1, 0],
+  );
+});
+
 test("a plan without completed phases has no folded end", () => {
   hold(PHASES.slice(2));
   assert.strictEqual(lists().initiative!.end, null);
