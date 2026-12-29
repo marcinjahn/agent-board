@@ -2239,6 +2239,139 @@
     overflow-wrap: anywhere;
   }
 
+  .timeline-head {
+    color: var(--ink-3);
+    font-weight: 400;
+  }
+
+  /* Under half of the highest sheet. Its scrolling goes on in the sheet at either end. */
+  .timeline-box {
+    flex: none;
+    box-sizing: border-box;
+    max-height: calc(0.42 * var(--sheet-pane-height, 100dvh));
+    padding: var(--space-2) var(--space-3);
+    overflow: hidden auto;
+    border-radius: var(--r-s);
+    box-shadow: inset 0 0 0 1px var(--line-strong);
+    overflow-wrap: anywhere;
+  }
+
+  /* The block keeps the lines in sight where they are by itself, since not every browser does. Two
+     that correct the place would move it twice. */
+  .timeline-box > * {
+    overflow-anchor: none;
+  }
+
+  .timeline-earlier {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--space-2);
+    padding-bottom: var(--space-2);
+    color: var(--ink-2);
+  }
+
+  .timeline-lacks {
+    margin: 0;
+    padding-bottom: var(--space-1);
+    color: var(--ink-3);
+  }
+
+  .timeline-lines {
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+
+  .timeline-line {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    gap: var(--space-2);
+    align-items: baseline;
+    padding-block: 3px;
+  }
+
+  .timeline-clock {
+    color: var(--ink-3);
+    white-space: nowrap;
+  }
+
+  .timeline-said {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 0 var(--space-2);
+    min-width: 0;
+  }
+
+  .timeline-said > * {
+    min-width: 0;
+  }
+
+  .timeline-detail,
+  .timeline-cut {
+    color: var(--ink-3);
+  }
+
+  .timeline-mark {
+    display: flex;
+    align-items: baseline;
+    gap: var(--space-1);
+    color: var(--ink-2);
+  }
+
+  .timeline-mark > .grouped-mark {
+    align-self: flex-start;
+    height: 1lh;
+  }
+
+  .timeline-unfold {
+    display: flex;
+    align-items: baseline;
+    gap: var(--space-1);
+    padding: 0;
+    border: 0;
+    border-radius: var(--r-x);
+    background: none;
+    text-align: start;
+    cursor: pointer;
+  }
+
+  .timeline-unfold > .icon {
+    flex: none;
+    align-self: flex-start;
+    width: 12px;
+    height: 1lh;
+    color: var(--ink-3);
+  }
+
+  .timeline-unfold[aria-expanded="true"] > .icon {
+    transform: rotate(90deg);
+  }
+
+  .timeline-unfold > span {
+    min-width: 0;
+  }
+
+  .timeline-command {
+    flex: 1 1 100%;
+    margin: var(--space-1) 0;
+    padding: 10px 12px;
+    overflow-x: auto;
+    overscroll-behavior-x: contain;
+    border-radius: var(--r-s);
+    background: var(--well);
+    box-shadow: inset 0 0 0 1px var(--line-strong);
+    font-size: var(--text-small);
+    line-height: 1.5;
+    white-space: pre;
+    overflow-wrap: normal;
+  }
+
+  .timeline-cut {
+    flex: 1 1 100%;
+  }
+
   .start-browser > :is(.note, .hint) {
     margin: var(--space-3) var(--space-4);
   }
@@ -3068,6 +3201,11 @@
     button.fold {
       min-height: 44px;
       padding-block: 10px;
+    }
+    /* Not by its height, so that its first line stays level with the time. */
+    .timeline-unfold {
+      min-width: 44px;
+      padding-block: calc((44px - 1lh) / 2);
     }
     .idc {
       min-width: 44px;

@@ -35,7 +35,22 @@ export function duration(start: Time, end: Time): string | null {
   return inUnits(Math.floor(hours / 24), "d", hours % 24, "h");
 }
 
-function inUnits(large: number, largeUnit: string, small: number, smallUnit: string): string {
+/* How long a call took, rounded down and in two units at most; "" under a second. */
+export function tookFor(ms: number): string {
+  const seconds = Math.floor(ms / 1000);
+  if (seconds < 1) return "";
+  if (seconds < 60) return seconds + " s";
+  const minutes = Math.floor(seconds / 60);
+  if (minutes < 60) return inUnits(minutes, "min", seconds % 60, "s");
+  return inUnits(Math.floor(minutes / 60), "h", minutes % 60, "min");
+}
+
+function inUnits(
+  large: number,
+  largeUnit: string,
+  small: number,
+  smallUnit: string,
+): string {
   const rest = small ? " " + small + " " + smallUnit : "";
   return large + " " + largeUnit + rest;
 }

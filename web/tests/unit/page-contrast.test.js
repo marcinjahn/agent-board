@@ -191,6 +191,12 @@ const GROUNDS = [
     rule: ".report-body pre, .report-table",
     text: ["ink", "ink-2", "accent"],
   },
+  {
+    token: "well",
+    over: "bg-raised",
+    rule: ".timeline-command",
+    text: ["ink"],
+  },
   { token: "well", over: "page", rule: ".start-output", text: ["ink-2"] },
 ];
 

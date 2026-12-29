@@ -1,7 +1,12 @@
 /* The words of the block that says what the agents of a task do and did. They come from the
    server's timeline of the task, whose texts are plain text, never markup. */
 
-import type { CallCounts, TaskTimeline, WaitsOn } from "../payloads.ts";
+import type {
+  CallCounts,
+  TaskTimeline,
+  TimelineLine,
+  WaitsOn,
+} from "../payloads.ts";
 import { editedFiles } from "./edited-files.ts";
 import type { Says } from "./initiative-section.ts";
 
@@ -18,7 +23,8 @@ const NOT_KNOWN = "No activity is known for this task yet.";
 const NOT_REPORTED =
   "This session reports no activity: it was not started with agent-board launch.";
 
-/* Whether the reply has everything that is read here and in `edited-files.ts`. */
+/* Whether the reply has everything that is read here, in `edited-files.ts` and in
+   `task-timeline.ts`. */
 export function isTimeline(reply: unknown): reply is TaskTimeline {
   const sent = reply as Partial<TaskTimeline> | null;
   return (
@@ -27,8 +33,18 @@ export function isTimeline(reply: unknown): reply is TaskTimeline {
     typeof sent.calls === "object" &&
     sent.calls !== null &&
     Array.isArray(sent.agents?.atLeast) &&
+    (sent.earlier === null || typeof sent.earlier === "string") &&
     Array.isArray(sent.lines) &&
-    sent.lines.every((line) => Array.isArray(line?.marks))
+    sent.lines.every(isLine)
+  );
+}
+
+function isLine(line: Partial<TimelineLine> | null): boolean {
+  return (
+    typeof line?.kind === "string" &&
+    typeof line.at === "string" &&
+    typeof line.text === "string" &&
+    Array.isArray(line.marks)
   );
 }
 

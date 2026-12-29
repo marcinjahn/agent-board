@@ -3,6 +3,7 @@ import { test } from "vitest";
 
 import type { TaskTimeline, WaitsOn } from "../../src/payloads.ts";
 import { activityOf, isTimeline } from "../../src/rules/task-activity.ts";
+import { withEarlier } from "../../src/rules/task-timeline.ts";
 import finished from "../fixtures/payloads/task-timeline-finished.ts";
 import off from "../fixtures/payloads/task-timeline-off.ts";
 import untied from "../fixtures/payloads/task-timeline-untied.ts";
@@ -154,6 +155,24 @@ test("no number of files is said where it is not known", () => {
   assert.strictEqual(line("Files", { callsNotKept: 1 }), undefined);
 });
 
+test("the files are counted over all pages once these reach the first line", () => {
+  const newest = {
+    ...inWork,
+    lines: inWork.lines.slice(5),
+    earlier: "c1",
+  };
+  const before = inWork.lines.slice(0, 5);
+  assert.strictEqual(line("Files", newest), undefined);
+  assert.strictEqual(
+    line("Files", withEarlier(newest, [{ lines: before, earlier: "c0" }])),
+    undefined,
+  );
+  assert.strictEqual(
+    line("Files", withEarlier(newest, [{ lines: before, earlier: null }])),
+    "edited 2 files so far",
+  );
+});
+
 test("a task without a known agent says why there is nothing, while it is in progress", () => {
   assert.strictEqual(
     said({ ...untied, reports: true }),
@@ -187,6 +206,10 @@ test("a reply without what is read here is no timeline", () => {
     { ...inWork, agents: {} },
     { ...inWork, lines: [null] },
     { ...inWork, lines: [{ kind: "edit" }] },
+    { ...inWork, lines: [{ ...inWork.lines[0], at: 1 }] },
+    { ...inWork, lines: [{ ...inWork.lines[0], text: null }] },
+    { ...inWork, earlier: 1 },
+    { ...inWork, earlier: undefined },
   ];
   for (const reply of replies)
     assert.ok(!isTimeline(reply), JSON.stringify(reply));

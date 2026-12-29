@@ -14,6 +14,7 @@ import {
   Since,
 } from "./row-parts.tsx";
 import { StepActivity } from "./step-activity.tsx";
+import { StepTimeline } from "./step-timeline.tsx";
 
 export function StepHead({ step }: { step: StepSheet }) {
   return (
@@ -26,7 +27,14 @@ export function StepHead({ step }: { step: StepSheet }) {
   );
 }
 
-export function StepContent({ step }: { step: StepSheet }) {
+/* `timeLabels` is another number when the sheet is to say anew how long ago something was. */
+export function StepContent({
+  step,
+  timeLabels,
+}: {
+  step: StepSheet;
+  timeLabels: number;
+}) {
   const { mark, result, facts, description } = step;
   return (
     <>
@@ -54,7 +62,10 @@ export function StepContent({ step }: { step: StepSheet }) {
         </dl>
       )}
       {step.address.task !== null && (
-        <StepActivity inProgress={step.inProgress} />
+        <>
+          <StepActivity inProgress={step.inProgress} timeLabels={timeLabels} />
+          <StepTimeline timeLabels={timeLabels} />
+        </>
       )}
       <FreeParagraph text={description} />
     </>

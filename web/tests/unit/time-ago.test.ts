@@ -1,7 +1,12 @@
 import assert from "node:assert";
 import { test } from "vitest";
 
-import { ago, duration, WIDEST_AGO } from "../../src/rules/time-ago.ts";
+import {
+  ago,
+  duration,
+  tookFor,
+  WIDEST_AGO,
+} from "../../src/rules/time-ago.ts";
 
 const START = "2026-01-01T10:00:00Z";
 const SECOND = 1;
@@ -39,8 +44,25 @@ test("there is no duration without two usable times in their order", () => {
   assert.strictEqual(duration(START, after(-1)), null);
 });
 
+test("what a call took is said from a second on, in two units at most", () => {
+  const expected: [ms: number, text: string][] = [
+    [0, ""],
+    [999, ""],
+    [1000, "1 s"],
+    [59_999, "59 s"],
+    [60_000, "1 min"],
+    [125_000, "2 min 5 s"],
+    [3_600_000, "1 h"],
+    [3_905_000, "1 h 5 min"],
+  ];
+  for (const [ms, text] of expected) assert.strictEqual(tookFor(ms), text);
+});
+
 test("a time in the future was just now", () => {
-  assert.strictEqual(ago(new Date(Date.now() + HOUR * 1000).toISOString()), "just now");
+  assert.strictEqual(
+    ago(new Date(Date.now() + HOUR * 1000).toISOString()),
+    "just now",
+  );
 });
 
 test("each wording of a time up to 999 days has one of the widest in its form", () => {
@@ -50,7 +72,9 @@ test("each wording of a time up to 999 days has one of the widest in its form", 
   for (const age of ages) {
     const text = ago(new Date(Date.now() - age * 1000).toISOString());
     const covered = WIDEST_AGO.some((widest) =>
-      new RegExp("^" + widest.replace(/0+/, (zeros) => `\\d{1,${zeros.length}}`) + "$").test(text),
+      new RegExp(
+        "^" + widest.replace(/0+/, (zeros) => `\\d{1,${zeros.length}}`) + "$",
+      ).test(text),
     );
     assert.ok(covered, text);
   }

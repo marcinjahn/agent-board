@@ -33,7 +33,14 @@ type OpenedRowProps = {
 };
 
 export class OpenedRow extends RowDrawnOnChange<OpenedRowProps> {
-  override render({ sid, entry, values, onClose, onEscape }: OpenedRowProps) {
+  override render({
+    sid,
+    entry,
+    values,
+    timeLabels,
+    onClose,
+    onEscape,
+  }: OpenedRowProps) {
     const item = entry?.kind === "item" ? { sid, opened: entry, values } : null;
     const step = entry?.kind === "step" ? entry.step : null;
     const heading = item
@@ -61,7 +68,9 @@ export class OpenedRow extends RowDrawnOnChange<OpenedRowProps> {
         {heading && <h2 class="sheet-title">{heading.title}</h2>}
         {/* The key has the field of another item begin with its own draft. */}
         {item && <ItemContent key={item.opened.key} {...item} />}
-        {step && <StepContent key={entry?.key} step={step} />}
+        {step && (
+          <StepContent key={entry?.key} step={step} timeLabels={timeLabels} />
+        )}
       </Sheet>
     );
   }
