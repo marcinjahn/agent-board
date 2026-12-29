@@ -1,0 +1,282 @@
+[
+  {
+    "name": "completed",
+    "status": "completed",
+    "text": "done",
+    "mark": "done",
+    "group": "completed"
+  },
+  {
+    "name": "completed, its pull request open",
+    "status": "completed",
+    "text": "done, pull request not merged",
+    "mark": "done",
+    "group": "completed"
+  },
+  {
+    "name": "completed with tasks left",
+    "status": "completed",
+    "text": "marked done, but Task 3 is not",
+    "mark": "warn",
+    "group": "work"
+  },
+  {
+    "name": "completed, with words for the user and another mark than a warning",
+    "status": "completed",
+    "text": "waits for you: Try The Doors",
+    "mark": "waiting",
+    "group": "completed"
+  },
+  {
+    "name": "a decision on a review",
+    "status": "in_progress",
+    "text": "waits for you: the decision on the review",
+    "mark": "waiting",
+    "group": "waiting"
+  },
+  {
+    "name": "a task of the user's",
+    "status": "in_progress",
+    "text": "waits for you: Try The Doors",
+    "mark": "waiting",
+    "group": "waiting"
+  },
+  {
+    "name": "a permission",
+    "status": "in_progress",
+    "text": "waits for you: a permission in the terminal",
+    "mark": "waiting",
+    "group": "waiting"
+  },
+  {
+    "name": "a line of the plan that begins with the words for the user",
+    "status": "in_progress",
+    "text": "waits for you to paint the fence",
+    "mark": "waiting",
+    "group": "waiting"
+  },
+  {
+    "name": "the words for the user and nothing more",
+    "status": "in_progress",
+    "text": "waits for you",
+    "mark": "waiting",
+    "group": "waiting"
+  },
+  {
+    "name": "the words for the user before a letter that is not of ASCII",
+    "status": "in_progress",
+    "text": "waits for youż",
+    "mark": "waiting",
+    "group": "waiting"
+  },
+  {
+    "name": "a longer word than that for the user",
+    "status": "in_progress",
+    "text": "waits for your neighbour's ladder",
+    "mark": "waiting",
+    "group": "work"
+  },
+  {
+    "name": "a longer word than that for the user, not started",
+    "status": "pending",
+    "text": "waits for you_all",
+    "mark": "waiting",
+    "group": "next"
+  },
+  {
+    "name": "the words for the user with the mark of work",
+    "status": "in_progress",
+    "text": "waits for you: Try The Doors",
+    "mark": "running",
+    "group": "work"
+  },
+  {
+    "name": "the words for the user with a warning, not started",
+    "status": "pending",
+    "text": "waits for you: Try The Doors",
+    "mark": "warn",
+    "group": "next"
+  },
+  {
+    "name": "the words for the user in capitals",
+    "status": "in_progress",
+    "text": "Waits for you: Try The Doors",
+    "mark": "waiting",
+    "group": "work"
+  },
+  {
+    "name": "the words for the user further on",
+    "status": "in_progress",
+    "text": "the gate waits for you",
+    "mark": "waiting",
+    "group": "work"
+  },
+  {
+    "name": "for the user, of a status unknown to the board",
+    "status": "on_hold",
+    "text": "waits for you: Try The Doors",
+    "mark": "waiting",
+    "group": "waiting"
+  },
+  {
+    "name": "in progress, its agents at work",
+    "status": "in_progress",
+    "text": "working: Paint The Fence · 6 min",
+    "mark": "running",
+    "group": "work"
+  },
+  {
+    "name": "in progress, not split",
+    "status": "in_progress",
+    "text": "in progress, not split into tasks yet",
+    "mark": "other",
+    "group": "work"
+  },
+  {
+    "name": "in progress too early",
+    "status": "in_progress",
+    "text": "in progress, but Phase 2 is not done",
+    "mark": "warn",
+    "group": "work"
+  },
+  {
+    "name": "in progress, nothing works on it",
+    "status": "in_progress",
+    "text": "nothing has worked on this since 05:09",
+    "mark": "warn",
+    "group": "work"
+  },
+  {
+    "name": "in progress, nothing heard",
+    "status": "in_progress",
+    "text": "nothing heard for 25 min · Paint The Fence",
+    "mark": "other",
+    "group": "work"
+  },
+  {
+    "name": "in progress, its session idle",
+    "status": "in_progress",
+    "text": "its session is idle · Paint The Fence",
+    "mark": "other",
+    "group": "work"
+  },
+  {
+    "name": "in progress, its next task known",
+    "status": "in_progress",
+    "text": "next: Task 4 Paint The Fence",
+    "mark": "open",
+    "group": "work"
+  },
+  {
+    "name": "in progress, its next step not planned",
+    "status": "in_progress",
+    "text": "next step not planned yet · no task is left",
+    "mark": "open",
+    "group": "work"
+  },
+  {
+    "name": "in progress, CI running",
+    "status": "in_progress",
+    "text": "waits for CI: running",
+    "mark": "waiting",
+    "group": "work"
+  },
+  {
+    "name": "in progress, a step not recorded",
+    "status": "in_progress",
+    "text": "you did Task 4, but the session has not recorded it",
+    "mark": "waiting",
+    "group": "work"
+  },
+  {
+    "name": "CI running, of a status unknown to the board",
+    "status": "on_hold",
+    "text": "waits for CI: running",
+    "mark": "waiting",
+    "group": "work"
+  },
+  {
+    "name": "CI named without what it does",
+    "status": "on_hold",
+    "text": "waits for CI",
+    "mark": "waiting",
+    "group": "next"
+  },
+  {
+    "name": "no checks, of a status unknown to the board",
+    "status": "on_hold",
+    "text": "no checks reported yet",
+    "mark": "waiting",
+    "group": "work"
+  },
+  {
+    "name": "a step done, of a status unknown to the board",
+    "status": "on_hold",
+    "text": "you did Task 4, but the session has not recorded it",
+    "mark": "waiting",
+    "group": "work"
+  },
+  {
+    "name": "a step answered, of a status unknown to the board",
+    "status": "on_hold",
+    "text": "you answered Task 4, but the session has not recorded it",
+    "mark": "warn",
+    "group": "work"
+  },
+  {
+    "name": "the mark of work, of a status unknown to the board",
+    "status": "on_hold",
+    "text": "on hold",
+    "mark": "running",
+    "group": "work"
+  },
+  {
+    "name": "waiting for other phases",
+    "status": "pending",
+    "text": "waiting for Phase 2 and 3 to be merged",
+    "mark": "waiting",
+    "group": "next"
+  },
+  {
+    "name": "not started",
+    "status": "pending",
+    "text": "not started",
+    "mark": "open",
+    "group": "next"
+  },
+  {
+    "name": "not started, being split",
+    "status": "pending",
+    "text": "not started, being split into tasks",
+    "mark": "open",
+    "group": "next"
+  },
+  {
+    "name": "marked not started wrongly",
+    "status": "pending",
+    "text": "marked not started, but Task 1 is done",
+    "mark": "warn",
+    "group": "next"
+  },
+  {
+    "name": "not started, its file unreadable",
+    "status": "pending",
+    "text": "TASKS.json is not valid JSON",
+    "mark": "warn",
+    "group": "next"
+  },
+  {
+    "name": "a status unknown to the board",
+    "status": "on_hold",
+    "text": "on hold",
+    "mark": "other",
+    "group": "next"
+  },
+  {
+    "name": "no status",
+    "status": null,
+    "text": "no status",
+    "mark": "other",
+    "group": "next"
+  }
+]

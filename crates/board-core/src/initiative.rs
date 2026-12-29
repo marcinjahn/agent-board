@@ -7,6 +7,7 @@
 //! anything a file holds.
 
 mod answers;
+mod groups;
 mod open;
 mod plan;
 mod sentences;

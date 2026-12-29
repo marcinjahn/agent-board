@@ -75,7 +75,7 @@ fn the_example_as_planned_is_read_whole_and_has_not_started() {
     let phase = &told["phases"][0];
     assert_eq!(
         phase["says"],
-        json!({"text": "not started", "mark": "open"})
+        json!({"text": "not started", "mark": "open", "short": "not started"})
     );
     let types: Vec<_> = phase["tasks"]
         .as_array()
@@ -103,14 +103,23 @@ fn the_closing_steps_of_the_example_say_whom_the_phase_waits_for() {
 
     assert_eq!(
         says_with(&pushed, [done, done, done, now, open, open]),
-        json!({"text": "waits for CI: state not known", "mark": "waiting"})
+        json!({
+            "text": "waits for CI: state not known", "mark": "waiting",
+            "short": "waits for CI: state not known",
+        })
     );
     assert_eq!(
         says_with(&pushed, [done, done, done, done, open, open]),
-        json!({"text": "waits for you: Install On The Host", "mark": "waiting"})
+        json!({
+            "text": "waits for you: Install On The Host", "mark": "waiting",
+            "short": "waits for you: Install On The Host",
+        })
     );
     assert_eq!(
         says_with(&pushed, [done, done, done, done, done, now]),
-        json!({"text": "its session has ended · Check The Host", "mark": "other"})
+        json!({
+            "text": "its session has ended · Check The Host", "mark": "other",
+            "short": "its session has ended",
+        })
     );
 }

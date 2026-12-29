@@ -68,6 +68,7 @@ export default {
           "id": "2",
           "says": {
             "mark": "running",
+            "short": "",
             "text": "working: Errors"
           },
           "split": true,
@@ -75,6 +76,12 @@ export default {
           "total": 6
         },
         "currentCount": 1,
+        "groups": {
+          "completed": 1,
+          "next": 4,
+          "waiting": 0,
+          "work": 2
+        },
         "problem": null,
         "slug": "sign-in",
         "stamp": "stamp-1",
@@ -457,6 +464,12 @@ export default {
         "counts": {},
         "current": null,
         "currentCount": 0,
+        "groups": {
+          "completed": 0,
+          "next": 0,
+          "waiting": 0,
+          "work": 0
+        },
         "problem": {
           "readAt": "2026-03-02T10:00:00.000Z",
           "reason": "PHASES.json is not valid JSON",

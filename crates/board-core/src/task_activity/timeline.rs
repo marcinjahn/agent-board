@@ -86,6 +86,8 @@ pub enum TimelineEvent {
     },
     HelperBegan {
         agent: String,
+        /// The helper that launched it, `None` when a task agent did or nothing is known of it.
+        launched_by: Option<String>,
         description: Option<Line>,
     },
     /// What an agent of the session did in a message could not be read. Which one is unknown.
@@ -129,19 +131,30 @@ impl TaskActivity {
         call.shown(agent.settled)
     }
 
-    /// What the call that launched each agent was for.
-    fn launch_descriptions(&self) -> HashMap<&str, &Line> {
-        self.entries
-            .values()
-            .filter_map(|entry| match entry {
-                Entry::Call(call) => Some((
-                    call.launched.as_ref()?.agent_id(),
-                    call.details.description.as_ref()?,
-                )),
-                _ => None,
-            })
-            .collect()
+    /// What is known of the call that launched each agent.
+    fn launches(&self) -> HashMap<&str, Launch<'_>> {
+        let mut launches: HashMap<&str, Launch<'_>> = HashMap::new();
+        for entry in self.entries.values() {
+            let Entry::Call(call) = entry else {
+                continue;
+            };
+            let Some(launched) = &call.launched else {
+                continue;
+            };
+            let launch = launches.entry(launched.agent_id()).or_default();
+            launch.by = call.agent.as_deref().or(launch.by);
+            launch.description = call.details.description.as_ref().or(launch.description);
+        }
+        launches
     }
+}
+
+#[derive(Clone, Copy, Default)]
+struct Launch<'a> {
+    /// The agent that made the call.
+    by: Option<&'a str>,
+    /// What the call was for.
+    description: Option<&'a Line>,
 }
 
 impl PlannedActivity<'_> {
@@ -206,7 +219,7 @@ impl PlannedActivity<'_> {
     }
 
     fn beginnings(&self, agents: &[&Agent]) -> Vec<FoldedLine> {
-        let descriptions = self.activity.launch_descriptions();
+        let launches = self.activity.launches();
         let is_task_agent =
             |agent: &Agent| matches!(self.tie(&agent.record.id), Some(Tie::Task(_)));
         let first_task_agent = agents
@@ -214,6 +227,10 @@ impl PlannedActivity<'_> {
             .filter(|agent| is_task_agent(agent))
             .min_by_key(|agent| (agent.since(), agent.record.n))
             .map(|agent| agent.record.n);
+        let is_helper = |id: &str| {
+            let mut helpers = agents.iter().filter(|agent| !is_task_agent(agent));
+            helpers.any(|agent| agent.record.id == id)
+        };
         let mut lines = Vec::new();
         for agent in agents {
             let id = agent.record.id.as_str();
@@ -222,11 +239,13 @@ impl PlannedActivity<'_> {
                 place: 0,
                 number: agent.record.n,
             };
-            let description = descriptions.get(id).map(|line| (*line).clone());
+            let launch = launches.get(id).copied().unwrap_or_default();
+            let description = launch.description.cloned();
             let agent_id = id.to_owned();
             let event = if !is_task_agent(agent) {
                 Some(TimelineEvent::HelperBegan {
                     agent: agent_id,
+                    launched_by: launch.by.filter(|by| is_helper(by)).map(str::to_owned),
                     description,
                 })
             } else if first_task_agent != Some(agent.record.n) {

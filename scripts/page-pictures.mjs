@@ -251,6 +251,61 @@ const PHASES = [
   { title: "Fax notices", status: "dropped" },
 ];
 
+/* A plan of whose phases the server says long sentences, the first of them also in the header. */
+const LONG_SENTENCE_PHASES = [
+  {
+    title: "Card index",
+    status: "in_progress",
+    startedAt: ago({ hours: 3 }),
+    now: {
+      text: "waits for the bookbinder: the cards of drawers 7 to 12 come back on Thursday",
+      since: ago({ hours: 1 }),
+    },
+    tasks: [
+      task(1, "Scan the first drawers", "completed", {
+        startedAt: ago({ hours: 3 }),
+        completedAt: ago({ hours: 1, minutes: 40 }),
+      }),
+      task(2, "Scan the last drawers", "pending"),
+      task(3, "Move the records", "pending"),
+      task(4, "List the unreadable cards", "pending"),
+      task(5, "Check the totals", "pending", { blockedBy: [2, 3, 4] }),
+    ],
+  },
+  {
+    title: "Shelf labels",
+    status: "in_progress",
+    blockedBy: [1, 4],
+    tasks: [task(1, "Print the labels", "pending")],
+  },
+  {
+    title: "Loan history",
+    status: "completed",
+    tasks: [
+      task(1, "Import", "completed"),
+      task(2, "Check the totals", "pending"),
+      task(3, "Remove the duplicates", "pending"),
+    ],
+  },
+  {
+    title: "Overdue report",
+    status: "in_progress",
+    tasks: [
+      task(1, "Write the report for the lending desk", "completed", {
+        startedAt: ago({ hours: 2 }),
+        completedAt: ago({ hours: 1, minutes: 5 }),
+      }),
+    ],
+  },
+  {
+    title: "Public search",
+    status: "pending",
+    blockedBy: [1, 2, 4],
+    upstreamGate: "merged",
+    splitStartedAt: ago({ days: 2 }),
+  },
+];
+
 /* ---------- the work done for a task and a phase, as answered ---------- */
 
 /* The plan of the session whose sheets are pictured. */
@@ -344,7 +399,7 @@ const TIMELINE_LONG = timeline({
   ),
 });
 
-/* The server names no parent of a helper, so helpers of helpers show as lines and in the count. */
+/* Helpers of helpers, which show as lines and in the count. */
 const TIMELINE_HELPERS = timeline({
   calls: { edits: 0, commands: 0, readsAndSearches: 6, others: 0 },
   launches: 3,
@@ -753,6 +808,20 @@ const BOARDS = {
       initiative: { name: "card-index", phases: WORK_PHASES },
     },
   },
+  sentences: {
+    catalogue: {
+      title: "Catalogue migration",
+      turn: {
+        state: "working",
+        minutes: 2,
+        description: "Reading the card index scans",
+      },
+      initiative: {
+        name: "catalogue-migration",
+        phases: LONG_SENTENCE_PHASES,
+      },
+    },
+  },
   none: {},
   over: {
     inventory: { title: "Yearly inventory", ended: true },
@@ -959,34 +1028,12 @@ const SHEET_SCENES = [
   ),
 ];
 
-/* Sentences as the server words them, too long for one line of a phone's rows, and a warning. */
+/* Sentences of the server that are too long for one line of a phone's rows, warnings among them. */
 const ROW_SENTENCES = {
   name: "rows-with-sentences",
-  board: "main",
+  board: "sentences",
   hash: "catalogue/initiative",
   ready: SESSION_SHOWN,
-  amended: {
-    "api/board": (board) => {
-      const session = board.sessions.find(({ id }) => id === "catalogue");
-      const current = session?.initiative?.current;
-      if (current)
-        current.says = {
-          text: "nothing has worked on this since 14:05, its next step is not planned · Card index",
-          mark: "running",
-        };
-    },
-    "api/sessions/catalogue/initiative": ({ phases }) => {
-      phases[2].says = {
-        text: "nothing has worked on this since 14:05 · Loan history",
-        mark: "running",
-      };
-      phases[3].tasks[0].says = {
-        text: "nothing heard for 25\u00a0min · Scan the old cards",
-        mark: "done",
-      };
-      phases[4].says.mark = "warn";
-    },
-  },
   steps: [{ unfold: true }],
 };
 

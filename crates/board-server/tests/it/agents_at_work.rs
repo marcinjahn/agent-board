@@ -130,6 +130,10 @@ fn says(text: &str, mark: &str) -> Value {
     json!({"text": text, "mark": mark})
 }
 
+fn phase_says(text: &str, mark: &str, short: &str) -> Value {
+    json!({"text": text, "mark": mark, "short": short})
+}
+
 fn timeline_route(phase: u32, task: u32) -> String {
     format!("/api/sessions/{SID}/initiative/phases/{phase}/tasks/{task}/timeline")
 }
@@ -243,9 +247,10 @@ async fn tasks_at_work_at_once_say_each_what_their_agent_does() {
     );
     assert_eq!(
         phases[0]["says"],
-        says(
+        phase_says(
             "working: Documents · Run the page's unit tests · 6\u{a0}min",
-            "running"
+            "running",
+            ""
         )
     );
     assert_eq!(
@@ -259,7 +264,10 @@ async fn tasks_at_work_at_once_say_each_what_their_agent_does() {
             "running"
         )
     );
-    assert_eq!(phases[1]["says"], says("working: 2 tasks", "running"));
+    assert_eq!(
+        phases[1]["says"],
+        phase_says("working: 2 tasks", "running", "")
+    );
     assert_ne!(plan["stamp"], before["stamp"]);
     let text = plan.to_string();
     for private in ["axolotl", "numbat", "lastEventAt", "atLeast"] {
@@ -270,7 +278,10 @@ async fn tasks_at_work_at_once_say_each_what_their_agent_does() {
     work.take(&[dialog]).await;
 
     let waiting = work.plan().await;
-    assert_eq!(waiting["phases"][1]["says"], says(PERMISSION, "waiting"));
+    assert_eq!(
+        waiting["phases"][1]["says"],
+        phase_says(PERMISSION, "waiting", "waits for you: a permission")
+    );
     assert_eq!(
         waiting["phases"][1]["tasks"][0]["says"],
         says(PERMISSION, "waiting")
@@ -345,7 +356,7 @@ async fn a_long_description_is_cut_on_the_rows_and_whole_in_the_timeline() {
     );
     assert_eq!(
         plan["phases"][0]["says"],
-        says(&format!("working: Documents · {shown}"), "running")
+        phase_says(&format!("working: Documents · {shown}"), "running", "")
     );
     assert_eq!(timeline["now"]["text"], shown.as_str());
     let last = timeline["lines"].as_array().expect("lines").last();
@@ -425,7 +436,8 @@ async fn a_restarted_server_tells_of_the_agents_and_not_that_an_open_call_runs()
 async fn a_phase_says_that_nothing_works_on_it_ten_minutes_after_its_session_stopped() {
     let work = Work::new().await;
     let turn = |kind: &str, seconds: i64| json!({"name": NAME, "event": kind, "at": ago(seconds)});
-    let idle = says("its session is idle · Documents", "other");
+    let short = "its session is idle";
+    let idle = phase_says("its session is idle · Documents", "other", short);
 
     work.take(&starts_in("a", "made-up-phase-1-task-1", 1530))
         .await;
@@ -441,13 +453,17 @@ async fn a_phase_says_that_nothing_works_on_it_ten_minutes_after_its_session_sto
     assert_eq!(sentence["mark"], "warn");
     assert_eq!(
         plan["phases"][1]["says"],
-        says("its session is idle · Search and 1 more", "other")
+        phase_says("its session is idle · Search and 1 more", "other", short)
     );
 
     work.take(&[turn("UserPromptSubmit", 600)]).await;
     assert_eq!(
         work.plan().await["phases"][0]["says"],
-        says("nothing heard for 25\u{a0}min · Documents", "other")
+        phase_says(
+            "nothing heard for 25\u{a0}min · Documents",
+            "other",
+            "nothing heard for 25\u{a0}min"
+        )
     );
 
     work.take(&[turn("Stop", 510)]).await;
@@ -465,7 +481,11 @@ async fn with_task_activity_off_no_phase_says_that_nothing_works_on_it() {
 
     assert_eq!(
         work.plan().await["phases"][0]["says"],
-        says("its session is idle · Documents", "other")
+        phase_says(
+            "its session is idle · Documents",
+            "other",
+            "its session is idle"
+        )
     );
 }
 
@@ -478,7 +498,7 @@ async fn a_session_that_reports_nothing_has_the_plain_sentences() {
 
     assert_eq!(
         plan["phases"][0]["says"],
-        says("working: Documents", "running")
+        phase_says("working: Documents", "running", "")
     );
     assert_eq!(timeline["reports"], false);
     assert_eq!(timeline["tied"], false);
@@ -505,7 +525,7 @@ async fn events_that_name_no_agent_tie_nothing() {
     );
     assert_eq!(
         plan["phases"][1]["says"],
-        says("working: Search and 1 more", "running")
+        phase_says("working: Search and 1 more", "running", "")
     );
     let timeline = work.get(&timeline_route(1, 1)).await;
     assert_eq!(timeline["reports"], true);

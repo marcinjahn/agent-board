@@ -723,6 +723,7 @@ export {
   isFinished,
   markKind,
   lineOf,
+  groupOf,
   groups,
   taskCountText,
   leftOutText,

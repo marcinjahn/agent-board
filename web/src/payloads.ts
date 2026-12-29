@@ -142,9 +142,18 @@ export type InitiativeSummary = {
   total: number;
   /** How many phases have a status, which is any text a plan holds. */
   counts: Record<string, number>;
+  groups?: PhaseGroups;
   current: CurrentPhase | null;
   currentCount: number;
   problem: PlanProblem | null;
+};
+
+/** How many phases are in each of the groups that the page shows; together all of them. */
+export type PhaseGroups = {
+  waiting: number;
+  work: number;
+  next: number;
+  completed: number;
 };
 
 export type CurrentPhase = {
@@ -154,7 +163,7 @@ export type CurrentPhase = {
   total: number;
   split: boolean;
   changed?: string;
-  says?: Says;
+  says?: PhaseSays;
 };
 
 export type PlanProblem = {
@@ -167,6 +176,12 @@ export type PlanProblem = {
 export type Says = {
   text: string;
   mark: "done" | "running" | "waiting" | "open" | "warn" | "other";
+};
+
+export type PhaseSays = Says & {
+  /** Only what the phase's status and tasks do not tell, with titles uncut. Empty when that is
+      nothing; an earlier server leaves it out. */
+  short?: string;
 };
 
 export type InitiativeDetail = {
@@ -205,7 +220,7 @@ export type Phase = {
   waitsFor?: string[];
   /** When its split into tasks started, only while it is being split. */
   splitStartedAt?: string;
-  says: Says;
+  says: PhaseSays;
 };
 
 export type PhaseTask = {
@@ -300,6 +315,9 @@ export type TimelineLine = {
   text: string;
   durationMs?: number;
   agent?: string;
+  /** On the line of a helper, the helper that launched it; missing when the task's own agent did,
+      or when that is not known. */
+  launchedBy?: string;
   /** How many calls in a row the line stands for; its marks are those of the last one. */
   count?: number;
   marks: OrNewer<

@@ -175,10 +175,13 @@ fn a_named_initiative_is_answered_with_its_summary_and_plan() {
             "stamp": plan["stamp"],
             "total": 52,
             "counts": {"completed": 40, "in_progress": 4, "pending": 8},
+            "groups": {"waiting": 0, "work": 4, "next": 8, "completed": 40},
             "current": {
                 "id": "41", "title": "Phase title 41", "done": 5, "total": 12, "split": true,
                 "changed": plan["phases"][SPLIT]["changed"],
-                "says": {"text": "next: Task 6 Task title 6", "mark": "open"},
+                "says": {
+                    "text": "next: Task 6 Task title 6", "mark": "open", "short": "next: Task 6",
+                },
             },
             "currentCount": 4,
             "problem": null,

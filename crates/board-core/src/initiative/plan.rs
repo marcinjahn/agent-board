@@ -11,7 +11,8 @@ use serde::Serialize;
 use serde_json::{Map, Value};
 use unicode_segmentation::UnicodeSegmentation;
 
-use super::sentences::Says;
+use super::groups::Groups;
+use super::sentences::PhaseSays;
 use super::{PlanningFile, Problem};
 use crate::commit_address::CommitAddress;
 use crate::json::to_compact_text;
@@ -203,6 +204,8 @@ pub struct Summary {
     stamp: String,
     total: usize,
     counts: BTreeMap<String, usize>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    groups: Option<Groups>,
     current: Option<CurrentPhase>,
     current_count: usize,
     problem: Option<ShownProblem>,
@@ -219,7 +222,7 @@ struct CurrentPhase {
     #[serde(skip_serializing_if = "Option::is_none")]
     changed: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    says: Option<Says>,
+    says: Option<PhaseSays>,
 }
 
 impl Plan {
@@ -303,6 +306,7 @@ impl Plan {
             stamp: self.stamp.clone(),
             total: self.phases.len(),
             counts,
+            groups: None,
             current: current.map(PlannedPhase::as_current),
             current_count: usize::from(current.is_some()) + in_progress.count(),
             problem: self.problem.clone(),
@@ -311,9 +315,16 @@ impl Plan {
 }
 
 impl Summary {
-    /// The summary with what its current phase says, under the stamp of the plan that says it.
-    pub(super) fn telling(mut self, stamp: String, says: Option<Says>) -> Self {
+    /// The summary with the groups of its phases and with what the current one says, under the
+    /// stamp of the plan that says it.
+    pub(super) fn telling(
+        mut self,
+        stamp: String,
+        groups: Groups,
+        says: Option<PhaseSays>,
+    ) -> Self {
         self.stamp = stamp;
+        self.groups = Some(groups);
         if let Some(current) = &mut self.current {
             current.says = says;
         }

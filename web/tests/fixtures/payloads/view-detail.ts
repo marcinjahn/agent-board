@@ -22,6 +22,7 @@ export default {
       "problem": null,
       "says": {
         "mark": "done",
+        "short": "done, state of the pull request not known",
         "text": "done, state of the pull request not known"
       },
       "startedAt": "2026-02-23T08:15:00Z",
@@ -50,6 +51,7 @@ export default {
       "readAt": "2026-03-02T10:00:00.000Z",
       "says": {
         "mark": "warn",
+        "short": "TASKS.json is not valid JSON",
         "text": "TASKS.json is not valid JSON"
       },
       "startedAt": "2026-03-02T08:00:00Z",
@@ -182,6 +184,7 @@ export default {
       "problem": null,
       "says": {
         "mark": "waiting",
+        "short": "after 2 · its split into tasks is not finished",
         "text": "waiting for Phase 2, its split into tasks is not finished"
       },
       "splitStartedAt": "2026-03-02T09:00:00Z",
@@ -206,6 +209,7 @@ export default {
       "problem": null,
       "says": {
         "mark": "open",
+        "short": "not started",
         "text": "not started, not split into tasks yet"
       },
       "startedAt": null,
@@ -229,6 +233,7 @@ export default {
       "problem": null,
       "says": {
         "mark": "warn",
+        "short": "marked done, but Task 1 is not",
         "text": "marked done, but Task 1 is not"
       },
       "startedAt": null,
@@ -267,6 +272,7 @@ export default {
       "problem": null,
       "says": {
         "mark": "other",
+        "short": "on hold",
         "text": "on hold"
       },
       "startedAt": null,
@@ -289,6 +295,7 @@ export default {
       "problemSince": "2026-03-02T10:00:00.000Z",
       "says": {
         "mark": "warn",
+        "short": "the phase does not name one directory in the initiative directory",
         "text": "the phase does not name one directory in the initiative directory"
       },
       "startedAt": null,

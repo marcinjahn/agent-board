@@ -143,7 +143,12 @@ fn assert_last(
 ) {
     let told = told(phases, session, github);
     let last = told["phases"].as_array().unwrap().last().unwrap();
-    assert_eq!(last["says"], says(text, mark), "{phases}");
+    assert_eq!(full(&last["says"]), says(text, mark), "{phases}");
+}
+
+/// What a phase says without its short form, which `mod short` asserts.
+fn full(says: &Value) -> Value {
+    json!({"text": says["text"], "mark": says["mark"]})
 }
 
 /// As [`assert_last`], for a working session and without an answer of GitHub.
@@ -183,6 +188,15 @@ fn task_sentences(phases: &Value, session: &SessionFacts, github: &GithubAnswers
 
 const NO_TASK_LEFT: &str = "next step not planned yet · no task is left";
 const DECISION: &str = "waits for you: the decision on the review";
+
+/// The short form of what the first of `phases` says.
+fn short(phases: &Value, session: &SessionFacts) -> String {
+    let told = told(phases, session, &nothing_known());
+    let short = told["phases"][0]["says"]["short"].as_str();
+    short.unwrap().to_owned()
+}
+
+mod short;
 
 mod any_phase {
     use super::*;
@@ -881,7 +895,7 @@ mod phase_in_progress {
                 ]));
                 let told = told(&phase, &working(), &nothing_known());
                 let phase = &told["phases"][0];
-                assert_eq!(phase["says"], says(&format!("{text}{shown}"), mark));
+                assert_eq!(full(&phase["says"]), says(&format!("{text}{shown}"), mark));
                 assert_eq!(phase["tasks"][0]["title"], title.as_str());
             }
         }
@@ -1664,7 +1678,7 @@ mod agents_at_work {
         let phases = documents();
         let told = told(&phases, &after(&phases, &events), &nothing_known());
         let phase = &told["phases"][0];
-        (phase["tasks"][0]["says"].clone(), phase["says"].clone())
+        (phase["tasks"][0]["says"].clone(), full(&phase["says"]))
     }
 
     #[track_caller]
@@ -1767,7 +1781,7 @@ mod agents_at_work {
         let phase = &one_silent["phases"][0];
         assert_eq!(phase["tasks"][0]["says"], says(silence, "other"));
         assert_eq!(phase["tasks"][1]["says"], says("in progress", "running"));
-        assert_eq!(phase["says"], says("working: 2 tasks", "running"));
+        assert_eq!(full(&phase["says"]), says("working: 2 tasks", "running"));
 
         events.extend(enters("b", 2, "11:43:00"));
         let all_silent = told(&phases, &after(&phases, &events), &nothing_known());
@@ -1776,7 +1790,7 @@ mod agents_at_work {
         assert_eq!(phase["tasks"][0]["says"], says(silence, "other"));
         assert_eq!(phase["tasks"][1]["says"], longer);
         assert_eq!(
-            phase["says"],
+            full(&phase["says"]),
             says(&format!("{silence} · 2 tasks"), "other")
         );
     }
@@ -1808,6 +1822,37 @@ mod agents_at_work {
             let (phases, session) = all_silent(&title, 3);
             assert_point_is_seen(&phases, &session, "nothing heard for 25\u{a0}min");
         }
+    }
+
+    #[test]
+    fn the_short_form_tells_of_silence_without_the_tasks() {
+        for count in [1, 3] {
+            let (phases, session) = all_silent("Documents", count);
+            assert_eq!(short(&phases, &session), "nothing heard for 25\u{a0}min");
+        }
+    }
+
+    #[test]
+    fn the_short_form_of_a_permission_does_not_say_where_it_is_asked_for() {
+        let phases = documents();
+        let mut events: Vec<Value> = enters("a", 1, "11:40:00").into();
+        events.push(event(
+            "PermissionRequest",
+            "a",
+            "11:41:00",
+            json!({"tool": "Bash"}),
+        ));
+        let session = after(&phases, &events);
+        assert_eq!(short(&phases, &session), "waits for you: a permission");
+    }
+
+    #[test]
+    fn the_short_form_leaves_out_what_the_agents_do() {
+        let phases = documents();
+        let mut events: Vec<Value> = enters("a", 1, "11:40:00").into();
+        events.push(begin("a", "11:54:00", "c", "Bash", Some("Build the index")));
+        let session = after(&phases, &events);
+        assert_eq!(short(&phases, &session), "");
     }
 
     /// As [`after`], once the server has started again since.
@@ -1853,7 +1898,7 @@ mod agents_at_work {
                 let told = told(&phases, &session, &nothing_known());
                 let phase = &told["phases"][0];
                 assert_eq!(phase["tasks"][0]["says"], says(&text, mark));
-                assert_eq!(phase["says"], says(&phase_text, mark));
+                assert_eq!(full(&phase["says"]), says(&phase_text, mark));
             }
         }
     }
@@ -1928,7 +1973,7 @@ mod agents_at_work {
             let told = told(&phases, &after(&phases, events), &nothing_known());
             let phase = told["phases"][0].clone();
             let tasks: Vec<_> = (0..3).map(|n| phase["tasks"][n]["says"].clone()).collect();
-            (phase["says"].clone(), tasks)
+            (full(&phase["says"]), tasks)
         };
 
         let (phase, tasks) = phase_and_tasks(&events);
@@ -2110,6 +2155,10 @@ mod agents_at_work {
                 assert_since("11:50:01", before, mark_before);
                 assert_since("11:50:00", &warns("13:50"), "warn");
                 assert_since("11:49:00", &warns("13:49"), "warn");
+                assert_eq!(
+                    short(&phases, &idle_since("11:50:00", session)),
+                    "nothing has worked on this since 13:50"
+                );
             }
         }
 
@@ -2411,7 +2460,7 @@ mod agents_at_work {
         fn is_told(events: &[Value]) -> bool {
             let phases = waiting();
             let told = told(&phases, &after(&phases, events), &nothing_known());
-            told["phases"][0]["says"] == says(WAITS, "waiting")
+            full(&told["phases"][0]["says"]) == says(WAITS, "waiting")
         }
 
         #[test]
@@ -2592,7 +2641,7 @@ mod being_split {
     #[track_caller]
     fn assert_split_told(phases: &Value, since: &str, text: &str, mark: &str) {
         let phase = last_told(phases);
-        assert_eq!(phase["says"], says(text, mark), "{phases}");
+        assert_eq!(full(&phase["says"]), says(text, mark), "{phases}");
         assert_eq!(phase["splitStartedAt"], since, "{phases}");
     }
 
@@ -2646,7 +2695,7 @@ mod being_split {
             let mut phases = split_since(JUST_STARTED, "pending", &json!([]), None);
             phases[1]["status"] = status;
             let phase = last_told(&phases);
-            assert_eq!(phase["says"], says(text, mark), "{phases}");
+            assert_eq!(full(&phase["says"]), says(text, mark), "{phases}");
             assert_eq!(phase.get("splitStartedAt"), None, "{phases}");
         }
     }
@@ -2662,7 +2711,7 @@ mod being_split {
             let mut phases = split_since(JUST_STARTED, status, &json!([]), None);
             phases[1]["tasks"] = json!([{"id": 1, "status": task}]);
             let phase = last_told(&phases);
-            assert_eq!(phase["says"], says(text, mark), "{phases}");
+            assert_eq!(full(&phase["says"]), says(text, mark), "{phases}");
             assert_eq!(phase.get("splitStartedAt"), None, "{phases}");
         }
     }
@@ -2703,7 +2752,8 @@ mod result {
         told["stamp"] = Value::Null;
         plain["stamp"] = Value::Null;
         plain["phases"][0]["waitsFor"] = json!([]);
-        plain["phases"][0]["says"] = says("working: Build it", "running");
+        plain["phases"][0]["says"] =
+            json!({"text": "working: Build it", "mark": "running", "short": ""});
         plain["phases"][0]["tasks"][0]["says"] = says("in progress", "running");
         assert_eq!(told, plain);
     }
@@ -2719,8 +2769,52 @@ mod result {
         let summary = summary(&phases, &working());
         assert_eq!(summary["stamp"], told["stamp"]);
         assert_eq!(summary["current"]["id"], "2");
-        assert_eq!(summary["current"]["says"], says("next: Task 1", "open"));
+        assert_eq!(
+            summary["current"]["says"],
+            json!({"text": "next: Task 1", "mark": "open", "short": "next: Task 1"})
+        );
         assert_eq!(summary["currentCount"], 2);
+    }
+
+    #[test]
+    fn the_summary_counts_every_phase_in_one_group() {
+        let phases = json!([
+            {"id": 1, "status": "completed"},
+            {"id": 2, "status": "completed", "tasks": [{"id": 1, "status": "pending"}]},
+            {"id": 3, "status": "in_progress", "tasks": [
+                {"id": 1, "status": "pending", "type": "user"},
+            ]},
+            {"id": 4, "status": "in_progress", "tasks": [{"id": 1, "status": "pending"}]},
+            {"id": 5, "status": "in_progress", "tasks": [{"id": 1, "status": "pending"}],
+                "now": {"text": "waits for you to paint", "since": "2026-03-02T11:30:00Z"}},
+            {"id": 6, "status": "pending", "blockedBy": [4]},
+            {"id": 7, "status": "pending"},
+            {"id": 8, "status": "on_hold"},
+            {"id": 9, "status": "dropped"},
+        ]);
+        let summary = summary(&phases, &working());
+        assert_eq!(
+            summary["groups"],
+            json!({"waiting": 2, "work": 2, "next": 3, "completed": 1})
+        );
+        assert_eq!(summary["total"], 8);
+    }
+
+    #[test]
+    fn the_short_form_enters_the_stamp() {
+        // Only the short form of Phase 2 tells of the other gate of Phase 3.
+        let stamp_beside = |other_gate: &str| {
+            let phases = json!([
+                {"id": 1, "status": "pending"},
+                {"id": 2, "status": "pending", "blockedBy": [1], "upstreamGate": "merged"},
+                {"id": 3, "status": "pending", "blockedBy": [1], "upstreamGate": other_gate},
+            ]);
+            let plan = plan_of(&phases);
+            let mut told = plan.told(&working(), &nothing_known(), now());
+            told.phases.truncate(2);
+            stamp("the same", &told.phases)
+        };
+        assert_ne!(stamp_beside("merged"), stamp_beside("deployed"));
     }
 
     #[test]

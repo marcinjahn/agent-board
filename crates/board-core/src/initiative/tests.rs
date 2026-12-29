@@ -851,7 +851,10 @@ mod now_line {
     #[test]
     fn it_is_told_in_the_sentence_of_its_phase_alone() {
         let phase = phase_with(&json!({"text": WAITS, "since": shown(-60)}));
-        assert_eq!(phase["says"], json!({"text": WAITS, "mark": "waiting"}));
+        assert_eq!(
+            phase["says"],
+            json!({"text": WAITS, "mark": "waiting", "short": WAITS})
+        );
         assert_eq!(phase["leftOut"], Value::Null);
         assert_eq!(phase.get("now"), None);
     }

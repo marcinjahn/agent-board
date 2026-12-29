@@ -155,7 +155,7 @@ async fn a_session_that_names_its_initiative_shows_its_summary_and_plan() {
         json!({
             "id": "2", "title": "Second", "done": 1, "total": 2, "split": true,
             "changed": plan["phases"][1]["changed"],
-            "says": {"text": "next: Task 2 Open", "mark": "open"},
+            "says": {"text": "next: Task 2 Open", "mark": "open", "short": "next: Task 2"},
         })
     );
     assert_eq!(plan["stamp"], summary["stamp"]);
@@ -396,24 +396,26 @@ async fn each_session_is_told_the_plan_by_its_own_state() {
     }
 
     let mut stamps = Vec::new();
-    for (sid, phase, task, mark) in [
+    for (sid, phase, short, task, mark) in [
         (
             "idle",
             "its session is idle · Build",
             "its session is idle",
+            "its session is idle",
             "other",
         ),
-        ("working", "working: Build", "in progress", "running"),
+        ("working", "working: Build", "", "in progress", "running"),
         (
             "ended",
             "its session has ended · Build",
+            "its session has ended",
             "its session has ended",
             "other",
         ),
     ] {
         desk.name(sid, &directory).await;
         let (summary, plan) = desk.told(sid).await;
-        let says = json!({"text": phase, "mark": mark});
+        let says = json!({"text": phase, "mark": mark, "short": short});
         assert_eq!(summary["current"]["says"], says);
         assert_eq!(plan["phases"][1]["says"], says);
         let row = json!({"text": task, "mark": mark});
@@ -436,7 +438,8 @@ async fn a_split_under_way_is_told_by_the_summary_and_the_plan() {
     let (summary, plan) = desk.told("s").await;
 
     let text = "in progress, its split into tasks is not finished";
-    let says = json!({"text": text, "mark": "other"});
+    let short = "its split into tasks is not finished · its session has ended";
+    let says = json!({"text": text, "mark": "other", "short": short});
     assert_eq!(summary["current"]["says"], says);
     assert_eq!(plan["phases"][1]["says"], says);
     assert_eq!(plan["phases"][1]["splitStartedAt"], "2026-03-02T09:00:00Z");
@@ -446,7 +449,7 @@ async fn a_split_under_way_is_told_by_the_summary_and_the_plan() {
 async fn an_open_item_that_names_the_phase_is_told_until_it_is_answered() {
     let desk = Desk::new(&["s"]);
     desk.name("s", &desk.initiative("walk")).await;
-    let next = json!({"text": "next: Task 2 Open", "mark": "open"});
+    let next = json!({"text": "next: Task 2 Open", "mark": "open", "short": "next: Task 2"});
     let (before, _) = desk.told("s").await;
     assert_eq!(before["current"]["says"], next);
 
@@ -454,9 +457,18 @@ async fn an_open_item_that_names_the_phase_is_told_until_it_is_answered() {
     let written = desk.board.patch("/api/sessions/s/items/pick", &item).await;
     assert_eq!(written.status, StatusCode::OK);
     let (waiting, plan) = desk.told("s").await;
-    let says = json!({"text": "waits for you: Pick a colour", "mark": "waiting"});
+    let asks = "waits for you: Pick a colour";
+    let says = json!({"text": asks, "mark": "waiting", "short": asks});
     assert_eq!(waiting["current"]["says"], says);
     assert_eq!(plan["phases"][1]["says"], says);
+    assert_eq!(
+        before["groups"],
+        json!({"waiting": 0, "work": 1, "next": 0, "completed": 1})
+    );
+    assert_eq!(
+        waiting["groups"],
+        json!({"waiting": 1, "work": 0, "next": 0, "completed": 1})
+    );
     assert_ne!(waiting["stamp"], before["stamp"]);
 
     let answered = desk
@@ -488,7 +500,8 @@ async fn a_step_the_user_did_is_told_until_the_session_records_it() {
     assert_eq!(written.status, StatusCode::OK);
 
     let (asked, plan) = desk.told("s").await;
-    let says = json!({"text": "waits for you: Press the button", "mark": "waiting"});
+    let asks = "waits for you: Press the button";
+    let says = json!({"text": asks, "mark": "waiting", "short": asks});
     assert_eq!(asked["current"]["says"], says);
     assert_eq!(plan["phases"][1]["says"], says);
     assert_eq!(
@@ -503,7 +516,8 @@ async fn a_step_the_user_did_is_told_until_the_session_records_it() {
     assert_eq!(ticked.status, StatusCode::OK);
     let (handed_back, plan) = desk.told("s").await;
     let phase_says = "you did Task 2, but the session has not recorded it";
-    let says = json!({"text": phase_says, "mark": "waiting"});
+    let short = "you did Task 2, not recorded yet";
+    let says = json!({"text": phase_says, "mark": "waiting", "short": short});
     assert_eq!(handed_back["current"]["says"], says);
     assert_eq!(plan["phases"][1]["says"], says);
     assert_eq!(
@@ -533,7 +547,6 @@ async fn a_step_the_user_did_is_told_until_the_session_records_it() {
         "working"
     );
     let (taken_up, plan) = desk.told("s").await;
-    let says = json!({"text": phase_says, "mark": "waiting"});
     assert_eq!(taken_up["current"]["says"], says);
     assert_eq!(plan["phases"][1]["says"], says);
     assert_eq!(
@@ -547,7 +560,7 @@ async fn a_step_the_user_did_is_told_until_the_session_records_it() {
     )
     .await;
     let (unrecorded, plan) = desk.told("s").await;
-    let says = json!({"text": phase_says, "mark": "warn"});
+    let says = json!({"text": phase_says, "mark": "warn", "short": short});
     assert_eq!(unrecorded["current"]["says"], says);
     assert_eq!(plan["phases"][1]["says"], says);
     assert_eq!(
@@ -645,7 +658,7 @@ async fn a_new_answer_of_github_alone_changes_the_stamp() {
     assert_eq!(failed["current"]["changed"], running["current"]["changed"]);
     assert_eq!(
         plan["phases"][0]["says"],
-        json!({"text": "CI failed", "mark": "warn"})
+        json!({"text": "CI failed", "mark": "warn", "short": "CI failed"})
     );
     refreshing.abort();
 }
@@ -678,7 +691,7 @@ async fn a_manifest_without_the_newer_fields_gives_what_it_gave_and_what_is_told
         })
     };
     let done = json!({"text": "done", "mark": "done"});
-    let next = json!({"text": "next: Task 2 Open", "mark": "open"});
+    let next = json!({"text": "next: Task 2 Open", "mark": "open", "short": "next: Task 2"});
     assert_eq!(
         plan,
         json!({
@@ -689,7 +702,8 @@ async fn a_manifest_without_the_newer_fields_gives_what_it_gave_and_what_is_told
                     "id": "1", "title": "First", "status": "completed", "blockedBy": [],
                     "upstreamGate": null, "branch": null, "prUrl": null, "commitUrl": null,
                     "startedAt": null, "completedAt": null, "description": null,
-                    "tasks": null, "leftOut": null, "problem": null, "says": done,
+                    "tasks": null, "leftOut": null, "problem": null,
+                    "says": {"text": "done", "mark": "done", "short": ""},
                 },
                 {
                     "id": "2", "title": "Second", "status": "in_progress", "blockedBy": [],
@@ -709,6 +723,7 @@ async fn a_manifest_without_the_newer_fields_gives_what_it_gave_and_what_is_told
         json!({
             "slug": "walk", "stamp": plan["stamp"], "total": 2,
             "counts": {"completed": 1, "in_progress": 1},
+            "groups": {"waiting": 0, "work": 1, "next": 0, "completed": 1},
             "current": {
                 "id": "2", "title": "Second", "done": 1, "total": 2, "split": true,
                 "changed": changed, "says": next,

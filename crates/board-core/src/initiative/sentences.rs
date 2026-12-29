@@ -14,6 +14,7 @@ use jiff::tz::TimeZone;
 use jiff::{SignedDuration, Timestamp};
 use serde::Serialize;
 
+use super::groups::{Group, Groups};
 use super::plan::{
     COMPLETED, IN_PROGRESS, LeftOut, NowLine, PhaseFields, Plan, PlannedPhase, ShownProblem,
     Summary, TEXT_CHARS, Task, TasksFile, cut,
@@ -222,14 +223,40 @@ pub struct GithubAddresses {
 
 /// What a phase or a task says of itself.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize)]
+#[cfg_attr(test, derive(serde::Deserialize))]
 pub(super) struct Says {
-    text: String,
-    mark: Mark,
+    pub text: String,
+    pub mark: Mark,
+}
+
+impl Says {
+    fn with_short(self, short: impl Into<String>) -> PhaseSays {
+        PhaseSays {
+            says: self,
+            short: short.into(),
+        }
+    }
+
+    fn short_as_text(self) -> PhaseSays {
+        let short = self.text.clone();
+        self.with_short(short)
+    }
+}
+
+/// What a phase says of itself, in full and in short.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize)]
+pub(super) struct PhaseSays {
+    #[serde(flatten)]
+    says: Says,
+    /// For a row that has its status and its tasks beside it: only what those do not tell, which
+    /// may be nothing. No title in it is cut.
+    short: String,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize)]
+#[cfg_attr(test, derive(serde::Deserialize))]
 #[serde(rename_all = "lowercase")]
-enum Mark {
+pub(super) enum Mark {
     Done,
     Running,
     Waiting,
@@ -496,7 +523,7 @@ struct ToldPhase<'a> {
     /// Since when the phase is being split into tasks, only while it is.
     #[serde(skip_serializing_if = "Option::is_none")]
     split_started_at: Option<String>,
-    says: Says,
+    says: PhaseSays,
 }
 
 #[derive(Debug, Serialize)]
@@ -517,26 +544,13 @@ impl Plan {
         github: &GithubAnswers,
         now: Timestamp,
     ) -> ToldPlan<'a> {
+        let blockers = Blockers::of(self, github);
         let facts = Facts {
             session,
             github,
             now,
-            phases: Standings::of(
-                self.phases
-                    .iter()
-                    .map(|phase| (phase.fields.id.as_str(), Standing::of(phase.status())))
-                    .chain(
-                        self.dropped
-                            .iter()
-                            .map(|id| (id.as_str(), Standing::Finished)),
-                    ),
-            ),
-            unmerged: self
-                .phases
-                .iter()
-                .filter(|phase| is_unmerged(phase, github))
-                .map(|phase| phase.fields.id.as_str())
-                .collect(),
+            gates_differ: blockers.gates_differ(&self.phases),
+            blockers,
         };
         let phases: Vec<_> = self.phases.iter().map(|phase| facts.told(phase)).collect();
         ToldPlan {
@@ -591,9 +605,15 @@ impl ToldPlan<'_> {
             .phases
             .iter()
             .find(|phase| phase.fields.status.as_deref() == Some(IN_PROGRESS));
-        self.plan
-            .summary()
-            .telling(self.stamp.clone(), current.map(|phase| phase.says.clone()))
+        let groups = Groups::count(self.phases.iter().map(|phase| {
+            let status = phase.fields.status.as_deref();
+            Group::of(status, &phase.says.says)
+        }));
+        self.plan.summary().telling(
+            self.stamp.clone(),
+            groups,
+            current.map(|phase| phase.says.clone()),
+        )
     }
 
     pub(super) fn activity(&self) -> &PlanSummary {
@@ -689,15 +709,86 @@ impl<'a> Standings<'a> {
     }
 }
 
+/// What the phases that a phase waits for have to be before it can start.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Gate {
+    Completed,
+    Merged,
+    Deployed,
+}
+
+impl Gate {
+    fn of(phase: &PhaseFields) -> Self {
+        match phase.upstream_gate.as_deref() {
+            Some(MERGED) => Self::Merged,
+            Some(DEPLOYED) => Self::Deployed,
+            _ => Self::Completed,
+        }
+    }
+}
+
+/// How the phases of a plan stand as blockers of others.
+struct Blockers<'a> {
+    phases: Standings<'a>,
+    /// The ids of the phases whose pull request GitHub says is not merged.
+    unmerged: HashSet<&'a str>,
+}
+
+impl<'a> Blockers<'a> {
+    fn of(plan: &'a Plan, github: &GithubAnswers) -> Self {
+        let phases = plan
+            .phases
+            .iter()
+            .map(|phase| (phase.fields.id.as_str(), Standing::of(phase.status())));
+        let dropped = plan
+            .dropped
+            .iter()
+            .map(|id| (id.as_str(), Standing::Finished));
+        Self {
+            phases: Standings::of(phases.chain(dropped)),
+            unmerged: plan
+                .phases
+                .iter()
+                .filter(|phase| is_unmerged(phase, github))
+                .map(|phase| phase.fields.id.as_str())
+                .collect(),
+        }
+    }
+
+    /// The blockers that keep `phase` from starting, by themselves or by its gate.
+    fn holding_back(&self, phase: &PhaseFields) -> Vec<String> {
+        let until_merged = Gate::of(phase) == Gate::Merged;
+        distinct(&phase.blocked_by)
+            .filter(|id| match self.phases.get(id) {
+                Standing::Finished => until_merged && self.unmerged.contains(id),
+                Standing::Unfinished => true,
+            })
+            .map(str::to_owned)
+            .collect()
+    }
+
+    /// Whether the pending ones of `phases` that wait for others do so with more than one gate.
+    fn gates_differ(&self, phases: &[PlannedPhase]) -> bool {
+        let mut gates = phases
+            .iter()
+            .filter(|phase| phase.status() == Some(PENDING))
+            .filter(|phase| !self.holding_back(&phase.fields).is_empty())
+            .map(|phase| Gate::of(&phase.fields));
+        gates
+            .next()
+            .is_some_and(|first| gates.any(|gate| gate != first))
+    }
+}
+
 /// What the rule knows beside the phase it is asked about.
 struct Facts<'a, 'f> {
     session: &'f SessionFacts,
     github: &'f GithubAnswers,
     /// The time the plan is told at.
     now: Timestamp,
-    phases: Standings<'a>,
-    /// The ids of the phases whose pull request GitHub says is not merged.
-    unmerged: HashSet<&'a str>,
+    blockers: Blockers<'a>,
+    /// A gate that all waiting phases share tells nothing of any one of them.
+    gates_differ: bool,
 }
 
 impl<'a> Facts<'a, '_> {
@@ -718,7 +809,7 @@ impl<'a> Facts<'a, '_> {
                             .map(|task| (task.id.as_str(), Standing::Finished)),
                     ),
             ),
-            waits_for: self.waits_for(&phase.fields),
+            waits_for: self.blockers.holding_back(&phase.fields),
         };
         let rows: Vec<_> = case.tasks.iter().map(|task| case.task_row(task)).collect();
         let says = case.phase_says(&rows);
@@ -742,17 +833,6 @@ impl<'a> Facts<'a, '_> {
         }
     }
 
-    /// The blockers that keep a phase from starting, by themselves or by its gate.
-    fn waits_for(&self, phase: &PhaseFields) -> Vec<String> {
-        let until_merged = phase.upstream_gate.as_deref() == Some(MERGED);
-        distinct(&phase.blocked_by)
-            .filter(|id| match self.phases.get(id) {
-                Standing::Finished => until_merged && self.unmerged.contains(id),
-                Standing::Unfinished => true,
-            })
-            .map(str::to_owned)
-            .collect()
-    }
 }
 
 /// A step of the user's that the user has done while its task is still unfinished in the plan.
@@ -775,15 +855,15 @@ struct Case<'a, 'f> {
 }
 
 impl Case<'_, '_> {
-    fn phase_says(&self, rows: &[Row]) -> Says {
+    fn phase_says(&self, rows: &[Row]) -> PhaseSays {
         if let Some(problem) = &self.phase.file.problem {
-            return Mark::Warn.says(problem);
+            return Mark::Warn.says(problem).short_as_text();
         }
         match self.phase.status() {
             Some(COMPLETED) => self
                 .done_with_tasks_left()
                 .or_else(|| self.done_with_pull_request())
-                .unwrap_or_else(|| Mark::Done.says("done")),
+                .unwrap_or_else(|| Mark::Done.says("done").with_short("")),
             Some(PENDING) => self
                 .started_all_the_same()
                 .or_else(|| self.waits_for_phases())
@@ -802,7 +882,7 @@ impl Case<'_, '_> {
                 .or_else(|| self.waits_for_item())
                 .or_else(|| self.next_task())
                 .unwrap_or_else(|| self.next_step_not_planned()),
-            status => as_written(status),
+            status => as_written(status).short_as_text(),
         }
     }
 
@@ -827,7 +907,7 @@ impl Case<'_, '_> {
             }
             Some(IN_PROGRESS) if is_of_type(task, DELIVERY) => self
                 .checks_not_green()
-                .unwrap_or_else(|| self.in_progress_or_stopped()),
+                .map_or_else(|| self.in_progress_or_stopped(), |checks| checks.says),
             Some(IN_PROGRESS) => {
                 if let Some(summary) = self.agents_at_work(task) {
                     return of_agents(summary, self.facts.now);
@@ -863,14 +943,18 @@ impl Case<'_, '_> {
             .filter(|summary| summary.agents.total() > 0)
     }
 
-    fn done_with_tasks_left(&self) -> Option<Says> {
+    fn done_with_tasks_left(&self) -> Option<PhaseSays> {
         let left: Vec<_> = self.tasks_left().map(|task| task.id.as_str()).collect();
-        (!left.is_empty())
-            .then(|| Mark::Warn.says(format!("marked done, but {}", are_not("Task", &left))))
+        (!left.is_empty()).then(|| {
+            let tasks = are_not("Task", &left);
+            Mark::Warn
+                .says(format!("marked done, but {tasks}"))
+                .short_as_text()
+        })
     }
 
     /// A pull request at an address that GitHub cannot be asked about is one of unknown state.
-    fn done_with_pull_request(&self) -> Option<Says> {
+    fn done_with_pull_request(&self) -> Option<PhaseSays> {
         let url = self.phase.fields.pr_url.as_deref()?;
         let answer = self.facts.github.pull_request_at(url);
         let text = match answer.map(|answer| answer.state) {
@@ -879,53 +963,78 @@ impl Case<'_, '_> {
             Some(PullRequestState::Closed) => "done, pull request closed",
             None => "done, state of the pull request not known",
         };
-        Some(Mark::Done.says(text))
+        Some(Mark::Done.says(text).short_as_text())
     }
 
-    fn started_all_the_same(&self) -> Option<Says> {
+    fn started_all_the_same(&self) -> Option<PhaseSays> {
         let first = |status| self.tasks.iter().find(|task| task.status() == Some(status));
         let (task, doing) = first(IN_PROGRESS)
             .map(|task| (task, "in progress"))
             .or_else(|| first(COMPLETED).map(|task| (task, "done")))?;
         let id = &task.id;
-        Some(Mark::Warn.says(format!("marked not started, but Task {id} is {doing}")))
+        Some(
+            Mark::Warn
+                .says(format!("marked not started, but Task {id} is {doing}"))
+                .short_as_text(),
+        )
     }
 
-    fn waits_for_phases(&self) -> Option<Says> {
-        if self.waits_for.is_empty() {
-            return None;
-        }
-        let gate = match self.phase.fields.upstream_gate.as_deref() {
-            Some(MERGED) => " to be merged",
-            Some(DEPLOYED) => " to be deployed",
-            _ => "",
+    fn waits_for_phases(&self) -> Option<PhaseSays> {
+        let are = match self.waits_for.as_slice() {
+            [] => return None,
+            [_] => "is",
+            _ => "are",
+        };
+        let (gate, short_gate) = match Gate::of(&self.phase.fields) {
+            Gate::Merged => (" to be merged", format!(" {are} merged")),
+            Gate::Deployed => (" to be deployed", format!(" {are} deployed")),
+            Gate::Completed => ("", String::new()),
+        };
+        let short_gate = if self.facts.gates_differ {
+            short_gate
+        } else {
+            String::new()
         };
         let blockers = listed(&self.waits_for);
-        let split = self.words_about_split();
-        Some(Mark::Waiting.says(format!("waiting for Phase {blockers}{gate}{split}")))
+        let short_blockers = joined(&self.waits_for, &format!(" and{NO_BREAK_SPACE}"));
+        let (split, short_split) = self.missing_split_endings();
+        Some(
+            Mark::Waiting
+                .says(format!("waiting for Phase {blockers}{gate}{split}"))
+                .with_short(format!("after {short_blockers}{short_gate}{short_split}")),
+        )
     }
 
-    fn not_started(&self) -> Says {
-        Mark::Open.says(format!("not started{}", self.words_about_split()))
+    fn not_started(&self) -> PhaseSays {
+        let (split, short_split) = self.missing_split_endings();
+        Mark::Open
+            .says(format!("not started{split}"))
+            .with_short(format!("not started{short_split}"))
     }
 
-    fn started_too_early(&self) -> Option<Says> {
-        let unfinished = self.facts.phases.unfinished(&self.phase.fields.blocked_by);
+    fn started_too_early(&self) -> Option<PhaseSays> {
+        let blocked_by = &self.phase.fields.blocked_by;
+        let unfinished = self.facts.blockers.phases.unfinished(blocked_by);
         (!unfinished.is_empty()).then(|| {
             let phases = are_not("Phase", &unfinished);
-            Mark::Warn.says(format!("in progress, but {phases} done"))
+            Mark::Warn
+                .says(format!("in progress, but {phases} done"))
+                .short_as_text()
         })
     }
 
-    fn not_split(&self) -> Option<Says> {
-        let mark = match self.facts.session.stop() {
-            Some(_) => Mark::Other,
-            None => Mark::Running,
-        };
-        (!self.is_split()).then(|| mark.says(format!("in progress{}", self.words_about_split())))
+    fn not_split(&self) -> Option<PhaseSays> {
+        let words = self.missing_split()?.words();
+        let text = format!("in progress, {words}");
+        Some(match self.facts.session.stop() {
+            Some(stop) => Mark::Other
+                .says(text)
+                .with_short(format!("{words} · {}", stop.words())),
+            None => Mark::Running.says(text).with_short(words),
+        })
     }
 
-    fn has_unrecorded_steps(&self) -> Option<Says> {
+    fn has_unrecorded_steps(&self) -> Option<PhaseSays> {
         let steps: Vec<_> = self
             .tasks
             .iter()
@@ -939,27 +1048,39 @@ impl Case<'_, '_> {
         };
         let id = &task.id;
         let more = and_more(others.len());
-        Some(mark.says(format!(
-            "you {verb} Task {id}{more}, but the session has not recorded it"
-        )))
+        let short = match (first.act, others.len()) {
+            (UserAct::Answered, 0) => "you answered, not recorded yet".to_owned(),
+            (_, 0) => format!("you {verb} Task {id}, not recorded yet"),
+            (_, others) => {
+                format!("you {verb} Task {id} and{NO_BREAK_SPACE}{others} more, not recorded yet")
+            }
+        };
+        Some(
+            mark.says(format!(
+                "you {verb} Task {id}{more}, but the session has not recorded it"
+            ))
+            .with_short(short),
+        )
     }
 
-    fn waits_for_decision(&self) -> Option<Says> {
+    fn waits_for_decision(&self) -> Option<PhaseSays> {
         self.tasks
             .iter()
             .any(awaits_decision)
-            .then(decision_awaited)
+            .then(|| decision_awaited().short_as_text())
     }
 
-    fn waits_for_user_task(&self) -> Option<Says> {
+    fn waits_for_user_task(&self) -> Option<PhaseSays> {
         let task = self
             .tasks
             .iter()
             .find(|task| self.is_ready_for_user(task))?;
-        Some(waits_for_you(&name_of(task)))
+        Some(
+            waits_for_you(&name_of(task)).with_short(waits_for_you_words(&whole_name_of(task))),
+        )
     }
 
-    fn waits_for_ci(&self) -> Option<Says> {
+    fn waits_for_ci(&self) -> Option<PhaseSays> {
         let delivers = self.in_progress().any(|task| is_of_type(task, DELIVERY));
         let delivered =
             self.phase.fields.commit_url.is_some() && self.tasks_left().next().is_none();
@@ -969,10 +1090,10 @@ impl Case<'_, '_> {
     }
 
     /// What the plan itself says the phase waits for, while that holds.
-    fn waits_as_written(&self) -> Option<Says> {
+    fn waits_as_written(&self) -> Option<PhaseSays> {
         let line = self.phase.now.as_ref()?;
         self.still_holds(line)
-            .then(|| Mark::Waiting.says(&line.text))
+            .then(|| Mark::Waiting.says(&line.text).short_as_text())
     }
 
     /// Whether nothing has happened in the tasks of the phase since the line was written. Its
@@ -1014,7 +1135,7 @@ impl Case<'_, '_> {
     }
 
     /// That nobody works on the phase, once that has lasted.
-    fn nothing_works(&self) -> Option<Says> {
+    fn nothing_works(&self) -> Option<PhaseSays> {
         let now = self.facts.now;
         let since = self.quiet_since()?;
         if now.duration_since(since) < NOTHING_WORKS_AFTER {
@@ -1027,7 +1148,12 @@ impl Case<'_, '_> {
             [task] => format!(" · {}", id_and_title(task)),
             tasks => format!(" · {} tasks in progress", tasks.len()),
         };
-        Some(Mark::Warn.says(format!("nothing has worked on this since {at}{left_alone}")))
+        let short = format!("nothing has worked on this since {at}");
+        Some(
+            Mark::Warn
+                .says(format!("{short}{left_alone}"))
+                .with_short(short),
+        )
     }
 
     /// Since when nobody works on the phase, `None` when somebody may or the board cannot know.
@@ -1057,7 +1183,7 @@ impl Case<'_, '_> {
         Some(self.recorded_times().fold(latest, Timestamp::max))
     }
 
-    fn works(&self, rows: &[Row]) -> Option<Says> {
+    fn works(&self, rows: &[Row]) -> Option<PhaseSays> {
         let in_progress: Vec<_> = self
             .tasks
             .iter()
@@ -1068,7 +1194,12 @@ impl Case<'_, '_> {
         let first = name_of(first);
         let more = and_more(others.len());
         if let Some(stop) = self.facts.session.stop() {
-            return Some(Mark::Other.says(format!("{} · {first}{more}", stop.words())));
+            let stopped = stop.words();
+            return Some(
+                Mark::Other
+                    .says(format!("{stopped} · {first}{more}"))
+                    .with_short(stopped),
+            );
         }
         let count = in_progress.len();
         // `None` as soon as one of them is not silent.
@@ -1083,23 +1214,31 @@ impl Case<'_, '_> {
                 format!("{count} tasks")
             };
             let silence = silence_words(latest, self.facts.now);
-            return Some(Mark::Other.says(format!("{silence} · {silent}")));
+            return Some(
+                Mark::Other
+                    .says(format!("{silence} · {silent}"))
+                    .with_short(silence),
+            );
         }
         let has_agents = self
             .in_progress()
             .any(|task| self.agents_at_work(task).is_some());
-        Some(Mark::Running.says(if !has_agents {
+        let text = if !has_agents {
             format!("working: {first}{more}")
         } else if others.is_empty() {
             format!("working: {first}{}", row.line())
         } else {
             format!("working: {count} tasks")
-        }))
+        };
+        // The mark alone says that somebody works.
+        Some(Mark::Running.says(text).with_short(""))
     }
 
-    fn waits_for_item(&self) -> Option<Says> {
-        self.open_item()
-            .map(|item| waits_for_you(&cut(&item.title, TEXT_CHARS)))
+    fn waits_for_item(&self) -> Option<PhaseSays> {
+        self.open_item().map(|item| {
+            waits_for_you(&cut(&item.title, TEXT_CHARS))
+                .with_short(waits_for_you_words(&item.title))
+        })
     }
 
     /// The first item that waits for the user and names the phase.
@@ -1108,17 +1247,21 @@ impl Case<'_, '_> {
         items.find(|item| item.phase == self.phase.fields.id)
     }
 
-    fn next_task(&self) -> Option<Says> {
+    fn next_task(&self) -> Option<PhaseSays> {
         let task = self
             .tasks_left()
             .find(|task| self.is_ready(task))
             .or_else(|| self.tasks_left().next())?;
-        Some(Mark::Open.says(format!("next: {}", id_and_title(task))))
+        Some(
+            Mark::Open
+                .says(format!("next: {}", id_and_title(task)))
+                .with_short(format!("next: Task {}", task.id)),
+        )
     }
 
     /// For a phase without a task left. Of the finished tasks it names the one that finished last,
     /// by the recorded times, or else by the order of the plan.
-    fn next_step_not_planned(&self) -> Says {
+    fn next_step_not_planned(&self) -> PhaseSays {
         let finished = || {
             self.tasks
                 .iter()
@@ -1135,7 +1278,10 @@ impl Case<'_, '_> {
         } else {
             "no task is left".to_owned()
         };
-        Mark::Open.says(format!("next step not planned yet · {last}"))
+        let short = "next step not planned yet";
+        Mark::Open
+            .says(format!("{short} · {last}"))
+            .with_short(short)
     }
 
     fn task_waits_or_not_started(&self, task: &Task) -> Says {
@@ -1148,7 +1294,7 @@ impl Case<'_, '_> {
 
     /// What the checks of the phase's commit say, without one those of its pull request. `None`
     /// when they are green or there is nothing to ask for.
-    fn checks_not_green(&self) -> Option<Says> {
+    fn checks_not_green(&self) -> Option<PhaseSays> {
         let github = self.facts.github;
         let fields = &self.phase.fields;
         let checks = match (&fields.commit_url, &fields.pr_url) {
@@ -1156,13 +1302,19 @@ impl Case<'_, '_> {
             (None, Some(url)) => github.pull_request_at(url).map(|answer| answer.checks),
             (None, None) => return None,
         };
-        match checks {
-            Some(Checks::Passing) => None,
-            Some(Checks::Running) => Some(Mark::Waiting.says("waits for CI: running")),
-            Some(Checks::Failing) => Some(Mark::Warn.says("CI failed")),
-            Some(Checks::NoneReported) => Some(Mark::Waiting.says("no checks reported yet")),
-            None => Some(Mark::Waiting.says("waits for CI: state not known")),
-        }
+        Some(match checks {
+            Some(Checks::Passing) => return None,
+            Some(Checks::Running) => Mark::Waiting
+                .says("waits for CI: running")
+                .with_short("waits for CI"),
+            Some(Checks::Failing) => Mark::Warn.says("CI failed").short_as_text(),
+            Some(Checks::NoneReported) => Mark::Waiting
+                .says("no checks reported yet")
+                .short_as_text(),
+            None => Mark::Waiting
+                .says("waits for CI: state not known")
+                .short_as_text(),
+        })
     }
 
     fn tasks_left(&self) -> impl Iterator<Item = &Task> {
@@ -1239,16 +1391,49 @@ impl Case<'_, '_> {
             .filter(|_| can_be_split && !self.is_split())
     }
 
-    fn words_about_split(&self) -> &'static str {
+    /// `None` for a phase that is split.
+    fn missing_split(&self) -> Option<MissingSplit> {
         if self.is_split() {
-            return "";
+            return None;
         }
-        match self.being_split_since() {
-            None => ", not split into tasks yet",
+        Some(match self.being_split_since() {
+            None => MissingSplit::NotBegun,
             Some(since) if self.facts.now.duration_since(since) > SPLIT_IS_LATE_AFTER => {
-                ", its split into tasks is not finished"
+                MissingSplit::Late
             }
-            Some(_) => ", being split into tasks",
+            Some(_) => MissingSplit::Underway,
+        })
+    }
+
+    /// What the sentence of a phase that is not started ends with, in its text and in its short
+    /// form. That it is merely not split is nothing the short form has to say.
+    fn missing_split_endings(&self) -> (String, String) {
+        let Some(split) = self.missing_split() else {
+            return Default::default();
+        };
+        let words = split.words();
+        let short = match split {
+            MissingSplit::NotBegun => String::new(),
+            MissingSplit::Underway | MissingSplit::Late => format!(" · {words}"),
+        };
+        (format!(", {words}"), short)
+    }
+}
+
+/// How it stands with the split of a phase that has no tasks yet.
+#[derive(Debug, Clone, Copy)]
+enum MissingSplit {
+    NotBegun,
+    Underway,
+    Late,
+}
+
+impl MissingSplit {
+    const fn words(self) -> &'static str {
+        match self {
+            Self::NotBegun => "not split into tasks yet",
+            Self::Underway => "being split into tasks",
+            Self::Late => "its split into tasks is not finished",
         }
     }
 }
@@ -1265,10 +1450,10 @@ fn awaits_decision(task: &Task) -> bool {
         && task.decision.as_deref().is_none_or(|it| it == "pending")
 }
 
-fn waits_for_permission(rows: &[Row]) -> Option<Says> {
+fn waits_for_permission(rows: &[Row]) -> Option<PhaseSays> {
     rows.iter()
         .any(Row::waits_for_permission)
-        .then(|| waits_for_you(PERMISSION_WORDS))
+        .then(|| waits_for_you(PERMISSION_WORDS).with_short(waits_for_you_words("a permission")))
 }
 
 fn decision_awaited() -> Says {
@@ -1276,7 +1461,11 @@ fn decision_awaited() -> Says {
 }
 
 fn waits_for_you(what: &str) -> Says {
-    Mark::Waiting.says(format!("waits for you: {what}"))
+    Mark::Waiting.says(waits_for_you_words(what))
+}
+
+fn waits_for_you_words(what: &str) -> String {
+    format!("waits for you: {what}")
 }
 
 fn as_written(status: Option<&str>) -> Says {
@@ -1284,17 +1473,25 @@ fn as_written(status: Option<&str>) -> Says {
     Mark::Other.says(text.map_or_else(|| "no status".to_owned(), |text| text.replace('_', " ")))
 }
 
-/// The task's title as the sentence of its phase has it.
-fn short_title(task: &Task) -> Option<String> {
+fn whole_title(task: &Task) -> Option<&str> {
     task.title
         .as_deref()
         .filter(|title| !title.trim().is_empty())
-        .map(|title| cut(title, TITLE_CHARS))
+}
+
+/// The task's title as the sentence of its phase has it.
+fn short_title(task: &Task) -> Option<String> {
+    whole_title(task).map(|title| cut(title, TITLE_CHARS))
 }
 
 /// The task's title, or its id for one without a title.
 fn name_of(task: &Task) -> String {
     short_title(task).unwrap_or_else(|| format!("Task {}", task.id))
+}
+
+/// As [`name_of`], with the title uncut.
+fn whole_name_of(task: &Task) -> String {
+    whole_title(task).map_or_else(|| format!("Task {}", task.id), str::to_owned)
 }
 
 /// "Task 17 Fix Pane Keys", or "Task 17" for one without a title.
@@ -1321,14 +1518,15 @@ fn are_not(noun: &str, ids: &[&str]) -> String {
 
 /// "4", "4 and 5", "4, 5 and 6".
 fn listed<T: AsRef<str>>(ids: &[T]) -> String {
+    joined(ids, " and ")
+}
+
+/// The ids with commas between them, and with `last` before the last one.
+fn joined<T: AsRef<str>>(ids: &[T], last: &str) -> String {
     let mut text = String::new();
     for (index, id) in ids.iter().enumerate() {
         if index > 0 {
-            text.push_str(if index + 1 == ids.len() {
-                " and "
-            } else {
-                ", "
-            });
+            text.push_str(if index + 1 == ids.len() { last } else { ", " });
         }
         text.push_str(id.as_ref());
     }

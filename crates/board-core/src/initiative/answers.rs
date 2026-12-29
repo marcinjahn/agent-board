@@ -82,6 +82,9 @@ struct Line {
     duration_ms: Option<u64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     agent: Option<String>,
+    /// The helper that launched the one that the line is of.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    launched_by: Option<String>,
     text: String,
     /// How many reads and searches, or edits of one file, the line stands for.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -149,6 +152,7 @@ fn line(TimelineLine { at, event }: TimelineLine) -> Line {
         at: format_seconds(at),
         duration_ms: None,
         agent: None,
+        launched_by: None,
         text: timeline_words(&event),
         count: None,
         marks: Vec::new(),
@@ -192,9 +196,12 @@ fn line(TimelineLine { at, event }: TimelineLine) -> Line {
             line.kind = "resumed";
             line.agent = Some(agent);
         }
-        TimelineEvent::HelperBegan { agent, .. } => {
+        TimelineEvent::HelperBegan {
+            agent, launched_by, ..
+        } => {
             line.kind = "helper";
             line.agent = Some(agent);
+            line.launched_by = launched_by;
         }
         TimelineEvent::BatchUnreadable => {}
     }

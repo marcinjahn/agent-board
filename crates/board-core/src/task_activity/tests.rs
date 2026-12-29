@@ -465,6 +465,7 @@ fn a_helper_takes_over_the_tie_of_its_launcher() {
     assert_eq!(planned.current_agent(&task("5")), Some("a"));
     assert!(timeline(&activity).contains(&TimelineEvent::HelperBegan {
         agent: "h".to_owned(),
+        launched_by: None,
         description: Line::new("Launch l1"),
     }));
 }
@@ -504,6 +505,22 @@ fn a_helper_of_a_helper_belongs_to_the_task() {
     assert_eq!(tie_of(&activity, "hh"), Some(Tie::TaskHelper(task("5"))));
     let agents = activity.with_plan(&plan()).task_agents(&task("5"));
     assert_eq!((agents.task_agents, agents.helpers), (1, 2));
+    let launchers: Vec<_> = timeline(&activity)
+        .into_iter()
+        .filter_map(|event| match event {
+            TimelineEvent::HelperBegan {
+                agent, launched_by, ..
+            } => Some((agent, launched_by)),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        launchers,
+        [
+            ("h".to_owned(), None),
+            ("hh".to_owned(), Some("h".to_owned())),
+        ]
+    );
 }
 
 #[test]

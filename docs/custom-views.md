@@ -482,7 +482,7 @@ runs `agent-board initiative <absolute directory>` once, and `--none` takes it b
 What a phase or a task is doing is decided in the server, by `Plan::told` in the `sentences` module
 of `board_core::initiative`, from the files, the answers of GitHub and the facts of the session. It
 is sent as `says`: `text`, the sentence, and `mark`, one of `done`, `running`, `waiting`, `open`,
-`warn` and `other`. [initiative-plan.md](initiative-plan.md) has the order of the sentences. The
+`warn` and `other`; that of a phase also has `short`, its short form. [initiative-plan.md](initiative-plan.md) has the order of the sentences. The
 page derives none of them.
 
 The summary:
@@ -493,6 +493,7 @@ The summary:
 | `stamp`        | changes with what is shown of the plan: the files and every sentence                             |
 | `total`        | the number of phases listed                                                                      |
 | `counts`       | the number of phases by status                                                                   |
+| `groups`       | the number of phases in each group: `waiting`, `work`, `next` and `completed`                    |
 | `current`      | the first phase in progress, or null: `id`, `title`, `done`, `total`, `split`, `changed`, `says` |
 | `currentCount` | the number of phases in progress                                                                 |
 | `problem`      | null, or `reason`, `since` and, when an earlier reading is shown, `readAt`                       |
