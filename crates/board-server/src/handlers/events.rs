@@ -46,8 +46,8 @@ pub(crate) async fn take(app: Arc<AppState>, sid: Id, body: &Fields) -> Result<V
 /// What came of an event.
 struct Applying {
     result: EventResult,
-    /// Whether the message of the session's pause is to be typed now. The end of a question lets
-    /// in one that it held.
+    /// Whether the message of the session's pause is to be typed now. The end of a dialog lets in
+    /// one that it held.
     lets_pause_message_in: bool,
 }
 

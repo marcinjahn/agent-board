@@ -396,7 +396,7 @@ async fn a_paused_session_is_told_once_to_carry_on_when_its_resumed_start_is_liv
 #[tokio::test]
 async fn a_resume_message_waits_for_a_permission_dialog_and_for_a_plan_of_a_resumed_start() {
     for (opened_by, closed_by, tool) in [
-        ("PermissionRequest", "PreToolUse", "Bash"),
+        ("PermissionRequest", "PostToolBatch", "Bash"),
         ("PreToolUse", "PostToolUse", "ExitPlanMode"),
     ] {
         let bench = Bench::sweeping(LONG);
@@ -423,8 +423,13 @@ async fn a_resume_message_waits_for_a_permission_dialog_and_for_a_plan_of_a_resu
         assert_eq!(pause["held"], true, "{pause}");
         assert_eq!(pause["heldBy"], "dialog", "{pause}");
 
+        let end = if closed_by == "PostToolBatch" {
+            json!({"batch": [call]})
+        } else {
+            call
+        };
         bench
-            .report(SID, name.as_str(), closed_by, after(2), call)
+            .report(SID, name.as_str(), closed_by, after(2), end)
             .await;
 
         host.mark_of_the_only_resume_message(tool).await;

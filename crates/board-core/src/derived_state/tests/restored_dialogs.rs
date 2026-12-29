@@ -3,17 +3,17 @@
 use super::*;
 use crate::dialog::{Question, QuestionOption};
 
-fn stored(activity: &SessionActivity) -> Value {
+pub(super) fn stored(activity: &SessionActivity) -> Value {
     serde_json::to_value(activity.stored_state()).expect("serialises")
 }
 
 /// The activity as a restarted server has it.
-fn restarted(activity: &SessionActivity) -> SessionActivity {
+pub(super) fn restarted(activity: &SessionActivity) -> SessionActivity {
     SessionActivity::from_stored(&stored(activity))
 }
 
 /// The dialogs of each kind, opened at 20 by the call `call-1`, with what is shown of them.
-fn openings() -> [(SessionEvent, &'static str); 3] {
+pub(super) fn openings() -> [(SessionEvent, &'static str); 3] {
     let opened = |event, name| by_call("call-1", tool(event, name, 20));
     [
         (opened("PreToolUse", QUESTION), "blocked/question"),
@@ -23,7 +23,7 @@ fn openings() -> [(SessionEvent, &'static str); 3] {
 }
 
 /// The event as one of `agent`, or of the main thread without one.
-fn of_thread(agent: Option<&str>, event: SessionEvent) -> SessionEvent {
+pub(super) fn of_thread(agent: Option<&str>, event: SessionEvent) -> SessionEvent {
     match agent {
         Some(agent) => of(agent, event),
         None => event,
@@ -34,7 +34,7 @@ fn restarted_after(opening: &SessionEvent) -> SessionActivity {
     restarted(&after([ev("UserPromptSubmit", 10), opening.clone()]))
 }
 
-fn stop(background_running: Option<bool>, ms: i64) -> SessionEvent {
+pub(super) fn stop(background_running: Option<bool>, ms: i64) -> SessionEvent {
     SessionEvent {
         background_running,
         ..ev("Stop", ms)

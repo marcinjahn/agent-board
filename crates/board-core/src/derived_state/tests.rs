@@ -6,6 +6,7 @@ use crate::session_event::BatchCall;
 mod excerpt;
 mod mirrored_items;
 mod restored_dialogs;
+mod standing_dialogs;
 
 const QUESTION: &str = "AskUserQuestion";
 const PLAN: &str = "ExitPlanMode";

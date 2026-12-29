@@ -326,11 +326,18 @@ impl Record {
     }
 
     /// Text typed at an open question becomes its answer, so no message is typed there. The resume
-    /// message waits for a plan and a permission too.
+    /// message waits for a plan and a permission too, and for each dialog until it is proven over,
+    /// also when the board no longer shows it.
     fn hold(&self, activity: &SessionActivity) -> Option<Hold> {
-        if activity.has_open_question() {
+        let is_resuming = self.state() == State::Resuming;
+        let is_question_open = if is_resuming {
+            activity.may_have_open_question()
+        } else {
+            activity.has_open_question()
+        };
+        if is_question_open {
             Some(Hold::Question)
-        } else if self.state() == State::Resuming && activity.has_open_dialog() {
+        } else if is_resuming && activity.has_open_dialog() {
             Some(Hold::OtherDialog)
         } else {
             None

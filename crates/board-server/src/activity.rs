@@ -1,7 +1,7 @@
 //! What each session's events say it is doing, by session id.
 //!
-//! The derived state is also in the board file, with every open dialog and whose it is, and a
-//! restarted server takes it up again from there. What the session is doing "now", its mirrored items and its excerpt are held in memory only,
+//! The derived state is also in the board file, with every dialog that is shown as open or not proven
+//! over and whose it is, and a restarted server takes it up again from there. What the session is doing "now", its mirrored items and its excerpt are held in memory only,
 //! so a restart forgets them.
 
 use std::collections::HashMap;
