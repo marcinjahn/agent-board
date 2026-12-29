@@ -69,11 +69,9 @@ function drawItem(of: ItemRef): void {
    has it is drawn, and is taken back when it is refused. The sheet of the item closes with the draw,
    save for sending again, which only shows there how the delivery is doing. */
 export function save(of: ItemRef, patch: Patch): void {
-  /* Where the row says why it was not: beside the button pressed, or at the answer field. */
-  const beside = "close" in patch || "sendAgain" in patch;
   const { item, missing } = placeOf(of);
   if (missing || !item) {
-    showGone(of, missing ?? "item", beside);
+    showGone(of, missing ?? "item");
     return;
   }
   const key = keyOf(of);
@@ -129,12 +127,11 @@ export function save(of: ItemRef, patch: Patch): void {
           { sid: of.sid, kind: "item", key },
           { by: "notice", focus, last: closed },
         );
-      if (gone) showGone(of, gone, beside);
+      if (gone) showGone(of, gone);
       else
         showUnsaved(
           of,
           (refusal?.status === 409 && refusal.sentence) || NOT_SAVED,
-          beside,
         );
     });
   }
@@ -176,7 +173,7 @@ export function leaveReply(of: ItemRef): void {
 
 /* `what` the board no longer has. The sheet of the item stays only for what is typed there, and that
    is lost once it is closed. */
-function showGone(of: ItemRef, what: string, beside: boolean): void {
+function showGone(of: ItemRef, what: string): void {
   if (openedOf(of) && !isTyped(of)) closeOpenedRow();
   const typing = isAnswering(of) && isTyped(of);
   const text =
@@ -184,7 +181,7 @@ function showGone(of: ItemRef, what: string, beside: boolean): void {
     what +
     " is no longer on the board." +
     (typing ? " Copy your text before you leave this field." : "");
-  showUnsaved(of, text, beside);
+  showUnsaved(of, text);
   if (typing) RowStore.copyAdvice.value = { of, text };
 }
 
@@ -229,13 +226,13 @@ export function dropCopyAdvice(): void {
 
 /* Says why a change was not saved, also in the row and the sheet of the item, since the note may be
    out of sight. A row that is not on screen says it once it is. */
-function showUnsaved(of: ItemRef, text: string, beside: boolean): void {
+function showUnsaved(of: ItemRef, text: string): void {
   const key = rowKeyOf(of);
   const mark = drawnMark(key) ?? openedOf(of)?.entry.mark ?? markOf(of);
   keepPlace(() =>
     drawTogether(() => {
       setNote(text);
-      if (mark !== null) put(RowStore.unsaved, key, { text, beside, mark });
+      if (mark !== null) put(RowStore.unsaved, key, { text, mark });
       drawRowValues();
     }),
   );

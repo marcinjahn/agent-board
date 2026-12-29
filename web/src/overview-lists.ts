@@ -622,8 +622,16 @@ function readPart(
   ];
 }
 
-function needsGroup(parts: ItemsPart[]): boolean {
-  return parts.some(({ key }) => key === "needs");
+/* Whether something in sight says that it needs the user: the group of such items, or a row of a
+   custom view. */
+function showsNeed(parts: ItemsPart[]): boolean {
+  return parts.some((part) => {
+    if (part.kind !== "view") return part.key === "needs";
+    const { head, rows } = part.view;
+    return (
+      head.open && rows.some(({ item }) => ItemRules.deploymentNeedsUser(item))
+    );
+  });
 }
 
 function emptySentence(
@@ -634,7 +642,7 @@ function emptySentence(
     return parts.some(({ kind }) => kind !== "notice")
       ? null
       : "No items match “" + SelectionStore.query.value.trim() + "”.";
-  if (needsGroup(parts)) return null;
+  if (showsNeed(parts)) return null;
   return reportsToRead(session).length
     ? "Nothing needs you, but there is something to read below."
     : "Nothing needs you right now.";
@@ -718,7 +726,7 @@ export function withItemAnew(
   return {
     ...lists,
     parts,
-    empty: needsGroup(parts) ? null : wanted.empty,
+    empty: showsNeed(parts) ? null : wanted.empty,
     opened: lists.opened?.key === key ? wanted.opened : lists.opened,
   };
 }

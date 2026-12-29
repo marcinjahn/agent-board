@@ -11,7 +11,7 @@ import {
   rowOf,
   scrollRowTo,
 } from "./overview";
-import { placesInLine, rectangleOf, scrollOf } from "./support/geometry";
+import { rectangleOf, scrollOf } from "./support/geometry";
 import { expect, test } from "./support/test";
 import { useWideFont } from "./support/wide-font";
 
@@ -437,7 +437,6 @@ test("the state and a count with reports to read among it are shown whole, in a 
   };
   const tab = tabOf(page, sid);
   const expectRowWhole = async () => {
-    /* What is cut of the row's words is whole in its tooltip and its accessible name. */
     await expect(tab).toHaveAttribute(
       "title",
       `${TITLE}\n1 needs you, 12 to read · 12 min ago`,
@@ -453,23 +452,17 @@ test("the state and a count with reports to read among it are shown whole, in a 
       ".grouped-line-next",
       ".count",
     ].map((part) => tab.locator(part));
-    /* The row's words are cut where they are too long; the number and the time never are. */
+    /* The words and the time wrap where the row has no room for them on one line. */
     const words = line.locator(".grouped-line-words");
     await expect(words).toHaveText("1 needs you, 12 to read");
     await expect(time).toHaveText("· 12 min ago");
     await expect(count).toHaveText("13");
     for (const part of [title, line, count]) await expectWithin(part, tab);
-    const [wordsPlace, timePlace] = await placesInLine(line, [words, time]);
-    expect(wordsPlace).toBe("on the line");
-    const said = await scrollOf(words);
-    /* The list at its narrowest has no room for the words alone. */
-    if (project.name !== "phone")
-      expect(said.width).toBeGreaterThan(said.visibleWidth);
-    if (said.width > said.visibleWidth) expect(timePlace).toBe("dropped");
+    for (const part of [words, time]) await expectWithin(part, line);
     expect((await rectangleOf(line)).top).toBeGreaterThanOrEqual(
       (await rectangleOf(title)).bottom - 1,
     );
-    for (const part of [time, count]) {
+    for (const part of [line, count]) {
       const { width, visibleWidth } = await scrollOf(part);
       expect(width).toBeLessThanOrEqual(visibleWidth);
     }

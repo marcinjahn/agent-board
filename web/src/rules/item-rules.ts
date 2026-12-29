@@ -435,6 +435,13 @@ function requestDelivery(item: unknown, session: unknown): Delivery | null {
   return deliveryOf(it, session);
 }
 
+/* Whether the item is a deployment whose state says that it needs the user. Such an item is not
+   among those of NotificationRules.needsYou(). */
+function deploymentNeedsUser(item: unknown): boolean {
+  var it: StoredItem = record(item);
+  return it.kind === "deploy" && it.deployState === "needs_you";
+}
+
 /* A closed item is given only with a typed state. */
 function deliveryOf(item: StoredItem, session: unknown): Delivery {
   var typed = typedState(item);
@@ -463,6 +470,7 @@ function offersClose(item: unknown, shown: Delivery | null): boolean {
 export {
   answerDelivery,
   requestDelivery,
+  deploymentNeedsUser,
   offersClose,
   reportVersion,
   commandBlocks,

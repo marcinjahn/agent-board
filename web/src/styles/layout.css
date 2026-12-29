@@ -690,12 +690,8 @@
     }
   }
 
-  .sheet-box > :is(.sheet-head, .pane-foot) {
+  .sheet-box > .pane-foot {
     flex: none;
-  }
-
-  .sheet-box > .pane-head:has(+ .sheet-head) {
-    justify-content: flex-end;
   }
 
   /* The start form scrolls with its pane, and its foot stays at the pane's lower edge, above the

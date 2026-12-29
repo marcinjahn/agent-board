@@ -11,7 +11,7 @@ type SheetProps = {
   /** The title, or only the accessible name where the sheet has a head of its own. */
   label: string;
   open: boolean;
-  /** Stands under "Close" in place of the title. */
+  /** Stands beside "Close" in place of the title, in one row at every width. */
   head?: ComponentChildren;
   /** Stays in sight below what scrolls. */
   foot?: ComponentChildren;
@@ -113,7 +113,11 @@ export function Sheet({
               {back}
             </button>
           )}
-          {!head && <h2 id={title}>{label}</h2>}
+          {head ? (
+            <div class="sheet-head">{head}</div>
+          ) : (
+            <h2 id={title}>{label}</h2>
+          )}
           <button
             type="button"
             class="btn quiet small sheet-close"
@@ -122,7 +126,6 @@ export function Sheet({
             Close
           </button>
         </div>
-        {head && <div class="sheet-head">{head}</div>}
         <div
           ref={bodyRef}
           class="pane-body"

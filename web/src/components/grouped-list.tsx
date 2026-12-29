@@ -38,10 +38,12 @@ export type Unfold = {
 };
 
 /* `id` is unique on the page, `number` stands beside the label and `end` at the end of its line.
-   `children` are rows; without any there is only the label. */
+   `children` are rows; without any there is only the label. A group that is all of a `FoldedEnd` has
+   the `id` of that one as `allOf`: its label names the rows, and no second one stands below it. */
 export function ListGroup({
   id,
   label,
+  allOf,
   number,
   end,
   fold,
@@ -49,18 +51,21 @@ export function ListGroup({
 }: {
   id: string;
   label: string;
+  allOf?: string;
   number?: number;
   end?: ComponentChildren;
   fold?: Fold;
   children?: ComponentChildren;
 }) {
-  const labelId = labelIdOf(id);
+  const labelId = labelIdOf(allOf ?? id);
   return (
     <div class="grouped" id={id}>
-      <div class="grouped-head">
-        <GroupLabel id={labelId} label={label} number={number} fold={fold} />
-        {end && <div class="grouped-head-end">{end}</div>}
-      </div>
+      {!allOf && (
+        <div class="grouped-head">
+          <GroupLabel id={labelId} label={label} number={number} fold={fold} />
+          {end && <div class="grouped-head-end">{end}</div>}
+        </div>
+      )}
       {toChildArray(children).length > 0 && (
         <ul class="grouped-rows" role="list" aria-labelledby={labelId}>
           {children}
@@ -70,8 +75,8 @@ export function ListGroup({
   );
 }
 
-/* The end of a list, folded under its label. `children` are `ListGroup`s with labels of their own,
-   there only while it is open. */
+/* The end of a list, folded under its label. `children` are `ListGroup`s, there only while it is
+   open. */
 export function FoldedEnd({
   id,
   label,
@@ -139,10 +144,11 @@ export function GroupLabel({
 /* A row that is one target, with a second one beside it only where there is an `unfold`. `box`
    stands in place of the `mark`, `number` quietly before the title. `line` is cut only where it
    alone does not fit; `lineNext` and `lineLast` follow it in this order, each whole or not at all,
-   the last going first; each brings its own separator. `lineMark` stands before them. `strong` is
-   for what waits for the user and `faint` for what is over. A `nested` row belongs to the one above
-   and begins where the text of that one does. `tip` is the tooltip and `rowRef` gets the button; the
-   other attributes are those of the button. */
+   the last going first; each brings its own separator. In the rows of the sessions all of them wrap
+   instead. `lineMark` stands before them. `strong` is for what waits for the user and `faint` for
+   what is over. A `nested` row belongs to the one above and begins where the text of that one does.
+   `tip` is the tooltip and `rowRef` gets the button; the other attributes are those of the
+   button. */
 export function ListRow({
   class: name,
   rowRef,
@@ -189,7 +195,7 @@ export function ListRow({
     <li
       class={
         "grouped-item" +
-        (box ? " after-square" : indentClass(mark)) +
+        (box ? " after-box" : indentClass(mark)) +
         (nested ? " nested" : "") +
         (unfold ? " with-unfold" : "")
       }

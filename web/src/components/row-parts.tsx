@@ -175,35 +175,21 @@ export function DeliveryHint({
   );
 }
 
-/* Where a row says why what was asked for was refused: beside its buttons, or at the answer. */
-export function RefusalLine({
-  text,
-  beside,
-}: {
-  text: string | null;
-  beside?: boolean;
-}) {
+/* Where a row says why what was asked for was refused, on a line of its own by the buttons. */
+export function RefusalLine({ text }: { text: string | null }) {
   return (
-    <span
-      class={beside ? "hint bad unsaved beside" : "hint bad unsaved"}
-      hidden={!text}
-    >
+    <span class="hint bad unsaved" hidden={!text}>
       {text}
     </span>
   );
 }
 
-/* Why the last change of the row was not saved; null for nothing. `atForm`: the row has an answer
-   field with a line of its own. */
+/* Why the last change of the row was not saved; null for nothing. */
 export function refusalOf(
   { mark }: { mark: string },
   { unsaved }: Pick<OwnValues, "unsaved">,
-  atForm = false,
-): { beside: string | null; form: string | null } {
-  if (!unsaved || unsaved.mark !== mark) return { beside: null, form: null };
-  return unsaved.beside || !atForm
-    ? { beside: unsaved.text, form: null }
-    : { beside: null, form: unsaved.text };
+): string | null {
+  return unsaved && unsaved.mark === mark ? unsaved.text : null;
 }
 
 /* ---------- copy controls ---------- */

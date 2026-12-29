@@ -82,6 +82,8 @@ const FINISHED: Record<FinishedKey, GroupLook> = {
   "finished-prs": { label: "Closed pull requests" },
 };
 
+const FINISHED_ID = "items-finished";
+
 type PartProps<Shown> = {
   sid: string;
   part: Shown;
@@ -111,7 +113,7 @@ export class FinishedItems extends DrawnOnChange<PartProps<FinishedPart>> {
     const { count, open, sections } = part;
     return (
       <FoldedEnd
-        id="items-finished"
+        id={FINISHED_ID}
         label="Finished"
         number={count}
         fold={{
@@ -121,7 +123,12 @@ export class FinishedItems extends DrawnOnChange<PartProps<FinishedPart>> {
         }}
       >
         {sections.map(({ key, rows, more }) => (
-          <ListGroup key={key} id={"items-" + key} label={FINISHED[key].label}>
+          <ListGroup
+            key={key}
+            id={"items-" + key}
+            label={FINISHED[key].label}
+            allOf={sections.length === 1 ? FINISHED_ID : undefined}
+          >
             {itemRows({ ...place, look: FINISHED[key], rows, faint: true })}
             {more > 0 && (
               <MoreRow
@@ -159,7 +166,7 @@ function itemRows({
       entry={entry}
       strong={look.strong}
       pointedAt={pointedAt === entry.key}
-      refusal={refusalOf(entry, { unsaved: unsaved[entry.key] }).beside}
+      refusal={refusalOf(entry, { unsaved: unsaved[entry.key] })}
       timeLabels={look.timed ? timeLabels : undefined}
     />
   ));

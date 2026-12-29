@@ -1,4 +1,4 @@
-import type { Page } from "@playwright/test";
+import type { Locator, Page } from "@playwright/test";
 
 import { BoardReplies, changeSession } from "./board-replies";
 import {
@@ -40,6 +40,32 @@ async function scriptDelivery(page: Page, item: string) {
   return (next: string) => (state = next);
 }
 
+/** Runs `check` in a window of a phone's size, then gives the window its own size back. */
+async function inPhoneWindow(page: Page, check: () => Promise<void>) {
+  const size = page.viewportSize();
+  await page.setViewportSize({ width: 375, height: 667 });
+  await check();
+  if (size) await page.setViewportSize(size);
+}
+
+/** Expects `line` whole in the window and the sheet, between what scrolls there and the buttons. */
+async function expectAboveButtons(sheet: Locator, line: Locator) {
+  await expect(line).toBeInViewport({ ratio: 1 });
+  const said = await rectangleOf(line);
+  const box = await rectangleOf(sheet);
+  expect(said.left).toBeGreaterThanOrEqual(box.left);
+  expect(said.right).toBeLessThanOrEqual(box.right);
+  expect(said.top).toBeGreaterThanOrEqual(box.top);
+  expect(said.bottom).toBeLessThanOrEqual(box.bottom);
+  expect(said.top, "below what scrolls").toBeGreaterThanOrEqual(
+    (await rectangleOf(sheet.locator(".pane-body"))).bottom,
+  );
+  expect(said.bottom, "above the first button").toBeLessThanOrEqual(
+    (await rectangleOf(sheet.locator(".pane-foot").getByRole("button").first()))
+      .top,
+  );
+}
+
 const groupedRow = (page: Page, group: string, item: string) =>
   page.locator(`#${group} [data-item="${item}"]`);
 
@@ -75,6 +101,12 @@ test(
     await expect(
       groupedRow(page, "items-finished-items", "loan-period"),
     ).toContainText("Decision · Sending.");
+    const finished = page.locator("#items-finished");
+    await expect(finished.getByText("Finished items")).toHaveCount(0);
+    await expect(
+      finished.getByRole("list"),
+      "the label of the fold names its only list",
+    ).toHaveAccessibleName("Finished");
     await letSave();
     const stored = await board.request(`api/sessions/${sid}`);
     expect(JSON.stringify(stored)).toContain('"answer":"Four weeks"');
@@ -200,8 +232,10 @@ test(
     await expect(sheet, "the refused answer comes back").toBeVisible();
     await expect(answer).toBeFocused();
     await expect(answer).toHaveValue("Five weeks, six in summer");
-    await expect(sheet.locator(".answer .unsaved")).toHaveText(sentence);
+    const refusal = sheet.locator(".pane-foot .unsaved");
+    await expect(refusal).toHaveText(sentence);
     await expect(row).toContainText(sentence);
+    await inPhoneWindow(page, () => expectAboveButtons(sheet, refusal));
 
     await page.unroute(/\/user$/);
     /* The page asks for the board once the answer is saved, and only then lets go of the draft. */
@@ -219,7 +253,7 @@ test(
     replies.change((reply) => changeSession(reply, sid, { items: [] }));
     await replies.read();
     await save.click();
-    const lost = sheet.locator(".answer .unsaved");
+    const lost = sheet.locator(".pane-foot .unsaved");
     await expect(lost).toContainText(
       "Copy your text before you leave this field.",
     );

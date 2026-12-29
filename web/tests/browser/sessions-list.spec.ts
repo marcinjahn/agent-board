@@ -1,8 +1,8 @@
-import type { Page } from "@playwright/test";
+import type { Locator, Page } from "@playwright/test";
 
 import { backToList } from "./navigation";
 import { poll } from "./overview";
-import { placesInLine, scrollOf } from "./support/geometry";
+import { placesInLine, rectangleOf } from "./support/geometry";
 import { expect, test } from "./support/test";
 
 const STARTING = "opening-hours-1";
@@ -142,6 +142,24 @@ test("each session stands in the group of its state, with its mark and its words
   ).toHaveText("Working, no word for 30 min");
 });
 
+/** Every word of `part` is in sight within `outer`; words that an element cuts count as they would
+ * stand without the cut. */
+async function expectWordsWithin(part: Locator, outer: Locator): Promise<void> {
+  const words = await part.evaluate((element) => {
+    const range = document.createRange();
+    range.selectNodeContents(element);
+    const { left, top, right, bottom, width } = range.getBoundingClientRect();
+    return { left, top, right, bottom, width };
+  });
+  const room = await rectangleOf(outer);
+  const message = `${await part.textContent()} at ${JSON.stringify(words)} in ${JSON.stringify(room)}`;
+  expect(words.width, message).toBeGreaterThan(0);
+  expect(words.left, message).toBeGreaterThanOrEqual(room.left - 1);
+  expect(words.top, message).toBeGreaterThanOrEqual(room.top - 1);
+  expect(words.right, message).toBeLessThanOrEqual(room.right + 1);
+  expect(words.bottom, message).toBeLessThanOrEqual(room.bottom + 1);
+}
+
 test("a row's second line is made of whole parts, and its tooltip has all of it", async ({
   page,
   board,
@@ -150,11 +168,22 @@ test("a row's second line is made of whole parts, and its tooltip has all of it"
 }) => {
   if (isMobile) await page.setViewportSize({ width: 375, height: 667 });
   const items = { "loan-period": question };
-  const [counted, failed, busy, countedBusy] = await sessions.addAll([
+  const [counted, failed, busy, countedBusy, toRead] = await sessions.addAll([
     { items, turn: stopped },
     { turn: working },
     { turn: working },
     { items, turn: working },
+    {
+      items: {
+        ...items,
+        "shelf-count": {
+          kind: "report",
+          title: "The shelves are counted",
+          body: "Nothing is missing.",
+        },
+      },
+      turn: stopped,
+    },
   ]);
   await board.request(`api/sessions/${failed.sid}/events`, {
     name: failed.sid,
@@ -172,11 +201,13 @@ test("a row's second line is made of whole parts, and its tooltip has all of it"
       said: "1 needs you",
       state: "Claude is working",
     },
+    { session: toRead, said: "1 needs you, 1 to read" },
   ];
   const partsOf = (sid: string) => {
     const row = rowOfSession(page, sid);
     return {
       row,
+      text: row.locator(".grouped-text"),
       line: row.locator(".grouped-line"),
       words: row.locator(".grouped-line-words"),
       time: row.locator(".grouped-line-next"),
@@ -184,23 +215,23 @@ test("a row's second line is made of whole parts, and its tooltip has all of it"
     };
   };
   for (const { session, said, state } of rows) {
-    const { row, line, words, time, after } = partsOf(session.sid);
+    const { row, text, line, words, time, after } = partsOf(session.sid);
 
     await expect(words).toHaveText(said);
-    const { width, visibleWidth } = await scrollOf(words);
-    expect(width, said).toBeLessThanOrEqual(visibleWidth);
-
     if (state) await expect(after).toHaveText(`· ${state}`);
     else await expect(after).toHaveCount(0);
     await expect(time).toHaveText(/^\s*· (just now|\d+ min ago)$/);
 
-    const [wordsPlace, timePlace, statePlace] = await placesInLine(
-      line,
-      state ? [words, time, after] : [words, time],
-    );
-    expect(wordsPlace, said).toBe("on the line");
-    if (isMobile) expect(timePlace, `the time of ${said}`).toBe("on the line");
-    if (state) expect(statePlace, "the state").toBe("dropped");
+    for (const part of state ? [words, time, after] : [words, time]) {
+      await expectWordsWithin(part, line);
+      await expectWordsWithin(part, text);
+    }
+    await expectWordsWithin(line, row);
+    if (isMobile)
+      expect(
+        await placesInLine(line, [words, time]),
+        `the words and the time of ${said}`,
+      ).toEqual(["on the line", "on the line"]);
 
     const age = await time.textContent();
     const stateEnd = state ? ` · ${state}` : "";
@@ -225,6 +256,16 @@ test("a row's second line is made of whole parts, and its tooltip has all of it"
       "on the line",
       "on the line",
     ]);
+
+    /* Here the list stands at the side, narrower than on a phone. */
+    await page.setViewportSize({ width: 1133, height: 744 });
+    await expect(page.locator("#session h1")).toBeVisible();
+    const narrow = partsOf(toRead.sid);
+    await expect(narrow.words).toHaveText("1 needs you, 1 to read");
+    for (const part of [narrow.words, narrow.time]) {
+      await expectWordsWithin(part, narrow.line);
+      await expectWordsWithin(part, narrow.text);
+    }
   }
 });
 

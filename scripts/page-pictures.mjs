@@ -631,7 +631,7 @@ const SCENES = [
       { click: "#it-loan-period" },
       { fill: "#ans-loan-period", text: "Five weeks, six in summer" },
       { click: "#sub-loan-period" },
-      { show: "#opened-row .answer .unsaved" },
+      { show: "#opened-row .pane-foot .unsaved" },
     ],
     window: true,
   },

@@ -230,10 +230,6 @@ function Answering(part: PartOf) {
         of={of}
         words={answerWords(item, options.length > 0)}
         draft={values.draft}
-        refusal={
-          refusalOf(entry, values, true).form ??
-          (gone ? "This item is no longer on the board." : null)
-        }
       />
     </>
   );
@@ -290,13 +286,11 @@ function AnswerForm({
   of,
   words,
   draft,
-  refusal,
 }: {
   of: ItemRef;
   /** `hint` stands in the empty field. */
   words: { hint: string; name: string };
   draft: string | undefined;
-  refusal: string | null;
 }) {
   function submit(event: TargetedEvent<HTMLFormElement>): void {
     event.preventDefault();
@@ -317,7 +311,6 @@ function AnswerForm({
           put(RowStore.drafts, keyOf(of), event.currentTarget.value)
         }
       />
-      <RefusalLine text={refusal} />
     </form>
   );
 }
@@ -435,7 +428,8 @@ function FetchedText({ of, held }: { of: ItemRef; held: ReadReport }) {
 
 /* ---------- its foot ---------- */
 
-/* Null where the item has no button. */
+/* Null where the item has no button and nothing went wrong. What did go wrong is said here and not
+   in the body, where the reader may have scrolled past it. */
 export function itemFoot({
   sid,
   opened,
@@ -445,17 +439,17 @@ export function itemFoot({
   if (!isStored(entry))
     return entry.openable ? controlButton(sid, entry) : null;
   const buttons = buttonsOf({ ...entry, gone });
-  if (!buttons.length) return null;
+  const trouble =
+    refusalOf(entry, values) ??
+    (gone ? "This item is no longer on the board." : null);
+  if (!buttons.length && !trouble) return null;
   const part = { of: { sid, id: entry.item.id }, entry, gone, values };
   return (
     <>
+      <RefusalLine text={trouble} />
       {buttons.map((button) => (
         <FootButton key={button} button={button} {...part} />
       ))}
-      <RefusalLine
-        beside
-        text={refusalOf(entry, values, hasAnswerField(entry)).beside}
-      />
     </>
   );
 }

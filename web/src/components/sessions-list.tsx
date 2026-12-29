@@ -226,7 +226,7 @@ function AgeAfter({ time }: { time: string }) {
   );
 }
 
-/* The whole second line of a row, which the row may have room for only in part. */
+/* The second line of a row in one piece, for its tooltip. */
 function secondLine({ words, stateAfter, time }: Tab): string {
   return [words, ago(time), stateAfter].filter(Boolean).join(SEPARATOR);
 }

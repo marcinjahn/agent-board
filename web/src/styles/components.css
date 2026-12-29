@@ -82,7 +82,7 @@
   }
 
   .grouped-item.nested {
-    --grouped-inset: calc(14px + var(--square) + var(--space-3));
+    --grouped-inset: calc(14px + var(--number-box) + var(--space-3));
   }
 
   .grouped-item.after-mark {
@@ -91,6 +91,10 @@
 
   .grouped-item.after-square {
     --grouped-start: calc(var(--grouped-inset) + var(--square) + var(--space-3));
+  }
+
+  .grouped-item.after-box {
+    --grouped-start: calc(var(--grouped-inset) + var(--number-box) + var(--space-3));
   }
 
   .grouped-item + .grouped-item::before {
@@ -276,7 +280,10 @@
     white-space: nowrap;
   }
 
+  /* As wide as three digits, so that every title begins at one place. */
   .grouped-title-number {
+    display: inline-block;
+    min-width: 2.1em;
     color: var(--ink-3);
     font-variant-numeric: tabular-nums;
   }
@@ -312,9 +319,9 @@
   .grouped-box {
     flex: none;
     box-sizing: border-box;
-    min-width: var(--square);
+    min-width: var(--number-box);
     height: 26px;
-    padding: 0 6px;
+    padding: 0 var(--space-1);
     border: 1px solid transparent;
     border-radius: var(--radius-round);
     font-size: var(--text-small);
@@ -411,12 +418,15 @@
     font-size: var(--text-micro);
   }
 
-  /* The line of a row that is not pressed is a remark, read whole. */
-  .grouped-row.plain .grouped-line {
+  /* The line of a row that is not pressed is a remark, and that of a session says all that waits
+     there: both are read whole, as running text. */
+  .grouped-row:is(.plain, .tab) .grouped-line {
+    display: block;
     height: auto;
+    overflow-wrap: anywhere;
   }
 
-  .grouped-row.plain .grouped-line-words {
+  .grouped-row:is(.plain, .tab) :is(.grouped-line-words, .grouped-line-next, .grouped-line-last) {
     white-space: normal;
   }
 
@@ -1224,10 +1234,10 @@
     margin: 0;
   }
 
-  .answer .unsaved,
   .pane-foot .unsaved,
   .row .unsaved {
     flex: 1 1 100%;
+    overflow-wrap: anywhere;
   }
 
   .answer .field {
@@ -2063,17 +2073,19 @@
     font-size: var(--text-row);
   }
 
-  /* What an opened row is and by which name it is known, in place of a title. */
+  /* What an opened row is and by which name it is known, in place of a title. It takes what room
+     "Close" leaves, and of the two only the name gives way. */
   .sheet-head {
+    flex: 1 1 0;
     display: flex;
     align-items: center;
     justify-content: space-between;
     gap: var(--space-3);
-    padding: 0 var(--space-4) var(--space-2);
-    background: var(--bg-head);
+    min-width: 0;
   }
 
   .sheet-kind {
+    flex: none;
     color: var(--ink-2);
     font-size: var(--text-micro);
     font-weight: 700;
@@ -2083,18 +2095,21 @@
     color: var(--needs-edge);
   }
 
-  /* What it says ends where the other lines of the sheet do. */
   .sheet-head > .idc {
-    margin-right: calc(-1 * var(--space-1));
     font-size: var(--text-small);
   }
 
+  /* It has no button that copies it, so it can be selected in the head too. */
   .sheet-id {
     min-width: 0;
+    overflow: hidden;
     color: var(--ink-3);
     font-family: var(--font-mono);
     font-size: var(--text-small);
-    overflow-wrap: anywhere;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    -webkit-user-select: text;
+    user-select: text;
   }
 
   .sheet-title {

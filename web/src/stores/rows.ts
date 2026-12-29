@@ -7,7 +7,7 @@ import type { ItemRef } from "../item-place.ts";
 import type { PendingChange } from "../rules/pending-change.ts";
 import type { ReadReport } from "../rules/read-reports.ts";
 
-export type Unsaved = { text: string; beside: boolean; mark: string };
+export type Unsaved = { text: string; mark: string };
 
 /* The changes of items that the board on the page does not have yet, see itemsShown(). */
 export const pending = signal<Record<string, PendingChange>>({});
@@ -25,8 +25,8 @@ export const copied = signal<{ row: string; key: string } | null>(null);
 /* The advice to copy an answer, see dropCopyAdvice(). */
 export const copyAdvice = signal<{ of: ItemRef; text: string } | null>(null);
 
-/* Why a change of an item was not saved. It stands in the row for as long as the row is drawn as it
-   was then, by its `mark`: `beside` the button pressed or, where there is one, at the answer field. */
+/* Why a change of an item was not saved. It is said for as long as the row is drawn as it was then,
+   by its `mark`. */
 export const unsaved = signal<Record<string, Unsaved>>({});
 
 /* The open items whose answer or tick the session has taken back, see noteAskedAgain(). */

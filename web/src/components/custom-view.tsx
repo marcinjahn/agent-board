@@ -316,7 +316,6 @@ function ViewItemRow({
 }): VNode {
   const of = { sid, id: item.id, shownIn: entry.key };
   const { delivery } = options;
-  const refusal = refusalOf(entry, values);
   return (
     <Row
       of={of}
@@ -333,7 +332,7 @@ function ViewItemRow({
             <div class="row">
               <DeliveryHint delivery={delivery} />
               {delivery.sendAgain && <SendAgainButton of={of} />}
-              <RefusalLine beside text={refusal.beside} />
+              <RefusalLine text={refusalOf(entry, values)} />
             </div>
           )}
           <IdButton of={of} item={item} copied={values.copied} />

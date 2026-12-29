@@ -73,6 +73,24 @@ async function expectNoSidewaysScrolling(page: Page): Promise<void> {
   }
 }
 
+/** The titles of the rows begin at one distance from the window's edge, whatever stands before them. */
+async function expectTitlesAligned(rows: Locator[]): Promise<void> {
+  const starts: number[] = [];
+  for (const row of rows)
+    starts.push(
+      await row.locator(".grouped-title").evaluate((element) => {
+        /* The number of a task stands in the same element, before the title's own text. */
+        const words = document.createRange();
+        words.selectNode(element.lastChild!);
+        return words.getBoundingClientRect().left;
+      }),
+    );
+  expect(
+    Math.max(...starts) - Math.min(...starts),
+    `the starts of the titles: ${starts.join(", ")}`,
+  ).toBeLessThanOrEqual(0.5);
+}
+
 /** The start and the end of the row's sentence stand whole; its middle is cut. */
 async function expectCutInTheMiddle(row: Locator): Promise<void> {
   const box = await rectangleOf(row);
@@ -172,11 +190,21 @@ test("the head and the groups say where the plan stands, and the sheet of a phas
       ),
     });
   });
-  /* A sentence longer than a row, which the plan's files do not give a phase with tasks. */
+  /* Numbers of a plan with more phases and tasks than this one has. */
+  const longerNumbers = ["45", "126"];
+  let withLongerNumbers = false;
   await page.route(PLAN_REQUEST, async (route) => {
     const response = await route.fetch();
     const sent = await response.json();
+    /* A sentence longer than a row, which the plan's files do not give a phase with tasks. */
     sent.phases[2].says = { text: LONG_SENTENCE, mark: "running" };
+    if (withLongerNumbers) {
+      const [, { tasks }, , waiting] = sent.phases;
+      for (const id of longerNumbers) {
+        tasks.push({ ...tasks[0], id });
+        sent.phases.push({ ...waiting, id });
+      }
+    }
     await route.fulfill({ response, json: sent });
   });
   await page.clock.install();
@@ -272,6 +300,13 @@ test("the head and the groups say where the plan stands, and the sheet of a phas
   }).toPass({ timeout: 15000 });
   await expect(stepRow(page, 5)).toHaveCount(0);
   await expect(stepRow(page, 4)).toBeFocused();
+
+  withLongerNumbers = true;
+  await page.reload();
+  await expect(stepRow(page, 126)).toBeVisible();
+  await expect(stepRow(page, 2, 126)).toBeVisible();
+  await expectTitlesAligned([4, 45, 126].map((phase) => stepRow(page, phase)));
+  await expectTitlesAligned([1, 45, 126].map((task) => stepRow(page, 2, task)));
 });
 
 test("the chevron's choice outlasts a reload, and the plan says that it loads, that it failed or that it is empty", async ({

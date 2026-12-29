@@ -4,7 +4,7 @@ import { beforeEach, test } from "vitest";
 import { outlineOf, readLists } from "../../src/overview-lists.ts";
 import type { ItemEntry, ListsSnapshot } from "../../src/overview-lists.ts";
 import { toReadWords } from "../../src/marks.ts";
-import type { Item } from "../../src/payloads.ts";
+import type { Item, ViewName } from "../../src/payloads.ts";
 import { answerDelivery, offersClose } from "../../src/rules/item-rules.ts";
 import { rowsOf } from "../../src/rules/list-outline.ts";
 import { answered, heldReport, turned } from "../../src/rules/read-reports.ts";
@@ -13,6 +13,10 @@ import type { ListedSession } from "../../src/sessions.ts";
 import * as BoardStore from "../../src/stores/board.ts";
 import * as RowStore from "../../src/stores/rows.ts";
 import * as SelectionStore from "../../src/stores/selection.ts";
+import { register } from "../../src/views.ts";
+import deploymentsView from "../../src/views/deployments.ts";
+
+register(deploymentsView);
 
 const SESSION = {
   id: "s",
@@ -35,13 +39,18 @@ function report(id: string, fields: Partial<Item> = {}): Item {
   };
 }
 
-function lists(items: Item[], query = ""): ListsSnapshot {
-  BoardStore.sessions.value = [SESSION];
+function lists(
+  items: Item[],
+  query = "",
+  views: ViewName[] = [],
+): ListsSnapshot {
+  const session = { ...SESSION, views };
+  BoardStore.sessions.value = [session];
   BoardStore.itemsBy.value = { s: items };
   SelectionStore.sid.value = "s";
   SelectionStore.items.value = items;
   SelectionStore.query.value = query;
-  return readLists(SESSION, null);
+  return readLists(session, null);
 }
 
 function idsOf(rows: ItemEntry[]): string[] {
@@ -109,6 +118,26 @@ test("with only unread reports nothing needs the user, and the page says what is
   assert.strictEqual(
     empty,
     "Nothing needs you, but there is something to read below.",
+  );
+});
+
+test("the page does not say that nothing needs the user beside a deployment that does", () => {
+  const deployment = (deployState: string): Item => ({
+    id: "deployment",
+    kind: "deploy",
+    status: "open",
+    title: "Harbour lights",
+    deployState,
+  });
+  const emptyWith = (items: Item[]) => lists(items, "", ["deployments"]).empty;
+  assert.strictEqual(emptyWith([deployment("needs_you")]), null);
+  assert.strictEqual(
+    emptyWith([deployment("needs_you"), report("open")]),
+    null,
+  );
+  assert.strictEqual(
+    emptyWith([deployment("queued")]),
+    "Nothing needs you right now.",
   );
 });
 
