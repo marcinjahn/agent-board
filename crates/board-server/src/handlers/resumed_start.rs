@@ -366,7 +366,7 @@ pub(super) fn watch_registered(app: &Arc<AppState>, start: RegisteredStart, link
                 .with_lock(move |locked| standing(locked, &looked_at, &expected))
                 .await
             {
-                Ok(Standing::Live) => return typed_delivery::start(&app, sid),
+                Ok(Standing::Live) => return typed_delivery::start(&app, &sid),
                 Ok(Standing::Left) => return,
                 Ok(Standing::Waiting) => {}
                 Err(error) => tracing::warn!(

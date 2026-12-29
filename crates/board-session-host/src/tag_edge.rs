@@ -83,7 +83,9 @@ enum State {
     /// Inside a control sequence too long to be held.
     LongCsi,
     /// Inside a string that is not held: APC, PM, SOS, DCS or an OSC that is too long.
-    String { ends_at_bell: bool },
+    String {
+        ends_at_bell: bool,
+    },
 }
 
 impl State {

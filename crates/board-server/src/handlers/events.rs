@@ -41,7 +41,7 @@ pub(crate) async fn take(app: Arc<AppState>, sid: Id, body: &Fields) -> Result<V
         .with_lock(move |locked| apply(locked, &of, &event))
         .await?;
     if lets_pause_message_in {
-        crate::typed_delivery::start(&app, sid);
+        crate::typed_delivery::start(&app, &sid);
     }
     Ok(serde_json::to_value(SessionEventReply {
         result,

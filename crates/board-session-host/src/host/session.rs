@@ -628,10 +628,7 @@ impl<'fd> Session<'fd> {
         }
         for &id in &desktop_viewers {
             if let Some(size) = self.viewers.counted_size(id) {
-                let change = self
-                    .viewers
-                    .owner()
-                    .resized(id, ViewerKind::Desktop, size);
+                let change = self.viewers.owner().resized(id, ViewerKind::Desktop, size);
                 self.apply(change)?;
             }
         }

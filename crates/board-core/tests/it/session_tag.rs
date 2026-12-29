@@ -11,8 +11,8 @@ use serde_json::{Value, json};
 
 #[test]
 fn the_words_of_a_session_tag_are_those_of_the_case_file() {
-    let file = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../web/tests/fixtures/session-tags.json");
+    let file =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../web/tests/fixtures/session-tags.json");
     let text = fs::read_to_string(file).expect("readable");
     let file: Value = serde_json::from_str(&text).expect("JSON");
     let session = |tag: &Value| Fields::from_iter([("tag".to_owned(), tag.clone())]);

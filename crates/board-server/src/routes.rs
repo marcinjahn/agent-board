@@ -441,7 +441,7 @@ impl Route {
                     .with_lock(move |locked| route.run(locked, &input))
                     .await?;
                 if let Some(sid) = handed_to {
-                    typed_delivery::start(&app, sid);
+                    typed_delivery::start(&app, &sid);
                 }
                 Ok(reply)
             }

@@ -120,9 +120,10 @@ async fn print_to_launching(stage: &mut Stage<'_>, output: &str) {
 fn fill_screen(stage: &mut Stage<'_>, letter: char) {
     let size = stage.session.size;
     let text = letter.to_string().repeat(usize::from(size.cols) - 3);
-    let rows: String = (1..=size.rows)
+    let rows = (1..=size.rows)
         .map(|row| format!("\x1b[{row};1H\x1b[3{}m{row:03}{text}", row % 8))
-        .collect();
+        .collect::<Vec<_>>()
+        .concat();
     print(stage, rows + "\x1b[5;6H");
 }
 
@@ -484,7 +485,10 @@ async fn a_viewer_that_lost_its_place_gets_the_line_back() {
     }
 
     let sent = viewer.sent().await;
-    assert!(sent.contains(&Message::Resync), "the queue never overflowed");
+    assert!(
+        sent.contains(&Message::Resync),
+        "the queue never overflowed"
+    );
     assert_line(viewer.terminal(SIZE).await.screen(), SessionTag::Lime);
     assert_as_if_just_joined(&mut stage, &mut viewer, SIZE).await;
 }
@@ -564,12 +568,11 @@ async fn an_attached_terminal_gets_its_held_row_back_before_it_is_let_go() {
                 fill_screen(&mut stage, 'i');
                 viewer.sent().await;
 
-                match &ending {
-                    Some(ending) => stage.session.shut_down(ending).await,
-                    None => {
-                        let id = stage.connect_as(Served::Detach).await;
-                        stage.request(Request::Detach { id }).await;
-                    }
+                if let Some(ending) = &ending {
+                    stage.session.shut_down(ending).await;
+                } else {
+                    let id = stage.connect_as(Served::Detach).await;
+                    stage.request(Request::Detach { id }).await;
                 }
 
                 let sent = viewer.sent().await;
@@ -631,7 +634,10 @@ async fn an_untagged_session_sends_every_viewer_the_bytes_it_always_did() {
         desktop.resize(&mut stage, LARGER).await;
 
         print(&mut stage, "one\x1b[2J\x1b[5;24r two\r\n\x1b[r\x1b[J\x1b[3");
-        print(&mut stage, "1m\x1b[?1049h\x1b[?6hthree\x1b[6n\x1b[24;1H\n\n");
+        print(
+            &mut stage,
+            "1m\x1b[?1049h\x1b[?6hthree\x1b[6n\x1b[24;1H\n\n",
+        );
         tag(&mut stage, None).await;
         let small = Size { cols: 60, rows: 20 };
         desktop.resize(&mut stage, small).await;
@@ -656,7 +662,10 @@ async fn an_untagged_session_sends_every_viewer_the_bytes_it_always_did() {
             Message::Snapshot(screen),
             Message::Detached { desktop_viewers: 2 },
         ];
-        assert_eq!(desktop.sent().await[1..], [&shown[..], &desktop_only].concat());
+        assert_eq!(
+            desktop.sent().await[1..],
+            [&shown[..], &desktop_only].concat()
+        );
         assert_eq!(
             browser.sent().await[1..],
             [&shown[..], &[output("four\x1bc")]].concat()

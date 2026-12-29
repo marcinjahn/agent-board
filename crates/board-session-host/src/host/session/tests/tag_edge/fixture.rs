@@ -16,10 +16,7 @@ const WRITE_COMMAND: &str = "WRITE_PAYLOAD_SAMPLES=1 cargo nextest run --locked 
      -E 'package(board-session-host) and test(tag_edge::fixture)'";
 
 /// Small enough for the page's terminal to show all of it, on a phone too.
-const DRAWN_FOR: Size = Size {
-    cols: 44,
-    rows: 14,
-};
+const DRAWN_FOR: Size = Size { cols: 44, rows: 14 };
 
 /// A few lines of a session, the last of which leaves the cursor inside its row.
 const LINES: &str = concat!(
@@ -49,12 +46,13 @@ fn full_screen(rows: u16) -> String {
         "Station Road         95          9",
     ];
     let width = inner - 2;
-    let sides: String = (2..rows)
+    let sides = (2..rows)
         .map(|row| {
             let text = listed.get(usize::from(row - 2)).copied().unwrap_or("");
             format!("\x1b[{row};1H\x1b[36m│\x1b[0m  {text:<width$}\x1b[36m│\x1b[0m")
         })
-        .collect();
+        .collect::<Vec<_>>()
+        .concat();
     format!(
         "\x1b[?1049h\x1b[H\x1b[36m┌{rule}┐\x1b[0m{sides}\
          \x1b[{rows};1H\x1b[36m└{rule}┘\x1b[0m\x1b[7;3H"

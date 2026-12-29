@@ -354,7 +354,11 @@ test("a phone's menu begins with the whole of a long title", async ({
 /** Brings a button of the menu into sight, where "Close" stays too. */
 async function reachInMenu(page: Page, id: string): Promise<Locator> {
   const button = sessionMenu(page).locator(id);
-  await button.scrollIntoViewIfNeeded();
+  /* To the middle: a scroll just as far as needed goes by whole pixels, and can leave a part of one
+     out of sight. */
+  await button.evaluate((element) =>
+    element.scrollIntoView({ block: "center" }),
+  );
   await expect(button).toBeInViewport({ ratio: 1 });
   await expect(sessionMenu(page).locator(".sheet-close")).toBeInViewport({
     ratio: 1,

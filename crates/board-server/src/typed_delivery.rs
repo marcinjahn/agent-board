@@ -56,7 +56,7 @@ impl Default for DeliveryTimings {
 
 /// Gives the session what is due to it by typed delivery, in the background. It may be called
 /// whenever something may have become due: a run that finds nothing just ends.
-pub(crate) fn start(app: &Arc<AppState>, sid: Id) {
+pub(crate) fn start(app: &Arc<AppState>, sid: &Id) {
     if app.shutdown.is_cancelled() {
         return;
     }
@@ -65,7 +65,7 @@ pub(crate) fn start(app: &Arc<AppState>, sid: Id) {
         sid: sid.clone(),
     };
     app.typed_deliveries
-        .start(&sid, |place| run.deliver_all(place));
+        .start(sid, |place| run.deliver_all(place));
 }
 
 /// Settles the pauses and starts what was due when the server started, without waiting for the
@@ -97,7 +97,7 @@ pub(crate) async fn sweep(app: Arc<AppState>, interval: Duration, shutdown: Canc
 async fn look_through(app: &Arc<AppState>) {
     match app.with_lock(settle_and_find_due).await {
         Ok(sessions) => {
-            for sid in sessions {
+            for sid in &sessions {
                 start(app, sid);
             }
         }

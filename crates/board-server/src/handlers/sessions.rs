@@ -167,9 +167,7 @@ fn asked_tag(body: &Fields) -> Result<Option<SessionTag>, Error> {
         _ => None,
     };
     asked.filter(|_| body.len() == 1).ok_or_else(|| {
-        Error::bad_request(
-            "the request must be {\"tag\": \"<a session tag>\"} or {\"tag\": null}",
-        )
+        Error::bad_request("the request must be {\"tag\": \"<a session tag>\"} or {\"tag\": null}")
     })
 }
 

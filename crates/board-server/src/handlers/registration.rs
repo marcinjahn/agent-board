@@ -302,7 +302,7 @@ pub(crate) async fn register(
         })
         .await?;
     if is_message_to_type {
-        typed_delivery::start(&app, sid);
+        typed_delivery::start(&app, &sid);
     }
     Ok(outcome.reply())
 }

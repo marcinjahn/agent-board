@@ -204,8 +204,12 @@ fn a_tag_set_on_the_board_brings_the_line_and_it_is_back_when_the_session_is_sta
     press(Some(SessionTag::Pink));
     wait_for_edge(&session.terminal, SIZE, SessionTag::Pink);
     session.quit();
-    let again =
-        HookedSession::launch_with(&world, "tagged", Location::Host, &["--resume", sid.as_str()]);
+    let again = HookedSession::launch_with(
+        &world,
+        "tagged",
+        Location::Host,
+        &["--resume", sid.as_str()],
+    );
     again.start();
 
     wait_for_edge(&again.terminal, SIZE, SessionTag::Pink);
@@ -284,7 +288,10 @@ fn an_attached_terminal_ended_by_a_signal_has_its_scroll_region_reset() {
             tag: Some(SessionTag::Purple),
         });
         wait_for_edge(&attached, LARGER, SessionTag::Purple);
-        assert!(!scrolls_whole(LARGER, &attached.output()), "the row is held");
+        assert!(
+            !scrolls_whole(LARGER, &attached.output()),
+            "the row is held"
+        );
 
         let shown = attached.output().len();
         attach.signal(Signal::TERM);

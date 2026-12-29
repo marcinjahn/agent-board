@@ -81,7 +81,7 @@ pub(crate) async fn request(app: Arc<AppState>, body: Fields) -> Result<Value, E
         .with_lock(move |locked| Ok(locked.deploys().request(body.get("url"), locked.at())?))
         .await?;
     if let Some(hub) = placed.session.as_deref().and_then(Id::parse) {
-        typed_delivery::start(&app, hub);
+        typed_delivery::start(&app, &hub);
     }
     Ok(serde_json::to_value(placed)?)
 }

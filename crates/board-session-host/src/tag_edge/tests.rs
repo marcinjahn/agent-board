@@ -229,7 +229,9 @@ fn a_region_is_set_and_reset() {
 
 #[test]
 fn every_form_of_a_region_that_reaches_the_held_row_ends_above_it() {
-    for region in ["r", "0;0r", ";r", "1;7r", "1;99r", "3;r", "3;70000r", "7;9r"] {
+    for region in [
+        "r", "0;0r", ";r", "1;7r", "1;99r", "3;r", "3;70000r", "7;9r",
+    ] {
         let stream = format!(
             "{}\x1b[2;4r\x1b[3;1H\x1b[{region}\x1b[6;1H{}",
             numbered_lines(1..=9),
@@ -285,12 +287,14 @@ fn a_move_far_beyond_the_last_row_ends_on_it() {
         let mut pair = Pair::new(SESSION);
         if place.contains('e') {
             // The grid does not know this move; the plain terminal gets the one it stands for.
-            pair.plain
-                .process(stream.replace("99e", "99B").as_bytes());
+            pair.plain.process(stream.replace("99e", "99B").as_bytes());
             let stepped = pair.edge.output(stream.as_bytes());
             assert!(!stepped.contains(&b'e') || !stepped.windows(4).any(|part| part == b"[99e"));
-            pair.stepped
-                .process(String::from_utf8_lossy(&stepped).replace("4e", "4B").as_bytes());
+            pair.stepped.process(
+                String::from_utf8_lossy(&stepped)
+                    .replace("4e", "4B")
+                    .as_bytes(),
+            );
             pair.assert_same(place);
         } else {
             assert_whole_above_the_held_row(place, stream.as_bytes());
@@ -300,7 +304,9 @@ fn a_move_far_beyond_the_last_row_ends_on_it() {
 
 #[test]
 fn nothing_goes_down_from_the_last_row_below_a_smaller_region() {
-    for down in ["\n", "\x0b", "\x0c", "\r\n", "\x1b[B", "\x1b[3B", "\x1b[E", "\x1b[9E"] {
+    for down in [
+        "\n", "\x0b", "\x0c", "\r\n", "\x1b[B", "\x1b[3B", "\x1b[E", "\x1b[9E",
+    ] {
         let stream = format!(
             "{}\x1b[1;3r\x1b[6;4H{down}alpha{down}{down}be\x1b[5;2H{down}{down}ga\x1b[2;2H{down}de",
             numbered_lines(1..=9)
@@ -701,9 +707,7 @@ fn a_soft_reset_while_the_cursor_waits_gets_the_region_at_once_and_the_line_late
     assert_sends(
         &mut edge,
         "\x1b[!p",
-        &format!(
-            "\x1b[!p\x1b[?2026h\x1b[0m{REGION}\x1b[1;4H\x1b[4md\x1b[0m\x1b[?2026l"
-        ),
+        &format!("\x1b[!p\x1b[?2026h\x1b[0m{REGION}\x1b[1;4H\x1b[4md\x1b[0m\x1b[?2026l"),
     );
     assert_sends(
         &mut edge,
@@ -729,9 +733,7 @@ fn a_hard_reset_the_alignment_pattern_and_the_column_mode_get_the_region_and_the
 fn the_other_screen_keeps_the_region_the_program_set_before() {
     for mode in [47, 1047, 1049] {
         let mut edge = settled(SMALL);
-        let again = |cursor| {
-            format!("\x1b[?2026h\x1b[0m\x1b[2;4r{DRAWN}\x1b[{cursor}H\x1b[?2026l")
-        };
+        let again = |cursor| format!("\x1b[?2026h\x1b[0m\x1b[2;4r{DRAWN}\x1b[{cursor}H\x1b[?2026l");
         assert_sends(
             &mut edge,
             &format!("\x1b[2;4r\x1b[3;2H\x1b[?{mode}h"),

@@ -78,7 +78,7 @@ impl Press {
     async fn answer(self, app: Arc<AppState>, sid: Id) -> Result<Value, Error> {
         match self.carry_out(&app, &sid).await {
             Ok(shown) => {
-                typed_delivery::start(&app, sid);
+                typed_delivery::start(&app, &sid);
                 Ok(json!({ "pause": shown }))
             }
             Err(refusal) => {
@@ -360,7 +360,7 @@ pub(crate) async fn pause_all(app: Arc<AppState>, body: &Fields) -> Result<Value
             Ok((paused.asked, reply))
         })
         .await?;
-    for sid in to_type {
+    for sid in &to_type {
         typed_delivery::start(&app, sid);
     }
     Ok(reply)
