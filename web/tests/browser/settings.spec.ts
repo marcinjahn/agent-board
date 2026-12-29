@@ -11,7 +11,7 @@ import {
 } from "./settings";
 import { rectangleOf, scrollOf } from "./support/geometry";
 import { standInPermission } from "./support/notification-permission";
-import { expect, test } from "./support/test";
+import { expect, test, testOnKeptSession } from "./support/test";
 import { useWideFont } from "./support/wide-font";
 
 /** Expects the head of the sessions column in one line, or with the heading and the button that
@@ -52,6 +52,7 @@ async function expectHeadTidy(
       expect(offCentre(heading, button), message).toBeLessThanOrEqual(1);
     return;
   }
+  expect(offCentre(start, settings), message).toBeLessThanOrEqual(1);
   const upper = Math.max(heading.bottom, close.bottom);
   const room = {
     above: Math.min(heading.top, close.top) - outer.top,
@@ -189,6 +190,56 @@ test("at the desk the settings open over the page, which takes no key meanwhile"
     await expect.poll(async () => (await rectangleOf(column)).width).toBe(264);
   }
 });
+
+for (const { input, hasTouch, buttonSize } of [
+  { input: "a mouse", hasTouch: false, buttonSize: 28 },
+  { input: "a finger", hasTouch: true, buttonSize: 44 },
+])
+  test.describe(`with ${input}`, () => {
+    test.skip(({ isMobile }) => isMobile, "a phone has no sessions column");
+    test.use({ viewport: { width: 1133, height: 744 }, hasTouch });
+
+    for (const { width, labelled } of [
+      { width: 184, labelled: false },
+      { width: 236, labelled: true },
+    ])
+      testOnKeptSession(
+        `in a list of ${width} px the start button stands beside the settings ${labelled ? "with its label" : "as its icon alone"}`,
+        async ({ page, keptSession: { sid } }) => {
+          /* With the terminal closed the list is never a rail, which has no head. */
+          await page.addInitScript((stored) => {
+            localStorage.setItem("agent-board.sessions", stored);
+            localStorage.setItem("agent-board.terminal", "closed");
+          }, String(width));
+          await page.goto(`/#${sid}`);
+          const start = page
+            .locator("#start-bar")
+            .getByRole("button", { name: "New session", exact: true });
+          await expect(start).toBeVisible();
+          await expect
+            .poll(
+              async () => (await rectangleOf(page.locator("#sessions"))).width,
+            )
+            .toBe(width);
+
+          for (const font of ["the page's own font", "a wide font"]) {
+            if (font === "a wide font") await useWideFont(page);
+            await test.step(`in ${font}`, async () => {
+              await expectHeadTidy(page, "wrapped");
+              const settings = await rectangleOf(settingsButton(page));
+              expect(settings.height, "the settings button").toBe(buttonSize);
+              await expect(start).toHaveAttribute("title", "New session");
+              await expect(start.getByText("New session")).toBeVisible({
+                visible: labelled,
+              });
+              const { width, height } = await rectangleOf(start);
+              if (labelled) expect(width).toBeGreaterThan(height);
+              else expect(width).toBe(height);
+            });
+          }
+        },
+      );
+  });
 
 test("on a phone the settings fill the screen, and one Escape closes one thing", async ({
   page,

@@ -5,8 +5,11 @@ import { Icon } from "./marks.tsx";
 
 const button = createRef<HTMLButtonElement>();
 
+const NAME = "New session";
+
 /* The button that opens and closes the start form. It stands in one place at a time, which the
-   parts around it choose. */
+   parts around it choose. The head of a narrow sessions list hides the label by its style, so the
+   name and the tooltip never depend on it. */
 export function StartButton({
   hidden = false,
   iconOnly = false,
@@ -14,7 +17,7 @@ export function StartButton({
   onPress,
 }: {
   hidden?: boolean;
-  /** The button has no room for its words, which stay its name. */
+  /** The button never has room for its label here. */
   iconOnly?: boolean;
   expanded: boolean;
   onPress: () => void;
@@ -26,14 +29,14 @@ export function StartButton({
       class={iconOnly ? "btn quiet icon-only" : "btn small"}
       id="start-open"
       hidden={hidden}
-      aria-label={iconOnly ? "New session" : undefined}
-      title={iconOnly ? "New session" : undefined}
+      aria-label={NAME}
+      title={NAME}
       aria-expanded={expanded ? "true" : "false"}
       aria-controls="start-panel"
       onClick={onPress}
     >
       <Icon name="plus" />
-      {!iconOnly && "New session"}
+      {!iconOnly && <span class="start-open-label">{NAME}</span>}
     </button>
   );
 }

@@ -205,6 +205,20 @@ else.
   steps nor its assertions need layout, size, touch or the state of the keyboard, and that the code
   it covers has no branch on them. `web/tests/browser/panes.spec.ts` holds the side-by-side panes,
   their rails and the on-screen keyboard in them.
+- `BROWSER_SUITE_FONT` runs browser files in a font of your choice, `DejaVu Sans` or `Noto Sans`,
+  which has to be installed. CI's results match DejaVu Sans, so a layout that fails only there is
+  tried with, in `web/`:
+
+  ```sh
+  BROWSER_SUITE_FONT="DejaVu Sans" npm run test:browser -- panes.spec.ts
+  ```
+
+  The browsers get a temporary fontconfig file (`support/suite-font.ts`), and the run ends before its
+  first test when the font is unknown or missing, or when the browser draws the page in another one.
+  Without the variable the page has the machine's own font. `useWideFont` (`support/wide-font.ts`) is
+  something else: single cases call it to enlarge a font until it is wider than any usual one, on
+  every machine and in CI.
+
 - `web/tests/browser/third-view.spec.ts` builds the page with one more, made-up view
   (`web/tests/fixtures/third-view/`, named by `BOARD_EXTRA_VIEWS`) and proves that a further view
   needs no layout code.

@@ -82,7 +82,8 @@
     position: relative;
   }
 
-  /* In a narrower window this inset would leave less than 180px for the title of a numbered row. */
+  /* In a narrower window this inset would leave less than 208px for the number and the title of a
+     row with a mark and an arrow. */
   @media (min-width: 368px) {
     .grouped-item.nested {
       --grouped-inset: calc(14px + var(--number-box) + var(--space-3));
@@ -750,6 +751,19 @@
   .start-bar-buttons > :is(#settings-open, #sessions-close) {
     width: var(--control-small);
     padding: 0;
+  }
+
+  /* With less room in the head, a wide font's label would push the settings button of a touch screen
+     to a line of its own. */
+  @container (width < 200px) {
+    .start-bar-buttons > #start-open {
+      width: var(--control-small);
+      padding: 0;
+    }
+
+    .start-bar-buttons .start-open-label {
+      display: none;
+    }
   }
 
   /* Every drawing is one of these; what holds it may size it. */

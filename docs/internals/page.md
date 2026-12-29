@@ -325,7 +325,9 @@
   under `agent-board.split`. The sessions pane has a handle of its own, with the same keys
   (`sessionsRoom()`, `sessionsWidth()`, `sessionsKey()`), in `desk` while it is no rail; it is
   236 px by default, 264 px from a window of 1300 px, and from 184 to 360 px, and its width is kept
-  in whole px under `agent-board.sessions`. `SESSIONS_HANDLE` and `DIVIDER` in `layout.ts` hold what
+  in whole px under `agent-board.sessions`. Below 224 px the start button in its head is its icon
+  alone, by a container rule, so that it shares a line with the settings button in any font.
+  `SESSIONS_HANDLE` and `DIVIDER` in `layout.ts` hold what
   differs between the two, and the pointer, key and adjustment code of `components/handle.tsx` serves
   both. Whether all three panes fit (`allPanesFit()`) goes by the default sessions width, so no
   drag closes a pane; the terminal frame's side margins (`--term-inset`) are part of what 80

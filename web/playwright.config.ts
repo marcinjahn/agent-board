@@ -1,7 +1,10 @@
 import { defineConfig } from "@playwright/test";
 
+import { suiteFont } from "./tests/browser/support/suite-font";
+
 export default defineConfig({
   testDir: "tests/browser",
+  globalSetup: suiteFont() && "./tests/browser/support/font-setup.ts",
   outputDir: "test-results",
   reporter: "list",
   workers: 4,

@@ -13,6 +13,7 @@ import {
 import { boardBinary } from "./board-binary";
 import { watchForFaults } from "./page-faults";
 import { ScriptedTerminal } from "./scripted-terminal";
+import { checkSuiteFont, suiteFont } from "./suite-font";
 
 export { expect };
 
@@ -121,6 +122,7 @@ type TestFixtures = {
 type WorkerFixtures = {
   board: Board;
   kept: KeptSession;
+  suiteFontChecked: void;
 };
 
 export const test = base.extend<TestFixtures, WorkerFixtures>({
@@ -141,6 +143,14 @@ export const test = base.extend<TestFixtures, WorkerFixtures>({
       await use(new KeptSession(board));
     },
     { scope: "worker" },
+  ],
+
+  suiteFontChecked: [
+    async ({ browser, board }, use) => {
+      await checkSuiteFont(browser, board.address);
+      await use();
+    },
+    { scope: "worker", auto: suiteFont() !== undefined },
   ],
 
   baseURL: async ({ board }, use) => {

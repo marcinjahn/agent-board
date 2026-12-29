@@ -778,11 +778,13 @@ test("what a task's call does takes two lines of its row at most, and how long i
   const phase = stepRow(page, 1);
   const [long, short] = [stepRow(page, 1, 1), stepRow(page, 1, 2)];
   await expect(long).toContainText(LONG_CALL);
-  /* `under` is the part of the phase's row below which its tasks begin. */
-  for (const { under, ...size } of [
-    { width: 320, height: 568, under: ".grouped-box" },
-    { width: 360, height: 640, under: ".grouped-box" },
-    { width: 375, height: 667, under: ".grouped-title" },
+  /* `under` is the part of the phase's row below which its tasks begin, and `room` what a task's
+     number and title have together: the number's column is measured in digits, so only the sum is
+     the same in every font. */
+  for (const { under, room, ...size } of [
+    { width: 320, height: 568, under: ".grouped-box", room: 212 },
+    { width: 360, height: 640, under: ".grouped-box", room: 252 },
+    { width: 375, height: 667, under: ".grouped-title", room: 215 },
   ])
     await test.step(`in a window of ${size.width} px`, async () => {
       await page.setViewportSize(size);
@@ -809,7 +811,11 @@ test("what a task's call does takes two lines of its row at most, and how long i
         await expectOnlyArrowAtEnd(row);
         const title = await rectangleOf(row.locator(".grouped-title"));
         const line = await rectangleOf(row.locator(".line-parts"));
-        expect.soft(title.width, "the title's width").toBeGreaterThan(180);
+        const number = await rectangleOf(row.locator(".grouped-row-number"));
+        expect
+          .soft(number.width + title.width, "the number's column and the title")
+          .toBeCloseTo(room, 1);
+        expect.soft(title.width, "the title's width").toBeGreaterThan(175);
         const mark = await rectangleOf(row.locator(".grouped-mark"));
         expect.soft(mark.left, "the row's start").toBeCloseTo(tasksStart, 0);
         expect

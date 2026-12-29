@@ -14,7 +14,10 @@ const SIZE_ADJUST = {
 /** What "Needs you" measures in bold DejaVu Sans, in whole CSS px. */
 const WIDE = 76;
 
-/** Sets the page's text in a wide font from now on. */
+/**
+ * Sets the page's text in a wide font from now on: an enlarged one, for the cases that ask for it,
+ * on any machine. To run whole files in a real font as it is, name it in BROWSER_SUITE_FONT.
+ */
 export async function useWideFont(page: Page): Promise<void> {
   const names = Object.keys(SIZE_ADJUST);
   const faces = Object.entries(SIZE_ADJUST).map(
@@ -27,7 +30,9 @@ export async function useWideFont(page: Page): Promise<void> {
   });
 
   const width = await page.evaluate(async () => {
-    const wide = [...document.fonts].filter(({ family }) => family.includes("Wide "));
+    const wide = [...document.fonts].filter(({ family }) =>
+      family.includes("Wide "),
+    );
     /* The face of a font that the machine does not have fails to load. */
     await Promise.allSettled(wide.map((face) => face.load()));
     const words = document.createElement("span");
