@@ -1,8 +1,10 @@
 //! Who the session serves: the launching terminal, and every connection that was let in, with the
 //! viewer each one became, and which of the viewers owns the session size.
 
+use std::borrow::Cow;
 use std::collections::BTreeMap;
 
+use board_core::session_tag::SessionTag;
 use tokio::task::JoinHandle;
 
 use super::queries::Filtered;
@@ -10,6 +12,7 @@ use super::sizing::{Handover, SizeOwner};
 use super::viewer_queue::{Pushed, ViewerQueue};
 use crate::Size;
 use crate::protocol::{MAX_PAYLOAD, Message, ViewerInfo, ViewerKind};
+use crate::tag_edge::{self, TagEdge};
 use crate::terminal::{OutputPermit, TerminalGone, TerminalLink};
 
 /// Identifies a connection, and the viewer it becomes, for the session's lifetime: ids are never
@@ -28,6 +31,8 @@ struct Launching {
     noticed: Option<Vec<u8>>,
     /// Bytes for the terminal that go before any later output, written as soon as it has room.
     waiting: Vec<u8>,
+    /// What draws the tag edge in the terminal, while it shows one.
+    edge: Option<TagEdge>,
 }
 
 /// A connection on the control socket that the session serves.
@@ -44,14 +49,22 @@ struct RemoteViewer {
     size: Option<Size>,
     /// Shown the notice instead of the program's output; only ever a desktop viewer.
     noticed: bool,
+    /// What draws the tag edge in the viewer's terminal; only ever a desktop viewer's.
+    edge: Option<TagEdge>,
 }
 
 impl Connection {
     /// Queues `message` after everything queued, or in place of it when the queue has no room for
-    /// it, accepts nothing more, and gives the writer that ends once it has written it all.
+    /// it, accepts nothing more, and gives the writer that ends once it has written it all. A
+    /// terminal that shows the tag edge is given the held row back first, in the same step.
     pub(super) fn close_after(self, message: Option<Message>) -> JoinHandle<()> {
-        if let Some(message) = message {
-            self.queue.push_replacing(vec![message]);
+        let leaving = self
+            .viewer
+            .and_then(|viewer| viewer.edge)
+            .map(|edge| Message::Output(edge.leave()));
+        let last: Vec<Message> = leaving.into_iter().chain(message).collect();
+        if !last.is_empty() {
+            self.queue.push_replacing(last);
         }
         self.queue.close();
         self.writer
@@ -73,6 +86,14 @@ pub(super) enum Screen<'a> {
     Snapshot(&'a [u8]),
     /// The notice that a desktop viewer too small for the session is shown instead.
     Notice(&'a [u8]),
+}
+
+impl<'a> Screen<'a> {
+    fn bytes(self) -> &'a [u8] {
+        match self {
+            Self::Snapshot(bytes) | Self::Notice(bytes) => bytes,
+        }
+    }
 }
 
 /// What became of a message pushed to a viewer.
@@ -98,6 +119,7 @@ pub(super) struct Viewers {
     owners_left: Vec<Handover>,
     /// The connections that were viewers and left, until the session takes them.
     left: Vec<ViewerId>,
+    tag: Option<SessionTag>,
 }
 
 impl Viewers {
@@ -108,6 +130,7 @@ impl Viewers {
                 size: Some(size),
                 noticed: None,
                 waiting: Vec::new(),
+                edge: None,
             }),
             owner: SizeOwner::launched(),
             ..Self::without_launching()
@@ -124,6 +147,7 @@ impl Viewers {
             owner: SizeOwner::unowned(),
             owners_left: Vec::new(),
             left: Vec::new(),
+            tag: None,
         }
     }
 
@@ -159,12 +183,17 @@ impl Viewers {
         self.launching.as_mut().map(|launching| &mut launching.link)
     }
 
-    /// Removes the launching terminal, and gives its link with the bytes still waiting for it.
+    /// Removes the launching terminal, and gives its link with the bytes still waiting for it, which
+    /// end with what gives the held row back where it shows the tag edge.
     pub(super) fn take_launching(&mut self) -> Option<(TerminalLink, Vec<u8>)> {
         let launching = self.launching.take()?;
         self.owners_left
             .extend(self.owner.left(LAUNCHING, ViewerKind::Desktop));
-        Some((launching.link, launching.waiting))
+        let mut waiting = launching.waiting;
+        if let Some(edge) = launching.edge {
+            waiting.extend(edge.leave());
+        }
+        Some((launching.link, waiting))
     }
 
     /// Makes the launching terminal let go: it stops being a viewer, but its link stays, for its
@@ -229,9 +258,10 @@ impl Viewers {
             .as_mut()
             .filter(|launching| launching.noticed.is_none())
         {
-            launching
-                .waiting
-                .extend_from_slice(share(output, responder));
+            launching.waiting.extend_from_slice(&output_through(
+                &mut launching.edge,
+                share(output, responder),
+            ));
         }
     }
 
@@ -241,7 +271,7 @@ impl Viewers {
             return;
         };
         let mut bytes = std::mem::take(&mut launching.waiting);
-        bytes.extend_from_slice(output);
+        bytes.extend_from_slice(&output_through(&mut launching.edge, output));
         if !bytes.is_empty() {
             room.write(bytes);
         }
@@ -278,6 +308,7 @@ impl Viewers {
                     kind,
                     size: None,
                     noticed: false,
+                    edge: None,
                 });
                 true
             }
@@ -330,11 +361,11 @@ impl Viewers {
     /// attached viewer gets it as output, and is to be resynchronised when that overflowed its
     /// queue.
     pub(super) fn show_notice(&mut self, id: ViewerId, notice: Vec<u8>) -> Delivery {
-        if id == LAUNCHING {
-            self.queue_for_launching(&notice);
-            return Delivery::Queued;
-        }
-        self.send(id, Message::Output(notice))
+        let notice = match self.edge_mut(id) {
+            Some(edge) => screen_through(edge, &notice).into_owned(),
+            None => notice,
+        };
+        self.write_to_desktop_viewer(id, notice)
     }
 
     /// Stops showing desktop viewer `id` the notice, and catches it up with `screen`: the launching
@@ -347,15 +378,144 @@ impl Viewers {
                 .as_mut()
                 .and_then(|launching| launching.noticed.take())
             {
-                self.queue_for_launching(&[reset.as_slice(), screen].concat());
+                self.queue_for_launching(&reset);
+                self.queue_screen_for_launching(screen);
             }
         } else if let Some(viewer) = self.remote_desktop_mut(id) {
             viewer.noticed = false;
+            let screen = screen_through(&mut viewer.edge, screen);
             let messages = [Message::Resync]
                 .into_iter()
-                .chain(snapshot_messages(screen))
+                .chain(snapshot_messages(&screen))
                 .collect();
             self.queue_replacing(id, messages);
+        }
+    }
+
+    /// Shows desktop viewer `id` `screen` from default modes on, whatever its terminal showed
+    /// before. `reset` returns a terminal from the modes the output set so far to default ones, as
+    /// for [`start_notice`](Self::start_notice). An attached viewer is caught up with the session
+    /// `size` as well.
+    pub(super) fn draw_anew(
+        &mut self,
+        id: ViewerId,
+        reset: Vec<u8>,
+        size: Size,
+        screen: Screen<'_>,
+    ) {
+        let notice = matches!(screen, Screen::Notice(_));
+        if id != LAUNCHING {
+            if let Some(viewer) = self.remote_desktop_mut(id) {
+                viewer.noticed = notice;
+                self.catch_up(id, true, size, screen);
+            }
+            return;
+        }
+        let Some(launching) = &mut self.launching else {
+            return;
+        };
+        let reset = launching.noticed.take().unwrap_or(reset);
+        launching.waiting.extend_from_slice(&reset);
+        launching.noticed = notice.then_some(reset);
+        self.queue_screen_for_launching(screen.bytes());
+    }
+
+    /// The tag of the session.
+    pub(super) fn tag(&self) -> Option<SessionTag> {
+        self.tag
+    }
+
+    /// Gives the session another tag or none. The viewers' tag edges follow with
+    /// [`fit_tag_edge`](Self::fit_tag_edge).
+    pub(super) fn set_tag(&mut self, tag: Option<SessionTag>) {
+        self.tag = tag;
+    }
+
+    /// The size viewer `id` counts with towards the session's: the one it reported, without the
+    /// held row where it shows the tag edge.
+    pub(super) fn counted_size(&self, id: ViewerId) -> Option<Size> {
+        let size = self.size(id)?;
+        Some(match self.edge_for(id) {
+            Some(_) => Size {
+                rows: size.rows - 1,
+                ..size
+            },
+            None => size,
+        })
+    }
+
+    /// The size and the tag of the tag edge that viewer `id` is to show: a desktop viewer of a
+    /// session with a tag shows one if its terminal has room.
+    fn edge_for(&self, id: ViewerId) -> Option<(Size, SessionTag)> {
+        let tag = self.tag?;
+        let size = self.size(id).filter(|&size| tag_edge::has_room(size))?;
+        (self.kind(id)? == ViewerKind::Desktop).then_some((size, tag))
+    }
+
+    /// Brings viewer `id`'s tag edge in line with its size and the session's tag. A terminal that
+    /// loses its tag edge is given the held row back; one that has it is to be drawn anew.
+    pub(super) fn fit_tag_edge(&mut self, id: ViewerId) {
+        let wanted = self.edge_for(id);
+        let Some(edge) = self.edge_mut(id) else {
+            return;
+        };
+        match wanted {
+            Some((size, tag)) => match edge {
+                // The screen drawn next covers what the change itself would have written.
+                Some(edge) => drop(edge.change(size, tag)),
+                None => *edge = Some(TagEdge::new(size, tag)),
+            },
+            None => {
+                if let Some(edge) = edge.take() {
+                    self.write_to_desktop_viewer(id, edge.leave());
+                }
+            }
+        }
+    }
+
+    /// Draws every tag edge in the colour of the session's tag, and nothing else. Gives the viewers
+    /// whose queue overflowed.
+    pub(super) fn recolour_tag_edges(&mut self) -> Vec<ViewerId> {
+        let mut overflowed = Vec::new();
+        for id in self.desktop_viewers() {
+            let Some((size, tag)) = self.edge_for(id) else {
+                continue;
+            };
+            let Some(Some(edge)) = self.edge_mut(id) else {
+                continue;
+            };
+            let line = edge.change(size, tag);
+            if self.write_to_desktop_viewer(id, line) == Delivery::Overflowed {
+                overflowed.push(id);
+            }
+        }
+        overflowed
+    }
+
+    /// Where desktop viewer `id`'s tag edge is kept.
+    fn edge_mut(&mut self, id: ViewerId) -> Option<&mut Option<TagEdge>> {
+        if id == LAUNCHING {
+            return self.launching.as_mut().map(|launching| &mut launching.edge);
+        }
+        self.remote_desktop_mut(id).map(|viewer| &mut viewer.edge)
+    }
+
+    /// Writes desktop viewer `id` `bytes` as they are.
+    fn write_to_desktop_viewer(&mut self, id: ViewerId, bytes: Vec<u8>) -> Delivery {
+        if id == LAUNCHING {
+            self.queue_for_launching(&bytes);
+            return Delivery::Queued;
+        }
+        self.send(id, Message::Output(bytes))
+    }
+
+    /// Queues a screen that the session host drew itself for the launching terminal, as
+    /// [`queue_for_launching`](Self::queue_for_launching) does.
+    fn queue_screen_for_launching(&mut self, screen: &[u8]) {
+        if let Some(launching) = &mut self.launching {
+            launching
+                .waiting
+                .extend_from_slice(&screen_through(&mut launching.edge, screen));
         }
     }
 
@@ -480,7 +640,7 @@ impl Viewers {
             if viewer.noticed {
                 return None;
             }
-            let bytes = share(output, responder == Some(id));
+            let bytes = output_through(&mut viewer.edge, share(output, responder == Some(id)));
             Some(
                 bytes
                     .chunks(MAX_PAYLOAD)
@@ -494,12 +654,12 @@ impl Viewers {
     /// queue overflowed. A viewer whose queue overflowed is given nothing more.
     fn push_to_viewers(
         &mut self,
-        messages: impl Fn(ViewerId, &RemoteViewer) -> Option<Vec<Message>>,
+        messages: impl Fn(ViewerId, &mut RemoteViewer) -> Option<Vec<Message>>,
     ) -> Vec<ViewerId> {
         let mut overflowed = Vec::new();
         let mut gone = Vec::new();
-        for (&id, connection) in &self.connections {
-            let Some(viewer) = &connection.viewer else {
+        for (&id, connection) in &mut self.connections {
+            let Some(viewer) = &mut connection.viewer else {
                 continue;
             };
             for message in messages(id, viewer).into_iter().flatten() {
@@ -523,9 +683,13 @@ impl Viewers {
     /// whose queue overflowed is always caught up like this. A viewer that cannot take it all is
     /// let go.
     pub(super) fn catch_up(&mut self, id: ViewerId, resync: bool, size: Size, screen: Screen<'_>) {
+        let bytes = match self.remote_desktop_mut(id) {
+            Some(viewer) => screen_through(&mut viewer.edge, screen.bytes()),
+            None => Cow::Borrowed(screen.bytes()),
+        };
         let screen = match screen {
-            Screen::Snapshot(snapshot) => snapshot_messages(snapshot),
-            Screen::Notice(notice) => vec![Message::Output(notice.to_vec())],
+            Screen::Snapshot(_) => snapshot_messages(&bytes),
+            Screen::Notice(_) => vec![Message::Output(bytes.into_owned())],
         };
         let responder = Message::Responder {
             responder: self.responder() == Some(id),
@@ -585,6 +749,23 @@ pub(super) fn share(output: &Filtered, responder: bool) -> &[u8] {
         &output.all
     } else {
         &output.without_queries
+    }
+}
+
+/// `output` as the terminal behind `edge` is written it: as it is where there is no tag edge.
+fn output_through<'a>(edge: &mut Option<TagEdge>, output: &'a [u8]) -> Cow<'a, [u8]> {
+    match edge {
+        Some(edge) => Cow::Owned(edge.output(output)),
+        None => Cow::Borrowed(output),
+    }
+}
+
+/// `screen`, which the session host drew itself, as the terminal behind `edge` is written it: as it
+/// is where there is no tag edge.
+fn screen_through<'a>(edge: &mut Option<TagEdge>, screen: &'a [u8]) -> Cow<'a, [u8]> {
+    match edge {
+        Some(edge) => Cow::Owned(edge.screen(screen)),
+        None => Cow::Borrowed(screen),
     }
 }
 

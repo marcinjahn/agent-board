@@ -42,6 +42,7 @@ pub mod frame_type {
     pub const RELEASE_SIZE: u16 = 19;
     pub const CONFIRM_HANDLED: u16 = 21;
     pub const HANDLED: u16 = 22;
+    pub const SESSION_TAG: u16 = 24;
 }
 
 /// One frame of `message_type` holding `payload`, as it is on the wire.

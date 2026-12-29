@@ -1,4 +1,5 @@
 //! The session host: runs a program on a pseudo-terminal, passes the launching terminal through to it and serves the session's control socket.
+//! While the session has a session tag, what a desktop viewer is sent goes through the [`tag_edge`] first; nothing else changes the program's output.
 
 pub mod attach;
 pub mod client;

@@ -10,6 +10,7 @@ use std::fmt;
 use std::io;
 use std::str::FromStr;
 
+use board_core::session_tag::SessionTag;
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
@@ -47,6 +48,7 @@ const DELIVER: u16 = 20;
 const CONFIRM_HANDLED: u16 = 21;
 const HANDLED: u16 = 22;
 const SESSION_KEY: u16 = 23;
+const SESSION_TAG: u16 = 24;
 
 /// What a peer is to the session host.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -267,6 +269,11 @@ pub enum Message {
     SessionKey {
         digest: SecretDigest,
     },
+    /// The session tag from now on, or none. Sent by the board server only, on a connection that
+    /// has not joined. It has no reply, and the session host keeps the tag in memory only.
+    SessionTag {
+        tag: Option<SessionTag>,
+    },
 }
 
 #[derive(Serialize, Deserialize)]
@@ -297,6 +304,13 @@ struct DetachedBody {
 #[derive(Serialize, Deserialize)]
 struct SessionKeyBody {
     digest: SecretDigest,
+}
+
+#[derive(Serialize, Deserialize)]
+struct SessionTagBody {
+    /// The tag's word. One that this build does not know reads as no tag.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    tag: Option<String>,
 }
 
 /// The payload of a message that carries nothing yet: an object that later versions may add
@@ -533,6 +547,12 @@ fn decode(message_type: u16, payload: Vec<u8>) -> Result<Option<Message>, Protoc
         SESSION_KEY => Message::SessionKey {
             digest: parse::<SessionKeyBody>(message_type, &payload)?.digest,
         },
+        SESSION_TAG => Message::SessionTag {
+            tag: parse::<SessionTagBody>(message_type, &payload)?
+                .tag
+                .as_deref()
+                .and_then(SessionTag::from_word),
+        },
         _ => return Ok(None),
     }))
 }
@@ -600,6 +620,15 @@ fn encode(message: &Message) -> Result<(u16, Vec<u8>), ProtocolError> {
         Message::SessionKey { digest } => (
             SESSION_KEY,
             to_json(SESSION_KEY, &SessionKeyBody { digest: *digest })?,
+        ),
+        Message::SessionTag { tag } => (
+            SESSION_TAG,
+            to_json(
+                SESSION_TAG,
+                &SessionTagBody {
+                    tag: tag.map(|tag| tag.word().to_owned()),
+                },
+            )?,
         ),
     })
 }
@@ -717,6 +746,10 @@ mod tests {
             Message::SessionKey {
                 digest: SessionKey::shown("abs_example").unwrap().digest(),
             },
+            Message::SessionTag {
+                tag: Some(SessionTag::Lime),
+            },
+            Message::SessionTag { tag: None },
         ];
         let (mut writer, mut reader) = duplex(64 * 1024);
 
@@ -806,6 +839,13 @@ mod tests {
                     br#"{"digest":"OSn1tVY44dZUqS8YePZeS3GlUIuJagwkeT0jUxrT3ag"}"#,
                 ),
             ),
+            (
+                Message::SessionTag {
+                    tag: Some(SessionTag::Teal),
+                },
+                frame(24, br#"{"tag":"teal"}"#),
+            ),
+            (Message::SessionTag { tag: None }, frame(24, b"{}")),
         ];
 
         for (message, expected) in cases {
@@ -989,6 +1029,28 @@ mod tests {
             [
                 Message::Output(b"between".to_vec()),
                 Message::Input(b"after".to_vec())
+            ]
+        );
+    }
+
+    #[tokio::test]
+    async fn a_session_tag_this_build_does_not_know_reads_as_none() {
+        let frames = [
+            frame(24, br#"{"tag":"mauve"}"#),
+            frame(24, br#"{"tag":null}"#),
+            frame(24, br#"{"tag":"pink","since":4}"#),
+        ];
+
+        let messages = read_all(&frames.concat()).await.unwrap();
+
+        assert_eq!(
+            messages,
+            [
+                Message::SessionTag { tag: None },
+                Message::SessionTag { tag: None },
+                Message::SessionTag {
+                    tag: Some(SessionTag::Pink)
+                },
             ]
         );
     }

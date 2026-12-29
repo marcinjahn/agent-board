@@ -68,6 +68,7 @@ mod start_starting;
 mod start_starting_edges;
 mod storage;
 mod support_peer;
+mod tag_edge;
 mod typed_delivery;
 mod usage;
 mod viewers;

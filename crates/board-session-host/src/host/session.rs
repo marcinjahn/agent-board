@@ -10,6 +10,7 @@ use std::process::ExitStatus;
 use std::sync::Arc;
 use std::time::Duration;
 
+use board_core::session_tag::SessionTag;
 use tokio::process::Child;
 use tokio::signal::unix::{Signal, SignalKind, signal};
 use tokio::sync::mpsc;
@@ -469,9 +470,9 @@ impl<'fd> Session<'fd> {
         Ok(())
     }
 
-    /// Makes desktop viewer `id` the size owner, at its terminal's size.
+    /// Makes desktop viewer `id` the size owner, at the size it counts with.
     fn take_size_at_desktop_viewer(&mut self, id: ViewerId, reason: OwnerReason) -> io::Result<()> {
-        let size = self.viewers.size(id);
+        let size = self.viewers.counted_size(id);
         let change = self
             .viewers
             .owner_mut()
@@ -588,20 +589,85 @@ impl<'fd> Session<'fd> {
 
     /// Viewer `id`'s terminal is now `size`: the session follows the owner's desktop terminal, and
     /// any other desktop viewer is shown the notice or caught up as it now fits.
+    ///
+    /// A desktop viewer of a session with a tag is always drawn anew: its line belongs in another
+    /// row now, and some terminals give up the scroll region when they are resized.
     fn on_viewer_size(&mut self, id: ViewerId, kind: ViewerKind, size: Size) -> io::Result<()> {
-        let change = self.viewers.owner().resized(id, kind, size);
+        self.viewers.fit_tag_edge(id);
+        let counted = self.viewers.counted_size(id).unwrap_or(size);
+        let change = self.viewers.owner().resized(id, kind, counted);
         let resized = self.apply(change)?;
-        if !resized && kind == ViewerKind::Desktop {
-            self.review_notice(id);
+        if kind == ViewerKind::Desktop {
+            if self.viewers.tag().is_some() {
+                self.draw_anew(id);
+            } else if !resized {
+                self.review_notice(id);
+            }
         }
         Ok(())
+    }
+
+    /// The session has `tag` from now on. A tag edge that appears or goes changes the size every
+    /// desktop viewer counts with, and each is drawn anew; one that only changes its colour is
+    /// drawn over.
+    fn on_tag(&mut self, tag: Option<SessionTag>) -> io::Result<()> {
+        let previous = self.viewers.tag();
+        if tag == previous {
+            return Ok(());
+        }
+        self.viewers.set_tag(tag);
+        if tag.is_some() && previous.is_some() {
+            for id in self.viewers.recolour_tag_edges() {
+                self.resynchronise(id);
+            }
+            return Ok(());
+        }
+        let desktop_viewers = self.viewers.desktop_viewers();
+        for &id in &desktop_viewers {
+            self.viewers.fit_tag_edge(id);
+        }
+        for &id in &desktop_viewers {
+            if let Some(size) = self.viewers.counted_size(id) {
+                let change = self
+                    .viewers
+                    .owner()
+                    .resized(id, ViewerKind::Desktop, size);
+                self.apply(change)?;
+            }
+        }
+        for id in desktop_viewers {
+            self.draw_anew(id);
+        }
+        Ok(())
+    }
+
+    /// Draws desktop viewer `id` the notice or the session's screen, whichever its size calls for,
+    /// whatever it shows now. One that has not reported its size yet is drawn once it does.
+    fn draw_anew(&mut self, id: ViewerId) {
+        let Some(size) = self.viewers.counted_size(id) else {
+            return;
+        };
+        let noticed = self.viewers.noticed(id);
+        let notice = match sizing::review(noticed, Some(size), self.size) {
+            Review::Notice => self.notice(id),
+            Review::CatchUp | Review::Unchanged => None,
+        };
+        let reset = self.snapshotter.ledger().reset();
+        if let Some(notice) = notice {
+            self.viewers
+                .draw_anew(id, reset, self.size, Screen::Notice(&notice));
+        } else {
+            let snapshot = self.catch_up();
+            self.viewers
+                .draw_anew(id, reset, self.size, Screen::Snapshot(&snapshot));
+        }
     }
 
     /// Shows desktop viewer `id` the notice, or catches it up, as its size against the session
     /// size calls for.
     fn review_notice(&mut self, id: ViewerId) {
         let noticed = self.viewers.noticed(id);
-        match sizing::review(noticed, self.viewers.size(id), self.size) {
+        match sizing::review(noticed, self.viewers.counted_size(id), self.size) {
             Review::Unchanged => {}
             Review::Notice => {
                 if !noticed {
@@ -655,6 +721,7 @@ impl<'fd> Session<'fd> {
                 self.on_deliver(&text);
                 Ok(())
             }
+            Request::Tag { tag } => self.on_tag(tag),
             Request::ConfirmHandled { id } => {
                 self.send_or_resynchronise(id, Message::Handled);
                 Ok(())
@@ -997,6 +1064,7 @@ async fn shell_due(shell: &mut Option<Shell>) {
 #[cfg(test)]
 mod tests {
     mod recorded_sizes;
+    mod tag_edge;
 
     use std::net::Shutdown;
     use std::os::fd::{AsFd, OwnedFd};

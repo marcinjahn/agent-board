@@ -16,7 +16,9 @@
 //! - DCS strings whose intermediate and final bytes are `$ q` or `+ q`, whole;
 //! - OSC strings whose last `;`-separated field is exactly `?`, whole, terminator included.
 //!
-//! Everything else passes byte for byte. APC, PM and SOS strings are followed only so that the
+//! Everything else passes byte for byte, with one exception that comes after the filter: while the
+//! session has a session tag, a desktop viewer with room for a held row is sent its output through
+//! [`TagEdge`](crate::tag_edge::TagEdge). APC, PM and SOS strings are followed only so that the
 //! bytes inside them are not mistaken for sequences. Only the 7-bit, ESC-introduced forms are
 //! recognised: the output is UTF-8, so a byte from the C1 range is part of a character.
 
@@ -64,7 +66,8 @@ impl Filtered {
 /// DCS header or OSC of at most [`HELD_LIMIT`] bytes) is held back and given out with a later
 /// chunk; nothing else is delayed. A query DCS is recognised at its final byte, and from there on
 /// left out of [`Filtered::without_queries`] as its bytes arrive. No byte is ever reordered,
-/// altered or left out of [`Filtered::all`].
+/// altered or left out of [`Filtered::all`]; only the tag edge of a session with a session tag
+/// changes the output, later and for desktop viewers alone.
 #[derive(Debug, Default)]
 pub(super) struct QueryFilter {
     state: State,

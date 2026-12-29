@@ -4,6 +4,7 @@
 use std::sync::Arc;
 use std::time::Duration;
 
+use board_core::session_tag::SessionTag;
 use tokio::net::unix::OwnedWriteHalf;
 use tokio::net::{UnixListener, UnixStream};
 use tokio::sync::{Notify, mpsc, oneshot};
@@ -55,6 +56,10 @@ pub(super) enum Request {
     /// The board server's own message for the program, which is no viewer's.
     Deliver {
         text: String,
+    },
+    /// The board server says which tag the session has from now on.
+    Tag {
+        tag: Option<SessionTag>,
     },
     /// A browser viewer asks to be told once its earlier requests are handled.
     ConfirmHandled {
@@ -207,6 +212,9 @@ async fn serve_role(stream: UnixStream, requests: mpsc::Sender<Request>, role: S
             }
             Ok(Some(Message::Deliver { text })) if !viewing && role == Served::Server => {
                 Request::Deliver { text }
+            }
+            Ok(Some(Message::SessionTag { tag })) if !viewing && role == Served::Server => {
+                Request::Tag { tag }
             }
             // Answered by the event loop: only there do the requests of all connections have an
             // order.
@@ -572,6 +580,38 @@ mod tests {
             }
             let expected: &[&str] = if delivers { &["first", "second"] } else { &[] };
             assert_eq!(texts, expected, "{role:?} {join}");
+        }
+    }
+
+    #[tokio::test]
+    async fn only_a_server_connection_that_has_not_joined_can_set_the_tag() {
+        for (role, join, sets) in [
+            (Role::Server, false, true),
+            (Role::Server, true, false),
+            (Role::DesktopViewer, false, false),
+            (Role::Listing, false, false),
+            (Role::Detach, false, false),
+        ] {
+            let mut served = start();
+            open(&mut served, role, 7, Message::Size(SIZE)).await;
+
+            if join {
+                send(&mut served.peer, Message::Join).await;
+            }
+            let sent = [Some(SessionTag::Pink), None];
+            for tag in sent {
+                send(&mut served.peer, Message::SessionTag { tag }).await;
+            }
+            drop(served.peer);
+
+            let mut tags = Vec::new();
+            while let Some(request) = served.requests.recv().await {
+                if let Request::Tag { tag } = request {
+                    tags.push(tag);
+                }
+            }
+            let expected: &[Option<SessionTag>] = if sets { &sent } else { &[] };
+            assert_eq!(tags, expected, "{role:?} {join}");
         }
     }
 
