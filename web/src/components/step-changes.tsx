@@ -165,6 +165,20 @@ export class StepChanges extends Component<StepChangesProps> {
   }
 }
 
+function countPart({
+  files,
+  counts,
+}: NonNullable<ReturnType<typeof changedHead>["changed"]>) {
+  return {
+    text: [files, counts.added, counts.removed].join(" "),
+    drawn: (
+      <>
+        {files} <Counts counts={counts} />
+      </>
+    ),
+  };
+}
+
 /* The sum of the list; until then what the agents of a task edited. */
 function Head({
   list,
@@ -176,25 +190,20 @@ function Head({
   inProgress: boolean;
 }) {
   if (list) {
-    const { files, notCounted, ...counts } = changedHead(list.sum);
+    const { changed, notCounted } = changedHead(list.sum);
     const phase = "tasks" in list ? list : null;
     const parts = [
-      {
-        text: [files, counts.added, counts.removed].join(" "),
-        drawn: (
-          <>
-            {files} <Counts counts={counts} />
-          </>
-        ),
-      },
+      ...(changed ? [countPart(changed)] : []),
       { text: notCounted },
       { text: phase ? endsAtText(phase, inProgress) : "" },
-    ];
+    ].filter(({ text }) => text !== "");
     return (
       <>
-        <span class="timeline-head">
-          <LineParts parts={parts} />
-        </span>
+        {parts.length > 0 && (
+          <span class="timeline-head">
+            <LineParts parts={parts} />
+          </span>
+        )}
         {phase?.compareUrl && (
           <span class="timeline-head changes-origin">
             <SafeLink

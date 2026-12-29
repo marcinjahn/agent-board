@@ -66,7 +66,7 @@ test("the sheet of a phase says every fact there is, in one order", () => {
   });
   assert.strictEqual(sheet.description, "About the <b>phase</b>.");
   assert.deepStrictEqual(said(sheet.facts), [
-    ["Waits for", "Phase 4, 5 and 6"],
+    ["Waits for", "Phases 4, 5 and 6"],
     ["Tasks", "1 of 2 tasks"],
     ["Started", START],
     ["Finished", END, "ran 1 h 20 min"],

@@ -241,6 +241,31 @@ test("a task in work shows its timeline at the foot, keeps the reader's place in
   expect(changesAsked()).toBe(1);
 });
 
+test("a task that has changed no file says so, without a count", async ({
+  page,
+  sessions,
+}) => {
+  const changes: TaskChangesAnswer = {
+    changes: {
+      files: [],
+      moreFiles: 0,
+      sum: { files: 0, added: 0, removed: 0, uncounted: 0 },
+      from: "workingFiles",
+    },
+  };
+  await answerStepWork(page, (url) =>
+    url.pathname.endsWith("/changes") ? changes : timelineSample,
+  );
+  const { sid } = await sessions.add({ initiative: plan() });
+  await openPlan(page, sid);
+  await openStep(page, stepRow(page, 1, 2));
+
+  const sheet = openedSheet(page);
+  await sheet.getByRole("button", { name: "Changes", exact: true }).click();
+  await expect(sheet).toContainText("No files changed.");
+  await expect(sheet.locator(".changes-head")).toHaveText("Changes");
+});
+
 test(
   "with task activity switched off no changes are asked for, and a page out of sight asks for no timeline",
   { tag: "@any-size" },

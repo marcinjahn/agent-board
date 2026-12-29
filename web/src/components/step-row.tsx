@@ -1,7 +1,6 @@
 /* The row of a phase or of a task of the initiative's plan. */
 
 import { createContext } from "preact";
-import type { ComponentChild } from "preact";
 import { useContext, useRef } from "preact/hooks";
 
 import type { StepRow as StepRowModel } from "../rules/initiative-section.ts";
@@ -23,14 +22,11 @@ export const StepPlaceContext = createContext<StepPlace | null>(null);
 
 export type ShownStep = Omit<StepRowModel, "defaultOpen">;
 
-/* `time` is the time of the row's age as it is said, null for none. */
 export function StepRow({
   row,
-  time,
   onOpen,
 }: {
   row: ShownStep;
-  time: ComponentChild;
   onOpen: () => void;
 }) {
   const place = useContext(StepPlaceContext);
@@ -38,7 +34,7 @@ export function StepRow({
   const { entryKey, onFold } = place;
   const ref = useRef<HTMLButtonElement>(null);
   useTrackedRow(ref, entryKey);
-  const { id, mark, parts, age } = row;
+  const { id, mark, parts } = row;
   const rowMark = stepMark(mark.kind, mark.forUser);
   const look =
     row.kind === "phase"
@@ -56,15 +52,6 @@ export function StepRow({
       faint={row.done}
       lineMark={row.kind === "phase" ? rowMark : undefined}
       line={parts.length > 0 && <LineParts parts={parts} />}
-      age={
-        age &&
-        time && (
-          <>
-            <span class="visually-hidden">{age.word + " "}</span>
-            {time}
-          </>
-        )
-      }
       chevron={!row.foldable}
       unfold={
         row.foldable

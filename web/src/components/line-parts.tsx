@@ -31,8 +31,8 @@ export function LineParts({ parts }: { parts: readonly DrawnPart[] }) {
             >
               {/* A box of its own, because the limit cuts what stands outside it, as the separator
                   does. */}
-              {part.look === "limited" ? (
-                <span class="line-part-limited">{words}</span>
+              {part.look === "limited" || part.look === "capped" ? (
+                <span class={"line-part-" + part.look}>{words}</span>
               ) : (
                 (part.drawn ?? words)
               )}

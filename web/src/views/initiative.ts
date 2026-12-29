@@ -93,7 +93,6 @@ function draw(row: Row, tools: StepTools): JSX.Element {
   var { defaultOpen, ...shown } = row;
   return h(StepRow, {
     row: shown,
-    time: row.age && tools.time(row.age.at),
     onOpen: function () {
       tools.openStep(row.key);
     },

@@ -75,6 +75,7 @@ test("two lines are the same where each part says the same of the same time", ()
   assert.ok(!sameParts(line(), line().slice(1)));
   assert.ok(!sameParts(line(), [{ text: "a" }, { text: "b" }]));
   assert.ok(!sameParts(line(), line().reverse()));
+  assert.ok(!sameParts([{ text: "a" }], [{ text: "a", look: "capped" }]));
 });
 
 test("a line says a time where one of its parts does", () => {

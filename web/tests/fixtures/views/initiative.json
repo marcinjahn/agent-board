@@ -2,9 +2,7 @@
   "session": {
     "id": "sample-session",
     "title": "Made-up session",
-    "views": [
-      "initiative"
-    ],
+    "views": ["initiative"],
     "initiative": {
       "slug": "made-up-plan",
       "stamp": "7",
@@ -137,9 +135,7 @@
             "type": "implementation",
             "model": "sonnet",
             "status": "pending",
-            "blockedBy": [
-              "2"
-            ],
+            "blockedBy": ["2"],
             "outcome": null,
             "decision": null,
             "says": {
@@ -156,9 +152,7 @@
             "type": "user",
             "model": null,
             "status": "pending",
-            "blockedBy": [
-              "3"
-            ],
+            "blockedBy": ["3"],
             "outcome": null,
             "decision": null,
             "says": {
@@ -211,10 +205,7 @@
         "id": "4",
         "title": "The Fourth Step",
         "status": "pending",
-        "blockedBy": [
-          "2",
-          "3"
-        ],
+        "blockedBy": ["2", "3"],
         "upstreamGate": "merged",
         "branch": null,
         "prUrl": null,
@@ -223,16 +214,13 @@
         "commitUrl": null,
         "leftOut": null,
         "says": {
-          "text": "waiting for Phase 2 and 3 to be merged",
+          "text": "waiting for Phases 2 and 3 to be merged",
           "mark": "waiting"
         },
         "startedAt": null,
         "completedAt": null,
         "description": "Everything comes together.",
-        "waitsFor": [
-          "2",
-          "3"
-        ]
+        "waitsFor": ["2", "3"]
       },
       {
         "id": "5",

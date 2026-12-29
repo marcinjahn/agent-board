@@ -161,7 +161,6 @@ export function ListRow({
   nested,
   lineMark,
   line,
-  age,
   figure,
   count,
   chevron,
@@ -180,7 +179,6 @@ export function ListRow({
   nested?: boolean;
   lineMark?: RowMark;
   line?: ComponentChildren;
-  age?: ComponentChildren;
   figure?: ComponentChildren;
   count?: ComponentChildren;
   chevron?: boolean;
@@ -226,7 +224,6 @@ export function ListRow({
         ) : (
           text
         )}
-        {age && <span class="grouped-age">{age}</span>}
         {figure && <span class="grouped-figure">{figure}</span>}
         {count}
         {chevron && <Icon name="chevron" />}

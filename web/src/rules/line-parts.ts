@@ -13,9 +13,10 @@ export type LinePart = {
   /** What is heard in place of `text`, where the drawn one leaves out what the eye does not need. */
   spoken?: string;
   tone?: "warn";
-  /** `whole` never breaks, and `limited` takes three lines at most. Any other part takes the lines
-      that it needs. */
-  look?: "whole" | "limited";
+  /** `whole` never breaks. `limited` takes three lines at most and ends in dots where it has more;
+      `capped` takes two, and shows nothing of a third. Any other part takes the lines that it
+      needs. */
+  look?: "whole" | "limited" | "capped";
 };
 
 /* A time that is empty or cannot be read is left out, and the text stays. */

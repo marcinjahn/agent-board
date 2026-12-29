@@ -402,12 +402,6 @@
     outline-offset: -2px;
   }
 
-  .grouped-age {
-    flex: none;
-    color: var(--ink-3);
-    font-size: var(--text-small);
-  }
-
   .grouped-figure {
     flex: none;
     color: var(--ink-3);
@@ -462,6 +456,13 @@
     -webkit-box-orient: vertical;
     -webkit-line-clamp: 3;
     line-clamp: 3;
+  }
+
+  /* Not a clamp, whose dots can take the place of letters: the last word in sight stays whole. */
+  .line-part-capped {
+    display: block;
+    max-height: calc(2 * var(--leading-line));
+    overflow: hidden;
   }
 
   /* The line of a row of a plan may begin with a mark, beside which its parts wrap. */
@@ -544,10 +545,12 @@
     white-space: nowrap;
   }
 
-  /* Equal columns, so that each figure keeps its place whatever the numbers are. */
+  /* A column is as wide as its label, so that each figure keeps its place whatever the numbers
+     are. */
   .plan-figures {
     display: grid;
-    grid-template-columns: repeat(3, minmax(0, 1fr));
+    grid-template-columns: repeat(3, max-content);
+    justify-content: space-between;
     gap: var(--space-3);
     max-width: 360px;
     margin: 0;
@@ -562,11 +565,18 @@
     align-items: flex-start;
     gap: 2px;
     color: var(--ink);
-    overflow-wrap: anywhere;
+    white-space: nowrap;
   }
 
   .plan-figures > li.zero {
     color: var(--ink-2);
+  }
+
+  /* As high as the box around the amber one, so that the labels stand on one line. */
+  .plan-figure:not(.grouped-box) {
+    font-weight: 600;
+    line-height: 26px;
+    font-variant-numeric: tabular-nums;
   }
 
   .plan-figure-label {

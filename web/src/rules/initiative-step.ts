@@ -147,17 +147,18 @@ function finished(step: Phase | Task, isFinished: boolean): TimeFact | null {
   return time("Finished", step.completedAt, ran && "ran " + ran);
 }
 
-function listed(ids: string[]): string {
+/* "Phase 4", or "Phases 4, 5 and 6". */
+function namedPhases(ids: string[]): string {
   return ids.length > 1
-    ? ids.slice(0, -1).join(", ") + " and " + ids[ids.length - 1]
-    : ids.join("");
+    ? "Phases " + ids.slice(0, -1).join(", ") + " and " + ids[ids.length - 1]
+    : "Phase " + ids.join("");
 }
 
 function phaseFacts(phase: Phase, items: unknown): (Fact | null)[] {
   const pr = pullRequest(phase, items);
   const waitsFor = phase.waitsFor || [];
   return [
-    text("Waits for", waitsFor.length ? "Phase " + listed(waitsFor) : null),
+    text("Waits for", waitsFor.length ? namedPhases(waitsFor) : null),
     text("Tasks", InitiativeSection.taskCountText(phase)),
     time("Started", phase.startedAt),
     finished(phase, InitiativeSection.isFinished(phase)),
@@ -196,7 +197,8 @@ function sheetOf(step: Phase | Task, facts: (Fact | null)[]) {
   };
 }
 
-/* What a phase asks of the user is whole only in the short words: the full sentence cuts it. */
+/* What a phase asks of the user is whole only in the short words: the full sentence cuts the title
+   of an item that is very long. */
 function phaseMark(phase: Phase): Mark {
   const mark = InitiativeSection.stepMark(phase);
   const short = phase.says?.short;

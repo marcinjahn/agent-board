@@ -184,6 +184,15 @@ export type PhaseSays = Says & {
   short?: string;
 };
 
+/** Of a task's call that runs, or a report that is not recorded yet, both or neither. An earlier
+    server leaves them out. */
+export type TaskSays = Says & {
+  /** The sentence without how long that has lasted, which `text` ends with. */
+  short?: string;
+  /** Since when it lasts. */
+  since?: string;
+};
+
 export type InitiativeDetail = {
   slug: string;
   stamp: string;
@@ -237,7 +246,7 @@ export type PhaseTask = {
   description?: string | null;
   /** What came of it, as its session recorded it. */
   result?: string | null;
-  says: Says;
+  says: TaskSays;
 };
 
 /* Of what was done for a task or a phase of the initiative, each from a route of its own below

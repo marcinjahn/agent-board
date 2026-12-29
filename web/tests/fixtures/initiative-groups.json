@@ -247,7 +247,7 @@
   {
     "name": "waiting for other phases",
     "status": "pending",
-    "text": "waiting for Phase 2 and 3 to be merged",
+    "text": "waiting for Phases 2 and 3 to be merged",
     "mark": "waiting",
     "group": "next"
   },

@@ -9,7 +9,7 @@ import { folds } from "../../src/views.ts";
 
 type Drawn = { tag: string; class?: string; children: (Drawn | string)[] };
 
-/* Draws elements as plain objects, a time as its own text, and keeps the keys of opened steps. */
+/* Draws elements as plain objects and keeps the keys of opened steps. */
 function drawingTools() {
   const opened: string[] = [];
   const tools = {
@@ -22,7 +22,6 @@ function drawingTools() {
       class: props.class,
       children: [props.text, ...children].filter(Boolean),
     }),
-    time: (at: string) => `<${at}>`,
     openStep: (key: string) => opened.push(key),
   } as unknown as StepTools;
   return { tools, opened };
@@ -142,29 +141,10 @@ test("a plan that has not arrived is said to be loading", () => {
   assert.strictEqual(text(drawn), "Loading the plan");
 });
 
-test("a phase and a task open under their own keys, with the time of the task drawn", () => {
+test("a phase and a task open under their own keys", () => {
   const { tools, opened } = drawingTools();
-  const [phase] = PLAN.phases;
-  const task = {
-    id: "1",
-    status: "in_progress",
-    startedAt: "2026-01-01T11:00:00Z",
-  };
-  const steps = modelOf(
-    {},
-    {
-      ...PLAN,
-      phases: [{ ...phase!, tasks: [task] }],
-    },
-  ).rows;
-  const drawn = steps.map(
-    (row) =>
-      view.draw(row, tools) as VNode<{ time: unknown; onOpen: () => void }>,
-  );
-
-  assert.deepStrictEqual(
-    drawn.map(({ props }) => props.time),
-    [null, "<2026-01-01T11:00:00Z>"],
+  const drawn = modelOf().rows.map(
+    (row) => view.draw(row, tools) as VNode<{ onOpen: () => void }>,
   );
   drawn.forEach(({ props }) => props.onOpen());
   assert.deepStrictEqual(opened, ["phase/4", "phase/4/task/1"]);

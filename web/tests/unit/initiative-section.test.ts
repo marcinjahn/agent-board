@@ -1,5 +1,5 @@
 import assert from "node:assert";
-import { test } from "vitest";
+import { onTestFinished, test, vi } from "vitest";
 
 import type {
   LeftOut,
@@ -16,6 +16,7 @@ import type {
   Summary,
   Task,
 } from "../../src/rules/initiative-section.ts";
+import { lineWords, partWords } from "../../src/rules/line-parts.ts";
 import { folds } from "../../src/views.ts";
 import type { ChosenFolds } from "../../src/views.ts";
 import fixture from "../fixtures/views/initiative.json";
@@ -93,9 +94,7 @@ function summary(more: Partial<Summary> = {}): Summary {
 
 /* The rows of a plan with its completed phases unfolded. */
 const rows = (plan: Plan, chosen: ChosenFolds = {}): StepRow[] =>
-  section
-    .rows(plan, folds({ completed: true, ...chosen }))
-    .filter(isStepRow);
+  section.rows(plan, folds({ completed: true, ...chosen })).filter(isStepRow);
 
 /* The row of a plan's only phase. */
 const rowOf = (value: Phase): StepRow => rows(plan(value))[0];
@@ -107,7 +106,11 @@ const open = (...phases: Phase[]) => ids(groups(plan(...phases)).open);
 const keys = (list: Row[]) => list.map((row) => row.key);
 const says = (text: string, mark: string, short?: string): Says =>
   short === undefined ? { text, mark } : { text, mark, short };
-/* The count of tasks is the one part that never breaks. */
+/* The parts of the row of a phase's only task. */
+const taskPartsOf = (status: string, more: Partial<Task>) =>
+  rows(plan(phase("1", "in_progress", { tasks: [task("1", status, more)] })))[1]
+    .parts;
+/* The count of tasks is the one part of a phase that never breaks. */
 const countOf = (row: StepRow): string | null =>
   row.parts.find(({ look }) => look === "whole")?.text ?? null;
 const grouped = (list: StepRow[]) => list.map(({ id, group }) => [id, group]);
@@ -548,8 +551,7 @@ test("the phases stand by whose turn it is: the user's, in work, to come, comple
 
 test("the completed phases stand under a row with their number, which is folded at first", () => {
   const value = plan(phase("1", "completed"), phase("2"));
-  const drawn = (chosen: ChosenFolds) =>
-    section.rows(value, folds(chosen));
+  const drawn = (chosen: ChosenFolds) => section.rows(value, folds(chosen));
   const head = {
     key: "completed",
     kind: "completed",
@@ -598,9 +600,9 @@ const WAITING_PHASES: [text: string, group: StepRow["group"]][] = [
   ["you did Task 13, but the session has not recorded it", "work"],
   ["you answered Task 14, but the session has not recorded it", "work"],
   ["you did Task 13 and 1 more, but the session has not recorded it", "work"],
-  ["waiting for Phase 4 and 5", "next"],
+  ["waiting for Phases 4 and 5", "next"],
   ["waiting for Phase 4 to be merged", "next"],
-  ["waiting for Phase 4 and 5 to be deployed", "next"],
+  ["waiting for Phases 4 and 5 to be deployed", "next"],
   ["waiting for Phase 4, not split into tasks yet", "next"],
   ["waiting for Phase 4, being split into tasks", "next"],
   ["waiting for Phase 4, its split into tasks is not finished", "next"],
@@ -624,7 +626,7 @@ test("of the sentences that wait, only one that asks the user makes a task the u
     ["waits for CI: running", false],
     ["waits for CI: state not known", false],
     ["no checks reported yet", false],
-    ["waiting for Task 3 and 4", false],
+    ["waiting for Tasks 3 and 4", false],
   ];
   for (const [text, forUser] of expected) {
     const tasks = [task("1", "pending", { says: says(text, "waiting") })];
@@ -716,41 +718,110 @@ test("what was left out is counted", () => {
   }
 });
 
-test("the age of a task, by status, and none of its phase", () => {
+test("the line of a task has its time after its sentence, by status", () => {
   const start = "2026-01-01T10:00:00Z";
   const end = "2026-01-01T11:20:00Z";
   const both = { startedAt: start, completedAt: end };
-  const started = { word: "started", at: start };
-  const finished = { word: "finished", at: end };
+  const started = { text: "started", at: start };
+  const finished = { text: "finished", at: end };
+  const other = { text: "as given" };
+  const done = { text: "done" };
   const expected: [
     status: string | null,
-    times: Partial<Phase & Task>,
-    age: object | null,
+    sentence: string,
+    times: Partial<Task>,
+    parts: object[],
   ][] = [
-    ["in_progress", { startedAt: start }, started],
-    ["in_progress", both, started],
-    ["in_progress", { completedAt: end }, null],
-    ["in_progress", { startedAt: "soon" }, null],
-    ["completed", both, finished],
-    ["completed", { completedAt: end }, finished],
-    ["completed", { startedAt: start }, null],
-    ["completed", { startedAt: start, completedAt: "soon" }, null],
-    ["pending", both, null],
-    ["on_hold", both, null],
-    [null, both, null],
+    ["in_progress", "as given", { startedAt: start }, [other, started]],
+    ["in_progress", "as given", both, [other, started]],
+    ["in_progress", "as given", { completedAt: end }, [other]],
+    ["in_progress", "as given", { startedAt: "soon" }, [other]],
+    ["completed", "done", both, [finished]],
+    ["completed", "done", { completedAt: end }, [finished]],
+    ["completed", "as given", both, [other, finished]],
+    ["completed", "done", { startedAt: start }, [done]],
+    ["completed", "done", { ...both, completedAt: "soon" }, [done]],
+    ["pending", "as given", both, [other]],
+    ["on_hold", "as given", both, [other]],
+    [null, "as given", both, [other]],
   ];
-  for (const [status, times, age] of expected) {
-    const value = phase("1", status, {
-      ...times,
-      tasks: [task("1", status, times)],
-    });
-    const drawn = rows(plan(value), { "phase/1": true });
+  for (const [status, sentence, times, parts] of expected) {
+    const one = task("1", status, { ...times, says: says(sentence, "other") });
+    const [, drawn] = rows(plan(phase("1", "in_progress", { tasks: [one] })));
     assert.deepStrictEqual(
-      drawn.map((row) => row.age),
-      [null, age],
-      JSON.stringify([status, times]),
+      drawn.parts,
+      [...parts, { text: "sonnet" }],
+      JSON.stringify([status, sentence, times]),
     );
   }
+});
+
+test("how long a task's call has run is a part of its own beside what it does, and follows the clock", () => {
+  vi.useFakeTimers({ now: Date.parse("2026-01-01T12:00:00Z") });
+  onTestFinished(() => void vi.useRealTimers());
+  const short = "Run the page's unit tests";
+  const partsSince = (since: string) =>
+    taskPartsOf("in_progress", {
+      startedAt: "2026-01-01T11:40:00Z",
+      says: { text: `${short} · 6\u00a0min`, mark: "running", short, since },
+    });
+  const parts = partsSince("2026-01-01T11:54:00Z");
+  assert.deepStrictEqual(
+    parts.map(({ look }) => look),
+    ["capped", "whole", undefined, undefined],
+  );
+  const drawn = (list: typeof parts) =>
+    list.map((part) => partWords(part).replaceAll("\u00a0", " "));
+  assert.deepStrictEqual(drawn(parts), [
+    short,
+    "for 6 min",
+    "started 20 min ago",
+    "sonnet",
+  ]);
+  vi.advanceTimersByTime(60_000);
+  assert.deepStrictEqual(drawn(parts), [
+    short,
+    "for 7 min",
+    "started 21 min ago",
+    "sonnet",
+  ]);
+
+  const justBegun = partsSince("2026-01-01T12:00:30Z");
+  assert.strictEqual(
+    lineWords(justBegun).replaceAll("\u00a0", " "),
+    `${short}, started 21 min ago, sonnet`,
+  );
+});
+
+test("a task's sentence stands whole where the server does not say since when it lasts", () => {
+  const text = "Run the page's unit tests · 6\u00a0min";
+  for (const more of [
+    {},
+    { short: null, since: null },
+    { short: "Run the page's unit tests", since: "soon" },
+  ])
+    assert.deepStrictEqual(
+      taskPartsOf("in_progress", {
+        model: null,
+        says: { text, mark: "running", ...more },
+      }),
+      [{ text, look: "capped" }],
+    );
+});
+
+test("only the sentence of a task in progress that runs is capped", () => {
+  const text = "Run the page's unit tests";
+  for (const [status, mark] of [
+    ["in_progress", "waiting"],
+    ["in_progress", "other"],
+    ["pending", "running"],
+    ["completed", "done"],
+  ])
+    assert.deepStrictEqual(
+      taskPartsOf(status, { model: null, says: says(text, mark) }),
+      [{ text }],
+      `${status}, ${mark}`,
+    );
 });
 
 test("a completed phase that warns, or whose end is only estimated, says no end", () => {
@@ -849,7 +920,6 @@ test("the line of a phase has its time and the short words of the server", () =>
       look: "whole",
     };
     assert.deepStrictEqual(split.parts, [count, ...parts], name);
-    assert.strictEqual(split.age, null);
   }
 });
 
@@ -909,7 +979,7 @@ test("an earlier server's phase says its whole sentence, and no time", () => {
   );
 });
 
-test("a row is timed where its line or its end says a time", () => {
+test("a row is timed where its line says a time", () => {
   const at = "2026-01-01T10:00:00Z";
   const timed = (value: Phase) =>
     rows(plan(value), { "phase/1": true }).map(section.isTimed);
@@ -983,7 +1053,7 @@ test("a task row says its type unless it is implementation, its model and its ou
   );
 });
 
-test("the sentence of a task is one part, whole, and warns where its mark does", () => {
+test("the sentence of a task is one part, whatever it says, and warns where its mark does", () => {
   for (const text of [
     "working: Documents · Run the page's unit tests · 6\u00a0min",
     "last: Run the page's unit tests",
@@ -1000,13 +1070,9 @@ test("the sentence of a task is one part, whole, and warns where its mark does",
     "takes 6\u00a0min or more",
     "nothing has worked on this since 14:05 · Documents",
   ]) {
-    const partsOf = (mark: string) => {
-      const tasks = [
-        task("1", "in_progress", { model: null, says: says(text, mark) }),
-      ];
-      return rows(plan(phase("1", "in_progress", { tasks })))[1].parts;
-    };
-    assert.deepStrictEqual(partsOf("running"), [{ text }]);
+    const partsOf = (mark: string) =>
+      taskPartsOf("in_progress", { model: null, says: says(text, mark) });
+    assert.deepStrictEqual(partsOf("running"), [{ text, look: "capped" }]);
     assert.deepStrictEqual(partsOf("warn"), [{ text, tone: "warn" }]);
   }
 });
@@ -1065,7 +1131,6 @@ test("the first phase in progress is unfolded, its tasks right after it", () => 
     mark: { kind: "other", text: "pending", forUser: false },
     done: false,
     parts: [{ text: "pending" }, { text: "sonnet" }],
-    age: null,
   });
 });
 

@@ -44,10 +44,6 @@ const DEPLOYED: &str = "deployed";
 /// What a task's row says while nothing is known of what its agents do.
 const IN_PROGRESS_WORDS: &str = "in progress";
 const PERMISSION_WORDS: &str = "a permission in the terminal";
-/// The most characters of a call's description in a sentence.
-const DESCRIPTION_CHARS: usize = 60;
-/// The most characters of a task's title in the sentence of its phase.
-const TITLE_CHARS: usize = 40;
 /// Keeps a number on one line with its unit.
 const NO_BREAK_SPACE: char = '\u{a0}';
 
@@ -253,6 +249,33 @@ pub(super) struct PhaseSays {
     short: String,
 }
 
+/// What a task says of itself.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize)]
+struct TaskSays {
+    #[serde(flatten)]
+    says: Says,
+    #[serde(flatten)]
+    lasting: Option<Lasting>,
+}
+
+impl From<Says> for TaskSays {
+    fn from(says: Says) -> Self {
+        Self {
+            says,
+            lasting: None,
+        }
+    }
+}
+
+/// A sentence that ends in how long it has been true, in its two halves, so that a reader can count
+/// the time by itself.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize)]
+struct Lasting {
+    /// The sentence without the time.
+    short: String,
+    since: String,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize)]
 #[cfg_attr(test, derive(serde::Deserialize))]
 #[serde(rename_all = "lowercase")]
@@ -270,6 +293,17 @@ impl Mark {
         Says {
             text: text.into(),
             mark: self,
+        }
+    }
+
+    /// `short`, which has been true since `since`, followed by the minutes until `now`.
+    fn says_lasting(self, short: String, since: Timestamp, now: Timestamp) -> TaskSays {
+        TaskSays {
+            says: self.says(format!("{short}{}", for_minutes(since, now))),
+            lasting: Some(Lasting {
+                short,
+                since: format_seconds(since),
+            }),
         }
     }
 }
@@ -300,7 +334,7 @@ pub(super) struct AtWork {
 
 /// What a task says, and what belongs to that where it tells of the task's agents.
 struct Row {
-    says: Says,
+    says: TaskSays,
     at_work: Option<AtWork>,
     /// Since when nothing has been heard of the task's agents, if that is long.
     silent_since: Option<Timestamp>,
@@ -309,8 +343,9 @@ struct Row {
 impl Row {
     /// What follows the task's title in the sentence of its phase.
     fn line(&self) -> String {
+        let text = &self.says.says.text;
         match &self.at_work {
-            Some(_) if self.says.text != IN_PROGRESS_WORDS => format!(" · {}", self.says.text),
+            Some(_) if text != IN_PROGRESS_WORDS => format!(" · {text}"),
             _ => String::new(),
         }
     }
@@ -323,7 +358,7 @@ impl Row {
 
 /// The row of a task whose agents are as `summary` has them.
 fn of_agents(summary: &TaskSummary, now: Timestamp) -> Row {
-    let running = |text: String| Mark::Running.says(text);
+    let running = |text: String| TaskSays::from(Mark::Running.says(text));
     let heard = |since| AtWork {
         since,
         waits_on: None,
@@ -344,11 +379,10 @@ fn of_agents(summary: &TaskSummary, now: Timestamp) -> Row {
                 since: Some(dialog.since),
                 waits_on: Some(waits_on),
             };
-            (waits_for_you(PERMISSION_WORDS), at_work)
+            (waits_for_you(PERMISSION_WORDS).into(), at_work)
         }
         Doing::Reported { since, .. } => {
-            let lasted = for_minutes(since, now);
-            let text = format!("its agent has reported, not recorded yet{lasted}");
+            let short = "its agent has reported, not recorded yet".to_owned();
             let waits_on = WaitsOn::Record {
                 since: format_seconds(since),
             };
@@ -356,7 +390,7 @@ fn of_agents(summary: &TaskSummary, now: Timestamp) -> Row {
                 since: Some(since),
                 waits_on: Some(waits_on),
             };
-            (running(text), at_work)
+            (Mark::Running.says_lasting(short, since, now), at_work)
         }
         Doing::Runs(call) => {
             let what = call.description.as_ref().map_or_else(
@@ -367,15 +401,16 @@ fn of_agents(summary: &TaskSummary, now: Timestamp) -> Row {
                         "a command".to_owned()
                     }
                 },
-                description_text,
+                line_text,
             );
-            let lasted = call
-                .began
-                .map_or_else(String::new, |began| for_minutes(began, now));
-            (running(format!("{what}{lasted}")), heard(call.began))
+            let says = match call.began {
+                Some(began) => Mark::Running.says_lasting(what, began, now),
+                None => running(what),
+            };
+            (says, heard(call.began))
         }
         Doing::Silent { since } => (
-            Mark::Other.says(silence_words(since, now)),
+            Mark::Other.says(silence_words(since, now)).into(),
             heard(Some(since)),
         ),
         Doing::ReadAndSearched { calls, .. } => (running(read_words(calls)), heard(summary.heard)),
@@ -409,11 +444,6 @@ fn clock_time(at: Timestamp, now: Timestamp, zone: &TimeZone) -> String {
 
 fn line_text(line: &Line) -> String {
     line.as_str().to_owned()
-}
-
-/// A call's description as a sentence has it.
-fn description_text(line: &Line) -> String {
-    cut(line.as_str(), DESCRIPTION_CHARS)
 }
 
 fn whole_minutes(since: Timestamp, now: Timestamp) -> i64 {
@@ -454,9 +484,9 @@ fn call_words(call: &ShownCall) -> Option<String> {
 fn last_call_words(call: &ShownCall) -> Option<String> {
     match &call.description {
         Some(description) if !call.is_edit() => {
-            let description = description_text(description);
+            let description = description.as_str();
             Some(match call.outcome {
-                Outcome::Running => description,
+                Outcome::Running => description.to_owned(),
                 Outcome::LostSight => format!("started: {description}"),
                 _ => format!("last: {description}"),
             })
@@ -530,7 +560,7 @@ struct ToldPhase<'a> {
 struct ToldTask<'a> {
     #[serde(flatten)]
     task: &'a Task,
-    says: Says,
+    says: TaskSays,
     #[serde(skip)]
     at_work: Option<AtWork>,
 }
@@ -636,7 +666,7 @@ impl ToldPlan<'_> {
             .filter(|phase| phase.fields.id == id.phase)
             .flat_map(|phase| phase.tasks.iter().flatten())
             .find(|told| told.task.id == id.task)
-            .map(|told| (told.task, &told.says, told.at_work.as_ref()))
+            .map(|told| (told.task, &told.says.says, told.at_work.as_ref()))
     }
 }
 
@@ -886,8 +916,8 @@ impl Case<'_, '_> {
     }
 
     fn task_row(&self, task: &Task) -> Row {
-        let says = |says| Row {
-            says,
+        let says = |says: Says| Row {
+            says: says.into(),
             at_work: None,
             silent_since: None,
         };
@@ -994,12 +1024,12 @@ impl Case<'_, '_> {
         } else {
             String::new()
         };
-        let blockers = listed(&self.waits_for);
+        let phases = named("Phase", &self.waits_for);
         let short_blockers = joined(&self.waits_for, &format!(" and{NO_BREAK_SPACE}"));
         let (split, short_split) = self.missing_split_endings();
         Some(
             Mark::Waiting
-                .says(format!("waiting for Phase {blockers}{gate}{split}"))
+                .says(format!("waiting for {phases}{gate}{split}"))
                 .with_short(format!("after {short_blockers}{short_gate}{short_split}")),
         )
     }
@@ -1074,7 +1104,7 @@ impl Case<'_, '_> {
             .tasks
             .iter()
             .find(|task| self.is_ready_for_user(task))?;
-        Some(waits_for_you(&name_of(task)).with_short(waits_for_you_words(&whole_name_of(task))))
+        Some(waits_for_you(&name_of(task)).short_as_text())
     }
 
     fn waits_for_ci(&self) -> Option<PhaseSays> {
@@ -1286,7 +1316,7 @@ impl Case<'_, '_> {
         if blockers.is_empty() {
             return Mark::Open.says("not started");
         }
-        Mark::Waiting.says(format!("waiting for Task {}", listed(&blockers)))
+        Mark::Waiting.says(format!("waiting for {}", named("Task", &blockers)))
     }
 
     /// What the checks of the phase's commit say, without one those of its pull request. `None`
@@ -1470,30 +1500,21 @@ fn as_written(status: Option<&str>) -> Says {
     Mark::Other.says(text.map_or_else(|| "no status".to_owned(), |text| text.replace('_', " ")))
 }
 
-fn whole_title(task: &Task) -> Option<&str> {
+/// `None` for a title that is blank.
+fn title_of(task: &Task) -> Option<&str> {
     task.title
         .as_deref()
         .filter(|title| !title.trim().is_empty())
 }
 
-/// The task's title as the sentence of its phase has it.
-fn short_title(task: &Task) -> Option<String> {
-    whole_title(task).map(|title| cut(title, TITLE_CHARS))
-}
-
 /// The task's title, or its id for one without a title.
 fn name_of(task: &Task) -> String {
-    short_title(task).unwrap_or_else(|| format!("Task {}", task.id))
-}
-
-/// As [`name_of`], with the title uncut.
-fn whole_name_of(task: &Task) -> String {
-    whole_title(task).map_or_else(|| format!("Task {}", task.id), str::to_owned)
+    title_of(task).map_or_else(|| format!("Task {}", task.id), str::to_owned)
 }
 
 /// "Task 17 Fix Pane Keys", or "Task 17" for one without a title.
 fn id_and_title(task: &Task) -> String {
-    let title = short_title(task).map_or_else(String::new, |title| format!(" {title}"));
+    let title = title_of(task).map_or_else(String::new, |title| format!(" {title}"));
     format!("Task {}{title}", task.id)
 }
 
@@ -1507,15 +1528,14 @@ fn and_more(others: usize) -> String {
 
 /// "Task 13 is not", "Tasks 13 and 14 are not".
 fn are_not(noun: &str, ids: &[&str]) -> String {
-    match ids {
-        [id] => format!("{noun} {id} is not"),
-        _ => format!("{noun}s {} are not", listed(ids)),
-    }
+    let are = if ids.len() == 1 { "is" } else { "are" };
+    format!("{} {are} not", named(noun, ids))
 }
 
-/// "4", "4 and 5", "4, 5 and 6".
-fn listed<T: AsRef<str>>(ids: &[T]) -> String {
-    joined(ids, " and ")
+/// "Task 4", "Tasks 4 and 5", "Tasks 4, 5 and 6".
+fn named<T: AsRef<str>>(noun: &str, ids: &[T]) -> String {
+    let plural = if ids.len() == 1 { "" } else { "s" };
+    format!("{noun}{plural} {}", joined(ids, " and "))
 }
 
 /// The ids with commas between them, and with `last` before the last one.

@@ -50,15 +50,21 @@ test("the head says what the agents edited, where that is known", () => {
 test("the head says git's count, and how many files are not in it", () => {
   const sum = { files: 7, added: 212, removed: 48, uncounted: 0 };
   assert.deepStrictEqual(changedHead(sum), {
-    files: "7 changed",
-    added: "+212",
-    removed: "−48",
+    changed: {
+      files: "7 changed",
+      counts: { added: "+212", removed: "−48" },
+    },
     notCounted: "",
   });
   assert.strictEqual(
     changedHead({ ...sum, uncounted: 2 }).notCounted,
     "2 not counted",
   );
+});
+
+test("the head has no count where no file has changed", () => {
+  const sum = { files: 0, added: 0, removed: 0, uncounted: 0 };
+  assert.deepStrictEqual(changedHead(sum), { changed: null, notCounted: "" });
 });
 
 test("every reason for no changes has its text", () => {

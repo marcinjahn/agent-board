@@ -104,13 +104,19 @@ export function editedHead(
 
 export type LineCounts = { added: string; removed: string };
 
-/* Git's count. */
-export function changedHead(
-  sum: ChangesSum,
-): { files: string; notCounted: string } & LineCounts {
+/* Git's count, null where no file has changed. */
+export function changedHead(sum: ChangesSum): {
+  changed: { files: string; counts: LineCounts } | null;
+  notCounted: string;
+} {
   return {
-    files: sum.files + " changed",
-    ...signed(sum.added, sum.removed),
+    changed:
+      sum.files > 0
+        ? {
+            files: sum.files + " changed",
+            counts: signed(sum.added, sum.removed),
+          }
+        : null,
     notCounted: sum.uncounted > 0 ? sum.uncounted + " not counted" : "",
   };
 }

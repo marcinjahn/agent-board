@@ -130,6 +130,25 @@ fn says(text: &str, mark: &str) -> Value {
     json!({"text": text, "mark": mark})
 }
 
+/// What a task says of a call or a report that has lasted since the event `began`.
+fn says_lasting(short: &str, minutes: &str, began: &Value) -> Value {
+    let at = began["at"].as_str().expect("a time");
+    let at: Timestamp = at.parse().expect("a time");
+    let since = Timestamp::from_second(at.as_second()).expect("a time");
+    json!({
+        "text": format!("{short} · {minutes}"),
+        "mark": "running",
+        "short": short,
+        "since": since.to_string(),
+    })
+}
+
+fn told_by<'a>(events: &'a [Value], agent: &str, kind: &str) -> &'a Value {
+    let mut told = events.iter().rev();
+    told.find(|event| event["agentId"] == agent && event["event"] == kind)
+        .expect("an event of the agent")
+}
+
 fn phase_says(text: &str, mark: &str, short: &str) -> Value {
     json!({"text": text, "mark": mark, "short": short})
 }
@@ -236,14 +255,16 @@ impl Work {
 async fn tasks_at_work_at_once_say_each_what_their_agent_does() {
     let work = Work::new().await;
     let before = work.plan().await;
+    let events = three_agents();
 
-    work.take(&three_agents()).await;
+    work.take(&events).await;
 
     let plan = work.plan().await;
     let phases = &plan["phases"];
+    let command = told_by(&events, "a", "PreToolUse");
     assert_eq!(
         phases[0]["tasks"][0]["says"],
-        says("Run the page's unit tests · 6\u{a0}min", "running")
+        says_lasting("Run the page's unit tests", "6\u{a0}min", command)
     );
     assert_eq!(
         phases[0]["says"],
@@ -257,11 +278,13 @@ async fn tasks_at_work_at_once_say_each_what_their_agent_does() {
         phases[1]["tasks"][0]["says"],
         says("edited a file", "running")
     );
+    let report = told_by(&events, "c", "SubagentStop");
     assert_eq!(
         phases[1]["tasks"][1]["says"],
-        says(
-            "its agent has reported, not recorded yet · 3\u{a0}min",
-            "running"
+        says_lasting(
+            "its agent has reported, not recorded yet",
+            "3\u{a0}min",
+            report
         )
     );
     assert_eq!(
@@ -305,6 +328,7 @@ async fn the_timeline_of_a_task_tells_its_agents_calls() {
         "Run the page's unit tests · 6\u{a0}min"
     );
     assert!(timeline["now"]["since"].is_string(), "{timeline}");
+    assert_eq!(timeline["now"].get("short"), None);
     assert!(timeline["lastEventAt"].is_string(), "{timeline}");
     assert_eq!(timeline["waitsOn"], Value::Null);
     assert_eq!(timeline["calls"]["commands"], 2);
@@ -339,10 +363,10 @@ async fn the_timeline_of_a_task_tells_its_agents_calls() {
 }
 
 #[tokio::test]
-async fn a_long_description_is_cut_on_the_rows_and_whole_in_the_timeline() {
+async fn a_long_description_is_whole_on_the_rows_and_in_the_timeline() {
     let work = Work::new().await;
-    let whole = "ż".repeat(70);
-    let shown = format!("{}… · 6\u{a0}min", "ż".repeat(59));
+    let whole = "ż".repeat(200);
+    let shown = format!("{whole} · 6\u{a0}min");
     let mut events = starts_in("a", "made-up-phase-1-task-1", 500).to_vec();
     events.push(begin("a", 390, "run", "Bash", &whole));
     work.take(&events).await;
@@ -350,9 +374,10 @@ async fn a_long_description_is_cut_on_the_rows_and_whole_in_the_timeline() {
     let plan = work.plan().await;
     let timeline = work.get(&timeline_route(1, 1)).await;
 
+    let command = told_by(&events, "a", "PreToolUse");
     assert_eq!(
         plan["phases"][0]["tasks"][0]["says"],
-        says(&shown, "running")
+        says_lasting(&whole, "6\u{a0}min", command)
     );
     assert_eq!(
         plan["phases"][0]["says"],
@@ -398,12 +423,14 @@ async fn the_agents_of_a_phase_are_counted() {
 async fn with_task_activity_off_rows_still_tell_and_lines_hold_no_command_or_file() {
     let off = Harness::with_config(|config| config.task_activity = TaskActivitySetting::Off);
     let work = Work::over(off).await;
-    work.take(&three_agents()).await;
+    let events = three_agents();
+    work.take(&events).await;
 
     let plan = work.plan().await;
+    let command = told_by(&events, "a", "PreToolUse");
     assert_eq!(
         plan["phases"][0]["tasks"][0]["says"],
-        says("Run the page's unit tests · 6\u{a0}min", "running")
+        says_lasting("Run the page's unit tests", "6\u{a0}min", command)
     );
     for (phase, private) in [(1, "axolotl"), (2, "numbat")] {
         let timeline = work.get(&timeline_route(phase, 1)).await;

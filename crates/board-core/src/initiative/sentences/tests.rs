@@ -132,6 +132,17 @@ fn says(text: &str, mark: &str) -> Value {
     json!({"text": text, "mark": mark})
 }
 
+/// What a task says of a call or a report since `time` of the day the plan is told on, at 12:00:
+/// `short`, with `minutes` after it in the whole sentence.
+fn says_lasting(short: &str, minutes: &str, time: &str) -> Value {
+    json!({
+        "text": format!("{short}{minutes}"),
+        "mark": "running",
+        "short": short,
+        "since": format!("2026-03-02T{time}Z"),
+    })
+}
+
 /// Asserts what the last of `phases` says.
 #[track_caller]
 fn assert_last(
@@ -165,7 +176,7 @@ fn in_progress(tasks: &Value) -> Value {
 /// About what a row shows of a sentence on a phone 375 pixels wide.
 const SEEN_ON_A_PHONE: usize = 28;
 
-/// A title that fits its cut and one far longer than that.
+/// A title that fits a row and one far longer than that.
 fn short_and_long_titles() -> [String; 2] {
     ["Documents".to_owned(), "Documents ".repeat(30)]
 }
@@ -338,11 +349,11 @@ mod pending_phase {
     fn it_names_the_blockers_and_the_gate() {
         for (blockers, gate, text) in [
             (json!([4]), "none", "waiting for Phase 4"),
-            (json!([3, 4, 5, 4]), "none", "waiting for Phase 4 and 5"),
+            (json!([3, 4, 5, 4]), "none", "waiting for Phases 4 and 5"),
             (
                 json!([4, 5, "x"]),
                 "merged",
-                "waiting for Phase 4, 5 and x to be merged",
+                "waiting for Phases 4, 5 and x to be merged",
             ),
             (json!([5]), "deployed", "waiting for Phase 5 to be deployed"),
             (json!([4, 7]), "none", "waiting for Phase 4"),
@@ -881,23 +892,17 @@ mod phase_in_progress {
     }
 
     #[test]
-    fn a_task_title_is_cut_at_40_characters_in_the_sentence_of_its_phase_alone() {
-        let whole = "ż".repeat(40);
-        let cut = format!("{}…", "ż".repeat(39));
-        for (title, shown) in [(whole.clone(), &whole), (format!("{whole}ż"), &cut)] {
-            for (status, kind, text, mark) in [
-                ("in_progress", "implementation", "working: ", "running"),
-                ("pending", "user", "waits for you: ", "waiting"),
-                ("pending", "implementation", "next: Task 1 ", "open"),
-            ] {
-                let phase = in_progress(&json!([
-                    {"id": 1, "title": title, "status": status, "type": kind},
-                ]));
-                let told = told(&phase, &working(), &nothing_known());
-                let phase = &told["phases"][0];
-                assert_eq!(full(&phase["says"]), says(&format!("{text}{shown}"), mark));
-                assert_eq!(phase["tasks"][0]["title"], title.as_str());
-            }
+    fn a_long_task_title_is_whole_in_the_sentence_of_its_phase() {
+        let title = "ż".repeat(300);
+        for (status, kind, text, mark) in [
+            ("in_progress", "implementation", "working: ", "running"),
+            ("pending", "user", "waits for you: ", "waiting"),
+            ("pending", "implementation", "next: Task 1 ", "open"),
+        ] {
+            let phase = in_progress(&json!([
+                {"id": 1, "title": title, "status": status, "type": kind},
+            ]));
+            assert_says(&phase, &format!("{text}{title}"), mark);
         }
     }
 
@@ -1152,14 +1157,11 @@ mod no_task_left {
     }
 
     #[test]
-    fn the_title_is_cut_at_40_characters() {
-        let whole = "ż".repeat(40);
-        let cut = format!("{}…", "ż".repeat(39));
-        for (title, shown) in [(whole.clone(), &whole), (format!("{whole}ż"), &cut)] {
-            let phases = in_progress(&json!([{"id": 1, "title": title, "status": "completed"}]));
-            let text = format!("next step not planned yet · Task 1 {shown} finished");
-            assert_says(&phases, &text, "open");
-        }
+    fn a_long_title_is_whole() {
+        let title = "ż".repeat(300);
+        let phases = in_progress(&json!([{"id": 1, "title": title, "status": "completed"}]));
+        let text = format!("next step not planned yet · Task 1 {title} finished");
+        assert_says(&phases, &text, "open");
     }
 }
 
@@ -1546,7 +1548,7 @@ mod task {
                 says(DECISION, "waiting"),
                 says("waits for you", "waiting"),
                 says("waits for you", "waiting"),
-                says("waiting for Task 3 and 4", "waiting"),
+                says("waiting for Tasks 3 and 4", "waiting"),
                 says("in progress", "running"),
                 says("not started", "open"),
                 says("waiting for Task none such", "waiting"),
@@ -1683,54 +1685,54 @@ mod agents_at_work {
 
     #[track_caller]
     fn assert_task_says(events: Vec<Value>, text: &str) {
+        assert_task(events, &says(text, "running"));
+    }
+
+    /// Asserts that the only task says `short` and `minutes` of what began at `time`.
+    #[track_caller]
+    fn assert_lasts(events: Vec<Value>, short: &str, minutes: &str, time: &str) {
+        assert_task(events, &says_lasting(short, minutes, time));
+    }
+
+    /// Asserts what the only task says, and that its phase says the same.
+    #[track_caller]
+    fn assert_task(events: Vec<Value>, expected: &Value) {
         let (task, phase) = told_after(events);
-        assert_eq!(task, says(text, "running"));
-        let expected = format!("working: Documents · {text}");
-        assert_eq!(phase, says(&expected, "running"));
+        assert_eq!(task, *expected);
+        let text = expected["text"].as_str().unwrap();
+        let of_phase = format!("working: Documents · {text}");
+        assert_eq!(phase, says(&of_phase, "running"));
     }
 
     #[test]
     fn a_running_command_is_told_by_its_description_and_for_how_long() {
-        let tests = Some("Run the page's unit tests");
-        assert_task_says(
-            vec![begin("a", "11:53:30", "c", "Bash", tests)],
-            "Run the page's unit tests · 6\u{a0}min",
-        );
-        assert_task_says(
-            vec![begin("a", "11:59:30", "c", "Bash", tests)],
-            "Run the page's unit tests",
-        );
-        assert_task_says(
-            vec![begin("a", "11:53:30", "c", "Bash", None)],
-            "a command · 6\u{a0}min",
-        );
-        assert_task_says(
-            vec![begin("a", "11:53:30", "c", "Agent", None)],
-            "an agent · 6\u{a0}min",
-        );
+        let tests = "Run the page's unit tests";
+        for (time, minutes) in [("11:53:30", " · 6\u{a0}min"), ("11:59:30", "")] {
+            let events = vec![begin("a", time, "c", "Bash", Some(tests))];
+            assert_lasts(events, tests, minutes, time);
+        }
+        for (tool, short) in [("Bash", "a command"), ("Agent", "an agent")] {
+            let events = vec![begin("a", "11:53:30", "c", tool, None)];
+            assert_lasts(events, short, " · 6\u{a0}min", "11:53:30");
+        }
     }
 
     #[test]
-    fn a_long_description_is_cut_at_60_characters_and_the_minutes_follow() {
-        let whole = "ż".repeat(60);
-        let long = format!("{whole}ż");
-        let cut = format!("{}…", "ż".repeat(59));
-        // The limit falls between the letter and its accent.
-        let accented = format!("{}e\u{301}ż", "ż".repeat(58));
-        let before_it = format!("{}…", "ż".repeat(58));
-        for (description, shown) in [(&whole, &whole), (&long, &cut), (&accented, &before_it)] {
-            assert_task_says(
-                vec![begin("a", "11:53:30", "c", "Bash", Some(description))],
-                &format!("{shown} · 6\u{a0}min"),
-            );
-            assert_task_says(
-                vec![
-                    begin("a", "11:55:00", "s", "WebSearch", Some(description)),
-                    end("a", "11:55:01", "s", "WebSearch"),
-                ],
-                &format!("last: {shown}"),
-            );
-        }
+    fn a_description_of_200_characters_is_whole() {
+        let description = "ż".repeat(200);
+        assert_lasts(
+            vec![begin("a", "11:53:30", "c", "Bash", Some(&description))],
+            &description,
+            " · 6\u{a0}min",
+            "11:53:30",
+        );
+        assert_task_says(
+            vec![
+                begin("a", "11:55:00", "s", "WebSearch", Some(&description)),
+                end("a", "11:55:01", "s", "WebSearch"),
+            ],
+            &format!("last: {description}"),
+        );
     }
 
     #[test]
@@ -1874,32 +1876,28 @@ mod agents_at_work {
     #[test]
     fn a_call_whose_end_nobody_saw_is_told_by_its_start_until_it_is_silent() {
         let phases = documents();
-        let whole = "ż".repeat(60);
-        let long = format!("{whole}ż");
-        let cut = format!("{}…", "ż".repeat(59));
-        for (description, shown) in [(&whole, &whole), (&long, &cut)] {
-            for (time, text, phase_text, mark) in [
-                (
-                    "11:53:30",
-                    format!("started: {shown}"),
-                    format!("working: Documents · started: {shown}"),
-                    "running",
-                ),
-                (
-                    "11:45:30",
-                    "nothing heard for 14\u{a0}min".to_owned(),
-                    "nothing heard for 14\u{a0}min · Documents".to_owned(),
-                    "other",
-                ),
-            ] {
-                let mut events: Vec<Value> = enters("a", 1, "11:40:00").into();
-                events.push(begin("a", time, "c", "Bash", Some(description)));
-                let session = after_a_restart(&phases, &events);
-                let told = told(&phases, &session, &nothing_known());
-                let phase = &told["phases"][0];
-                assert_eq!(phase["tasks"][0]["says"], says(&text, mark));
-                assert_eq!(full(&phase["says"]), says(&phase_text, mark));
-            }
+        let description = "ż".repeat(200);
+        for (time, text, phase_text, mark) in [
+            (
+                "11:53:30",
+                format!("started: {description}"),
+                format!("working: Documents · started: {description}"),
+                "running",
+            ),
+            (
+                "11:45:30",
+                "nothing heard for 14\u{a0}min".to_owned(),
+                "nothing heard for 14\u{a0}min · Documents".to_owned(),
+                "other",
+            ),
+        ] {
+            let mut events: Vec<Value> = enters("a", 1, "11:40:00").into();
+            events.push(begin("a", time, "c", "Bash", Some(&description)));
+            let session = after_a_restart(&phases, &events);
+            let told = told(&phases, &session, &nothing_known());
+            let phase = &told["phases"][0];
+            assert_eq!(phase["tasks"][0]["says"], says(&text, mark));
+            assert_eq!(full(&phase["says"]), says(&phase_text, mark));
         }
     }
 
@@ -1932,12 +1930,14 @@ mod agents_at_work {
 
     #[test]
     fn a_turn_that_ended_comes_before_a_command_that_still_runs() {
-        assert_task_says(
+        assert_lasts(
             vec![
                 begin("a", "11:50:00", "c", "Bash", Some("Serve the page")),
                 event("SubagentStop", "a", "11:56:30", json!({})),
             ],
-            "its agent has reported, not recorded yet · 3\u{a0}min",
+            "its agent has reported, not recorded yet",
+            " · 3\u{a0}min",
+            "11:56:30",
         );
     }
 
@@ -1978,7 +1978,10 @@ mod agents_at_work {
 
         let (phase, tasks) = phase_and_tasks(&events);
         assert_eq!(phase, says("working: 3 tasks", "running"));
-        assert_eq!(tasks[1], says("Build the index · 6\u{a0}min", "running"));
+        assert_eq!(
+            tasks[1],
+            says_lasting("Build the index", " · 6\u{a0}min", "11:53:30")
+        );
         assert_eq!(tasks[2], says("in progress", "running"));
 
         events.push(event(
@@ -2026,7 +2029,7 @@ mod agents_at_work {
         let task = &told["phases"][0]["tasks"][0];
         assert_eq!(
             task["says"],
-            says("Build the index · 6\u{a0}min", "running")
+            says_lasting("Build the index", " · 6\u{a0}min", "11:53:30")
         );
         assert!(!told.to_string().contains("quokka"), "{told}");
     }
@@ -2421,21 +2424,14 @@ mod agents_at_work {
         }
 
         #[test]
-        fn the_title_is_cut_at_40_characters_and_may_be_missing() {
-            let whole = "ż".repeat(40);
-            let long = format!("{whole}ż");
-            let cut = format!("{}…", "ż".repeat(39));
-            // The limit falls between the letter and its accent.
-            let accented = format!("{}e\u{301}ż", "ż".repeat(38));
-            let before_it = format!("{}…", "ż".repeat(38));
-            for (title, shown) in [(&whole, &whole), (&long, &cut), (&accented, &before_it)] {
-                let mut phases = documents();
-                phases[0]["tasks"][0]["title"] = title.as_str().into();
-                assert_eq!(
-                    phase_text(&phases, &quiet()),
-                    format!("nothing has worked on this since 13:40 · Task 1 {shown}")
-                );
-            }
+        fn the_title_is_whole_and_may_be_missing() {
+            let title = "ż".repeat(300);
+            let mut phases = documents();
+            phases[0]["tasks"][0]["title"] = title.as_str().into();
+            assert_eq!(
+                phase_text(&phases, &quiet()),
+                format!("nothing has worked on this since 13:40 · Task 1 {title}")
+            );
 
             let untitled = in_progress(&json!([{"id": 1, "status": "in_progress"}]));
             assert_eq!(

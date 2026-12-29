@@ -89,7 +89,9 @@ export class InitiativePart extends DrawnOnChange<InitiativeProps> {
                 key={group}
                 id={"initiative-" + group}
                 label={GROUP_LABELS[group]}
-                number={entries.filter(({ row }) => row.kind === "phase").length}
+                number={
+                  entries.filter(({ row }) => row.kind === "phase").length
+                }
               >
                 {drawnSteps(entries)}
               </ListGroup>
@@ -161,7 +163,7 @@ function PlanFigures({ figures }: { figures: Figure[] }) {
           <span class="visually-hidden">{label + " " + value}</span>
           <span
             class={
-              "grouped-box plan-figure" + (forUser && value ? " needs" : "")
+              "plan-figure" + (forUser && value ? " grouped-box needs" : "")
             }
             aria-hidden="true"
           >

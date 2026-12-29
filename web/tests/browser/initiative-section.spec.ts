@@ -124,8 +124,8 @@ async function expectNumbersBesideText(rows: Locator[]): Promise<number[]> {
   return places.map(({ titleLines }) => titleLines);
 }
 
-/** The figures of the head stand on one row, each column whole and inside the window. Returns where
- * the columns begin. */
+/** The figures of the head stand on one row, each column whole and inside the window, its label on
+ * one line and its figure at the start of it. Returns where the columns begin. */
 async function figurePlaces(page: Page): Promise<number[]> {
   const columns = section(page).locator(".plan-figures > li");
   await expect(columns).toHaveCount(3);
@@ -134,7 +134,33 @@ async function figurePlaces(page: Page): Promise<number[]> {
     boxes.push(await rectangleOf(column));
     const { width, visibleWidth } = await scrollOf(column);
     expect.soft(width, "a figure's width").toBeLessThanOrEqual(visibleWidth);
+
+    const { figure, label, lines } = await column.evaluate((column) => {
+      const rectanglesOf = (node: Node) => {
+        const range = document.createRange();
+        range.selectNodeContents(node);
+        return [...range.getClientRects()];
+      };
+      const figure = column.querySelector(".plan-figure")!;
+      const label = rectanglesOf(column.querySelector(".plan-figure-label")!);
+      return {
+        /* The amber one begins with its box. */
+        figure: figure.matches(".needs")
+          ? figure.getBoundingClientRect().left
+          : rectanglesOf(figure)[0].left,
+        label: label[0].left,
+        lines: new Set(label.map(({ top }) => Math.round(top))).size,
+      };
+    });
+    expect.soft(lines, "the lines of a figure's label").toBe(1);
+    expect
+      .soft(Math.abs(figure - label), "from a label's start to its figure")
+      .toBeLessThanOrEqual(1);
   }
+  for (const [index, { left }] of boxes.slice(1).entries())
+    expect
+      .soft(left - boxes[index]!.right, "the gap between two figures")
+      .toBeGreaterThanOrEqual(11.5);
   expectOnePlace(
     boxes.map(({ top }) => top),
     "the tops of the figures",
@@ -162,13 +188,13 @@ const headingsOf = (page: Page) =>
 const colourOf = (locator: Locator) =>
   locator.evaluate((element) => getComputedStyle(element).color);
 
-/** The title of every row and the parts of its line are in sight whole, but for a free text that has
- * a limit of lines, and no line of parts begins or ends with a separator. */
+/** The title of every row and the parts of its line are in sight whole, but for a text that has a
+ * limit of lines, and no line of parts begins or ends with a separator. */
 async function expectRowsWhole(page: Page): Promise<void> {
   for (const row of await section(page).locator("[data-step]").all()) {
     const key = await row.getAttribute("data-step");
     const parts = await row
-      .locator(".line-part:not(:has(.line-part-limited))")
+      .locator(".line-part:not(:has(.line-part-limited, .line-part-capped))")
       .all();
     for (const words of [row.locator(".grouped-title"), ...parts]) {
       const { cutOff } = await inkOf(words, row);
@@ -227,7 +253,9 @@ async function expectOneLine(row: Locator): Promise<void> {
 /** Beside the text of the row there is at most its arrow. */
 async function expectOnlyArrowAtEnd(row: Locator): Promise<void> {
   await expect
-    .soft(row.locator(":scope > .grouped-text ~ :not(svg)"))
+    .soft(
+      row.locator(":scope > :is(.grouped-text, .grouped-numbered) ~ :not(svg)"),
+    )
     .toHaveCount(0);
 }
 
@@ -260,11 +288,7 @@ async function expectKeptInNarrowList(page: Page): Promise<void> {
       .soft(Math.abs(arrow[side] - chevron[side]), `the arrows' ${side}`)
       .toBeLessThanOrEqual(0.5);
 
-  /* The word before the time is for a screen reader alone. */
-  const age = await inkOf(opening.locator(".grouped-age .since"), opening);
-  expect
-    .soft(age.cutOff, "how much of a task's age is cut off")
-    .toBeLessThanOrEqual(0.5);
+  await expectOnlyArrowAtEnd(opening);
 }
 
 test("the head and the groups say where the plan stands, and the sheet of a phase or a task says the rest", async ({
@@ -579,7 +603,7 @@ const SENT_PHASES = [
     title: LONG_TITLE.repeat(3),
     status: "pending",
     says: {
-      text: "waiting for Phase 1, 2, 3, 4, 5, 6, 7 and 8",
+      text: "waiting for Phases 1, 2, 3, 4, 5, 6, 7 and 8",
       mark: "waiting",
       short: AFTER_EIGHT,
     },
@@ -675,6 +699,117 @@ test("a row of the plan is read whole in a narrow list, but for a free text, whi
   expect(cutOff, "how much of the sheet's text is cut off").toBeLessThanOrEqual(
     0.5,
   );
+});
+
+/** About 150 characters. */
+const LONG_CALL =
+  "Compare the scans of every drawer in the reading room with the old cards, and note for each of them which titles, dates and shelf marks are missing now";
+const SHORT_CALL = "Count cards";
+
+/** A task whose call has run for six minutes. */
+const runningTask = (id: string, call: string) => ({
+  id,
+  title: LONG_TITLE,
+  status: "in_progress",
+  type: "implementation",
+  model: "opus",
+  startedAt: minutesAgo(20.5),
+  says: {
+    text: `${call} · 6\u00a0min`,
+    mark: "running",
+    short: call,
+    since: minutesAgo(6.5),
+  },
+});
+
+/** The lines that a text with a limit has in sight, and the words of it that are neither whole in
+ * sight nor whole out of it. */
+const cappedText = (text: Locator) =>
+  text.evaluate((element) => {
+    const { top, bottom } = element.getBoundingClientRect();
+    const node = element.firstChild as Text;
+    const broken = [...node.data.matchAll(/\S+/g)].filter((word) => {
+      const range = document.createRange();
+      range.setStart(node, word.index);
+      range.setEnd(node, word.index + word[0].length);
+      const boxes = [...range.getClientRects()];
+      const isInSight = boxes.every(
+        (box) => box.top >= top - 1 && box.bottom <= bottom + 1,
+      );
+      const isOutOfSight = boxes.every((box) => box.top >= bottom - 1);
+      return boxes.length !== 1 || !(isInSight || isOutOfSight);
+    });
+    return {
+      lines: (bottom - top) / parseFloat(getComputedStyle(element).lineHeight),
+      hasMore: element.scrollHeight > element.clientHeight + 1,
+      broken: broken.map(([word]) => word),
+    };
+  });
+
+test("what a task's call does takes two lines of its row at most, and how long it has run stands beside it", async ({
+  page,
+  sessions,
+  isMobile,
+}) => {
+  test.skip(!isMobile, "the windows are a phone's");
+  const { sid } = await sessions.add({
+    initiative: {
+      name: NAME,
+      phases: [{ title: "Card index", status: "in_progress" }],
+    },
+  });
+  const phases = [
+    {
+      id: "1",
+      title: "Card index",
+      status: "in_progress",
+      startedAt: minutesAgo(30),
+      says: { text: `working: ${LONG_CALL}`, mark: "running", short: "" },
+      tasks: [runningTask("1", LONG_CALL), runningTask("2", SHORT_CALL)],
+    },
+  ];
+  await page.route(PLAN_REQUEST, async (route) => {
+    const response = await route.fetch();
+    const sent = await response.json();
+    await route.fulfill({ response, json: { ...sent, phases } });
+  });
+  await openPlan(page, sid);
+
+  const [long, short] = [stepRow(page, 1, 1), stepRow(page, 1, 2)];
+  await expect(long).toContainText(LONG_CALL);
+  for (const size of [
+    { width: 320, height: 568 },
+    { width: 375, height: 667 },
+  ])
+    await test.step(`in a window of ${size.width} px`, async () => {
+      await page.setViewportSize(size);
+      await expectRowsWhole(page);
+      await expectNoSidewaysScrolling(page);
+
+      const ofLong = await cappedText(long.locator(".line-part-capped"));
+      expect.soft(ofLong.lines, "the lines of the long one").toBeCloseTo(2, 1);
+      expect.soft(ofLong.hasMore, "whether the long one has more").toBe(true);
+      expect.soft(ofLong.broken, "words cut by the limit").toEqual([]);
+      const ofShort = await cappedText(short.locator(".line-part-capped"));
+      expect.soft(ofShort.lines, "the lines of the short").toBeCloseTo(1, 1);
+
+      for (const row of [long, short]) {
+        await expect(row.locator(".line-part")).toHaveText([
+          /^(Compare|Count) /,
+          /^for\s6\smin$/,
+          /^started\s20\smin\sago$/,
+          "opus",
+        ]);
+        await expect(row.locator(".line-part-capped")).not.toContainText("min");
+        await expectOnlyArrowAtEnd(row);
+        const title = await rectangleOf(row.locator(".grouped-title"));
+        const line = await rectangleOf(row.locator(".line-parts"));
+        expect.soft(title.width, "the title's width").toBeGreaterThan(180);
+        expect
+          .soft(line.top, "the line is under the title")
+          .toBeGreaterThanOrEqual(title.bottom - 1);
+      }
+    });
 });
 
 test("the chevron's choice outlasts a reload, and the plan says that it loads, that it failed or that it is empty", async ({

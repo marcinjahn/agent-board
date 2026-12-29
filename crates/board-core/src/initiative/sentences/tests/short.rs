@@ -211,15 +211,15 @@ fn a_decision_on_a_review_is_said_in_full() {
 #[test]
 fn what_waits_for_the_user_has_its_whole_title() {
     let title = "Try the long way round the lake and note every gate";
-    let cut = "Try the long way round the lake and not…";
+    let says = format!("waits for you: {title}");
     assert_short(
         &in_progress(&json!([
             {"id": 1, "type": "user", "status": "pending", "title": title},
         ])),
         &working(),
         &nothing_known(),
-        (&format!("waits for you: {cut}"), "waiting"),
-        &format!("waits for you: {title}"),
+        (&says, "waiting"),
+        &says,
     );
     assert_short(
         &in_progress(&json!([{"id": 6, "type": "user", "status": "pending"}])),
