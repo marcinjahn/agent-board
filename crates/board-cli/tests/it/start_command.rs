@@ -472,6 +472,7 @@ fn the_plain_integration_hands_the_command_to_systemd_run_and_never_calls_the_wi
                 "--user",
                 "--collect",
                 "--quiet",
+                "--expand-environment=no",
                 "--description=Agent board: session terminal",
                 "--"
             ]

@@ -36,6 +36,9 @@ impl PlainPlacement {
         let mut systemd_run = Command::new(&self.systemd_run);
         systemd_run
             .args(["--user", "--collect", "--quiet"])
+            // The user manager otherwise expands environment variables in the arguments of a
+            // unit's command, whatever their quoting for the shell.
+            .arg("--expand-environment=no")
             // Without one the unit is described by its command line, which the user manager
             // writes into the journal.
             .arg("--description=Agent board: session terminal")
@@ -203,6 +206,7 @@ mod tests {
                 "--user",
                 "--collect",
                 "--quiet",
+                "--expand-environment=no",
                 "--description=Agent board: session terminal",
                 "--",
                 "/bin/sh",
@@ -210,6 +214,33 @@ mod tests {
                 "alacritty -e 'launch' 'it'"
             ]
         );
+    }
+
+    #[test]
+    fn a_dollar_in_the_command_reaches_the_shell_as_given() {
+        let command = "foot 'launch' '--name' '${HOME}' '--' 'count the $$'";
+        let stand_in = StandIn::new("exit 0");
+        let environment = UserEnvironment::default();
+
+        PlainPlacement::new(stand_in.path(), quick())
+            .open(
+                &Opening {
+                    command,
+                    session_output: None,
+                    environment: &environment,
+                },
+                &mut Scripted::new([Ok(Some(vec![1]))]),
+            )
+            .expect("session opens");
+
+        let arguments = stand_in.arguments();
+        let options: Vec<&str> = arguments
+            .iter()
+            .map(String::as_str)
+            .take_while(|argument| *argument != "--")
+            .collect();
+        assert!(options.contains(&"--expand-environment=no"), "{arguments:?}");
+        assert_eq!(arguments.last().map(String::as_str), Some(command));
     }
 
     #[test]
