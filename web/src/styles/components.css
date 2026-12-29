@@ -3483,7 +3483,9 @@
     flex: none;
     margin-top: auto;
     padding: var(--space-1) max(var(--space-1), env(safe-area-inset-right, 0px))
-      calc(var(--space-1) + var(--safe-below, env(safe-area-inset-bottom, 0px)))
+      calc(
+        var(--inputs-below, var(--space-1)) + var(--safe-below, env(safe-area-inset-bottom, 0px))
+      )
       max(var(--space-1), env(safe-area-inset-left, 0px));
     box-shadow: 0 -1px 0 var(--line-strong);
   }

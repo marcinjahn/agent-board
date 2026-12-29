@@ -1,5 +1,6 @@
 import type { Locator, Page } from "@playwright/test";
 
+import { expectNoSidewaysScrolling, openPlan } from "./initiative";
 import {
   backButton,
   backToList,
@@ -266,6 +267,71 @@ test("the bars, the sessions list and the menu fit a phone's windows", async ({
     await note.evaluate((element) => element.scrollWidth > element.clientWidth),
     "a longer note is shortened",
   ).toBe(true);
+});
+
+/** Where the words of a button are, one rectangle for each line of them. */
+const linesOf = (button: Locator) =>
+  button.evaluate((element) => {
+    const words = [...element.childNodes].filter(
+      (node) => node.nodeType === Node.TEXT_NODE,
+    );
+    return words.flatMap((node) => {
+      const range = document.createRange();
+      range.selectNodeContents(node);
+      return [...range.getClientRects()].map(({ left, right }) => ({
+        left,
+        right,
+      }));
+    });
+  });
+
+test("three places share the width of a narrow phone", async ({
+  page,
+  sessions,
+}) => {
+  const { sid } = await sessions.add({
+    initiative: {
+      name: "catalogue-migration",
+      phases: [{ title: "Export the records", status: "in_progress" }],
+    },
+  });
+  await openPlan(page, sid);
+  const places = page.locator("#places-bar");
+  const buttons = (["items", "initiative", "control"] as const).map((place) =>
+    placeButton(page, place),
+  );
+
+  for (const size of [
+    { width: 320, height: 568 },
+    { width: 360, height: 640 },
+    { width: 375, height: 667 },
+  ])
+    await test.step(`${size.width}x${size.height}`, async () => {
+      await page.setViewportSize(size);
+      await expect(places.locator("button")).toHaveCount(3);
+      const bar = await rectangleOf(places);
+      expect(bar.left, "clear of the left edge").toBeGreaterThanOrEqual(12);
+      expect(bar.right, "clear of the right edge").toBeLessThanOrEqual(
+        size.width - 12,
+      );
+      await expectWhole(places, buttons);
+
+      const widths: number[] = [];
+      for (const button of buttons) {
+        const { left, right, width } = await rectangleOf(button);
+        widths.push(width);
+        const lines = await linesOf(button);
+        expect(lines, `the lines of ${button}`).toHaveLength(1);
+        expect(lines[0].left).toBeGreaterThanOrEqual(left);
+        expect(lines[0].right).toBeLessThanOrEqual(right);
+      }
+      expect(Math.min(...widths), "the least width").toBeGreaterThanOrEqual(64);
+      expect(
+        Math.max(...widths) - Math.min(...widths),
+        "how far the widths differ",
+      ).toBeLessThanOrEqual(0.5);
+      await expectNoSidewaysScrolling(page);
+    });
 });
 
 test("the bar of the places is blurred glass, and solid where more contrast is asked for", async ({

@@ -383,6 +383,8 @@
 
   .wrap[data-arrangement="phone"]:not([data-keyboard]):has(> .places-bar) {
     --safe-below: 0px;
+    /* The gap over the bar is all that parts the terminal's inputs from it. */
+    --inputs-below: 0px;
     --places-height: calc(var(--places-below) + var(--places) + var(--space-2));
   }
 
@@ -477,17 +479,22 @@
       env(safe-area-inset-left, 0px);
   }
 
-  /* The bar of the places floats over what scrolls, in the middle and as wide as its buttons. */
+  /* The bar of the places floats over what scrolls, in the middle and as wide as its buttons, which
+     give way where the room between the insets is narrower: fit-content alone is never less than
+     their widths. */
   .places-bar {
+    --inset-right: max(var(--space-3), env(safe-area-inset-right, 0px));
+    --inset-left: max(var(--space-3), env(safe-area-inset-left, 0px));
     position: absolute;
-    right: max(var(--space-3), env(safe-area-inset-right, 0px));
+    right: var(--inset-right);
     bottom: var(--places-below);
-    left: max(var(--space-3), env(safe-area-inset-left, 0px));
+    left: var(--inset-left);
     z-index: 6;
     display: flex;
     gap: var(--space-1);
     box-sizing: border-box;
     width: fit-content;
+    max-width: calc(100% - var(--inset-left) - var(--inset-right));
     height: var(--places);
     margin-inline: auto;
     padding: var(--space-1);

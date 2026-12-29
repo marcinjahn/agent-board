@@ -171,6 +171,48 @@ testOnKeptSession(
 );
 
 testOnKeptSession(
+  "the inputs stand 8px above the bar of the places, and 4px above the keyboard",
+  async ({ page, keptSession: { sid }, terminal }) => {
+    const keyboard = await PhoneKeyboard.of(page);
+    await openControl(page, terminal, sid);
+    const message = page.locator("#message-box");
+    const keys = page.locator("#key-row");
+    const inputsEnd = async () => {
+      await expect(message).toBeVisible();
+      await expect(keys).toBeVisible();
+      return Math.max(
+        (await rectangleOf(message)).bottom,
+        (await rectangleOf(keys)).bottom,
+      );
+    };
+    const expectAboveBar = async () => {
+      const places = page.locator("#places-bar");
+      await expect(places).toBeVisible();
+      const { top } = await rectangleOf(places);
+      expect(top - (await inputsEnd()), "the gap over the bar").toBeCloseTo(
+        8,
+        0,
+      );
+    };
+    await expectAboveBar();
+
+    const area = { height: 480, top: 40 };
+    await page.locator("#message-text").tap();
+    await keyboard.leaves(area);
+    await page.clock.runFor(SETTLED_MS);
+    await expect(page.locator("#places-bar")).toBeHidden();
+    expect(
+      area.top + area.height - (await inputsEnd()),
+      "the gap over the keyboard",
+    ).toBeCloseTo(4, 0);
+
+    await keyboard.closes();
+    await page.clock.runFor(SETTLED_MS);
+    await expectAboveBar();
+  },
+);
+
+testOnKeptSession(
   "the message box stays in sight with nothing over it, however the keyboard comes",
   async ({ page, keptSession: { sid }, terminal }) => {
     const keyboard = await PhoneKeyboard.of(page);
