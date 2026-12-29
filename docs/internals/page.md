@@ -521,9 +521,10 @@
   an estimate and is never shown. `web/src/views/initiative.ts` draws from these rules. The plan's
   texts come from files, so they are inserted as text. A plan's pull request address may be `http`,
   which `safeUrl` refuses, so what shows it carries its own `href`.
-- `time-ago.ts` holds the words for how long ago a time was (`ago()`), how long something has lasted
-  (`lasting()`, rounded down), the time of day, with the day where it is another one
-  (`clockText()`), and how long something took (`duration()`, finer on purpose).
+- `time-ago.ts` holds the words for how long ago a time was (`ago()`) and how long something has
+  lasted (`lasting()`), both rounded down, so that neither says more than has passed, the time of
+  day, with the day where it is another one (`clockText()`), and how long something took
+  (`duration()`, rounded down too and finer on purpose).
 - `web/src/views.ts` holds the page's rules for custom views, the blocks of the Overview that
   only some sessions have: the registry of view modules, which of them a session draws (`compose()`),
   the words they add to its title (`labels()`), the rows of a view with its head first, as they are
@@ -536,10 +537,14 @@
   `Count`: amber, and quiet where reports alone make it up (`countClass()` of `marks.ts`).
   `rules/item-groups.ts` decides the groups of items, `rules/view-head.ts` the head of a
   view, and `rules/row-lines.ts` and `rules/row-marks.ts` a row's second line and mark.
+  A `nested` row, such as a task's under its phase, begins where the text of the row above it does,
+  but in a window under 368 px where that row itself does, so that its title keeps its room.
 - A press on a row of an item, a phase or a task opens it by itself in a sheet, which
   `web/src/sheet-place.ts` keeps, in a window wider than 700 px, in the part of the Overview's pane
-  above the bar of places. There it is a box that never overlaps the bar and ends 8 px above it. At
-  700 px and under, a sheet reaches the lower edge of the screen and covers the bar.
+  above the bar of places. There it is a box that never overlaps the bar and ends at least 8 px above
+  it. The session's menu, a sheet where the bar stands, takes its box from the same measurement
+  (`placeSheet()`), which `followMenu()` makes as the menu opens, before it shows. At 700 px and
+  under, a sheet reaches the lower edge of the screen and covers the bar.
   `web/src/opened-row.ts` opens and closes it, also when its row goes, and `components/opened-row.tsx`
   draws it; `rules/opened-item.ts` decides an item's words and buttons. A press gives it a history
   entry, a tapped notification none.

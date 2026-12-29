@@ -34,7 +34,7 @@ import { followTime } from "./passing-time.ts";
 import { followNotifications, openPush } from "./push.ts";
 import { followHolds, redraw, requestRedraw } from "./redraw.ts";
 import "./registered-views.ts";
-import { followPane } from "./sheet-place.ts";
+import { followMenu, followPane } from "./sheet-place.ts";
 import { followSight } from "./step-work.ts";
 import * as BoardStore from "./stores/board.ts";
 import * as NotificationStore from "./stores/notifications.ts";
@@ -56,6 +56,7 @@ document.addEventListener("touchstart", () => {}, { passive: true });
 
 followKeyboard();
 followPane();
+followMenu();
 followKeys();
 followNotifications(openTappedNotice);
 

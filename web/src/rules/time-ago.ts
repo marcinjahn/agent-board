@@ -10,13 +10,13 @@ const DAY = new Intl.DateTimeFormat("en-GB", {
   month: "short",
 });
 
-/* How long ago `iso` was, in words; "" where it is no time. */
+/* How long ago `iso` was, in words and rounded down; "" where it is no time. */
 export function ago(iso: string): string {
   const time = Date.parse(iso);
   if (isNaN(time)) return "";
-  const minutes = Math.max(0, Math.round((Date.now() - time) / 60000));
+  const minutes = Math.floor((Date.now() - time) / 60000);
   if (minutes < 1) return "just" + NO_BREAK + "now";
-  return inOneUnit(minutes, Math.round) + NO_BREAK + "ago";
+  return inOneUnit(minutes) + NO_BREAK + "ago";
 }
 
 /* For how long something has lasted that began at `iso`, rounded down, so that it never says more
@@ -24,15 +24,15 @@ export function ago(iso: string): string {
 export function lasting(iso: string): string {
   const time = Date.parse(iso);
   const minutes = Math.floor((Date.now() - time) / 60000);
-  return minutes >= 1 ? "for" + NO_BREAK + inOneUnit(minutes, Math.floor) : "";
+  return minutes >= 1 ? "for" + NO_BREAK + inOneUnit(minutes) : "";
 }
 
-/* `minutes` in the largest unit that they fill, each larger one rounded by `round`. */
-function inOneUnit(minutes: number, round: (value: number) => number): string {
+/* `minutes` in the largest unit that they fill, rounded down. */
+function inOneUnit(minutes: number): string {
   if (minutes < 60) return minutes + NO_BREAK + "min";
-  const hours = round(minutes / 60);
+  const hours = Math.floor(minutes / 60);
   if (hours < 24) return hours + NO_BREAK + "h";
-  return round(hours / 24) + NO_BREAK + "d";
+  return Math.floor(hours / 24) + NO_BREAK + "d";
 }
 
 type Time = string | null | undefined;

@@ -186,7 +186,7 @@ test("at the desk the settings open over the page, which takes no key meanwhile"
         expectHeadTidy(page, form));
     }
     await handle.press("Enter");
-    await expect.poll(async () => (await rectangleOf(column)).width).toBe(236);
+    await expect.poll(async () => (await rectangleOf(column)).width).toBe(264);
   }
 });
 

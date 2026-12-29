@@ -1,4 +1,4 @@
-import type { Page } from "@playwright/test";
+import type { Locator, Page } from "@playwright/test";
 
 import { BoardReplies, changeSession } from "./board-replies";
 import { openControl } from "./control-view";
@@ -153,6 +153,24 @@ test("a phone's menu begins with the whole of a long title", async ({
     });
 });
 
+/** Brings a button of the menu into sight, where "Close" stays too. */
+async function reachInMenu(page: Page, id: string): Promise<Locator> {
+  const button = sessionMenu(page).locator(id);
+  await button.scrollIntoViewIfNeeded();
+  await expect(button).toBeInViewport({ ratio: 1 });
+  await expect(sessionMenu(page).locator(".sheet-close")).toBeInViewport({
+    ratio: 1,
+  });
+  return button;
+}
+
+const pressInMenu = async (page: Page, id: string) =>
+  (await reachInMenu(page, id)).click();
+
+/** Checks that a press would reach the button, and leaves the session as it is. */
+const pressForTrial = async (page: Page, id: string) =>
+  (await reachInMenu(page, id)).click({ trial: true });
+
 test("under the longest title every button of a phone's menu can be reached and pressed", async ({
   page,
   isMobile,
@@ -167,28 +185,124 @@ test("under the longest title every button of a phone's menu can be reached and 
   await expect(titleInMenu(page, title)).toHaveText(title);
 
   const menu = sessionMenu(page);
-  const close = menu.locator(".sheet-close");
-  const expectReachable = async (id: string) => {
-    const button = menu.locator(id);
-    await button.scrollIntoViewIfNeeded();
-    await expect(button).toBeInViewport({ ratio: 1 });
-    await expect(close).toBeInViewport({ ratio: 1 });
-    return button;
-  };
-  const press = async (id: string) => (await expectReachable(id)).click();
-  /* Checks that a press would reach the button, and leaves the session as it is. */
-  const pressForTrial = async (id: string) =>
-    (await expectReachable(id)).click({ trial: true });
-
-  await press("#archive");
-  await pressForTrial("#archive-confirm");
-  await press("#archive-keep");
-  await press("#end-session");
-  await pressForTrial("#end-confirm");
-  await press("#end-cancel");
+  await pressInMenu(page, "#archive");
+  await pressForTrial(page, "#archive-confirm");
+  await pressInMenu(page, "#archive-keep");
+  await pressInMenu(page, "#end-session");
+  await pressForTrial(page, "#end-confirm");
+  await pressInMenu(page, "#end-cancel");
   await expect(menu.locator("#end-session")).toBeVisible();
-  await close.click();
+  await menu.locator(".sheet-close").click();
   await expect(menu).toBeHidden();
+});
+
+const placesBar = (page: Page) => page.locator("#places-bar");
+
+/** The menu is whole in the window and ends at least 8 px above the bar of the places. */
+async function expectMenuAboveBar(page: Page): Promise<void> {
+  await expect(placesBar(page)).toBeVisible();
+  const bar = await rectangleOf(placesBar(page));
+  expect(bar.height, "the bar's height").toBeGreaterThan(0);
+  const menu = await rectangleOf(sessionMenu(page));
+  expect(menu.top, "the menu's upper edge").toBeGreaterThanOrEqual(0);
+  expect(
+    bar.top - menu.bottom,
+    "from the menu down to the bar",
+  ).toBeGreaterThanOrEqual(8);
+  await expect(sessionMenu(page).locator(".sheet-close")).toBeInViewport({
+    ratio: 1,
+  });
+}
+
+for (const { name, length } of [
+  { name: "the longest title", length: 200 },
+  { name: "a title of one line", length: 15 },
+])
+  test(`on a phone on its side the menu ends above the bar of the places, with ${name}`, async ({
+    page,
+    isMobile,
+    sessions,
+    terminal,
+  }) => {
+    test.skip(!isMobile, "the bar of the places is a phone's");
+    const { sid, title } = await sessions.add({
+      title: titleOf(length),
+      items: shelves(),
+      initiative: {
+        name: "catalogue-migration",
+        phases: [{ title: "Export the records", status: "in_progress" }],
+      },
+    });
+    expect(title).toHaveLength(length);
+    await page.setViewportSize({ width: 844, height: 390 });
+    await openControl(page, terminal, sid);
+
+    for (const place of ["control", "items", "initiative"] as const)
+      await test.step(place, async () => {
+        await openPlace(page, place);
+        await openSessionMenu(page);
+        await expect(titleInMenu(page, title)).toHaveText(title);
+        await expectMenuAboveBar(page);
+
+        await pressInMenu(page, "#end-session");
+        await expect(sessionMenu(page).locator("#end-confirm")).toBeVisible();
+        await expectMenuAboveBar(page);
+        await pressForTrial(page, "#end-confirm");
+        await pressInMenu(page, "#end-cancel");
+        await pressForTrial(page, "#end-session");
+        await closeSessionMenu(page);
+      });
+  });
+
+test("a phone's menu goes above the bar of the places as the phone is turned on its side, and back over it", async ({
+  page,
+  isMobile,
+  sessions,
+}) => {
+  test.skip(!isMobile, "the bar of the places is a phone's");
+  const { sid } = await sessions.add({ title: titleOf(200) });
+  const upright = { width: 390, height: 844 };
+  await page.setViewportSize(upright);
+  await page.goto(`/#${sid}`);
+  await openSessionMenu(page);
+  const lowerEdge = async () => (await rectangleOf(sessionMenu(page))).bottom;
+  await expect.poll(lowerEdge).toBeCloseTo(upright.height, 0);
+
+  await page.setViewportSize({ width: 844, height: 390 });
+  await expect(() => expectMenuAboveBar(page)).toPass({ timeout: 5000 });
+  await pressForTrial(page, "#end-session");
+
+  await page.setViewportSize(upright);
+  await expect.poll(lowerEdge).toBeCloseTo(upright.height, 0);
+});
+
+test("in a phone's narrow window the menu reaches the lower edge and covers the bar of the places", async ({
+  page,
+  isMobile,
+  sessions,
+}) => {
+  test.skip(!isMobile, "the bar of the places is a phone's");
+  const { sid } = await sessions.add();
+  await page.setViewportSize({ width: 375, height: 667 });
+  await page.goto(`/#${sid}`);
+  await expect(placesBar(page)).toBeVisible();
+  const bar = await rectangleOf(placesBar(page));
+  expect(bar.height, "the bar's height").toBeGreaterThan(0);
+
+  await openSessionMenu(page);
+  const menu = await rectangleOf(sessionMenu(page));
+  expect(menu.bottom, "the lower edge").toBeCloseTo(667, 0);
+  expect(menu.width, "the width").toBeCloseTo(375, 0);
+  /* A hit on the dialog itself would only be the dimmed page. */
+  expect(
+    await sessionMenu(page)
+      .locator(".sheet-box")
+      .evaluate(
+        (box, { x, y }) => box.contains(document.elementFromPoint(x, y)),
+        { x: (bar.left + bar.right) / 2, y: (bar.top + bar.bottom) / 2 },
+      ),
+    "what the menu holds covers the bar",
+  ).toBe(true);
 });
 
 test("the keyboard goes through the buttons of a phone's menu and passes over its title", async ({

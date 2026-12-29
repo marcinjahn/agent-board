@@ -701,17 +701,20 @@
     }
   }
 
-  /* Over one pane only, whose box the page measures. */
-  .sheet.over-pane {
-    top: var(--sheet-pane-top, 0px);
-    right: calc(100% - var(--sheet-pane-left, 0px) - var(--sheet-pane-width, 100%));
-    bottom: calc(100% - var(--sheet-pane-top, 0px) - var(--sheet-pane-height, 100%));
-    left: var(--sheet-pane-left, 0px);
-    width: min(var(--sheet-width), var(--sheet-pane-width, 100%) - 2 * var(--space-4));
-    max-height: calc(0.92 * var(--sheet-pane-height, 100dvh));
+  /* In the middle of the box that the page measures: one pane, as far as the bar of the places leaves
+     it free. */
+  @media not all and (max-width: 700px) {
+    .sheet:is(.over-pane, .clear-of-places) {
+      top: var(--sheet-pane-top, 0px);
+      right: calc(100% - var(--sheet-pane-left, 0px) - var(--sheet-pane-width, 100%));
+      bottom: calc(100% - var(--sheet-pane-top, 0px) - var(--sheet-pane-height, 100%));
+      left: var(--sheet-pane-left, 0px);
+      width: min(var(--sheet-width), var(--sheet-pane-width, 100%) - 2 * var(--space-4));
+      max-height: calc(0.92 * var(--sheet-pane-height, 100dvh));
+    }
   }
 
-  /* It still covers the window, so that a press anywhere closes the sheet. What it dims ends at
+  /* A sheet over a pane still covers the window, so that a press anywhere closes the sheet. What it dims ends at
      --sheet-lower-edge, which is below the bar of the places where the box measured ends above
      it. */
   .sheet.over-pane::backdrop {
@@ -723,6 +726,8 @@
   /* On that edge itself, over the bar. */
   @media (max-width: 700px) {
     .sheet.over-pane {
+      top: var(--sheet-pane-top, 0px);
+      left: var(--sheet-pane-left, 0px);
       bottom: calc(100% - var(--sheet-lower-edge, 100%));
       width: var(--sheet-pane-width, 100%);
       max-height: calc(0.92 * (var(--sheet-lower-edge, 100dvh) - var(--sheet-pane-top, 0px)));

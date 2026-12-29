@@ -145,9 +145,9 @@ export function GroupLabel({
 /* A row that is one target, with a second one beside it only where there is an `unfold`. `box`
    stands in place of the `mark`, `number` quietly in a column of its own before the text. `line`
    takes the lines that it needs, and `lineMark` stands before it. `strong` is for what waits for the
-   user and `faint` for what is over. A `nested` row belongs to the one above and begins where the
-   text of that one does. `tip` is the tooltip and `rowRef` gets the button; the other attributes are
-   those of the button. */
+   user and `faint` for what is over. A `nested` row belongs to the one above and, where the window
+   has room, begins where the text of that one does. `tip` is the tooltip and `rowRef` gets the
+   button; the other attributes are those of the button. */
 export function ListRow({
   class: name,
   rowRef,

@@ -18,6 +18,9 @@ type SheetProps = {
   /** What the sheet belongs to. Over a pane it takes its place, its height and how far down it
       covers the page from `placeSheet()`. */
   over?: "page" | "pane";
+  /** For a sheet over the page that opens where the bar of the places stands: in a wide window it
+      takes its box from `placeSheet()` too, which ends above the bar. */
+  clearOfPlaces?: boolean;
   dialogRef?: RefObject<HTMLDialogElement | null>;
   /** What scrolls. With this it can have the focus, so that the keys scroll it. */
   bodyRef?: RefObject<HTMLDivElement | null>;
@@ -43,6 +46,7 @@ export function Sheet({
   head,
   foot,
   over = "page",
+  clearOfPlaces = false,
   dialogRef,
   bodyRef,
   fillsNarrow = false,
@@ -80,7 +84,8 @@ export function Sheet({
       class={
         "sheet" +
         (fillsNarrow ? " fills-narrow" : "") +
-        (over === "pane" ? " over-pane" : "")
+        (over === "pane" ? " over-pane" : "") +
+        (clearOfPlaces ? " clear-of-places" : "")
       }
       style={{ "--sheet-width": `${width}px` }}
       aria-label={head ? label : undefined}

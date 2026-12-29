@@ -82,8 +82,11 @@
     position: relative;
   }
 
-  .grouped-item.nested {
-    --grouped-inset: calc(14px + var(--number-box) + var(--space-3));
+  /* In a narrower window this inset would leave less than 180px for the title of a numbered row. */
+  @media (min-width: 368px) {
+    .grouped-item.nested {
+      --grouped-inset: calc(14px + var(--number-box) + var(--space-3));
+    }
   }
 
   .grouped-item.after-mark {

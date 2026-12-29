@@ -74,18 +74,25 @@ test("each wording of a time up to 999 days has one of four forms, none of which
     );
 });
 
-test("a time is said in the unit it fills, rounded to the nearest", () => {
+test("a time is said in the unit it fills, rounded down", () => {
   vi.useFakeTimers({ now: Date.parse(START) });
   const expected: [seconds: number, text: string][] = [
     [29 * SECOND, "just\u00a0now"],
+    [59 * SECOND, "just\u00a0now"],
+    [60 * SECOND, "1\u00a0min\u00a0ago"],
     [6 * MINUTE, "6\u00a0min\u00a0ago"],
+    [6 * MINUTE + 59 * SECOND, "6\u00a0min\u00a0ago"],
     [59 * MINUTE, "59\u00a0min\u00a0ago"],
-    [100 * MINUTE, "2\u00a0h\u00a0ago"],
+    [59 * MINUTE + 59 * SECOND, "59\u00a0min\u00a0ago"],
+    [60 * MINUTE, "1\u00a0h\u00a0ago"],
+    [100 * MINUTE, "1\u00a0h\u00a0ago"],
     [23 * HOUR, "23\u00a0h\u00a0ago"],
-    [40 * HOUR, "2\u00a0d\u00a0ago"],
+    [23 * HOUR + 59 * MINUTE, "23\u00a0h\u00a0ago"],
+    [24 * HOUR, "1\u00a0d\u00a0ago"],
+    [40 * HOUR, "1\u00a0d\u00a0ago"],
   ];
   for (const [seconds, text] of expected)
-    assert.strictEqual(ago(after(-seconds)), text);
+    assert.strictEqual(ago(after(-seconds)), text, `${seconds} s`);
   assert.strictEqual(ago("soon"), "");
 });
 

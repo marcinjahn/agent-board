@@ -1747,6 +1747,18 @@ test("a sheet on a phone has the box above the bar of the places and covers the 
       );
 });
 
+test("in a phone's window on its side the box of a sheet ends above the bar of the places as well", function () {
+  const { box } = sheetPlace({
+    arrangement: "phone",
+    pane: { top: 52, left: 0, width: 844, height: 338 },
+    frame: { top: 0, left: 0, width: 844, height: 390 },
+    placesRoom: PLACES_ROOM,
+    inUse: false,
+    viewport: { top: 0, height: 390, scale: 1 },
+  });
+  assert.deepStrictEqual(box, { top: 52, left: 0, width: 844, height: 262 });
+});
+
 test("without the bar of the places a sheet has the whole pane", function () {
   assert.deepStrictEqual(
     sheetPlace({

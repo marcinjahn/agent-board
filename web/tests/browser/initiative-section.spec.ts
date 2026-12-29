@@ -437,7 +437,7 @@ test("the head and the groups say where the plan stands, and the sheet of a phas
   await expect(stepRow(page, 5)).toContainText(
     "not started · being split into tasks",
   );
-  await expect(stepRow(page, 2, 1)).toContainText("finished 4 h ago");
+  await expect(stepRow(page, 2, 1)).toContainText("finished 3 h ago");
   await expect(stepRow(page, 2, 1)).toContainText("opus");
   expect(await isAmber(asking)).toBe(true);
   expect(await isAmber(stepRow(page, 2, 2))).toBe(true);
@@ -467,7 +467,7 @@ test("the head and the groups say where the plan stands, and the sheet of a phas
   await openStep(page, stepRow(page, 2, 1));
   await expect(factOf(page, "Model")).toHaveText("opus");
   await expect(factOf(page, "Outcome")).toHaveText("as planned");
-  await expect(factOf(page, "Finished")).toHaveText("4 h ago, ran 1 h 20 min");
+  await expect(factOf(page, "Finished")).toHaveText("3 h ago, ran 1 h 20 min");
   await expect(openedSheet(page).getByText(ofTask)).toBeVisible();
   const body = await scrollOf(openedSheet(page).locator(".pane-body"));
   expect(body.width).toBeLessThanOrEqual(body.visibleWidth);
@@ -775,16 +775,21 @@ test("what a task's call does takes two lines of its row at most, and how long i
   });
   await openPlan(page, sid);
 
+  const phase = stepRow(page, 1);
   const [long, short] = [stepRow(page, 1, 1), stepRow(page, 1, 2)];
   await expect(long).toContainText(LONG_CALL);
-  for (const size of [
-    { width: 320, height: 568 },
-    { width: 375, height: 667 },
+  /* `under` is the part of the phase's row below which its tasks begin. */
+  for (const { under, ...size } of [
+    { width: 320, height: 568, under: ".grouped-box" },
+    { width: 360, height: 640, under: ".grouped-box" },
+    { width: 375, height: 667, under: ".grouped-title" },
   ])
     await test.step(`in a window of ${size.width} px`, async () => {
       await page.setViewportSize(size);
       await expectRowsWhole(page);
       await expectNoSidewaysScrolling(page);
+      const phaseTitle = await rectangleOf(phase.locator(".grouped-title"));
+      const tasksStart = (await rectangleOf(phase.locator(under))).left;
 
       const ofLong = await cappedText(long.locator(".line-part-capped"));
       expect.soft(ofLong.lines, "the lines of the long one").toBeCloseTo(2, 1);
@@ -805,6 +810,19 @@ test("what a task's call does takes two lines of its row at most, and how long i
         const title = await rectangleOf(row.locator(".grouped-title"));
         const line = await rectangleOf(row.locator(".line-parts"));
         expect.soft(title.width, "the title's width").toBeGreaterThan(180);
+        const mark = await rectangleOf(row.locator(".grouped-mark"));
+        expect.soft(mark.left, "the row's start").toBeCloseTo(tasksStart, 0);
+        expect
+          .soft(title.left, "the title is further in than the phase's")
+          .toBeGreaterThan(phaseTitle.left + 4);
+        const separatorStart = await row.evaluate((element) => {
+          const item = element.closest("li")!;
+          const { left } = getComputedStyle(item, "::before");
+          return item.getBoundingClientRect().left + parseFloat(left);
+        });
+        expect
+          .soft(separatorStart, "the line above begins where the title does")
+          .toBeCloseTo(title.left, 0);
         expect
           .soft(line.top, "the line is under the title")
           .toBeGreaterThanOrEqual(title.bottom - 1);

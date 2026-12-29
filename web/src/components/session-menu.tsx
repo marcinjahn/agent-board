@@ -127,6 +127,7 @@ export function SessionMenuSheet({
       id={MENU_ID}
       label="Session menu"
       open={open}
+      clearOfPlaces
       width={SHEET_WIDTH}
       onClose={onClose}
     >
