@@ -1655,7 +1655,10 @@ mod agents_at_work {
         let whole = "ż".repeat(60);
         let long = format!("{whole}ż");
         let cut = format!("{}…", "ż".repeat(59));
-        for (description, shown) in [(&whole, &whole), (&long, &cut)] {
+        // The limit falls between the letter and its accent.
+        let accented = format!("{}e\u{301}ż", "ż".repeat(58));
+        let before_it = format!("{}…", "ż".repeat(58));
+        for (description, shown) in [(&whole, &whole), (&long, &cut), (&accented, &before_it)] {
             assert_task_says(
                 vec![begin("a", "11:53:30", "c", "Bash", Some(description))],
                 &format!("{shown} · 6\u{a0}min"),
@@ -1726,7 +1729,10 @@ mod agents_at_work {
         let longer = says("nothing heard for 17\u{a0}min", "other");
         assert_eq!(phase["tasks"][0]["says"], says(silence, "other"));
         assert_eq!(phase["tasks"][1]["says"], longer);
-        assert_eq!(phase["says"], says(&format!("2 tasks · {silence}"), "other"));
+        assert_eq!(
+            phase["says"],
+            says(&format!("2 tasks · {silence}"), "other")
+        );
     }
 
     /// As [`after`], once the server has started again since.
@@ -2221,7 +2227,10 @@ mod agents_at_work {
             let whole = "ż".repeat(40);
             let long = format!("{whole}ż");
             let cut = format!("{}…", "ż".repeat(39));
-            for (title, shown) in [(&whole, &whole), (&long, &cut)] {
+            // The limit falls between the letter and its accent.
+            let accented = format!("{}e\u{301}ż", "ż".repeat(38));
+            let before_it = format!("{}…", "ż".repeat(38));
+            for (title, shown) in [(&whole, &whole), (&long, &cut), (&accented, &before_it)] {
                 let mut phases = documents();
                 phases[0]["tasks"][0]["title"] = title.as_str().into();
                 assert_eq!(

@@ -368,8 +368,8 @@ fn silence_words(since: Timestamp, now: Timestamp) -> String {
 
 /// "14:05", with its date before it when that is not the day of `now` in the `zone`.
 fn clock_time(at: Timestamp, now: Timestamp, zone: &TimeZone) -> String {
-    let at = at.to_zoned(zone.clone());
-    let format = if at.date() == now.to_zoned(zone.clone()).date() {
+    let at = at.to_zoned_datetime(zone.clone());
+    let format = if at.date() == now.to_zoned_datetime(zone.clone()).date() {
         "%H:%M"
     } else {
         "%Y-%m-%d %H:%M"
@@ -980,7 +980,9 @@ impl Case<'_, '_> {
         let written = line.since.as_second();
         line.since <= self.facts.now
             && self.recorded_times().all(|at| at.as_second() < written)
-            && self.agents_of_tasks_heard().is_none_or(|at| at <= line.since)
+            && self
+                .agents_of_tasks_heard()
+                .is_none_or(|at| at <= line.since)
     }
 
     /// When the plan says that tasks of the phase started and finished, dropped ones included.

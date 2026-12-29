@@ -83,8 +83,8 @@ export default {
           "model": "sonnet",
           "outcome": null,
           "says": {
-            "mark": "running",
-            "text": "in progress, its session has ended"
+            "mark": "other",
+            "text": "its session has ended"
           },
           "startedAt": "2026-03-02T08:45:00Z",
           "status": "in_progress",

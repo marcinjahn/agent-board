@@ -754,9 +754,10 @@ first. An address that a `pr` item of the session already has is not asked for t
   a task is in progress, the phase's row speaks of it by line 15.
 - The board says that nothing works on a phase (line 14b) only where it can know. It says nothing
   with `AGENT_BOARD_TASK_ACTIVITY=off`, of a session not started with the launcher, of a phase that
-  no agent is tied to, where the session's timeline could not be read, of an ended session, and
-  after a call it lost sight of that may still run. It also says nothing while the session is at
-  work, be that for hours on another phase, or keeps a background task running.
+  no agent is tied to, of an ended session, and after a call it lost sight of that may still run.
+  Where the session's timeline could not be read, no agent is tied until one is heard of again. It
+  also says nothing while the session is at work, be that for hours on another phase, or after a
+  turn that ended with a background task still running.
 - A coordinating session that works on without starting a task and leaves its `now` line in place
   keeps the line standing.
 - The board can tell that the user did a step and the session has not recorded it only for a `user`
