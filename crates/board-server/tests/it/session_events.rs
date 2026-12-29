@@ -488,6 +488,12 @@ async fn a_restarted_server_continues_from_the_stored_state() {
             &json!({"tool": "Bash", "agentId": "a1"}),
         ))
         .await;
+    assert_eq!(
+        blocked.state().await["state"],
+        "blocked",
+        "a subagent's call"
+    );
+    blocked.take(&call(13)).await;
     assert_eq!(blocked.state().await["state"], "working");
 }
 

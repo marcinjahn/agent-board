@@ -113,6 +113,19 @@ impl Session {
         session
     }
 
+    /// Has a new server take the place of the one that ran, over the same files.
+    fn restart_server(&mut self) {
+        let state_dir = self.desk.board.dir.path().to_owned();
+        let sockets = self.desk.sockets.path().to_owned();
+        let mut restarted = Harness::with_config(|config| {
+            config.state_dir = state_dir;
+            config.control_sockets = Some(sockets);
+        });
+        // The directory goes along, or it would be removed with the server that ran.
+        std::mem::swap(&mut restarted.dir, &mut self.desk.board.dir);
+        self.desk.board = restarted;
+    }
+
     /// The session reports `event` with the fields of `more`, later than any before it.
     async fn take(&self, event: &str, mut more: Value) {
         self.events.set(self.events.get() + 1);
@@ -620,6 +633,25 @@ async fn a_held_message_is_dropped_by_the_users_own_prompt_and_by_a_restart() {
         session.assert_typed_only(&[]).await;
         assert_eq!(session.shown().await["state"], state, "{event}");
     }
+}
+
+#[tokio::test]
+async fn a_question_open_across_a_restart_of_the_server_holds_the_message_until_it_ends() {
+    let mut session = Session::new().await;
+    session.open_question().await;
+    session.restart_server();
+    assert_eq!(session.pause(false).await["held"], true);
+
+    let call = json!({"tool": "Bash", "agentId": "a1"});
+    session.take("PreToolUse", call).await;
+
+    session.assert_typed_only(&[]).await;
+    assert_eq!(session.shown().await["held"], true);
+
+    session.close_question().await;
+
+    session.until_typed(&[PAUSE]).await;
+    session.assert_typed_only(&[PAUSE]).await;
 }
 
 #[tokio::test]

@@ -762,13 +762,67 @@ fn a_restored_turn_goes_on_from_its_stamp() {
 }
 
 #[test]
-fn a_restored_dialog_closes_at_the_next_event_that_can_follow_it() {
+fn a_restored_question_stays_open_over_events_that_do_not_tell_of_its_end() {
+    let mut activity = restored("blocked", "question");
+    let calls = [(QUESTION, "call-1", true), ("Bash", "call-2", true)];
+    for event in [
+        tool("PostToolUse", QUESTION, 20),
+        of("a", tool("PreToolUse", "Bash", 21)),
+        of("a", tool("PostToolUse", "Bash", 22)),
+        of("a", tool("PostToolUseFailure", "Bash", 23)),
+        of("a", ev("TaskCreated", 24)),
+        of("a", ev("TaskCompleted", 25)),
+        of("a", ev("StopFailure", 26)),
+        of("a", ev("SubagentStop", 27)),
+        ev("Notification", 30),
+        ev("UserPromptSubmit", 31),
+        report(32),
+        ev("Later", 33),
+        batch(&calls, 34),
+        of("a", batch(&calls, 35)),
+        start("compact", 36),
+        ev("TaskCreated", 37),
+        ev("TaskCompleted", 38),
+        tool("PermissionRequest", "Bash", 39),
+        tool("PostToolUse", "Bash", 40),
+        tool("PostToolUseFailure", "Bash", 41),
+    ] {
+        step(&mut activity, &event, "blocked/question");
+        assert!(activity.has_open_question(), "after {event:?}");
+    }
+}
+
+#[test]
+fn a_restored_question_closes_with_its_end_or_the_next_step_of_the_main_thread() {
+    for (event, expected) in [
+        (tool("PostToolUse", QUESTION, 40), "working/call"),
+        (tool("PostToolUseFailure", QUESTION, 40), "working/call"),
+        (of("a", tool("PostToolUse", QUESTION, 40)), "working/call"),
+        (
+            of("a", tool("PostToolUseFailure", QUESTION, 40)),
+            "working/call",
+        ),
+        (tool("PreToolUse", "Bash", 40), "working/call"),
+        (ev("Stop", 40), "your_turn/finished"),
+        (ev("StopFailure", 40), "your_turn/error"),
+        (ev("Interrupt", 40), "your_turn/interrupted"),
+        (start("resume", 40), "your_turn/started"),
+        (ev("SessionEnd", 40), "none"),
+    ] {
+        let mut activity = restored("blocked", "question");
+        step(&mut activity, &event, expected);
+        assert!(!activity.has_open_question(), "after {event:?}");
+    }
+}
+
+#[test]
+fn a_restored_plan_or_permission_closes_at_the_next_event_that_can_follow_it() {
     let calls = [
         (QUESTION, "call-1", true),
         (PLAN, "call-2", true),
         ("Bash", "call-3", true),
     ];
-    for reason in ["question", "plan", "permission"] {
+    for reason in ["plan", "permission"] {
         let blocked = format!("blocked/{reason}");
         let waiting = || {
             let mut activity = restored("blocked", reason);

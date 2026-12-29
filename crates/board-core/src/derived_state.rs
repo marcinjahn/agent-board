@@ -548,17 +548,33 @@ impl Dialog {
         };
         closes_all
             || match &self.thread {
-                // A prompt typed at an open dialog is queued, so it says nothing of the dialog. Nor
-                // does a batch: whether it had the dialog's call cannot be known, and any
-                // subagent's batch can end while the dialog is open.
-                None => !matches!(
-                    kind,
-                    HookEvent::Notification
-                        | HookEvent::UserPromptSubmit
-                        | HookEvent::PostToolBatch
-                ),
+                None => self.is_closed_by_any(kind, thread, event),
                 Some(own) => own == thread && self.is_closed_by_own(kind, thread, event),
             }
+    }
+
+    /// Whether an event closes the dialog when it is not known whose the dialog is.
+    fn is_closed_by_any(&self, kind: HookEvent, thread: &Thread, event: &SessionEvent) -> bool {
+        match self.kind {
+            // Text typed at an open question answers it, so the question counts as open until its
+            // own end is reported or the main thread goes on, which subagents do beside it.
+            DialogKind::Question => match kind {
+                HookEvent::PostToolUse | HookEvent::PostToolUseFailure => {
+                    DialogKind::of_tool(event) == Some(self.kind)
+                }
+                HookEvent::PreToolUse | HookEvent::Stop | HookEvent::StopFailure => {
+                    *thread == Thread::Main
+                }
+                _ => false,
+            },
+            // A prompt typed at an open dialog is queued, so it says nothing of the dialog. Nor
+            // does a batch: whether it had the dialog's call cannot be known, and any subagent's
+            // batch can end while the dialog is open.
+            DialogKind::Plan | DialogKind::Permission => !matches!(
+                kind,
+                HookEvent::Notification | HookEvent::UserPromptSubmit | HookEvent::PostToolBatch
+            ),
+        }
     }
 
     /// Whether an event of the dialog's own thread closes it.
