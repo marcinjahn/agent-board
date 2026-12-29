@@ -14,6 +14,7 @@ use std::time::Duration;
 use axum::body::{Body, to_bytes};
 use axum::extract::ConnectInfo;
 use axum::http::{HeaderMap, Method, Request, StatusCode, header};
+use board_core::board::Board;
 use board_core::config::{
     Config, PushNotifications, PushSettings, StartSettings, TaskActivitySetting, UsageSettings,
 };
@@ -284,6 +285,14 @@ impl Harness {
         let text =
             fs::read_to_string(self.path(&format!("boards/{sid}.json"))).expect("board file");
         serde_json::from_str(&text).expect("board JSON")
+    }
+
+    /// Changes the board file of the session as `change` does, and answers what `change` does.
+    pub fn change_board<T>(&self, sid: &str, change: impl FnOnce(&mut Board) -> T) -> T {
+        let mut board = Board::from_value(self.read_board(sid)).expect("a board");
+        let answer = change(&mut board);
+        self.write_board(sid, &serde_json::to_value(&board).expect("board JSON"));
+        answer
     }
 
     /// The events recorded so far, oldest first.

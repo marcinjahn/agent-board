@@ -1,5 +1,6 @@
 //! A session's registration report, which links its board to the controllable session it runs in.
 
+use std::cmp::Reverse;
 use std::io;
 use std::sync::Arc;
 use std::time::Instant;
@@ -7,6 +8,7 @@ use std::time::Instant;
 use axum::http::StatusCode;
 use board_core::board::{Board, Fields, Link};
 use board_core::events::{PendingEvent, PendingEvents};
+use board_core::paused_and_silenced::Moved;
 use board_core::store::LoadError;
 use board_core::views::{self, VIEWS, ViewKind};
 use board_session_host::protocol::{SessionInfo, SessionLocation};
@@ -49,7 +51,7 @@ impl Registration {
 
 const EVENT: &str = "registration";
 
-/// What a session goes on with under its new id.
+/// What a session goes on with under its new id, and its earlier board keeps as well.
 struct Carried {
     initiative_dir: Option<String>,
     /// The written views it declared, however it did.
@@ -433,7 +435,8 @@ fn is_nested_run(session_host: &SessionInfo, host_pid: u32) -> bool {
 /// released, and returned in the order they were.
 ///
 /// The session goes on under the new id, so it is given the initiative directory and the declared
-/// views of the board that loses the link, each unless it has decided on that itself.
+/// views of the board that loses the link, each unless it has decided on that itself. Its pause and
+/// its silence move there, off the board that loses the link, each unless the new one has its own.
 fn link(locked: &mut Locked<'_>, sid: &Id, link: &Link) -> Result<Vec<Released>, Error> {
     let mut board = match locked.load(sid) {
         Ok(board) => board,
@@ -450,7 +453,9 @@ fn link(locked: &mut Locked<'_>, sid: &Id, link: &Link) -> Result<Vec<Released>,
             .link()
             .is_some_and(|held| is_same_program(&held, link));
         if other != sid.as_str() && same_program {
-            left_behind.push((other_board.seq(), Carried::of(&other_board)));
+            // Off before the board is judged bare below, as either would keep it.
+            let moved = Moved::off(&mut other_board);
+            left_behind.push((other_board.seq(), Carried::of(&other_board), moved));
             other_board.remove_link();
             locked.store().touch(&mut other_board)?;
             locked.save(&other, &other_board)?;
@@ -462,10 +467,15 @@ fn link(locked: &mut Locked<'_>, sid: &Id, link: &Link) -> Result<Vec<Released>,
         }
     }
     // Of several boards that lose the link, the one written last is the session's latest.
-    let given = left_behind
-        .into_iter()
-        .max_by_key(|(seq, _)| *seq)
-        .is_some_and(|(_, carried)| carried.give_to(&mut board));
+    left_behind.sort_by_key(|(seq, ..)| Reverse(*seq));
+    let mut given = false;
+    for (place, (_, carried, moved)) in left_behind.into_iter().enumerate() {
+        if place == 0 {
+            given |= carried.give_to(&mut board);
+        }
+        // Any of them may hold these, and none keeps them.
+        given |= moved.give_to(&mut board);
+    }
     if given || board.link().as_ref() != Some(link) {
         board.set_link(link);
         locked.store().touch(&mut board)?;

@@ -8,6 +8,7 @@ use board_core::board::{Board, Fields};
 use board_core::delivery::Applied;
 use board_core::derived_state::begins_turn;
 use board_core::events::{PendingEvent, PendingEvents};
+use board_core::pause;
 use board_core::pull_request::PullRequest;
 use board_core::session_event::{EventResult, SessionEvent, SessionEventReply};
 use board_core::store::LoadError;
@@ -83,7 +84,16 @@ fn apply(locked: &mut Locked<'_>, sid: &Id, event: &SessionEvent) -> Result<Even
         None => false,
     };
     let confirmed = confirm(locked, sid, &mut board, &event.marks)?;
-    if state_changed || listed || confirmed.as_ref().is_some_and(|applied| applied.changed) {
+    let paused = locked
+        .activities()
+        .read(sid.as_str(), stored.as_ref(), |activity| {
+            pause::apply_event(&mut board, sid.as_str(), event, activity)
+        });
+    if state_changed
+        || listed
+        || confirmed.as_ref().is_some_and(|applied| applied.changed)
+        || paused.changed
+    {
         locked.save(sid.as_str(), &board)?;
     }
     if listed {
@@ -93,6 +103,7 @@ fn apply(locked: &mut Locked<'_>, sid: &Id, event: &SessionEvent) -> Result<Even
     if let Some(confirmed) = confirmed {
         locked.record(confirmed.events);
     }
+    locked.record(paused.events);
     Ok(EventResult::Taken)
 }
 

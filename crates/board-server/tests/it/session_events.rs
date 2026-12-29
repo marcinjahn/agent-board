@@ -7,7 +7,10 @@ use std::fs;
 use crate::common::{Harness, Reply, capture_logs, logged};
 use axum::body::Body;
 use axum::http::{Method, StatusCode, header};
+use board_core::pause;
+use board_core::paused_and_silenced::set_silenced;
 use board_core::session_event::SessionEvent;
+use board_core::time;
 use board_session_host::Size;
 use board_session_host::protocol::{
     self, Hello, Message, Role, SessionInfo, SessionKind, SessionLocation,
@@ -815,6 +818,70 @@ async fn a_session_whose_link_moved_takes_its_initiative_along_and_no_dialog_or_
             );
         }
     }
+}
+
+/// Pauses and silences the session at `second`, and answers both as they are stored.
+fn pause_and_silence(board: &Harness, sid: &str, second: u32) -> [Value; 2] {
+    let moment = time::parse(&at(second)).expect("a time");
+    board.change_board(sid, |board| {
+        assert!(pause::press(board, sid, false, moment).changed);
+        assert!(set_silenced(board, sid, true, moment).changed);
+    });
+    stored_pause_and_silence(board, sid)
+}
+
+/// The stored pause and silence, each null without one.
+fn stored_pause_and_silence(board: &Harness, sid: &str) -> [Value; 2] {
+    let session = &board.read_board(sid)["session"];
+    ["pause", "silenced"].map(|member| session[member].clone())
+}
+
+#[tokio::test]
+async fn a_session_whose_link_moved_takes_its_pause_and_its_silence_along() {
+    let hosted = Hosted::new();
+    hosted.register("old").await;
+    pause_and_silence(&hosted.board, "old", 1);
+    let mark = "[[board:old-1]]";
+    let typed = hosted.board.change_board("old", |board| {
+        let moment = time::parse(&at(2)).expect("a time");
+        pause::take_message(board, "old", mark, false, moment)
+    });
+    assert!(typed.value.is_some());
+    let stored = stored_pause_and_silence(&hosted.board, "old");
+
+    hosted.register("new").await;
+
+    assert_eq!(stored_pause_and_silence(&hosted.board, "new"), stored);
+    assert!(!hosted.board.path("boards/old.json").exists());
+
+    let receipt = event_with("UserPromptSubmit", 3, &json!({"marks": [mark]}));
+    assert_eq!(hosted.result("new", &receipt).await, "taken");
+    assert_eq!(hosted.result("new", &event("Stop", 4)).await, "taken");
+    let shown = hosted.board.get("/api/sessions/new").await.json();
+    assert_eq!(shown["pause"]["state"], "paused", "{shown}");
+    assert_eq!(shown["silenced"], json!({"since": at(1)}));
+}
+
+#[tokio::test]
+async fn a_pause_and_a_silence_of_the_new_session_itself_stay_when_a_link_moves_to_it() {
+    let hosted = Hosted::new();
+    for sid in ["old", "new"] {
+        let mut board = linked(&json!({"title": "Work"}), &json!({}));
+        if sid == "new" {
+            board.as_object_mut().expect("an object").remove("link");
+        }
+        hosted.board.write_board(sid, &board);
+    }
+    pause_and_silence(&hosted.board, "old", 1);
+    let own = pause_and_silence(&hosted.board, "new", 2);
+
+    hosted.register("new").await;
+
+    assert_eq!(stored_pause_and_silence(&hosted.board, "new"), own);
+    assert_eq!(
+        stored_pause_and_silence(&hosted.board, "old"),
+        [json!(null), json!(null)]
+    );
 }
 
 #[tokio::test]

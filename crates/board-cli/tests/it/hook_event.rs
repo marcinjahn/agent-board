@@ -206,9 +206,11 @@ fn batch_command(call_id: &str, refused: bool, description: &str, command: &str)
     call
 }
 
-fn stopped(background_running: bool, excerpt: Option<&str>) -> SessionEvent {
+/// The end of a turn, with `running` background tasks where any still run.
+fn stopped(running: Option<u64>, excerpt: Option<&str>) -> SessionEvent {
     SessionEvent {
-        background_running: Some(background_running),
+        background_running: Some(running.is_some()),
+        background_count: running,
         excerpt: excerpt.and_then(Passage::excerpt),
         ..event("Stop")
     }
@@ -277,11 +279,11 @@ fn dialogs_and_ended_turns_are_reduced_to_what_the_board_shows() {
             interrupted("permission_denied"),
         ),
         ("Interrupt--esc-during-bash.json", interrupted("stop")),
-        ("Stop--plain.json", stopped(false, Some("ok"))),
+        ("Stop--plain.json", stopped(None, Some("ok"))),
         (
             "Stop--multi-paragraph.json",
             stopped(
-                false,
+                None,
                 Some(
                     "No. None of those words appear in this conversation, so there is nothing \
                      to quote.\n\
@@ -290,7 +292,7 @@ fn dialogs_and_ended_turns_are_reduced_to_what_the_board_shows() {
                 ),
             ),
         ),
-        ("Stop--background-task.json", stopped(true, None)),
+        ("Stop--background-task.json", stopped(Some(1), None)),
         ("StopFailure--server-error.json", event("StopFailure")),
         (
             "SubagentStop--general-purpose--subagent.json",
@@ -672,7 +674,7 @@ fn call_text(call: &Value) -> [Allowed; 2] {
     ]
 }
 
-/// What each field with text of the input may hold for `input`.
+/// What each field that is taken from the input may hold for `input`.
 fn allowed_text(input: &Value) -> Vec<Allowed> {
     let text = |pointer: &str| input.pointer(pointer).and_then(Value::as_str);
     let event = text("/hook_event_name").unwrap_or_default();
@@ -704,10 +706,15 @@ fn allowed_text(input: &Value) -> Vec<Allowed> {
         });
     let running = input["background_tasks"]
         .as_array()
-        .is_some_and(|tasks| tasks.iter().any(|task| task["status"] == "running"));
+        .into_iter()
+        .flatten()
+        .filter(|task| task["status"] == "running")
+        .count();
     let excerpt = text("/last_assistant_message")
-        .filter(|_| event == "Stop" && input.get("agent_id").is_none() && !running)
+        .filter(|_| event == "Stop" && input.get("agent_id").is_none() && running == 0)
         .and_then(Passage::excerpt);
+    // Of the background tasks, nothing but how many run.
+    let count = (event == "Stop" && running > 0).then(|| json!(running));
 
     let mut allowed = vec![
         ("agentId", input.get("agent_id").cloned()),
@@ -718,6 +725,7 @@ fn allowed_text(input: &Value) -> Vec<Allowed> {
         ("questions", questions.map(|list| json!(list))),
         ("answers", answers.map(|list| json!(list))),
         ("excerpt", excerpt.map(|passage| json!(passage))),
+        ("backgroundCount", count),
     ];
     allowed.extend(named_call(input));
     allowed

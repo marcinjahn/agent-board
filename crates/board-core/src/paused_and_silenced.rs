@@ -6,12 +6,13 @@
 
 use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 
 use crate::board::{Board, Fields};
 use crate::delivery::Applied;
 use crate::events::PendingEvent;
 use crate::json::is_truthy;
-use crate::pause::PauseFacts;
+use crate::pause::{self, PauseFacts};
 use crate::time;
 
 /// The key of the group of the paused sessions.
@@ -62,6 +63,44 @@ pub fn set_silenced(board: &mut Board, sid: &str, silenced: bool, at: Timestamp)
         "silence_ended"
     };
     Applied::changed(PendingEvent::new(name, [("session", sid.into())]))
+}
+
+/// The pause and the silence of a session, taken off its board as they are stored there. A session
+/// that goes on under a new id keeps both, and each is on one board only.
+#[derive(Debug)]
+pub struct Moved {
+    pause: Option<Value>,
+    silence: Option<Value>,
+}
+
+impl Moved {
+    /// Takes both off the board of the id the session had.
+    #[must_use]
+    pub fn off(board: &mut Board) -> Self {
+        let pause = pause::take(board);
+        let mut session = board.session_mut();
+        let silence = Silenced::of(session.fields())
+            .and_then(|_| session.get(SILENCED))
+            .cloned();
+        if silence.is_some() {
+            session.remove(SILENCED);
+        }
+        Self { pause, silence }
+    }
+
+    /// Gives the board each that it has none of itself, and tells whether that was anything.
+    pub fn give_to(self, board: &mut Board) -> bool {
+        let pause_given = self.pause.is_some_and(|stored| pause::give(board, stored));
+        let mut session = board.session_mut();
+        let silence = self
+            .silence
+            .filter(|_| Silenced::of(session.fields()).is_none());
+        let silence_given = silence.is_some();
+        if let Some(silence) = silence {
+            session.set(SILENCED, silence);
+        }
+        pause_given || silence_given
+    }
 }
 
 /// What a session of the board's answer says of its pause and its silence.

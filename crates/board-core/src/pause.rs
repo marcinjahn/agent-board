@@ -419,6 +419,33 @@ impl Record {
     }
 }
 
+/// Whether the session of the board has a pause, whatever its state.
+#[must_use]
+pub fn exists(board: &Board) -> bool {
+    Record::of(board).is_some()
+}
+
+/// Takes the record off the board as it is stored, for another board to be given it. One that
+/// cannot be read counts as none and stays.
+pub(crate) fn take(board: &mut Board) -> Option<Value> {
+    if !exists(board) {
+        return None;
+    }
+    let stored = board.session().get(MEMBER).cloned();
+    board.session_mut().remove(MEMBER);
+    stored
+}
+
+/// Gives the board a record that [`take`] took off another, unless it has a pause of its own, and
+/// tells whether it did.
+pub(crate) fn give(board: &mut Board, stored: Value) -> bool {
+    if exists(board) {
+        return false;
+    }
+    board.session_mut().set(MEMBER, stored);
+    true
+}
+
 /// The user pressed Pause, or Force pause when `force`.
 pub fn press(board: &mut Board, sid: &str, force: bool, at: Timestamp) -> Applied {
     let before = Record::of(board);

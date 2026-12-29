@@ -166,6 +166,35 @@ fn yes_removes_the_dead_sessions_of_the_age_and_no_others() {
 }
 
 #[test]
+fn a_paused_session_stays_and_is_told_of() {
+    let board = Board::without_service();
+    let paused = dead_session(board.state(), "paused", 10 * DAY);
+    let content = json!({
+        "version": 1,
+        "seq": 1,
+        "session": {
+            "title": "Made up",
+            "pause": {
+                "askedAt": "2025-12-15T07:00:00.000Z",
+                "forced": false,
+                "everTyped": false,
+                "workedAgain": false,
+                "pausedAt": "2025-12-15T07:05:00.000Z",
+            },
+        },
+        "items": {},
+        "deliveries": {},
+    });
+    write_aged(&paused, &content.to_string(), 10 * DAY);
+
+    assert_eq!(
+        board.sb(&["cleanup", "--yes"]),
+        Output::of(0, "Nothing to remove.\n\n1 paused session kept\n")
+    );
+    assert!(paused.exists());
+}
+
+#[test]
 fn a_time_is_written_in_the_local_time_zone() {
     let board = Board::without_service();
     let dead = dead_session(board.state(), "gone", Duration::ZERO);

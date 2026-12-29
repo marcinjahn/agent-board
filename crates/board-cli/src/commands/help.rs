@@ -230,6 +230,8 @@ Never removed:
   recent-directories.json and server.lock; and everything outside the state
   directory and the runtime directory, such as the environment file, the unit,
   browser profiles, recordings and Claude Code's files.
+  A session with a pause is kept as well, however old it is. To give it up,
+  use \"End session\" on the page.
 
 Good to know:
   Run this on the host, not inside a cage.

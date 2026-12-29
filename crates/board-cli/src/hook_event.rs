@@ -17,8 +17,8 @@
 //!   result reads whether the user refused it, the permission rules denied it or the tool failed;
 //! - `UserPromptSubmit`: whether the prompt is the report of a background task, and the delivery
 //!   marks in it;
-//! - `Stop`: whether a background task still runs, and if none does, the end of the main session's
-//!   last message;
+//! - `Stop`: whether a background task still runs, how many do, and if none does, the end of the
+//!   main session's last message;
 //! - `Interrupt`: the reason;
 //! - `SessionStart`: how the session started;
 //! - `TaskCreated`: the subject of the task, as one short line;
@@ -231,9 +231,10 @@ fn reduce(
             event.marks = delivery_mark::find(prompt);
         }
         Some(HookEvent::Stop) => {
-            let running = has_running_task(fields.get("background_tasks"));
-            event.background_running = Some(running);
-            if event.agent_id.is_none() && !running {
+            let running = running_tasks(fields.get("background_tasks"));
+            event.background_running = Some(running > 0);
+            event.background_count = Some(running).filter(|&count| count > 0);
+            if event.agent_id.is_none() && running == 0 {
                 event.excerpt = text("last_assistant_message").and_then(Passage::excerpt);
             }
         }
@@ -364,10 +365,15 @@ fn is_denial(tool: &str, result: &str) -> bool {
     by_rule || unanswered
 }
 
-fn has_running_task(tasks: Option<&Value>) -> bool {
+/// How many of the background tasks still run.
+fn running_tasks(tasks: Option<&Value>) -> u64 {
     tasks
         .and_then(Value::as_array)
-        .is_some_and(|tasks| tasks.iter().any(|task| task["status"] == "running"))
+        .into_iter()
+        .flatten()
+        .filter(|task| task["status"] == "running")
+        .map(|_| 1_u64)
+        .sum()
 }
 
 #[cfg(test)]
@@ -445,22 +451,29 @@ mod tests {
     }
 
     #[test]
-    fn a_stop_says_whether_a_background_task_still_runs() {
-        for (tasks, running) in [
-            (
-                json!([{"status": "completed"}, {"status": "failed"}]),
-                false,
-            ),
+    fn a_stop_says_whether_background_tasks_still_run_and_how_many() {
+        for (tasks, count) in [
+            (json!([{"status": "completed"}, {"status": "failed"}]), None),
             (
                 json!([{"status": "completed"}, {"status": "running"}]),
-                true,
+                Some(1),
             ),
-            (json!([]), false),
-            (json!(null), false),
+            (
+                json!([
+                    {"status": "running"},
+                    {"status": "completed"},
+                    {"status": "running"},
+                    {"status": "failed"},
+                ]),
+                Some(2),
+            ),
+            (json!([]), None),
+            (json!(null), None),
         ] {
             let event = event_of(json!({"hook_event_name": "Stop", "background_tasks": tasks}));
 
-            assert_eq!(event.background_running, Some(running), "{tasks}");
+            assert_eq!(event.background_running, Some(count.is_some()), "{tasks}");
+            assert_eq!(event.background_count, count, "{tasks}");
         }
     }
 

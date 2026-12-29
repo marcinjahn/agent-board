@@ -97,7 +97,7 @@ fn remove(
     for failed in &outcome.failed {
         tracing::warn!("cannot clean up {}: {}", failed.id, failed.error);
     }
-    RemovalReport::from(&outcome)
+    RemovalReport::new(selection, &outcome)
 }
 
 #[cfg(test)]

@@ -12,8 +12,8 @@ use board_core::config::{Config, ConfigError, XDG_RUNTIME_DIR_VARIABLE};
 use board_core::settings::OldNameUsed;
 use board_core::store::{Store, StoreError};
 use board_server::cleanup::{
-    Criteria, Directories, Entry, Extent, UnreadableDirectory, ask_session_hosts, gather, remove,
-    select,
+    Criteria, Directories, Entry, Extent, UnreadableDirectory, ask_session_hosts, gather,
+    paused_kept_line, remove, select,
 };
 use board_server::{App, MachineSettings, OwnersChannel};
 use board_session_host::socket_dir::SocketDirectory;
@@ -236,6 +236,9 @@ async fn remove_old_sessions(config: &Config) -> Result<(), UnreadableDirectory>
     );
     for failed in outcome.failed {
         tracing::warn!("cannot remove {}: {}", failed.id, failed.error);
+    }
+    if let Some(line) = paused_kept_line(selection.paused_kept()) {
+        tracing::info!("{line}");
     }
     Ok(())
 }

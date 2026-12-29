@@ -4,7 +4,9 @@ use std::collections::BTreeMap;
 use std::fmt::Write as _;
 
 use board_core::time;
-use board_server::cleanup::{HeldBack, Kind, ListedEntry, Listing, RemovalReport};
+use board_server::cleanup::{
+    HeldBack, Kind, ListedEntry, Listing, RemovalReport, paused_kept_line,
+};
 use jiff::Timestamp;
 use jiff::tz::TimeZone;
 
@@ -31,7 +33,13 @@ pub(super) fn listing(listing: &Listing, zone: &TimeZone) -> String {
     if let Some(held) = &listing.held_back {
         text.push_str(&held_back(held));
     }
+    text.push_str(&paused_kept(listing.paused_kept));
     text
+}
+
+/// That sessions stay because they have a pause; nothing without any.
+fn paused_kept(count: usize) -> String {
+    paused_kept_line(count).map_or_else(String::new, |line| format!("\n{line}\n"))
 }
 
 /// That the files of session hosts stay, and everything that is to blame for it.
@@ -88,6 +96,7 @@ pub(super) fn removal(report: &RemovalReport, zone: &TimeZone) -> String {
             text.push_str(&item(&printable(&kept.id), &printable(&kept.reason)));
         }
     }
+    text.push_str(&paused_kept(report.paused_kept));
     text
 }
 
@@ -273,6 +282,7 @@ mod tests {
                 }],
                 ..HeldBack::default()
             }),
+            ..Listing::default()
         };
 
         insta::assert_snapshot!(listing(&listed, &two_hours_east()));
@@ -329,6 +339,7 @@ mod tests {
                 session_hosts: Some(reason.clone()),
                 boards_directory: Some(reason.clone()),
             }),
+            paused_kept: 1000,
         };
         let report = RemovalReport {
             removed: entries,
@@ -338,6 +349,7 @@ mod tests {
                 reason,
             }],
             failed: Vec::new(),
+            paused_kept: 1000,
         };
 
         let listing = listing(&listed, &two_hours_east());
@@ -377,9 +389,37 @@ mod tests {
                 id: "layout/x".to_owned(),
                 error: "denied".to_owned(),
             }],
+            ..RemovalReport::default()
         };
 
         insta::assert_snapshot!(removal(&report, &two_hours_east()));
+    }
+
+    #[test]
+    fn sessions_kept_for_their_pause_are_counted_at_the_end() {
+        for (paused_kept, line) in [
+            (0, ""),
+            (1, "\n1 paused session kept\n"),
+            (3, "\n3 paused sessions kept\n"),
+        ] {
+            let listed = Listing {
+                paused_kept,
+                ..Listing::default()
+            };
+            let report = RemovalReport {
+                paused_kept,
+                ..RemovalReport::default()
+            };
+
+            assert_eq!(
+                listing(&listed, &two_hours_east()),
+                format!("Nothing to remove.\n{line}")
+            );
+            assert_eq!(
+                removal(&report, &two_hours_east()),
+                format!("Nothing was removed.\n{line}")
+            );
+        }
     }
 
     #[test]

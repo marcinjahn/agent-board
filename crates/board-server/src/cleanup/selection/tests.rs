@@ -116,6 +116,34 @@ fn an_archived_dead_session_goes_like_any_other() {
 }
 
 #[test]
+fn a_dead_session_with_a_pause_stays_with_all_that_is_its_own_and_is_counted() {
+    let fixture = Fixture::new();
+    fixture.session("paused", OLD);
+    let mut paused = board();
+    paused["session"]["pause"] = json!({
+        "askedAt": "2023-10-01T10:00:00.000Z",
+        "forced": false,
+        "everTyped": false,
+        "workedAgain": false,
+        "pausedAt": "2023-10-01T10:05:00.000Z",
+    });
+    paused["link"] =
+        json!({"name": "paused-host", "programPid": 1, "location": "host", "cwd": "/made/up"});
+    fixture.board_of("paused", &paused, OLD);
+    let mut unreadable = board();
+    unreadable["session"]["pause"] = json!({"state": "paused"});
+    fixture.board_of("unreadable", &unreadable, OLD);
+    let mut silenced = board();
+    silenced["session"]["silenced"] = json!({"since": "2023-10-01T10:00:00.000Z"});
+    fixture.board_of("silenced", &silenced, OLD);
+
+    let selection = select_in(&fixture, &criteria(WEEK), &nothing_present());
+
+    assert_eq!(ids(&selection), ["session/silenced", "session/unreadable"]);
+    assert_eq!(selection.paused_kept(), 1);
+}
+
+#[test]
 fn nothing_of_a_live_session_goes() {
     let fixture = Fixture::new();
     fixture.session("s1", OLD);

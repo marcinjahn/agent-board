@@ -14,7 +14,9 @@ use axum::body::Body;
 use axum::extract::ConnectInfo;
 use axum::http::{Method, StatusCode, header};
 use board_core::listen::ListenAddresses;
+use board_core::pause;
 use board_session_host::socket_dir::SocketDirectory;
+use jiff::Timestamp;
 use serde_json::{Value, json};
 use tempfile::TempDir;
 
@@ -227,6 +229,29 @@ async fn only_what_the_request_names_is_removed() {
     let log = logged();
     assert!(log.contains("cleaned up session named-session"), "{log}");
     assert!(!log.contains("unlisted-session"), "{log}");
+}
+
+#[tokio::test]
+async fn a_paused_session_is_kept_and_counted_also_when_the_request_names_it() {
+    let desk = Desk::new();
+    desk.dead("gone");
+    for sid in ["paused", "paused-too"] {
+        desk.dead(sid);
+        let pressed = desk.board.change_board(sid, |board| {
+            pause::press(board, sid, false, Timestamp::UNIX_EPOCH)
+        });
+        assert!(pressed.changed);
+        age(&desk.board.path(&format!("boards/{sid}.json")));
+    }
+
+    let listing = desk.list().await;
+    assert_eq!(ids(&listing["entries"]), ["session/gone"]);
+    assert_eq!(listing["pausedKept"], 2);
+
+    let report = desk.remove(&["session/gone", "session/paused"]).await;
+    assert_eq!(ids(&report["removed"]), ["session/gone"]);
+    assert_eq!(report["pausedKept"], 2);
+    assert!(desk.has_session("paused") && desk.has_session("paused-too"));
 }
 
 #[tokio::test]

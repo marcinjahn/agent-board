@@ -116,12 +116,7 @@ impl Cleaner for NoStateDirectory {
     }
 
     fn remove(&mut self, _ids: &[String]) -> Result<RemovalReport, Failure> {
-        Ok(RemovalReport {
-            removed: Vec::new(),
-            bytes: 0,
-            kept: Vec::new(),
-            failed: Vec::new(),
-        })
+        Ok(RemovalReport::default())
     }
 }
 
@@ -229,7 +224,8 @@ impl Cleaner for InProcess<'_> {
                 .map(Entry::id)
                 .filter(|id| listed.contains(id.as_str()))
                 .collect();
-            RemovalReport::from(&remove(directories, selection, &ids, |_| false, |_| {}))
+            let outcome = remove(directories, selection, &ids, |_| false, |_| {});
+            RemovalReport::new(selection, &outcome)
         })
     }
 

@@ -15,6 +15,7 @@ mod mirrored_items;
 mod name_check;
 mod page;
 mod paired_devices;
+mod pause;
 mod pipeline;
 mod pull_request_refresh;
 mod push;

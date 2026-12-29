@@ -5,6 +5,7 @@ use std::path::Path;
 use std::time::{Duration, SystemTime};
 
 use board_core::id::is_valid_id;
+use board_core::pause;
 use board_core::state_directory::{
     BOARDS, IMAGES, LAYOUTS, LIFELINES, RECENT_DIRECTORIES, SESSIONS, UNFINISHED_EXTENSION,
     WATCHER_STALE_AFTER, WATCHERS,
@@ -228,6 +229,7 @@ pub struct Selection {
     entries: Vec<Entry>,
     unclear: Vec<Unclear>,
     held_back: Option<HeldBack>,
+    paused_kept: usize,
 }
 
 impl Selection {
@@ -246,6 +248,12 @@ impl Selection {
     #[must_use]
     pub const fn held_back(&self) -> Option<&HeldBack> {
         self.held_back.as_ref()
+    }
+
+    /// How many sessions stay only because they have a pause.
+    #[must_use]
+    pub const fn paused_kept(&self) -> usize {
+        self.paused_kept
     }
 
     /// The size of all entries together.
@@ -281,11 +289,16 @@ pub fn select(
     let mut in_use = selector.in_use(&boards);
     let mut dead = Vec::new();
     let mut unclear = Vec::new();
+    let mut paused_kept = 0;
     for (sid, board) in keyed(&boards, BOARD, Key::SessionId) {
         let (link, verdict) = selector.judge(&directories.store(), sid, board);
         match verdict {
             Verdict::Dead(session) => dead.push(session),
             Verdict::Stays => in_use.add_board(sid, link),
+            Verdict::Paused => {
+                paused_kept += 1;
+                in_use.add_board(sid, link);
+            }
             Verdict::Unclear(reason) => {
                 let board_in_doubt = Unclear {
                     name: sid.to_owned(),
@@ -318,6 +331,7 @@ pub fn select(
         entries,
         unclear,
         held_back: in_use.into_held_back(),
+        paused_kept,
     })
 }
 
@@ -362,6 +376,8 @@ enum LinkedName {
 enum Verdict {
     Dead(Session),
     Stays,
+    /// Dead and old enough to go, but the user may still resume it.
+    Paused,
     Unclear(String),
 }
 
@@ -484,6 +500,7 @@ impl Selector<'_> {
             board: board.clone(),
         };
         let verdict = match self.is_dead_and_due(&session) {
+            Ok(true) if pause::exists(&content) => Verdict::Paused,
             Ok(true) => Verdict::Dead(session),
             Ok(false) => Verdict::Stays,
             Err(reason) => Verdict::Unclear(reason),

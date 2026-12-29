@@ -169,6 +169,7 @@ mod tests {
                 id: "session/c".to_owned(),
                 error: "denied".to_owned(),
             }],
+            ..RemovalReport::default()
         };
         let asked = ["session/a", "session/b", "session/c", "session/d"].map(str::to_owned);
 

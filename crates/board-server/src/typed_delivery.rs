@@ -4,13 +4,17 @@
 //! What is due and what is recorded of it is decided in [`board_core::typed_delivery`]. Here is
 //! what carries it out: at most one run per session, which gives the due inputs one after the
 //! other, each over a connection of its own. Nothing is asked about the session's state before.
+//!
+//! The look through the boards for what is due also settles the pauses of sessions that are not
+//! live, as [`board_core::pause`] decides.
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
-use board_core::board::Input;
-use board_core::store::LoadError;
+use board_core::board::{Board, Input};
+use board_core::pause;
+use board_core::store::{LoadError, StoreError};
 use board_core::time::epoch_seconds;
 use board_core::typed_delivery::{due, message, record_failed, record_sent};
 use board_session_host::client::{ClientError, Connection, HANDSHAKE_TIMEOUT};
@@ -25,7 +29,7 @@ use crate::prompt_turns::DeliveryTurn;
 use crate::routes::Id;
 use crate::state::{AppState, Locked};
 
-/// How often the boards are looked through for input that is due.
+/// How often the boards are looked through for input that is due and pauses to settle.
 pub(crate) const SWEEP_INTERVAL: Duration = Duration::from_secs(15);
 
 /// How long a delivery waits for the session host.
@@ -107,12 +111,17 @@ pub(crate) fn start(app: &Arc<AppState>, sid: Id) {
     app.typed_deliveries.tracker.spawn(run.deliver_all());
 }
 
-/// Starts what was due when the server started, without waiting for the first sweep.
+/// Settles the pauses and starts what was due when the server started, without waiting for the
+/// first sweep.
 pub(crate) async fn resume(app: Arc<AppState>) {
-    start_due(&app).await;
+    look_through(&app).await;
 }
 
-/// Looks through the boards every `interval` until the server stops, and starts giving what is due.
+/// Looks through the boards every `interval` until the server stops: settles the pause of every
+/// session that is not live, and starts giving what is due.
+///
+/// An event settles the pause when the program ends. Only this does so for a program that died
+/// without one, or while no server ran.
 ///
 /// What a request makes due is given at once. Only this finds input that became due in another way:
 /// input a session held before it registered with a session host that takes deliveries, and input
@@ -123,13 +132,13 @@ pub(crate) async fn sweep(app: Arc<AppState>, interval: Duration, shutdown: Canc
             () = shutdown.cancelled() => return,
             () = tokio::time::sleep(interval) => {}
         }
-        start_due(&app).await;
+        look_through(&app).await;
     }
 }
 
-/// Starts a run for every session that has input due.
-async fn start_due(app: &Arc<AppState>) {
-    match app.with_lock(sessions_with_input_due).await {
+/// Settles the pauses, and starts a run for every session that has input due.
+async fn look_through(app: &Arc<AppState>) {
+    match app.with_lock(settle_and_find_due).await {
         Ok(sessions) => {
             for sid in sessions {
                 start(app, sid);
@@ -139,13 +148,16 @@ async fn start_due(app: &Arc<AppState>) {
     }
 }
 
-/// The sessions that have input due, apart from archived ones. A board that cannot be checked is
-/// logged and passed over.
-fn sessions_with_input_due(locked: &mut Locked<'_>) -> Result<Vec<Id>, Error> {
+/// Settles the pauses of the sessions that are not live, and answers which sessions have input
+/// due, apart from archived ones. A board that cannot be checked is logged and passed over.
+fn settle_and_find_due(locked: &mut Locked<'_>) -> Result<Vec<Id>, Error> {
     let mut sessions = Vec::new();
     for (sid, board) in locked.all_boards()? {
         // One that cannot be read is logged as it is listed.
-        let Ok(board) = board else { continue };
+        let Ok(mut board) = board else { continue };
+        if let Err(error) = settle_pause(locked, &sid, &mut board) {
+            tracing::error!("cannot settle the pause of session {sid}:\n{}", chain(&error));
+        }
         if board.session().is_archived() {
             continue;
         }
@@ -160,6 +172,19 @@ fn sessions_with_input_due(locked: &mut Locked<'_>) -> Result<Vec<Id>, Error> {
         }
     }
     Ok(sessions)
+}
+
+/// Does to the pause of a session that is not live what the end of its program does.
+fn settle_pause(locked: &Locked<'_>, sid: &str, board: &mut Board) -> Result<(), StoreError> {
+    if !pause::exists(board) || locked.store().is_live(sid)? {
+        return Ok(());
+    }
+    let settled = pause::program_ended(board, sid, locked.at());
+    if settled.changed {
+        locked.save(sid, board)?;
+        locked.record(settled.events);
+    }
+    Ok(())
 }
 
 /// The delivery of everything due to one session. Dropping it gives up its place.

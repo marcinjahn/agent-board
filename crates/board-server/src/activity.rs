@@ -35,11 +35,26 @@ impl Activities {
         stored: Option<&Value>,
     ) -> Option<DerivedState> {
         let mut sessions = self.sessions();
-        let activity = sessions.entry(sid.to_owned()).or_insert_with(|| {
-            stored.map_or_else(SessionActivity::default, SessionActivity::from_stored)
-        });
+        let activity = sessions
+            .entry(sid.to_owned())
+            .or_insert_with(|| restored(stored));
         activity.apply(event);
         activity.derived_state().copied()
+    }
+
+    /// What `ask` reads from the session's activity. While no event was taken in since the server
+    /// started, that is what `stored`, the derived state in the board file, tells.
+    pub fn read<T>(
+        &self,
+        sid: &str,
+        stored: Option<&Value>,
+        ask: impl FnOnce(&SessionActivity) -> T,
+    ) -> T {
+        let sessions = self.sessions();
+        match sessions.get(sid) {
+            Some(activity) => ask(activity),
+            None => ask(&restored(stored)),
+        }
     }
 
     /// The latest thing the session said it is doing.
@@ -55,6 +70,10 @@ impl Activities {
     pub fn forget(&self, sid: &str) {
         self.sessions().remove(sid);
     }
+}
+
+fn restored(stored: Option<&Value>) -> SessionActivity {
+    stored.map_or_else(SessionActivity::default, SessionActivity::from_stored)
 }
 
 #[cfg(test)]

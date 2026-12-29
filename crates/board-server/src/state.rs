@@ -11,6 +11,7 @@ use board_core::config::{Config, PushOff};
 use board_core::deploy::Deploys;
 use board_core::events::{EventLog, PendingEvents};
 use board_core::initiative::Plan;
+use board_core::pause::{self, ShownPause};
 use board_core::store::{ListedBoard, LoadError, Store, StoreError, UnreadableBoard};
 use board_core::task_activity::{Cursor, TaskId, Timeline};
 use board_core::time::{epoch_seconds, format_millis, format_seconds};
@@ -28,6 +29,7 @@ use crate::callers_record::CallersRecord;
 use crate::ending::Endings;
 use crate::error::{Error, chain};
 use crate::finishing::FinishingConnections;
+use crate::handlers::events::DERIVED_STATE;
 use crate::images;
 use crate::images::directory::ImagesDirectory;
 use crate::initiative_readings::InitiativeReadings;
@@ -436,6 +438,10 @@ impl<'a> Locked<'a> {
             Some(now) => view.insert("derivedNow".to_owned(), serde_json::to_value(now)?),
             None => view.remove("derivedNow"),
         };
+        match self.shown_pause(sid, board, live) {
+            Some(pause) => view.insert("pause".to_owned(), serde_json::to_value(pause)?),
+            None => view.shift_remove("pause"),
+        };
         if live && self.can_read_images(board) {
             view.insert("images".to_owned(), Value::Bool(true));
         } else {
@@ -476,6 +482,20 @@ impl<'a> Locked<'a> {
             None => view.shift_remove("initiative"),
         };
         Ok(view)
+    }
+
+    fn shown_pause(&self, sid: &str, board: &Board, live: bool) -> Option<ShownPause> {
+        let session = board.session();
+        let derived = session.get(DERIVED_STATE);
+        self.app.activities.read(sid, derived, |activity| {
+            pause::shown(
+                board,
+                activity.derived_state(),
+                activity.has_open_question(),
+                live,
+                self.at,
+            )
+        })
     }
 
     /// What the plan of the session's initiative is told with. `live` says whether the session
@@ -684,5 +704,62 @@ mod tests {
 
         let view = app.lock().view("sid", &board).unwrap();
         assert!(!view.contains_key("displayedTitle"));
+    }
+
+    #[test]
+    fn a_session_shows_what_its_pause_means_and_its_silence_as_it_is_stored() {
+        let state = tempfile::tempdir().unwrap();
+        let app = app(&state);
+        let silenced = json!({"since": "2025-12-15T07:00:01.000Z"});
+        let board = board_with(&json!({
+            "archived": false,
+            "pause": {
+                "askedAt": "2025-12-15T07:00:02.000Z",
+                "forced": true,
+                "everTyped": true,
+                "workedAgain": true,
+                "message": {
+                    "state": "confirmed",
+                    "sentAt": "2025-12-15T07:00:03.000Z",
+                    "mark": "[[board:sid-1]]",
+                },
+                "pausedAt": "2025-12-15T07:00:05.000Z",
+                "backgroundCount": 2,
+            },
+            "silenced": silenced,
+        }));
+        app.lock().store().save("sid", &board).unwrap();
+
+        let view = app.lock().view("sid", &board).unwrap();
+
+        assert_eq!(
+            view["pause"],
+            json!({
+                "state": "paused",
+                "forced": true,
+                "askedAt": "2025-12-15T07:00:02.000Z",
+                "pausedAt": "2025-12-15T07:00:05.000Z",
+                "notRunning": true,
+                "words": "Paused, its Claude Code is not running",
+            })
+        );
+        assert_eq!(view["silenced"], silenced);
+    }
+
+    #[test]
+    fn a_session_without_a_pause_that_can_be_read_shows_none() {
+        let state = tempfile::tempdir().unwrap();
+        let app = app(&state);
+        for session in [
+            json!({"archived": false}),
+            json!({"archived": false, "pause": {"state": "paused"}}),
+        ] {
+            let board = board_with(&session);
+            app.lock().store().save("sid", &board).unwrap();
+
+            let view = app.lock().view("sid", &board).unwrap();
+            assert!(!view.contains_key("pause"), "{session}");
+            assert!(!view.contains_key("silenced"), "{session}");
+        }
     }
 }

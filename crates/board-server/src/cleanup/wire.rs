@@ -79,6 +79,9 @@ pub struct Listing {
     pub unclear: Vec<Unclear>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub held_back: Option<HeldBack>,
+    /// How many sessions stay only because they have a pause.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub paused_kept: usize,
 }
 
 impl From<&Selection> for Listing {
@@ -88,27 +91,50 @@ impl From<&Selection> for Listing {
             bytes: selection.bytes(),
             unclear: selection.unclear().to_vec(),
             held_back: selection.held_back().cloned(),
+            paused_kept: selection.paused_kept(),
         }
     }
 }
 
+#[expect(clippy::trivially_copy_pass_by_ref, reason = "serde hands a reference")]
+const fn is_zero(count: &usize) -> bool {
+    *count == 0
+}
+
+/// The line that says how many sessions stay only because they have a pause, `None` for none.
+#[must_use]
+pub fn paused_kept_line(count: usize) -> Option<String> {
+    match count {
+        0 => None,
+        1 => Some("1 paused session kept".to_owned()),
+        _ => Some(format!("{count} paused sessions kept")),
+    }
+}
+
 /// What became of the entries that were to go.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct RemovalReport {
     pub removed: Vec<ListedEntry>,
     /// The size of everything removed.
     pub bytes: u64,
     pub kept: Vec<Kept>,
     pub failed: Vec<Failed>,
+    /// How many sessions stay only because they have a pause.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub paused_kept: usize,
 }
 
-impl From<&Outcome> for RemovalReport {
-    fn from(outcome: &Outcome) -> Self {
+impl RemovalReport {
+    /// The report of the removal from `selection` that had this `outcome`.
+    #[must_use]
+    pub fn new(selection: &Selection, outcome: &Outcome) -> Self {
         Self {
             removed: outcome.removed.iter().map(ListedEntry::from).collect(),
             bytes: outcome.bytes(),
             kept: outcome.kept.clone(),
             failed: outcome.failed.clone(),
+            paused_kept: selection.paused_kept(),
         }
     }
 }
