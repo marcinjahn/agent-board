@@ -1,7 +1,8 @@
 //! The table of the kinds of caller: which of them each thing the board serves is for.
 //!
-//! The table says more than is enforced. Each row says whether it is; one that is not only states
-//! whom the thing is for, and is served to anyone who can reach the board.
+//! The table says more than is enforced. Each row says how far it is: one that is not only states
+//! whom the thing is for and is served to anyone who can reach the board, and some refuse a
+//! session alone.
 
 use serde::Serialize;
 
@@ -66,6 +67,8 @@ pub(crate) enum Access {
 enum Enforcement {
     /// Everyone. The row only states whom the thing is for.
     None,
+    /// Everyone but a session, whatever its channel; also a caller that shows nothing.
+    RefusesSessions,
     /// Whoever is on the owner's channel, whatever credential they show. Others get this answer.
     OwnersChannel(&'static str),
     /// The kinds of the row, by what the request shows.
@@ -112,6 +115,13 @@ impl Row {
         }
     }
 
+    const fn refusing_sessions(self) -> Self {
+        Self {
+            enforcement: Enforcement::RefusesSessions,
+            ..self
+        }
+    }
+
     const fn of_own_tab(self) -> Self {
         Self {
             enforcement: Enforcement::OwnTab,
@@ -129,6 +139,10 @@ impl Row {
     pub fn admit(self, caller: &Caller, credential: Credential) -> Result<(), Error> {
         match self.enforcement {
             Enforcement::None => Ok(()),
+            Enforcement::RefusesSessions => match CallerKind::shown_by(caller, credential) {
+                Some(session @ CallerKind::Session) => Err(Error::forbidden(session.refusal())),
+                _ => Ok(()),
+            },
             Enforcement::OwnersChannel(_) if caller.is_on_owners_channel() => Ok(()),
             Enforcement::OwnersChannel(refusal) => Err(Error::forbidden(refusal)),
             Enforcement::Kinds | Enforcement::OwnTab => {
@@ -184,19 +198,17 @@ impl Route {
             | Self::EndStarting(_)
             | Self::TakeImage(_)
             | Self::Initiative(_)
-            | Self::Start
             | Self::StartSignal
             | Self::Directories
             | Self::Board
             | Self::RequestDeploy => Row::DEVICE,
             Self::Register(_) | Self::NameInitiative(_) | Self::TakeEvent(_) => Row::SESSION,
-            // Enforced although its neighbours are not, so that no session starts one.
-            Self::ResumedStart(_) => Row::DEVICE_OR_OWNER.enforced(),
+            Self::Start => Row::DEVICE.refusing_sessions(),
+            Self::ResumedStart(_) | Self::Pause(_) | Self::Resume(_) | Self::PauseAll => {
+                Row::DEVICE_OR_OWNER.refusing_sessions()
+            }
             Self::Usage
             | Self::SessionControls
-            | Self::Pause(_)
-            | Self::Resume(_)
-            | Self::PauseAll
             | Self::TaskTimeline { .. }
             | Self::PhaseAgents { .. }
             | Self::TaskChanges { .. }
@@ -254,9 +266,8 @@ impl LockedRoute {
             Self::PullDeployments(_) => Row::SESSION.of_own_tab(),
             // A session archives its own tab.
             Self::GetDeployRequest | Self::SetArchived(_) => Row::SESSION_OR_DEVICE,
-            Self::Item(..) | Self::DismissWindowNotice(_) | Self::SetSilenced(_) => {
-                Row::DEVICE_OR_OWNER
-            }
+            Self::Item(..) | Self::DismissWindowNotice(_) => Row::DEVICE_OR_OWNER,
+            Self::SetSilenced(_) => Row::DEVICE_OR_OWNER.refusing_sessions(),
             Self::Shutdown => Row::OWNER,
         }
     }
@@ -383,7 +394,6 @@ mod tests {
             (&post, "/api/sessions/s/images"),
             (&get, "/api/sessions/s/initiative"),
             (&post, "/api/sessions/s/items/i/user"),
-            (&post, "/api/start"),
             (&get, "/api/start"),
             (&get, "/api/start/app"),
             (&post, "/api/start/app/ending"),
@@ -431,10 +441,6 @@ mod tests {
                     (&get, "/api/usage"),
                     (&get, "/api/sessions/s/items/i"),
                     (&post, "/api/sessions/s/window-notice"),
-                    (&post, "/api/sessions/s/pause"),
-                    (&post, "/api/sessions/s/resume"),
-                    (&post, "/api/pauses"),
-                    (&post, "/api/sessions/s/silenced"),
                     (&get, "/api/session-controls"),
                     (&get, "/api/sessions/s/initiative/phases/1/tasks/2/timeline"),
                     (&get, "/api/sessions/s/initiative/phases/1/agents"),
@@ -447,6 +453,17 @@ mod tests {
                     (&get, "/api/sessions/s/initiative/phases/1/changes/file"),
                 ],
             ),
+            (Row::DEVICE.refusing_sessions(), &[(&post, "/api/start")]),
+            (
+                Row::DEVICE_OR_OWNER.refusing_sessions(),
+                &[
+                    (&post, "/api/sessions/s/resumed-start"),
+                    (&post, "/api/sessions/s/pause"),
+                    (&post, "/api/sessions/s/resume"),
+                    (&post, "/api/pauses"),
+                    (&post, "/api/sessions/s/silenced"),
+                ],
+            ),
             (Row::OWNER.enforced(), &[(&get, "/api/callers")]),
             (
                 Row::SESSION.of_own_tab(),
@@ -455,7 +472,6 @@ mod tests {
             (
                 Row::DEVICE_OR_OWNER.enforced(),
                 &[
-                    (&post, "/api/sessions/s/resumed-start"),
                     (&post, "/api/pairing-codes"),
                     (&get, "/api/devices"),
                     (&post, "/api/devices/revoke"),
@@ -508,6 +524,24 @@ mod tests {
                     assert!(row.admit(&caller, credential).is_ok(), "{row:?}");
                 }
             }
+        }
+    }
+
+    #[test]
+    fn a_row_that_refuses_sessions_lets_every_other_caller_through() {
+        let [none, not_recognised, session, device] = credentials();
+        let row = Row::DEVICE.refusing_sessions();
+
+        for on_owners_channel in [false, true] {
+            let caller = caller(on_owners_channel);
+            for credential in [none, not_recognised, device] {
+                assert!(row.admit(&caller, credential).is_ok(), "{credential:?}");
+            }
+            let error = row.admit(&caller, session).unwrap_err();
+            assert_eq!(
+                error.reply(),
+                Some((StatusCode::FORBIDDEN, "this is not for a session".to_owned()))
+            );
         }
     }
 

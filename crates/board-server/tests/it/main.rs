@@ -9,6 +9,7 @@ mod deployments;
 mod images;
 mod initiative;
 mod items;
+mod kept_from_sessions;
 mod local_name;
 mod machine;
 mod mirrored_items;

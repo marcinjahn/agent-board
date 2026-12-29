@@ -107,7 +107,7 @@ fn told(board: &Harness) -> Vec<String> {
 }
 
 /// Holds the lifeline of the session, as a live one does, until the file is dropped.
-fn live(board: &Harness, sid: &str) -> File {
+pub(crate) fn live(board: &Harness, sid: &str) -> File {
     let lifelines = board.path("lifelines");
     fs::create_dir_all(&lifelines).expect("lifelines directory");
     let lifeline = File::create(lifelines.join(sid)).expect("lifeline");

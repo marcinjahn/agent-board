@@ -11,7 +11,7 @@ use std::time::Duration;
 
 use axum::body::Body;
 use axum::http::header::{AUTHORIZATION, CONTENT_TYPE};
-use axum::http::{Method, StatusCode};
+use axum::http::{Method, Request, StatusCode};
 use board_desktop::terminal::shell_quote;
 use board_server::{RegistrationWaits, StartTimings};
 use board_session_host::error_file::{self, ErrorReport};
@@ -24,14 +24,14 @@ use crate::start_session::{Desk, LAUNCHER, serve_listings, timings};
 
 mod registering;
 
-const SID: &str = "3f0c6a52-7d1e-4b88-9a41-c2d95e6b7f10";
+pub(crate) const SID: &str = "3f0c6a52-7d1e-4b88-9a41-c2d95e6b7f10";
 /// The name of the session host the session ran in.
 const EARLIER_NAME: &str = "earlier";
 const POLL: Duration = Duration::from_millis(10);
 
 /// A desk with a record of the terminal command of every session that was started.
-struct Bench {
-    desk: Desk,
+pub(crate) struct Bench {
+    pub(crate) desk: Desk,
     started: PathBuf,
 }
 
@@ -64,7 +64,7 @@ impl Bench {
     }
 
     /// A bench with the session `SID`, which ran in `location` and can be started again.
-    fn with_ended(location: &str) -> Self {
+    pub(crate) fn with_ended(location: &str) -> Self {
         let bench = Self::new();
         bench.write_ended(SID, location);
         bench.write_conversation(SID);
@@ -163,15 +163,17 @@ impl Bench {
     }
 
     async fn resume_with(&self, secret: &str) -> Reply {
-        let request = self
-            .desk
+        self.desk.board.send(self.resume_request(secret)).await
+    }
+
+    fn resume_request(&self, secret: &str) -> Request<Body> {
+        self.desk
             .board
             .request(Method::POST, &format!("/api/sessions/{SID}/resumed-start"))
             .header(AUTHORIZATION, bearer(secret))
             .header(CONTENT_TYPE, "application/json")
             .body(Body::from("{}"))
-            .expect("a request");
-        self.desk.board.send(request).await
+            .expect("a request")
     }
 
     async fn end(&self) -> Reply {
@@ -183,7 +185,7 @@ impl Bench {
     }
 
     /// The terminal command of each start.
-    fn starts(&self) -> Vec<String> {
+    pub(crate) fn starts(&self) -> Vec<String> {
         let text = fs::read_to_string(&self.started).unwrap_or_default();
         text.lines().map(str::to_owned).collect()
     }
@@ -411,10 +413,17 @@ async fn a_paired_device_may_start_a_session_again_and_a_sessions_key_may_not() 
     let token = pair(&bench.desk.board).await;
     let events_before = bench.desk.board.events().len();
 
-    let refused = bench.resume_with(own.key.expose()).await;
+    let on_port = bench.resume_with(own.key.expose()).await;
+    let on_owners_channel = bench
+        .desk
+        .board
+        .send_over_owners_channel(bench.resume_request(own.key.expose()))
+        .await;
 
-    assert_eq!(refused.status, StatusCode::FORBIDDEN, "{}", refused.text());
-    assert_eq!(refused.error(), "this is not for a session");
+    for refused in [on_port, on_owners_channel] {
+        assert_eq!(refused.status, StatusCode::FORBIDDEN, "{}", refused.text());
+        assert_eq!(refused.error(), "this is not for a session");
+    }
     assert_eq!(bench.starts().len(), 0);
     assert_eq!(bench.desk.board.events().len(), events_before);
 
