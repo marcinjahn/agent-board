@@ -2,17 +2,17 @@
 //! of a started session are recording stand-ins, and the requests the desktop got are checked
 //! against the only ones a start may send.
 
-use std::fs;
+use std::fs::{self, OpenOptions};
 use std::io::Write;
 use std::net::TcpStream;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use serde_json::Value;
+use serde_json::{Value, json};
 use tempfile::TempDir;
 
 use super::linked::{LAUNCH_SIZE, command_on_board};
-use super::{Desktop, PATIENCE, Running, START_SESSION, Terminal, path_arg, wait_until};
+use super::{ASKED_SESSION_ID, Desktop, PATIENCE, Running, START_SESSION, Terminal, path_arg, wait_until};
 use crate::common::Board;
 
 pub const SECOND_OUTPUT: &str = "DP-3";
@@ -134,32 +134,148 @@ impl Starting {
         );
     }
 
-    /// Replaces `claude` with a stand-in that reports the session it is given with `--resume`, or
-    /// `other` in its place, and records everything it is typed from its very start on.
+    /// Replaces `claude` with a stand-in that reports the session `session_id`, records everything
+    /// it is typed from its very start on, and then sends the events of [`Starting::send_event`]
+    /// until [`Starting::end_program`].
+    pub fn register(&self, session_id: &str) {
+        self.stand_in_that_registers("", session_id);
+    }
+
+    /// Like [`Starting::register`], for the session the stand-in is given with `--resume`, or
+    /// `other` in its place.
     pub fn register_resumed(&self, other: Option<&str>) {
+        self.stand_in_that_registers(
+            "while [ \"$1\" != --resume ]; do shift; done\n",
+            other.unwrap_or("$2"),
+        );
+    }
+
+    /// `sid` is what the shell makes the session id of, after it has run `before`.
+    fn stand_in_that_registers(&self, before: &str, sid: &str) {
+        // The loop stays the program itself: a shell between it and its hooks would be taken for a
+        // Claude Code of its own. A shell gives what it runs in the background no terminal by
+        // itself, hence the copy of its input.
         self.desktop.sandbox.stand_in(
             "claude",
             &format!(
                 "#!/bin/sh\n\
                  {START_SESSION}\
                  /bin/stty raw -echo\n\
+                 [ -p '{orders}' ] || /usr/bin/mkfifo '{orders}'\n\
+                 exec 5<&0 6<>'{orders}'\n\
+                 /bin/cat <&5 >'{typed}' &\n\
+                 exec 5<&-\n\
                  printf '\\033[?2004h'\n\
-                 while [ \"$1\" != --resume ]; do shift; done\n\
+                 {before}\
                  start_session \"{sid}\"\n\
-                 exec /bin/cat >'{typed}'\n",
-                sid = other.unwrap_or("$2"),
+                 while IFS= read -r input <&6 && [ -n \"$input\" ]; do send_event \"$input\"; done\n",
+                orders = self.orders().display(),
                 typed = self.typed_record().display(),
             ),
         );
     }
 
-    /// What was typed into the stand-in of [`Starting::register_resumed`].
+    /// Has the stand-in of [`Starting::register`] run the command of its start for the hook input
+    /// `input`, once it has carried out what it was told before.
+    pub fn send_event(&self, input: &Value) {
+        self.order(&input.to_string());
+    }
+
+    /// Has the stand-in of [`Starting::register`] end.
+    pub fn end_program(&self) {
+        self.order("");
+    }
+
+    fn order(&self, line: &str) {
+        // Opened for reading as well, a named pipe never waits for its other end.
+        let mut orders = OpenOptions::new()
+            .read(true)
+            .write(true)
+            .open(self.orders())
+            .expect("the pipe of the orders");
+        // In one piece, as the pipe keeps nothing once nobody has it open.
+        orders
+            .write_all(format!("{line}\n").as_bytes())
+            .expect("an order is given");
+    }
+
+    fn orders(&self) -> PathBuf {
+        self.reports.path().join("orders")
+    }
+
+    /// What was typed into the stand-in of [`Starting::register`].
     pub fn typed(&self) -> String {
         fs::read_to_string(self.typed_record()).unwrap_or_default()
     }
 
     fn typed_record(&self) -> PathBuf {
         self.reports.path().join("typed")
+    }
+
+    /// Writes the board and the conversation of the session [`ASKED_SESSION_ID`], which ran in
+    /// `directory` and has ended.
+    pub fn write_ended(&self, location: &str, directory: &Path) {
+        let file = self.board.board_file(ASKED_SESSION_ID);
+        fs::create_dir_all(file.parent().expect("the boards directory")).expect("the directory");
+        let record = json!({
+            "version": 1,
+            "seq": 1,
+            "session": {"title": "Work", "archived": false},
+            "items": {},
+            "deliveries": {},
+            "link": {
+                "name": "earlier",
+                "programPid": 1,
+                "location": location,
+                "cwd": path_arg(directory),
+            },
+        });
+        fs::write(file, record.to_string()).expect("the board file");
+        self.write_conversation();
+    }
+
+    /// Like [`Starting::write_ended`], for a session that was paused before it ended.
+    pub fn write_paused(&self, location: &str, directory: &Path) {
+        self.write_ended(location, directory);
+        let file = self.board.board_file(ASKED_SESSION_ID);
+        let mut board: Value =
+            serde_json::from_slice(&fs::read(&file).expect("the board")).expect("JSON");
+        board["session"]["pause"] = json!({
+            "askedAt": "2025-12-15T07:00:00.000Z",
+            "forced": false,
+            "everTyped": true,
+            "workedAgain": false,
+            "pausedAt": "2025-12-15T07:01:00.000Z",
+        });
+        fs::write(&file, board.to_string()).expect("the board file");
+    }
+
+    /// Writes the conversation of the session [`ASKED_SESSION_ID`].
+    pub fn write_conversation(&self) {
+        let project = self
+            .board
+            .home()
+            .join(".claude/projects/-elsewhere-harbor-app");
+        fs::create_dir_all(&project).expect("a project directory");
+        let line = json!({
+            "type": "custom-title",
+            "customTitle": "Work",
+            "sessionId": ASKED_SESSION_ID,
+        });
+        fs::write(
+            project.join(format!("{ASKED_SESSION_ID}.jsonl")),
+            format!("{line}\n"),
+        )
+        .expect("a transcript");
+    }
+
+    /// Starts the session [`ASKED_SESSION_ID`] again where `body` says and returns the launcher's
+    /// name.
+    pub fn resume(&self, body: &Value) -> String {
+        let reply = self
+            .board
+            .post_over_the_owners_channel(&resumed_start_path(), body);
+        reply["name"].as_str().expect("a name").to_owned()
     }
 
     /// The record of the keys the stand-in of [`Starting::ask_before_registering`] got.
@@ -175,6 +291,16 @@ impl Starting {
     /// Launches a session `name` in `directory` from a terminal of its own, as the user does at
     /// the desk, without the board server starting it.
     pub fn launch_at_desk(&self, name: &str, directory: &Path) -> (Terminal, Running) {
+        self.launch_at_desk_reporting_to(self.board.port, name, directory)
+    }
+
+    /// Like [`Starting::launch_at_desk`], for a session that finds the board on `port`.
+    pub fn launch_at_desk_reporting_to(
+        &self,
+        port: u16,
+        name: &str,
+        directory: &Path,
+    ) -> (Terminal, Running) {
         let terminal = Terminal::new(LAUNCH_SIZE);
         let mut command = command_on_board(
             &self.desktop.sandbox,
@@ -182,7 +308,9 @@ impl Starting {
             &terminal,
             vec!["launch", "--name", name, "--host", "--"],
         );
-        command.current_dir(directory);
+        command
+            .current_dir(directory)
+            .env("AGENT_BOARD_PORT", port.to_string());
         let launcher = Running::spawn(command);
         (terminal, launcher)
     }
@@ -271,6 +399,11 @@ impl Starting {
         .map(str::to_owned)
         .collect()
     }
+}
+
+/// Where the session [`ASKED_SESSION_ID`] is started again.
+pub fn resumed_start_path() -> String {
+    format!("sessions/{ASKED_SESSION_ID}/resumed-start")
 }
 
 /// Posts a start to the board on `port` and waits for the reply as long as a slow start may take.

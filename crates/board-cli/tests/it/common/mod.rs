@@ -16,6 +16,7 @@ mod fake_server;
 mod fixtures;
 mod http;
 mod listening;
+mod relay;
 mod service;
 mod temporary;
 
@@ -42,6 +43,7 @@ pub use fake_server::FakeServer;
 pub use fixtures::{pull_url, wait_until};
 pub use http::agent;
 pub use listening::Listening;
+pub use relay::Relay;
 pub use service::TEST_SERVICE;
 pub use temporary::{assert_temporary, assert_temporary_board};
 

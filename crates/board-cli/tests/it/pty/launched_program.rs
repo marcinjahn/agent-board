@@ -60,7 +60,8 @@ exec "${0%/*}/given/${0##*/}" "$@"
 /// as it does inside a cage whose wrapper is the stand-in. The latter does not wait for the command,
 /// which runs in a process tree of its own, so that no `claude` above the test run is taken for the
 /// session's. The command finds `setsid`, which starts the session's lifeline, on the system's
-/// directories, which a test's `PATH` may lack.
+/// directories, which a test's `PATH` may lack. After `start_session`, `send_event <hook input>`
+/// runs the same command for a further event.
 pub const START_SESSION: &str = r#"read_start_command() {
   IFS= read -r settings <"${0%/*}/settings.$$"
   start_command=${settings#*'"SessionStart":[{"hooks":[{"type":"command","command":"'}
@@ -78,6 +79,9 @@ start_input() {
 start_session() {
   read_start_command
   start_input "$1" | PATH="$PATH:/usr/bin:/bin" /bin/sh -c "$start_command"
+}
+send_event() {
+  printf '%s' "$1" | PATH="$PATH:/usr/bin:/bin" /bin/sh -c "$start_command"
 }
 start_session_in_cage() {
   read_start_command

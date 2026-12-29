@@ -60,7 +60,7 @@ pub use peer::{
 pub use podman::{Lookup, REMOVAL_FAILURE, Removal, call, lookup_and_removal, podman_stand_in};
 pub use starting::{
     QUESTION, Recorded, SECOND_OUTPUT, Starting, TERMINAL, assert_requests, canonical, focus,
-    post_start, post_start_unanswered, separate_spawn, switch, words,
+    post_start, post_start_unanswered, resumed_start_path, separate_spawn, switch, words,
 };
 pub use typed_input::{LINE_PROGRAM, LINE_PROGRAM_EXIT, RAW_RECORDER};
 

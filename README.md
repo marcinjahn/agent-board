@@ -1487,12 +1487,18 @@ A bare board that holds a link is kept by this, as is a board that cannot be rea
 lifeline cannot be checked; a failed removal is logged and does not stop the start. Removed boards
 do not come back when an earlier binary is run. Every registration report for a controllable session
 starts a lifeline again, and so does every command with which a launched session writes to its own
-board, so a session released by mistake comes back by itself. A command that names another session,
-or that a nested run gives, starts none. The links are kept in the board files, so a server restart
-does not lose them.
+board, so a session released by mistake comes back by itself. So does one whose report was missed: at
+the session's next event the server asks for the report again, which starts the lifeline. A command
+that names another session, or that a nested run gives, starts none. The links are kept in the board
+files, so a server restart does not lose them.
 
 Every report is recorded in `events.jsonl` as a `registration` event (see [Security](#security)), so
-you can see afterwards why a session was or was not linked.
+you can see afterwards why a session was or was not linked. When the server asks a session for its
+report again, it records a `report_wanted` event with the `reason`: `no_lifeline` when the session is
+linked to the session host the event came from but is not live, `other_session_host` when it is linked
+to another one. The `registration` event of such a repeated report has `again: true`. Its outcome is
+`superseded` when the board of another session holds the link of the same program: a repeated report
+does not take it from there and changes nothing.
 
 ### Recording a session
 
@@ -1611,7 +1617,9 @@ registration (see [Linking to the board](#linking-to-the-board)). They run in th
 three that Claude Code waits for: at an interrupt, which gives up within a second, and at the
 session's start and end, for at most 10 seconds each. The one at the start sends the registration
 report before the event, so a session that is started again is live and controllable at once; the
-one at the end ends the session's lifeline, also while the server is not running. Like the
+one at the end ends the session's lifeline, also while the server is not running. When a report was
+missed, the hook of the start itself or of a later event sends it again after its event, as soon as
+the server asks for it; an event of a subagent and the session's end never do. Like the
 registration report, they never start the board server and never fail the session, so what happens
 while the server is not running is not reported later.
 

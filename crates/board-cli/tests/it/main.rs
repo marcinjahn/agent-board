@@ -35,6 +35,7 @@ mod launch_shell;
 mod lifeline;
 mod linking;
 mod liveness;
+mod mended_registration;
 mod mirrored_items;
 mod owners_channel;
 mod paired_devices;

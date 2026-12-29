@@ -64,7 +64,8 @@ prefix is what lets agent-cage pass it into a cage, so do not rename it to anoth
   otherwise ends its item as `Closed`), `pull_request_call.rs` (the pull request taken from a `Bash`
   call) and `commands/event.rs` (the `event` hook, which prints nothing, never starts the server and
   always exits successfully; it sends the registration report of `registration.rs` before a
-  session's start and ends the lifeline at its end; the `start-note` entry is described in "The
+  session's start, or after an event when a registration was missed (see "A missed registration"
+  below), and ends the lifeline at a session's end; the `start-note` entry is described in "The
   start note").
 - `board-session-host`: `ProgramSetup` in `host.rs` carries the arguments to the program, and
   whether the session takes `Deliver` messages. Of a session started by a
@@ -85,7 +86,9 @@ prefix is what lets agent-cage pass it into a cage, so do not rename it to anoth
   `crates/board-cli/tests/it/launch_shell.rs`, which runs `launch-shell` on a stand-in program with no
   terminal.
 - `board-server`: `handlers/events.rs` takes an event, `activity.rs` keeps each session's
-  activity in memory, `handlers/board.rs` puts `mirroredItems` and `excerpt` into the payload (not
+  activity in memory, `report_wishes.rs` keeps which sessions may be asked for a registration
+  report, `program_checks.rs` keeps the session hosts' last answers on whether a session's program
+  runs (see [Resumed start](#resumed-start)), `handlers/board.rs` puts `mirroredItems` and `excerpt` into the payload (not
   into the session route, so not into `agent-board show`), `github.rs` runs `gh`, and
   `pull_request_refresh.rs` is the background task that keeps `prState` and `checks` of open `pr`
   items current.
@@ -133,9 +136,33 @@ of it beyond a copy of the workspace's index in the private directory that it re
 read, and never shows the content of a file on the deny list; with `AGENT_BOARD_TASK_ACTIVITY=off`
 it reads none.
 
-Lock order: the lock of the activities (`activity.rs`) is never held across an await and never takes
-the board-write lock, so it may be taken while the board-write lock is held, never the other way
-round.
+A missed registration is one whose registration report did not reach the server or was not answered
+in time. The session's next event mends it:
+
+- The reply to an event has a member `reportWanted`, left out when it is false. With `true` the
+  server asks the hook for a repeated report (`asks_for_report` in `handlers/events.rs`).
+- Asked is a session that has a link but is not live, through an event of its own thread, also when
+  the event is dropped because it comes from another session host than the linked one. Not asked is a
+  session of which the server cannot tell whether it is live, an id whose link has moved to another,
+  and a session at its `SessionEnd` or after one that was taken, until it starts again or a report
+  links it. A session without a link needs no asking: the result `no_link` has the hook send an
+  ordinary report.
+- A session is asked at most once in 10 seconds under each session host its events come from. This is
+  kept in memory only, so a restart of the server forgets it.
+- The hook sends the report after the event it posted, and posts the event once more when the report
+  was taken and the event had not been. A session's start does this only when the report before it was
+  not answered; a refusal is an answer. Everything the hook does at a start is over 9 seconds after it
+  began, since Claude Code gives up on it after 10.
+- After a report that starts a lifeline the hook waits up to a second for the lifeline to be held.
+  Until it is, the server takes the session for one that is not live.
+- A repeated report carries `again: true`. It takes no link from another session's board: when the
+  same program is linked to one, the outcome is `superseded` and nothing changes. The former id of
+  the resumed start the session registers through does not count as another session. In all else it
+  is handled as any other report.
+
+Lock order: the locks of the activities (`activity.rs`) and of the report wishes
+(`report_wishes.rs`) are never held across an await and never take the board-write lock, so they may
+be taken while the board-write lock is held, never the other way round.
 
 Task activity: its rules stand in board-core's `task_activity.rs` and `task_activity/`, and
 board-server holds it in `task_activities.rs`, under a lock of its own that is never held across an
@@ -264,6 +291,13 @@ there is one; a session without them is answered as before. The rules are in
 - A request is refused for the first of these that holds: `running`, `resuming`, `no_record`, a body
   that is not valid (400), `other_location`, `directory_gone`, `no_conversation`. The start looks at
   the disk again, while the session controls (`GET /api/session-controls`) answer from what is kept.
+- No second program is started on a conversation while one the board knows of runs, live or not:
+  the program of the session's link, and the one of a resumed start that failed. The refusal is
+  `running`. The route asks their session hosts afresh, not under the board-write lock, and then
+  checks under it that what the board knows is unchanged. The session controls wait for no session
+  host: they go by its last answer (`program_checks.rs`), which is asked for again in the background
+  once it is 10 seconds old. A program that has not answered yet counts as running, and one whose
+  control socket is not there as ended.
 - `offered_locations` is the one place for the session locations: a session of the host is offered
   the host and a cage, one of a cage the cage alone. A session of the host that ran in the home
   itself is offered the host alone, since a cage has a scratch directory in its place and would not
@@ -289,6 +323,11 @@ there is one; a session without them is answered as before. The rules are in
   any dialog the board knows of is open. Two things must not drop it: the pass that settles the
   pauses of ended sessions, for a program that has registered and is not live yet, and a
   `SessionStart` event of the same millisecond as the registration.
+- A start that has registered is held until its session is live, which gives it the resume message
+  (`watch_registered`). However long the program runs without a lifeline, the start is held. The
+  watch also ends when the program has ended, when the board is gone or linked to another program,
+  and when the server stops. Only where there is no control-socket directory to ask in does it end
+  after a set time.
 - A start whose program ended says its exit status and the last line it printed, and names no cause:
   the board does not know one. The line is in no log, since what a program printed can hold anything
   of the conversation. The session host reports these only for a program that exited by itself and
@@ -307,6 +346,15 @@ there is one; a session without them is answered as before. The rules are in
   after its batch or turn ended holds the message until the next one ends.
 - A subagent that vanishes without its end, beside a background task that never ends, holds the
   message until an interrupt or a new start.
+- A program started by hand whose registration report never arrived and that has sent no event since.
+  The board shows its session as ended and can offer to start it again. The first event that reaches
+  the server mends it.
+- A resumed start whose registration report never arrived, once the server was restarted, as the
+  restart forgets the start. The first event that reaches the server mends this too.
+- A program that went on with the id of another session that already has a board, as `/resume` inside
+  Claude Code does, and whose one report was missed. The board it left still holds its link, so a
+  repeated report is `superseded` and does not mend it. It is registered by the report of its next
+  start.
 
 ## Reports
 
