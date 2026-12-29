@@ -34,7 +34,7 @@ const TITLES = [
 
 type Added = { sid: string; title: string };
 
-/** The sessions of one test, the only ones on the board while it runs. */
+/** Sessions that one owner puts on the board and takes off it again. */
 export class TestSessions {
   readonly #board: Board;
   readonly #prefix: string;
@@ -83,16 +83,44 @@ export class TestSessions {
   }
 }
 
+/** A session without items that a worker keeps from one test to the next. */
+class KeptSession {
+  readonly #board: Board;
+  #sessions: TestSessions | undefined;
+  #added: Added | undefined;
+  #made = 0;
+
+  constructor(board: Board) {
+    this.#board = board;
+  }
+
+  async get(): Promise<Added> {
+    if (this.#added) return this.#added;
+    this.#made += 1;
+    this.#sessions = new TestSessions(this.#board, `kept-${this.#made}`);
+    this.#added = await this.#sessions.add();
+    return this.#added;
+  }
+
+  async remove(): Promise<void> {
+    await this.#sessions?.removeAll();
+    this.#sessions = undefined;
+    this.#added = undefined;
+  }
+}
+
 type TestFixtures = {
   /** Opens a page on a device of its own, next to the test's `page`. */
   openPage: (device: BrowserContextOptions) => Promise<Page>;
   sessions: TestSessions;
+  removesKeptSession: void;
   terminal: ScriptedTerminal;
   faults: void;
 };
 
 type WorkerFixtures = {
   board: Board;
+  kept: KeptSession;
 };
 
 export const test = base.extend<TestFixtures, WorkerFixtures>({
@@ -104,6 +132,13 @@ export const test = base.extend<TestFixtures, WorkerFixtures>({
       } finally {
         await run.end();
       }
+    },
+    { scope: "worker" },
+  ],
+
+  kept: [
+    async ({ board }, use) => {
+      await use(new KeptSession(board));
     },
     { scope: "worker" },
   ],
@@ -146,6 +181,15 @@ export const test = base.extend<TestFixtures, WorkerFixtures>({
     await sessions.removeAll();
   },
 
+  /* A test has the board to itself, unless it takes the kept session. */
+  removesKeptSession: [
+    async ({ kept }, use) => {
+      await kept.remove();
+      await use();
+    },
+    { auto: true },
+  ],
+
   terminal: [
     async ({ context }, use) => {
       const terminal = new ScriptedTerminal();
@@ -163,4 +207,19 @@ export const test = base.extend<TestFixtures, WorkerFixtures>({
     },
     { auto: true },
   ],
+});
+
+/**
+ * For tests that change nothing about their one session and add none. Its one plain session is on
+ * the board already when the worker's last test took it too, which spares the wait of an `add`.
+ */
+export const testOnKeptSession = test.extend<{ keptSession: Added }>({
+  // Takes the place of the removal, and is `auto` as that is.
+  removesKeptSession: async ({}, use) => {
+    await use();
+  },
+
+  keptSession: async ({ kept }, use) => {
+    await use(await kept.get());
+  },
 });

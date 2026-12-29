@@ -4,7 +4,7 @@ import { openControl, resizeWindow, runUntil } from "./control-view";
 import { rectangleOf } from "./support/geometry";
 import type { ScriptedTerminal } from "./support/scripted-terminal";
 import { type SharedPage, SharedSession } from "./support/shared-session";
-import { expect, test } from "./support/test";
+import { expect, test, testOnKeptSession } from "./support/test";
 
 /* Past every settle time of the page. */
 const SETTLED_MS = 1500;
@@ -17,142 +17,133 @@ function fitsReach(page: Page, terminal: ScriptedTerminal, count: number) {
   );
 }
 
-test("the page takes the terminal's size, leaves it to another viewer, and takes it back on use", async ({
-  page,
-  sessions,
-  terminal,
-}) => {
-  const { sid } = await sessions.add();
-  await openControl(page, terminal, sid);
-  const frame = page.locator("#terminal-frame");
-  const rows = frame.locator(".xterm-rows > div");
-  await runUntil(
-    page,
-    "the terminal has the size asked for",
-    async () => (await rows.count()) === terminal.frames("fit")[0].rows,
-  );
-
-  await test.step("another viewer's size is shown whole and not disputed", async () => {
-    terminal.tell({ type: "size", cols: 200, rows: 20 });
-    terminal.tell({ type: "responder", responder: false });
+testOnKeptSession(
+  "the page takes the terminal's size, leaves it to another viewer, and takes it back on use",
+  async ({ page, keptSession: { sid }, terminal }) => {
+    await openControl(page, terminal, sid);
+    const frame = page.locator("#terminal-frame");
+    const rows = frame.locator(".xterm-rows > div");
     await runUntil(
       page,
-      "the terminal has the other viewer's size",
-      async () => (await rows.count()) === 20,
+      "the terminal has the size asked for",
+      async () => (await rows.count()) === terminal.frames("fit")[0].rows,
     );
-    await resizeWindow(page, -100);
-    await page.clock.runFor(SETTLED_MS);
-    expect(terminal.frames("fit")).toHaveLength(1);
-    const { width } = await rectangleOf(frame);
-    const screen = await rectangleOf(frame.locator(".xterm-screen"));
-    expect(screen.width).toBeLessThanOrEqual(width + 1);
-  });
 
-  await test.step("a click in the terminal takes the size back, by one request", async () => {
-    await frame.click();
+    await test.step("another viewer's size is shown whole and not disputed", async () => {
+      terminal.tell({ type: "size", cols: 200, rows: 20 });
+      terminal.tell({ type: "responder", responder: false });
+      await runUntil(
+        page,
+        "the terminal has the other viewer's size",
+        async () => (await rows.count()) === 20,
+      );
+      await resizeWindow(page, -100);
+      await page.clock.runFor(SETTLED_MS);
+      expect(terminal.frames("fit")).toHaveLength(1);
+      const { width } = await rectangleOf(frame);
+      const screen = await rectangleOf(frame.locator(".xterm-screen"));
+      expect(screen.width).toBeLessThanOrEqual(width + 1);
+    });
+
+    await test.step("a click in the terminal takes the size back, by one request", async () => {
+      await frame.click();
+      await fitsReach(page, terminal, 2);
+      terminal.tell({ type: "responder", responder: true });
+      await page.clock.runFor(SETTLED_MS);
+      expect(terminal.frames("fit")).toHaveLength(2);
+      await expect(rows).toHaveCount(terminal.frames("fit")[1].rows as number);
+    });
+  },
+);
+
+testOnKeptSession(
+  "a window left for a moment keeps the size, and one left for longer gives it up",
+  async ({ page, keptSession: { sid }, terminal }) => {
+    await openControl(page, terminal, sid);
+    const window = (type: "blur" | "focus") =>
+      page.evaluate((name) => self.dispatchEvent(new Event(name)), type);
+
+    await window("blur");
+    await page.clock.runFor(999);
+    await window("focus");
+    await page.clock.runFor(SETTLED_MS);
+    expect(terminal.frames("release")).toHaveLength(0);
+    expect(terminal.frames("fit")).toHaveLength(1);
+
+    await window("blur");
+    await page.clock.runFor(1000);
+    await expect.poll(() => terminal.frames("release")).toHaveLength(1);
+
+    await window("focus");
     await fitsReach(page, terminal, 2);
-    terminal.tell({ type: "responder", responder: true });
     await page.clock.runFor(SETTLED_MS);
     expect(terminal.frames("fit")).toHaveLength(2);
-    await expect(rows).toHaveCount(terminal.frames("fit")[1].rows as number);
-  });
-});
+  },
+);
 
-test("a window left for a moment keeps the size, and one left for longer gives it up", async ({
-  page,
-  sessions,
-  terminal,
-}) => {
-  const { sid } = await sessions.add();
-  await openControl(page, terminal, sid);
-  const window = (type: "blur" | "focus") =>
-    page.evaluate((name) => self.dispatchEvent(new Event(name)), type);
-
-  await window("blur");
-  await page.clock.runFor(999);
-  await window("focus");
-  await page.clock.runFor(SETTLED_MS);
-  expect(terminal.frames("release")).toHaveLength(0);
-  expect(terminal.frames("fit")).toHaveLength(1);
-
-  await window("blur");
-  await page.clock.runFor(1000);
-  await expect.poll(() => terminal.frames("release")).toHaveLength(1);
-
-  await window("focus");
-  await fitsReach(page, terminal, 2);
-  await page.clock.runFor(SETTLED_MS);
-  expect(terminal.frames("fit")).toHaveLength(2);
-});
-
-test("a window resized in several steps asks for one new size", async ({
-  page,
-  sessions,
-  terminal,
-}) => {
-  const { sid } = await sessions.add();
-  await openControl(page, terminal, sid);
-  for (const by of [-40, -40, -40]) {
-    await resizeWindow(page, by);
-    await page.clock.runFor(100);
-  }
-  await fitsReach(page, terminal, 2);
-  await page.clock.runFor(SETTLED_MS);
-  const fits = terminal.frames("fit");
-  expect(fits).toHaveLength(2);
-  expect(fits[1].rows).toBeLessThan(fits[0].rows as number);
-});
-
-test("an adjustment of the divider asks for one new size when it is over", async ({
-  page,
-  isMobile,
-  sessions,
-  terminal,
-}) => {
-  test.skip(isMobile, "a phone shows one view at a time and has no divider");
-  const { sid } = await sessions.add();
-  await openControl(page, terminal, sid);
-  const divider = page.locator("#divider");
-  const { left, top, width, height } = await rectangleOf(divider);
-  const x = left + width / 2;
-  const y = top + height / 2;
-  const [before] = terminal.frames("fit");
-
-  await test.step("dragged by the mouse", async () => {
-    await page.mouse.move(x, y);
-    await page.mouse.down();
-    for (const by of [20, 40, 60]) {
-      await page.mouse.move(x - by, y);
-      await page.clock.runFor(SETTLED_MS);
+testOnKeptSession(
+  "a window resized in several steps asks for one new size",
+  async ({ page, keptSession: { sid }, terminal }) => {
+    await openControl(page, terminal, sid);
+    for (const by of [-40, -40, -40]) {
+      await resizeWindow(page, by);
+      await page.clock.runFor(100);
     }
-    expect((await rectangleOf(divider)).left).toBeCloseTo(left - 60, 0);
-    expect(terminal.frames("fit")).toHaveLength(1);
-    await page.mouse.up();
     await fitsReach(page, terminal, 2);
     await page.clock.runFor(SETTLED_MS);
     const fits = terminal.frames("fit");
     expect(fits).toHaveLength(2);
-    expect(fits[1].cols).toBeGreaterThan(before.cols as number);
-  });
+    expect(fits[1].rows).toBeLessThan(fits[0].rows as number);
+  },
+);
 
-  await test.step("moved by several keys", async () => {
-    await divider.focus();
-    for (let press = 0; press < 4; press += 1) {
-      await page.keyboard.press("ArrowRight");
-      await page.clock.runFor(100);
-    }
-    expect(terminal.frames("fit")).toHaveLength(2);
-    await fitsReach(page, terminal, 3);
-    await page.clock.runFor(SETTLED_MS);
-    expect(terminal.frames("fit")).toHaveLength(3);
-  });
+testOnKeptSession(
+  "an adjustment of the divider asks for one new size when it is over",
+  async ({ page, isMobile, keptSession: { sid }, terminal }) => {
+    test.skip(isMobile, "a phone shows one view at a time and has no divider");
+    await openControl(page, terminal, sid);
+    const divider = page.locator("#divider");
+    const { left, top, width, height } = await rectangleOf(divider);
+    const x = left + width / 2;
+    const y = top + height / 2;
+    const [before] = terminal.frames("fit");
 
-  const stored = await page.evaluate(() =>
-    localStorage.getItem("agent-board.split"),
-  );
-  expect(Number(stored)).toBeGreaterThan(0);
-  expect(Number(stored)).toBeLessThan(1);
-});
+    await test.step("dragged by the mouse", async () => {
+      await page.mouse.move(x, y);
+      await page.mouse.down();
+      for (const by of [20, 40, 60]) {
+        await page.mouse.move(x - by, y);
+        await page.clock.runFor(SETTLED_MS);
+      }
+      expect((await rectangleOf(divider)).left).toBeCloseTo(left - 60, 0);
+      expect(terminal.frames("fit")).toHaveLength(1);
+      await page.mouse.up();
+      await fitsReach(page, terminal, 2);
+      await page.clock.runFor(SETTLED_MS);
+      const fits = terminal.frames("fit");
+      expect(fits).toHaveLength(2);
+      expect(fits[1].cols).toBeGreaterThan(before.cols as number);
+    });
+
+    await test.step("moved by several keys", async () => {
+      await divider.focus();
+      for (let press = 0; press < 4; press += 1) {
+        await page.keyboard.press("ArrowRight");
+        await page.clock.runFor(100);
+      }
+      expect(terminal.frames("fit")).toHaveLength(2);
+      await fitsReach(page, terminal, 3);
+      await page.clock.runFor(SETTLED_MS);
+      expect(terminal.frames("fit")).toHaveLength(3);
+    });
+
+    const stored = await page.evaluate(() =>
+      localStorage.getItem("agent-board.split"),
+    );
+    expect(Number(stored)).toBeGreaterThan(0);
+    expect(Number(stored)).toBeLessThan(1);
+  },
+);
 
 const DESK = { viewport: { width: 1400, height: 900 } };
 const PAIRS = [
@@ -268,79 +259,90 @@ for (const { pair, small } of PAIRS) {
     let touch: SharedPage;
     let desk: SharedPage;
 
-    test.beforeEach(async ({ openPage, sessions }) => {
-      const { sid } = await sessions.add();
+    testOnKeptSession.beforeEach(async ({ openPage, keptSession: { sid } }) => {
       session = new SharedSession();
       touch = await session.open(await openPage(small), sid);
       desk = await session.open(await openPage(DESK), sid);
       await expectOwner(session, desk);
     });
 
-    test("agree on the size when the windows of both change at the same moment", async () => {
-      const { rows } = session.size;
-      await crossing(session, [touch, desk], async () => {
-        await resizeWindow(touch.page, -200);
-        await resizeWindow(desk.page, -200);
-      });
+    testOnKeptSession(
+      "agree on the size when the windows of both change at the same moment",
+      async () => {
+        const { rows } = session.size;
+        await crossing(session, [touch, desk], async () => {
+          await resizeWindow(touch.page, -200);
+          await resizeWindow(desk.page, -200);
+        });
 
-      await expectOwner(session, desk);
-      expect(session.size.rows).toBeLessThan(rows);
-      await expectTapsToAgree(session, desk, touch);
-    });
+        await expectOwner(session, desk);
+        expect(session.size.rows).toBeLessThan(rows);
+        await expectTapsToAgree(session, desk, touch);
+      },
+    );
 
-    test("agree on the size when one is typed in while the other is resized", async () => {
-      await crossing(session, [desk, touch], async () => {
-        await resizeWindow(desk.page, -200);
-        await touch.page.locator("#terminal-frame textarea").focus();
-        await touch.page.keyboard.press("x");
-      });
-      await expectOwner(session, touch);
+    testOnKeptSession(
+      "agree on the size when one is typed in while the other is resized",
+      async () => {
+        await crossing(session, [desk, touch], async () => {
+          await resizeWindow(desk.page, -200);
+          await touch.page.locator("#terminal-frame textarea").focus();
+          await touch.page.keyboard.press("x");
+        });
+        await expectOwner(session, touch);
 
-      await crossing(session, [touch, desk], async () => {
-        await resizeWindow(touch.page, -200);
-        await desk.page.locator("#terminal-frame textarea").focus();
-        await desk.page.keyboard.press("y");
-      });
-      await expectOwner(session, desk);
+        await crossing(session, [touch, desk], async () => {
+          await resizeWindow(touch.page, -200);
+          await desk.page.locator("#terminal-frame textarea").focus();
+          await desk.page.keyboard.press("y");
+        });
+        await expectOwner(session, desk);
 
-      /* The other order: the page that owned the size when it asked is the last to be heard. */
-      await crossing(session, [touch, desk], async () => {
-        await resizeWindow(desk.page, 100);
-        await touch.page.locator("#terminal-frame textarea").focus();
-        await touch.page.keyboard.press("z");
-      });
-      await expectOwner(session, desk);
-      expect([touch.typed(), desk.typed()]).toEqual(["xz", "y"]);
-      await expectTapsToAgree(session, desk, touch);
-    });
+        /* The other order: the page that owned the size when it asked is the last to be heard. */
+        await crossing(session, [touch, desk], async () => {
+          await resizeWindow(desk.page, 100);
+          await touch.page.locator("#terminal-frame textarea").focus();
+          await touch.page.keyboard.press("z");
+        });
+        await expectOwner(session, desk);
+        expect([touch.typed(), desk.typed()]).toEqual(["xz", "y"]);
+        await expectTapsToAgree(session, desk, touch);
+      },
+    );
 
-    test("agree on the size when the focus goes from one to the other", async () => {
-      await setFocus(touch, false);
-      await session.pass(SETTLED_MS);
-      await expectOwner(session, desk);
+    testOnKeptSession(
+      "agree on the size when the focus goes from one to the other",
+      async () => {
+        await setFocus(touch, false);
+        await session.pass(SETTLED_MS);
+        await expectOwner(session, desk);
 
-      await crossing(session, [touch, desk], async () => {
-        await setFocus(desk, false);
-        await session.pass(700);
-        await setFocus(touch, true);
-      });
-      await expectOwner(session, touch);
-      await expectTapsToAgree(session, touch, desk);
-    });
+        await crossing(session, [touch, desk], async () => {
+          await setFocus(desk, false);
+          await session.pass(700);
+          await setFocus(touch, true);
+        });
+        await expectOwner(session, touch);
+        await expectTapsToAgree(session, touch, desk);
+      },
+    );
 
-    test("agree on the size when the tab of one is hidden and shown again", async () => {
-      await showTab(desk, false);
-      await session.until(
-        "no page has the size",
-        () => touch.facts.at(-1)?.owner === "none",
-      );
+    testOnKeptSession(
+      "agree on the size when the tab of one is hidden and shown again",
+      async () => {
+        await showTab(desk, false);
+        await session.until(
+          "no page has the size",
+          () => touch.facts.at(-1)?.owner === "none",
+        );
 
-      await crossing(session, [touch, desk], async () => {
-        await resizeWindow(touch.page, -200);
-        await showTab(desk, true);
-      });
-      await expectOwner(session, desk);
-      await expectTapsToAgree(session, desk, touch);
-    });
+        await crossing(session, [touch, desk], async () => {
+          await resizeWindow(touch.page, -200);
+          await showTab(desk, true);
+        });
+        await expectOwner(session, desk);
+        await expectTapsToAgree(session, desk, touch);
+      },
+    );
   });
 }

@@ -1,11 +1,10 @@
 import { openControl, terminalRows, terminalShows } from "./control-view";
-import { expect, test } from "./support/test";
+import { expect, test, testOnKeptSession } from "./support/test";
 
-test(
+testOnKeptSession(
   "a lost terminal is connected again after a growing delay and shows the session's screen",
   { tag: "@any-size" },
-  async ({ page, sessions, terminal }) => {
-    const { sid } = await sessions.add();
+  async ({ page, keptSession: { sid }, terminal }) => {
     terminal.screen = "Before the break";
     await openControl(page, terminal, sid);
     const state = page.locator("#control-state");
@@ -46,11 +45,10 @@ test(
   },
 );
 
-test(
+testOnKeptSession(
   "a silent connection is given up, and a network that is back is used at once",
   { tag: "@any-size" },
-  async ({ page, sessions, terminal }) => {
-    const { sid } = await sessions.add();
+  async ({ page, keptSession: { sid }, terminal }) => {
     await openControl(page, terminal, sid);
     const state = page.locator("#control-state");
 
@@ -68,32 +66,30 @@ test(
   },
 );
 
-test("output and sizes are taken in the order they were sent, also after a reconnection", async ({
-  page,
-  sessions,
-  terminal,
-}) => {
-  terminal.takesSize = false;
-  const { sid } = await sessions.add();
-  await openControl(page, terminal, sid);
-  await terminal.close();
-  await page.clock.runFor(1000);
-  await terminal.connected();
+testOnKeptSession(
+  "output and sizes are taken in the order they were sent, also after a reconnection",
+  async ({ page, keptSession: { sid }, terminal }) => {
+    terminal.takesSize = false;
+    await openControl(page, terminal, sid);
+    await terminal.close();
+    await page.clock.runFor(1000);
+    await terminal.connected();
 
-  /* The cursor goes to the last row there is, so each letter tells the size it was written at. */
-  const toLastRow = "\x1b[999;1H";
-  terminal.send(`${toLastRow}first`);
-  terminal.tell({ type: "size", cols: 80, rows: 30 });
-  terminal.send(`${toLastRow}second`);
-  terminal.tell({ type: "size", cols: 80, rows: 36 });
-  terminal.send(`${toLastRow}third`);
-  await terminalShows(page, "third");
+    /* The cursor goes to the last row there is, so each letter tells the size it was written at. */
+    const toLastRow = "\x1b[999;1H";
+    terminal.send(`${toLastRow}first`);
+    terminal.tell({ type: "size", cols: 80, rows: 30 });
+    terminal.send(`${toLastRow}second`);
+    terminal.tell({ type: "size", cols: 80, rows: 36 });
+    terminal.send(`${toLastRow}third`);
+    await terminalShows(page, "third");
 
-  const rows = await terminalRows(page);
-  expect(rows).toHaveLength(36);
-  expect(
-    ["first", "second", "third"].map((word) =>
-      rows.findIndex((row) => row.startsWith(word)),
-    ),
-  ).toEqual([23, 29, 35]);
-});
+    const rows = await terminalRows(page);
+    expect(rows).toHaveLength(36);
+    expect(
+      ["first", "second", "third"].map((word) =>
+        rows.findIndex((row) => row.startsWith(word)),
+      ),
+    ).toEqual([23, 29, 35]);
+  },
+);

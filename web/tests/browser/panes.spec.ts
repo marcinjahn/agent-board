@@ -17,7 +17,7 @@ import {
 import { PhoneKeyboard } from "./phone-keyboard";
 import { answerAddresses } from "./settings";
 import { rectangleOf, scrollOf } from "./support/geometry";
-import { expect, test } from "./support/test";
+import { expect, test, testOnKeptSession } from "./support/test";
 
 test.skip(({ isMobile }) => isMobile, "a phone shows one view at every size");
 
@@ -236,14 +236,13 @@ async function expectControlBarInOneRow(
 test.describe("on a tablet", () => {
   test.use({ viewport: TABLET, hasTouch: true });
 
-  test("the sessions' head has its close button beside the heading and the others in a row below", async ({
-    page,
-    sessions,
-  }) => {
-    const { sid } = await sessions.add();
-    await page.goto(`/#${sid}`);
-    await expectHeadInTwoRows(page);
-  });
+  testOnKeptSession(
+    "the sessions' head has its close button beside the heading and the others in a row below",
+    async ({ page, keptSession: { sid } }) => {
+      await page.goto(`/#${sid}`);
+      await expectHeadInTwoRows(page);
+    },
+  );
 
   test("the sessions rail shows the selected session's mark, and otherwise stays where it was scrolled", async ({
     page,
@@ -668,63 +667,60 @@ for (const [name, closed] of [
     ["agent-board.terminal", "agent-board.sessions-pane"],
   ],
 ] as const) {
-  test(`with ${name} closed, the session can be ended from its menu`, async ({
-    page,
-    sessions,
-  }) => {
-    const { sid } = await sessions.add();
-    await page.setViewportSize(TABLET);
-    await keepClosed(page, [...closed]);
-    await page.goto(`/#${sid}`);
-    await openSessionMenu(page);
-    const end = page.locator("#end-session");
-    await expect(end).toBeInViewport({ ratio: 1 });
+  testOnKeptSession(
+    `with ${name} closed, the session can be ended from its menu`,
+    async ({ page, keptSession: { sid } }) => {
+      await page.setViewportSize(TABLET);
+      await keepClosed(page, [...closed]);
+      await page.goto(`/#${sid}`);
+      await openSessionMenu(page);
+      const end = page.locator("#end-session");
+      await expect(end).toBeInViewport({ ratio: 1 });
 
-    await end.click();
+      await end.click();
 
-    await expect(page.locator("#end-confirm")).toBeInViewport({ ratio: 1 });
-    await page.locator("#end-cancel").click();
-  });
+      await expect(page.locator("#end-confirm")).toBeInViewport({ ratio: 1 });
+      await page.locator("#end-cancel").click();
+    },
+  );
 }
 
-test("with the sessions closed, the board's warnings are one line over the Overview", async ({
-  page,
-  sessions,
-}) => {
-  const { sid } = await sessions.add();
-  await answerAddresses(page, { wildcardConfigured: true });
-  await page.setViewportSize(TABLET);
-  await keepClosed(page, ["agent-board.sessions-pane"]);
-  await page.goto(`/#${sid}`);
-  const folded = page.locator("#main-scroll #board-warnings.folded");
-  const line = folded.locator(".warnings-line");
-  await expect(line).toBeInViewport({ ratio: 1 });
+testOnKeptSession(
+  "with the sessions closed, the board's warnings are one line over the Overview",
+  async ({ page, keptSession: { sid } }) => {
+    await answerAddresses(page, { wildcardConfigured: true });
+    await page.setViewportSize(TABLET);
+    await keepClosed(page, ["agent-board.sessions-pane"]);
+    await page.goto(`/#${sid}`);
+    const folded = page.locator("#main-scroll #board-warnings.folded");
+    const line = folded.locator(".warnings-line");
+    await expect(line).toBeInViewport({ ratio: 1 });
 
-  await line.click();
+    await line.click();
 
-  await expect(line).toHaveAttribute("aria-expanded", "true");
-  await expect(folded).toContainText("The board listens on every network");
+    await expect(line).toHaveAttribute("aria-expanded", "true");
+    await expect(folded).toContainText("The board listens on every network");
 
-  await page.locator("#sessions-open").click();
+    await page.locator("#sessions-open").click();
 
-  await expect(page.locator("#sessions #board-warnings")).toContainText(
-    "The board listens on every network",
-  );
-  await expect(page.locator("#board-warnings.folded")).toHaveCount(0);
-});
+    await expect(page.locator("#sessions #board-warnings")).toContainText(
+      "The board listens on every network",
+    );
+    await expect(page.locator("#board-warnings.folded")).toHaveCount(0);
+  },
+);
 
 test.describe("at 900 px", () => {
   test.use({ viewport: { width: 900, height: 700 }, hasTouch: true });
 
-  test("the head of the opened sessions has its close button beside the heading and the others in a row below", async ({
-    page,
-    sessions,
-  }) => {
-    const { sid } = await sessions.add();
-    await page.goto(`/#${sid}`);
-    await page.locator("#sessions-open").click();
-    await expectHeadInTwoRows(page);
-  });
+  testOnKeptSession(
+    "the head of the opened sessions has its close button beside the heading and the others in a row below",
+    async ({ page, keptSession: { sid } }) => {
+      await page.goto(`/#${sid}`);
+      await page.locator("#sessions-open").click();
+      await expectHeadInTwoRows(page);
+    },
+  );
 
   test("the bar over a starting session's terminal is one row, which cuts a long sentence", async ({
     page,
@@ -842,27 +838,28 @@ for (const hasTouch of [false, true]) {
   });
 }
 
-test("a session without a terminal has the whole width for its Overview, which says why", async ({
-  page,
-  sessions,
-}) => {
-  const replies = await BoardReplies.of(page);
-  const { sid } = await sessions.add();
-  replies.change((reply) => changeSession(reply, sid, { controllable: false }));
-  await page.setViewportSize(TABLET);
-  await page.goto(`/#${sid}`);
+testOnKeptSession(
+  "a session without a terminal has the whole width for its Overview, which says why",
+  async ({ page, keptSession: { sid } }) => {
+    const replies = await BoardReplies.of(page);
+    replies.change((reply) =>
+      changeSession(reply, sid, { controllable: false }),
+    );
+    await page.setViewportSize(TABLET);
+    await page.goto(`/#${sid}`);
 
-  const why = page.locator("#session .no-terminal");
-  await expect(why).toContainText("has not reported its terminal");
-  await expect(why).toBeInViewport({ ratio: 1 });
-  const title = await rectangleOf(page.locator("#session h1"));
-  expect((await rectangleOf(why)).top).toBeGreaterThanOrEqual(title.bottom);
-  for (const part of ["#control", "#terminal-rail", "#divider"])
-    await expect(page.locator(part)).toBeHidden();
-  expect((await rectangleOf(page.locator("#main-scroll"))).right).toBe(
-    TABLET.width,
-  );
-});
+    const why = page.locator("#session .no-terminal");
+    await expect(why).toContainText("has not reported its terminal");
+    await expect(why).toBeInViewport({ ratio: 1 });
+    const title = await rectangleOf(page.locator("#session h1"));
+    expect((await rectangleOf(why)).top).toBeGreaterThanOrEqual(title.bottom);
+    for (const part of ["#control", "#terminal-rail", "#divider"])
+      await expect(page.locator(part)).toBeHidden();
+    expect((await rectangleOf(page.locator("#main-scroll"))).right).toBe(
+      TABLET.width,
+    );
+  },
+);
 
 test("at the desk the bar over a starting session's terminal is one row", async ({
   page,
