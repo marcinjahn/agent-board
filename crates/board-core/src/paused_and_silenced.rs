@@ -178,6 +178,24 @@ impl PausedAndSilenced {
     }
 }
 
+/// How the resumed start of a session stands while the session is not live.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ResumedStart<'a> {
+    UnderWay,
+    Failed { reason: &'a str },
+}
+
+impl ResumedStart<'_> {
+    /// The words of the resumed start.
+    #[must_use]
+    pub fn words(self) -> String {
+        match self {
+            Self::UnderWay => "Resuming…".to_owned(),
+            Self::Failed { reason } => format!("Could not be resumed: {reason}"),
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use serde_json::json;

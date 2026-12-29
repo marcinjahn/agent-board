@@ -6,6 +6,8 @@
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
 use crate::common::{self, Harness};
@@ -23,11 +25,11 @@ use tempfile::TempDir;
 use tokio::net::UnixListener;
 use tokio::task::JoinHandle;
 
-const LAUNCHER: &str = "/checkout/bin/agent-board";
+pub(crate) const LAUNCHER: &str = "/checkout/bin/agent-board";
 /// How long the board may take to answer while a start is under way.
 const ANSWERED_WITHIN: Duration = Duration::from_secs(1);
 
-fn timings(appear: Duration) -> StartTimings {
+pub(crate) fn timings(appear: Duration) -> StartTimings {
     StartTimings {
         placement: Timings {
             appear,
@@ -35,24 +37,25 @@ fn timings(appear: Duration) -> StartTimings {
             ..Timings::default()
         },
         settle: Duration::from_millis(100),
+        ..StartTimings::default()
     }
 }
 
 /// A board that starts sessions through the plain integration on a desktop of stand-ins.
-struct Desk {
-    board: Harness,
-    runtime: TempDir,
+pub(crate) struct Desk {
+    pub(crate) board: Harness,
+    pub(crate) runtime: TempDir,
     server_bin: TempDir,
     _desktop_bin: TempDir,
-    work: TempDir,
+    pub(crate) work: TempDir,
 }
 
 impl Desk {
     fn new(appear: Duration) -> Self {
-        Self::build(appear, Some(LAUNCHER))
+        Self::build(timings(appear), Some(LAUNCHER))
     }
 
-    fn build(appear: Duration, launcher: Option<&str>) -> Self {
+    pub(crate) fn build(timings: StartTimings, launcher: Option<&str>) -> Self {
         let runtime = tempfile::tempdir().expect("a runtime directory");
         let server_bin = tempfile::tempdir().expect("a directory for the server's programs");
         let desktop_bin = tempfile::tempdir().expect("a directory for the desktop's programs");
@@ -67,7 +70,7 @@ impl Desk {
             config.search_path = Some(search_path);
         };
         let board = match launcher {
-            Some(launcher) => Harness::with_start(adjust, launcher, timings(appear)),
+            Some(launcher) => Harness::with_start(adjust, launcher, timings),
             None => Harness::with_config(adjust),
         };
         let environment = [
@@ -92,15 +95,15 @@ impl Desk {
         }
     }
 
-    fn sockets(&self) -> SocketDirectory {
+    pub(crate) fn sockets(&self) -> SocketDirectory {
         SocketDirectory::new(self.runtime.path().join("agent-board"))
     }
 
-    fn directory(&self) -> PathBuf {
+    pub(crate) fn directory(&self) -> PathBuf {
         fs::canonicalize(self.work.path()).expect("a canonical directory")
     }
 
-    fn name(&self) -> SessionName {
+    pub(crate) fn name(&self) -> SessionName {
         SessionNaming::from_directory(&self.directory())
             .candidates()
             .next()
@@ -108,7 +111,7 @@ impl Desk {
     }
 
     /// A `systemd-run` that runs `body` in place of the terminal command.
-    fn systemd_run(&self, body: &str) {
+    pub(crate) fn systemd_run(&self, body: &str) {
         executable(self.server_bin.path(), "systemd-run", body);
     }
 
@@ -129,6 +132,17 @@ fn executable(directory: &Path, name: &str, body: &str) {
 
 /// Stands in for the session host of `name`, answering every listing with its information.
 fn serve_session_host(directory: &SocketDirectory, name: &SessionName) -> JoinHandle<()> {
+    serve_listings(directory, name, vec![4240, 1], Arc::default())
+}
+
+/// As [`serve_session_host`], with the processes the session host reports of itself, and counting
+/// the answers in `answered`.
+pub(crate) fn serve_listings(
+    directory: &SocketDirectory,
+    name: &SessionName,
+    session_host_pids: Vec<u32>,
+    answered: Arc<AtomicUsize>,
+) -> JoinHandle<()> {
     directory.ensure().expect("a control-socket directory");
     let listener =
         UnixListener::bind(directory.socket_path(name)).expect("a control socket is bound");
@@ -147,13 +161,14 @@ fn serve_session_host(directory: &SocketDirectory, name: &SessionName) -> JoinHa
                 location: SessionLocation::Cage,
                 directory: "/work".to_owned(),
                 program_pid: 4242,
-                session_host_pids: vec![4240, 1],
+                session_host_pids: session_host_pids.clone(),
                 size: Size { cols: 80, rows: 24 },
                 viewers: Vec::new(),
                 size_owner: None,
                 takes_deliveries: false,
             };
             let _ = protocol::write_message(&mut stream, &Message::SessionInfo(info)).await;
+            answered.fetch_add(1, Ordering::SeqCst);
         }
     })
 }
@@ -233,7 +248,7 @@ async fn the_terminal_that_cannot_be_started_is_the_explanation() {
 
 #[tokio::test]
 async fn a_server_without_a_launcher_cannot_start_sessions() {
-    let desk = Desk::build(Duration::from_secs(5), None);
+    let desk = Desk::build(timings(Duration::from_secs(5)), None);
 
     let reply = desk.start(&desk.cage()).await;
 
@@ -317,7 +332,7 @@ async fn the_start_signal_says_what_the_page_may_offer() {
 
 #[tokio::test]
 async fn the_start_signal_gives_the_reason_a_start_is_not_available() {
-    let desk = Desk::build(Duration::from_secs(5), None);
+    let desk = Desk::build(timings(Duration::from_secs(5)), None);
 
     let reply = desk.board.get("/api/start").await;
 

@@ -6,13 +6,13 @@ use std::thread;
 
 use board_core::config::{Config, PushSettings, StartSettings, TaskActivitySetting, UsageSettings};
 use board_core::listen::ListenAddresses;
-use board_desktop::placement::{Opened, PlacementError, SessionWatch, StartKind, Stopped};
+use board_desktop::placement::{SessionWatch, Stopped};
 use board_desktop::terminal::shell_quote;
 use board_session_host::error_file::ErrorReport;
 use tempfile::TempDir;
 use tokio_util::sync::CancellationToken;
 
-use super::command::{CageMode, StartLocation};
+use super::command::{CageMode, Given, StartLocation};
 use super::*;
 use crate::name_check::NameCheckSettings;
 
@@ -27,6 +27,7 @@ fn short_timings() -> StartTimings {
             poll: Duration::from_millis(5),
         },
         settle: Duration::from_millis(30),
+        registration: RegistrationWaits::default(),
     }
 }
 
@@ -121,7 +122,7 @@ impl World {
         StartRequest {
             directory: self.directory(),
             location,
-            prompt: prompt.map(str::to_owned),
+            given: prompt.map_or(Given::Nothing, |prompt| Given::Prompt(prompt.to_owned())),
         }
     }
 }
@@ -235,6 +236,7 @@ impl World {
                 .starting_with(Some(PathBuf::from(LAUNCHER)), timings),
             &prepared,
             &self.request(StartLocation::Cage(CageMode::Auto), None),
+            |_| {},
         )
     }
 
@@ -267,6 +269,7 @@ fn a_start_opens_the_launcher_named_after_the_directory() {
         &app,
         &prepared,
         &world.request(StartLocation::Host, Some("go on")),
+        |_| {},
     )
     .unwrap();
 
@@ -298,6 +301,7 @@ fn a_cage_start_gives_its_mode() {
         &world.app(|_| {}),
         &prepared,
         &world.request(StartLocation::Cage(CageMode::Plan), None),
+        |_| {},
     )
     .unwrap();
 
@@ -321,6 +325,7 @@ fn a_name_another_session_holds_is_passed_over() {
         &world.app(|_| {}),
         &prepared,
         &world.request(StartLocation::Host, None),
+        |_| {},
     )
     .unwrap();
 
@@ -337,6 +342,7 @@ fn a_stale_error_file_is_removed_before_the_spawn() {
         &world.app(|_| {}),
         &prepared,
         &world.request(StartLocation::Host, None),
+        |_| {},
     )
     .unwrap();
 

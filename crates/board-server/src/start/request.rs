@@ -5,19 +5,20 @@ use std::path::Path;
 
 use board_core::board::Fields;
 use board_core::config::expand_home;
+use board_session_host::protocol::SessionLocation;
 use serde_json::Value;
 
-use super::command::{CageMode, StartLocation, UnknownCageMode};
+use super::command::{CageMode, Given, StartLocation, UnknownCageMode};
 use crate::error::Error;
 
 /// A valid request to start a session.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct StartRequest {
-    /// The canonical absolute path of the directory the session starts in.
+    /// The absolute path of the directory the session starts in: the canonical one of a directory
+    /// the user chose, or the one on record for a conversation to resume.
     pub directory: String,
     pub location: StartLocation,
-    /// The first prompt; `None` when none was given or it was blank.
-    pub prompt: Option<String>,
+    pub given: Given,
 }
 
 impl StartRequest {
@@ -25,26 +26,77 @@ impl StartRequest {
     /// for `home`. It reads the file system to find the directory.
     pub fn from_request(body: &Fields, home: Option<&Path>) -> Result<Self, Error> {
         let directory = directory(body, home)?;
-        let location = match body.get("location").and_then(Value::as_str) {
-            Some("cage") => StartLocation::Cage(cage_mode(body)?),
-            Some("host") if is_given(body, "mode") => {
-                return Err(Error::bad_request("mode is only for a cage"));
-            }
-            Some("host") => StartLocation::Host,
-            _ => return Err(Error::bad_request("location must be cage or host")),
-        };
-        let prompt = match body.get("prompt") {
-            None | Some(Value::Null) => None,
-            Some(Value::String(prompt)) => {
-                Some(prompt.clone()).filter(|prompt| !prompt.trim().is_empty())
-            }
+        let location = start_location(body, asked_location(body)?.ok_or_else(bad_location)?)?;
+        let given = match body.get("prompt") {
+            None | Some(Value::Null) => Given::Nothing,
+            Some(Value::String(prompt)) if prompt.trim().is_empty() => Given::Nothing,
+            Some(Value::String(prompt)) => Given::Prompt(prompt.clone()),
             Some(_) => return Err(Error::bad_request("prompt must be a string")),
         };
         Ok(Self {
             directory,
             location,
-            prompt,
+            given,
         })
+    }
+}
+
+/// A valid request to start an ended session again: where, and nothing else, as all the rest comes
+/// from the board's record of the session.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct ResumedStartRequest {
+    body: Fields,
+    asked: Option<SessionLocation>,
+}
+
+impl ResumedStartRequest {
+    /// Reads `{location, mode}`, both optional. A body with anything else is refused.
+    pub fn from_request(body: Fields) -> Result<Self, Error> {
+        if let Some(other) = body
+            .keys()
+            .find(|member| !matches!(member.as_str(), "location" | "mode"))
+        {
+            return Err(Error::bad_request(format!(
+                "a resumed start takes a location and a mode, not {other}"
+            )));
+        }
+        // Read for either location, so that a body that is wrong whatever the session's own
+        // location is refused before the session is looked at.
+        let asked = asked_location(&body)?;
+        cage_mode(&body)?;
+        if let Some(asked) = asked {
+            start_location(&body, asked)?;
+        }
+        Ok(Self { body, asked })
+    }
+
+    /// Where to start a session that ran in `ran_in`: there, unless the request names a location.
+    pub fn location(&self, ran_in: SessionLocation) -> Result<StartLocation, Error> {
+        start_location(&self.body, self.asked.unwrap_or(ran_in))
+    }
+}
+
+fn bad_location() -> Error {
+    Error::bad_request("location must be cage or host")
+}
+
+/// The location the body names, `None` when it names none.
+fn asked_location(body: &Fields) -> Result<Option<SessionLocation>, Error> {
+    match body.get("location") {
+        None | Some(Value::Null) => Ok(None),
+        Some(Value::String(location)) => location.parse().map(Some).map_err(|_| bad_location()),
+        Some(_) => Err(bad_location()),
+    }
+}
+
+/// `location` with the mode of the body, which only a cage takes.
+fn start_location(body: &Fields, location: SessionLocation) -> Result<StartLocation, Error> {
+    match location {
+        SessionLocation::Cage => Ok(StartLocation::Cage(cage_mode(body)?)),
+        SessionLocation::Host if is_given(body, "mode") => {
+            Err(Error::bad_request("mode is only for a cage"))
+        }
+        SessionLocation::Host => Ok(StartLocation::Host),
     }
 }
 
@@ -124,7 +176,7 @@ mod tests {
             StartRequest {
                 directory: canonical(directory.path()),
                 location: StartLocation::Cage(CageMode::Auto),
-                prompt: None,
+                given: Given::Nothing,
             }
         );
     }
@@ -141,7 +193,7 @@ mod tests {
         let host = StartRequest::from_request(&host, None).unwrap();
 
         assert_eq!(cage.location, StartLocation::Cage(CageMode::Plan));
-        assert_eq!(cage.prompt.as_deref(), Some("-go"));
+        assert_eq!(cage.given, Given::Prompt("-go".to_owned()));
         assert_eq!(host.location, StartLocation::Host);
     }
 
@@ -154,8 +206,8 @@ mod tests {
             }));
 
             assert_eq!(
-                StartRequest::from_request(&body, None).unwrap().prompt,
-                None
+                StartRequest::from_request(&body, None).unwrap().given,
+                Given::Nothing
             );
         }
     }

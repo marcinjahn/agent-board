@@ -15,13 +15,18 @@ use jiff::Timestamp;
 use serde_json::{Value, json};
 
 use crate::error::Error;
+use crate::handlers::pause::FROM;
 use crate::pipeline::remote_text;
-use crate::start::command::{CageMode, StartLocation};
+use crate::start::command::{CageMode, Given, StartLocation};
 use crate::start::{self, START_NOTICE, StartFailure, StartRequest, Started};
 use crate::starting::RememberedStart;
 use crate::state::{AppState, Locked};
 
-const EVENT: &str = "session_started";
+/// The event of a session that was started, and of an ended one that was started again.
+const STARTED: &str = "session_started";
+const RESUMED: &str = "session_resumed";
+
+type EventFields = Vec<(&'static str, Value)>;
 
 /// Starts the session the request asks for and answers with its name, once its window is open
 /// and it is up. The session's link to a board is not waited for.
@@ -36,7 +41,12 @@ pub(crate) async fn start(
             .await??;
     // The start runs in a task of its own: a client that leaves drops this future, and the start
     // must still finish, hold the lock until then and be recorded.
-    let started = tokio::spawn(run_and_record(Arc::clone(&app), request, remote)).await??;
+    let started = tokio::spawn(run_and_record(Arc::clone(&app), request, remote, |_| {})).await??;
+    Ok(reply(&app, &started).await)
+}
+
+/// What a request that started a session is answered: its name, and what to warn of its window.
+pub(super) async fn reply(app: &Arc<AppState>, started: &Started) -> Value {
     let mut reply = json!({"name": started.name.as_str()});
     if started.window_notice().is_some() {
         let name = started.name.clone();
@@ -50,7 +60,7 @@ pub(crate) async fn start(
             .warning(title.as_deref().unwrap_or(UNTITLED_SESSION))
             .into();
     }
-    Ok(reply)
+    reply
 }
 
 /// The title the board shows for the live session linked to the session host `name`.
@@ -60,18 +70,21 @@ fn title_of(locked: &mut Locked<'_>, name: &SessionName) -> Result<Option<String
 }
 
 /// Runs the start under the start lock, remembers it when it succeeded and records it, the lock
-/// held until the record is written.
-async fn run_and_record(
+/// held until the record is written. `named` is told the session's name before its launcher runs.
+pub(super) async fn run_and_record(
     app: Arc<AppState>,
     request: StartRequest,
     remote: Option<IpAddr>,
+    named: impl FnOnce(&SessionName) + Send + 'static,
 ) -> Result<Started, Error> {
     let _start = app.starts.lock().await;
     let (worker, requested) = (Arc::clone(&app), request.clone());
     let started = tokio::task::spawn_blocking(move || {
         let prepared = start::prepare(&worker)?;
-        let started = start::run(&worker, &prepared, &requested)?;
-        remember_recent(&worker.config.state_dir, &requested.directory);
+        let started = start::run(&worker, &prepared, &requested, named)?;
+        if !matches!(requested.given, Given::Conversation(_)) {
+            remember_recent(&worker.config.state_dir, &requested.directory);
+        }
         Ok::<_, StartFailure>(started)
     })
     .await?
@@ -79,7 +92,8 @@ async fn run_and_record(
         tracing::warn!("cannot start a session in {}: {failure}", request.directory);
     })?;
     remember_start(&app, &started, &request);
-    record(&app, event_fields(&started, &request, remote)).await;
+    let (event, fields) = event(&started, &request, remote);
+    record(&app, event, fields).await;
     Ok(started)
 }
 
@@ -105,7 +119,7 @@ fn remember_start(app: &AppState, started: &Started, request: &StartRequest) {
     );
 }
 
-/// Adds the directory to the recent ones. A start that worked is not failed for it.
+/// Adds the directory, which the user chose, to the recent ones. A start that worked is not failed for it.
 fn remember_recent(state_dir: &Path, directory: &str) {
     if let Err(error) = RecentDirectories::remember(state_dir, directory) {
         tracing::warn!("cannot remember {directory} as a recent directory: {error}");
@@ -195,10 +209,10 @@ pub(crate) fn started_session(locked: &mut Locked<'_>, name: &str) -> Result<Val
 }
 
 /// Writes the event off the async workers.
-async fn record(app: &Arc<AppState>, fields: Vec<(&'static str, Value)>) {
+async fn record(app: &Arc<AppState>, event: &'static str, fields: EventFields) {
     let app = Arc::clone(app);
     let written = tokio::task::spawn_blocking(move || {
-        app.events().record(Timestamp::now(), EVENT, fields);
+        app.events().record(Timestamp::now(), event, fields);
     })
     .await;
     if let Err(error) = written {
@@ -206,29 +220,42 @@ async fn record(app: &Arc<AppState>, fields: Vec<(&'static str, Value)>) {
     }
 }
 
-fn event_fields(
+/// The event of a start that worked, and its fields in the order the event log writes them.
+fn event(
     started: &Started,
     request: &StartRequest,
     remote: Option<IpAddr>,
-) -> Vec<(&'static str, Value)> {
-    let mut fields = vec![
-        ("name", started.name.as_str().into()),
-        (
-            "location",
-            request.location.session_location().to_string().into(),
-        ),
-        ("directory", request.directory.as_str().into()),
-    ];
-    if let StartLocation::Cage(mode) = request.location {
-        fields.push(("mode", mode.as_str().into()));
-    }
-    if let Some(prompt) = &request.prompt {
-        fields.push(("prompt", prompt.as_str().into()));
-    }
-    if let Some(remote) = remote {
-        fields.push(("remote", remote_text(remote).into()));
-    }
-    fields
+) -> (&'static str, EventFields) {
+    let name = ("name", started.name.as_str().into());
+    let location = (
+        "location",
+        request.location.session_location().to_string().into(),
+    );
+    let mode = match request.location {
+        StartLocation::Cage(mode) => Some(("mode", mode.as_str().into())),
+        StartLocation::Host => None,
+    };
+    let remote = remote.map(|remote| ("remote", remote_text(remote).into()));
+    let directory = ("directory", request.directory.as_str().into());
+    let (event, fields) = match &request.given {
+        Given::Nothing => (STARTED, vec![Some(name), Some(location), Some(directory), mode]),
+        Given::Prompt(prompt) => {
+            let prompt = ("prompt", prompt.as_str().into());
+            (
+                STARTED,
+                vec![Some(name), Some(location), Some(directory), mode, Some(prompt)],
+            )
+        }
+        Given::Conversation(sid) => {
+            let session = ("session", sid.as_str().into());
+            let from = ("from", FROM.into());
+            (
+                RESUMED,
+                vec![Some(session), Some(name), Some(location), mode, Some(from)],
+            )
+        }
+    };
+    (event, fields.into_iter().flatten().chain(remote).collect())
 }
 
 #[cfg(test)]
@@ -258,11 +285,12 @@ mod tests {
         let request = StartRequest {
             directory: "/work/app".to_owned(),
             location: StartLocation::Host,
-            prompt: None,
+            given: Given::Nothing,
         };
 
-        let fields = event_fields(&started(), &request, None);
+        let (event, fields) = event(&started(), &request, None);
 
+        assert_eq!(event, "session_started");
         assert_eq!(keys(&fields), ["name", "location", "directory"]);
         assert_eq!(fields[1].1, "host");
     }
@@ -272,12 +300,13 @@ mod tests {
         let request = StartRequest {
             directory: "/work/app".to_owned(),
             location: StartLocation::Cage(CageMode::DontAsk),
-            prompt: Some("go".to_owned()),
+            given: Given::Prompt("go".to_owned()),
         };
         let remote = Some(IpAddr::V6(Ipv6Addr::LOCALHOST));
 
-        let fields = event_fields(&started(), &request, remote);
+        let (event, fields) = event(&started(), &request, remote);
 
+        assert_eq!(event, "session_started");
         assert_eq!(
             fields,
             [

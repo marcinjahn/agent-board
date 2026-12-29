@@ -146,7 +146,7 @@ impl StartingSessions {
     }
 
     /// Whether the start of `name` with this identity is still remembered.
-    fn remembers(&self, name: &SessionName, identity: HostIdentity) -> bool {
+    pub fn remembers(&self, name: &SessionName, identity: HostIdentity) -> bool {
         self.remembered()
             .get(name)
             .is_some_and(|start| start.identity == identity)

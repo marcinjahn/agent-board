@@ -27,6 +27,7 @@ use tokio_util::task::TaskTracker;
 use crate::activity::Activities;
 use crate::addresses::ListenStates;
 use crate::callers_record::CallersRecord;
+use crate::directory_checks::DirectoryChecks;
 use crate::ending::Endings;
 use crate::error::{Error, chain};
 use crate::finishing::FinishingConnections;
@@ -46,6 +47,7 @@ use crate::push::engine::{PushEngine, PushParts, PushUnavailable};
 use crate::push::kept::KeptSubscriptions;
 use crate::refused_names::RefusedNames;
 use crate::repository_reads::{ReadSettings, RepositoryReads};
+use crate::resumed_starts::{RESUME_FAILED, RESUMING, ResumedStarts};
 use crate::routes::Id;
 use crate::session_hosts::SessionHostTimings;
 use crate::session_keys::SessionKeys;
@@ -102,6 +104,9 @@ pub(crate) struct AppState {
     events: EventLog,
     boards: Mutex<Boards>,
     endings: Endings,
+    /// Shared, as each start under way holds it to end its own state.
+    resumed_starts: Arc<ResumedStarts>,
+    directory_checks: DirectoryChecks,
     moves: Moves,
     activities: Activities,
     task_activities: TaskActivities,
@@ -136,6 +141,8 @@ impl AppState {
                 config.changes_deny.clone(),
             )),
             endings: Endings::default(),
+            resumed_starts: Arc::default(),
+            directory_checks: DirectoryChecks::default(),
             moves: Moves::default(),
             activities: Activities::default(),
             listen_states: ListenStates::new(config.listen.extra()),
@@ -229,6 +236,14 @@ impl AppState {
 
     pub(crate) const fn endings(&self) -> &Endings {
         &self.endings
+    }
+
+    pub(crate) const fn resumed_starts(&self) -> &Arc<ResumedStarts> {
+        &self.resumed_starts
+    }
+
+    pub(crate) const fn directory_checks(&self) -> &DirectoryChecks {
+        &self.directory_checks
     }
 
     /// The number of a new page connection, which no other since the server started has.
@@ -388,6 +403,7 @@ impl<'a> Locked<'a> {
     pub fn session_deleted(&self, sid: &str) {
         self.app.activities.forget(sid);
         self.app.task_activities.remove(sid);
+        self.app.resumed_starts.forget_failure(sid);
     }
 
     pub fn record(&self, events: PendingEvents) {
@@ -431,6 +447,12 @@ impl<'a> Locked<'a> {
             view.insert("ending".to_owned(), ending);
         }
         // All derived here alone: a value stored in a board file is never shown.
+        for member in [RESUMING, RESUME_FAILED] {
+            view.shift_remove(member);
+        }
+        if let Some((member, value)) = self.app.resumed_starts.shown(sid, live) {
+            view.insert(member.to_owned(), value);
+        }
         match self.displayed_title(sid) {
             Some(title) => view.insert("displayedTitle".to_owned(), Value::String(title)),
             None => view.remove("displayedTitle"),

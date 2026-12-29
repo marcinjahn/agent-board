@@ -15,7 +15,7 @@ use board_core::pause::{self, ShownPause};
 use board_core::store::StoreError;
 use board_session_host::socket_dir::SocketDirectory;
 use futures_util::future::join_all;
-use serde_json::{Map, Value, json};
+use serde_json::{Value, json};
 
 use crate::controllable::{self, Refusal};
 use crate::error::{Error, chain};
@@ -432,25 +432,24 @@ fn press_all(
     Ok(all)
 }
 
-/// Which sessions a page may offer to pause, and why it may not for the others.
-pub(crate) fn session_controls(locked: &mut Locked<'_>) -> Result<Value, Error> {
-    let mut sessions = Map::new();
-    for (sid, board) in locked.all_boards()? {
-        let Ok(board) = board else { continue };
-        let why = if locked.store().is_live(&sid)? {
-            match board.link() {
-                None => Some("not_launched"),
-                Some(link) if !link.takes_deliveries => Some("takes_no_messages"),
-                Some(_) => None,
-            }
-        } else {
-            Some("not_live")
-        };
-        let controls = match why {
-            None => json!({"pausable": true}),
-            Some(why) => json!({"pausable": false, "why": why}),
-        };
-        sessions.insert(sid, controls);
+/// Why a page may not offer to pause the session, `None` when it may.
+pub(super) fn why_not_pausable(board: &Board, is_live: bool) -> Option<&'static str> {
+    if !is_live {
+        return Some("not_live");
     }
-    Ok(json!({ "sessions": sessions }))
+    match board.link() {
+        None => Some("not_launched"),
+        Some(link) if !link.takes_deliveries => Some("takes_no_messages"),
+        Some(_) => None,
+    }
+}
+
+/// What the session controls say of pausing a session, which cannot be done for the reason `why`.
+pub(super) fn controls(why: Option<&'static str>) -> Fields {
+    let mut controls = Fields::new();
+    controls.insert("pausable".to_owned(), why.is_none().into());
+    if let Some(why) = why {
+        controls.insert("why".to_owned(), why.into());
+    }
+    controls
 }

@@ -17,8 +17,8 @@ use board_core::config::WindowManager;
 use board_desktop::placement::plain::PlainPlacement;
 use board_desktop::placement::umbriel::UmbrielPlacement;
 use board_desktop::placement::{
-    FallbackReason, Opening, OutputFallback, Placed, Placement, SpawnFailure, StartKind, Timings,
-    WindowManagerFailure,
+    FallbackReason, Opened, Opening, OutputFallback, Placed, Placement, PlacementError,
+    SpawnFailure, StartKind, Timings, WindowManagerFailure,
 };
 use board_desktop::terminal::TerminalCommand;
 use board_desktop::user_manager::{UserEnvironment, UserManagerError, find_program_in};
@@ -27,7 +27,7 @@ use board_session_host::socket_dir::{ClaimError, SessionName, SessionNaming, Soc
 
 use self::command::launcher_words;
 pub(crate) use self::failure::StartFailure;
-pub(crate) use self::request::StartRequest;
+pub(crate) use self::request::{ResumedStartRequest, StartRequest};
 use self::watch::LauncherWatch;
 use crate::starting::HostIdentity;
 use crate::state::AppState;
@@ -46,6 +46,8 @@ pub struct StartTimings {
     pub placement: Timings,
     /// How long a session that came up is still watched for ending at once.
     pub settle: Duration,
+    /// The waits for the session of a resumed start to register.
+    pub registration: RegistrationWaits,
 }
 
 impl Default for StartTimings {
@@ -53,6 +55,25 @@ impl Default for StartTimings {
         Self {
             placement: Timings::default(),
             settle: Duration::from_secs(2),
+            registration: RegistrationWaits::default(),
+        }
+    }
+}
+
+/// The waits for the session of a resumed start to register.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct RegistrationWaits {
+    /// How long to wait between two questions to its session host.
+    pub ask_every: Duration,
+    /// How long it has when its session host has no identity by which to ask for it.
+    pub unwatched: Duration,
+}
+
+impl Default for RegistrationWaits {
+    fn default() -> Self {
+        Self {
+            ask_every: Duration::from_secs(2),
+            unwatched: Duration::from_secs(120),
         }
     }
 }
@@ -260,22 +281,27 @@ fn find_on_server_path(app: &AppState, program: &str) -> Option<PathBuf> {
 /// Starts the session `request` asks for: names it, has the placement open the launcher in a
 /// terminal window, and watches the session for its first seconds. A report the launcher left
 /// explains a failure better than the placement can, so it wins.
+///
+/// `named` is told the name before the launcher is started, as the session may register under it
+/// while this still watches.
 pub(crate) fn run(
     app: &AppState,
     prepared: &Prepared,
     request: &StartRequest,
+    named: impl FnOnce(&SessionName),
 ) -> Result<Started, StartFailure> {
     let settings = &app.config.start;
     let timings = app.start_timings;
     let name = claim_name(&prepared.sockets, Path::new(&request.directory))?;
     error_file::remove(&prepared.sockets, &name)
         .map_err(|error| StartFailure::ControlSockets(error.to_string()))?;
+    named(&name);
     let words = launcher_words(
         &prepared.launcher,
         &name,
         &request.directory,
         request.location,
-        request.prompt.as_deref(),
+        &request.given,
         settings,
     );
     let command = prepared.terminal.line(&words);
@@ -285,14 +311,11 @@ pub(crate) fn run(
         environment: &prepared.environment,
     };
     let mut watch = LauncherWatch::new(&prepared.sockets, &name);
-    let opened = prepared
-        .placement
-        .open(&opening, &mut watch)
-        .map_err(|error| {
-            watch
-                .take_failure()
-                .unwrap_or_else(|| StartFailure::of_placement(error, timings.placement.appear))
-        })?;
+    let opened = open(prepared, &opening, &mut watch).map_err(|error| {
+        watch
+            .take_failure()
+            .unwrap_or_else(|| StartFailure::of_placement(error, timings.placement.appear))
+    })?;
     settle(&watch, timings)?;
     let identity = watch.identity();
     Ok(Started {
@@ -301,6 +324,16 @@ pub(crate) fn run(
         fallback: opened.fallback,
         identity,
     })
+}
+
+/// Starts the launcher, and is the one place that decides whether it gets a window: every start
+/// does.
+fn open(
+    prepared: &Prepared,
+    opening: &Opening<'_>,
+    watch: &mut LauncherWatch<'_>,
+) -> Result<Opened, PlacementError> {
+    prepared.placement.open(opening, watch)
 }
 
 /// The first name for `directory` that no session holds.

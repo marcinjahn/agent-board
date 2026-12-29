@@ -874,7 +874,13 @@ async fn the_session_controls_say_why_a_session_cannot_be_paused_and_write_nothi
     assert_eq!(
         reply.json(),
         json!({"sessions": {
-            "ended": {"pausable": false, "why": "not_live"},
+            "ended": {
+                "pausable": false,
+                "why": "not_live",
+                "resumable": false,
+                "whyNotResumable": "no_record",
+                "locations": [],
+            },
             "launched": {"pausable": true},
             "silent": {"pausable": false, "why": "takes_no_messages"},
             "unlinked": {"pausable": false, "why": "not_launched"},

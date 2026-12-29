@@ -35,7 +35,7 @@ fn row(route: &str, credential: &str, program: &str, refused: &str, count: u64) 
     )
 }
 
-fn bearer(secret: &str) -> String {
+pub(crate) fn bearer(secret: &str) -> String {
     format!("Bearer {secret}")
 }
 
@@ -113,10 +113,36 @@ struct Desk {
 }
 
 /// A stand-in session host that holds a session key and tells its digest.
-struct Host {
-    key: SessionKey,
+pub(crate) struct Host {
+    pub(crate) key: SessionKey,
     serving: JoinHandle<()>,
     _claim: NameClaim,
+}
+
+impl Host {
+    pub(crate) fn serve(directory: &SocketDirectory, name: &str) -> Self {
+        let name: SessionName = name.parse().expect("a session name");
+        let key = SessionKey::random().expect("a session key");
+        let digest = key.digest();
+        let claim = directory.claim(&name).expect("a free name");
+        let listener = UnixListener::bind(directory.socket_path(&name)).expect("a control socket");
+        let serving = tokio::spawn(async move {
+            while let Ok((mut stream, _)) = listener.accept().await {
+                if protocol::accept(&mut stream, &Hello::new(Role::SessionHost))
+                    .await
+                    .is_ok()
+                {
+                    let message = Message::SessionKey { digest };
+                    let _ = protocol::write_message(&mut stream, &message).await;
+                }
+            }
+        });
+        Self {
+            key,
+            serving,
+            _claim: claim,
+        }
+    }
 }
 
 impl Drop for Host {
@@ -146,28 +172,7 @@ impl Desk {
     }
 
     fn host(&self, name: &str) -> Host {
-        let name: SessionName = name.parse().expect("a session name");
-        let key = SessionKey::random().expect("a session key");
-        let digest = key.digest();
-        let claim = self.directory.claim(&name).expect("a free name");
-        let listener =
-            UnixListener::bind(self.directory.socket_path(&name)).expect("a control socket");
-        let serving = tokio::spawn(async move {
-            while let Ok((mut stream, _)) = listener.accept().await {
-                if protocol::accept(&mut stream, &Hello::new(Role::SessionHost))
-                    .await
-                    .is_ok()
-                {
-                    let message = Message::SessionKey { digest };
-                    let _ = protocol::write_message(&mut stream, &message).await;
-                }
-            }
-        });
-        Host {
-            key,
-            serving,
-            _claim: claim,
-        }
+        Host::serve(&self.directory, name)
     }
 
     /// Writes the board of `sid`, linked to the session host `name`.
@@ -190,22 +195,24 @@ impl Desk {
         );
     }
 
-    /// The device token of a newly paired device.
     async fn pair(&self) -> String {
-        let code = self
-            .board
-            .post_over_owners_channel("/api/pairing-codes", &json!({"name": "Phone"}))
-            .await
-            .json()["code"]
-            .as_str()
-            .expect("a code")
-            .to_owned();
-        let reply = self
-            .board
-            .post("/api/pairing-codes/redeem", &json!({"code": code}))
-            .await;
-        reply.json()["token"].as_str().expect("a token").to_owned()
+        pair(&self.board).await
     }
+}
+
+/// The device token of a newly paired device.
+pub(crate) async fn pair(board: &Harness) -> String {
+    let code = board
+        .post_over_owners_channel("/api/pairing-codes", &json!({"name": "Phone"}))
+        .await
+        .json()["code"]
+        .as_str()
+        .expect("a code")
+        .to_owned();
+    let reply = board
+        .post("/api/pairing-codes/redeem", &json!({"code": code}))
+        .await;
+    reply.json()["token"].as_str().expect("a token").to_owned()
 }
 
 #[tokio::test]

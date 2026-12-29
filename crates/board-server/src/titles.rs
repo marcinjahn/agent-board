@@ -31,7 +31,13 @@ impl Titles {
         self.lock().get(sid).cloned().unwrap_or_default()
     }
 
-    /// Makes `titles` the titles of every session.
+    /// Whether a transcript of the session has been found. One found for an ended session is not
+    /// looked for again, so it may be gone.
+    pub fn has_conversation(&self, sid: &str) -> bool {
+        self.lock().contains_key(sid)
+    }
+
+    /// Makes `titles` the titles of every session with a transcript.
     pub fn replace(&self, titles: HashMap<String, TranscriptTitles>) {
         *self.lock() = titles;
     }

@@ -44,6 +44,7 @@ impl StartDesk {
                 ..Timings::default()
             },
             settle: Duration::from_millis(100),
+            ..StartTimings::default()
         };
         let board = Harness::with_start(
             |config| {

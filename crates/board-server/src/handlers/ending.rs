@@ -37,13 +37,18 @@ pub(crate) async fn end(
         Ok(session) => session,
         Err(Refusal::Board(error)) => return Err(error),
         Err(refusal) => {
-            if end_pause(&app, &sid, IfLive::Leave).await? {
-                let mut fields = request_fields(&key, None, remote);
-                fields.push(("outcome", "pause_ended".into()));
-                record(&app, vec![fields]).await;
-                return Ok(json!({"pauseEnded": true}));
-            }
-            return Err(refuse(&app, &key, remote, refusal.into()).await);
+            let pause_ended = end_pause(&app, &sid, IfLive::Leave).await?;
+            // The page offers one way to put away what an ended session still shows, so both go.
+            let failure = app.resumed_starts().forget_failure(sid.as_str());
+            let (outcome, name) = match (pause_ended, failure) {
+                (true, _) => ("pause_ended", None),
+                (false, Some(failure)) => ("failed_resume_forgotten", failure.name),
+                (false, None) => return Err(refuse(&app, &key, remote, refusal.into()).await),
+            };
+            let mut fields = request_fields(&key, name.as_ref(), remote);
+            fields.push(("outcome", outcome.into()));
+            record(&app, vec![fields]).await;
+            return Ok(json!({"pauseEnded": true}));
         }
     };
     let ending = Ending {

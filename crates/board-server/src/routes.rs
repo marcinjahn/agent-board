@@ -58,6 +58,12 @@ pub(crate) enum Route {
     EndSession(Id),
     /// A request to end a starting session, answered and carried out as [`Route::EndSession`] is.
     EndStarting(SessionName),
+    /// A request to start an ended session again, whose files are looked at without the board lock
+    /// and which is started as [`Route::Start`] starts one.
+    ResumedStart(Id),
+    /// Which sessions a page may offer to pause or to start again. The directories are looked at
+    /// after the board lock is given back.
+    SessionControls,
     /// A pause of a session, whose session host is asked without the board lock before it is
     /// recorded.
     Pause(Id),
@@ -179,8 +185,6 @@ pub(crate) enum LockedRoute {
     SetDeploymentNote(Id, Id),
     Shutdown,
     SetSilenced(Id),
-    /// Which sessions a page may offer to pause.
-    SessionControls,
     /// Where the session host of this name, as the request gave it, stands.
     StartedSession(String),
 }
@@ -201,6 +205,10 @@ impl Route {
             ("POST", ["sessions", sid, "ending"]) => {
                 return Some(Self::EndSession(Id::parse(sid)?));
             }
+            ("POST", ["sessions", sid, "resumed-start"]) => {
+                return Some(Self::ResumedStart(Id::parse(sid)?));
+            }
+            ("GET", ["session-controls"]) => return Some(Self::SessionControls),
             ("POST", ["sessions", sid, "pause"]) => return Some(Self::Pause(Id::parse(sid)?)),
             ("POST", ["sessions", sid, "resume"]) => return Some(Self::Resume(Id::parse(sid)?)),
             ("POST", ["pauses"]) => return Some(Self::PauseAll),
@@ -253,7 +261,6 @@ impl Route {
             }
             ("POST", ["sessions", sid, "finished"]) => LockedRoute::Finish(Id::parse(sid)?),
             ("POST", ["sessions", sid, "silenced"]) => LockedRoute::SetSilenced(Id::parse(sid)?),
-            ("GET", ["session-controls"]) => LockedRoute::SessionControls,
             ("GET", ["sessions", sid, "deployments"]) => LockedRoute::Deployments(Id::parse(sid)?),
             ("GET", ["sessions", sid, "pull-deployments"]) => {
                 LockedRoute::PullDeployments(Id::parse(sid)?)
@@ -318,6 +325,8 @@ impl Route {
             Self::Register(_) => "POST /api/sessions/<sid>/registration",
             Self::EndSession(_) => "POST /api/sessions/<sid>/ending",
             Self::EndStarting(_) => "POST /api/start/<name>/ending",
+            Self::ResumedStart(_) => "POST /api/sessions/<sid>/resumed-start",
+            Self::SessionControls => "GET /api/session-controls",
             Self::Pause(_) => "POST /api/sessions/<sid>/pause",
             Self::Resume(_) => "POST /api/sessions/<sid>/resume",
             Self::PauseAll => "POST /api/pauses",
@@ -382,6 +391,10 @@ impl Route {
             }
             Self::EndSession(sid) => handlers::ending::end(app, sid, remote).await,
             Self::EndStarting(name) => handlers::ending::end_starting(app, name, remote).await,
+            Self::ResumedStart(sid) => {
+                handlers::resumed_start::start(app, sid, input, remote).await
+            }
+            Self::SessionControls => handlers::resumed_start::session_controls(app).await,
             Self::Pause(sid) => handlers::pause::pause(app, sid, &input).await,
             Self::Resume(sid) => handlers::pause::resume(app, sid, &input).await,
             Self::PauseAll => handlers::pause::pause_all(app, &input).await,
@@ -539,7 +552,6 @@ impl LockedRoute {
             Self::SetDeploymentNote(..) => "POST /api/sessions/<sid>/deployments/<row>/note",
             Self::Shutdown => "POST /api/shutdown",
             Self::SetSilenced(_) => "POST /api/sessions/<sid>/silenced",
-            Self::SessionControls => "GET /api/session-controls",
             Self::StartedSession(_) => "GET /api/start/<name>",
         }
     }
@@ -562,7 +574,6 @@ impl LockedRoute {
             | Self::SetUserInput(..)
             | Self::DismissWindowNotice(_)
             | Self::SetSilenced(_)
-            | Self::SessionControls
             | Self::GetDeployRequest
             | Self::Shutdown
             | Self::StartedSession(_) => None,
@@ -609,7 +620,6 @@ impl LockedRoute {
             }
             Self::Shutdown => Ok(handlers::shutdown::stop(locked)),
             Self::SetSilenced(sid) => handlers::sessions::set_silenced(locked, &sid, input),
-            Self::SessionControls => handlers::pause::session_controls(locked),
             Self::StartedSession(name) => handlers::start::started_session(locked, &name),
         }
     }
@@ -706,7 +716,11 @@ mod tests {
         );
         assert_eq!(
             parse(&Method::GET, "/api/session-controls"),
-            Some(Route::Locked(LockedRoute::SessionControls))
+            Some(Route::SessionControls)
+        );
+        assert_eq!(
+            parse(&Method::POST, "/api/sessions/s.1/resumed-start"),
+            Some(Route::ResumedStart(id("s.1")))
         );
         assert_eq!(
             parse(&Method::POST, "/api/sessions/s.1/window-notice"),
@@ -975,6 +989,10 @@ mod tests {
             assert_eq!(parse(&Method::GET, path), None, "{path}");
         }
         assert_eq!(parse(&Method::POST, "/api/session-controls"), None);
+        assert_eq!(
+            parse(&Method::GET, "/api/sessions/s.1/resumed-start"),
+            None
+        );
         assert_eq!(parse(&Method::POST, "/api/sessions/s%20x/events"), None);
         assert_eq!(parse(&Method::POST, "/api/sessions/s%20x/ending"), None);
         assert_eq!(parse(&Method::POST, "/api/sessions/s/ending/"), None);

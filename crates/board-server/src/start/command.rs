@@ -90,18 +90,29 @@ pub(crate) fn needs_mount_cwd(directory: &Path, settings: &StartSettings) -> boo
             .any(|root| directory.starts_with(root))
 }
 
+/// What the program of a started session is given.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Given {
+    Nothing,
+    /// The first prompt.
+    Prompt(String),
+    /// The conversation to resume, by its session id. The id does not begin with a hyphen, which
+    /// would make it an option.
+    Conversation(String),
+}
+
 /// The words that follow the terminal command: the launcher, its options and the program's
 /// arguments.
 ///
 /// A prompt follows `--`, so that one starting with `-` is never read as an option. In a cage the
 /// launcher drops the first `--` and `claude-cage` the second, which leaves `claude` the prompt
-/// behind its own.
+/// behind its own. A conversation is named by an option, so no `--` may reach `claude` before it.
 pub(crate) fn launcher_words(
     launcher: &Path,
     name: &SessionName,
     directory: &str,
     location: StartLocation,
-    prompt: Option<&str>,
+    given: &Given,
     settings: &StartSettings,
 ) -> Vec<String> {
     let mut words = vec![
@@ -126,14 +137,15 @@ pub(crate) fn launcher_words(
             if needs_mount_cwd(Path::new(directory), settings) {
                 words.push("--mount-cwd".to_owned());
             }
-            if prompt.is_some() {
+            if matches!(given, Given::Prompt(_)) {
                 words.push("--".to_owned());
             }
         }
     }
-    if let Some(prompt) = prompt {
-        words.push("--".to_owned());
-        words.push(prompt.to_owned());
+    match given {
+        Given::Nothing => {}
+        Given::Prompt(prompt) => words.extend(["--".to_owned(), prompt.clone()]),
+        Given::Conversation(sid) => words.extend(["--resume".to_owned(), sid.clone()]),
     }
     words
 }
@@ -155,12 +167,17 @@ mod tests {
     }
 
     fn words(directory: &str, location: StartLocation, prompt: Option<&str>) -> Vec<String> {
+        let given = prompt.map_or(Given::Nothing, |prompt| Given::Prompt(prompt.to_owned()));
+        words_given(directory, location, &given)
+    }
+
+    fn words_given(directory: &str, location: StartLocation, given: &Given) -> Vec<String> {
         launcher_words(
             Path::new(LAUNCHER),
             &name(),
             directory,
             location,
-            prompt,
+            given,
             &settings(),
         )
     }
@@ -299,6 +316,19 @@ mod tests {
     }
 
     #[test]
+    fn a_conversation_to_resume_is_an_option_with_no_separator_of_its_own() {
+        let given = Given::Conversation("s-1".to_owned());
+        let host = words_given("/srv/project", StartLocation::Host, &given);
+        let cage = words_given("/srv/project", StartLocation::Cage(CageMode::Plan), &given);
+
+        assert_eq!(strs(&host)[7..], ["--", "--resume", "s-1"]);
+        assert_eq!(
+            strs(&cage)[7..],
+            ["--", "--mode", "plan", "--mount-cwd", "--resume", "s-1"]
+        );
+    }
+
+    #[test]
     fn a_cage_in_the_home_directory_does_not_mount_it() {
         let words = words(
             "/home/user",
@@ -316,7 +346,7 @@ mod tests {
             &name(),
             "/tmp/it's a \"dir\"",
             StartLocation::Host,
-            None,
+            &Given::Nothing,
             &settings(),
         );
 

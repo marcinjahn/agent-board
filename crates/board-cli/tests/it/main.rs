@@ -46,6 +46,7 @@ mod pty;
 mod pull_request_items;
 mod push;
 mod python_fixture;
+mod resumed_start;
 mod running_sessions;
 mod serve;
 mod server_control;

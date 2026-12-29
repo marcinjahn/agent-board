@@ -190,7 +190,10 @@ impl Route {
             | Self::Board
             | Self::RequestDeploy => Row::DEVICE,
             Self::Register(_) | Self::NameInitiative(_) | Self::TakeEvent(_) => Row::SESSION,
+            // Enforced although its neighbours are not, so that no session starts one.
+            Self::ResumedStart(_) => Row::DEVICE_OR_OWNER.enforced(),
             Self::Usage
+            | Self::SessionControls
             | Self::Pause(_)
             | Self::Resume(_)
             | Self::PauseAll
@@ -251,10 +254,9 @@ impl LockedRoute {
             Self::PullDeployments(_) => Row::SESSION.of_own_tab(),
             // A session archives its own tab.
             Self::GetDeployRequest | Self::SetArchived(_) => Row::SESSION_OR_DEVICE,
-            Self::Item(..)
-            | Self::DismissWindowNotice(_)
-            | Self::SetSilenced(_)
-            | Self::SessionControls => Row::DEVICE_OR_OWNER,
+            Self::Item(..) | Self::DismissWindowNotice(_) | Self::SetSilenced(_) => {
+                Row::DEVICE_OR_OWNER
+            }
             Self::Shutdown => Row::OWNER,
         }
     }
@@ -453,6 +455,7 @@ mod tests {
             (
                 Row::DEVICE_OR_OWNER.enforced(),
                 &[
+                    (&post, "/api/sessions/s/resumed-start"),
                     (&post, "/api/pairing-codes"),
                     (&get, "/api/devices"),
                     (&post, "/api/devices/revoke"),

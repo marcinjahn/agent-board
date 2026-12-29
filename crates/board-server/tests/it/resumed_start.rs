@@ -1,0 +1,641 @@
+//! Starting an ended session again from the page, with stand-ins for the user manager,
+//! `systemd-run` and the session host.
+
+#![allow(clippy::expect_used, reason = "a helper that fails fails its test")]
+
+use std::fs::{self, File};
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::time::Duration;
+
+use axum::body::Body;
+use axum::http::header::{AUTHORIZATION, CONTENT_TYPE};
+use axum::http::{Method, StatusCode};
+use board_desktop::terminal::shell_quote;
+use board_server::{RegistrationWaits, StartTimings};
+use board_session_host::error_file::{self, ErrorReport};
+use serde_json::{Value, json};
+use tokio::task::JoinHandle;
+
+use crate::callers_record::{Host, bearer, pair};
+use crate::common::Reply;
+use crate::start_session::{Desk, LAUNCHER, serve_listings, timings};
+
+const SID: &str = "3f0c6a52-7d1e-4b88-9a41-c2d95e6b7f10";
+/// The name of the session host the session ran in.
+const EARLIER_NAME: &str = "earlier";
+const POLL: Duration = Duration::from_millis(10);
+
+/// A desk with a record of the terminal command of every session that was started.
+struct Bench {
+    desk: Desk,
+    started: PathBuf,
+}
+
+/// A stand-in session host, and how often it told of itself.
+struct Listed {
+    serving: JoinHandle<()>,
+    answered: Arc<AtomicUsize>,
+}
+
+impl Bench {
+    fn new() -> Self {
+        let waits = RegistrationWaits {
+            ask_every: Duration::from_millis(10),
+            unwatched: Duration::from_millis(50),
+        };
+        let timings = StartTimings {
+            registration: waits,
+            ..timings(Duration::from_secs(5))
+        };
+        let desk = Desk::build(timings, Some(LAUNCHER));
+        let started = desk.runtime.path().join("started");
+        let bench = Self { desk, started };
+        bench.starts_work();
+        bench
+    }
+
+    /// A bench with the session `SID`, which ran in `location` and can be started again.
+    fn with_ended(location: &str) -> Self {
+        let bench = Self::new();
+        bench.write_ended(SID, location);
+        bench.write_conversation(SID);
+        bench
+    }
+
+    fn starts_work(&self) {
+        let started = shell_quote(&self.started.to_string_lossy());
+        self.desk.systemd_run(&format!(
+            "for command; do :; done\nprintf '%s\\n' \"$command\" >> {started}"
+        ));
+    }
+
+    fn starts_fail(&self) {
+        self.desk.systemd_run("echo 'no such unit' >&2\nexit 1");
+    }
+
+    fn write_ended(&self, sid: &str, location: &str) {
+        let link = self.link(EARLIER_NAME, location);
+        self.write_linked(sid, &link);
+    }
+
+    fn link(&self, name: &str, location: &str) -> Value {
+        json!({
+            "name": name,
+            "programPid": 1,
+            "location": location,
+            "cwd": self.desk.directory(),
+        })
+    }
+
+    fn write_linked(&self, sid: &str, link: &Value) {
+        let mut board = json!({
+            "version": 1,
+            "seq": 1,
+            "session": {"title": "Work", "archived": false},
+            "items": {},
+            "deliveries": {},
+        });
+        if !link.is_null() {
+            board["link"] = link.clone();
+        }
+        self.desk.board.write_board(sid, &board);
+    }
+
+    fn conversation(&self, sid: &str) -> PathBuf {
+        self.desk
+            .board
+            .path("projects")
+            .join("-work-app")
+            .join(format!("{sid}.jsonl"))
+    }
+
+    fn write_conversation(&self, sid: &str) {
+        let path = self.conversation(sid);
+        fs::create_dir_all(path.parent().expect("a project directory")).expect("the directory");
+        let line = json!({"type": "custom-title", "customTitle": "Work", "sessionId": sid});
+        fs::write(path, format!("{line}\n")).expect("a transcript");
+    }
+
+    /// Makes the session live for as long as the file is kept.
+    fn live(&self, sid: &str) -> File {
+        let lifelines = self.desk.board.path("lifelines");
+        fs::create_dir_all(&lifelines).expect("the lifelines directory");
+        let lifeline = File::create(lifelines.join(sid)).expect("a lifeline");
+        lifeline.try_lock().expect("nothing else locks it");
+        lifeline
+    }
+
+    /// Serves the session host of the next start, which reports the processes `pids` of itself.
+    fn serve_host(&self, pids: Vec<u32>) -> Listed {
+        let answered = Arc::new(AtomicUsize::new(0));
+        let serving = serve_listings(
+            &self.desk.sockets(),
+            &self.desk.name(),
+            pids,
+            Arc::clone(&answered),
+        );
+        Listed { serving, answered }
+    }
+
+    fn serve_identified_host(&self) -> Listed {
+        self.serve_host(vec![4240, 1])
+    }
+
+    async fn end_host(&self, host: Listed) {
+        host.serving.abort();
+        let _ = host.serving.await;
+        fs::remove_file(self.desk.sockets().socket_path(&self.desk.name()))
+            .expect("the control socket goes away");
+    }
+
+    async fn resume(&self, sid: &str, body: &Value) -> Reply {
+        let path = format!("/api/sessions/{sid}/resumed-start");
+        self.desk.board.post_over_owners_channel(&path, body).await
+    }
+
+    async fn resume_with(&self, secret: &str) -> Reply {
+        let request = self
+            .desk
+            .board
+            .request(Method::POST, &format!("/api/sessions/{SID}/resumed-start"))
+            .header(AUTHORIZATION, bearer(secret))
+            .header(CONTENT_TYPE, "application/json")
+            .body(Body::from("{}"))
+            .expect("a request");
+        self.desk.board.send(request).await
+    }
+
+    async fn end(&self) -> Reply {
+        let path = format!("/api/sessions/{SID}/ending");
+        self.desk
+            .board
+            .post_over_owners_channel(&path, &json!({}))
+            .await
+    }
+
+    /// The terminal command of each start.
+    fn starts(&self) -> Vec<String> {
+        let text = fs::read_to_string(&self.started).unwrap_or_default();
+        text.lines().map(str::to_owned).collect()
+    }
+
+    fn assert_nothing_started(&self, case: &str) {
+        assert_eq!(self.starts(), Vec::<String>::new(), "{case}");
+        assert_eq!(self.desk.board.events(), Vec::<Value>::new(), "{case}");
+    }
+
+    async fn session(&self) -> Value {
+        let board = self.desk.board.get("/api/board").await.json();
+        board["sessions"]
+            .as_array()
+            .expect("the sessions")
+            .iter()
+            .find(|session| session["id"] == SID)
+            .expect("the session is on the board")
+            .clone()
+    }
+
+    /// The session's answer once it is as `is_so` asks.
+    async fn session_once(&self, what: &str, is_so: impl Fn(&Value) -> bool) -> Value {
+        for _ in 0..500 {
+            let session = self.session().await;
+            if is_so(&session) {
+                return session;
+            }
+            tokio::time::sleep(POLL).await;
+        }
+        panic!("the session is not {what}: {}", self.session().await);
+    }
+
+    async fn failure(&self) -> Value {
+        let session = self
+            .session_once("failed", |session| session.get("resumeFailed").is_some())
+            .await;
+        assert_eq!(session.get("resuming"), None);
+        session["resumeFailed"].clone()
+    }
+
+    async fn controls(&self) -> Value {
+        let reply = self.desk.board.get("/api/session-controls").await;
+        assert_eq!(reply.status, StatusCode::OK, "{}", reply.text());
+        reply.json()["sessions"].clone()
+    }
+
+    /// Reads the titles in the background, and waits until the conversation of `sid` is found.
+    async fn read_titles_until_resumable(self, sid: &str) -> Self {
+        let Self { mut desk, started } = self;
+        desk.board = desk.board.reading_titles_every(Duration::from_millis(20));
+        drop(desk.board.app.spawn_background());
+        let bench = Self { desk, started };
+        for _ in 0..500 {
+            if bench.controls().await[sid]["resumable"] == true {
+                return bench;
+            }
+            tokio::time::sleep(POLL).await;
+        }
+        panic!("{sid} is not resumable: {}", bench.controls().await);
+    }
+}
+
+fn assert_refused(reply: &Reply, kind: &str, message: &str) {
+    assert_eq!(reply.status, StatusCode::CONFLICT, "{}", reply.text());
+    assert_eq!(reply.json(), json!({"error": message, "kind": kind}));
+}
+
+fn failed(reason: &str) -> Value {
+    json!({"reason": reason, "words": format!("Could not be resumed: {reason}")})
+}
+
+fn without_time(mut event: Value) -> Value {
+    event.as_object_mut().expect("an event object").remove("at");
+    event
+}
+
+#[tokio::test]
+async fn a_session_that_cannot_be_started_again_is_refused_with_the_first_reason() {
+    let bench = Bench::new();
+    let gone = bench.desk.runtime.path().join("gone");
+    let mut link_to_gone = bench.link(EARLIER_NAME, "host");
+    link_to_gone["cwd"] = json!(gone);
+    bench.write_linked("live", &Value::Null);
+    let _lifeline = bench.live("live");
+    bench.write_linked("unlinked", &Value::Null);
+    bench.write_linked("elsewhere", &link_to_gone);
+    bench.write_ended("silent", "host");
+    bench.write_ended("-hyphen", "host");
+    bench.write_conversation("-hyphen");
+
+    for (sid, body, kind, message) in [
+        ("live", json!({}), "running", "this session is running"),
+        (
+            "unlinked",
+            json!({}),
+            "no_record",
+            "the board has no record of where it ran",
+        ),
+        (
+            "elsewhere",
+            json!({"location": "cage"}),
+            "other_location",
+            "its conversation can be opened only where it ran",
+        ),
+        (
+            "elsewhere",
+            json!({}),
+            "directory_gone",
+            "its directory is no longer there",
+        ),
+        (
+            "silent",
+            json!({}),
+            "no_conversation",
+            "its conversation is no longer on this PC",
+        ),
+        (
+            "-hyphen",
+            json!({}),
+            "no_conversation",
+            "its conversation is no longer on this PC",
+        ),
+    ] {
+        let reply = bench.resume(sid, &body).await;
+
+        assert_refused(&reply, kind, message);
+        bench.assert_nothing_started(kind);
+    }
+    let unknown = bench.resume("unknown", &json!({})).await;
+    assert_eq!(unknown.status, StatusCode::NOT_FOUND);
+    bench.assert_nothing_started("unknown");
+}
+
+#[tokio::test]
+async fn a_body_with_more_than_a_location_and_a_mode_is_refused() {
+    let bench = Bench::with_ended("host");
+
+    for body in [
+        json!({"directory": bench.desk.directory()}),
+        json!({"prompt": "hello"}),
+        json!({"location": "host", "arguments": ["--continue"]}),
+        json!({"mode": "auto"}),
+        json!({"location": "host", "mode": "auto"}),
+        json!({"location": "elsewhere"}),
+    ] {
+        let reply = bench.resume(SID, &body).await;
+
+        assert_eq!(reply.status, StatusCode::BAD_REQUEST, "{body}");
+        bench.assert_nothing_started(&body.to_string());
+    }
+}
+
+#[tokio::test]
+async fn the_launcher_resumes_the_conversation_in_the_directory_on_record() {
+    for (location, body, program_words) in [
+        ("host", json!({}), vec!["--resume", SID]),
+        (
+            "cage",
+            json!({}),
+            vec!["--mode", "auto", "--mount-cwd", "--resume", SID],
+        ),
+        (
+            "cage",
+            json!({"location": "cage", "mode": "plan"}),
+            vec!["--mode", "plan", "--mount-cwd", "--resume", SID],
+        ),
+    ] {
+        let bench = Bench::with_ended(location);
+        let host = bench.serve_identified_host();
+        let (name, directory) = (bench.desk.name(), bench.desk.directory());
+
+        let reply = bench.resume(SID, &body).await;
+
+        assert_eq!(reply.status, StatusCode::OK, "{}", reply.text());
+        assert_eq!(reply.json(), json!({"name": name.as_str()}));
+        let location = format!("--{location}");
+        let mut expected = vec![LAUNCHER, "launch", &location, "--name", name.as_str()];
+        expected.extend(["--cwd", directory.to_str().expect("a UTF-8 path"), "--"]);
+        expected.extend(program_words);
+        let quoted: Vec<String> = expected.into_iter().map(shell_quote).collect();
+        let quoted = quoted.join(" ");
+        let starts = bench.starts();
+        assert_eq!(starts.len(), 1, "{starts:?}");
+        assert!(starts[0].ends_with(&quoted), "{starts:?} without {quoted}");
+        host.serving.abort();
+    }
+}
+
+#[tokio::test]
+async fn a_resumed_start_is_one_event_and_no_recent_directory() {
+    let bench = Bench::with_ended("cage");
+    let host = bench.serve_identified_host();
+
+    let reply = bench.resume(SID, &json!({"mode": "plan"})).await;
+    host.serving.abort();
+
+    assert_eq!(reply.status, StatusCode::OK, "{}", reply.text());
+    let events: Vec<Value> = bench
+        .desk
+        .board
+        .events()
+        .into_iter()
+        .map(without_time)
+        .collect();
+    assert_eq!(
+        events,
+        [json!({
+            "event": "session_resumed",
+            "session": SID,
+            "name": bench.desk.name().as_str(),
+            "location": "cage",
+            "mode": "plan",
+            "from": "a page",
+        })]
+    );
+    let signal = bench.desk.board.get("/api/start").await.json();
+    assert_eq!(signal["recentDirectories"], json!([]));
+}
+
+#[tokio::test]
+async fn a_paired_device_may_start_a_session_again_and_a_sessions_key_may_not() {
+    let bench = Bench::with_ended("host");
+    bench.desk.sockets().ensure().expect("a socket directory");
+    let own = Host::serve(&bench.desk.sockets(), EARLIER_NAME);
+    let token = pair(&bench.desk.board).await;
+    let events_before = bench.desk.board.events().len();
+
+    let refused = bench.resume_with(own.key.expose()).await;
+
+    assert_eq!(refused.status, StatusCode::FORBIDDEN, "{}", refused.text());
+    assert_eq!(refused.error(), "this is not for a session");
+    assert_eq!(bench.starts().len(), 0);
+    assert_eq!(bench.desk.board.events().len(), events_before);
+
+    let host = bench.serve_identified_host();
+    let allowed = bench.resume_with(&token).await;
+    host.serving.abort();
+
+    assert_eq!(allowed.status, StatusCode::OK, "{}", allowed.text());
+    assert_eq!(bench.starts().len(), 1);
+    let last = bench.desk.board.events().pop().expect("an event");
+    assert_eq!(last["event"], "session_resumed");
+    assert_eq!(last["remote"], "127.0.0.1");
+}
+
+#[tokio::test]
+async fn a_conversation_or_directory_that_went_away_is_noticed_by_the_start() {
+    let bench = Bench::with_ended("host")
+        .read_titles_until_resumable(SID)
+        .await;
+    fs::remove_file(bench.conversation(SID)).expect("the transcript goes away");
+
+    let reply = bench.resume(SID, &json!({})).await;
+
+    assert_refused(
+        &reply,
+        "no_conversation",
+        "its conversation is no longer on this PC",
+    );
+
+    bench.write_conversation(SID);
+    fs::remove_dir(bench.desk.work.path()).expect("the directory goes away");
+
+    let reply = bench.resume(SID, &json!({})).await;
+
+    assert_refused(&reply, "directory_gone", "its directory is no longer there");
+    bench.assert_nothing_started("files that went away");
+}
+
+#[tokio::test]
+async fn two_requests_at_once_make_one_start() {
+    let bench = Bench::with_ended("host");
+    let host = bench.serve_identified_host();
+    let body = json!({});
+
+    let (one, other) = tokio::join!(bench.resume(SID, &body), bench.resume(SID, &body));
+
+    let (started, refused) = if one.status == StatusCode::OK {
+        (one, other)
+    } else {
+        (other, one)
+    };
+    assert_eq!(started.status, StatusCode::OK, "{}", started.text());
+    assert_refused(
+        &refused,
+        "resuming",
+        "this session is being resumed already",
+    );
+    assert_eq!(bench.starts().len(), 1);
+    host.serving.abort();
+}
+
+#[tokio::test]
+async fn a_start_that_fails_at_once_fails_the_session_until_it_is_ended_or_tried_again() {
+    let bench = Bench::with_ended("host");
+    let before = bench.desk.board.read_board(SID);
+    let reason = "the terminal could not be started: no such unit";
+    bench.starts_fail();
+
+    let reply = bench.resume(SID, &json!({})).await;
+
+    assert_eq!(reply.status, StatusCode::SERVICE_UNAVAILABLE);
+    assert_eq!(reply.json(), json!({"error": reason}));
+    assert_eq!(bench.failure().await, failed(reason));
+    assert_eq!(bench.desk.board.read_board(SID), before);
+
+    let ended = bench.end().await;
+
+    assert_eq!(ended.status, StatusCode::OK, "{}", ended.text());
+    assert_eq!(ended.json(), json!({"pauseEnded": true}));
+    assert_eq!(bench.session().await.get("resumeFailed"), None);
+
+    bench.resume(SID, &json!({})).await;
+    assert_eq!(bench.failure().await, failed(reason));
+    bench.starts_work();
+    let host = bench.serve_identified_host();
+
+    let again = bench.resume(SID, &json!({})).await;
+
+    assert_eq!(again.status, StatusCode::OK, "{}", again.text());
+    let session = bench.session().await;
+    assert_eq!(session.get("resumeFailed"), None);
+    assert_eq!(
+        session["resuming"],
+        json!({"name": bench.desk.name().as_str(), "words": "Resuming…"})
+    );
+    host.serving.abort();
+}
+
+#[tokio::test]
+async fn a_session_host_that_goes_before_the_session_registered_fails_it() {
+    let bench = Bench::with_ended("host");
+    let host = bench.serve_identified_host();
+    let started = bench.resume(SID, &json!({})).await;
+    assert_eq!(started.status, StatusCode::OK, "{}", started.text());
+
+    bench.end_host(host).await;
+
+    assert_eq!(
+        bench.failure().await,
+        failed("it ended before it registered")
+    );
+}
+
+#[tokio::test]
+async fn the_report_of_a_session_host_is_why_the_session_failed() {
+    let bench = Bench::with_ended("host");
+    let host = bench.serve_identified_host();
+    let started = bench.resume(SID, &json!({})).await;
+    assert_eq!(started.status, StatusCode::OK, "{}", started.text());
+    let report = ErrorReport::ended(&bench.desk.name(), 3, b"No conversation found\n");
+    error_file::write(&bench.desk.sockets(), &report).expect("a report");
+
+    bench.end_host(host).await;
+
+    assert_eq!(
+        bench.failure().await,
+        failed("the session ended at once with exit status 3")
+    );
+}
+
+#[tokio::test]
+async fn a_session_host_that_cannot_be_asked_for_has_a_limited_time_to_register() {
+    let bench = Bench::with_ended("host");
+    let host = bench.serve_host(Vec::new());
+
+    let started = bench.resume(SID, &json!({})).await;
+
+    assert_eq!(started.status, StatusCode::OK, "{}", started.text());
+    assert_eq!(bench.failure().await, failed("it did not register"));
+    host.serving.abort();
+}
+
+#[tokio::test]
+async fn a_session_is_resuming_until_it_registers() {
+    let bench = Bench::with_ended("host");
+    let host = bench.serve_identified_host();
+    let started = bench.resume(SID, &json!({})).await;
+    assert_eq!(started.status, StatusCode::OK, "{}", started.text());
+
+    let asked = host.answered.load(Ordering::SeqCst);
+    let session = bench
+        .session_once("asked for several times", |_| {
+            host.answered.load(Ordering::SeqCst) > asked + 5
+        })
+        .await;
+    assert_eq!(session["resuming"]["name"], bench.desk.name().as_str());
+
+    let link = bench.link(bench.desk.name().as_str(), "host");
+    bench.write_linked(SID, &link);
+    let lifeline = bench.live(SID);
+    assert_eq!(bench.session().await.get("resuming"), None);
+    drop(lifeline);
+
+    let session = bench
+        .session_once("over its start", |session| {
+            session.get("resuming").is_none()
+        })
+        .await;
+    assert_eq!(session.get("resumeFailed"), None);
+    host.serving.abort();
+}
+
+#[tokio::test]
+async fn the_session_controls_say_which_sessions_can_be_started_again() {
+    let bench = Bench::with_ended("host");
+    let directory = bench.desk.directory();
+    let mut link_to_gone = bench.link(EARLIER_NAME, "cage");
+    link_to_gone["cwd"] = json!("/nowhere/app");
+    bench.write_linked("elsewhere", &link_to_gone);
+    bench.write_linked("unlinked", &Value::Null);
+    bench.write_ended("silent", "cage");
+    for sid in ["-hyphen", "live", "resumed"] {
+        bench.write_ended(sid, "host");
+        bench.write_conversation(sid);
+    }
+    let _lifeline = bench.live("live");
+    let host = bench.serve_identified_host();
+    let bench = bench.read_titles_until_resumable(SID).await;
+    let started = bench.resume("resumed", &json!({})).await;
+    assert_eq!(started.status, StatusCode::OK, "{}", started.text());
+
+    let controls = bench.controls().await;
+    host.serving.abort();
+
+    let cannot = |why: &str, location: &str, directory: &Value| {
+        json!({
+            "pausable": false,
+            "why": "not_live",
+            "resumable": false,
+            "whyNotResumable": why,
+            "locations": [location],
+            "location": location,
+            "directory": directory,
+        })
+    };
+    assert_eq!(
+        controls,
+        json!({
+            SID: {
+                "pausable": false,
+                "why": "not_live",
+                "resumable": true,
+                "locations": ["host"],
+                "location": "host",
+                "directory": directory,
+            },
+            "resumed": cannot("resuming", "host", &json!(directory)),
+            "unlinked": {
+                "pausable": false,
+                "why": "not_live",
+                "resumable": false,
+                "whyNotResumable": "no_record",
+                "locations": [],
+            },
+            "elsewhere": cannot("directory_gone", "cage", &json!("/nowhere/app")),
+            "silent": cannot("no_conversation", "cage", &json!(directory)),
+            "-hyphen": cannot("no_conversation", "host", &json!(directory)),
+            "live": {"pausable": false, "why": "takes_no_messages"},
+        })
+    );
+}
