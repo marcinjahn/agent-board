@@ -269,7 +269,7 @@ there is one; a session without them is answered as before. The rules are in
 - A pause ends with the confirmed resume message, a prompt of the user's own, "End session", or
   Resume when no pause message was ever typed and no resume message is on its way. The end of the
   program, a restart of the server, a board answer and `/clear` leave it. When a session's id
-  changes, both records move to the new board.
+  changes, both records move to the new board, and so does the [session tag](#session-tag).
 - A pause message is held while a question is shown as open: text typed there would become its
   answer. A resume message is held while any dialog the board knows of is not proven over, a
   question, a plan or a permission, also when the board no longer shows it. Either is dropped when
@@ -279,6 +279,42 @@ there is one; a session without them is answered as before. The rules are in
   Its cases are `web/tests/fixtures/paused-and-silenced.json`, the table this rule is held to; the
   page's rule is to be held to the same one.
 - The server sends no notice for a silenced session, and cleanup keeps a session with a pause.
+
+## Session tag
+
+A session's `tag` is a member of the session in its board file, one of the words of
+`board-core/src/session_tag.rs` with the 256-colour entry a terminal shows it in, and absent for
+none. The words are also in `web/tests/fixtures/session-tags.json`. A stored word the code does not
+know counts as none and is left where it is: it does not move to a new id, and a new board that holds
+one takes the old board's tag in its place. `POST /api/sessions/<sid>/tag` is the only way a user
+changes it.
+
+Cleanup needs no decision of its own: the tag goes with the board. A tag keeps no board, and a board
+with one is not bare.
+
+**The message.** The server tells a session host the tag with `SessionTag` (type 24), `{"tag": word}`
+or `{}` for none, where an unknown word is none. The host accepts it only on a server's connection
+that has not joined, sends no reply and keeps the tag in memory only. A host that does not know the
+message never draws a line.
+
+**The sender** (`board-server/src/tag_edge.rs`) tells a host the tag the board holds at the time of
+sending, when the route changed it, when a registration linked the session, and at the server's start
+for the live, linked sessions that have a tag. It runs once per session at a time (`session_runs.rs`,
+shared with typed delivery) and waits for the host to close one connection before it opens the next,
+as two that are open at once have no certain order. A host that cannot be told is no failure and is
+not logged. With `AGENT_BOARD_TAG_EDGE` off the sender says none. An untagged session is not told at
+the server's start, so if its tag was removed and that send failed, the old line stays until the next
+change of the tag or the next registration.
+
+**The step** (`board-session-host/src/tag_edge.rs`) stands between the session's output and one
+desktop viewer, the launching terminal or an attached one, never a browser viewer. `TagEdge` holds
+the terminal's last row, the held row: the session counts that viewer as one row smaller, the scroll
+region ends above the row, moves, line feeds and wraps stay above it, the line is erased before an
+erase of the whole screen, and it is drawn again after whatever can wipe it. It keeps its own account
+of the program's cursor, modes and attributes rather than use the terminal's saved cursor. A terminal
+of fewer than four rows gets the output as it is. The line waits while the program's cursor waits to
+wrap at the last column. A query for the terminal's size is not rewritten. The host gives the row
+back when the tag goes, at a detach and at the session's end (`host/viewers.rs`).
 
 ## Resumed start
 
@@ -458,8 +494,8 @@ gets a decision there: a new directory has its constant in `board_core::state_di
 
 A new route needs its row in the table of kinds of caller (`Route::row` in
 `crates/board-server/src/caller_kinds.rs`), which says whom it is for and whether that is enforced.
-`Enforcement::RefusesSessions` is for a route that starts, resumes, pauses or silences sessions: a
-caller that shows a session key is refused, whatever its channel, and one that shows no credential
+`Enforcement::RefusesSessions` is for a route that starts, resumes, pauses, silences or tags
+sessions: a caller that shows a session key is refused, whatever its channel, and one that shows no credential
 is served.
 The CLI reaches the owner's channel through `ureq`'s `unversioned` interface
 (`crates/board-cli/src/client/owners_channel.rs`), so look at that file when you upgrade `ureq`.

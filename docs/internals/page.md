@@ -205,6 +205,12 @@
   a state and the edges of controls at 3:1. The lowest text pair has 4.94:1 in light and 4.62:1 in
   dark. The amber is too pale for 3:1 in light, so the square of a session that waits has an edge in
   `--needs-edge`, which holds it.
+- `--tag-sky` to `--tag-purple` are the colours of the session tags. They stand for no state.
+  `web/tests/unit/tag-colours.test.js` holds each at a contrast of at least 3:1 to every ground it
+  stands on, and apart from the other tags and from the colours of the states, the tags from each
+  other also as an eye without one kind of cone sees them. It does not try weaker forms of those,
+  screens or daylight, and a state's colour is compared in normal vision only. A tag's name is
+  written beside its square where there is room, but a row shows the colour alone.
 - `npm run build` in `web/` makes `web/dist`: `index.html`, the files of `web/public/` at its root,
   and one script and one stylesheet with a content hash in their names under `assets/`. The server
   serves every file of it under its name, `/` being `index.html`, so a new file needs no line there.
@@ -419,6 +425,16 @@
   No field is taken to be well formed, and every text is inserted as text. No other code reads
   `session.mirroredItems`. Open ones count with what waits for the user in what the page shows
   (`waitingCount()`), never in what is handed back or delivered (`needsYou()`).
+- `rules/session-tag.ts` holds the tag's words and names. A tag is drawn in two forms: the tag edge,
+  a bar along the left edge of a session's row in the sessions list and of its button in the rail
+  (`.tag-edge`), and a small square (`.tag-square`) in the menu's choices, in the header beside the
+  tag's name and in the phone's bar. `tag-control.tsx` is the choice in the session's menu, none for
+  a starting session or a board that cannot be read.
+- A pending tag (`pendingTags` of `stores/rows.ts`) is what the page shows before the board it reads
+  has it: `setTag()` of `board-changes.ts` shows the choice at once and writes one at a time, so that
+  the last one chosen is the last one written. It is dropped once a board read after the answer is
+  shown, and at a failure, which the menu says. Every reader takes the tag from `tagShown()` of
+  `sessions.ts`.
 
 ## Notifications on the page
 

@@ -173,6 +173,17 @@ else.
   `npm run check` then tells which type has to follow. CI never sets the variable. The samples hold
   made-up data only.
 
+- `web/tests/fixtures/tag-edge.json` holds what a session host sends a desktop viewer that shows a
+  made-up screen with the [tag edge](../internals.md#session-tag), once per tag and once with the
+  screen full. `scripts/page-pictures.mjs` plays it to the page's terminal, at the fixed size the
+  file names, to picture the line. A test of `board-session-host`
+  (`host/session/tests/tag_edge/fixture.rs`) fails when what is sent differs from the file. To write
+  it again, after a change that is meant:
+
+  ```sh
+  WRITE_PAYLOAD_SAMPLES=1 cargo nextest run --locked --workspace -E 'package(board-session-host) and test(tag_edge::fixture)'
+  ```
+
 - `web/tests/unit/terminal-size-session.ts` and `terminal-size-model.ts` are a model of a session with
   several pages, desktop terminals, relays and a session host, in which every message waits at every
   hop. `terminal-size-arbiter.ts` is the rule of `size_arbiter.rs` in TypeScript: change both

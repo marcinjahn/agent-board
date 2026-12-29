@@ -63,18 +63,22 @@ export async function openBrowser(run, { args = [] } = {}) {
   return browser;
 }
 
-/** Answers every terminal the page of `tab` opens with a session that has written `output`. */
-export async function routeTerminals(tab, output) {
+/**
+ * Answers every terminal the page of `tab` opens with a session that has written `output`. A session
+ * of a `fixedSize` keeps that size; any other follows the size the page has room for.
+ */
+export async function routeTerminals(tab, output, fixedSize) {
   await tab.routeWebSocket(
     /\/api\/(sessions|start)\/[^/]+\/terminal$/,
     (socket) => {
       const size = (cols, rows) =>
         socket.send(JSON.stringify({ type: "size", cols, rows }));
       socket.send(JSON.stringify({ type: "reset" }));
-      size(80, 24);
+      size(fixedSize?.cols ?? 80, fixedSize?.rows ?? 24);
       socket.send(JSON.stringify({ type: "responder", responder: true }));
       // Terminal output goes in binary frames.
       socket.send(Buffer.from(output, "utf8"));
+      if (fixedSize) return;
       // The session takes the size the page has room for.
       socket.onMessage((message) => {
         if (typeof message !== "string") return;

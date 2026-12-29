@@ -985,6 +985,53 @@ const LONG_SESSION_TITLE =
   "Let members renew a loan online: the form, the reminder two days before the due date, the limit " +
   "of two renewals and the books that are reserved";
 
+/* Rows with and without a session tag, in the order of the list: waiting, working, ended. The first
+   and the last row are tagged. */
+const TAGS_BOARD = {
+  holds: {
+    title: "Holds queue",
+    turn: stopped(3),
+    items: { "loan-period": decision, "shelf-codes": action },
+  },
+  desk: {
+    title: "Lending desk",
+    turn: stopped(5),
+    items: { "loan-period": decision },
+  },
+  renewals: {
+    title: LONG_SESSION_TITLE,
+    turn: stopped(6),
+    items: { "shelf-codes": action },
+  },
+  newsletter: {
+    title: "Newsletter draft",
+    turn: working(2, "Writing the opening"),
+  },
+  loans: {
+    title: "Online renewals",
+    turn: working(2, "Writing the renewal form"),
+  },
+  catalogue: {
+    title: "Catalogue migration",
+    turn: working(4, "Reading the card index scans"),
+  },
+  shelves: {
+    title: "Shelf count",
+    turn: working(8, "Counting the shelves"),
+  },
+  inventory: { title: "Yearly inventory", ended: true },
+  rota: { title: "Volunteer rota", ended: true },
+};
+
+/* The session tag of each tagged session of TAGS_BOARD. */
+const BOARD_TAGS = {
+  holds: "sky",
+  renewals: "teal",
+  loans: "lime",
+  shelves: "pink",
+  rota: "purple",
+};
+
 /* A board defined as a function is started anew for each picture: its times and the page's fixed
    clock are then both the moment of that start. */
 const BOARDS = {
@@ -1229,6 +1276,7 @@ const BOARDS = {
   },
   many: MANY_BOARD,
   kinds: KINDS_BOARD,
+  tags: TAGS_BOARD,
   figures: {
     survey: {
       title: "Reading room",
@@ -1817,6 +1865,98 @@ function kindsScene(name, { steps = [], ...more } = {}) {
   };
 }
 
+/* A scene of TAGS_BOARD, whose sessions have the session tags `tags`. */
+function tagScene(name, { hash = "loans", tags = BOARD_TAGS, ...more } = {}) {
+  const sessions = Object.fromEntries(
+    Object.entries(tags).map(([sid, tag]) => [sid, { tag }]),
+  );
+  return {
+    name,
+    board: "tags",
+    hash,
+    ready: SESSION_SHOWN,
+    added: { sessions },
+    window: true,
+    ...more,
+  };
+}
+
+/* The sessions list of TAGS_BOARD, the ended sessions unfolded. */
+function tagListScene(name, more) {
+  return tagScene(name, {
+    steps: [
+      TO_THE_LIST,
+      OPEN_THE_SESSIONS,
+      { click: "#ended-toggle" },
+      { show: "#tabs" },
+    ],
+    ...more,
+  });
+}
+
+const OPEN_THE_MENU = { click: "#control-menu" };
+const TAG_CHOICES = '#tag-actions [role="radiogroup"]';
+
+/* What a desktop viewer of a tagged session is sent, as a test of the session host writes it. */
+const TAG_EDGE = JSON.parse(
+  fs.readFileSync(
+    path.join(REPOSITORY, "web/tests/fixtures/tag-edge.json"),
+    "utf8",
+  ),
+);
+
+/* The page's own terminal standing in for a desktop terminal: it shows the bytes of TAG_EDGE at the
+   size they were drawn for, so that the line is on its last row. It is no picture of the user's
+   terminal. */
+function standInScene(sent, tag) {
+  return tagScene(`stand-in-tag-${sent}`, {
+    hash: "loans/control",
+    ready: "#terminal-frame .xterm-rows",
+    tags: { ...BOARD_TAGS, loans: tag },
+    terminal: {
+      output: TAG_EDGE.sent[sent],
+      size: { cols: TAG_EDGE.cols, rows: TAG_EDGE.rows },
+    },
+  });
+}
+
+const TAG_SCENES = [
+  tagListScene("session-tags"),
+  tagListScene("session-tags-narrow", {
+    stored: { "agent-board.sessions": "184" },
+    arrangements: ["desk"],
+  }),
+  tagScene("session-tags-rail", {
+    stored: { "agent-board.sessions-pane": "closed" },
+    arrangements: ["desk"],
+  }),
+  tagScene("tag-header"),
+  tagScene("tag-header-none", { hash: "catalogue" }),
+  ...[
+    ["tag-menu", "loans"],
+    ["tag-menu-none", "catalogue"],
+    ["tag-menu-ended", "rota"],
+  ].map(([name, hash]) =>
+    tagScene(name, { hash, steps: [OPEN_THE_MENU, { show: TAG_CHOICES }] }),
+  ),
+  tagScene("tag-menu-failed", {
+    answers: {
+      "api/sessions/loans/tag": {
+        POST: { status: 500, body: { error: "the board cannot be written" } },
+      },
+    },
+    steps: [
+      OPEN_THE_MENU,
+      { click: `${TAG_CHOICES} [role="radio"]:has-text("Pink")` },
+      { show: ".tag-reason" },
+    ],
+  }),
+  ...["sky", "teal", "lime", "pink", "purple"].map((tag) =>
+    standInScene(tag, tag),
+  ),
+  standInScene("full-screen", "teal"),
+];
+
 const SCENES = [
   { name: "waiting", board: "main", hash: "loans", ready: SESSION_SHOWN },
   {
@@ -2347,6 +2487,7 @@ const SCENES = [
   },
   ...SHEET_SCENES,
   ROW_SENTENCES,
+  ...TAG_SCENES,
 ];
 
 const isStartedAnew = (name) => typeof BOARDS[name] === "function";
@@ -2412,7 +2553,8 @@ async function takePicture(browser, job) {
             body: job.page,
           }),
       );
-    await routeTerminals(tab, TERMINAL.output);
+    const terminal = job.scene.terminal ?? TERMINAL;
+    await routeTerminals(tab, terminal.output, terminal.size);
     const { added, answers = {}, silent = [] } = job.scene;
     if (added)
       await tab.route(isAt("api/board"), async (route) => {

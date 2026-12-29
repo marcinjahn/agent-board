@@ -308,6 +308,11 @@ and shells first.
   with `*`, separated by commas, such as `*.vault,private/`. It only adds to [the deny
   list](#the-changes-of-tasks-and-phases). A pattern that ends in `/` names a directory; a `/`
   anywhere else stops the server with a configuration error.
+- `AGENT_BOARD_TAG_EDGE`: the [tag edge in a terminal](#the-tag-edge-in-a-terminal), on when unset.
+  `0`, `false` or `no` switches it off: after a restart of the server no session is given its tag to
+  draw, so the line leaves every terminal of a tagged session that the server reaches. The page keeps
+  showing the tags. `1`, `true` and `yes` leave it on, and any other value stops the server with a
+  configuration error.
 
 The server reads its settings when it starts. A new environment file from `install` lists, commented
 out, the three settings of usage, the first two of the three of push notifications,
@@ -1355,8 +1360,9 @@ key, so `find` is refused for it; `deploy-watch`, with its updated lines, then r
 
 `agent-board launch` starts Claude Code in the terminal you are in, as a session you can leave and
 rejoin. The program is `claude-cage` by default, or `claude` with `--host`. It runs as without the
-launcher: nothing is reserved or drawn around it. The environment is the same but for
-`CLAUDE_AGENT_BOARD_PROGRAM_PID`, the program's process id, which tells the session it was
+launcher: nothing is reserved or drawn around it, with one exception, the [tag edge in a
+terminal](#the-tag-edge-in-a-terminal) of a session that has a tag. The environment is the same but
+for `CLAUDE_AGENT_BOARD_PROGRAM_PID`, the program's process id, which tells the session it was
 launched (see "The board in every launched session"). The session is also given the hook set, which
 makes it report its state to the board (see [What a launched session
 reports](#what-a-launched-session-reports)), in one `--settings` argument, and its Bash commands
@@ -1396,8 +1402,9 @@ agent-board launch --name api --cwd ~/code/api
   `--help`): `launch --name api -- --name x` names the session `api` and gives the program `--name x`.
   A first word `host` or `cage` is simply the program's first argument.
 - `agent-board launch -- --resume <id>` in the session's directory puts an ended session back on its
-  old row. A [pause and a silence](#pausing-and-silencing-a-session) stay, and nothing is typed. The
-  board can also [start the session itself](#starting-an-ended-session-again).
+  old row. A [pause and a silence](#pausing-and-silencing-a-session) stay, as does the [session
+  tag](#the-session-tag), and nothing is typed. The board can also [start the session
+  itself](#starting-an-ended-session-again).
 
 ### Linking to the board
 
@@ -1845,6 +1852,30 @@ until you type or enlarge the window; a larger one shows the session in part of 
 `launch --record` writes down who owned the size and why (see [Recording a
 session](#recording-a-session)).
 
+### The tag edge in a terminal
+
+Every desktop terminal that shows a session with a [session tag](#the-session-tag), the one you
+launched it in and each one you attach, draws a thin line in the tag's colour along its last row. The
+session host draws it. That row is held: the program's output never reaches it, so the line covers
+nothing. The session is told one row fewer than the terminal has while that terminal owns its size. A
+terminal of fewer than four rows gets no line and holds no row. The browser's Control view never gets
+the line.
+
+The line follows the tag as you change it, and goes when you take the tag away, when you detach and
+when the session ends. A change made while the program's cursor waits to wrap at the last column, or
+a terminal that joins then, shows no line or the old one until the next output.
+`AGENT_BOARD_TAG_EDGE`, among the [settings of the board service](#the-board-service), switches the
+line off.
+
+The limits:
+
+- A session that runs across an update of `agent-board` gets the line only when it is started again.
+- An attached terminal ended by a signal may keep the line on its last row until the shell writes.
+- A program that asks the terminal for its size is told one row more than it has.
+- Six terminal emulators keep their scrollback above a held row, by their sources and not by a trial.
+- **Not tried in a real window:** how an emulator draws the line in your font, what a resize does to
+  it before it is drawn again, and whether it flickers.
+
 ### Where it runs
 
 The commands run on the host only; inside a cage they refuse. The control sockets are in
@@ -2072,7 +2103,8 @@ below it scrolls; the page as a whole does not move.
   ending in a chevron. The warnings are here, at the end of the page.
 - **A session's bar** has a back arrow with the number of other sessions that wait for you, the
   session's displayed title in at most two lines, one in Control, with its state under it, and a menu
-  button `⋯`. While the terminal of the open Control view is not connected, the state of the
+  button `⋯`. Beside the title stands the square of the [session tag](#the-session-tag), if the
+  session has one. While the terminal of the open Control view is not connected, the state of the
   connection stands in place of the state. A press on the title scrolls to the top.
 - **A bar at the bottom** switches between the session's [places](#the-control-view): Items, with
   the number of what waits for you, Initiative and Control. It floats in the middle, clear of the
@@ -2085,9 +2117,11 @@ below it scrolls; the page as a whole does not move.
   with one of them open, the first press of back changes nothing you see, and going forward or
   reloading opens none of them again. If you tap a notification while the open page shows the list,
   the system's back from the session it opens leaves the page instead. The arrow goes to the list.
-- **The menu** begins with the session's whole title, which the bar may cut. It holds "Archive
-  session" and, while the session is live, the state of the connection and "End session" (see [Ending a session from the page](#ending-a-session-from-the-page)). It is
-  off for a session whose board cannot be read. A starting session has no "Archive session".
+- **The menu** begins with the session's whole title, which the bar may cut. It holds the [session
+  tag](#the-session-tag), "Archive session" and, while the session is live, the state of the
+  connection and "End session" (see [Ending a session from the page](#ending-a-session-from-the-page)). It is
+  off for a session whose board cannot be read. A starting session has no tag and no "Archive
+  session".
 - **The settings** open from the Settings button. In a window of 700 px or less they fill the screen
   and have a "Sessions" back button; in a wider one "Close" closes them. Escape closes them too.
 
@@ -2148,6 +2182,25 @@ tooltip has the title and the second line whole.
 the previous and the next session follow the order of the list.
 
 The back arrow of a phone's session bar counts the other sessions of the group "Waiting for you".
+
+#### The session tag
+
+You can give a session one of five tags, Sky, Teal, Lime, Pink or Purple, to tell it from the others
+by its colour. A tag says nothing about the state of the session. Only you set it, in the session's
+menu under "Tag", where "None" takes it away. A live and an ended session can be tagged; a starting
+session and a session whose board cannot be read cannot. A session keeps its tag when it goes on
+under a new id, unless the new one already has a tag of its own.
+
+A tagged session shows:
+
+- a bar in the tag's colour along the left edge of its row in the sessions list, and of its button in
+  the rail of the closed list;
+- in its header, a square in the colour and the tag's name after the title and labels, and in a
+  phone's session bar the square alone beside the title;
+- in the desktop terminals that show it, the [tag edge](#the-tag-edge-in-a-terminal).
+
+The page shows a choice at once. When it cannot be saved, the menu says "Could not set the tag. Try
+again."
 
 #### The settings
 
@@ -2638,7 +2691,13 @@ count), and `words` stays `Paused`; the reader adds the number.
 | `POST /api/sessions/<sid>/resume` with no body                       | `{"pause": {"state": "resuming", …}}`, or `{"pause": null}` where no pause message was ever typed.  |
 | `POST /api/pauses` with `{"force": true\|false}`                     | Pause all, as below.                                                                                |
 | `POST /api/sessions/<sid>/silenced` with `{"silenced": true\|false}` | The session, as the request that archives it answers it.                                            |
+| `POST /api/sessions/<sid>/tag` with `{"tag": "<word>"\|null}`        | The session, as the request that archives it answers it.                                            |
 | `GET /api/session-controls`                                          | `{"sessions": {"<sid>": {"pausable": true}, "<sid2>": {"pausable": false, "why": "not_launched"}}}` |
+
+A session with a [session tag](#the-session-tag) also has the member `tag`: `sky`, `teal`, `lime`,
+`pink` or `purple`. The request that sets it takes one of these words, or `null` to take the tag
+away, and nothing else in the body; anything else is refused with 400, and a session that is not
+known with 404. A session key is refused (see [Security](#security)).
 
 `why` is `not_live`, `not_launched` or `takes_no_messages`. A session that is being ended still says
 `"pausable": true`, though a press on it is refused.
@@ -3252,7 +3311,11 @@ to go, and names the boards that cause it.
 from the last change of its board file, not from the moment the session ended:
 
 - a session that was not touched for ten days and ended yesterday goes at once;
-- archiving a session or ticking one of its items changes the board, so its age starts again.
+- archiving a session, ticking one of its items or setting its [session tag](#the-session-tag)
+  changes the board, so its age starts again.
+
+A tag keeps no board: a tagged session goes like any other. A board with a tag holds content, so it
+is removed by age only.
 
 Whatever the age asked for, nothing changed within the last 60 seconds goes, as it may be being
 written.
@@ -3505,8 +3568,8 @@ terminate and then killed, and for a cage session the container is removed, with
 asked anything and without any unsaved work being saved. Like every endpoint that writes, it takes
 only JSON and goes through the `Host` header check, which keep web pages out and nothing else.
 
-The routes that start, resume, pause and silence sessions refuse a caller that shows a session key,
-with 403 "this is not for a session". Until every request needs a credential, they serve a caller
+The routes that start, resume, pause, silence and tag sessions refuse a caller that shows a session
+key, with 403 "this is not for a session". Until every request needs a credential, they serve a caller
 that shows none, like everywhere on the port: any program on the PC, a session in a cage, a device
 on a network the board listens on. So a program in a session that leaves its key out is served too.
 What the routes that [pause and silence sessions](#pausing-and-silencing-a-session) add: a fixed
@@ -3666,7 +3729,7 @@ The limits of the kinds of caller, as they are now:
   above it, gets the list of paired devices. That is your choice to make.
 - The owner's `push` commands and `POST /api/shutdown` still answer on the port.
 - A registration without a session key is not checked.
-- The routes that start, resume, pause and silence sessions refuse a session key, but serve a caller
+- The routes that start, resume, pause, silence and tag sessions refuse a session key, but serve a caller
   that shows no credential, so a program in a session that leaves its key out is served.
 
 By default the board listens on `127.0.0.1` only; listening on a LAN is off until you configure it.
@@ -3724,6 +3787,9 @@ requests, each with `from` (`a page`) and `outcome`:
   pause could not be saved;
 - `silence_changed` (with `session`): the `outcome` is `silenced` or `ended`. A request that changes
   nothing is not recorded.
+
+A change of a [session tag](#the-session-tag) is recorded as `tag_changed`, with `session`, `from`
+(`a page`) and `tag`, the word or `null`. A request that changes nothing is not recorded.
 
 What happens to a pause afterwards is recorded as `pause_confirmed` (the session has the message),
 `paused` and `pause_ended`, each with the `session`.

@@ -6,6 +6,8 @@ use std::num::NonZeroU16;
 
 use super::*;
 
+mod fixture;
+
 const LARGER: Size = Size {
     cols: 100,
     rows: 30,
