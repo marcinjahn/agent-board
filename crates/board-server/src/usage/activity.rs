@@ -183,6 +183,10 @@ mod tests {
         Timestamp::from_second(1_893_470_400 + second).unwrap()
     }
 
+    #[expect(
+        clippy::unnecessary_wraps,
+        reason = "a window of an observation is optional"
+    )]
     fn window(percent: f64, resets_at: i64) -> Option<Window> {
         Some(Window {
             percent: Some(percent),
@@ -190,6 +194,10 @@ mod tests {
         })
     }
 
+    #[expect(
+        clippy::unnecessary_wraps,
+        reason = "a window of an observation is optional"
+    )]
     fn without_figure() -> Option<Window> {
         Some(Window {
             percent: None,

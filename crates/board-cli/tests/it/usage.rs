@@ -182,7 +182,11 @@ fn a_stale_answer_says_that_the_use_is_not_known() {
 
 #[test]
 fn an_answer_without_a_span_of_activity_says_nothing_of_use() {
-    let answer = kept("ok", None, &json!([{"label": "example-one", "status": "ok"}]));
+    let answer = kept(
+        "ok",
+        None,
+        &json!([{"label": "example-one", "status": "ok"}]),
+    );
 
     assert_eq!(
         outputs_for(&[answer]),

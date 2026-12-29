@@ -115,9 +115,11 @@ fn report(answer: &Answer, zone: &TimeZone) -> Option<Vec<String>> {
             Some(
                 [first]
                     .into_iter()
-                    .chain(accounts.iter().map(|account| {
-                        account_line(account, answer.active_within_minutes, zone)
-                    }))
+                    .chain(
+                        accounts.iter().map(|account| {
+                            account_line(account, answer.active_within_minutes, zone)
+                        }),
+                    )
                     .chain(left_out)
                     .collect(),
             )
@@ -125,11 +127,7 @@ fn report(answer: &Answer, zone: &TimeZone) -> Option<Vec<String>> {
     }
 }
 
-fn account_line(
-    account: &Account,
-    active_within_minutes: Option<u64>,
-    zone: &TimeZone,
-) -> String {
+fn account_line(account: &Account, active_within_minutes: Option<u64>, zone: &TimeZone) -> String {
     let label = printable(&account.label);
     if let Some(reason) = &account.reason {
         return format!("{label}  {}", printable(reason));

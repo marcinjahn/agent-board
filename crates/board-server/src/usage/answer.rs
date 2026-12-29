@@ -549,10 +549,7 @@ mod tests {
                 activity_at(&snapshot, 1199, 0),
                 (Some(json!(true)), Some(json!(1200)))
             );
-            assert_eq!(
-                activity_at(&snapshot, 1200, 0),
-                (lapsed, Some(json!(1201)))
-            );
+            assert_eq!(activity_at(&snapshot, 1200, 0), (lapsed, Some(json!(1201))));
         }
     }
 
