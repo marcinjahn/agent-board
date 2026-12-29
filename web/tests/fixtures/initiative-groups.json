@@ -182,6 +182,13 @@
     "group": "work"
   },
   {
+    "name": "in progress, CI failed",
+    "status": "in_progress",
+    "text": "CI failed",
+    "mark": "warn",
+    "group": "work"
+  },
+  {
     "name": "in progress, a step not recorded",
     "status": "in_progress",
     "text": "you did Task 4, but the session has not recorded it",
@@ -200,6 +207,13 @@
     "status": "on_hold",
     "text": "waits for CI",
     "mark": "waiting",
+    "group": "next"
+  },
+  {
+    "name": "CI failed, of a status unknown to the board",
+    "status": "on_hold",
+    "text": "CI failed",
+    "mark": "warn",
     "group": "next"
   },
   {
