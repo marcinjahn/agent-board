@@ -67,7 +67,9 @@ prefix is what lets agent-cage pass it into a cage, so do not rename it to anoth
   session's start and ends the lifeline at its end; the `start-note` entry is described in "The
   start note").
 - `board-session-host`: `ProgramSetup` in `host.rs` carries the arguments to the program, and
-  whether the session takes `Deliver` messages.
+  whether the session takes `Deliver` messages. Of a session started by a
+  [resumed start](#resumed-start), the session host also tells that start's id, in the member
+  `resumed_start` of what it says of itself (`protocol.rs`). It is left out for any other session.
 - `board-session-host`, shells: a session is of the kind `claude` or `shell` (`SessionKind`; a
   session host that says none is a `claude`). Nothing that only a Claude session is takes a shell for
   one: `board-server/src/session_hosts.rs` links no session to the nearest program when that is a
@@ -98,6 +100,20 @@ them. `finished` means that the session's own part is done: items for the user c
 
 The facts of dialogs and ended turns are read in one place on each side: `SessionActivity::shown_at`
 in the server, `MirroredItems` and `SessionState.shown` on the page.
+
+A board file keeps the derived state (`derivedState`) and, in its `openDialogs`, every open dialog,
+so that a restart of the server does not forget one (`derived_state/stored.rs`):
+
+- A dialog seen to open is no longer shown at the first sign of its thread going on. It is also kept
+  until it is proven over, which is a stricter rule (`derived_state/opening.rs`). The list has both,
+  and `only` marks one that is only shown (`shown`) or only not proven over (`standing`).
+- An entry holds the thread, the kind, when it opened and what matches its end: the call of a
+  question or a plan, the tool of a permission. It holds no text of the dialog. The list is left out
+  when the state alone tells all of it, and it is in no answer.
+- A restored dialog stays shown until it is proven over. Two proofs close it that do not close one
+  seen to open: a batch of its thread that names any call, and, for a subagent's dialog, the main
+  thread stopping with nothing running in the background.
+- A board file without the list, of a blocked session, has one dialog of no known thread.
 
 Only reduced events leave the session: the module doc of `hook_event.rs` lists all that is taken of a
 hook's input. Of each tool call that includes the jj workspaces it names, the path of a file it edits
@@ -151,7 +167,8 @@ them apart.
 The rules are in `board-core/src/typed_delivery.rs`. Keep them:
 
 - Typing is the only way an input reaches a session, and only the server does it: at once when a
-  request makes an input due, and in the sweep for what becomes due without one.
+  request makes an input due or a [resumed start](#resumed-start) has its session live, and in the
+  sweep for what becomes due without either.
 - A send is recorded before its first byte is written and is never retried, except when the user
   asks to send again.
 - A write to an item confirms its input only when the item no longer holds that input. While it does,
@@ -161,8 +178,9 @@ The rules are in `board-core/src/typed_delivery.rs`. Keep them:
 - A deploy request is typed as a hand-back is, but its mark leaves the row open: the request is held
   until the row's state moves on. Its message holds only the parsed address of the pull request and
   the row's id, never other text of the row or the request.
-- A dialog or an ended turn neither starts a delivery nor holds one up, except that a pause or resume
-  message waits while a question is open, and a submitted prompt with marks changes the derived state
+- A dialog or an ended turn neither starts a delivery nor holds one up, except that a pause message
+  waits while a question is open and a resume message while any dialog is (see
+  [Pause and silence](#pause-and-silence)). A submitted prompt with marks changes the derived state
   as any other prompt does.
 - Nothing about the session or its terminal is checked before typing, except for that wait of a pause
   or resume message, which also needs a running program that takes messages. Only the board's own
@@ -222,16 +240,73 @@ there is one; a session without them is answered as before. The rules are in
   A forced pause sends another text than a gentle one, and no key. It counts as paused when its turn
   has ended, also while background tasks still run; a gentle one waits for those too.
 - A pause ends with the confirmed resume message, a prompt of the user's own, "End session", or
-  Resume when no pause message was ever typed. The end of the program, a restart of the server, a
-  board answer and `/clear` leave it. When a session's id changes, both records move to the new
-  board.
-- A pause or resume message is held while a question is open in the terminal, and dropped when the
-  pause or the program ends, or at `/clear`.
+  Resume when no pause message was ever typed and no resume message is on its way. The end of the
+  program, a restart of the server, a board answer and `/clear` leave it. When a session's id
+  changes, both records move to the new board.
+- A pause message is held while a question is shown as open: text typed there would become its
+  answer. A resume message is held while any dialog the board knows of is not proven over, a
+  question, a plan or a permission, also when the board no longer shows it. Either is dropped when
+  the pause or the program ends, or at `/clear`.
 - `paused_and_silenced.rs` says what a pause or a silence changes for a reader: the group, the words,
   whether the count is in a total, whether a notice is due. It works out no ordinary group or count.
   Its cases are `web/tests/fixtures/paused-and-silenced.json`, the table this rule is held to; the
   page's rule is to be held to the same one.
 - The server sends no notice for a silenced session, and cleanup keeps a session with a pause.
+
+## Resumed start
+
+`POST /api/sessions/<sid>/resumed-start` starts an ended session again
+(`handlers/resumed_start.rs`, `resumed_starts.rs`). Keep these:
+
+- The directory is the `cwd` of the session's `link`, which also says whether it ran on the host or
+  in a cage. A request takes a session location and a mode, and never a directory, a prompt or
+  arguments.
+- A request is refused for the first of these that holds: `running`, `resuming`, `no_record`, a body
+  that is not valid (400), `other_location`, `directory_gone`, `no_conversation`. The start looks at
+  the disk again, while the session controls (`GET /api/session-controls`) answer from what is kept.
+- `offered_locations` is the one place for the session locations: a session of the host is offered
+  the host and a cage, one of a cage the cage alone. A session of the host that ran in the home
+  itself is offered the host alone, since a cage has a scratch directory in its place and would not
+  find the conversation. The offer depends on nothing else.
+- `open()` in `start.rs` is the one place that decides whether a start gets a window.
+- The unit of a terminal that `systemd-run` starts has a fixed description, and no word of the start
+  is in it: without one the user manager writes the command line into the journal. By the manual
+  pages only, not tried: a line printed by the terminal, its shell or something they start outside
+  the terminal's screen is kept in the journal with the command line of a process of the unit, which
+  can hold the session's name, directory, options, start id and first prompt.
+- What is under way and what failed is kept in memory only. A restart of the server forgets both: a
+  start under way then registers like one started by hand and is typed no resume message, and under
+  another id it gets a board of its own.
+- A registration is tied to its start by the start's own id alone, which the launcher is given
+  (`--resumed-start`), hands to the session host and the session host tells. The session host's name
+  is not enough, since a later session host can be given the same one. A session whose session host
+  tells no id counts as started by hand, and the start ends as `it did not register`.
+- If the session id changed, the new id takes the whole old board when its own board is bare.
+  Otherwise, or when the old session is live again, both are left as they are and the registration
+  counts as one by hand.
+- The resume message of a paused session becomes due as the session registers through its resumed
+  start, whatever became of earlier messages, and is typed once the session is live. It waits while
+  any dialog the board knows of is open. Two things must not drop it: the pass that settles the
+  pauses of ended sessions, for a program that has registered and is not live yet, and a
+  `SessionStart` event of the same millisecond as the registration.
+- A start whose program ended says its exit status and the last line it printed, and names no cause:
+  the board does not know one. The line is in no log, since what a program printed can hold anything
+  of the conversation. The session host reports these only for a program that exited by itself and
+  that no page had joined.
+
+### What the board cannot see
+
+- A dialog that no event of Claude Code reports can receive a typed message. The one that `/exit`
+  opens while work runs in the background is an example.
+- A dialog that ended while the server was down can hold the resume message until the session does
+  something again. The user ends that wait by typing in the terminal.
+- The moment a permission is given. So the resume message waits until the batch or the turn of that
+  permission ends, also after the user allowed it, and also when the board no longer shows the
+  session as blocked. Calls run side by side, and an event of a second call proves nothing about the
+  permission of the first. The shown state goes by the looser rule. A permission that is reported
+  after its batch or turn ended holds the message until the next one ends.
+- A subagent that vanishes without its end, beside a background task that never ends, holds the
+  message until an interrupt or a new start.
 
 ## Reports
 
@@ -335,6 +410,9 @@ gets a decision there: a new directory has its constant in `board_core::state_di
 
 A new route needs its row in the table of kinds of caller (`Route::row` in
 `crates/board-server/src/caller_kinds.rs`), which says whom it is for and whether that is enforced.
+`Enforcement::RefusesSessions` is for a route that starts, resumes, pauses or silences sessions: a
+caller that shows a session key is refused, whatever its channel, and one that shows no credential
+is served.
 The CLI reaches the owner's channel through `ureq`'s `unversioned` interface
 (`crates/board-cli/src/client/owners_channel.rs`), so look at that file when you upgrade `ureq`.
 

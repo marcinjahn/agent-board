@@ -1388,6 +1388,9 @@ agent-board launch --name api --cwd ~/code/api
   program's first argument is spelt like a launcher option (`--name`, `--cwd`, `--host`, `--cage` or
   `--help`): `launch --name api -- --name x` names the session `api` and gives the program `--name x`.
   A first word `host` or `cage` is simply the program's first argument.
+- `agent-board launch -- --resume <id>` in the session's directory puts an ended session back on its
+  old row. A [pause and a silence](#pausing-and-silencing-a-session) stay, and nothing is typed. The
+  board can also [start the session itself](#starting-an-ended-session-again).
 
 ### Linking to the board
 
@@ -2512,7 +2515,9 @@ available.
 Ending a session this way also ends its [pause](#pausing-and-silencing-a-session), which
 `agent-board kill` leaves. For a session that has a pause and does not run any more, `POST
 /api/sessions/<sid>/ending` ends the pause only and answers 200 `{"pauseEnded": true}`; the page's
-control is off for such a session. A request that is refused leaves the pause.
+control is off for such a session. The same request forgets a failed [resumed
+start](#starting-an-ended-session-again) of the session, with the same answer. A request that is
+refused leaves the pause.
 
 ### Pausing and silencing a session
 
@@ -2543,15 +2548,30 @@ dialog open in the terminal is not paused yet.
 | "Paused, its Claude Code is not running"           | A session with a pause, whatever its stage, does not run.                 |
 | "Resuming…"                                        | From the press of Resume until the session has the resume message.        |
 | "Resuming… waits for the question in the terminal" | A question is open there.                                                 |
+| "Resuming… waits for the dialog in the terminal"   | Another dialog is open there, or was and is not proven over.              |
 
 - **A question holds the message.** Text typed while a question is open in the terminal would answer
   it, so a pause or resume message is typed once the question is closed.
+- **Any dialog holds the resume message.** It waits for a question, a plan and a permission the board
+  knows of, until the dialog is proven over, also when the board no longer shows it. A restart of the
+  board server does not forget them.
+- **What the board cannot see.** A dialog that no event of Claude Code reports can receive a typed
+  message; the one that `/exit` opens while work runs in the background is an example. A dialog that
+  ended while the server was down can hold the resume message until the session does something again;
+  you end that wait by typing in the terminal. And the board does not see the moment a permission is
+  given, so the resume message waits until the batch or the turn of that permission ends, also after
+  you allowed it, and also when the board no longer shows the session as blocked. Calls run side by
+  side, and an event of a second call proves nothing about the permission of the first; the state the
+  board shows goes by the looser rule. A subagent that vanishes without its end, beside a background
+  task that never ends, holds the message until an interrupt or a new start.
 - **Pressing again.** Where the message was not seen to arrive, the same press types it again. Force
   pause turns a gentle pause that is still "Pausing…" into a forced one. Pause on a paused session
   changes nothing, and Pause while it is "Resuming…" begins a new pause.
 - **What ends a pause:** the resume message, once the session has it; a prompt of your own, typed in
   the terminal or sent from the page; "End session"; and Resume where no pause message was ever
-  typed.
+  typed and no resume message is on its way.
+- **A pause whose Claude Code is gone** is resumed by [starting the session
+  again](#starting-an-ended-session-again), which makes the resume message due.
 - **What leaves it:** the end of the program, a restart of the board server, an answer from the board
   and `/clear`. At the end of the program and at `/clear`, a session that was "Pausing…" or
   "Resuming…" is paused from then on, and a message it was not seen to have is dropped. A session
@@ -2584,7 +2604,8 @@ there is one:
 | `askedAt`           | The first press of this pause.                                                                                       |
 | `pausedAt`          | Once it was paused; written once.                                                                                    |
 | `resumeAskedAt`     | While resuming.                                                                                                      |
-| `held`              | Only `true`: the message waits for a question in the terminal.                                                       |
+| `held`              | Only `true`: the message waits for a question or another dialog in the terminal.                                     |
+| `heldBy`            | Only `dialog`, beside `held`: the message waits for a dialog other than a question.                                  |
 | `unseen`            | Only `true`: the message could not be typed, or was not seen to arrive within 30 seconds.                            |
 | `workingAgain`      | While a paused session works: `{"since": "…"}`, with `"noticeDue": true` from two unbroken minutes, once in a pause. |
 | `notRunning`        | Only `true`.                                                                                                         |
@@ -2603,6 +2624,21 @@ count), and `words` stays `Paused`; the reader adds the number.
 
 `why` is `not_live`, `not_launched` or `takes_no_messages`. A session that is being ended still says
 `"pausable": true`, though a press on it is refused.
+
+For a session that is not live, the session controls also say whether a [resumed
+start](#starting-an-ended-session-again) can be made of it:
+
+| Member            | What it holds                                                                        |
+| ----------------- | ------------------------------------------------------------------------------------ |
+| `resumable`       | `true` or `false`.                                                                   |
+| `whyNotResumable` | Where it is `false`: `resuming`, `no_record`, `directory_gone` or `no_conversation`. |
+| `locations`       | The session locations it can be started in; empty when the board has no record.      |
+| `location`        | Where it ran, `host` or `cage`; only with a record.                                  |
+| `directory`       | Its directory; only with a record.                                                   |
+
+The session controls answer from what the server keeps: whether a directory is there can be 10
+seconds old, and right after a start of the server an ended session says `no_conversation` until the
+server has read the conversations.
 
 The answer to Pause all has each session it was for in one place:
 
@@ -2773,6 +2809,11 @@ With the `plain` integration the terminal is started with `systemd-run --user`, 
 the window wherever it wants: the board changes nothing on the desktop and reports no placement. Use
 it on any desktop but umbriel's.
 
+The unit that `systemd-run` makes has a fixed description, and no word of the start is in it. By the
+manual pages only, not tried: if the terminal, its shell or something they start outside the
+terminal's own screen prints a line, the journal keeps it with the command line of a process of that
+unit, which can hold the session's name, directory, options, start id and first prompt.
+
 ### While the monitors are powered off
 
 A monitor that umbriel lists as enabled but not powered (`umbriel outputs --json` says `"powered":
@@ -2893,6 +2934,77 @@ When a start fails after the desktop was touched, the desktop is returned to how
 case above: the workspaces shown, and the window that had the keyboard. Only one session is started
 at a time; the board keeps answering meanwhile. A failed start is written to the server's log (see
 [The board service](#the-board-service)).
+
+### Starting an ended session again
+
+A **resumed start** starts a session that does not run any more, on the same conversation. The board
+starts the launcher with `--resume` and the session's id in the session's directory, and the window
+opens as for any start. **No page has a control for it yet**; until then there is the request below.
+
+`POST /api/sessions/<sid>/resumed-start` with `{}` starts the session where it ran. The body can name
+a session location (`"location": "host"` or `"cage"`) and, for a cage, a `mode`, as a new start
+does; a cage without one gets `auto`. It can name nothing else: no directory, prompt or arguments.
+The directory is always the board's own record of the session. The answer is that of a start from
+the page: `{"name": "<name>"}`, with a `warning` where the window needs one.
+
+When the session has registered, it is on its old row. A silence stays, and a paused session is sent
+the resume message. Where Claude Code gives the session a new id, the old row moves to it, unless the
+new id's own board already holds something.
+
+While the resumed start is under way, the session in the board's answers has
+`"resuming": {"name": "<name>", "words": "Resuming…"}`, where `name` can be `null`. After one that
+failed it has `"resumeFailed": {"reason": "<reason>", "words": "Could not be resumed: <reason>"}`,
+until a new resumed start or `POST /api/sessions/<sid>/ending`. A live session has neither. On a
+paused session these words are also `pause.words`. The server keeps both in memory only, so a restart
+forgets them: a resumed start under way then ends like a start by hand, and no resume message is
+typed.
+
+A failed resumed start shows one of these reasons:
+
+| Reason                                              | When                                                              |
+| --------------------------------------------------- | ----------------------------------------------------------------- |
+| "the launcher failed: …"                            | The launcher could not start the session.                         |
+| "the session ended at once with exit status N"      | The program ended while the start waited for it.                  |
+| "it ended before it registered, with exit status N" | The program ended later, before the session registered.           |
+| "it ended before it registered"                     | The same, where the session host reports nothing about the end.   |
+| "it did not register"                               | The board waited 2 minutes and saw no registration of this start. |
+| "the board server did not finish the start"         | The start was given up inside the server.                         |
+
+Where the program's last line is known, the reason goes on with `; its last line was "<line>"`. The
+board shows how the program ended and names no cause, since it does not know one. The line is in no
+log. The session host reports the exit status and the line only for a program that ended by itself
+and whose terminal no page had joined.
+
+A resumed start that is refused answers 409 `{"error": "<words>", "kind": "<kind>"}`. The first of
+these that holds is the answer:
+
+| `kind`            | `error`                                            |
+| ----------------- | -------------------------------------------------- |
+| `running`         | "this session is running"                          |
+| `resuming`        | "this session is being resumed already"            |
+| `no_record`       | "the board has no record of where it ran"          |
+| `other_location`  | "its conversation can be opened only where it ran" |
+| `directory_gone`  | "its directory is no longer there"                 |
+| `no_conversation` | "its conversation is no longer on this PC"         |
+
+A session without a board is answered with 404. A body that is not valid is answered with 400, before
+`other_location` is looked at. A start that fails answers as a failed start from the page does, with 503.
+
+#### Session locations
+
+A session that ran on the host can be started again on the host or in a cage. One that ran in a cage
+can be started in a cage only; it is not offered the host, also when it came from the host. A session
+that ran in the home directory itself is offered the host alone, since a cage has a scratch directory
+in its place and would not find the conversation. The home is compared as it is configured, so a
+home reached through a symlink may still be offered a cage.
+
+No start in a cage was tried with a real session, neither one of a session that ran on the host nor
+one of a session that ran in a cage. If a start in a cage does not find the conversation for another
+reason, the start fails, the board shows how the program ended and its last line, where the session
+host reports them, and the session can be started on the host again.
+
+Also not tried with a real session: a conversation that is gone, and a forced pause while an agent
+runs in the foreground.
 
 ### Settings of starting a session
 
@@ -3374,12 +3486,15 @@ terminate and then killed, and for a cage session the container is removed, with
 asked anything and without any unsaved work being saved. Like every endpoint that writes, it takes
 only JSON and goes through the `Host` header check, which keep web pages out and nothing else.
 
-Until every request needs a credential, the routes that [pause and silence
-sessions](#pausing-and-silencing-a-session) answer whoever reaches the port: any program on the PC, a
-session in a cage, a device on a network the board listens on. What that adds: a fixed message can be
-typed into any session that can be paused, though ending one is open today already; and, new in kind,
-a session can silence itself or another session, which shows in the events log and stops that
-session's push notifications until you end the silence. No route takes a word of a message.
+The routes that start, resume, pause and silence sessions refuse a caller that shows a session key,
+with 403 "this is not for a session". Until every request needs a credential, they serve a caller
+that shows none, like everywhere on the port: any program on the PC, a session in a cage, a device
+on a network the board listens on. So a program in a session that leaves its key out is served too.
+What the routes that [pause and silence sessions](#pausing-and-silencing-a-session) add: a fixed
+message can be typed into any session that can be paused, though ending one is open today already;
+and, new in kind, a session can silence itself or another session, which shows in the events log and
+stops that session's push notifications until you end the silence. No route takes a word of a
+message.
 
 `POST /api/cleanup` (see [Cleaning up](#cleaning-up)) lists and removes what the board keeps for dead
 sessions and its leftovers, and nothing else. It is answered over the owner's channel only; on the
@@ -3389,7 +3504,9 @@ They can also start sessions: `POST /api/start` opens a terminal window on the d
 the board runs on (see [Starting a session from the page](#starting-a-session-from-the-page)) and
 starts a session in any directory they name, with any prompt. A host session runs as you, on the host,
 and a cage session in agent-cage. Nothing asks you first, and the window appears on your screen. A
-tailnet listener is included: every device in the tailnet can do it.
+tailnet listener is included: every device in the tailnet can do it. The same holds for a [resumed
+start](#starting-an-ended-session-again), which starts an ended session in its own directory, as the
+board recorded it, with no prompt. Both refuse a caller that shows a session key, as above.
 
 A session started this way can be reached by its name before it registers, when it has no `sid`:
 `GET /api/start/<name>/terminal` (a WebSocket) watches and types into its terminal, and `POST
@@ -3498,13 +3615,14 @@ with their descriptions, paths and command text, which are shown on a task's she
 command text on arrival and keeps no timeline file.
 
 The questions, options, answers, the prompt's tool and description, the end of the message and the
-subject are kept in the server's memory only, and so are the turn and the open dialogs. None of
+subject are kept in the server's memory only, and so is the turn. None of
 those texts, and no description, path or command text of a call, is stored in a board file or
 written to a log; with [push
 notifications](#push-notifications) on, what a blocked session asks is also sent, encrypted, to the
 push services of the subscribed devices. The board file stores the
-derived state (the state, its reason, when it began and when the turn started) and, from the address
-of a pull request, its `pr` item. The event log records each event taken as a `session_event` with
+derived state (the state, its reason, when it began and when the turn started, and the open dialogs
+without their text: whose each is, its kind, when it opened and what matches its end) and, from the
+address of a pull request, its `pr` item. The event log records each event taken as a `session_event` with
 the `session`, the `hook_event` and, when there is one, the `tool`, but not those that tell only what
 an agent does and change nothing of the session's state. The line of `agent-board
 finished`, posted to `POST /api/sessions/<sid>/finished`, is stored in the board file too, and anyone
@@ -3529,6 +3647,8 @@ The limits of the kinds of caller, as they are now:
   above it, gets the list of paired devices. That is your choice to make.
 - The owner's `push` commands and `POST /api/shutdown` still answer on the port.
 - A registration without a session key is not checked.
+- The routes that start, resume, pause and silence sessions refuse a session key, but serve a caller
+  that shows no credential, so a program in a session that leaves its key out is served.
 
 By default the board listens on `127.0.0.1` only; listening on a LAN is off until you configure it.
 Never put secrets, tokens or passwords on the board, and listen only on networks you trust.
@@ -3606,8 +3726,10 @@ Every request to end a session that reached a session with a board is recorded t
 remote address of the requester when known, and the `outcome`: `ended` (the program ended when
 asked to, or was already ending), `killed` (the forced stage was needed), `gone` (the session was
 already gone), `failed` (with the reason in `error`), `refused` (with the refusal in `error` and
-`status` 409: the session is not controllable, or has ended) or `pause_ended` (the session did not
-run, and only its pause was ended; no session host's name). A request that joined an ending
+`status` 409: the session is not controllable, or has ended), `pause_ended` (the session did not
+run, and only its pause was ended; no session host's name) or `failed_resume_forgotten` (the session
+did not run and had no pause, and only its failed resumed start was forgotten; the session host's
+name only where that start got as far as having one). A request that joined an ending
 already under way has `joined` set to `true`, and is recorded when that ending finishes, with the
 same outcome. A request to end a starting session by its name is recorded the same way, with the
 session host's name and no session, a refused one included (`status` 409: it has registered); a name
@@ -3631,3 +3753,8 @@ Every session started from the page is recorded as a `session_started` event, on
 the `directory`, the cage `mode` (cages only), the first `prompt` (only when one was given, and in
 full, so do not put secrets into a prompt) and the `remote` address of the requester when known. A
 start that failed is not recorded there; it is written to the server's log.
+
+A [resumed start](#starting-an-ended-session-again) that worked is recorded as a `session_resumed`
+event instead: the `session`, the session host's `name`, the `location`, the cage `mode` (cages
+only), `from` (`a page`) and the `remote` address of the requester when known. It holds no directory
+and no prompt, and one that failed is not recorded there.

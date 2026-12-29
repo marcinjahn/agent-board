@@ -107,6 +107,14 @@ else.
   started, the `Host` and origin checks); both share `pty/asking.rs`, a started session whose program
   asks before it reports itself. The umbriel client and the placement are in `crates/board-desktop`,
   whose `test-support` feature exports the umbriel stub.
+- The resumed start tests are `crates/board-cli/tests/it/resumed_start.rs` (end to end: a real board
+  server and session host through the stand-in desktop, with stand-ins for Claude Code and the
+  cage), `crates/board-server/tests/it/resumed_start.rs` (with stand-ins for the user manager,
+  `systemd-run` and the session host) and its `resumed_start/registering.rs` (what becomes of the
+  board when a resumed start registers, and what is typed then; the test is the stand-in session
+  host's program). `crates/board-server/tests/it/kept_from_sessions.rs` holds that the routes that
+  start, resume, pause and silence sessions refuse a session and serve a caller without a
+  credential.
 - Tests never reach the real `gh`: a board server reads the pull requests on its boards with it,
   and test boards hold pull request addresses. `Harness` gives the server a `gh` that does not exist
   (`Harness::with_pull_request_refresh` takes a stand-in), and every process of a test that is or
