@@ -822,9 +822,9 @@ A group with nothing in it is left out. The order is the same whatever waits and
 size. Within "Needs you", the dialogs come first, then the items in the order the session gave them,
 and among equals the one that has waited longest first. Amber marks what waits for you.
 
-A row has a mark for the kind of the item, its title in two lines at most, one line that says what it
-asks or holds (such as how many answers a decision has, or the first words of a report) and its age.
-A press on it, or Enter, opens the item by itself in a sheet, which rises from the bottom in a window
+A row has a mark for the kind of the item, its title whole and one line with its kind and short
+facts, such as `Decision · 3 answers, one recommended` or `Report · came 5 min ago`. A time there
+stands with its word; a row has no age of its own. A press on it, or Enter, opens the item by itself in a sheet, which rises from the bottom in a window
 up to 700 px wide, over the bar of places, and stands in the middle of the pane in a wider one, above
 that bar where there is one. The
 sheet has the whole text, the commands, the answers to choose from and the buttons. "Close", a press
@@ -863,8 +863,8 @@ one line, a body of at most 8,000 characters in Markdown and, if it is a warning
 session](#the-count-of-a-session) and changes no session's state: with reports alone a session is not
 "Waiting for you".
 
-An unread report is a row under "To read" with its title and the first words of its text. Its sheet
-has the whole text and two buttons:
+An unread report is a row under "To read" with its title and when it came. Its sheet has the whole
+text and two buttons:
 
 - "Got it" marks it read. Nothing is typed into the session.
 - "Reply…" opens a field. "Send reply" types what you wrote into the session, see [Answers from the
@@ -878,8 +878,8 @@ sent is kept.
 
 One amber number says what a session has for you: its open decisions and actions that are not handed
 back, its open [dialogs](#dialogs-on-the-board) and its unread reports, except those with a reply
-already sent. It stands on the session's tab and on the "Items" button, which a phone has in its
-bottom bar, and the number on the icon and in the browser tab's title adds up the sessions on the
+already sent. Where it holds reports alone it is grey, as nothing waits for you. It stands on the
+session's tab and on the "Items" button, which a phone has in its bottom bar, and the number on the icon and in the browser tab's title adds up the sessions on the
 board. The number of the "Needs you" group holds no report. A row of [the sessions
 list](#the-sessions-list) says what the number holds in its second line, such as "2 need you, 1 to
 read". The number's tooltip says it so:
@@ -1120,8 +1120,9 @@ Below the head, the phases stand in groups:
 
 A row has the number and title of a phase or a task and a line under them. A phase's line says what
 is told [below](#what-a-phase-and-a-task-are-doing), a task's what it is doing, its type unless it is
-`implementation`, its model and its review result. The title and the line are read whole. Only what a
-phase in progress asks of you is limited, to three lines; its sheet has it whole. A button shows the
+`implementation`, its model and its review result. The title and the line are read whole. Only two
+texts are limited, and the sheet has them whole: what a phase in progress asks of you, to three
+lines, and what the agents of a task in progress call their running work, to two. A button shows the
 tasks of a phase under it; those of the first phase in progress are shown at first, and the
 browser remembers what you showed and hid, for the 50 initiatives used last. A press on the row, or
 Enter, opens the phase or the task by itself in a sheet, as an [item](#items-on-the-page) opens. It
@@ -1156,8 +1157,8 @@ only.
 
 The line of a phase says first how many of its tasks are done, then, while it is worked on, for how
 long (`9 of 16 tasks · working for 2 h`), and in short what it is doing. A completed phase with
-nothing else to say says how long ago it finished. The row of a task says at its right how long ago
-it started or finished. A sheet also says how long it ran (`ran 1 h 20 min`): the time from start to
+nothing else to say says how long ago it finished. The line of a task says when it started or
+finished, such as `started 42 min ago` or `finished 2 h ago`. A sheet also says how long it ran (`ran 1 h 20 min`): the time from start to
 finish on the clock, waits included, rounded down to the minute. Only recorded times are shown, and a
 completed phase whose row warns shows no finish.
 
@@ -1206,7 +1207,7 @@ Three limits:
 - A review whose findings are all required can briefly read `waits for you: the decision on the
   review`, until the approval is recorded.
 
-A task that is running also says what its agents do, such as `Run the parser tests · 3 min`, `read 4
+A task that is running also says what its agents do, such as `Run the parser tests · for 3 min`, `read 4
 files` or `nothing heard for 12 min`, and `waits for you: a permission in the terminal` while a
 permission dialog is open for them, which its phase then says too. The board tells which agents are a
 task's by the jj workspaces they enter or edit in; [docs/initiative-plan.md](docs/initiative-plan.md)
@@ -1614,9 +1615,10 @@ The page shows the state on the session's tab, its row in [the sessions list](#t
 and in the session's header as a state mark and text, with a time where there is one. In a window
 narrower than 900 px the bar at the top of the page has the mark and text instead, with a time only
 in "Working, no word" (see
-[On a desk and on a phone](#on-a-desk-and-on-a-phone)). A session with something that needs you or
-is to read, or with a board that cannot be read, has the amber square as its mark, whatever its
-state. The first line that applies wins:
+[On a desk and on a phone](#on-a-desk-and-on-a-phone)). The header and that bar show the mark of the
+state alone. A session's row, and its mark in the rail of the closed list, also tell what waits: every
+session of the group "Waiting for you" has the amber square there, whatever its state. The first line
+that applies wins:
 
 | State                   | Meaning                                                                                                                                                   | State mark       | Header, where it differs                     |
 | ----------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------- | -------------------------------------------- |
@@ -1634,7 +1636,8 @@ state. The first line that applies wins:
 
 The header says after the state for how long it has lasted, such as `Claude is working · for 3 min`
 or `Your turn · for 5 min`; in "Working, no word" that is how long nothing was heard. "Finished" and
-"Stopped on an error" say how long ago that was. "Session ended" and "Idle" say when the session was
+"Stopped on an error" say how long ago that was, in a part of its own: `finished 9 min ago` and
+`stopped 7 min ago`. "Session ended" and "Idle" say when the session was
 last heard of, as `last active 5 min ago`, and "Ending" and "Starting" have no time. The header of a
 starting session is its name alone, and a board that cannot be read has a header of its own. A state
 that time alone changes shows within 30 seconds, also while no board changes.
@@ -1644,7 +1647,7 @@ working session with open items stays "Claude is working", and a finished one wi
 stays "Finished". The header has no count.
 
 A session has at most one trouble, the first of these that applies. The second line of its row says
-that and nothing else, and its header shows a triangle:
+that and nothing else, and its header says it too, after a sign:
 
 1. the board could not be read: "This board could not be read";
 2. an answer or a deploy request could not be delivered: "Could not deliver.";
@@ -1652,8 +1655,8 @@ that and nothing else, and its header shows a triangle:
 4. the board reports that the session could not be ended: "Could not be ended".
 
 Only the first also shows on an ended session. A failed ending is a trouble, not a state, so the
-header never hides the state for it. The name and tooltip of the trouble sign say its label. A state
-mark has no name, as the words with it say what it shows, and the tooltip of a row is its title and
+header never hides the state for it. Neither that sign nor a state mark has a name, as the words
+beside it say what it shows, and the tooltip of a row is its title and
 [the second line](#the-sessions-list). The tooltip of a count says the
 [words](#the-count-of-a-session) of the table there, and its name is "1 needs you" or "N need you",
 "N to read" with reports alone, or "C in all: N need you, M to read" with both.
@@ -2034,7 +2037,8 @@ From 900 px of width:
 
 - **The sessions** stand in [a list](#the-sessions-list) at the side, headed by "Sessions", the "New
   session" button, the Settings button and the button that closes the sessions to
-  [a rail](#both-views-side-by-side). When not all rows fit, a line at the lower edge of the list says
+  [a rail](#both-views-side-by-side). In a narrow column, and by touch at any width, the heading and
+  the close button have the first line and the other two stand below. When not all rows fit, a line at the lower edge of the list says
   how many are below and how many of those are in "Waiting for you"; a press on it scrolls on. Below
   the list stand the warnings, when there are any.
 - **The settings** open over the page from the Settings button, which shows a drawing alone and is
@@ -2053,9 +2057,9 @@ below it scrolls; the page as a whole does not move.
   button, and "New session" stands at the foot. It has the same rows as the list at the side, each
   ending in a chevron. The warnings are here, at the end of the page.
 - **A session's bar** has a back arrow with the number of other sessions that wait for you, the
-  session's displayed title on one line with its state under it, and a menu button `⋯`. While the
-  terminal of the open Control view is not connected, the state of the connection stands in place of
-  the state. A press on the title scrolls to the top.
+  session's displayed title in at most two lines, one in Control, with its state under it, and a menu
+  button `⋯`. While the terminal of the open Control view is not connected, the state of the
+  connection stands in place of the state. A press on the title scrolls to the top.
 - **A bar at the bottom** switches between the session's [places](#the-control-view): Items, with
   the number of what waits for you, Initiative and Control. It floats in the middle, clear of the
   window's edges, and what you scroll shows through it, blurred; the end of a list scrolls clear of
@@ -2067,8 +2071,8 @@ below it scrolls; the page as a whole does not move.
   with one of them open, the first press of back changes nothing you see, and going forward or
   reloading opens none of them again. If you tap a notification while the open page shows the list,
   the system's back from the session it opens leaves the page instead. The arrow goes to the list.
-- **The menu** holds "Archive session" and, while the session is live, the state of the connection
-  and "End session" (see [Ending a session from the page](#ending-a-session-from-the-page)). It is
+- **The menu** begins with the session's whole title, which the bar may cut. It holds "Archive
+  session" and, while the session is live, the state of the connection and "End session" (see [Ending a session from the page](#ending-a-session-from-the-page)). It is
   off for a session whose board cannot be read. A starting session has no "Archive session".
 - **The settings** open from the Settings button. In a window of 700 px or less they fill the screen
   and have a "Sessions" back button; in a wider one "Close" closes them. Escape closes them too.
@@ -2110,8 +2114,8 @@ out.
 | Running         | Every other session that has not ended, starting ones among them.                                                                                                                | Green check mark when finished, grey ring in "Your turn" and without a state, else an accent dot. |
 | Ended           | The session has ended.                                                                                                                                                           | Faint ring                                                                                        |
 
-A row has its mark, the title in at most two lines, a second line of at most two lines and, when
-there is any, the [count](#the-count-of-a-session). The second line says the trouble if there is one,
+A row has its mark, the title in at most two lines, a second line that takes the lines it needs and,
+when there is any, the [count](#the-count-of-a-session). The second line says the trouble if there is one,
 and nothing else. Otherwise it says, in this order:
 
 - **What waits,** what the count holds, such as "2 need you, 1 to read".
@@ -2123,8 +2127,8 @@ and nothing else. Otherwise it says, in this order:
 - **How far its initiative is,** such as "3 of 8 phases · 2 in work", with "1 waits for you" where the
   session has no count. It is left out while the files have a problem.
 
-What does not fit is left out whole from the end; only what the line says first is ever shortened.
-The row's tooltip has the title and the second line whole.
+Nothing of the line is left out: a part that does not fit goes whole to the next line. The row's
+tooltip has the title and the second line whole.
 
 "Ended" is folded until you press its label; an ended session on screen keeps its row. The keys for
 the previous and the next session follow the order of the list.
@@ -2266,8 +2270,8 @@ of the panes and reaches 12 px into the pane at its left and 23 px into the one 
   in the terminal, nor while a sheet or the session menu is open.
 - **Archive session** and **End session** are in the session's menu, the `⋯` button of its header.
   "Archive session" is there for an ended session too, and asks before it does anything.
-- **The header** stays full in the Overview: the title, the state with its time and, under "Result",
-  [the closing note](#the-closing-note).
+- **The header** stays full in the Overview: the title, whole, the state with its time and, under
+  "Result", [the closing note](#the-closing-note). Its menu does not repeat the title.
 
 ### Images
 

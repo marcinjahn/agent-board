@@ -483,8 +483,11 @@ runs `agent-board initiative <absolute directory>` once, and `--none` takes it b
 What a phase or a task is doing is decided in the server, by `Plan::told` in the `sentences` module
 of `board_core::initiative`, from the files, the answers of GitHub and the facts of the session. It
 is sent as `says`: `text`, the sentence, and `mark`, one of `done`, `running`, `waiting`, `open`,
-`warn` and `other`; that of a phase also has `short`, its short form. [initiative-plan.md](initiative-plan.md) has the order of the sentences. The
-page derives none of them.
+`warn` and `other`; that of a phase also has `short`, its short form. That of a task has, where the
+sentence ends in how long it has been true (a running call whose start is known, or a report not
+recorded yet), `short`, the sentence without the time, and `since`.
+[initiative-plan.md](initiative-plan.md) has the order of the sentences. The page derives none of
+them.
 
 The summary:
 
@@ -569,10 +572,14 @@ What the place Initiative shows:
   `short` says "finished 2 d ago", or "done" without a recorded end. The time of the work is counted
   from `startedAt`, and while the phase is being split from `splitStartedAt`. Without `short`, as from
   an earlier server, the whole `text` stands there and no time of the work.
-- One text is limited, to three lines: the `short` of a phase in progress with the mark `waiting`,
-  which holds what the user is asked, at any length. The phase's sheet has it whole.
-- A phase's row has nothing at its right but the arrow or the button of its tasks. A task's line is
-  its sentence, then its type, model and outcome, and its age stands at the right.
+- Two texts are limited, and a press on the row shows each whole: the `short` of a phase in progress
+  with the mark `waiting`, which holds what the user is asked, to three lines, and the sentence of a
+  task in progress with the mark `running`, which holds what an agent calls its work, to two lines.
+- A phase's row has nothing at its right but the arrow or the button of its tasks, and a task's row
+  has nothing there. A task's line is its sentence, then "started" or "finished" with that time, then
+  its type (unless it is `implementation`), model and outcome. A task that is done and has its finish
+  time says no sentence. Where the task's `says` has `short` and `since`, the sentence is `short` and
+  the time since `since` is a part of its own, "for 6 min", which the limit leaves in sight.
 - The sheet of a task also has "Result" (its `result`, above the facts) and, under the facts,
   "Activity", "Timeline" and "Changes". The sheet of a phase has the fact "Agents" and "Changes".
   "Changes" is there for a task that is in progress, completed or blocked, and for a phase that is in

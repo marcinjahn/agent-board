@@ -62,7 +62,9 @@
   are the top bar of a phone
   (`phone-bar.tsx`), its bar of places (`places-bar.tsx`), the foot of its sessions list, the session
   menu (`session-menu.tsx` with `archive-control.tsx` and `end-control.tsx`: a panel in the
-  session's header, a sheet on a phone), the sheet of keyboard shortcuts, the sessions column (the start button, `start-button.tsx`; the settings button,
+  session's header, a sheet on a phone, which begins with the session's whole title as a heading
+  where the header's panel has none, since the header above it shows the title), the sheet of
+  keyboard shortcuts, the sessions column (the start button, `start-button.tsx`; the settings button,
   `settings-button.tsx`; the list, `sessions-list.tsx`; the warnings, `board-warnings.tsx`; side by
   side also the button that closes the column, and in its place when closed the sessions rail,
   `sessions-rail.tsx`, with the warnings folded at the head of `#main-scroll`), the
@@ -171,7 +173,8 @@
   `web/src/pane-scroll.ts` scrolls `#page-pane` where the browser does not: by the scroll keys while
   nothing has the focus or a button of the phone's bars or of the list's foot has it (Space and Enter
   press that button), also by Ctrl+Home, Ctrl+End and Meta with the up and down arrows, and by the
-  wheel over those bars. A press on the session's name in the top bar scrolls it to the top. It does
+  wheel over those bars. The session's name in a phone's top bar takes two lines at most, and one in
+  Control; a press on it scrolls the pane to the top. `pane-scroll.ts` does
   nothing while the start form, the settings, the shortcuts or the session menu is open.
   `web/src/passing-time.ts` has the page's 30-second timer.
 
@@ -385,7 +388,11 @@
   the state with its time, how far the initiative is; a trouble is the only part) and as words with
   no time in them. `state-parts.ts` says which time belongs to a state and makes the parts of it for
   the row, the header and the phone's bar; a part holds its time as data, and `line-parts.ts` words
-  it where it is drawn. Reports alone do not put a session into "Waiting for you". `sessionRows()` of
+  it where it is drawn. When a session finished or stopped is a part of its own, such as "stopped
+  7 min ago". `row-marks.ts` has two marks of a session: the header and the phone's bar show that of
+  the state alone (`stateMark()`), beside the state's words, and a row of the list and of the rail
+  that of the row (`sessionMark()`), which is amber for every session in "Waiting for you". The
+  header and the phone's bar say a trouble in words. Reports alone do not put a session into "Waiting for you". `sessionRows()` of
   `sessions.ts` puts the rows group by group, the order the list draws and the keys for the previous
   and next session follow, and `otherSessionsWaiting()` counts its rows of the group "Waiting for
   you", without the selected session, for the phone's back arrow.
@@ -525,12 +532,14 @@
 - The Overview's lists are groups of rows (`ListGroup` of `components/grouped-list.tsx`), and
   "Finished" and "Completed" are each a folded end of groups (`FoldedEnd`). A view module makes a
   group with `tools.group`, never with `tools.row`. The number beside a group's name is plain; only a
-  number of what needs the user, which in a session's count takes in its unread reports, is the amber
-  `Count`. `rules/item-groups.ts` decides the groups of items, `rules/view-head.ts` the head of a
+  number of what needs the user, which in a session's count takes in its unread reports, is a
+  `Count`: amber, and quiet where reports alone make it up (`countClass()` of `marks.ts`).
+  `rules/item-groups.ts` decides the groups of items, `rules/view-head.ts` the head of a
   view, and `rules/row-lines.ts` and `rules/row-marks.ts` a row's second line and mark.
 - A press on a row of an item, a phase or a task opens it by itself in a sheet, which
   `web/src/sheet-place.ts` keeps, in a window wider than 700 px, in the part of the Overview's pane
-  above the bar of places.
+  above the bar of places. There it is a box that never overlaps the bar and ends 8 px above it. At
+  700 px and under, a sheet reaches the lower edge of the screen and covers the bar.
   `web/src/opened-row.ts` opens and closes it, also when its row goes, and `components/opened-row.tsx`
   draws it; `rules/opened-item.ts` decides an item's words and buttons. A press gives it a history
   entry, a tapped notification none.

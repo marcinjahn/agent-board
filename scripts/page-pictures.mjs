@@ -293,8 +293,8 @@ const LONG_SENTENCE_PHASES = [
 
 /* ---------- the work done for a task and a phase, as answered ---------- */
 
-/* The plan of the session whose sheets are pictured. */
-const WORK_PHASES = [
+/* The plan of the session whose sheets are pictured, its times counted back from the call. */
+const workPhases = () => [
   {
     title: "Card index",
     status: "in_progress",
@@ -317,6 +317,8 @@ const WORK_PHASES = [
     ],
   },
 ];
+
+const WORK_PHASES = workPhases();
 
 /* What the hooks of that session say of the agent that does its second task. */
 const MOVER = "a1b2c3d4e5f600718";
@@ -353,6 +355,15 @@ function callEvents(callId, minutes, call, end, agentId = MOVER) {
 }
 
 const DONE = { event: "PostToolUse" };
+
+/* A call of the agent that began `minutes` ago and has not ended. */
+const stillRunning = (callId, minutes, description, text) => ({
+  event: "PreToolUse",
+  minutes,
+  agentId: MOVER,
+  callId,
+  ...running(description, text),
+});
 
 /* The events of an agent launched `minutes` ago, up to its entering its task's workspace. */
 function agentInWorkspace(agentId, directory, minutes, description) {
@@ -402,13 +413,19 @@ const MOVER_EVENTS = [
     running("Count the cards of drawer 3", "cards count --drawer 3"),
     DONE,
   ).filter(({ event }) => event !== "PostToolUse"),
-  {
-    event: "PreToolUse",
-    minutes: 2.5,
-    agentId: MOVER,
-    callId: "tests",
-    ...running("Run the tests", "python -m pytest"),
-  },
+  stillRunning("tests", 3, "Run the tests", "python -m pytest"),
+];
+
+/* Its one call is described at a length that takes a task's row two lines. */
+const LONG_CALL_EVENTS = [
+  ...agentInWorkspace(MOVER, MOVER_WORKSPACE, 41, "Move the records"),
+  stillRunning(
+    "importer-tests",
+    6,
+    "Run the tests of the importer against every drawer of the card index, with the margin notes " +
+      "and the unreadable cards, and count the records of each one",
+    "python -m pytest --every-drawer",
+  ),
 ];
 
 function line(minutes, kind, text, more = {}) {
@@ -497,7 +514,7 @@ const TIMELINE_HELPERS = timeline({
     line(18, "launch", "Read the margin notes", { agent: "b" }),
     line(17, "helper", "", { agent: "c" }),
     line(14, "launch", "Compare the card numbers", { agent: "c" }),
-    line(13, "helper", "", { agent: "d" }),
+    line(13, "helper", "", { agent: "d", launchedBy: "c" }),
     line(9, "reads", "read 6 files", { agent: "d", count: 6 }),
   ],
 });
@@ -579,6 +596,14 @@ const CHANGED_FILES = [
 
 const CHANGED_SUM = { files: 5, added: 48004, removed: 2, uncounted: 1 };
 
+const IMPORTS_FILE = {
+  path: "src/imports.py",
+  change: "modified",
+  added: 2,
+  removed: 2,
+  diff: { state: "onRequest" },
+};
+
 const TASK_CHANGES = {
   changes: {
     files: CHANGED_FILES,
@@ -592,9 +617,9 @@ const TASK_CHANGES = {
 
 const PHASE_CHANGES = {
   changes: {
-    files: CHANGED_FILES,
+    files: [...CHANGED_FILES, IMPORTS_FILE],
     moreFiles: 0,
-    sum: CHANGED_SUM,
+    sum: { files: 6, added: 48006, removed: 4, uncounted: 1 },
     endsAt: "Tidy the imports",
     tasks: [
       {
@@ -607,15 +632,7 @@ const PHASE_CHANGES = {
       },
       {
         subject: "Tidy the imports",
-        files: [
-          {
-            path: "src/imports.py",
-            change: "modified",
-            added: 2,
-            removed: 2,
-            diff: { state: "onRequest" },
-          },
-        ],
+        files: [IMPORTS_FILE],
         moreFiles: 0,
         sum: { files: 1, added: 2, removed: 2, uncounted: 0 },
       },
@@ -964,6 +981,12 @@ const KINDS_BOARD = {
   },
 };
 
+const LONG_SESSION_TITLE =
+  "Let members renew a loan online: the form, the reminder two days before the due date, the limit " +
+  "of two renewals and the books that are reserved";
+
+/* A board defined as a function is started anew for each picture: its times and the page's fixed
+   clock are then both the moment of that start. */
 const BOARDS = {
   main: {
     loans: {
@@ -1080,7 +1103,7 @@ const BOARDS = {
     },
   },
   /* The same plan, whose second task the session's hooks have told of. */
-  reported: {
+  reported: () => ({
     shelving: {
       title: "Card index migration",
       events: MOVER_EVENTS,
@@ -1089,7 +1112,22 @@ const BOARDS = {
         minutes: 2,
         description: "Moving the records",
       },
+      initiative: { name: "card-index", phases: workPhases() },
+    },
+  }),
+  called: {
+    shelving: {
+      title: "Card index migration",
+      events: LONG_CALL_EVENTS,
+      turn: working(2, "Moving the records"),
       initiative: { name: "card-index", phases: WORK_PHASES },
+    },
+  },
+  titled: {
+    renewals: {
+      title: LONG_SESSION_TITLE,
+      turn: stopped(4),
+      items: { "loan-period": decision, "shelf-codes": action },
     },
   },
   sentences: {
@@ -1255,7 +1293,8 @@ const NO_CHANGES = {
     files: [],
     moreFiles: 0,
     sum: { files: 0, added: 0, removed: 0, uncounted: 0 },
-    from: "workingFiles",
+    from: "commit",
+    subject: "Check the drawer list",
   },
 };
 
@@ -1312,6 +1351,25 @@ const TIMELINE_EDITED_SINCE = {
     ...TIMELINE_IN_WORK.lines,
     line(0, "edit", "edited a file", { file: "src/totals.py" }),
   ],
+};
+
+/* The task's agent while its last call only reads, and once that is over. A command that ends counts
+   as a change of the files, which the sheet would say instead of when they were read. */
+const TIMELINE_READING = {
+  ...TIMELINE_IN_WORK,
+  lines: [
+    ...TIMELINE_IN_WORK.lines.slice(0, -1),
+    line(2, "reads", "read the totals", { marks: ["running"] }),
+  ],
+};
+const TIMELINE_READ = {
+  ...TIMELINE_READING,
+  stamp: "made-up-later",
+  waitsOn: null,
+  lines: TIMELINE_READING.lines.map((known) => ({
+    ...known,
+    marks: known.marks.filter((mark) => mark !== "running"),
+  })),
 };
 
 const TIMELINE_WITH_EARLIER = timeline({
@@ -1525,7 +1583,12 @@ const SHEET_SCENES = [
   ),
   sheetScene(
     "task-changes-read-in-progress",
-    taskAnswers(2, TIMELINE_IN_WORK, WORKING_CHANGES),
+    {
+      [`${WORK_ADDRESS}/tasks/2/timeline`]: {
+        GET: [{ body: TIMELINE_READING }, { body: TIMELINE_READ }],
+      },
+      [`${WORK_ADDRESS}/tasks/2/changes`]: answered(WORKING_CHANGES),
+    },
     [
       ...openTask(2),
       ...UNFOLD_CHANGES,
@@ -1754,6 +1817,53 @@ const SCENES = [
     ready: SESSION_SHOWN,
     steps: [{ unfold: true }],
   },
+  ...[
+    // In a window 1400 px wide the two halves share 1118 px: the window less the sessions list's
+    // 264 px and two handles of 9 px. The Overview's 380 px are 0.3399 of that.
+    ["initiative-narrow-pane", { "agent-board.split": "0.3399" }],
+    ["initiative-alone", { "agent-board.terminal": "closed" }],
+  ].map(([name, stored]) => ({
+    name,
+    board: "main",
+    hash: "catalogue/initiative",
+    ready: SESSION_SHOWN,
+    stored,
+    // Only a desk has panes to size and close.
+    arrangements: ["desk"],
+    steps: [{ unfold: true }],
+  })),
+  {
+    name: "phase-waits",
+    board: "sentences",
+    hash: "catalogue/initiative",
+    ready: SESSION_SHOWN,
+    steps: [{ click: '[data-step$="/phase/5"]' }],
+    window: true,
+  },
+  {
+    name: "task-call-long",
+    board: "called",
+    hash: "shelving/initiative",
+    ready: SESSION_SHOWN,
+    steps: [{ unfold: true }],
+  },
+  {
+    name: "title-long",
+    board: "titled",
+    hash: "renewals",
+    ready: SESSION_SHOWN,
+    window: true,
+  },
+  {
+    name: "title-menu",
+    board: "titled",
+    hash: "renewals",
+    ready: SESSION_SHOWN,
+    // The header of a desk shows the title whole, so its menu does not repeat it.
+    arrangements: ["phone"],
+    steps: [{ click: "#control-menu" }],
+    window: true,
+  },
   {
     name: "phase-opened",
     board: "main",
@@ -1959,7 +2069,9 @@ const SCENES = [
   },
   kindsScene("session-kinds"),
   kindsScene("session-kinds-end", {
-    steps: [{ scroll: "#tab-list", share: 1 }],
+    // A phone's list scrolls its pane, which `atEnd` takes to the end.
+    steps: [{ scroll: "#tab-list", share: 1, in: ["desk"] }],
+    atEnd: true,
   }),
   kindsScene("session-kinds-narrow", {
     stored: { "agent-board.sessions": "184" },
@@ -2141,15 +2253,19 @@ const SCENES = [
   ROW_SENTENCES,
 ];
 
-/* Starts the made-up board `name`, its times counted back from `now`. */
+const isStartedAnew = (name) => typeof BOARDS[name] === "function";
+
+/* Starts the made-up board `name`, its times counted back from `now`, and says which sessions it
+   got. */
 async function startMadeUpBoard(run, binary, name, now) {
+  const sessions = isStartedAnew(name) ? BOARDS[name]() : BOARDS[name];
   const board = await startBoard(run, { binary, name });
-  await board.addSessions(BOARDS[name], now);
+  await board.addSessions(sessions, now);
   for (const sid of UNREADABLE[name] ?? []) board.addDamagedSession(sid);
   for (const [sid, note] of Object.entries(FINISHED[name] ?? {}))
     await board.cli("finished", "--session", sid, note);
   for (const sid of DAMAGED_PLANS[name] ?? []) await board.damagePlan(sid);
-  return board;
+  return { board, sessions, now };
 }
 
 /* ---------- the browser ---------- */
@@ -2478,7 +2594,12 @@ function parseOptions() {
 
 async function serve(run, options, now) {
   const scene = options.scene ? options.scenes[0] : SCENES[0];
-  const board = await startMadeUpBoard(run, options.binary, scene.board, now);
+  const { board } = await startMadeUpBoard(
+    run,
+    options.binary,
+    scene.board,
+    now,
+  );
   console.log(`${board.address}#${scene.hash}`);
   console.log("Press Ctrl+C to stop.");
   // The signal handlers end the program; the timer keeps it running until then.
@@ -2496,24 +2617,38 @@ async function takePictures(run, options, now) {
       "--num-raster-threads=1",
     ],
   });
-  const boards = new Map();
+  const kept = new Map();
+  /* The board for one picture: the run's own of that name, or a new one that ends with the
+     picture. */
+  const boardFor = async (name) => {
+    if (isStartedAnew(name)) {
+      const own = new ThrowawayRun("page-pictures");
+      run.onEnd(() => own.end());
+      const started = await startMadeUpBoard(
+        own,
+        options.binary,
+        name,
+        Date.now(),
+      );
+      return { ...started, done: () => own.end() };
+    }
+    if (!kept.has(name))
+      kept.set(name, await startMadeUpBoard(run, options.binary, name, now));
+    return { ...kept.get(name), done: () => {} };
+  };
   let failed = 0;
   for (const scene of options.scenes) {
-    if (!boards.has(scene.board))
-      boards.set(
-        scene.board,
-        await startMadeUpBoard(run, options.binary, scene.board, now),
-      );
     for (const viewport of options.sizes)
       for (const theme of options.themes) {
         const size = `${viewport.width}x${viewport.height}${options.phone ? "-phone" : ""}`;
         const corners = options.corners === "square" ? "-square" : "";
         const name = `${scene.name}-${size}-${theme}${corners}`;
+        const started = await boardFor(scene.board);
         try {
           const { styles, notTaken } = await takePicture(browser, {
-            url: `${boards.get(scene.board).address}#${scene.hash}`,
-            board: boards.get(scene.board),
-            sessions: BOARDS[scene.board],
+            url: `${started.board.address}#${scene.hash}`,
+            board: started.board,
+            sessions: started.sessions,
             scene,
             viewport,
             theme,
@@ -2521,7 +2656,7 @@ async function takePictures(run, options, now) {
             corners: options.corners,
             page: options.page,
             styles: options.styles,
-            now,
+            now: started.now,
             picture: path.join(out, `${name}.png`),
           });
           if (styles)
@@ -2536,6 +2671,8 @@ async function takePictures(run, options, now) {
           if (!browser.isConnected()) throw new Error("the browser has ended");
           failed += 1;
           console.error(`${name}: ${error.message}`);
+        } finally {
+          await started.done();
         }
       }
   }

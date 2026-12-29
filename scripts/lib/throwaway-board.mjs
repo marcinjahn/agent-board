@@ -486,9 +486,11 @@ class ThrowawayBoard {
   }
 }
 
-/* Every file of the plan says that it was last changed at `changed`. */
+/* Every file of the plan says that it was last changed at `changed`, but the tasks of a phase that
+   says when it was completed: they were last changed then. */
 function writePlan(plan, { name, phases }, changed) {
-  const files = [path.join(plan, "PHASES.json")];
+  const index = path.join(plan, "PHASES.json");
+  const files = new Map([[index, changed]]);
   const listed = phases.map(
     ({ tasks, splitStartedAt, now, ...phase }, index) => {
       const id = index + 1;
@@ -498,11 +500,12 @@ function writePlan(plan, { name, phases }, changed) {
         const file = path.join(plan, dir, "TASKS.json");
         const content = { splitStartedAt, now, tasks: tasks ?? [] };
         writeFile(file, JSON.stringify(content));
-        files.push(file);
+        const { completedAt } = phase;
+        files.set(file, completedAt ? new Date(completedAt) : changed);
       }
       return { id, dir, blockedBy: [], upstreamGate: "none", ...phase };
     },
   );
-  writeFile(files[0], JSON.stringify({ initiative: name, phases: listed }));
-  for (const file of files) fs.utimesSync(file, changed, changed);
+  writeFile(index, JSON.stringify({ initiative: name, phases: listed }));
+  for (const [file, at] of files) fs.utimesSync(file, at, at);
 }

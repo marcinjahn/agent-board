@@ -171,7 +171,7 @@ user, as the board's own such lines are.
 | 4   | `completed`, its pull request's state could not be read                                                                              | "done, state of the pull request not known"                                                                                                                                                                           | `done`                                                             | as the text                                                                          |
 | 5   | `completed`                                                                                                                          | "done"                                                                                                                                                                                                                | `done`                                                             | empty                                                                                |
 | 6   | `pending`, a task in progress or done                                                                                                | "marked not started, but Task 2 is in progress", "marked not started, but Task 1 is done": the first in progress, else the first done                                                                                 | `warn`                                                             | as the text                                                                          |
-| 7   | `pending`, a blocker neither `completed` nor dropped, or the gate is `merged` and GitHub says a blocker's pull request is not merged | "waiting for Phase 4 and 5", with " to be merged" or " to be deployed" by the gate, and an ending of the note on lines 7, 8 and 10                                                                                    | `waiting`                                                          | "after 4 and 5", every blocker named, with an ending of the note on the short forms  |
+| 7   | `pending`, a blocker neither `completed` nor dropped, or the gate is `merged` and GitHub says a blocker's pull request is not merged | "waiting for Phases 4 and 5", with " to be merged" or " to be deployed" by the gate, and an ending of the note on lines 7, 8 and 10                                                                                   | `waiting`                                                          | "after 4 and 5", every blocker named, with an ending of the note on the short forms  |
 | 8   | `pending`                                                                                                                            | "not started", with an ending of the note on lines 7, 8 and 10                                                                                                                                                        | `open`                                                             | "not started", with an ending of the note on the short forms                         |
 | 9   | `in_progress`, a blocker not finished                                                                                                | "in progress, but Phase 5 is not done", "in progress, but Phases 4 and 5 are not done": every unfinished blocker is named                                                                                             | `warn`                                                             | as the text                                                                          |
 | 10  | `in_progress`, no task list                                                                                                          | "in progress, not split into tasks yet"; while the phase is being split, "in progress, being split into tasks" or "in progress, its split into tasks is not finished"                                                 | `running`; `other` while the session is idle or has ended          | the text without "in progress, ", with an ending of the note on the short forms      |
@@ -189,8 +189,10 @@ user, as the board's own such lines are.
 
 - **The short forms.** `says` of a phase holds the sentence as `text`, the `mark`, and `short`: what is
   left to say where the page already shows the phase's title, status and tasks. It is always there,
-  and empty where nothing is left to say. A task's `says` and a timeline's `now` have none. An older
-  server sends none at all.
+  and empty where nothing is left to say. A task's `says` that ends in how long it has been true, of
+  a running call whose start is known or of a report not recorded yet, also holds that sentence in
+  two halves: `short`, without the time, and `since`. Any other task's `says` and a timeline's `now`
+  have no `short`. An older server sends none at all.
   - Line 7 says the gate only where the `pending` phases that wait for others do not all have the
     same one: "after 99 is deployed", "after 117 and 122 are merged". A phase without a gate still
     says "after 117" there.
@@ -295,9 +297,8 @@ user, as the board's own such lines are.
   out where that is "in progress". Several give "working: 3 tasks".
 - Line 18: of the `completed` tasks it names the one with the latest `completedAt`, and where none
   has one, the last in the order of the task list.
-- Lines 13, 14b, 15, 17 and 18: a task's title is cut at 40 characters, `…` included, in the `text`
-  of the phase; the task's own `title` stays whole, and no short form holds a cut one. A cut never
-  parts a grapheme and leaves no space before the `…`.
+- Lines 13, 14b, 15, 17 and 18: a task's title is whole in the `text` of the phase. Where a text is
+  cut at its bound, the cut never parts a grapheme and leaves no space before the `…`.
 - Line 16 is an item of kind `action` or `decision` that is open and not handed back yet, and whose
   `phase` is the phase's id. Its title, or without one its id, is cut at 300 characters in `text`;
   the short form has it whole.
@@ -339,7 +340,7 @@ status as written" is never said of one.
 | reads and searches of an agent came last     | "read a file", "read 4 files"                                                 |
 | any other call of its agents came last       | "edited a file", "last: " or "started: " and what it is for, "used WebFetch"  |
 | any other task in progress                   | "its session is idle" or "its session has ended", else "in progress"          |
-| `pending` with unsatisfied blockers          | "waiting for Task 3 and 4"; a dropped blocker is satisfied and not named      |
+| `pending` with unsatisfied blockers          | "waiting for Tasks 3 and 4"; a dropped blocker is satisfied and not named     |
 | `pending`                                    | "not started"                                                                 |
 | anything else                                | the status as written                                                         |
 
@@ -353,9 +354,10 @@ status as written" is never said of one.
 - The task agent meant is the one with the latest event. Among several open dialogs or running calls
   its own comes first. The minutes are whole ones, and are left out under one minute.
 - In every sentence, the number and `min` are joined by a no-break space (U+00A0).
-- A call's description is cut at 60 characters, `…` included, in the sentence of a task's row, and so
-  of its phase; the minutes follow the cut text and are never cut. The timeline's lines and `waitsOn`
-  keep the whole description.
+- A call's description is whole, up to the 200 characters of a line, in the sentence of a task's row,
+  and so of its phase, as in the timeline's lines and `waitsOn`; the minutes follow it. The page
+  shows a running call's description in a task's row in two lines at most, and beside it how long the
+  call has run, as a part of its own that is always in sight.
 - A call that has ended is said by its description after "last: ", without minutes. One that still
   runs, and is neither a command nor a launch, is said by its description alone.
 - The board loses sight of a call that was open when the server restarted. One that began at or after
@@ -832,5 +834,5 @@ only they could tell stands in brackets. Of its completed phases only Phase 1 ha
 | 5     | `in_progress` | nothing has worked on this since 14:05 · Task 3 Add The Search Field [only the session can tell: said while it is idle after a finished turn, else line 15 applies] |
 | 6     | `pending`     | waiting for Phase 4 to be merged                                                                                                                                    |
 | 7     | `pending`     | waiting for Phase 6 to be merged, not split into tasks yet                                                                                                          |
-| 8     | `pending`     | waiting for Phase 4, 5 and 7 to be deployed, not split into tasks yet                                                                                               |
+| 8     | `pending`     | waiting for Phases 4, 5 and 7 to be deployed, not split into tasks yet                                                                                              |
 | 9     | `pending`     | not started, not split into tasks yet                                                                                                                               |
