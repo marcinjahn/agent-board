@@ -141,10 +141,7 @@ test("every other file says why it has no diff", () => {
     [{ state: "notShown", reason: "submodule" }, "not shown: a submodule"],
     [{ state: "notShown", reason: "conflict" }, "not shown: it has a conflict"],
     [{ state: "notShown", reason: "directory" }, "not shown: a directory"],
-    [
-      { state: "notShown", reason: "notRead" },
-      "not shown: a new file, not read yet",
-    ],
+    [{ state: "notShown", reason: "notRead" }, "not shown: it was not read"],
     [{ state: "notShown", reason: "newer" }, "not shown"],
     [{ state: "notShown" }, "not shown"],
     [{ state: "newer" }, "not shown"],

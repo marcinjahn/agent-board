@@ -245,7 +245,7 @@ const WITHHELD = new Map<string, string>([
   ["submodule", "not shown: a submodule"],
   ["conflict", "not shown: it has a conflict"],
   ["directory", "not shown: a directory"],
-  ["notRead", "not shown: a new file, not read yet"],
+  ["notRead", "not shown: it was not read"],
 ]);
 
 function binaryText({ before, after }: FileDiff): string {
