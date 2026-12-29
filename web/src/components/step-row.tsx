@@ -43,6 +43,7 @@ export function StepRow({
   useTrackedRow(ref, entryKey);
   const { id, mark, age } = row;
   const rowMark = stepMark(mark.kind, mark.forUser);
+  const more = row.more && " · " + row.more;
   const look =
     row.kind === "phase"
       ? { box: { value: id, word: "Phase", tone: boxTone(row) } }
@@ -59,7 +60,7 @@ export function StepRow({
       faint={row.done}
       lineMark={row.kind === "phase" ? rowMark : undefined}
       line={mark.text && <CutSentence mark={mark} />}
-      lineNext={row.more && " · " + row.more}
+      {...(row.kind === "phase" ? { lineKept: more } : { lineNext: more })}
       lineLast={row.last && " · " + row.last}
       age={
         age &&
@@ -91,7 +92,8 @@ function boxTone({ mark, done }: ShownStep): NumberBox["tone"] {
   return done ? "outlined" : "plain";
 }
 
-/* The sentence on one line, cut in its middle, so that the state and the minutes stay in sight. */
+/* On one line the sentence is cut in its middle, so that the state and the minutes stay in sight. In
+   a narrow list it takes two lines and is cut at its end. */
 function CutSentence({ mark }: { mark: Mark }) {
   const { start, middle, end } = sentenceParts(mark.text);
   return (

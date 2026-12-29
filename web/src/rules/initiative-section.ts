@@ -151,7 +151,8 @@ export type CurrentRow = {
 export type GroupKey = "waiting" | "work" | "next" | "completed";
 
 /* A phase or a task. `group` is that of the phase, on its tasks too. `more` and `last` follow the
-   sentence where there is room, `last` going first. */
+   sentence: that of a phase, its count of tasks, is always in sight, those of a task on one line only
+   where there is room, `last` going first. */
 export type StepRow = {
   key: string;
   kind: "phase" | "task";

@@ -188,16 +188,20 @@
     padding-right: 0;
   }
 
+  /* Its arrow stands where the chevron of a row stands, and what is before it ends where it does
+     there. A target wider than that room reaches over the end of the row beside it. */
   .grouped-unfold {
+    --unfold-edge: max(0px, calc(var(--space-3) + (var(--space-4) - var(--control)) / 2));
     flex: none;
     display: flex;
     align-items: center;
-    justify-content: center;
+    justify-content: flex-end;
     box-sizing: border-box;
     width: var(--control);
     height: var(--control);
-    margin-inline: var(--space-1);
-    padding: 0;
+    margin-right: var(--unfold-edge);
+    margin-left: calc(2 * var(--space-3) + var(--space-4) - var(--control) - var(--unfold-edge));
+    padding: 0 calc(var(--space-3) - var(--unfold-edge)) 0 0;
     border: 0;
     border-radius: var(--r-s);
     background: transparent;
@@ -280,6 +284,10 @@
     line-height: var(--leading-line);
   }
 
+  .grouped-line:has(> .grouped-line-kept) {
+    flex-wrap: nowrap;
+  }
+
   .grouped-line-words {
     min-width: 0;
     overflow: hidden;
@@ -318,6 +326,7 @@
     color: var(--mark-bad);
   }
 
+  .grouped-line-kept,
   .grouped-line-next,
   .grouped-line-last {
     flex: none;
@@ -337,9 +346,11 @@
     stroke-width: 2;
   }
 
+  /* As large as its drawing, which the words, cut at their box, would otherwise cut too. */
   .grouped-line-words > .grouped-mark {
-    display: inline-flex;
-    margin-right: 6px;
+    width: var(--space-4);
+    height: var(--space-4);
+    margin-right: 3px;
   }
 
   .grouped-box {
@@ -473,6 +484,10 @@
     cursor: pointer;
   }
 
+  .plan {
+    container: plan / inline-size;
+  }
+
   /* What the plan comes to, above its groups. */
   .plan-head {
     display: flex;
@@ -535,9 +550,11 @@
     white-space: nowrap;
   }
 
-  /* The time of the last change stays in sight at the end of a long sentence. */
+  /* The gap stands for the space before a separator, which is dropped at the start of a line. */
   .plan-says {
     display: flex;
+    flex-wrap: wrap;
+    column-gap: 0.25em;
   }
 
   .plan-sentence.warn {
@@ -545,8 +562,53 @@
   }
 
   .plan-changed {
-    flex: none;
-    white-space: pre;
+    min-width: 0;
+  }
+
+  /* Rows less than 480px wide, without the 12px on either side of them. A sentence takes two lines
+     there, and what follows it stands under it where it does not fit beside it. */
+  @container plan not (min-width: 504px) {
+    .grouped-line,
+    .grouped-line:has(> .grouped-line-kept) {
+      flex-wrap: wrap;
+      column-gap: 0.25em;
+      height: auto;
+      overflow: visible;
+    }
+
+    .grouped-line-words:has(> .cut-sentence) {
+      align-items: flex-start;
+    }
+
+    /* Level with the first line. */
+    .grouped-line-words > .grouped-mark {
+      margin-top: calc((var(--leading-line) - var(--space-4)) / 2);
+    }
+
+    .cut-sentence,
+    .plan-sentence {
+      display: -webkit-box;
+      overflow: hidden;
+      overflow-wrap: anywhere;
+      white-space: normal;
+      -webkit-box-orient: vertical;
+      -webkit-line-clamp: 2;
+      line-clamp: 2;
+    }
+
+    .cut-kept,
+    .cut-middle {
+      white-space: normal;
+    }
+
+    .grouped-line-kept,
+    .grouped-line-next,
+    .grouped-line-last {
+      flex: 0 1 auto;
+      min-width: 0;
+      overflow-wrap: anywhere;
+      white-space: normal;
+    }
   }
 
   .plan-notes {

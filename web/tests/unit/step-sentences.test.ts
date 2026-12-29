@@ -36,7 +36,11 @@ test("a sentence is parted into its state, what is cut and its minutes", () => {
   for (const [start, middle, end] of [
     ["working: ", "Documents · Run the page's unit tests", " · 6\u00a0min"],
     ["last: ", "Run the page's unit tests", ""],
-    ["", "Documents · nothing heard for", " 14\u00a0min"],
+    ["nothing heard for 14\u00a0min · ", "Documents", ""],
+    ["nothing heard for 14\u00a0min · ", "2 tasks", ""],
+    ["", "nothing heard for", " 14\u00a0min"],
+    ["its session is idle · ", "Documents, and 1 more", ""],
+    ["its session has ended · ", "Documents", ""],
     ["", "its agent has reported, not recorded yet", " · 3\u00a0min"],
     ["waits for you: ", "a permission in the terminal", ""],
   ])
@@ -55,6 +59,8 @@ test("a sentence without a known state or minutes stays whole", () => {
     "marked done, but Task 1 is not",
     "later: words of a newer server",
     "takes 6\u00a0min or more",
+    "its session is idle",
+    "nothing has worked on this since 14:05 · Documents",
   ])
     assert.deepStrictEqual(sentenceParts(text), {
       start: "",

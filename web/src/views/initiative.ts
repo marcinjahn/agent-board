@@ -81,7 +81,7 @@ function draw(row: Row, tools: StepTools): JSX.Element {
   });
 }
 
-/* Two lines at most: the time of the last change stays in sight at the end of the second one. */
+/* The time of the last change stands behind the sentence where both fit whole, else under it. */
 function current(row: CurrentRow, tools: StepTools): VNode {
   var changed = row.changed && tools.time(row.changed);
   return tools.element(

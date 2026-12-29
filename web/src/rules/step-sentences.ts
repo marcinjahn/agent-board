@@ -10,7 +10,8 @@ const UNDER_WAY =
   /^(?:waits for CI: |no checks reported yet|you (?:did|answered) )/;
 
 /* The words that say what kind of state it is, before what it is about. */
-const STATE = /^(?:working|last|waits for you|waits for CI): /;
+const STATE =
+  /^(?:(?:working|last|waits for you|waits for CI): |(?:nothing heard for \d+\u00a0min|its session (?:is idle|has ended)) · )/;
 
 /* The server joins the number and `min` with a no-break space, which the words of a plan or of a
    call hardly end with. */

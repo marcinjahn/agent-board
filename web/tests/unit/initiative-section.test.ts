@@ -652,7 +652,7 @@ test("a step the user did that is not recorded warns only where the server's mar
 
 test("a phase in progress stays among those in work whatever is said of its last sign of life", () => {
   for (const [text, kind] of [
-    ["Documents · nothing heard for 12\u00a0min", "other"],
+    ["nothing heard for 12\u00a0min · Documents", "other"],
     ["last: Run the page's unit tests", "running"],
   ] as const) {
     const row = rowOf(phase("1", "in_progress", { says: says(text, kind) }));
