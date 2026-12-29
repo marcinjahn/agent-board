@@ -1,6 +1,6 @@
 /* The menu of the session on screen with its button: the archiving and the end of the session and, on
-   a phone, what the terminal says. Both follow `LayoutStore.menuOpen` by themselves, so that opening
-   the menu draws nothing else of the page. */
+   a phone, before them the session's whole title and what the terminal says. Both follow
+   `LayoutStore.menuOpen` by themselves, so that opening the menu draws nothing else of the page. */
 
 import { createRef } from "preact";
 import { useLayoutEffect, useRef } from "preact/hooks";
@@ -17,6 +17,7 @@ import { Sheet } from "./sheet.tsx";
 export type MenuSnapshot = {
   /** The session the menu is of. */
   sid: string;
+  title: string;
   /** The menu holds something. */
   usable: boolean;
   /** The session has its terminal. */
@@ -103,7 +104,8 @@ export function SessionMenu({
   );
 }
 
-/* The menu as a sheet, whose button stands elsewhere. */
+/* The menu as a sheet, whose button stands elsewhere. The bar with that button may cut the title, so
+   it is whole here. */
 export function SessionMenuSheet({
   menu,
   terminalState,
@@ -128,6 +130,7 @@ export function SessionMenuSheet({
       width={SHEET_WIDTH}
       onClose={onClose}
     >
+      {menu && <h3 class="menu-title">{menu.title}</h3>}
       {menu?.live && terminalState && (
         <p class="menu-state" role="status">
           {terminalState}

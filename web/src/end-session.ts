@@ -181,7 +181,14 @@ function readMenu(end: EndSnapshot | null): MenuSnapshot | null {
   if (!session) return null;
   const live = controlLive();
   const archive = readArchive(session);
-  return { sid: session.id, usable: live || !!archive, live, end, archive };
+  return {
+    sid: session.id,
+    title: displayedTitle(session),
+    usable: live || !!archive,
+    live,
+    end,
+    archive,
+  };
 }
 
 /* A starting session and one whose board cannot be read show no items and cannot be archived. */

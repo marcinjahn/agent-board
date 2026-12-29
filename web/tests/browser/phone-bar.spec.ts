@@ -241,6 +241,8 @@ test("the bars, the sessions list and the menu fit a phone's windows", async ({
       await expect(menuButton(page)).toHaveAttribute("aria-expanded", "true");
       const menu = sessionMenu(page);
       const end = page.locator("#end-session");
+      /* The whole title above it can take the height of a low window. */
+      await end.scrollIntoViewIfNeeded();
       /* The page's frame, which fills the window. */
       await expectWhole(page.locator(".wrap"), [menu, end]);
       for (const part of [menu, end])

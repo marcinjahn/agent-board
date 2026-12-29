@@ -2987,6 +2987,12 @@
     box-shadow: var(--shadow-2);
   }
 
+  .menu-title {
+    margin-bottom: var(--space-1);
+    font-size: var(--text-bar);
+    line-height: var(--leading);
+  }
+
   .menu-state {
     color: var(--ink-2);
     font-size: var(--text-small);

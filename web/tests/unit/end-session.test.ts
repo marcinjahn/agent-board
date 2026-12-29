@@ -162,6 +162,7 @@ test("the menu of a session without a terminal holds its archiving alone, and wi
   for (const sid of ["over", "apart"])
     assert.deepStrictEqual(menuOf(sid), {
       sid,
+      title: "Untitled session",
       usable: true,
       live: false,
       end: null,
@@ -179,11 +180,36 @@ test("a starting session is not archived, and the menu of an unreadable one hold
   ];
   assert.deepStrictEqual(menuOf("broken"), {
     sid: "broken",
+    title: "Untitled session",
     usable: false,
     live: false,
     end: null,
     archive: null,
   });
+});
+
+test("the menu has the whole title of its session, whatever state that is in", async () => {
+  const { menuOf, Board } = await loaded();
+  const longest = "Sort the atlases by region. ".repeat(8).slice(0, 200);
+  const unreadable = {
+    ...session("broken", { displayedTitle: "Unreadable board" }),
+    unreadable: "not JSON",
+  } as Session;
+  Board.sessions.value = [
+    session("a", { displayedTitle: "Count the chairs" }),
+    session("over", { live: false, displayedTitle: "Fold the maps" }),
+    session("long", { displayedTitle: longest }),
+    unreadable,
+  ];
+  assert.strictEqual(longest.length, 200);
+  for (const [sid, title] of [
+    ["a", "Count the chairs"],
+    ["over", "Fold the maps"],
+    ["starting:new", "new"],
+    ["broken", "Unreadable board"],
+    ["long", longest],
+  ])
+    assert.strictEqual(menuOf(sid)?.title, title, sid);
 });
 
 test("the menu says the question of the archiving and its failure, and asking to end takes both back", async () => {

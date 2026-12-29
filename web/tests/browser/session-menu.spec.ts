@@ -10,6 +10,7 @@ import {
   sessionMenu,
 } from "./navigation";
 import { shelves } from "./overview";
+import { rectangleOf, scrollOf } from "./support/geometry";
 import { expect, test } from "./support/test";
 
 const STARTING = "opening-hours-1";
@@ -99,3 +100,131 @@ test(
     await expect(anyEnd(page)).toHaveCount(0);
   },
 );
+
+/** A title with this many characters, of which the board takes 200 at most. */
+const titleOf = (length: number) =>
+  "Repair the torn atlases and renumber the shelves of the reading room, "
+    .repeat(3)
+    .slice(0, length);
+
+const titleInMenu = (page: Page, title: string) =>
+  sessionMenu(page).getByRole("heading", {
+    name: title,
+    exact: true,
+    level: 3,
+  });
+
+test("a phone's menu begins with the whole of a long title", async ({
+  page,
+  isMobile,
+  sessions,
+}) => {
+  test.skip(!isMobile, "only a phone's menu has the title");
+  const { sid, title } = await sessions.add({ title: titleOf(150) });
+  await page.goto(`/#${sid}`);
+
+  for (const size of [
+    { width: 320, height: 568 },
+    { width: 375, height: 667 },
+  ])
+    await test.step(`${size.width}x${size.height}`, async () => {
+      await page.setViewportSize(size);
+      await openSessionMenu(page);
+      const heading = titleInMenu(page, title);
+      await expect(heading).toHaveText(title);
+      await expect(heading).toBeInViewport({ ratio: 1 });
+
+      const { width, height, visibleWidth, visibleHeight } =
+        await scrollOf(heading);
+      expect(width, "the title's width").toBeLessThanOrEqual(visibleWidth);
+      expect(height, "the title's height").toBeLessThanOrEqual(visibleHeight);
+
+      const { bottom } = await rectangleOf(heading);
+      const others = sessionMenu(page).locator(
+        ".pane-body > :not(:first-child)",
+      );
+      await expect(others).not.toHaveCount(0);
+      for (const other of await others.all())
+        expect(
+          (await rectangleOf(other)).top,
+          "what stands below the title",
+        ).toBeGreaterThanOrEqual(bottom);
+      await closeSessionMenu(page);
+    });
+});
+
+test("under the longest title every button of a phone's menu can be reached and pressed", async ({
+  page,
+  isMobile,
+  sessions,
+}) => {
+  test.skip(!isMobile, "only a phone's menu has the title");
+  const { sid, title } = await sessions.add({ title: titleOf(200) });
+  expect(title).toHaveLength(200);
+  await page.setViewportSize({ width: 320, height: 568 });
+  await page.goto(`/#${sid}`);
+  await openSessionMenu(page);
+  await expect(titleInMenu(page, title)).toHaveText(title);
+
+  const menu = sessionMenu(page);
+  const close = menu.locator(".sheet-close");
+  const expectReachable = async (id: string) => {
+    const button = menu.locator(id);
+    await button.scrollIntoViewIfNeeded();
+    await expect(button).toBeInViewport({ ratio: 1 });
+    await expect(close).toBeInViewport({ ratio: 1 });
+    return button;
+  };
+  const press = async (id: string) => (await expectReachable(id)).click();
+  /* Checks that a press would reach the button, and leaves the session as it is. */
+  const pressForTrial = async (id: string) =>
+    (await expectReachable(id)).click({ trial: true });
+
+  await press("#archive");
+  await pressForTrial("#archive-confirm");
+  await press("#archive-keep");
+  await press("#end-session");
+  await pressForTrial("#end-confirm");
+  await press("#end-cancel");
+  await expect(menu.locator("#end-session")).toBeVisible();
+  await close.click();
+  await expect(menu).toBeHidden();
+});
+
+test("the keyboard goes through the buttons of a phone's menu and passes over its title", async ({
+  page,
+  isMobile,
+  sessions,
+}) => {
+  test.skip(!isMobile, "only a phone's menu has the title");
+  const { sid, title } = await sessions.add();
+  await page.goto(`/#${sid}`);
+  await openSessionMenu(page);
+  const menu = sessionMenu(page);
+  const archive = menu.locator("#archive");
+  await expect(titleInMenu(page, title)).toBeVisible();
+  await expect(archive).toBeFocused();
+
+  await page.keyboard.press("Tab");
+  await expect(menu.locator("#end-session")).toBeFocused();
+  await page.keyboard.press("Shift+Tab");
+  await expect(archive).toBeFocused();
+  await page.keyboard.press("Shift+Tab");
+  await expect(menu.locator(".sheet-close")).toBeFocused();
+  await page.keyboard.press("Tab");
+  await expect(archive).toBeFocused();
+});
+
+test("on a desk the menu does not repeat the title of the header above it", async ({
+  page,
+  isMobile,
+  sessions,
+}) => {
+  test.skip(isMobile, "a phone's menu has the title");
+  const { sid, title } = await sessions.add();
+  await page.goto(`/#${sid}`);
+  await openSessionMenu(page);
+  await expect(sessionMenu(page).locator("#archive")).toBeVisible();
+  await expect(sessionMenu(page).getByRole("heading")).toHaveCount(0);
+  await expect(sessionMenu(page)).not.toContainText(title);
+});

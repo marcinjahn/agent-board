@@ -15,9 +15,10 @@
    what lies over the page, --shadow-key a control that can be pressed. --dim covers the page while
    what lies over it keeps the rest from being used.
 
-   --needs and --needs-ink are the fill and the text of what waits for the user, reports to read
-   included, and nothing else is filled with that colour. --mark-warn is a warning that asks nothing
-   of the user, so it is kept apart from them. --tint-* are the quiet fills of the other states. */
+   --needs and --needs-ink are the fill and the text of what waits for the user, and nothing else is
+   filled with that colour: a count of reports to read alone is quiet. --mark-warn is a warning that
+   asks nothing of the user, so it is kept apart from them. --tint-* are the quiet fills of the other
+   states. */
 @layer tokens {
   :root {
     color-scheme: light;
