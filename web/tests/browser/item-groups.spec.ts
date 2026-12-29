@@ -62,7 +62,106 @@ async function expectTopToBottom(parts: Locator[]): Promise<void> {
   expect(tops).toEqual([...tops].sort((one, other) => one - other));
 }
 
-test("items stand in groups in their order, only what waits for the user is amber, and a row's title ends after two lines", async ({
+/** Expects the title and the line of an item's row whole: all of it drawn, and none of it cut. */
+async function expectWholeRow(row: Locator, size: string): Promise<void> {
+  const line = row.locator(".grouped-line");
+  const outer = await rectangleOf(row);
+  for (const part of [
+    row.locator(".grouped-title"),
+    line,
+    line.locator(".grouped-line-words"),
+    line.locator(".line-parts"),
+    ...(await line.locator(".line-part").all()),
+  ]) {
+    const { width, height, visibleWidth, visibleHeight } = await scrollOf(part);
+    expect(width, `${part} ${size}`).toBeLessThanOrEqual(visibleWidth);
+    expect(height, `${part} ${size}`).toBeLessThanOrEqual(visibleHeight);
+    const { left, right, top, bottom } = await rectangleOf(part);
+    expect(left, `${part} ${size}`).toBeGreaterThanOrEqual(outer.left);
+    expect(right, `${part} ${size}`).toBeLessThanOrEqual(outer.right);
+    expect(top, `${part} ${size}`).toBeGreaterThanOrEqual(outer.top);
+    expect(bottom, `${part} ${size}`).toBeLessThanOrEqual(outer.bottom);
+  }
+}
+
+test("on a small phone the rows of items are read whole, however long their titles", async ({
+  page,
+  sessions,
+  isMobile,
+}) => {
+  test.skip(!isMobile, "a wide list has room for the titles");
+  const { sid } = await sessions.add();
+  const replies = await BoardReplies.of(page);
+  const ended = { status: "done", resolvedAt: minutesAgo(180) };
+  replies.change((reply) =>
+    changeSession(reply, sid, {
+      items: [
+        {
+          id: "loan-period",
+          kind: "decision",
+          status: "open",
+          title: LONG_TITLE,
+          options: [{ label: "Three weeks" }, { label: "Four weeks" }],
+          recommended: "Four weeks",
+        },
+        {
+          id: "night-run",
+          kind: "report",
+          status: "open",
+          title: LONG_TITLE,
+          body: "All letters went out.",
+          createdAt: minutesAgo(3),
+        },
+        {
+          id: "opening-hours",
+          kind: "decision",
+          title: LONG_TITLE,
+          user: { answer: "Open until seven" },
+          typed: "delivered",
+          ...ended,
+        },
+        {
+          id: "late-fines",
+          kind: "decision",
+          title: LONG_TITLE,
+          user: { answer: "Ask for no fines in the first week of a delay" },
+          ...ended,
+        },
+      ],
+    }),
+  );
+  await page.goto(`/#${sid}`);
+  await page.locator("#finished-toggle").click();
+
+  const lines = {
+    "loan-period": ["Decision", "2 answers, one recommended"],
+    "night-run": ["Report", /^came\s\d+\smin\sago$/],
+    "opening-hours": [
+      "Decision",
+      /^answered\s3\sh\sago$/,
+      "“Open until seven”",
+      "Delivered.",
+    ],
+    "late-fines": ["Decision", /^answered\s3\sh\sago$/],
+  };
+  for (const size of [
+    { width: 320, height: 568 },
+    { width: 375, height: 667 },
+  ]) {
+    await page.setViewportSize(size);
+    for (const [item, parts] of Object.entries(lines)) {
+      const row = rowOf(page, item);
+      await expect(row.locator(".grouped-title")).toHaveText(LONG_TITLE);
+      await expect(row.locator(".line-part")).toHaveText(parts);
+      await expectWholeRow(row, `at ${size.width}x${size.height}`);
+    }
+    expect((await scrollOf(page.locator("html"))).width).toBeLessThanOrEqual(
+      size.width,
+    );
+  }
+});
+
+test("items stand in groups in their order, only what waits for the user is amber, and a row's title is whole", async ({
   page,
   sessions,
 }, { project }) => {
@@ -160,16 +259,7 @@ test("items stand in groups in their order, only what waits for the user is ambe
         `the height of a row ${size}`,
       ).toBeGreaterThanOrEqual(touch ? 60 : 50);
 
-    const title = rowOf(page, "shelf-codes").getByText(LONG_TITLE);
-    const lineHeight = await title.evaluate((element) =>
-      parseFloat(getComputedStyle(element).lineHeight),
-    );
-    expect((await rectangleOf(title)).height, `the title ${size}`).toBeCloseTo(
-      2 * lineHeight,
-      0,
-    );
-    const { height, visibleHeight } = await scrollOf(title);
-    expect(height, `the title is cut ${size}`).toBeGreaterThan(visibleHeight);
+    await expectWholeRow(rowOf(page, "shelf-codes"), size);
     expect((await scrollOf(page.locator("html"))).width).toBeLessThanOrEqual(
       page.viewportSize()!.width,
     );
@@ -187,7 +277,7 @@ test("items stand in groups in their order, only what waits for the user is ambe
     items.locator(".grouped-label"),
     items.locator(".grouped-line-words"),
     finished.locator(".grouped-title"),
-    finished.locator(".grouped-age"),
+    finished.locator(".line-part", { hasText: /^done\s/ }),
   ];
   const completed = page.locator("#initiative-completed");
   const quietOfInitiative = [

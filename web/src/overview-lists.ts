@@ -17,6 +17,7 @@ import type {
 } from "./rules/item-groups.ts";
 import * as ItemRules from "./rules/item-rules.ts";
 import type { CopyControl, Delivery } from "./rules/item-rules.ts";
+import { sameParts } from "./rules/line-parts.ts";
 import type { Outline } from "./rules/list-outline.ts";
 import * as ListUpdate from "./rules/list-update.ts";
 import * as MirroredItems from "./rules/mirrored-items.ts";
@@ -396,7 +397,7 @@ function sameItemRow(before: ItemEntry, next: ItemEntry): boolean {
     before.mark !== next.mark ||
     before.state !== next.state ||
     before.line.ref !== next.line.ref ||
-    before.line.text !== next.line.text
+    !sameParts(before.line.parts, next.line.parts)
   )
     return false;
   if (!isStored(before) || !isStored(next))

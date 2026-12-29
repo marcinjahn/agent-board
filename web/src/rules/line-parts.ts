@@ -2,6 +2,7 @@
    it is drawn, so that it is right each time the line is drawn again. */
 
 import { ago, lasting } from "./time-ago.ts";
+import { sameFields } from "./unchanged.ts";
 
 export type LinePart = {
   text: string;
@@ -29,6 +30,16 @@ export function lineWords(parts: readonly LinePart[]): string {
     .map((part) => partWords({ ...part, text: part.spoken ?? part.text }))
     .filter(Boolean)
     .join(", ");
+}
+
+export function sameParts(
+  before: readonly LinePart[],
+  next: readonly LinePart[],
+): boolean {
+  return (
+    before.length === next.length &&
+    before.every((part, index) => sameFields(part, next[index]!))
+  );
 }
 
 export function saysTime(parts: readonly LinePart[]): boolean {

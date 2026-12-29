@@ -49,7 +49,10 @@ test(
     await page.locator("#finished-toggle").click();
     const expectTicked = async () => {
       await expect(needing).toHaveCount(0);
-      await expect(row).toContainText("Action · Sending.");
+      await expect(row.locator(".line-part")).toHaveText([
+        "Action",
+        "Sending.",
+      ]);
       await expect(listed).toHaveText("1");
       await expect(page).toHaveTitle(`(1) ${title} - agent-board`);
     };
@@ -103,7 +106,11 @@ test(
       );
     await poll(page);
 
-    await expect(needing).toContainText("Action · asked again");
+    await expect(needing.locator(".line-part")).toHaveText([
+      "Action",
+      "asked again",
+      "nothing to run",
+    ]);
     await expect(answer).toBeFocused();
     await expect(answer).toHaveValue("Three weeks");
 

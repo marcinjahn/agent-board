@@ -1,7 +1,12 @@
 import assert from "node:assert";
 import { afterEach, beforeEach, test, vi } from "vitest";
 
-import { lineWords, partWords, saysTime } from "../../src/rules/line-parts.ts";
+import {
+  lineWords,
+  partWords,
+  sameParts,
+  saysTime,
+} from "../../src/rules/line-parts.ts";
 
 const NOW = Date.parse("2026-01-01T12:00:00Z");
 const SIX_MINUTES_AGO = "2026-01-01T11:54:00Z";
@@ -62,6 +67,14 @@ test("what is spoken of a part is heard in place of what is drawn", () => {
     lineWords([count, working]),
     "9 of 16 tasks done, working for\u00a06\u00a0min",
   );
+});
+
+test("two lines are the same where each part says the same of the same time", () => {
+  const line = () => [{ text: "a" }, { text: "b", at: SIX_MINUTES_AGO }];
+  assert.ok(sameParts(line(), line()));
+  assert.ok(!sameParts(line(), line().slice(1)));
+  assert.ok(!sameParts(line(), [{ text: "a" }, { text: "b" }]));
+  assert.ok(!sameParts(line(), line().reverse()));
 });
 
 test("a line says a time where one of its parts does", () => {

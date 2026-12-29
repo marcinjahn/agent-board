@@ -402,7 +402,7 @@ test("a reply to a report is typed through polls and saved as the user's words",
   await expect(nothingToDo).toHaveText("Nothing needs you right now.");
 
   await page.locator("#finished-toggle").click();
-  await expect(row).toContainText("Report · Sending.");
+  await expect(row.locator(".line-part")).toHaveText(["Report", "Sending."]);
   await openItem(page, "renewals");
   await expect(sheet).toContainText(`Your reply: ${words}`);
   await expect(sheet).toContainText("Saved. Sending.");

@@ -3,21 +3,27 @@
 
 import * as ItemRules from "./item-rules.ts";
 import type { Delivery, StoredItem } from "./item-rules.ts";
+import type { LinePart } from "./line-parts.ts";
 import * as MirroredItems from "./mirrored-items.ts";
 import * as NotificationRules from "./notification-rules.ts";
+import { instant } from "./time-ago.ts";
 
 export type RowLine = {
-  /** Names the pull request that the row is of, else empty. */
+  /** Names the pull request that the row is of, else empty. It stands before the parts. */
   ref: string;
-  text: string;
+  parts: LinePart[];
 };
 
 type Words = [tone: string, text: string];
 
 const { str } = NotificationRules;
 
-/* More than any row has room for. */
-const LONGEST = 200;
+/* In characters. A free text that is longer is left out of the row, never cut. */
+const LONGEST_GIVEN = 40;
+const LONGEST_REASON = 80;
+
+/* Only a capital after it shows that a full stop ended the sentence and not an abbreviation. */
+const FIRST_SENTENCE = /^.*?[.!?…]["”')]*(?=\s["“'(]*\p{Lu})/u;
 
 const KIND_WORDS: Partial<Record<string, string>> = {
   decision: "Decision",
@@ -54,20 +60,26 @@ function counted(count: number, one: string, more: string): string {
   return count + " " + (count === 1 ? one : more);
 }
 
-function joined(parts: (string | null | undefined)[]): string {
-  return parts.filter(Boolean).join(" · ");
+/* A part for each of the `texts` that says something. */
+function textParts(...texts: (string | null | undefined)[]): LinePart[] {
+  return texts.flatMap((text) => (text ? [{ text }] : []));
 }
 
-/* The first words of a Markdown text as plain ones. */
-function firstWords(markdown: unknown): string {
-  return str(markdown)
-    .slice(0, 2 * LONGEST)
-    .replace(/^\s*(?:```.*|#{1,6}\s+|>\s?|[-*+]\s+|\d+\.\s+)/gm, "")
-    .replace(/!?\[([^\]]*)\]\([^)]*\)/g, "$1")
-    .replace(/\*\*|__|`/g, "")
-    .replace(/\s+/g, " ")
-    .trim()
-    .slice(0, LONGEST);
+function fits(text: string, longest: number): boolean {
+  return [...text].length <= longest;
+}
+
+function onOneLine(text: string): string {
+  return text.replace(/\s+/g, " ").trim();
+}
+
+function plainWords(markdown: unknown): string {
+  return onOneLine(
+    str(markdown)
+      .replace(/^\s*(?:```.*|#{1,6}\s+|>\s?|[-*+]\s+|\d+\.\s+)/gm, "")
+      .replace(/!?\[([^\]]*)\]\([^)]*\)/g, "$1")
+      .replace(/\*\*|__|`/g, ""),
+  );
 }
 
 function answers(item: StoredItem): string {
@@ -89,21 +101,52 @@ function commands(item: StoredItem): string {
     : "nothing to run";
 }
 
-function asks(item: StoredItem): string {
-  if (item.kind === "decision") return answers(item);
-  if (item.kind === "action") return commands(item);
-  return firstWords(item.body);
+function asks(item: StoredItem): LinePart[] {
+  if (item.kind === "decision") return [{ text: answers(item) }];
+  if (item.kind === "action") return [{ text: commands(item) }];
+  if (item.kind === "report")
+    return [{ text: "came", at: str(item.createdAt) || str(item.updatedAt) }];
+  return [];
 }
 
-function ending(item: StoredItem): string {
-  const given = (item.user as { answer?: unknown } | null | undefined)?.answer;
-  const answer = ItemRules.freeText(given).replace(/\s+/g, " ");
+function reason(item: StoredItem): LinePart[] {
+  const whole = plainWords(item.why) || plainWords(item.note);
+  const said = [whole, FIRST_SENTENCE.exec(whole)?.[0]].find(
+    (text) => text && fits(text, LONGEST_REASON),
+  );
+  return [
+    said ? { text: said } : { text: "Waiting", since: str(item.createdAt) },
+  ];
+}
+
+/* What the user gave on the item, if it has room beside what became of it. */
+function given(item: StoredItem, delivery: Delivery | null): LinePart[] {
+  const quoted = "“" + answerOf(item) + "”";
+  return fits(quoted + (delivery?.text ?? ""), LONGEST_GIVEN)
+    ? [{ text: quoted }]
+    : [];
+}
+
+function answerOf(item: StoredItem): string {
+  const user = item.user as { answer?: unknown } | null | undefined;
+  return onOneLine(str(user?.answer));
+}
+
+function ending(item: StoredItem, delivery: Delivery | null): LinePart[] {
+  const at = str(item.resolvedAt);
+  if (item.status === "dropped") return [{ text: "dropped", at }];
+  const answered = !!answerOf(item);
   if (item.kind === "report")
-    return answer ? "replied “" + answer + "”" : "read";
-  if (item.status === "dropped") return "dropped";
-  if (item.kind === "decision")
-    return answer ? "answered “" + answer + "”" : "closed without an answer";
-  return "done";
+    return answered
+      ? [{ text: "replied", at }, ...given(item, delivery)]
+      : [{ text: "read", at }];
+  if (item.kind !== "decision") return [{ text: "done", at }];
+  if (answered) return [{ text: "answered", at }, ...given(item, delivery)];
+  /* The first part already says that it is closed, so the second one is there for its time alone. */
+  return [
+    { text: "closed without an answer" },
+    ...(instant(at) === null ? [] : [{ text: "closed", at }]),
+  ];
 }
 
 function pullLine(item: StoredItem): RowLine {
@@ -111,8 +154,25 @@ function pullLine(item: StoredItem): RowLine {
   const checks = finished ? null : checksWords(item.checks);
   return {
     ref: ItemRules.pullRef(item),
-    text: joined([pullStateWords(item.prState)[1], checks?.[1]]),
+    parts: textParts(pullStateWords(item.prState)[1], checks?.[1]),
   };
+}
+
+function itemParts(
+  item: StoredItem,
+  delivery: Delivery | null,
+  askedAgain: boolean,
+): LinePart[] {
+  const kind = KIND_WORDS[str(item.kind)];
+  if (!NotificationRules.isOpen(item))
+    return [
+      ...textParts(kind),
+      ...ending(item, delivery),
+      ...textParts(delivery?.text),
+    ];
+  if (item.kind === "waiting") return reason(item);
+  if (delivery) return textParts(kind, delivery.text);
+  return [...textParts(kind, askedAgain ? "asked again" : null), ...asks(item)];
 }
 
 /* `delivery` is what became of what the user gave on the item, if there is anything to say of it.
@@ -123,19 +183,7 @@ export function itemLine(
   askedAgain: boolean,
 ): RowLine {
   if (item.kind === "pr") return pullLine(item);
-  const kind = KIND_WORDS[str(item.kind)];
-  if (!NotificationRules.isOpen(item))
-    return { ref: "", text: joined([kind, ending(item), delivery?.text]) };
-  if (item.kind === "waiting")
-    return { ref: "", text: firstWords(item.why) || firstWords(item.note) };
-  return {
-    ref: "",
-    text: joined([
-      kind,
-      askedAgain && !delivery ? "asked again" : null,
-      delivery ? delivery.text : asks(item),
-    ]),
-  };
+  return { ref: "", parts: itemParts(item, delivery, askedAgain) };
 }
 
 /* Of a dialog of the session's terminal. */
@@ -143,6 +191,8 @@ export function dialogLine(dialog: unknown): RowLine {
   const { subagent, ending: ended } = MirroredItems.lines(dialog);
   return {
     ref: "",
-    text: joined(ended.length ? ended : ["Waits in the terminal", subagent]),
+    parts: ended.length
+      ? textParts(...ended)
+      : textParts("Waits in the terminal", subagent),
   };
 }

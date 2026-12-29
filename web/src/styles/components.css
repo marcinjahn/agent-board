@@ -250,20 +250,22 @@
     font-weight: 400;
   }
 
-  /* A title takes two lines at most, in a row and in the bar of a phone. */
-  :is(.grouped-title, .bar-name) {
+  .grouped-title {
+    font-size: var(--text-row);
+    font-weight: 400;
+    line-height: var(--leading-row);
+    overflow-wrap: anywhere;
+  }
+
+  /* The name of a session takes two lines at most, in its row and in the bar of a phone. */
+  .grouped-row.tab .grouped-title,
+  .bar-name {
     display: -webkit-box;
     overflow: hidden;
     overflow-wrap: anywhere;
     -webkit-box-orient: vertical;
     -webkit-line-clamp: 2;
     line-clamp: 2;
-  }
-
-  .grouped-title {
-    font-size: var(--text-row);
-    font-weight: 400;
-    line-height: var(--leading-row);
   }
 
   .grouped-row.strong :is(.grouped-title, .grouped-row-number) {
@@ -275,20 +277,14 @@
   }
 
   .grouped-line {
-    display: flex;
-    min-width: 0;
-    height: var(--leading-line);
-    overflow: clip;
     color: var(--ink-2);
     font-size: var(--text-line);
     line-height: var(--leading-line);
+    overflow-wrap: anywhere;
   }
 
   .grouped-line-words {
-    min-width: 0;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
+    display: block;
   }
 
   .grouped-refusal {
@@ -418,22 +414,6 @@
     font-size: var(--text-micro);
   }
 
-  /* The line of a row that is not pressed is a remark, which is read whole, as running text. That of
-     a session wraps between its parts. */
-  .grouped-row:is(.plain, .tab) .grouped-line {
-    display: block;
-    height: auto;
-    overflow-wrap: anywhere;
-  }
-
-  .grouped-row:is(.plain, .tab) .grouped-line-words {
-    white-space: normal;
-  }
-
-  .grouped-row.tab .grouped-line-words {
-    display: block;
-  }
-
   /* Holds the unseen text of its parts, which would else stand out of what scrolls around it. */
   .parts-line {
     position: relative;
@@ -484,25 +464,10 @@
     line-clamp: 3;
   }
 
-  /* A row of a plan is read whole: its title and its line take the lines that they need. */
-  .grouped-row[data-step] .grouped-title {
-    display: block;
-    overflow: visible;
-    -webkit-line-clamp: none;
-    line-clamp: none;
-  }
-
-  .grouped-row[data-step] .grouped-line {
-    display: block;
-    height: auto;
-    overflow: visible;
-  }
-
+  /* The line of a row of a plan may begin with a mark, beside which its parts wrap. */
   .grouped-row[data-step] .grouped-line-words {
     display: flex;
     align-items: flex-start;
-    overflow: visible;
-    white-space: normal;
   }
 
   .grouped-row[data-step] .parts-line {

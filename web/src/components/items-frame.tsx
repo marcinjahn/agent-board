@@ -12,15 +12,16 @@ import { isStored } from "../overview-lists.ts";
 import type { FinishedPart, GroupPart, ItemEntry } from "../overview-lists.ts";
 import type { FinishedKey, OpenGroupKey } from "../rules/item-groups.ts";
 import * as ItemRules from "../rules/item-rules.ts";
+import { saysTime } from "../rules/line-parts.ts";
 import * as MirroredItems from "../rules/mirrored-items.ts";
 import { str } from "../rules/notification-rules.ts";
 import type { RowLine } from "../rules/row-lines.ts";
 import { itemMark } from "../rules/row-marks.ts";
-import { ago } from "../rules/time-ago.ts";
 import * as SelectionStore from "../stores/selection.ts";
 import { DrawnOnChange } from "./drawn-on-change.ts";
 import { FoldedEnd, ListGroup, ListRow, MoreRow } from "./grouped-list.tsx";
-import { refusalOf, Since } from "./row-parts.tsx";
+import { LineParts } from "./line-parts.tsx";
+import { refusalOf } from "./row-parts.tsx";
 import type { RowValues } from "./row-values.ts";
 import { useTrackedRow } from "./tracked-row.ts";
 
@@ -64,19 +65,17 @@ type GroupLook = {
   /** The label says how many rows there are. */
   numbered?: boolean;
   strong?: boolean;
-  /** The rows say how long ago something was. */
-  timed?: boolean;
 };
 
 const GROUPS: Record<OpenGroupKey, GroupLook> = {
   needs: { label: "Needs you", numbered: true, strong: true },
-  reports: { label: "To read", numbered: true, strong: true, timed: true },
+  reports: { label: "To read", numbered: true, strong: true },
   prs: { label: "Pull requests, in merge order" },
   waiting: { label: "Waiting on others" },
 };
 
 const FINISHED: Record<FinishedKey, GroupLook> = {
-  "finished-items": { label: "Finished items", timed: true },
+  "finished-items": { label: "Finished items" },
   "finished-prs": { label: "Closed pull requests" },
 };
 
@@ -165,7 +164,7 @@ function itemRows({
       strong={look.strong}
       pointedAt={pointedAt === entry.key}
       refusal={refusalOf(entry, { unsaved: unsaved[entry.key] })}
-      timeLabels={look.timed ? timeLabels : undefined}
+      timeLabels={saysTime(entry.line.parts) ? timeLabels : undefined}
     />
   ));
 }
@@ -175,13 +174,13 @@ type ItemRowProps = RowLook & {
   pointedAt: boolean;
   /** Why a change of the item was not saved. It stands in place of the second line. */
   refusal: string | null;
-  /** Undefined for a row without an age. */
+  /** Has the row drawn again once its time needs other words; undefined for a row without one. */
   timeLabels: number | undefined;
 };
 
 /* All that a row is drawn from is among its props, or it would be left as it was. */
 class ItemRow extends DrawnOnChange<ItemRowProps> {
-  override render(props: ItemRowProps) {
+  override render({ timeLabels: _, ...props }: ItemRowProps) {
     return <TrackedItemRow {...props} />;
   }
 }
@@ -191,13 +190,11 @@ function TrackedItemRow({
   entry,
   pointedAt,
   refusal,
-  timeLabels,
   ...look
-}: ItemRowProps) {
+}: Omit<ItemRowProps, "timeLabels">) {
   const ref = useRef<HTMLButtonElement>(null);
   useTrackedRow(ref, entry.key);
   const { id, kind, title } = factsOf(entry);
-  const at = timeLabels === undefined ? "" : timeOf(entry);
   /* The cursor of the keyboard gives one row of the page a stop of the tab key. */
   return (
     <ListRow
@@ -212,12 +209,11 @@ function TrackedItemRow({
       title={title}
       line={
         refusal === null ? (
-          lineOf(entry.line)
+          <ItemLine line={entry.line} />
         ) : (
           <span class="grouped-refusal">{refusal}</span>
         )
       }
-      age={ago(at) ? <Since iso={at} /> : null}
       onClick={() =>
         openRow({ sid, kind: "item", key: entry.key }, { by: "press" })
       }
@@ -225,13 +221,9 @@ function TrackedItemRow({
   );
 }
 
-function lineOf({ ref, text }: RowLine) {
-  if (!ref) return text;
-  return (
-    <>
-      <span class="grouped-ref">{ref}</span> {text}
-    </>
-  );
+function ItemLine({ line: { ref, parts } }: { line: RowLine }) {
+  const named = { text: ref, drawn: <span class="grouped-ref">{ref}</span> };
+  return <LineParts parts={ref ? [named, ...parts] : parts} />;
 }
 
 function factsOf(entry: ItemEntry): {
@@ -255,13 +247,4 @@ function factsOf(entry: ItemEntry): {
     kind,
     title: title || (kind === "pr" ? ItemRules.pullRef(item) : ""),
   };
-}
-
-/* A report is as old as it is, and anything finished as long as it is so. */
-function timeOf(entry: ItemEntry): string {
-  if (!isStored(entry)) return "";
-  const { item, state } = entry;
-  return state === "done" || state === "dropped"
-    ? str(item.resolvedAt)
-    : str(item.createdAt) || str(item.updatedAt);
 }

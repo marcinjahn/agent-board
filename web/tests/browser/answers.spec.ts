@@ -98,9 +98,9 @@ test(
     const sheet = openedSheet(page);
     const again = sheet.getByRole("button", { name: /send again/i });
     delivery("sending");
-    await expect(groupedRow(page, "items-needs", "loan-period")).toContainText(
-      "Decision · 2 answers",
-    );
+    await expect(
+      groupedRow(page, "items-needs", "loan-period").locator(".line-part"),
+    ).toHaveText(["Decision", "2 answers"]);
 
     const letSave = await holdSaves(page);
     const posted = page.waitForRequest(
@@ -114,8 +114,10 @@ test(
     await expect(page).toHaveTitle(`${title} - agent-board`);
     await page.locator("#finished-toggle").click();
     await expect(
-      groupedRow(page, "items-finished-items", "loan-period"),
-    ).toContainText("Decision · Sending.");
+      groupedRow(page, "items-finished-items", "loan-period").locator(
+        ".line-part",
+      ),
+    ).toHaveText(["Decision", "Sending."]);
     const finished = page.locator("#items-finished");
     await expect(finished.getByText("Finished items")).toHaveCount(0);
     await expect(
@@ -149,7 +151,12 @@ test(
 
     delivery("delivered");
     await poll(page);
-    await expect(row).toContainText("answered “Four weeks” · Delivered.");
+    await expect(row.locator(".line-part")).toHaveText([
+      "Decision",
+      /^answered/,
+      "“Four weeks”",
+      "Delivered.",
+    ]);
     await openItem(page, "loan-period");
     await expect(sheet).toContainText("Decided: Four weeks");
     await expect(again).toHaveCount(0);
@@ -185,7 +192,10 @@ test(
     );
     await poll(page);
     await page.locator("#finished-toggle").click();
-    await expect(row).toContainText("answered “Five weeks”");
+    await expect(row.locator(".line-part")).toContainText([
+      /^answered\s/,
+      "“Five weeks”",
+    ]);
     await openItem(page, "loan-period");
     await expect(sheet).toContainText("Decided: Five weeks");
   },
