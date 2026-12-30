@@ -2140,14 +2140,19 @@ its answer, opens the Control view for a dialog that can be answered there, and 
 phase's tasks.
 
 By touch in a window narrower than 900 px, while the on-screen keyboard is open for a field other
-than the message box and the terminal, such as the search, an answer or a field of the start form, what is below the bar
+than the message box and the terminal, such as the search or a field of the start form, what is below the bar
 takes the height above the keyboard, and the field is brought to the middle of it until you scroll.
 A long press there selects what you read, such as an item's text, a report or a command, not the
 buttons, the bar or the headings that fold.
 
+By touch, while you type in a sheet, such as an answer or a reply, the sheet stands in the part above
+the keyboard with the field and its button in sight, and what is behind it stays where it is. With
+little room the sheet takes all of that part and its head is one line. With still less, the button
+scrolls with the sheet's text, so scroll down to it. Closing the keyboard puts the sheet back.
+
 By touch side by side, the on-screen keyboard leaves the panes where they are, fitted into the part
-of the window it does not cover. Their widths stay, so the terminal loses rows only, and the field
-being typed in is brought to the middle of its own pane, while what you read in the Overview keeps
+of the window it does not cover. Their widths stay, so the terminal loses rows only, and a field of a
+pane that is typed in is brought to the middle of it, while what you read in the Overview keeps
 its place. With less than 220 px above the keyboard the bars at the top of the panes go. Moving the
 focus into or out of the Control view while the keyboard stays open also changes the terminal's
 rows, because the key row shows only while the focus is there.

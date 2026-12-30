@@ -301,7 +301,8 @@
   rule (`compactPlace()`), but it follows the visible part of a pinched page, also at rest.
   `on-screen-keyboard.ts` writes all four in `readViewport()`, the one way for every event, timer
   and focus change; it reads again after a wait until two readings are the same, as iOS changes the
-  values late or without an event. The keyboard is open for the session (the message box
+  values late or without an event. While a sheet's field is typed in it also reads on every frame for
+  a while (see "A sheet and the on-screen keyboard"). The keyboard is open for the session (the message box
   or the terminal) or for the page (any other text field): `keyboardUse()`, held in
   `LayoutStore.keyboardUse` and as `data-keyboard` on `.wrap`. In `phone` only the session's use
   changes the parts around the terminal and resizes it, and either use takes the bar of places
@@ -312,7 +313,8 @@
   On a touch screen a focused field of the page is
   scrolled to the centre, of its own pane where there are panes, at every step of the keyboard
   until the reader scrolls, and no input sticks to the pane's edge over it; a field in a sheet is
-  scrolled only where it is not whole in sight. With a coarse pointer what is pressed as a whole (buttons,
+  instead brought to the middle of what scrolls in the sheet, and only where it and its label are not
+  whole in sight. With a coarse pointer what is pressed as a whole (buttons,
   summaries, labels of checkboxes and radios, the phone's bar and the bar of places) is not selected
   by a long press, and what is read is, an item's title in the label of its checkbox included.
   `phone` drops the columns' boxes with
@@ -362,8 +364,22 @@
 While a field in a sheet has the focus on a touch screen, the sheet stands in the visual viewport
 with its lower edge on the keyboard, and the page behind it stands still. Every field that opens a
 keyboard counts by being inside `dialog.sheet` (`sheetAround()` of `components/sheet.tsx`), so a new
-sheet needs nothing of its own.
+sheet needs nothing of its own. Only a coarse pointer counts (`isFollowed()` of
+`on-screen-keyboard.ts`): with a fine pointer, in a sheet without a focused field, and where the
+visual viewport does not shrink (a tablet's floating or split keyboard, a hardware keyboard) nothing
+moves. Fields outside a sheet are not concerned.
 
+- The sheet's top is in the visual viewport and its lower edge on the lower edge of it, less the safe
+  area, within a frame of each `resize` and `scroll`.
+- The field is whole in sight with its label, and the foot's button too where the visual viewport is
+  at least 320 px high. `showInPane()` scrolls what scrolls in the sheet for it, by `scrollToField()`
+  of `page-layout.ts`, never the document.
+- In a visual viewport under 360 px high the sheet takes all of it and its head is one line, and head
+  and foot leave at least 96 px for the body. Where there is no room for a fixed foot, the foot
+  scrolls with the body, so that the field and the control that sends it both stay reachable. The
+  style sheet keeps this.
+- The bar of places is not drawn over or beside the sheet while the keyboard is open
+  (`updateKeyboard()`; `sheetPlace()` lets the sheet cover the bar's room), and returns after.
 - The style sheet places every sheet by `--frame-top` and `--frame-height`, the variables of the page
   frame. A sheet that is measured from a pane (`over-pane`, `clear-of-places`) takes the
   `--sheet-*` variables besides, which `sheet-place.ts` writes from `sheetPlace()`. CSS alone does
@@ -386,7 +402,8 @@ sheet needs nothing of its own.
 
 `tests/browser/phone-keyboard.ts` is a stand-in for the keyboard: it sets the values and sends the
 events, late or not at all, and can count boxes from either viewport. It shows that the page follows
-what is described here, not what a phone does.
+what is described here, not what a phone does. The `stand-in-keyboard-*` scenes of
+`scripts/page-pictures.mjs` use it too.
 
 What browsers do, as read on 2026-12-30:
 

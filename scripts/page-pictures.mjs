@@ -1599,7 +1599,13 @@ const WORK_PHASES_MOVED = [
    that scrolls by itself to its beginning, and `scroll` scrolls what scrolls what it names by
    `share` of the way. The step `ask` has the page ask again as one that comes back into sight does,
    `plan` writes a session's plan anew, and `keyboard` leaves what a phone's on-screen keyboard would
-   of the window, after which `focused` keeps the focus where the steps left it.
+   of the window, after which `focused` keeps the focus where the steps left it. It is given as the
+   visible viewport's `height` and `top`, as the pixels it `covers` (a number, or one by the window)
+   with that `top`, or as what a stand-in keyboard does next: `scrollsTo`, `scrollsDocumentTo`,
+   `movesSilentlyAfter` milliseconds to `top`, or `closes`.
+   A scene with `standIn` is pictured as its steps left it: nothing is scrolled back and the page is
+   not told of the window's size again, either of which would move what the keyboard left behind.
+   Where the visible viewport, the sheet and its field are is printed with each of its pictures.
    `stored` is what the browser has stored before the page loads, `permission` what it says of
    notifications, and `contrast` how much contrast it asks for. */
 const TO_THE_LIST = { click: "#sessions-back", in: ["phone"] };
@@ -2228,6 +2234,76 @@ const PAUSE_SCENES = [
   }),
 ];
 
+/* A phone's keyboard by its height, a tablet's by its share of the window. */
+const usualKeyboard = ({ width, height }) =>
+  Math.min(width, height) < 600 ? 260 : Math.round(0.4 * height);
+const KEYBOARD_UP = { keyboard: { covers: usualKeyboard, top: 0 } };
+const KEYBOARD_CLOSES = { keyboard: { closes: true } };
+
+const ANSWER_TYPED = [
+  { click: "#it-loan-period" },
+  {
+    fill: "#ans-loan-period",
+    text: "Five weeks, six in summer, and one renewal more for members who live outside the town",
+  },
+];
+
+const keyboardScene = (name, steps, more) => ({
+  name: `stand-in-keyboard-${name}`,
+  board: "main",
+  hash: "loans",
+  ready: SESSION_SHOWN,
+  steps,
+  standIn: true,
+  window: true,
+  ...more,
+});
+
+const typingScene = (name, steps, more) =>
+  keyboardScene(name, [...ANSWER_TYPED, ...steps], {
+    focused: true,
+    ...more,
+  });
+
+const STAND_IN_KEYBOARD_SCENES = [
+  typingScene("before", [], { focused: false }),
+  typingScene("top", [KEYBOARD_UP]),
+  typingScene("moved", [
+    KEYBOARD_UP,
+    { keyboard: { scrollsDocumentTo: 100 } },
+    { keyboard: { scrollsTo: 100 } },
+  ]),
+  typingScene("short", [{ keyboard: { height: 300, top: 0 } }]),
+  typingScene("low", [{ keyboard: { height: 180, top: 0 } }]),
+  typingScene("low-send", [
+    { keyboard: { height: 180, top: 0 } },
+    { scroll: "#sub-loan-period", share: 1 },
+  ]),
+  typingScene("floating", []),
+  typingScene("closed", [KEYBOARD_UP, KEYBOARD_CLOSES]),
+  keyboardScene("list-before", []),
+  keyboardScene("list-after", [
+    ...ANSWER_TYPED,
+    KEYBOARD_UP,
+    { keyboard: { movesSilentlyAfter: 100, top: 100 } },
+    { keyboard: { scrollsDocumentTo: 100 } },
+    { click: "#opened-row .sheet-close" },
+    KEYBOARD_CLOSES,
+  ]),
+  keyboardScene(
+    "report",
+    [
+      { click: "#it-renewal-notes" },
+      { click: "#rep-renewal-notes" },
+      { fill: "#ans-renewal-notes", text: "Ask for the e-mail address too" },
+      KEYBOARD_UP,
+    ],
+    { board: "working", focused: true },
+  ),
+  // An action has no field, so its sheet is to stand as it did.
+  keyboardScene("action", [{ click: "#it-shelf-codes" }, KEYBOARD_UP]),
+];
+
 const SCENES = [
   { name: "waiting", board: "main", hash: "loans", ready: SESSION_SHOWN },
   {
@@ -2553,6 +2629,7 @@ const SCENES = [
     focused: true,
     window: true,
   },
+  ...STAND_IN_KEYBOARD_SCENES,
   {
     name: "bar-solid",
     board: "main",
@@ -2758,6 +2835,35 @@ async function startMadeUpBoard(run, binary, name, now) {
 
 /* ---------- the browser ---------- */
 
+/* Does what a `keyboard` step says, in a window of the size `viewport`. */
+async function moveKeyboard(keyboard, move, viewport) {
+  const { covers, height, top } = move;
+  if (move.closes) return keyboard.closes();
+  if (move.scrollsTo !== undefined) return keyboard.scrollsTo(move.scrollsTo);
+  if (move.scrollsDocumentTo !== undefined)
+    return keyboard.scrollsDocumentTo(move.scrollsDocumentTo);
+  if (move.movesSilentlyAfter !== undefined)
+    return keyboard.movesSilentlyAfter(move.movesSilentlyAfter, top);
+  if (covers === undefined) return keyboard.leaves({ height, top });
+  const covered = typeof covers === "function" ? covers(viewport) : covers;
+  return keyboard.leaves({ height: viewport.height - covered, top });
+}
+
+/* The boxes are given as left, top, width and height in the window. */
+function measure(tab) {
+  return tab.evaluate(() => {
+    const { offsetTop, height } = window.visualViewport;
+    const box = (element) => {
+      if (!element) return "none";
+      const { x, y, width, height } = element.getBoundingClientRect();
+      return [x, y, width, height].map(Math.round).join(" ");
+    };
+    const sheet = document.querySelector("dialog.sheet[open]");
+    const field = sheet?.querySelector("input, textarea");
+    return `visible viewport at ${offsetTop}, ${height} high; sheet ${box(sheet)}; field ${box(field)}; document at ${document.documentElement.scrollTop}`;
+  });
+}
+
 /* Takes the picture `job` describes and returns the computed styles it asks for. A scene that
    changes its board's plan has it written back, for the scenes after it. */
 async function takePicture(browser, job) {
@@ -2909,7 +3015,7 @@ async function takePicture(browser, job) {
           phases,
         });
       } else if (step.keyboard) {
-        await keyboard.leaves(step.keyboard);
+        await moveKeyboard(keyboard, step.keyboard, job.viewport);
       } else if (step.press) {
         await tab.keyboard.press(step.press);
       } else if (step.fill) {
@@ -2936,8 +3042,9 @@ async function takePicture(browser, job) {
     // for: of the column of the desk or the pane of a phone. Where an element does not scroll,
     // scrolling it does nothing.
     await tab.evaluate(
-      ({ share, focused }) => {
+      ({ share, focused, standIn }) => {
         if (!focused) document.activeElement?.blur();
+        if (standIn) return;
         for (const id of ["main-scroll", "page-pane"]) {
           const scroller = document.getElementById(id);
           scroller?.scrollTo(
@@ -2949,13 +3056,16 @@ async function takePicture(browser, job) {
       {
         share: job.scene.atEnd ? 1 : (job.scene.scrolled ?? 0),
         focused: job.scene.focused,
+        standIn: job.scene.standIn,
       },
     );
     // Whether the page has been told of the window's size by now is a matter of timing on a phone.
-    await tab.evaluate(() => {
-      window.visualViewport.dispatchEvent(new Event("resize"));
-    });
+    if (!job.scene.standIn)
+      await tab.evaluate(() => {
+        window.visualViewport.dispatchEvent(new Event("resize"));
+      });
     await settle();
+    const measured = job.scene.standIn ? await measure(tab) : null;
 
     const styles = job.styles
       ? await tab.evaluate(() => {
@@ -3013,7 +3123,7 @@ async function takePicture(browser, job) {
       animations: "disabled",
     });
     if (errors.length) throw new Error(`the page failed: ${errors.join("; ")}`);
-    return { styles };
+    return { styles, measured };
   } finally {
     await context.close();
     if (changedPlan)
@@ -3143,7 +3253,7 @@ async function takePictures(run, options, now) {
         const name = `${scene.name}-${size}-${theme}${corners}`;
         const started = await boardFor(scene.board);
         try {
-          const { styles, notTaken } = await takePicture(browser, {
+          const { styles, notTaken, measured } = await takePicture(browser, {
             url: `${started.board.address}#${scene.hash}`,
             board: started.board,
             sessions: started.sessions,
@@ -3165,6 +3275,7 @@ async function takePictures(run, options, now) {
           console.log(
             notTaken ? `${name}: not taken in a ${notTaken} arrangement` : name,
           );
+          if (measured) console.log(`${name}: ${measured}`);
         } catch (error) {
           if (!browser.isConnected()) throw new Error("the browser has ended");
           failed += 1;
