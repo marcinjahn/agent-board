@@ -1,11 +1,13 @@
 /* What the page shows and refuses while its host does not answer. */
 
-import type { Page } from "@playwright/test";
+import type { BrowserContext, Locator, Page } from "@playwright/test";
 
+import { changeSession, type BoardReply } from "./board-replies";
+import { leaveControl, openControl } from "./control-view";
 import { openAgain, openFirst } from "./kept-page";
 import { openItem, poll, rowOf } from "./overview";
 import { rectangleOf } from "./support/geometry";
-import { expectBuild } from "./support/stand-in-host";
+import { expectBuild, type StandInHost } from "./support/stand-in-host";
 import { expect, testOnStandInHost as test } from "./support/test";
 
 const ITEMS = {
@@ -228,9 +230,97 @@ for (const size of [
       });
       await expect(age).toHaveCSS("text-overflow", "ellipsis");
     });
+
+    test("breaks the command that starts the server at most between its arguments, and gives it whole to a copy", async ({
+      context,
+      host,
+      sessions,
+    }) => {
+      const { sid } = await sessions.add();
+      const { page, command } = await openAwayNote(context, host, sid);
+
+      const standing = await standingOf(command);
+      expect(standing).toMatchObject({ broken: [], reachesOut: false });
+      if (size.width === 1400) expect(standing.lines).toBe(1);
+
+      const selected = await command.evaluate((code) => {
+        const selection = window.getSelection()!;
+        selection.selectAllChildren(code);
+        return selection.toString();
+      });
+      expect(selected).toBe(START_COMMAND);
+      const sideways = await page.evaluate(
+        () =>
+          document.documentElement.scrollWidth -
+          document.documentElement.clientWidth,
+      );
+      expect(sideways).toBe(0);
+    });
   });
 
-test("the command that starts the server stands on one line at 1400x900, and breaks only where it is wider than the line", async ({
+/** How the command stands in the note, which is given this width or keeps its own. */
+const standingOf = (command: Locator, noteWidth?: number) =>
+  command.evaluate((code, noteWidth) => {
+    const note = code.closest<HTMLElement>("#note")!;
+    if (noteWidth !== undefined) note.style.width = `${noteWidth}px`;
+    const holder = code.parentElement!;
+    const characters: [Node, number][] = [];
+    const texts = document.createTreeWalker(code, NodeFilter.SHOW_TEXT);
+    while (texts.nextNode())
+      for (let at = 0; at < texts.currentNode.nodeValue!.length; at++)
+        characters.push([texts.currentNode, at]);
+    const words = [...code.textContent!.matchAll(/\S+/g)].map((word) => {
+      const range = document.createRange();
+      range.setStart(...characters[word.index]);
+      const [node, at] = characters[word.index + word[0].length - 1];
+      range.setEnd(node, at + 1);
+      return { argument: word[0], range };
+    });
+    const linesOf = (ranges: Range[]) =>
+      new Set(
+        ranges.flatMap((range) =>
+          [...range.getClientRects()].map(({ top }) => Math.round(top)),
+        ),
+      ).size;
+
+    const room = holder.getBoundingClientRect().width;
+    holder.style.whiteSpace = "nowrap";
+    const boxes = words.map(({ range }) => range.getBoundingClientRect());
+    holder.style.whiteSpace = "";
+    /* Less than a pixel is left to rounding. */
+    const fits = (width: number) => width <= room - 1;
+    return {
+      noteWidth: note.getBoundingClientRect().width,
+      lines: linesOf(words.map(({ range }) => range)),
+      commandFits: fits(boxes.at(-1)!.right - boxes[0].left),
+      argumentsFit: boxes.every(({ width }) => fits(width)),
+      broken: words
+        .filter(
+          ({ range }, at) => fits(boxes[at].width) && linesOf([range]) > 1,
+        )
+        .map(({ argument }) => argument),
+      reachesOut:
+        code.getBoundingClientRect().right >
+          note.getBoundingClientRect().right ||
+        note.scrollWidth > note.clientWidth,
+    };
+  }, noteWidth);
+
+/** The command in the note of a desk whose host is away. */
+async function openAwayNote(
+  context: BrowserContext,
+  host: StandInHost,
+  sid: string,
+) {
+  await (await openFirst(context, `/#${sid}`)).page.close();
+  host.stop();
+  const { page } = await openAgain(context, `/#${sid}`);
+  const command = page.locator("#note code");
+  await expect(command).toHaveText(START_COMMAND);
+  return { page, command };
+}
+
+test("the command that starts the server stands on one line where that has room, and breaks inside an argument only where that alone is wider than the line", async ({
   context,
   host,
   sessions,
@@ -238,48 +328,21 @@ test("the command that starts the server stands on one line at 1400x900, and bre
 }) => {
   test.skip(isMobile, "the note is a desk's");
   const { sid } = await sessions.add();
-  await (await openFirst(context, `/#${sid}`)).page.close();
-  host.stop();
+  const { command } = await openAwayNote(context, host, sid);
 
-  const { page } = await openAgain(context, `/#${sid}`);
-  await page.setViewportSize({ width: 1400, height: 900 });
-  const command = page.locator("#note code");
-  await expect(command).toHaveText(START_COMMAND);
   // The note is narrowed step by step, so that the end of a line passes through every place in the
   // command, whatever the font.
-  const measured = await command.evaluate((code) => {
-    const note = code.closest<HTMLElement>("#note")!;
-    const words = document.createRange();
-    words.selectNodeContents(code);
-    const lines = () =>
-      new Set([...words.getClientRects()].map(({ top }) => top)).size;
-    const atFirst = lines();
-    const holder = code.parentElement!;
-    holder.style.whiteSpace = "nowrap";
-    const whole = words.getBoundingClientRect().width;
-    holder.style.whiteSpace = "";
-    const whileItFits = new Set<number>();
-    let width = note.getBoundingClientRect().width;
-    for (; width > 0; width -= 4) {
-      note.style.width = `${width}px`;
-      if (holder.getBoundingClientRect().width < whole) break;
-      whileItFits.add(lines());
-    }
-    note.style.width = `${width - 40}px`;
-    return {
-      atFirst,
-      whileItFits: [...whileItFits],
-      breaksWhereTooWide: lines() > 1,
-      reachesOut:
-        code.getBoundingClientRect().right > note.getBoundingClientRect().right,
-    };
-  });
-  expect(measured).toEqual({
-    atFirst: 1,
-    whileItFits: [1],
-    breaksWhereTooWide: true,
-    reachesOut: false,
-  });
+  const standings = [await standingOf(command)];
+  for (let width = standings[0].noteWidth; width > 60; width -= 8)
+    standings.push(await standingOf(command, width));
+
+  const whole = standings.filter(({ commandFits }) => commandFits);
+  const broken = standings.filter(({ commandFits }) => !commandFits);
+  expect(new Set(whole.map(({ lines }) => lines))).toEqual(new Set([1]));
+  expect(broken.some(({ argumentsFit }) => argumentsFit)).toBe(true);
+  expect(broken.some(({ argumentsFit }) => !argumentsFit)).toBe(true);
+  expect(standings.flatMap(({ broken }) => broken)).toEqual([]);
+  expect(standings.filter(({ reachesOut }) => reachesOut)).toEqual([]);
 });
 
 for (const { what, leave } of [
@@ -375,4 +438,155 @@ test("a write is refused at once while the host is away, and works without a rel
   expect(JSON.stringify(stored)).toContain('"answer":"Five weeks"');
   expect(writes).toHaveLength(1);
   expect(loads()).toBe(1);
+});
+
+const NOT_REACHED = "The host is not reached.";
+
+const boxIn = (page: Page, place: "overview" | "control") =>
+  page.locator(`.message-box[data-place="${place}"]`);
+
+const picturesIn = (page: Page, place: "overview" | "control") =>
+  boxIn(page, place).getByRole("button", { name: "Add images" });
+
+async function expectHeld(control: Locator): Promise<void> {
+  await expect(control).toBeDisabled();
+  await expect(control).toHaveAccessibleDescription(NOT_REACHED);
+}
+
+/**
+ * Stands in for the server's delivery of messages to a session, which delivers them all unless
+ * `refusal` says why not. To be called before the page is opened.
+ */
+async function standInForDelivery(page: Page, sid: string) {
+  const delivery = { texts: [] as string[], refusal: "" };
+  const listed: { id: string; state: "delivered" }[] = [];
+  await page.route(/\/api\/board(?:\?|$)/, async (route) => {
+    const response = await route.fetch().catch(() => null);
+    if (!response) return route.abort();
+    const reply = (await response.json()) as BoardReply;
+    changeSession(reply, sid, {
+      takesMessages: true,
+      images: true,
+      messages: listed,
+    });
+    await route.fulfill({ response, json: reply });
+  });
+  await page.route("**/api/sessions/*/messages", async (route) => {
+    const { text } = route.request().postDataJSON() as { text: string };
+    const id = `m-${delivery.texts.push(text)}`;
+    if (delivery.refusal)
+      return route.fulfill({ status: 409, json: { error: delivery.refusal } });
+    listed.push({ id, state: "delivered" });
+    await route.fulfill({ json: { id } });
+  });
+  return delivery;
+}
+
+for (const place of ["overview", "control"] as const)
+  test(`a message typed in the box of the ${place} stays there while the host is away, and is sent once when the user sends it`, async ({
+    page,
+    host,
+    sessions,
+    terminal,
+    isMobile,
+  }) => {
+    const { sid } = await sessions.add();
+    const delivery = await standInForDelivery(page, sid);
+    await openControl(page, terminal, sid);
+    if (place === "overview") await leaveControl(page, isMobile);
+    const sent = () => [
+      ...delivery.texts,
+      ...terminal.frames("message").map(({ text }) => text),
+    ];
+    const field = boxIn(page, place).locator(".message-text");
+    const send = boxIn(page, place).locator(".message-send");
+    await field.fill("Label shelf 3 first.");
+    await expect(send).toBeEnabled();
+
+    host.stop();
+    await poll(page);
+    await expectHeld(send);
+    await field.press("Control+Enter");
+    await send.click({ force: true });
+    await expect(field).toHaveValue("Label shelf 3 first.");
+    await expect(page.locator(".sent-message")).toHaveCount(0);
+
+    host.start();
+    await poll(page);
+    await expect(send).toBeEnabled();
+    await expect(field).toHaveValue("Label shelf 3 first.");
+    expect(sent()).toEqual([]);
+
+    await send.click();
+    await expect(field).toHaveValue("");
+    await poll(page);
+    expect(sent()).toEqual(["Label shelf 3 first."]);
+  });
+
+test("a message that was not delivered stays as it is while the host is away, and can be sent again after that", async ({
+  page,
+  host,
+  sessions,
+  terminal,
+  isMobile,
+}) => {
+  const { sid } = await sessions.add();
+  const delivery = await standInForDelivery(page, sid);
+  await openControl(page, terminal, sid);
+  await leaveControl(page, isMobile);
+  const line = page.locator(".overview-foot .sent-message");
+  const button = (name: string) =>
+    line.getByRole("button", { name, exact: true });
+
+  delivery.refusal = "The session is busy.";
+  await boxIn(page, "overview")
+    .locator(".message-text")
+    .fill("Label shelf 3 first.");
+  await boxIn(page, "overview").locator(".message-send").click();
+  await expect(line).toContainText("Could not deliver. The session is busy.");
+  const words = await line.innerText();
+
+  host.stop();
+  await poll(page);
+  await expectHeld(button("Send again"));
+  await expect(button("Copy")).toBeEnabled();
+  await expect(button("Discard")).toBeEnabled();
+  await button("Send again").click({ force: true });
+  await expect(line).toHaveAttribute("data-state", "failed");
+  expect(await line.innerText()).toBe(words);
+
+  host.start();
+  delivery.refusal = "";
+  await poll(page);
+  await expect(button("Send again")).toBeEnabled();
+  expect(delivery.texts).toHaveLength(1);
+  await button("Send again").click();
+  await expect(line).toContainText("Delivered.");
+  expect(delivery.texts).toEqual(Array(2).fill("Label shelf 3 first."));
+});
+
+test("the Overview's picture button opens Control while the host is away, where the button for pictures is held", async ({
+  page,
+  host,
+  sessions,
+  terminal,
+  isMobile,
+}) => {
+  const { sid } = await sessions.add();
+  await standInForDelivery(page, sid);
+  await openControl(page, terminal, sid);
+  await expect(picturesIn(page, "control")).toBeEnabled();
+  await leaveControl(page, isMobile);
+
+  host.stop();
+  await poll(page);
+  await expectHeld(boxIn(page, "overview").locator(".message-send"));
+  await expect(picturesIn(page, "overview")).toBeEnabled();
+  await expect(picturesIn(page, "overview")).toHaveAccessibleDescription(
+    "Add images",
+  );
+  await picturesIn(page, "overview").click();
+
+  await expect(boxIn(page, "control")).toBeVisible();
+  await expectHeld(picturesIn(page, "control"));
 });

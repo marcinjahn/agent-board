@@ -4,6 +4,7 @@ import assert from "node:assert";
 import { afterEach, beforeEach, test, vi } from "vitest";
 
 const MOCKED = [
+  "../../src/control-view.ts",
   "../../src/needs-you.ts",
   "../../src/notices.ts",
   "../../src/open-session.ts",
@@ -73,6 +74,10 @@ async function loaded(...sessions: object[]) {
     replaceState: () => {},
     go: () => {},
   });
+  vi.doMock("../../src/control-view.ts", () => ({
+    inputsNow: () => ({}),
+    drawHostAway: () => {},
+  }));
   vi.doMock("../../src/needs-you.ts", () => ({ showNeedsYouCount: () => {} }));
   vi.doMock("../../src/notices.ts", () => ({
     notifyOfBoard: () => {},
@@ -86,6 +91,7 @@ async function loaded(...sessions: object[]) {
     closeOverlays: () => {},
     hideStartForm: () => {},
     makeRoomForSheet: () => {},
+    drawControl: () => {},
   }));
   vi.doMock("../../src/place.ts", () => ({
     keepPlace: (change: () => void) => change(),
@@ -308,6 +314,31 @@ test("Send again sends the text once more in the line of the message", async () 
     ["Second", "failed"],
     ["First", "delivered"],
   ]);
+});
+
+test("while the host is away nothing is sent, nor by itself once it is back", async () => {
+  const page = await loaded(session());
+  page.write("First");
+  await page.last().answer({ error: "it is not live" }, 409);
+  await page.last().answer({ sessions: [session()] });
+  const [failed] = page.sentTo(SID);
+
+  const { offline } = await import("../../src/stores/board.ts");
+  offline.value = true;
+  page.write("Second");
+  page.sendAgain(SID, failed!.key);
+  await page.poll(session());
+
+  assert.strictEqual(page.posts().length, 1);
+  assert.strictEqual(page.draftOf(SID).value, "Second");
+  assert.deepStrictEqual(page.sentTo(SID), [failed]);
+
+  page.sendAgain(SID, failed!.key);
+  page.sendDraft(SID);
+  assert.deepStrictEqual(
+    page.posts().map(({ body }) => body),
+    [{ text: "First" }, { text: "First" }, { text: "Second" }],
+  );
 });
 
 test("Discard takes the one message away", async () => {

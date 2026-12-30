@@ -5,10 +5,16 @@ import fs from "node:fs";
 import path from "node:path";
 import { toChildArray } from "preact";
 import type { ComponentChildren, VNode } from "preact";
+import type * as Hooks from "preact/hooks";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 
-import type { MessageBoxProps } from "../../src/components/message-box.tsx";
+import type {
+  MessageBoxProps,
+  MessageSender,
+} from "../../src/components/message-box.tsx";
+import { NOT_REACHED } from "../../src/host-reached.ts";
 import type { Session } from "../../src/payloads.ts";
+import * as BoardStore from "../../src/stores/board.ts";
 import { SCRIPTS, STYLES } from "./page-files.js";
 
 const opened: string[] = [];
@@ -21,9 +27,18 @@ vi.mock("../../src/message-delivery.ts", () => ({
   sendDraft: () => {},
   sendAgain: () => {},
 }));
+/* The components are called as functions, outside any render. */
+vi.mock("preact/hooks", async (original) => ({
+  ...(await original<typeof Hooks>()),
+  useImperativeHandle: () => {},
+  useLayoutEffect: () => {},
+  useMemo: (make: () => unknown) => make(),
+  useRef: (current: unknown) => ({ current }),
+}));
 
 const { DeliveryBox } = await import("../../src/components/delivery-box.tsx");
-const { MessageBox } = await import("../../src/components/message-box.tsx");
+const { MessageBox, PictureButton } =
+  await import("../../src/components/message-box.tsx");
 const { OpenControl, SentMessages } =
   await import("../../src/components/sent-messages.tsx");
 const { draftOf, sent } = await import("../../src/stores/messages.ts");
@@ -37,7 +52,11 @@ const SESSION: Session = {
   takesMessages: true,
 };
 
-beforeEach(() => void (opened.length = 0));
+beforeEach(() => {
+  opened.length = 0;
+  BoardStore.phase.value = "ready";
+  BoardStore.offline.value = false;
+});
 afterEach(() => void (draftOf("a").value = ""));
 
 type Node = VNode<Partial<MessageBoxProps> & { children?: ComponentChildren }>;
@@ -101,6 +120,46 @@ test("a press of the picture button opens Control", () => {
   assert.deepStrictEqual(opened, ["a"]);
 });
 
+/* The titles of the controls that the host's being away holds, of these elements. */
+const heldOf = (parts: (Node | string)[]) =>
+  parts
+    .filter((part) => typeof part === "object")
+    .map(({ props }) => props as { "aria-disabled"?: string; title?: string })
+    .filter((props) => props["aria-disabled"] === "true")
+    .map(({ title }) => title);
+
+test("while the host is away only a picture button that adds to its own box is held", () => {
+  const { box } = shown();
+  const nothing = () => {};
+  const intake = {
+    paste: nothing,
+    dragOver: nothing,
+    dragAway: nothing,
+    drop: nothing,
+    choose: nothing,
+    chosen: nothing,
+  };
+  const pictureButton = (pictures: MessageSender["pictures"]) =>
+    partsOf(
+      MessageBox({
+        ...(box as MessageBoxProps),
+        sender: { ...box!.sender!, pictures },
+      }),
+    ).flatMap((part) =>
+      typeof part === "object" && part.type === PictureButton
+        ? partsOf((part.type as (props: unknown) => VNode)(part.props))
+        : [],
+    );
+  const { pictures } = box!.sender!;
+
+  BoardStore.offline.value = true;
+  assert.deepStrictEqual(heldOf(pictureButton(pictures)), []);
+  assert.deepStrictEqual(heldOf(pictureButton(intake)), [NOT_REACHED]);
+
+  BoardStore.offline.value = false;
+  assert.deepStrictEqual(heldOf(pictureButton(intake)), []);
+});
+
 test("typing takes a delivered message away and no other", () => {
   const message = { text: "Add the loans", id: "m", error: "", answeredAt: 1 };
   sent.value = {
@@ -135,6 +194,7 @@ function sentLines(fields: Partial<Session>) {
     return [
       {
         said: parts.filter((part) => typeof part === "string"),
+        held: heldOf(parts),
         control: parts.some(
           (part) => typeof part === "object" && part.type === OpenControl,
         ),
@@ -176,6 +236,16 @@ test("without a box what did not arrive is left with what still works", () => {
     { text: "Second", ...left, control: true },
     { text: "First", ...left },
   ]);
+});
+
+test("while the host is away Send again alone is held of what a message offers", () => {
+  const message = { id: "m", error: "", answeredAt: 1, key: 1, text: "First" };
+  sent.value = { a: [{ ...message, state: "unconfirmed" }] };
+  const held = () => sentLines({}).map(({ held }) => held);
+
+  assert.deepStrictEqual(held(), [[]]);
+  BoardStore.offline.value = true;
+  assert.deepStrictEqual(held(), [[NOT_REACHED]]);
 });
 
 test("no message box has an id, so that several can stand on the page", () => {

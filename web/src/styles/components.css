@@ -2598,6 +2598,12 @@
     font-size: var(--text-small);
   }
 
+  /* An argument breaks only where it alone is wider than the whole line. */
+  #note code > span {
+    display: inline-block;
+    max-width: 100%;
+  }
+
   /* The button stands at the end of the text, or below it where the box has no room for both. */
   .note-with-button {
     display: flex;

@@ -5,7 +5,13 @@ import { ago } from "./time-ago.ts";
 /* Said above the lists where the page is on the desk, whose user can start the server: the words, and
    the command they end with. */
 export const AWAY_WORDS = "The board server is not running. Start it with: ";
-export const START_COMMAND = "systemctl --user start agent-board.service";
+export const START_ARGUMENTS = [
+  "systemctl",
+  "--user",
+  "start",
+  "agent-board.service",
+];
+export const START_COMMAND = START_ARGUMENTS.join(" ");
 export const AWAY_NOTE = AWAY_WORDS + START_COMMAND;
 
 const RECONNECTING = "Reconnecting…";

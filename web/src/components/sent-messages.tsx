@@ -8,6 +8,7 @@ import { discardSent, sentTo, undeliveredTo } from "../sent-messages.ts";
 import { controlState } from "../sessions.ts";
 import type { ListedSession } from "../sessions.ts";
 import { useCopy } from "./copy-state.ts";
+import { hostHeld } from "./host-held.ts";
 
 /* Stands on the page without messages too: a screen reader says only what comes into a region it
    knows already. A delivered message goes with the typing of the next, so without a box it is not
@@ -69,6 +70,7 @@ function SentLine({
               type="button"
               class="btn quiet"
               onClick={() => sendAgain(sid, message.key)}
+              {...hostHeld()}
             >
               Send again
             </button>

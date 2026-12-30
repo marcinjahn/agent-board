@@ -2,6 +2,7 @@
    time unless the user asks for it. */
 
 import { refresh } from "./board-reading.ts";
+import { hostReached } from "./host-reached.ts";
 import { str } from "./rules/notification-rules.ts";
 import * as SentMessages from "./rules/sent-messages.ts";
 import type { SentMessage } from "./rules/sent-messages.ts";
@@ -26,6 +27,7 @@ export function isBlank(text: string): boolean {
 
 /* Sends the draft of the session, unless it is for the terminal, and empties it. */
 export function sendDraft(sid: string): void {
+  if (!hostReached()) return;
   const draft = MessageStore.draftOf(sid);
   const text = draft.value;
   if (isBlank(text) || SentMessages.isForTerminal(text)) return;
@@ -46,6 +48,7 @@ export function sendDraft(sid: string): void {
 
 /* Sends the message of a line again, in that line. */
 export function sendAgain(sid: string, key: number): void {
+  if (!hostReached()) return;
   const message = sentTo(sid).find((sent) => sent.key === key);
   if (!message || !SentMessages.isLeftToUser(message)) return;
   forgetDelivered(sid);

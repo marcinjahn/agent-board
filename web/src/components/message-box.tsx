@@ -74,8 +74,9 @@ export type MessageBoxProps = {
 };
 
 /* A component of its own, so that typing draws nothing else of the box. Not all that `quiet` reads
-   is a signal, so the box gives a new one each time it draws. A quiet Send stays focusable, or the
-   keyboard's focus would be lost as the field empties. */
+   is a signal, so the box gives a new one each time it draws. The box itself reads no signal: with
+   one it would draw only when its props change, which a removed image does not do. A quiet Send stays
+   focusable, or the keyboard's focus would be lost as the field empties. */
 function SendButton({
   disabled,
   quiet,
@@ -97,6 +98,35 @@ function SendButton({
       {...hostHeld()}
     >
       Send
+    </button>
+  );
+}
+
+/* Held while the host is away only where it adds to its own box. */
+export function PictureButton({
+  addsHere,
+  disabled,
+  hidden,
+  add,
+}: {
+  addsHere: boolean;
+  disabled: boolean;
+  hidden: boolean;
+  add: () => void;
+}) {
+  return (
+    <button
+      type="button"
+      class="btn image-add"
+      aria-label="Add images"
+      title="Add images"
+      disabled={disabled}
+      hidden={hidden}
+      onPointerDown={keepFocus}
+      onClick={add}
+      {...(addsHere ? hostHeld() : {})}
+    >
+      <Icon name="image" />
     </button>
   );
 }
@@ -176,19 +206,12 @@ export function MessageBox(props: MessageBoxProps) {
       onDragLeave={intake?.dragAway}
       onDrop={intake?.drop}
     >
-      <button
-        type="button"
-        class="btn image-add"
-        aria-label="Add images"
-        title="Add images"
+      <PictureButton
+        addsHere={!!intake}
         disabled={!!intake && (!sends || sending)}
         hidden={!props.takesImages}
-        onPointerDown={keepFocus}
-        onClick={addPictures}
-        {...hostHeld()}
-      >
-        <Icon name="image" />
-      </button>
+        add={addPictures}
+      />
       <textarea
         class="field message-text"
         rows={1}
