@@ -7,7 +7,7 @@ import type { ButtonHTMLAttributes, ComponentChildren, Ref } from "preact";
 import type { RowMark } from "../rules/row-marks.ts";
 import { taggedEnding } from "../rules/session-tag.ts";
 import type { SessionTag } from "../rules/session-tag.ts";
-import { Icon, Mark, PAUSED_SIGN, SILENCED_SIGN } from "./marks.tsx";
+import { Icon, Mark, PAUSED_SIGN, SilencedBell } from "./marks.tsx";
 import { Switch } from "./switch.tsx";
 
 /* Opens and closes a group by its label. */
@@ -213,7 +213,7 @@ export function ListRow({
   const signs = (paused || silenced) && (
     <>
       {paused && <Mark mark={PAUSED_SIGN} label="paused" />}
-      {silenced && <Mark mark={SILENCED_SIGN} label="silenced" />}
+      {silenced && <SilencedBell />}
     </>
   );
   const text = (

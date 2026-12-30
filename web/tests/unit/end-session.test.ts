@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, test, vi } from "vitest";
 
 import type { PageProps } from "../../src/components/page.tsx";
 import type { MenuSnapshot } from "../../src/components/session-menu.tsx";
-import type { Session } from "../../src/payloads.ts";
+import type { Pause, Session, SessionControls } from "../../src/payloads.ts";
 import { BrowserHistory } from "./browser-history.ts";
 
 const MOCKED = [
@@ -14,6 +14,7 @@ const MOCKED = [
   "../../src/board-reading.ts",
   "../../src/components/end-control.tsx",
   "../../src/components/archive-control.tsx",
+  "../../src/components/pause-control.tsx",
   "../../src/components/tag-control.tsx",
   "../../src/sheet-place.ts",
   "../../src/terminal.ts",
@@ -96,6 +97,10 @@ async function loaded(refreshed: () => void = () => {}) {
     archiveControlHasFocus: () => false,
     focusArchiveControl: () => false,
   }));
+  vi.doMock("../../src/components/pause-control.tsx", () => ({
+    pauseControlHasFocus: () => false,
+    focusPauseControl: () => false,
+  }));
   vi.doMock("../../src/components/tag-control.tsx", () => ({
     tagControlHasFocus: () => false,
     focusTagControl: () => false,
@@ -137,7 +142,18 @@ async function loaded(refreshed: () => void = () => {}) {
       await ended;
     };
   }
-  return { ...End, menuOf, end, endUnsent, Board, Layout, Rows, Selection };
+  const Controls = await import("../../src/stores/session-controls.ts");
+  return {
+    ...End,
+    menuOf,
+    end,
+    endUnsent,
+    Board,
+    Controls,
+    Layout,
+    Rows,
+    Selection,
+  };
 }
 
 test("the end is offered for the live session on screen in every arrangement", async () => {
@@ -175,6 +191,7 @@ test("the menu of a session without a terminal holds its tag and its archiving, 
       end: null,
       archive: unasked(sid),
       tag: untagged(sid),
+      pause: null,
     });
   assert.strictEqual(menuOf(null), null);
 });
@@ -216,6 +233,7 @@ test("a starting session is neither tagged nor archived, and the menu of an unre
     end: null,
     archive: null,
     tag: null,
+    pause: null,
   });
 });
 
@@ -426,6 +444,183 @@ test("a starting session left before its end timed out says so when it is back o
     menuOf("starting:new")?.end?.reason,
     "Could not end this session: it is still running",
   );
+});
+
+function pauseIn(state: Pause["state"], fields: Partial<Pause> = {}): Pause {
+  return {
+    state,
+    forced: false,
+    words: "Paused",
+    askedAt: "2026-01-01T10:00:00.000Z",
+    ...fields,
+  };
+}
+
+const PAUSABLE: SessionControls = { pausable: true };
+const OVER: SessionControls = { pausable: false, why: "not_live" };
+
+/* Each kind of session with the entries that its menu has, and the line in their place. */
+const PAUSE_ENTRIES: {
+  name: string;
+  fields: Partial<Session>;
+  can: SessionControls;
+  entries: string[];
+  why?: string;
+}[] = [
+  {
+    name: "live and pausable",
+    fields: {},
+    can: PAUSABLE,
+    entries: ["pause", "force"],
+  },
+  {
+    name: "pausing",
+    fields: { pause: pauseIn("pausing") },
+    can: PAUSABLE,
+    entries: ["force", "resume"],
+  },
+  {
+    name: "pausing, forced",
+    fields: { pause: pauseIn("pausing", { forced: true }) },
+    can: PAUSABLE,
+    entries: ["resume"],
+  },
+  {
+    name: "paused",
+    fields: { pause: pauseIn("paused") },
+    can: PAUSABLE,
+    entries: ["resume"],
+  },
+  {
+    name: "resuming by a typed message",
+    fields: { pause: pauseIn("resuming") },
+    can: PAUSABLE,
+    entries: [],
+  },
+  {
+    name: "not started with the launcher",
+    fields: {},
+    can: { pausable: false, why: "not_launched" },
+    entries: [],
+    why: "Cannot be paused from the board: not started with the launcher",
+  },
+  {
+    name: "a terminal that takes no messages",
+    fields: {},
+    can: { pausable: false, why: "takes_no_messages" },
+    entries: [],
+    why: "Cannot be paused from the board: its terminal takes no messages",
+  },
+  {
+    name: "ended, one location",
+    fields: { live: false },
+    can: { ...OVER, resumable: true, locations: ["host"] },
+    entries: ["resume"],
+  },
+  {
+    name: "ended, two locations",
+    fields: { live: false },
+    can: { ...OVER, resumable: true, locations: ["host", "cage"] },
+    entries: ["resume", "resume-in"],
+  },
+  {
+    name: "ended, the cage alone",
+    fields: { live: false },
+    can: { ...OVER, resumable: true, locations: ["cage"] },
+    entries: ["resume", "resume-in"],
+  },
+  {
+    name: "ended while paused",
+    fields: { live: false, pause: pauseIn("paused") },
+    can: { ...OVER, resumable: true, locations: ["host"] },
+    entries: ["resume"],
+  },
+  {
+    name: "ended, not resumable",
+    fields: { live: false },
+    can: { ...OVER, resumable: false, whyNotResumable: "no_record" },
+    entries: [],
+  },
+  {
+    name: "a start under way",
+    fields: { live: false, resuming: { name: null, words: "Resuming…" } },
+    can: { ...OVER, resumable: true, locations: ["host"] },
+    entries: [],
+  },
+];
+
+for (const { name, fields, can, entries, why = "" } of PAUSE_ENTRIES)
+  test(`the menu's entries to pause and resume: ${name}`, async () => {
+    const { menuOf, Board, Controls } = await loaded();
+    Board.sessions.value = [session("a", fields)];
+    Controls.controls.value = { a: can };
+    const pause = menuOf("a")?.pause;
+    assert.deepStrictEqual(pause?.entries, entries);
+    assert.strictEqual(pause?.why, why);
+    assert.deepStrictEqual(pause?.silence, { silenced: false, failed: "" });
+  });
+
+test("the menu silences a session on the board, not an archived or a starting one, and nothing without session controls", async () => {
+  const { menuOf, Board, Controls } = await loaded();
+  Board.sessions.value = [
+    session("a", { silenced: { since: "2026-01-01T10:00:00.000Z" } }),
+    session("archived", { archived: true }),
+  ];
+  assert.strictEqual(menuOf("a")?.pause, null);
+  Controls.controls.value = {};
+  assert.strictEqual(menuOf("a")?.pause?.silence?.silenced, true);
+  assert.strictEqual(menuOf("archived")?.pause, null);
+  assert.strictEqual(menuOf("starting:new")?.pause, null);
+});
+
+test("the menu says why a press was refused, and nothing of one that was made", async () => {
+  const { menuOf, Controls } = await loaded();
+  Controls.controls.value = { a: PAUSABLE };
+  const outcome = {
+    press: "pause",
+    words: "Try again.",
+    standing: "",
+  } as const;
+  Controls.pressOutcomes.value = { a: { ...outcome, ok: false } };
+  assert.strictEqual(menuOf("a")?.pause?.failed, "Try again.");
+  Controls.pressOutcomes.value = { a: { ...outcome, ok: true } };
+  assert.strictEqual(menuOf("a")?.pause?.failed, "");
+});
+
+test("the end of a paused session names its pause, also once nothing of it runs", async () => {
+  const { menuOf, Board } = await loaded();
+  assert.strictEqual(menuOf("a")?.end?.pause, "none");
+  const pause = pauseIn("paused");
+  Board.sessions.value = [
+    session("a", { pause }),
+    session("over", { live: false, pause }),
+    session("back", {
+      live: false,
+      pause,
+      resuming: { name: null, words: "Resuming…" },
+    }),
+  ];
+  assert.strictEqual(menuOf("a")?.end?.pause, "with");
+  assert.strictEqual(menuOf("over")?.end?.pause, "only");
+  assert.strictEqual(menuOf("back")?.end, null);
+});
+
+test("a pause that is given up leaves nothing to end, and one that is not says why", async () => {
+  const over = session("a", { live: false, pause: pauseIn("paused") });
+  const { menuOf, end, Board } = await loaded(() => {
+    if (accepted) Board.sessions.value = [session("a", { live: false })];
+  });
+  let accepted = false;
+  Board.sessions.value = [over];
+  menuOf("a");
+  await end("a")(500, { error: "the disk is full" });
+  assert.strictEqual(
+    menuOf("a")?.end?.reason,
+    "Could not give up the pause: the disk is full",
+  );
+  accepted = true;
+  await end("a")(200, { pauseEnded: true });
+  assert.strictEqual(menuOf("a")?.end, null);
 });
 
 /* The page at the session a, drawn nowhere, with its menu open. */

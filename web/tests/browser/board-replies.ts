@@ -44,6 +44,20 @@ export class BoardReplies {
   }
 }
 
+/** Answers from now on what can be done with one session, or, with null, like a server that knows no
+    session controls. */
+export async function answerControls(
+  page: Page,
+  sid: string,
+  controls: Record<string, unknown> | null,
+): Promise<void> {
+  await page.route("**/api/session-controls", (route) =>
+    controls
+      ? route.fulfill({ json: { sessions: { [sid]: controls } } })
+      : route.fulfill({ status: 404, json: { error: "not found" } }),
+  );
+}
+
 /** Changes the fields of one session in a reply. */
 export function changeSession(
   reply: BoardReply,

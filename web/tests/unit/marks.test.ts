@@ -94,11 +94,16 @@ test("a count is quiet only where all it counts is there to be read", () => {
   }
 });
 
-test("a silenced session's count is quiet and says the same", () => {
+test("every count of a silenced session is quiet and says the same", () => {
   const counted = { count: 2, toRead: 0 };
-  assert.deepStrictEqual(countAttributes(counted, false, true), {
+  const silenced = { ...counted, silenced: true } as const;
+  assert.deepStrictEqual(countAttributes(silenced), {
     ...countAttributes(counted),
     class: "count quiet count-mark",
+  });
+  assert.deepStrictEqual(placeCountAttributes(silenced), {
+    ...placeCountAttributes(counted),
+    class: "count quiet",
   });
 });
 

@@ -3,21 +3,26 @@
    the session and its state, so the header holds only what the bar does not say. */
 
 import type { ComponentChildren } from "preact";
+import { useState } from "preact/hooks";
 
+import { COPIED_MS, copyText } from "../clipboard.ts";
 import { barStands, drawnAs } from "../frame.ts";
 import { overviewPlace } from "../rules/places.ts";
-import { stateMark } from "../rules/row-marks.ts";
 import type { RowMark } from "../rules/row-marks.ts";
 import type { ShownState, Trouble } from "../rules/session-state.ts";
 import { taggedWords } from "../rules/session-tag.ts";
 import type { SessionTag } from "../rules/session-tag.ts";
-import { headerParts } from "../rules/state-parts.ts";
+import { resumeSession } from "../session-pausing.ts";
 import { placesOnScreen } from "../session-places.ts";
 import type { PlacesOnScreen } from "../session-places.ts";
+import { sessionStanding } from "../session-standing.ts";
+import type { SessionStanding } from "../session-standing.ts";
 import {
+  controlState,
   displayedTitle,
   isEnded,
   sessionShown,
+  silenceShown,
   tagShown,
   whyNoTerminal,
 } from "../sessions.ts";
@@ -25,14 +30,21 @@ import type { ListedSession } from "../sessions.ts";
 import * as LayoutStore from "../stores/layout.ts";
 import * as Views from "../views.ts";
 import { LineParts } from "./line-parts.tsx";
-import { Mark, NoticeContent, SignBeside } from "./marks.tsx";
+import { Mark, NoticeContent, SignBeside, SilencedBell } from "./marks.tsx";
 import { PlaceSwitch } from "./place-switch.tsx";
 
-type Titled = { title: string; labels: string[]; tag: SessionTag | null };
+type Titled = {
+  title: string;
+  labels: string[];
+  tag: SessionTag | null;
+  silenced: boolean;
+};
 
 type SessionFacts = {
+  sid: string;
   state: ShownState;
   mark: RowMark;
+  standing: SessionStanding;
 };
 
 type Places = {
@@ -89,6 +101,7 @@ function readContent(session: ListedSession): HeaderContent {
     title: displayedTitle(session),
     labels: Views.labels(session, Views.registered()),
     tag: tagShown(session),
+    silenced: silenceShown(session),
   };
   const state = sessionShown(session);
   if (session.starting)
@@ -98,15 +111,30 @@ function readContent(session: ListedSession): HeaderContent {
       ending: state.state === "ending",
       ...titled,
     };
+  const standing = sessionStanding(session, state);
   return {
     form: "full",
     underBar,
     places: switchedPlaces(session),
-    noTerminal: drawnAs("desk") ? whyNoTerminal(session) : "",
+    noTerminal:
+      drawnAs("desk") && !saysEnd(session, standing)
+        ? whyNoTerminal(session)
+        : "",
     ...titled,
+    sid: session.id,
     state,
-    mark: stateMark(state.state),
+    mark: standing.mark,
+    standing,
   };
+}
+
+/* Whether what stands of the resuming tells already that the session has ended. */
+function saysEnd(session: ListedSession, standing: SessionStanding): boolean {
+  return (
+    !session.live &&
+    controlState(session) === "ended" &&
+    (standing.resumable || !!standing.why)
+  );
 }
 
 /* The terminal stands beside the Overview, so only the places of the Overview take turns. */
@@ -161,10 +189,16 @@ function HeadTop({
   );
 }
 
-function Title({ title, labels, tag }: Titled) {
+function Title({ title, labels, tag, silenced }: Titled) {
   return (
     <h1>
       {title}
+      {silenced && (
+        <>
+          {" "}
+          <SilencedBell />
+        </>
+      )}
       {labels.map((label) => (
         <>
           {" "}
@@ -212,6 +246,69 @@ function TroubleWords({ text, tone }: Trouble) {
   );
 }
 
+/* A new button for each session, so that a tap meant for one cannot hit another. */
+function ResumeButton({ sid, underWay }: { sid: string; underWay: boolean }) {
+  return (
+    <button
+      key={sid}
+      type="button"
+      class="btn small"
+      id="head-resume"
+      aria-disabled={underWay ? "true" : undefined}
+      onClick={() => {
+        if (!underWay) void resumeSession(sid);
+      }}
+    >
+      Resume
+    </button>
+  );
+}
+
+function IdToCopy({ id }: { id: string }) {
+  const [said, setSaid] = useState<"" | "copied" | "failed">("");
+  const copy = () =>
+    copyText(id).then(
+      () => {
+        setSaid("copied");
+        setTimeout(() => setSaid(""), COPIED_MS);
+      },
+      () => setSaid("failed"),
+    );
+  return (
+    <div class="session-id">
+      <code>{id}</code>
+      <button
+        type="button"
+        class="btn small"
+        id="session-id-copy"
+        aria-label={said === "copied" ? "Copied" : "Copy the session's id"}
+        onClick={() => void copy()}
+      >
+        {said === "copied" ? "Copied" : "Copy"}
+      </button>
+      {said === "failed" && (
+        <span class="pause-reason" role="alert">
+          The id could not be copied to the clipboard.
+        </span>
+      )}
+    </div>
+  );
+}
+
+/* The open menu says what became of a press under the entry that was pressed. */
+function PressNotes({ notes }: { notes: string[] }) {
+  if (LayoutStore.menuOpen.value) return null;
+  return (
+    <>
+      {notes.map((note) => (
+        <p key={note} class="pause-reason" role="alert">
+          {note}
+        </p>
+      ))}
+    </>
+  );
+}
+
 function Full({
   underBar,
   places,
@@ -219,34 +316,63 @@ function Full({
   title,
   labels,
   tag,
+  silenced,
+  sid,
   state,
   mark,
+  standing,
   menu,
 }: Headed & { noTerminal: string } & Places &
   Titled &
   SessionFacts &
   WithMenu) {
+  const { parts, controlled, resumable, underWay, why, idToCopy, notes } =
+    standing;
   const trouble = state.trouble && <TroubleWords {...state.trouble} />;
+  const words = (
+    <span class="state-label">
+      <LineParts parts={parts} />
+    </span>
+  );
+  const resume = resumable && <ResumeButton sid={sid} underWay={underWay} />;
   return (
     <>
       {underBar ? (
-        <QuietLine labels={labels}>{trouble}</QuietLine>
+        <QuietLine labels={labels}>
+          {/* The bar says the state itself, and has no room for more. */}
+          {controlled || resumable || why ? (
+            <>
+              {words}
+              {trouble}
+              {resume}
+            </>
+          ) : (
+            trouble
+          )}
+        </QuietLine>
       ) : (
         <>
           <HeadTop menu={menu}>
             <div class="session-top">
-              <Title title={title} labels={labels} tag={tag} />
+              <Title
+                title={title}
+                labels={labels}
+                tag={tag}
+                silenced={silenced}
+              />
             </div>
           </HeadTop>
           <div class="state-line">
             <Mark id="session-mark" mark={mark} />
-            <span class="state-label">
-              <LineParts parts={headerParts(state)} />
-            </span>
+            {words}
             {trouble}
+            {resume}
           </div>
         </>
       )}
+      {why && <p class="no-terminal">{why}</p>}
+      {idToCopy && <IdToCopy key={idToCopy} id={idToCopy} />}
+      <PressNotes notes={notes} />
       {state.result && (
         <div class="result-line">
           <span class="caption">Result</span>

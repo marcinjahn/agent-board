@@ -1,5 +1,6 @@
-/* The menu of the session on screen with its button: the tag, the archiving and the end of the session
-   and, on a phone, before them the session's whole title and what the terminal says. Both follow
+/* The menu of the session on screen with its button: the tag, the pause and the silence, the archiving
+   and the end of the session and, on a phone, before them the session's whole title and what the
+   terminal says. Both follow
    `LayoutStore.menuOpen` by themselves, so that opening the menu draws nothing else of the page. */
 
 import { createRef } from "preact";
@@ -12,6 +13,8 @@ import type { ArchiveSnapshot } from "./archive-control.tsx";
 import { EndControl, focusEndControl } from "./end-control.tsx";
 import type { EndSnapshot } from "./end-control.tsx";
 import { Icon } from "./marks.tsx";
+import { focusPauseControl, PauseControl } from "./pause-control.tsx";
+import type { PauseSnapshot } from "./pause-control.tsx";
 import { Sheet } from "./sheet.tsx";
 import { focusTagControl, TagControl } from "./tag-control.tsx";
 import type { TagSnapshot } from "./tag-control.tsx";
@@ -29,6 +32,8 @@ export type MenuSnapshot = {
   archive: ArchiveSnapshot | null;
   /** Null where the session cannot be tagged. */
   tag: TagSnapshot | null;
+  /** Null where the session can be neither paused, resumed nor silenced. */
+  pause: PauseSnapshot | null;
 };
 
 /* The menu with nothing asked and no failure said; the same object where that is so already. */
@@ -102,7 +107,7 @@ export function SessionMenu({
           role="dialog"
           aria-label="Session menu"
         >
-          <MenuEntries menu={menu} />
+          <MenuEntries menu={menu} onClose={onClose} />
         </div>
       )}
     </div>
@@ -142,15 +147,19 @@ export function SessionMenuSheet({
           {terminalState}
         </p>
       )}
-      <MenuEntries menu={menu} />
+      <MenuEntries menu={menu} onClose={onClose} />
     </Sheet>
   );
 }
 
-function MenuEntries({ menu }: { menu: MenuSnapshot | null }) {
+function MenuEntries({
+  menu,
+  onClose,
+}: { menu: MenuSnapshot | null } & Pick<MenuActions, "onClose">) {
   return (
     <>
       <TagControl tag={menu && menu.tag} />
+      <PauseControl pause={menu && menu.pause} onPressed={onClose} />
       <ArchiveControl archive={menu && menu.archive} />
       <EndControl end={menu && menu.end} />
     </>
@@ -158,7 +167,8 @@ function MenuEntries({ menu }: { menu: MenuSnapshot | null }) {
 }
 
 function focusFirstEntry(): void {
-  if (!focusTagControl() && !focusArchiveControl()) focusEndControl();
+  if (!focusTagControl() && !focusPauseControl() && !focusArchiveControl())
+    focusEndControl();
 }
 
 function useOnceClosed(open: boolean, act: () => void): void {

@@ -1150,6 +1150,41 @@
     line-height: var(--leading-small);
   }
 
+  /* The button is higher than the words beside it, and the line keeps the height of the words. */
+  .state-line > .btn {
+    margin-block: -4px;
+  }
+
+  .head-quiet > .btn {
+    min-height: 44px;
+  }
+
+  .session-id {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--space-1) var(--space-2);
+    font-size: var(--text-small);
+    line-height: var(--leading-small);
+  }
+
+  .session-id > code {
+    min-width: 0;
+    overflow-wrap: anywhere;
+  }
+
+  .wrap[data-arrangement="phone"] .session-id > .btn {
+    min-height: 44px;
+  }
+
+  /* The crossed bell in the line of the title. */
+  h1 > .grouped-mark {
+    display: inline-flex;
+    width: var(--space-4);
+    height: var(--space-4);
+    vertical-align: -0.125em;
+  }
+
   .result-line {
     display: grid;
     grid-template-columns: minmax(var(--space-12), max-content) minmax(0, 1fr);
@@ -3214,6 +3249,23 @@
     margin-top: 8px;
   }
 
+  /* What an entry of the session's menu does, or why there is none. */
+  .entry-says {
+    margin: 0;
+    color: var(--ink-2);
+    font-size: var(--text-small);
+    line-height: var(--leading-small);
+    overflow-wrap: anywhere;
+  }
+
+  .pause-reason {
+    margin: 0;
+    color: var(--mark-bad);
+    font-size: var(--text-small);
+    line-height: var(--leading-small);
+    overflow-wrap: anywhere;
+  }
+
   .tag-label {
     color: var(--ink-2);
     font-size: var(--text-small);
@@ -3850,6 +3902,16 @@
   .bar-tagged > .bar-name {
     flex: 1 1 0;
     min-width: 0;
+  }
+
+  /* The bell stands right after the name. */
+  .bar-tagged:has(> .grouped-mark) > .bar-name {
+    flex: 0 1 auto;
+  }
+
+  .bar-tagged > .grouped-mark {
+    width: var(--space-4);
+    height: 22px;
   }
 
   /* The terminal needs the height more than the name does. */

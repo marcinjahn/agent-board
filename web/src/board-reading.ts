@@ -20,7 +20,7 @@ import type { Address } from "./rules/fragment.ts";
 import { askedAgain } from "./rules/item-groups.ts";
 import { handedBack } from "./rules/item-rules.ts";
 import { isOpen, str } from "./rules/notification-rules.ts";
-import { pauseStanding } from "./rules/paused-and-silenced.ts";
+import { pauseOf, pauseStanding } from "./rules/paused-and-silenced.ts";
 import { endedBy } from "./rules/pending-change.ts";
 import { viewOf } from "./rules/places.ts";
 import { itemKey } from "./rules/session-follow.ts";
@@ -304,10 +304,13 @@ function forgetStartingEnds(): void {
   });
 }
 
-/* Also for a session that ended and stays listed: resumed later, it must not show an old failure. */
+/* Also for a session that ended and stays listed: resumed later, it must not show an old failure. A
+   pause that is left of it can still be given up, which may fail as well. */
 function forgetEndErrors(): void {
   Object.keys(EndingStore.endErrors.value).forEach((sid) => {
-    if (!sessionOf(sid)?.live) drop(EndingStore.endErrors, sid);
+    const session = sessionOf(sid);
+    if (!session?.live && !(session && pauseOf(session)))
+      drop(EndingStore.endErrors, sid);
   });
 }
 

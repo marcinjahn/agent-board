@@ -46,20 +46,21 @@ export function Mark({
 export const PAUSED_SIGN: RowMark = { drawing: "pause", tone: "idle" };
 export const SILENCED_SIGN: RowMark = { drawing: "bell-off", tone: "idle" };
 
-/* `alone` and `quiet` as for countAttributes(). */
+/* Beside the name of a session that does not call for the user. */
+export function SilencedBell() {
+  return <Mark mark={SILENCED_SIGN} label="silenced" />;
+}
+
+/* `alone` as for countAttributes(). */
 export function Count({
   counted,
   alone,
-  quiet,
 }: {
   counted: Marks.Counted;
   alone?: boolean;
-  quiet?: boolean;
 }) {
   return (
-    <span {...Marks.countAttributes(counted, alone, quiet)}>
-      {counted.count}
-    </span>
+    <span {...Marks.countAttributes(counted, alone)}>{counted.count}</span>
   );
 }
 

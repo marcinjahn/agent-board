@@ -18,7 +18,10 @@ export const SEPARATOR = " · ";
 
 /* What a count is drawn from; the state is left out where the count is not of a whole session. */
 export type Counted = WaitingCount &
-  Partial<Pick<ShownState, "state" | "label">>;
+  Partial<Pick<ShownState, "state" | "label">> & {
+    /** Of a session that does not call for the user. */
+    silenced?: true;
+  };
 
 function waitingLabel({ state, label }: Counted): string {
   return state === "waiting" && label ? label : "";
@@ -56,23 +59,18 @@ function countLabel(counted: Counted): string {
 }
 
 /* Reports ask nothing of the user, so a count of them alone does not have the colour of what
-   waits. */
-function countClass({ count, toRead }: WaitingCount): string {
-  return count > 0 && count === toRead ? "count quiet" : "count";
+   waits. Nor does any count of a silenced session. */
+function countClass({ count, toRead, silenced }: Counted): string {
+  return count > 0 && (silenced || count === toRead) ? "count quiet" : "count";
 }
 
 /* The count of what waits for the user. `alone` says that no words beside it say the state, so its
-   label has to where the state is that the session waits. `quiet` is for a session that does not
-   call for the user, whatever it counts. */
-export function countAttributes(
-  counted: Counted,
-  alone?: boolean,
-  quiet?: boolean,
-) {
+   label has to where the state is that the session waits. */
+export function countAttributes(counted: Counted, alone?: boolean) {
   const state = alone ? waitingLabel(counted) : "";
   const label = countLabel(counted);
   return {
-    class: (quiet ? "count quiet" : countClass(counted)) + " count-mark",
+    class: countClass(counted) + " count-mark",
     role: "img" as const,
     title: countTitle(counted),
     "aria-label": state ? state + ", " + label : label,

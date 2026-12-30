@@ -3,13 +3,14 @@
 import assert from "node:assert";
 import { afterEach, beforeEach, test, vi } from "vitest";
 
-import type { Session } from "../../src/payloads.ts";
+import type { Pause, Session, SessionControls } from "../../src/payloads.ts";
 import type { Arrangement } from "../../src/rules/page-layout.ts";
 
 beforeEach(() => vi.resetModules());
 afterEach(() => {
   vi.unstubAllGlobals();
   vi.doUnmock("../../src/components/place-switch.tsx");
+  vi.doUnmock("../../src/session-pausing.ts");
 });
 
 const starting = {
@@ -37,6 +38,9 @@ async function loaded(arrangement: Arrangement) {
   });
   vi.doMock("../../src/components/place-switch.tsx", () => ({
     PlaceSwitch: () => null,
+  }));
+  vi.doMock("../../src/session-pausing.ts", () => ({
+    resumeSession: async () => {},
   }));
   const Board = await import("../../src/stores/board.ts");
   const Layout = await import("../../src/stores/layout.ts");
@@ -151,6 +155,137 @@ test("side by side the header says why a session has no terminal, and nothing fo
   const without = await headerOf({ ...ending, controllable: false });
   assert.ok(without?.noTerminal);
   assert.strictEqual((await headerOf(ending))?.noTerminal, "");
+});
+
+const live: Session = { ...ending, ending: undefined };
+const over: Session = { ...live, live: false };
+const ASKED = "2026-01-01T10:00:00.000Z";
+const paused: Pause = {
+  state: "paused",
+  forced: false,
+  words: "Paused",
+  askedAt: ASKED,
+  pausedAt: new Date().toISOString(),
+};
+const RESUMING = { name: null, words: "Resuming…" };
+
+/* What the header says of the session where the server gives these controls. */
+async function standingOf(session: Session, can?: SessionControls) {
+  const header = await headerOf(session);
+  assert.ok(header);
+  const Controls = await import("../../src/stores/session-controls.ts");
+  Controls.controls.value = can ? { a: can } : {};
+  const { readHeader } =
+    await import("../../src/components/session-header.tsx");
+  const { content } = readHeader(session);
+  assert.ok(content?.form === "full");
+  const { standing, noTerminal } = content;
+  return {
+    ...standing,
+    noTerminal,
+    words: standing.parts.map(({ text }) => text).join(" | "),
+  };
+}
+
+const PAUSABLE: SessionControls = { pausable: true };
+const RESUMABLE: SessionControls = { pausable: false, resumable: true };
+
+test("the header of a paused session says since when, with a button to resume it", async () => {
+  const standing = await standingOf({ ...live, pause: paused }, PAUSABLE);
+  assert.match(standing.words, /^Paused since \d{1,2}:\d{2}$/);
+  assert.strictEqual(standing.resumable, true);
+  assert.deepStrictEqual(standing.brief, { text: "Paused" });
+});
+
+test("the header of a pausing session has the server's words with their time", async () => {
+  const pause: Pause = {
+    ...paused,
+    state: "pausing",
+    words: "Pausing…",
+    pausedAt: undefined,
+  };
+  const standing = await standingOf({ ...live, pause }, PAUSABLE);
+  assert.deepStrictEqual(standing.parts, [{ text: "Pausing…", since: ASKED }]);
+  assert.strictEqual(standing.resumable, true);
+});
+
+test("the header counts the background tasks that still run in a paused session", async () => {
+  const pause: Pause = { ...paused, backgroundRunning: 2 };
+  const standing = await standingOf({ ...live, pause }, PAUSABLE);
+  assert.match(standing.words, / \| 2 background tasks still run$/);
+});
+
+test("the header of a session whose start is under way has no button and does not call it ended", async () => {
+  const standing = await standingOf({ ...over, resuming: RESUMING }, RESUMABLE);
+  assert.deepStrictEqual(standing.parts, [{ text: "Resuming…" }]);
+  assert.strictEqual(standing.resumable, false);
+  assert.strictEqual(standing.noTerminal, "");
+  assert.deepStrictEqual(standing.brief, { text: "Resuming…" });
+});
+
+test("the header says why a start failed, once, and offers it again", async () => {
+  const words = "Could not be resumed: the directory is locked";
+  const resumeFailed = { reason: "the directory is locked", words };
+  const standing = await standingOf({ ...over, resumeFailed }, RESUMABLE);
+  assert.strictEqual(standing.words, words);
+  assert.strictEqual(standing.resumable, true);
+});
+
+test("the header of an ended session offers to resume it, and does not say twice that it ended", async () => {
+  const standing = await standingOf(over, RESUMABLE);
+  assert.strictEqual(standing.words, "Session ended");
+  assert.strictEqual(standing.resumable, true);
+  assert.strictEqual(standing.noTerminal, "");
+});
+
+for (const [kind, sentence] of [
+  ["running", /still runs/],
+  ["no_record", /no record of where/],
+  ["directory_gone", /directory is gone: \/work\/atlas/],
+  ["no_conversation", /no longer on this PC/],
+  ["of a newer server", /cannot be resumed from the board/],
+] as const)
+  test(`the header says why an ended session cannot be resumed: ${kind}`, async () => {
+    const standing = await standingOf(over, {
+      pausable: false,
+      resumable: false,
+      whyNotResumable: kind,
+      directory: "/work/atlas",
+    });
+    assert.match(standing.why, sentence);
+    assert.strictEqual(standing.resumable, false);
+    assert.strictEqual(standing.idToCopy, kind === "no_record" ? "a" : "");
+  });
+
+test("without session controls the header of an ended session is as before", async () => {
+  const standing = await standingOf(over);
+  assert.strictEqual(standing.words, "Session ended");
+  assert.strictEqual(standing.resumable, false);
+  assert.strictEqual(standing.noTerminal, "This session has ended.");
+});
+
+test("the header notes a refused press and a silence that was not saved", async () => {
+  await headerOf(live);
+  const Controls = await import("../../src/stores/session-controls.ts");
+  Controls.pressOutcomes.value = {
+    a: { press: "pause", ok: false, words: "Try again.", standing: "" },
+  };
+  Controls.silencesFailed.value = { a: "Not saved." };
+  const { readHeader } =
+    await import("../../src/components/session-header.tsx");
+  const { content } = readHeader(live);
+  assert.ok(content?.form === "full");
+  assert.deepStrictEqual(content.standing.notes, ["Try again.", "Not saved."]);
+});
+
+test("the header and the bar mark a silenced session", async () => {
+  const silenced: Session = { ...live, silenced: { since: ASKED } };
+  assert.strictEqual((await headerOf(silenced))?.silenced, true);
+  assert.strictEqual((await headerOf(live))?.silenced, false);
+  const { Board } = await loaded("phone");
+  const { readBarTitle } = await import("../../src/components/phone-bar.tsx");
+  Board.sessions.value = [silenced];
+  assert.strictEqual(readBarTitle()?.silenced, true);
 });
 
 test("the Overview of a starting session says so where it stands beside the terminal", async () => {

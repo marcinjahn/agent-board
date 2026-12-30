@@ -4,7 +4,12 @@ import type { Counted } from "./marks.ts";
 import { placesOf } from "./rules/places.ts";
 import type { Place, PlaceFacts } from "./rules/places.ts";
 import { startingName } from "./server.ts";
-import { controlState, sessionOf, sessionShown } from "./sessions.ts";
+import {
+  controlState,
+  sessionOf,
+  sessionShown,
+  silenceShown,
+} from "./sessions.ts";
 import type { ListedSession } from "./sessions.ts";
 import * as SelectionStore from "./stores/selection.ts";
 import { isInitiative, viewsOf } from "./view-frames.ts";
@@ -41,7 +46,10 @@ export function placesOnScreen(session: ListedSession): PlacesOnScreen {
     current: SelectionStore.place.value,
     waiting: session.unreadable
       ? { count: 0, toRead: 0 }
-      : sessionShown(session),
+      : {
+          ...sessionShown(session),
+          ...(silenceShown(session) && { silenced: true as const }),
+        },
   };
 }
 

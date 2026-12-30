@@ -1,6 +1,6 @@
 import type { Locator, Page } from "@playwright/test";
 
-import { BoardReplies, changeSession } from "./board-replies";
+import { answerControls, BoardReplies, changeSession } from "./board-replies";
 import { openControl } from "./control-view";
 import {
   backToList,
@@ -13,6 +13,7 @@ import {
 import { hold, shelves } from "./overview";
 import { rectangleOf, scrollOf } from "./support/geometry";
 import { expect, test } from "./support/test";
+import { useWideFont } from "./support/wide-font";
 import { colourOf, edgeOf, TAG_ROUTE } from "./tagged-sessions";
 
 const STARTING = "opening-hours-1";
@@ -398,6 +399,40 @@ test("under the longest title every button of a phone's menu can be reached and 
   await expect(menu).toBeHidden();
 });
 
+test("in a wide font every entry of a narrow phone's menu has whole words and can be pressed", async ({
+  page,
+  isMobile,
+  sessions,
+}) => {
+  test.skip(!isMobile, "only a phone's menu is this narrow");
+  const { sid } = await sessions.add();
+  await answerControls(page, sid, { pausable: true });
+  await page.setViewportSize({ width: 320, height: 568 });
+  await page.goto(`/#${sid}`);
+  await useWideFont(page);
+  await openSessionMenu(page);
+
+  const menu = sessionMenu(page);
+  for (const id of [
+    "#session-pause",
+    "#session-force-pause",
+    "#session-silence",
+    "#archive",
+    "#end-session",
+  ]) {
+    await pressForTrial(page, id);
+    const { height } = await rectangleOf(menu.locator(id));
+    expect(height, `the height of ${id}`).toBeGreaterThanOrEqual(44);
+  }
+  for (const part of await menu
+    .locator(".control-actions :is(.btn, .entry-says)")
+    .all()) {
+    const { width, height, visibleWidth, visibleHeight } = await scrollOf(part);
+    expect(width, `the width of ${part}`).toBeLessThanOrEqual(visibleWidth);
+    expect(height, `the height of ${part}`).toBeLessThanOrEqual(visibleHeight);
+  }
+});
+
 const placesBar = (page: Page) => page.locator("#places-bar");
 
 /** The menu is whole in the window and ends at least 8 px above the bar of the places. */
@@ -514,20 +549,30 @@ test("the keyboard goes through the buttons of a phone's menu and passes over it
 }) => {
   test.skip(!isMobile, "only a phone's menu has the title");
   const { sid, title } = await sessions.add();
+  await answerControls(page, sid, { pausable: true });
   await page.goto(`/#${sid}`);
   await openSessionMenu(page);
   const menu = sessionMenu(page);
-  const archive = menu.locator("#archive");
   const tag = tagChoice(page, "None");
   await expect(titleInMenu(page, title)).toBeVisible();
+  await expect(menu.locator("#session-pause")).toBeVisible();
   await expect(tag).toBeFocused();
 
-  await page.keyboard.press("Tab");
-  await expect(archive).toBeFocused();
-  await page.keyboard.press("Tab");
-  await expect(menu.locator("#end-session")).toBeFocused();
-  await page.keyboard.press("Shift+Tab");
-  await expect(archive).toBeFocused();
+  const below = [
+    "#session-pause",
+    "#session-force-pause",
+    "#session-silence",
+    "#archive",
+    "#end-session",
+  ];
+  for (const id of below) {
+    await page.keyboard.press("Tab");
+    await expect(menu.locator(id)).toBeFocused();
+  }
+  for (const id of below.toReversed().slice(1)) {
+    await page.keyboard.press("Shift+Tab");
+    await expect(menu.locator(id)).toBeFocused();
+  }
   await page.keyboard.press("Shift+Tab");
   await expect(tag).toBeFocused();
   await page.keyboard.press("Shift+Tab");

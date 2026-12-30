@@ -271,9 +271,12 @@ export function controlState(
   return session.controllable ? "live" : "unlinked";
 }
 
-/* Why `session` has no terminal to show, or "". */
+/* Why `session` has no terminal to show, or "": one that is being resumed or whose pause outlives its
+   Claude Code has not ended for the user. */
 export function whyNoTerminal(session: ListedSession): string {
   const state = controlState(session);
+  if (state === "ended" && (session.resuming || pauseOf(session)?.notRunning))
+    return "";
   if (state === "unlinked")
     return "This session has not reported its terminal to the board yet, so it cannot be reached here.";
   return state === "ended" ? "This session has ended." : "";

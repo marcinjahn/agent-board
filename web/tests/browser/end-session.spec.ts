@@ -112,6 +112,67 @@ test("a session that has to be stopped by force is shown as ending until it has 
   await expect(page.locator("#control-actions button")).toHaveCount(0);
 });
 
+const PAUSE = {
+  state: "paused",
+  forced: false,
+  words: "Paused",
+  askedAt: "2026-03-04T09:00:00Z",
+  pausedAt: "2026-03-04T09:01:00Z",
+};
+
+test(
+  "End session of a paused session says that it ends the pause too",
+  { tag: "@any-size" },
+  async ({ page, sessions }) => {
+    const replies = await BoardReplies.of(page);
+    const { sid } = await sessions.add();
+    replies.change((reply) => changeSession(reply, sid, { pause: PAUSE }));
+    await page.goto(`/#${sid}`);
+    await openSessionMenu(page);
+    await expect(sessionMenu(page).locator("#end-session")).toHaveText(
+      "End session",
+    );
+    await expect(sessionMenu(page).locator("#end-says")).toHaveText(
+      "Ends the pause too",
+    );
+  },
+);
+
+test(
+  "the pause of a session that does not run is given up after a question",
+  { tag: "@any-size" },
+  async ({ page, sessions }) => {
+    const replies = await BoardReplies.of(page);
+    const asked = await countEndings(page, 200, { pauseEnded: true });
+    const { sid, title } = await sessions.add();
+    const over = { live: false, controllable: false };
+    replies.change((reply) =>
+      changeSession(
+        reply,
+        sid,
+        asked.length ? over : { ...over, pause: PAUSE },
+      ),
+    );
+    await page.goto(`/#${sid}`);
+    await openSessionMenu(page);
+    const giveUp = page.getByRole("button", {
+      name: "Give up the pause",
+      exact: true,
+    });
+    await giveUp.click();
+    expect(asked).toEqual([]);
+
+    await page
+      .getByRole("button", { name: `Give up the pause of ${title}?` })
+      .click();
+    await expect.poll(() => asked).toEqual([`/api/sessions/${sid}/ending`]);
+    await expect(giveUp).toHaveCount(0);
+    await expect(page.locator("#session .state-label")).toHaveText(
+      "Session ended",
+    );
+  },
+);
+
 test("what went wrong with a session stands in words beside its sign, in its header", async ({
   page,
   isMobile,

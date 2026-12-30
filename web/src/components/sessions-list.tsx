@@ -222,7 +222,7 @@ class Row extends Component<RowProps> {
         strong={tab.calls}
         faint={tab.group === "ended"}
         line={<LineParts parts={tab.parts} />}
-        count={tab.count > 0 && <Count counted={tab} quiet={tab.silenced} />}
+        count={tab.count > 0 && <Count counted={tab} />}
         chevron={tab.leadsOn}
         aria-current={tab.current ? "true" : undefined}
         data-waiting={tab.calls ? "" : undefined}

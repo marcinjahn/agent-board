@@ -23,6 +23,8 @@ export type EndSnapshot = {
   title: string;
   /** Why the session was not ended, or "". */
   reason: string;
+  /** Whether a pause ends with the session, or is the only thing left to end. */
+  pause: "none" | "with" | "only";
 };
 
 /* The key gives every change new buttons, so that a second tap meant for the one before cannot
@@ -37,7 +39,13 @@ export function EndControl({ end }: { end: EndSnapshot | null }) {
     >
       {end && (
         <Fragment
-          key={JSON.stringify([end.sid, end.stage, end.title, end.reason])}
+          key={JSON.stringify([
+            end.sid,
+            end.stage,
+            end.title,
+            end.reason,
+            end.pause,
+          ])}
         >
           <EndControlParts {...end} />
         </Fragment>
@@ -46,7 +54,7 @@ export function EndControl({ end }: { end: EndSnapshot | null }) {
   );
 }
 
-function EndControlParts({ sid, stage, title, reason }: EndSnapshot) {
+function EndControlParts({ sid, stage, title, reason, pause }: EndSnapshot) {
   if (stage === "ending")
     return (
       <span class="end-status" role="status">
@@ -68,7 +76,9 @@ function EndControlParts({ sid, stage, title, reason }: EndSnapshot) {
             id="end-confirm"
             onClick={() => endSession(sid)}
           >
-            {`End ${title}?`}
+            {pause === "only"
+              ? `Give up the pause of ${title}?`
+              : `End ${title}?`}
           </button>
           <button
             type="button"
@@ -84,10 +94,16 @@ function EndControlParts({ sid, stage, title, reason }: EndSnapshot) {
           type="button"
           class="btn"
           id="end-session"
+          aria-describedby={pause === "with" ? "end-says" : undefined}
           onClick={() => askToEnd(sid)}
         >
-          End session
+          {pause === "only" ? "Give up the pause" : "End session"}
         </button>
+      )}
+      {pause === "with" && (
+        <p class="entry-says" id="end-says">
+          Ends the pause too
+        </p>
       )}
     </>
   );

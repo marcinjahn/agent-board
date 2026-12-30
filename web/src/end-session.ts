@@ -11,6 +11,11 @@ import {
   focusEndControl,
 } from "./components/end-control.tsx";
 import type { EndSnapshot } from "./components/end-control.tsx";
+import {
+  focusPauseControl,
+  pauseControlHasFocus,
+} from "./components/pause-control.tsx";
+import type { PauseEntry, PauseSnapshot } from "./components/pause-control.tsx";
 import type { MenuSnapshot } from "./components/session-menu.tsx";
 import {
   focusTagControl,
@@ -19,10 +24,12 @@ import {
 import type { TagSnapshot } from "./components/tag-control.tsx";
 import { inputsNow, rescaleTerminalSoon } from "./control-view.ts";
 import { drawControl, drawMenu, drawTogether } from "./page.tsx";
-import type { Refusal } from "./payloads.ts";
+import type { Refusal, SessionControls } from "./payloads.ts";
 import { keepPlace } from "./place.ts";
 import { requestRedraw } from "./redraw.ts";
 import { str } from "./rules/notification-rules.ts";
+import { pauseOf } from "./rules/paused-and-silenced.ts";
+import { whyNotPausable } from "./rules/pausing-words.ts";
 import { sendForReply, sessionPath, startingName } from "./server.ts";
 import {
   controlLive,
@@ -30,6 +37,7 @@ import {
   displayedTitle,
   endStage,
   sessionOf,
+  silenceShown,
   startingOver,
   tagShown,
 } from "./sessions.ts";
@@ -38,6 +46,7 @@ import * as BoardStore from "./stores/board.ts";
 import * as EndingStore from "./stores/ending.ts";
 import { drop, put } from "./stores/keyed.ts";
 import * as SelectionStore from "./stores/selection.ts";
+import * as ControlsStore from "./stores/session-controls.ts";
 import * as TerminalStore from "./stores/terminal.ts";
 
 /* How long a question about a session, or about all of them, stands without an answer. */
@@ -45,11 +54,23 @@ export const CONFIRM_MS = 5000;
 /* Longer than the board server's grace period and forced stage together. */
 const STARTING_END_MS = 20000;
 
+const COULD_NOT_END = "Could not end this session: ";
+
 /* The session whose End session control the page offers: the one on screen, in whatever view, while
-   it is live. */
+   it is live or has a pause left to give up. */
 function endControlSession(): ListedSession | null {
-  const session = controlLive() ? currentSession() : undefined;
-  return session && !startingOver(session.id) ? session : null;
+  const session = shownSession();
+  if (!session || startingOver(session.id)) return null;
+  return controlLive() || hasPauseAlone(session) ? session : null;
+}
+
+function shownSession(): ListedSession | undefined {
+  return BoardStore.phase.value === "ready" ? currentSession() : undefined;
+}
+
+/* Whether nothing of the session runs and its pause still stands. */
+function hasPauseAlone(session: ListedSession): boolean {
+  return !session.live && !session.resuming && !!pauseOf(session);
 }
 
 /* The confirmation falls back by itself, so a tap meant for another moment cannot end a
@@ -80,6 +101,11 @@ export function takeBackEnd(): void {
 
 export async function endSession(sid: string): Promise<void> {
   const starting = startingName(sid) !== null;
+  const session = sessionOf(sid);
+  const failure =
+    session && hasPauseAlone(session)
+      ? "Could not give up the pause: "
+      : COULD_NOT_END;
   const request = {};
   let accepted = false;
   confirmEnd(null);
@@ -102,10 +128,7 @@ export async function endSession(sid: string): Promise<void> {
     else if (!reply.ok && !uncontrollable && !gone) {
       /* Before the refresh: a draw with the request standing forgets the reason. */
       dropEndRequest(sid, request);
-      setEndError(
-        sid,
-        "Could not end this session: " + (error || "HTTP " + reply.status),
-      );
+      setEndError(sid, failure + (error || "HTTP " + reply.status));
     }
     /* A refresh that fails is for the poll to report. */
     await refresh().catch(() => {});
@@ -131,14 +154,17 @@ function awaitStartingEnd(sid: string): void {
   setTimeout(() => {
     if (EndingStore.endRequests.value[sid] !== request) return;
     drop(EndingStore.endRequests, sid);
-    setEndError(sid, "Could not end this session: it is still running");
+    setEndError(sid, COULD_NOT_END + "it is still running");
     requestRedraw();
   }, STARTING_END_MS);
 }
 
-/* A session that is over gets no reason: it would show once the session is resumed. */
+/* A session that is over gets no reason: it would show once the session is resumed. One whose pause
+   could not be given up is not over yet. */
 function setEndError(sid: string, reason: string): void {
-  if (sessionOf(sid)?.live) put(EndingStore.endErrors, sid, reason);
+  const session = sessionOf(sid);
+  if (session?.live || (session && pauseOf(session)))
+    put(EndingStore.endErrors, sid, reason);
 }
 
 function forgetEndError(sid: string): void {
@@ -149,7 +175,7 @@ function endReason(session: ListedSession): string {
   const error = EndingStore.endErrors.value[session.id];
   if (error) return error;
   return session.ending?.state === "failed"
-    ? "Could not end this session: " + str(session.ending.reason)
+    ? COULD_NOT_END + str(session.ending.reason)
     : "";
 }
 
@@ -180,12 +206,12 @@ function keptMenuFocus(): () => void {
   if (endControlHasFocus()) return focusEndControl;
   if (archiveControlHasFocus()) return focusArchiveControl;
   if (tagControlHasFocus()) return focusTagControl;
+  if (pauseControlHasFocus()) return focusPauseControl;
   return () => {};
 }
 
 function readMenu(end: EndSnapshot | null): MenuSnapshot | null {
-  const session =
-    BoardStore.phase.value === "ready" ? currentSession() : undefined;
+  const session = shownSession();
   if (!session) return null;
   const live = controlLive();
   const archive = readArchive(session);
@@ -197,7 +223,60 @@ function readMenu(end: EndSnapshot | null): MenuSnapshot | null {
     end,
     archive,
     tag: readTag(session),
+    pause: readPause(session),
   };
+}
+
+/* Null where the server knows no session controls: it is asked for them, and pauses nothing. */
+function readPause(session: ListedSession): PauseSnapshot | null {
+  const controls = ControlsStore.controls.value;
+  if (!controls || session.starting || session.unreadable) return null;
+  const sid = session.id;
+  const can = controls[sid];
+  const entries = pauseEntries(session, can);
+  const why =
+    can && session.live && !pauseOf(session) ? whyNotPausable(can) : "";
+  const outcome = ControlsStore.pressOutcomes.value[sid];
+  const failed = outcome && !outcome.ok ? outcome.words : "";
+  const silence = session.archived
+    ? null
+    : {
+        silenced: silenceShown(session),
+        failed: ControlsStore.silencesFailed.value[sid] ?? "",
+      };
+  if (!entries.length && !why && !failed && !silence) return null;
+  return {
+    sid,
+    entries,
+    underWay: !!ControlsStore.pressesUnderWay.value[sid],
+    why,
+    failed,
+    silence,
+  };
+}
+
+function pauseEntries(
+  session: ListedSession,
+  can: SessionControls | undefined,
+): PauseEntry[] {
+  if (endStage(session) === "ending") return [];
+  if (!session.live) {
+    if (!can?.resumable || session.resuming) return [];
+    const locations = can.locations ?? [];
+    return locations.length > 1 || locations.includes("cage")
+      ? ["resume", "resume-in"]
+      : ["resume"];
+  }
+  const pause = pauseOf(session);
+  if (!pause) return can?.pausable ? ["pause", "force"] : [];
+  switch (pause.state) {
+    case "pausing":
+      return pause.forced ? ["resume"] : ["force", "resume"];
+    case "paused":
+      return ["resume"];
+    case "resuming":
+      return [];
+  }
 }
 
 /* Without a board that can be read there is nothing to keep the tag. */
@@ -234,5 +313,11 @@ function readEnd(session: ListedSession | null): EndSnapshot | null {
     stage,
     title: displayedTitle(session),
     reason: stage === "ending" ? "" : endReason(session),
+    pause: endedPause(session),
   };
+}
+
+function endedPause(session: ListedSession): EndSnapshot["pause"] {
+  if (!pauseOf(session)) return "none";
+  return session.live ? "with" : "only";
 }
