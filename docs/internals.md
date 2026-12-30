@@ -392,6 +392,10 @@ back when the tag goes, at a detach and at the session's end (`host/viewers.rs`)
   runs, the request is answered with `opened` and with why the place of the window is not known. An
   opening that succeeded leaves the mark to the viewer, which a placement can see before it has
   removed it.
+- A mark nobody takes stays behind when the server is killed during an opening, when the viewer ends
+  before it could take the mark, or when the withdrawal fails. The `cleanup` command removes it by
+  age, never within a minute of its making. The server's start leaves it: a board on another port
+  can use the same directory, and its opening would be ended.
 - Such a unit has a fixed description, and no word of the start is in it: without one the user
   manager writes the command line into the journal. By the manual pages only, not tried: a line
   printed outside the session's terminal (by the terminal, its shell, the launcher or something they
@@ -548,6 +552,8 @@ refuses. That holds for the forwarded addresses too: `handlers/push.rs` reads th
 subscription of this machine. A new file or directory in the state directory
 gets a decision there: a new directory has its constant in `board_core::state_directory` and a row
 (`OWNED`, `UNOWNED`) or a decision to keep it, and the README's "What the board writes" says so.
+A new file in the control-socket directory gets a decision there too, as the opening mark has
+(`Directories::opening_marks`).
 
 A new route needs its row in the table of kinds of caller (`Route::row` in
 `crates/board-server/src/caller_kinds.rs`), which says whom it is for and whether that is enforced.

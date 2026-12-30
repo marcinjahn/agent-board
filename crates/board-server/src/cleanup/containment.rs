@@ -9,6 +9,7 @@ use std::time::SystemTime;
 
 use board_core::lifeline::{self, ForRemoval, RemovalGuard};
 use board_core::store::Store;
+use board_session_host::opening_mark::{self, OpeningWord};
 use board_session_host::socket_dir::{HostFile, SessionName, SocketDirectory};
 
 /// A directory of the board that cannot be read.
@@ -98,6 +99,28 @@ impl Directories {
             tracing::warn!("cannot read {}: {error}", runtime.path().display());
             BTreeMap::new()
         })
+    }
+
+    /// The opening marks in the runtime directory.
+    pub(super) fn opening_marks(&self) -> Vec<(OpeningWord, Found)> {
+        let Some(runtime) = &self.runtime else {
+            return Vec::new();
+        };
+        let entries = match list(runtime.path()) {
+            Ok(Contents::Listed { entries, .. }) => entries,
+            Ok(Contents::NotADirectory | Contents::Unreadable(_)) => return Vec::new(),
+            Err(error) => {
+                if error.kind() != io::ErrorKind::NotFound {
+                    tracing::warn!("cannot read {}: {error}", runtime.path().display());
+                }
+                return Vec::new();
+            }
+        };
+        entries
+            .into_iter()
+            .filter(|(_, found)| found.is(Type::File))
+            .filter_map(|(name, found)| Some((opening_mark::word_of(&name)?, found)))
+            .collect()
     }
 
     /// Removes those of the `selected` files of the session host `name` that are still as they were,

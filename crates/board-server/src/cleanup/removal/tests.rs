@@ -13,7 +13,7 @@ use super::*;
 const RECENT: Duration = Duration::from_mins(5);
 
 /// Every kind of entry with everything that goes with it.
-const ENTRIES: [(&str, &[&str]); 8] = [
+const ENTRIES: [(&str, &[&str]); 9] = [
     (
         "session/s1",
         &[
@@ -43,6 +43,10 @@ const ENTRIES: [(&str, &[&str]); 8] = [
         "session-host/idle",
         &["run/idle.lock", "run/idle.sock", "run/idle.error"],
     ),
+    (
+        "opening-mark/0123456789abcdef0123456789abcdef",
+        &["run/.0123456789abcdef0123456789abcdef.opening"],
+    ),
 ];
 
 /// Everything of [`ENTRIES`] beside things that stay.
@@ -63,6 +67,7 @@ fn everything() -> Fixture {
     fixture.file("run/idle.lock", "", OLD);
     fixture.socket("run/idle.sock", OLD);
     fixture.file("run/idle.error", "failed", OLD);
+    fixture.file("run/.0123456789abcdef0123456789abcdef.opening", "", OLD);
     for stays in [
         "state/events.jsonl",
         "state/events.jsonl.1",
@@ -319,6 +324,10 @@ fn an_entry_written_to_meanwhile_stays() {
         ("images/left", "state/images/left"),
         ("watcher/w1", "state/watchers/w1"),
         ("layout/7", "state/layouts/7.json"),
+        (
+            "opening-mark/0123456789abcdef0123456789abcdef",
+            "run/.0123456789abcdef0123456789abcdef.opening",
+        ),
     ] {
         let outcome = stays(&everything(), id, |fixture| {
             fixture.set_age(path, Duration::ZERO);

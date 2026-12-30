@@ -350,10 +350,11 @@ fn leftovers(age: Duration) -> Fixture {
     fixture.file("run/.host.error.12", "fai", age);
     fixture.file("run/host.record", "{}", age);
     fixture.file("run/.host.record.12", "{", age);
+    fixture.file("run/.0123456789abcdef0123456789abcdef.opening", "", age);
     fixture
 }
 
-const LEFTOVERS: [&str; 10] = [
+const LEFTOVERS: [&str; 11] = [
     "registration-record/record",
     "images/host",
     "lifeline/line",
@@ -364,6 +365,7 @@ const LEFTOVERS: [&str; 10] = [
     "unfinished-write/layouts/7.tmp",
     "unfinished-write/recent-directories.tmp",
     "session-host/host",
+    "opening-mark/0123456789abcdef0123456789abcdef",
 ];
 
 #[test]
@@ -373,6 +375,16 @@ fn leftovers_go_from_exactly_the_age_on() {
         ids_after_a_week(&leftovers(a_second_less_than(WEEK))),
         [""; 0]
     );
+}
+
+#[test]
+fn a_cleanup_of_dead_sessions_only_leaves_every_leftover() {
+    let dead_sessions = Criteria {
+        extent: Extent::DeadSessionsOnly,
+        ..criteria(WEEK)
+    };
+    let selection = select_in(&leftovers(OLD), &dead_sessions, &nothing_present());
+    assert_eq!(ids(&selection), [""; 0]);
 }
 
 #[test]
@@ -538,6 +550,8 @@ fn what_the_rule_does_not_name_is_never_listed() {
         "state/watchers/file.tmp",
         "state/layouts/7.txt",
         "run/unknown",
+        "run/.unknown.opening",
+        "run/0123456789abcdef0123456789abcdef.opening",
         "beside-the-state/notes.txt",
     ] {
         fixture.file(file, "x", OLD);
@@ -606,6 +620,11 @@ fn an_entry_that_is_a_symlink_stays() {
         }
     }
     fixture.symlink("state/recent-directories.tmp", "outside/file", OLD);
+    fixture.symlink(
+        "run/.0123456789abcdef0123456789abcdef.opening",
+        "outside/file",
+        OLD,
+    );
     let selection = select_in(&fixture, &criteria(WEEK), &nothing_present());
     assert_eq!(ids(&selection), [""; 0]);
     assert_eq!(unclear(&selection), ["directory", "file"]);
@@ -694,6 +713,7 @@ fn an_entry_of_another_type_than_the_board_makes_stays() {
     fixture.fifo("state/recent-directories.tmp", OLD);
     fixture.file("run/file.sock", "", OLD);
     fixture.fifo("run/fifo.lock", OLD);
+    fixture.directory("run/.0123456789abcdef0123456789abcdef.opening", OLD);
     let selection = select_in(&fixture, &criteria(WEEK), &nothing_present());
     assert_eq!(ids(&selection), [""; 0]);
     assert_eq!(unclear(&selection), ["directory", "fifo"]);

@@ -28,6 +28,8 @@ impl Kind {
     pub const UNFINISHED_WRITE: Self = Self("unfinished-write");
     /// What a session host that is gone left in the runtime directory under its name.
     pub const SESSION_HOST: Self = Self("session-host");
+    /// The mark of an opening that neither a viewer took nor the server withdrew.
+    pub const OPENING_MARK: Self = Self("opening-mark");
 
     #[must_use]
     pub const fn as_str(self) -> &'static str {

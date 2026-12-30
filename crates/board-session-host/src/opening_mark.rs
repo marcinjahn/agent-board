@@ -18,6 +18,11 @@ use crate::socket_dir::SocketDirectory;
 
 const WORD_LENGTH: usize = 32;
 
+/// A name that starts with '.' is never a valid session name, so the mark is never taken for a
+/// session's file.
+const PREFIX: &str = ".";
+const SUFFIX: &str = ".opening";
+
 /// The word of one opening: 32 lowercase hex digits, safe to use in a file name.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct OpeningWord(String);
@@ -90,10 +95,18 @@ pub fn remove(directory: &SocketDirectory, word: &OpeningWord) -> io::Result<Rem
     }
 }
 
-/// `.<word>.opening`. A name that starts with '.' is never a valid session name, so the mark is
-/// never taken for a session's file.
+/// The word of the opening whose mark has the name `file_name`, `None` when no mark has that name.
+#[must_use]
+pub fn word_of(file_name: &str) -> Option<OpeningWord> {
+    file_name
+        .strip_prefix(PREFIX)?
+        .strip_suffix(SUFFIX)?
+        .parse()
+        .ok()
+}
+
 fn path(directory: &SocketDirectory, word: &OpeningWord) -> PathBuf {
-    directory.path().join(format!(".{word}.opening"))
+    directory.path().join(format!("{PREFIX}{word}{SUFFIX}"))
 }
 
 #[cfg(test)]
@@ -174,6 +187,28 @@ mod tests {
         assert_eq!(metadata.len(), 0);
         assert_eq!(directory.sessions().unwrap(), []);
         assert!(directory.files().unwrap().is_empty());
+    }
+
+    #[test]
+    fn only_the_name_of_a_mark_tells_a_word() {
+        let (_runtime, directory) = directory();
+        let word = OpeningWord::from(7);
+        let name = path(&directory, &word);
+        let name = name.file_name().unwrap().to_str().unwrap();
+        assert_eq!(word_of(name), Some(word));
+
+        for other in [
+            "",
+            ".opening",
+            ".7.opening",
+            "00000000000000000000000000000007.opening",
+            ".00000000000000000000000000000007",
+            ".00000000000000000000000000000007.lock",
+            ".0000000000000000000000000000000A.opening",
+            ".00000000000000000000000000000007.opening.tmp",
+        ] {
+            assert_eq!(word_of(other), None, "{other}");
+        }
     }
 
     #[test]

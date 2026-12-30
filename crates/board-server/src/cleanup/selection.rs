@@ -326,6 +326,7 @@ pub fn select(
         entries.extend(unowned(directories, criteria));
         entries.extend(unfinished_writes(directories, criteria));
         entries.extend(host_files(directories, criteria, &mut in_use));
+        entries.extend(opening_marks(directories, criteria));
     }
     Ok(Selection {
         entries,
@@ -700,6 +701,15 @@ fn host_files(directories: &Directories, criteria: &Criteria, in_use: &mut InUse
                 target: Target::HostFiles { host: name, files },
             })
         })
+        .collect()
+}
+
+fn opening_marks(directories: &Directories, criteria: &Criteria) -> Vec<Entry> {
+    directories
+        .opening_marks()
+        .into_iter()
+        .filter(|(_, found)| criteria.is_due(found.modified()))
+        .map(|(word, found)| Entry::leftover(Kind::OPENING_MARK, word.to_string(), found))
         .collect()
 }
 
