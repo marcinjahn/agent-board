@@ -1,5 +1,6 @@
 #![allow(clippy::expect_used, reason = "a helper that fails fails its test")]
 
+use board_noctalia::PLUGIN_ID;
 use serde_json::{Value as Json, json};
 
 use crate::shell::{Entry, Node, Shell, answer, trouble};
@@ -170,7 +171,7 @@ fn a_press_toggles_the_panel() {
     let bar = Bar::with(Shell::new());
     bar.mark.call("onClick");
 
-    assert_eq!(bar.shell.toggled(), ["marcinjahn/agent-board:sessions"]);
+    assert_eq!(bar.shell.toggled(), [format!("{PLUGIN_ID}:sessions")]);
 }
 
 #[test]

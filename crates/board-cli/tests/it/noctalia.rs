@@ -8,24 +8,34 @@ use std::fs;
 use std::os::unix::fs::symlink;
 use std::path::{Path, PathBuf};
 
-use board_noctalia::{FILES, VERSION};
+use board_noctalia::{FILES, PLUGIN_ID, VERSION};
 use serde_json::{Value, json};
 use tempfile::TempDir;
 
 use crate::common::{Board, Output};
 
 const NOT_INSTALLED: &str = "Not installed.\n";
-const STEPS_AFTER_INSTALL: &str = "\
+
+fn steps_after_install() -> String {
+    format!(
+        "\
 Two steps are left, both in Noctalia:
-  1. noctalia msg plugins enable marcinjahn/agent-board
+  1. noctalia msg plugins enable {PLUGIN_ID}
   2. Settings, the bar, \"Add widget\", \"agent-board\"; or, in the configuration, a widget with
-     type = \"marcinjahn/agent-board:mark\" named in a bar's start, center or end
-";
-const STEPS_AFTER_UNINSTALL: &str = "\
+     type = \"{PLUGIN_ID}:mark\" named in a bar's start, center or end
+"
+    )
+}
+
+fn steps_after_uninstall() -> String {
+    format!(
+        "\
 Two steps are left, both in Noctalia:
   1. take the widget off the bar
-  2. noctalia msg plugins disable marcinjahn/agent-board
-";
+  2. noctalia msg plugins disable {PLUGIN_ID}
+"
+    )
+}
 
 struct World {
     board: Board,
@@ -140,7 +150,8 @@ fn carried() -> Vec<&'static str> {
 fn installation(plugin: &Path, between: &str) -> String {
     let files: String = carried().iter().map(|file| wrote(plugin, file)).collect();
     let record = wrote(plugin, "installed.json");
-    format!("{files}{between}{record}{STEPS_AFTER_INSTALL}")
+    let steps = steps_after_install();
+    format!("{files}{between}{record}{steps}")
 }
 
 #[track_caller]
@@ -397,7 +408,7 @@ fn uninstall_removes_the_files_and_the_directory() {
         output,
         Output::of(
             0,
-            &format!("{}{STEPS_AFTER_UNINSTALL}", removal(&world.plugin()))
+            &format!("{}{}", removal(&world.plugin()), steps_after_uninstall())
         )
     );
     assert!(!world.plugin().exists());
@@ -422,7 +433,11 @@ fn uninstall_keeps_a_file_it_does_not_know() {
         output,
         Output::of(
             0,
-            &format!("{}{left}{STEPS_AFTER_UNINSTALL}", removal(&world.plugin()))
+            &format!(
+                "{}{left}{}",
+                removal(&world.plugin()),
+                steps_after_uninstall()
+            )
         )
     );
     let remaining: Vec<PathBuf> = fs::read_dir(world.plugin())

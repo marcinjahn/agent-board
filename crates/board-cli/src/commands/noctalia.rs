@@ -139,7 +139,7 @@ fn install(directory: &Path) -> Result<ExitCode, Failure> {
         .map_err(|error| Failure::new(format!("cannot write {RECORD}: {error}")))?;
     text.push('\n');
     write(&directory.join(RECORD), text.as_bytes())?;
-    print!("{}", help::NOCTALIA_STEPS_AFTER_INSTALL);
+    print!("{}", help::noctalia_steps_after_install());
     Ok(ExitCode::SUCCESS)
 }
 
@@ -197,7 +197,7 @@ fn uninstall(directory: &Path) -> Result<ExitCode, Failure> {
     {
         remove_directory(directory)?;
     }
-    print!("{}", help::NOCTALIA_STEPS_AFTER_UNINSTALL);
+    print!("{}", help::noctalia_steps_after_uninstall());
     Ok(ExitCode::SUCCESS)
 }
 

@@ -5,6 +5,7 @@
 //! templates that order the sections.
 
 use board_core::deployments::{RowState, RunState};
+use board_noctalia::PLUGIN_ID;
 
 /// What a usage error prints, and what `agent-board --help` prints.
 pub const USAGE: &str = "usage: agent-board <command> [arguments]
@@ -497,16 +498,24 @@ install and uninstall are refused inside a cage. No verb runs another program.";
 pub const NOCTALIA_DATA_DIR_HELP: &str = "Instead of $XDG_DATA_HOME or ~/.local/share";
 
 /// What stays with the user once the files are there.
-pub const NOCTALIA_STEPS_AFTER_INSTALL: &str = r#"Two steps are left, both in Noctalia:
-  1. noctalia msg plugins enable marcinjahn/agent-board
+pub fn noctalia_steps_after_install() -> String {
+    format!(
+        r#"Two steps are left, both in Noctalia:
+  1. noctalia msg plugins enable {PLUGIN_ID}
   2. Settings, the bar, "Add widget", "agent-board"; or, in the configuration, a widget with
-     type = "marcinjahn/agent-board:mark" named in a bar's start, center or end
-"#;
+     type = "{PLUGIN_ID}:mark" named in a bar's start, center or end
+"#
+    )
+}
 
-pub const NOCTALIA_STEPS_AFTER_UNINSTALL: &str = "Two steps are left, both in Noctalia:
+pub fn noctalia_steps_after_uninstall() -> String {
+    format!(
+        "Two steps are left, both in Noctalia:
   1. take the widget off the bar
-  2. noctalia msg plugins disable marcinjahn/agent-board
-";
+  2. noctalia msg plugins disable {PLUGIN_ID}
+"
+    )
+}
 
 pub const PUSH_ABOUT: &str = "The devices subscribed to the board's push notifications.";
 

@@ -1,5 +1,8 @@
 #![allow(clippy::expect_used, reason = "a helper that fails fails its test")]
 
+use std::fs;
+use std::path::Path;
+
 use board_noctalia::{FILES, PLUGIN_ID, VERSION, id_of};
 
 const NEWEST_PLUGIN_API: i64 = 43;
@@ -19,6 +22,41 @@ fn the_constants_are_those_of_the_manifest() {
     assert_eq!(table["id"].as_str(), Some(PLUGIN_ID));
     assert_eq!(table["version"].as_str(), Some(VERSION));
     assert!(table["plugin_api"].as_integer().unwrap() <= NEWEST_PLUGIN_API);
+}
+
+/// The word that follows each occurrence of `command`.
+fn ids_after<'a>(text: &'a str, command: &str) -> Vec<&'a str> {
+    text.split(command)
+        .skip(1)
+        .filter_map(|rest| rest.split([' ', '`']).next())
+        .collect()
+}
+
+#[test]
+fn the_readme_names_the_plugin_by_its_id() {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../README.md");
+    let readme = fs::read_to_string(path).expect("the README");
+    // A command that the prose wraps onto the next line is still one command.
+    let text = readme.split_whitespace().collect::<Vec<_>>().join(" ");
+
+    let enabled = ids_after(&text, "noctalia msg plugins enable ");
+    let disabled = ids_after(&text, "noctalia msg plugins disable ");
+    let placed = text
+        .split("type = \"")
+        .skip(1)
+        .filter_map(|rest| rest.split_once('"')?.0.strip_suffix(":mark"))
+        .collect();
+
+    for (form, ids) in [
+        ("to enable", enabled),
+        ("to disable", disabled),
+        ("of the widget's type", placed),
+    ] {
+        assert!(!ids.is_empty(), "the README has no id {form}");
+        for id in ids {
+            assert_eq!(id, PLUGIN_ID, "the id {form} in the README");
+        }
+    }
 }
 
 #[test]
