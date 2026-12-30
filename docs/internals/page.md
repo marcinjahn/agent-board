@@ -288,8 +288,8 @@
   which is undone for a field in a sheet (see "A sheet and the on-screen keyboard").
   `scrollerOf()` of `place.ts` is the only code that names what scrolls a view: take
   `overviewScroller()` and `areaSeen()` (that element's box, less what stands over its lower end:
-  on a phone the bar of places and the Overview's message box with what stands by it, which one
-  source measures for every user of that room), never the window's scroll. `#page-pane` stands around the sessions column, the handle and the workspace and
+  the Overview's foot, which holds its message box, and on a phone the bar of places; only
+  `lowerEdgeRoom()` measures that room), never the window's scroll. `#page-pane` stands around the sessions column, the handle and the workspace and
   has a box only in `phone` (`display: contents` otherwise). There `.wrap` is the page frame, fixed
   in the window with the top bar at its head and the pane below; at the lower edge the bar of places
   floats over the pane, or the foot of the sessions list stands; the start form that opens over the page is placed inside the
@@ -445,6 +445,12 @@ What browsers do, as read on 2026-12-30:
 - `message-delivery.ts` sends, `sent-messages.ts` keeps each message until it is delivered or the
   user decides, and follows the board's `messages`; `rules/sent-messages.ts` says what each line
   reads and offers.
+- `components/overview-foot.tsx` holds the Overview's box, or the line in its place
+  (`overview-message.ts`), and the messages sent. Those that did not arrive show without a box too.
+  The foot stands over what scrolls, which keeps `--foot-height` clear at its end. `measureFoot()` of
+  `place.ts` writes it: when the foot shrinks while the lists are at their end, the room is given
+  back only as they are scrolled away from it, so that no row moves. The wheel over the foot scrolls
+  the lists (`pane-scroll.ts`).
 
 ## Sessions on the page
 

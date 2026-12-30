@@ -115,6 +115,11 @@ export function measureFoot(): void {
   writeFootHeight(Math.max(overviewFootHeight(), kept));
 }
 
+/* Gives back what measureFoot() had to keep, as far as the page was scrolled away from its end. */
+export function giveBackFootRoom(): void {
+  if (writtenFootHeight() > overviewFootHeight()) measureFoot();
+}
+
 /* The part of the window the lists are seen in: the box of what scrolls them, down to what stands
    over its lower end. */
 export function areaSeen(): Area {

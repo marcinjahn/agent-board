@@ -1059,7 +1059,9 @@ The message box of the Overview writes to a session without its terminal on the 
   into the message box in sight, and Escape leaves the box of the Overview and keeps its text.
 
 A live session that takes typed messages has the box, a paused one too. A live session that takes
-none has a line that says so instead. A session that is not running has no box.
+none has a line that says so instead. A session that is not running has no box; on a phone a line may
+say why it has no terminal. Messages that did not arrive stay listed there without a box too, with
+"Copy" and "Discard", so their text is not lost when the session ends.
 
 The text is yours until it is delivered: the page keeps what you write, and each message you sent,
 until the session has it or you decide what to do with it. **Reloading or closing the page loses
@@ -1089,7 +1091,8 @@ Each message not yet delivered has a line by the box:
 | "Not known whether it arrived."      | "Send again", "Copy", "Discard".      |
 
 "Not known" is for a message the board no longer knows about, as after a restart of the server. The
-board never sends a message again by itself.
+board never sends a message again by itself. "Send again" is offered only while the session takes
+messages, and "Open Control" only while it has a terminal.
 
 **Where a message lands.** Nothing is checked before typing, so what is open in the terminal decides,
 as in the table under [Answers from the page](#answers-from-the-page). A message is typed also while

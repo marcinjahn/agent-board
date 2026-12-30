@@ -15,36 +15,40 @@ import type { ListedSession } from "./sessions.ts";
 import * as BoardStore from "./stores/board.ts";
 import * as LayoutStore from "./stores/layout.ts";
 
-export type OverviewMessage =
-  | { form: "box"; session: ListedSession }
+export type OverviewMessage = { session: ListedSession } & (
+  | { form: "box" }
   | {
       form: "line";
-      sid: string;
       text: string;
       /** The session has a Control view, which the line leads to. */
       leadsToControl: boolean;
-    };
+    }
+  /** Neither: only the messages that did not arrive are left to show. */
+  | { form: "none" }
+);
 
-/* Null where neither belongs: the Control view in sight has a box of its own, and of a live session
-   that says nothing of messages the server is older than they are. */
+/* Null where nothing of messages belongs: the Control view in sight has a box of its own. */
 export function readOverviewMessage(shown: ShownViews): OverviewMessage | null {
   const session =
     BoardStore.phase.value === "ready" ? currentSession() : undefined;
-  if (!session || session.starting || session.unreadable) return null;
+  if (!session || session.starting) return null;
   if (!shown.overview || shown.control) return null;
-  const line = { form: "line", sid: session.id } as const;
+  if (session.unreadable) return { form: "none", session };
   if (isEnded(session)) {
     const text = reasonNotInHeader(session);
-    return text ? { ...line, text, leadsToControl: false } : null;
+    return text
+      ? { form: "line", session, text, leadsToControl: false }
+      : { form: "none", session };
   }
   if (session.takesMessages) return { form: "box", session };
-  return session.takesMessages === false
-    ? {
-        ...line,
-        text: "This session takes no messages from the board.",
-        leadsToControl: controlState(session) === "live",
-      }
-    : null;
+  /* A server that says nothing of messages is older than they are. */
+  if (session.takesMessages === undefined) return { form: "none", session };
+  return {
+    form: "line",
+    session,
+    text: "This session takes no messages from the board.",
+    leadsToControl: controlState(session) === "live",
+  };
 }
 
 /* Side by side the header itself tells why there is no terminal. */

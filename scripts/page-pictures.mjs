@@ -3218,6 +3218,7 @@ const MESSAGE_BOX_SCENES = [
   }),
   messageBoxScene("message-box-none", {
     added: { sessions: { loans: { takesMessages: false } } },
+    steps: [{ show: ".overview-foot-line" }],
   }),
 ];
 

@@ -78,7 +78,7 @@ test("one that takes none has a line, which leads to Control where there is one"
     ...line,
     leadsToControl: false,
   });
-  expect(read({}), "from an older server").toBeNull();
+  expect(read({}), "from an older server").toMatchObject({ form: "none" });
 });
 
 test("an ended session has a line only where the header does not give the reason", () => {
@@ -90,9 +90,10 @@ test("an ended session has a line only where the header does not give the reason
   });
 
   said.inHeader = true;
-  expect(read(ended)).toBeNull();
+  expect(read(ended)).toMatchObject({ form: "none" });
 
   said.inHeader = false;
   LayoutStore.arrangement.value = "desk";
-  expect(read(ended)).toBeNull();
+  expect(read(ended)).toMatchObject({ form: "none" });
+  expect(read(ended, { overview: false })).toBeNull();
 });

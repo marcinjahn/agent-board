@@ -38,8 +38,12 @@ export function discardSent(sid: string, key: number): void {
   );
 }
 
+export function undeliveredTo(sid: string): SentMessage[] {
+  return sentTo(sid).filter(({ state }) => state !== "delivered");
+}
+
 export function forgetDelivered(sid: string): void {
-  const left = sentTo(sid).filter(({ state }) => state !== "delivered");
+  const left = undeliveredTo(sid);
   if (left.length < sentTo(sid).length) keepSent(sid, left);
 }
 

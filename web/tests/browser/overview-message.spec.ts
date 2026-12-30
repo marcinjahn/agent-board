@@ -5,7 +5,14 @@ import type { Locator, Page } from "@playwright/test";
 
 import { BoardReplies, changeSession } from "./board-replies";
 import { leaveControl, openControl, returnToControl } from "./control-view";
-import { backToList, openPlace, placeButton } from "./navigation";
+import {
+  backToList,
+  closeSessionMenu,
+  openPlace,
+  openSessionMenu,
+  placeButton,
+  sessionMenu,
+} from "./navigation";
 import {
   closeSheet,
   endOfLists,
@@ -56,6 +63,12 @@ class StandInDelivery {
   readonly texts: string[] = [];
   /** Why the next messages are refused, or null while they are taken. */
   refusal: string | null = null;
+  /** What the server says of the session, which has no messages once it has ended. */
+  #session: () => Record<string, unknown> = () => ({
+    takesMessages: true,
+    images: true,
+    messages: this.#listed,
+  });
   #listed: Listed[] = [];
   readonly #replies: BoardReplies;
 
@@ -67,13 +80,7 @@ class StandInDelivery {
   static async to(page: Page, sid: string): Promise<StandInDelivery> {
     const replies = await BoardReplies.of(page);
     const delivery = new StandInDelivery(replies);
-    replies.change((reply) =>
-      changeSession(reply, sid, {
-        takesMessages: true,
-        images: true,
-        messages: delivery.#listed,
-      }),
-    );
+    replies.change((reply) => changeSession(reply, sid, delivery.#session()));
     await page.route("**/api/sessions/*/messages", async (route) => {
       const { text } = route.request().postDataJSON() as { text: string };
       const id = `m-${delivery.texts.push(text)}`;
@@ -96,6 +103,12 @@ class StandInDelivery {
   /** Has the page read a board that knows none of the messages, as after a restart. */
   async forgets(): Promise<void> {
     this.#listed = [];
+    await this.#replies.read();
+  }
+
+  /** Has the page read that the session has ended. */
+  async endsSession(): Promise<void> {
+    this.#session = () => ({ live: false, controllable: false });
     await this.#replies.read();
   }
 }
@@ -203,10 +216,11 @@ test.describe("in the phone's arrangement", () => {
         await page.goto(`/#${sid}`);
         const foot = overviewFoot(page);
         const places = page.locator("#places-bar");
+        /* The bar keeps the gap that it has over it in the Control view. */
         const expectOnBar = async () => {
           const gap =
             (await rectangleOf(places)).top - (await rectangleOf(foot)).bottom;
-          expect(Math.abs(gap), "between the foot and the bar").toBeLessThan(1);
+          expect(gap, "between the foot and the bar").toBeCloseTo(8, 0);
         };
 
         await expect(boxIn(page, "overview")).toBeVisible();
@@ -266,6 +280,16 @@ test.describe("in the phone's arrangement", () => {
     await page.clock.runFor(SETTLED_MS);
     await backToList(page);
     await expect(overviewFoot(page)).toBeHidden();
+    await expect(boxesInSight(page)).toHaveCount(0);
+
+    await page.locator("#settings-open").tap();
+    await expect(page.locator("#settings")).toBeVisible();
+    await expect(boxesInSight(page)).toHaveCount(0);
+    await page.keyboard.press("Escape");
+    await expect(page.locator("#settings")).toBeHidden();
+    await page.locator("#start-open").tap();
+    await expect(page.locator("#start-panel")).toBeVisible();
+    await expect(boxesInSight(page)).toHaveCount(0);
   });
 
   test("a sheet covers the box, and the row of a tapped notification lands above it", async ({
@@ -382,6 +406,202 @@ test.describe("at a desk", () => {
     await expect(boxesInSight(page)).toHaveCount(1);
     await expect(fieldIn(page, "control")).toHaveValue(draft);
   });
+
+  test("the wheel over the foot scrolls the lists, and a long text in the field first", async ({
+    page,
+    sessions,
+  }) => {
+    const { sid } = await sessions.add({ items: shelves(30) });
+    await StandInDelivery.to(page, sid);
+    await page.goto(`/#${sid}`);
+    await showOverviewAlone(page, false);
+    const field = fieldIn(page, "overview");
+    const scrolled = (of: Locator) =>
+      of.evaluate((element) => element.scrollTop);
+    const lists = page.locator("#main-scroll");
+
+    await field.hover();
+    await page.mouse.wheel(0, 200);
+    await expect.poll(() => scrolled(lists)).toBe(200);
+
+    await field.fill(Array(4).fill(MANY_LINES).join("\n"));
+    await field.evaluate((element) => (element.scrollTop = 0));
+    await field.hover();
+    await page.mouse.wheel(0, 60);
+    await expect.poll(() => scrolled(field)).toBeGreaterThan(0);
+    expect(await scrolled(lists)).toBe(200);
+  });
+
+  test("the box resizes no terminal, lies under the menu and the settings, and clear of the start form", async ({
+    page,
+    sessions,
+    terminal,
+  }) => {
+    await page.setViewportSize({ width: 1400, height: 420 });
+    const { sid } = await sessions.add({ items: shelves() });
+    await StandInDelivery.to(page, sid);
+    await page.clock.install();
+    await page.goto(`/#${sid}`);
+    await terminal.connected();
+    await showOverviewAlone(page, false);
+    await page.clock.runFor(SETTLED_MS);
+
+    const fits = terminal.frames("fit").length;
+    const field = fieldIn(page, "overview");
+    const { height } = await rectangleOf(field);
+    await field.fill(MANY_LINES);
+    expect((await rectangleOf(field)).height).toBeGreaterThan(height);
+    await page.clock.runFor(SETTLED_MS);
+    expect(terminal.frames("fit")).toHaveLength(fits);
+
+    /* Whether something of `panel` lies over the foot, and nothing of the foot over it. */
+    const expectOver = async (panel: Locator) => {
+      const of = await rectangleOf(panel);
+      const foot = await rectangleOf(overviewFoot(page));
+      const shared = {
+        x: (Math.max(of.left, foot.left) + Math.min(of.right, foot.right)) / 2,
+        y: (Math.max(of.top, foot.top) + Math.min(of.bottom, foot.bottom)) / 2,
+      };
+      expect(of.bottom, "it reaches the foot").toBeGreaterThan(foot.top);
+      expect(
+        await panel.evaluate(
+          (element, { x, y }) =>
+            element.contains(document.elementFromPoint(x, y)),
+          shared,
+        ),
+      ).toBe(true);
+    };
+    await openSessionMenu(page);
+    await expectOver(sessionMenu(page));
+    await closeSessionMenu(page);
+
+    await page.locator("#settings-open").click();
+    await expectOver(page.locator("#settings"));
+    await page.keyboard.press("Escape");
+    await expect(page.locator("#settings")).toBeHidden();
+
+    /* Without a terminal beside it the form stands among what scrolls. */
+    await page.locator("#start-open").click();
+    const submit = page.locator("#start-submit");
+    await expect(submit).toBeVisible();
+    await submit.evaluate((button) => button.scrollIntoView({ block: "end" }));
+    expect(
+      (await rectangleOf(submit)).bottom,
+      "the end of the form's button above the foot",
+    ).toBeLessThanOrEqual((await rectangleOf(overviewFoot(page))).top);
+  });
+});
+
+test("what stands in the foot no more leaves the rows in their place and no gap behind", async ({
+  page,
+  sessions,
+  isMobile,
+}, { project }) => {
+  const { sid } = await sessions.add({ items: shelves() });
+  const delivery = await StandInDelivery.to(page, sid);
+  await page.goto(`/#${sid}`);
+  await showOverviewAlone(page, isMobile);
+  const foot = overviewFoot(page);
+  const scroller = listsScroller(page, project.name);
+  const last = itemRows(page).last();
+  const toEnd = () =>
+    scroller.evaluate((element) => (element.scrollTop = element.scrollHeight));
+  const gap = async () =>
+    (await rectangleOf(foot)).top - (await rectangleOf(last)).bottom;
+
+  await expect(boxIn(page, "overview")).toBeVisible();
+  await toEnd();
+  const kept = await gap();
+
+  delivery.refusal = "The session is busy.";
+  await fieldIn(page, "overview").fill("Count them again, please.");
+  await sendButton(page).click();
+  await fieldIn(page, "overview").blur();
+  await expect(foot).toContainText("Could not deliver.");
+  await expect
+    .poll(async () => {
+      await toEnd();
+      return Math.abs((await gap()) - kept);
+    })
+    .toBeLessThanOrEqual(1);
+
+  const { top } = await rectangleOf(last);
+  const { height } = await rectangleOf(foot);
+  await foot.getByRole("button", { name: "Discard" }).click();
+  await expect
+    .poll(async () => (await rectangleOf(foot)).height)
+    .toBeLessThan(height);
+  expect(
+    Math.abs((await rectangleOf(last)).top - top),
+    "how far the row has moved",
+  ).toBeLessThanOrEqual(1);
+
+  const room = () => scroller.evaluate((element) => element.scrollHeight);
+  const before = await room();
+  const given = height - (await rectangleOf(foot)).height;
+  await scroller.evaluate((element) => element.scrollBy(0, -300));
+  await expect
+    .poll(async () => Math.abs(before - (await room()) - given))
+    .toBeLessThanOrEqual(1);
+  await toEnd();
+  expect(Math.abs((await gap()) - kept)).toBeLessThanOrEqual(1);
+});
+
+test("what did not arrive stays in the Overview of a session that has ended", async ({
+  page,
+  sessions,
+  isMobile,
+}, { project }) => {
+  const copied = await standInForClipboard(page);
+  const { sid } = await sessions.add({ items: shelves() });
+  const delivery = await StandInDelivery.to(page, sid);
+  await page.clock.install();
+  await page.goto(`/#${sid}`);
+  await showOverviewAlone(page, isMobile);
+  const foot = overviewFoot(page);
+  const lines = foot.locator(".sent-message");
+  const send = async (text: string) => {
+    await fieldIn(page, "overview").fill(text);
+    await sendButton(page).click();
+    await expect(lines.first()).toContainText(text);
+  };
+
+  await send("Is shelf 4 done?");
+  await delivery.becomes("unconfirmed");
+  await expect(lines).toContainText("Sent, not confirmed.");
+  await send("Label shelf 5.");
+  delivery.refusal = "The session has just ended.";
+  await send("Then label shelf 6.");
+  await delivery.endsSession();
+
+  await expect(boxIn(page, "overview")).toHaveCount(0);
+  await expect(lines).toContainText([
+    "Could not deliver. The session has just ended.",
+    "Not known whether it arrived.",
+    "Sent, not confirmed.",
+  ]);
+  await expect(lines.getByRole("button")).toHaveText(
+    Array(3).fill(["Copy", "Discard"]).flat(),
+  );
+  await lines.first().getByRole("button", { name: "Copy" }).click();
+  expect(await copied()).toEqual(["Then label shelf 6."]);
+
+  const room = () =>
+    listsScroller(page, project.name).evaluate(
+      (element) => element.scrollHeight,
+    );
+  const before = await room();
+  const { height } = await rectangleOf(foot);
+  for (const left of [2, 1, 0]) {
+    await lines.first().getByRole("button", { name: "Discard" }).click();
+    await expect(lines).toHaveCount(left);
+  }
+  if (!isMobile) {
+    await expect(foot).toHaveCount(0);
+    await expect
+      .poll(async () => Math.abs(before - (await room()) - height))
+      .toBeLessThanOrEqual(1);
+  }
 });
 
 test("the last row and the last fold scroll clear of the foot, whatever it says", async ({

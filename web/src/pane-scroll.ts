@@ -1,8 +1,8 @@
-/* Scrolls the pane of a phone where the browser does not: it scrolls what holds the focus or the
-   pointer, and the pane holds neither the body nor the bar. */
+/* Scrolls the pane of a phone and the Overview where the browser does not: it scrolls what holds the
+   focus or the pointer, and the pane holds neither the body nor the bar. */
 
-import { barStands } from "./frame.ts";
-import { barHasFocus, pagePane } from "./page.tsx";
+import { barStands, drawnAs } from "./frame.ts";
+import { barHasFocus, mainScroll, pagePane } from "./page.tsx";
 import { lowerEdgeRoom } from "./place.ts";
 import { keyScroll, pressesButton, wheelScroll } from "./rules/page-layout.ts";
 import * as LayoutStore from "./stores/layout.ts";
@@ -16,13 +16,23 @@ export function scrollPaneByKey(event: KeyboardEvent): void {
   const distance = keyScroll(pane, event, pane.clientHeight - lowerEdgeRoom());
   if (distance === null) return;
   event.preventDefault();
-  scrollPane(distance);
+  pane.scrollBy({ top: distance, behavior: "instant" });
 }
 
 export function scrollPaneByWheel(event: WheelEvent): void {
+  if (paneIsOpen()) scrollByWheel(pagePane(), event);
+}
+
+/* For what stands over the Overview without being part of what scrolls it. */
+export function scrollOverviewByWheel(event: WheelEvent): void {
+  if (drawnAs("desk")) scrollByWheel(mainScroll(), event);
+  else scrollPaneByWheel(event);
+}
+
+function scrollByWheel(box: HTMLElement, event: WheelEvent): void {
   /* With these the browser zooms. */
   if (event.ctrlKey || event.metaKey) return;
-  if (paneIsOpen()) scrollPane(wheelScroll(pagePane(), event));
+  box.scrollBy({ top: wheelScroll(box, event), behavior: "instant" });
 }
 
 /* The scroll of a terminal is its own and stays. */
@@ -45,8 +55,4 @@ function paneIsOpen(): boolean {
     !LayoutStore.menuOpen.value &&
     StartFormStore.start.value.form !== "shown"
   );
-}
-
-function scrollPane(distance: number): void {
-  pagePane().scrollBy({ top: distance, behavior: "instant" });
 }

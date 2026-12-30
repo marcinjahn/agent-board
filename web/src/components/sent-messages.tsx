@@ -4,20 +4,31 @@ import { openControlOf } from "../control-opening.ts";
 import { sendAgain } from "../message-delivery.ts";
 import * as SentRules from "../rules/sent-messages.ts";
 import type { SentMessage } from "../rules/sent-messages.ts";
-import { discardSent } from "../sent-messages.ts";
-import * as MessageStore from "../stores/messages.ts";
+import { discardSent, sentTo, undeliveredTo } from "../sent-messages.ts";
+import { controlState } from "../sessions.ts";
+import type { ListedSession } from "../sessions.ts";
 import { useCopy } from "./copy-state.ts";
 
 /* Stands on the page without messages too: a screen reader says only what comes into a region it
-   knows already. */
-export function SentMessages({ sid }: { sid: string }) {
-  const messages = MessageStore.sent.value[sid] ?? [];
+   knows already. A delivered message goes with the typing of the next, so without a box it is not
+   shown at all. */
+export function SentMessages({ session }: { session: ListedSession }) {
+  const sid = session.id;
+  const takesMessages = session.takesMessages === true;
+  const messages = takesMessages ? sentTo(sid) : undeliveredTo(sid);
+  const hasControl = controlState(session) === "live";
   return (
     <div class="sent-messages" aria-live="polite">
       {messages.length > 0 && (
         <ul aria-label="Messages sent">
           {messages.map((message) => (
-            <SentLine key={message.key} sid={sid} message={message} />
+            <SentLine
+              key={message.key}
+              sid={sid}
+              message={message}
+              takesMessages={takesMessages}
+              hasControl={hasControl}
+            />
           ))}
         </ul>
       )}
@@ -25,7 +36,17 @@ export function SentMessages({ sid }: { sid: string }) {
   );
 }
 
-function SentLine({ sid, message }: { sid: string; message: SentMessage }) {
+function SentLine({
+  sid,
+  message,
+  takesMessages,
+  hasControl,
+}: {
+  sid: string;
+  message: SentMessage;
+  takesMessages: boolean;
+  hasControl: boolean;
+}) {
   const { tone, text } = SentRules.words(message);
   return (
     <li class="sent-message" data-state={message.state}>
@@ -33,13 +54,15 @@ function SentLine({ sid, message }: { sid: string; message: SentMessage }) {
       <span class={tone ? "hint " + tone : "hint"}>{text}</span>
       {SentRules.isLeftToUser(message) && (
         <span class="sent-message-actions">
-          <button
-            type="button"
-            class="btn quiet"
-            onClick={() => sendAgain(sid, message.key)}
-          >
-            Send again
-          </button>
+          {takesMessages && (
+            <button
+              type="button"
+              class="btn quiet"
+              onClick={() => sendAgain(sid, message.key)}
+            >
+              Send again
+            </button>
+          )}
           <CopyMessage text={message.text} />
           <button
             type="button"
@@ -48,7 +71,9 @@ function SentLine({ sid, message }: { sid: string; message: SentMessage }) {
           >
             Discard
           </button>
-          {message.state === "unconfirmed" && <OpenControl sid={sid} />}
+          {message.state === "unconfirmed" && hasControl && (
+            <OpenControl sid={sid} />
+          )}
         </span>
       )}
     </li>

@@ -94,6 +94,9 @@ export type PageProps = {
   onListResize: () => void;
   /** The foot of the Overview has another height. */
   onFootResize: () => void;
+  onFootWheel: (event: WheelEvent) => void;
+  /** Of the workspace's column, or of the pane that scrolls it on a phone. */
+  onOverviewScroll: () => void;
   onBack: () => void;
   onBarName: () => void;
   onBarWheel: (event: WheelEvent) => void;
@@ -142,7 +145,12 @@ export function Page(props: PageProps) {
         onName={props.onBarName}
         onWheel={props.onBarWheel}
       />
-      <div ref={pane} class="page-pane" id="page-pane">
+      <div
+        ref={pane}
+        class="page-pane"
+        id="page-pane"
+        onScroll={props.onOverviewScroll}
+      >
         <SessionsColumn {...props} />
         <Handle
           id="sessions-handle"
@@ -334,15 +342,21 @@ function Workspace({
   onCloseStartForm,
   onStart,
   onOpenSettings,
+  onOverviewScroll,
   onFootResize,
-  onBarWheel,
+  onFootWheel,
 }: PageProps) {
   const message = snapshot?.message;
   const inHeader = snapshot && snapshot.arrangement !== "phone";
   const endReason = menu?.end?.reason ?? "";
   return (
     <div class="workspace">
-      <div ref={scroller} class="main-scroll" id="main-scroll">
+      <div
+        ref={scroller}
+        class="main-scroll"
+        id="main-scroll"
+        onScroll={onOverviewScroll}
+      >
         {snapshot?.sessionsRail && (
           <BoardWarnings folded onOpenSettings={onOpenSettings} />
         )}
@@ -367,10 +381,10 @@ function Workspace({
       </div>
       {message && (
         <OverviewFoot
-          key={message.form === "box" ? message.session.id : message.sid}
+          key={message.session.id}
           message={message}
           onResize={onFootResize}
-          onWheel={onBarWheel}
+          onWheel={onFootWheel}
         />
       )}
       <Handle

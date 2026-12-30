@@ -55,9 +55,13 @@ import { closeOpenedRow, leaveOpenedRow } from "./opened-row.ts";
 import { readOverviewMessage } from "./overview-message.ts";
 import { tellHistory } from "./page-history.ts";
 import { leaveSettings } from "./page-keys.ts";
-import { scrollPaneByWheel, scrollPaneToTop } from "./pane-scroll.ts";
+import {
+  scrollOverviewByWheel,
+  scrollPaneByWheel,
+  scrollPaneToTop,
+} from "./pane-scroll.ts";
 import { readPauseAll } from "./pause-all.ts";
-import { keepPlace, measureFoot } from "./place.ts";
+import { giveBackFootRoom, keepPlace, measureFoot } from "./place.ts";
 import { currentSession, hasBesideTerminal, listInSight } from "./sessions.ts";
 import type {
   Arrangement,
@@ -139,6 +143,8 @@ let drawn: PageProps = {
   onListScroll: showRowsBelow,
   onListResize: showRowsBelow,
   onFootResize: () => measureFoot(),
+  onFootWheel: (event) => scrollOverviewByWheel(event),
+  onOverviewScroll: () => giveBackFootRoom(),
   onBack: () => leaveSession(),
   onBarName: () => scrollPaneToTop(),
   onBarWheel: (event) => scrollPaneByWheel(event),

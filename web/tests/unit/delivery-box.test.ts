@@ -123,6 +123,60 @@ test("a session that takes no messages has no box but keeps the messages sent", 
   }
 });
 
+/* What the lines of the sent messages say and offer, without the copying. */
+function sentLines(fields: Partial<Session>) {
+  const list = partsOf(
+    SentMessages({ session: { ...SESSION, ...fields } }),
+  ).filter((part) => typeof part === "object");
+  return list.flatMap(({ type, props }) => {
+    if (typeof type !== "function") return [];
+    const parts = partsOf((type as (props: unknown) => VNode)(props));
+    return [
+      {
+        said: parts.filter((part) => typeof part === "string"),
+        control: parts.some(
+          (part) => typeof part === "object" && part.type === OpenControl,
+        ),
+      },
+    ];
+  });
+}
+
+test("without a box what did not arrive is left with what still works", () => {
+  const message = { id: "m", error: "", answeredAt: 1 };
+  sent.value = {
+    a: [
+      { ...message, key: 3, text: "Third", state: "delivered" },
+      { ...message, key: 2, text: "Second", state: "unconfirmed" },
+      { ...message, key: 1, text: "First", state: "failed" },
+    ],
+  };
+  const offers = (fields: Partial<Session>) =>
+    sentLines(fields).map(({ said, control }) => ({
+      text: said[0],
+      sendAgain: said.includes("Send again"),
+      discard: said.includes("Discard"),
+      control,
+    }));
+
+  expect(offers({})).toHaveLength(3);
+  expect(offers({})[1]).toEqual({
+    text: "Second",
+    sendAgain: true,
+    discard: true,
+    control: true,
+  });
+  const left = { sendAgain: false, discard: true, control: false };
+  expect(offers({ live: false, takesMessages: undefined })).toEqual([
+    { text: "Second", ...left },
+    { text: "First", ...left },
+  ]);
+  expect(offers({ takesMessages: false })).toEqual([
+    { text: "Second", ...left, control: true },
+    { text: "First", ...left },
+  ]);
+});
+
 test("no message box has an id, so that several can stand on the page", () => {
   const styles = fs.readdirSync(STYLES).map((file) => path.join(STYLES, file));
   const naming = [...SCRIPTS, ...styles].filter((file) =>

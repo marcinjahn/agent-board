@@ -65,7 +65,7 @@ export function DeliveryBox({
           </div>
         </>
       )}
-      <SentMessages sid={sid} />
+      <SentMessages session={session} />
     </div>
   );
 }

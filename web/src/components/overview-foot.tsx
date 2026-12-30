@@ -1,5 +1,5 @@
-/* The foot of the Overview: the message box of the session on screen, or the line in its place. It
-   stands over the lower end of what scrolls. */
+/* The foot of the Overview: the message box of the session on screen, or the line in its place, with
+   what became of the messages sent. It stands over the lower end of what scrolls. */
 
 import { createRef } from "preact";
 import { useLayoutEffect } from "preact/hooks";
@@ -8,6 +8,7 @@ import { frameBox } from "../frame.ts";
 import { fitMessageField } from "../message-field.ts";
 import type { GrowingBounds } from "../message-field.ts";
 import type { OverviewMessage } from "../overview-message.ts";
+import { undeliveredTo } from "../sent-messages.ts";
 import { DeliveryBox } from "./delivery-box.tsx";
 import type { MessageBoxElements } from "./message-box.tsx";
 import { OpenControl } from "./sent-messages.tsx";
@@ -27,11 +28,19 @@ export function OverviewFoot({
   onResize: () => void;
   onWheel: (event: WheelEvent) => void;
 }) {
+  const { form, session } = message;
+  const shown = form !== "none" || undeliveredTo(session.id).length > 0;
   useLayoutEffect(() => {
+    if (!foot.current) {
+      /* An observer does not tell that its element has gone. */
+      onResize();
+      return;
+    }
     const observer = new ResizeObserver(onResize);
-    if (foot.current) observer.observe(foot.current);
+    observer.observe(foot.current);
     return () => observer.disconnect();
-  }, [onResize]);
+  }, [onResize, shown]);
+  if (!shown) return null;
   return (
     <div
       ref={foot}
@@ -40,18 +49,13 @@ export function OverviewFoot({
         if (!scrollsItself(event.target)) onWheel(event);
       }}
     >
-      {message.form === "box" ? (
-        <DeliveryBox
-          session={message.session}
-          bounds={fieldBounds}
-          elements={box}
-        />
-      ) : (
+      {message.form === "line" && (
         <p class="overview-foot-line hint">
           {message.text}{" "}
-          {message.leadsToControl && <OpenControl sid={message.sid} />}
+          {message.leadsToControl && <OpenControl sid={session.id} />}
         </p>
       )}
+      <DeliveryBox session={session} bounds={fieldBounds} elements={box} />
     </div>
   );
 }
