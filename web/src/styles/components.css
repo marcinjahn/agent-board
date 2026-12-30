@@ -3698,18 +3698,22 @@
   }
 
   /* The live regions under the box stand there empty too, so what is in them brings the space. */
-  .delivery-notes > .hint,
-  .sent-messages > ul {
+  .delivery-notes > .hint {
     margin-top: var(--space-2);
   }
 
+  /* A button's border is a shadow around its box, which a list that scrolls would cut at its edges:
+     the padding holds it, and the margin takes the padding back. */
   .sent-messages > ul {
+    --around: 2px;
     display: flex;
     flex-direction: column;
     gap: var(--space-2);
     max-height: calc(8 * var(--leading));
-    margin-bottom: 0;
-    padding: 0;
+    margin: calc(-1 * var(--around));
+    margin-top: calc(var(--space-2) - var(--around));
+    padding: var(--around);
+    scroll-padding-block: var(--around);
     overflow-y: auto;
     overscroll-behavior: contain;
     list-style: none;
@@ -3741,6 +3745,7 @@
     flex-wrap: wrap;
     align-items: center;
     gap: var(--space-1) var(--space-2);
+    margin-top: var(--space-2);
   }
 
   .overview-foot-line {

@@ -37,7 +37,8 @@ export function OverviewFoot({
       return;
     }
     const observer = new ResizeObserver(onResize);
-    observer.observe(foot.current);
+    /* The room of the bar of the places is part of its padding. */
+    observer.observe(foot.current, { box: "border-box" });
     return () => observer.disconnect();
   }, [onResize, shown]);
   if (!shown) return null;
@@ -90,13 +91,13 @@ export function refitOverviewField(): void {
     fitMessageField(box.current, fieldBounds());
 }
 
-/* 0 while it is hidden or not on the page. */
+/* 0 while it is hidden or not on the page. The foot reaches down to the frame's edge, behind the bar
+   of the places on a phone, so the room of that bar is part of its height. */
 export function overviewFootHeight(): number {
   return foot.current?.getBoundingClientRect().height ?? 0;
 }
 
-/* What the foot takes of the frame's lower end, with what stands below it. */
+/* What the foot takes of the frame's lower end: all of its height. */
 export function overviewFootRoom(): number {
-  if (!overviewFootHeight()) return 0;
-  return frameBox().bottom - foot.current!.getBoundingClientRect().top;
+  return overviewFootHeight();
 }

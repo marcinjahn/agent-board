@@ -27,7 +27,8 @@ import {
 } from "./overview";
 import { PhoneKeyboard } from "./phone-keyboard";
 import { standInForClipboard } from "./support/clipboard";
-import { rectangleOf } from "./support/geometry";
+import { rectangleOf, scrollOf } from "./support/geometry";
+import { suiteFont } from "./support/suite-font";
 import { expect, test } from "./support/test";
 
 /* Past every settle time of the page. */
@@ -106,6 +107,12 @@ class StandInDelivery {
     await this.#replies.read();
   }
 
+  /** Has the page read that the session takes no messages. */
+  async stopsTaking(): Promise<void> {
+    this.#session = () => ({ takesMessages: false });
+    await this.#replies.read();
+  }
+
   /** Has the page read that the session has ended. */
   async endsSession(): Promise<void> {
     this.#session = () => ({ live: false, controllable: false });
@@ -118,6 +125,52 @@ async function showOverviewAlone(page: Page, isMobile: boolean) {
   if (!isMobile) await page.locator("#terminal-close").click();
   await expect(boxIn(page, "control")).toBeHidden();
 }
+
+/** That the list of the messages sent cuts nothing of the line's buttons, which stand 8 px under its
+ * words. */
+async function expectWholeButtons(line: Locator) {
+  const { cut, gap } = await line.evaluate((element) => {
+    /* A button's border is a shadow around its box. */
+    const border = 1;
+    const list = element.closest("ul")!.getBoundingClientRect();
+    const actions = element.querySelector(".sent-message-actions")!;
+    const buttons = [...actions.querySelectorAll("button")];
+    const words = [...element.children].filter((part) => part !== actions);
+    return {
+      cut: buttons
+        .filter((button) => {
+          const { left, top, right, bottom } = button.getBoundingClientRect();
+          return (
+            left - border < list.left ||
+            top - border < list.top ||
+            right + border > list.right ||
+            bottom + border > list.bottom
+          );
+        })
+        .map((button) => button.textContent),
+      gap:
+        Math.min(
+          ...buttons.map((button) => button.getBoundingClientRect().top),
+        ) -
+        Math.max(...words.map((part) => part.getBoundingClientRect().bottom)),
+    };
+  });
+  expect.soft(cut, "buttons that the list cuts").toEqual([]);
+  expect.soft(gap, "between the words and the buttons").toBeCloseTo(8, 0);
+}
+
+/** On how many lines the words of the element's own text stand. */
+const linesOfText = (of: Locator) =>
+  of.evaluate((element) => {
+    const tops = [...element.childNodes]
+      .filter((node) => node instanceof Text && node.data.trim())
+      .flatMap((node) => {
+        const range = document.createRange();
+        range.selectNodeContents(node);
+        return [...range.getClientRects()].map(({ top }) => Math.round(top));
+      });
+    return new Set(tops).size;
+  });
 
 async function expectAboveKeyboard(page: Page, keyboard: PhoneKeyboard) {
   const foot = await keyboard.inVisibleArea(overviewFoot(page));
@@ -218,9 +271,9 @@ test.describe("in the phone's arrangement", () => {
         const places = page.locator("#places-bar");
         /* The bar keeps the gap that it has over it in the Control view. */
         const expectOnBar = async () => {
-          const gap =
-            (await rectangleOf(places)).top - (await rectangleOf(foot)).bottom;
-          expect(gap, "between the foot and the bar").toBeCloseTo(8, 0);
+          const { bottom } = await rectangleOf(fieldIn(page, "overview"));
+          const gap = (await rectangleOf(places)).top - bottom;
+          expect(gap, "between the field and the bar").toBeCloseTo(8, 0);
         };
 
         await expect(boxIn(page, "overview")).toBeVisible();
@@ -243,6 +296,67 @@ test.describe("in the phone's arrangement", () => {
         await keyboard.closes();
         await page.clock.runFor(SETTLED_MS);
         await expect(foot).toBeVisible();
+      });
+
+      test("the foot covers the rows down to the frame's edge and lines up with them, with a box and without", async ({
+        page,
+        sessions,
+      }) => {
+        const { sid } = await sessions.add({ items: shelves(40) });
+        const delivery = await StandInDelivery.to(page, sid);
+        await page.clock.install();
+        await page.goto(`/#${sid}`);
+        const foot = overviewFoot(page);
+        const pane = page.locator("#page-pane");
+        const places = page.locator("#places-bar");
+        const search = page.getByRole("searchbox", { name: "Search items" });
+
+        const expectWholeFoot = async (content: Locator) => {
+          await expect(content).toBeVisible();
+          const { left, right } = await rectangleOf(content);
+          const field = await rectangleOf(search);
+          expect.soft(left, "the left edge").toBeCloseTo(field.left, 0);
+          expect.soft(right, "the right edge").toBeCloseTo(field.right, 0);
+
+          const ground = await rectangleOf(foot);
+          const bar = await rectangleOf(places);
+          const points = [bar.top + bar.height / 2, viewport.height - 2]
+            .map((y) => [
+              { x: (ground.left + bar.left) / 2, y },
+              { x: (bar.right + ground.right) / 2, y },
+            ])
+            .flat();
+          for (const { x, y } of points) {
+            await scrollRowTo(pane, rowOf(page, "shelf-25"), y - 10);
+            const hit = await page.evaluate(
+              ([x, y]) =>
+                document
+                  .elementFromPoint(x, y)
+                  ?.closest(".overview-foot, .places-bar, [data-item]")
+                  ?.className,
+              [x, y],
+            );
+            expect
+              .soft(hit, `what is seen at ${x}, ${y}`)
+              .toMatch(/overview-foot|places-bar/);
+          }
+
+          await pane.evaluate(
+            (element) => (element.scrollTop = element.scrollHeight),
+          );
+          const gap =
+            (await rectangleOf(content)).top -
+            (await rectangleOf(itemRows(page).last())).bottom;
+          expect.soft(gap, "over the box at the end").toBeGreaterThan(0);
+          expect.soft(gap, "over the box at the end").toBeLessThanOrEqual(32);
+        };
+
+        await expectWholeFoot(boxIn(page, "overview"));
+        await delivery.stopsTaking();
+        const line = foot.locator(".overview-foot-line");
+        await expectWholeFoot(line);
+        if (suiteFont() === undefined)
+          expect.soft(await linesOfText(line), "the line's lines").toBe(1);
       });
     });
 
@@ -583,6 +697,12 @@ test("what did not arrive stays in the Overview of a session that has ended", as
   await expect(lines.getByRole("button")).toHaveText(
     Array(3).fill(["Copy", "Discard"]).flat(),
   );
+  const list = foot.locator(".sent-messages > ul");
+  const { height: listed, visibleHeight } = await scrollOf(list);
+  expect(listed, "the list scrolls").toBeGreaterThan(visibleHeight);
+  await expectWholeButtons(lines.first());
+  await list.evaluate((element) => (element.scrollTop = element.scrollHeight));
+  await expectWholeButtons(lines.last());
   await lines.first().getByRole("button", { name: "Copy" }).click();
   expect(await copied()).toEqual(["Then label shelf 6."]);
 
@@ -660,6 +780,7 @@ test("a message says what became of it, and one that did not arrive is left to t
   sessions,
   isMobile,
 }) => {
+  if (isMobile) await page.setViewportSize({ width: 375, height: 667 });
   const copied = await standInForClipboard(page);
   const { sid } = await sessions.add({ items: shelves() });
   const delivery = await StandInDelivery.to(page, sid);
@@ -714,6 +835,24 @@ test("a message says what became of it, and one that did not arrive is left to t
   await expect(line).toContainText("Sending.");
   await delivery.becomes("unconfirmed");
   await expect(line).toContainText("Sent, not confirmed.");
+  await expect(line.getByRole("button")).toHaveText([
+    "Send again",
+    "Copy",
+    "Discard",
+    "Open Control",
+  ]);
+  await expectWholeButtons(line);
+  if (suiteFont() === undefined) {
+    const tops = await line
+      .getByRole("button")
+      .evaluateAll((buttons) =>
+        buttons.map((button) => button.getBoundingClientRect().top),
+      );
+    expect.soft(new Set(tops).size, "the rows of buttons").toBe(1);
+    expect
+      .soft(await linesOfText(line.locator("> .hint")), "the sentence's lines")
+      .toBeLessThanOrEqual(2);
+  }
   await press("Open Control");
   await expect(boxIn(page, "control")).toBeVisible();
   expect(delivery.texts).toHaveLength(4);
@@ -790,9 +929,7 @@ test("only a live session that takes messages has a box", async ({
 
   await page.goto(`/#${refusing.sid}`);
   await showOverviewAlone(page, isMobile);
-  await expect(foot).toContainText(
-    "This session takes no messages from the board.",
-  );
+  await expect(foot).toContainText("Takes no messages from the board.");
   await expect(box).toHaveCount(0);
 
   await show(paused);

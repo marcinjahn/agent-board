@@ -46,7 +46,7 @@ export function readOverviewMessage(shown: ShownViews): OverviewMessage | null {
   return {
     form: "line",
     session,
-    text: "This session takes no messages from the board.",
+    text: "Takes no messages from the board.",
     leadsToControl: controlState(session) === "live",
   };
 }

@@ -71,7 +71,7 @@ async function underHeader({
 }
 
 /* What scrolls the Overview in `arrangement` and where its lists are seen, with a bar of the places
-   that takes `placesRoom` and a foot of the Overview that takes `footRoom` with what is below it. */
+   that takes `placesRoom` and a foot of the Overview that takes `footRoom`, the room of that bar included. */
 async function overviewIn(
   arrangement: string,
   placesRoom: number,

@@ -391,6 +391,9 @@
     --safe-below: env(safe-area-inset-bottom, 0px);
     --places-below: max(var(--space-3), env(safe-area-inset-bottom, 0px));
     --places-height: 0px;
+    /* What covers the frame's lower end. The foot of the Overview reaches down to the frame's edge,
+       so its height holds the bar's room and the safe area already, and they are not added. */
+    --covered-below: max(var(--places-height), var(--safe-below), var(--foot-height, 0px));
     position: fixed;
     top: var(--frame-top, 0px);
     right: 0;
@@ -421,29 +424,30 @@
     display: flex;
     flex-direction: column;
     gap: var(--space-2);
-    padding: var(--space-2) var(--pad-right)
-      calc(var(--space-6) + var(--safe-below) + var(--foot-height, 0px)) var(--pad-left);
-    scroll-padding-bottom: calc(var(--places-height) + var(--foot-height, 0px));
+    padding: var(--space-2) var(--pad-right) calc(var(--covered-below) + var(--space-6))
+      var(--pad-left);
+    scroll-padding-bottom: var(--covered-below);
     overflow-y: auto;
     overscroll-behavior: contain;
   }
 
   /* What it holds scrolls under the bar of the places, and its end comes clear of the bar. */
   .wrap[data-arrangement="phone"]:not([data-keyboard]) .page-pane:has(+ .places-bar) {
-    padding-bottom: calc(var(--places-height) + var(--foot-height, 0px) + var(--space-4));
+    padding-bottom: calc(var(--covered-below) + var(--space-4));
   }
 
-  /* On the bar of the places, or on the frame's lower edge without it. The pane holds it in the
+  /* Its ground goes down to the frame's edge, behind the bar of the places, and what it holds stands
+     over that bar. Its sides are those of the search field and the rows. The pane holds it in the
      document and does not scroll it, as it takes no position. */
   .wrap[data-arrangement="phone"] .overview-foot {
     --control: 44px;
     position: absolute;
     right: var(--pad-right);
-    bottom: var(--places-height);
+    bottom: 0;
     left: var(--pad-left);
     max-width: var(--measure);
-    padding: var(--space-2) var(--space-2)
-      calc(var(--inputs-below, var(--space-1)) + var(--safe-below));
+    padding: var(--space-2) var(--space-3)
+      calc(var(--places-height) + var(--inputs-below, var(--space-1)) + var(--safe-below));
   }
 
   /* An on-screen keyboard leaves no room for it beside another field. */

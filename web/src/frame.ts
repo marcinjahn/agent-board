@@ -91,7 +91,8 @@ export function writeBarHeight(height: number): void {
   writeProperty("--bar-height", `${height}px`);
 }
 
-/* The room that the Overview's end keeps for what stands over it. */
+/* The room that the Overview's end keeps for its foot, which on a phone holds the room of the bar of
+   the places. */
 export function writeFootHeight(height: number): void {
   writeProperty("--foot-height", `${height}px`);
 }

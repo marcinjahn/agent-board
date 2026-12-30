@@ -68,7 +68,7 @@ test("a live session that takes messages has the box, only while Control is out 
 test("one that takes none has a line, which leads to Control where there is one", () => {
   const line = {
     form: "line",
-    text: "This session takes no messages from the board.",
+    text: "Takes no messages from the board.",
   };
   expect(read({ takesMessages: false })).toMatchObject({
     ...line,

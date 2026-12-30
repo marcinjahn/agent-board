@@ -97,8 +97,9 @@ function overviewScroller(): Element {
   return scrollerOf(mainScroll());
 }
 
-/* What stands over the lower end of what scrolls the lists: the bar of the places on a phone, and the
-   foot of the Overview, which reaches down to that bar or to the frame's edge. */
+/* What stands over the lower end of what scrolls the lists: the bar of the places on a phone, or the
+   foot of the Overview, which reaches down to the frame's edge behind that bar. The style sheet
+   reckons the room below the lists by the same rule, as --covered-below. */
 export function lowerEdgeRoom(): number {
   return Math.max(placesBarRoom(), overviewFootRoom());
 }
