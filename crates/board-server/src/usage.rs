@@ -7,9 +7,13 @@ use jiff::Timestamp;
 mod activity;
 pub(crate) mod answer;
 pub(crate) mod collector;
+mod facts;
+#[cfg(test)]
+mod fixtures;
 mod label;
 mod reading;
 mod run;
+pub(crate) mod widget;
 
 pub use self::run::UsageRunSettings;
 

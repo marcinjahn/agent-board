@@ -187,6 +187,60 @@ fn the_answer_is_passed_on_with_the_id_encoded_in_the_address() {
 }
 
 #[test]
+fn the_usage_is_passed_on_whole_and_changes_no_word() {
+    let board = Board::without_service();
+    let usage = json!({
+        "state": "ok",
+        "words": "Read 2 min ago",
+        "accounts": [
+            {
+                "label": "example-one",
+                "active": true,
+                "onBar": true,
+                "fiveHour": {"figure": "35%", "resets": "resets in 2 h 10 min"},
+                "sevenDay": {"figure": "–"},
+                "words": "use last rose 2 min ago",
+            },
+            {"label": "Account 3", "words": "sign in again in cswap"},
+        ],
+        "accountsLeftOut": 0,
+        "bar": {
+            "label": "example-one",
+            "fiveHour": "35%",
+            "sevenDay": "–",
+            "dimmed": false,
+            "words": "example-one: 5 hours 35%, resets in 2 h 10 min; week –; \
+                      use last rose 2 min ago",
+        },
+    });
+    let without = json!({
+        "version": 1,
+        "total": 1,
+        "groups": [{
+            "key": "waiting",
+            "title": "Waiting for you",
+            "sessions": [
+                {"id": "shed", "title": "Paint the shed", "state": "1 needs you", "count": 1},
+            ],
+        }],
+    });
+    let mut with = without.clone();
+    with["usage"] = usage.clone();
+    let _server = FakeServer::start(
+        board.port,
+        vec![(200, with.clone()), (200, with), (200, without)],
+    );
+
+    assert_eq!(
+        document(&board.sb(&["waiting", "--json"]), 0)["usage"],
+        usage
+    );
+    let words = Output::of(0, "1 waiting for you\n  1  Paint the shed: 1 needs you\n");
+    assert_eq!(board.sb(&["waiting"]), words, "with the usage");
+    assert_eq!(board.sb(&["waiting"]), words, "without the usage");
+}
+
+#[test]
 fn without_a_running_server_nothing_is_started() {
     let board = Board::new();
 

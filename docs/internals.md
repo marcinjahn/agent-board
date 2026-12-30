@@ -567,8 +567,12 @@ The usage of the user's Claude subscriptions is read from `cswap list --json`, o
 `AGENT_BOARD_USAGE` is on (`board_core::config::UsageSettings`). The server's part is in
 `crates/board-server/src/usage/`: the timer and the reading kept in memory (`collector.rs`), one run
 of the program (`run.rs`), the parser of its output (`reading.rs`), which accounts' use lately rose
-(`activity.rs`), the name an account is shown by (`label.rs`) and the body of `GET /api/usage`
-(`answer.rs`). The `usage` command (`crates/board-cli/src/commands/usage.rs`) only asks the server.
+(`activity.rs`), the name an account is shown by (`label.rs`), the body of `GET /api/usage`
+(`answer.rs`) and the member `usage` of `GET /api/waiting`, in the words and figures a bar widget
+draws (`widget.rs`). The last two share `facts.rs`, which decides the state, whether an account's
+activity may be told, the age of its figures and why it has none, and `has_ended` of `activity.rs`,
+which decides whether a window has reset. The `usage` command
+(`crates/board-cli/src/commands/usage.rs`) only asks the server.
 
 - Only the timer starts a run, never a page load, a request or a command.
 - The board never ends a run, on shutdown or when it stops waiting: a run may be refreshing a login,
@@ -613,6 +617,12 @@ you, and `Row::DEVICE` of `GET /api/board` would refuse the owner's channel once
 key is not among its callers. The cost of one reading of the board, measured cost: 4.2 ms of
 processor time, 3.0 of the command and 1.2 of the server, with 15 sessions on 2026-12-30 (release
 build, mean of 300 readings).
+
+Where the board reads the usage of the Claude subscriptions, the handler adds the member `usage` to
+the summary (`usage/widget.rs`), made from a copy of the kept reading. It is no part of
+`WaitingSummary`, and no request starts, hastens or waits for a run. An installed widget may be
+older than the board, so a field of `usage` is never removed or given another meaning; new ones may
+be added.
 
 The bar widget is the Noctalia plugin in `noctalia/agent-board/`: a service that runs
 `agent-board waiting --json`, a bar widget and a panel, which draw what the service shares. It speaks

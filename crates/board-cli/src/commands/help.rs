@@ -473,8 +473,9 @@ pub const WAITING_AFTER_HELP: &str =
 Prints how many items wait for you, then a line for each session that has any.
 The document of --json holds state (ok, unreachable or older board), boardUrl
 and widgetVersion. With ok it also holds version, total and groups, each session
-with the address of its tab; with unreachable, the reason. Where the board's
-address is not known, boardUrl is missing.
+with the address of its tab, and usage where the board reads the usage of the
+Claude subscriptions; with unreachable, the reason. Where the board's address
+is not known, boardUrl is missing.
 
 Exit status: 0 printed, 3 the board cannot be reached, 4 the board is older
 than this command. Where the board's address is not known, --json ends with 3,

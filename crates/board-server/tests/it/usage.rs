@@ -387,6 +387,10 @@ async fn nothing_runs_while_the_usage_is_off() {
         board.get("/api/usage").await.json(),
         json!({"enabled": false})
     );
+    assert_eq!(
+        board.get("/api/waiting").await.json(),
+        json!({"version": 1, "total": 0, "groups": []})
+    );
     assert_eq!(manager.clients(), Vec::<i32>::new());
 }
 
@@ -454,6 +458,73 @@ async fn a_request_tells_ages_by_the_clock_of_the_readings() {
     assert_eq!(answer["state"], "stale");
     assert_eq!(answer["reason"], "no_recent_run");
     assert_eq!(answer["accounts"][0]["fiveHour"], json!({"ended": true}));
+}
+
+#[tokio::test]
+async fn the_waiting_summary_tells_the_usage_by_the_clock_of_the_readings() {
+    let manager = UserManager::new();
+    let clock = Clock::new();
+    let reading_clock = clock.clone();
+    let settings = UsageRunSettings {
+        clock: Arc::new(move || reading_clock.time()),
+        ..manager.settings()
+    };
+    let reader = Reader::start_with(manager.tool(), Duration::from_mins(5), settings);
+    reader.until_label("example-one").await;
+
+    clock.move_to("2030-01-01T04:10:00Z");
+
+    assert_eq!(
+        reader.board.get("/api/waiting").await.json(),
+        json!({
+            "version": 1,
+            "total": 0,
+            "groups": [],
+            "usage": {
+                "state": "ok",
+                "words": "Read 10 min ago",
+                "accounts": [{
+                    "label": "example-one",
+                    "onBar": true,
+                    "fiveHour": {"figure": "11%", "resets": "resets in 50 min"},
+                    "sevenDay": {"figure": "–"},
+                    "words": "whether it is in use is not known",
+                }],
+                "accountsLeftOut": 0,
+                "bar": {
+                    "label": "example-one",
+                    "fiveHour": "11%",
+                    "sevenDay": "–",
+                    "dimmed": true,
+                    "words": "example-one: 5 hours 11%, resets in 50 min; week –; \
+                              whether it is in use is not known",
+                },
+            },
+        })
+    );
+}
+
+#[tokio::test]
+async fn the_waiting_summary_neither_waits_for_a_run_nor_starts_one() {
+    let manager = UserManager::new();
+    manager.holds(&accounts("example-one"));
+    let reader = Reader::start(&manager, ENDLESS);
+    until(|| !manager.runs().is_empty(), "the run").await;
+
+    assert_eq!(
+        reader.board.get("/api/waiting").await.json()["usage"],
+        json!({"state": "no_reading_yet", "words": "The usage has not been read yet"})
+    );
+    manager.release();
+    reader.until_label("example-one").await;
+    for _ in 0..50 {
+        let answer = reader.board.get("/api/waiting").await.json();
+        assert_eq!(answer["usage"]["state"], "ok");
+    }
+    // A run that a request had started would have shown by now.
+    tokio::time::sleep(6 * SHORT).await;
+
+    assert_eq!(manager.clients().len(), 1);
 }
 
 #[tokio::test]
@@ -756,19 +827,21 @@ fn everything_in(directory: &Path) -> String {
 /// Asserts that no response holds what a run said beside the reading, and that the board's holds
 /// nothing of the reading either.
 async fn assert_responses_hold_nothing_private(board: &Harness) {
-    let reply = board.get("/api/usage").await;
-    let usage = reply.text();
-    for private in [
-        "marker-in-field",
-        "marker-in-value",
-        "marker-in-email",
-        "marker-in-organisation",
-        "marker-in-stdout",
-        "marker-in-stderr",
-        "marker-in-error",
-        PATH_MARKER,
-    ] {
-        assert!(!usage.contains(private), "{private} in {usage}");
+    for route in ["/api/usage", "/api/waiting"] {
+        let reply = board.get(route).await;
+        let usage = reply.text();
+        for private in [
+            "marker-in-field",
+            "marker-in-value",
+            "marker-in-email",
+            "marker-in-organisation",
+            "marker-in-stdout",
+            "marker-in-stderr",
+            "marker-in-error",
+            PATH_MARKER,
+        ] {
+            assert!(!usage.contains(private), "{private} in {usage}");
+        }
     }
     let reply = board.get("/api/board").await;
     let whole = reply.text();

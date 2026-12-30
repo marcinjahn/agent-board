@@ -66,7 +66,8 @@ fn has_risen(window: WindowOf, kept: &Observation, new: &Observation) -> Option<
     (!has_ended(before, new.at)).then_some(false)
 }
 
-fn has_ended(window: &Window, at: Timestamp) -> bool {
+/// Whether the window has reset by `at`, so that its figures say nothing of the current one.
+pub(super) fn has_ended(window: &Window, at: Timestamp) -> bool {
     window.resets_at.is_some_and(|resets_at| resets_at <= at)
 }
 

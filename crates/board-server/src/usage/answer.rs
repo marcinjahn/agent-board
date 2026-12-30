@@ -1,40 +1,27 @@
 //! What the board answers of the usage, from what it has kept. It starts no run.
 
-use std::time::Duration;
-
 use board_core::config::UsageSettings;
 use jiff::Timestamp;
 use serde::Serialize;
 use serde_json::{Value, json};
 
-use super::activity::{self, Activity};
+use super::activity::{Activity, has_ended};
 use super::collector::UsageSnapshot;
 use super::elapsed;
-use super::reading::{Account, AccountStatus, Reading, Usage, Window};
-
-/// A reading that nothing newer has replaced for this many intervals is stale.
-const STALE_AFTER_INTERVALS: u32 = 3;
+use super::facts::{Facts, State, reason_of, usage_of};
+use super::reading::{Account, AccountStatus, Usage, Window};
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 struct UsageAnswer {
     enabled: bool,
-    #[serde(flatten)]
     state: State,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    reason: Option<String>,
     interval_minutes: u64,
     active_within_minutes: u64,
     #[serde(flatten)]
     reading: Option<ReadingAnswer>,
-}
-
-#[derive(Serialize)]
-#[serde(tag = "state", content = "reason", rename_all = "snake_case")]
-enum State {
-    NoReadingYet,
-    NotAvailable(String),
-    Stale(String),
-    NoAccounts,
-    Ok,
 }
 
 #[derive(Serialize)]
@@ -62,7 +49,7 @@ struct AccountAnswer {
     seven_day: Option<WindowAnswer>,
 }
 
-#[derive(Default, Serialize)]
+#[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 struct ActivityAnswer {
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -86,110 +73,66 @@ enum WindowAnswer {
 
 /// The answer to a request made `now`.
 pub(crate) fn build(snapshot: &UsageSnapshot, settings: &UsageSettings, now: Timestamp) -> Value {
-    if !settings.enabled {
+    let Some(facts) = Facts::of(snapshot, settings, now) else {
         return json!({"enabled": false});
-    }
-    let last = snapshot
-        .last
-        .as_ref()
-        .map(|(reading, taken_at)| (reading, elapsed(*taken_at, now)));
-    let failure = snapshot.failure.map(|failure| failure.to_string());
-    let state = match last {
-        None => failure.map_or(State::NoReadingYet, State::NotAvailable),
-        Some((_, age)) if age >= settings.refresh.saturating_mul(STALE_AFTER_INTERVALS) => {
-            State::Stale(failure.unwrap_or_else(|| {
-                let reason = if snapshot.run_under_way {
-                    "run_under_way"
-                } else {
-                    "no_recent_run"
-                };
-                reason.to_owned()
-            }))
-        }
-        Some((reading, _)) if reading.accounts.is_empty() => State::NoAccounts,
-        Some(_) => State::Ok,
     };
-    let active_within = activity::span(settings.refresh);
-    let reading_is_current = matches!(state, State::Ok);
-    let activity_of = |account: &Account| match snapshot.activities.of(account.slot) {
-        Some(activity) if reading_is_current && matches!(account.status, AccountStatus::Ok(_)) => {
-            activity_answer(activity, active_within, now)
-        }
-        _ => ActivityAnswer::default(),
-    };
-    let answer = UsageAnswer {
-        enabled: true,
-        state,
-        interval_minutes: settings.refresh.as_secs() / 60,
-        active_within_minutes: active_within.as_secs() / 60,
-        reading: last.map(|(reading, age)| reading_answer(reading, age, now, activity_of)),
-    };
-    json!(answer)
-}
-
-fn reading_answer(
-    reading: &Reading,
-    age: Duration,
-    now: Timestamp,
-    activity_of: impl Fn(&Account) -> ActivityAnswer,
-) -> ReadingAnswer {
-    ReadingAnswer {
+    let reading = facts.last.map(|(reading, age)| ReadingAnswer {
         read_seconds_ago: age.as_secs(),
         accounts: reading
             .accounts
             .iter()
-            .map(|account| account_answer(account, age, now, activity_of(account)))
+            .map(|account| account_answer(&facts, account))
             .collect(),
         accounts_left_out: reading.left_out,
-    }
-}
-
-fn activity_answer(activity: &Activity, active_within: Duration, now: Timestamp) -> ActivityAnswer {
-    ActivityAnswer {
-        active: activity.is_active(now, active_within),
-        rose_seconds_ago: activity
-            .rose_at()
-            .map(|rose_at| elapsed(rose_at, now).as_secs()),
-    }
-}
-
-fn account_answer(
-    account: &Account,
-    since_reading: Duration,
-    now: Timestamp,
-    activity: ActivityAnswer,
-) -> AccountAnswer {
-    let (status, reason, usage) = match &account.status {
-        AccountStatus::Ok(usage) => ("ok", None, Some(usage)),
-        AccountStatus::Stale(usage) => ("stale", None, Some(usage)),
-        AccountStatus::Error => ("error", None, None),
-        AccountStatus::SignInNeeded => ("sign_in_needed", Some("sign in again in cswap"), None),
-        AccountStatus::NoCredentials => ("no_credentials", Some("no credentials in cswap"), None),
-        AccountStatus::ApiKey => (
-            "api_key",
-            Some("an API key has no subscription limits"),
-            None,
-        ),
-        AccountStatus::Unknown => ("unknown", None, None),
+    });
+    let answer = UsageAnswer {
+        enabled: true,
+        state: facts.state,
+        reason: facts.reason,
+        interval_minutes: settings.refresh.as_secs() / 60,
+        active_within_minutes: facts.active_within.as_secs() / 60,
+        reading,
     };
+    json!(answer)
+}
+
+fn account_answer(facts: &Facts<'_>, account: &Account) -> AccountAnswer {
+    let status = match &account.status {
+        AccountStatus::Ok(_) => "ok",
+        AccountStatus::Stale(_) => "stale",
+        AccountStatus::Error => "error",
+        AccountStatus::SignInNeeded => "sign_in_needed",
+        AccountStatus::NoCredentials => "no_credentials",
+        AccountStatus::ApiKey => "api_key",
+        AccountStatus::Unknown => "unknown",
+    };
+    let usage = usage_of(&account.status);
     let window = |of: fn(&Usage) -> Option<&Window>| {
-        usage.and_then(of).map(|window| window_answer(window, now))
+        usage
+            .and_then(of)
+            .map(|window| window_answer(window, facts.now))
     };
     AccountAnswer {
         label: account.label.to_string(),
         status,
-        reason,
+        reason: reason_of(&account.status),
         age_seconds: usage
-            .and_then(|usage| usage.age)
-            .map(|age| age.saturating_add(since_reading).as_secs()),
-        activity,
+            .and_then(|usage| facts.age_of(usage))
+            .map(|age| age.as_secs()),
+        activity: ActivityAnswer {
+            active: facts.is_active(account),
+            rose_seconds_ago: facts
+                .current_activity(account)
+                .and_then(Activity::rose_at)
+                .map(|rose_at| elapsed(rose_at, facts.now).as_secs()),
+        },
         five_hour: window(|usage| usage.five_hour.as_ref()),
         seven_day: window(|usage| usage.seven_day.as_ref()),
     }
 }
 
 fn window_answer(window: &Window, now: Timestamp) -> WindowAnswer {
-    if window.resets_at.is_some_and(|resets_at| resets_at <= now) {
+    if has_ended(window, now) {
         return WindowAnswer::Ended { ended: true };
     }
     WindowAnswer::Current {
@@ -200,87 +143,16 @@ fn window_answer(window: &Window, now: Timestamp) -> WindowAnswer {
 
 #[cfg(test)]
 mod tests {
-    use super::super::reading::{self, ReadingFailure};
-    use super::super::run::RunFailure;
+    use std::time::Duration;
+
+    use super::super::fixtures::{failed, healthy, kept, kept_after, later, on, used};
     use super::*;
-
-    const INTERVAL: Duration = Duration::from_mins(5);
-    const TAKEN_AT: &str = "2030-01-01T04:00:00Z";
-
-    fn on() -> UsageSettings {
-        UsageSettings {
-            enabled: true,
-            refresh: INTERVAL,
-            ..UsageSettings::defaults()
-        }
-    }
-
-    fn taken_at() -> Timestamp {
-        TAKEN_AT.parse().expect("a timestamp")
-    }
-
-    fn later(seconds: i64) -> Timestamp {
-        Timestamp::from_second(taken_at().as_second() + seconds).expect("a timestamp")
-    }
-
-    fn reading_of(rows: &Value) -> Reading {
-        let output = json!({"schemaVersion": 1, "accounts": rows});
-        reading::read(output.to_string().as_bytes()).expect("a reading")
-    }
-
-    fn kept(rows: &Value) -> UsageSnapshot {
-        kept_after([(0, rows.clone())])
-    }
-
-    /// What is kept after readings of the given rows, each at its seconds from [`TAKEN_AT`].
-    fn kept_after(readings: impl IntoIterator<Item = (i64, Value)>) -> UsageSnapshot {
-        let mut snapshot = UsageSnapshot {
-            started_at: Some(taken_at()),
-            ..UsageSnapshot::default()
-        };
-        for (seconds, rows) in readings {
-            let (reading, read_at) = (reading_of(&rows), later(seconds));
-            snapshot
-                .activities
-                .update(&reading, read_at, activity::span(INTERVAL));
-            snapshot.last = Some((reading, read_at));
-        }
-        snapshot
-    }
-
-    fn failed(snapshot: UsageSnapshot) -> UsageSnapshot {
-        UsageSnapshot {
-            failure: Some(RunFailure::Reading(ReadingFailure::ToolError)),
-            ..snapshot
-        }
-    }
 
     fn awaiting_a_run(snapshot: UsageSnapshot) -> UsageSnapshot {
         UsageSnapshot {
             run_under_way: true,
             ..snapshot
         }
-    }
-
-    fn healthy(number: u64) -> Value {
-        json!({
-            "number": number,
-            "alias": "example-one",
-            "usageStatus": "ok",
-            "usage": {
-                "fiveHour": {"pct": 11.0, "resetsAt": "2030-01-01T05:00:00Z"},
-                "sevenDay": {"pct": 22.0, "resetsAt": "2030-01-07T05:00:00Z"},
-            },
-            "usageAgeSeconds": 1.0,
-        })
-    }
-
-    /// A healthy row with another figure for the five hours, taken `age` seconds before the reading.
-    fn used(number: u64, five_hour: f64, age: u32) -> Value {
-        let mut row = healthy(number);
-        row["usage"]["fiveHour"]["pct"] = json!(five_hour);
-        row["usageAgeSeconds"] = json!(age);
-        row
     }
 
     fn answer_at(snapshot: &UsageSnapshot, seconds: i64) -> Value {

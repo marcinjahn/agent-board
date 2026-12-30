@@ -1,12 +1,23 @@
 use board_core::waiting_summary::WaitingSummary;
+use serde::Serialize;
 use serde_json::{Value, json};
 
 use crate::error::Error;
-use crate::handlers::board;
+use crate::handlers::{board, usage};
 use crate::state::Locked;
+use crate::usage::widget::WidgetUsage;
 
-/// The waiting summary. It names every session, the unreadable ones included, and shows none of
-/// them to a page, so it says of no notice that the user saw it.
+#[derive(Serialize)]
+struct Answer {
+    #[serde(flatten)]
+    summary: WaitingSummary,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    usage: Option<WidgetUsage>,
+}
+
+/// The waiting summary, and the usage of the subscriptions where the board reads it. The summary
+/// names every session, the unreadable ones included, and shows none of them to a page, so it says
+/// of no notice that the user saw it.
 pub(crate) fn get(locked: &mut Locked<'_>) -> Result<Value, Error> {
     let mut sessions = Vec::new();
     for (sid, board) in locked.all_boards()? {
@@ -21,8 +32,8 @@ pub(crate) fn get(locked: &mut Locked<'_>) -> Result<Value, Error> {
             }
         });
     }
-    Ok(serde_json::to_value(WaitingSummary::of(
-        &sessions,
-        locked.at(),
-    ))?)
+    Ok(serde_json::to_value(Answer {
+        summary: WaitingSummary::of(&sessions, locked.at()),
+        usage: usage::for_widget(locked.app()),
+    })?)
 }

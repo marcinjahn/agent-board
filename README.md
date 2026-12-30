@@ -3407,6 +3407,8 @@ Account 3  sign in again in cswap
 example-four  5 hours: 3%, resets 2030-01-01 14:00  week: 9%, resets 2030-01-06 09:00  4 minutes old  no rise in the last 20 minutes
 ```
 
+The widget [on the Noctalia bar](#on-the-noctalia-bar) shows the usage too.
+
 The reading is kept in memory only: after a restart there is nothing until the first run ends. No
 file and no log line of the board holds a label, a figure, the path of the program or what it
 printed; the log says why reading failed when that begins or changes, and when it works again.
@@ -3563,7 +3565,7 @@ one document, also when the board cannot be read:
 {
   "state": "ok",
   "boardUrl": "http://127.0.0.1:7433/",
-  "widgetVersion": "1.1.0",
+  "widgetVersion": "1.2.0",
   "version": 1,
   "total": 2,
   "groups": [
@@ -3580,7 +3582,36 @@ one document, also when the board cannot be read:
         }
       ]
     }
-  ]
+  ],
+  "usage": {
+    "state": "ok",
+    "words": "Read 2 min ago",
+    "accounts": [
+      {
+        "label": "example-one",
+        "active": true,
+        "onBar": true,
+        "fiveHour": { "figure": "35%", "resets": "resets in 2 h 10 min" },
+        "sevenDay": { "figure": "70%", "resets": "resets in 3 d 4 h" },
+        "words": "use last rose 2 min ago"
+      },
+      {
+        "label": "example-two",
+        "active": false,
+        "fiveHour": { "figure": "–", "resets": "reset, nothing newer known" },
+        "sevenDay": { "figure": "9%", "resets": "resets in 5 d" },
+        "words": "no rise in the last 20 min"
+      }
+    ],
+    "accountsLeftOut": 0,
+    "bar": {
+      "label": "example-one",
+      "fiveHour": "35%",
+      "sevenDay": "70%",
+      "dimmed": false,
+      "words": "example-one: 5 hours 35%, resets in 2 h 10 min; week 70%, resets in 3 d 4 h; use last rose 2 min ago"
+    }
+  }
 }
 ```
 
@@ -3604,6 +3635,26 @@ one document, also when the board cannot be read:
 `version`, `total` and `groups` are there with `ok` only. The `reason` is `nothing is listening`,
 `no answer in time`, `the board refused the request`, `the board answered with an error`, `the
 answer could not be read` or `the board's address is not known`.
+
+`usage` is there with `ok` only, and only where the board reads the
+[usage of Claude subscriptions](#usage-of-claude-subscriptions). It holds what the board last read,
+in words and figures to show as they are; asking for it causes no reading. Its fields:
+
+| Field                  | What it is                                                                                                                                      |
+| ---------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------- |
+| `state`                | `ok`, `stale`, `no_reading_yet`, `not_available` or `no_accounts`.                                                                              |
+| `words`                | The state in words, with `ok` and `stale` also the time since the reading.                                                                      |
+| `accounts`             | The listed accounts; missing where there is no reading.                                                                                         |
+| `accountsLeftOut`      | How many accounts are not listed; missing where there is no reading.                                                                            |
+| `bar`                  | The account to show where there is room for one; missing where none has a figure, or several have one and no use was seen to rise.              |
+| `label`                | Of an account and of `bar`, the account's name.                                                                                                 |
+| `active`               | Of an account, whether its use rose lately; missing where that is not known, the account has no current usage or the `state` is not `ok`.       |
+| `onBar`                | `true` on the account that `bar` shows; missing on any other.                                                                                   |
+| `fiveHour`, `sevenDay` | Of an account, its two limits; both missing where it has no usage. Of `bar`, their figures as text.                                             |
+| `figure`               | Of a limit, the used share, or `–` where it is not known or the limit has reset since. `100%` is shown only once the limit is reached.          |
+| `resets`               | Of a limit, when it resets; missing where that is not known.                                                                                    |
+| `words`                | Of an account, its use, how old its figures are where they are not current, or why it has none. Of `bar`, all of it in one line, for a tooltip. |
+| `dimmed`               | Of `bar`, always there: `false` where the account is active, `true` where it only was the last seen to rise or is the only one with a figure.   |
 
 | Exit code | `state`       | On standard error, without `--json`                 |
 | --------- | ------------- | --------------------------------------------------- |
