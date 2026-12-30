@@ -37,13 +37,9 @@ export type UseRow = {
   cpu: string | null;
   memory: string | null;
   cpuShare: number | null;
-  memoryShare: number | null;
 };
 
-type Used = Pick<
-  UseRow,
-  "figure" | "cpu" | "memory" | "cpuShare" | "memoryShare"
->;
+type Used = Pick<UseRow, "figure" | "cpu" | "memory" | "cpuShare">;
 
 export type OtherRow = Used & { label: string };
 
@@ -195,12 +191,11 @@ export function sessionsByUse(
   held: Answered<MachineReply>,
 ): SessionsByUse | null {
   if (held.kind !== "answered") return null;
-  const { sessions, memory } = held.reply;
+  const { sessions } = held.reply;
   if (sessions.state !== "ok") {
     const words = sessions.state === "measuring" ? MEASURING : NOT_AVAILABLE;
     return { words, rows: [], other: null, top: [] };
   }
-  const total = memory.totalBytes;
   const measured = sessions.list
     .filter(({ state }) => state === "ok")
     .toSorted(
@@ -209,15 +204,11 @@ export function sessionsByUse(
         (other.memoryBytes ?? 0) - (one.memoryBytes ?? 0),
     );
   const unmeasured = sessions.list.filter(({ state }) => state !== "ok");
-  const rows = [...measured, ...unmeasured].map((session) =>
-    useRow(session, total),
-  );
+  const rows = [...measured, ...unmeasured].map(useRow);
   return {
     words: null,
     rows,
-    other: sessions.other
-      ? { label: OTHER, ...used(sessions.other, total) }
-      : null,
+    other: sessions.other ? { label: OTHER, ...used(sessions.other) } : null,
     top: rows.slice(0, Math.min(2, measured.length)),
   };
 }
@@ -329,15 +320,10 @@ function graph(
   return { kind: "drawn", segments, highest: text(highest) };
 }
 
-function useRow(session: MachineSession, total: number | undefined): UseRow {
+function useRow(session: MachineSession): UseRow {
   const { sessionId, state } = session;
   if (state === "ok")
-    return {
-      sessionId,
-      state: "ok",
-      words: null,
-      ...used(session, total),
-    };
+    return { sessionId, state: "ok", words: null, ...used(session) };
   const isMeasuring = state === "measuring";
   return {
     sessionId,
@@ -347,19 +333,16 @@ function useRow(session: MachineSession, total: number | undefined): UseRow {
     cpu: null,
     memory: null,
     cpuShare: null,
-    memoryShare: null,
   };
 }
 
-function used(resources: UsedResources, total: number | undefined): Used {
+function used(resources: UsedResources): Used {
   const { cpuPercent, memoryBytes } = resources;
   return {
     figure: figure(resources, "full"),
     cpu: cpuPercent === undefined ? null : percentText(cpuPercent),
     memory: memoryBytes === undefined ? null : size(memoryBytes),
     cpuShare: cpuPercent === undefined ? null : share(cpuPercent, 100),
-    memoryShare:
-      memoryBytes === undefined || !total ? null : share(memoryBytes, total),
   };
 }
 

@@ -127,8 +127,9 @@
     `step-changes.tsx`).
   - The usage strip, the usage line and the figure of a session on its row and in its head follow
     `stores/usage.ts` and `stores/machine.ts` in the same way. A figure (`session-figure.tsx`) follows
-    a value worked out for its one session, so an answer that leaves it as it was draws nothing. The
-    times left and the ages are said anew with `timeLabels`. What these parts say is worked out in
+    a value worked out for its one session, so an answer that leaves it as it was draws nothing, and
+    an answer of `/api/machine` that says all that the last one said is not taken at all
+    (`resource-reading.ts`). The times left and the ages are said anew with `timeLabels`. What these parts say is worked out in
     `rules/usage-accounts.ts`, `rules/machine-meters.ts` and `rules/usage-strip.ts`. Where the
     account on the usage line has an old reading, its age stands in the place of "+N more".
 
@@ -143,7 +144,13 @@
   first draw, whatever they hold, and goes only when the server is known to tell neither the usage
   nor the machine's load (`standingParts()`, followed by `page.tsx`, which keeps the reader's place).
   The figure of a row lies in a slot as wide as the widest figure, at the end of the first line of
-  the row's words, so the title keeps its width and no other figure wraps the words anew.
+  the row's words, so the title keeps its width and no other figure wraps the words anew; in a list
+  too narrow for words and figure side by side, the slot takes a line of its own under them. A live
+  session has the slot, empty at first, unless the server is known to tell nothing of the machine.
+  Where
+  the strip has less room than the three arrangements give it, as between the side insets of a phone
+  held sideways, its gaps close first and then its graphs and bars go (container queries of
+  `.usage-strip`), so that no percentage and no time is cut.
 
   A redraw renders the page once. `drawAll()` of `redraw.ts` gathers all snapshots within
   `drawTogether()` of `page.tsx`, which renders when it ends; what is gathered there neither measures

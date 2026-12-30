@@ -22,6 +22,15 @@ import {
   ThrowawayRun,
   writeFile,
 } from "./lib/throwaway-board.mjs";
+import {
+  machineOf,
+  MEASURING_MACHINE,
+  NO_READING,
+  OLD_READING,
+  ONE_ACTIVE,
+  SIGN_IN_NEEDED,
+  TWO_ACTIVE,
+} from "./lib/usage-answers.mjs";
 
 const REPOSITORY = path.resolve(
   path.dirname(fileURLToPath(import.meta.url)),
@@ -3722,6 +3731,83 @@ const KEY_ROW_SCENES = [
   }),
 ];
 
+/* ---------- the usage and the machine ---------- */
+
+/* What the sessions of the boards `main` and `groups` use: CPU percentage and GiB. */
+const USE_OF_MAIN = {
+  catalogue: [64, 3.2],
+  loans: [3, 0.9],
+  releases: [12, 1.4],
+  reminders: [0, 0.6],
+  newsletter: [1, 0.4],
+};
+const USE_OF_GROUPS = {
+  asking: [3, 0.9],
+  catalogue: [100, 12],
+  holds: [27, 2.1],
+  shelving: [8, 1],
+  purchases: [100, 1.2],
+  binding: [100, 14],
+  donations: [0, 0.5],
+};
+
+const usageAnswers = (usage, machine = machineOf(USE_OF_MAIN)) => ({
+  "api/usage": answered(usage),
+  "api/machine": answered(machine),
+});
+
+/* The strip is on every page of a desk, the line on a phone's sessions page only. */
+function usageScene(name, usage, { machine, steps = [], ...more } = {}) {
+  return {
+    name,
+    board: "main",
+    hash: "loans",
+    ready: SESSION_SHOWN,
+    answers: usageAnswers(usage, machine),
+    steps,
+    window: true,
+    ...more,
+  };
+}
+
+const OPEN_THE_DETAILS = [
+  TO_THE_LIST,
+  { click: "#usage-strip", in: ["desk"] },
+  { click: "#usage-line", in: ["phone"] },
+];
+const usageDetailsScene = (name, usage, { steps = [], ...more } = {}) =>
+  usageScene(name, usage, {
+    steps: [...OPEN_THE_DETAILS, ...steps],
+    ...more,
+  });
+
+const groupsUsage = () => usageAnswers(TWO_ACTIVE, machineOf(USE_OF_GROUPS));
+
+const USAGE_SCENES = [
+  usageScene("usage-strip-one-active", ONE_ACTIVE, { arrangements: ["desk"] }),
+  usageScene("usage-strip-two-active", TWO_ACTIVE, { arrangements: ["desk"] }),
+  usageScene("usage-line", TWO_ACTIVE, {
+    arrangements: ["phone"],
+    steps: [TO_THE_LIST],
+  }),
+  usageScene("usage-line-old-reading", OLD_READING, {
+    arrangements: ["phone"],
+    steps: [TO_THE_LIST],
+  }),
+  pauseScene("usage-rows", {
+    answers: groupsUsage(),
+    steps: TO_THE_SESSIONS,
+  }),
+  pauseScene("usage-head", { hash: "purchases", answers: groupsUsage() }),
+  usageDetailsScene("usage-details", SIGN_IN_NEEDED),
+  usageDetailsScene("usage-details-sessions", SIGN_IN_NEEDED, {
+    steps: [{ reveal: "#usage-details .usage-use >> nth=-1" }],
+  }),
+  usageDetailsScene("usage-details-measuring", NO_READING, {
+    machine: MEASURING_MACHINE,
+  }),
+];
+
 const SCENES = [
   { name: "waiting", board: "main", hash: "loans", ready: SESSION_SHOWN },
   {
@@ -4279,6 +4365,7 @@ const SCENES = [
   ...MESSAGE_BOX_SCENES,
   ...DEPLOYS_SCENES,
   ...KEY_ROW_SCENES,
+  ...USAGE_SCENES,
 ];
 
 const isStartedAnew = (name) => typeof BOARDS[name] === "function";
@@ -4391,7 +4478,12 @@ async function takePicture(browser, job) {
       );
     const terminal = job.scene.terminal ?? TERMINAL;
     const hangUp = await routeTerminals(tab, terminal.output, terminal.size);
-    const { added, answers = {}, silent = [] } = job.scene;
+    const { added, silent = [] } = job.scene;
+    // A board tells the figures of the computer that runs it, which no picture may show.
+    const answers = {
+      "api/machine": answered(machineOf()),
+      ...job.scene.answers,
+    };
     if (added)
       await tab.route(isAt("api/board"), async (route) => {
         const response = await route.fetch();

@@ -26,6 +26,9 @@ type Route<Body> = {
   isReply: (body: unknown) => body is Body;
   /** Null where asking again would bring nothing new. */
   pace: (held: Answered<Body>) => Pace | null;
+  /** For a route of which nothing is told from the time of its answer: an answer that says what is
+      held already is not taken, so that nothing is drawn for it. */
+  keepsSame?: boolean;
 };
 
 export function followResources(): void {
@@ -49,11 +52,13 @@ export function followResources(): void {
         return EACH_MINUTE;
       return MACHINE;
     },
+    keepsSame: true,
   });
 }
 
 /* One request of a route at a time, the next one timed from the end of the last. */
-function follow<Body>({ path, held, isReply, pace }: Route<Body>): void {
+function follow<Body>(route: Route<Body>): void {
+  const { path, held, isReply, pace, keepsSame = false } = route;
   let isAsking = false;
   let startedAt = -Infinity;
   let next: ReturnType<typeof setTimeout> | undefined;
@@ -80,8 +85,16 @@ function follow<Body>({ path, held, isReply, pace }: Route<Body>): void {
 
   function take({ ok, status, body }: Reply): void {
     if (status === 404) held.value = { kind: "absent" };
-    else if (ok && isReply(body))
+    else if (ok && isReply(body) && !(keepsSame && saysWhatIsHeld(body)))
       held.value = { kind: "answered", reply: body, at: Date.now() };
+  }
+
+  function saysWhatIsHeld(body: Body): boolean {
+    const before = held.peek();
+    return (
+      before.kind === "answered" &&
+      JSON.stringify(before.reply) === JSON.stringify(body)
+    );
   }
 
   document.addEventListener("visibilitychange", () => askAfter(() => 0));

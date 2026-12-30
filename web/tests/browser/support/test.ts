@@ -12,6 +12,7 @@ import {
 } from "../../../../scripts/lib/throwaway-board.mjs";
 import { boardBinary } from "./board-binary";
 import { watchForFaults } from "./page-faults";
+import { calmMachine } from "./resources";
 import { ScriptedTerminal } from "./scripted-terminal";
 import { checkSuiteFont, suiteFont } from "./suite-font";
 
@@ -174,6 +175,7 @@ export const test = base.extend<TestFixtures, WorkerFixtures>({
         baseURL: board.address,
       });
       const faults = await watchForFaults(context, board.address);
+      await calmMachine(context);
       const page = await context.newPage();
       opened.push({ page, faults });
       return page;
@@ -212,6 +214,7 @@ export const test = base.extend<TestFixtures, WorkerFixtures>({
   faults: [
     async ({ context, board }, use) => {
       const faults = await watchForFaults(context, board.address);
+      await calmMachine(context);
       await use();
       expect(faults, "what no page may do").toEqual([]);
     },

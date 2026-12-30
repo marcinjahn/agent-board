@@ -247,7 +247,11 @@ impl Reader {
         Self::start_with(manager.tool(), refresh, manager.settings())
     }
 
-    pub(crate) fn start_with(command: String, refresh: Duration, settings: UsageRunSettings) -> Self {
+    pub(crate) fn start_with(
+        command: String,
+        refresh: Duration,
+        settings: UsageRunSettings,
+    ) -> Self {
         let board = Harness::with_usage_runs(
             |config| {
                 config.usage.enabled = true;

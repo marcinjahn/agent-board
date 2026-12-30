@@ -51,8 +51,10 @@ throwaway board of made-up sessions. It runs a built board (`target/debug/agent-
 `--binary` names another) and takes Playwright and its browser from `web/` (`npm ci --ignore-scripts`
 and `npx playwright install --only-shell chromium` there). `--help` lists the options; `--serve` only
 keeps such a board running and needs no Playwright. Its scenes are taken in the arrangements
-`phone` and `desk`, the rails, a starting session and a session without a terminal among them. The
-key row is in a picture only with `--phone`, which gives the browser a touch screen.
+`phone` and `desk`, the rails, a starting session, a session without a terminal and the usage of
+made-up accounts among them. The key row is in a picture only with `--phone`, which gives the browser
+a touch screen. No picture shows the figures of the computer that takes it: `GET /api/machine` is
+answered from `scripts/lib/usage-answers.mjs`.
 
 `node scripts/press-speed.mjs`, not part of CI either and with the same needs, measures how soon the
 page shows a press: on a phone's size with a slowed processor and a delayed network, from the
@@ -233,7 +235,10 @@ else.
   the built page on a throwaway board of made-up sessions (`scripts/lib/throwaway-board.mjs`, which
   the scripts of `scripts/` use too), with a scripted stand-in for the terminal's WebSocket. For several
   pages on one session, `openPage` opens each and `support/shared-session.ts` stands in for the
-  session, with the arbiter and the session host of the size model behind it. The suite has no
+  session, with the arbiter and the session host of the size model behind it. The throwaway board's
+  `GET /api/machine` would tell of the computer that runs the suite, so every page is given a fixed
+  answer (`support/resources.ts`), which a case about usage or the machine replaces with its own.
+  The suite has no
   sleeps, retries or picture comparison, and is kept under 2 minutes and 15 seconds with four
   workers: a level above the sessions, a history and a menu in every arrangement are new behaviour,
   and the only cuts left would drop coverage. It runs

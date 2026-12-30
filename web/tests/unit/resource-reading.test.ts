@@ -170,6 +170,21 @@ test("a machine that comes back into sight is asked for at once", async () => {
   assert.strictEqual(machineAsks().length, 2);
 });
 
+test("a machine's answer that says nothing new is not taken, a usage's dates anew", async () => {
+  const { usage, machine, usageAsks, machineAsks } = await started();
+  await last(usageAsks()).answer(told);
+  await last(machineAsks()).answer(metered);
+  const [usageBefore, machineBefore] = [usage.value, machine.value];
+  await wait(ROUND_MS);
+  await last(machineAsks()).answer(metered);
+  assert.strictEqual(machine.value, machineBefore);
+  await wait(MINUTE);
+  await last(usageAsks()).answer(told);
+  assert.notStrictEqual(usage.value, usageBefore);
+  await last(machineAsks()).answer(measuring);
+  assert.notStrictEqual(machine.value, machineBefore);
+});
+
 test("a request without an answer is given up after twenty seconds", async () => {
   const { machine, machineAsks } = await started();
   await wait(19_999);

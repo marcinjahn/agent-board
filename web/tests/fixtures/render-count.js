@@ -1,9 +1,10 @@
 /* Counts on `window.renders` the renders of the page's root, of its item rows, by their group and
    item, of the sheet of the opened row, by the item or the key of the step it shows, of the rows of
-   the sessions list, by their session, of the lines of a timeline, by their text, and of the diffs,
-   by their file. Components are told apart by their props, since the build shortens their names. */
+   the sessions list, by their session, of the lines of a timeline, by their text, of the diffs, by
+   their file, of the parts of the usage strip, and of the sessions' figures, by their form and
+   session. Components are told apart by their props, since the build shortens their names. */
 
-import { options } from "preact";
+import { Fragment, options } from "preact";
 
 window.renders = {
   root: 0,
@@ -12,6 +13,8 @@ window.renders = {
   sessions: [],
   lines: [],
   diffs: [],
+  strip: [],
+  figures: [],
 };
 
 /* `__r` is what the built Preact calls before a component renders, and `__` is its name for a
@@ -29,6 +32,15 @@ function groupOf(vnode) {
   let above = componentAbove(vnode);
   while (!above.props.part) above = componentAbove(above);
   return above.props.part.key;
+}
+
+/* The strip is the component with these two; its accounts are the part that says times. */
+function isStripPart(vnode) {
+  if (vnode.type === Fragment) return false;
+  let above = vnode.__;
+  while (above && (typeof above.type === "string" || above.type === Fragment))
+    above = above.__;
+  return !!above && "shown" in above.props && "onOpen" in above.props;
 }
 
 /* `opened` is what the sheet is handed: nothing when it is closed. */
@@ -61,5 +73,9 @@ options.__r = (vnode) => {
     window.renders.lines.push(props.row.text);
   else if ("path" in props && "text" in props)
     window.renders.diffs.push(props.path);
+  else if (isStripPart(vnode))
+    window.renders.strip.push("timeLabels" in props ? "accounts" : "machine");
+  else if ("sid" in props && "ended" in props)
+    window.renders.figures.push(`${props.form ?? "head"} ${props.sid}`);
   beforeRender?.(vnode);
 };

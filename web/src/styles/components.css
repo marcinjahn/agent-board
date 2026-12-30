@@ -330,12 +330,15 @@
 
   .grouped-line:has(> .session-figure) {
     display: flex;
+    flex-wrap: wrap;
     align-items: flex-start;
-    gap: var(--space-2);
+    column-gap: var(--space-2);
   }
 
+  /* Where less than this would be left beside the figure, as in a list drawn narrow, the figure
+     takes a line of its own below, so that no time in the words breaks. */
   .grouped-line:has(> .session-figure) > .grouped-line-words {
-    flex: 1 1 auto;
+    flex: 1 1 7em;
     min-width: 0;
   }
 
@@ -344,6 +347,7 @@
   .session-figure {
     flex: none;
     display: grid;
+    margin-inline-start: auto;
     color: var(--ink-3);
     font-size: var(--text-micro);
     font-variant-numeric: tabular-nums;
@@ -4514,7 +4518,8 @@
     align-items: center;
     box-sizing: border-box;
     min-width: 0;
-    margin: 0;
+    /* The sides are the frame's to place. */
+    margin-block: 0;
     border: 0;
     background: var(--bg);
     font-size: var(--text-micro);
@@ -4534,6 +4539,7 @@
   /* Where the room runs out its parts give way one after the other, by how strongly they shrink: the
      graph lines, the word "active", the names, and the bars last. No figure is ever cut. */
   .usage-strip {
+    container: usage-strip / inline-size;
     gap: 6px;
     height: var(--strip-height);
     padding: 0 var(--space-4) 0 var(--space-1);
@@ -4598,6 +4604,12 @@
   .usage-row > .usage-name {
     flex: 0 100 52px;
     min-width: 24px;
+  }
+
+  /* The page's own words, unlike an account's name, are never cut. */
+  .usage-row > .usage-host {
+    flex: none;
+    min-width: 52px;
   }
 
   /* The word goes to a second line, which is out of sight, where it cannot stand beside the dot: it
@@ -4680,9 +4692,10 @@
 
   .usage-windows {
     --usage-bar: 40px;
+    --usage-bar-least: 12px;
     display: grid;
     grid-template-columns:
-      max-content minmax(12px, var(--usage-bar))
+      max-content minmax(var(--usage-bar-least), var(--usage-bar))
       max-content max-content;
     grid-auto-rows: 16px;
     align-items: center;
@@ -4804,6 +4817,31 @@
     flex: none;
   }
 
+  /* The narrowest widths that have the strip, where a wide font leaves no room for the space between
+     its parts. A query reads the room inside the padding of the strip, 20 px less than its width. */
+  @container usage-strip (width < 920px) {
+    .usage-strip > :is(.usage-name, .usage-more, .usage-words) {
+      margin-left: var(--space-1);
+    }
+
+    .usage-meter {
+      padding-left: var(--space-1);
+    }
+  }
+
+  /* Narrower still only where the sides of a screen are cut into: what only draws a figure goes, and
+     the figures stay. */
+  @container usage-strip (width < 880px) {
+    .usage-strip > .usage-graph {
+      display: none;
+    }
+
+    .usage-windows {
+      --usage-bar: 0px;
+      --usage-bar-least: 0px;
+    }
+  }
+
   .usage-window {
     display: flex;
     align-items: center;
@@ -4839,9 +4877,16 @@
     text-overflow: ellipsis;
   }
 
+  /* Gives way as a bar does, so that words as long as "measuring" stay whole beside it. */
   .usage-window > .usage-graph {
-    width: 44px;
+    flex: 0 1 44px;
+    min-width: 8px;
     height: 16px;
+  }
+
+  /* Nothing in such a window can give way. */
+  .usage-row > .usage-window:not(:has(> .usage-bar, > .usage-graph, > .usage-ended)) {
+    flex: none;
   }
 
   .usage-rest {
@@ -4901,8 +4946,14 @@
 
   .usage-activity {
     display: flex;
+    align-items: baseline;
     gap: var(--space-1);
     color: var(--ink-3);
+  }
+
+  /* Out of the baseline alignment, so that the line stands by its words, with the dot or without. */
+  .usage-activity > .usage-dot {
+    align-self: center;
   }
 
   .usage-limit {

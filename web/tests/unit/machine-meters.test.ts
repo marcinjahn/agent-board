@@ -322,7 +322,6 @@ test("sessions stand by CPU, then memory, then as listed, with the unmeasured af
     cpu: "80%",
     memory: "4.0 GiB",
     cpuShare: 0.8,
-    memoryShare: 0.25,
   });
 });
 

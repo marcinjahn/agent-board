@@ -22,6 +22,14 @@ import {
   scrollRowTo,
 } from "./overview";
 import { rectangleOf, scrollOf } from "./support/geometry";
+import {
+  accounts,
+  machineReply,
+  measured,
+  NOW,
+  Resources,
+  usageReply,
+} from "./support/resources";
 import { expect, test as base } from "./support/test";
 
 const WEB = path.resolve(import.meta.dirname, "../..");
@@ -697,6 +705,89 @@ test(
     });
   },
 );
+
+/* The parts of the usage strip and the sessions' figures that were rendered since the last call,
+   with how often the page, the rows of items and of sessions were. */
+function answerRendersSince(page: Page) {
+  return page.evaluate(() => {
+    const { renders } = window as unknown as {
+      renders: {
+        root: number;
+        rows: unknown[];
+        sessions: string[];
+        strip: string[];
+        figures: string[];
+      };
+    };
+    const counted = {
+      root: renders.root,
+      rows: renders.rows.length,
+      sessions: renders.sessions.length,
+      strip: renders.strip.sort(),
+      figures: renders.figures.sort(),
+    };
+    renders.root = 0;
+    renders.rows = [];
+    renders.sessions = [];
+    renders.strip = [];
+    renders.figures = [];
+    return counted;
+  });
+}
+
+test("an answer of the machine renders only the strip and the figures that it changes", async ({
+  page,
+  sessions,
+  isMobile,
+}) => {
+  test.skip(isMobile, "a phone has no strip");
+  const [first, second] = (await sessions.addAll([{}, {}])).map(
+    ({ sid }) => sid,
+  );
+  const reading = (of: number, other: number) =>
+    machineReply({
+      sessions: [measured(first!, of), measured(second!, other)],
+    });
+  const resources = await Resources.answer(page, {
+    usage: usageReply(accounts(2)),
+    machine: reading(6, 3),
+  });
+  await page.clock.install({ time: NOW });
+  await page.clock.pauseAt(new Date(NOW.getTime() + 1000));
+  await page.addInitScript(() =>
+    localStorage.setItem("agent-board.terminal", "closed"),
+  );
+  await page.goto(`/#${first}`);
+  const figureOf = (sid: string) =>
+    page.locator(`[id="tab-${sid}"] .session-figure`);
+  /* The first request waits for a timer. */
+  await expect(figureOf(second!)).toHaveText("");
+  await expect(page.locator("#tabs .tab")).toHaveCount(2);
+  await page.clock.runFor(100);
+  await expect(figureOf(second!)).toContainText("3%");
+
+  /* The next answer of the machine, and what it drew. */
+  const drawn = async () => {
+    const answered = page.waitForResponse("**/api/machine");
+    await page.clock.runFor(6000);
+    await (await answered).finished();
+    await page.clock.runFor(100);
+    return answerRendersSince(page);
+  };
+  await drawn();
+
+  const nothing = { root: 0, rows: 0, sessions: 0, strip: [], figures: [] };
+  expect(await drawn(), "the same answer").toEqual(nothing);
+
+  resources.machine = reading(6, 80);
+  const changed = await drawn();
+  await expect(figureOf(second!)).toContainText("80%");
+  expect(changed, "another figure of one session").toEqual({
+    ...nothing,
+    strip: ["machine", "machine"],
+    figures: [`short ${second}`],
+  });
+});
 
 test(
   "what an extra view draws with the tools is on the page",

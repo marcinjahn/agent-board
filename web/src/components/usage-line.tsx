@@ -126,7 +126,7 @@ function Machine() {
     <span class="usage-row">
       <Said words={meterSpoken("CPU", cpu)} />
       <Said words={meterSpoken("Memory", memory)} />
-      <span class="usage-name" aria-hidden="true">
+      <span class="usage-name usage-host" aria-hidden="true">
         This PC
       </span>
       <span class="usage-window" aria-hidden="true">

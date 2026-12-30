@@ -1,0 +1,103 @@
+// Made-up answers of `GET /api/usage` and `GET /api/machine` for pictures of the page, so that no
+// picture shows the figures of the computer it was taken on.
+
+const GIB = 2 ** 30;
+const MINUTE = 60_000;
+const HOUR = 60 * MINUTE;
+const SAMPLE_MS = 5000;
+
+const fromNow = (ms) => new Date(Date.now() + ms).toISOString();
+
+const windowOf = (percent, leftMs) => ({ percent, resetsAt: fromNow(leftMs) });
+
+function account(label, fiveHour, sevenDay, fields = {}) {
+  return {
+    label,
+    status: "ok",
+    ageSeconds: 40,
+    active: false,
+    fiveHour: windowOf(fiveHour, 2 * HOUR + 19 * MINUTE),
+    sevenDay: windowOf(sevenDay, 71 * HOUR + 5 * MINUTE),
+    ...fields,
+  };
+}
+
+const inUse = (roseSecondsAgo) => ({ active: true, roseSecondsAgo });
+
+export function usageOf(accounts) {
+  return {
+    enabled: true,
+    state: "ok",
+    intervalMinutes: 5,
+    activeWithinMinutes: 20,
+    readSecondsAgo: 40,
+    accounts,
+  };
+}
+
+export const ONE_ACTIVE = usageOf([
+  account("north", 100, 86, inUse(30)),
+  account("south", 41, 57),
+  account("harbour", 8, 12),
+]);
+
+export const TWO_ACTIVE = usageOf([
+  account("north", 100, 86, inUse(30)),
+  account("pier-two", 73, 64, inUse(200)),
+  account("south", 41, 57),
+  account("harbour", 8, 12),
+]);
+
+export const OLD_READING = usageOf([
+  account("north", 62, 38, { status: "stale", ageSeconds: 3600 }),
+  account("south", 41, 57, { status: "stale", ageSeconds: 3600 }),
+]);
+
+export const SIGN_IN_NEEDED = usageOf([
+  ...TWO_ACTIVE.accounts.slice(0, 3),
+  { label: "harbour", status: "sign_in_needed" },
+]);
+
+export const NO_READING = {
+  enabled: true,
+  state: "no_reading_yet",
+  intervalMinutes: 5,
+};
+
+/* The five minutes of a graph, with half a minute of which nothing is known. */
+const HISTORY = Array.from({ length: 60 }, (_, index) => ({
+  at: fromNow((index - 59) * SAMPLE_MS),
+  percent: Math.round(38 + 22 * Math.sin(index / 6) + (index % 5) * 3),
+})).filter((_, index) => index < 24 || index >= 30);
+
+/** A machine's figures, `sessions` given as CPU percentage and GiB by session id. */
+export function machineOf(sessions = {}) {
+  return {
+    cpu: { state: "ok", percent: HISTORY.at(-1).percent, history: HISTORY },
+    memory: {
+      state: "ok",
+      usedBytes: 11 * GIB,
+      totalBytes: 32 * GIB,
+      history: HISTORY.map(({ at, percent }) => ({
+        at,
+        usedBytes: (8 + percent / 20) * GIB,
+      })),
+    },
+    sessions: {
+      state: "ok",
+      list: Object.entries(sessions).map(([sessionId, [cpuPercent, gib]]) => ({
+        sessionId,
+        state: "ok",
+        cpuPercent,
+        memoryBytes: gib * GIB,
+      })),
+      other: { cpuPercent: 6, memoryBytes: 2 * GIB },
+    },
+  };
+}
+
+export const MEASURING_MACHINE = {
+  cpu: { state: "measuring", history: [] },
+  memory: { state: "measuring", totalBytes: 32 * GIB, history: [] },
+  sessions: { state: "measuring", list: [] },
+};

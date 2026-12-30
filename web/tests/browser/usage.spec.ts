@@ -1,0 +1,998 @@
+/* The usage strip, the usage line, the figures of the sessions and the view of all usage, with both
+   routes answered by the case. */
+
+import type { Locator, Page, Route } from "@playwright/test";
+
+import type {
+  MachineReply,
+  UsageAccount,
+  UsageReply,
+} from "../../src/payloads";
+import { BoardReplies, changeSession } from "./board-replies";
+import { openControl, runUntil } from "./control-view";
+import { backButton, backToList } from "./navigation";
+import { rowOf, scrollRowTo, shelves } from "./overview";
+import { PhoneKeyboard } from "./phone-keyboard";
+import { giveTag } from "./tagged-sessions";
+import { rectangleOf, scrollOf } from "./support/geometry";
+import {
+  account,
+  accounts,
+  GIB,
+  machineReply,
+  measured,
+  MEASURING_MACHINE,
+  MISSING,
+  NOW,
+  Resources,
+  UNMETERED_MACHINE,
+  usageReply,
+  windowOf,
+} from "./support/resources";
+import { expect, test, type TestSessions } from "./support/test";
+import { useWideFont } from "./support/wide-font";
+
+const DESK = { width: 1400, height: 900 };
+const THREE_PLACES = { width: 1300, height: 800 };
+const TABLET = { width: 1133, height: 744 };
+const NARROWEST = { width: 900, height: 744 };
+const PHONE = { width: 390, height: 844 };
+const SMALL_PHONE = { width: 375, height: 667 };
+const NARROW_PHONE = { width: 360, height: 640 };
+const NARROWER_THAN_ANY = { width: 240, height: 640 };
+const MINUTE = 60_000;
+const HOUR = 60 * MINUTE;
+const SETTLED_MS = 1000;
+
+const plainSpaces = (text: string) => text.replace(/\s/g, " ");
+
+const rowOfSession = (page: Page, sid: string) =>
+  page.locator(`[id="tab-${sid}"]`);
+
+async function open(
+  page: Page,
+  path: string,
+  answers: Parameters<typeof Resources.answer>[1] = {},
+): Promise<Resources> {
+  await page.clock.install({ time: NOW });
+  const resources = await Resources.answer(page, answers);
+  await page.goto(path);
+  return resources;
+}
+
+/* What is wrong with how a part's figures stand in it: cut, over one another, or out of it. */
+function crowding(part: Locator): Promise<string[]> {
+  return part.evaluate((element) => {
+    const wrong: string[] = [];
+    const outer = element.getBoundingClientRect();
+    const seen = (child: Element) => {
+      const box = child.getBoundingClientRect();
+      return box.width > 1 && box.height > 1;
+    };
+    const whole = element.querySelectorAll(
+      ".usage-percent, .usage-figure, .usage-left, .usage-age, .usage-label, .usage-meter, .usage-more, .usage-rest",
+    );
+    for (const figure of whole) {
+      if (!seen(figure)) continue;
+      const box = figure.getBoundingClientRect();
+      if (figure.scrollWidth > figure.clientWidth + 0.5)
+        wrong.push(`cut: ${figure.textContent}`);
+      if (box.left < outer.left - 0.5 || box.right > outer.right + 0.5)
+        wrong.push(`outside: ${figure.textContent}`);
+      let holder = figure.parentElement!;
+      while (holder !== element) {
+        const held = holder.getBoundingClientRect();
+        if (box.right > held.right + 0.5)
+          wrong.push(`out of its box: ${figure.textContent}`);
+        holder = holder.parentElement!;
+      }
+    }
+    for (const row of [element, ...element.querySelectorAll(".usage-row")]) {
+      const parts = [...row.children].filter(
+        (child) => !child.matches(".visually-hidden") && seen(child),
+      );
+      for (const [index, child] of parts.entries()) {
+        const before = parts[index - 1];
+        if (
+          before &&
+          !child.matches(".usage-rows, .icon") &&
+          child.getBoundingClientRect().left <
+            before.getBoundingClientRect().right - 0.5
+        )
+          wrong.push(
+            `over one another: ${before.textContent} and ${child.textContent}`,
+          );
+      }
+    }
+    return wrong;
+  });
+}
+
+/* Which of the account names stand, and the words of "+N". */
+async function named(part: Locator): Promise<string[]> {
+  return part.locator(".usage-name, .usage-more").allTextContents();
+}
+
+async function cutSides(page: Page, inset: number) {
+  return page.addStyleTag({
+    content: `:root{--inset-left:${inset}px;--inset-right:${inset}px}`,
+  });
+}
+
+test.describe("the usage strip", () => {
+  test.skip(({ isMobile }) => isMobile, "a phone has the usage line");
+
+  test("is 56 px high with every figure whole, however many accounts and however wide", async ({
+    page,
+  }) => {
+    const active = { active: true, roseSecondsAgo: 30 };
+    const listed = (count: number) =>
+      accounts(count).map((one, index) =>
+        index < 2 ? { ...one, ...active } : one,
+      );
+    /* The widest figures a machine of this size is likely to have. */
+    const busy = machineReply({
+      history: [100, 100],
+      usedGib: 58.9,
+      totalGib: 62.7,
+    });
+    const resources = await open(page, "/", {
+      usage: usageReply(listed(1)),
+      machine: busy,
+    });
+    const strip = page.locator("#usage-strip");
+    await expect(strip).toContainText("north");
+
+    const holds = async (where: string) => {
+      await expect(strip, where).toBeVisible();
+      expect((await rectangleOf(strip)).height, where).toBe(56);
+      expect(await crowding(strip), where).toEqual([]);
+      for (const whole of [strip, page.locator("html")]) {
+        const { width, visibleWidth } = await scrollOf(whole);
+        expect(width, where).toBeLessThanOrEqual(visibleWidth);
+      }
+    };
+
+    /* A screen whose sides are cut into, as a phone on its side has it. The wide font leaves too
+       little for three panes there, so only the usual one is held to it. */
+    resources.usage = usageReply(listed(8));
+    await page.clock.runFor(MINUTE);
+    await expect(strip).toContainText("5 more");
+    for (const { width, inset } of [
+      { width: 900, inset: 40 },
+      { width: 932, inset: 59 },
+    ]) {
+      /* The page reads what is cut away when the window changes its size. */
+      const style = await cutSides(page, inset);
+      await page.setViewportSize({ width, height: NARROWEST.height });
+      await expect
+        .poll(async () => (await rectangleOf(strip)).width)
+        .toBe(width - 2 * inset);
+      await holds(`${width} px cut into by ${inset} px at each side`);
+      await style.evaluate((element) => (element as Element).remove());
+      await page.setViewportSize(DESK);
+    }
+    await page.setViewportSize(DESK);
+
+    for (const font of ["the usual font", "the wide font"]) {
+      if (font === "the wide font") await useWideFont(page);
+      for (const count of [1, 2, 5, 8]) {
+        resources.usage = usageReply(listed(count));
+        await page.clock.runFor(MINUTE);
+        await expect(strip).toContainText(
+          count > 3 ? `${count - 3} more` : listed(count).at(-1)!.label,
+        );
+        for (const size of [DESK, THREE_PLACES, TABLET, NARROWEST]) {
+          await page.setViewportSize(size);
+          const where = `${count} accounts at ${size.width} px in ${font}`;
+          const places = size.width >= THREE_PLACES.width ? 3 : 2;
+          const shown = listed(count)
+            .slice(0, places)
+            .map(({ label }) => label);
+          if (count > places) shown.push(`+${count - places}`);
+          await expect.poll(() => named(strip), where).toEqual(shown);
+          await holds(where);
+          /* The small lines and the bars stand wherever no side of the screen is cut into. */
+          await expect(
+            strip.locator(".usage-graph").first(),
+            where,
+          ).toBeVisible();
+          expect(
+            (await rectangleOf(strip.locator(".usage-bar").first())).width,
+            where,
+          ).toBeGreaterThanOrEqual(12);
+        }
+        await page.setViewportSize(DESK);
+      }
+    }
+  });
+});
+
+test.describe("the usage strip on a tablet", () => {
+  test.skip(({ isMobile }) => isMobile, "a phone has the usage line");
+  test.use({ viewport: TABLET, hasTouch: true });
+
+  test("goes while a keyboard is open and comes back, and moves neither the reader nor the terminal twice", async ({
+    page,
+    sessions,
+    terminal,
+  }) => {
+    const keyboard = await PhoneKeyboard.of(page);
+    await Resources.answer(page);
+    const { sid } = await sessions.add({ items: shelves() });
+    await openControl(page, terminal, sid);
+    const strip = page.locator("#usage-strip");
+    const overview = page.locator("#main-scroll");
+    const message = page.locator("#message-text");
+    const row = rowOf(page, "shelf-10");
+    const size = () => {
+      const { cols, rows } = terminal.frames("fit").at(-1)!;
+      return { cols: Number(cols), rows: Number(rows) };
+    };
+    const fitted = async (count: number) => {
+      await runUntil(
+        page,
+        `the terminal has asked for ${count} sizes`,
+        () => terminal.frames("fit").length >= count,
+      );
+      await page.clock.runFor(SETTLED_MS);
+      expect(terminal.frames("fit")).toHaveLength(count);
+    };
+    await page.clock.runFor(SETTLED_MS);
+    await expect(strip).toBeVisible();
+    const whole = size();
+    await scrollRowTo(overview, row, 200);
+    /* The row stays where it is on the screen, although the pane around it moves up and down. */
+    const place = async () => (await rectangleOf(row)).top;
+    const before = await place();
+
+    await message.tap();
+    await keyboard.leaves({ height: 480, top: 0 });
+    await fitted(2);
+    await expect(strip).toBeHidden();
+    expect(size().rows).toBeLessThan(whole.rows);
+    expect(await place()).toBeCloseTo(before, 0);
+
+    await keyboard.closes();
+    await message.blur();
+    await fitted(3);
+    await expect(strip).toBeVisible();
+    expect(size()).toEqual(whole);
+    expect(await place()).toBeCloseTo(before, 0);
+  });
+});
+
+test("asks nothing while it is hidden, and for the usage at most once a minute", async ({
+  page,
+}) => {
+  const resources = await open(page, "/");
+  const { asked } = resources;
+  await expect.poll(() => asked).toEqual({ usage: 1, machine: 1 });
+  const setHidden = (hidden: boolean) =>
+    page.evaluate((hidden) => {
+      Object.defineProperty(document, "hidden", {
+        configurable: true,
+        get: () => hidden,
+      });
+      document.dispatchEvent(new Event("visibilitychange"));
+    }, hidden);
+  /* The page's clock goes on until the machine is asked, which is every few seconds. */
+  const asksAgain = async () => {
+    const before = asked.machine;
+    await expect
+      .poll(
+        async () => {
+          await page.clock.runFor(1000);
+          return asked.machine;
+        },
+        { intervals: [10] },
+      )
+      .toBeGreaterThan(before);
+  };
+  const elapsed = () => page.evaluate((from) => Date.now() - from, +NOW);
+
+  while ((await elapsed()) < 2 * MINUTE) await asksAgain();
+  expect(asked.usage).toBeGreaterThan(1);
+  expect(asked.usage).toBeLessThanOrEqual(
+    1 + Math.floor((await elapsed()) / MINUTE),
+  );
+
+  await setHidden(true);
+  /* An answer on its way still arrives. */
+  await page.clock.runFor(1000);
+  const hidden = { ...asked };
+  await page.clock.runFor(5 * MINUTE);
+  expect(asked).toEqual(hidden);
+
+  await setHidden(false);
+  await expect.poll(() => asked.usage).toBe(hidden.usage + 1);
+  await expect.poll(() => asked.machine).toBeGreaterThan(hidden.machine);
+  const seen = asked.usage;
+  await setHidden(true);
+  await setHidden(false);
+  await asksAgain();
+  expect(asked.usage).toBe(seen);
+});
+
+/* The strip of a desk or the line of a phone's sessions page, with one session on the board. */
+async function openResources(
+  page: Page,
+  sessions: TestSessions,
+  isMobile: boolean,
+  answers: Parameters<typeof Resources.answer>[1] = {},
+): Promise<{ resources: Resources; part: Locator; sid: string }> {
+  const { sid } = await sessions.add();
+  const resources = await open(page, `/#${sid}`, answers);
+  if (isMobile) await backToList(page);
+  const part = page.locator(isMobile ? "#usage-line" : "#usage-strip");
+  return { resources, part, sid };
+}
+
+test.describe("the usage line", () => {
+  test.skip(({ isMobile }) => !isMobile, "a desk has the usage strip");
+
+  test("is the first thing of the sessions page, of one height, and in no session", async ({
+    page,
+    sessions,
+  }) => {
+    const old = { status: "stale", ageSeconds: 3600 };
+    const { resources, part, sid } = await openResources(page, sessions, true, {
+      usage: usageReply(accounts(1)),
+    });
+    await expect(part).toContainText("north");
+    const height = (await rectangleOf(part)).height;
+    const { left, right } = await rectangleOf(part);
+    expect([left, PHONE.width - right]).toEqual([12, 12]);
+    expect((await rectangleOf(part)).bottom).toBeLessThanOrEqual(
+      (await rectangleOf(page.locator("#tabs"))).top,
+    );
+
+    for (const font of ["the usual font", "the wide font"]) {
+      if (font === "the wide font") await useWideFont(page);
+      for (const count of [0, 1, 2, 8]) {
+        for (const age of ["current", "old"]) {
+          const listed = accounts(count).map((one) =>
+            age === "old" ? { ...one, ...old } : one,
+          );
+          resources.usage = usageReply(listed, {
+            state: count ? "ok" : "no_accounts",
+          });
+          await page.clock.runFor(MINUTE);
+          /* An old reading's age stands where the count of the other accounts does. */
+          let rest: string[] = [];
+          if (count > 1) rest = [`+${count - 1} more`];
+          if (count && age === "old") rest = ["1 h ago"];
+          for (const size of [PHONE, SMALL_PHONE, NARROW_PHONE]) {
+            await page.setViewportSize(size);
+            const where = `${count} ${age} accounts at ${size.width} px in ${font}`;
+            await expect
+              .poll(async () =>
+                (await part.locator(".usage-rest").allTextContents()).map(
+                  plainSpaces,
+                ),
+              )
+              .toEqual(rest);
+            await expect(part, where).toContainText(
+              count ? "north" : "no accounts in cswap",
+            );
+            expect((await rectangleOf(part)).height, where).toBe(height);
+            expect(await crowding(part), where).toEqual([]);
+            const host = await scrollOf(part.getByText("This PC"));
+            expect(host.width, where).toBeLessThanOrEqual(host.visibleWidth);
+            const { width, visibleWidth } = await scrollOf(
+              page.locator("html"),
+            );
+            expect(width, where).toBeLessThanOrEqual(visibleWidth);
+          }
+        }
+      }
+    }
+
+    await rowOfSession(page, sid).click();
+    await expect(backButton(page)).toBeVisible();
+    await expect(part).toBeHidden();
+  });
+});
+
+/* Holds the answers of a route back until the case lets them go. */
+async function holdBack(page: Page, name: "usage" | "machine") {
+  const gate = Promise.withResolvers<void>();
+  await page.route(`**/api/${name}`, async (route) => {
+    await gate.promise;
+    await route.fallback();
+  });
+  return () => gate.resolve();
+}
+
+test("moves nothing when an answer arrives, changes, grows old or marks an account", async ({
+  page,
+  sessions,
+  isMobile,
+}) => {
+  const [first, second] = await sessions.addAll([
+    { title: "Restocking the travelling shelf of the branch on the hill" },
+    {},
+  ]);
+  await page.clock.install({ time: NOW });
+  const resources = await Resources.answer(page, {
+    machine: machineReply({ sessions: [measured(first.sid, 6, 1.4)] }),
+  });
+  const releaseUsage = await holdBack(page, "usage");
+  const releaseMachine = await holdBack(page, "machine");
+  await page.goto(`/#${first.sid}`);
+  if (isMobile) await backToList(page);
+  const part = page.locator(isMobile ? "#usage-line" : "#usage-strip");
+  const figure = rowOfSession(page, first.sid).locator(".session-figure");
+  await expect(rowOfSession(page, second.sid)).toBeVisible();
+  await expect(part).toBeVisible();
+
+  const places = () =>
+    Promise.all(
+      [
+        part,
+        page.locator("#tabs"),
+        ...[first, second].flatMap(({ sid }) => [
+          rowOfSession(page, sid),
+          rowOfSession(page, sid).locator(".grouped-title"),
+        ]),
+      ].map(rectangleOf),
+    );
+  const before = await places();
+  const stays = async (when: string) => {
+    expect(await places(), when).toEqual(before);
+    expect(await crowding(part), when).toEqual([]);
+  };
+  const usageTells = async (
+    listed: UsageAccount[],
+    words: string,
+    fields: Parameters<typeof usageReply>[1] = {},
+  ) => {
+    resources.usage = usageReply(listed, fields);
+    await page.clock.runFor(MINUTE);
+    await expect(part).toContainText(words);
+    await stays(words);
+  };
+
+  releaseUsage();
+  await expect(part).toContainText("north");
+  await stays("the usage has arrived");
+  /* The figure's room is held before its first answer. */
+  await expect(figure).toHaveCount(1);
+  releaseMachine();
+  await expect(figure).toContainText("6%");
+  await expect(part).toContainText("42%");
+  await stays("the machine has arrived");
+
+  resources.machine = machineReply({
+    history: [100, 100],
+    usedGib: 15.9,
+    sessions: [measured(first.sid, 100, 99.9)],
+  });
+  await page.clock.runFor(MINUTE);
+  await expect(figure).toContainText("100%");
+  await stays("the machine has other figures");
+
+  const active = { active: true, roseSecondsAgo: 30 };
+  const marks = part.locator(".usage-active");
+  const [north, south] = accounts(2) as [UsageAccount, UsageAccount];
+  await usageTells([{ ...north, ...active }, south], "north: active");
+  await expect(marks).toHaveCount(1);
+  await usageTells(
+    [
+      { ...north, ...active },
+      { ...south, ...active },
+    ],
+    "north: active",
+  );
+  await expect(marks).toHaveCount(isMobile ? 1 : 2);
+  await usageTells(
+    [{ ...north, fiveHour: windowOf(55, HOUR) }, south],
+    "south",
+  );
+  await expect(marks).toHaveCount(0);
+  /* Said to be active, by a rise that is older than the server's window: not known. */
+  await usageTells(
+    [{ ...north, active: true, roseSecondsAgo: 3600 }, south],
+    "99%",
+  );
+  await expect(marks).toHaveCount(0);
+  await usageTells([{ ...north, ...active }, south], "99%", {
+    activeWithinMinutes: undefined,
+  });
+  await expect(marks).toHaveCount(0);
+
+  await usageTells(
+    [account("north", { status: "stale", ageSeconds: 3600 })],
+    "1 h ago",
+  );
+});
+
+/* The boxes of a row and of what stands in it, and of the figure the words end with. */
+function rowShape(row: Locator) {
+  return row.evaluate((element) => {
+    const box = (part: Element) => {
+      const { left, top, width, height } = part.getBoundingClientRect();
+      return { left, top, width, height };
+    };
+    const lines = (part: Element) => {
+      const range = document.createRange();
+      range.selectNodeContents(part);
+      return [...range.getClientRects()].map(({ left, top }) => [left, top]);
+    };
+    const words = element.querySelectorAll(
+      ".grouped-title, .grouped-line-words, .grouped-line .line-part",
+    );
+    return {
+      row: box(element),
+      words: [...words].map((part) => [box(part), lines(part)]),
+    };
+  });
+}
+
+/* What of a row a figure could narrow or push down. */
+function titleRoom(row: Locator) {
+  return row.evaluate((element) => {
+    const title = element.querySelector(".grouped-title")!;
+    return {
+      title: title.getBoundingClientRect().width,
+      row: element.getBoundingClientRect().height,
+    };
+  });
+}
+
+test("gives a row its figure without taking from the title, and keeps the row still as it grows", async ({
+  page,
+  sessions,
+  board,
+  isMobile,
+}) => {
+  const long =
+    "Restocking the travelling shelf of the branch on the hill before spring";
+  /* The first is the row with the least room: a long title, a count, a colour tag, a paused
+     session and a silenced one. */
+  const [tightest, plain, over] = await sessions.addAll([
+    {
+      title: long,
+      items: {
+        "loan-period": { kind: "decision", title: "How long is a loan?" },
+      },
+    },
+    { title: "Mending the reading lamp" },
+    { title: "Closing the lending desk", ended: true },
+  ]);
+  await giveTag(board, tightest.sid, "teal");
+  /* A tag keeps the ended one in the list. */
+  await giveTag(board, over.sid, "sky");
+  const since = NOW.toISOString();
+  const replies = await BoardReplies.of(page);
+  replies.change((reply) =>
+    changeSession(reply, tightest.sid, {
+      silenced: { since },
+      pause: {
+        state: "paused",
+        forced: false,
+        words: "Paused",
+        askedAt: since,
+        pausedAt: since,
+      },
+    }),
+  );
+  await page.clock.install({ time: NOW });
+  const resources = await Resources.answer(page, { machine: MISSING });
+  await page.goto(`/#${plain.sid}`);
+  if (isMobile) await backToList(page);
+
+  const running = [tightest, plain];
+  const rows = running.map(({ sid }) => rowOfSession(page, sid));
+  const figures = rows.map((row) => row.locator(".session-figure"));
+  const paused = rows[0]!.getByRole("img", { name: "paused", exact: true });
+  const shapes = () => Promise.all(rows.map(rowShape));
+  const show = async (machine: MachineReply | typeof MISSING) => {
+    resources.machine = machine;
+    await page.reload();
+    for (const row of rows) await expect(row).toBeVisible();
+    await expect(paused).toBeVisible();
+  };
+  const reading = (percent: number, gib: number) =>
+    machineReply({
+      sessions: [...running, over].map(({ sid }) =>
+        measured(sid, percent, gib),
+      ),
+    });
+
+  for (const font of ["the usual font", "the wide font"]) {
+    if (font === "the wide font") await useWideFont(page);
+    await show(MISSING);
+    await expect(figures[0]!).toHaveCount(0);
+    const bare = await Promise.all(rows.map(titleRoom));
+
+    await show(reading(6, 1.4));
+    for (const figure of figures) await expect(figure).toContainText("6%");
+    const small = await shapes();
+    const held = await Promise.all(rows.map(titleRoom));
+    for (const [index, row] of rows.entries()) {
+      const about = `row ${index} in ${font}`;
+      expect(held[index]!.title, about).toBe(bare[index]!.title);
+      /* At the end of the first line of words. */
+      const line = row.locator(".grouped-line").filter({
+        has: page.locator(".session-figure"),
+      });
+      const lineBox = await rectangleOf(line);
+      const figureBox = await rectangleOf(figures[index]!);
+      expect(figureBox.right, about).toBeCloseTo(lineBox.right, 0);
+      expect(figureBox.top, about).toBeCloseTo(lineBox.top, 0);
+    }
+    /* A phone's row has room for these words beside the figure in any font, and is no taller for
+       it. In the desk's column some fonts wrap them. */
+    if (isMobile) expect(held[1]!.row, font).toBe(bare[1]!.row);
+
+    /* Less than a minute, so that no time in a row's words changes with the figure. */
+    resources.machine = reading(100, 99.9);
+    await page.clock.runFor(10_000);
+    for (const figure of figures) await expect(figure).toContainText("100%");
+    expect(await shapes(), font).toEqual(small);
+    for (const row of rows) expect(await crowding(row), font).toEqual([]);
+  }
+
+  await page.locator("#ended-toggle").click();
+  await expect(rowOfSession(page, over.sid)).toBeVisible();
+  await expect(
+    rowOfSession(page, over.sid).locator(".session-figure"),
+  ).toHaveCount(0);
+});
+
+test("gives the head's figure the room that is left, before it takes any from the state", async ({
+  page,
+  sessions,
+  isMobile,
+}) => {
+  const { sid } = await sessions.add({
+    title: "Restocking the travelling shelf of the branch on the hill",
+  });
+  /* A paused session has a button after its state. */
+  const since = NOW.toISOString();
+  const replies = await BoardReplies.of(page);
+  replies.change((reply) =>
+    changeSession(reply, sid, {
+      pause: {
+        state: "paused",
+        forced: false,
+        words: "Paused",
+        askedAt: since,
+        pausedAt: since,
+      },
+    }),
+  );
+  const resources = await open(page, `/#${sid}`, { machine: MISSING });
+  const state = page.locator(
+    isMobile ? "#bar-state .bar-label" : "#session .state-said",
+  );
+  /* What stands about the state: none of it may move for a figure. */
+  const others = isMobile
+    ? [state, page.locator("#bar-state")]
+    : [state, page.locator("#session .state-line .btn")];
+  const figure = page.locator(
+    isMobile ? "#bar-state .head-figure" : "#session .head-figure",
+  );
+
+  for (const font of ["the usual font", "the wide font"]) {
+    if (font === "the wide font") await useWideFont(page);
+    for (const size of isMobile
+      ? [PHONE, SMALL_PHONE, NARROW_PHONE, NARROWER_THAN_ANY]
+      : [DESK, TABLET, NARROWEST]) {
+      const where = `${size.width} px in ${font}`;
+      await page.setViewportSize(size);
+      resources.machine = MISSING;
+      await page.reload();
+      await expect(others.at(-1)!, where).toBeVisible();
+      await expect(figure, where).toHaveCount(0);
+      const places = () => Promise.all(others.map(rectangleOf));
+      const bare = await places();
+
+      resources.machine = machineReply({
+        sessions: [measured(sid, 100, 99.9)],
+      });
+      await page.reload();
+      await expect(figure, where).toContainText("100%");
+      const held = await places();
+      expect(held[0], where).toEqual(bare[0]);
+      /* What follows the figure stands after it, on the line where it stood before. */
+      expect(held[1]!.top, where).toBe(bare[1]!.top);
+      const said = await scrollOf(state);
+      expect(said.width, where).toBeLessThanOrEqual(said.visibleWidth);
+      /* Where the bar has not the room for both, the figure is what is cut. */
+      if (size === NARROWER_THAN_ANY) {
+        const cut = await scrollOf(figure);
+        expect(cut.width, where).toBeGreaterThan(cut.visibleWidth);
+      }
+    }
+  }
+});
+
+/* Each row of a limit in the details keeps its parts beside one another, inside the view. */
+function crowdedLimits(body: Locator) {
+  return body.evaluate((element) => {
+    const outer = element.getBoundingClientRect();
+    return [...element.querySelectorAll(".usage-limit")].flatMap((row) => {
+      const boxes = [...row.children]
+        .map((child) => child.getBoundingClientRect())
+        .filter((box) => box.width > 1);
+      return boxes.some(
+        (box, index) =>
+          box.right > outer.right + 0.5 ||
+          (index > 0 && box.left < boxes[index - 1]!.right - 0.5),
+      )
+        ? [row.textContent]
+        : [];
+    });
+  });
+}
+
+test("tells everything in a view of its own, and keeps the reader's place in it", async ({
+  page,
+  sessions,
+  isMobile,
+}) => {
+  const added = await sessions.addAll(
+    Array.from({ length: 12 }, (_, index) => ({
+      title: `Cataloguing crate number ${index + 1} of the donated books`,
+    })),
+  );
+  const list = added.map(({ sid }, index) => measured(sid, 24 - index, 1));
+  const whole = (history: (number | null)[]) =>
+    machineReply({
+      history,
+      sessions: list,
+      other: { cpuPercent: 3, memoryBytes: 2 * GIB },
+    });
+  const [north, south] = accounts(2) as [UsageAccount, UsageAccount];
+  const resources = await open(page, "/", {
+    usage: usageReply([
+      { ...north, active: true, roseSecondsAgo: 30 },
+      south,
+      account("harbour", { status: "sign_in_needed" }),
+    ]),
+    machine: whole([20, 30, null, null, null, null, 40, 45]),
+  });
+  const part = page.locator(isMobile ? "#usage-line" : "#usage-strip");
+  const details = page.locator("#usage-details");
+  const body = details.locator(".pane-body");
+  const openDetails = async () => {
+    await part.click();
+    await expect(details).toBeVisible();
+  };
+  const isClosed = async () => {
+    await expect(details).toBeHidden();
+    await expect(part).toBeFocused();
+  };
+
+  await openDetails();
+  await expect(details.getByRole("heading", { level: 2 })).toHaveText(
+    "Usage and this PC",
+  );
+  await expect(details.getByRole("heading", { level: 3 })).toHaveText([
+    "Subscriptions",
+    "This PC, the last 5 minutes",
+    "Sessions by use",
+  ]);
+  await expect(details.locator("h4")).toHaveText([
+    "north",
+    "south",
+    "harbour",
+    "CPU",
+    "Memory",
+  ]);
+  await expect(body).toContainText("active · use last rose");
+  /* The words of an account that is active stand beside its name as those of any other do. */
+  const [ofActive, ofOther] = await Promise.all(
+    ["north", "south"].map((name) =>
+      details
+        .locator(".usage-account-head", { hasText: name })
+        .evaluate(
+          (head) =>
+            head.querySelector(".usage-activity")!.getBoundingClientRect().top -
+            head.querySelector("h4")!.getBoundingClientRect().top,
+        ),
+    ),
+  );
+  expect(ofActive).toBeCloseTo(ofOther!, 0);
+  await expect(body).toContainText("sign in again in cswap");
+  await expect(details.locator(".pane-foot")).toContainText("Usage read");
+  await expect(details.locator(".pane-foot")).toContainText("Active:");
+  /* Every session and what is none of theirs, under the line of names. */
+  await expect(details.locator(".usage-use")).toHaveCount(14);
+  await expect(details.locator(".usage-use").nth(1)).toContainText(
+    "crate number 1 ",
+  );
+  await expect(details.locator(".usage-use").last()).toContainText(
+    "Other on this PC",
+  );
+  const plots = details.locator(".usage-plot-box");
+  await expect(plots.first().locator("polyline")).toHaveCount(2);
+  for (const plot of await plots.all()) {
+    const box = await rectangleOf(plot);
+    const drawing = await rectangleOf(plot.locator("svg"));
+    expect(drawing.width).toBeCloseTo(box.width, 0);
+  }
+
+  const sizes = isMobile ? [PHONE, NARROW_PHONE] : [DESK, NARROWEST];
+  for (const size of sizes) {
+    await page.setViewportSize(size);
+    expect(await crowdedLimits(body)).toEqual([]);
+    for (const scrolled of [body, page.locator("html")]) {
+      const { width, visibleWidth } = await scrollOf(scrolled);
+      expect(width).toBeLessThanOrEqual(visibleWidth);
+    }
+    const box = await rectangleOf(details);
+    expect(box.height).toBeLessThanOrEqual(size.height - (isMobile ? 0 : 88));
+    if (!isMobile) expect(box.top).toBe(64);
+  }
+  await page.setViewportSize(sizes[0]!);
+
+  /* The keys reach what does not fit. */
+  await page.keyboard.press("Tab");
+  await expect(body).toBeFocused();
+  await page.keyboard.press("End");
+  /* The browser scrolls there smoothly: a place set before it arrives would not hold. */
+  await expect
+    .poll(() =>
+      body.evaluate(
+        (element) =>
+          element.scrollHeight - element.clientHeight - element.scrollTop,
+      ),
+    )
+    .toBeLessThan(1);
+
+  await body.evaluate((element) => (element.scrollTop = 120));
+  resources.usage = usageReply([
+    {
+      ...north,
+      active: true,
+      roseSecondsAgo: 30,
+      fiveHour: windowOf(97, HOUR),
+    },
+    south,
+    account("harbour", { status: "sign_in_needed" }),
+  ]);
+  resources.machine = whole([50, 60, 70]);
+  await page.clock.runFor(MINUTE);
+  await expect(body).toContainText("97%");
+  await expect(body).toContainText("70%");
+  expect(await body.evaluate((element) => element.scrollTop)).toBe(120);
+  resources.machine = MEASURING_MACHINE;
+  await page.clock.runFor(MINUTE);
+  await expect(details.locator(".usage-plot-words").first()).toContainText(
+    "measuring",
+  );
+
+  await details.getByRole("button", { name: "Close" }).click();
+  await isClosed();
+  /* It opens at its top again. */
+  await openDetails();
+  expect(await body.evaluate((element) => element.scrollTop)).toBe(0);
+  await page.keyboard.press("Escape");
+  await isClosed();
+  await openDetails();
+  await page.mouse.click(8, 8);
+  await isClosed();
+  const url = page.url();
+  await openDetails();
+  await page.goBack();
+  await isClosed();
+  expect(page.url()).toBe(url);
+
+  /* What opened it has gone with the layout: the focus is not lost. */
+  await openDetails();
+  await page.setViewportSize(isMobile ? DESK : PHONE);
+  await page.keyboard.press("Escape");
+  await expect(details).toBeHidden();
+  /* A phone's session page has no settings button; the way back takes its place. */
+  const fallback = isMobile ? page.locator("#settings-open") : backButton(page);
+  await expect(fallback).toBeFocused();
+
+  /* The other views stand where they did, in the middle of a wide window. */
+  await page.setViewportSize(DESK);
+  await page.locator("#settings-open").click();
+  const settings = await rectangleOf(page.locator("#settings"));
+  expect(settings.top + settings.height / 2).toBeCloseTo(DESK.height / 2, 0);
+});
+
+test("says each state of the usage and of the machine in place of its figures", async ({
+  page,
+  sessions,
+  isMobile,
+}) => {
+  const { resources, part } = await openResources(page, sessions, isMobile);
+  await expect(part).toContainText("north");
+  const height = (await rectangleOf(part)).height;
+  const says = async (words: string | RegExp, where: string) => {
+    await expect(part, where).toContainText(words);
+    expect((await rectangleOf(part)).height, where).toBe(height);
+    expect(await crowding(part), where).toEqual([]);
+  };
+  const usageSays = async (reply: UsageReply, words: string | RegExp) => {
+    resources.usage = reply;
+    await page.clock.runFor(MINUTE);
+    await says(words, String(words));
+  };
+
+  const one = (fields: Parameters<typeof account>[1]) =>
+    usageReply([account("north", fields)]);
+  await usageSays(
+    usageReply([], { state: "no_reading_yet" }),
+    "no usage reading yet",
+  );
+  await usageSays(
+    usageReply([], { state: "not_available", reason: "tool_not_found" }),
+    "usage not available",
+  );
+  await usageSays(
+    usageReply([account("north", { status: "stale", ageSeconds: 3600 })], {
+      state: "stale",
+    }),
+    /1\sh\sago/,
+  );
+  await usageSays(
+    usageReply([], { state: "no_accounts" }),
+    "no accounts in cswap",
+  );
+  await usageSays(one({ status: "sign_in_needed" }), "sign in again in cswap");
+  await usageSays(one({ fiveHour: { ended: true } }), "window ended");
+  await usageSays(one({ fiveHour: windowOf(112, HOUR) }), "112%");
+  /* A window whose reset passes while the page is open, without another answer. */
+  await usageSays(one({ fiveHour: windowOf(41, 30 * MINUTE) }), "41%");
+  const unanswered = (route: Route) => route.abort();
+  await page.route("**/api/usage", unanswered);
+  await page.clock.runFor(30 * MINUTE);
+  await says("window ended", "after its reset");
+  await page.unroute("**/api/usage", unanswered);
+
+  const machineSays = async (reply: MachineReply, words: string | RegExp) => {
+    resources.machine = reply;
+    await page.clock.runFor(MINUTE);
+    await says(words, String(words));
+  };
+  await machineSays(MEASURING_MACHINE, "measuring");
+  await machineSays(
+    { ...machineReply(), cpu: { state: "not_available", history: [] } },
+    "not available",
+  );
+  /* A hole in the readings leaves one in the line. */
+  await machineSays(
+    machineReply({ history: [20, 30, null, null, null, null, 40, 45] }),
+    "45%",
+  );
+  await expect(
+    part.locator(".usage-graph").first().locator("polyline"),
+  ).toHaveCount(2);
+
+  /* A route that a server does not have takes its own figures off, and nothing else. */
+  const reload = async () => {
+    await page.reload();
+    if (isMobile) await expect(page.locator("#tabs")).toBeVisible();
+  };
+  resources.usage = MISSING;
+  resources.machine = machineReply();
+  await reload();
+  await expect(part).toContainText("CPU");
+  await expect(part).not.toContainText("north");
+  await says("CPU", "without the usage");
+
+  resources.usage = { enabled: false };
+  await reload();
+  await expect(part).toContainText("CPU");
+  await expect(part).not.toContainText("usage not");
+  await says("CPU", "with the usage off");
+
+  resources.usage = usageReply(accounts(1));
+  resources.machine = UNMETERED_MACHINE;
+  await reload();
+  await expect(part).not.toContainText("CPU");
+  await says("north", "without the machine");
+
+  resources.usage = MISSING;
+  resources.machine = MISSING;
+  await reload();
+  await expect(page.locator("#tabs")).toBeVisible();
+  await expect(part).toBeHidden();
+});

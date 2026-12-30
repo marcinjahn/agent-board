@@ -2436,6 +2436,22 @@ the previous and the next session follow the order of the list.
 The back arrow of a phone's session bar counts the other sessions of the group "Waiting for you" that
 are not silenced.
 
+#### Usage and this PC
+
+From 900 px a strip under the head of the page shows the
+[usage of your subscriptions](#usage-of-claude-subscriptions), two accounts and "+N" for the others
+and three from 1300 px, each with its 5-hour and weekly limit, and then the
+[CPU and memory of this PC](#cpu-and-memory-of-this-pc) with lines of the last 5 minutes. From
+1400 px it also names the two sessions that use most CPU. Below 900 px the list of sessions has in
+its place a line with the first account and this PC. The accounts with a current reading come first,
+the one with the highest share of a limit before the others; an old reading says its age. A dot marks
+an **active** account, one whose use [rose lately](#what-the-board-tells), which need not be the
+account that takes the next request. A running session's row ends with what the session uses, CPU
+alone from 900 px and CPU and memory below it, and the head of the session on screen says both. A
+press on the strip or the line opens "Usage and this PC": every account, the graphs of the PC, the
+sessions by use and when the usage was read. With usage off only this PC is shown, and the strip is
+away while an on-screen keyboard is open.
+
 #### The session tag
 
 You can give a session one of five tags, Sky, Teal, Lime, Pink or Purple, to tell it from the others
@@ -3640,8 +3656,8 @@ possible consequence.
 ## CPU and memory of this PC
 
 The board can tell how much of the PC's CPU and memory is in use, and how much of that each running
-session uses. `GET /api/machine` answers it as JSON; the page does not show it yet. There is nothing
-to switch on, and the board starts no program for it.
+session uses. The page [shows it](#usage-and-this-pc), and `GET /api/machine` answers it as JSON.
+There is nothing to switch on, and the board starts no program for it.
 
 The first request starts the reading. It is repeated every 5 seconds for as long as somebody asks,
 and stops 30 seconds after the last request, so nothing is read while no page asks. The PC's own

@@ -17,23 +17,20 @@ function useFigure(sid: string, ended: boolean, form: FigureForm) {
   ).value;
 }
 
-/* The end of a row's line. A live session has its room, wide enough for the widest figure, from the
-   moment that the machine is told of, so that no figure moves the words beside it. */
+/* The end of a row's line. A live session has its room, wide enough for the widest figure, until the
+   server is known to tell nothing of the machine, so that neither a first answer nor another figure
+   moves the words beside it. */
 export function RowFigure({
   sid,
   ended,
   form,
 }: FigureOf & { form: "full" | "short" }) {
   const figure = useFigure(sid, ended, form);
-  const isTold = useMemo(
-    () =>
-      computed(
-        () =>
-          machine.value.kind === "answered" && !isMachineMissing(machine.value),
-      ),
+  const isMissing = useMemo(
+    () => computed(() => isMachineMissing(machine.value)),
     [],
   ).value;
-  if (ended || !isTold) return null;
+  if (ended || isMissing) return null;
   return (
     <span class={"session-figure " + form}>
       <span>{figure}</span>

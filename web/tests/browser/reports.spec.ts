@@ -148,7 +148,9 @@ test("an unread report is read whole in its sheet, with its buttons in sight all
   expect(tops).toEqual([...tops].sort((one, other) => one - other));
   await expectNoSidewaysScrolling(page);
 
-  await scrollRowTo(listsScroller(page, project.name), row, 120);
+  /* Well under the list's top edge, where opening the row has nothing to scroll into sight. */
+  const lists = listsScroller(page, project.name);
+  await scrollRowTo(lists, row, (await rectangleOf(lists)).top + 120);
   const { top } = await rectangleOf(row);
   const sheet = await openItem(page, "renewals");
   const text = sheet.locator(".report-text");

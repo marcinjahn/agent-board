@@ -111,7 +111,11 @@ test("the start form lies over the page, which keeps its place while the form sc
   expect(over.bottom).toBeCloseTo(window.height, 0);
   if (project === "desk") {
     const list = await rectangleOf(page.locator("#sessions"));
-    expect(over.top).toBe(0);
+    const strip = await rectangleOf(page.locator("#usage-strip"));
+    expect(over.top, "the form begins under the usage strip").toBeCloseTo(
+      strip.bottom,
+      0,
+    );
     expect(over.left, "the sessions list stays in view").toBeGreaterThanOrEqual(
       list.right - 1,
     );
