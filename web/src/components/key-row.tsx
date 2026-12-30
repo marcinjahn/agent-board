@@ -17,13 +17,14 @@ export function KeyRow({ shown, sends }: { shown: boolean; sends: boolean }) {
         <button
           key={spec.name}
           type="button"
-          class="btn"
+          class="key"
+          data-kind={spec.key.startsWith("Arrow") ? "letter" : "function"}
           aria-label={spec.name}
           disabled={!sends}
           onPointerDown={keepFocus}
           onClick={() => press(spec)}
         >
-          {spec.label}
+          <span class="key-face">{spec.label}</span>
         </button>
       ))}
     </div>

@@ -1650,20 +1650,9 @@
     cursor: pointer;
   }
 
-  /* Joined buttons get only their outer corners rounded, below; the directory browser's path rows
-     get none. */
-  :where(.btn:not(.key-row > .btn, .path)) {
+  /* The directory browser's path rows have no rounded corners. */
+  :where(.btn:not(.path)) {
     border-radius: var(--r-s);
-  }
-
-  :where(.key-row > .btn):where(:first-child) {
-    border-top-left-radius: var(--r-s);
-    border-bottom-left-radius: var(--r-s);
-  }
-
-  :where(.key-row > .btn):where(:last-child) {
-    border-top-right-radius: var(--r-s);
-    border-bottom-right-radius: var(--r-s);
   }
 
   .btn:where(:not(:disabled, [aria-disabled="true"])):active,
@@ -3850,25 +3839,96 @@
     flex: none;
   }
 
+  /* While the on-screen keyboard is open, the inputs and their keys look like a part of it. */
+  .wrap[data-keyboard] .control-input {
+    --key-letter: var(--keyboard-letter);
+    --key-function: var(--keyboard-function);
+    --key-shade: var(--keyboard-shade);
+    --key-ink: var(--keyboard-ink);
+    --key-ink-off: var(--keyboard-ink-off);
+    background: var(--keyboard-ground);
+  }
+
+  /* The second shadow covers the pane's padding under the inputs, so that the keyboard's ground goes
+     down to the keyboard and the height that the terminal is reckoned with stays. */
+  .wrap[data-arrangement="desk"][data-keyboard] .control-input {
+    box-shadow:
+      0 -1px 0 var(--line),
+      0 calc(var(--space-2) - 1px) 0 var(--keyboard-ground);
+  }
+
   /* Eight keys in one row, each 44 px wide on a screen of 360 px. */
   .key-row {
     display: grid;
     grid-template-columns: repeat(8, minmax(0, 1fr));
   }
 
-  .key-row .btn {
+  /* What is pressed: the keys stand edge to edge, so that no press falls between two of them. What
+     is seen of a key is its face, which leaves a gap to the next one. */
+  .key {
+    display: flex;
     min-width: 0;
     min-height: 44px;
-    padding: 0 var(--space-1);
-    color: var(--ink-2);
+    margin: 0;
+    padding: 0 3px;
+    border: 0;
+    background: none;
+    color: var(--key-ink);
+    font-size: var(--text-small);
     line-height: 16px;
-    white-space: normal;
-    font-size: var(--text-micro);
-    font-weight: 400;
+    cursor: pointer;
+    transition: none;
   }
 
-  .key-row .btn + .btn {
-    margin-left: -1px;
+  .key-face {
+    display: flex;
+    flex: 1 1 0;
+    align-items: center;
+    justify-content: center;
+    box-sizing: border-box;
+    min-width: 0;
+    border-radius: var(--r-key);
+    box-shadow: inset 0 -1px 0 var(--key-shade);
+    text-align: center;
+  }
+
+  .key[data-kind="letter"] {
+    font-size: var(--text-arrow);
+  }
+
+  /* A pressed key takes the colour of the other kind. */
+  .key[data-kind="letter"] > .key-face,
+  .key[data-kind="function"]:active:not(:disabled) > .key-face {
+    background: var(--key-letter);
+  }
+
+  .key[data-kind="function"] > .key-face,
+  .key[data-kind="letter"]:active:not(:disabled) > .key-face {
+    background: var(--key-function);
+  }
+
+  .key:disabled {
+    color: var(--key-ink-off);
+    cursor: default;
+  }
+
+  .key:focus-visible {
+    outline: none;
+  }
+
+  .key:focus-visible > .key-face {
+    outline: 2px solid var(--focus);
+  }
+
+  /* The browser draws neither the faces nor their lower edges there. */
+  @media (forced-colors: active) {
+    .key-face {
+      border: 1px solid ButtonText;
+    }
+
+    .key:disabled > .key-face {
+      border-color: GrayText;
+    }
   }
 
   /* The row of pending images has one height, whatever it holds. */

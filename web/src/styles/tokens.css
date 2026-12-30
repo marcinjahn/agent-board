@@ -2,10 +2,11 @@
 
 /* Custom properties only. Light is the default; data-theme on <html> wins over the system setting.
    A corner is a token, told by what it rounds: --r a surface, --r-s a control or a box inside one,
-   --r-x a small label or a bar, --r-pill the message field, its send button and a switch.
-   data-corners="square" on <html> makes these four zero. The floating bar of the places has two of
-   its own, --places-radius and --places-mark-radius for the button of the current place, which are
-   only smaller there. --radius-round is for what is round in both, such as a number in its box.
+   --r-x a small label or a bar, --r-key a key of the key row, --r-pill the message field, its send
+   button and a switch. data-corners="square" on <html> makes these five zero. The floating
+   bar of the places has two of its own, --places-radius and --places-mark-radius for the button of
+   the current place, which are only smaller there. --radius-round is for what is round in both, such
+   as a number in its box.
 
    The page is built of layers, told apart by tone and shadow instead of lines. From the back:
    --page, the ground everything lies on; --bg-sunken, the inside of a field; --bg, a surface;
@@ -19,7 +20,11 @@
    filled with that colour: a count of reports to read alone is quiet. --mark-warn is a warning that
    asks nothing of the user, so it is kept apart from them. --tint-* are the quiet fills of the other
    states. --tag-* are the session tags the user gives, which stand for no state: they are kept apart
-   from each other, also for eyes that see fewer colours, and from the colours of the states. */
+   from each other, also for eyes that see fewer colours, and from the colours of the states.
+
+   --key-* are the colours of the key row: the faces of its two kinds of keys, their lower edge, and
+   their labels, --key-ink-off while no key can be pressed. --keyboard-* are those of a phone's own
+   keyboard, which the terminal's inputs take while it is open. */
 @layer tokens {
   :root {
     color-scheme: light;
@@ -40,6 +45,7 @@
     --text-opened: 18px;
     --text-choice: 16px;
     --text-setting: 13px;
+    --text-arrow: 18px;
     --leading: 22px;
     --leading-small: 18px;
     --leading-title: 28px;
@@ -51,6 +57,7 @@
     --r: 12px;
     --r-s: 10px;
     --r-x: 6px;
+    --r-key: 6px;
     --r-pill: 22px;
     --radius-round: calc(var(--band) / 2);
     --band: 28px;
@@ -152,6 +159,18 @@
     --shine: transparent;
     --dim: rgb(23 26 31 / 0.4);
     --places-body: rgb(255 255 255 / 0.78);
+    --key-letter: var(--fill);
+    --key-function: #cbd0d9;
+    --key-shade: #aab0bb;
+    --key-ink: var(--ink);
+    --key-ink-off: var(--ink-2);
+    --keyboard-ground: #d1d3d9;
+    --keyboard-letter: #ffffff;
+    --keyboard-function: #abb0ba;
+    --keyboard-shade: #898a8d;
+    --keyboard-ink: #000000;
+    --keyboard-ink-off: #3c4047;
+    --keyboard-field: #ffffff;
     --qr-bg: #ffffff;
     --term-bg: #1b1f26;
     --term-fg: #dfe2e6;
@@ -229,6 +248,16 @@
       --shine: rgb(255 255 255 / 0.04);
       --dim: rgb(0 0 0 / 0.6);
       --places-body: rgb(35 40 49 / 0.86);
+      --key-letter: var(--bg-track-selected);
+      --key-function: var(--fill);
+      --key-shade: #0e1014;
+      --keyboard-ground: #2b2b2b;
+      --keyboard-letter: #606060;
+      --keyboard-function: #474747;
+      --keyboard-shade: #1a1a1a;
+      --keyboard-ink: #ffffff;
+      --keyboard-ink-off: #dcdcdc;
+      --keyboard-field: #14171c;
       --qr-bg: #ffffff;
       --term-bg: #0b0d10;
       --term-fg: #dfe2e6;
@@ -305,6 +334,16 @@
     --shine: rgb(255 255 255 / 0.04);
     --dim: rgb(0 0 0 / 0.6);
     --places-body: rgb(35 40 49 / 0.86);
+    --key-letter: var(--bg-track-selected);
+    --key-function: var(--fill);
+    --key-shade: #0e1014;
+    --keyboard-ground: #2b2b2b;
+    --keyboard-letter: #606060;
+    --keyboard-function: #474747;
+    --keyboard-shade: #1a1a1a;
+    --keyboard-ink: #ffffff;
+    --keyboard-ink-off: #dcdcdc;
+    --keyboard-field: #14171c;
     --qr-bg: #ffffff;
     --term-bg: #0b0d10;
     --term-fg: #dfe2e6;
@@ -331,6 +370,7 @@
     --r: 0px;
     --r-s: 0px;
     --r-x: 0px;
+    --r-key: 0px;
     --r-pill: 0px;
     --places-radius: 6px;
     --places-mark-radius: 2px;

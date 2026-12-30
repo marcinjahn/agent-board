@@ -25,7 +25,7 @@ function names(text, pattern) {
   return [...text.matchAll(pattern)].map(([, name]) => name);
 }
 
-const CORNERS = ["--r", "--r-s", "--r-x", "--r-pill"];
+const CORNERS = ["--r", "--r-s", "--r-x", "--r-key", "--r-pill"];
 const RADIUS = /^border(-[a-z]+)*-radius$/;
 
 /* A corner is a token, the upper one of a sheet, or that of a chosen part inside a track. */

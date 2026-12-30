@@ -32,6 +32,8 @@ const INKS = {
   "mark-warn": ".hint.warn",
   "mark-bad": ".hint.bad",
   "mark-turn": ".chip.merged, .chip.turn",
+  "key-ink": ".key",
+  "key-ink-off": ".key:disabled",
 };
 
 /* The marks that are an edge or a filled shape, each with a rule that draws it. */
@@ -68,6 +70,22 @@ const STATE_MARKS = [
   "mark-bad",
   "mark-turn",
 ];
+
+/* The faces of the key row, each that of one kind of key at rest and of the other while pressed. */
+const KEY_FACES = [
+  {
+    token: "key-letter",
+    rule: '.key[data-kind="letter"] > .key-face, .key[data-kind="function"]:active:not(:disabled) > .key-face',
+    text: ["key-ink", "key-ink-off"],
+  },
+  {
+    token: "key-function",
+    rule: '.key[data-kind="function"] > .key-face, .key[data-kind="letter"]:active:not(:disabled) > .key-face',
+    text: ["key-ink", "key-ink-off"],
+  },
+];
+
+const KEYBOARD_LOOK = ".wrap[data-keyboard] .control-input";
 
 /* Every ground with a rule that sets it, the inks of the text on it, and those of the marks on it
    that are no ink of a text there. A translucent ground names what it lies `over`. */
@@ -228,6 +246,8 @@ const GROUNDS = [
   /* Anything of the page scrolls under this one: a text is the worst of it, and a count. */
   { token: "places-body", over: "ink", rule: ".places-bar", text: ["ink-2"] },
   { token: "places-body", over: "needs", rule: ".places-bar", text: ["ink-2"] },
+  ...KEY_FACES,
+  { token: "keyboard-ground", rule: KEYBOARD_LOOK, text: ["ink", "ink-2"] },
 ];
 
 /* What a paused or a silenced session adds to its row, each with the rule that sets its ink. The
@@ -332,6 +352,28 @@ test("every text of the page has a contrast of at least 4.5 to its ground", () =
     tooFaint(({ text }) => text, LEAST_FOR_TEXT),
     [],
   );
+});
+
+test("every label of a key has a contrast of at least 4.5 to its face while the keyboard is open", () => {
+  const look = Object.fromEntries(
+    RULES.filter(({ selector }) => selector === KEYBOARD_LOOK)
+      .flatMap(({ declared }) => declared)
+      .filter(({ property }) => property.startsWith("--key-"))
+      .map(({ property, value }) => [property.replace(/^--/, ""), value]),
+  );
+  for (const { token, text } of KEY_FACES)
+    for (const own of [token, ...text])
+      assert.ok(own in look, `${KEYBOARD_LOOK} does not set --${own}`);
+
+  for (const [name, theme] of Object.entries(THEMES))
+    for (const face of KEY_FACES)
+      for (const ink of face.text) {
+        const figure = contrast({ ...theme, ...look }, ink, face);
+        assert.ok(
+          figure >= LEAST_FOR_TEXT,
+          `${name}: --${ink} on --${face.token} is ${figure}`,
+        );
+      }
 });
 
 test("every mark of the page has a contrast of at least 3 to its ground", () => {

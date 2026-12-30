@@ -73,8 +73,8 @@
 
   /* Whatever is pressed shows it: a button, a summary, and a check box or option with its label.
      Important, so that no background a component gives one of them hides the press. The primary
-     button has a pressed look of its own. */
-  button:not(.btn.primary, :disabled, [aria-disabled="true"]):active,
+     button and a key of the key row have a pressed look of their own. */
+  button:not(.btn.primary, .key, :disabled, [aria-disabled="true"]):active,
   summary:active,
   label:has(
       input:is([type="checkbox"], [type="radio"]):not(:disabled, [aria-disabled="true"])
