@@ -350,27 +350,26 @@ test.describe("on a tablet", () => {
     expect(tagged.height).toBeCloseTo(untagged.height, 1);
 
     const since = new Date().toISOString();
-    replies.change((reply) =>
-      changeSession(reply, first, {
-        displayedTitle: "Count the atlases",
-        items: [
-          {
-            id: "loan-period",
-            kind: "decision",
-            title: "How long is a loan?",
-            status: "open",
-          },
-        ],
-        pause: {
-          state: "paused",
-          forced: false,
-          words: "Paused",
-          askedAt: since,
-          pausedAt: since,
+    const withBothSigns = {
+      displayedTitle: "Count the atlases",
+      items: [
+        {
+          id: "loan-period",
+          kind: "decision",
+          title: "How long is a loan?",
+          status: "open",
         },
-        silenced: { since },
-      }),
-    );
+      ],
+      pause: {
+        state: "paused",
+        forced: false,
+        words: "Paused",
+        askedAt: since,
+        pausedAt: since,
+      },
+      silenced: { since },
+    };
+    replies.change((reply) => changeSession(reply, first, withBothSigns));
     await expect(markOf(first)).toHaveAccessibleName(/, paused, silenced$/);
     await expect(markOf(first)).toHaveAttribute("title", /, paused, silenced$/);
     const button = await rectangleOf(markOf(first));
@@ -382,6 +381,46 @@ test.describe("on a tablet", () => {
       expect(sign.right).toBeLessThanOrEqual((await rectangleOf(rail)).right);
     }
     await expect(markOf(last).locator(".rail-sign")).toHaveCount(0);
+
+    /* A row between two others, each with both signs. */
+    const between = sids.slice(0, 3);
+    replies.change((reply) => {
+      for (const sid of between) changeSession(reply, sid, withBothSigns);
+    });
+    for (const sid of between)
+      await expect(markOf(sid).locator(".rail-sign")).toHaveCount(2);
+    const drawn = await marks.evaluateAll((buttons) =>
+      buttons.slice(0, 5).map((button) => {
+        const boxOf = (element: Element) => {
+          const { left, top, right, bottom, width, height } =
+            element.getBoundingClientRect();
+          return { left, top, right, bottom, width, height };
+        };
+        return {
+          button: boxOf(button),
+          mark: boxOf(button.querySelector(":scope > .grouped-mark")!),
+          signs: [...button.querySelectorAll(".rail-sign")].map(boxOf),
+        };
+      }),
+    );
+    type Box = (typeof drawn)[number]["mark"];
+    const distance = (one: Box, other: Box) =>
+      Math.hypot(
+        (one.left + one.right - other.left - other.right) / 2,
+        (one.top + one.bottom - other.top - other.bottom) / 2,
+      );
+    const signed = drawn.filter(({ signs }) => signs.length > 0);
+    expect(signed).toHaveLength(between.length);
+    for (const { button, mark, signs } of signed)
+      for (const sign of signs) {
+        expectInside(sign, button, "a sign");
+        expect(sign.left).toBeGreaterThanOrEqual(mark.right);
+        for (const other of drawn)
+          if (other.mark !== mark)
+            expect(distance(sign, mark)).toBeLessThan(
+              distance(sign, other.mark) / 2,
+            );
+      }
   });
 
   test("three panes fill the window, and a finger beside a handle drags it but on a row opens the row", async ({

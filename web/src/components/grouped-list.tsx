@@ -133,17 +133,19 @@ export function GroupLabel({
   aside?: string;
   fold?: Fold;
 }) {
-  const words = (
+  const counted = (
     <>
       <span id={id}>{label}</span>{" "}
       {number !== undefined && <span class="grouped-number">{number}</span>}
-      {aside && (
-        <>
-          {" "}
-          <span class="grouped-aside">{aside}</span>
-        </>
-      )}
     </>
+  );
+  /* With an aside the words flow as one text, so that the aside goes to the next line whole. */
+  const words = aside ? (
+    <span class="grouped-counted">
+      {counted} <span class="grouped-aside">{aside}</span>
+    </span>
+  ) : (
+    counted
   );
   if (!fold) return <div class="grouped-label">{words}</div>;
   return (

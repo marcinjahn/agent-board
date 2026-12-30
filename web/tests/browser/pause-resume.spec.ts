@@ -366,6 +366,66 @@ test("the words and the button of a paused session fit a narrow phone and a wide
   await expectNoSidewaysScrolling(page);
 });
 
+/** The room between the words of a paused session and its button, and whether that is below them. */
+async function roomToResume(page: Page) {
+  const words = await rectangleOf(page.locator("#session .state-label"));
+  const resume = await rectangleOf(page.locator("#head-resume"));
+  const below = resume.top >= words.bottom;
+  return {
+    below,
+    room: below ? resume.top - words.bottom : resume.left - words.right,
+  };
+}
+
+test("the button of a paused session keeps the same room beside its words and below them", async ({
+  page,
+  isMobile,
+  sessions,
+}) => {
+  const replies = await BoardReplies.of(page);
+  const { sid } = await sessions.add();
+  const pausedWith = (backgroundRunning: number) =>
+    replies.change((reply) =>
+      changeSession(reply, sid, {
+        pause: pause("paused", { backgroundRunning }),
+      }),
+    );
+  pausedWith(0);
+  await answerControls(page, sid, PAUSABLE);
+  await page.setViewportSize(
+    isMobile ? { width: 320, height: 568 } : { width: 1133, height: 744 },
+  );
+  await page.goto(`/#${sid}`);
+  await expect(page.locator("#head-resume")).toBeVisible();
+
+  const beside = await roomToResume(page);
+  expect(beside.below).toBe(false);
+  expect(beside.room).toBeCloseTo(8, 0);
+
+  pausedWith(2);
+  await page.reload();
+  await expect(page.locator("#session .state-label")).toContainText(
+    "2 background tasks still run",
+  );
+  await useWideFont(page);
+  await expect(page.locator("#head-resume")).toBeVisible();
+  const below = await roomToResume(page);
+  expect(below.below).toBe(true);
+  expect(below.room).toBeCloseTo(beside.room, 0);
+
+  if (isMobile) return;
+  const glyph = await rectangleOf(page.locator("#session-mark"));
+  const firstLine = await page
+    .locator("#session .state-label")
+    .evaluate((label) => {
+      const { left, top } = label.getBoundingClientRect();
+      const height = parseFloat(getComputedStyle(label).lineHeight);
+      return { left, middle: top + height / 2 };
+    });
+  expect(glyph.right).toBeLessThanOrEqual(firstLine.left);
+  expect((glyph.top + glyph.bottom) / 2).toBeCloseTo(firstLine.middle, 0);
+});
+
 test(
   "the id of a session without a record is copied from its head",
   { tag: "@any-size" },

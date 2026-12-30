@@ -686,12 +686,16 @@
         env(safe-area-inset-bottom, 0px) env(safe-area-inset-left, 0px);
     }
 
-    /* On the lower edge of the page frame, as high as what it holds. */
+    /* On the lower edge of the page frame, as high as what it holds, but never over the phone's
+       bar. */
     .sheet:not(.fills-narrow) {
       top: var(--frame-top, 0px);
       bottom: calc(100% - var(--frame-top, 0px) - var(--frame-height, 100%));
       width: 100%;
-      max-height: calc(0.92 * var(--frame-height, 100dvh));
+      max-height: min(
+        0.92 * var(--frame-height, 100dvh),
+        var(--frame-height, 100dvh) - var(--bar-height, 0px)
+      );
       margin: auto 0 0;
       border-top-left-radius: calc(var(--r) * 1.4);
       border-top-right-radius: calc(var(--r) * 1.4);

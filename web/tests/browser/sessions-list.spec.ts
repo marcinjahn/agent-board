@@ -3,7 +3,7 @@ import type { Locator, Page } from "@playwright/test";
 import { BoardReplies, changeSession } from "./board-replies";
 import { backToList } from "./navigation";
 import { poll } from "./overview";
-import { rectangleOf } from "./support/geometry";
+import { rectangleOf, scrollOf } from "./support/geometry";
 import { expect, test } from "./support/test";
 import { useWideFont } from "./support/wide-font";
 import { addTaggedSessions, colourOf, edgeOf } from "./tagged-sessions";
@@ -642,6 +642,49 @@ test("a silenced session has a grey count and the crossed bell, and is counted b
   await expect(group.locator(".grouped-number")).toHaveText("0");
   await expect(group.locator(".grouped-aside")).toHaveText("· 2 silenced");
   await expect(page).not.toHaveTitle(/^\(/);
+});
+
+test("in a narrow list the count of the silenced goes to the next line as one piece", async ({
+  page,
+  sessions,
+  isMobile,
+}) => {
+  test.skip(isMobile, "only a desk's list can be made narrow");
+  const items = { "loan-period": question };
+  const [open, , quiet] = await sessions.addAll([{}, { items }, { items }]);
+  const replies = await BoardReplies.of(page);
+  replies.change((reply) =>
+    changeSession(reply, quiet.sid, { silenced: { since: askedAt() } }),
+  );
+  await openList(page, open.sid, isMobile);
+  const group = page.locator("#sessions-waiting");
+  const linesOf = (part: Locator) =>
+    part.evaluate((element) => {
+      const range = document.createRange();
+      range.selectNodeContents(element);
+      return [
+        ...new Set([...range.getClientRects()].map(({ top }) => top)),
+      ].map(Math.round);
+    });
+
+  for (const width of [184, 240]) {
+    await setListWidth(page, width);
+    for (const font of ["the page's own font", "a wide font"]) {
+      if (font === "a wide font") await useWideFont(page);
+      const where = `${width} px, ${font}`;
+      const label = await linesOf(page.locator("#sessions-waiting-label"));
+      const number = await linesOf(group.locator(".grouped-number"));
+      const aside = await linesOf(group.locator(".grouped-aside"));
+      expect(label.length, where).toBeLessThanOrEqual(2);
+      expect(number, where).toHaveLength(1);
+      expect(aside, where).toHaveLength(1);
+      expect(aside[0], where).toBeGreaterThanOrEqual(number[0]);
+      const { width: whole, visibleWidth } = await scrollOf(
+        group.locator(".grouped-label"),
+      );
+      expect(whole, where).toBeLessThanOrEqual(visibleWidth);
+    }
+  }
 });
 
 test("a row that moves to another group keeps the focus, and a group without rows is absent", async ({

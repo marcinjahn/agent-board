@@ -29,7 +29,8 @@ import {
 } from "./start-controls.tsx";
 
 const FORM_ID = "resume-form";
-const SHEET_WIDTH = 480;
+/* All cage modes fit side by side in it, also in a wide font. */
+const SHEET_WIDTH = 560;
 
 export function ResumeSheet() {
   const sid = ControlsStore.resumeSheet.value;

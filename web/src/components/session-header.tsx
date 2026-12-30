@@ -363,8 +363,10 @@ function Full({
             </div>
           </HeadTop>
           <div class="state-line">
-            <Mark id="session-mark" mark={mark} />
-            {words}
+            <span class="state-said">
+              <Mark id="session-mark" mark={mark} />
+              {words}
+            </span>
             {trouble}
             {resume}
           </div>

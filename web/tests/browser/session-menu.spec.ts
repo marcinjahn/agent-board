@@ -433,6 +433,54 @@ test("in a wide font every entry of a narrow phone's menu has whole words and ca
   }
 });
 
+test("in a wide font the bar of a narrow phone has room around its lines, and the menu begins under it", async ({
+  page,
+  isMobile,
+  sessions,
+}) => {
+  test.skip(!isMobile, "only a phone has the bar");
+  const replies = await BoardReplies.of(page);
+  const { sid } = await sessions.add({ title: titleOf(150) });
+  replies.change((reply) =>
+    changeSession(reply, sid, {
+      tag: "teal",
+      silenced: { since: new Date().toISOString() },
+    }),
+  );
+  await page.setViewportSize({ width: 320, height: 568 });
+  await page.goto(`/#${sid}`);
+  await useWideFont(page);
+  await openSessionMenu(page);
+
+  const bar = page.locator("#phone-bar");
+  const name = page.locator("#bar-name");
+  const state = page.locator("#bar-state");
+  const { top, bottom } = await rectangleOf(bar);
+  const title = await rectangleOf(name);
+  const bell = await rectangleOf(bar.locator(".bar-tagged > .grouped-mark"));
+  const words = await rectangleOf(state);
+
+  expect(title.height, "two lines of the title").toBeGreaterThanOrEqual(40);
+  expect(title.top, "the room above").toBeGreaterThanOrEqual(top + 4);
+  expect(words.top).toBeGreaterThanOrEqual(title.bottom);
+  expect(words.height, "the state line").toBeGreaterThan(0);
+  expect(words.bottom, "the room below").toBeLessThanOrEqual(bottom - 4);
+  expect(bell.left).toBeGreaterThanOrEqual(title.right);
+  expect(bell.top).toBeGreaterThanOrEqual(title.top);
+  expect(bell.bottom).toBeLessThanOrEqual(title.bottom);
+
+  /* The menu comes up from below, so where it is at rest is waited for. */
+  await expect
+    .poll(async () => {
+      const sheet = await rectangleOf(sessionMenu(page));
+      return Math.round(sheet.bottom);
+    })
+    .toBe(568);
+  expect((await rectangleOf(sessionMenu(page))).top).toBeGreaterThanOrEqual(
+    bottom,
+  );
+});
+
 const placesBar = (page: Page) => page.locator("#places-bar");
 
 /** The menu is whole in the window and ends at least 8 px above the bar of the places. */

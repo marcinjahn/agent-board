@@ -15,6 +15,7 @@ const DIRECTORY =
 type Stubs = {
   locations?: SessionLocation[];
   location?: SessionLocation;
+  cageModes?: string[];
   refusal?: { status: number; json: object };
 };
 
@@ -22,7 +23,12 @@ type Stubs = {
 async function endedSession(
   page: Page,
   sessions: TestSessions,
-  { locations = ["host", "cage"], location = "host", refusal }: Stubs = {},
+  {
+    locations = ["host", "cage"],
+    location = "host",
+    cageModes = ["auto", "plan"],
+    refusal,
+  }: Stubs = {},
 ) {
   const posted: unknown[] = [];
   const replies = await BoardReplies.of(page);
@@ -49,7 +55,7 @@ async function endedSession(
         startNotice: null,
         home: "/home/reader",
         recentDirectories: [],
-        cageModes: ["auto", "plan"],
+        cageModes,
         defaultCageMode: "auto",
       },
     }),
@@ -94,6 +100,108 @@ test("the location the session ran in is chosen and marked, and a cage brings it
   await expect(sheet(page).getByText("Cage mode")).toBeVisible();
   await expect(choice(page, "mode", "auto")).toBeChecked();
 });
+
+/** Where a segment is, with the lines of its text: the value and, where there is one, the note. */
+const segmentOf = (page: Page, name: "location" | "mode", value: string) =>
+  choice(page, name, value).evaluate((input) => {
+    const { left, right, top, bottom } = input.getBoundingClientRect();
+    const segment = input.closest("label")!;
+    const texts = document.createTreeWalker(segment, NodeFilter.SHOW_TEXT);
+    const lines = [];
+    while (texts.nextNode()) {
+      const text = texts.currentNode;
+      if (!text.textContent!.trim()) continue;
+      const range = document.createRange();
+      range.selectNodeContents(text);
+      for (const line of range.getClientRects())
+        lines.push({
+          left: line.left,
+          right: line.right,
+          top: line.top,
+          bottom: line.bottom,
+          weight: getComputedStyle(text.parentElement!).fontWeight,
+        });
+    }
+    return { left, right, top, bottom, lines };
+  });
+
+test("the note stands centred under its location, and both locations are equally high", async ({
+  page,
+  sessions,
+}) => {
+  await endedSession(page, sessions);
+  await openSheet(page);
+  const middle = ({ left, right }: { left: number; right: number }) =>
+    (left + right) / 2;
+
+  for (const chosen of ["host", "cage"]) {
+    await choice(page, "location", chosen).check();
+    const host = await segmentOf(page, "location", "host");
+    const cage = await segmentOf(page, "location", "cage");
+    expect(host.lines).toHaveLength(2);
+    expect(cage.lines).toHaveLength(1);
+    const [word, note] = host.lines;
+    expect(Math.abs(middle(word) - middle(note))).toBeLessThanOrEqual(1);
+    expect(note.top).toBeGreaterThanOrEqual(word.bottom - 1);
+    expect(note.weight).toBe("400");
+
+    expect(host.top).toBeCloseTo(cage.top, 0);
+    expect(host.bottom).toBeCloseTo(cage.bottom, 0);
+    for (const segment of [host, cage])
+      for (const line of segment.lines) {
+        expect(Math.abs(middle(line) - middle(segment))).toBeLessThanOrEqual(1);
+        expect(line.top - segment.top).toBeGreaterThanOrEqual(4);
+        expect(segment.bottom - line.bottom).toBeGreaterThanOrEqual(4);
+        expect(line.left - segment.left).toBeGreaterThanOrEqual(4);
+        expect(segment.right - line.right).toBeGreaterThanOrEqual(4);
+      }
+  }
+});
+
+const CAGE_MODES = [
+  "auto",
+  "default",
+  "accept-edits",
+  "plan",
+  "dont-ask",
+  "bypass",
+];
+
+for (const [width, height] of [
+  [1400, 900],
+  [1133, 744],
+  [744, 1133],
+])
+  test(
+    `at ${width}x${height} all cage modes stand in one row`,
+    { tag: "@any-size" },
+    async ({ page, sessions }) => {
+      await page.setViewportSize({ width, height });
+      await endedSession(page, sessions, { cageModes: CAGE_MODES });
+      await openSheet(page);
+      await choice(page, "location", "cage").check();
+
+      const expectOneRow = async (font: string) => {
+        const segments = [];
+        for (const mode of CAGE_MODES)
+          segments.push(await segmentOf(page, "mode", mode));
+        for (const [index, { top, left, right, lines }] of segments.entries()) {
+          const mode = `${CAGE_MODES[index]}, ${font}`;
+          expect(top, mode).toBeCloseTo(segments[0].top, 0);
+          expect(lines, mode).toHaveLength(1);
+          expect(lines[0].left, mode).toBeGreaterThanOrEqual(left + 4);
+          expect(lines[0].right, mode).toBeLessThanOrEqual(right - 4);
+        }
+        const form = await rectangleOf(sheet(page).locator(".resume-form"));
+        expect(segments.at(-1)!.right, font).toBeLessThanOrEqual(
+          form.right + 1,
+        );
+      };
+      await expectOneRow("in the page's own font");
+      await useWideFont(page);
+      await expectOneRow("in a wide font");
+    },
+  );
 
 test("with one location a line stands in place of the choice", async ({
   page,

@@ -168,7 +168,9 @@ function Groups({
             id={"sessions-" + name}
             label={label}
             number={all - silenced}
-            aside={silenced > 0 ? "· " + silenced + " silenced" : undefined}
+            aside={
+              silenced > 0 ? "·\u00a0" + silenced + "\u00a0silenced" : undefined
+            }
             fold={
               name === "ended"
                 ? {
