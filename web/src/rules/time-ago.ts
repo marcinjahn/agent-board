@@ -43,15 +43,35 @@ export function instant(time: Time): number | null {
   return isNaN(parsed) ? null : parsed;
 }
 
-/* The time of day in the user's zone, after the day where that is not the day of `beside`; "" where
-   `at` is no time. */
-export function clockText(at: string, beside: number): string {
+/* The time of day of `at` in the user's zone, and its day where that is not the day of `beside`;
+   null where `at` is no time. */
+function onTheClock(
+  at: string,
+  beside: number,
+): { clock: string; day: string | null } | null {
   const time = instant(at);
-  if (time === null) return "";
-  const clock = CLOCK.format(time);
+  if (time === null) return null;
   const isSameDay =
     new Date(time).toDateString() === new Date(beside).toDateString();
-  return isSameDay ? clock : DAY.format(time) + " " + clock;
+  return {
+    clock: CLOCK.format(time),
+    day: isSameDay ? null : DAY.format(time),
+  };
+}
+
+/* The time of day, after the day where that is another one; "" where `at` is no time. */
+export function clockText(at: string, beside: number): string {
+  const shown = onTheClock(at, beside);
+  if (!shown) return "";
+  return shown.day ? shown.day + " " + shown.clock : shown.clock;
+}
+
+/* The time of day, or the day alone where that is another one, in words that stay on one line; ""
+   where `at` is no time. */
+export function clockOrDay(at: string, beside: number): string {
+  const shown = onTheClock(at, beside);
+  if (!shown) return "";
+  return shown.day ? shown.day.replace(" ", NO_BREAK) : shown.clock;
 }
 
 /* How long it took from `start` to `end`, rounded down to the minute and in two units at most;

@@ -576,16 +576,23 @@ function readViewRow(
 
 /* ---------- the items ---------- */
 
+/* What the rules of the groups know of the items themselves. */
+function itemFacts(session: ListedSession) {
+  return {
+    items: SelectionStore.items.value,
+    deliveryOf: (item: Item) => ItemRules.answerDelivery(item, session),
+    kindsOfViews: Views.itemKinds(Views.registered()),
+  };
+}
+
 function readParts(session: ListedSession): ItemsPart[] {
   const notice = readWindowNotice(session);
   const parts = ItemGroups.itemParts({
-    items: SelectionStore.items.value,
+    ...itemFacts(session),
     dialogs: mirroredEntries(session).map((entry) => ({
       shown: entry,
       waits: entry.state === "needs",
     })),
-    deliveryOf: (item) => ItemRules.answerDelivery(item, session),
-    kindsOfViews: Views.itemKinds(Views.registered()),
     notice: notice !== null,
     views: itemViewsOf(session).flatMap(
       (view) => readView(session, view, itemsShown(session.id)) ?? [],
@@ -645,6 +652,15 @@ function showsNeed(parts: ItemsPart[]): boolean {
   });
 }
 
+/* A search finds a read report by its title alone, which a reader who remembers its text should
+   know. */
+function noMatchSentence(session: ListedSession): string {
+  const none = "No items match “" + SelectionStore.query.value.trim() + "”.";
+  return ItemGroups.hasReadReports(itemFacts(session))
+    ? none + " The texts of read reports are not searched."
+    : none;
+}
+
 function emptySentence(
   session: ListedSession,
   parts: ItemsPart[],
@@ -652,7 +668,7 @@ function emptySentence(
   if (searching())
     return parts.some(({ kind }) => kind !== "notice")
       ? null
-      : "No items match “" + SelectionStore.query.value.trim() + "”.";
+      : noMatchSentence(session);
   if (showsNeed(parts)) return null;
   return reportsToRead(session).length
     ? "Nothing needs you, but there is something to read below."
@@ -796,7 +812,11 @@ function groupAnew(
   return [takeOver(drawn, { kind: "group", key: name, rows })];
 }
 
-const FINISHED: FinishedKey[] = ["finished-items", "finished-prs"];
+const FINISHED: FinishedKey[] = [
+  "read-reports",
+  "finished-items",
+  "finished-prs",
+];
 
 function finishedAnew(
   drawn: FinishedPart | undefined,

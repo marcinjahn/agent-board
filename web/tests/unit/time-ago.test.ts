@@ -1,7 +1,13 @@
 import assert from "node:assert";
 import { afterEach, test, vi } from "vitest";
 
-import { ago, duration, lasting, tookFor } from "../../src/rules/time-ago.ts";
+import {
+  ago,
+  clockOrDay,
+  duration,
+  lasting,
+  tookFor,
+} from "../../src/rules/time-ago.ts";
 
 afterEach(() => vi.useRealTimers());
 
@@ -53,6 +59,17 @@ test("what a call took is said from a second on, in two units at most", () => {
     [3_905_000, "1 h 5 min"],
   ];
   for (const [ms, text] of expected) assert.strictEqual(tookFor(ms), text);
+});
+
+test("a time of the same day is its time of day, of another its day alone, which does not break", () => {
+  const noon = new Date(2026, 0, 2, 12, 0).getTime();
+  const at = (year: number, month: number, day: number, hour: number) =>
+    new Date(year, month, day, hour, 5).toISOString();
+  assert.strictEqual(clockOrDay(at(2026, 0, 2, 0), noon), "00:05");
+  assert.strictEqual(clockOrDay(at(2026, 0, 1, 23), noon), "1\u00a0Jan");
+  assert.strictEqual(clockOrDay(at(2025, 11, 28, 9), noon), "28\u00a0Dec");
+  for (const none of ["", "soon"])
+    assert.strictEqual(clockOrDay(none, noon), "");
 });
 
 test("a time in the future was just now", () => {

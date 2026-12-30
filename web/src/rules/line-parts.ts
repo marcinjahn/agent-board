@@ -1,7 +1,7 @@
 /* The rule of how the parts of a line are worded. A part holds its time as data: it is worded where
    it is drawn, so that it is right each time the line is drawn again. */
 
-import { ago, lasting } from "./time-ago.ts";
+import { ago, clockOrDay, lasting } from "./time-ago.ts";
 import { sameFields } from "./unchanged.ts";
 
 export type LinePart = {
@@ -10,6 +10,9 @@ export type LinePart = {
   since?: string;
   /** When what `text` names happened; how long ago that was follows the text. */
   at?: string;
+  /** When what `text` names happened; the time of day follows the text, or the day alone where that
+      was another one. */
+  clockAt?: string;
   /** What is heard in place of `text`, where the drawn one leaves out what the eye does not need. */
   spoken?: string;
   tone?: "warn";
@@ -20,8 +23,14 @@ export type LinePart = {
 };
 
 /* A time that is empty or cannot be read is left out, and the text stays. */
-export function partWords({ text, since, at }: LinePart): string {
-  const time = since ? lasting(since) : at ? ago(at) : "";
+export function partWords({ text, since, at, clockAt }: LinePart): string {
+  const time = since
+    ? lasting(since)
+    : at
+      ? ago(at)
+      : clockAt
+        ? clockOrDay(clockAt, Date.now())
+        : "";
   return [text, time].filter(Boolean).join(" ");
 }
 
@@ -44,5 +53,5 @@ export function sameParts(
 }
 
 export function saysTime(parts: readonly LinePart[]): boolean {
-  return parts.some(({ since, at }) => !!(since || at));
+  return parts.some(({ since, at, clockAt }) => !!(since || at || clockAt));
 }

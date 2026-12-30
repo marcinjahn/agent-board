@@ -63,10 +63,10 @@ function unreadIn(shown: ListsSnapshot): string[] {
   );
 }
 
-function doneIn(shown: ListsSnapshot): string[] {
+function readIn(shown: ListsSnapshot): string[] {
   return shown.parts
     .flatMap((part) => (part.kind === "finished" ? part.sections : []))
-    .filter(({ key }) => key === "finished-items")
+    .filter(({ key }) => key === "read-reports")
     .flatMap(({ rows }) => idsOf(rows));
 }
 
@@ -86,7 +86,7 @@ test("unread reports stand by their order, then the longest waiting first", () =
   assert.deepStrictEqual(unreadIn(shown), ["early", "late", "second"]);
 });
 
-test("a report is unread until the user replies or closes it, and then among the finished items", () => {
+test("a report is unread until the user replies or closes it, and then among the read reports", () => {
   const shown = lists([
     report("open"),
     report("replied", {
@@ -98,7 +98,7 @@ test("a report is unread until the user replies or closes it, and then among the
     report("dropped", { status: "dropped" }),
   ]);
   assert.deepStrictEqual(unreadIn(shown), ["open"]);
-  assert.deepStrictEqual(doneIn(shown).sort(), ["dropped", "read", "replied"]);
+  assert.deepStrictEqual(readIn(shown).sort(), ["dropped", "read", "replied"]);
 });
 
 test("without an unread report there is no group for reports", () => {
@@ -162,8 +162,16 @@ test("a search finds an unread report by title and body, a read one by title onl
     report("b", { title: "Beta", status: "done", body: "has walnut too" }),
   ];
   assert.deepStrictEqual(unreadIn(lists(items, "walnut")), ["a"]);
-  assert.deepStrictEqual(doneIn(lists(items, "walnut")), []);
-  assert.deepStrictEqual(doneIn(lists(items, "beta")), ["b"]);
+  assert.deepStrictEqual(readIn(lists(items, "walnut")), []);
+  assert.deepStrictEqual(readIn(lists(items, "beta")), ["b"]);
+});
+
+test("a search that finds nothing says, where there are read reports, that their texts are not searched", () => {
+  const read = report("b", { status: "done", body: "has walnut inside" });
+  assert.strictEqual(
+    lists([read], "walnut").empty,
+    "No items match “walnut”. The texts of read reports are not searched.",
+  );
 });
 
 test("a search that finds only a report does not say that nothing matches", () => {

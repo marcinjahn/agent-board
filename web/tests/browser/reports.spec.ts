@@ -1,5 +1,6 @@
 import type { Locator, Page } from "@playwright/test";
 
+import { BoardReplies, changeSession } from "./board-replies";
 import { backToList, openPlace } from "./navigation";
 import {
   closeSheet,
@@ -216,7 +217,7 @@ async function expectBarWordsInSight(page: Page): Promise<void> {
   );
 }
 
-test("reports to read count with what waits, and a read one is a finished item whose text is fetched when it is opened", async ({
+test("reports to read count with what waits, and a read one keeps its text, which is fetched when it is opened", async ({
   page,
   sessions,
 }, { project }) => {
@@ -347,6 +348,120 @@ test("reports to read count with what waits, and a read one is a finished item w
   );
 });
 
+const READ_TITLE = "The returns desk is open again";
+const READ_TEXT = "The new shelf is up and the desk took its first books.";
+
+/** The report is in the Finished end, which the caller has opened, and its whole text in the sheet. */
+async function expectReadAgain(page: Page): Promise<void> {
+  const row = page
+    .locator("#items-finished [data-item]")
+    .filter({ hasText: READ_TITLE });
+  await expect(row.locator(".line-part")).toHaveText([
+    /^read\s(\d\d:\d\d|\d{1,2}\s\w{3})$/,
+  ]);
+  await row.click();
+  const sheet = openedSheet(page);
+  await expect(sheet.locator(".report-body")).toHaveText(READ_TEXT);
+  await closeSheet(page);
+}
+
+for (const ended of [false, true])
+  test(`a report stays within reach after Got it${ended ? " in a session that has ended" : ""}`, async ({
+    page,
+    sessions,
+  }, { project }) => {
+    const { sid } = await sessions.add({
+      ended,
+      items: { "returns-desk": report(READ_TITLE, READ_TEXT) },
+    });
+    await page.goto(`/#${sid}`);
+
+    const sheet = await openItem(page, "returns-desk");
+    await sheet.getByRole("button", { name: "Got it" }).click();
+    await expect(sheet).toBeHidden();
+    await page.locator("#finished-toggle").click();
+    await expectReadAgain(page);
+
+    /* A desk has the Control view beside the Overview until it is closed. */
+    if (project.name !== "phone" && !ended) {
+      await page.locator("#terminal-close").click();
+      await expect(page.locator('.wrap[data-rails~="control"]')).toBeVisible();
+      await expectReadAgain(page);
+    }
+  });
+
+test("read reports make no count anywhere, and the closed Finished end says how many there are", async ({
+  page,
+  sessions,
+}, { project }) => {
+  const { sid, title } = await sessions.add({
+    items: Object.fromEntries(
+      Array.from({ length: 7 }, (_, index) => [
+        `note-${index + 1}`,
+        report(`Shelf note ${index + 1}`, "Nothing to add.", {
+          status: "done",
+        }),
+      ]),
+    ),
+    turn: { state: "stopped", minutes: 5 },
+  });
+  await page.goto(`/#${sid}`);
+  const toggle = page.locator("#finished-toggle");
+  await expect(toggle).toHaveText("Finished 7 · 7 read reports");
+  await expect(page).toHaveTitle(`${title} - agent-board`);
+  expect(await isAmber(toggle), "the fold's label").toBe(false);
+
+  if (project.name === "phone") {
+    await expect(page.locator("#bar-label")).toHaveText("Your turn");
+    await expect(page.locator("#phone-bar .count")).toHaveCount(0);
+    await expect(page.locator("#place-items .count")).toHaveCount(0);
+    await backToList(page);
+  }
+  const tab = tabOf(page, sid);
+  await expect(page.locator("#sessions-running").locator(tab)).toHaveCount(1);
+  await expect(tab.locator(".grouped-mark")).toHaveClass(/\bidle\b/);
+  await expect(tab.locator(".count")).toHaveCount(0);
+  await expect(tab).not.toHaveAttribute("data-waiting");
+  if (project.name === "phone") await tab.click();
+
+  await toggle.click();
+  /* The only section needs no label of its own. */
+  await expect(page.locator("#items-finished .grouped-label")).toHaveCount(1);
+});
+
+test("the read reports stand with the last read first, five of them until the rest are asked for", async ({
+  page,
+  sessions,
+}) => {
+  const { sid } = await sessions.add();
+  const readAt = (day: number) => new Date(2026, 2, day, 14, 0).toISOString();
+  await page.clock.setFixedTime(new Date(2026, 2, 7, 18, 0));
+  const replies = await BoardReplies.of(page);
+  replies.change((reply) =>
+    changeSession(reply, sid, {
+      items: Array.from({ length: 7 }, (_, index) => ({
+        id: `note-${index + 1}`,
+        kind: "report",
+        status: "done",
+        title: `Shelf note ${index + 1}`,
+        resolvedAt: readAt(index + 1),
+      })),
+    }),
+  );
+  await page.goto(`/#${sid}`);
+  await page.locator("#finished-toggle").click();
+
+  const rows = page.locator("#items-read-reports [data-item]");
+  const titles = rows.locator(".grouped-title");
+  const notes = (...numbers: number[]) =>
+    numbers.map((number) => `Shelf note ${number}`);
+  await expect(titles).toHaveText(notes(7, 6, 5, 4, 3));
+  await expect(rows.first().locator(".line-part")).toHaveText(["read 14:00"]);
+  await expect(rows.nth(1).locator(".line-part")).toHaveText(["read 6 Mar"]);
+  await page.getByRole("button", { name: "Show 2 more" }).click();
+  await expect(titles).toHaveText(notes(7, 6, 5, 4, 3, 2, 1));
+});
+
 test("a reply to a report is typed through polls and saved as the user's words", async ({
   page,
   board,
@@ -402,12 +517,28 @@ test("a reply to a report is typed through polls and saved as the user's words",
   await expect(nothingToDo).toHaveText("Nothing needs you right now.");
 
   await page.locator("#finished-toggle").click();
-  await expect(row.locator(".line-part")).toHaveText(["Report", "Sending."]);
+  const replied = /^replied\s\d\d:\d\d$/;
+  await expect(row.locator(".line-part")).toHaveText([
+    replied,
+    `“${words}”`,
+    "Sending.",
+  ]);
   await openItem(page, "renewals");
   await expect(sheet).toContainText(`Your reply: ${words}`);
   await expect(sheet).toContainText("Saved. Sending.");
   await expect(sheet.getByRole("button", { name: "Got it" })).toHaveCount(0);
   await expect(sheet.getByRole("button", { name: "Copy reply" })).toBeVisible();
+  await closeSheet(page);
+
+  await board.cli(
+    "item",
+    "--session",
+    sid,
+    "renewals",
+    JSON.stringify({ status: "done" }),
+  );
+  await poll(page);
+  await expect(row.locator(".line-part")).toHaveText([replied, `“${words}”`]);
 });
 
 test("the state and a count with reports to read among it are shown whole, in a wide font too", async ({

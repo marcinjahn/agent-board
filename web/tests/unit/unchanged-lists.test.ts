@@ -149,6 +149,37 @@ test("a report written again gives another row, also with the same words", () =>
     );
 });
 
+test("one read report changed leaves the other rows and sections of the finished end the same", () => {
+  const read = (id: string, title: string): Item => ({
+    id,
+    kind: "report",
+    status: "done",
+    title,
+    resolvedAt: "2026-01-01T10:00:00Z",
+  });
+  const items: Item[] = [
+    read("kept", "Kept"),
+    read("reworded", "Before"),
+    { id: "done", kind: "action", status: "done", title: "Done" },
+  ];
+  const before = lists(items);
+  const after = lists([items[0]!, read("reworded", "After"), items[2]!], {
+    shown: before,
+  });
+  const sectionOf = (shown: ListsSnapshot, key: string) => {
+    const part = partOf(shown, "finished");
+    assert.ok(part?.kind === "finished");
+    return part.sections.find((section) => section.key === key);
+  };
+  assert.strictEqual(rowOf(after, "kept"), rowOf(before, "kept"));
+  assert.notStrictEqual(rowOf(after, "reworded"), rowOf(before, "reworded"));
+  assert.strictEqual(
+    sectionOf(after, "finished-items"),
+    sectionOf(before, "finished-items"),
+  );
+  assert.strictEqual(lists(items, { shown: before }).parts, before.parts);
+});
+
 test("an item that leaves its group leaves the other rows the same", () => {
   const before = lists(ITEMS);
   const after = lists(ITEMS.slice(1), { shown: before });

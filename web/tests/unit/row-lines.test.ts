@@ -106,14 +106,60 @@ test("an unread report says when it came, and nothing of its text", () => {
   ]);
 });
 
-test("a finished report says when it was read or replied to", () => {
-  assert.deepStrictEqual(words({ kind: "report", ...done }), [
-    "Report",
-    "read 3 h ago",
+/* Of the user's zone, so that the time of day and the day read the same wherever the tests run. */
+const local = (day: number, hour: number, minute: number) =>
+  new Date(2025, 11, day, hour, minute).toISOString();
+
+test("a read report says the time of day it was read, without saying that it is a report", () => {
+  vi.setSystemTime(new Date(2025, 11, 30, 18, 0));
+  const read = (resolvedAt: string) =>
+    words({ kind: "report", status: "done", resolvedAt });
+  assert.deepStrictEqual(read(local(30, 14, 2)), ["read 14:02"]);
+  assert.deepStrictEqual(read(local(30, 0, 1)), ["read 00:01"]);
+  assert.deepStrictEqual(read(local(29, 23, 59)), ["read 29 Dec"]);
+  assert.deepStrictEqual(read(local(28, 14, 2)), ["read 28 Dec"]);
+});
+
+test("a replied report that is closed says when, what was said and what became of it", () => {
+  vi.setSystemTime(new Date(2025, 11, 30, 18, 0));
+  const replied = {
+    kind: "report",
+    status: "done",
+    resolvedAt: local(30, 14, 2),
+    user: { answer: "Thank you", at: local(29, 9, 0) },
+  };
+  assert.deepStrictEqual(words(replied), ["replied 14:02", "“Thank you”"]);
+  assert.deepStrictEqual(words({ ...replied, typed: "delivered" }), [
+    "replied 14:02",
+    "“Thank you”",
+    "Delivered.",
   ]);
   assert.deepStrictEqual(
-    words({ kind: "report", ...done, user: { answer: "Thank you" } }),
-    ["Report", "replied 3 h ago", "“Thank you”"],
+    words({ ...replied, user: { answer: "a".repeat(40) } }),
+    ["replied 14:02"],
+  );
+});
+
+test("a report whose reply is on its way says when the reply was given", () => {
+  vi.setSystemTime(new Date(2025, 11, 30, 18, 0));
+  const sending = {
+    kind: "report",
+    pending: true,
+    typed: "sending",
+    user: { answer: "Thank you", at: local(30, 14, 2) },
+  };
+  assert.deepStrictEqual(words(sending), [
+    "replied 14:02",
+    "“Thank you”",
+    "Sending.",
+  ]);
+});
+
+test("a dropped report says when it was dropped", () => {
+  vi.setSystemTime(new Date(2025, 11, 30, 18, 0));
+  assert.deepStrictEqual(
+    words({ kind: "report", status: "dropped", resolvedAt: local(28, 9, 0) }),
+    ["dropped 28 Dec"],
   );
 });
 
@@ -148,11 +194,10 @@ test("a finished action, and something no longer waited for, say when they were 
   );
 });
 
-test("a dropped item of any kind says when it was dropped", () => {
+test("a dropped item of any other kind says after its kind how long ago it was dropped", () => {
   for (const [kind, name] of [
     ["decision", "Decision"],
     ["action", "Action"],
-    ["report", "Report"],
     ["waiting", "Waiting"],
   ])
     assert.deepStrictEqual(words({ kind, ...done, status: "dropped" }), [
@@ -169,10 +214,15 @@ test("without a time that can be read the bare word stands", () => {
       "Action",
       "done",
     ]);
-    assert.deepStrictEqual(words({ kind: "report", ...ended }), [
-      "Report",
-      "read",
+    assert.deepStrictEqual(words({ kind: "report", ...ended }), ["read"]);
+    assert.deepStrictEqual(words({ kind: "report", ...ended, user }), [
+      "replied",
+      "“Now”",
     ]);
+    assert.deepStrictEqual(
+      words({ kind: "report", ...ended, status: "dropped" }),
+      ["dropped"],
+    );
     assert.deepStrictEqual(words({ kind: "decision", ...ended, user }), [
       "Decision",
       "answered",

@@ -54,7 +54,17 @@ test(
   "the search shows the items that hold every word, also closed ones, and says that none does",
   { tag: "@any-size" },
   async ({ page, sessions }) => {
-    const { sid } = await sessions.add({ items: ITEMS });
+    const { sid } = await sessions.add({
+      items: {
+        ...ITEMS,
+        "night-run": {
+          kind: "report",
+          title: "The night run",
+          body: "No periodical was overdue.",
+          status: "done",
+        },
+      },
+    });
     await page.goto(`/#${sid}`);
     const search = page.getByRole("searchbox", { name: "Search items" });
     const rows = itemRows(page).filter({ visible: true });
@@ -80,10 +90,12 @@ test(
     await found("opening-hours");
     await search.fill("codes.csv");
     await found("shelf-codes");
+    await search.fill("night run");
+    await found("night-run");
     await search.fill("periodical");
     await found();
     await expect(page.locator("#main-items")).toContainText(
-      "No items match “periodical”.",
+      "No items match “periodical”. The texts of read reports are not searched.",
     );
 
     await search.press("Escape");

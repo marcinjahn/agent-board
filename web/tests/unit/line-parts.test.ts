@@ -32,6 +32,24 @@ test("a part says its text, then for how long that lasts or how long ago it was"
   );
 });
 
+test("a part of a time on the clock says the time of day today, and the day alone on any other", () => {
+  const at = (day: number, hour: number, minute: number) =>
+    new Date(2026, 0, day, hour, minute).toISOString();
+  const read = { text: "read", clockAt: at(1, 23, 59) };
+  vi.setSystemTime(new Date(2026, 0, 1, 23, 59, 30));
+  assert.strictEqual(partWords(read), "read 23:59");
+  vi.setSystemTime(new Date(2026, 0, 2, 0, 1));
+  assert.strictEqual(partWords(read), "read 1\u00a0Jan");
+  assert.strictEqual(
+    partWords({ text: "read", clockAt: at(2, 0, 0) }),
+    "read 00:00",
+  );
+  for (const clockAt of ["", "soon"])
+    assert.strictEqual(partWords({ text: "read", clockAt }), "read");
+  assert.ok(saysTime([read]));
+  assert.ok(!sameParts([read], [{ text: "read", clockAt: at(1, 9, 0) }]));
+});
+
 test("a part is worded anew each time, as its time passes", () => {
   const part = { text: "Working", since: SIX_MINUTES_AGO };
   partWords(part);

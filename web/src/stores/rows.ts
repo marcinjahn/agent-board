@@ -33,7 +33,7 @@ export const unsaved = signal<Record<string, Unsaved>>({});
 /* The open items whose answer or tick the session has taken back, see noteAskedAgain(). */
 export const askedAgain = signal<Record<string, true>>({});
 
-/* The reports among the finished items that the user has opened, see heldReport(). */
+/* The reports in the finished end that the user has opened, see heldReport(). */
 export const readReports = signal<Record<string, ReadReport>>({});
 
 /* By sid, the notices of a start that the user dismissed and the board on the page may still have. */

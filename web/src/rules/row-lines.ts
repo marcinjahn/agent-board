@@ -1,6 +1,7 @@
 /* What the second line of an item's row says, and the words for the state of a pull request. An item
    is whatever a stored board holds, so no field is taken to be well formed. */
 
+import { isReadReport } from "./item-groups.ts";
 import * as ItemRules from "./item-rules.ts";
 import type { Delivery, StoredItem } from "./item-rules.ts";
 import type { LinePart } from "./line-parts.ts";
@@ -132,14 +133,29 @@ function answerOf(item: StoredItem): string {
   return onOneLine(str(user?.answer));
 }
 
+/* Of a report among the read ones, whose section says what it is. */
+function readReportParts(
+  item: StoredItem,
+  delivery: Delivery | null,
+): LinePart[] {
+  const closedAt = str(item.resolvedAt);
+  const after = textParts(delivery?.text);
+  if (item.status === "dropped")
+    return [{ text: "dropped", clockAt: closedAt }, ...after];
+  if (!answerOf(item)) return [{ text: "read", clockAt: closedAt }, ...after];
+  const user = item.user as { at?: unknown } | null | undefined;
+  const repliedAt = NotificationRules.isOpen(item) ? str(user?.at) : closedAt;
+  return [
+    { text: "replied", clockAt: repliedAt },
+    ...given(item, delivery),
+    ...after,
+  ];
+}
+
 function ending(item: StoredItem, delivery: Delivery | null): LinePart[] {
   const at = str(item.resolvedAt);
   if (item.status === "dropped") return [{ text: "dropped", at }];
   const answered = !!answerOf(item);
-  if (item.kind === "report")
-    return answered
-      ? [{ text: "replied", at }, ...given(item, delivery)]
-      : [{ text: "read", at }];
   if (item.kind !== "decision") return [{ text: "done", at }];
   if (answered) return [{ text: "answered", at }, ...given(item, delivery)];
   /* The first part already says that it is closed, so the second one is there for its time alone. */
@@ -163,6 +179,7 @@ function itemParts(
   delivery: Delivery | null,
   askedAgain: boolean,
 ): LinePart[] {
+  if (isReadReport(item, delivery)) return readReportParts(item, delivery);
   const kind = KIND_WORDS[str(item.kind)];
   if (!NotificationRules.isOpen(item))
     return [

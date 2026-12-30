@@ -75,6 +75,7 @@ const GROUPS: Record<OpenGroupKey, GroupLook> = {
 };
 
 const FINISHED: Record<FinishedKey, GroupLook> = {
+  "read-reports": { label: "Read reports" },
   "finished-items": { label: "Finished items" },
   "finished-prs": { label: "Closed pull requests" },
 };
@@ -105,14 +106,22 @@ export class ItemGroup extends DrawnOnChange<PartProps<GroupPart>> {
   }
 }
 
+/* Said beside the fold's number, so that the reports are found while it is closed. */
+function readReportsWords(count: number): string {
+  const reports = count === 1 ? "report" : "reports";
+  return `·\u00a0${count}\u00a0read\u00a0${reports}`;
+}
+
 export class FinishedItems extends DrawnOnChange<PartProps<FinishedPart>> {
   override render({ part, ...place }: PartProps<FinishedPart>) {
     const { count, open, sections } = part;
+    const reports = sections.find(({ key }) => key === "read-reports");
     return (
       <FoldedEnd
         id={FINISHED_ID}
         label="Finished"
         number={count}
+        aside={reports && readReportsWords(reports.rows.length + reports.more)}
         fold={{
           id: "finished-toggle",
           open,

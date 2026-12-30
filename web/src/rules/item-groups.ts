@@ -7,7 +7,7 @@ import * as NotificationRules from "./notification-rules.ts";
 
 export type OpenGroupKey = "needs" | "reports" | "prs" | "waiting";
 
-export type FinishedKey = "finished-items" | "finished-prs";
+export type FinishedKey = "read-reports" | "finished-items" | "finished-prs";
 
 /* A dialog of the session's terminal, and whether it still waits for the user. */
 export type Dialog<Shown> = { shown: Shown; waits: boolean };
@@ -27,7 +27,7 @@ export type Part<One, Shown, View> =
   | { part: "view"; view: View }
   | {
       part: "finished";
-      /** Of both sections, whole. */
+      /** Of all sections, whole. */
       count: number;
       open: boolean;
       sections: FinishedSection<One>[];
@@ -78,6 +78,46 @@ function newestFirst(a: StoredItem, b: StoredItem): number {
   );
 }
 
+/* Whether the user or the session is done with the item. An answer whose delivery is in trouble
+   is not done with yet. */
+function isDoneWith(item: StoredItem, delivery: Delivery | null): boolean {
+  if (!NotificationRules.isOpen(item)) return true;
+  return takesAnswer(item) && ItemRules.handedBack(item) && !delivery?.trouble;
+}
+
+/* A report that stands among the read ones: closed, or replied to. */
+export function isReadReport(
+  item: StoredItem,
+  delivery: Delivery | null,
+): boolean {
+  return item.kind === "report" && isDoneWith(item, delivery);
+}
+
+type DoneFacts<One> = Pick<
+  GroupFacts<One, never, never>,
+  "items" | "deliveryOf" | "kindsOfViews"
+>;
+
+/* What stands in the finished end besides the pull requests. */
+function doneItems<One extends StoredItem>({
+  items,
+  deliveryOf,
+  kindsOfViews,
+}: DoneFacts<One>): One[] {
+  return items.filter(
+    (item) =>
+      item.kind !== "pr" &&
+      isDoneWith(item, deliveryOf(item)) &&
+      (NotificationRules.isOpen(item) || !kindsOfViews.includes(item.kind)),
+  );
+}
+
+export function hasReadReports<One extends StoredItem>(
+  facts: DoneFacts<One>,
+): boolean {
+  return doneItems(facts).some(({ kind }) => kind === "report");
+}
+
 /* A part without a row is left out. */
 export function itemParts<One extends StoredItem, Shown, View>(
   facts: GroupFacts<One, Shown, View>,
@@ -112,19 +152,11 @@ export function itemParts<One extends StoredItem, Shown, View>(
     return [{ key, items: shown, more: found.length - shown.length }];
   }
 
-  const finishedItems = [
-    ...items.filter(
-      (item) =>
-        item.kind !== "pr" &&
-        !isOpen(item) &&
-        !facts.kindsOfViews.includes(item.kind),
-    ),
-    ...handedBack.filter((item) => !inTrouble(item)),
-  ]
-    .filter(matches)
-    .sort(newestFirst);
+  const done = doneItems(facts).filter(matches).sort(newestFirst);
+  const readReports = done.filter(({ kind }) => kind === "report");
+  const finishedItems = done.filter(({ kind }) => kind !== "report");
   const finishedPrs = prs.finished.map(({ item }) => item);
-  const count = finishedItems.length + finishedPrs.length;
+  const count = done.length + finishedPrs.length;
 
   return [
     ...group(
@@ -156,6 +188,7 @@ export function itemParts<One extends StoredItem, Shown, View>(
             count,
             open: facts.finishedOpen || !!search,
             sections: [
+              ...section("read-reports", readReports),
               ...section("finished-items", finishedItems),
               ...section("finished-prs", finishedPrs),
             ],

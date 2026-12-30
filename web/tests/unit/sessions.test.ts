@@ -191,6 +191,37 @@ test("a session with only reports to read shows their number and does not wait f
   assert.strictEqual(Sessions.otherSessionsWaiting(), 0);
 });
 
+test("read reports never wait: no count, no mark, no number in the title and no notice", () => {
+  const read: Item[] = [
+    { ...REPORT, id: "closed", status: "done" },
+    { ...REPORT, id: "dropped", status: "dropped" },
+    {
+      ...REPORT,
+      id: "replied",
+      pending: true,
+      user: { answer: "Thanks" },
+      typed: "sending",
+    },
+  ];
+  const reading = session("reading", { items: read });
+  BoardStore.starting.value = [];
+  BoardStore.sessions.value = [reading];
+  BoardStore.itemsBy.value = { reading: read };
+
+  assert.deepStrictEqual(Sessions.reportsToRead(reading), []);
+  assert.deepStrictEqual(Sessions.waitingCount(reading), {
+    count: 0,
+    toRead: 0,
+  });
+  assert.strictEqual(Sessions.needsYouCount(), 0);
+  assert.strictEqual(Sessions.otherSessionsWaiting(), 0);
+  assert.deepStrictEqual(
+    Sessions.sessionRows().map((row) => [row.group, row.count]),
+    [["running", 0]],
+  );
+  assert.deepStrictEqual(notices([input(reading, read)]), []);
+});
+
 test("the back arrow counts the sessions that wait for the user in the list, without the selected one", () => {
   const doing = (state: string, reason = "") => ({
     derivedState: { state, since: "2026-01-01T00:00:00Z", reason },

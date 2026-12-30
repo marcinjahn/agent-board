@@ -59,6 +59,12 @@ test("what is open stands above what is finished, and the initiative in a place 
         title: "Confirm the fines",
         status: "done",
       },
+      "night-run": {
+        kind: "report",
+        title: "The night run",
+        body: "All letters went out.",
+        status: "done",
+      },
     },
     initiative: {
       name: "catalogue-migration",
@@ -75,7 +81,8 @@ test("what is open stands above what is finished, and the initiative in a place 
     "Needs you",
     "Pull requests, in merge order",
     "Waiting on others",
-    "Finished",
+    "Finished 3 · 1 read report",
+    "Read reports",
     "Finished items",
     "Closed pull requests",
   ]);

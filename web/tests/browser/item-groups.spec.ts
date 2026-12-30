@@ -7,7 +7,7 @@ import {
   openSessionMenu,
   sessionMenu,
 } from "./navigation";
-import { openedSheet, rowOf } from "./overview";
+import { openedSheet, openItem, rowOf } from "./overview";
 import { isAmber } from "./support/amber";
 import { rectangleOf, scrollOf } from "./support/geometry";
 import { expect, test } from "./support/test";
@@ -159,6 +159,110 @@ test("on a small phone the rows of items are read whole, however long their titl
       size.width,
     );
   }
+});
+
+test("on a small phone the Finished end's label and a replied report's row are read whole", async ({
+  page,
+  sessions,
+  isMobile,
+}) => {
+  test.skip(!isMobile, "a wide list has room for both");
+  const { sid } = await sessions.add();
+  const replies = await BoardReplies.of(page);
+  const ended = { status: "done", resolvedAt: minutesAgo(180) };
+  replies.change((reply) =>
+    changeSession(reply, sid, {
+      items: [
+        ...Array.from({ length: 6 }, (_, index) => ({
+          id: `note-${index + 1}`,
+          kind: "report",
+          title: "A shelf note",
+          status: "done",
+          resolvedAt: minutesAgo(300 + index),
+        })),
+        {
+          id: "night-run",
+          kind: "report",
+          title: LONG_TITLE,
+          user: { answer: "Send the apology" },
+          typed: "delivered",
+          ...ended,
+        },
+        ...Array.from({ length: 5 }, (_, index) => ({
+          id: `fine-table-${index + 1}`,
+          kind: "action",
+          title: "Confirm the fines",
+          ...ended,
+        })),
+      ],
+    }),
+  );
+  await page.goto(`/#${sid}`);
+  const toggle = page.locator("#finished-toggle");
+  const row = rowOf(page, "night-run");
+
+  for (const size of [
+    { width: 320, height: 568 },
+    { width: 375, height: 667 },
+  ]) {
+    await page.setViewportSize(size);
+    const at = `at ${size.width}x${size.height}`;
+    await expect(toggle).toHaveText("Finished 12 · 7 read reports");
+    const outer = await rectangleOf(toggle);
+    for (const part of [
+      toggle.locator(".grouped-counted"),
+      toggle.locator(".grouped-aside"),
+    ]) {
+      const { left, right, top, bottom } = await rectangleOf(part);
+      expect(left, at).toBeGreaterThanOrEqual(outer.left);
+      expect(right, at).toBeLessThanOrEqual(outer.right);
+      expect(top, at).toBeGreaterThanOrEqual(outer.top);
+      expect(bottom, at).toBeLessThanOrEqual(outer.bottom);
+    }
+    if ((await toggle.getAttribute("aria-expanded")) === "false")
+      await toggle.click();
+    await expect(row.locator(".line-part")).toHaveText([
+      /^replied\s(\d\d:\d\d|\d{1,2}\s\w{3})$/,
+      "“Send the apology”",
+      "Delivered.",
+    ]);
+    await expectWholeRow(row, at);
+    expect(
+      (await scrollOf(page.locator("html"))).width,
+      at,
+    ).toBeLessThanOrEqual(size.width);
+  }
+});
+
+test("the read reports that appear after Got it move nothing above them", async ({
+  page,
+  sessions,
+}) => {
+  const { sid } = await sessions.add({
+    items: {
+      "loan-period": {
+        kind: "decision",
+        title: "How long is a loan?",
+        options: [{ label: "Three weeks" }, { label: "Four weeks" }],
+      },
+      "night-run": {
+        kind: "report",
+        title: "The night run",
+        body: "All letters went out.",
+      },
+      "fine-table": { kind: "action", title: "Fines", status: "done" },
+    },
+  });
+  await page.goto(`/#${sid}`);
+  await page.locator("#finished-toggle").click();
+  const above = rowOf(page, "loan-period");
+  const sheet = await openItem(page, "night-run");
+  const before = await rectangleOf(above);
+
+  await sheet.getByRole("button", { name: "Got it" }).click();
+  await expect(page.locator("#items-read-reports")).toBeVisible();
+  await expect(sheet).toBeHidden();
+  expect(await rectangleOf(above)).toEqual(before);
 });
 
 test("items stand in groups in their order, only what waits for the user is amber, and a row's title is whole", async ({
