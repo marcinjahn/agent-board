@@ -411,6 +411,24 @@ fn a_take_that_was_so_but_never_written_is_asked_again_on_the_next_connection() 
 }
 
 #[test]
+fn a_take_not_written_at_the_limit_outlives_a_later_request_and_the_connection() {
+    let mut arbiter = Arbiter::of(1, false);
+    arbiter.wants(1, Want::Take, 1, ROOM);
+    arbiter.wait(1);
+
+    let kept = arbiter.wants(1, Want::Keep, 2, OTHER);
+    arbiter.arbiter.left(1);
+    arbiter.read(1, HostFrame::Info { shell: false });
+    let caught_up = arbiter.catch_up(1, OLD, false);
+
+    assert_eq!(
+        told(1, &kept),
+        [(SizeOwner::None, OLD, 2, SizeOutcome::NotYet)]
+    );
+    assert_eq!(asks(&caught_up), [SizeRequest::Take(OTHER)]);
+}
+
+#[test]
 fn an_owner_that_is_only_told_it_is_none_any_more_leaves_the_size_to_nobody_known() {
     let mut arbiter = Arbiter::of(2, true);
     arbiter.read(1, HostFrame::Responder(true));
@@ -482,6 +500,7 @@ fn a_confirmation_after_the_limit_brings_the_outcome_that_was_not_known_before()
 fn a_request_done_after_the_limit_gets_its_outcome_before_the_session_host_is_known_to_confirm() {
     let mut arbiter = Arbiter::of(1, false);
     arbiter.wants(1, Want::Take, 1, ROOM);
+    arbiter.written(1, 2);
 
     let at_the_limit = arbiter.wait(1);
     arbiter.read(1, HostFrame::Handled(1));
@@ -522,6 +541,56 @@ fn a_size_the_page_has_already_is_an_outcome_at_the_limit_without_a_confirmation
     assert_eq!(
         told(1, &lost),
         [(SizeOwner::None, ROOM, 1, SizeOutcome::Refused)]
+    );
+}
+
+#[test]
+fn a_size_the_page_has_already_is_no_outcome_at_the_limit_of_a_take_that_was_not_written() {
+    for confirms in [true, false] {
+        let mut arbiter = Arbiter::of(1, confirms);
+        arbiter.catch_up(1, ROOM, true);
+        arbiter.wants(1, Want::Take, 1, ROOM);
+        let number = arbiter.arbiter.relays[&1].last_number;
+
+        let at_the_limit = arbiter.wait(1);
+        let mut written = arbiter.written(1, number);
+        if confirms {
+            written.extend(arbiter.read(1, HostFrame::Handled(number)));
+        }
+
+        assert_eq!(
+            told(1, &at_the_limit),
+            [(SizeOwner::You, ROOM, 1, SizeOutcome::NotYet)],
+            "confirms: {confirms}"
+        );
+        assert_eq!(
+            told(1, &written),
+            [(SizeOwner::You, ROOM, 1, SizeOutcome::Applied)],
+            "confirms: {confirms}"
+        );
+    }
+}
+
+#[test]
+fn a_second_take_of_a_size_the_page_has_is_answered_as_not_yet_until_it_is_written_too() {
+    let mut arbiter = Arbiter::of(1, false);
+    arbiter.catch_up(1, ROOM, true);
+    arbiter.wants(1, Want::Take, 1, ROOM);
+    arbiter.written(1, 2);
+    arbiter.wants(1, Want::Take, 2, ROOM);
+
+    let at_the_limit = arbiter.wait(1);
+    arbiter.written(1, 3);
+    let at_the_next = arbiter.wait(1);
+
+    assert_eq!(asks(&at_the_limit), [SizeRequest::Take(ROOM)]);
+    assert_eq!(
+        told(1, &at_the_limit),
+        [(SizeOwner::You, ROOM, 2, SizeOutcome::NotYet)]
+    );
+    assert_eq!(
+        told(1, &at_the_next),
+        [(SizeOwner::You, ROOM, 2, SizeOutcome::Applied)]
     );
 }
 

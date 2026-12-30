@@ -13,6 +13,8 @@ import { expect, test, testOnKeptSession } from "./support/test";
 
 /* Past every settle time of the page. */
 const SETTLED_MS = 1500;
+/* The page gives up a connection that is silent for longer. */
+const ALIVE_EVERY_MS = 2000;
 
 function fitsReach(page: Page, terminal: ScriptedTerminal, count: number) {
   return runUntil(
@@ -71,7 +73,10 @@ testOnKeptSession(
     terminal.tell({ type: "responder", responder: true });
     for (const leftForMs of [999, 60_000]) {
       await window("blur");
-      await page.clock.runFor(leftForMs);
+      for (let left = leftForMs; left > 0; left -= ALIVE_EVERY_MS) {
+        terminal.tell({ type: "alive" });
+        await page.clock.runFor(Math.min(left, ALIVE_EVERY_MS));
+      }
       await window("focus");
       await page.clock.runFor(SETTLED_MS);
       expect(terminal.frames("release")).toHaveLength(0);
@@ -344,9 +349,14 @@ for (const { pair, small } of PAIRS) {
         await session.pass(SETTLED_MS);
         await expectOwner(session, desk);
 
-        await crossing(session, [touch, desk], async () => {
-          await setFocus(desk, false);
-          await session.pass(700);
+        const before = desk.requests().length;
+        await setFocus(desk, false);
+        await session.pass(SETTLED_MS);
+        expect(desk.requests()).toHaveLength(before);
+        await expectOwner(session, desk);
+
+        await crossing(session, [desk, touch], async () => {
+          await resizeWindow(desk.page, -200);
           await setFocus(touch, true);
         });
         await expectOwner(session, touch);
@@ -357,17 +367,20 @@ for (const { pair, small } of PAIRS) {
     testOnKeptSession(
       "agree on the size when the tab of one is hidden and shown again",
       async () => {
+        const { rows } = session.size;
+        const before = desk.requests().length;
         await showTab(desk, false);
-        await session.until(
-          "no page has the size",
-          () => touch.facts.at(-1)?.owner === "none",
-        );
+        await resizeWindow(desk.page, -200);
+        await session.pass(SETTLED_MS);
+        expect(desk.requests()).toHaveLength(before);
+        await expectOwner(session, desk);
 
         await crossing(session, [touch, desk], async () => {
           await resizeWindow(touch.page, -200);
           await showTab(desk, true);
         });
         await expectOwner(session, desk);
+        expect(session.size.rows).toBeLessThan(rows);
         await expectTapsToAgree(session, desk, touch);
       },
     );

@@ -78,15 +78,9 @@ impl Scene {
     /// Runs the session on `request` and for 10 seconds after it.
     async fn handle(&mut self, request: Request) {
         assert!(self.stage.requests.send(request).await.is_ok());
-        let session = &mut self.stage.session;
-        let run = async {
-            while session.step().await.is_none() {
-                session.record_owners_left();
-                session.note_viewers_left();
-            }
-        };
+        let running = self.stage.session.until_ending();
         assert!(
-            timeout(Duration::from_secs(10), run).await.is_err(),
+            timeout(Duration::from_secs(10), running).await.is_err(),
             "the session ended"
         );
     }

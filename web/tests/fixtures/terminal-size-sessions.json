@@ -553,7 +553,7 @@
       {"event":"asked","relay":1,"at":3100,"asked":{"want":"take","seq":2,"cols":80,"rows":24},"does":[]},
       {"event":"limit","relay":1,"at":6100,"does":[{"relay":1,"show":{"type":"sizeFact","generation":7,"owner":"you","cols":100,"rows":30,"answered":2,"outcome":"notYet"}}]},
       {"event":"read","relay":2,"at":6200,"frame":{"type":"size","cols":80,"rows":24},"does":[]},
-      {"event":"read","relay":1,"at":6200,"frame":{"type":"size","cols":80,"rows":24},"does":[{"relay":1,"show":{"type":"sizeFact","generation":8,"owner":"you","cols":80,"rows":24,"answered":2,"outcome":"applied"}},{"relay":2,"show":{"type":"sizeFact","generation":8,"owner":"page","cols":80,"rows":24,"answered":1,"outcome":"refused"}}]},
+      {"event":"read","relay":1,"at":6200,"frame":{"type":"size","cols":80,"rows":24},"does":[{"relay":1,"show":{"type":"sizeFact","generation":8,"owner":"you","cols":80,"rows":24,"answered":2,"outcome":"notYet"}},{"relay":2,"show":{"type":"sizeFact","generation":8,"owner":"page","cols":80,"rows":24,"answered":1,"outcome":"refused"}}]},
       {"event":"read","relay":1,"at":6200,"frame":{"type":"handled","number":2},"does":[{"relay":1,"request":{"type":"take","number":3,"cols":80,"rows":24}},{"relay":1,"request":{"type":"confirm","number":3}}]},
       {"event":"written","relay":1,"at":6200,"number":3,"does":[]},
       {"event":"read","relay":1,"at":6200,"frame":{"type":"handled","number":3},"does":[{"relay":1,"show":{"type":"sizeFact","generation":8,"owner":"you","cols":80,"rows":24,"answered":2,"outcome":"applied"}}]},

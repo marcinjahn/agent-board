@@ -281,9 +281,16 @@ fn a_release_size_with_an_extra_field_gives_the_size_up() {
 
     client.write_frame(frame_type::RELEASE_SIZE, br#"{"later":1}"#);
 
-    wait_for_line(&report, "24 80");
-    let released = session_info(&sandbox, "released");
-    assert_eq!((released.size_owner, released.size), (Some(0), SIZE));
+    wait_until(
+        || session_info(&sandbox, "released").size_owner.is_none(),
+        PATIENCE,
+        "the size to be given up",
+    );
+    let taken = Size {
+        cols: 100,
+        rows: 30,
+    };
+    assert_eq!(session_info(&sandbox, "released").size, taken);
 }
 
 #[test]

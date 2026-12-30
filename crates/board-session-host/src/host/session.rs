@@ -268,18 +268,22 @@ impl<'fd> Session<'fd> {
     /// Runs the session until it ends, then shuts it down in order: the connections and the
     /// launching terminal, the terminal settings and the recording.
     pub(super) async fn run(mut self) -> Finished {
-        let ending = loop {
-            if let Some(ending) = self.step().await {
-                break ending;
-            }
-            self.record_owners_left();
-            self.note_viewers_left();
-        };
+        let ending = self.until_ending().await;
         self.shut_down(&ending).await;
         Finished {
             ending,
             output_tail: self.output_tail,
             server_joined: self.server_joined,
+        }
+    }
+
+    async fn until_ending(&mut self) -> Ending {
+        loop {
+            if let Some(ending) = self.step().await {
+                return ending;
+            }
+            self.record_owners_left();
+            self.note_viewers_left();
         }
     }
 

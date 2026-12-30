@@ -265,10 +265,11 @@ The rules are in `board-core/src/typed_delivery.rs`. Keep them:
 - A session host is believed to confirm when it is a shell's, or once a confirmation was read on
   that connection; the first size request goes behind a probe for that. A request to such a host is
   waited for without a time limit. With any other the arbiter goes by the frames that come back, for
-  `SIZE_ANSWER_LIMIT` (3 s) at most. After that limit the page is told `notYet` in either case.
+  `SIZE_ANSWER_LIMIT` (3 s) at most. At that limit the page is told in either case: `notYet`, unless
+  the request was written and what it asks for is so.
 - The relay's writer tells the arbiter once a size request is written to the session host
   (`written`). What is read before comes from something else, so until then nothing ends the request,
-  and within its limit the page is not told that it is `applied`.
+  and the page is told neither that it is `applied` nor that it is `refused`, at the limit either.
 - The arbiter asks a session host only to give a page the size. A `wantSize` that gives the size up,
   sent by a page loaded before the board's update, is only answered.
 - `fit` and `release` are the size messages of pages loaded before `wantSize` existed. They pass the

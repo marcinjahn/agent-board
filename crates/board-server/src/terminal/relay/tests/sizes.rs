@@ -848,6 +848,20 @@ async fn nothing_is_asked_for_after_a_take_under_way_when_its_page_goes() {
 }
 
 #[tokio::test]
+async fn nothing_is_asked_for_after_a_take_under_way_when_writing_to_its_page_fails() {
+    let mut company = Company::of_one(shell_session_info(), Settings::default()).await;
+    company.page_sends(1, wants("take", 1, BIG)).await;
+    company
+        .assert_asked(1, &[Message::TakeSize(BIG), Message::ConfirmHandled])
+        .await;
+
+    let gives_up = vec![wants("release", 2, BIG)];
+    company.page_breaks_off_after(1, gives_up).await;
+
+    company.end(1).await;
+}
+
+#[tokio::test]
 async fn a_size_request_read_after_a_failed_write_is_not_written() {
     for (owns, want) in [(false, "take"), (true, "release")] {
         let mut company = Company::new(Settings::default());

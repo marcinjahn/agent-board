@@ -496,6 +496,22 @@ const TOLD: Told[] = [
     shows:
       /takes take 120x40 \(1\)\n(?:(?!answered 1 applied)[^])*owner you, 120x40, answered 0 applied\n(?:(?!answered 1 applied)[^])*writes take 120x40\n[^]*answered 1 applied\n[^]*-- A is shown/,
   },
+  ...([undefined, "mute"] as const).map((host) => ({
+    name: `a page that has the size is not told so at the limit of a take that was not written: ${host ?? "confirms"}`,
+    setup: { ...WITH_DESKTOP, host },
+    script: script(SMALL, [LARGE], [
+      settle,
+      { do: "resend", page: A },
+      joined,
+      wait(260),
+      ...move(A, "up"),
+      wait(ANSWER_LIMIT_MS),
+      ...move(A, "down"),
+      joined,
+    ]),
+    shows:
+      /takes take 120x40 \((\d+)\)\n(?:(?!relay A#1 writes)[^])*owner you, 120x40, answered \1 not yet\n[^]*relay A#1 writes take 120x40\n[^]*owner you, 120x40, answered \1 applied\n[^]*-- A is shown/,
+  })),
   ...(["lose", "rejoin"] as const).map((fault) => ({
     name: `a page that was left does not take the size back from the other when it comes back: ${fault}`,
     setup: TWO_PAGES,
@@ -547,6 +563,8 @@ const RARE: [string, number, string][] = [
   ["claims", 2716, "a page loses a size that it had when it asked, long after its request"],
   ["oldframes", 343, "a page has the size by an older request while its next is not written"],
   ["oldframes", 393, "the same, and its connection ends with that request"],
+  ["rejoin", 3374, "a page is left while its take is not written, before its connection ends"],
+  ["lost", 5733, "a page is left while its take is not written, before the session host is lost"],
 ];
 
 describe("a page that is told what became of its requests", () => {

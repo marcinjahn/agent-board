@@ -111,12 +111,15 @@ struct Relay {
 
 /// What a page wants, by its latest request.
 #[derive(Debug)]
+#[expect(clippy::struct_excessive_bools, reason = "each is a fact of its own")]
 struct Wish {
     active: bool,
     /// Whether it asked to become the owner and has no final answer yet.
     taking: bool,
     /// Whether the session host is still to be asked for that.
     take: bool,
+    /// Whether a request for it was written.
+    written: bool,
     room: Size,
     seq: u64,
 }
@@ -235,8 +238,8 @@ impl SizeArbiter {
                 relay.in_flight = None;
             }
             if let Some(seq) = relay.unanswered() {
-                let late = !is_known || !relay.is_granted();
-                self.answer(id, seq, late);
+                let is_over = is_known && !relay.is_still_to_be_written() && relay.is_granted();
+                self.answer(id, seq, !is_over);
             }
             let relay = self.relay(id);
             if !relay.confirms {
@@ -326,7 +329,7 @@ impl SizeArbiter {
             relay.limit = None;
             // The session host is asked for nothing where a page gives the size up, so the outcome
             // of that is always known.
-            let late = active && relay.unsure;
+            let late = active && (relay.unsure || relay.is_still_to_be_written());
             self.answer(id, seq, late);
         } else if relay.late && (relay.done || !active) {
             // The answer at the limit is followed by one with the outcome.
@@ -444,11 +447,10 @@ impl Relay {
     }
 
     fn disconnected(&mut self) {
-        // Even a take that was granted is void: the owner went with the connection.
-        if let Some(wish) = &mut self.wish
-            && wish.taking
-        {
-            wish.take = true;
+        if let Some(wish) = &mut self.wish {
+            // Even a take that was granted is void: the owner went with the connection.
+            wish.take |= wish.taking;
+            wish.written = false;
         }
         self.in_flight = None;
         self.done = false;
@@ -509,6 +511,12 @@ impl Relay {
             return false;
         }
         in_flight.written = true;
+        if let Some(wish) = &mut self.wish
+            && !wish.take
+            && wish.room == in_flight.take
+        {
+            wish.written = true;
+        }
         let is_known = in_flight.shown || in_flight.overdue;
         if !is_known || !self.is_so_unconfirmed() {
             return false;
@@ -561,6 +569,18 @@ impl Relay {
             .is_some_and(|in_flight| self.confirms || !in_flight.overdue)
     }
 
+    /// Whether the session host was not even sent what the page wants. What is so already may be the
+    /// doing of something else until then.
+    fn is_still_to_be_written(&self) -> bool {
+        self.wish.as_ref().is_some_and(|wish| {
+            let is_waiting = self
+                .in_flight
+                .as_ref()
+                .is_some_and(|in_flight| !in_flight.written);
+            !wish.written && (wish.take || is_waiting)
+        })
+    }
+
     /// Whether what was written is so while nothing may ever come that says it was done: there is
     /// nothing to read when it was so before.
     fn is_so_unconfirmed(&self) -> bool {
@@ -594,7 +614,7 @@ impl Relay {
     }
 
     fn outcome(&self) -> SizeOutcome {
-        if self.is_granted() {
+        if self.is_granted() && !(self.late && self.is_still_to_be_written()) {
             SizeOutcome::Applied
         } else if self.late {
             SizeOutcome::NotYet
@@ -614,6 +634,7 @@ impl Wish {
             active,
             taking: takes || (active && before.is_some_and(|before| before.taking)),
             take: takes || (active && before.is_some_and(|before| before.take)),
+            written: false,
             room: wish.room,
             seq: wish.seq,
         }

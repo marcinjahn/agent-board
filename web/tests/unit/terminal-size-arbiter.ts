@@ -254,6 +254,8 @@ type Wish = {
   taking: boolean;
   /* Whether the session host is still to be asked for that. */
   take: boolean;
+  /* Whether a request for it was written. */
+  written: boolean;
   room: Size;
   seq: number;
 };
@@ -320,6 +322,7 @@ class RelayArbiter implements RelayRule {
       active,
       taking: takes || (active && !!this.wish?.taking),
       take: takes || (active && !!this.wish?.take),
+      written: false,
       room: message.size,
       seq: message.seq,
     };
@@ -381,9 +384,10 @@ class RelayArbiter implements RelayRule {
   }
 
   written(number: number): void {
-    const { inFlight } = this;
+    const { inFlight, wish } = this;
     if (inFlight?.confirmation !== number) return;
     inFlight.written = true;
+    if (wish && !wish.take && sameSize(wish.room, inFlight.take)) wish.written = true;
     /* Nothing more may come that says it was done. */
     if (this.confirms || this.catchingUp || !this.isDone(inFlight)) return;
     if (!inFlight.shown && !inFlight.overdue) return;
@@ -393,8 +397,11 @@ class RelayArbiter implements RelayRule {
   }
 
   left(): void {
-    /* Even one that was granted is void: the owner went with the connection. */
-    if (this.wish?.taking) this.wish.take = true;
+    if (this.wish) {
+      /* Even a take that was granted is void: the owner went with the connection. */
+      this.wish.take ||= this.wish.taking;
+      this.wish.written = false;
+    }
     this.inFlight = null;
     this.done = false;
     this.port.withdraw();
@@ -421,7 +428,8 @@ class RelayArbiter implements RelayRule {
 
   tell(): void {
     if (this.catchingUp && this.answered === 0) return;
-    const applied = this.wish !== null && this.isGranted(this.wish);
+    const applied =
+      this.wish !== null && this.isGranted(this.wish) && !(this.late && this.isStillToBeWritten());
     const fact = this.register.factFor(this, { answered: this.answered, applied, late: this.late });
     if (fact) this.port.show(fact);
   }
@@ -457,7 +465,7 @@ class RelayArbiter implements RelayRule {
       return;
     }
     this.stopLimit();
-    this.answer(wish.seq, wish.active && this.unsure);
+    this.answer(wish.seq, wish.active && (this.unsure || this.isStillToBeWritten()));
   }
 
   private answer(seq: number, late: boolean): void {
@@ -505,6 +513,13 @@ class RelayArbiter implements RelayRule {
     return !!this.inFlight && (this.confirms || !this.inFlight.overdue);
   }
 
+  /* Whether the session host was not even sent what the page wants. What is so already may be the
+     doing of something else until then. */
+  private isStillToBeWritten(): boolean {
+    if (!this.wish || this.wish.written) return false;
+    return this.wish.take || (!!this.inFlight && !this.inFlight.written);
+  }
+
   /* Whether what was asked for is so while nothing may ever come that says it was done: there is
      nothing to read when it was so before. */
   private isSoUnconfirmed(): boolean {
@@ -531,7 +546,8 @@ class RelayArbiter implements RelayRule {
         this.inFlight = null;
       }
       if (this.wish && this.answered !== this.wish.seq) {
-        this.answer(this.wish.seq, !isKnown || !this.isGranted(this.wish));
+        const isOver = isKnown && !this.isStillToBeWritten() && this.isGranted(this.wish);
+        this.answer(this.wish.seq, !isOver);
       }
       /* It may never be confirmed. */
       if (this.confirms) return;

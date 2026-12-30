@@ -556,6 +556,8 @@ fn a_browser_owner_giving_the_size_up_hands_it_to_no_desktop_viewer_that_owned_i
     let id = attached_id(&attached);
     viewer.write(b"x");
     wait_for_owner(&sandbox, "last", Some(id), LARGER);
+    // Told of two changes at once, the program may report the second one twice.
+    wait_for_program_size(&sizes, LARGER);
     let (mut browser, _) = browser_takes_size(&sandbox, "last", &sizes);
     let told = program_told(&sizes);
 
