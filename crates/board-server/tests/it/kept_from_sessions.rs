@@ -1,5 +1,5 @@
-//! The routes that start, pause, resume, silence and tag sessions: a session is refused there,
-//! and a caller without a credential is served.
+//! The routes that start, pause, resume, silence and tag sessions and open windows for them: a
+//! session is refused there, and a caller without a credential is served.
 
 #![allow(clippy::expect_used, reason = "a helper that fails fails its test")]
 
@@ -8,7 +8,7 @@ use std::sync::Arc;
 
 use axum::body::Body;
 use axum::http::header::{AUTHORIZATION, CONTENT_TYPE};
-use axum::http::{Method, StatusCode};
+use axum::http::{Method, Request, StatusCode};
 use board_core::session_tag::SessionTag;
 use board_core::{pause, time};
 use board_session_host::socket_dir::SessionName;
@@ -115,7 +115,7 @@ impl Sessions {
         ));
     }
 
-    fn request(&self, action: Action, secret: Option<&str>) -> axum::http::Request<Body> {
+    fn request(&self, action: Action, secret: Option<&str>) -> Request<Body> {
         let (path, body) = match action {
             Action::ResumedStart => (format!("/api/sessions/{SID}/resumed-start"), json!({})),
             Action::Start => (
@@ -137,11 +137,15 @@ impl Sessions {
                 json!({"tag": SessionTag::Teal.word()}),
             ),
         };
+        self.post(&path, &body, secret)
+    }
+
+    fn post(&self, path: &str, body: &Value, secret: Option<&str>) -> Request<Body> {
         let mut request = self
             .bench
             .desk
             .board
-            .request(Method::POST, &path)
+            .request(Method::POST, path)
             .header(CONTENT_TYPE, "application/json");
         if let Some(secret) = secret {
             request = request.header(AUTHORIZATION, bearer(secret));
@@ -196,6 +200,46 @@ async fn a_sessions_key_is_refused_where_sessions_are_started_paused_silenced_an
     assert_eq!(sessions.bench.starts(), Vec::<String>::new());
     assert_eq!(sessions.boards(), before);
     assert_eq!(board.events(), Vec::<Value>::new());
+}
+
+#[tokio::test]
+async fn a_sessions_key_opens_no_window() {
+    let sessions = Sessions::new();
+    let board = &sessions.bench.desk.board;
+    let own = Host::serve(&sessions.bench.desk.sockets(), "own");
+    let path = format!("/api/sessions/{WORKING}/window");
+    let request = || sessions.post(&path, &json!({}), Some(own.key.expose()));
+
+    let on_port = board.send(request()).await;
+    let on_owners_channel = board.send_over_owners_channel(request()).await;
+
+    for reply in [on_port, on_owners_channel] {
+        assert_eq!(
+            status_and_body(&reply),
+            (
+                StatusCode::FORBIDDEN,
+                json!({"error": "this is not for a session"})
+            )
+        );
+    }
+    assert_eq!(sessions.bench.starts(), Vec::<String>::new());
+    assert_eq!(board.events(), Vec::<Value>::new());
+}
+
+#[tokio::test]
+async fn a_caller_without_a_credential_may_ask_for_a_window() {
+    let sessions = Sessions::new();
+    let request = sessions.post(&format!("/api/sessions/{SID}/window"), &json!({}), None);
+
+    let reply = sessions.bench.desk.board.send(request).await;
+
+    assert_eq!(
+        status_and_body(&reply),
+        (
+            StatusCode::CONFLICT,
+            json!({"error": "this session has ended"})
+        )
+    );
 }
 
 #[tokio::test]

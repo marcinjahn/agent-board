@@ -205,6 +205,7 @@ impl Route {
             Self::Register(_) | Self::NameInitiative(_) | Self::TakeEvent(_) => Row::SESSION,
             Self::Start => Row::DEVICE.refusing_sessions(),
             Self::ResumedStart(_)
+            | Self::OpenWindow(_)
             | Self::Pause(_)
             | Self::Resume(_)
             | Self::PauseAll
@@ -462,6 +463,7 @@ mod tests {
                 Row::DEVICE_OR_OWNER.refusing_sessions(),
                 &[
                     (&post, "/api/sessions/s/resumed-start"),
+                    (&post, "/api/sessions/s/window"),
                     (&post, "/api/sessions/s/pause"),
                     (&post, "/api/sessions/s/resume"),
                     (&post, "/api/pauses"),

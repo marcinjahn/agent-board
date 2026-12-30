@@ -352,7 +352,7 @@ impl Scripted {
 }
 
 impl SessionWatch for Scripted {
-    fn session_host(&mut self) -> Result<Option<Vec<u32>>, Stopped> {
+    fn window_ancestry(&mut self) -> Result<Option<Vec<u32>>, Stopped> {
         self.answers
             .pop_front()
             .unwrap_or_else(|| self.then.clone())

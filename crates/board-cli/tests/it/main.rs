@@ -68,6 +68,7 @@ mod start_note;
 mod start_screens_off;
 mod start_starting;
 mod start_starting_edges;
+mod start_without_window;
 mod storage;
 mod support_peer;
 mod tag_edge;

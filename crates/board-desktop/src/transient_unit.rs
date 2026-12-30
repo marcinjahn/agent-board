@@ -55,7 +55,7 @@ impl TransientUnits {
             .map_err(UnitError::NotStarted)?;
         let spawned = Instant::now();
         loop {
-            match watch.session_host() {
+            match watch.window_ancestry() {
                 Ok(Some(_)) => return Ok(()),
                 Ok(None) => {}
                 Err(Stopped) => return Err(UnitError::Stopped),

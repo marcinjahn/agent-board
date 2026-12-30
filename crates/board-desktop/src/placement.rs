@@ -8,15 +8,16 @@ use crate::user_manager::UserEnvironment;
 pub mod plain;
 pub mod umbriel;
 
-/// Tells a placement whether the session it opened is up.
+/// Tells a placement whether what it opened is up, and by which processes to know its window.
 pub trait SessionWatch {
-    /// The session host's process ancestry (its own pid first) once it is up, `None` while it is
-    /// not yet.
+    /// The process ancestry by which the window is known, `None` while what runs in it is not up
+    /// yet. Its first pid is that of the process the caller waits for: the session host of a
+    /// session that starts, or the viewer that attaches to one that runs.
     ///
     /// # Errors
     ///
     /// Returns [`Stopped`] when the [`SessionWatch`] found its own reason to stop waiting.
-    fn session_host(&mut self) -> Result<Option<Vec<u32>>, Stopped>;
+    fn window_ancestry(&mut self) -> Result<Option<Vec<u32>>, Stopped>;
 }
 
 /// A [`SessionWatch`] that found its own reason to stop, and keeps that reason for itself.
@@ -150,21 +151,22 @@ pub enum PlacementError {
     Spawn(SpawnFailure),
     #[error("the session's window did not appear")]
     WindowTimeout,
+    /// What was to run in the window, which the watch waited for, did not come up.
     #[error("the session host did not come up")]
     SessionTimeout,
     #[error("the session's watch stopped the wait")]
     Stopped,
 }
 
-/// Opens a terminal command in a window and waits for the session it starts.
+/// Opens a terminal command in a window and waits until its watch finds what runs in it.
 pub trait Placement: Send + Sync {
     /// Opens `opening.command` in a window on a new last workspace of the target output, and
     /// returns with the desktop as it was.
     ///
     /// # Errors
     ///
-    /// Returns a [`PlacementError`] saying why the window could not be opened or the session did
-    /// not come up.
+    /// Returns a [`PlacementError`] saying why the window could not be opened or what runs in it
+    /// did not come up.
     fn open(
         &self,
         opening: &Opening<'_>,
@@ -187,7 +189,7 @@ pub struct Timings {
     pub request: Duration,
     /// How long the focus may take to move to the new workspace.
     pub focus: Duration,
-    /// How long the session's window and its session host may take to appear after the terminal
+    /// How long the window and what the watch waits for may take to appear after the terminal
     /// command was started.
     pub appear: Duration,
     /// How often the windows and the session watch are looked at.

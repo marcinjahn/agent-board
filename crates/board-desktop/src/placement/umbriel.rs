@@ -277,8 +277,7 @@ fn give_focus_back(desktop: &impl Compositor, focused_window: Option<&str>) {
     }
 }
 
-/// Waits for a window that is not in `before` and belongs to the session host's process
-/// ancestry.
+/// Waits for a window that is not in `before` and belongs to the process ancestry `watch` gives.
 fn session_window(
     desktop: &impl Compositor,
     timings: Timings,
@@ -289,7 +288,7 @@ fn session_window(
     let mut ancestry = None;
     let mut new_windows_seen = false;
     loop {
-        match watch.session_host() {
+        match watch.window_ancestry() {
             Ok(Some(up)) => ancestry = Some(up),
             Ok(None) => {}
             Err(Stopped) => return Err(PlacementError::Stopped),

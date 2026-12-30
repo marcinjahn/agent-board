@@ -85,7 +85,8 @@ impl<'a> LauncherWatch<'a> {
 }
 
 impl SessionWatch for LauncherWatch<'_> {
-    fn session_host(&mut self) -> Result<Option<Vec<u32>>, Stopped> {
+    /// The session host's, as the session it hosts starts in the window.
+    fn window_ancestry(&mut self) -> Result<Option<Vec<u32>>, Stopped> {
         if let Some(failure) = self.reported() {
             self.failure = Some(failure);
             return Err(Stopped);
@@ -181,7 +182,7 @@ mod tests {
         let name = work();
         let mut watch = LauncherWatch::new(&directory, &name, None);
 
-        assert_eq!(watch.session_host(), Ok(None));
+        assert_eq!(watch.window_ancestry(), Ok(None));
     }
 
     #[test]
@@ -192,7 +193,7 @@ mod tests {
         drop(StdUnixListener::bind(directory.socket_path(&name)).unwrap());
         let mut watch = LauncherWatch::new(&directory, &name, None);
 
-        assert_eq!(watch.session_host(), Ok(None));
+        assert_eq!(watch.window_ancestry(), Ok(None));
     }
 
     #[test]
@@ -203,10 +204,10 @@ mod tests {
         let host = serve_once(&directory, &name, vec![4240, 4100, 1]);
         let mut watch = LauncherWatch::new(&directory, &name, None);
 
-        let first = watch.session_host();
+        let first = watch.window_ancestry();
         let role = host.join().unwrap();
         // Nothing answers any more, so the second answer is the one kept.
-        let second = watch.session_host();
+        let second = watch.window_ancestry();
 
         assert_eq!(first, Ok(Some(vec![4240, 4100, 1])));
         assert_eq!(second, first);
@@ -222,7 +223,7 @@ mod tests {
         let mut watch = LauncherWatch::new(&directory, &name, None);
         assert_eq!(watch.identity(), None);
 
-        watch.session_host().unwrap();
+        watch.window_ancestry().unwrap();
         host.join().unwrap();
 
         assert_eq!(
@@ -242,7 +243,7 @@ mod tests {
         let host = serve_once(&directory, &name, Vec::new());
         let mut watch = LauncherWatch::new(&directory, &name, None);
 
-        assert_eq!(watch.session_host(), Ok(Some(Vec::new())));
+        assert_eq!(watch.window_ancestry(), Ok(Some(Vec::new())));
         host.join().unwrap();
 
         assert_eq!(watch.identity(), None);
@@ -263,7 +264,7 @@ mod tests {
             let host = serve_once_telling(&directory, &name, vec![4240], told.clone());
             let mut watch = LauncherWatch::new(&directory, &name, Some(&id));
 
-            assert_eq!(watch.session_host(), Ok(Some(vec![4240])), "{told:?}");
+            assert_eq!(watch.window_ancestry(), Ok(Some(vec![4240])), "{told:?}");
             host.join().unwrap();
 
             assert_eq!(watch.identity().is_some(), is_its_own, "{told:?}");
@@ -277,11 +278,11 @@ mod tests {
         let name = work();
         let host = serve_once(&directory, &name, vec![4240]);
         let mut watch = LauncherWatch::new(&directory, &name, None);
-        assert_eq!(watch.session_host(), Ok(Some(vec![4240])));
+        assert_eq!(watch.window_ancestry(), Ok(Some(vec![4240])));
         host.join().unwrap();
         error_file::write(&directory, &ErrorReport::ended(&name, 3, b"gone")).unwrap();
 
-        assert_eq!(watch.session_host(), Err(Stopped));
+        assert_eq!(watch.window_ancestry(), Err(Stopped));
 
         assert!(!directory.error_path(&name).exists());
         assert_eq!(

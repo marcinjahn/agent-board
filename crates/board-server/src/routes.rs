@@ -61,6 +61,8 @@ pub(crate) enum Route {
     /// A request to start an ended session again, whose files are looked at without the board lock
     /// and which is started as [`Route::Start`] starts one.
     ResumedStart(Id),
+    /// A request for a terminal window on a running session, opened as [`Route::Start`] opens one.
+    OpenWindow(Id),
     /// Which sessions a page may offer to pause or to start again. The directories are looked at
     /// after the board lock is given back.
     SessionControls,
@@ -213,6 +215,9 @@ impl Route {
             ("POST", ["sessions", sid, "resumed-start"]) => {
                 return Some(Self::ResumedStart(Id::parse(sid)?));
             }
+            ("POST", ["sessions", sid, "window"]) => {
+                return Some(Self::OpenWindow(Id::parse(sid)?));
+            }
             ("GET", ["session-controls"]) => return Some(Self::SessionControls),
             ("POST", ["sessions", sid, "pause"]) => return Some(Self::Pause(Id::parse(sid)?)),
             ("POST", ["sessions", sid, "resume"]) => return Some(Self::Resume(Id::parse(sid)?)),
@@ -333,6 +338,7 @@ impl Route {
             Self::EndSession(_) => "POST /api/sessions/<sid>/ending",
             Self::EndStarting(_) => "POST /api/start/<name>/ending",
             Self::ResumedStart(_) => "POST /api/sessions/<sid>/resumed-start",
+            Self::OpenWindow(_) => "POST /api/sessions/<sid>/window",
             Self::SessionControls => "GET /api/session-controls",
             Self::Pause(_) => "POST /api/sessions/<sid>/pause",
             Self::Resume(_) => "POST /api/sessions/<sid>/resume",
@@ -402,6 +408,7 @@ impl Route {
             Self::ResumedStart(sid) => {
                 handlers::resumed_start::start(app, sid, input, remote).await
             }
+            Self::OpenWindow(sid) => handlers::session_window::open(app, sid, &input, remote).await,
             Self::SessionControls => handlers::resumed_start::session_controls(app).await,
             Self::Pause(sid) => handlers::pause::pause(app, sid, &input).await,
             Self::Resume(sid) => handlers::pause::resume(app, sid, &input).await,
@@ -743,6 +750,10 @@ mod tests {
             Some(Route::ResumedStart(id("s.1")))
         );
         assert_eq!(
+            parse(&Method::POST, "/api/sessions/s.1/window"),
+            Some(Route::OpenWindow(id("s.1")))
+        );
+        assert_eq!(
             parse(&Method::POST, "/api/sessions/s.1/window-notice"),
             Some(Route::Locked(LockedRoute::DismissWindowNotice(id("s.1"))))
         );
@@ -1012,6 +1023,7 @@ mod tests {
         }
         assert_eq!(parse(&Method::POST, "/api/session-controls"), None);
         assert_eq!(parse(&Method::GET, "/api/sessions/s.1/resumed-start"), None);
+        assert_eq!(parse(&Method::GET, "/api/sessions/s.1/window"), None);
         assert_eq!(parse(&Method::POST, "/api/sessions/s%20x/events"), None);
         assert_eq!(parse(&Method::POST, "/api/sessions/s%20x/ending"), None);
         assert_eq!(parse(&Method::POST, "/api/sessions/s/ending/"), None);

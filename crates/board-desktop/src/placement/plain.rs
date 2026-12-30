@@ -13,8 +13,8 @@ use super::{
 
 const DESCRIPTION: &str = "Agent board: session terminal";
 
-/// Starts the terminal command in a [transient unit](TransientUnits) and waits for the session
-/// host.
+/// Starts the terminal command in a [transient unit](TransientUnits) and waits until the watch
+/// finds what runs in it.
 #[derive(Debug, Clone)]
 pub struct PlainPlacement {
     units: TransientUnits,
@@ -121,7 +121,7 @@ mod tests {
     }
 
     impl SessionWatch for Scripted {
-        fn session_host(&mut self) -> Result<Option<Vec<u32>>, Stopped> {
+        fn window_ancestry(&mut self) -> Result<Option<Vec<u32>>, Stopped> {
             self.asked += 1;
             self.answers.pop_front().unwrap_or(Ok(None))
         }

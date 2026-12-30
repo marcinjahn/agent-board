@@ -26,7 +26,7 @@ use crate::state::{AppState, Locked};
 const STARTED: &str = "session_started";
 const RESUMED: &str = "session_resumed";
 
-type EventFields = Vec<(&'static str, Value)>;
+pub(super) type EventFields = Vec<(&'static str, Value)>;
 
 /// Starts the session the request asks for and answers with its name, once its window is open, if
 /// it gets one, and it is up. The session's link to a board is not waited for.
@@ -220,14 +220,14 @@ pub(crate) fn started_session(locked: &mut Locked<'_>, name: &str) -> Result<Val
 }
 
 /// Writes the event off the async workers.
-async fn record(app: &Arc<AppState>, event: &'static str, fields: EventFields) {
+pub(super) async fn record(app: &Arc<AppState>, event: &'static str, fields: EventFields) {
     let app = Arc::clone(app);
     let written = tokio::task::spawn_blocking(move || {
         app.events().record(Timestamp::now(), event, fields);
     })
     .await;
     if let Err(error) = written {
-        tracing::warn!("cannot record a started session: {error}");
+        tracing::warn!("cannot record the event {event}: {error}");
     }
 }
 

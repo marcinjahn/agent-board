@@ -1,10 +1,12 @@
 //! Starting a session from the page: what a start needs, checked before anything is spawned, and
 //! the start itself, from the session's name to its window, if it gets one, and its first seconds.
 
+mod attach_watch;
 pub(crate) mod command;
 mod failure;
 mod request;
 mod watch;
+mod window_failure;
 
 #[cfg(test)]
 mod tests;
@@ -17,8 +19,8 @@ use board_core::config::{StartSettings, WindowManager};
 use board_desktop::placement::plain::PlainPlacement;
 use board_desktop::placement::umbriel::UmbrielPlacement;
 use board_desktop::placement::{
-    FallbackReason, Opened, Opening, OutputFallback, Placed, Placement, SpawnFailure, StartKind,
-    Timings, WindowManagerFailure,
+    FallbackReason, Opened, Opening, OutputFallback, Placed, Placement, PlacementError,
+    SessionWatch, SpawnFailure, StartKind, Timings, WindowManagerFailure,
 };
 use board_desktop::terminal::{TerminalCommand, shell_quote};
 use board_desktop::transient_unit::TransientUnits;
@@ -26,10 +28,12 @@ use board_desktop::user_manager::{UserEnvironment, UserManagerError, find_progra
 use board_session_host::error_file;
 use board_session_host::socket_dir::{ClaimError, SessionName, SessionNaming, SocketDirectory};
 
+use self::attach_watch::{ATTACH, AttachWatch};
 use self::command::launcher_words;
 pub(crate) use self::failure::StartFailure;
 pub(crate) use self::request::{ResumedStartRequest, StartRequest};
 use self::watch::LauncherWatch;
+pub(crate) use self::window_failure::WindowFailure;
 use crate::starting::HostIdentity;
 use crate::state::AppState;
 
@@ -135,6 +139,22 @@ impl WithWindow {
         self.placement
             .start_kind(&self.environment)
             .map_err(StartFailure::WindowManager)
+    }
+
+    /// Opens a terminal window that runs `words`, on the monitor that is set, and waits until
+    /// `watch` finds what runs in it.
+    fn open(
+        &self,
+        words: &[String],
+        settings: &StartSettings,
+        watch: &mut dyn SessionWatch,
+    ) -> Result<Opened, PlacementError> {
+        let opening = Opening {
+            command: &self.terminal.line(words),
+            session_output: settings.session_output.as_deref(),
+            environment: &self.environment,
+        };
+        self.placement.open(&opening, watch)
     }
 }
 
@@ -396,18 +416,10 @@ fn open(
 ) -> Result<Option<Opened>, StartFailure> {
     let appear = app.start_timings.placement.appear;
     match prepared {
-        Prepared::WithWindow(prepared) => {
-            let opening = Opening {
-                command: &prepared.terminal.line(words),
-                session_output: app.config.start.session_output.as_deref(),
-                environment: &prepared.environment,
-            };
-            prepared
-                .placement
-                .open(&opening, watch)
-                .map(Some)
-                .map_err(|error| StartFailure::of_placement(error, appear))
-        }
+        Prepared::WithWindow(prepared) => prepared
+            .open(words, &app.config.start, watch)
+            .map(Some)
+            .map_err(|error| StartFailure::of_placement(error, appear)),
         Prepared::WithoutWindow(prepared) => {
             let quoted: Vec<String> = words.iter().map(|word| shell_quote(word)).collect();
             prepared
@@ -417,6 +429,30 @@ fn open(
                 .map_err(|error| StartFailure::of_unit(error, appear))
         }
     }
+}
+
+/// Opens a terminal window that attaches to the session `name`, which runs already, and returns once
+/// it did. The setting that starts sessions without a window plays no part.
+pub(crate) fn open_window(app: &AppState, name: &SessionName) -> Result<(), WindowFailure> {
+    let prepared = prepare_with_window(app)?;
+    attach_in_window(app, &prepared, name)
+}
+
+fn attach_in_window(
+    app: &AppState,
+    prepared: &WithWindow,
+    name: &SessionName,
+) -> Result<(), WindowFailure> {
+    let words = [
+        prepared.launcher.to_string_lossy().into_owned(),
+        ATTACH.to_owned(),
+        name.to_string(),
+    ];
+    let mut watch = AttachWatch::new(&prepared.launcher, name).map_err(WindowFailure::Processes)?;
+    prepared
+        .open(&words, &app.config.start, &mut watch)
+        .map(|_| ())
+        .map_err(|error| WindowFailure::of_placement(error, app.start_timings.placement.appear))
 }
 
 /// The first name for `directory` that no session holds.

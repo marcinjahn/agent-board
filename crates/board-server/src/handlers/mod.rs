@@ -19,6 +19,7 @@ pub(crate) mod push;
 pub(crate) mod qr;
 pub(crate) mod registration;
 pub(crate) mod resumed_start;
+pub(crate) mod session_window;
 pub(crate) mod sessions;
 pub(crate) mod shutdown;
 pub(crate) mod start;

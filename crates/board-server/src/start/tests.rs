@@ -612,9 +612,9 @@ fn the_watch_stops_at_the_launcher_s_report_and_gives_its_reason() {
 
     let failure = world
         .start(move |watch| {
-            assert_eq!(watch.session_host(), Ok(None));
+            assert_eq!(watch.window_ancestry(), Ok(None));
             error_file::write(&sockets, &ErrorReport::failed(&name, "podman is missing")).unwrap();
-            assert_eq!(watch.session_host(), Err(Stopped));
+            assert_eq!(watch.window_ancestry(), Err(Stopped));
             Err(PlacementError::Stopped)
         })
         .unwrap_err();
@@ -786,6 +786,54 @@ fn a_session_without_a_window_has_no_warning_and_no_notice() {
 
     assert_eq!(started.warning(TITLE), None);
     assert_eq!(started.window_notice(), None);
+}
+
+// a window for a running session
+
+#[test]
+fn a_window_for_a_running_session_attaches_to_it_on_the_session_output() {
+    let world = World::new();
+    let app = world.app(|config| {
+        config.start.session_output = Some("DP-3".to_owned());
+        config.start.open_window = false;
+    });
+    let (prepared, asked) =
+        world.prepared_answering(Ok(StartKind::Ordinary), |_| Ok(on_new_workspace().into()));
+
+    attach_in_window(&app, &prepared, &world.name()).unwrap();
+
+    assert_eq!(
+        *asked.lock().unwrap(),
+        [Asked {
+            command: format!("term -e '{LAUNCHER}' 'attach' '{}'", world.name()),
+            session_output: Some("DP-3".to_owned()),
+            error_file: false,
+        }]
+    );
+}
+
+#[test]
+fn a_window_for_a_running_session_fails_in_words_of_the_window() {
+    let world = World::new();
+    let (prepared, _) = world.prepared_answering(Ok(StartKind::Ordinary), |_| {
+        Err(PlacementError::SessionTimeout)
+    });
+
+    let failure = attach_in_window(&world.app(|_| {}), &prepared, &world.name()).unwrap_err();
+
+    assert_eq!(
+        failure.to_string(),
+        "the window did not open: no terminal attached to the session within 0.3 seconds"
+    );
+}
+
+#[test]
+fn a_window_that_cannot_be_prepared_fails_as_a_start_with_one_does() {
+    let world = ready_world(&[]);
+
+    let failure = open_window(&world.app(|_| {}), &world.name()).unwrap_err();
+
+    assert_eq!(failure.to_string(), prepare_failure(&world, |_| {}));
 }
 
 // start kind
