@@ -1795,6 +1795,46 @@ const OPEN_THE_COMPLETED = {
    264 px and two handles of 9 px. The Overview's 380 px are 0.3399 of that. */
 const NARROW_PANE = { "agent-board.split": "0.3399" };
 
+/* A share that no window gives whole, so the divider stands as far as it goes. */
+const NARROW_TERMINAL = { "agent-board.split": "0.95" };
+
+/* A live session with items, an initiative and its terminal beside them, at a desk. */
+const terminalPaneScene = (name, { stored, place = "", steps = [] }) => ({
+  name,
+  board: "kinds",
+  hash: `loans${place}`,
+  ready: SESSION_SHOWN,
+  stored,
+  arrangements: ["desk"],
+  steps: [
+    { show: "#terminal-frame .xterm-rows" },
+    { show: "#message-text" },
+    ...steps,
+  ],
+  window: true,
+});
+
+const TERMINAL_PANE_SCENES = [
+  terminalPaneScene("narrow-terminal", { stored: NARROW_TERMINAL }),
+  terminalPaneScene("narrow-terminal-initiative", {
+    stored: NARROW_TERMINAL,
+    place: "/initiative",
+  }),
+  terminalPaneScene("narrow-terminal-item-sheet", {
+    stored: NARROW_TERMINAL,
+    steps: [{ click: "#it-loan-period" }],
+  }),
+  terminalPaneScene("narrow-terminal-phase-sheet", {
+    stored: NARROW_TERMINAL,
+    place: "/initiative",
+    steps: [{ click: '[data-step$="/phase/4"]' }],
+  }),
+  terminalPaneScene("narrow-terminal-no-sessions", {
+    stored: { ...NARROW_TERMINAL, "agent-board.sessions-pane": "closed" },
+  }),
+  terminalPaneScene("default-terminal", {}),
+];
+
 const answered = (body) => ({ GET: { body } });
 const OUT_OF_ORDER = { status: 500, body: { error: "out of order" } };
 
@@ -3139,6 +3179,7 @@ const SCENES = [
     window: true,
     steps: [{ click: "#control-menu" }, { click: "#end-session" }],
   },
+  ...TERMINAL_PANE_SCENES,
   ...SHEET_SCENES,
   ROW_SENTENCES,
   ...TAG_SCENES,

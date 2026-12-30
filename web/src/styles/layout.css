@@ -197,11 +197,11 @@
     box-sizing: border-box;
     width: 100%;
     max-width: var(--measure);
+    margin-inline: auto;
   }
 
   .wrap[data-arrangement="desk"][data-view="overview"] .main-scroll > :not(.start-panel) {
     max-width: var(--measure-alone);
-    margin-inline: auto;
   }
 
   /* The terminal takes the column's whole width; what surrounds it keeps off the edges. */

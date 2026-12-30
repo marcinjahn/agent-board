@@ -2317,7 +2317,9 @@ What it reports will appear here.", beside its terminal.
 
 - **The sessions** are 236 px wide, 264 px in a window of 1300 px or more, or what you give them
   with their handle, from 184 to 360 px.
-- **The Overview** is from 380 to 500 px wide, to 560 px in a window of 1300 px or more.
+- **The Overview** is at least 380 px wide, and as wide as you make it with the divider below while
+  the Control view keeps its least. Its content is at most 680 px wide and stands in the middle of a
+  wider Overview.
 - **The Control view** takes the rest, and at least 375 px (less where 80 columns of the terminal
   take less). Its terminal has at least 80 columns and is scaled down to fit a narrower pane.
 
@@ -2354,8 +2356,10 @@ of the panes and reaches 12 px into the pane at its left and 23 px into the one 
   release the last one).
 - **The split,** the Overview's share of the width of those two panes, is one for every session.
   A window of another width keeps the proportion, within the limits, and a limit does not change what
-  is kept. Until you first move the divider, and after a reset, the Overview is as wide as it gets
-  without the terminal being scaled down for it, within its limits.
+  is kept. So a much wider window, or a closed sessions list, can give a wider Overview than the one
+  you set. Until you first move the divider, and after a reset, the Overview is as wide as it gets
+  without the terminal being scaled down for it, from 380 px to 500 px, or to 560 px in a window of
+  1300 px or more.
 - **Where it is kept:** in the browser, for the address the page was opened at. `localhost`, the
   `.local` name, a LAN address and a Tailscale name each have their own, and a split set at one is not
   known at another or in another browser. Other open tabs at the same address follow. A browser that

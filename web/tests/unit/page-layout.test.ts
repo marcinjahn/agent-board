@@ -242,7 +242,7 @@ test("a split is the Overview half's share of the width, held within the limits"
   assert.strictEqual(overviewWidth(0.5, ROOM), 559);
   assert.strictEqual(overviewWidth(0.4, ROOM), 447);
   assert.strictEqual(overviewWidth(0.1, ROOM), 380);
-  assert.strictEqual(overviewWidth(0.9, ROOM), 560);
+  assert.strictEqual(overviewWidth(0.9, ROOM), 743);
 });
 
 test("at the narrowest window with all panes any split gives 380 pixels", function () {
@@ -280,7 +280,7 @@ test("a width is rounded and held within the limits", function () {
   assert.strictEqual(clampOverview(500.4, ROOM), 500);
   assert.strictEqual(clampOverview(500.5, ROOM), 501);
   assert.strictEqual(clampOverview(-20, ROOM), 380);
-  assert.strictEqual(clampOverview(5000, ROOM), 560);
+  assert.strictEqual(clampOverview(5000, ROOM), 743);
 });
 
 function press(key: string, width: number, changes?: Partial<DividerKey>) {
@@ -313,8 +313,8 @@ test("an arrow stops the divider at its limits", function () {
     const held = { shiftKey: shiftKey };
     assert.deepStrictEqual(press("ArrowLeft", 385, held), { width: 380 });
     assert.deepStrictEqual(press("ArrowLeft", 380, held), { width: 380 });
-    assert.deepStrictEqual(press("ArrowRight", 555, held), { width: 560 });
-    assert.deepStrictEqual(press("ArrowRight", 560, held), { width: 560 });
+    assert.deepStrictEqual(press("ArrowRight", 738, held), { width: 743 });
+    assert.deepStrictEqual(press("ArrowRight", 743, held), { width: 743 });
   }
 });
 
@@ -322,7 +322,7 @@ test("Home and End move the divider to its limits and Enter resets it, with or w
   for (const shiftKey of [false, true]) {
     const held = { shiftKey: shiftKey };
     assert.deepStrictEqual(press("Home", 470, held), { width: 380 });
-    assert.deepStrictEqual(press("End", 470, held), { width: 560 });
+    assert.deepStrictEqual(press("End", 470, held), { width: 743 });
     assert.deepStrictEqual(press("Enter", 470, held), { reset: true });
   }
 });
@@ -346,15 +346,64 @@ test("the divider's values are percentages of the width the halves share", funct
   assert.deepStrictEqual(separatorValues(470, ROOM, 97), {
     now: 42,
     min: 34,
-    max: 50,
+    max: 66,
     text: "Overview 42%, terminal 97 columns",
   });
   assert.deepStrictEqual(separatorValues(470, ROOM, null), {
     now: 42,
     min: 34,
-    max: 50,
+    max: 66,
     text: "Overview 42%",
   });
+});
+
+/* A window, the width of its sessions list, and what its halves share: the width, the Overview's
+   greatest and default widths, and the greatest width as a percentage. */
+const WINDOWS = [
+  [1133, 236, 879, 504, 380, 57],
+  [1400, 264, 1118, 743, 470, 66],
+  [2000, 264, 1718, 1343, 560, 78],
+] as const;
+
+test("the Overview can be made as wide as leaves the Control view 375 pixels, and is no wider by default", function () {
+  for (const [windowWidth, sessions, span, max, standard, share] of WINDOWS) {
+    const room = halves(PAGE, windowWidth, sessions)!;
+    const at = `${windowWidth}`;
+    assert.deepStrictEqual(room, { span, min: 380, max, standard }, at);
+    assert.strictEqual(span - overviewWidth(0.95, room), 375, at);
+    assert.strictEqual(clampOverview(5000, room), max, at);
+    assert.strictEqual(separatorValues(max, room, null).max, share, at);
+    const key = (name: string, width: number) =>
+      dividerKey(
+        {
+          key: name,
+          shiftKey: false,
+          ctrlKey: false,
+          altKey: false,
+          metaKey: false,
+        },
+        width,
+        room,
+      );
+    assert.deepStrictEqual(key("ArrowRight", max - 10), { width: max }, at);
+    assert.deepStrictEqual(key("ArrowRight", max), { width: max }, at);
+    assert.deepStrictEqual(key("End", standard), { width: max }, at);
+    assert.deepStrictEqual(key("Home", max), { width: 380 }, at);
+    assert.deepStrictEqual(key("Enter", max), { reset: true }, at);
+  }
+});
+
+test("a split made in a wide window is held within the limits of a narrower one", function () {
+  const wide = halves(PAGE, 2000, 264)!;
+  const narrow = halves(PAGE, 1133, 236)!;
+  const split = readSplit(splitText(wide.max, wide));
+  assert.strictEqual(overviewWidth(split, narrow), narrow.max);
+  assert.strictEqual(overviewWidth(split, wide), wide.max);
+});
+
+test("a terminal whose 80 columns need under 375 pixels leaves the Overview the rest", function () {
+  const room = halves(measures({ cellWidth: 4 }), 1400, 264)!;
+  assert.strictEqual(room.span - room.max, 344);
 });
 
 test("the sessions list is between 184 and 360 pixels wide", function () {

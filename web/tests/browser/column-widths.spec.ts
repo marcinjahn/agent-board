@@ -1,7 +1,7 @@
 import type { Locator, Page } from "@playwright/test";
 
 import { storedValue } from "./overview";
-import { rectangleOf } from "./support/geometry";
+import { rectangleOf, scrollOf } from "./support/geometry";
 import { expect, test, testOnKeptSession } from "./support/test";
 
 test.skip(({ isMobile }) => isMobile, "a phone has no columns");
@@ -20,7 +20,8 @@ const HANDLES = [
     key: "agent-board.split",
     /* What is stored for a width is a share of the two views. */
     stored: /^0\.\d{4}$/,
-    /* In this window the column starts as wide as it gets, so it can only be made narrower. */
+    /* The column starts at its greatest default width, and is tried from there towards the narrow
+       side. */
     widens: false,
   },
   {
@@ -132,34 +133,138 @@ for (const { name, handle: id, column: of, key, stored, widens } of HANDLES) {
   );
 }
 
+/* Windows with the Overview's width where the Control view has its least, 375 px. */
+for (const { window, widest } of [
+  { window: 1133, widest: 504 },
+  { window: 1400, widest: 743 },
+  { window: 2000, widest: 1343 },
+])
+  testOnKeptSession(
+    `in a window of ${window} px the Overview is as wide as leaves the terminal 375 px and 80 columns, and no narrower than 380`,
+    async ({ page, keptSession: { sid }, terminal }) => {
+      await page.setViewportSize({ width: window, height: 900 });
+      await page.goto(`/#${sid}`);
+      await terminal.connected();
+      const divider = page.locator("#divider");
+      const overview = page.locator("#main-scroll");
+      const control = page.locator("#control");
+      const standard = await widthOf(overview);
+      const expectWidest = async () => {
+        await expect.poll(() => widthOf(overview)).toBeCloseTo(widest, 0);
+        await expect.poll(() => widthOf(control)).toBeCloseTo(375, 0);
+      };
+
+      await drag(page, divider, window);
+      await expectWidest();
+      await expect(divider).toHaveAttribute(
+        "aria-valuetext",
+        /, terminal 80 columns$/,
+      );
+      await expect
+        .poll(() => terminal.frames("fit").at(-1)?.cols, {
+          message: "the columns the session is asked to take",
+        })
+        .toBe(80);
+      await page.reload();
+      await terminal.connected();
+      await expectWidest();
+
+      await drag(page, divider, -window);
+      await expect.poll(() => widthOf(overview)).toBe(380);
+
+      await divider.press("End");
+      await expectWidest();
+      await divider.press("Enter");
+      await expect.poll(() => widthOf(overview)).toBeCloseTo(standard, 0);
+      await divider.press("End");
+      await expectWidest();
+      await divider.dblclick();
+      await expect.poll(() => widthOf(overview)).toBeCloseTo(standard, 0);
+    },
+  );
+
 testOnKeptSession(
-  "the divider keeps the Overview between 380 and 500 px, 560 in a roomy window, and the terminal at 80 columns",
+  "with the Control view at its least width, all of its bar is in sight and nothing scrolls sideways",
   async ({ page, keptSession: { sid }, terminal }) => {
-    await page.setViewportSize({ width: 1133, height: 900 });
+    await page.setViewportSize({ width: 1400, height: 900 });
     await page.goto(`/#${sid}`);
     await terminal.connected();
-    const divider = page.locator("#divider");
+    const control = page.locator("#control");
+    const bar = page.locator("#control-bar");
+    const state = bar.locator("#control-state");
+
+    await drag(page, page.locator("#divider"), 1400);
+
+    await expect.poll(() => widthOf(control)).toBeCloseTo(375, 0);
+    const { width, visibleWidth } = await scrollOf(control);
+    expect(width).toBeLessThanOrEqual(visibleWidth);
+    await expect(state).toHaveText("Connected");
+    const said = await scrollOf(state);
+    expect(said.width).toBeLessThanOrEqual(said.visibleWidth);
+    const pane = await rectangleOf(control);
+    const controls = await bar.locator("button:visible").all();
+    expect(controls).not.toHaveLength(0);
+    for (const part of [state, ...controls]) {
+      const shown = await rectangleOf(part);
+      expect(shown.left).toBeGreaterThanOrEqual(pane.left);
+      expect(shown.right).toBeLessThanOrEqual(pane.right);
+      expect(shown.top).toBeGreaterThanOrEqual(pane.top);
+      expect(shown.bottom).toBeLessThanOrEqual(pane.bottom);
+    }
+  },
+);
+
+testOnKeptSession(
+  "a split made in a wide window leaves every pane within its limits in a narrower one",
+  async ({ page, keptSession: { sid }, terminal }) => {
+    await page.setViewportSize({ width: 2000, height: 900 });
+    await page.goto(`/#${sid}`);
+    await terminal.connected();
     const overview = page.locator("#main-scroll");
 
-    await drag(page, divider, 900);
-    await expect.poll(() => widthOf(overview)).toBe(500);
-    expect(await widthOf(page.locator("#control"))).toBeGreaterThanOrEqual(375);
-    await expect(divider).toHaveAttribute(
-      "aria-valuetext",
-      /, terminal 80 columns$/,
+    await drag(page, page.locator("#divider"), 2000);
+    await expect.poll(() => widthOf(overview)).toBeCloseTo(1343, 0);
+    const stored = await storedValue(page, "agent-board.split");
+    await page.setViewportSize({ width: 1133, height: 900 });
+
+    await expect.poll(() => widthOf(overview)).toBeCloseTo(504, 0);
+    expect(await widthOf(page.locator("#control"))).toBeCloseTo(375, 0);
+    expect(await widthOf(page.locator("#sessions"))).toBe(236);
+    const scrolled = await scrollOf(page.locator("html"));
+    expect(scrolled.width).toBeLessThanOrEqual(scrolled.visibleWidth);
+    expect(await storedValue(page, "agent-board.split")).toBe(stored);
+  },
+);
+
+testOnKeptSession(
+  "the Overview's content keeps a column of 680 px, in the middle of a wider pane",
+  async ({ page, keptSession: { sid }, terminal }) => {
+    await page.setViewportSize({ width: 2000, height: 900 });
+    await page.goto(`/#${sid}`);
+    const overview = page.locator("#main-scroll");
+    const content = page.locator("#app");
+    /* The pane's width, and the room at each side of its content, with a split that gives it
+       `width` of the 1718 px the two views share. */
+    const placedAt = async (width: number) => {
+      await page.evaluate(
+        (split) => localStorage.setItem("agent-board.split", split),
+        (width / 1718).toFixed(4),
+      );
+      await page.reload();
+      await terminal.connected();
+      await expect.poll(() => widthOf(overview)).toBe(width);
+      const pane = await rectangleOf(overview);
+      const column = await rectangleOf(content);
+      return [column.left - pane.left, pane.right - column.right];
+    };
+    await terminal.connected();
+    const padding = await overview.evaluate((pane) =>
+      parseFloat(getComputedStyle(pane).paddingLeft),
     );
-    await expect
-      .poll(() => terminal.frames("fit").at(-1)?.cols, {
-        message: "the columns the session is asked to take",
-      })
-      .toBe(80);
 
-    await drag(page, divider, -900);
-    await expect.poll(() => widthOf(overview)).toBe(380);
-
-    await page.setViewportSize({ width: 1800, height: 900 });
-    await drag(page, divider, 900);
-    await expect.poll(() => widthOf(overview)).toBe(560);
+    expect(await placedAt(1200)).toEqual([260, 260]);
+    expect(await widthOf(content)).toBe(680);
+    expect(await placedAt(500)).toEqual([padding, padding]);
   },
 );
 

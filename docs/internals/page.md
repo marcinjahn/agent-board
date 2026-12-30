@@ -340,10 +340,11 @@
   closes, and what is stored is left as it is.
   It also holds the rule of the split, the Overview's share of the width it has with the Control
   pane, which the divider sets (`halves()`, `readSplit()`, `splitText()`, `overviewWidth()`): the
-  Overview is from 380 px to 500 px wide, from a window of 1300 px to 560 px, and leaves the
-  Control pane its least (`leastControlWidth()`: 375 px, or what 80 columns take where that is
-  less). Without a split it is as wide as it gets without the terminal being scaled down for it,
-  and a limit never rewrites the stored split. It holds the divider's keys
+  Overview is at least 380 px wide and leaves the Control pane its least (`leastControlWidth()`:
+  375 px, or what 80 columns take where that is less), which is its only greatest width. Without a
+  split it is as wide as it gets without the terminal being scaled down for it, up to 500 px, from a
+  window of 1300 px to 560 px, and a limit never rewrites the stored split. It holds the divider's
+  keys
   too (`dividerKey()`: Left and Right move it by 16 px, with Shift by 80 px, Home and End go to the
   limits, Enter resets; a double click resets as well). The page keeps the split in `localStorage`
   under `agent-board.split`. The sessions pane has a handle of its own, with the same keys
@@ -357,7 +358,7 @@
   drag closes a pane; the terminal frame's side margins (`--term-inset`) are part of what 80
   columns take. `sizeColumns()` sets `--sessions-width` and `--main-width` on `.wrap` only where
   the width in use differs from the style sheet's own. The content of the Overview must hold at
-  380 px in a wide window.
+  380 px in a wide window; in a pane wider than its column (`--measure`) it stands in the middle.
 
 ### A sheet and the on-screen keyboard
 

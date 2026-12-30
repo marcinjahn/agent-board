@@ -247,7 +247,8 @@ type ListedRow = { top: number; bottom: number; waiting: boolean };
 /* The narrowest window, in CSS pixels, whose panes stand side by side; see arrangement(). */
 var DESK_MIN_WIDTH = 900;
 
-/* From this window width, in CSS pixels, the sessions list and the Overview are wider. */
+/* From this window width, in CSS pixels, the sessions list and the Overview are wider without a
+   stored width. */
 var ROOMY_WIDTH = 1300;
 
 /* The least columns of a terminal in a pane, which is scaled to show them. */
@@ -257,10 +258,10 @@ var SIDE_BY_SIDE_COLUMNS = 80;
    for SIDE_BY_SIDE_COLUMNS is scaled down. */
 var CONTROL_MIN_WIDTH = 375;
 
-/* The Overview pane's least and greatest width, in CSS pixels. */
+/* The Overview pane's least width, and the greatest it takes without a split, in CSS pixels. */
 var OVERVIEW_MIN_WIDTH = 380;
-var OVERVIEW_MAX_WIDTH = 500;
-var OVERVIEW_ROOMY_MAX_WIDTH = 560;
+var OVERVIEW_STANDARD_MAX_WIDTH = 500;
+var OVERVIEW_ROOMY_STANDARD_MAX_WIDTH = 560;
 
 /* The sessions list's width without a stored one, and its limits, in CSS pixels. */
 var SESSIONS_WIDTH = 236;
@@ -474,8 +475,9 @@ function sessionsValues(width: number, room: Limits): DividerValues {
 /* The room the two halves have side by side, or null when it cannot be worked out. `sessions` is the
    width the sessions list is shown at, null where it is a rail, which has no handle. `span` is the
    width of the two halves together, without the divider, `min` and `max` are the limits of the
-   Overview half, and `standard` is its width without a split: as wide as it gets without the
-   terminal being scaled down for it. */
+   Overview half, `max` leaving the Control view its least width, and `standard` is its width without
+   a split: as wide as it gets without the terminal being scaled down for it, up to a greatest of its
+   own. */
 function halves(
   measures: ReadMeasures,
   windowWidth: number,
@@ -487,20 +489,22 @@ function halves(
     sessions === null ? measures.rail : sessions + measures.handle;
   var span =
     widthOfPanes(windowWidth, measures) - beforeOverview - measures.handle;
-  var most =
-    windowWidth >= ROOMY_WIDTH ? OVERVIEW_ROOMY_MAX_WIDTH : OVERVIEW_MAX_WIDTH;
-  var limits = {
-    min: OVERVIEW_MIN_WIDTH,
-    max: Math.max(
-      OVERVIEW_MIN_WIDTH,
-      Math.min(most, Math.floor(span - leastControlWidth(measures))),
-    ),
-  };
+  var max = Math.max(
+    OVERVIEW_MIN_WIDTH,
+    Math.floor(span - leastControlWidth(measures)),
+  );
+  var standardMax =
+    windowWidth >= ROOMY_WIDTH
+      ? OVERVIEW_ROOMY_STANDARD_MAX_WIDTH
+      : OVERVIEW_STANDARD_MAX_WIDTH;
   return {
     span: span,
-    min: limits.min,
-    max: limits.max,
-    standard: clampWidth(span - terminalMinWidth(measures), limits),
+    min: OVERVIEW_MIN_WIDTH,
+    max: max,
+    standard: clampWidth(span - terminalMinWidth(measures), {
+      min: OVERVIEW_MIN_WIDTH,
+      max: Math.min(standardMax, max),
+    }),
   };
 }
 
