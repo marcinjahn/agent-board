@@ -1509,6 +1509,41 @@ const BOARDS = {
       },
     },
   },
+  /* A session with both places of the Overview, each with something that waits, and one with
+     Items alone. */
+  places: {
+    bookings: {
+      title: "Reading room bookings",
+      turn: stopped(5),
+      items: { "loan-period": decision, "shelf-codes": action },
+      initiative: {
+        name: "reading-room-bookings",
+        phases: [
+          {
+            title: "Seat plan",
+            status: "completed",
+            startedAt: ago({ days: 3 }),
+            completedAt: ago({ days: 2 }),
+          },
+          {
+            ...inProgressSince(6, "Booking form"),
+            tasks: [
+              task(1, "Choose the opening hours", "pending", {
+                type: "user",
+                model: undefined,
+              }),
+            ],
+          },
+          { title: "Reminders", status: "pending" },
+        ],
+      },
+    },
+    periodicals: {
+      title: "Periodicals shelf",
+      turn: stopped(8),
+      items: { "shelf-codes": action },
+    },
+  },
   /* Tasks that wait, each saying why or since when it could have started. A phase that an open item
      names and a session that is idle keep other tasks from saying that the plan gives no reason, so
      these are apart. */
@@ -1903,7 +1938,8 @@ const WORK_PHASES_MOVED = [
    not told of the window's size again, either of which would move what the keyboard left behind.
    Where the visible viewport, the sheet and its field are is printed with each of its pictures.
    `stored` is what the browser has stored before the page loads, `permission` what it says of
-   notifications, and `contrast` how much contrast it asks for. */
+   notifications, and `contrast` how much contrast it asks for. `hover` names what the pointer
+   rests on in the picture; without it the pointer is over nothing that was pressed. */
 const TO_THE_LIST = { click: "#sessions-back", in: ["phone"] };
 /* A desk too narrow for three panes starts with the sessions as a rail. */
 const OPEN_THE_SESSIONS = { click: "#sessions-open", ifShown: true };
@@ -2819,6 +2855,30 @@ const FOLDS_SCENES = [
   }),
 ];
 
+/* A scene of the board `places`. */
+const placeScene = (name, hash, more) => ({
+  name,
+  board: "places",
+  hash,
+  ready: SESSION_SHOWN,
+  ...more,
+});
+
+const PLACE_TAB_SCENES = [
+  placeScene("place-tabs-items", "bookings"),
+  placeScene("place-tabs-initiative", "bookings/initiative"),
+  placeScene("place-tabs-control", "bookings/control", {
+    ready: "#terminal-frame .xterm-rows",
+    window: true,
+  }),
+  placeScene("place-tabs-silenced", "bookings", {
+    ready: SILENCED_SHOWN,
+    added: { sessions: { bookings: { silenced: SILENCED } } },
+  }),
+  placeScene("place-tabs-hovered", "bookings", { hover: "#place-initiative" }),
+  placeScene("place-tabs-none", "periodicals"),
+];
+
 const SCENES = [
   { name: "waiting", board: "main", hash: "loans", ready: SESSION_SHOWN },
   {
@@ -3372,6 +3432,7 @@ const SCENES = [
   ...TAG_SCENES,
   ...READ_SCENES,
   ...FOLDS_SCENES,
+  ...PLACE_TAB_SCENES,
 ];
 
 const isStartedAnew = (name) => typeof BOARDS[name] === "function";
@@ -3625,6 +3686,8 @@ async function takePicture(browser, job) {
       await tab.evaluate(() => {
         window.visualViewport.dispatchEvent(new Event("resize"));
       });
+    // Only now does what the pointer is to rest on stand where the picture has it.
+    if (job.scene.hover) await (await find(job.scene.hover)).hover();
     await settle();
     const measured = job.scene.standIn ? await measure(tab) : null;
 

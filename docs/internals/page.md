@@ -182,7 +182,9 @@
   the sheet to resume, the settings, the shortcuts or a row is open no other key is taken. `n` starts a session or moves
   the focus into an open form, `?` opens the shortcuts (not on a phone), and `1`, `2` and `3` go to the places Items,
   Initiative and Control, where the session has them; beside the Overview `3` moves the focus to the
-  terminal. Side by side, `[` closes and opens the sessions and `]` the Control view, also while the
+  terminal. While a tab of the row of tabs has the focus, the row takes the left and right arrows,
+  Home and End itself, and only from there do `1` and `2` take the focus along to the chosen tab.
+  Side by side, `[` closes and opens the sessions and `]` the Control view, also while the
   focus is in the Control view, except in a field and the terminal.
   `web/src/pane-scroll.ts` scrolls `#page-pane` where the browser does not: by the scroll keys while
   nothing has the focus or a button of the phone's bars or of the list's foot has it (Space and Enter
@@ -321,7 +323,8 @@
   `display: contents` and orders their parts with `order`. There the page has two levels:
   the sessions list, a page of its own (`listInSight()` of `sessions.ts`) drawn by the component
   that draws the list at the side, and above it the session with its places, which the bar of places
-  switches; elsewhere a switch in the session's header does (`place-switch.tsx`). `components/page.tsx`
+  chooses among; elsewhere the row of tabs at the foot of the session's header does, a tab list
+  (`PlaceTabs` of `place-tabs.tsx`). `components/page.tsx`
   renders the start button at the foot of the list's page, at the head of the list or in the
   sessions rail, and the session
   menu, which both arrangements have, so each exists once. In the Control view alone `#app` stays, because it holds the header.
@@ -586,7 +589,7 @@ What browsers do, as read on 2026-12-30:
   device or the owner. The page shows it in that session's place Items, after "To read"; a
   starting session shows none. The reply of `POST /api/start` still has `warning`, which the page
   does not read.
-- A starting session has the Control view, with no place switch or message box: alone in `phone`, and
+- A starting session has the Control view, with no row of tabs or message box: alone in `phone`, and
   in `desk` beside the Overview pane, which holds the session's head over one sentence that says it
   is starting. Where no window shows the session, the line that says how to join it, with "Copy",
   stands under the status in the bar over the terminal; a phone shows nothing else of that bar, so
@@ -700,7 +703,8 @@ What browsers do, as read on 2026-12-30:
   key, so a row that stays in its group keeps its element, except an item's row in a view, which is
   replaced when its mark changes. They stand in three containers of `#app`,
   `main-views` (the header, or what stands in its place), `main-items` and `main-initiative`, which
-  stay the same whether they stand under or beside one another. `main-initiative` has the
+  stay the same whether they stand under or beside one another; while the row of tabs is drawn,
+  `main-items` and `main-initiative` are its tab panels. `main-initiative` has the
   initiative alone, and the place that is out of sight stays as it was drawn last (`PlaceContent`
   of `components/overview.tsx`). `main-items` has, in this order whatever waits: "Needs you",
   "To read", the notice of the start, "Pull requests, in merge order", the custom views, "Waiting on

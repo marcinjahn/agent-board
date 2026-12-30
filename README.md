@@ -1947,7 +1947,8 @@ to three places:
 
 In a window 900 px wide or more, by touch as with a mouse or trackpad, Items or Initiative and the
 Control view are shown side by side (see [Both views side by side](#both-views-side-by-side)), and
-the switch at the top of the session's header chooses between Items and Initiative. In a narrower
+a row of tabs under the session's header chooses between Items and Initiative: Items with the
+count of the session, Initiative with a round mark while a phase waits for you. In a narrower
 window the bar at the bottom of the page chooses among all three places. The "Items" button shows
 the [count of the session](#the-count-of-a-session), so the count stays in sight in the Control
 view. The Control view has no search, and the page's keyboard shortcuts are off while the focus is
@@ -2155,7 +2156,8 @@ by side `[` and `]` close and open the sessions and the Control view. `]` is lis
 session that has a Control view. `j`, `k` and the arrows walk the rows of items, phases and tasks,
 Enter opens the row by itself, and Escape closes it. Space marks an action done, opens a decision at
 its answer, opens the Control view for a dialog that can be answered there, and shows or hides a
-phase's tasks.
+phase's tasks. While a tab of [the row of tabs](#the-control-view) has the focus, the left and
+right arrows, Home and End choose a place instead of the session.
 
 By touch in a window narrower than 900 px, while the on-screen keyboard is open for a field other
 than the message box and the terminal, such as the search or a field of the start form, what is below the bar
@@ -2307,8 +2309,8 @@ silencing](#pausing-resuming-and-silencing-on-the-page). What you might see:
 
 In a window 900 px wide or more, by touch as with a mouse or trackpad, the page stands in three
 panes: the sessions list, the Overview and the Control view, each scrolling by itself. This is the
-side-by-side layout. The session's header is in the Overview, and there is no Control switch: a
-session with an initiative has an Items and Initiative switch under its header. A session without a
+side-by-side layout. The session's header is in the Overview, and there is no Control tab: a
+session with an initiative has the tabs Items and Initiative under its header. A session without a
 terminal to reach (not reported yet, ended or with a board not readable) has no Control pane, and a
 starting session has its header with the `⋯` menu in the Overview, over "This session is starting.
 What it reports will appear here.", beside its terminal.
@@ -2968,8 +2970,8 @@ its argument, not through the terminal.
   sessions list, after the sessions there, with the name and "Starting" in its second line. It has no
   count. While it is being ended it says "Ending…" instead, and once its terminal may not be
   connected again, "Idle". Its address is `#starting:<name>`, which survives a reload. In a window
-  narrower than 900 px the page of a starting session shows its terminal alone, with no switch and no
-  bar of places, and the top bar shows a shorter form of the line above the terminal, with the whole
+  narrower than 900 px the page of a starting session shows its terminal alone, with no bar of
+  places, and the top bar shows a shorter form of the line above the terminal, with the whole
   line in the session menu.
 - **Ending it.** "End session", then "End `<name>`?", ends it as `agent-board kill` does. If it is
   still running 20 seconds later, the control says "Could not end this session: it is still
