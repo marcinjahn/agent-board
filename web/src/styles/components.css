@@ -785,41 +785,36 @@
   }
 
   /* Their drawing alone, so as wide as they are high. */
-  .start-bar-buttons > :is(#settings-open, #sessions-close) {
+  :is(.start-bar-buttons > #sessions-close, .sessions-foot > #settings-open) {
     width: var(--control-small);
     padding: 0;
   }
 
-  /* With less room in the head, a wide font's label would push the settings button of a touch screen
-     to a line of its own. */
-  @container (width < 200px) {
-    .start-bar-buttons > #start-open {
-      width: var(--control-small);
-      padding: 0;
-    }
-
-    .start-bar-buttons .start-open-label {
-      display: none;
-    }
+  .sessions-foot {
+    box-shadow: inset 0 1px 0 var(--line-strong);
   }
 
-  /* Its button, its question and its report are items of the head or the foot of the list. */
+  /* Its button, its question and its report are items of the foot of the list. */
   .pause-all:not(.on-rail) {
     display: contents;
   }
 
-  /* On a line below the other buttons, which leave no room for its words beside them. */
-  .start-bar .pause-all > * {
-    order: 2;
+  .sessions-foot .pause-all > .btn {
+    flex: 1 1 auto;
+  }
+
+  .sessions-foot .pause-all > :not(.btn) {
+    order: -1;
     flex: 1 0 100%;
   }
 
+  /* With less room, a wide font's words would push the settings button to a line of its own. */
   @container (width < 200px) {
-    .start-bar .pause-all > .btn {
+    .sessions-foot .pause-all > .btn {
       flex: none;
     }
 
-    .start-bar .pause-all-words {
+    .sessions-foot .pause-all-words {
       display: none;
     }
   }

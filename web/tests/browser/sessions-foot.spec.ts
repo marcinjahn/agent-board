@@ -1,0 +1,302 @@
+/* The foot of the open sessions list on the desk, which holds "Pause all" and the settings button. */
+
+import type { Page } from "@playwright/test";
+
+import { answerControls } from "./board-replies";
+import { backToList } from "./navigation";
+import { hold } from "./overview";
+import { answerAddresses } from "./settings";
+import { inkOf, rectangleOf, scrollOf } from "./support/geometry";
+import { expect, test, testOnKeptSession } from "./support/test";
+import { useWideFont } from "./support/wide-font";
+
+const working = { state: "working", minutes: 1 } as const;
+
+const TABLET = { width: 1133, height: 744 };
+
+const BOARD = /\/api\/board(?:\?|$)/;
+const CONTROLS = /\/api\/session-controls$/;
+
+const column = (page: Page) => page.locator("#sessions");
+const head = (page: Page) => page.locator("#start-bar");
+const list = (page: Page) => page.locator("#tabs");
+const foot = (page: Page) => page.locator("#sessions-foot");
+const pauseAll = (page: Page) => foot(page).locator("#pause-all-open");
+const settings = (page: Page) => foot(page).locator("#settings-open");
+const warnings = (page: Page) => column(page).locator("#board-warnings");
+
+/** Expects the foot to end the column, with its buttons on one line of one height. */
+async function expectFootTidy(page: Page): Promise<void> {
+  const around = await rectangleOf(foot(page));
+  const pause = await rectangleOf(pauseAll(page));
+  const gear = await rectangleOf(settings(page));
+  const message = JSON.stringify({ around, pause, gear });
+  expect(around.bottom, message).toBeCloseTo(
+    (await rectangleOf(column(page))).bottom,
+    0,
+  );
+  expect(pause.top, message).toBeCloseTo(gear.top, 1);
+  expect(pause.height, message).toBeCloseTo(gear.height, 1);
+  expect(gear.width, message).toBeCloseTo(gear.height, 1);
+  expect(pause.left, message).toBeGreaterThanOrEqual(around.left + 15.5);
+  expect(gear.left, message).toBeGreaterThanOrEqual(pause.right + 3.5);
+  expect(around.right - gear.right, message).toBeCloseTo(8, 0);
+  expect(gear.top - around.top, message).toBeGreaterThanOrEqual(7.5);
+  expect(around.bottom - gear.bottom, message).toBeGreaterThanOrEqual(7.5);
+}
+
+test.describe("on the desk", () => {
+  test.skip(({ isMobile }) => isMobile, "a phone's list has a foot of its own");
+
+  for (const { input, viewport, hasTouch } of [
+    {
+      input: "a mouse",
+      viewport: { width: 1400, height: 900 },
+      hasTouch: false,
+    },
+    { input: "a mouse", viewport: TABLET, hasTouch: false },
+    { input: "a finger", viewport: TABLET, hasTouch: true },
+  ])
+    test.describe(`with ${input} at ${viewport.width} px`, () => {
+      test.use({ viewport, hasTouch });
+
+      testOnKeptSession(
+        "Pause all and the settings button stand at the foot of the sessions, and not in their head",
+        async ({ page, keptSession: { sid } }) => {
+          await page.goto(`/#${sid}`);
+          await expect(pauseAll(page)).toBeVisible();
+          await expect(settings(page)).toBeVisible();
+          await expect(head(page).getByRole("button")).toHaveText([
+            "New session",
+            "",
+          ]);
+          await expect(
+            head(page).locator("#pause-all-open, #settings-open"),
+          ).toHaveCount(0);
+          await expectFootTidy(page);
+        },
+      );
+    });
+
+  for (const { controls, answer } of [
+    { controls: "come late", answer: { pausable: true } },
+    { controls: "are not there", answer: null },
+  ])
+    test(`no part of the sessions moves when the session controls ${controls}`, async ({
+      page,
+      sessions,
+    }) => {
+      const { sid } = await sessions.add({ turn: working });
+      await answerControls(page, sid, answer);
+      /* Asked before the answer above. */
+      let release = () => {};
+      const released = new Promise<void>((resolve) => (release = resolve));
+      await page.route(CONTROLS, async (route) => {
+        await released;
+        await route.fallback();
+      });
+      await page.goto(`/#${sid}`);
+      const row = list(page).locator(".tab").first();
+      await expect(row).toBeVisible();
+      await expect(settings(page)).toBeVisible();
+      await expect(pauseAll(page)).toHaveCount(0);
+      const boxes = () =>
+        Promise.all(
+          [head(page), list(page), row, foot(page), settings(page)].map(
+            rectangleOf,
+          ),
+        );
+      const before = await boxes();
+
+      const answered = page.waitForResponse(CONTROLS);
+      release();
+      await (await answered).finished();
+
+      if (answer) await expect(pauseAll(page)).toBeVisible();
+      else await expect(pauseAll(page)).toHaveCount(0);
+      expect(await boxes()).toEqual(before);
+    });
+
+  for (const warned of [false, true]) {
+    const expectAtLowerEdge = async (page: Page) => {
+      await expect(list(page)).toBeHidden();
+      await expect(settings(page)).toBeVisible();
+      await expect(warnings(page)).toBeVisible({ visible: warned });
+      const box = await rectangleOf(foot(page));
+      expect(box.bottom).toBeCloseTo(
+        (await rectangleOf(column(page))).bottom,
+        0,
+      );
+      if (warned)
+        expect((await rectangleOf(warnings(page))).bottom).toBeCloseTo(
+          box.top,
+          0,
+        );
+      return box;
+    };
+
+    test.describe(`${warned ? "below a warning" : "without a warning"}`, () => {
+      test.beforeEach(({ page }) =>
+        answerAddresses(page, { wildcardConfigured: warned }),
+      );
+
+      test("the foot is at the lower edge while the board is read, and stays there with the list", async ({
+        page,
+        sessions,
+      }) => {
+        const { sid } = await sessions.add();
+        const release = await hold(page, BOARD);
+        await page.goto(`/#${sid}`);
+        const before = await expectAtLowerEdge(page);
+
+        release();
+
+        await expect(list(page)).toBeVisible();
+        await expect(pauseAll(page)).toBeVisible();
+        expect(await rectangleOf(foot(page))).toEqual(before);
+      });
+
+      test("the foot is at the lower edge of a board that does not answer", async ({
+        page,
+      }) => {
+        await page.route(BOARD, (route) =>
+          route.fulfill({ status: 500, json: { error: "out of order" } }),
+        );
+        const answered = page.waitForResponse(BOARD);
+        await page.goto("/");
+        await (await answered).finished();
+        await expectAtLowerEdge(page);
+      });
+
+      test("the foot is at the lower edge of a board without a session", async ({
+        page,
+      }) => {
+        await page.goto("/");
+        await expect(page.locator("#app")).toContainText(
+          "No sessions on this board yet",
+        );
+        await expectAtLowerEdge(page);
+      });
+    });
+  }
+
+  testOnKeptSession(
+    "the buttons of the foot stand above the safe area of the screen",
+    async ({ page, keptSession: { sid } }) => {
+      await page.goto(`/#${sid}`);
+      await expect(pauseAll(page)).toBeVisible();
+      const below = async () =>
+        (await rectangleOf(column(page))).bottom -
+        (await rectangleOf(settings(page))).bottom;
+      const own = await below();
+
+      const devtools = await page.context().newCDPSession(page);
+      await devtools.send("Emulation.setSafeAreaInsetsOverride", {
+        insets: { bottom: 34 },
+      });
+
+      await expect.poll(below).toBeCloseTo(own + 34, 1);
+      expect((await rectangleOf(pauseAll(page))).bottom).toBeCloseTo(
+        (await rectangleOf(settings(page))).bottom,
+        1,
+      );
+    },
+  );
+
+  test("a long list scrolls between the head and the foot", async ({
+    page,
+    sessions,
+  }) => {
+    await page.setViewportSize(TABLET);
+    const added = await sessions.addAll(Array.from({ length: 24 }, () => ({})));
+    await page.goto(`/#${added[0].sid}`);
+    const rows = list(page).locator(".tab");
+    await expect(rows).toHaveCount(added.length);
+    await expect(pauseAll(page)).toBeVisible();
+    const line = page.locator("#tabs-more");
+    await expect(line).toBeVisible();
+    const box = await rectangleOf(foot(page));
+    const listed = await rectangleOf(list(page));
+    expect(listed.top).toBeCloseTo((await rectangleOf(head(page))).bottom, 0);
+    expect(listed.bottom).toBeLessThanOrEqual(box.top + 0.5);
+    expect((await rectangleOf(line)).bottom).toBeCloseTo(listed.bottom, 0);
+
+    const { height, visibleHeight } = await scrollOf(list(page));
+    expect(height).toBeGreaterThan(visibleHeight);
+    for (const part of [0.5, 1]) {
+      await list(page).evaluate((element, part) => {
+        element.scrollTop =
+          (element.scrollHeight - element.clientHeight) * part;
+      }, part);
+      expect(await rectangleOf(foot(page))).toEqual(box);
+    }
+    await expect(rows.last()).toBeInViewport({ ratio: 1 });
+    expect((await rectangleOf(rows.last())).bottom).toBeLessThanOrEqual(
+      box.top + 0.5,
+    );
+    expect(await scrollOf(column(page))).toMatchObject({ top: 0 });
+  });
+
+  for (const { input, hasTouch } of [
+    { input: "a mouse", hasTouch: false },
+    { input: "a finger", hasTouch: true },
+  ])
+    test.describe(`with ${input}`, () => {
+      test.use({ viewport: TABLET, hasTouch });
+
+      for (const { width, words } of [
+        { width: 184, words: false },
+        { width: 236, words: true },
+        { width: 360, words: true },
+      ])
+        test(`in a list of ${width} px Pause all is its bars and its number, ${words ? "with" : "without"} its words`, async ({
+          page,
+          sessions,
+        }) => {
+          const { sid } = await sessions.add({ turn: working });
+          await answerControls(page, sid, { pausable: true });
+          /* With the terminal closed the list is never a rail. */
+          await page.addInitScript((stored) => {
+            localStorage.setItem("agent-board.sessions", stored);
+            localStorage.setItem("agent-board.terminal", "closed");
+          }, String(width));
+          await page.goto(`/#${sid}`);
+          await expect
+            .poll(async () => (await rectangleOf(column(page))).width)
+            .toBe(width);
+
+          for (const font of ["the page's own font", "a wide font"]) {
+            if (font === "a wide font") await useWideFont(page);
+            await test.step(`in ${font}`, async () => {
+              await expect(pauseAll(page)).toHaveAccessibleName(
+                "Pause all (1)",
+              );
+              await expect(pauseAll(page).getByText("(1)")).toBeVisible();
+              await expect(
+                pauseAll(page).locator(".pause-all-words"),
+              ).toBeVisible({ visible: words });
+              await expectFootTidy(page);
+              for (const button of [pauseAll(page), settings(page)])
+                expect(
+                  (await inkOf(button, button)).cutOff,
+                  "what is cut off a button",
+                ).toBeLessThanOrEqual(0.5);
+            });
+          }
+        });
+    });
+});
+
+testOnKeptSession(
+  "on a phone the list has no foot but its own, with the buttons that start a session and pause all",
+  async ({ page, isMobile, keptSession: { sid } }) => {
+    test.skip(!isMobile, "the desk's list has the sessions foot");
+    await page.goto(`/#${sid}`);
+    await backToList(page);
+    const buttons = page.locator("#list-foot").getByRole("button");
+    await expect(buttons).toHaveCount(2);
+    await expect(buttons.first()).toHaveAttribute("id", "start-open");
+    await expect(buttons.last()).toHaveAttribute("id", "pause-all-open");
+    await expect(foot(page)).toHaveCount(0);
+  },
+);

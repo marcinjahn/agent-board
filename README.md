@@ -2198,11 +2198,12 @@ on-screen keyboard, dragging over the terminal and the area of the handles.
 From 900 px of width:
 
 - **The sessions** stand in [a list](#the-sessions-list) at the side, headed by "Sessions", the "New
-  session" button, the Settings button and the button that closes the sessions to
-  [a rail](#both-views-side-by-side). In a narrow column, and by touch at any width, the heading and
-  the close button have the first line and the other two stand below. When not all rows fit, a line at the lower edge of the list says
-  how many are below and how many of those are in "Waiting for you"; a press on it scrolls on. Below
-  the list stand the warnings, when there are any.
+  session" button and the button that closes the sessions to [a rail](#both-views-side-by-side). In a
+  narrow column, and by touch at any width, the heading and the close button have the first line and
+  "New session" stands below. When not all rows fit, a line at the lower edge of the list says how
+  many are below and how many of those are in "Waiting for you"; a press on it scrolls on. Below the
+  list stand the warnings, when there are any, and at the lower edge of the window
+  ["Pause all"](#pausing-resuming-and-silencing-on-the-page) and the Settings button.
 - **The settings** open over the page from the Settings button, which shows a drawing alone and is
   named "Board settings". They hold [these groups](#the-settings). "Close", Escape, going back and a
   press beside them close them.
@@ -2266,9 +2267,10 @@ scrolls with the sheet's text, so scroll down to it. Closing the keyboard puts t
 By touch side by side, the on-screen keyboard leaves the panes where they are, fitted into the part
 of the window it does not cover. Their widths stay, so the terminal loses rows only, and a field of a
 pane that is typed in is brought to the middle of it, while what you read in the reading view keeps
-its place. With less than 220 px above the keyboard the bars at the top of the panes go. Moving the
-focus into or out of the Control view while the keyboard stays open also changes the terminal's
-rows, because the key row shows only while the focus is there.
+its place. With less than 220 px above the keyboard the bars at the top of the panes go, while
+"Pause all" and the Settings button stay at the foot of the sessions. Moving the focus into or out
+of the Control view while the keyboard stays open also changes the terminal's rows, because the key
+row shows only while the focus is there.
 
 Sizes go by the input alone. With a finger (a coarse pointer), at any window width, rows, buttons and
 the choices in the settings are larger: a row is at least 60 px high against 50, a button 44 against 34.
@@ -2818,12 +2820,12 @@ session and a session whose board cannot be read have none. Paused sessions are 
   notification, and it is left out of the numbers of the list's groups, of the back arrow and of the
   browser tab's title. Its row stays where it is, and its items and reports are listed as before,
   with their number in grey.
-- **"Pause all (n)"**, under "New session" and "Settings" (beside them in a narrow list, an icon on
-  the closed list, at the foot of a phone's list), asks only the sessions that work or are blocked.
-  It asks first, "Pause 3 working sessions?", with "Pause", "Force pause" and "Cancel", and
-  afterwards reports how many were asked, which wait for a question, which did not answer, could not
-  be saved or could not be reached, and how many cannot be paused or were idle and left alone. With
-  no session to ask it is off, and its tooltip says "No session is working".
+- **"Pause all (n)"**, at the foot of the sessions list (without its words in a narrow list, an icon
+  on the closed list), asks only the sessions that work or are blocked. It asks first, "Pause 3
+  working sessions?", with "Pause", "Force pause" and "Cancel", and afterwards reports how many were
+  asked, which wait for a question, which did not answer, could not be saved or could not be
+  reached, and how many cannot be paused or were idle and left alone. With no session to ask it is
+  off, and its tooltip says "No session is working".
 
 Where a control cannot be used, the page says why:
 

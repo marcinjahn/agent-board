@@ -66,11 +66,12 @@
   `session-id-control.tsx`, `archive-control.tsx` and `end-control.tsx`, in that order: a panel in the
   session's header, a sheet on a phone, which begins with the session's whole title as a heading
   where the header's panel has none, since the header above it shows the title), the sheet of
-  keyboard shortcuts, the sessions column (the start button, `start-button.tsx`; the settings button,
-  `settings-button.tsx`; the list, `sessions-list.tsx`; the warnings, `board-warnings.tsx`; side by
-  side also the button that closes the column, and in its place when closed the sessions rail,
-  `sessions-rail.tsx`, with the warnings folded at the head of `#main-scroll`), Pause all with its
-  question and report (`pause-all.tsx`, in the column, the rail or the list's foot), the sheet to
+  keyboard shortcuts, the sessions column (the start button, `start-button.tsx`; the list,
+  `sessions-list.tsx`; the warnings, `board-warnings.tsx`; side by side also the button that closes
+  the column, and last the sessions foot, `#sessions-foot`, with Pause all and the settings button,
+  `settings-button.tsx`; in place of all these when closed the sessions rail, `sessions-rail.tsx`,
+  with the warnings folded at the head of `#main-scroll`), Pause all with its question and report
+  (`pause-all.tsx`, in the sessions foot, the rail or the foot of a phone's list), the sheet to
   resume a session (`resume-sheet.tsx`, with the choices and failures of `start-controls.tsx`, which
   the start form draws too), the
   board's settings (`board-settings.tsx`, with `appearance-settings.tsx`,
@@ -315,7 +316,7 @@
   changes the parts around the terminal and resizes it, and either use takes the bar of places
   away. On a touch screen with panes either use does, as the keyboard takes from the height of all
   of them: the class `low-panes` of `.wrap` takes the bars of all panes away together where little
-  is left, the key row shows only while the Control pane has the focus
+  is left (the sessions foot stays), the key row shows only while the Control pane has the focus
   (`LayoutStore.controlFocused`), and what is read in the reading view keeps its place (`keepPlace()`).
   On a touch screen a focused field of the page is
   scrolled to the centre, of its own pane where there are panes, at every step of the keyboard
@@ -358,8 +359,12 @@
   under `agent-board.split`. The sessions pane has a handle of its own, with the same keys
   (`sessionsRoom()`, `sessionsWidth()`, `sessionsKey()`), in `desk` while it is no rail; it is
   236 px by default, 264 px from a window of 1300 px, and from 184 to 360 px, and its width is kept
-  in whole px under `agent-board.sessions`. Below 224 px the start button in its head is its icon
-  alone, by a container rule, so that it shares a line with the settings button in any font.
+  in whole px under `agent-board.sessions`. Two container rules hold in any font: with a mouse the
+  head is one line from 268 px on, and below 224 px Pause all in the sessions foot is its icon and
+  its number alone. The foot has one height with and without Pause all, so nothing moves when the
+  session controls are read. A question or a report that opens in it is brought into sight by
+  scrolling the column (`showInColumn()` of `components/page.tsx`), which scrolls as a whole in a low
+  window.
   `SESSIONS_HANDLE` and `DIVIDER` in `layout.ts` hold what
   differs between the two, and the pointer, key and adjustment code of `components/handle.tsx` serves
   both. Whether all three panes fit (`allPanesFit()`) goes by the default sessions width, so no

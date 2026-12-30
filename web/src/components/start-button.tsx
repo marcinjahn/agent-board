@@ -8,8 +8,7 @@ const button = createRef<HTMLButtonElement>();
 const NAME = "New session";
 
 /* The button that opens and closes the start form. It stands in one place at a time, which the
-   parts around it choose. The head of a narrow sessions list hides the label by its style, so the
-   name and the tooltip never depend on it. */
+   parts around it choose. */
 export function StartButton({
   hidden = false,
   iconOnly = false,
@@ -36,7 +35,7 @@ export function StartButton({
       onClick={onPress}
     >
       <Icon name="plus" />
-      {!iconOnly && <span class="start-open-label">{NAME}</span>}
+      {!iconOnly && <span>{NAME}</span>}
     </button>
   );
 }

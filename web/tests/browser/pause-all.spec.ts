@@ -1,7 +1,7 @@
 import type { Locator, Page } from "@playwright/test";
 
 import { backToList } from "./navigation";
-import { rectangleOf } from "./support/geometry";
+import { rectangleOf, scrollOf } from "./support/geometry";
 import { expect, test } from "./support/test";
 import { useWideFont } from "./support/wide-font";
 
@@ -118,7 +118,7 @@ test("Pause all asks first, and is taken back by Escape, by Cancel and by time",
 
   await expect(button(page)).toHaveAccessibleName("Pause all (2)");
   await expect(button(page)).toHaveText("Pause all (2)");
-  const place = isMobile ? ".list-foot" : ".start-bar";
+  const place = isMobile ? ".list-foot" : ".sessions-foot";
   await expect(page.locator(place).locator("#pause-all-open")).toBeVisible();
 
   const ask = async () => {
@@ -167,11 +167,26 @@ for (const { answer, force } of [
       released,
     );
     await openList(page, sid, isMobile);
+    const line = await rectangleOf(button(page));
+    /** Expects `part` between the list and the line of the button, which stays where it was. */
+    const expectAboveLine = async (part: Locator) => {
+      const box = await rectangleOf(part);
+      const opener = await rectangleOf(button(page));
+      expect(box.bottom).toBeLessThanOrEqual(opener.top);
+      if (isMobile) return;
+      const list = await rectangleOf(page.locator("#tabs"));
+      const settings = await rectangleOf(page.locator("#settings-open"));
+      expect(opener).toEqual(line);
+      expect(box.top).toBeGreaterThanOrEqual(list.bottom);
+      expect(box.left).toBeCloseTo(opener.left, 0);
+      expect(box.right).toBeCloseTo(settings.right, 0);
+    };
 
     await button(page).click();
     await expect(question(page)).toHaveAccessibleName(
       "Pause 1 working session?",
     );
+    await expectAboveLine(question(page));
     await question(page)
       .getByRole("button", { name: answer, exact: true })
       .click();
@@ -185,14 +200,7 @@ for (const { answer, force } of [
     await expect(said.locator("p")).toHaveText(SENTENCES);
     expect(sent).toEqual([{ force }]);
 
-    const box = await rectangleOf(report(page));
-    const list = await rectangleOf(page.locator("#tabs"));
-    const opener = await rectangleOf(button(page));
-    if (isMobile) expect(box.bottom).toBeLessThanOrEqual(opener.top);
-    else {
-      expect(box.top).toBeGreaterThanOrEqual(opener.bottom);
-      expect(box.bottom).toBeLessThanOrEqual(list.top);
-    }
+    await expectAboveLine(report(page));
 
     await report(page).getByRole("button", { name: "Dismiss" }).click();
     await expect(report(page)).toHaveCount(0);
@@ -256,6 +264,7 @@ for (const { width, font } of [
   { width: 184, font: "the page's own font" },
   { width: 184, font: "a wide font" },
   { width: 236, font: "a wide font" },
+  { width: 360, font: "a wide font" },
 ])
   test(`Pause all, its question and its report fit a phone or a list of ${width} px in ${font}`, async ({
     page,
@@ -264,49 +273,224 @@ for (const { width, font } of [
   }) => {
     test.skip(isMobile && width !== 184, "a phone's list has one width");
     const { sid } = await sessions.add({ turn: working });
+    await expectAllFits(page, sid, { width, font, isMobile });
+  });
+
+test.describe("by touch on the desk", () => {
+  test.skip(({ isMobile }) => isMobile, "a phone is touched in every case");
+  test.use({ viewport: { width: 1133, height: 744 }, hasTouch: true });
+
+  for (const width of [184, 236, 360])
+    test(`Pause all, its question and its report fit a list of ${width} px in a wide font`, async ({
+      page,
+      sessions,
+    }) => {
+      const { sid } = await sessions.add({ turn: working });
+      const font = "a wide font";
+      await expectAllFits(page, sid, { width, font, isMobile: false });
+    });
+});
+
+/** Expects nothing of Pause all to be cut off or to overflow, before, while and after it asks. */
+async function expectAllFits(
+  page: Page,
+  sid: string,
+  { width, font, isMobile }: { width: number; font: string; isMobile: boolean },
+): Promise<void> {
+  await allowPausing(page, [sid]);
+  await takePauses(page, () => ({ json: EVERY_SENTENCE }));
+  if (isMobile) await page.setViewportSize({ width: 320, height: 667 });
+  else
+    await page.addInitScript((stored) => {
+      localStorage.setItem("agent-board.sessions", stored);
+      localStorage.setItem("agent-board.terminal", "closed");
+    }, String(width));
+  await openList(page, sid, isMobile);
+  if (font === "a wide font") await useWideFont(page);
+
+  const holder = page.locator(isMobile ? ".list-foot" : ".sessions-foot");
+  const expectTargets = async (part: Locator) => {
+    for (const target of await part.getByRole("button").all()) {
+      await expectFits(target, holder, "a button");
+      if (isMobile)
+        expect((await rectangleOf(target)).height).toBeGreaterThanOrEqual(44);
+    }
+  };
+  await expect(button(page)).toHaveAccessibleName("Pause all (1)");
+  await expect(button(page)).toContainText("(1)");
+  const words = button(page).locator(".pause-all-words");
+  if (!isMobile && width === 184) await expect(words).toBeHidden();
+  else await expect(words).toBeVisible();
+  await expectTargets(holder);
+
+  await button(page).click();
+  await expectFits(question(page), holder, "the question");
+  await expectTargets(question(page));
+  await question(page)
+    .getByRole("button", { name: "Pause", exact: true })
+    .click();
+  await expect(report(page)).toBeVisible();
+  await expectFits(report(page), holder, "the report");
+  await expectTargets(report(page));
+  expect(
+    await page.evaluate(
+      () =>
+        document.documentElement.scrollWidth -
+        document.documentElement.clientWidth,
+    ),
+  ).toBe(0);
+}
+
+test.describe("at the foot of the sessions", () => {
+  test.skip(({ isMobile }) => isMobile, "a phone's list has a foot of its own");
+  test.use({ viewport: { width: 1133, height: 744 } });
+
+  const column = (page: Page) => page.locator("#sessions");
+  const foot = (page: Page) => page.locator("#sessions-foot");
+
+  test("in a low window the sessions scroll as a whole, down to the question or the report that opens", async ({
+    page,
+    sessions,
+  }) => {
+    const [{ sid }] = await sessions.addAll([
+      { turn: working },
+      ...Array.from({ length: 5 }, () => ({})),
+    ]);
     await allowPausing(page, [sid]);
     await takePauses(page, () => ({ json: EVERY_SENTENCE }));
-    if (isMobile) await page.setViewportSize({ width: 320, height: 667 });
-    else
-      await page.addInitScript((stored) => {
-        localStorage.setItem("agent-board.sessions", stored);
-        localStorage.setItem("agent-board.terminal", "closed");
-      }, String(width));
-    await openList(page, sid, isMobile);
-    if (font === "a wide font") await useWideFont(page);
+    await openList(page, sid, false);
+    await expect(button(page)).toBeVisible();
+    const heightOf = async (part: string) =>
+      (await rectangleOf(page.locator(part))).height;
+    const least =
+      (await heightOf("#start-bar")) + 120 + (await heightOf("#sessions-foot"));
+    await page.setViewportSize({ width: 1133, height: Math.floor(least) - 20 });
 
-    const holder = page.locator(isMobile ? ".list-foot" : ".start-bar");
-    const expectTargets = async (part: Locator) => {
-      for (const target of await part.getByRole("button").all()) {
-        await expectFits(target, holder, "a button");
-        if (isMobile)
-          expect((await rectangleOf(target)).height).toBeGreaterThanOrEqual(44);
-      }
+    await expect
+      .poll(async () => {
+        const { height, visibleHeight } = await scrollOf(column(page));
+        return height - visibleHeight;
+      })
+      .toBeGreaterThan(0);
+    const last = await rectangleOf(foot(page));
+    expect(last.top).toBeGreaterThanOrEqual(
+      (await rectangleOf(page.locator("#tabs"))).bottom - 0.5,
+    );
+    const { top, height } = await scrollOf(column(page));
+    expect(last.bottom + top).toBeCloseTo(height, 0);
+
+    const expectWhole = async (part: Locator) => {
+      await expect(part).toBeInViewport({ ratio: 1 });
+      const box = await rectangleOf(part);
+      const seen = await rectangleOf(column(page));
+      expect(box.top).toBeGreaterThanOrEqual(seen.top - 0.5);
+      expect(box.bottom).toBeLessThanOrEqual(seen.bottom + 0.5);
+      for (const around of [".wrap", "html"])
+        expect(
+          await scrollOf(page.locator(around)),
+          `the scroll of ${around}`,
+        ).toMatchObject({ left: 0, top: 0 });
     };
-    await expect(button(page)).toHaveAccessibleName("Pause all (1)");
-    await expect(button(page)).toContainText("(1)");
-    const words = button(page).locator(".pause-all-words");
-    if (!isMobile && width === 184) await expect(words).toBeHidden();
-    else await expect(words).toBeVisible();
-    await expectTargets(holder);
-
     await button(page).click();
-    await expectFits(question(page), holder, "the question");
-    await expectTargets(question(page));
+    await expect(question(page)).toBeFocused();
+    await expectWhole(question(page));
     await question(page)
       .getByRole("button", { name: "Pause", exact: true })
       .click();
     await expect(report(page)).toBeVisible();
-    await expectFits(report(page), holder, "the report");
-    await expectTargets(report(page));
-    expect(
-      await page.evaluate(
-        () =>
-          document.documentElement.scrollWidth -
-          document.documentElement.clientWidth,
-      ),
-    ).toBe(0);
+    await expectWhole(report(page));
   });
+
+  for (const { length, count } of [
+    { length: "short", count: 2 },
+    { length: "long", count: 20 },
+  ])
+    test(`Tab goes from the head over the rows of a ${length} list to the foot`, async ({
+      page,
+      sessions,
+    }) => {
+      const added = await sessions.addAll(
+        Array.from({ length: count }, () => ({ turn: working })),
+      );
+      await allowPausing(page, [added[0].sid]);
+      await openList(page, added[0].sid, false);
+      await expect(button(page)).toHaveAccessibleName("Pause all (1)");
+      const rows = page.locator("#tabs .tab");
+      await expect(rows).toHaveCount(count);
+      const ids = await rows.evaluateAll((all) => all.map(({ id }) => id));
+      const focused = () =>
+        page.evaluate(
+          () =>
+            document.activeElement!.id || document.activeElement!.textContent,
+        );
+      const follow = async (expected: string[], key = "Tab") => {
+        for (const next of expected) {
+          await page.keyboard.press(key);
+          expect(await focused(), `after ${key}`).toBe(next);
+        }
+      };
+
+      const line = page.locator("#tabs-more");
+      await page.locator("#start-open").focus();
+      await follow(["sessions-close", ...ids]);
+      await expect(line).toBeHidden();
+      await follow(["pause-all-open", "settings-open", "sessions-handle"]);
+
+      await page.locator("#tabs").evaluate((element) => {
+        element.scrollTop = 0;
+      });
+      if (length === "short") await expect(line).toBeHidden();
+      else {
+        await expect(line).toBeVisible();
+        await button(page).focus();
+        /* The browser scrolls the list on whenever the line gets the focus, and at the end of the list
+           the line goes. So it gets the focus once. */
+        await follow(["tabs-more"], "Shift+Tab");
+        await follow(["pause-all-open"]);
+      }
+
+      await button(page).click();
+      await expect(question(page)).toBeFocused();
+      await button(page).focus();
+      await follow(["Pause", "Force pause", "Cancel", "settings-open"]);
+    });
+
+  test("closing and opening the sessions keeps the focus on their buttons, and an open question with Pause all", async ({
+    page,
+    sessions,
+  }) => {
+    const { sid } = await sessions.add({ turn: working });
+    await allowPausing(page, [sid]);
+    await openList(page, sid, false);
+    const rail = page.locator("#sessions-rail");
+
+    for (const id of ["#pause-all-open", "#settings-open"]) {
+      await foot(page).locator(id).focus();
+      await page.keyboard.press("[");
+      await expect(rail.locator("button:focus")).toHaveCount(1);
+      await page.keyboard.press("[");
+      await expect(page.locator("#sessions-close")).toBeFocused();
+      await expect(foot(page).locator(id)).toBeVisible();
+    }
+
+    await button(page).click();
+    await expect(foot(page).locator("#pause-all-question")).toBeVisible();
+    await page.locator("#sessions-close").click();
+    await expect(
+      rail.locator(".pause-all-panel #pause-all-question"),
+    ).toBeVisible();
+    await expect(
+      rail.locator("#start-open, #pause-all-open, #settings-open"),
+    ).toHaveCount(3);
+    expect(
+      await rail
+        .locator("#start-open, #pause-all-open, #settings-open")
+        .evaluateAll((all) => all.map(({ id }) => id)),
+    ).toEqual(["start-open", "pause-all-open", "settings-open"]);
+    await page.locator("#sessions-open").click();
+    await expect(foot(page).locator("#pause-all-question")).toBeVisible();
+  });
+});
 
 test.describe("on the rail", () => {
   test.skip(({ isMobile }) => isMobile, "a phone has no rail");
@@ -341,6 +525,11 @@ test.describe("on the rail", () => {
     await opener.click();
     await expect(question(page)).toBeFocused();
     await expectBeside();
+    for (const around of ["#sessions", ".wrap", "html"])
+      expect(
+        await scrollOf(page.locator(around)),
+        `the scroll of ${around}`,
+      ).toMatchObject({ left: 0, top: 0 });
     await question(page)
       .getByRole("button", { name: "Pause", exact: true })
       .click();

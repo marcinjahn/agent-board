@@ -2,7 +2,7 @@
    became of it. It stands in one place at a time, which the parts around it choose. */
 
 import { createRef } from "preact";
-import { useLayoutEffect } from "preact/hooks";
+import { useLayoutEffect, useRef } from "preact/hooks";
 
 import {
   askToPauseAll,
@@ -20,22 +20,25 @@ const question = createRef<HTMLDivElement>();
 
 const focusButton = () => button.current?.focus({ preventScroll: true });
 
-/* The head of a narrow sessions list hides the words by its style, so the name never depends on it. */
+/* The foot of a narrow sessions list hides the words by its style, so the name never depends on it. */
 export function PauseAll({
   pauseAll,
   iconOnly = false,
+  onSaid,
 }: {
   pauseAll: PauseAllSnapshot;
   /** For the rail, where the question and the report have no room but in a panel beside it. */
   iconOnly?: boolean;
+  /** Gets the question or the report once it is on the page. */
+  onSaid?: (part: HTMLElement) => void;
 }) {
   const { atWork, pausing, asking, report } = pauseAll;
   const name = pauseAllName(atWork);
   const usable = atWork > 0 && !pausing;
   const said = (
     <>
-      {asking && <Question atWork={atWork} />}
-      {report && <Report sentences={report} />}
+      {asking && <Question atWork={atWork} onSaid={onSaid} />}
+      {report && <Report sentences={report} onSaid={onSaid} />}
     </>
   );
   return (
@@ -82,13 +85,19 @@ export function PauseAll({
 }
 
 /* Takes the focus itself and not on its first button, which a key held down would press. */
-function Question({ atWork }: { atWork: number }) {
-  useLayoutEffect(
-    () => () => {
+function Question({
+  atWork,
+  onSaid,
+}: {
+  atWork: number;
+  onSaid?: (part: HTMLElement) => void;
+}) {
+  useLayoutEffect(() => {
+    if (question.current) onSaid?.(question.current);
+    return () => {
       if (question.current?.contains(document.activeElement)) focusButton();
-    },
-    [],
-  );
+    };
+  }, []);
   return (
     <div
       ref={question}
@@ -131,9 +140,19 @@ function Question({ atWork }: { atWork: number }) {
   );
 }
 
-function Report({ sentences }: { sentences: string[] }) {
+function Report({
+  sentences,
+  onSaid,
+}: {
+  sentences: string[];
+  onSaid?: (part: HTMLElement) => void;
+}) {
+  const report = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    if (report.current) onSaid?.(report.current);
+  }, [sentences]);
   return (
-    <div class="pause-all-report" id="pause-all-report">
+    <div ref={report} class="pause-all-report" id="pause-all-report">
       <div role="status">
         {sentences.map((sentence) => (
           <p key={sentence}>{sentence}</p>

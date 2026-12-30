@@ -2771,6 +2771,27 @@ const PAUSE_SCENES = [
     stored: { "agent-board.sessions-pane": "closed" },
     arrangements: ["desk"],
   }),
+  pauseScene("session-groups-narrow", {
+    stored: { "agent-board.sessions": "184" },
+    arrangements: ["desk"],
+  }),
+  pauseScene("session-groups-warned", {
+    answers: {
+      "api/addresses": answered({
+        ...ADDRESS_ANSWERS["api/addresses"].GET.body,
+        wildcardConfigured: true,
+      }),
+    },
+    steps: [...TO_THE_SESSIONS, { show: "#board-warnings" }],
+  }),
+  pauseScene("session-groups-no-controls", {
+    answers: {
+      "api/session-controls": {
+        GET: { status: 404, body: { error: "not found" } },
+      },
+    },
+    steps: [...TO_THE_SESSIONS, { show: "#tabs" }],
+  }),
   pauseScene("pause-all-asked", {
     steps: [...PAUSE_ALL_ASKED, { show: "#pause-all-question" }],
   }),

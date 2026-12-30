@@ -88,10 +88,10 @@
     min-height: 0;
   }
 
-  /* The head of the list at its side, the list, which takes what is left and scrolls, and the
-     warnings. */
-  /* The button that closes the pane fills the heading's line, and the other two stand below it. The
-     padding keeps the two lines off the head's edges. */
+  /* The head of the list at its side, the list, which takes what is left and scrolls, the warnings
+     and the foot. */
+  /* The button that closes the pane fills the heading's line, and the one that starts a session stands
+     below it. The padding keeps the two lines off the head's edges. */
   .wrap[data-arrangement="desk"] .start-bar {
     container-type: inline-size;
     display: flex;
@@ -111,19 +111,19 @@
     flex: 1 0 calc(100% - var(--control-small) - var(--space-1));
   }
 
-  .start-bar-buttons > :is(#start-open, #settings-open) {
+  .start-bar-buttons > #start-open {
     order: 1;
   }
 
-  /* One line, where the column has room for the heading and all three buttons also in a wide font.
-     The larger buttons of a touch screen never have it. */
+  /* One line, where the column has room for the heading and both buttons also in a wide font. The
+     larger buttons of a touch screen never have it. */
   @media not (pointer: coarse) {
-    @container (min-width: 300px) {
+    @container (min-width: 244px) {
       .sessions-title {
         flex-basis: auto;
       }
 
-      .start-bar-buttons > :is(#start-open, #settings-open) {
+      .start-bar-buttons > #start-open {
         order: 0;
       }
     }
@@ -157,6 +157,24 @@
     margin-top: auto;
     padding: var(--space-3);
     box-shadow: 0 -1px 0 var(--line-strong);
+  }
+
+  /* The settings button keeps its place whether or not all sessions can be paused. */
+  .sessions-foot {
+    container-type: inline-size;
+    display: flex;
+    flex-wrap: wrap;
+    box-sizing: border-box;
+    align-items: center;
+    justify-content: flex-end;
+    gap: var(--space-2) var(--space-1);
+    padding: var(--space-2) var(--space-2) calc(var(--space-2) + env(safe-area-inset-bottom, 0px))
+      var(--space-4);
+  }
+
+  /* Without a list the free height is above the warnings, where one shows, and else above the foot. */
+  .board-warnings[hidden] + .sessions-foot {
+    margin-top: auto;
   }
 
   .wrap[data-arrangement="desk"] .workspace {
@@ -364,7 +382,7 @@
 
     /* What is pressed near the edge of its pane stays above it. Between the groups of rows a finger
        still takes the handle. */
-    .wrap[data-arrangement="desk"] .sessions :is(.start-bar, .grouped-head),
+    .wrap[data-arrangement="desk"] .sessions :is(.start-bar, .grouped-head, .sessions-foot),
     .wrap[data-arrangement="desk"]
       .main-scroll
       :is(.place-tabs, .search, .grouped-rows, button.grouped-label, .start-browser) {

@@ -504,6 +504,29 @@ test(
   },
 );
 
+test("at the desk the button of a warning comes by Tab before Pause all and the settings button", async ({
+  page,
+  sessions,
+  isMobile,
+}) => {
+  test.skip(isMobile, "a phone has the settings button in its bar");
+  await sessions.add();
+  await standInPermission(page);
+  await standInPushService(page);
+  await standInFailingPushService(page);
+  await standInHost(page, () => HOST_WITH_PUSH);
+  await page.goto("/");
+  await failAtOpening(page);
+  await expect(page.locator("#pause-all-open")).toBeVisible();
+
+  await warnings(page).getByRole("button", { name: "Open Settings" }).focus();
+
+  for (const next of ["#pause-all-open", "#settings-open"]) {
+    await page.keyboard.press("Tab");
+    await expect(page.locator(next)).toBeFocused();
+  }
+});
+
 test(
   "the failure line goes when the next opening finds the subscription held",
   { tag: "@any-size" },

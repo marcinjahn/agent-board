@@ -261,9 +261,22 @@ export function observeStartBar(observer: ResizeObserver): void {
   if (startBar.current) observer.observe(startBar.current);
 }
 
+/* Scrolls the column alone, just far enough: an element's own scrollIntoView would move the frame and
+   the document as well. A part higher than the column shows its beginning. */
+function showInColumn(part: HTMLElement): void {
+  const box = column.current;
+  if (!box) return;
+  const { top, bottom } = part.getBoundingClientRect();
+  const seen = box.getBoundingClientRect();
+  if (top < seen.top) box.scrollTop += Math.floor(top - seen.top);
+  else if (bottom > seen.bottom)
+    box.scrollTop += Math.ceil(Math.min(bottom - seen.bottom, top - seen.top));
+}
+
 /* On a phone the list is a page of its own, and the frame around it holds the buttons that start a
-   session and open the settings; side by side it is a pane with the two at its head, or, closed, a
-   rail with them at its foot. The settings can be opened also while the board cannot be read. */
+   session, pause all and open the settings. Side by side it is a pane with the first at its head and
+   the other two at its foot, or, closed, a rail with all three at its foot. The settings can be opened
+   also while the board cannot be read. */
 function SessionsColumn({
   snapshot,
   startFormShown,
@@ -294,8 +307,6 @@ function SessionsColumn({
               expanded={startFormShown}
               onPress={onStartButton}
             />
-            <SettingsButton onPress={onOpenSettings} />
-            {snapshot?.pauseAll && <PauseAll pauseAll={snapshot.pauseAll} />}
             <SessionsCloseButton onPress={onCloseSessions} />
           </div>
         )}
@@ -321,6 +332,14 @@ function SessionsColumn({
       )}
       {!rail && (!paged || snapshot?.listInSight) && (
         <BoardWarnings onOpenSettings={onOpenSettings} />
+      )}
+      {!paged && !rail && (
+        <div class="sessions-foot" id="sessions-foot">
+          {snapshot?.pauseAll && (
+            <PauseAll pauseAll={snapshot.pauseAll} onSaid={showInColumn} />
+          )}
+          <SettingsButton onPress={onOpenSettings} />
+        </div>
       )}
     </div>
   );

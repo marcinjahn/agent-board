@@ -14,8 +14,9 @@ import { standInPermission } from "./support/notification-permission";
 import { expect, test, testOnKeptSession } from "./support/test";
 import { useWideFont } from "./support/wide-font";
 
-/** Expects the head of the sessions column with all but Pause all in one line, or with the heading and
- * the button that closes the column over the others, and room around each line. */
+/** Expects the head of the sessions column to hold its heading, the start button and the button that
+ * closes the column, in one line or with the start button below the others, and room around each
+ * line. */
 async function expectHeadTidy(
   page: Page,
   form: "one line" | "wrapped",
@@ -27,41 +28,39 @@ async function expectHeadTidy(
     (await head.evaluate((element) =>
       parseFloat(getComputedStyle(element).paddingRight),
     ));
-  const [heading, start, settings, close] = [
+  await expect(head.getByRole("button")).toHaveCount(2);
+  const [heading, start, close] = [
     await rectangleOf(head.locator("h2")),
     await rectangleOf(head.locator("#start-open")),
-    await rectangleOf(head.locator("#settings-open")),
     await rectangleOf(head.locator("#sessions-close")),
   ];
-  const parts = { outer, heading, start, settings, close };
+  const parts = { outer, heading, start, close };
   const message = JSON.stringify(parts);
-  expect(settings.height, "the buttons' height").toBe(start.height);
-  expect(settings.width, "the settings button's width").toBe(settings.height);
   expect(close.height, "the close button's height").toBe(start.height);
   expect(close.width, "the close button's width").toBe(close.height);
-  for (const { right } of [start, settings, close])
+  for (const { right } of [start, close])
     expect(right, message).toBeLessThanOrEqual(edge + 0.5);
+  const cutOff = await head
+    .locator("#start-open")
+    .evaluate((element) => element.scrollWidth - element.clientWidth);
+  expect(cutOff, "what is cut off the start button").toBeLessThanOrEqual(0);
 
   const offCentre = (one: typeof heading, other: typeof heading) =>
     Math.abs(one.top + one.bottom - other.top - other.bottom);
   expect(offCentre(heading, close), message).toBeLessThanOrEqual(1);
   expect(close.left, message).toBeGreaterThanOrEqual(heading.right);
   if (form === "one line") {
-    for (const button of [start, settings])
-      expect(offCentre(heading, button), message).toBeLessThanOrEqual(1);
-    const pauseAll = await rectangleOf(head.locator("#pause-all-open"));
-    const about = `${JSON.stringify(pauseAll)}, ${message}`;
-    expect(start.top - outer.top, about).toBeGreaterThanOrEqual(7.5);
-    expect(pauseAll.top - start.bottom, about).toBeGreaterThanOrEqual(7.5);
-    expect(outer.bottom - pauseAll.bottom, about).toBeGreaterThanOrEqual(7.5);
+    expect(offCentre(heading, start), message).toBeLessThanOrEqual(1);
+    expect(start.left, message).toBeGreaterThanOrEqual(heading.right);
+    expect(close.left, message).toBeGreaterThanOrEqual(start.right);
+    expect(start.top - outer.top, message).toBeGreaterThanOrEqual(7.5);
+    expect(outer.bottom - start.bottom, message).toBeGreaterThanOrEqual(7.5);
     return;
   }
-  expect(offCentre(start, settings), message).toBeLessThanOrEqual(1);
-  const upper = Math.max(heading.bottom, close.bottom);
   const room = {
     above: Math.min(heading.top, close.top) - outer.top,
-    between: Math.min(start.top, settings.top) - upper,
-    below: outer.bottom - Math.max(start.bottom, settings.bottom),
+    between: start.top - Math.max(heading.bottom, close.bottom),
+    below: outer.bottom - start.bottom,
   };
   for (const [side, height] of Object.entries(room))
     expect(height, `${side}: ${message}`).toBeGreaterThanOrEqual(7.5);
@@ -203,12 +202,14 @@ for (const { input, hasTouch, buttonSize } of [
     test.skip(({ isMobile }) => isMobile, "a phone has no sessions column");
     test.use({ viewport: { width: 1133, height: 744 }, hasTouch });
 
-    for (const { width, labelled } of [
-      { width: 184, labelled: false },
-      { width: 236, labelled: true },
-    ])
+    for (const { width, form } of [
+      { width: 184, form: "wrapped" },
+      { width: 236, form: "wrapped" },
+      { width: 268, form: hasTouch ? "wrapped" : "one line" },
+      { width: 360, form: hasTouch ? "wrapped" : "one line" },
+    ] as const)
       testOnKeptSession(
-        `in a list of ${width} px the start button stands beside the settings ${labelled ? "with its label" : "as its icon alone"}`,
+        `in a list of ${width} px the start button has its label, ${form === "one line" ? "beside the heading" : "on a line below the heading"}`,
         async ({ page, keptSession: { sid } }) => {
           /* With the terminal closed the list is never a rail, which has no head. */
           await page.addInitScript((stored) => {
@@ -229,16 +230,11 @@ for (const { input, hasTouch, buttonSize } of [
           for (const font of ["the page's own font", "a wide font"]) {
             if (font === "a wide font") await useWideFont(page);
             await test.step(`in ${font}`, async () => {
-              await expectHeadTidy(page, "wrapped");
-              const settings = await rectangleOf(settingsButton(page));
-              expect(settings.height, "the settings button").toBe(buttonSize);
+              await expectHeadTidy(page, form);
+              const { height } = await rectangleOf(start);
+              expect(height, "the start button").toBe(buttonSize);
               await expect(start).toHaveAttribute("title", "New session");
-              await expect(start.getByText("New session")).toBeVisible({
-                visible: labelled,
-              });
-              const { width, height } = await rectangleOf(start);
-              if (labelled) expect(width).toBeGreaterThan(height);
-              else expect(width).toBe(height);
+              await expect(start.getByText("New session")).toBeVisible();
             });
           }
         },

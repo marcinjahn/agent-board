@@ -169,17 +169,13 @@ async function expectSheetInMiddleBesideTerminal(page: Page) {
   );
 }
 
-/** The heading with the button that closes the pane at the right edge, and below them the buttons that
- * start a session and open the settings, side by side with `spare` px of room beside them. */
-async function expectHeadInTwoRows(
-  page: Page,
-  { spare }: { spare: number },
-): Promise<void> {
+/** The heading with the button that closes the pane at the right edge, and below them the button that
+ * starts a session. */
+async function expectHeadInTwoRows(page: Page): Promise<void> {
   const bar = page.locator("#start-bar");
   await expect(bar.locator("#start-open")).toBeVisible();
   const heading = await rectangleOf(bar.locator("h2"));
   const start = await rectangleOf(bar.locator("#start-open"));
-  const settings = await rectangleOf(bar.locator("#settings-open"));
   const close = await rectangleOf(bar.locator("#sessions-close"));
   const padding = await bar.evaluate((element) =>
     parseFloat(getComputedStyle(element).paddingRight),
@@ -190,15 +186,10 @@ async function expectHeadInTwoRows(
   expect(close.left).toBeGreaterThanOrEqual(heading.right);
   expect(close.right).toBeCloseTo(edge, 0);
   expect(close.bottom).toBeLessThanOrEqual(start.top);
-
-  expect(Math.abs(middleOf(settings) - middleOf(start))).toBeLessThanOrEqual(1);
-  expect(settings.left).toBeGreaterThanOrEqual(start.right);
-  expect(edge - settings.right, "the room beside them").toBeGreaterThanOrEqual(
-    spare,
-  );
+  expect(start.left).toBeCloseTo(heading.left, 0);
 
   const pane = await rectangleOf(page.locator("#sessions"));
-  for (const [what, button] of Object.entries({ start, settings, close }))
+  for (const [what, button] of Object.entries({ start, close }))
     expectInside(button, pane, what);
 }
 
@@ -264,12 +255,9 @@ async function expectControlBarWhole(
   return state;
 }
 
-for (const { width, spare } of [
-  { width: 184, spare: -0.5 },
-  { width: 236, spare: 16 },
-])
+for (const width of [184, 236])
   testOnKeptSession(
-    `with a mouse the sessions' head has its close button beside the heading in a list of ${width} px, and the others below`,
+    `with a mouse the sessions' head has its close button beside the heading in a list of ${width} px, and the start button below`,
     async ({ page, keptSession: { sid } }) => {
       await page.addInitScript(
         (stored) => localStorage.setItem("agent-board.sessions", stored),
@@ -277,7 +265,7 @@ for (const { width, spare } of [
       );
       await page.goto(`/#${sid}`);
       await expect.poll(() => widthOf(page.locator("#sessions"))).toBe(width);
-      await expectHeadInTwoRows(page, { spare });
+      await expectHeadInTwoRows(page);
     },
   );
 
@@ -285,10 +273,10 @@ test.describe("on a tablet", () => {
   test.use({ viewport: TABLET, hasTouch: true });
 
   testOnKeptSession(
-    "the sessions' head has its close button beside the heading and the others in a row below",
+    "the sessions' head has its close button beside the heading and the start button in a row below",
     async ({ page, keptSession: { sid } }) => {
       await page.goto(`/#${sid}`);
-      await expectHeadInTwoRows(page, { spare: 16 });
+      await expectHeadInTwoRows(page);
     },
   );
 
@@ -615,6 +603,10 @@ test.describe("on a tablet", () => {
     await page.clock.runFor(SETTLED_MS);
     for (const bar of [".start-bar", ".head", ".control-bar"])
       await expect(page.locator(bar)).toBeHidden();
+    for (const button of ["#pause-all-open", "#settings-open"])
+      await expect(
+        page.locator("#sessions-foot").locator(button),
+      ).toBeInViewport({ ratio: 1 });
     const typed = await rectangleOf(message);
     expect(typed.top).toBeGreaterThanOrEqual(0);
     expect(typed.bottom).toBeLessThanOrEqual(200);
@@ -931,11 +923,11 @@ test.describe("at 900 px", () => {
   test.use({ viewport: { width: 900, height: 700 }, hasTouch: true });
 
   testOnKeptSession(
-    "the head of the opened sessions has its close button beside the heading and the others in a row below",
+    "the head of the opened sessions has its close button beside the heading and the start button in a row below",
     async ({ page, keptSession: { sid } }) => {
       await page.goto(`/#${sid}`);
       await page.locator("#sessions-open").click();
-      await expectHeadInTwoRows(page, { spare: 16 });
+      await expectHeadInTwoRows(page);
     },
   );
 
