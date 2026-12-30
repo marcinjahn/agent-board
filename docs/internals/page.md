@@ -361,16 +361,18 @@
 
 ### A sheet and the on-screen keyboard
 
-While a field in a sheet has the focus on a touch screen, the sheet stands in the visual viewport
-with its lower edge on the keyboard, and the page behind it stands still. Every field that opens a
+While a field in a sheet has the focus on a touch screen, the sheet stands wholly in the visual
+viewport, above the keyboard, and the page behind it stands still. Every field that opens a
 keyboard counts by being inside `dialog.sheet` (`sheetAround()` of `components/sheet.tsx`), so a new
 sheet needs nothing of its own. Only a coarse pointer counts (`isFollowed()` of
 `on-screen-keyboard.ts`): with a fine pointer, in a sheet without a focused field, and where the
 visual viewport does not shrink (a tablet's floating or split keyboard, a hardware keyboard) nothing
 moves. Fields outside a sheet are not concerned.
 
-- The sheet's top is in the visual viewport and its lower edge on the lower edge of it, less the safe
-  area, within a frame of each `resize` and `scroll`.
+- Within a frame of each `resize` and `scroll`, up to 700 px wide the sheet's lower edge is on the
+  visual viewport's, less the safe area. Wider, the sheet stands in the middle of what is left
+  or, where it is measured from a pane, of that pane, wholly in sight as it does there without a
+  keyboard. Under 360 px of visible height it takes all of it in every width (see below).
 - The field is whole in sight with its label, and the foot's button too where the visual viewport is
   at least 320 px high. `showInPane()` scrolls what scrolls in the sheet for it, by `scrollToField()`
   of `page-layout.ts`, never the document.
