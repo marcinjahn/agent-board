@@ -997,6 +997,35 @@ const working = (minutes, description) => ({
   description,
 });
 
+/* ---------- the made-up sessions that stopped on an API error ---------- */
+
+const stoppedOnError = (errorKind, minutes) => [
+  { event: "UserPromptSubmit", minutes: minutes + 1 },
+  { event: "StopFailure", minutes, errorKind },
+];
+
+const ERROR_BOARD = {
+  fines: {
+    title: "Overdue fines",
+    events: stoppedOnError("rate_limit", 3),
+  },
+  renewals: {
+    title: "Online renewals",
+    events: stoppedOnError("oauth_org_not_allowed", 6),
+    items: { "loan-period": decision, "shelf-codes": action },
+  },
+  imports: {
+    title: "Member import",
+    events: stoppedOnError(undefined, 9),
+  },
+  holds: { title: "Holds queue", events: stoppedOnError("server_error", 14) },
+  donations: {
+    title: "Donated books",
+    events: stoppedOnError("billing_error", 20),
+  },
+  rota: { title: "Volunteer rota", turn: stopped(25) },
+};
+
 const KINDS_BOARD = {
   cards: {
     title: "Card index migration",
@@ -1672,6 +1701,7 @@ const BOARDS = {
     },
   }),
   none: {},
+  errors: ERROR_BOARD,
   over: {
     inventory: { title: "Yearly inventory", ended: true },
     "old-rota": { title: "Volunteer rota of last year", ended: true },
@@ -1770,6 +1800,7 @@ const UNREADABLE = {
 const FINISHED = {
   groups: { rota: "The rota of next month is published" },
   kinds: { rota: "The rota of next month is published" },
+  errors: { rota: "The rota of next month is published" },
 };
 
 /* By board, the sessions whose plan breaks after it has been read. */
@@ -3106,6 +3137,31 @@ const PLACE_TAB_SCENES = [
   placeScene("place-tabs-none", "periodicals"),
 ];
 
+/* What a browser is told of the sessions of the board `errors` besides what the board holds. */
+const ERROR_SESSIONS = {
+  holds: { pause: madeUpPause("paused", "Paused", 10) },
+  donations: { silenced: SILENCED },
+};
+
+function errorScene(name, more) {
+  return {
+    name,
+    board: "errors",
+    hash: "fines",
+    ready: SESSION_SHOWN,
+    added: { sessions: ERROR_SESSIONS },
+    window: true,
+    ...more,
+  };
+}
+
+const ERROR_SCENES = [
+  errorScene("error-stops", {
+    steps: [...TO_THE_SESSIONS, { show: "#sessions-waiting" }],
+  }),
+  errorScene("error-stop-open"),
+];
+
 const SCENES = [
   { name: "waiting", board: "main", hash: "loans", ready: SESSION_SHOWN },
   {
@@ -3662,6 +3718,7 @@ const SCENES = [
   ...FOLDS_SCENES,
   ...PLACE_TAB_SCENES,
   ...COUNTED_SCENES,
+  ...ERROR_SCENES,
 ];
 
 const isStartedAnew = (name) => typeof BOARDS[name] === "function";

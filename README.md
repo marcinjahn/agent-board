@@ -595,7 +595,7 @@ name.
 
 ### Browser notifications
 
-The board page can raise a browser notification about a live session that is not archived, for five
+The board page can raise a browser notification about a live session that is not archived, for six
 things:
 
 - an item starts needing you: an open action or decision that is not handed back;
@@ -603,26 +603,37 @@ things:
   board](#dialogs-on-the-board)). One notification for one dialog, with the question, the plan or the
   tool it is about, or "Blocked in the terminal" when the board does not know what it asks. A click
   opens the session's Control view when it has one;
-- a turn ends: "Its turn ended", or "Its turn stopped on an error". Not for a turn you interrupted or
-  a session that has just started;
+- a turn stops on an error of the API: "Stopped on an error", with [the kind of
+  error](#the-states) where it is known;
+- a turn ends: "Its turn ended". Not for a turn you interrupted, one that stopped on an error or a
+  session that has just started;
 - a session writes a [report](#reports): the session and the report's title, or how many reports
   there are to read, never a report's text;
 - a [paused](#pausing-and-silencing-a-session) session works again for two unbroken minutes: "Paused,
   but working again", once in a pause.
 
-A silenced session raises none of these, and no ended turn is told of while a session has a pause.
+A silenced session raises none of these, and neither an ended turn nor a stop on an error is told
+of while a session has a pause.
 
-Blocked sessions and ended turns need the [hook set](#what-a-launched-session-reports). There are
+Blocked sessions, ended turns and stops on an error need the [hook
+set](#what-a-launched-session-reports). There are
 three switches under "Notifications on this device" in the board's settings, which the Settings
 button opens (see [On a desk and on a phone](#on-a-desk-and-on-a-phone)): "Something needs you" for
-items, blocked sessions and paused sessions that work again and "A turn ends" for ended turns, both
-off until you turn them on, and
+items, blocked sessions, stops on an error and paused sessions that work again and "A turn ends" for
+ended turns, both off until you turn them on, and
 "A report to read", which is on until you turn it off, also on a device that already had
 notifications. It raises nothing until
 the browser has given its permission. The browser asks for permission when a switch needs it. The
 choices are remembered in that browser. Switching off stops them without changing the
 browser's permission. Where [push notifications](#push-notifications) can reach the device, the same
 switches subscribe it to them.
+
+Of stops on an error: a device with only "A turn ends" on does not hear of them. A session started
+before the board was updated to tell the kinds of error apart reports no kind until it is started
+again. A subagent that ends on an error of the API is not told of by itself: Claude Code's
+documentation names no hook for it, so the board tells only of the session's own failed request,
+which follows when the limit is the account's and the session goes on to ask again. Claude Code's
+documentation says that it retries transient failures before it shows an error.
 
 - What was already so when the page loads does not notify. Each item and report notifies once, and
   again if it is done and later opened again. Several items, or several reports, of one session
@@ -718,12 +729,12 @@ A click on a [browser notification](#browser-notifications) does the same.
 #### When one is sent
 
 - A device is told of what [browser notifications](#browser-notifications) tell of, in live sessions
-  that are not archived: items that need you and blocked sessions, unless that switch of its
-  subscription is off, ended turns, only when that switch is on, and reports, unless that switch is
-  off. Blocked sessions and ended turns need the hook set. A report's notification has the session
-  and the report's title, never its text.
+  that are not archived: items that need you, blocked sessions and stops on an error, unless that
+  switch of its subscription is off, ended turns, only when that switch is on, and reports, unless
+  that switch is off. Blocked sessions, ended turns and stops on an error need the hook set. A
+  report's notification has the session and the report's title, never its text.
 - A [silenced](#pausing-and-silencing-a-session) session gets none. While a session has a pause, no
-  ended turn of it is told of. A paused session that works again for two unbroken minutes is told of
+  ended turn and no stop on an error of it is told of. A paused session that works again for two unbroken minutes is told of
   once in a pause, as "Paused, but working again", under "Something needs you".
 - Only while you are away: nobody gave the PC keyboard or mouse input for 120 s
   (`AGENT_BOARD_AWAY_AFTER_SECONDS`), as the compositor's idle signal tells it. **A locked screen
@@ -894,8 +905,9 @@ was never sent is kept.
 ##### The count of a session
 
 One amber number says what a session has for you: its open decisions and actions that are not handed
-back, its open [dialogs](#dialogs-on-the-board) and its unread reports, except those with a reply
-already sent. Where it holds reports alone it is grey, as nothing waits for you. It stands on the
+back, its open [dialogs](#dialogs-on-the-board), one while its turn is [stopped on an
+error](#the-states) and its unread reports, except those with a reply already sent. The one for a stop
+is never among what is "to read". Where it holds reports alone it is grey, as nothing waits for you. It stands on the
 session's tab and on the "Items" button, which a phone has in its bottom bar, and the number on the icon and in the browser tab's title adds up the sessions on the
 board. A [silenced](#pausing-and-silencing-a-session) session's number is grey and is not added
 there, and a paused session that does not run any more has no number. The number of the "Needs you"
@@ -1671,9 +1683,9 @@ first line that applies wins:
 | Blocked in the terminal | A dialog is open in the terminal: a question, a plan to approve or a permission prompt, of the session or of one of its subagents.                        | Amber square     |                                              |
 | Working, no word        | A turn runs as in the next line, and nothing has been heard of the session for more than 30 minutes: no change of its board or its state, and no call.    | Accent dot       |                                              |
 | Claude is working       | A turn is running, or it ended while a background task still runs.                                                                                        | Accent dot       |                                              |
+| Stopped on an error     | It is your turn, and the turn ended on an error of the API, such as a reached limit.                                                                      | Amber square     | Your turn: the last turn stopped on an error |
 | Waiting for you         | It is your turn, and open decisions or actions on the board wait for you, not yet handed back.                                                            | Amber square     |                                              |
 | Finished                | It is your turn, and the session reported its work finished (`agent-board finished`) and has begun no new turn since.                                     | Green check mark |                                              |
-| Stopped on an error     | It is your turn, and the turn ended on an error.                                                                                                          | Amber square     | Your turn: the last turn stopped on an error |
 | Your turn               | The turn finished or was interrupted, or the session has just started, was cleared or was resumed.                                                        | Grey ring        |                                              |
 | (no label)              | None of the above: the session has reported nothing yet. Also a starting session whose terminal may not be connected again, whatever else is known of it. | Grey ring        | Idle                                         |
 
@@ -1684,6 +1696,13 @@ or `Your turn · for 5 min`; in "Working, no word" that is how long nothing was 
 last heard of, as `last active 5 min ago`, and "Ending" and "Starting" have no time. The header of a
 starting session is its name alone, and a board that cannot be read has a header of its own. A state
 that time alone changes shows within 30 seconds, also while no board changes.
+
+Where Claude Code names the kind of the error, "Stopped on an error" and its header go on with it
+after a colon, as in "Stopped on an error: the rate limit was reached". The kinds are "the rate limit
+was reached", "the API had an error or was overloaded", "the sign-in failed", "the organisation does
+not allow this sign-in", "the account is on hold", "there is a billing problem", "the API refused the
+request", "the model was not found", "the answer reached the output limit" and "the cloud credentials
+could not be loaded". An error of no known kind has nothing after the words.
 
 A row has the [count of the session](#the-count-of-a-session) at its end when there is any: a
 working session with open items stays "Claude is working", and a finished one with unread reports
@@ -2215,7 +2234,7 @@ and nothing else. Otherwise it says, in this order:
   waiting, blocked, stopped on an error, working, quiet, starting, ending or finished, and with only
   reports to read also in "Your turn" and "Idle". The words of a pause or a resumed start, such as
   "Paused" or "Resuming…", stand in the state's place; where the session waits for you by its state
-  alone, the state is said before them.
+  alone, the state is said before them. A stop on an error is said before them whatever else waits.
 - **How far its initiative is,** such as "3 of 8 phases · 2 in work", with "1 waits for you" where the
   session has no count. It is left out while the files have a problem.
 
@@ -4078,6 +4097,8 @@ holds only the session's name, the hook event's name and time and, where they ap
 
 - the subagent's id, the tool's name, whether a prompt is the report of a background task, whether a
   background task still runs and how many, how the session started and why a turn was interrupted;
+- of a turn that stopped on an error of the API, the fixed name of the error's kind, such as
+  `rate_limit`, and never its details or its message;
 - of each tool call its id, how long it took, whether it was interrupted, the id of an agent it
   launched with whether that one runs on or is done, and the mark that it entered a jj workspace;
 - the jj workspaces a call names in its paths or its command, at most 8 of them, each with whether

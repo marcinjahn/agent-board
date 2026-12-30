@@ -131,7 +131,9 @@ Only reduced events leave the session: the module doc of `hook_event.rs` lists a
 hook's input. Of each tool call that includes the jj workspaces it names, the path of a file it edits
 or writes, and a command's text as one line of at most 500 characters; it includes no content of a
 file, no text of a plan, and of a command's output only the address of a pull request and the mark
-that a jj workspace was entered. The session's timeline file in the private directory holds each
+that a jj workspace was entered. Of a turn that stopped on an error of the API it takes only the
+error's fixed name (`ErrorKind` in `board-core`, which also has the words of each kind), never
+`error_details` or a message; the derived state keeps it as `errorKind`. The session's timeline file in the private directory holds each
 call's tool, description, times and marks, a line for each agent with the jj workspaces it used and
 the agent that launched it, and with them the paths and the command text, which are shown on a
 task's sheet; neither the paths nor the command text is in a log or a notification. With

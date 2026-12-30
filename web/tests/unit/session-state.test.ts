@@ -132,6 +132,32 @@ test("each state has its label and header text", () => {
   }
 });
 
+test("a stop on an error of a known kind says it in label and header text", () => {
+  const { label, headerText } = show(
+    session("your_turn", {
+      derived: { reason: "error", errorKind: "rate_limit" },
+    }),
+  );
+  assert.deepStrictEqual(
+    [label, headerText],
+    [
+      "Stopped on an error: the rate limit was reached",
+      "Your turn: the last turn stopped on an error: the rate limit was reached",
+    ],
+  );
+});
+
+test("a kind of error the page does not know reads as none", () => {
+  for (const errorKind of ["unknown", "constructor", 5, null]) {
+    const derived = { reason: "error", errorKind };
+    assert.strictEqual(
+      show(session("your_turn", { derived })).label,
+      "Stopped on an error",
+      String(errorKind),
+    );
+  }
+});
+
 test("an ended session is ended whatever else holds", () => {
   for (const [state, [value, own]] of Object.entries(EXAMPLES)) {
     assert.strictEqual(stateOf(value, { ...own, ended: true }), "ended", state);
@@ -193,12 +219,12 @@ test("of the derived states the earlier one wins", () => {
       { needsYou: 1 },
       "waiting",
     ],
-    ["items, error", session("your_turn", ERROR), { needsYou: 1 }, "waiting"],
+    ["items, error", session("your_turn", ERROR), { needsYou: 1 }, "error"],
     [
       "finished, error",
       session("your_turn", { ...FINISHED, ...ERROR }),
       {},
-      "finished",
+      "error",
     ],
     ["your turn with old times", session("your_turn", OLD), {}, "your_turn"],
   ];
@@ -390,22 +416,16 @@ test("each state has its time and the result of finished work, and none says wha
     ["working", session("working", done), {}, SINCE, ""],
     ["waiting", session("your_turn", told), { needsYou: 1 }, SINCE, ""],
     ["waiting", session("your_turn", done), { needsYou: 1 }, SINCE, OUTCOME],
+    ["finished", session("your_turn", done), {}, SINCE, OUTCOME],
+    ["error", session("your_turn", { ...told, ...ERROR }), {}, SINCE, ""],
     [
-      "waiting",
+      "error",
       session("your_turn", { ...told, ...ERROR }),
       { needsYou: 1 },
       SINCE,
       "",
     ],
-    ["finished", session("your_turn", done), {}, SINCE, OUTCOME],
-    [
-      "finished",
-      session("your_turn", { ...done, ...ERROR }),
-      {},
-      SINCE,
-      OUTCOME,
-    ],
-    ["error", session("your_turn", { ...told, ...ERROR }), {}, SINCE, ""],
+    ["error", session("your_turn", { ...done, ...ERROR }), {}, SINCE, OUTCOME],
     ["your_turn", session("your_turn", told), {}, SINCE, ""],
     ["none", { ...done, derivedState: null }, {}, "", OUTCOME],
     ["none", session("paused", told), {}, "", ""],

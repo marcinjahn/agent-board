@@ -513,7 +513,9 @@ What browsers do, as read on 2026-12-30:
   the first state that applies, its texts, the count, the one trouble sign, since when, when the
   session was last heard from and the result (the `finishedNote` of finished work, none while Claude
   works). "Finished"
-  is told only by `finishedAt`. It exports `shown()` and `stateWords()` and reads no DOM or clock;
+  is told only by `finishedAt`. A stop on an error of the API goes before waiting and finished, and
+  its words end with what kind of error it was where the page knows that kind; the words are the
+  server's (`ErrorKind::clause`). It exports `shown()` and `stateWords()` and reads no DOM or clock;
   `sessions.ts`, which holds what the stores say of the sessions, gathers its facts in one place
   (`sessionShown()`), and the page only draws. Time alone can make a session quiet, so the page's
   30-second timer redraws when a tab's state changed (`sessionStatesChanged()` of `page.tsx`).
@@ -528,7 +530,8 @@ What browsers do, as read on 2026-12-30:
   its one line for a notification (`summary()`) and what the search looks through (`searchText()`).
   No field is taken to be well formed, and every text is inserted as text. No other code reads
   `session.mirroredItems`. Open ones count with what waits for the user in what the page shows
-  (`waitingCount()`), never in what is handed back or delivered (`needsYou()`).
+  (`waitingCount()`, which also adds one for a turn stopped on an error), never in what is handed
+  back or delivered (`needsYou()`).
 - `rules/session-tag.ts` holds the tag's words and names. A tag is drawn in two forms: the tag edge,
   a bar along the left edge of a session's row in the sessions list and of its button in the rail
   (`.tag-edge`), and a small square (`.tag-square`) in the menu's choices, in the header beside the
@@ -543,8 +546,10 @@ What browsers do, as read on 2026-12-30:
 ## Notifications on the page
 
 - `notification-rules.ts` holds the rules of which browser notifications
-  are due, in five kinds: items that need the user, reports to read, a blocked session, an ended turn
-  and a paused session that works again. A silenced session has none, and a paused one no ended turn. A notification of reports has titles only, never a body. `input()`
+  are due, in six kinds: items that need the user, reports to read, a blocked session, a stop on an
+  error, an ended turn and a paused session that works again. A silenced session has none, and a
+  paused one neither an ended turn nor a stop on an error. A notification of reports has titles only,
+  never a body. `input()`
   makes what `notices()` takes from a session of `GET /api/board` and its stored items. The server
   makes the same notices in Rust (`crates/board-core/src/notices.rs`), and the cases in
   `web/tests/fixtures/notices/` hold both together: change one side with the other and the cases.

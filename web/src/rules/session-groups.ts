@@ -119,7 +119,8 @@ function progressParts(
 type Line = Pick<SessionRow, "parts" | "words">;
 
 /* What the row says of the state. The words of a pause or a resumed start stand in its place, but a
-   row that waits for the user by its state alone still says that state first. */
+   row that waits for the user by its state alone still says that state first, and one that stopped
+   on an error says so whatever else waits. */
 function stateLine(facts: RowFacts, control: PausedAndSilenced): Line {
   const state: Line = saysState(facts)
     ? {
@@ -131,7 +132,7 @@ function stateLine(facts: RowFacts, control: PausedAndSilenced): Line {
   const waitsByState =
     control.group === null &&
     waitsForUser(facts.state) &&
-    facts.count === facts.toRead;
+    (facts.count === facts.toRead || facts.state === "error");
   const since = wordsSince(facts.session ?? {});
   const background = control.backgroundRunning
     ? [backgroundWords(control.backgroundRunning)]

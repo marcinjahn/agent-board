@@ -158,6 +158,25 @@ test.each(Object.entries(CASES))(
   },
 );
 
+test("a stop on an error of a known kind says it in the row, the header and the bar", () => {
+  const given = stateOf(
+    derived("your_turn", 6 * MINUTE, {
+      reason: "error",
+      errorKind: "server_error",
+    }),
+  );
+  const words = "Stopped on an error: the API had an error or was overloaded";
+  assert.deepStrictEqual(said(rowStateParts(given, false)), [
+    words,
+    "stopped 6 min ago",
+  ]);
+  assert.deepStrictEqual(said(headerParts(given)), [
+    "Your turn: the last turn stopped on an error: the API had an error or was overloaded",
+    "stopped 6 min ago",
+  ]);
+  assert.deepStrictEqual(said([barPart(given)]), [words]);
+});
+
 test("beside an initiative a row leaves out only for how long Claude works", () => {
   for (const [state, { given, row }] of Object.entries(CASES))
     assert.deepStrictEqual(

@@ -1,6 +1,6 @@
 import type { Page } from "@playwright/test";
 
-import { itemRows, rowOf, shelves, storedValue } from "./overview";
+import { itemRows, poll, rowOf, shelves, storedValue } from "./overview";
 import { openSettings, settingsSheet } from "./settings";
 import { rectangleOf } from "./support/geometry";
 import { standInPermission } from "./support/notification-permission";
@@ -767,6 +767,114 @@ test("a switch is shown by a browser that draws one itself and by one that does 
     isMobile ? { width: 51, height: 31 } : { width: 38, height: 22 },
   );
 });
+
+/** Stands for the browser's notifications, allowed, and keeps each one the page raises. */
+async function standInNotifications(page: Page): Promise<void> {
+  await page.addInitScript(() => {
+    const raised: object[] = [];
+    const Raised = function (
+      title: string,
+      { body, tag }: NotificationOptions,
+    ) {
+      const one = { title, body, tag, onclick: null, close: () => {} };
+      raised.push(one);
+      return one;
+    };
+    Object.assign(window, {
+      Notification: Object.assign(Raised, { permission: "granted" }),
+      raised,
+    });
+  });
+}
+
+type Raised = {
+  title: string;
+  body: string;
+  tag: string;
+  onclick: () => void;
+};
+
+const raisedBodies = (page: Page) =>
+  page.evaluate(() =>
+    (window as unknown as { raised: Raised[] }).raised.map(({ body }) => body),
+  );
+
+/* Only a hidden page raises a notification. */
+const hide = (page: Page) =>
+  page.evaluate(() => {
+    Object.defineProperties(document, {
+      hidden: { configurable: true, get: () => true },
+      visibilityState: { configurable: true, get: () => "hidden" },
+    });
+    document.dispatchEvent(new Event("visibilitychange"));
+  });
+
+const STOP_BODY = "Stopped on an error: the rate limit was reached";
+
+for (const { name, needsYou, turnEnded, body } of [
+  {
+    name: "what needs you",
+    needsYou: true,
+    turnEnded: false,
+    body: STOP_BODY,
+  },
+  {
+    name: "ended turns",
+    needsYou: false,
+    turnEnded: true,
+    body: "Its turn ended",
+  },
+])
+  test(
+    `with only the switch for ${name} on, a stop on an error and an ended turn give one notification`,
+    { tag: "@any-size" },
+    async ({ page, board, sessions }) => {
+      await standInNotifications(page);
+      await standInPushService(page);
+      await standInHost(page, () => HOST_WITH_PUSH);
+      await page.addInitScript(
+        ([needsYou, turnEnded]) => {
+          if (needsYou)
+            localStorage.setItem("agent-board.browser-notifications", "on");
+          if (turnEnded)
+            localStorage.setItem("agent-board.turn-notifications", "on");
+        },
+        [needsYou, turnEnded],
+      );
+      const working = { turn: { state: "working", minutes: 1 } } as const;
+      const [stopped, ended] = await sessions.addAll([working, working]);
+      await page.clock.install();
+      await page.goto(`/#${ended.sid}`);
+      await expect(page.locator(`[id="tab-${stopped.sid}"]`)).toBeAttached();
+      await hide(page);
+
+      const stop = [
+        stopped.sid,
+        { event: "StopFailure", errorKind: "rate_limit" },
+      ] as const;
+      const end = [ended.sid, { event: "Stop" }] as const;
+      /* The one to be left out happens first: once the other is raised, its time has passed. */
+      for (const [sid, fields] of needsYou ? [end, stop] : [stop, end])
+        await board.request(`api/sessions/${sid}/events`, {
+          name: sid,
+          at: new Date().toISOString(),
+          ...fields,
+        });
+
+      await expect
+        .poll(async () => {
+          await poll(page);
+          return raisedBodies(page);
+        })
+        .toEqual([body]);
+
+      if (!needsYou) return;
+      await page.evaluate(() =>
+        (window as unknown as { raised: Raised[] }).raised[0].onclick(),
+      );
+      await expect(page).toHaveURL(new RegExp(`#${stopped.sid}$`));
+    },
+  );
 
 test("a tap on a notification opens the session and view it names", async ({
   page,

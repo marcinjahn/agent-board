@@ -171,6 +171,30 @@ test("the number of the browser tab is the sum over the sessions on the board", 
   assert.strictEqual(Sessions.needsYouCount(), 3);
 });
 
+const STOPPED = {
+  state: "your_turn",
+  since: "2026-01-01T00:00:00Z",
+  reason: "error",
+};
+
+test("a stop on an error counts as one thing more that needs the user", () => {
+  BoardStore.sessions.value = [
+    session("stopped", { derivedState: STOPPED }),
+    session("ended", { live: false, derivedState: STOPPED }),
+  ];
+  BoardStore.itemsBy.value = { stopped: [DECISION, REPORT] };
+  const [stopped, ended] = BoardStore.sessions.value;
+  assert.deepStrictEqual(Sessions.waitingCount(stopped), {
+    count: 3,
+    toRead: 1,
+  });
+  assert.deepStrictEqual(Sessions.waitingCount(ended), {
+    count: 0,
+    toRead: 0,
+  });
+  assert.strictEqual(Sessions.needsYouCount(), 3);
+});
+
 test("a session with only reports to read shows their number and does not wait for the user", () => {
   const stopped = session("reading", {
     derivedState: {

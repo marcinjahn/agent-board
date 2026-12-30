@@ -189,6 +189,69 @@ test("each session stands in the group of its state, with its mark and its words
   ]);
 });
 
+test("a stop on an error says its kind in the row and the header, and the longest of them is in sight in a wide font", async ({
+  page,
+  board,
+  sessions,
+  isMobile,
+}) => {
+  const clause = "the organisation does not allow this sign-in";
+  const [plain, refused] = await sessions.addAll([
+    { turn: working },
+    {
+      title: "Sort the returned books by shelf and by room",
+      items: { "loan-period": question },
+      turn: working,
+    },
+  ]);
+  for (const [sid, errorKind] of [
+    [plain.sid, undefined],
+    [refused.sid, "oauth_org_not_allowed"],
+  ] as const)
+    await board.request(`api/sessions/${sid}/events`, {
+      name: sid,
+      event: "StopFailure",
+      at: new Date().toISOString(),
+      errorKind,
+    });
+  await openList(page, plain.sid, isMobile);
+  if (isMobile) await page.setViewportSize({ width: 375, height: 667 });
+  else await setListWidth(page, 184);
+  await useWideFont(page);
+
+  const row = rowOfSession(page, refused.sid);
+  await expect(rowOfSession(page, plain.sid).locator(".line-part")).toHaveText(
+    STOPPED_ON_ERROR,
+  );
+  await expect(row.locator(".count")).toHaveText("2");
+  await expect(
+    row.locator(".line-part").filter({ hasText: "Stopped on an error" }),
+  ).toHaveText(`Stopped on an error: ${clause}`);
+  for (const { sid } of [plain, refused])
+    await expectWholeParts(
+      rowOfSession(page, sid).locator(".line-parts"),
+      `${sid}, in a wide font`,
+    );
+  const box = await rectangleOf(row);
+  const title = await rectangleOf(row.locator(".grouped-title"));
+  expect(title.left).toBeGreaterThanOrEqual(box.left);
+  expect(title.right).toBeLessThanOrEqual(box.right);
+
+  await row.click();
+  const head = page.locator("#session");
+  const label = head.locator(".state-label");
+  await expect(label.locator(".visually-hidden")).toContainText(
+    `Your turn: the last turn stopped on an error: ${clause}`,
+  );
+  const headBox = await rectangleOf(head);
+  for (const part of await label.locator(".line-part").all())
+    expect((await rectangleOf(part)).right).toBeLessThanOrEqual(
+      headBox.right + 0.5,
+    );
+  const { width, visibleWidth } = await scrollOf(head);
+  expect(width).toBeLessThanOrEqual(visibleWidth);
+});
+
 test("the title of a counted row begins where that of a row without a count does", async ({
   page,
   board,

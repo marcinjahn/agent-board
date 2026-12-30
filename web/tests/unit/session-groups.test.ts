@@ -498,6 +498,22 @@ test("a paused session that waits for the user stays there and says that it is p
   ]);
 });
 
+test("a paused session that stopped on an error names the stop beside its count", () => {
+  const stopped = derived("your_turn", IS_PAUSED, "error");
+  const row = rowOf(stopped, { count: 1 });
+  assert.deepStrictEqual(textsOf(row), [
+    "1 needs you",
+    "Stopped on an error",
+    "stopped",
+    "Paused",
+  ]);
+  assert.deepStrictEqual(row.words, [
+    "1 needs you",
+    "Stopped on an error",
+    "Paused",
+  ]);
+});
+
 const RESUMING = { resuming: { name: "shop", words: "Resuming…" } };
 const FAILED = {
   resumeFailed: {

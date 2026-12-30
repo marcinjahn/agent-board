@@ -17,12 +17,13 @@ import {
   pausedAndSilenced,
   pauseOf,
 } from "./paused-and-silenced.ts";
+import { errorLook, isStoppedOnError } from "./session-state.ts";
 import type { Item, Session } from "../payloads.ts";
 import type { StoredItem } from "./item-rules.ts";
 import type { Switches } from "./push-rules.ts";
 
 export type NoticeKind =
-  "items" | "reports" | "blocked" | "turn" | "workingAgain";
+  "items" | "reports" | "blocked" | "error" | "turn" | "workingAgain";
 
 /* What tells how long an item waits. */
 type WaitingFacts = Pick<StoredItem, "createdAt" | "seq">;
@@ -90,19 +91,13 @@ export type ShownNotice = {
 var ITEMS: NoticeKind = "items";
 var REPORTS: NoticeKind = "reports";
 var BLOCKED: NoticeKind = "blocked";
+var ERROR: NoticeKind = "error";
 var TURN: NoticeKind = "turn";
 var WORKING_AGAIN: NoticeKind = "workingAgain";
 
 var BLOCKED_TEXT = "Blocked in the terminal";
 var WORKING_AGAIN_TEXT = "Paused, but working again";
-var TURN_TEXTS: Record<string, string> = {
-  finished: "Its turn ended",
-  error: "Its turn stopped on an error",
-};
-
-function has(object: object, key: string): boolean {
-  return Object.prototype.hasOwnProperty.call(object, key);
-}
+var TURN_ENDED_TEXT = "Its turn ended";
 
 function text(value: unknown): string {
   return typeof value === "string" ? value : "";
@@ -258,20 +253,34 @@ function blockedNotice(
   return notice(session, BLOCKED, entries, [key]);
 }
 
+/* A notice of the turn that is over, known by when that was. */
+function overNotice(
+  session: NoticeSession,
+  kind: NoticeKind,
+  since: string,
+  said: string,
+): Notice {
+  var key = session.id + "/" + kind + "/" + since;
+  return notice(session, kind, [{ key: key, id: since, text: said }], []);
+}
+
+function errorNotice(
+  session: NoticeSession,
+  derived: DerivedState,
+): Notice | null {
+  var since = text(derived.since);
+  if (!isStoppedOnError(derived) || !since) return null;
+  return overNotice(session, ERROR, since, errorLook(derived).label);
+}
+
 function turnNotice(
   session: NoticeSession,
   derived: DerivedState,
 ): Notice | null {
   var since = text(derived.since);
-  var reason = text(derived.reason);
-  if (derived.state !== "your_turn" || !has(TURN_TEXTS, reason) || !since)
+  if (derived.state !== "your_turn" || derived.reason !== "finished" || !since)
     return null;
-  var entry = {
-    key: session.id + "/turn/" + since,
-    id: since,
-    text: TURN_TEXTS[reason],
-  };
-  return notice(session, TURN, [entry], []);
+  return overNotice(session, TURN, since, TURN_ENDED_TEXT);
 }
 
 /* Known by the time of the pause, so that one pause is told of once however often it works again. */
@@ -290,8 +299,9 @@ function workingAgainNotice(session: NoticeSession): Notice | null {
    `{id, title, ended, items, reports, derivedState, mirrored}`: `items` are the stored items that
    need the user and `reports` those the user has to read, `{id, title, createdAt, seq}` each;
    `derivedState` is the payload's, if any; `mirrored` are the open mirrored items, oldest first,
-   `{id, text}` with the one line that says what waits. A silenced session gives none, and the turn
-   of a paused one ended because the user asked for it. */
+   `{id, text}` with the one line that says what waits. A silenced session gives none. A paused one
+   tells nothing of a turn that is over, whether it ended, as the user asked for that, or stopped
+   on an error. */
 function notices(sessions: NoticeSession[]): Notice[] {
   var all: (Notice | null)[] = [];
   sessions.forEach(function (session) {
@@ -301,6 +311,7 @@ function notices(sessions: NoticeSession[]): Notice[] {
       itemNotice(session, ITEMS, session.items),
       itemNotice(session, REPORTS, session.reports),
       blockedNotice(session, derived),
+      session.paused ? null : errorNotice(session, derived),
       session.paused ? null : turnNotice(session, derived),
       workingAgainNotice(session),
     );
@@ -308,13 +319,12 @@ function notices(sessions: NoticeSession[]): Notice[] {
   return all.filter(Boolean) as Notice[];
 }
 
-/* The kinds that are on. `switches`: `needsYou` for items, blocks and paused sessions that work
-   again, `turnEnded` for ended turns, `reports` for reports. */
+/* The kinds that are on. `switches`: `needsYou` for items, blocks, stops on an error and paused
+   sessions that work again, `turnEnded` for ended turns, `reports` for reports. */
 function kindsOn(switches: Partial<Switches>): NoticeKind[] {
-  return (switches.needsYou ? [ITEMS, BLOCKED, WORKING_AGAIN] : []).concat(
-    switches.turnEnded ? [TURN] : [],
-    switches.reports ? [REPORTS] : [],
-  );
+  return (
+    switches.needsYou ? [ITEMS, BLOCKED, ERROR, WORKING_AGAIN] : []
+  ).concat(switches.turnEnded ? [TURN] : [], switches.reports ? [REPORTS] : []);
 }
 
 function ofKinds(all: Notice[], kinds: NoticeKind[]): Notice[] {

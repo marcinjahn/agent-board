@@ -485,17 +485,63 @@ test("a new item and a block at once give one notice of each kind", () => {
 
 for (const [reason, expected] of [
   ["finished", ["Its turn ended"]],
-  ["error", ["Its turn stopped on an error"]],
+  ["error", []],
   ["interrupted", []],
   ["started", []],
   ["toString", []],
 ] satisfies [string, string[]][]) {
-  test(`a turn that is over by "${reason}" gives ${expected.length} notices`, () => {
+  test(`a turn that is over by "${reason}" gives ${expected.length} notices of an ended turn`, () => {
     const tab = hiddenTab(TURN_ENDED);
     tab.see(working());
     assert.deepStrictEqual(bodies(tab.see(turn(reason, T2))), expected);
   });
 }
+
+function stopped(errorKind?: string, overrides?: Partial<NoticeSession>) {
+  return session({
+    derivedState: {
+      state: "your_turn",
+      reason: "error",
+      since: T2,
+      errorKind,
+    },
+    ...overrides,
+  });
+}
+
+test("a stop on an error is told under what needs the user", () => {
+  const tab = hiddenTab(NEEDS_YOU);
+  tab.see(working());
+  assert.deepStrictEqual(tab.see(stopped("rate_limit")), [
+    {
+      title: "One",
+      body: "Stopped on an error: the rate limit was reached",
+      tag: "agent-board s1 error " + T2,
+      sid: "s1",
+      view: null,
+      item: null,
+    },
+  ]);
+  assert.deepStrictEqual(Object.keys(tab.shared.record), ["s1/error/" + T2]);
+});
+
+test("a stop on an error of no known kind is told without one", () => {
+  for (const errorKind of [undefined, "unknown", "constructor"]) {
+    const tab = hiddenTab(NEEDS_YOU);
+    tab.see(working());
+    assert.deepStrictEqual(bodies(tab.see(stopped(errorKind))), [
+      "Stopped on an error",
+    ]);
+  }
+});
+
+test("neither a silenced nor a paused session tells of a stop on an error", () => {
+  for (const overrides of [{ silenced: true }, { paused: true }] as const) {
+    const tab = hiddenTab(BOTH);
+    tab.see(working());
+    assert.deepStrictEqual(tab.see(stopped("rate_limit", overrides)), []);
+  }
+});
 
 test("an ended turn opens the session in the view remembered for it", () => {
   const tab = hiddenTab(TURN_ENDED);
