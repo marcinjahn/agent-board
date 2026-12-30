@@ -36,6 +36,7 @@ use tracing_subscriber::fmt::MakeWriter;
 
 pub mod deploy_hub;
 pub mod desktop;
+pub mod github;
 
 pub const PORT: u16 = 47433;
 

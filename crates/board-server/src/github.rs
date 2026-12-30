@@ -1,39 +1,36 @@
-//! What GitHub says of a pull request or a commit, through the `gh` of the machine the server
-//! runs on.
+//! What GitHub says of a pull request, a commit or a deployment, through the `gh` of the machine
+//! the server runs on.
 
-use std::ffi::{OsStr, OsString};
+mod call;
+mod deployments;
+mod program;
+mod response;
+
+use std::ffi::OsString;
 use std::io;
-use std::process::{ExitStatus, Stdio};
+use std::process::ExitStatus;
+use std::sync::Arc;
 use std::time::Duration;
 
 use board_core::commit_address::CommitAddress;
 use board_core::pull_request::PullRequest;
 use board_core::task_changes::CommitId;
 use serde::Deserialize;
-use tokio::io::AsyncReadExt;
-use tokio::process::Command;
+use tokio::sync::Semaphore;
 
-/// The fields `gh` is asked for, those of [`Answer`].
-const FIELDS: &str = "state,isDraft,reviewDecision,statusCheckRollup,headRefOid";
+use self::call::Call;
+pub use self::call::{Repository, WorkflowId};
+pub use self::deployments::{Containment, Job, Listed, Merge, Pull, Review, Run, WaitingGate};
+use self::program::Finished;
+pub use self::response::{Answered, Budget, Cause, Reply, Tag};
 
-/// Asks for the checks of one commit, its check runs and commit statuses taken together. The
-/// address goes in as variables only, never into this text.
-const COMMIT_CHECKS_QUERY: &str = "query($owner: String!, $name: String!, $oid: GitObjectID!) \
-    { repository(owner: $owner, name: $name) { object(oid: $oid) \
-    { ... on Commit { statusCheckRollup { state } } } } }";
-
-/// Keeps `gh` from asking anything, from telling of a newer release and from colouring what it
-/// prints.
-const ENVIRONMENT: [(&str, &str); 3] = [
-    ("GH_PROMPT_DISABLED", "1"),
-    ("GH_NO_UPDATE_NOTIFIER", "1"),
-    ("NO_COLOR", "1"),
-];
+/// How many reads of GitHub one server has under way at once, whoever wants them.
+pub(crate) const READS_AT_ONCE: usize = 4;
 
 /// How GitHub is asked.
 #[derive(Debug, Clone)]
 pub struct GithubSettings {
-    /// The `gh` to run, looked up on `PATH` unless it is a path (default `gh`).
+    /// The `gh` to run, looked up on `PATH` unless it is an absolute path (default `gh`).
     pub program: OsString,
     /// How long one question may take before the program is killed (default 10 s).
     pub timeout: Duration,
@@ -45,6 +42,36 @@ impl Default for GithubSettings {
             program: "gh".into(),
             timeout: Duration::from_secs(10),
         }
+    }
+}
+
+/// The turns that the reads of GitHub take, [`READS_AT_ONCE`] at a time.
+#[derive(Debug)]
+pub struct ReadTurns(Semaphore);
+
+impl Default for ReadTurns {
+    fn default() -> Self {
+        Self(Semaphore::new(READS_AT_ONCE))
+    }
+}
+
+/// The way to GitHub. Every read goes through it and waits for its turn, which does not count
+/// towards the time the read may take.
+#[derive(Debug, Clone)]
+pub struct Github {
+    settings: GithubSettings,
+    turns: Arc<ReadTurns>,
+}
+
+impl Github {
+    #[must_use]
+    pub const fn new(settings: GithubSettings, turns: Arc<ReadTurns>) -> Self {
+        Self { settings, turns }
+    }
+
+    async fn ask(&self, call: &Call<'_>) -> Result<Finished, NotRead> {
+        let _turn = self.turns.0.acquire().await;
+        program::run(&self.settings, call).await
     }
 }
 
@@ -127,12 +154,11 @@ pub enum NotRead {
 /// [`NotRead`] when the program cannot be started, does not finish within the limit of the
 /// settings (it is killed then), fails, or answers with something else than what was asked for.
 pub async fn read_pull_request(
-    settings: &GithubSettings,
+    github: &Github,
     address: &PullRequest,
 ) -> Result<PullRequestReading, NotRead> {
-    let url = address.url();
-    let output = run(settings, ["pr", "view", &url, "--json", FIELDS]).await?;
-    reading(&output)
+    let finished = github.ask(&Call::PullRequestState(address)).await?;
+    reading(&finished.if_successful()?)
 }
 
 /// Asks `gh` for the checks of the commit at `address`; `None` for a commit without checks.
@@ -141,80 +167,14 @@ pub async fn read_pull_request(
 ///
 /// [`NotRead`] as for [`read_pull_request`]; also when GitHub shows no such repository or commit.
 pub async fn read_commit_checks(
-    settings: &GithubSettings,
+    github: &Github,
     address: &CommitAddress,
 ) -> Result<Option<Checks>, NotRead> {
-    let query = format!("query={COMMIT_CHECKS_QUERY}");
-    let owner = format!("owner={}", address.owner());
-    let name = format!("name={}", address.repository());
-    let oid = format!("oid={}", address.sha());
-    // Without a host `gh` asks its default one, which need not be that of the address. `-f` takes
-    // a value as the text it is; `-F` would read a file for one that starts with `@`.
-    let output = run(
-        settings,
-        [
-            "api",
-            "graphql",
-            "--hostname",
-            "github.com",
-            "-f",
-            &query,
-            "-f",
-            &owner,
-            "-f",
-            &name,
-            "-f",
-            &oid,
-        ],
-    )
-    .await?;
-    commit_checks(&output)
+    let finished = github.ask(&Call::CommitChecks(address)).await?;
+    commit_checks(&finished.if_successful()?)
 }
 
-/// Runs `gh` with `arguments` and gives what it printed, if it ended well and in time.
-async fn run(
-    settings: &GithubSettings,
-    arguments: impl IntoIterator<Item = impl AsRef<OsStr>>,
-) -> Result<Vec<u8>, NotRead> {
-    let mut child = Command::new(&settings.program)
-        .args(arguments)
-        .envs(ENVIRONMENT)
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .kill_on_drop(true)
-        .spawn()
-        .map_err(|error| NotRead::NotStarted(error.kind()))?;
-    let mut stdout = child.stdout.take();
-    let mut output = Vec::new();
-    // The pipe is emptied while the program is waited for: a long answer would otherwise fill it
-    // and keep the program from ending.
-    let finished = tokio::time::timeout(settings.timeout, async {
-        tokio::try_join!(
-            async {
-                match &mut stdout {
-                    Some(stdout) => stdout.read_to_end(&mut output).await,
-                    None => Ok(0),
-                }
-            },
-            child.wait(),
-        )
-    })
-    .await;
-    let Ok(finished) = finished else {
-        // Waits for the killed program, so that none is left behind. It fails only for a program
-        // that has ended already.
-        let _ = child.kill().await;
-        return Err(NotRead::TimedOut);
-    };
-    let (_, status) = finished.map_err(|_| NotRead::Unreadable)?;
-    if !status.success() {
-        return Err(NotRead::Failed(status));
-    }
-    Ok(output)
-}
-
-/// The answer of `gh pr view --json`, in the fields of [`FIELDS`].
+/// The answer of `gh pr view --json`, in the fields that [`Call`] asks for.
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct Answer {
@@ -275,7 +235,7 @@ fn outcome(check: &Check) -> Checks {
     }
 }
 
-/// The answer to [`COMMIT_CHECKS_QUERY`].
+/// The answer to [`call::COMMIT_CHECKS_QUERY`].
 #[derive(Deserialize)]
 struct CommitAnswer {
     data: CommitData,
@@ -283,11 +243,11 @@ struct CommitAnswer {
 
 #[derive(Deserialize)]
 struct CommitData {
-    repository: Option<Repository>,
+    repository: Option<CommitRepository>,
 }
 
 #[derive(Deserialize)]
-struct Repository {
+struct CommitRepository {
     object: Option<Commit>,
 }
 
@@ -330,6 +290,7 @@ mod tests {
 
     use serde_json::{Value, json};
 
+    use super::call::COMMIT_CHECKS_QUERY;
     use super::*;
 
     const URL: &str = "https://github.com/example-owner/example-repo/pull/42";
@@ -365,9 +326,13 @@ mod tests {
         }
     }
 
+    fn github(settings: GithubSettings) -> Github {
+        Github::new(settings, Arc::default())
+    }
+
     async fn read_from(text: &str) -> Result<PullRequestReading, NotRead> {
         let directory = tempfile::tempdir().expect("temporary directory");
-        read_pull_request(&stand_in(directory.path(), text), &address()).await
+        read_pull_request(&github(stand_in(directory.path(), text)), &address()).await
     }
 
     fn read_answer(answer: &Value) -> Result<PullRequestReading, NotRead> {
@@ -609,7 +574,7 @@ printf '%s' '{{"data":{{"repository":{{"object":{{"statusCheckRollup":{{"state":
             ),
         );
 
-        let read = read_commit_checks(&settings, &commit_address()).await;
+        let read = read_commit_checks(&github(settings), &commit_address()).await;
 
         assert_eq!(read, Ok(Some(Checks::Running)));
         assert_eq!(
@@ -630,13 +595,13 @@ printf '%s' '{{"data":{{"repository":{{"object":{{"statusCheckRollup":{{"state":
             directory.path(),
             &format!(
                 r#"printf '%s\n' "$@" "$GH_PROMPT_DISABLED" "$GH_NO_UPDATE_NOTIFIER" "$NO_COLOR" "${{PATH:+inherited}}" > '{record}'
-readlink /proc/$$/fd/0 /proc/$$/fd/2 >> '{record}'
+readlink /proc/$$/fd/0 /proc/$$/fd/2 /proc/$$/cwd >> '{record}'
 printf '%s' '{{"state":"OPEN","isDraft":false,"reviewDecision":"APPROVED","statusCheckRollup":[{{"status":"COMPLETED","conclusion":"SUCCESS"}}],"headRefOid":"{SHA}"}}'"#,
                 record = record.display()
             ),
         );
 
-        let read = read_pull_request(&settings, &address()).await;
+        let read = read_pull_request(&github(settings), &address()).await;
 
         assert_eq!(
             read,
@@ -650,7 +615,7 @@ printf '%s' '{{"state":"OPEN","isDraft":false,"reviewDecision":"APPROVED","statu
             fs::read_to_string(record).expect("recorded"),
             format!(
                 "pr\nview\n{URL}\n--json\nstate,isDraft,reviewDecision,statusCheckRollup,headRefOid\n\
-                 1\n1\n1\ninherited\n/dev/null\n/dev/null\n"
+                 1\n1\n1\ninherited\n/dev/null\n/dev/null\n/\n"
             )
         );
     }
@@ -682,7 +647,7 @@ printf '%s' '{{"state":"OPEN","isDraft":false,"reviewDecision":"APPROVED","statu
         };
 
         assert_eq!(
-            read_pull_request(&settings, &address()).await,
+            read_pull_request(&github(settings), &address()).await,
             Err(NotRead::NotStarted(io::ErrorKind::NotFound))
         );
     }
@@ -699,7 +664,7 @@ printf '%s' '{{"state":"OPEN","isDraft":false,"reviewDecision":"APPROVED","statu
             )
         };
 
-        let read = read_pull_request(&settings, &address()).await;
+        let read = read_pull_request(&github(settings), &address()).await;
 
         assert_eq!(read, Err(NotRead::TimedOut));
         let pid = fs::read_to_string(record).expect("the program started");

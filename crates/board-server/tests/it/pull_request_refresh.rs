@@ -4,26 +4,22 @@
 #![allow(clippy::expect_used, reason = "a helper that fails fails its test")]
 
 use std::fs::{self, File};
-use std::os::unix::fs::PermissionsExt;
-use std::path::PathBuf;
 use std::time::Duration;
 
+use crate::common::github::{Gh, LEAK, SEVERAL, until};
 use crate::common::{Harness, capture_logs, logged};
 use axum::http::StatusCode;
-use board_server::{GithubSettings, PullRequestRefreshSettings};
+use board_core::pull_request::PullRequest;
+use board_server::github::Answered;
+use board_server::{PullRequestRefreshSettings, test_support};
+use futures_util::future::join_all;
 use serde_json::{Value, json};
-use tempfile::TempDir;
 use tokio::task::JoinHandle;
 
 const SHORT_PAUSE: Duration = Duration::from_millis(20);
 /// Longer than any test, so that nothing but the first round and a new item starts a round.
 const ENDLESS_PAUSE: Duration = Duration::from_hours(1);
-const PATIENCE: Duration = Duration::from_secs(10);
-const POLL: Duration = Duration::from_millis(10);
-/// Rounds after which something that must not happen would have happened.
-const SEVERAL: usize = 4;
 const WRITTEN_AT: &str = "2025-12-15T06:00:00Z";
-const LEAK: &str = "words only gh said";
 
 fn url(number: u32) -> String {
     format!("https://github.com/example-owner/example-repo/pull/{number}")
@@ -106,132 +102,6 @@ fn commit_without_checks() -> Value {
     json!({"data": {"repository": {"object": {"statusCheckRollup": null}}}})
 }
 
-/// A `gh` whose answers a test can change at any time, and which keeps the address and the
-/// process of each of its calls. It knows a pull request by its number, and a commit by its hash
-/// without the leading zeros.
-struct Gh {
-    directory: TempDir,
-}
-
-impl Gh {
-    /// One that fails for every address.
-    fn new() -> Self {
-        let directory = tempfile::tempdir().expect("a directory for gh");
-        fs::create_dir(directory.path().join("answers")).expect("a directory for the answers");
-        let gh = Self { directory };
-        let program = gh.program();
-        let script = format!(
-            r#"#!/bin/sh
-cd '{}' || exit 1
-case "$1 $2" in
-  'pr view') about="${{3##*/}}" ;;
-  'api graphql')
-    for about in "$@"; do
-      case "$about" in oid=*) break ;; esac
-    done
-    about="${{about#oid=}}"
-    while [ "${{about#0}}" != "$about" ]; do about="${{about#0}}"; done
-    ;;
-  *) exit 1 ;;
-esac
-printf '%s %s\n' "$about" "$$" >>calls
-[ -e "answers/$about" ] || exit 1
-. "./answers/$about"
-"#,
-            gh.directory.path().display()
-        );
-        fs::write(&program, script).expect("the stand-in");
-        fs::set_permissions(&program, fs::Permissions::from_mode(0o755)).expect("an executable");
-        gh
-    }
-
-    fn program(&self) -> PathBuf {
-        self.directory.path().join("gh")
-    }
-
-    /// Makes calls about `number` run `script` from now on.
-    fn runs(&self, number: u32, script: &str) {
-        let part = self.directory.path().join("answer.part");
-        fs::write(&part, script).expect("an answer");
-        fs::rename(
-            part,
-            self.directory.path().join(format!("answers/{number}")),
-        )
-        .expect("the answer in place");
-    }
-
-    fn answers(&self, number: u32, answer: &Value) {
-        self.runs(number, &format!("printf '%s' '{answer}'"));
-    }
-
-    /// As [`Gh::answers`], but only once [`Gh::release`] was called.
-    fn holds(&self, number: u32, answer: &Value) {
-        self.runs(
-            number,
-            &format!("while [ ! -e released ]; do sleep 0.01; done\nprintf '%s' '{answer}'"),
-        );
-    }
-
-    fn release(&self) {
-        fs::write(self.directory.path().join("released"), "").expect("the release");
-    }
-
-    fn fails(&self, number: u32) {
-        self.runs(
-            number,
-            &format!("printf '{LEAK}' >&2\nprintf '{LEAK}'\nexit 1"),
-        );
-    }
-
-    fn hangs(&self, number: u32) {
-        self.runs(number, "exec sleep 600");
-    }
-
-    /// The number and the process of every call.
-    fn calls(&self) -> Vec<(u32, u32)> {
-        fs::read_to_string(self.directory.path().join("calls"))
-            .unwrap_or_default()
-            .lines()
-            .map(|line| {
-                let (number, process) = line.split_once(' ').expect("a call");
-                (
-                    number.parse().expect("a number"),
-                    process.parse().expect("a process id"),
-                )
-            })
-            .collect()
-    }
-
-    fn calls_about(&self, number: u32) -> usize {
-        self.calls()
-            .iter()
-            .filter(|&&(about, _)| about == number)
-            .count()
-    }
-
-    async fn until_called(&self, number: u32, times: usize) {
-        until(|| self.calls_about(number) >= times, "gh to be called").await;
-    }
-
-    /// Waits until rounds that began after this call have ended.
-    async fn rounds_pass(&self, number: u32) {
-        self.until_called(number, self.calls_about(number) + SEVERAL)
-            .await;
-    }
-}
-
-async fn until(mut holds: impl FnMut() -> bool, what: &str) {
-    let waiting = async {
-        while !holds() {
-            tokio::time::sleep(POLL).await;
-        }
-    };
-    assert!(
-        tokio::time::timeout(PATIENCE, waiting).await.is_ok(),
-        "waited in vain for {what}"
-    );
-}
-
 struct Desk {
     board: Harness,
     gh: Gh,
@@ -242,10 +112,7 @@ impl Desk {
     fn new(pause: Duration) -> Self {
         let gh = Gh::new();
         let board = Harness::with_pull_request_refresh(PullRequestRefreshSettings {
-            github: GithubSettings {
-                program: gh.program().into(),
-                timeout: Duration::from_mins(5),
-            },
+            github: gh.settings(),
             pause,
         });
         Self {
@@ -526,6 +393,49 @@ async fn at_most_four_pull_requests_are_read_at_once() {
         desk.until_item(&format!("pr-{number}"), "prState", &json!("open"))
             .await;
     }
+}
+
+#[tokio::test]
+async fn the_reads_of_deployments_share_the_four_turns_of_the_pull_requests() {
+    let items: serde_json::Map<String, Value> = (1..=3)
+        .map(|number| (format!("pr-{number}"), pull_request(number)))
+        .collect();
+    let desk = Desk::with_items(ENDLESS_PAUSE, &items.into());
+    for number in 1..=3 {
+        desk.gh.holds(number, &json!({"state": "OPEN"}));
+        desk.gh.holds_read(
+            &format!("repos/example-owner/example-repo/pulls/{number}"),
+            &json!({"state": "open", "base": {"ref": "main"}}),
+        );
+    }
+    let calls = || desk.gh.calls().len() + desk.gh.reads().len();
+    let _server = desk.start();
+    until(|| desk.gh.calls().len() == 3, "the pull requests").await;
+
+    let github = test_support::github(&desk.board.app, desk.gh.settings());
+    let reads = join_all((1..=3).map(|number| {
+        let github = github.clone();
+        async move {
+            let address = PullRequest::from_url(&url(number)).expect("an address");
+            github.pull(&address, None).await
+        }
+    }));
+    let released = async {
+        until(|| calls() >= 4, "four calls").await;
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        assert_eq!(calls(), 4);
+        desk.gh.release();
+    };
+    let (replies, ()) = tokio::join!(reads, released);
+
+    for reply in replies {
+        assert!(matches!(reply.outcome, Ok(Answered::Fresh { .. })));
+    }
+    for number in 1..=3 {
+        desk.until_item(&format!("pr-{number}"), "prState", &json!("open"))
+            .await;
+    }
+    assert_eq!(calls(), 6);
 }
 
 #[tokio::test]

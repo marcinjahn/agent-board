@@ -18,15 +18,13 @@ use tokio_util::sync::CancellationToken;
 
 use crate::error::{Error, chain};
 use crate::github::{
-    Checks, GithubSettings, NotRead, PrState, PullRequestReading, read_commit_checks,
-    read_pull_request,
+    Checks, Github, GithubSettings, NotRead, PrState, PullRequestReading, READS_AT_ONCE,
+    read_commit_checks, read_pull_request,
 };
 use crate::handlers::events::DERIVED_STATE;
 use crate::handlers::initiative::named_directory;
 use crate::plan_answers::{Address, Needs};
 use crate::state::{AppState, Locked};
-
-const READS_AT_ONCE: usize = 4;
 
 /// How the board keeps its pull requests current.
 #[derive(Debug, Clone)]
@@ -52,10 +50,11 @@ pub(crate) async fn refresh_forever(
     settings: PullRequestRefreshSettings,
     shutdown: CancellationToken,
 ) {
+    let github = Github::new(settings.github, Arc::clone(&state.github_turns));
     let refreshing = async {
         let mut failing = Failing::default();
         loop {
-            if let Err(error) = refresh(&state, &settings.github, &mut failing).await {
+            if let Err(error) = refresh(&state, &github, &mut failing).await {
                 tracing::error!("refreshing the pull requests failed:\n{}", chain(&error));
             }
             tokio::select! {
@@ -74,7 +73,7 @@ pub(crate) async fn refresh_forever(
 /// as it is, and so are the addresses that plans need and whose turn it is.
 async fn refresh(
     state: &Arc<AppState>,
-    github: &GithubSettings,
+    github: &Github,
     failing: &mut Failing,
 ) -> Result<(), Error> {
     let Listed {
@@ -123,7 +122,7 @@ enum Read {
     Commit(CommitAddress, Result<Option<Checks>, NotRead>),
 }
 
-async fn read(github: &GithubSettings, address: Address) -> Read {
+async fn read(github: &Github, address: Address) -> Read {
     match address {
         Address::PullRequest(pull_request) => {
             let reading = read_pull_request(github, &pull_request).await;

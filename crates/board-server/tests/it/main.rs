@@ -7,6 +7,7 @@ mod common;
 mod deploy;
 mod deployments;
 mod deploys;
+mod github;
 mod hub_start;
 mod images;
 mod initiative;

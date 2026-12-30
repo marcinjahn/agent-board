@@ -10,6 +10,7 @@ use board_desktop::presence::test_support::PresenceByHand;
 use board_desktop::presence::{Presence, PresenceMonitor};
 use jiff::Timestamp;
 
+use crate::github::{Github, GithubSettings};
 use crate::paired_devices::Clock;
 use crate::push::engine::PushParts;
 use crate::push::message::PushRequest;
@@ -21,6 +22,12 @@ use crate::{App, Options};
 #[must_use]
 pub fn usage(app: &App) -> UsageSnapshot {
     app.state.usage.snapshot()
+}
+
+/// A way to GitHub that shares the turns of the server's own reads.
+#[must_use]
+pub fn github(app: &App, settings: GithubSettings) -> Github {
+    Github::new(settings, Arc::clone(&app.state.github_turns))
 }
 
 /// Takes the place of the push services and of the signal of the user's presence. A push is

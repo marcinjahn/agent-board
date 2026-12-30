@@ -35,6 +35,7 @@ use crate::directory_checks::DirectoryChecks;
 use crate::ending::Endings;
 use crate::error::{Error, chain};
 use crate::finishing::FinishingConnections;
+use crate::github::ReadTurns;
 use crate::handlers::events::DERIVED_STATE;
 use crate::hub_start::HubStart;
 use crate::images;
@@ -75,6 +76,8 @@ pub(crate) struct AppState {
     pub titles: Titles,
     pub initiatives: InitiativeReadings,
     pub plan_answers: PlanAnswers,
+    /// Shared by all that reads from GitHub.
+    pub github_turns: Arc<ReadTurns>,
     /// The `agent-board` that starts sessions; `None` when this server was not told where it
     /// is, and then it cannot start them.
     pub launcher: Option<PathBuf>,
@@ -173,6 +176,7 @@ impl AppState {
             titles: Titles::default(),
             initiatives: InitiativeReadings::default(),
             plan_answers: PlanAnswers::default(),
+            github_turns: Arc::default(),
             page_connections: AtomicU64::new(0),
             launcher: None,
             start_timings: StartTimings::default(),

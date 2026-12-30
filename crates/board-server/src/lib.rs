@@ -14,7 +14,7 @@ mod directory_checks;
 mod ending;
 mod error;
 mod finishing;
-mod github;
+pub mod github;
 mod handlers;
 mod hub_start;
 mod images;
