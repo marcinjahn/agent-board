@@ -555,8 +555,8 @@ for (const { device, viewport, typed } of TOUCH_SCREENS) {
           held.push(route);
         });
         const cancelled: string[] = [];
-        /* Reads of the board have a limit of their own, which the passed time can reach before the
-           server's answer arrives. */
+        /* A read of the board is aborted by its own 10 s limit when the passed time covers that
+           before the server's answer, which takes real time, has arrived. */
         page.on("requestfailed", (request) => {
           const { pathname } = new URL(request.url());
           if (pathname !== "/api/board") cancelled.push(pathname);
