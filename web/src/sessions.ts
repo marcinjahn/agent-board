@@ -10,6 +10,7 @@ import {
   onBoard,
   reportsToRead as toRead,
 } from "./rules/notification-rules.ts";
+import { isSilenced, pauseOf } from "./rules/paused-and-silenced.ts";
 import { changed } from "./rules/pending-change.ts";
 import * as SessionFollow from "./rules/session-follow.ts";
 import { SESSION_GROUPS, sessionRow } from "./rules/session-groups.ts";
@@ -17,6 +18,7 @@ import type { SessionRow } from "./rules/session-groups.ts";
 import * as SessionState from "./rules/session-state.ts";
 import { sessionTag } from "./rules/session-tag.ts";
 import type { SessionTag } from "./rules/session-tag.ts";
+import { startingName } from "./server.ts";
 import * as BoardStore from "./stores/board.ts";
 import * as EndingStore from "./stores/ending.ts";
 import * as LayoutStore from "./stores/layout.ts";
@@ -71,11 +73,16 @@ export function listInSight(): boolean {
   );
 }
 
-/* Sessions that left the list when they ended and can be brought back; archived ones stay gone. */
+/* Sessions that left the list when they ended and can be brought back; archived ones stay gone, and
+   paused ones never leave it. */
 export function endedSessions(): ListedSession[] {
   const all: ListedSession[] = BoardStore.sessions.value;
   return all.filter(
-    (s) => s.id !== SelectionStore.sid.value && !s.archived && isEnded(s),
+    (s) =>
+      s.id !== SelectionStore.sid.value &&
+      !s.archived &&
+      isEnded(s) &&
+      !pauseOf(s),
   );
 }
 
@@ -85,25 +92,53 @@ export function visibleSessions(): ListedSession[] {
     (s) =>
       s.id === SelectionStore.sid.value ||
       onBoard(s) ||
-      (SelectionStore.showEnded.value && !s.archived),
+      (!s.archived && (SelectionStore.showEnded.value || !!pauseOf(s))),
   );
 }
 
-/* Every session with a row, in the order the rows have within a group. */
+/* Every session with a row, in the order the rows have within a group. A session that is being
+   resumed has the row, and the starting session that it is until then has none. */
 export function tabbedSessions(): ListedSession[] {
-  return visibleSessions().concat(startingSessions());
+  const all: ListedSession[] = BoardStore.sessions.value;
+  const resumed = all.map((s) => s.resuming?.name);
+  return visibleSessions().concat(
+    startingSessions().filter((s) => !resumed.includes(startingName(s.id))),
+  );
 }
 
 export type RowOfSession = SessionRow &
   SessionState.WaitingCount & {
     session: ListedSession;
     tag: SessionTag | null;
+    /** It stands in "Waiting for you" and calls for the user, see callsForUser(). */
+    calls: boolean;
   };
 
 /* The tag the user gave last, also before the board on the page has it. */
 export function tagShown(session: ListedSession): SessionTag | null {
   const pending = RowStore.pendingTags.value[session.id];
   return pending ? pending.tag : sessionTag(session.tag);
+}
+
+/* The session, silenced or not as the user chose last, also before the board on the page has it. */
+export function withSilenceShown<
+  Shown extends Pick<Session, "id" | "silenced">,
+>(session: Shown): Shown {
+  const pending = RowStore.pendingSilences.value[session.id];
+  if (!pending || pending.silenced === isSilenced(session)) return session;
+  return {
+    ...session,
+    silenced: pending.silenced ? { since: pending.at } : undefined,
+  };
+}
+
+export function silenceShown(session: ListedSession): boolean {
+  return isSilenced(withSilenceShown(session));
+}
+
+/* Whether what waits in the session is to call for the user, in every number of what waits. */
+export function callsForUser(session: ListedSession): boolean {
+  return onBoard(session) && !silenceShown(session);
 }
 
 /* How `session`, of which `shown` is shown, stands in the sessions list. Its mark is for its row and
@@ -117,6 +152,7 @@ export function rowOfSession(
     ...shown,
     unreadable: !!session.unreadable,
     initiative: session.initiative,
+    session: withSilenceShown(session),
   });
 }
 
@@ -124,12 +160,14 @@ export function rowOfSession(
 export function sessionRows(): RowOfSession[] {
   const rows = tabbedSessions().map((session) => {
     const shown = sessionShown(session);
+    const row = rowOfSession(session, shown);
     return {
       session,
       count: shown.count,
       toRead: shown.toRead,
       tag: tagShown(session),
-      ...rowOfSession(session, shown),
+      calls: row.group === "waiting" && callsForUser(session),
+      ...row,
     };
   });
   return SESSION_GROUPS.flatMap(({ name }) =>
@@ -139,11 +177,7 @@ export function sessionRows(): RowOfSession[] {
 
 /* The list at the side is there also for one session. */
 export function tabsWanted(): boolean {
-  return (
-    visibleSessions().length > 0 ||
-    startingSessions().length > 0 ||
-    endedSessions().length > 0
-  );
+  return tabbedSessions().length > 0 || endedSessions().length > 0;
 }
 
 /* The stored items of the session as the page shows them: those of the board, each as a pending
@@ -171,19 +205,22 @@ export function reportsToRead(session: ListedSession): Item[] {
 
 /* How much of `session` waits for the user, as the counts show it: the stored items of
    needsYou(), which alone are handed back and delivered, the open mirrored items and the reports
-   to read. */
+   to read. Nothing waits in a paused session that is not running. */
 export function waitingCount(
   session: ListedSession,
 ): SessionState.WaitingCount {
+  if (pauseOf(session)?.notRunning) return { count: 0, toRead: 0 };
   const toRead = reportsToRead(session).length;
   const dialogs = MirroredItems.open(session, isEnded(session)).length;
   return { count: needsYou(session).length + dialogs + toRead, toRead };
 }
 
-/* How much waits for the user in all sessions on the board. */
+/* How much waits in all sessions that call for the user. */
 export function needsYouCount(): number {
   const all: ListedSession[] = BoardStore.sessions.value;
-  return all.filter(onBoard).reduce((sum, s) => sum + waitingCount(s).count, 0);
+  return all
+    .filter(callsForUser)
+    .reduce((sum, s) => sum + waitingCount(s).count, 0);
 }
 
 export type EndStage = "ending" | "confirming" | "idle";
@@ -255,10 +292,9 @@ export function hasBesideTerminal(): boolean {
   return overview && (control || controlRail) && controlLive();
 }
 
-/* How many sessions the list has in "Waiting for you", without the selected one. */
+/* How many sessions in "Waiting for you" call for the user, without the selected one. */
 export function otherSessionsWaiting(): number {
   return sessionRows().filter(
-    ({ group, session }) =>
-      group === "waiting" && session.id !== SelectionStore.sid.value,
+    ({ calls, session }) => calls && session.id !== SelectionStore.sid.value,
   ).length;
 }

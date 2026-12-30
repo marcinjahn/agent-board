@@ -20,6 +20,7 @@ import type { Address } from "./rules/fragment.ts";
 import { askedAgain } from "./rules/item-groups.ts";
 import { handedBack } from "./rules/item-rules.ts";
 import { isOpen, str } from "./rules/notification-rules.ts";
+import { pauseStanding } from "./rules/paused-and-silenced.ts";
 import { endedBy } from "./rules/pending-change.ts";
 import { viewOf } from "./rules/places.ts";
 import { itemKey } from "./rules/session-follow.ts";
@@ -39,6 +40,7 @@ import {
   startingSession,
 } from "./selected-session.ts";
 import { POLL_MS, request, startingName } from "./server.ts";
+import { readSessionControls } from "./session-controls.ts";
 import { needsYouCount, sessionOf, startingListed } from "./sessions.ts";
 import * as BoardStore from "./stores/board.ts";
 import type { UnreadableSession } from "./stores/board.ts";
@@ -49,6 +51,7 @@ import * as NotificationStore from "./stores/notifications.ts";
 import * as Remembered from "./stores/remembered.ts";
 import * as RowStore from "./stores/rows.ts";
 import * as SelectionStore from "./stores/selection.ts";
+import * as ControlsStore from "./stores/session-controls.ts";
 import * as StartFormStore from "./stores/start-form.ts";
 import * as TapStore from "./stores/tap.ts";
 import * as TerminalStore from "./stores/terminal.ts";
@@ -75,7 +78,10 @@ export function poll(): void {
     .then(() => {
       BoardStore.polling.value = false;
       BoardStore.detailsFailed.value = Object.create(null);
-      if (!BoardStore.offline.value) askForDetails();
+      if (!BoardStore.offline.value) {
+        askForDetails();
+        readSessionControls();
+      }
       NotificationStore.readSwitchFacts();
     });
 }
@@ -119,11 +125,16 @@ function showBoard(text: string, settle?: () => void): void {
   const endedTags = Object.entries(RowStore.pendingTags.value).filter(
     ([, change]) => endedBy(change, BoardStore.shownRead.value),
   );
-  const settled = ended.length > 0 || endedTags.length > 0;
+  const endedSilences = Object.entries(RowStore.pendingSilences.value).filter(
+    ([, change]) => endedBy(change, BoardStore.shownRead.value),
+  );
+  const settled =
+    ended.length > 0 || endedTags.length > 0 || endedSilences.length > 0;
   if (!changed && !settle && !settled && !BoardStore.offline.value) return;
   keepPlace(() => {
     for (const [key] of ended) drop(RowStore.pending, key);
     for (const [sid] of endedTags) drop(RowStore.pendingTags, sid);
+    for (const [sid] of endedSilences) drop(RowStore.pendingSilences, sid);
     if (BoardStore.offline.value) {
       BoardStore.offline.value = false;
       setNote("");
@@ -260,6 +271,7 @@ function applyBoard(
   forgetTerminalEnd();
   forgetStartingEnds();
   forgetEndErrors();
+  forgetPressOutcomes();
   forgetStartsMade();
   forgetDismissals();
   noteAskedAgain(itemsBefore);
@@ -297,6 +309,16 @@ function forgetEndErrors(): void {
   Object.keys(EndingStore.endErrors.value).forEach((sid) => {
     if (!sessionOf(sid)?.live) drop(EndingStore.endErrors, sid);
   });
+}
+
+/* What became of a press is of no use once the session stands otherwise than it did then. */
+function forgetPressOutcomes(): void {
+  const outcomes = Object.entries(ControlsStore.pressOutcomes.value);
+  for (const [sid, { standing }] of outcomes) {
+    const session = sessionOf(sid);
+    if (!session || pauseStanding(session) !== standing)
+      drop(ControlsStore.pressOutcomes, sid);
+  }
 }
 
 /* A dismissal has done its work once the board no longer has the notice. */

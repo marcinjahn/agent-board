@@ -13,6 +13,7 @@ afterEach(() => {
   vi.doUnmock("../../src/open-session.ts");
   vi.doUnmock("../../src/place.ts");
   vi.doUnmock("../../src/redraw.ts");
+  vi.doUnmock("../../src/session-controls.ts");
   vi.doUnmock("../../src/terminal.ts");
   vi.doUnmock("../../src/view-details.ts");
 });
@@ -126,6 +127,9 @@ async function loaded(hash = "") {
   vi.doMock("../../src/view-details.ts", () => ({
     reviewDetails: doing("details reviewed"),
     askForDetails: doing("details asked for"),
+  }));
+  vi.doMock("../../src/session-controls.ts", () => ({
+    readSessionControls: doing("controls read"),
   }));
 
   const reading = await import("../../src/board-reading.ts");
@@ -360,7 +364,10 @@ test("a lost server is said once and asked again, until it answers", async () =>
   const page = await loaded();
   page.reading.poll();
   await page.requests[0]?.answer({ sessions: [] });
-  assert.strictEqual(page.log.at(-1), "details asked for");
+  assert.deepStrictEqual(page.log.slice(-2), [
+    "details asked for",
+    "controls read",
+  ]);
   assert.notStrictEqual(page.notifications.switchFacts.value, null);
 
   page.log.length = 0;
@@ -388,6 +395,7 @@ test("a lost server is said once and asked again, until it answers", async () =>
     "count 0",
     "notices",
     "details asked for",
+    "controls read",
   ]);
 });
 

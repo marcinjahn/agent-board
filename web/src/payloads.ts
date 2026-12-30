@@ -52,6 +52,11 @@ export type Session = {
   windowNotice?: string;
   /** The word of the session tag, absent where there is none. */
   tag?: string;
+  pause?: Pause;
+  silenced?: Silence;
+  /** Only while the session is not live and is being started again. */
+  resuming?: ResumedStartUnderWay;
+  resumeFailed?: ResumedStartFailed;
 
   derivedState?: unknown;
   archived?: unknown;
@@ -64,6 +69,36 @@ export type Ending =
   | { state: "ending" }
   | { state: "ended" }
   | { state: "failed"; reason: string };
+
+export type Pause = {
+  state: "pausing" | "paused" | "resuming";
+  forced: boolean;
+  /** Drawn as they are. Those of a resumed start stand here in place of the pause's own. */
+  words: string;
+  /** The first press of this pause. */
+  askedAt: string;
+  pausedAt?: string;
+  resumeAskedAt?: string;
+  /** Whether the message waits for what is open in the terminal. */
+  held?: boolean;
+  heldBy?: "dialog";
+  /** Whether the message was not seen to arrive. */
+  unseen?: boolean;
+  workingAgain?: { since: string; noticeDue?: boolean };
+  notRunning?: boolean;
+  /** How many background tasks still ran when the last turn ended. */
+  backgroundRunning?: number;
+};
+
+export type Silence = { since: string };
+
+export type ResumedStartUnderWay = {
+  /** Of its starting session, null until that is known. */
+  name: string | null;
+  words: string;
+};
+
+export type ResumedStartFailed = { reason: string; words: string };
 
 export type Item = {
   id: string;
@@ -476,6 +511,61 @@ export type DirectoriesReply = {
   directories: string[];
 };
 
+/* Of pausing, resuming and silencing a session. */
+
+/** `GET /api/session-controls`, which can be 10 s old. */
+export type SessionControlsReply = {
+  sessions: Record<string, SessionControls>;
+};
+
+/** What can be done with one session. The members after `why` are only there for one that is not
+    live. */
+export type SessionControls = {
+  pausable: boolean;
+  /** Why it is not pausable. */
+  why?: OrNewer<"not_live" | "not_launched" | "takes_no_messages">;
+  resumable?: boolean;
+  whyNotResumable?: OrNewer<
+    "resuming" | "running" | "no_record" | "directory_gone" | "no_conversation"
+  >;
+  /** Where it can be started again. */
+  locations?: SessionLocation[];
+  /** Where it ran. */
+  location?: SessionLocation;
+  directory?: string;
+};
+
+/** `POST /api/sessions/{sid}/pause`. */
+export type PauseReply = { pause: Pause };
+
+/** `POST /api/sessions/{sid}/resume`: `null` when a pause that was never typed simply ended. */
+export type ResumeReply = { pause: Pause | null };
+
+/** `POST /api/sessions/{sid}/resumed-start`. */
+export type ResumedStartReply = StartedReply;
+
+/** `POST /api/pauses`. */
+export type PauseAllReply = {
+  asked: PausedSession[];
+  /** Those whose message waits for a question in the terminal. */
+  held: PausedSession[];
+  notReached: (PausedSession & {
+    reason: string;
+    kind: OrNewer<"not_answering" | "not_saved">;
+  })[];
+  leftAlone: {
+    idle: number;
+    alreadyPaused: number;
+    cannotBePaused: number;
+    starting: number;
+  };
+};
+
+export type PausedSession = { sid: string; title: string | null };
+
+/** `POST /api/sessions/{sid}/ending` on a paused session that is not live. */
+export type PauseEndedReply = { pauseEnded: true };
+
 /* Of the board's addresses, `GET /api/addresses`. */
 
 export type AddressesReply = {
@@ -529,6 +619,8 @@ export type PushCheckReply =
 /** Any answer that is not a success. */
 export type Refusal = {
   error: string;
+  /** Which refusal it is, where the page tells them apart. */
+  kind?: string;
   /** What a session that ended at once had printed. */
   output?: string;
   /** The session that registered under the name asked for. */

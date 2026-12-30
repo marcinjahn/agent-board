@@ -16,6 +16,7 @@ function row(id: string, group: ListedRow["group"]): ListedRow {
     words: ["State of " + id],
     current: false,
     tag: null,
+    calls: group === "waiting",
   };
 }
 
@@ -31,6 +32,23 @@ test("the rail lists the sessions that have not ended, in the list's order, and 
     ["a", "b", "c"],
   );
   assert.strictEqual(rail.waiting, 2);
+});
+
+test("a silenced session stands in the rail as one and is not counted", () => {
+  const rail = sessionsRail([
+    { ...row("a", "waiting"), calls: false, silenced: true },
+    row("b", "waiting"),
+    row("c", "paused"),
+  ]);
+  assert.deepStrictEqual(
+    rail.sessions.map(({ id, silenced }) => [id, silenced]),
+    [
+      ["a", true],
+      ["b", undefined],
+      ["c", undefined],
+    ],
+  );
+  assert.strictEqual(rail.waiting, 1);
 });
 
 test("a session of the rail says what waits and its state, as its row does", () => {

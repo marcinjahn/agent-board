@@ -1,11 +1,14 @@
 import assert from "node:assert";
 import { beforeEach, test } from "vitest";
 
-import type { Item, Session } from "../../src/payloads.ts";
+import type { BoardReply, Item, Session } from "../../src/payloads.ts";
+import { input, notices } from "../../src/rules/notification-rules.ts";
 import * as Sessions from "../../src/sessions.ts";
 import * as BoardStore from "../../src/stores/board.ts";
 import * as RowStore from "../../src/stores/rows.ts";
 import * as SelectionStore from "../../src/stores/selection.ts";
+import * as ControlsStore from "../../src/stores/session-controls.ts";
+import boardOfBefore from "../fixtures/payloads/board.ts";
 
 function session(id: string, fields: Partial<Session> = {}): Session {
   return {
@@ -38,6 +41,7 @@ beforeEach(() => {
   BoardStore.starting.value = [starting];
   BoardStore.itemsBy.value = {};
   RowStore.pendingTags.value = {};
+  RowStore.pendingSilences.value = {};
   SelectionStore.sid.value = null;
   SelectionStore.showEnded.value = false;
   SelectionStore.startingShown.value = null;
@@ -218,4 +222,154 @@ test("the back arrow counts the sessions that wait for the user in the list, wit
   assert.strictEqual(Sessions.otherSessionsWaiting(), 4);
   SelectionStore.sid.value = null;
   assert.strictEqual(Sessions.otherSessionsWaiting(), 5);
+});
+
+const SINCE = "2026-01-01T00:00:00Z";
+const PAUSE = {
+  state: "paused",
+  forced: false,
+  words: "Paused",
+  askedAt: SINCE,
+  pausedAt: SINCE,
+} as const;
+
+test("a paused session that is not live has a row without unfolding the ended ones", () => {
+  BoardStore.starting.value = [];
+  BoardStore.sessions.value = [
+    session("paused", { live: false, pause: PAUSE }),
+    session("ended", { live: false }),
+    session("archived", { live: false, archived: true, pause: PAUSE }),
+  ];
+  assert.deepStrictEqual(ids(Sessions.tabbedSessions()), ["paused"]);
+  assert.deepStrictEqual(ids(Sessions.endedSessions()), ["ended"]);
+  assert.deepStrictEqual(
+    Sessions.sessionRows().map((row) => row.group),
+    ["paused"],
+  );
+});
+
+test("a session that is being resumed has the only row of its start", () => {
+  const resuming = (name: string | null) => [
+    session("a", {
+      live: false,
+      pause: PAUSE,
+      resuming: { name, words: "Resuming…" },
+    }),
+  ];
+  BoardStore.sessions.value = resuming("new");
+  assert.deepStrictEqual(ids(Sessions.tabbedSessions()), ["a"]);
+  assert.ok(Sessions.sessionOf("starting:new"));
+  for (const name of ["another", null]) {
+    BoardStore.sessions.value = resuming(name);
+    assert.deepStrictEqual(ids(Sessions.tabbedSessions()), [
+      "a",
+      "starting:new",
+    ]);
+  }
+});
+
+test("a silenced session keeps its count and calls for the user in no total", () => {
+  BoardStore.starting.value = [];
+  BoardStore.sessions.value = [
+    session("silenced", { silenced: { since: SINCE } }),
+    session("deciding"),
+    session("chosen"),
+    session("unsilenced", { silenced: { since: SINCE } }),
+  ];
+  BoardStore.itemsBy.value = {
+    silenced: [DECISION, REPORT],
+    deciding: [DECISION],
+    chosen: [DECISION],
+    unsilenced: [DECISION],
+  };
+  RowStore.pendingSilences.value = {
+    chosen: { silenced: true, at: SINCE, answeredAt: null },
+    unsilenced: { silenced: false, at: SINCE, answeredAt: null },
+  };
+  assert.deepStrictEqual(
+    Sessions.sessionRows().map(({ session: { id }, count, calls }) => [
+      id,
+      count,
+      calls,
+    ]),
+    [
+      ["silenced", 2, false],
+      ["deciding", 1, true],
+      ["chosen", 1, false],
+      ["unsilenced", 1, true],
+    ],
+  );
+  assert.strictEqual(Sessions.needsYouCount(), 2);
+  assert.strictEqual(Sessions.otherSessionsWaiting(), 2);
+});
+
+test("what calls for the user is live, on the board and not silenced", () => {
+  const calls = (fields: Partial<Session>) =>
+    Sessions.callsForUser(session("a", fields));
+  assert.strictEqual(calls({}), true);
+  assert.strictEqual(calls({ pause: PAUSE }), true);
+  assert.strictEqual(calls({ live: false }), false);
+  assert.strictEqual(calls({ archived: true }), false);
+  assert.strictEqual(calls({ silenced: { since: SINCE } }), false);
+});
+
+test("nothing waits in a paused session that is not running", () => {
+  BoardStore.itemsBy.value = { a: [DECISION, REPORT] };
+  const count = (fields: Partial<Session>) =>
+    Sessions.waitingCount(session("a", fields)).count;
+  assert.strictEqual(count({ pause: PAUSE }), 2);
+  assert.strictEqual(count({ pause: { ...PAUSE, notRunning: true } }), 0);
+  assert.strictEqual(count({ live: false, pause: PAUSE }), 0);
+});
+
+/* What the page made of this sample while it knew of no pause and no silence. */
+test("a board of a server without pauses is listed, counted and told of as before", () => {
+  const { sessions, unreadable } = boardOfBefore as BoardReply;
+  BoardStore.sessions.value = [
+    ...sessions,
+    ...unreadable.map(({ id, live, error }) => ({
+      id,
+      live,
+      displayedTitle: "Unreadable board",
+      unreadable: error,
+      items: [] as [],
+    })),
+  ];
+  BoardStore.starting.value = [];
+  BoardStore.itemsBy.value = Object.fromEntries(
+    sessions.map((one): [string, Item[]] => [one.id, one.items]),
+  );
+  SelectionStore.showEnded.value = true;
+  assert.strictEqual(ControlsStore.controls.value, null);
+  assert.deepStrictEqual(
+    Sessions.sessionRows().map((row) => [
+      row.group,
+      row.session.id,
+      row.count,
+      row.mark.tone,
+      row.words.join(" · "),
+    ]),
+    [
+      ["waiting", "checkout", 4, "needs", "Could not deliver."],
+      ["waiting", "search", 0, "needs", "Could not be ended"],
+      ["running", "audit", 0, "accent", "Ending…"],
+      ["running", "login", 0, "idle", "Your turn"],
+      ["running", "payments", 0, "idle", "Idle"],
+      ["running", "reports", 0, "accent", "Ending…"],
+      ["ended", "unreadable", 0, "faint", "This board could not be read"],
+    ],
+  );
+  assert.strictEqual(Sessions.needsYouCount(), 4);
+  assert.strictEqual(Sessions.otherSessionsWaiting(), 2);
+  assert.deepStrictEqual(
+    notices(sessions.map((one) => input(one, one.items))).map(
+      ({ sid, kind, entries }) => [sid, kind, entries.map(({ id }) => id)],
+    ),
+    [
+      ["checkout", "items", ["colour"]],
+      ["checkout", "reports", ["slow-tests"]],
+      ["login", "turn", ["2026-03-02T10:00:00.000Z"]],
+      ["search", "blocked", ["2026-03-02T10:00:00.000Z"]],
+    ],
+  );
 });

@@ -1,9 +1,9 @@
 //! What a pause and a silence change of how a session is listed, counted and told of.
 //!
 //! The cases in `web/tests/fixtures/paused-and-silenced.json` are the table this rule is held to,
-//! and the page's rule is to be held to the same one. A session is taken as the JSON the board's
-//! answer has for it. The group and the count it would have without a pause are the reader's own to
-//! work out, and are given to the rule.
+//! and the page's rule is held to the same one. A session is taken as the JSON the board's answer
+//! has for it. The group and the count it would have without a pause are the reader's own to work
+//! out, and are given to the rule.
 
 use std::borrow::Cow;
 

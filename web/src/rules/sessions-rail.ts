@@ -5,16 +5,21 @@ import type { SessionRow } from "./session-groups.ts";
 import type { SessionTag } from "./session-tag.ts";
 
 /* What the rail takes of a row of the sessions list. */
-export type ListedRow = Pick<SessionRow, "group" | "mark" | "words"> & {
+export type ListedRow = Pick<
+  SessionRow,
+  "group" | "mark" | "words" | "silenced"
+> & {
   id: string;
   title: string;
   current: boolean;
   tag: SessionTag | null;
+  /** It waits and calls for the user. */
+  calls: boolean;
 };
 
 export type RailSession = Pick<
   ListedRow,
-  "id" | "title" | "mark" | "current" | "tag"
+  "id" | "title" | "mark" | "current" | "tag" | "silenced"
 > & {
   /** Without a time, which the rail does not keep up to date. */
   state: string;
@@ -28,15 +33,16 @@ export type SessionsRailSnapshot = {
 /* `rows` are in the order of the list, which the rail keeps. */
 export function sessionsRail(rows: readonly ListedRow[]): SessionsRailSnapshot {
   return {
-    waiting: rows.filter((row) => row.group === "waiting").length,
+    waiting: rows.filter((row) => row.calls).length,
     sessions: rows
       .filter((row) => row.group !== "ended")
-      .map(({ id, title, mark, current, tag, words }) => ({
+      .map(({ id, title, mark, current, tag, silenced, words }) => ({
         id,
         title,
         mark,
         current,
         tag,
+        ...(silenced && { silenced }),
         state: words.join(SEPARATOR),
       })),
   };

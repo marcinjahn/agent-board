@@ -4,13 +4,24 @@
 import { waitingWords } from "../marks.ts";
 import type { InitiativeSummary } from "../payloads.ts";
 import type { LinePart } from "./line-parts.ts";
+import {
+  isSilenced,
+  pausedAndSilenced,
+  pauseOf,
+  wordsSince,
+} from "./paused-and-silenced.ts";
+import type {
+  PausedAndSilenced,
+  PausedAndSilencedFacts,
+} from "./paused-and-silenced.ts";
+import { backgroundWords } from "./pausing-words.ts";
 import { sessionMark } from "./row-marks.ts";
 import type { RowMark } from "./row-marks.ts";
 import { waitsForUser } from "./session-state.ts";
 import type { ShownState, StateName } from "./session-state.ts";
 import { rowStateParts, rowStateText } from "./state-parts.ts";
 
-export type SessionGroup = "waiting" | "running" | "ended";
+export type SessionGroup = "waiting" | "running" | "paused" | "ended";
 
 export type SessionRow = {
   group: SessionGroup;
@@ -19,10 +30,14 @@ export type SessionRow = {
   parts: LinePart[];
   /** What waits and the state, for where no time is kept up to date. */
   words: string[];
+  /** The session has a pause, in whatever group it stands. */
+  paused?: true;
+  silenced?: true;
 };
 
 /* What decides over a row: the state as SessionState.shown() gives it, whether the session's board
-   could not be read, and the summary of its initiative. */
+   could not be read, the summary of its initiative, and the session itself for its pause, its
+   silence and its resumed start. */
 export type RowFacts = Pick<
   ShownState,
   | "state"
@@ -33,13 +48,18 @@ export type RowFacts = Pick<
   | "trouble"
   | "since"
   | "heard"
-> & { unreadable: boolean; initiative?: InitiativeSummary };
+> & {
+  unreadable: boolean;
+  initiative?: InitiativeSummary;
+  session?: PausedAndSilencedFacts;
+};
 
 /* The groups in the order of the list. */
 export const SESSION_GROUPS: readonly { name: SessionGroup; label: string }[] =
   [
     { name: "waiting", label: "Waiting for you" },
     { name: "running", label: "Running" },
+    { name: "paused", label: "Paused" },
     { name: "ended", label: "Ended" },
   ];
 
@@ -93,7 +113,37 @@ function progressParts(
   return said.map((text) => ({ text }));
 }
 
-function lineOf(facts: RowFacts): Pick<SessionRow, "parts" | "words"> {
+type Line = Pick<SessionRow, "parts" | "words">;
+
+/* What the row says of the state. The words of a pause or a resumed start stand in its place, but a
+   row that waits for the user by its state alone still says that state first. */
+function stateLine(facts: RowFacts, control: PausedAndSilenced): Line {
+  const state: Line = saysState(facts)
+    ? {
+        parts: rowStateParts(facts, !!facts.initiative),
+        words: [rowStateText(facts)],
+      }
+    : { parts: [], words: [] };
+  if (control.words === null) return state;
+  const waitsByState =
+    control.group === null &&
+    waitsForUser(facts.state) &&
+    facts.count === facts.toRead;
+  const since = wordsSince(facts.session ?? {});
+  const background = control.backgroundRunning
+    ? [backgroundWords(control.backgroundRunning)]
+    : [];
+  return {
+    parts: [
+      ...(waitsByState ? state.parts : []),
+      { text: control.words, ...(since !== undefined && { since }) },
+      ...background.map((text) => ({ text })),
+    ],
+    words: [...(waitsByState ? state.words : []), control.words, ...background],
+  };
+}
+
+function lineOf(facts: RowFacts, control: PausedAndSilenced): Line {
   if (facts.trouble) {
     const { text } = facts.trouble;
     return { parts: [{ text }], words: [text] };
@@ -101,22 +151,31 @@ function lineOf(facts: RowFacts): Pick<SessionRow, "parts" | "words"> {
   const { initiative } = facts;
   const waiting = waitingWords(facts);
   const leading = waiting ? [waiting] : [];
-  const said = saysState(facts);
+  const state = stateLine(facts, control);
   return {
     parts: [
       ...leading.map((text) => ({ text })),
-      ...(said ? rowStateParts(facts, !!initiative) : []),
+      ...state.parts,
       ...(initiative ? progressParts(initiative, facts.count) : []),
     ],
-    words: [...leading, ...(said ? [rowStateText(facts)] : [])],
+    words: [...leading, ...state.words],
   };
 }
 
 export function sessionRow(facts: RowFacts): SessionRow {
-  const group = groupOf(facts);
+  const session = facts.session ?? {};
+  const ordinary = groupOf(facts);
+  const control = pausedAndSilenced(session, {
+    group: ordinary,
+    count: facts.count,
+  });
+  const group = control.group ?? ordinary;
+  const silenced = isSilenced(session);
   return {
     group,
-    mark: sessionMark(group, facts.state),
-    ...lineOf(facts),
+    mark: sessionMark(group, facts.state, silenced),
+    ...lineOf(facts, control),
+    ...(pauseOf(session) && { paused: true as const }),
+    ...(silenced && { silenced }),
   };
 }

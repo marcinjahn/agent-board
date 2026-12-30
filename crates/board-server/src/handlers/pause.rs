@@ -39,7 +39,7 @@ const NOT_PAUSED: Error = Error::Refused {
 };
 const NOT_RUNNING: Error = Error::Refused {
     kind: "not_running",
-    message: "Start it in its directory with the launcher and `--resume`, then press Resume",
+    message: "This session is not running. Press Resume again to start it",
 };
 
 /// Pauses the session: `{"force": true|false}`.

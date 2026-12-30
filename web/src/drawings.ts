@@ -20,6 +20,7 @@ const DRAWINGS = {
     ],
   ],
   "small-ring": ["M4 8a4 4 0 1 0 8 0a4 4 0 1 0-8 0z"],
+  pause: ["M5.5 3.5v9M10.5 3.5v9"],
   /* The trouble signs, by their tone. */
   "trouble-bad": [
     ["M8 1.5l7 12.5H1z", "solid"],
@@ -73,6 +74,11 @@ const DRAWINGS = {
   items: ["M2 3h3v3H2zM2 10h3v3H2z", "M8 4.5h6M8 11.5h6"],
   /* A flag to reach */
   initiative: ["M3.5 14.5V2", "M3.5 2.5h9l-2.5 3 2.5 3h-9"],
+  "bell-off": [
+    "M4.5 11V7a3.5 3.5 0 0 1 7 0v4l1 1h-9z",
+    "M7 14h2",
+    "M2.5 2.5l11 11",
+  ],
   /* A window with a prompt */
   terminal: ["M1.5 2.5h13v11h-13z", "M4.5 6l2 2-2 2M8.5 10.5h3"],
 } satisfies Record<string, readonly Part[]>;

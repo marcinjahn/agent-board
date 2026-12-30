@@ -21,6 +21,7 @@ import {
   reportsToRead,
   sessionOf,
   startingSessions,
+  withSilenceShown,
 } from "./sessions.ts";
 import type { ListedSession } from "./sessions.ts";
 import * as BoardStore from "./stores/board.ts";
@@ -38,7 +39,10 @@ const POINTED_MS = 2000;
 export function notifyOfBoard(startedAt: number): void {
   const current = NotificationRules.notices(
     BoardStore.sessions.value.map((session) =>
-      NotificationRules.input(session, BoardStore.itemsBy.value[session.id]),
+      NotificationRules.input(
+        withSilenceShown(session),
+        BoardStore.itemsBy.value[session.id],
+      ),
     ),
   );
   const step = NotificationRules.poll({

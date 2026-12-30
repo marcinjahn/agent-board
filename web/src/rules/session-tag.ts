@@ -21,3 +21,8 @@ export function taggedWords(tag: SessionTag): string {
 export function taggedEnding(tag: SessionTag | null | undefined): string {
   return tag ? `, ${taggedWords(tag)}` : "";
 }
+
+/* As taggedEnding(), and stands after it. */
+export function silencedEnding(silenced: boolean | undefined): string {
+  return silenced ? ", silenced" : "";
+}

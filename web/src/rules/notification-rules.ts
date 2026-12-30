@@ -12,11 +12,17 @@
 
 import * as ItemRules from "./item-rules.ts";
 import * as MirroredItems from "./mirrored-items.ts";
+import {
+  isSilenced,
+  pausedAndSilenced,
+  pauseOf,
+} from "./paused-and-silenced.ts";
 import type { Item, Session } from "../payloads.ts";
 import type { StoredItem } from "./item-rules.ts";
 import type { Switches } from "./push-rules.ts";
 
-export type NoticeKind = "items" | "reports" | "blocked" | "turn";
+export type NoticeKind =
+  "items" | "reports" | "blocked" | "turn" | "workingAgain";
 
 /* What tells how long an item waits. */
 type WaitingFacts = Pick<StoredItem, "createdAt" | "seq">;
@@ -41,6 +47,10 @@ export type NoticeSession = {
   reports: NoticeItem[];
   derivedState?: unknown;
   mirrored: { id: string; text: string }[];
+  silenced?: true;
+  paused?: true;
+  /** When the pause was asked for under which it works again, once that is to be told. */
+  workingAgain?: string;
 };
 
 type DerivedState = { state?: unknown; since?: unknown; reason?: unknown };
@@ -81,8 +91,10 @@ var ITEMS: NoticeKind = "items";
 var REPORTS: NoticeKind = "reports";
 var BLOCKED: NoticeKind = "blocked";
 var TURN: NoticeKind = "turn";
+var WORKING_AGAIN: NoticeKind = "workingAgain";
 
 var BLOCKED_TEXT = "Blocked in the terminal";
+var WORKING_AGAIN_TEXT = "Paused, but working again";
 var TURN_TEXTS: Record<string, string> = {
   finished: "Its turn ended",
   error: "Its turn stopped on an error",
@@ -98,11 +110,7 @@ function text(value: unknown): string {
 
 /* A field of the payload as the page writes it. */
 function str(value: unknown): string {
-  return typeof value === "string"
-    ? value
-    : value == null
-      ? ""
-      : String(value);
+  return typeof value === "string" ? value : value == null ? "" : String(value);
 }
 
 function isEnded(session: Pick<Session, "live">): boolean {
@@ -126,7 +134,9 @@ function isOpenActionOrDecision(item: StoredItem): boolean {
 }
 
 function openActionsAndDecisions<One extends StoredItem>(items: One[]): One[] {
-  return items.filter(isOpenActionOrDecision).sort(ItemRules.byOrderThenWaitingTime);
+  return items
+    .filter(isOpenActionOrDecision)
+    .sort(ItemRules.byOrderThenWaitingTime);
 }
 
 function isUnreadReport(item: StoredItem): boolean {
@@ -166,6 +176,9 @@ function noticeInput(
   items: Item[] | undefined,
 ): NoticeSession {
   var ended = !onBoard(session);
+  var pause = pauseOf(session);
+  /* Whether the notice is due hangs on neither the group nor the count. */
+  var due = pausedAndSilenced(session, { group: "", count: 0 }).noticeDue;
   return {
     id: session.id,
     title: displayedTitle(session),
@@ -176,6 +189,10 @@ function noticeInput(
     mirrored: MirroredItems.open(session, ended).map(function (item) {
       return { id: item.id, text: MirroredItems.summary(item) };
     }),
+    ...(isSilenced(session) && { silenced: true }),
+    ...(pause && { paused: true }),
+    ...(pause &&
+      due && { workingAgain: new Date(pause.askedAt).toISOString() }),
   };
 }
 
@@ -257,30 +274,44 @@ function turnNotice(
   return notice(session, TURN, [entry], []);
 }
 
+/* Known by the time of the pause, so that one pause is told of once however often it works again. */
+function workingAgainNotice(session: NoticeSession): Notice | null {
+  var askedAt = session.workingAgain;
+  if (!askedAt) return null;
+  var entry = {
+    key: session.id + "/workingAgain/" + askedAt,
+    id: askedAt,
+    text: WORKING_AGAIN_TEXT,
+  };
+  return notice(session, WORKING_AGAIN, [entry], []);
+}
+
 /* The notices of a board, in the order of its sessions. A session is what input() makes of one:
    `{id, title, ended, items, reports, derivedState, mirrored}`: `items` are the stored items that
    need the user and `reports` those the user has to read, `{id, title, createdAt, seq}` each;
    `derivedState` is the payload's, if any; `mirrored` are the open mirrored items, oldest first,
-   `{id, text}` with the one line that says what waits. */
+   `{id, text}` with the one line that says what waits. A silenced session gives none, and the turn
+   of a paused one ended because the user asked for it. */
 function notices(sessions: NoticeSession[]): Notice[] {
   var all: (Notice | null)[] = [];
   sessions.forEach(function (session) {
-    if (session.ended) return;
+    if (session.ended || session.silenced) return;
     var derived: DerivedState = session.derivedState || {};
     all.push(
       itemNotice(session, ITEMS, session.items),
       itemNotice(session, REPORTS, session.reports),
       blockedNotice(session, derived),
-      turnNotice(session, derived),
+      session.paused ? null : turnNotice(session, derived),
+      workingAgainNotice(session),
     );
   });
   return all.filter(Boolean) as Notice[];
 }
 
-/* The kinds that are on. `switches`: `needsYou` for items and blocks, `turnEnded` for ended
-   turns, `reports` for reports. */
+/* The kinds that are on. `switches`: `needsYou` for items, blocks and paused sessions that work
+   again, `turnEnded` for ended turns, `reports` for reports. */
 function kindsOn(switches: Partial<Switches>): NoticeKind[] {
-  return (switches.needsYou ? [ITEMS, BLOCKED] : []).concat(
+  return (switches.needsYou ? [ITEMS, BLOCKED, WORKING_AGAIN] : []).concat(
     switches.turnEnded ? [TURN] : [],
     switches.reports ? [REPORTS] : [],
   );
@@ -347,8 +378,7 @@ function poll(input: PollInput): {
   /* Only entries older than this board can be judged by it: a newer one may be for something
      another tab saw after this board was fetched. */
   Object.keys(record).forEach(function (key) {
-    if (!current[key] && !(record[key] >= input.startedAt))
-      delete record[key];
+    if (!current[key] && !(record[key] >= input.startedAt)) delete record[key];
   });
   if (!input.hidden) {
     Object.keys(keySet(on)).forEach(function (key) {
@@ -375,17 +405,13 @@ function settle(input: SettleInput): {
   record: NoticeRecord | null;
   raise: Notice[];
 } {
-  if (!input.kinds.length || !input.hidden)
-    return { record: null, raise: [] };
+  if (!input.kinds.length || !input.hidden) return { record: null, raise: [] };
   var record = copyOf(input.record);
   /* By entry, so that a block whose mirrored item came after it is left to the item's notice. */
   var current = entryKeySet(input.current);
-  var due = withEntries(
-    ofKinds(input.waiting, input.kinds),
-    function (entry) {
-      return current[entry.key] && !(entry.key in record);
-    },
-  );
+  var due = withEntries(ofKinds(input.waiting, input.kinds), function (entry) {
+    return current[entry.key] && !(entry.key in record);
+  });
   due.forEach(function (one) {
     /* Of items and reports only those notified of: another tab may be about to notify of the
        others. */

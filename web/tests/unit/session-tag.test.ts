@@ -4,6 +4,7 @@ import { test } from "vitest";
 import {
   SESSION_TAGS,
   sessionTag,
+  silencedEnding,
   taggedEnding,
   tagName,
 } from "../../src/rules/session-tag.ts";
@@ -31,4 +32,9 @@ test("a tag's name in the menu, and what it adds to the words of a row", () => {
   assert.strictEqual(tagName(null), "None");
   assert.strictEqual(taggedEnding("teal"), ", tagged teal");
   assert.strictEqual(taggedEnding(null), "");
+});
+
+test("what silence adds to the words of a row", () => {
+  assert.strictEqual(silencedEnding(true), ", silenced");
+  assert.strictEqual(silencedEnding(undefined), "");
 });

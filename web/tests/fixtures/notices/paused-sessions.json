@@ -1,0 +1,83 @@
+{
+  "name": "the ended turn of a paused session is not told of, its new work is once that is due",
+  "sessions": [
+    {
+      "id": "s1",
+      "displayedTitle": "Paused",
+      "live": true,
+      "pause": {
+        "state": "paused",
+        "forced": false,
+        "words": "Paused",
+        "askedAt": "2026-03-01T10:00:00.000Z",
+        "pausedAt": "2026-03-01T10:01:00.000Z"
+      },
+      "items": [],
+      "derivedState": {
+        "state": "your_turn",
+        "reason": "finished",
+        "since": "2026-03-01T10:01:00.000Z"
+      }
+    },
+    {
+      "id": "s2",
+      "displayedTitle": "Works again",
+      "live": true,
+      "pause": {
+        "state": "paused",
+        "forced": false,
+        "words": "Paused, working again",
+        "askedAt": "2026-03-01T10:00:00.000Z",
+        "pausedAt": "2026-03-01T10:01:00.000Z",
+        "workingAgain": {
+          "since": "2026-03-01T10:30:00.000Z",
+          "noticeDue": true
+        }
+      },
+      "items": [],
+      "derivedState": {
+        "state": "working",
+        "reason": "report",
+        "since": "2026-03-01T10:30:00.000Z"
+      }
+    },
+    {
+      "id": "s3",
+      "displayedTitle": "Works again since a moment",
+      "live": true,
+      "pause": {
+        "state": "paused",
+        "forced": false,
+        "words": "Paused, working again",
+        "askedAt": "2026-03-01T10:00:00.000Z",
+        "pausedAt": "2026-03-01T10:01:00.000Z",
+        "workingAgain": { "since": "2026-03-01T10:30:00.000Z" }
+      },
+      "items": [],
+      "derivedState": {
+        "state": "working",
+        "reason": "report",
+        "since": "2026-03-01T10:30:00.000Z"
+      }
+    }
+  ],
+  "notices": [
+    {
+      "sid": "s2",
+      "title": "Works again",
+      "kind": "workingAgain",
+      "keys": ["s2/workingAgain/2026-03-01T10:00:00.000Z"],
+      "entries": [
+        {
+          "key": "s2/workingAgain/2026-03-01T10:00:00.000Z",
+          "id": "2026-03-01T10:00:00.000Z",
+          "text": "Paused, but working again"
+        }
+      ],
+      "body": "Paused, but working again",
+      "tag": "agent-board s2 workingAgain 2026-03-01T10:00:00.000Z",
+      "view": null,
+      "item": null
+    }
+  ]
+}

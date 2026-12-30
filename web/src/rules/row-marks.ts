@@ -19,6 +19,7 @@ export type ItemState = "needs" | "open" | "done" | "dropped";
 
 const DONE: RowMark = { drawing: "check", tone: "good" };
 const WAITS_FOR_USER: RowMark = { drawing: "block", tone: "needs" };
+const PAUSED: RowMark = { drawing: "pause", tone: "idle" };
 
 /* The board may send a kind that this page does not know. */
 const KINDS: Partial<Record<string, DrawingName>> = {
@@ -30,9 +31,20 @@ const KINDS: Partial<Record<string, DrawingName>> = {
   waiting: "clock",
 };
 
-/* The mark of a session's row, which also tells of what waits beside the state. */
-export function sessionMark(group: SessionGroup, state: StateName): RowMark {
-  return group === "waiting" ? WAITS_FOR_USER : stateMark(state);
+/* The mark of a session's row, which also tells of what waits beside the state. A silenced session
+   does not call for the user, so nothing of its mark is amber. */
+export function sessionMark(
+  group: SessionGroup,
+  state: StateName,
+  silenced = false,
+): RowMark {
+  const mark = groupMark(group, state);
+  return silenced && mark.tone === "needs" ? { ...mark, tone: "idle" } : mark;
+}
+
+function groupMark(group: SessionGroup, state: StateName): RowMark {
+  if (group === "waiting") return WAITS_FOR_USER;
+  return group === "paused" ? PAUSED : stateMark(state);
 }
 
 /* The mark of the state alone, for where it stands beside the words of the state. */

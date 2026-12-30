@@ -45,6 +45,7 @@ function rowOf(
     ...state,
     unreadable: "unreadable" in fields,
     initiative,
+    session: { live: !facts.ended, ...fields },
   });
 }
 
@@ -391,6 +392,135 @@ test("a trouble leaves the initiative unsaid", () => {
     textsOf(rowOf(derived("working"), { ending: "failed" }, initiative)),
     ["Could not be ended"],
   );
+});
+
+const ASKED = "2026-01-01T10:01:00.000Z";
+const PAUSED = "2026-01-01T10:02:00.000Z";
+const RESUME_ASKED = "2026-01-01T10:03:00.000Z";
+const BARS = { drawing: "pause", tone: "idle" } as const;
+
+function pause(state: string, words: string, more: Fields = {}): Fields {
+  return { pause: { state, forced: false, words, askedAt: ASKED, ...more } };
+}
+
+const IS_PAUSED = pause("paused", "Paused", { pausedAt: PAUSED });
+
+test.each<[string, Fields, SessionRow["parts"]]>([
+  [
+    "pausing",
+    pause("pausing", "Pausing…"),
+    [{ text: "Pausing…", since: ASKED }],
+  ],
+  ["paused", IS_PAUSED, [{ text: "Paused", since: PAUSED }]],
+  [
+    "resuming",
+    pause("resuming", "Resuming…", {
+      pausedAt: PAUSED,
+      resumeAskedAt: RESUME_ASKED,
+    }),
+    [{ text: "Resuming…", since: RESUME_ASKED }],
+  ],
+  [
+    "with one background task",
+    pause("paused", "Paused", { pausedAt: PAUSED, backgroundRunning: 1 }),
+    [
+      { text: "Paused", since: PAUSED },
+      { text: "1 background task still runs" },
+    ],
+  ],
+  [
+    "with two background tasks",
+    pause("paused", "Paused", { pausedAt: PAUSED, backgroundRunning: 2 }),
+    [
+      { text: "Paused", since: PAUSED },
+      { text: "2 background tasks still run" },
+    ],
+  ],
+])(
+  "a live session that is %s stands in Paused with the server's words",
+  (_, given, parts) => {
+    const row = rowOf(derived("working", given));
+    assert.deepStrictEqual(row, {
+      group: "paused",
+      mark: BARS,
+      parts,
+      words: parts.map(({ text }) => text),
+      paused: true,
+    });
+  },
+);
+
+test("a paused session that is not running stands in Paused, not in Ended, and has no time", () => {
+  assert.deepStrictEqual(
+    rowOf(pause("paused", "Paused, not running"), { ended: true }),
+    {
+      group: "paused",
+      mark: BARS,
+      parts: [{ text: "Paused, not running" }],
+      words: ["Paused, not running"],
+      paused: true,
+    },
+  );
+});
+
+test("a paused session that waits for the user stays there and says that it is paused", () => {
+  const deciding = rowOf(derived("your_turn", IS_PAUSED), {
+    needsYou: 1,
+    count: 1,
+  });
+  assert.deepStrictEqual(
+    [deciding.group, deciding.mark, deciding.paused],
+    ["waiting", SQUARE, true],
+  );
+  assert.deepStrictEqual(textsOf(deciding), ["1 needs you", "Paused"]);
+
+  const blocked = rowOf(derived("blocked", IS_PAUSED));
+  assert.deepStrictEqual(
+    [blocked.group, blocked.mark, blocked.paused],
+    ["waiting", SQUARE, true],
+  );
+  assert.deepStrictEqual(textsOf(blocked), [
+    ...textsOf(rowOf(derived("blocked"))),
+    "Paused",
+  ]);
+});
+
+const RESUMING = { resuming: { name: "shop", words: "Resuming…" } };
+const FAILED = {
+  resumeFailed: {
+    reason: "the window did not open",
+    words: "Could not be resumed: the window did not open",
+  },
+};
+
+test.each<[string, Fields, string]>([
+  ["is being resumed", RESUMING, "Resuming…"],
+  ["could not be resumed", FAILED, FAILED.resumeFailed.words],
+])(
+  "a session that %s says so in place of its state, in the group it has",
+  (_, given, words) => {
+    const ended = rowOf(given, { ended: true });
+    assert.strictEqual(ended.group, "ended");
+    assert.deepStrictEqual(ended.parts, [{ text: words }]);
+
+    const paused = rowOf(
+      { ...pause("paused", "Paused, not running"), ...given },
+      { ended: true },
+    );
+    assert.strictEqual(paused.group, "paused");
+    assert.deepStrictEqual(paused.parts, [{ text: words }]);
+  },
+);
+
+test("a silenced session keeps its group and number, and nothing of its mark is amber", () => {
+  const silenced = { silenced: { since: SINCE } };
+  const facts = { needsYou: 2, count: 2 };
+  const plain = rowOf(derived("your_turn"), facts);
+  assert.deepStrictEqual(rowOf(derived("your_turn", silenced), facts), {
+    ...plain,
+    mark: { ...SQUARE, tone: "idle" },
+    silenced: true,
+  });
 });
 
 test("a row reads as one line in the order of what matters", () => {

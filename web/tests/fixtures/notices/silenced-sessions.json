@@ -1,0 +1,85 @@
+{
+  "name": "a silenced session is told of in no kind, the one beside it is",
+  "sessions": [
+    {
+      "id": "s1",
+      "displayedTitle": "Silenced",
+      "live": true,
+      "silenced": { "since": "2026-03-01T09:00:00.000Z" },
+      "items": [
+        {
+          "id": "choose",
+          "kind": "decision",
+          "title": "Choose one",
+          "status": "open",
+          "createdAt": "2026-03-01T09:30:00.000Z"
+        },
+        {
+          "id": "found",
+          "kind": "report",
+          "title": "What was found",
+          "status": "open",
+          "createdAt": "2026-03-01T09:31:00.000Z"
+        }
+      ],
+      "derivedState": {
+        "state": "blocked",
+        "reason": "question",
+        "since": "2026-03-01T10:00:00.000Z"
+      }
+    },
+    {
+      "id": "s2",
+      "displayedTitle": "Silenced and paused",
+      "live": true,
+      "silenced": { "since": "2026-03-01T09:00:00.000Z" },
+      "pause": {
+        "state": "paused",
+        "forced": false,
+        "words": "Paused, working again",
+        "askedAt": "2026-03-01T10:00:00.000Z",
+        "pausedAt": "2026-03-01T10:01:00.000Z",
+        "workingAgain": {
+          "since": "2026-03-01T10:30:00.000Z",
+          "noticeDue": true
+        }
+      },
+      "items": [],
+      "derivedState": {
+        "state": "working",
+        "reason": "report",
+        "since": "2026-03-01T10:30:00.000Z"
+      }
+    },
+    {
+      "id": "s3",
+      "displayedTitle": "Not silenced",
+      "live": true,
+      "items": [],
+      "derivedState": {
+        "state": "your_turn",
+        "reason": "finished",
+        "since": "2026-03-01T10:00:00.000Z"
+      }
+    }
+  ],
+  "notices": [
+    {
+      "sid": "s3",
+      "title": "Not silenced",
+      "kind": "turn",
+      "keys": ["s3/turn/2026-03-01T10:00:00.000Z"],
+      "entries": [
+        {
+          "key": "s3/turn/2026-03-01T10:00:00.000Z",
+          "id": "2026-03-01T10:00:00.000Z",
+          "text": "Its turn ended"
+        }
+      ],
+      "body": "Its turn ended",
+      "tag": "agent-board s3 turn 2026-03-01T10:00:00.000Z",
+      "view": null,
+      "item": null
+    }
+  ]
+}

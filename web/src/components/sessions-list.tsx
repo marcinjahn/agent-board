@@ -12,7 +12,7 @@ import type { Arrangement } from "../rules/page-layout.ts";
 import { SESSION_GROUPS } from "../rules/session-groups.ts";
 import type { SessionRow } from "../rules/session-groups.ts";
 import type { WaitingCount } from "../rules/session-state.ts";
-import { taggedEnding } from "../rules/session-tag.ts";
+import { silencedEnding, taggedEnding } from "../rules/session-tag.ts";
 import type { SessionTag } from "../rules/session-tag.ts";
 import {
   displayedTitle,
@@ -20,6 +20,7 @@ import {
   listInSight,
   sessionRows,
   sessionShown,
+  silenceShown,
   tabbedSessions,
   tabsWanted,
 } from "../sessions.ts";
@@ -38,6 +39,8 @@ type Tab = SessionRow &
     title: string;
     current: boolean;
     tag: SessionTag | null;
+    /** See RowOfSession. */
+    calls: boolean;
     /** The row leads to a page of its own. */
     leadsOn: boolean;
   };
@@ -45,8 +48,9 @@ type Tab = SessionRow &
 export type SessionsSnapshot = {
   hidden: boolean;
   tabs: Tab[];
-  /** How many have ended, with a row or without. */
+  /** How many have ended, with a row or without, and how many of them are silenced. */
   ended: number;
+  endedSilenced: number;
   showEnded: boolean;
   /** See tabStates(). */
   states: string;
@@ -83,10 +87,14 @@ export function readSessions(arrangement: Arrangement): SessionsSnapshot {
   const endedOnScreen = tabs.filter(
     (tab) => tab.current && tab.group === "ended",
   );
+  const endedElsewhere = endedSessions();
   return {
     hidden: !tabsWanted() || (arrangement === "phone" && !listInSight()),
     tabs,
-    ended: endedSessions().length + endedOnScreen.length,
+    ended: endedElsewhere.length + endedOnScreen.length,
+    endedSilenced:
+      endedElsewhere.filter(silenceShown).length +
+      endedOnScreen.filter((tab) => tab.silenced).length,
     showEnded: SelectionStore.showEnded.value,
     states: tabStates(),
   };
@@ -148,14 +156,19 @@ function Groups({
     <>
       {SESSION_GROUPS.map(({ name, label }) => {
         const tabs = sessions.tabs.filter((tab) => tab.group === name);
-        const number = name === "ended" ? sessions.ended : tabs.length;
-        if (number === 0) return null;
+        const all = name === "ended" ? sessions.ended : tabs.length;
+        if (all === 0) return null;
+        const silenced =
+          name === "ended"
+            ? sessions.endedSilenced
+            : tabs.filter((tab) => tab.silenced).length;
         return (
           <ListGroup
             key={name}
             id={"sessions-" + name}
             label={label}
-            number={number}
+            /* None in place of 0, which would stand above a row. */
+            number={all - silenced || undefined}
             fold={
               name === "ended"
                 ? {
@@ -194,22 +207,23 @@ class Row extends Component<RowProps> {
   }
 
   override render({ tab }: RowProps) {
-    const waiting = tab.group === "waiting";
+    const ending = taggedEnding(tab.tag) + silencedEnding(tab.silenced);
     return (
       <ListRow
         id={rowId(tab.id)}
         class="tab"
         mark={tab.mark}
         title={tab.title}
-        tip={tab.title + "\n" + lineWords(tab.parts) + taggedEnding(tab.tag)}
+        tip={tab.title + "\n" + lineWords(tab.parts) + ending}
         tag={tab.tag}
-        strong={waiting}
+        silenced={tab.silenced}
+        strong={tab.calls}
         faint={tab.group === "ended"}
         line={<LineParts parts={tab.parts} />}
         count={tab.count > 0 && <Count counted={tab} />}
         chevron={tab.leadsOn}
         aria-current={tab.current ? "true" : undefined}
-        data-waiting={waiting ? "" : undefined}
+        data-waiting={tab.calls ? "" : undefined}
         onClick={() => openFromList(tab.id)}
       />
     );

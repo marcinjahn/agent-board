@@ -5,7 +5,7 @@ import { Component, createRef } from "preact";
 import type { RefObject } from "preact";
 
 import { openFromList } from "../open-session.ts";
-import { taggedEnding } from "../rules/session-tag.ts";
+import { silencedEnding, taggedEnding } from "../rules/session-tag.ts";
 import { openSessionsName } from "../rules/sessions-rail.ts";
 import type {
   RailSession,
@@ -131,8 +131,8 @@ type RailButtonProps = {
 };
 
 function RailButton({ session, buttonRef }: RailButtonProps) {
-  const { id, title, state, mark, current, tag } = session;
-  const words = state + taggedEnding(tag);
+  const { id, title, state, mark, current, tag, silenced } = session;
+  const words = state + taggedEnding(tag) + silencedEnding(silenced);
   return (
     <button
       ref={buttonRef}

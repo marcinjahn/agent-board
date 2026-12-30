@@ -1038,7 +1038,7 @@ async fn a_press_that_the_session_cannot_take_is_refused_with_its_kind() {
     let none = ("not_paused", "the session has no pause");
     let ended = (
         "not_running",
-        "Start it in its directory with the launcher and `--resume`, then press Resume",
+        "This session is not running. Press Resume again to start it",
     );
     let items = json!({});
     let launched = linked("work", &items);

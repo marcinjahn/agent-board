@@ -1,0 +1,39 @@
+/* Pausing, resuming and silencing a session. */
+
+import { signal } from "@preact/signals";
+
+import type { SessionControls } from "../payloads.ts";
+
+/* By sid, what the server last said can be done with a session. Null while it has not said it yet,
+   and where it is from before it could. */
+export const controls = signal<Record<string, SessionControls> | null>(null);
+
+export type Press = "pause" | "resume" | "start";
+
+/* By sid, the press of a session that is on its way. */
+export const pressesUnderWay = signal<Record<string, Press>>({});
+
+export type PressOutcome = {
+  press: Press;
+  ok: boolean;
+  /** Why it was refused, or the warning of a start that was made. "" where nothing is to be said. */
+  words: string;
+  /** Which refusal it was, if the server named it. */
+  kind?: string;
+  /** How the session stood when this was noted, from pauseStanding(). */
+  standing: string;
+};
+
+/* By sid, what became of the last press of a session. */
+export const pressOutcomes = signal<Record<string, PressOutcome>>({});
+
+/* By sid, why a session was not silenced, or not taken out of silence. */
+export const silencesFailed = signal<Record<string, string>>({});
+
+export const pausingAll = signal<boolean>(false);
+
+/* The report of the last Pause all, a sentence each, or null before the first. */
+export const pauseAllReport = signal<string[] | null>(null);
+
+/* The sid of the session whose sheet to resume it is open. */
+export const resumeSheet = signal<string | null>(null);

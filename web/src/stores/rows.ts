@@ -44,3 +44,11 @@ export const noticesDismissed = signal<Record<string, true>>({});
 export const pendingTags = signal<
   Record<string, { tag: SessionTag | null } & Pick<PendingChange, "answeredAt">>
 >({});
+
+/* By sid, as pendingTags, whether the user silenced the session and when. See withSilenceShown(). */
+export const pendingSilences = signal<
+  Record<
+    string,
+    { silenced: boolean } & Pick<PendingChange, "at" | "answeredAt">
+  >
+>({});

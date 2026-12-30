@@ -9,6 +9,7 @@
 mod addresses;
 mod board;
 mod initiative;
+mod pausing;
 mod push;
 mod sessions;
 mod start;

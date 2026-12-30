@@ -235,10 +235,9 @@ test("each session has its own notification, in the board's order", () => {
 test("an item without a title says so", () => {
   const tab = hiddenTab(NEEDS_YOU);
   tab.see(session());
-  assert.deepStrictEqual(
-    bodies(tab.see(session({ items: [item("a", "")] }))),
-    ["Untitled item"],
-  );
+  assert.deepStrictEqual(bodies(tab.see(session({ items: [item("a", "")] }))), [
+    "Untitled item",
+  ]);
 });
 
 test("an item that stops needing the user and needs them again notifies again", () => {
@@ -521,9 +520,7 @@ test("a report never needs the user", () => {
 test("several reports of a session give one notification with their number", () => {
   const tab = hiddenTab(REPORTS);
   tab.see(session());
-  const [one, ...rest] = tab.see(
-    session({ reports: [item("b"), item("a")] }),
-  );
+  const [one, ...rest] = tab.see(session({ reports: [item("b"), item("a")] }));
   assert.deepStrictEqual(rest, []);
   assert.strictEqual(one.body, "2 reports to read");
   assert.strictEqual(one.tag, "agent-board s1 reports a,b");
@@ -646,6 +643,51 @@ test("entries of a kind that is off stay while they hold and are never added", (
     "s1/a",
     "s1/turn/" + T1,
   ]);
+});
+
+test("a paused session that works again is told of once, under the switch of what needs the user", () => {
+  const again = (askedAt: string) =>
+    working({ paused: true, workingAgain: askedAt });
+  for (const [switches, expected] of [
+    [NEEDS_YOU, ["Paused, but working again"]],
+    [{ turnEnded: true, reports: true }, []],
+  ] satisfies [Partial<Switches>, string[]][]) {
+    const tab = hiddenTab(switches);
+    tab.see(working({ paused: true }));
+    assert.deepStrictEqual(bodies(tab.see(again(T1))), expected);
+    assert.deepStrictEqual(tab.see(again(T1)), []);
+    assert.deepStrictEqual(bodies(tab.see(again(T2))), expected);
+  }
+});
+
+test("the turn of a paused session is not told of, what it needs is", () => {
+  const paused = { paused: true } as const;
+  assert.deepStrictEqual(
+    NotificationRules.notices([
+      turn("finished", T1, { ...paused, items: [item("a")] }),
+      blocked(T1, [], { ...paused, id: "s2" }),
+    ]).map(({ sid, kind }) => [sid, kind]),
+    [
+      ["s1", "items"],
+      ["s2", "blocked"],
+    ],
+  );
+});
+
+test("a silenced session has no notices of any kind", () => {
+  const silenced = { silenced: true } as const;
+  assert.deepStrictEqual(
+    NotificationRules.notices([
+      blocked(T1, [], {
+        ...silenced,
+        items: [item("a")],
+        reports: [item("r")],
+      }),
+      turn("finished", T1, { ...silenced, id: "s2" }),
+      working({ ...silenced, id: "s3", paused: true, workingAgain: T1 }),
+    ]),
+    [],
+  );
 });
 
 test("the sessions of a board's payload give the notices of every case", () => {
