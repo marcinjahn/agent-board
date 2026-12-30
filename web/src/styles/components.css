@@ -4176,8 +4176,10 @@
     padding-inline: var(--space-2);
   }
 
-  /* A second line of it would be cut. */
+  /* A second line of it would be cut, and a longer line would make the field scroll sideways. */
   .wrap.compact .message-box textarea::placeholder {
+    overflow: hidden;
+    text-overflow: ellipsis;
     white-space: nowrap;
   }
 

@@ -40,8 +40,8 @@ const RUNS = 5;
 /* Long enough for a press's request, the reading of the board after it and their drawing. */
 const SETTLE_MS = 700;
 /* In milliseconds, higher for the presses that draw more rows. The opening of a phase's sheet, a
-   switch to another place, to the sessions list or to a session, and what is timed in the sheet of a
-   task with much work have none. */
+   switch to another place, to the sessions list or to a session, a helper key, Send, and what is
+   timed in the sheet of a task with much work have none. */
 const LIMITS = { tick: 70, open: 80, phase: 70, group: 130 };
 const TIMELINE_LINES = 500;
 const DIFF_LINES = 2000;
@@ -347,6 +347,26 @@ async function timeUntilShown(tab, type, act, shows) {
   return time.jsonValue();
 }
 
+/* Times a helper key and Send in the Control view, which is open. All a key shows of its press is its
+   pressed state, which the browser gives it with the tap and takes away by the next one, on Send. */
+async function timeInputArea(tab) {
+  const box = tab.locator('.message-box[data-place="control"]');
+  const key = tab.locator("#key-row button:enabled").first();
+  const results = { key: [], send: [] };
+  for (let run = 1; run <= RUNS; run += 1) {
+    results.key.push(await timePress(tab, key, "#key-row button:active"));
+    await box.locator("textarea").fill(`Count the cards of drawer ${run}`);
+    results.send.push(
+      await timePress(
+        tab,
+        box.locator(".message-send"),
+        '.message-box[data-place="control"] .message-send[aria-disabled="true"]',
+      ),
+    );
+  }
+  return results;
+}
+
 function setHidden(tab, hidden) {
   return tab.evaluate((hidden) => {
     Object.defineProperty(document, "hidden", {
@@ -475,6 +495,10 @@ async function timePresses(tab, address) {
     results["to Overview"].push(await timePlace("items"));
     results["to Initiative"].push(await timePlace("initiative"));
   }
+
+  await timePlace("control");
+  await tab.locator("#terminal-frame .xterm-rows").waitFor();
+  Object.assign(results, await timeInputArea(tab));
 
   await timePlace("items");
   results["to the list"] = [];
