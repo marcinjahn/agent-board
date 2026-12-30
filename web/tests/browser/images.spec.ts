@@ -555,7 +555,12 @@ for (const { device, viewport, typed } of TOUCH_SCREENS) {
           held.push(route);
         });
         const cancelled: string[] = [];
-        page.on("requestfailed", (request) => cancelled.push(request.url()));
+        /* Reads of the board have a limit of their own, which the passed time can reach before the
+           server's answer arrives. */
+        page.on("requestfailed", (request) => {
+          const { pathname } = new URL(request.url());
+          if (pathname !== "/api/board") cancelled.push(pathname);
+        });
         terminal.screen = PROMPT;
         await openControl(page, terminal, sid);
         await addPending(page, ["red.png"]);
