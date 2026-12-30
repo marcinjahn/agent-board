@@ -3007,7 +3007,9 @@ const WORK_PHASES_MOVED = [
    What a throwaway board cannot get into is told to the page alone: `added` is what `GET /api/board`
    answers besides (`starting`, and by session fields and items), `answers` what other addresses
    answer (a list is answered in turn, its last entry from then on, and `never` leaves a request
-   waiting), and `silent` those that never answer. The step `lose` cuts the page off the board. The
+   waiting), `silent` those that never answer, and `cutOff` those that cannot be reached. With
+   `keptFor` the device holds the board as it was read that many minutes ago, and `withoutScript`
+   leaves the page as it is before its script runs. The step `lose` cuts the page off the board. The
    step `reveal` brings what it names to the top of what scrolls around it, `rewind` scrolls a box
    that scrolls by itself to its beginning, and `scroll` scrolls what scrolls what it names by
    `share` of the way. The step `ask` has the page ask again as one that comes back into sight does,
@@ -3033,6 +3035,9 @@ const TO_THE_LIST = { click: "#sessions-back", in: ["phone"] };
 const OPEN_THE_SESSIONS = { click: "#sessions-open", ifShown: true };
 /* The bar names the session where it stands, the header elsewhere. */
 const SESSION_SHOWN = "#bar-name:visible, #session h1:visible";
+/* What says that the host is away: a desk's note, or a line of a phone's bar. */
+const AWAY_SHOWN =
+  "#note:not(:empty):visible, #bar-note:visible, #bar-away:visible";
 const SILENCED_SHOWN =
   '#phone-bar [aria-label="silenced"]:visible, #session h1 [aria-label="silenced"]:visible';
 
@@ -5001,6 +5006,56 @@ const SCENES = [
     ready: SESSION_SHOWN,
     steps: [{ lose: true }],
   },
+  /* An open that draws the board the device kept: before the host answers, with a host that is away,
+     and after the first read. */
+  {
+    name: "kept-board",
+    board: "main",
+    hash: "loans",
+    ready: SESSION_SHOWN,
+    keptFor: 5,
+    silent: ["api/board"],
+  },
+  {
+    name: "kept-board-away",
+    board: "main",
+    hash: "loans",
+    ready: SESSION_SHOWN,
+    keptFor: 5,
+    cutOff: ["api/board"],
+    steps: [{ show: AWAY_SHOWN }],
+  },
+  {
+    name: "kept-board-away-sessions",
+    board: "main",
+    hash: "loans",
+    ready: SESSION_SHOWN,
+    keptFor: 5,
+    cutOff: ["api/board"],
+    steps: [
+      TO_THE_LIST,
+      OPEN_THE_SESSIONS,
+      { show: "#tabs" },
+      { show: AWAY_SHOWN },
+    ],
+    window: true,
+  },
+  {
+    name: "kept-board-read",
+    board: "main",
+    hash: "loans",
+    ready: SESSION_SHOWN,
+    keptFor: 5,
+  },
+  {
+    name: "before-scripts",
+    board: "main",
+    hash: "loans",
+    // Nothing but the ground is on the page yet.
+    ready: null,
+    withoutScript: true,
+    window: true,
+  },
   { name: "many", board: "many", hash: MANY_SHOWN, ready: SESSION_SHOWN },
   ...[
     ["many-middle", { scrolled: 0.5 }, 0.5],
@@ -5343,6 +5398,15 @@ async function takePicture(browser, job) {
       ...(typeof kept === "function" ? kept(job.viewport) : kept),
     };
     if (job.corners === "square") stored["agent-board.corners"] = job.corners;
+    if (job.scene.keptFor) {
+      const reply = await context.request.get(
+        new URL("api/board", job.url).href,
+      );
+      stored["agent-board.kept-board./"] = JSON.stringify({
+        readAt: job.now - job.scene.keptFor * 60000,
+        text: await reply.text(),
+      });
+    }
     await tab.addInitScript((entries) => {
       for (const [key, value] of Object.entries(entries))
         localStorage.setItem(key, value);
@@ -5382,7 +5446,7 @@ async function takePicture(browser, job) {
       );
     const terminal = job.scene.terminal ?? TERMINAL;
     const hangUp = await routeTerminals(tab, terminal.output, terminal.size);
-    const { added, silent = [] } = job.scene;
+    const { added, silent = [], cutOff = [] } = job.scene;
     // A board tells the figures of the computer that runs it, which no picture may show.
     const answers = {
       "api/machine": answered(machineOf()),
@@ -5416,6 +5480,13 @@ async function takePicture(browser, job) {
       });
     }
     for (const address of silent) await tab.route(isAt(address), () => {});
+    for (const address of cutOff)
+      await tab.route(isAt(address), (route) => route.abort());
+    if (job.scene.withoutScript)
+      await tab.route(
+        (url) => url.pathname.endsWith(".js"),
+        (route) => route.abort(),
+      );
     const { arrangements, steps = [] } = job.scene;
     const keyboard = steps.some((step) => step.keyboard)
       ? await PhoneKeyboard.of(tab)
@@ -5442,7 +5513,7 @@ async function takePicture(browser, job) {
       return wrap.getAttribute("data-arrangement");
     };
 
-    await find(job.scene.ready);
+    if (job.scene.ready) await find(job.scene.ready);
     await settle();
     if (arrangements) {
       const drawn = await arrangement();
@@ -5509,7 +5580,7 @@ async function takePicture(browser, job) {
         await (await find(step.fill)).fill(step.text);
       } else if (step.lose) {
         await tab.route(isAt("api/board"), (route) => route.abort());
-        await find("#note:not(:empty)");
+        await find(AWAY_SHOWN);
       } else if (step.hangUp) {
         await hangUp();
         await tab

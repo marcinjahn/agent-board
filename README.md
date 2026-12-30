@@ -99,13 +99,13 @@ This repository holds the server and the tools that build and install it.
   - `web/src/registered-views.ts`: registers every view module.
   - `web/src/views/`: one file for each custom view, which says what the view shows and draws its
     rows.
-  - `web/public/`: the files served under their own names as they are: `service-worker.js` (shows
-    the notification a push describes and, on a tap, brings the board up where it points),
-    `manifest.webmanifest` (with which a board added to the Home Screen from a secure address opens
-    as an app of its own), `deploy-hub.user.js` (the userscript that adds a "Send to deploy-hub"
-    button to GitHub pull requests), the favicon in plain and badged form as SVG with the rasters
-    generated from it by `scripts/render-rasters` (the ICO that browsers request unasked, and the
-    phone home-screen icon), `symbols.ttf` and `symbols-v2.ttf`, links to the fonts in
+  - `web/public/`: the files served under their own names as they are: `service-worker.js` (keeps
+    the page on the device, shows the notification a push describes and, on a tap, brings the board
+    up where it points), `manifest.webmanifest` (with which a board added to the Home Screen from a
+    secure address opens as an app of its own), `deploy-hub.user.js` (the userscript that adds a
+    "Send to deploy-hub" button to GitHub pull requests), the favicon in plain and badged form as SVG
+    with the rasters generated from it by `scripts/render-rasters` (the ICO that browsers request
+    unasked, the phone home-screen icon and the icons that the manifest names), `symbols.ttf` and `symbols-v2.ttf`, links to the fonts in
     `vendor/nerd-fonts/` and `vendor/nerd-fonts-2/`, and `symbols-v2-licences.txt`, a link to the
     licences of the second.
   - `web/build/`: the two plugins of the page build (the development server, and further views for
@@ -154,7 +154,7 @@ This repository holds the server and the tools that build and install it.
   session, and fails when a kind of press is over its limit. Run it on an otherwise idle computer.
   With `--scroll` it also counts the frames of a scroll under the bar of places, blurred and solid,
   and those over 33 ms.
-- `scripts/render-rasters`: generates the favicon's rasters.
+- `scripts/render-rasters`: generates the favicon's rasters and the app's icons.
 - `tests/support.py`: the Python fixture that `deploy-watch`'s tests load to run a real board; it
   starts the board with `bin/agent-board serve`, and its `make_hub(sid)` makes a session the
   accepted deploy hub. Every board test is in Rust, except the page's, which are in `web/tests/`.
@@ -196,11 +196,13 @@ static (musl) release binary with the pinned toolchain and places it atomically 
 in the checkout the script lives in. `bin/agent-board` runs that file, and the built page, with the
 userscript and the symbols fonts, is embedded in it, so rebuild after changing any of them.
 
-The board tells browsers not to keep what it serves (`Cache-Control: no-store`), with two exceptions.
-The page's script and stylesheet, under `/assets/`, have a hash of their content in their names and
-are kept for good, so a new build is picked up by the new names. The symbols fonts (`/symbols.ttf`
-and `/symbols-v2.ttf`) are each sent with an `ETag` of its content and `Cache-Control: no-cache`, so a
-device downloads a font once and afterwards only revalidates it.
+The board says of each file whether a browser may keep it. The page's script and stylesheet, under
+`/assets/`, have a hash of their content in their names and are kept for good, so a new build is
+picked up by the new names. The page's document (`/`) and the symbols fonts (`/symbols.ttf` and
+`/symbols-v2.ttf`) are each sent with an `ETag` of its content and `Cache-Control: no-cache`: the
+browser asks every time and downloads the file again only when it has changed. Everything else,
+every answer below `/api/` included, is sent with `Cache-Control: no-store`. Over https the page also
+keeps itself on the device, see [What the device keeps](#what-the-device-keeps).
 
 To build the sources of one checkout and place the binary into another, for example from a separate
 workspace into the default checkout, pass `--into`:
@@ -523,7 +525,46 @@ Open the local name's URL on the phone and add it to the home screen from the br
 shortcut shows the board's icon and keeps working when the PC's address changes, because it uses the
 name. At this plain `http` address it is a bookmark: no app is installed. Added from the https
 address of [tailscale serve](#over-tailscale-serve), the board opens from the Home Screen as an app of
-its own, which an iPhone needs for [notifications](#notifications-on-a-phone).
+its own, which an iPhone needs for [notifications](#notifications-on-a-phone), and also while the PC
+is not reached.
+
+#### What the device keeps
+
+**The kept page.** At an https address, and at `localhost` or `127.0.0.1` on the PC, the browser keeps
+the page's files: the document with its script and stylesheet, the fonts, the icons and the manifest.
+An opened page is asked of the board first. When the board does not answer within a second, or a
+proxy answers that it is down, the kept page opens instead.
+
+**An update shows by itself.** You reload nothing by hand and clear nothing on the device. When the
+page opens, when you come back to it, when the board answers again after being away and about every
+minute while it is in sight, the page compares itself with the one the board serves, and reloads once
+if they differ. So a page that opened from the device because the board was slow becomes the new one a
+moment later, and one that stays in sight all day follows an update within about a minute. The device
+replaces its kept page only when all files of the new one have arrived whole. The reload waits:
+
+- while the page is hidden;
+- while a text or an image is not sent: a draft of an answer, a message, a field you type in;
+- while the form of a new session, the settings, a menu or a sheet is open;
+- while something you pressed is being carried out;
+- for 10 seconds after a key in the terminal.
+
+**The kept board.** The browser also keeps the last board it read, with the time of the reading, in
+its storage for the board's address, under `agent-board.kept-board.` and the page's path. It is the
+text of the board's reply (`GET /api/board`) and holds no more than the page received: the sessions
+with their titles and items, but no terminal, no report's text and no initiative's plan. Opening the
+page shows it until the board answers, with its age ("Last read … ago"). It is written at the first
+read, every 30 seconds and when you leave the page. Anyone who can open the browser on that device can
+read it, also without the board. Nothing else that the board answers is kept.
+
+**While the board is not reached,** from the first read that fails or that has no answer for 10
+seconds, a phone says "Reconnecting…", and a desk shows a note with the command that starts the board
+server. You can read what is there and go on writing, and drafts stay. Buttons that would change
+something are off, with "The host is not reached." as the reason, and nothing you press is sent
+later. All of it works again after the next read, without a reload.
+
+**At a plain `http` address** other than `localhost`, such as the local name, browsers allow no
+service worker. The page then does not open without the board, and there are no push notifications and
+no app. An open page still takes up a new version by itself, and the kept board is there too.
 
 ### Reaching the board over Tailscale
 
@@ -679,8 +720,8 @@ one without them nothing is sent, and `agent-board push status` names a missing 
 
 On the PC, switch push notifications on, and serve the board over https with [tailscale
 serve](#over-tailscale-serve), with the name in `AGENT_BOARD_HOST_NAMES`, for example
-`mypc.tail1234.ts.net`. The phone needs Tailscale on to open the board. A notification arrives without
-Tailscale; opening the board from it needs it.
+`mypc.tail1234.ts.net`. The phone needs Tailscale on to reach the board. A notification arrives without
+Tailscale; what opens from it without Tailscale is [what the device keeps](#what-the-device-keeps).
 
 - **iPhone:** open the https address in Safari, choose Share, then "Add to Home Screen", and open the
   board from that icon. Go to the list of sessions (the back arrow, when a session is open), press
@@ -697,8 +738,13 @@ not subscribed it: turn it off and on.
 
 To try it, run `agent-board push test` on the PC. The test notification reads "Test notification",
 "From the board". Its text ends with "(shown by the app)" when the board's service worker showed it,
-and has no such words when the phone's system did. An old notification stays until you clear it, and
-there is no number on the icon.
+and has no such words when the phone's system did. An old notification stays until you clear it.
+
+Once notifications are allowed, the app's icon shows the number that the browser tab's title has,
+where the device can: on an iPhone or iPad for a board on the Home Screen, from iOS or iPadOS 16.4,
+unless the system's notification settings switch it off. The page sets the number at each read of the
+board and clears it when nothing waits for you. While the board is closed or not reached, the icon
+keeps the last number.
 
 To switch it off, switch all three switches off, or run `agent-board push remove <id>` on the PC.
 A device with a switch still on undoes `remove` when it next opens the board, by subscribing again.
@@ -739,6 +785,10 @@ a phone, on the list of sessions), and the button "Open Settings" with that line
   there.
 
 A click on a [browser notification](#browser-notifications) does the same.
+
+When the page opens with [the kept board](#what-the-device-keeps), which may be older than the
+notification, it goes to the item once the board answers. From a window that a notification opened,
+the system's back leaves the app; the back arrow goes to the list of sessions.
 
 #### When one is sent
 
@@ -2637,6 +2687,15 @@ silencing](#pausing-resuming-and-silencing-on-the-page). What you might see:
   brings and what Safari does when the tablet is turned may leave the panes higher or lower than the
   part of the window you see.
 
+Of the app that opens from the device, these were not tried either:
+
+| Not tried                               | What is not known                                                 |
+| --------------------------------------- | ----------------------------------------------------------------- |
+| iOS starting the app from the kept page | whether it opens without the PC each time, also after long disuse |
+| The number on the icon                  | whether it shows, and clears when nothing waits                   |
+| A tap on a notification                 | which way it reaches the page, and whether a second window opens  |
+| The icon and the launch                 | how the icon is cut, and what shows before the page is drawn      |
+
 ### Both views side by side
 
 In a window 900 px wide or more, by touch as with a mouse or trackpad, the page stands in three
@@ -4173,7 +4232,10 @@ When the build or `install` asks you to end the sessions (see [Building](#buildi
 [Installing](#installing)), end them and run that step again. Keep the build workspace until both
 have succeeded.
 
-`install` restarts the service, which runs the new build. Reload board pages that are open.
+`install` restarts the service, which runs the new build. Open pages and devices take up the new page
+by themselves, a page in sight within about a minute (see [What the device
+keeps](#what-the-device-keeps)). Only a page still open from a version before the board kept its page
+is reloaded once by hand.
 
 ## Going back
 
@@ -4195,6 +4257,11 @@ To go back to an earlier version that already has the name `agent-board`:
    for a file that the newer checkout does not have.
 3. Build it, and run that build's `install`, which puts back the hooks and the skill link that
    version uses.
+
+Nothing has to be cleared on the devices. The board is asked for the page first, so they show the
+earlier page, also one from before the page was kept: its service worker takes the place of the newer
+one and leaves every page to the board. What the device had kept then lies unused in the browser's
+storage for the address, until you clear that or a later version replaces it.
 
 A commit from before `web/` existed does not ignore the packages, the page build and what a run of
 the browser suite leaves there, and jj would take them into a commit. Before going to such a commit,

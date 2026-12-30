@@ -84,6 +84,8 @@ async function opened({
 } = {}) {
   const state = {
     host: "new" as string | Answer | null,
+    /* What the host's answer waits for. */
+    held: null as Promise<void> | null,
     kept: "kept" as string | null,
     writing: false,
     field: { value: "" },
@@ -106,6 +108,7 @@ async function opened({
     async request(path: string) {
       assert.strictEqual(path, "./");
       state.asked++;
+      await state.held;
       const { host } = state;
       if (host === null) throw new TypeError("Failed to fetch");
       const {
@@ -396,6 +399,79 @@ test("a page that is hidden, first shown or without its host compares nothing", 
 
   assert.strictEqual(run.state.asked, 1);
 });
+
+test("a page in sight compares at a read of the board once a minute has passed", async () => {
+  const run = await opened();
+  run.state.host = "old";
+  run.Page.followPageBuild();
+  await settled();
+  run.state.host = "new";
+
+  await vi.advanceTimersByTimeAsync(59999);
+  await readBoard(run);
+  assert.strictEqual(run.state.asked, 1);
+
+  await vi.advanceTimersByTimeAsync(1);
+  assert.strictEqual(run.state.asked, 1);
+  await readBoard(run);
+  assert.strictEqual(run.state.asked, 2);
+  assert.strictEqual(run.state.reloads, 1);
+
+  await readBoard(run);
+  assert.strictEqual(run.state.asked, 2);
+});
+
+test("a hidden page compares at no read of the board", async () => {
+  const run = await opened({ running: "new" });
+  run.Page.followPageBuild();
+  await settled();
+
+  run.page.hidden = true;
+  await vi.advanceTimersByTimeAsync(60000);
+  await readBoard(run);
+
+  assert.strictEqual(run.state.asked, 1);
+});
+
+test("a read of the board starts no comparison while one is unanswered", async () => {
+  const run = await opened({ running: "new" });
+  let answer!: () => void;
+  run.state.held = new Promise((resolve) => (answer = resolve));
+  run.Page.followPageBuild();
+  await vi.advanceTimersByTimeAsync(60000);
+  await readBoard(run);
+  assert.strictEqual(run.state.asked, 1);
+
+  answer();
+  await settled();
+  await readBoard(run);
+
+  assert.strictEqual(run.state.asked, 2);
+});
+
+for (const [name, options, reloads] of [
+  ["whose reload is held back", {}, 1],
+  ["that cannot remember its reload", { sessionRefused: true }, 0],
+] as const) {
+  test(`a page ${name} has a page build kept once, however often it compares`, async () => {
+    const run = await opened(options);
+    run.state.writing = true;
+    run.Page.followPageBuild();
+    await settled();
+    run.state.writing = !("sessionRefused" in options);
+
+    for (let minute = 0; minute < 3; minute++) {
+      await vi.advanceTimersByTimeAsync(60000);
+      await readBoard(run);
+    }
+    assert.strictEqual(run.state.asked, 4);
+    assert.strictEqual(run.state.keeps, 1);
+
+    run.state.writing = false;
+    await readBoard(run);
+    assert.strictEqual(run.state.reloads, reloads);
+  });
+}
 
 for (const [name, hold, release] of [
   [

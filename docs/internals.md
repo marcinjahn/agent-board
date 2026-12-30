@@ -766,7 +766,9 @@ A notification about items says which one a tap opens at: `item` in the message,
 an item the address is `#<sid>`, and `#<sid>/control` for a blocked session. The service worker
 hands a board window that is already open `sid`, `view` and `item`, and otherwise opens `navigate`.
 The page takes the item out of its address once read, and lands on it once
-(`web/src/rules/tapped-notice.ts`). A notification about deploys is about no session and opens
+(`web/src/rules/tapped-notice.ts`), after a read of the board: a [kept
+board](internals/page.md#reading-the-board-the-history-and-the-keys) may be older than the
+notification. A notification about deploys is about no session and opens
 `<origin>/#deploys/<entry id>`, or `#deploys`.
 
 A test never sends a push and never contacts Apple's or Google's push hosts, not even for a plain

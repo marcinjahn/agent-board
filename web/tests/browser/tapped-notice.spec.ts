@@ -1,5 +1,6 @@
 import { BoardReplies, changeSession } from "./board-replies";
 import { deployEntry, DeployQueue } from "./deploy-queue";
+import { openAgain, openFirst } from "./kept-page";
 import {
   closeSheet,
   endOfLists,
@@ -9,7 +10,12 @@ import {
   shelves,
 } from "./overview";
 import { rectangleOf, scrollOf } from "./support/geometry";
-import { expect, test, type TestSessions } from "./support/test";
+import {
+  expect,
+  test,
+  testOnStandInHost,
+  type TestSessions,
+} from "./support/test";
 import type { BrowserContext, Page } from "@playwright/test";
 
 const ITEM = "shelf-12";
@@ -36,11 +42,15 @@ const addressOf = (sid: string, item: string) =>
  * The item's sheet is open, and its row under it is wholly in sight, between what stays at the
  * window's top and at its lower edge.
  */
-async function expectLanded(page: Page, project: string): Promise<void> {
+async function expectLanded(
+  page: Page,
+  project: string,
+  item = ITEM,
+): Promise<void> {
   await expect(openedSheet(page).locator(".sheet-title")).toHaveText(
-    "Label shelf 12",
+    `Label ${item.replace("-", " ")}`,
   );
-  const row = rowOf(page, ITEM);
+  const row = rowOf(page, item);
   await expect(async () => {
     const { top, bottom } = await rectangleOf(row);
     const head =
@@ -115,6 +125,33 @@ test("an address with an item opens its session at the item, once", async ({
   await expect(openedSheet(page)).toBeHidden();
   await expect(rowOf(page, ITEM)).not.toHaveAttribute("data-landed");
 });
+
+testOnStandInHost(
+  "an address with an item that the kept board lacks leads to the item once the host answers",
+  async ({ context, host, sessions, board }, testInfo) => {
+    const { tapped } = await twoSessions(sessions);
+    const added = "shelf-21";
+    await (await openFirst(context)).page.close();
+    await board.cli(
+      "item",
+      "--session",
+      tapped,
+      added,
+      JSON.stringify({ kind: "action", title: "Label shelf 21", order: 210 }),
+    );
+    const release = host.hold(/^\/api\/board$/);
+
+    const { page } = await openAgain(context, addressOf(tapped, added));
+    await expect(rowOf(page, "shelf-01")).toBeVisible();
+    await expect(page.getByText(/^Last read/)).toBeVisible();
+    await expect(rowOf(page, added)).toHaveCount(0);
+    await expect(openedSheet(page)).toBeHidden();
+    release();
+
+    await expectLanded(page, testInfo.project.name, added);
+    await expect(page.getByText(/^Last read/)).toHaveCount(0);
+  },
+);
 
 test("an address with an item, followed in the open page, leads to the item while it waits and else to its session's top", async ({
   page,

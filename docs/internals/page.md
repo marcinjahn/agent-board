@@ -34,6 +34,7 @@
   | `drawing.ts`          | what was drawn last, which only the page's own drawing reads                    |
   | `ending.ts`           | ending a session: the confirmation, requests and each session's last failure    |
   | `images.ts`           | the images given to the shown session that are not in its prompt yet            |
+  | `kept-board.ts`       | the kept board: the last board read, held on the device, and when it was read   |
   | `layout.ts`           | arrangement, keyboard, panes, handles, the open menu and what lies over it      |
   | `machine.ts`          | the CPU and memory of the server's machine, as the server last told them        |
   | `notifications.ts`    | the notification switches and the subscription to push notifications            |
@@ -203,6 +204,17 @@
   screen, follows it to another id and holds what becomes of a starting one; `web/src/address.ts`
   reads what the page's hash names (`rules/fragment.ts`), the item a notification names included.
   `web/src/open-session.ts` goes to a session, a place or the sessions list.
+- The kept board (`stores/kept-board.ts`) is the text of the last reply of `GET /api/board` with the
+  time it was read, under `agent-board.kept-board.<path>` in `localStorage`. It is written at the
+  first read, then every 30 s, and when the page is hidden or left. A start draws it, with
+  `BoardStore.phase` at "kept", until the first read: meanwhile no terminal opens, no details are
+  asked for and nothing is marked as seen, and a tapped notification waits for the read. A copy that
+  the device refuses leaves no older one behind, and one that cannot be read is deleted.
+- The host is away (`BoardStore.offline`) from the first read of the board that fails or stays
+  unanswered for 10 s until the next one that succeeds. `rules/host-away.ts` has the words. A control
+  that writes asks `hostReached()` of `web/src/host-reached.ts`: without the host it is
+  `aria-disabled` with "The host is not reached." as its title, and nothing is queued for later. A new
+  control that writes does the same.
 - `web/src/session-controls.ts` asks `GET /api/session-controls` what can be done with each session.
   The answer costs the server more than the board does, so it follows a read of the board only when
   the board changed or 10 s have passed, and a press at once. A request without an answer is given up
@@ -223,7 +235,9 @@
   is read and which scheme the page shows.
 - `web/src/needs-you.ts` writes the count of what waits for the user, unread reports included, into
   the title and the icon. The title is `(n) <session name> - agent-board`, without the name where
-  the sessions list is the page.
+  the sessions list is the page. With notifications allowed it also hands the count to the icon of
+  the Home Screen app (`navigator.setAppBadge`), at every read of the board, where the browser has
+  that.
   `web/src/notices.ts` raises the notifications of a hidden page and opens what one was about, or
   what a tap on a push notification was.
   `web/src/page-keys.ts` has the page's one `keydown` listener on the document: it offers a key to the
@@ -261,6 +275,9 @@
   reads storage directly, as no module is loaded yet: the keys `agent-board.theme` and
   `agent-board.corners`. It writes nothing. `web/tests/unit/page-sources.test.js` and
   `page-styles.test.js` hold these rules.
+- A small inline style in `index.html`, ahead of the stylesheet, gives the page its ground in both
+  schemes, so the first paint is not white while the stylesheet is on its way. Its two colours are
+  those of `tokens.css`: change them together.
 - `tokens.css` follows the system's scheme, and `data-theme` on `<html>` wins over it; a
   `color-scheme` meta before the stylesheet in `index.html` names both. Every corner is one of five
   tokens, `--r` (a surface), `--r-s` (a control or a box inside one), `--r-x` (a small label or a
@@ -710,13 +727,52 @@ What browsers do, as read on 2026-12-30:
   store shows the switch as pressed and the switches take no other press; if the work fails,
   `push.ts` stores the switch as it was and notes why in `pushFailure`, for the line under the
   switches.
-- `web/public/service-worker.js` has two jobs: it shows the notification of a push, and on a tap it
-  focuses the board and tells it the session and the item, or opens a window. It keeps no cache and
-  has no `fetch` handler. It shows something for every push, also for one it cannot read, as a
-  browser may withdraw the permission of a worker that does not. It is served at the root under this
-  fixed name, which installed devices have registered and which gives it the page's scope.
+- `web/public/service-worker.js` has three jobs: it keeps the page on the device (see [The kept
+  page](#the-kept-page)), it shows the notification of a push, and on a tap it focuses the board and
+  tells it the session and the item, or opens a window. It shows something for every push, also for
+  one it cannot read, as a browser may withdraw the permission of a worker that does not. It is
+  served at the root under this fixed name, which installed devices have registered and which gives
+  it the page's scope. The page registers it at every start where the browser has service workers,
+  which is at https, `localhost` and `127.0.0.1` only.
 - `web/public/manifest.webmanifest`, served at the root too, makes a board added to the Home Screen from a secure
-  address an app of its own.
+  address an app of its own. It has no `id`, so its start address identifies the app.
+
+## The kept page
+
+A device must never stay on an old page. The worker and `web/src/page-build.ts` (its rules are in
+`rules/page-build.ts`) hold to that together. A page build is one build of the page: its document
+with the script and the stylesheet it names.
+
+- **What the worker answers.** It touches only `GET` requests for the page's own files. A request
+  below `api/`, for another path or origin, or with another method goes to the network as if there
+  were no worker, and nothing of it is stored. The document comes from the host. The kept page
+  answers when the host fails, answers with a status of 500 or above, or takes over 1 s
+  (`HOST_LIMIT_MS`); without a kept page the worker waits for the host. A script or a stylesheet
+  comes from the page build it belongs to, else from the network. The fonts, icons and manifest come
+  from the device and are fetched again for the next time.
+- **What it stores.** `agent-board-page:<path>:build:<id>` holds one page build, and
+  `agent-board-page:<path>:files` the fonts, the icons and the manifest. A page build is stored only
+  when its document, script and stylesheet have all arrived whole, the document last; then every other
+  build is deleted. A device that refuses the storage loses its kept page rather than keep an old one.
+- **How a page comes to the host's build.** `page-build.ts` compares the running build with the
+  host's at every start, at every return to the page and when the host answers after being away. In a
+  page in sight a read of the board also starts a comparison once the last is a minute old and none
+  is unanswered (`comparisonDue()`), as a restart between two reads is never seen; it normally costs
+  a 304. If they differ, it has the worker keep the host's build, unless that build already waits for
+  its reload, and reloads, once for each build: `agent-board.reloaded-for` in `sessionStorage` holds
+  the build it reloaded for, and a window that cannot store it is not reloaded. This also works
+  without a worker. `mayReload()` says what holds a
+  reload back; it is tried again after every read of the board. Whatever new part of the page holds
+  something the user would lose belongs into `reloadHolds()`.
+- **The way back.** An earlier `service-worker.js` without a `fetch` handler takes over when the host
+  serves it, and the page is then the host's. It does not delete the caches.
+- **Deleting what the device holds.** `deleteKeptPage()` of `page-build.ts` deletes every cache of the
+  board at its path, the page builds as well as the fonts, icons and manifest. It leaves the worker's
+  registration, which pushes need, and the caches of other boards of the origin. The worker keeps the
+  page again when it is next opened. `deleteKeptBoard()` of `stores/kept-board.ts` deletes the kept
+  board of the address, its time and what waits to be written. It leaves everything else the browser
+  remembers, and the next read of the board is kept again. Nothing calls `deleteKeptPage()` yet, and
+  `deleteKeptBoard()` only runs for a copy that is refused, unreadable or cannot be drawn. A sign-out has to call both, once the page reads the board no more.
 
 ## Starting sessions
 
@@ -984,6 +1040,6 @@ What browsers do, as read on 2026-12-30:
   (`web/public/symbols-v2-licences.txt`, a link). Never edit or reformat it either; its README has
   the checksums and how it is made.
 - Caching: the files under `assets/`, whose names change with their content, are sent with
-  `Cache-Control: public, max-age=31536000, immutable`; `/symbols.ttf` and `/symbols-v2.ttf` with an
-  `ETag` of their content and `Cache-Control: no-cache`, and an empty 304 answers a matching
+  `Cache-Control: public, max-age=31536000, immutable`; the document (`/`), `/symbols.ttf` and
+  `/symbols-v2.ttf` with an `ETag` of their content and `Cache-Control: no-cache`, and an empty 304 answers a matching
   `If-None-Match`; every other response is `Cache-Control: no-store`.

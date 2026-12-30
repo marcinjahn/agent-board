@@ -1,6 +1,7 @@
-/* Brings the page to the host's page build: at every start, return and answer after a silence it asks
-   which one the host serves and, if that is another than the running one, has the worker keep it and
-   reloads. `rules/page-build.ts` decides, and `service-worker.js` keeps and answers. */
+/* Brings the page to the host's page build: at every start, return and answer after a silence, and
+   about every minute in sight, it asks which one the host serves and, if that is another than the
+   running one, has the worker keep it and reloads. `rules/page-build.ts` decides, and
+   `service-worker.js` keeps and answers. */
 
 import { messageField } from "./components/message-box.tsx";
 import { topmostModal } from "./modal-stack.ts";
@@ -27,6 +28,9 @@ let waiting: string | null = null;
 let asked = 0;
 let answered = 0;
 
+let underWay = 0;
+let lastStartedAt = 0;
+
 let lastTerminalKeyAt: number | null = null;
 
 /* Registers the worker and follows the host's page build from now on. */
@@ -48,9 +52,19 @@ export function followPageBuild(): void {
     if (away && !offline) void compareBuilds();
     away = offline;
   });
-  /* Every read of the board is a chance for a reload that was held back. */
-  BoardStore.lastRead.subscribe(reloadIfDue);
   void compareBuilds();
+  BoardStore.lastRead.subscribe(boardWasRead);
+}
+
+/* Every read of the board is a chance for a reload that was held back. */
+function boardWasRead(): void {
+  reloadIfDue();
+  const due = PageBuildRules.comparisonDue({
+    hidden: document.hidden,
+    unanswered: underWay > 0,
+    sinceLast: Date.now() - lastStartedAt,
+  });
+  if (due) void compareBuilds();
 }
 
 function pageReturned(): void {
@@ -65,6 +79,16 @@ function noteTerminalKey(): void {
 /* ---------- the comparison ---------- */
 
 async function compareBuilds(): Promise<void> {
+  lastStartedAt = Date.now();
+  underWay++;
+  try {
+    await followHostBuild();
+  } finally {
+    underWay--;
+  }
+}
+
+async function followHostBuild(): Promise<void> {
   const order = ++asked;
   const running = runningBuild();
   if (!running) return;
@@ -82,6 +106,8 @@ async function compareBuilds(): Promise<void> {
     waiting = null;
     return;
   }
+  /* Already kept, and every read of the board tries its reload. */
+  if (build === waiting) return;
   const kept = await keepOnDevice();
   if (kept === "unanswered" || order !== answered) return;
   waiting = build;
@@ -148,12 +174,11 @@ async function keepOnDevice(): Promise<Kept> {
 
 function reloadIfDue(): void {
   if (waiting === null || !PageBuildRules.mayReload(reloadHolds())) return;
-  const build = waiting;
-  waiting = null;
-  Remembered.storeWindowValue(Remembered.RELOADED_FOR_KEY, build);
+  Remembered.storeWindowValue(Remembered.RELOADED_FOR_KEY, waiting);
   /* A window that cannot remember it could reload for one page build without end. */
-  if (Remembered.windowValue(Remembered.RELOADED_FOR_KEY) === build)
-    location.reload();
+  if (Remembered.windowValue(Remembered.RELOADED_FOR_KEY) !== waiting) return;
+  waiting = null;
+  location.reload();
 }
 
 function reloadHolds(): ReloadHolds {

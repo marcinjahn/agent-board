@@ -86,6 +86,27 @@ export function buildName({ script, stylesheets }: PageBuild): string {
   return [script, ...stylesheets].join(" ");
 }
 
+/** What decides whether a page that stays in sight asks again which page build the host serves. */
+export type ComparisonStanding = {
+  hidden: boolean;
+  /** A comparison is under way. */
+  unanswered: boolean;
+  /** How long ago the last comparison was started. */
+  sinceLast: number;
+};
+
+/* A host that restarts between two reads of the board is never seen away. */
+const COMPARE_AGAIN_MS = 60000;
+
+/** Whether a read of the board now also starts a comparison of the page builds. */
+export function comparisonDue(standing: ComparisonStanding): boolean {
+  return (
+    !standing.hidden &&
+    !standing.unanswered &&
+    standing.sinceLast >= COMPARE_AGAIN_MS
+  );
+}
+
 /** What stands against a reload of the page. */
 export type ReloadHolds = {
   hidden: boolean;

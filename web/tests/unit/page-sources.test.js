@@ -149,6 +149,10 @@ test("no code takes the document for what scrolls a view", () => {
 test("the command that marks an item done runs the program the board names", () => {
   assert.match(
     functionText(BOARD_READING, "applyBoard"),
+    /takeIn\(board, "ready"\);/,
+  );
+  assert.match(
+    functionText(BOARD_READING, "takeIn"),
     /BoardStore\.command\.value = str\(board\.command\);/,
   );
   assert.match(

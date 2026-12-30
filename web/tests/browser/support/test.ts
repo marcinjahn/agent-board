@@ -14,6 +14,7 @@ import { boardBinary } from "./board-binary";
 import { watchForFaults } from "./page-faults";
 import { calmMachine } from "./resources";
 import { ScriptedTerminal } from "./scripted-terminal";
+import { StandInHost } from "./stand-in-host";
 import { checkSuiteFont, suiteFont } from "./suite-font";
 
 export { expect };
@@ -167,14 +168,14 @@ export const test = base.extend<TestFixtures, WorkerFixtures>({
     await page.unrouteAll({ behavior: "wait" });
   },
 
-  openPage: async ({ browser, board, sessions: _outlivesThePages }, use) => {
+  openPage: async ({ browser, baseURL, sessions: _outlivesThePages }, use) => {
     const opened: { page: Page; faults: string[] }[] = [];
     await use(async (device) => {
       const context = await browser.newContext({
         ...device,
-        baseURL: board.address,
+        baseURL,
       });
-      const faults = await watchForFaults(context, board.address);
+      const faults = await watchForFaults(context, baseURL!);
       await calmMachine(context);
       const page = await context.newPage();
       opened.push({ page, faults });
@@ -212,8 +213,8 @@ export const test = base.extend<TestFixtures, WorkerFixtures>({
   ],
 
   faults: [
-    async ({ context, board }, use) => {
-      const faults = await watchForFaults(context, board.address);
+    async ({ context, baseURL }, use) => {
+      const faults = await watchForFaults(context, baseURL!);
       await calmMachine(context);
       await use();
       expect(faults, "what no page may do").toEqual([]);
@@ -234,5 +235,21 @@ export const testOnKeptSession = test.extend<{ keptSession: Added }>({
 
   keptSession: async ({ kept }, use) => {
     await use(await kept.get());
+  },
+});
+
+/** For tests of what the page does while its host is slow, away or updated. */
+export const testOnStandInHost = test.extend<{ host: StandInHost }>({
+  host: async ({ board }, use) => {
+    const host = await StandInHost.open(board.address);
+    try {
+      await use(host);
+    } finally {
+      await host.close();
+    }
+  },
+
+  baseURL: async ({ host }, use) => {
+    await use(host.address);
   },
 });

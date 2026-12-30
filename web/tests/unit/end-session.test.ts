@@ -741,10 +741,8 @@ async function menuOnThePage() {
     redraw: () => redrawn(),
     requestRedraw: () => redrawn(),
   }));
-  vi.doMock("../../src/control-view.ts", async (original) => ({
-    ...(await original<object>()),
-    rescaleTerminalSoon: () => {},
-  }));
+  /* What waits for the next frame only measures. */
+  vi.stubGlobal("requestAnimationFrame", () => 0);
   vi.doMock("../../src/sheet-place.ts", () => ({ placeSheet: () => {} }));
   vi.doMock("../../src/terminal.ts", () => ({
     handOverTerminal: () => {},

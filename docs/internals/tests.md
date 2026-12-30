@@ -53,7 +53,9 @@ and `npx playwright install --only-shell chromium` there). `--help` lists the op
 keeps such a board running and needs no Playwright. Its scenes are taken in the arrangements
 `phone` and `desk`, the rails, a starting session, a session without a terminal and the usage of
 made-up accounts among them. The key row is in a picture only with `--phone`, which gives the browser
-a touch screen. No picture shows the figures of the computer that takes it: `GET /api/machine` is
+a touch screen. The scenes `kept-board`, `kept-board-away`, `kept-board-away-sessions` and
+`kept-board-read` show the page before, without and after a read of the board, and `before-scripts`
+its first paint. No picture shows the figures of the computer that takes it: `GET /api/machine` is
 answered from `scripts/lib/usage-answers.mjs`.
 
 `node scripts/press-speed.mjs`, not part of CI either and with the same needs, measures how soon the
@@ -255,6 +257,12 @@ else.
   steps nor its assertions need layout, size, touch or the state of the keyboard, and that the code
   it covers has no branch on them. `web/tests/browser/panes.spec.ts` holds the side-by-side panes,
   their rails and the on-screen keyboard in them.
+- A browser case about an update, an outage or the kept page takes `testOnStandInHost` of
+  `support/test.ts`. Its `host` (`support/stand-in-host.ts`) is one loopback address in front of the
+  real board that the case can hold up, stop, start, have answer 502, or have serve another page
+  build, one with a file missing or broken off included. `expectBuild` tells the page builds apart by
+  something seen on the page. A real service worker runs in every browser case, as `127.0.0.1` allows
+  it; requests below `api/` still reach `page.route`.
 - `BROWSER_SUITE_FONT` runs browser files in a font of your choice, `DejaVu Sans` or `Noto Sans`,
   which has to be installed. CI's results match DejaVu Sans, so a layout that fails only there is
   tried with, in `web/`:

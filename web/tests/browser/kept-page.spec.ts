@@ -1,0 +1,465 @@
+import fs from "node:fs";
+import path from "node:path";
+
+import type { Page } from "@playwright/test";
+
+import { openPlan } from "./initiative";
+import { expectKept, openAgain, openFirst } from "./kept-page";
+import { boardRead, closeSheet, openItem, openedSheet, poll } from "./overview";
+import {
+  expectBuild,
+  type BuildFile,
+  type StandInHost,
+} from "./support/stand-in-host";
+import { expect, testOnStandInHost as test } from "./support/test";
+import { leaveAndReturn, setHidden } from "./support/visibility";
+
+const OLDER_WORKER = path.resolve(
+  import.meta.dirname,
+  "../fixtures/service-worker-without-kept-page.js",
+);
+
+/* What is held here is the same at every size. */
+const ANY_SIZE = { tag: "@any-size" };
+
+/** Lets the page read the board once more, which is its next chance for a reload. */
+async function nextRead(page: Page): Promise<void> {
+  const read = boardRead(page);
+  await poll(page);
+  await (await read).finished();
+}
+
+/** Does `act` and waits until the page was told which page build the host serves. */
+async function comparedAfter(
+  page: Page,
+  act: () => Promise<void>,
+): Promise<void> {
+  const compared = page.waitForResponse(
+    (response) =>
+      new URL(response.url()).pathname === "/" &&
+      !response.request().isNavigationRequest(),
+  );
+  await act();
+  await (await compared).finished();
+}
+
+const returnAndCompare = (page: Page) =>
+  comparedAfter(page, () => leaveAndReturn(page));
+
+test(
+  "a request below api/ of a page the worker controls reaches the routes of the test",
+  ANY_SIZE,
+  async ({ context }) => {
+    const { page } = await openFirst(context);
+    await page.route("**/api/push", (route) =>
+      route.fulfill({ json: { stubbed: true } }),
+    );
+
+    const answers = await page.evaluate(async () => {
+      const read = await fetch("./api/push");
+      const written = await fetch("./api/push", { method: "POST", body: "{}" });
+      return [await read.json(), await written.json()];
+    });
+
+    expect(answers).toEqual([{ stubbed: true }, { stubbed: true }]);
+  },
+);
+
+test.describe("an update of the host", () => {
+  test("shows at the next open", ANY_SIZE, async ({ context, host }) => {
+    await (await openFirst(context)).page.close();
+    host.serve("second");
+
+    const { page, loads } = await openAgain(context);
+
+    await expectBuild(page, "second");
+    await expectKept(page, "second");
+    expect(loads()).toBe(1);
+  });
+
+  test("shows at one reload", ANY_SIZE, async ({ context, host }) => {
+    const { page, loads } = await openFirst(context);
+    host.serve("second");
+
+    await page.reload();
+
+    await expectBuild(page, "second");
+    await expectKept(page, "second");
+    expect(loads()).toBe(2);
+  });
+
+  test(
+    "shows in a page left open once the user returns to it, after one reload",
+    ANY_SIZE,
+    async ({ context, host }) => {
+      const { page, loads } = await openFirst(context);
+      host.serve("second");
+      await nextRead(page);
+      await expectBuild(page, "first");
+
+      await setHidden(page, true);
+      await nextRead(page);
+      await expectBuild(page, "first");
+      await setHidden(page, false);
+
+      await expectBuild(page, "second");
+      await returnAndCompare(page);
+      await nextRead(page);
+      await expectBuild(page, "second");
+      expect(loads()).toBe(2);
+    },
+  );
+
+  test(
+    "shows by itself where the host was too slow and the old page came first",
+    ANY_SIZE,
+    async ({ context, host }) => {
+      await (await openFirst(context)).page.close();
+      host.serve("second");
+      const answer = host.hold(/^\/$/);
+
+      const { page, loads } = await openAgain(context);
+      await expectBuild(page, "first");
+      answer();
+
+      await expectBuild(page, "second");
+      await expectKept(page, "second");
+      expect(loads()).toBe(2);
+    },
+  );
+
+  test(
+    "shows by itself in a page that stays open and in sight over the restart",
+    ANY_SIZE,
+    async ({ context, host }) => {
+      const { page, loads } = await openFirst(context);
+      host.stop();
+      await poll(page);
+      await expect(page.locator("#note")).toContainText("not running");
+      host.serve("second");
+      host.start();
+      await poll(page);
+
+      await expectBuild(page, "second");
+      await expect(page.locator("#note")).toBeEmpty();
+      expect(loads()).toBe(2);
+    },
+  );
+
+  test(
+    "shows within about a minute in a page in sight that never saw its host away",
+    ANY_SIZE,
+    async ({ context, host }) => {
+      const { page, loads } = await openFirst(context);
+      host.serve("second");
+      await nextRead(page);
+      await expectBuild(page, "first");
+      await expect(page.locator("#note")).toBeEmpty();
+
+      await page.clock.fastForward("01:00");
+
+      await expectBuild(page, "second");
+      await expectKept(page, "second");
+      await comparedAfter(page, () => page.clock.fastForward("01:00"));
+      await nextRead(page);
+      await expectBuild(page, "second");
+      expect(loads()).toBe(2);
+    },
+  );
+
+  test(
+    "shows in a page that was closed over the restart",
+    ANY_SIZE,
+    async ({ context, host }) => {
+      await (await openFirst(context)).page.close();
+      host.stop();
+      const { page: away } = await openAgain(context);
+      await expectBuild(away, "first");
+      await away.close();
+      host.serve("second");
+      host.start();
+
+      const { page, loads } = await openAgain(context);
+
+      await expectBuild(page, "second");
+      expect(loads()).toBe(1);
+    },
+  );
+
+  test(
+    "shows each time, also back to a page build from before",
+    ANY_SIZE,
+    async ({ context, host }) => {
+      const { page, loads } = await openFirst(context);
+      for (const build of ["second", "first", "second", "first"]) {
+        host.serve(build);
+        await leaveAndReturn(page);
+        await expectBuild(page, build);
+        await expectKept(page, build);
+      }
+      expect(loads()).toBe(5);
+
+      host.stop();
+      const { page: away } = await openAgain(context);
+      await expectBuild(away, "first");
+    },
+  );
+
+  test(
+    "reloads a page once, also where that brought the old page again",
+    ANY_SIZE,
+    async ({ context, host }) => {
+      const { page, loads } = await openFirst(context);
+      host.serve("second", { opened: "first" });
+      await leaveAndReturn(page);
+      await expect.poll(loads).toBe(2);
+      await expectBuild(page, "first");
+
+      for (let round = 0; round < 3; round++) {
+        await returnAndCompare(page);
+        await nextRead(page);
+      }
+
+      await expectBuild(page, "first");
+      expect(loads()).toBe(2);
+    },
+  );
+});
+
+const BROKEN: { what: string; file: BuildFile; damage: "lack" | "breakOff" }[] =
+  [
+    { what: "without its script", file: "script", damage: "lack" },
+    { what: "without its stylesheet", file: "stylesheet", damage: "lack" },
+    { what: "whose script breaks off", file: "script", damage: "breakOff" },
+    {
+      what: "whose stylesheet breaks off",
+      file: "stylesheet",
+      damage: "breakOff",
+    },
+  ];
+
+for (const { what, file, damage } of BROKEN)
+  test(
+    `a page build ${what} never takes the place of the kept page`,
+    ANY_SIZE,
+    async ({ context, host }) => {
+      const { page, loads } = await openFirst(context);
+      host.serve("second");
+      host[damage](file);
+      await leaveAndReturn(page);
+      await expect.poll(() => host.faultsMet).toBeGreaterThan(0);
+      await nextRead(page);
+      await expectKept(page, "first");
+      await expectBuild(page, "first");
+      expect(loads()).toBe(1);
+
+      host.stop();
+      const { page: away } = await openAgain(context);
+      await expectBuild(away, "first");
+      await expectKept(away, "first");
+      await away.close();
+
+      host.mend();
+      host.start();
+      await leaveAndReturn(page);
+      await expectBuild(page, "second");
+      await expectKept(page, "second");
+      expect(loads()).toBe(2);
+    },
+  );
+
+test.describe("a draft", () => {
+  /** Leaves a typed answer behind in a page whose host then serves another page build. */
+  async function draftOverUpdate(
+    page: Page,
+    host: StandInHost,
+    sid: string,
+  ): Promise<void> {
+    await page.goto(`/#${sid}`);
+    const sheet = await openItem(page, "loan-period");
+    await sheet
+      .getByRole("textbox", { name: "Your answer" })
+      .fill("Five weeks");
+    await closeSheet(page);
+    host.serve("second");
+
+    await leaveAndReturn(page);
+    await expectKept(page, "second");
+    await nextRead(page);
+    await nextRead(page);
+
+    await expectBuild(page, "first");
+    await openItem(page, "loan-period");
+    await expect(
+      sheet.getByRole("textbox", { name: "Your answer" }),
+    ).toHaveValue("Five weeks");
+  }
+
+  const ITEMS = {
+    "loan-period": { kind: "decision", title: "How long is a loan?" },
+  };
+
+  test(
+    "holds the new page back until it is sent",
+    ANY_SIZE,
+    async ({ context, host, sessions }) => {
+      const { sid } = await sessions.add({ items: ITEMS });
+      const { page, loads } = await openFirst(context);
+      await draftOverUpdate(page, host, sid);
+      expect(loads()).toBe(1);
+
+      await openedSheet(page)
+        .getByRole("button", { name: "Save answer" })
+        .click();
+      await expect(openedSheet(page)).toBeHidden();
+      await poll(page);
+
+      await expectBuild(page, "second");
+      await page.locator("#finished-items-toggle").click();
+      await openItem(page, "loan-period");
+      await expect(openedSheet(page)).toContainText("Five weeks");
+      expect(loads()).toBe(2);
+    },
+  );
+
+  test(
+    "holds the new page back until it is cleared",
+    ANY_SIZE,
+    async ({ context, host, sessions }) => {
+      const { sid } = await sessions.add({ items: ITEMS });
+      const { page, loads } = await openFirst(context);
+      await draftOverUpdate(page, host, sid);
+      expect(loads()).toBe(1);
+
+      await openedSheet(page)
+        .getByRole("textbox", { name: "Your answer" })
+        .fill("");
+      await closeSheet(page);
+      await poll(page);
+
+      await expectBuild(page, "second");
+      expect(loads()).toBe(2);
+    },
+  );
+});
+
+test(
+  "a host that goes back to a worker without the kept page shows its own page, and the device's never again",
+  ANY_SIZE,
+  async ({ context, host }) => {
+    const { page } = await openFirst(context);
+    await page.addInitScript(() => {
+      navigator.serviceWorker.addEventListener("controllerchange", () => {
+        document.documentElement.dataset.workerChanged = "";
+      });
+    });
+    host.serve("older");
+    host.serveWorker(fs.readFileSync(OLDER_WORKER, "utf8"));
+
+    await page.reload();
+    await expectBuild(page, "older");
+    await expect(page.locator("html")).toHaveAttribute("data-worker-changed");
+
+    host.serve("oldest");
+    await page.reload();
+    await expectBuild(page, "oldest");
+    host.stop();
+    await expect(page.reload()).rejects.toThrow(/net::/);
+  },
+);
+
+test(
+  "nothing below api/ is kept or answered by the device, and the kept board is the board's own text",
+  ANY_SIZE,
+  async ({ context, host, sessions }) => {
+    const { sid } = await sessions.add({
+      items: {
+        "loan-period": { kind: "decision", title: "How long is a loan?" },
+      },
+      initiative: {
+        name: "card-catalogue",
+        phases: [
+          {
+            title: "Card index",
+            status: "in_progress",
+            tasks: [{ id: 1, title: "Add the index", status: "in_progress" }],
+          },
+        ],
+      },
+    });
+    const { page } = await openFirst(context);
+    const asked = new Set<string>();
+    const boards: string[] = [];
+    page.on("request", (request) => {
+      const { pathname, search } = new URL(request.url());
+      if (pathname.startsWith("/api/"))
+        asked.add(`${request.method()} ${pathname}${search}`);
+    });
+    page.on("response", async (response) => {
+      if (new URL(response.url()).pathname === "/api/board")
+        boards.push(await response.text().catch(() => ""));
+    });
+    await openPlan(page, sid);
+    await page.goto(`/#${sid}/items`);
+    await page.reload();
+    const sheet = await openItem(page, "loan-period");
+    await sheet
+      .getByRole("textbox", { name: "Your answer" })
+      .fill("Five weeks");
+    await sheet.getByRole("button", { name: "Save answer" }).click();
+    await expect(sheet).toBeHidden();
+    await nextRead(page);
+    await setHidden(page, true);
+
+    const held = await page.evaluate(async () => {
+      const cached = await Promise.all(
+        (await caches.keys()).map(async (name) =>
+          (await (await caches.open(name)).keys()).map(({ url }) => url),
+        ),
+      );
+      return {
+        cached: cached.flat().map((url) => new URL(url).pathname),
+        stored: { ...localStorage } as Record<string, string>,
+        ofWindow: Object.keys(sessionStorage),
+        databases: (await indexedDB.databases()).map(({ name }) => name),
+      };
+    });
+    expect([...asked]).toEqual(
+      expect.arrayContaining([
+        "GET /api/board",
+        "GET /api/session-controls",
+        `GET /api/sessions/${sid}/initiative`,
+        `POST /api/sessions/${sid}/items/loan-period/user`,
+      ]),
+    );
+    expect(held.cached).toContain("/");
+    expect(held.cached.filter((path) => path.startsWith("/api"))).toEqual([]);
+
+    const kept = JSON.parse(held.stored["agent-board.kept-board./"]!);
+    expect(Object.keys(kept).sort()).toEqual(["readAt", "text"]);
+    expect(typeof kept.readAt).toBe("number");
+    expect(boards).toContain(kept.text);
+    expect(kept.text).toContain("Five weeks");
+    expect(Object.keys(held.stored).sort()).toEqual([
+      "agent-board.carried-over",
+      "agent-board.kept-board./",
+    ]);
+    expect(held.ofWindow).toEqual([]);
+    expect(held.databases).toEqual([]);
+
+    host.stop();
+    const answers = await page.evaluate(
+      (addresses) =>
+        Promise.all(
+          addresses.map((address) =>
+            fetch(address).then(
+              () => `${address} was answered`,
+              () => "failed",
+            ),
+          ),
+        ),
+      [...asked].map((request) => request.split(" ")[1]!),
+    );
+    expect(new Set(answers)).toEqual(new Set(["failed"]));
+  },
+);

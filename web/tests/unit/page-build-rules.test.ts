@@ -3,6 +3,7 @@ import { test } from "vitest";
 
 import {
   buildName,
+  comparisonDue,
   keptPagePrefix,
   mayReload,
   pageBuildIn,
@@ -88,6 +89,19 @@ test("another script or another stylesheet is another page build", () => {
 test("no board's caches begin like those of a board below its path", () => {
   assert.ok(!keptPagePrefix("/a/").startsWith(keptPagePrefix("/")));
 });
+
+const IN_SIGHT = { hidden: false, unanswered: false, sinceLast: 60000 };
+
+for (const [name, standing, due] of [
+  ["a minute after the last comparison", {}, true],
+  ["less than a minute after the last comparison", { sinceLast: 59999 }, false],
+  ["in a hidden page", { hidden: true }, false],
+  ["while a comparison is unanswered", { unanswered: true }, false],
+] as const) {
+  test(`a comparison is ${due ? "" : "not "}due ${name}`, () => {
+    assert.strictEqual(comparisonDue({ ...IN_SIGHT, ...standing }), due);
+  });
+}
 
 const FREE: ReloadHolds = {
   hidden: false,
