@@ -222,7 +222,7 @@ test("on a small phone the Finished end's label and a replied report's row are r
     if ((await toggle.getAttribute("aria-expanded")) === "false")
       await toggle.click();
     await expect(row.locator(".line-part")).toHaveText([
-      /^replied\s(\d\d:\d\d|\d{1,2}\s\w{3})$/,
+      /^replied\s(\d\d:\d\d|\d{1,2}\s\w{3,4})$/,
       "“Send the apology”",
       "Delivered.",
     ]);

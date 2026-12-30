@@ -637,9 +637,9 @@ What browsers do, as read on 2026-12-30:
   which `safeUrl` refuses, so what shows it carries its own `href`.
 - `time-ago.ts` holds the words for how long ago a time was (`ago()`) and how long something has
   lasted (`lasting()`), both rounded down, so that neither says more than has passed, the time of
-  day, with the day where it is another one (`clockText()`), one of those two alone (the time of
-  day for today, else the day, without a year), and how long something took (`duration()`, rounded
-  down too and finer on purpose).
+  day, with the day where it is another one (`clockText()`), one of those two alone
+  (`clockOrDay()`: the time of day for today, else the day, without a year), and how long something
+  took (`duration()`, rounded down too and finer on purpose).
 - `web/src/views.ts` holds the page's rules for custom views, the blocks of the Overview that
   only some sessions have: the registry of view modules, which of them a session draws (`compose()`),
   the words they add to its title (`labels()`), the rows of a view with its head first, as they are

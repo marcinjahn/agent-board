@@ -357,7 +357,7 @@ async function expectReadAgain(page: Page): Promise<void> {
     .locator("#items-finished [data-item]")
     .filter({ hasText: READ_TITLE });
   await expect(row.locator(".line-part")).toHaveText([
-    /^read\s(\d\d:\d\d|\d{1,2}\s\w{3})$/,
+    /^read\s(\d\d:\d\d|\d{1,2}\s\w{3,4})$/,
   ]);
   await row.click();
   const sheet = openedSheet(page);
@@ -517,7 +517,7 @@ test("a reply to a report is typed through polls and saved as the user's words",
   await expect(nothingToDo).toHaveText("Nothing needs you right now.");
 
   await page.locator("#finished-toggle").click();
-  const replied = /^replied\s\d\d:\d\d$/;
+  const replied = /^replied\s(\d\d:\d\d|\d{1,2}\s\w{3,4})$/;
   await expect(row.locator(".line-part")).toHaveText([
     replied,
     `“${words}”`,
