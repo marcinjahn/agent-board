@@ -68,6 +68,31 @@
       "displayedTitle": "Nothing to say",
       "live": true,
       "items": []
+    },
+    {
+      "id": "s5",
+      "displayedTitle": "Ended after a stop on an error",
+      "live": false,
+      "items": [],
+      "derivedState": {
+        "state": "your_turn",
+        "reason": "error",
+        "errorKind": "rate_limit",
+        "since": "2026-03-01T10:00:00.000Z"
+      }
+    },
+    {
+      "id": "s6",
+      "displayedTitle": "Archived after a stop on an error",
+      "live": true,
+      "items": [],
+      "archived": true,
+      "derivedState": {
+        "state": "your_turn",
+        "reason": "error",
+        "errorKind": "rate_limit",
+        "since": "2026-03-01T10:00:00.000Z"
+      }
     }
   ],
   "notices": []

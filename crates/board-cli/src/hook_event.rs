@@ -19,6 +19,8 @@
 //!   marks in it;
 //! - `Stop`: whether a background task still runs, how many do, and if none does, the end of the
 //!   main session's last message;
+//! - `StopFailure`: which of the known kinds of API error stopped the turn, or that it is none of
+//!   them;
 //! - `Interrupt`: the reason;
 //! - `SessionStart`: how the session started;
 //! - `TaskCreated`: the subject of the task, as one short line;
@@ -44,7 +46,7 @@ use std::io::Read;
 use board_core::delivery_mark;
 use board_core::dialog::{Answer, MAX_QUESTIONS, Question};
 use board_core::session_event::{
-    BatchCall, DESCRIBED_TOOLS, HookEvent, Line, Passage, SessionEvent,
+    BatchCall, DESCRIBED_TOOLS, ErrorKind, HookEvent, Line, Passage, SessionEvent,
 };
 use board_core::tool_call::{CallDetails, CommandLine, LaunchStatus, LaunchedAgent};
 use jiff::Timestamp;
@@ -238,6 +240,10 @@ fn reduce(
                 event.excerpt = text("last_assistant_message").and_then(Passage::excerpt);
             }
         }
+        Some(HookEvent::StopFailure) => {
+            let kind = text("error").and_then(ErrorKind::from_name);
+            event.error_kind = Some(kind.unwrap_or(ErrorKind::Unknown));
+        }
         Some(HookEvent::Interrupt) => event.reason = token("reason"),
         Some(HookEvent::SessionStart) => event.source = text("source").map(str::to_owned),
         Some(HookEvent::TaskCreated) => {
@@ -245,7 +251,6 @@ fn reduce(
         }
         Some(
             HookEvent::SessionEnd
-            | HookEvent::StopFailure
             | HookEvent::SubagentStart
             | HookEvent::SubagentStop
             | HookEvent::Notification
@@ -729,6 +734,84 @@ mod tests {
 
             let expected = sent.then(|| Passage::excerpt("Done.")).flatten();
             assert_eq!(event.excerpt, expected, "{name} {agent_id} {tasks}");
+        }
+    }
+
+    #[test]
+    fn a_stop_on_an_error_is_sent_with_the_name_of_its_kind() {
+        for (name, kind) in [
+            ("rate_limit", ErrorKind::RateLimit),
+            ("server_error", ErrorKind::ServerError),
+            ("authentication_failed", ErrorKind::AuthenticationFailed),
+            ("oauth_org_not_allowed", ErrorKind::OauthOrgNotAllowed),
+            ("account_on_hold", ErrorKind::AccountOnHold),
+            ("billing_error", ErrorKind::BillingError),
+            ("invalid_request", ErrorKind::InvalidRequest),
+            ("model_not_found", ErrorKind::ModelNotFound),
+            ("max_output_tokens", ErrorKind::MaxOutputTokens),
+            ("cloud_credential_error", ErrorKind::CloudCredentialError),
+            ("unknown", ErrorKind::Unknown),
+        ] {
+            let event = event_of(json!({"hook_event_name": "StopFailure", "error": name}));
+
+            let expected = SessionEvent {
+                error_kind: Some(kind),
+                ..plain("StopFailure")
+            };
+            assert_eq!(event, expected, "{name}");
+        }
+    }
+
+    #[test]
+    fn an_error_that_is_none_of_the_names_is_sent_as_unknown() {
+        for error in [
+            json!("sk-made-up-secret"),
+            json!("Rate_Limit"),
+            json!(" rate_limit"),
+            json!(""),
+            json!(429),
+            json!({"type": "rate_limit"}),
+            json!(null),
+        ] {
+            let event = event_of(json!({"hook_event_name": "StopFailure", "error": error}));
+
+            assert_eq!(event.error_kind, Some(ErrorKind::Unknown), "{error}");
+        }
+        let without = event_of(json!({"hook_event_name": "StopFailure"}));
+
+        assert_eq!(without.error_kind, Some(ErrorKind::Unknown));
+    }
+
+    #[test]
+    fn nothing_but_the_kind_is_sent_of_an_error() {
+        for (error, name) in [
+            ("rate_limit", "rate_limit"),
+            ("sk-made-up-secret", "unknown"),
+        ] {
+            let event = event_of(json!({
+                "hook_event_name": "StopFailure",
+                "error": error,
+                "error_details": "429 for sk-made-up-token of someone@example.com",
+                "last_assistant_message": "API Error: sk-made-up-token, someone@example.com",
+            }));
+
+            let sent = serde_json::to_string(&event).expect("an event is written as JSON");
+            for private in ["sk-made-up", "someone@example.com", "429", "API Error"] {
+                assert!(!sent.contains(private), "{private} is in {sent}");
+            }
+            assert!(
+                sent.contains(&format!(r#""errorKind":"{name}""#)),
+                "{name} is not in {sent}"
+            );
+        }
+    }
+
+    #[test]
+    fn only_a_stop_on_an_error_has_a_kind() {
+        for name in ["Stop", "PostToolUseFailure", "SessionEnd", "Later"] {
+            let event = event_of(json!({"hook_event_name": name, "error": "rate_limit"}));
+
+            assert_eq!(event.error_kind, None, "{name}");
         }
     }
 

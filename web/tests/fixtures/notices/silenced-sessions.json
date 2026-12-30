@@ -61,6 +61,19 @@
         "reason": "finished",
         "since": "2026-03-01T10:00:00.000Z"
       }
+    },
+    {
+      "id": "s4",
+      "displayedTitle": "Silenced and stopped on an error",
+      "live": true,
+      "silenced": { "since": "2026-03-01T09:00:00.000Z" },
+      "items": [],
+      "derivedState": {
+        "state": "your_turn",
+        "reason": "error",
+        "errorKind": "rate_limit",
+        "since": "2026-03-01T10:00:00.000Z"
+      }
     }
   ],
   "notices": [

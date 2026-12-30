@@ -12,12 +12,12 @@ use std::path::Path;
 use board_cli::hook_event::{self, HookReport};
 use board_core::dialog::{Answer, Question, QuestionOption};
 use board_core::pull_request::PullRequest;
-use board_core::session_event::{BatchCall, Line, Passage, SessionEvent};
+use board_core::session_event::{BatchCall, ErrorKind, Line, Passage, SessionEvent};
 use board_core::tool_call::{CallDetails, CommandLine};
 use jiff::Timestamp;
 use serde_json::{Value, json};
 
-const SAMPLES: usize = 96;
+const SAMPLES: usize = 97;
 const NAME: &str = "work";
 /// Lines of a multi-line value longer than this are looked for on their own.
 const TELLING_LINE_CHARS: usize = 12;
@@ -293,7 +293,20 @@ fn dialogs_and_ended_turns_are_reduced_to_what_the_board_shows() {
             ),
         ),
         ("Stop--background-task.json", stopped(Some(1), None)),
-        ("StopFailure--server-error.json", event("StopFailure")),
+        (
+            "StopFailure--rate-limit.json",
+            SessionEvent {
+                error_kind: Some(ErrorKind::RateLimit),
+                ..event("StopFailure")
+            },
+        ),
+        (
+            "StopFailure--server-error.json",
+            SessionEvent {
+                error_kind: Some(ErrorKind::ServerError),
+                ..event("StopFailure")
+            },
+        ),
         (
             "SubagentStop--general-purpose--subagent.json",
             SessionEvent {
@@ -583,6 +596,7 @@ fn assert_holds_nothing_private(label: &str, input: &Value, event: &SessionEvent
         "/tool_input",
         "/tool_response",
         "/error",
+        "/error_details",
         "/last_assistant_message",
         "/transcript_path",
         "/agent_transcript_path",
@@ -715,6 +729,10 @@ fn allowed_text(input: &Value) -> Vec<Allowed> {
         .and_then(Passage::excerpt);
     // Of the background tasks, nothing but how many run.
     let count = (event == "Stop" && running > 0).then(|| json!(running));
+    let error_kind = (event == "StopFailure").then(|| {
+        let known = text("/error").and_then(ErrorKind::from_name);
+        json!(known.unwrap_or(ErrorKind::Unknown))
+    });
 
     let mut allowed = vec![
         ("agentId", input.get("agent_id").cloned()),
@@ -726,6 +744,7 @@ fn allowed_text(input: &Value) -> Vec<Allowed> {
         ("answers", answers.map(|list| json!(list))),
         ("excerpt", excerpt.map(|passage| json!(passage))),
         ("backgroundCount", count),
+        ("errorKind", error_kind),
     ];
     allowed.extend(named_call(input));
     allowed

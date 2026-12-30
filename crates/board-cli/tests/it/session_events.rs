@@ -208,10 +208,12 @@ fn an_interrupt_and_an_error_end_the_turn_and_a_background_task_keeps_it_going()
 
     session.fire(hook_sample("UserPromptSubmit--plain"));
     session.fire(hook_sample("StopFailure--server-error"));
-    assert_state(&world, &session, "your_turn", "error");
+    let stopped = assert_state(&world, &session, "your_turn", "error");
+    assert_eq!(stopped["errorKind"], "server_error");
 
     session.fire(hook_sample("UserPromptSubmit--plain"));
     let working = assert_state(&world, &session, "working", "prompt");
+    assert_eq!(working.get("errorKind"), None);
     session.fire(hook_sample("Stop--background-task"));
     // Still the same work, so neither its reason nor its time changes.
     assert_eq!(assert_state(&world, &session, "working", "prompt"), working);

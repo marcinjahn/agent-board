@@ -118,6 +118,83 @@ impl HookEvent {
     }
 }
 
+/// The kinds of API error that stop a turn, after the `error` of Claude Code's `StopFailure`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ErrorKind {
+    RateLimit,
+    ServerError,
+    AuthenticationFailed,
+    OauthOrgNotAllowed,
+    AccountOnHold,
+    BillingError,
+    InvalidRequest,
+    ModelNotFound,
+    MaxOutputTokens,
+    CloudCredentialError,
+    /// Claude Code's own name of an error it cannot tell, and the board's of one it has no name
+    /// for.
+    Unknown,
+}
+
+impl ErrorKind {
+    pub const ALL: [Self; 11] = [
+        Self::RateLimit,
+        Self::ServerError,
+        Self::AuthenticationFailed,
+        Self::OauthOrgNotAllowed,
+        Self::AccountOnHold,
+        Self::BillingError,
+        Self::InvalidRequest,
+        Self::ModelNotFound,
+        Self::MaxOutputTokens,
+        Self::CloudCredentialError,
+        Self::Unknown,
+    ];
+
+    /// The kind Claude Code calls `name`, or `None` for one the board has no name for.
+    #[must_use]
+    pub fn from_name(name: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|kind| kind.as_str() == name)
+    }
+
+    /// Claude Code's name of the kind.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::RateLimit => "rate_limit",
+            Self::ServerError => "server_error",
+            Self::AuthenticationFailed => "authentication_failed",
+            Self::OauthOrgNotAllowed => "oauth_org_not_allowed",
+            Self::AccountOnHold => "account_on_hold",
+            Self::BillingError => "billing_error",
+            Self::InvalidRequest => "invalid_request",
+            Self::ModelNotFound => "model_not_found",
+            Self::MaxOutputTokens => "max_output_tokens",
+            Self::CloudCredentialError => "cloud_credential_error",
+            Self::Unknown => "unknown",
+        }
+    }
+
+    /// What happened, in the words the user reads, or `None` when it is not known.
+    #[must_use]
+    pub const fn clause(self) -> Option<&'static str> {
+        match self {
+            Self::RateLimit => Some("the rate limit was reached"),
+            Self::ServerError => Some("the API had an error or was overloaded"),
+            Self::AuthenticationFailed => Some("the sign-in failed"),
+            Self::OauthOrgNotAllowed => Some("the organisation does not allow this sign-in"),
+            Self::AccountOnHold => Some("the account is on hold"),
+            Self::BillingError => Some("there is a billing problem"),
+            Self::InvalidRequest => Some("the API refused the request"),
+            Self::ModelNotFound => Some("the model was not found"),
+            Self::MaxOutputTokens => Some("the answer reached the output limit"),
+            Self::CloudCredentialError => Some("the cloud credentials could not be loaded"),
+            Self::Unknown => None,
+        }
+    }
+}
+
 /// Text that is safe to send and show: one line of at most [`LINE_MAX_CHARS`] characters, with
 /// no control characters and never empty.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -410,6 +487,13 @@ pub struct SessionEvent {
         skip_serializing_if = "Option::is_none"
     )]
     pub reason: Option<String>,
+    /// The kind of API error a turn stopped on.
+    #[serde(
+        default,
+        deserialize_with = "optional_error_kind",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub error_kind: Option<ErrorKind>,
     /// The end of the session's last message.
     #[serde(
         default,
@@ -504,6 +588,7 @@ impl SessionEvent {
             questions: Vec::new(),
             answers: Vec::new(),
             reason: None,
+            error_kind: None,
             excerpt: None,
             batch: Vec::new(),
             workspaces: Vec::new(),
@@ -601,6 +686,14 @@ pub(crate) fn token(text: &str) -> Option<String> {
 fn optional_token<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Option<String>, D::Error> {
     let value = Value::deserialize(deserializer)?;
     Ok(value.as_str().and_then(token))
+}
+
+/// A value that is none of the names is absent, rather than a reason to refuse what holds it.
+pub(crate) fn optional_error_kind<'de, D: Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Option<ErrorKind>, D::Error> {
+    let value = Value::deserialize(deserializer)?;
+    Ok(value.as_str().and_then(ErrorKind::from_name))
 }
 
 fn questions<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Vec<Question>, D::Error> {
@@ -764,6 +857,45 @@ mod tests {
         }
         assert_eq!(full().kind(), Some(HookEvent::PreToolUse));
         assert_eq!(HookEvent::from_name("stop"), None);
+    }
+
+    #[test]
+    fn a_kind_of_error_is_written_and_read_by_its_name() {
+        for kind in ErrorKind::ALL {
+            let event = SessionEvent {
+                error_kind: Some(kind),
+                ..SessionEvent::new("work", "StopFailure", instant())
+            };
+
+            let sent = serde_json::to_value(&event).expect("serialises");
+
+            assert_eq!(
+                sent,
+                json!({
+                    "name": "work",
+                    "event": "StopFailure",
+                    "at": "2025-12-15T07:05:45.123Z",
+                    "errorKind": kind.as_str(),
+                })
+            );
+            assert_eq!(parse(&sent).expect("parses"), event);
+        }
+    }
+
+    #[test]
+    fn a_kind_of_error_that_is_none_of_the_names_reads_as_absent() {
+        for value in [
+            json!(null),
+            json!("later_kind"),
+            json!("RateLimit"),
+            json!(""),
+            json!(429),
+            json!({"rate_limit": true}),
+        ] {
+            let event = event_with("errorKind", value.clone());
+
+            assert_eq!(event, full(), "{value}");
+        }
     }
 
     #[test]

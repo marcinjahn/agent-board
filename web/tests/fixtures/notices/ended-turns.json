@@ -72,6 +72,41 @@
       "live": true,
       "items": [],
       "derivedState": null
+    },
+    {
+      "id": "s8",
+      "displayedTitle": "Failed on a known kind",
+      "live": true,
+      "items": [],
+      "derivedState": {
+        "state": "your_turn",
+        "reason": "error",
+        "errorKind": "rate_limit",
+        "since": "2026-03-01T10:06:00.000Z"
+      }
+    },
+    {
+      "id": "s9",
+      "displayedTitle": "Failed on an unknown kind",
+      "live": true,
+      "items": [],
+      "derivedState": {
+        "state": "your_turn",
+        "reason": "error",
+        "errorKind": "unknown",
+        "since": "2026-03-01T10:07:00.000Z"
+      }
+    },
+    {
+      "id": "s10",
+      "displayedTitle": "Failed and unstamped",
+      "live": true,
+      "items": [],
+      "derivedState": {
+        "state": "your_turn",
+        "reason": "error",
+        "errorKind": "rate_limit"
+      }
     }
   ],
   "notices": [
@@ -79,9 +114,7 @@
       "sid": "s1",
       "title": "Finished",
       "kind": "turn",
-      "keys": [
-        "s1/turn/2026-03-01T10:00:00.000Z"
-      ],
+      "keys": ["s1/turn/2026-03-01T10:00:00.000Z"],
       "entries": [
         {
           "key": "s1/turn/2026-03-01T10:00:00.000Z",
@@ -97,19 +130,51 @@
     {
       "sid": "s2",
       "title": "Failed",
-      "kind": "turn",
-      "keys": [
-        "s2/turn/2026-03-01T10:05:00.000Z"
-      ],
+      "kind": "error",
+      "keys": ["s2/error/2026-03-01T10:05:00.000Z"],
       "entries": [
         {
-          "key": "s2/turn/2026-03-01T10:05:00.000Z",
+          "key": "s2/error/2026-03-01T10:05:00.000Z",
           "id": "2026-03-01T10:05:00.000Z",
-          "text": "Its turn stopped on an error"
+          "text": "Stopped on an error"
         }
       ],
-      "body": "Its turn stopped on an error",
-      "tag": "agent-board s2 turn 2026-03-01T10:05:00.000Z",
+      "body": "Stopped on an error",
+      "tag": "agent-board s2 error 2026-03-01T10:05:00.000Z",
+      "view": null,
+      "item": null
+    },
+    {
+      "sid": "s8",
+      "title": "Failed on a known kind",
+      "kind": "error",
+      "keys": ["s8/error/2026-03-01T10:06:00.000Z"],
+      "entries": [
+        {
+          "key": "s8/error/2026-03-01T10:06:00.000Z",
+          "id": "2026-03-01T10:06:00.000Z",
+          "text": "Stopped on an error: the rate limit was reached"
+        }
+      ],
+      "body": "Stopped on an error: the rate limit was reached",
+      "tag": "agent-board s8 error 2026-03-01T10:06:00.000Z",
+      "view": null,
+      "item": null
+    },
+    {
+      "sid": "s9",
+      "title": "Failed on an unknown kind",
+      "kind": "error",
+      "keys": ["s9/error/2026-03-01T10:07:00.000Z"],
+      "entries": [
+        {
+          "key": "s9/error/2026-03-01T10:07:00.000Z",
+          "id": "2026-03-01T10:07:00.000Z",
+          "text": "Stopped on an error"
+        }
+      ],
+      "body": "Stopped on an error",
+      "tag": "agent-board s9 error 2026-03-01T10:07:00.000Z",
       "view": null,
       "item": null
     }

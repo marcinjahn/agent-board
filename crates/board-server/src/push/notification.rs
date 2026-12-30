@@ -67,7 +67,9 @@ impl Notification {
     pub fn of_notice(notice: &Notice) -> Self {
         let shown = notice.shown();
         let (urgency, lifetime) = match notice.kind {
-            Kind::Items | Kind::Blocked | Kind::WorkingAgain => (Urgency::High, NEEDS_YOU_LIFETIME),
+            Kind::Items | Kind::Blocked | Kind::Error | Kind::WorkingAgain => {
+                (Urgency::High, NEEDS_YOU_LIFETIME)
+            }
             Kind::Reports => (Urgency::Normal, REPORT_LIFETIME),
             Kind::Turn => (Urgency::Normal, TURN_LIFETIME),
         };
@@ -303,6 +305,39 @@ mod tests {
             "https://mypc.tail1234.ts.net/#s%201"
         );
         assert_eq!(message.get("item"), None);
+    }
+
+    #[test]
+    fn the_message_of_a_stop_on_an_error_holds_its_words_and_nothing_else_of_it() {
+        let notices = notices(&json!({
+            "id": "s",
+            "live": true,
+            "displayedTitle": "Fix the build",
+            "excerpt": "API Error: sk-made-up-token",
+            "derivedState": {
+                "state": "your_turn", "reason": "error", "errorKind": "rate_limit",
+                "since": "2026-03-01T10:05:00.000Z",
+            },
+        }));
+        let [notice] = notices.as_slice() else {
+            panic!("one notice: {notices:?}");
+        };
+
+        assert_eq!(
+            message(notice),
+            json!({
+                "web_push": 8030,
+                "notification": {
+                    "title": "Fix the build",
+                    "body": "Stopped on an error: the rate limit was reached",
+                    "navigate": "https://mypc.tail1234.ts.net/#s",
+                    "tag": "agent-board s error 2026-03-01T10:05:00.000Z",
+                },
+                "sid": "s",
+                "view": null,
+                "tag": "agent-board s error 2026-03-01T10:05:00.000Z",
+            })
+        );
     }
 
     #[test]

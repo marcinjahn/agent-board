@@ -12,7 +12,7 @@ use serde_json::Value;
 
 use crate::board::{Fields, Item};
 use crate::json::is_truthy;
-use crate::notices::{BLOCKED_TEXT, Session, str_of};
+use crate::notices::{BLOCKED_TEXT, Session, StopOnError, str_of};
 use crate::paused_and_silenced::{self, PausedAndSilenced};
 use crate::time;
 use crate::typed_delivery::TypedState;
@@ -186,6 +186,8 @@ struct Waiting {
     /// The open decisions and actions.
     items: u64,
     dialogs: u64,
+    /// 1 when the last turn stopped on an error, which leaves the user to say how to go on.
+    stops: u64,
     /// The unread reports.
     to_read: u64,
 }
@@ -205,13 +207,14 @@ impl Waiting {
                     .list("mirroredItems")
                     .filter_map(|item| session.mirrored_entry(item)),
             ),
+            stops: u64::from(session.stop_on_error().is_some()),
             to_read: left_open(Item::is_unread_report),
         }
     }
 
     /// Reports ask nothing of the user, so they are not among what needs them.
     const fn needing(&self) -> u64 {
-        self.items + self.dialogs
+        self.items + self.dialogs + self.stops
     }
 }
 
@@ -226,9 +229,9 @@ enum State {
     Blocked,
     Quiet,
     Working,
+    Error(StopOnError),
     Waiting,
     Finished,
-    Error,
     YourTurn,
     /// Nothing is known of what the session does.
     Idle,
@@ -242,36 +245,39 @@ impl State {
         if matches!(ending_of(session), "ending" | "ended") {
             return Self::Ending;
         }
+        if let Some(stop) = session.stop_on_error() {
+            return Self::Error(stop);
+        }
         match session.derived("state") {
             "blocked" => Self::Blocked,
             "working" if is_quiet(session, now) => Self::Quiet,
             "working" => Self::Working,
             "your_turn" if items > 0 => Self::Waiting,
             "your_turn" if !str_of(session.fields.get("finishedAt")).is_empty() => Self::Finished,
-            "your_turn" if session.derived("reason") == "error" => Self::Error,
             "your_turn" => Self::YourTurn,
             _ => Self::Idle,
         }
     }
 
-    const fn text(self) -> &'static str {
+    fn text(self) -> String {
         match self {
             Self::Ended => "Ended",
             Self::Ending => "Ending…",
             Self::Blocked => BLOCKED_TEXT,
             Self::Quiet => "No word",
             Self::Working => "Working",
+            Self::Error(stop) => return stop.text(),
             Self::Waiting => "waiting",
             Self::Finished => "Finished",
-            Self::Error => "Stopped on an error",
             Self::YourTurn => "Your turn",
             Self::Idle => "Idle",
         }
+        .to_owned()
     }
 
     /// Whether the state itself is that the session goes on only when the user does something.
     const fn waits_for_user(self) -> bool {
-        matches!(self, Self::Waiting | Self::Blocked | Self::Error)
+        matches!(self, Self::Waiting | Self::Blocked | Self::Error(_))
     }
 
     /// Whether the words of a count that has something that needs the user leave this state to be
@@ -325,7 +331,8 @@ fn trouble_of(session: &Session<'_>) -> Option<&'static str> {
 }
 
 /// What waits and the state. The words of a pause or a resumed start stand in place of the state,
-/// but a session that waits for the user by its state alone still says that state first.
+/// but a session that waits for the user by its state alone still says that state first, and one
+/// that stopped on an error says so whatever else waits.
 fn words_of(
     count: u64,
     to_read: u64,
@@ -340,12 +347,12 @@ fn words_of(
     }
     let control_words = control.words();
     let says_state = if control_words.is_some() {
-        waits_by_state && needs_nothing
+        waits_by_state && (needs_nothing || matches!(state, State::Error(_)))
     } else {
         needs_nothing || state.is_said_beside_count()
     };
     if says_state {
-        words.push(state.text().to_owned());
+        words.push(state.text());
     }
     if let Some(control_words) = control_words {
         words.push(control_words.into_owned());

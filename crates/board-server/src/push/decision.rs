@@ -241,7 +241,7 @@ impl Key {
 
 const fn is_on(switches: Switches, kind: Kind) -> bool {
     match kind {
-        Kind::Items | Kind::Blocked | Kind::WorkingAgain => switches.needs_you,
+        Kind::Items | Kind::Blocked | Kind::Error | Kind::WorkingAgain => switches.needs_you,
         Kind::Reports => switches.reports,
         Kind::Turn => switches.turn_ended,
     }
@@ -441,5 +441,45 @@ mod tests {
 
         let due = decisions.take_due(true, start + HOLD);
         assert_eq!(receivers(&due), [&devices[0].id]);
+    }
+
+    #[test]
+    fn a_stop_on_an_error_is_sent_to_the_devices_that_have_what_needs_the_user_on() {
+        let mut devices = devices(2);
+        devices[0].switches.needs_you = true;
+        devices[0].switches.turn_ended = false;
+        devices[1].switches.needs_you = false;
+        devices[1].switches.turn_ended = true;
+        let start = Instant::now();
+        let stop = || {
+            let mut stop = items(&["a"]);
+            stop.notices[0].kind = Kind::Error;
+            stop
+        };
+        let mut decisions = Decisions::default();
+        decisions.observe(&devices, Waiting::default(), start);
+
+        decisions.observe(&devices, stop(), start);
+
+        assert_eq!(decisions.take_due(true, start + HOLD / 2), []);
+        let due = decisions.take_due(true, start + HOLD);
+        assert_eq!(receivers(&due), [&devices[0].id]);
+        decisions.observe(&devices, stop(), start + HOLD);
+        assert_eq!(decisions.take_due(true, start + HOLD * 3), []);
+    }
+
+    #[test]
+    fn a_stop_on_an_error_that_is_over_within_the_hold_is_not_sent() {
+        let devices = devices(1);
+        let start = Instant::now();
+        let mut stop = items(&["a"]);
+        stop.notices[0].kind = Kind::Error;
+        let mut decisions = Decisions::default();
+        decisions.observe(&devices, Waiting::default(), start);
+        decisions.observe(&devices, stop, start);
+
+        decisions.observe(&devices, Waiting::default(), start + HOLD / 2);
+
+        assert_eq!(decisions.take_due(true, start + HOLD), []);
     }
 }

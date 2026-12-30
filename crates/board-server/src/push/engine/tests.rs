@@ -557,6 +557,69 @@ async fn each_device_is_sent_the_kinds_it_has_on() {
     );
 }
 
+/// The derived state of a session that stopped on its rate limit at `since`.
+fn stopped(since: &str) -> Value {
+    json!({
+        "state": "your_turn",
+        "reason": "error",
+        "errorKind": "rate_limit",
+        "since": since,
+    })
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_stop_on_an_error_is_sent_once_as_something_that_needs_the_user() {
+    const STOPPED: &str = "Stopped on an error: the rate limit was reached";
+    let stage = Stage::new(Presence::Away);
+    let without_turns = SwitchChange {
+        needs_you: Some(true),
+        turn_ended: Some(false),
+        ..SwitchChange::default()
+    };
+    stage.subscribe_with(1, ORIGIN, without_turns);
+    let turns_alone = SwitchChange {
+        needs_you: Some(false),
+        turn_ended: Some(true),
+        ..SwitchChange::default()
+    };
+    stage.subscribe_with(2, ORIGIN, turns_alone);
+    stage.run().await;
+
+    stage.derived(&stopped(SINCE));
+    seconds(5).await;
+    assert_eq!(stage.sent().len(), 0);
+    seconds(60).await;
+
+    let sent = stage.sent();
+    assert_eq!(stage.texts(), [STOPPED]);
+    assert_eq!(sent[0].address, address(1));
+    assert_eq!(
+        (sent[0].time_to_live, sent[0].urgency.as_str()),
+        (86_400, "high")
+    );
+
+    stage.derived(&stopped("2026-03-01T11:00:00.000Z"));
+    seconds(60).await;
+    assert_eq!(stage.texts(), [STOPPED, STOPPED]);
+    assert_eq!(stage.sent()[1].address, address(1));
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_stop_on_an_error_that_the_session_works_on_from_at_once_is_not_sent() {
+    let stage = Stage::new(Presence::Away);
+    stage.subscribe(1);
+    stage.run().await;
+
+    stage.derived(&stopped(SINCE));
+    seconds(5).await;
+    stage.derived(&json!({
+        "state": "working", "reason": "prompt", "since": "2026-03-01T11:00:00.000Z",
+    }));
+    seconds(60).await;
+
+    assert_eq!(stage.sent().len(), 0);
+}
+
 #[tokio::test(start_paused = true)]
 async fn a_report_is_sent_by_its_title_to_the_devices_that_have_reports_on() {
     let stage = Stage::new(Presence::Away);

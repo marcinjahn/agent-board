@@ -1,0 +1,17 @@
+{
+  "session_id": "00000015-0000-4000-8000-000000000015",
+  "transcript_path": "/home/user/tmp/made-up/config-host/projects/-home-user-tmp-made-up-proj/00000015-0000-4000-8000-000000000015.jsonl",
+  "cwd": "/home/user/tmp/made-up/proj",
+  "prompt_id": "00000003-0000-4000-8000-000000000003",
+  "effort": {
+    "level": "medium"
+  },
+  "model": "claude-haiku-5-5",
+  "context_window": {
+    "context_window_size": 1000000
+  },
+  "hook_event_name": "StopFailure",
+  "error": "rate_limit",
+  "error_details": "429 Too Many Requests: made-up details of the quokka limit",
+  "last_assistant_message": "API Error: made-up words about the wombat limit, which resets at noon."
+}

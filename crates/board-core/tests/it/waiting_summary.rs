@@ -6,6 +6,7 @@
 
 use std::fs;
 use std::path::Path;
+use std::slice;
 
 use board_core::time;
 use board_core::waiting_summary::WaitingSummary;
@@ -211,6 +212,48 @@ fn a_paused_session_that_waits_by_its_state_alone_says_that_state_first() {
             "title": "Sort the photos",
             "count": 0,
             "state": "Blocked in the terminal · Paused",
+        })
+    );
+}
+
+#[test]
+fn a_paused_session_names_its_stop_whatever_else_waits_while_it_runs() {
+    let mut session = json!({
+        "id": "s",
+        "displayedTitle": "Sort the photos",
+        "live": true,
+        "updatedAt": NOW,
+        "derivedState": {
+            "state": "your_turn", "reason": "error", "errorKind": "rate_limit", "since": NOW,
+        },
+        "pause": {"state": "paused", "forced": false, "askedAt": NOW, "pausedAt": NOW},
+        "items": [
+            {"id": "year", "kind": "decision", "status": "open"},
+            {"id": "print", "kind": "action", "status": "open"},
+        ],
+    });
+    let running = summary(slice::from_ref(&session), NOW);
+    assert_eq!(
+        listed(&running, &json!("s")),
+        json!({
+            "group": "waiting",
+            "place": 1,
+            "title": "Sort the photos",
+            "count": 3,
+            "state": "3 need you · Stopped on an error: the rate limit was reached · Paused",
+        })
+    );
+
+    session["live"] = json!(false);
+    let ended = summary(&[session], NOW);
+    assert_eq!(
+        listed(&ended, &json!("s")),
+        json!({
+            "group": "paused",
+            "place": 1,
+            "title": "Sort the photos",
+            "count": 0,
+            "state": "Paused",
         })
     );
 }

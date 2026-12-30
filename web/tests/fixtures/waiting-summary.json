@@ -1,7 +1,7 @@
 {
   "about": "The page's sessions list and the host's waiting summary are both held to these cases: a change of the page's count, groups, order or words changes this file, and the host's rule with it. `place` counts from 1 inside the group; `expected` is null for a session that is not listed.",
   "now": "2026-12-29T12:00:00.000Z",
-  "total": 13,
+  "total": 34,
   "cases": [
     {
       "name": "the last one heard of is listed last among the running ones, whatever its place in the payload",
@@ -130,7 +130,7 @@
       }
     },
     {
-      "name": "a turn that stopped on an error waits for the user and counts nothing",
+      "name": "a turn that stopped on an error counts as one thing that needs the user",
       "session": {
         "id": "error",
         "displayedTitle": "Rename the chapters",
@@ -148,8 +148,8 @@
         "group": "waiting",
         "place": 4,
         "title": "Rename the chapters",
-        "count": 0,
-        "state": "Stopped on an error"
+        "count": 1,
+        "state": "1 needs you · Stopped on an error"
       }
     },
     {
@@ -286,11 +286,456 @@
       }
     },
     {
+      "name": "a stop on the rate limit names it",
+      "session": {
+        "id": "stop-rate-limit",
+        "displayedTitle": "Sort the seeds",
+        "live": true,
+        "archived": false,
+        "updatedAt": "2026-12-29T11:50:55.000Z",
+        "derivedState": {
+          "state": "your_turn",
+          "reason": "error",
+          "errorKind": "rate_limit",
+          "since": "2026-12-29T11:50:55.000Z"
+        },
+        "items": []
+      },
+      "expected": {
+        "group": "waiting",
+        "place": 10,
+        "title": "Sort the seeds",
+        "count": 1,
+        "state": "1 needs you · Stopped on an error: the rate limit was reached"
+      }
+    },
+    {
+      "name": "a stop on an error of the API's own names it",
+      "session": {
+        "id": "stop-server-error",
+        "displayedTitle": "Sow the beans",
+        "live": true,
+        "archived": false,
+        "updatedAt": "2026-12-29T11:50:54.000Z",
+        "derivedState": {
+          "state": "your_turn",
+          "reason": "error",
+          "errorKind": "server_error",
+          "since": "2026-12-29T11:50:54.000Z"
+        },
+        "items": []
+      },
+      "expected": {
+        "group": "waiting",
+        "place": 11,
+        "title": "Sow the beans",
+        "count": 1,
+        "state": "1 needs you · Stopped on an error: the API had an error or was overloaded"
+      }
+    },
+    {
+      "name": "a stop on a failed sign-in names it",
+      "session": {
+        "id": "stop-authentication-failed",
+        "displayedTitle": "Sow the peas",
+        "live": true,
+        "archived": false,
+        "updatedAt": "2026-12-29T11:50:53.000Z",
+        "derivedState": {
+          "state": "your_turn",
+          "reason": "error",
+          "errorKind": "authentication_failed",
+          "since": "2026-12-29T11:50:53.000Z"
+        },
+        "items": []
+      },
+      "expected": {
+        "group": "waiting",
+        "place": 12,
+        "title": "Sow the peas",
+        "count": 1,
+        "state": "1 needs you · Stopped on an error: the sign-in failed"
+      }
+    },
+    {
+      "name": "a stop on a sign-in the organisation does not allow names it",
+      "session": {
+        "id": "stop-oauth-org-not-allowed",
+        "displayedTitle": "Sow the kale",
+        "live": true,
+        "archived": false,
+        "updatedAt": "2026-12-29T11:50:52.000Z",
+        "derivedState": {
+          "state": "your_turn",
+          "reason": "error",
+          "errorKind": "oauth_org_not_allowed",
+          "since": "2026-12-29T11:50:52.000Z"
+        },
+        "items": []
+      },
+      "expected": {
+        "group": "waiting",
+        "place": 13,
+        "title": "Sow the kale",
+        "count": 1,
+        "state": "1 needs you · Stopped on an error: the organisation does not allow this sign-in"
+      }
+    },
+    {
+      "name": "a stop on an account on hold names it",
+      "session": {
+        "id": "stop-account-on-hold",
+        "displayedTitle": "Sow the leeks",
+        "live": true,
+        "archived": false,
+        "updatedAt": "2026-12-29T11:50:51.000Z",
+        "derivedState": {
+          "state": "your_turn",
+          "reason": "error",
+          "errorKind": "account_on_hold",
+          "since": "2026-12-29T11:50:51.000Z"
+        },
+        "items": []
+      },
+      "expected": {
+        "group": "waiting",
+        "place": 14,
+        "title": "Sow the leeks",
+        "count": 1,
+        "state": "1 needs you · Stopped on an error: the account is on hold"
+      }
+    },
+    {
+      "name": "a stop on a billing problem names it",
+      "session": {
+        "id": "stop-billing-error",
+        "displayedTitle": "Sow the chard",
+        "live": true,
+        "archived": false,
+        "updatedAt": "2026-12-29T11:50:50.000Z",
+        "derivedState": {
+          "state": "your_turn",
+          "reason": "error",
+          "errorKind": "billing_error",
+          "since": "2026-12-29T11:50:50.000Z"
+        },
+        "items": []
+      },
+      "expected": {
+        "group": "waiting",
+        "place": 15,
+        "title": "Sow the chard",
+        "count": 1,
+        "state": "1 needs you · Stopped on an error: there is a billing problem"
+      }
+    },
+    {
+      "name": "a stop on a refused request names it",
+      "session": {
+        "id": "stop-invalid-request",
+        "displayedTitle": "Sow the radishes",
+        "live": true,
+        "archived": false,
+        "updatedAt": "2026-12-29T11:50:49.000Z",
+        "derivedState": {
+          "state": "your_turn",
+          "reason": "error",
+          "errorKind": "invalid_request",
+          "since": "2026-12-29T11:50:49.000Z"
+        },
+        "items": []
+      },
+      "expected": {
+        "group": "waiting",
+        "place": 16,
+        "title": "Sow the radishes",
+        "count": 1,
+        "state": "1 needs you · Stopped on an error: the API refused the request"
+      }
+    },
+    {
+      "name": "a stop on a model that was not found names it",
+      "session": {
+        "id": "stop-model-not-found",
+        "displayedTitle": "Sow the beets",
+        "live": true,
+        "archived": false,
+        "updatedAt": "2026-12-29T11:50:48.000Z",
+        "derivedState": {
+          "state": "your_turn",
+          "reason": "error",
+          "errorKind": "model_not_found",
+          "since": "2026-12-29T11:50:48.000Z"
+        },
+        "items": []
+      },
+      "expected": {
+        "group": "waiting",
+        "place": 17,
+        "title": "Sow the beets",
+        "count": 1,
+        "state": "1 needs you · Stopped on an error: the model was not found"
+      }
+    },
+    {
+      "name": "a stop on the output limit names it",
+      "session": {
+        "id": "stop-max-output-tokens",
+        "displayedTitle": "Sow the onions",
+        "live": true,
+        "archived": false,
+        "updatedAt": "2026-12-29T11:50:47.000Z",
+        "derivedState": {
+          "state": "your_turn",
+          "reason": "error",
+          "errorKind": "max_output_tokens",
+          "since": "2026-12-29T11:50:47.000Z"
+        },
+        "items": []
+      },
+      "expected": {
+        "group": "waiting",
+        "place": 18,
+        "title": "Sow the onions",
+        "count": 1,
+        "state": "1 needs you · Stopped on an error: the answer reached the output limit"
+      }
+    },
+    {
+      "name": "a stop on missing cloud credentials names them",
+      "session": {
+        "id": "stop-cloud-credential-error",
+        "displayedTitle": "Sow the carrots",
+        "live": true,
+        "archived": false,
+        "updatedAt": "2026-12-29T11:50:46.000Z",
+        "derivedState": {
+          "state": "your_turn",
+          "reason": "error",
+          "errorKind": "cloud_credential_error",
+          "since": "2026-12-29T11:50:46.000Z"
+        },
+        "items": []
+      },
+      "expected": {
+        "group": "waiting",
+        "place": 19,
+        "title": "Sow the carrots",
+        "count": 1,
+        "state": "1 needs you · Stopped on an error: the cloud credentials could not be loaded"
+      }
+    },
+    {
+      "name": "a stop on an unknown error says no kind",
+      "session": {
+        "id": "stop-unknown",
+        "displayedTitle": "Sow the spinach",
+        "live": true,
+        "archived": false,
+        "updatedAt": "2026-12-29T11:50:45.000Z",
+        "derivedState": {
+          "state": "your_turn",
+          "reason": "error",
+          "errorKind": "unknown",
+          "since": "2026-12-29T11:50:45.000Z"
+        },
+        "items": []
+      },
+      "expected": {
+        "group": "waiting",
+        "place": 20,
+        "title": "Sow the spinach",
+        "count": 1,
+        "state": "1 needs you · Stopped on an error"
+      }
+    },
+    {
+      "name": "a stop with a kind that is none of the names says no kind",
+      "session": {
+        "id": "stop-later-kind",
+        "displayedTitle": "Sow the turnips",
+        "live": true,
+        "archived": false,
+        "updatedAt": "2026-12-29T11:50:44.000Z",
+        "derivedState": {
+          "state": "your_turn",
+          "reason": "error",
+          "errorKind": "constructor",
+          "since": "2026-12-29T11:50:44.000Z"
+        },
+        "items": []
+      },
+      "expected": {
+        "group": "waiting",
+        "place": 21,
+        "title": "Sow the turnips",
+        "count": 1,
+        "state": "1 needs you · Stopped on an error"
+      }
+    },
+    {
+      "name": "a stop counts beside the open items and is said before their wait",
+      "session": {
+        "id": "stop-with-items",
+        "displayedTitle": "Plant the hedge",
+        "live": true,
+        "archived": false,
+        "updatedAt": "2026-12-29T11:50:43.000Z",
+        "derivedState": {
+          "state": "your_turn",
+          "reason": "error",
+          "errorKind": "rate_limit",
+          "since": "2026-12-29T11:50:43.000Z"
+        },
+        "items": [
+          { "id": "plant", "kind": "decision", "status": "open", "title": "Box or yew?" },
+          { "id": "dig", "kind": "action", "status": "open", "title": "Dig the trench" }
+        ]
+      },
+      "expected": {
+        "group": "waiting",
+        "place": 22,
+        "title": "Plant the hedge",
+        "count": 3,
+        "state": "3 need you · Stopped on an error: the rate limit was reached"
+      }
+    },
+    {
+      "name": "a stop is said before the work that was finished",
+      "session": {
+        "id": "stop-after-finished",
+        "displayedTitle": "Plant the roses",
+        "live": true,
+        "archived": false,
+        "updatedAt": "2026-12-29T11:50:42.000Z",
+        "finishedAt": "2026-12-29T11:40:00.000Z",
+        "finishedNote": "All planted",
+        "derivedState": {
+          "state": "your_turn",
+          "reason": "error",
+          "errorKind": "server_error",
+          "since": "2026-12-29T11:50:42.000Z"
+        },
+        "items": []
+      },
+      "expected": {
+        "group": "waiting",
+        "place": 23,
+        "title": "Plant the roses",
+        "count": 1,
+        "state": "1 needs you · Stopped on an error: the API had an error or was overloaded"
+      }
+    },
+    {
+      "name": "a stop needs the user and a report beside it is to read",
+      "session": {
+        "id": "stop-with-report",
+        "displayedTitle": "Plant the bulbs",
+        "live": true,
+        "archived": false,
+        "updatedAt": "2026-12-29T11:50:41.000Z",
+        "derivedState": {
+          "state": "your_turn",
+          "reason": "error",
+          "since": "2026-12-29T11:50:41.000Z"
+        },
+        "items": [{ "id": "bulbs", "kind": "report", "status": "open", "title": "The bulbs" }]
+      },
+      "expected": {
+        "group": "waiting",
+        "place": 24,
+        "title": "Plant the bulbs",
+        "count": 2,
+        "state": "1 needs you, 1 to read · Stopped on an error"
+      }
+    },
+    {
+      "name": "a paused session that runs says its stop before the pause",
+      "session": {
+        "id": "stop-paused",
+        "displayedTitle": "Plant the ferns",
+        "live": true,
+        "archived": false,
+        "updatedAt": "2026-12-29T11:50:40.000Z",
+        "pause": {
+          "state": "paused",
+          "forced": false,
+          "words": "Paused",
+          "askedAt": "2026-12-29T11:45:00.000Z",
+          "pausedAt": "2026-12-29T11:46:00.000Z"
+        },
+        "derivedState": {
+          "state": "your_turn",
+          "reason": "error",
+          "errorKind": "rate_limit",
+          "since": "2026-12-29T11:50:40.000Z"
+        },
+        "items": []
+      },
+      "expected": {
+        "group": "waiting",
+        "place": 25,
+        "title": "Plant the ferns",
+        "count": 1,
+        "state": "1 needs you · Stopped on an error: the rate limit was reached · Paused"
+      }
+    },
+    {
+      "name": "the stop of a silenced session is counted in its row and not in the total",
+      "session": {
+        "id": "stop-silenced",
+        "displayedTitle": "Plant the moss",
+        "live": true,
+        "archived": false,
+        "updatedAt": "2026-12-29T11:50:39.000Z",
+        "silenced": { "since": "2026-12-29T11:00:00.000Z" },
+        "derivedState": {
+          "state": "your_turn",
+          "reason": "error",
+          "errorKind": "rate_limit",
+          "since": "2026-12-29T11:50:39.000Z"
+        },
+        "items": []
+      },
+      "expected": {
+        "group": "waiting",
+        "place": 26,
+        "title": "Plant the moss",
+        "count": 1,
+        "state": "1 needs you · Stopped on an error: the rate limit was reached"
+      }
+    },
+    {
+      "name": "a stopped session that is being ended still counts its stop",
+      "session": {
+        "id": "stop-ending",
+        "displayedTitle": "Plant the ivy",
+        "live": true,
+        "archived": false,
+        "updatedAt": "2026-12-29T11:50:38.000Z",
+        "derivedState": {
+          "state": "your_turn",
+          "reason": "error",
+          "errorKind": "rate_limit",
+          "since": "2026-12-29T11:50:38.000Z"
+        },
+        "ending": { "state": "ending" },
+        "items": []
+      },
+      "expected": {
+        "group": "waiting",
+        "place": 27,
+        "title": "Plant the ivy",
+        "count": 1,
+        "state": "1 needs you · Ending…"
+      }
+    },
+    {
       "name": "a board that cannot be read is last among those that wait",
       "unreadable": { "id": "broken", "error": "it holds no board of a session", "live": true },
       "expected": {
         "group": "waiting",
-        "place": 10,
+        "place": 28,
         "title": "Unreadable board",
         "count": 0,
         "state": "This board could not be read"

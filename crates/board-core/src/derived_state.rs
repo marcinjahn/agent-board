@@ -23,7 +23,7 @@ use self::opening::Opening;
 use self::stored::RestoredDialogs;
 pub use self::stored::{StoredState, remove_open_dialogs};
 use crate::mirrored_item::MirroredItem;
-use crate::session_event::{HookEvent, Line, Passage, SessionEvent};
+use crate::session_event::{ErrorKind, HookEvent, Line, Passage, SessionEvent, optional_error_kind};
 use crate::time;
 
 mod opening;
@@ -98,6 +98,10 @@ impl Condition {
     fn continues_as(self, next: Self) -> bool {
         matches!((self, next), (Self::Working(_), Self::Working(_))) || self == next
     }
+
+    const fn is_stop_on_error(self) -> bool {
+        matches!(self, Self::YourTurn(YourTurnReason::Error))
+    }
 }
 
 /// The derived state as it is shown. What is stored is a [`StoredState`], which this can be read
@@ -107,6 +111,13 @@ impl Condition {
 pub struct DerivedState {
     #[serde(flatten)]
     pub condition: Condition,
+    /// The kind of API error the last turn stopped on, while that stop is the condition.
+    #[serde(
+        default,
+        deserialize_with = "optional_error_kind",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub error_kind: Option<ErrorKind>,
     /// When the session came into this condition.
     #[serde(with = "time::millis")]
     pub since: Timestamp,
@@ -184,10 +195,14 @@ impl SessionActivity {
             // The turn beneath a dialog is not stored; a dialog mostly comes from a call.
             Condition::Blocked(_) => Phase::Working(WorkingReason::Call),
         };
+        let error_kind = derived
+            .error_kind
+            .filter(|_| derived.condition.is_stop_on_error());
         Self {
             turn: Some(Turn {
                 phase,
                 started_at: derived.turn_started_at,
+                error_kind,
                 excerpt: None,
                 only_background: match phase {
                     Phase::Working(_) => None,
@@ -197,7 +212,10 @@ impl SessionActivity {
             last_turn_event: Some(derived.since),
             dialogs: dialogs.shown,
             standing: dialogs.standing,
-            derived: Some(derived),
+            derived: Some(DerivedState {
+                error_kind,
+                ..derived
+            }),
             ..Self::default()
         }
     }
@@ -395,6 +413,7 @@ impl SessionActivity {
             self.last_turn_event = Some(event.at);
             self.turn = match turn_event {
                 TurnEvent::Moves(phase) => Some(Turn {
+                    error_kind: event.error_kind.filter(|_| phase.is_stop_on_error()),
                     excerpt: phase.is_finished().then(|| event.excerpt.clone()).flatten(),
                     ..Turn::moved(self.turn.as_ref(), phase, event.at)
                 }),
@@ -453,16 +472,22 @@ impl SessionActivity {
     /// Computes the derived state after an event stamped `at` and says whether it changed.
     fn derive(&mut self, at: Timestamp) -> bool {
         let turn_started_at = self.turn.as_ref().and_then(|turn| turn.started_at);
-        let derived = self.condition().map(|condition| match self.derived {
-            Some(shown) if shown.condition.continues_as(condition) => DerivedState {
-                turn_started_at,
-                ..shown
-            },
-            _ => DerivedState {
-                condition,
-                since: at,
-                turn_started_at,
-            },
+        let turn_error_kind = self.turn.as_ref().and_then(|turn| turn.error_kind);
+        let derived = self.condition().map(|condition| {
+            let error_kind = turn_error_kind.filter(|_| condition.is_stop_on_error());
+            match self.derived {
+                Some(shown) if shown.condition.continues_as(condition) => DerivedState {
+                    error_kind,
+                    turn_started_at,
+                    ..shown
+                },
+                _ => DerivedState {
+                    condition,
+                    error_kind,
+                    since: at,
+                    turn_started_at,
+                },
+            }
         });
         let changed = derived != self.derived;
         self.derived = derived;
@@ -496,6 +521,8 @@ impl Thread {
 struct Turn {
     phase: Phase,
     started_at: Option<Timestamp>,
+    /// The kind of API error the turn stopped on, once it has.
+    error_kind: Option<ErrorKind>,
     /// The end of the last message, once the turn has finished.
     excerpt: Option<Passage>,
     /// Whether only background tasks go on. `None` for a working turn that was restored: the
@@ -513,10 +540,14 @@ impl Phase {
     const fn is_finished(self) -> bool {
         matches!(self, Self::YourTurn(YourTurnReason::Finished))
     }
+
+    const fn is_stop_on_error(self) -> bool {
+        matches!(self, Self::YourTurn(YourTurnReason::Error))
+    }
 }
 
 impl Turn {
-    /// The turn in its next phase, without an excerpt.
+    /// The turn in its next phase, without what its end tells.
     fn moved(previous: Option<&Self>, phase: Phase, at: Timestamp) -> Self {
         let starts = matches!(phase, Phase::Working(_)) && !previous.is_some_and(Self::is_working);
         Self {
@@ -526,6 +557,7 @@ impl Turn {
             } else {
                 previous.and_then(|turn| turn.started_at)
             },
+            error_kind: None,
             excerpt: None,
             only_background: Some(matches!(phase, Phase::Working(WorkingReason::Background))),
         }

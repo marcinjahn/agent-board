@@ -15,11 +15,12 @@ use crate::board::{Fields, Item};
 use crate::derived_state::DialogKind;
 use crate::json::is_truthy;
 use crate::paused_and_silenced::PausedAndSilenced;
+use crate::session_event::ErrorKind;
 use crate::time;
 
 pub(crate) const BLOCKED_TEXT: &str = "Blocked in the terminal";
 const TURN_ENDED_TEXT: &str = "Its turn ended";
-const TURN_FAILED_TEXT: &str = "Its turn stopped on an error";
+const STOPPED_TEXT: &str = "Stopped on an error";
 const WORKING_AGAIN_TEXT: &str = "Paused, but working again";
 /// What the board calls a session it shows no title for.
 pub const UNTITLED_SESSION: &str = "Untitled session";
@@ -35,7 +36,9 @@ pub enum Kind {
     Reports,
     /// A dialog that blocks the session in its terminal.
     Blocked,
-    /// A turn that ended.
+    /// A turn that stopped on an API error.
+    Error,
+    /// A turn that finished.
     Turn,
     /// A paused session that works again.
     #[serde(rename = "workingAgain")]
@@ -48,6 +51,7 @@ impl Kind {
             Self::Items => "items",
             Self::Reports => "reports",
             Self::Blocked => "blocked",
+            Self::Error => "error",
             Self::Turn => "turn",
             Self::WorkingAgain => "workingAgain",
         }
@@ -160,7 +164,7 @@ impl Notice {
         let ids = ids.join(",");
         let tag = match self.kind {
             Kind::Items => format!("agent-board {} {ids}", self.sid),
-            Kind::Reports | Kind::Blocked | Kind::Turn | Kind::WorkingAgain => {
+            Kind::Reports | Kind::Blocked | Kind::Error | Kind::Turn | Kind::WorkingAgain => {
                 format!("agent-board {} {} {ids}", self.sid, self.kind.as_str())
             }
         };
@@ -192,8 +196,9 @@ impl Notice {
 }
 
 /// The notices of one session of the board's payload: of its items, its reports, its block, its
-/// ended turn and its work under a pause, in that order. A session that is archived, silenced or
-/// not live has none, and the turns of one with a pause end without a notice.
+/// stop on an error, its finished turn and its work under a pause, in that order. A session that
+/// is archived, silenced or not live has none, and the turns of one with a pause stop and finish
+/// without a notice.
 #[must_use]
 pub fn notices(session: &Value) -> Vec<Notice> {
     let Some(fields) = session.as_object() else {
@@ -215,12 +220,28 @@ pub fn notices(session: &Value) -> Vec<Notice> {
         session.notice_of_items(Kind::Items, Item::awaits_user),
         session.notice_of_items(Kind::Reports, Item::is_unread_report),
         session.blocked_notice(),
+        session.error_notice().filter(|_| control.pause.is_none()),
         session.turn_notice().filter(|_| control.pause.is_none()),
         session.working_again_notice(&control),
     ]
     .into_iter()
     .flatten()
     .collect()
+}
+
+/// That a session's last turn stopped on an API error, with the kind if it is known.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct StopOnError {
+    kind: Option<ErrorKind>,
+}
+
+impl StopOnError {
+    pub(crate) fn text(self) -> String {
+        self.kind.and_then(ErrorKind::clause).map_or_else(
+            || STOPPED_TEXT.to_owned(),
+            |clause| format!("{STOPPED_TEXT}: {clause}"),
+        )
+    }
 }
 
 /// A session of the payload that is on the board.
@@ -254,6 +275,14 @@ impl Session<'_> {
                 .get("derivedState")
                 .and_then(|derived| derived.get(key)),
         )
+    }
+
+    /// The stop on an error that the session's derived state tells of.
+    pub(crate) fn stop_on_error(&self) -> Option<StopOnError> {
+        let is_stop = self.derived("state") == "your_turn" && self.derived("reason") == "error";
+        is_stop.then(|| StopOnError {
+            kind: ErrorKind::from_name(self.derived("errorKind")),
+        })
     }
 
     /// The notice of the items that `concern` the user and that they handed nothing back on.
@@ -331,23 +360,31 @@ impl Session<'_> {
         })
     }
 
+    fn error_notice(&self) -> Option<Notice> {
+        self.notice_of_state(Kind::Error, self.stop_on_error()?.text())
+    }
+
     fn turn_notice(&self) -> Option<Notice> {
-        let since = self.derived("since");
-        if self.derived("state") != "your_turn" || since.is_empty() {
+        if self.derived("state") != "your_turn" || self.derived("reason") != "finished" {
             return None;
         }
-        let text = match self.derived("reason") {
-            "finished" => TURN_ENDED_TEXT,
-            "error" => TURN_FAILED_TEXT,
-            _ => return None,
-        };
-        let turn = Entry {
-            key: self.key(&format!("turn/{since}")),
+        self.notice_of_state(Kind::Turn, TURN_ENDED_TEXT.to_owned())
+    }
+
+    /// The notice that the session came into its derived state, known by the time it did. `None`
+    /// when that time is not given.
+    fn notice_of_state(&self, kind: Kind, text: String) -> Option<Notice> {
+        let since = self.derived("since");
+        if since.is_empty() {
+            return None;
+        }
+        let entry = Entry {
+            key: self.key(&format!("{}/{since}", kind.as_str())),
             id: since.to_owned(),
-            text: text.to_owned(),
+            text,
             waiting: None,
         };
-        Some(Notice::new(self, Kind::Turn, vec![turn]))
+        Some(Notice::new(self, kind, vec![entry]))
     }
 
     /// Known by the time of the pause, so that there is one in each pause.

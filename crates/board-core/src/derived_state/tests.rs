@@ -3,6 +3,7 @@ use serde_json::json;
 use super::*;
 use crate::session_event::BatchCall;
 
+mod error_kind;
 mod excerpt;
 mod mirrored_items;
 mod restored_dialogs;

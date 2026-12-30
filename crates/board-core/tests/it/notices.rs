@@ -76,6 +76,38 @@ fn a_pause_keeps_back_the_notice_of_an_ended_turn_alone() {
     );
 }
 
+/// The derived state of a session that stopped on its rate limit at `since`.
+fn stopped(since: &str) -> Value {
+    json!({
+        "state": "your_turn", "reason": "error", "errorKind": "rate_limit", "since": since,
+    })
+}
+
+#[test]
+fn a_stop_on_an_error_gives_its_own_notice_and_none_of_an_ended_turn() {
+    let stop = stopped("2026-12-29T10:01:30.000Z");
+    assert_eq!(
+        kinds(&session(&stop, &json!({}))),
+        ["items", "reports", "error"]
+    );
+
+    let pause = json!({"pause": {
+        "state": "paused", "forced": false, "words": "Paused",
+        "askedAt": "2026-12-29T10:00:00.000Z", "pausedAt": "2026-12-29T10:01:30.000Z",
+    }});
+    assert_eq!(kinds(&session(&stop, &pause)), ["items", "reports"]);
+}
+
+#[test]
+fn a_stop_is_one_notice_and_the_next_stop_another() {
+    for since in ["2026-12-29T10:01:30.000Z", "2026-12-29T10:05:00.000Z"] {
+        let made = notices(&session(&stopped(since), &json!({"items": []})));
+
+        let keys: Vec<&[String]> = made.iter().map(|notice| notice.keys.as_slice()).collect();
+        assert_eq!(keys, [[format!("s-1/error/{since}")]]);
+    }
+}
+
 #[test]
 fn a_silenced_session_gives_no_notice_of_any_kind() {
     let blocked =

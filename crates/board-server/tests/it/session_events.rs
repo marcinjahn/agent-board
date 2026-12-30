@@ -269,6 +269,48 @@ async fn each_turn_event_shows_in_the_payload_and_the_stored_board() {
 }
 
 #[tokio::test]
+async fn the_kind_of_an_error_shows_beside_the_stop_until_the_next_turn() {
+    let desk = Desk::new();
+    desk.take(&event("UserPromptSubmit", 1)).await;
+    let mut stopped = state("your_turn", "error", 2, Some(1));
+    stopped["errorKind"] = "rate_limit".into();
+
+    desk.take(&event_with(
+        "StopFailure",
+        2,
+        &json!({"errorKind": "rate_limit"}),
+    ))
+    .await;
+    assert_eq!(desk.state().await, stopped);
+    assert_eq!(desk.stored_state(), stopped);
+
+    // A server that starts on the stored board shows the same.
+    let restarted = Desk::with_session(&json!({"title": "Work", "derivedState": stopped}));
+    assert_eq!(restarted.state().await, stopped);
+    restarted.take(&event("UserPromptSubmit", 3)).await;
+    assert_eq!(
+        restarted.state().await,
+        state("working", "prompt", 3, Some(3))
+    );
+}
+
+#[tokio::test]
+async fn an_error_of_a_kind_the_server_does_not_know_is_a_stop_without_one() {
+    let desk = Desk::new();
+    desk.take(&event("UserPromptSubmit", 1)).await;
+
+    desk.take(&event_with(
+        "StopFailure",
+        2,
+        &json!({"errorKind": "later_kind"}),
+    ))
+    .await;
+
+    assert_eq!(desk.state().await, state("your_turn", "error", 2, Some(1)));
+    assert!(!desk.stored_text().contains("later_kind"));
+}
+
+#[tokio::test]
 async fn an_answered_question_and_plan_no_longer_block() {
     let desk = Desk::new();
     desk.take(&event("UserPromptSubmit", 1)).await;

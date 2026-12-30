@@ -158,8 +158,10 @@ Stop--plain.json
   {"name":"work","event":"Stop","at":"1970-01-01T00:00:00.000Z","backgroundRunning":false,"excerpt":"ok"}
 Stop--print.json
   {"name":"work","event":"Stop","at":"1970-01-01T00:00:00.000Z","backgroundRunning":false,"excerpt":"ok"}
+StopFailure--rate-limit.json
+  {"name":"work","event":"StopFailure","at":"1970-01-01T00:00:00.000Z","errorKind":"rate_limit"}
 StopFailure--server-error.json
-  {"name":"work","event":"StopFailure","at":"1970-01-01T00:00:00.000Z"}
+  {"name":"work","event":"StopFailure","at":"1970-01-01T00:00:00.000Z","errorKind":"server_error"}
 SubagentStart--general-purpose--subagent.json
   {"name":"work","event":"SubagentStart","at":"1970-01-01T00:00:00.000Z","agentId":"a9ed25fbb53bda512"}
 SubagentStop--compact--subagent.json
