@@ -1336,10 +1336,12 @@ Three limits:
 - A review whose findings are all required can briefly read `waits for you: the decision on the
   review`, until the approval is recorded.
 
-A task that is running also says what its agents do, such as `Run the parser tests · for 3 min`, `read 4
+A task that is running also says what its agents do, such as `Run the parser tests`, `read 4
 files` or `nothing heard for 12 min`, and `waits for you: a permission in the terminal` while a
-permission dialog is open for them, which its phase then says too. A time such as `for 3 min` is
-that of the step the agent is at now, and starts again with each step. The board tells which agents are a
+permission dialog is open for them, which its phase then says too. Below what a call does, the row
+says how long that step has lasted and then how long the task has run, such as
+`this step for 3 min · running for 4 h`; the first starts again with each step of the agent, and
+is left out under one minute. The board tells which agents are a
 task's by the jj workspaces they enter or edit in; [docs/initiative-plan.md](docs/initiative-plan.md)
 says where those lie and what the server answers about a task's timeline and a phase's agents. A
 session launched before an update shows less until it is launched again.

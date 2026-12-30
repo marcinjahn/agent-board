@@ -686,7 +686,8 @@ function startedPart(task: Task): LinePart | null {
     : { text: "started", at: started };
 }
 
-/* What is said of the task, with how long that has lasted where the server says since when. */
+/* What is said of the task and, where the server says since when, how long that step of its agent
+   has lasted, named as the step's so that it is not read as the task's time. */
 function taskSays(task: Task): LinePart[] {
   var mark = stepMark(task);
   var short = task.says && task.says.short;
@@ -694,9 +695,11 @@ function taskSays(task: Task): LinePart[] {
   var words = sentencePart(short && since ? { ...mark, text: short } : mark);
   /* What an agent calls its work is a text of any length. */
   if (isInProgress(task) && mark.kind === "running") words.look = "capped";
-  return short && since
-    ? [{ ...words, since: since, timeApart: true }]
-    : [words];
+  if (!short || !since) return [words];
+  return [
+    { ...words, alone: true },
+    { text: "this step", since: since, onlyTimed: true, look: "whole" },
+  ];
 }
 
 function taskParts(task: Task): LinePart[] {

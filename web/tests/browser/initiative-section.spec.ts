@@ -804,38 +804,43 @@ const cappedText = (text: Locator) =>
     };
   });
 
-/** Where a task's line has the last line in sight of its step's words, how long the step has lasted
- * and how long the task has run. */
-const timePlaces = (row: Locator) =>
+/** Where a task's row has the words of its step, and each phrase of the line below them: how many
+ * lines it stands in and how far it reaches out of the line. */
+const linePlaces = (row: Locator) =>
   row.evaluate((element) => {
-    const box = element.querySelector(".line-part.with-time > :first-child")!;
-    const { bottom } = box.getBoundingClientRect();
-    const range = document.createRange();
-    range.selectNodeContents(box.lastChild!);
-    const lastLine = [...range.getClientRects()]
-      .filter((box) => box.bottom <= bottom + 1)
-      .at(-1)!;
-    const boxOf = (part: string) =>
-      element.querySelector(part)!.getBoundingClientRect().toJSON() as DOMRect;
+    const words = element.querySelector(".line-part:has(.line-part-capped)")!;
+    const line = words.parentElement!.getBoundingClientRect();
+    const phrases = [...element.querySelectorAll(".line-part")].slice(1);
+    const gaps =
+      (phrases.length - 1) *
+      parseFloat(getComputedStyle(words.parentElement!).columnGap);
     return {
-      lastLine: lastLine.toJSON() as DOMRect,
-      stepTime: boxOf(".line-part-time"),
-      taskTime: boxOf(".line-part.with-time + .line-part"),
+      words: words.getBoundingClientRect().toJSON() as DOMRect,
+      hasRoom:
+        phrases.reduce(
+          (width, phrase) => width + phrase.getBoundingClientRect().width,
+          gaps,
+        ) <= line.width,
+      phrases: phrases.map((phrase) => {
+        const range = document.createRange();
+        range.selectNodeContents(phrase);
+        const boxes = [...range.getClientRects()];
+        const { left, top, height } = phrase.getBoundingClientRect();
+        return {
+          left,
+          top: Math.round(top),
+          lines: Math.round(
+            height / parseFloat(getComputedStyle(phrase).lineHeight),
+          ),
+          outside: Math.max(...boxes.map((box) => box.right)) - line.right,
+        };
+      }),
     };
   });
 
-test("what a task's call does takes two lines of its row at most, and how long it has lasted stands whole beside them, apart from the task's time", async ({
-  page,
-  sessions,
-  isMobile,
-}) => {
-  test.skip(!isMobile, "the windows are a phone's");
-  const { sid } = await sessions.add({
-    initiative: {
-      name: NAME,
-      phases: [{ title: "Card index", status: "in_progress" }],
-    },
-  });
+/** Opens a plan whose one phase has a task with a long call, one with a short call and one whose
+ * call takes two lines of a phone's row. */
+async function openCallPlan(page: Page, sid: string): Promise<void> {
   const phases = [
     {
       id: "1",
@@ -856,12 +861,27 @@ test("what a task's call does takes two lines of its row at most, and how long i
     await route.fulfill({ response, json: { ...sent, phases } });
   });
   await openPlan(page, sid);
+  await expect(stepRow(page, 1, 1)).toContainText(LONG_CALL);
+}
+
+test("what a task's call does takes two lines of its row at most, and how long it has lasted and how long the task has run stand whole below them", async ({
+  page,
+  sessions,
+  isMobile,
+}) => {
+  test.skip(!isMobile, "the windows are a phone's");
+  const { sid } = await sessions.add({
+    initiative: {
+      name: NAME,
+      phases: [{ title: "Card index", status: "in_progress" }],
+    },
+  });
+  await openCallPlan(page, sid);
 
   const phase = stepRow(page, 1);
   const [long, short, twoLines] = [1, 2, 3].map((task) =>
     stepRow(page, 1, task),
   );
-  await expect(long).toContainText(LONG_CALL);
   /* `under` is the part of the phase's row below which its tasks begin, and `room` what a task's
      number and title have together: the number's column is measured in digits, so only the sum is
      the same in every font. */
@@ -890,36 +910,38 @@ test("what a task's call does takes two lines of its row at most, and how long i
       }
 
       for (const row of [long, short, twoLines]) {
-        /* The time is drawn before the words, at whose end it floats. */
         await expect(row.locator(".line-part")).toHaveText([
-          /^for\s6\smin(Compare|Count|Run) /,
+          /^(Compare|Count|Run) /,
+          /^this step for\s6\smin$/,
           /^running for\s20\smin$/,
           "opus",
         ]);
         await expect(row).toHaveAccessibleName(
-          /for\s6\smin, running for\s20\smin, opus/,
+          /this step for\s6\smin, running for\s20\smin, opus/,
         );
-        const { lastLine, stepTime, taskTime } = await timePlaces(row);
+        const { words, phrases } = await linePlaces(row);
+        const [step] = phrases;
+        expect
+          .soft(step!.top, "the step's time begins below the words")
+          .toBeGreaterThanOrEqual(words.bottom - 0.5);
+        expect
+          .soft(step!.left, "the step's time is at the words' left edge")
+          .toBeCloseTo(words.left, 0);
         expect
           .soft(
-            (stepTime.top + stepTime.bottom) / 2,
-            "the step's time is on the last line of its words",
+            new Set(phrases.map((phrase) => phrase.top)).size,
+            "the lines below the words",
           )
-          .toBeCloseTo((lastLine.top + lastLine.bottom) / 2, -0.5);
-        expect
-          .soft(stepTime.left, "the step's time is behind its words")
-          .toBeGreaterThan(lastLine.right);
-        if (row === short)
+          .toBe(2);
+        for (const [index, phrase] of phrases.entries()) {
+          expect.soft(phrase.lines, "the lines of a phrase").toBe(1);
           expect
-            .soft(stepTime.left - lastLine.right, "from the last word")
-            .toBeLessThanOrEqual(13);
-        const { cutOff } = await inkOf(row.locator(".line-part-time"), row);
-        expect
-          .soft(cutOff, "the step's time is cut off")
-          .toBeLessThanOrEqual(0.5);
-        expect
-          .soft(taskTime.top, "the task's time begins below the step's")
-          .toBeGreaterThanOrEqual(stepTime.bottom - 0.5);
+            .soft(phrase.outside, "a phrase reaches out of the line")
+            .toBeLessThanOrEqual(0.5);
+          const part = row.locator(".line-part").nth(index + 1);
+          const { cutOff } = await inkOf(part, row);
+          expect.soft(cutOff, "a phrase is cut off").toBeLessThanOrEqual(0.5);
+        }
         await expectOnlyArrowAtEnd(row);
         const title = await rectangleOf(row.locator(".grouped-title"));
         const line = await rectangleOf(row.locator(".line-parts"));
@@ -944,6 +966,49 @@ test("what a task's call does takes two lines of its row at most, and how long i
         expect
           .soft(line.top, "the line is under the title")
           .toBeGreaterThanOrEqual(title.bottom - 1);
+      }
+    });
+});
+
+test("from a tablet's width on, the step's time, the task's time and the model stand on one line below the words where it has room for them", async ({
+  page,
+  sessions,
+  isMobile,
+}) => {
+  test.skip(isMobile, "the windows are wider than a phone's");
+  const { sid } = await sessions.add({
+    initiative: {
+      name: NAME,
+      phases: [{ title: "Card index", status: "in_progress" }],
+    },
+  });
+  await openCallPlan(page, sid);
+
+  /* The plan's column of a desktop is narrower than a tablet's page: in a wide font the three
+     phrases are wider than it, and then they wrap between them. */
+  const lineWidth = async () =>
+    (await rectangleOf(stepRow(page, 1, 1).locator(".line-parts"))).width;
+  let tabletWidth = 0;
+  for (const { isTablet, ...size } of [
+    { width: 744, height: 1133, isTablet: true },
+    { width: 1400, height: 900, isTablet: false },
+  ])
+    await test.step(`in a window of ${size.width} px`, async () => {
+      await page.setViewportSize(size);
+      if (isTablet) tabletWidth = await lineWidth();
+      else await expect.poll(lineWidth).toBeLessThan(tabletWidth);
+      for (const task of [1, 2, 3]) {
+        const { words, phrases, hasRoom } = await linePlaces(
+          stepRow(page, 1, task),
+        );
+        expect(phrases).toHaveLength(3);
+        if (isTablet) expect(hasRoom).toBe(true);
+        expect(new Set(phrases.map((phrase) => phrase.top)).size).toBe(
+          hasRoom ? 1 : 2,
+        );
+        expect(phrases.map((phrase) => phrase.lines)).toEqual([1, 1, 1]);
+        expect(phrases[0]!.top).toBeGreaterThanOrEqual(words.bottom - 0.5);
+        expect(phrases[0]!.left).toBeCloseTo(words.left, 0);
       }
     });
 });

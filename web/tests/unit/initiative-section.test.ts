@@ -16,11 +16,7 @@ import type {
   Summary,
   Task,
 } from "../../src/rules/initiative-section.ts";
-import {
-  lineWords,
-  partPhrases,
-  partWords,
-} from "../../src/rules/line-parts.ts";
+import { lineWords, partWords } from "../../src/rules/line-parts.ts";
 import { folds } from "../../src/views.ts";
 import type { ChosenFolds } from "../../src/views.ts";
 import fixture from "../fixtures/views/initiative.json";
@@ -950,7 +946,7 @@ test("the line of a task has its time after its sentence, by status", () => {
   }
 });
 
-test("how long a task's step has lasted stands in one phrase with its words, apart from how long the task has run, and both follow the clock", () => {
+test("how long a task's step has lasted is named as the step's, ahead of how long the task has run, and both follow the clock", () => {
   vi.useFakeTimers({ now: Date.parse("2026-01-01T12:00:00Z") });
   onTestFinished(() => void vi.useRealTimers());
   const short = "Run the page's unit tests";
@@ -961,41 +957,53 @@ test("how long a task's step has lasted stands in one phrase with its words, apa
     });
   const parts = partsSince("2026-01-01T11:54:00Z");
   assert.deepStrictEqual(
-    parts.map(({ look }) => look),
-    ["capped", undefined, undefined],
+    parts.map(({ look, alone }) => [look, alone]),
+    [
+      ["capped", true],
+      ["whole", undefined],
+      [undefined, undefined],
+      [undefined, undefined],
+    ],
   );
   const drawn = (list: typeof parts) =>
-    list.map((part) =>
-      partPhrases(part).map((phrase) => phrase.replaceAll("\u00a0", " ")),
-    );
+    list
+      .map((part) => partWords(part).replaceAll("\u00a0", " "))
+      .filter(Boolean);
   const heard = (list: typeof parts) =>
     lineWords(list).replaceAll("\u00a0", " ");
   assert.deepStrictEqual(drawn(parts), [
-    [short, "for 6 min"],
-    ["running for 20 min"],
-    ["sonnet"],
+    short,
+    "this step for 6 min",
+    "running for 20 min",
+    "sonnet",
   ]);
   assert.strictEqual(
     heard(parts),
-    `${short}, for 6 min, running for 20 min, sonnet`,
+    `${short}, this step for 6 min, running for 20 min, sonnet`,
   );
   vi.advanceTimersByTime(60_000);
   assert.deepStrictEqual(drawn(parts), [
-    [short, "for 7 min"],
-    ["running for 21 min"],
-    ["sonnet"],
+    short,
+    "this step for 7 min",
+    "running for 21 min",
+    "sonnet",
   ]);
 
   const newStep = partsSince("2026-01-01T12:00:30Z");
   assert.deepStrictEqual(drawn(newStep), [
-    [short],
-    ["running for 21 min"],
-    ["sonnet"],
+    short,
+    "running for 21 min",
+    "sonnet",
   ]);
   assert.strictEqual(heard(newStep), `${short}, running for 21 min, sonnet`);
+  vi.advanceTimersByTime(60_000);
+  assert.strictEqual(
+    heard(newStep),
+    `${short}, this step for 1 min, running for 22 min, sonnet`,
+  );
 
-  const justBegun = partsSince("2026-01-01T12:00:30Z", "2026-01-01T12:00:30Z");
-  assert.deepStrictEqual(drawn(justBegun), [[short], ["running"], ["sonnet"]]);
+  const justBegun = partsSince("2026-01-01T12:01:30Z", "2026-01-01T12:01:30Z");
+  assert.deepStrictEqual(drawn(justBegun), [short, "running", "sonnet"]);
   assert.strictEqual(heard(justBegun), `${short}, running, sonnet`);
 });
 
@@ -1014,6 +1022,21 @@ test("a task in progress that is not running says when it started", () => {
       "its session is idle, started 4 h ago",
       mark,
     );
+  const short = "nothing to do";
+  assert.strictEqual(
+    lineWords(
+      taskPartsOf("in_progress", {
+        model: null,
+        startedAt: "2026-01-01T08:00:00Z",
+        says: {
+          ...says(`${short} · 1\u00a0min`, "waiting"),
+          short,
+          since: "2026-01-01T11:59:00Z",
+        },
+      }),
+    ).replaceAll("\u00a0", " "),
+    `${short}, this step for 1 min, started 4 h ago`,
+  );
 });
 
 test("a task's sentence stands whole where the server does not say since when it lasts", () => {
@@ -1030,6 +1053,17 @@ test("a task's sentence stands whole where the server does not say since when it
       }),
       [{ text, look: "capped" }],
     );
+  vi.useFakeTimers({ now: Date.parse("2026-01-01T12:00:00Z") });
+  onTestFinished(() => void vi.useRealTimers());
+  assert.strictEqual(
+    lineWords(
+      taskPartsOf("in_progress", {
+        startedAt: "2026-01-01T08:00:00Z",
+        says: says(text, "running"),
+      }),
+    ).replaceAll("\u00a0", " "),
+    "Run the page's unit tests · 6 min, running for 4 h, sonnet",
+  );
 });
 
 test("only the sentence of a task in progress that runs is capped", () => {

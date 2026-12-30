@@ -795,10 +795,10 @@ What browsers do, as read on 2026-12-30:
   and warning) and the rows, those of phases in progress with what their bar draws.
   `components/step-row.tsx` gives that bar to `ListRow` to stand between title and line, a child of
   the column of text with no width of its own: it ends the same little way short of the column on
-  every row, clear of the row's outline and hover tint. A part of a line with `timeApart`
-  (`line-parts.ts`), as what a task in progress does, is drawn on lines of its own, its time
-  floating at the end of the last line in sight, so that the limit of lines cuts words and never
-  the time.
+  every row, clear of the row's outline and hover tint. Where the server says since when a task's
+  agent does what it says, those words are a part with lines of its own (`alone` in
+  `line-parts.ts`), and the time is a part behind it, `this step for …`, which is left out
+  together with its words where there is no time to say (`onlyTimed`).
   `initiative-step.ts` says what is told of one
   phase or task opened by itself, and makes its `reference`: the one line that names it to a session
   and the short form of it that the sheet's head shows (`StepHead` of `components/opened-step.tsx`,

@@ -2,12 +2,7 @@
 
 import type { ComponentChildren } from "preact";
 
-import {
-  lineWords,
-  partPhrases,
-  partPieces,
-  partWords,
-} from "../rules/line-parts.ts";
+import { lineWords, partPieces, partWords } from "../rules/line-parts.ts";
 import type { LinePart } from "../rules/line-parts.ts";
 
 type DrawnPart = LinePart & {
@@ -33,9 +28,7 @@ export function LineParts({ parts }: { parts: readonly DrawnPart[] }) {
       <span class="visually-hidden">{lineWords(parts)}</span>
       <span class="line-parts" aria-hidden="true">
         {parts.map((part, index) => {
-          const [text, timeApart] = partPhrases(part);
-          const words = part.timeApart ? text : <PartWords part={part} />;
-          const isLimited = part.look === "limited" || part.look === "capped";
+          const words = <PartWords part={part} />;
           return partWords(part) ? (
             <span
               key={index}
@@ -43,17 +36,14 @@ export function LineParts({ parts }: { parts: readonly DrawnPart[] }) {
                 "line-part" +
                 (part.tone ? " " + part.tone : "") +
                 (part.look === "whole" ? " whole" : "") +
-                (part.timeApart ? " with-time" : "")
+                (part.alone ? " alone" : "")
               }
               data-ts={part.since || part.at || undefined}
             >
               {/* A box of its own, because the limit cuts what stands outside it, as the separator
-                  does. A time apart is drawn before the words, because it floats at their end. */}
-              {isLimited || part.timeApart ? (
-                <span class={isLimited ? "line-part-" + part.look : undefined}>
-                  {timeApart && <span class="line-part-time">{timeApart}</span>}
-                  {words}
-                </span>
+                  does. */}
+              {part.look === "limited" || part.look === "capped" ? (
+                <span class={"line-part-" + part.look}>{words}</span>
               ) : (
                 (part.drawn ?? words)
               )}

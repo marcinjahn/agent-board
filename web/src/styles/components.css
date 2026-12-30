@@ -534,8 +534,7 @@
 
   /* In the gap on the left of its part. That of a part which begins a line is outside the box, which
      cuts it off, so that no line begins or ends with one. */
-  .line-part + .line-part::before,
-  .line-part-time::before {
+  .line-part + .line-part::before {
     content: "·";
     position: absolute;
     left: calc(-1 * var(--part-gap));
@@ -575,32 +574,8 @@
     overflow: hidden;
   }
 
-  /* A text and its time on lines that no other part shares. The box of the two is only as wide as
-     they are, so that the time of a short text is right behind it. */
-  .line-part.with-time {
-    display: flex;
+  .line-part.alone {
     flex: 0 0 100%;
-  }
-
-  .line-part.with-time > span {
-    display: flow-root;
-  }
-
-  /* The time floats at the end of the last line in sight, below a float as high as the lines above
-     that one, so that the limit of lines cuts words and never the time. The percentage counts
-     because the box is stretched in its flex line. */
-  .line-part.with-time > span::before {
-    content: "";
-    float: right;
-    height: calc(100% - var(--leading-line));
-  }
-
-  .line-part-time {
-    position: relative;
-    float: right;
-    clear: right;
-    margin-left: var(--part-gap);
-    white-space: nowrap;
   }
 
   /* The line of a row of a plan may begin with a mark, beside which its parts wrap. */
