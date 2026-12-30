@@ -125,9 +125,10 @@ This repository holds the server and the tools that build and install it.
   it, keeps what a terminal that joins later needs to show the screen (a mode ledger and a snapshot)
   and serves the session's control socket to several viewers), `board-desktop` (the desktop the board
   opens session windows on: the umbriel client, running a program with a deadline, the user manager's
-  environment, the terminal command, the placement of a window and the signal of the user's presence)
-  and `board-cli` (the executable: it builds the one `agent-board` binary, with the commands of
-  sessions as well as `serve`, `install` and `cleanup`).
+  environment, the terminal command, the placement of a window and the signal of the user's presence),
+  `board-noctalia` (the files of the Noctalia plugin, which the binary carries) and `board-cli` (the
+  executable: it builds the one `agent-board` binary, with the commands of sessions as well as
+  `serve`, `install` and `cleanup`).
 - `vendor/vt100/`: a patched copy of the `vt100` crate 0.18.1, used through `[patch.crates-io]` in
   `Cargo.toml` and kept out of the workspace. It fixes the cursor after a scroll region is set
   (DECSTBM homes it, and an invalid region is ignored;
@@ -144,6 +145,8 @@ This repository holds the server and the tools that build and install it.
   from Material Design Icons. The page serves it after the font above, so the padlocks and other
   symbols of the older Nerd Fonts 2 show too. Its README has the version, the checksums and how it was
   made; its notices are served at `/symbols-v2-licences.txt`.
+- `noctalia/agent-board/`: the plugin that shows the board [on the Noctalia bar](#on-the-noctalia-bar),
+  in Luau.
 - `scripts/build`: builds the page and the binary and places the binary at `.bin/agent-board`.
 - `scripts/page-pictures.mjs`: takes pictures of the page on a throwaway board of made-up sessions;
   `scripts/lib/` starts that board, for this script, the next one and the browser tests.
@@ -178,6 +181,8 @@ On the host:
   server's `PATH` and logged in (`gh auth login`) as the user the server runs as. The service's
   `PATH` is the user manager's, which may differ from your shell's; a `PATH=` line with the whole
   value in the environment file (see [The board service](#the-board-service)) sets another.
+- Noctalia 5.4 or newer and `xdg-open`, optional, for the widget [on the Noctalia
+  bar](#on-the-noctalia-bar).
 
 ## Building
 
@@ -3356,6 +3361,151 @@ No process name, command line, path, process id or container id is in the answer
 log says that something cannot be read when that begins or changes, and when it works again; it
 names a session by its session id alone.
 
+## On the Noctalia bar
+
+A plugin for Noctalia, a desktop shell, shows on its bar how many
+things on the board wait for you. It needs Noctalia 5.4 or newer, and `xdg-open` to open the
+browser. It has not been tried on a real bar.
+
+The **bar widget** is the board's mark:
+
+- With things waiting, their number stands beside it, `99+` above 99, and the tooltip says "{count}
+  waiting for you".
+- With nothing waiting it stays as a quiet mark without a number, "Nothing waits for you".
+- Before the first reading it is dimmed, "Reading agent-board".
+- When the board cannot be reached it is dimmed and crossed off, "agent-board cannot be reached". One
+  reading that fails to run changes nothing; the second in a row does this.
+- With a board older than the command it looks the same, "The board is older than this widget:
+  restart it".
+
+A press on it opens the **widget panel**: the number that waits, and the sessions under "Waiting for
+you", "Running" and "Paused", each with its title, its state and its own number. More than 5
+sessions with nothing waiting are folded into one line, which a press unfolds. Without any session
+it says "No live sessions". A press on a session opens the board at it, and "Open the board" opens
+the board; both close the panel. A right press on the mark opens the board at once. Where there is
+nothing to list, the panel says why instead: "Reading agent-board", "agent-board cannot be reached",
+"The agent-board command was not found" or "The board is older than this widget: restart it". After
+an update of the board it may also say "This widget is older than the board. Run: agent-board
+noctalia install".
+
+The widget reads through `agent-board waiting --json`, every five seconds unless set otherwise. It
+writes nothing, keeps no credential and never starts a stopped board.
+
+### Installing and removing it
+
+Run this yourself; the board never does:
+
+```sh
+agent-board noctalia install
+```
+
+It writes the plugin's files and `installed.json`, which names the program that installed them, into
+`noctalia/plugins/agent-board/` under `$XDG_DATA_HOME`, or under `~/.local/share` where that is not
+set, and prints each file. Two steps are left, both in Noctalia:
+
+1. `noctalia msg plugins enable marcinjahn/agent-board`
+2. Settings, the bar, "Add widget", "agent-board"; or, in the configuration, a widget with
+   `type = "marcinjahn/agent-board:mark"` named in a bar's start, center or end.
+
+The plugin has two settings:
+
+- "Seconds between readings": 2 to 60, by default 5.
+- "Path of the agent-board command": empty by default, which means the program that installed the
+  widget.
+
+The widget on a bar has two more:
+
+- "Hide at zero": hides the mark while nothing waits for you; off by default. The mark still shows
+  when the board cannot be reached.
+- "Color of the count": "The board's amber" or "The theme's accent". The number in the panel stays
+  amber.
+
+After an update of the board, run `agent-board noctalia install` again. It also removes a file of its
+own that the new version no longer has, and prints `Removed <path>`. `agent-board noctalia status`
+says which of these holds:
+
+```text
+Not installed.
+Installed, version 1.0.0, the one this agent-board carries.
+Installed, version 1.0.0; this agent-board carries 1.1.0. Run: agent-board noctalia install
+```
+
+`agent-board noctalia uninstall` removes the files, prints each, and leaves you the two steps: take
+the widget off the bar, and `noctalia msg plugins disable marcinjahn/agent-board`. With nothing
+installed it prints `Not installed.`. `install` and `uninstall` change nothing in a directory that is
+not this plugin's, and exit with 1: `<directory> holds another plugin; nothing was changed.` All
+three commands take `--data-dir <directory>` for another data directory.
+
+### For another bar or a script
+
+`agent-board waiting` prints what waits for you and never starts the board:
+
+```text
+3 waiting for you
+  2  Tidy the import script: 1 needs you, 1 to read · Your turn
+  1  Plan the garden shed: 1 needs you · Your turn
+```
+
+The first line is `Nothing waits for you.` when nothing does. A line follows for each session with a
+number, and a silenced one ends in ` (silenced)`. `agent-board waiting --json` always prints exactly
+one document, also when the board cannot be read:
+
+```json
+{
+  "state": "ok",
+  "boardUrl": "http://127.0.0.1:7433/",
+  "widgetVersion": "1.0.0",
+  "version": 1,
+  "total": 2,
+  "groups": [
+    {
+      "key": "waiting",
+      "title": "Waiting for you",
+      "sessions": [
+        {
+          "id": "0a1b",
+          "title": "Tidy the import script",
+          "state": "1 needs you, 1 to read · Your turn",
+          "count": 2,
+          "url": "http://127.0.0.1:7433/#0a1b"
+        }
+      ]
+    }
+  ]
+}
+```
+
+| Field           | What it is                                                                    |
+| --------------- | ----------------------------------------------------------------------------- |
+| `state`         | `ok`, `unreachable` or `older board`.                                         |
+| `boardUrl`      | The address of the board's page.                                              |
+| `widgetVersion` | The version of the Noctalia plugin that this command carries.                 |
+| `reason`        | With `unreachable` only, why.                                                 |
+| `version`       | The version of the document's form, 1.                                        |
+| `total`         | How many things wait for you, those of silenced sessions left out.            |
+| `groups`        | `waiting`, `running` and `paused`, in that order; an empty group is left out. |
+| `key`, `title`  | Of a group; the titles are "Waiting for you", "Running" and "Paused".         |
+| `sessions`      | Of a group, its sessions.                                                     |
+| `id`, `title`   | Of a session.                                                                 |
+| `state`         | Of a session, what the page's sessions list says of it, in the page's words.  |
+| `count`         | Of a session, how many things of it wait for you.                             |
+| `silenced`      | `true` on a silenced session; absent on any other.                            |
+| `url`           | Of a session, the address of the board's page at it.                          |
+
+`version`, `total` and `groups` are there with `ok` only. The `reason` is `nothing is listening`,
+`no answer in time`, `the board refused the request`, `the board answered with an error` or `the
+answer could not be read`.
+
+| Exit code | `state`       | On standard error, without `--json`                 |
+| --------- | ------------- | --------------------------------------------------- |
+| 0         | `ok`          |                                                     |
+| 3         | `unreachable` | `The board cannot be reached: <reason>.`            |
+| 4         | `older board` | `The board is older than this command: restart it.` |
+
+The command asks the board with `GET /api/waiting`. That route is meant for a paired device or you
+and not for a session key, though like the page's poll it is not yet refused to anyone who can reach
+the board.
+
 ## Cleaning up
 
 `agent-board cleanup` removes what the board keeps for sessions that are gone. It lists what it
@@ -3447,6 +3597,10 @@ something is written there.
 | Repository reads      | `<private>/repository-reads/read-<random>/`                                                                              | One a running read, removed after it; the server's start removes what was left.                                         | No.                                                  |
 | Owner's channel       | `<runtime>/owner-<port>.channel`                                                                                         | One a port; the next start replaces a left one.                                                                         | No.                                                  |
 | Recordings            | the directory given to `launch --record`                                                                                 | Nothing.                                                                                                                | No.                                                  |
+
+Outside these, `agent-board noctalia install`, which only you run, writes the plugin's files into
+`noctalia/plugins/agent-board/` of your data directory (see [On the Noctalia
+bar](#on-the-noctalia-bar)). `agent-board noctalia uninstall` removes them; `cleanup` does not.
 
 The record of a shell (`.record`) never holds a keystroke, anything the shell or its programs
 printed, or a title.

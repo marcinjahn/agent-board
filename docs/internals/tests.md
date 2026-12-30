@@ -173,6 +173,27 @@ else.
   `npm run check` then tells which type has to follow. CI never sets the variable. The samples hold
   made-up data only.
 
+- `web/tests/fixtures/waiting-summary.json` holds the page's sessions list and the host's [waiting
+  summary](../internals.md#the-waiting-summary-and-the-bar-widget) to the same count, groups, order
+  and words, through a Vitest test and a test of `board-core`.
+- The tests of `board-noctalia` (`crates/board-noctalia/tests/it/`) hold the plugin's manifest and
+  its files, with their recorded version and digest. Its Luau cases run the plugin's scripts in a
+  Luau machine with a stand-in for what Noctalia gives them (`shell.rs`): what the service reads,
+  what the bar widget shows and what the panel shows. They need no Noctalia and no display, and say
+  nothing of how a real bar draws it.
+- `noctalia plugins lint` checks the plugin's directory and exits with 1 on an error. It is a call
+  made by hand, never in CI, in an emptied environment, so that it can reach no display or session
+  and no configuration of yours. `<dir>` is a temporary directory with the six directories that the
+  call names, all empty, and the call is made at the root of the repository:
+
+  ```sh
+  env -i PATH=/usr/local/bin:/usr/bin:/bin HOME=<dir>/home XDG_RUNTIME_DIR=<dir>/run \
+    XDG_CONFIG_HOME=<dir>/config XDG_DATA_HOME=<dir>/data XDG_STATE_HOME=<dir>/state \
+    XDG_CACHE_HOME=<dir>/cache noctalia plugins lint noctalia/agent-board
+  ```
+
+  Agents run no other `noctalia` command.
+
 - `web/tests/fixtures/tag-edge.json` holds what a session host sends a desktop viewer that shows a
   made-up screen with the [tag edge](../internals.md#session-tag), once per tag and once with the
   screen full. `scripts/page-pictures.mjs` plays it to the page's terminal, at the fixed size the

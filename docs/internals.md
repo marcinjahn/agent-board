@@ -562,6 +562,37 @@ of the program (`run.rs`), the parser of its output (`reading.rs`), which accoun
   only fail (`tests/it/common/failing_programs.rs`) on its `PATH`; a test that replaces them or that
   `PATH` also names a stand-in as `AGENT_BOARD_USAGE_COMMAND`.
 
+## The waiting summary and the bar widget
+
+The `waiting summary` (`board_core::waiting_summary`) is the page's count, groups, order and words
+written a second time, in Rust, for a reader that runs no page. The page holds the first in
+`web/src/sessions.ts` and in `web/src/rules/session-groups.ts`, `session-state.ts` and
+`paused-and-silenced.ts`, with the words they take from their neighbours. The cases in
+`web/tests/fixtures/waiting-summary.json` hold both: `web/tests/unit/waiting-summary.test.ts` and
+`crates/board-core/tests/it/waiting_summary.rs` read them. **A change of the page's rule changes that
+file and the Rust in the same change.** The summary's form has a version; a later one may add to it
+and takes nothing away.
+
+What only the page's memory has, the summary cannot know: an ending just asked for, a failure known
+only at the page's End control, and answers, silences and tags that the page has sent but the board
+does not hold yet. Ended and archived sessions that the page shows by choice are not listed.
+
+`GET /api/waiting` (`handlers/waiting.rs`) is made from the boards as they are, under the board lock,
+and asks no session host: a bar asks every few seconds, and the summary lists no starting session,
+which is what `GET /api/board` asks the hosts about. It shows nothing to a page, so it marks no
+notice as seen. Its row is `Row::DEVICE_OR_OWNER`, as that of `GET /api/usage`: the command asks as
+you, and `Row::DEVICE` of `GET /api/board` would refuse the owner's channel once enforced. A session
+key is not among its callers. The cost of one reading of the board, measured cost:
+
+The bar widget is the Noctalia plugin in `noctalia/agent-board/`: a service that runs
+`agent-board waiting --json`, a bar widget and a panel, which draw what the service shares. It speaks
+no HTTP and keeps no credential. `board-noctalia` puts the files into the binary
+(`plugin_files!` in `src/lib.rs`, where a new file is listed). The plugin has a version, `version` in
+`plugin.toml` and `VERSION` in the crate, by which an installed copy is told from the one the binary
+carries. `tests/it/files.rs` records that version with a digest of the files, so a change of any of
+them needs a new version and the new digest. The Luau machine of the crate's tests, `mlua`, is a
+dev-dependency of that crate alone: it compiles C++, which the shipped binary stays free of.
+
 ## CPU and memory of the machine
 
 The CPU and memory of the machine and of each running session are read from the system's files, only
