@@ -6,6 +6,14 @@ import type { Locator, Page } from "@playwright/test";
 import { BoardReplies, changeSession } from "./board-replies";
 import { leaveControl, openControl, returnToControl } from "./control-view";
 import {
+  expectNoLinesInRow,
+  expectOneRow,
+  expectShapes,
+  expectSideEdges,
+  fillOf,
+  messageRow,
+} from "./message-row";
+import {
   backToList,
   closeSessionMenu,
   openPlace,
@@ -27,6 +35,7 @@ import {
 } from "./overview";
 import { PhoneKeyboard } from "./phone-keyboard";
 import { standInForClipboard } from "./support/clipboard";
+import { computedColour } from "./support/colours";
 import { rectangleOf, scrollOf } from "./support/geometry";
 import { suiteFont } from "./support/suite-font";
 import { expect, test } from "./support/test";
@@ -961,4 +970,36 @@ test("only a live session that takes messages has a box", async ({
     );
   await expect(boxIn(page, "control")).toBeVisible();
   await expect(foot).toHaveCount(0);
+});
+
+test("the row under the lists looks as in the Control view, between the edges of the search field and without keys", async ({
+  page,
+  isMobile,
+  sessions,
+}) => {
+  const { sid } = await sessions.add({ items: shelves(3) });
+  await StandInDelivery.to(page, sid);
+  await page.goto(`/#${sid}`);
+  await showOverviewAlone(page, isMobile);
+  const row = messageRow(page, "overview");
+  await expect(row.box).toBeVisible();
+  await expect(page.locator("#key-row")).toBeHidden();
+
+  await expectOneRow(row, isMobile ? 44 : 34);
+  const search = page.getByRole("searchbox", { name: "Search items" });
+  await expectSideEdges(row, await rectangleOf(search));
+  expect(
+    (await rectangleOf(row.box)).top -
+      (await rectangleOf(overviewFoot(page))).top,
+    "over the row",
+  ).toBeCloseTo(8, 1);
+
+  await expectShapes(page, row);
+  await expectNoLinesInRow(page, row);
+  for (const colorScheme of ["light", "dark"] as const) {
+    await page.emulateMedia({ colorScheme });
+    const surface = await computedColour(page, "var(--bg)");
+    for (const control of [row.picture, row.field])
+      await expect.poll(() => fillOf(control)).toBe(surface);
+  }
 });

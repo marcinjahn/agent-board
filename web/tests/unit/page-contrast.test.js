@@ -34,6 +34,9 @@ const INKS = {
   "mark-turn": ".chip.merged, .chip.turn",
   "key-ink": ".key",
   "key-ink-off": ".key:disabled",
+  "keyboard-ink": ".wrap[data-keyboard] .control-input .field",
+  "keyboard-ink-off":
+    ".wrap[data-keyboard] .control-input .field:disabled, .wrap[data-keyboard] .control-input .field::placeholder",
 };
 
 /* The marks that are an edge or a filled shape, each with a rule that draws it. */
@@ -48,6 +51,12 @@ const SHAPES = {
   "tag-lime": ".tag-lime::before",
   "tag-pink": ".tag-pink::before",
   "tag-purple": ".tag-purple::before",
+};
+
+/* The fields that show no --edge, each with what tells it instead. */
+const FIELDS_WITHOUT_EDGE = {
+  ".message-box .field":
+    "a filled pill with its placeholder between two buttons, with an edge where more contrast is asked for",
 };
 
 const TAGS = ["tag-sky", "tag-teal", "tag-lime", "tag-pink", "tag-purple"];
@@ -71,7 +80,8 @@ const STATE_MARKS = [
   "mark-turn",
 ];
 
-/* The faces of the key row, each that of one kind of key at rest and of the other while pressed. */
+/* The faces of the key row, each that of one kind of key at rest and of the other while pressed, and
+   the picture button, which is a function key while the keyboard is open. */
 const KEY_FACES = [
   {
     token: "key-letter",
@@ -82,6 +92,16 @@ const KEY_FACES = [
     token: "key-function",
     rule: '.key[data-kind="function"] > .key-face, .key[data-kind="letter"]:active:not(:disabled) > .key-face',
     text: ["key-ink", "key-ink-off"],
+  },
+  {
+    token: "key-function",
+    rule: ".wrap[data-keyboard] .control-input .image-add",
+    text: ["key-ink", "key-ink-off"],
+  },
+  {
+    token: "key-letter",
+    rule: ".wrap[data-keyboard] .control-input .image-add:active:not(:disabled)",
+    text: ["key-ink"],
   },
 ];
 
@@ -248,6 +268,30 @@ const GROUNDS = [
   { token: "places-body", over: "needs", rule: ".places-bar", text: ["ink-2"] },
   ...KEY_FACES,
   { token: "keyboard-ground", rule: KEYBOARD_LOOK, text: ["ink", "ink-2"] },
+  /* The message box, whose placeholder and whose icon while it is off are in --ink-3. */
+  {
+    token: "fill",
+    rule: ".message-box .field",
+    text: ["ink", "ink-3"],
+    marks: ["edge"],
+  },
+  {
+    token: "fill",
+    rule: ":where(.message-box) .image-add",
+    text: ["ink", "ink-3"],
+  },
+  {
+    token: "bg",
+    rule: ".overview-foot .field, :where(.overview-foot) .image-add",
+    text: ["ink", "ink-3"],
+    marks: ["edge"],
+  },
+  {
+    token: "keyboard-field",
+    rule: ".wrap[data-keyboard] .control-input .field",
+    text: ["keyboard-ink", "keyboard-ink-off"],
+    marks: ["edge"],
+  },
 ];
 
 /* What a paused or a silenced session adds to its row, each with the rule that sets its ink. The
@@ -381,6 +425,23 @@ test("every mark of the page has a contrast of at least 3 to its ground", () => 
     tooFaint(({ marks = [] }) => marks, LEAST_FOR_MARKS),
     [],
   );
+});
+
+test("every field has its edge but those named here, which have it where more contrast is asked for", () => {
+  const borderOf = ({ declared }) =>
+    declared.filter(({ property }) => /^border(-color)?$/.test(property));
+  const fields = RULES.filter(({ selector }) =>
+    /\.field(:[^ ]+)?$/.test(selector),
+  );
+  const edgeless = fields
+    .filter((rule) =>
+      borderOf(rule).some(({ value }) => /transparent|none|^0/.test(value)),
+    )
+    .map(({ selector }) => selector);
+  assert.deepStrictEqual(edgeless, Object.keys(FIELDS_WITHOUT_EDGE));
+
+  for (const selector of edgeless)
+    assertSets(selector, "edge", (rule) => coloursSet(rule, ["border-color"]));
 });
 
 test("what tells a paused or a silenced row is plain on each ground of a row", () => {

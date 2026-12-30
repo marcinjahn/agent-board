@@ -6,6 +6,7 @@ import { createRef } from "preact";
 
 import { closeControlView } from "../layout.ts";
 import type { RowMark } from "../rules/row-marks.ts";
+import * as LayoutStore from "../stores/layout.ts";
 import { CommandToCopy } from "./command-to-copy.tsx";
 import { Icon, KeyHint, Mark } from "./marks.tsx";
 import { focusRailButton } from "./terminal-rail.tsx";
@@ -57,9 +58,12 @@ export function ControlBar({
         {keys === "leave" && (
           <KeyHint keys={["Alt", "`"]} label="back to Overview" />
         )}
-        {keys === "reach" && (
-          <KeyHint keys={["i"]} label="or click to type here" />
-        )}
+        {keys === "reach" &&
+          (LayoutStore.fine.value ? (
+            <KeyHint keys={["i"]} label="or click to type here" />
+          ) : (
+            <KeyHint keys={[]} label="tap to type here" />
+          ))}
       </span>
       <button
         type="button"

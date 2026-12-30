@@ -276,7 +276,8 @@
   /* The pane has no padding at its sides that the inputs would have to reach over. */
   .wrap[data-arrangement="desk"] .control-input {
     margin-inline: 0;
-    padding: var(--space-2) var(--space-3) env(safe-area-inset-bottom, 0px);
+    /* The pixel makes the pane's own padding under it a whole gap. */
+    padding: var(--space-2) var(--space-3) calc(1px + env(safe-area-inset-bottom, 0px));
   }
 
   /* The handles between the columns. */
@@ -409,6 +410,8 @@
     --safe-below: env(safe-area-inset-bottom, 0px);
     --places-below: max(var(--space-3), env(safe-area-inset-bottom, 0px));
     --places-height: 0px;
+    /* The gap under the inputs at the frame's lower end, over the safe area. */
+    --inputs-below: var(--space-2);
     /* What covers the frame's lower end. The foot of the Overview reaches down to the frame's edge,
        so its height holds the bar's room and the safe area already, and they are not added. */
     --covered-below: max(var(--places-height), var(--safe-below), var(--foot-height, 0px));
@@ -420,6 +423,10 @@
     display: flex;
     flex-direction: column;
     background: var(--page);
+  }
+
+  .wrap[data-arrangement="phone"][data-keyboard] {
+    --inputs-below: var(--space-1);
   }
 
   .wrap[data-arrangement="phone"]:not([data-keyboard]):has(> .places-bar) {
@@ -465,7 +472,7 @@
     left: var(--pad-left);
     max-width: var(--measure);
     padding: var(--space-2) var(--space-3)
-      calc(var(--places-height) + var(--inputs-below, var(--space-1)) + var(--safe-below));
+      calc(var(--places-height) + var(--inputs-below) + var(--safe-below));
   }
 
   /* An on-screen keyboard leaves no room for it beside another field. */

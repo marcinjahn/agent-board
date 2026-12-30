@@ -2,9 +2,8 @@
 
 /* Custom properties only. Light is the default; data-theme on <html> wins over the system setting.
    A corner is a token, told by what it rounds: --r a surface, --r-s a control or a box inside one,
-   --r-x a small label or a bar, --r-key a key of the key row, --r-pill the message field, its send
-   button and a switch. data-corners="square" on <html> makes these five zero. The floating
-   bar of the places has two of its own, --places-radius and --places-mark-radius for the button of
+   --r-x a small label or a bar, --r-key a key of the key row, --r-pill the message field, its
+   two buttons and a switch. data-corners="square" on <html> makes these five zero. The floating bar of the places has two of its own, --places-radius and --places-mark-radius for the button of
    the current place, which are only smaller there. --radius-round is for what is round in both, such
    as a number in its box.
 
@@ -59,6 +58,8 @@
     --r-x: 6px;
     --r-key: 6px;
     --r-pill: 22px;
+    /* How far a key's face stands inside its key at each side. */
+    --key-inset: 3px;
     --radius-round: calc(var(--band) / 2);
     --band: 28px;
     --row: 50px;

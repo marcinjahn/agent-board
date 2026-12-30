@@ -2,6 +2,7 @@ import type { Locator, Page } from "@playwright/test";
 
 import { openControl, runUntil, terminalShows } from "./control-view";
 import { PhoneKeyboard } from "./phone-keyboard";
+import { computedColour, drawnColours } from "./support/colours";
 import { inkOf, rectangleOf } from "./support/geometry";
 import { expect, test, testOnKeptSession } from "./support/test";
 import { useWideFont } from "./support/wide-font";
@@ -108,18 +109,6 @@ async function openKeys(
   await expect(keysOf(page)).toHaveCount(8);
 }
 
-/** A colour as the browser computes it, with forced colours left to the elements of the page. */
-function computedColour(page: Page, colour: string): Promise<string> {
-  return page.evaluate((colour) => {
-    const probe = document.createElement("span");
-    probe.style.cssText = `forced-color-adjust: none; color: ${colour}`;
-    document.body.append(probe);
-    const computed = getComputedStyle(probe).color;
-    probe.remove();
-    return computed;
-  }, colour);
-}
-
 function lookOf(key: Locator) {
   return key.evaluate((button) => {
     const own = getComputedStyle(button);
@@ -187,6 +176,44 @@ for (const { width, height, keyWidth } of [
           expect(button.left).toBeCloseTo(before.button.right, 1);
           expect(face.left - before.face.right).toBeCloseTo(6, 1);
         }
+      },
+    );
+  });
+
+for (const { width, height, aboveKeyboard } of [
+  { width: 375, height: 667, aboveKeyboard: 400 },
+  { width: 1133, height: 744, aboveKeyboard: 400 },
+])
+  testOnKeptSession.describe(`above a keyboard at ${width}x${height}`, () => {
+    testOnKeptSession.use({ viewport: { width, height } });
+
+    testOnKeptSession(
+      "the keyboard's ground runs beside and under the inputs without a seam",
+      async ({ page, isMobile, keptSession: { sid }, terminal }) => {
+        testOnKeptSession.skip(!isMobile, "a desk has no on-screen keyboard");
+        const keyboard = await PhoneKeyboard.of(page);
+        await openKeys(page, terminal, sid);
+        await keyboard.leaves({ height: aboveKeyboard, top: 0 });
+        await page.clock.runFor(SETTLED_MS);
+
+        const { left, top, right } = await rectangleOf(
+          page.locator(".control-input"),
+        );
+        expect(right, "the inputs' right edge").toBeCloseTo(width, 0);
+        const keys = await rectangleOf(page.locator("#key-row"));
+        const ground = [await computedColour(page, "var(--keyboard-ground)")];
+        const tall = { y: top + 1, height: aboveKeyboard - top - 1 };
+        for (const [where, clip] of Object.entries({
+          "at the left edge": { ...tall, x: left, width: 3 },
+          "at the right edge": { ...tall, x: right - 3, width: 3 },
+          "under the keys": {
+            x: left,
+            y: Math.ceil(keys.bottom),
+            width: right - left,
+            height: aboveKeyboard - Math.ceil(keys.bottom),
+          },
+        }))
+          expect(await drawnColours(page, clip), where).toEqual(ground);
       },
     );
   });
@@ -361,8 +388,8 @@ testOnKeptSession.describe("the look of the keys", () => {
           .evaluate((face) => parseFloat(getComputedStyle(face).fontSize));
         expect(size).toBeGreaterThanOrEqual(12);
         expect(
-          (await inkOf(key, key)).cutOff,
-          `how far the label of ${key} reaches out of it`,
+          (await inkOf(key, key.locator(".key-face"))).cutOff,
+          `how far the label of ${key} reaches out of its face`,
         ).toBeLessThanOrEqual(SLACK);
       }
     },

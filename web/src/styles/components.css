@@ -3369,6 +3369,10 @@
     gap: 12px;
   }
 
+  .control-input {
+    gap: var(--space-2);
+  }
+
   /* The bar heads the terminal as its title. */
   .wrap[data-arrangement="desk"] .control-live {
     gap: 0;
@@ -3753,16 +3757,20 @@
   .message-box {
     display: flex;
     align-items: flex-end;
-    gap: 8px;
+    gap: var(--space-2);
   }
 
-  /* One line is as high as a control; the padding makes it so. */
-  .message-box textarea {
+  /* One line is as high as a control; the padding makes it so. The three controls are told by their
+     fills alone: the field's border is there for forced colours, which draw it. */
+  .message-box .field {
     flex: 1 1 auto;
     min-height: var(--control);
     max-height: calc(5 * var(--leading) + var(--control));
     padding: calc((var(--control) - var(--leading) - 2px) / 2) var(--space-3);
+    border-color: transparent;
     border-radius: var(--r-pill);
+    background: var(--fill);
+    box-shadow: none;
     resize: none;
   }
 
@@ -3770,10 +3778,39 @@
     border-radius: var(--r-pill);
   }
 
+  .message-box .message-send:active {
+    box-shadow: none;
+  }
+
   .message-box .image-add {
-    flex: none;
     width: var(--control);
     padding: 0;
+    border-color: transparent;
+    border-radius: var(--r-pill);
+    box-shadow: none;
+  }
+
+  /* Weaker than the fills of a button that is hovered or pressed. */
+  :where(.message-box) .image-add {
+    background: var(--fill);
+  }
+
+  .overview-foot .field,
+  :where(.overview-foot) .image-add {
+    background: var(--bg);
+  }
+
+  @media (prefers-contrast: more) {
+    .message-box .field {
+      border-color: var(--edge);
+    }
+  }
+
+  /* By touch the keys stand under the message box, whose ends are those of the outer faces. */
+  @media (pointer: coarse) {
+    .control-input .message-box {
+      margin-inline: var(--key-inset);
+    }
   }
 
   /* The live regions under the box stand there empty too, so what is in them brings the space. */
@@ -3857,6 +3894,29 @@
       0 calc(var(--space-2) - 1px) 0 var(--keyboard-ground);
   }
 
+  .wrap[data-keyboard] .control-input .field {
+    background: var(--keyboard-field);
+    color: var(--keyboard-ink);
+  }
+
+  .wrap[data-keyboard] .control-input .field:disabled,
+  .wrap[data-keyboard] .control-input .field::placeholder {
+    color: var(--keyboard-ink-off);
+  }
+
+  .wrap[data-keyboard] .control-input .image-add {
+    background: var(--key-function);
+    color: var(--key-ink);
+  }
+
+  .wrap[data-keyboard] .control-input .image-add:active:not(:disabled) {
+    background: var(--key-letter);
+  }
+
+  .wrap[data-keyboard] .control-input .image-add:disabled {
+    color: var(--key-ink-off);
+  }
+
   /* Eight keys in one row, each 44 px wide on a screen of 360 px. */
   .key-row {
     display: grid;
@@ -3870,11 +3930,13 @@
     min-width: 0;
     min-height: 44px;
     margin: 0;
-    padding: 0 3px;
+    padding: 0 var(--key-inset);
     border: 0;
     background: none;
     color: var(--key-ink);
-    font-size: var(--text-small);
+    /* The longest word has to stay on a face of 36 px in a wide font too. */
+    font-size: var(--text-micro);
+    letter-spacing: -0.02em;
     line-height: 16px;
     cursor: pointer;
     transition: none;
@@ -3894,6 +3956,7 @@
 
   .key[data-kind="letter"] {
     font-size: var(--text-arrow);
+    letter-spacing: normal;
   }
 
   /* A pressed key takes the colour of the other kind. */
@@ -4220,16 +4283,16 @@
     gap: var(--space-1);
     flex: none;
     margin-top: auto;
-    padding: var(--space-1) max(var(--space-1), env(safe-area-inset-right, 0px))
-      calc(
-        var(--inputs-below, var(--space-1)) + var(--safe-below, env(safe-area-inset-bottom, 0px))
-      )
+    padding: var(--space-2) max(var(--space-1), env(safe-area-inset-right, 0px))
+      calc(var(--inputs-below) + var(--safe-below))
       max(var(--space-1), env(safe-area-inset-left, 0px));
     box-shadow: 0 -1px 0 var(--line-strong);
   }
 
-  .wrap.compact .message-box {
-    align-items: flex-start;
+  /* With the gap over it as far from the message box as that box's controls are from each other. The
+     gap itself also parts the pending pictures, which take no more of the terminal's height. */
+  .wrap.compact .key-row {
+    margin-top: var(--space-1);
   }
 
   .wrap.compact .message-box textarea {
@@ -4252,7 +4315,9 @@
   @media (max-height: 480px) and (min-width: 600px) {
     .wrap.compact .control-input {
       flex-flow: row wrap;
-      align-items: flex-start;
+      align-items: flex-end;
+      /* The first key brings the rest of the gap between Send and its face. */
+      column-gap: calc(var(--space-2) - var(--key-inset));
     }
 
     .wrap.compact .pending-images {
@@ -4262,10 +4327,12 @@
     .wrap.compact .message-box {
       flex: 1 1 0;
       min-width: 0;
+      margin-right: 0;
     }
 
     .wrap.compact .key-row {
       flex: none;
+      margin-top: 0;
       grid-template-columns: repeat(8, 44px);
     }
   }
