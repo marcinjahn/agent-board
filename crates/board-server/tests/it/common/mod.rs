@@ -34,6 +34,8 @@ use tokio::task::JoinHandle;
 use tower::ServiceExt;
 use tracing_subscriber::fmt::MakeWriter;
 
+pub mod deploy_hub;
+
 pub const PORT: u16 = 47433;
 
 pub struct Harness {
@@ -198,8 +200,25 @@ impl Harness {
         self
     }
 
+    /// A new application over the same state directory, as after a restart of the server.
+    pub fn restarted(self, adjust: impl FnOnce(&mut Config)) -> Self {
+        let Self { dir, app, .. } = self;
+        drop(app);
+        Self::build_in(dir, adjust, |config| {
+            App::with_name_check(config, unanswered_name_check())
+        })
+    }
+
     fn build(adjust: impl FnOnce(&mut Config), app: impl FnOnce(Config) -> App) -> Self {
         let dir = tempfile::tempdir().expect("a temporary state directory");
+        Self::build_in(dir, adjust, app)
+    }
+
+    fn build_in(
+        dir: TempDir,
+        adjust: impl FnOnce(&mut Config),
+        app: impl FnOnce(Config) -> App,
+    ) -> Self {
         let mut config = Config {
             state_dir: dir.path().to_owned(),
             port: PORT,

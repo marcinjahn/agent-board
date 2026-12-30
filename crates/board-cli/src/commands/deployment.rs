@@ -1,5 +1,5 @@
-//! The `deployment` command: declaring a session a deploy hub, writing and listing the rows of
-//! its deployments, and finding what the hubs say of pull requests.
+//! The `deployment` command: declaring a session a deploy hub, writing and listing the entries of
+//! the deploy queue as the accepted hub, and finding what the queue says of pull requests.
 
 use std::process::ExitCode;
 use std::str::FromStr;
@@ -27,15 +27,18 @@ const FIND_TIMEOUT: Duration = Duration::from_secs(3);
 /// one is refused with the server's sentence and not with `clap`'s.
 #[derive(Debug, PartialEq, Eq, Subcommand)]
 pub enum Verb {
-    /// Declare the session a deploy hub, which takes deploy requests
+    /// Declare the session a deploy hub, which works once the user accepts it
     Hub {
         #[command(flatten)]
         session: SessionOption,
+        /// You read deploy notes, so requests with one can come to you
+        #[arg(long, conflicts_with = "none")]
+        notes: bool,
         /// Take the declaration back
         #[arg(long)]
         none: bool,
     },
-    /// Add the row of a pull request or workflow run and print its id
+    /// Add a pull request or workflow run to the queue and print its id
     Add {
         #[command(flatten)]
         session: SessionOption,
@@ -57,6 +60,28 @@ pub enum Verb {
         /// The note; "" removes it, without --note it stays
         #[arg(long, value_name = "TEXT", allow_hyphen_values = true)]
         note: Option<String>,
+        /// With needs_you: the item of your board that asks the user
+        #[arg(long, value_name = "ITEM", value_parser = id)]
+        question: Option<String>,
+    },
+    /// Hold a deployment until the user lets you go on
+    Hold {
+        #[command(flatten)]
+        session: SessionOption,
+        /// The row's id, as add printed it
+        #[arg(value_parser = id)]
+        id: String,
+        /// What you hold before, in a few words
+        #[arg(long, value_name = "TEXT", allow_hyphen_values = true)]
+        before: String,
+    },
+    /// Print a deployment with the user's note and the signals given
+    Show {
+        #[command(flatten)]
+        session: SessionOption,
+        /// The row's id, as add printed it
+        #[arg(value_parser = id)]
+        id: String,
     },
     /// Add a workflow run to a row, or update the one with this address
     Run {
@@ -96,7 +121,7 @@ pub enum Verb {
         #[arg(long)]
         all: bool,
     },
-    /// Print as JSON what any deploy hub's row says of each pull request
+    /// Print as JSON what the deploy queue says of each pull request
     Find {
         #[command(flatten)]
         session: SessionOption,
@@ -114,6 +139,8 @@ impl Verb {
             Self::Hub { session, .. }
             | Self::Add { session, .. }
             | Self::State { session, .. }
+            | Self::Hold { session, .. }
+            | Self::Show { session, .. }
             | Self::Run { session, .. }
             | Self::Note { session, .. }
             | Self::List { session, .. }
@@ -141,11 +168,20 @@ struct Rows {
 }
 
 #[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
 struct Added {
     id: String,
+    state: String,
+    /// Whether the deployment was under way already, so that nothing was added or taken over.
+    under_way: bool,
 }
 
-/// Runs one verb for session `sid`. Only `add`, `list` and `find` print anything.
+#[derive(Deserialize)]
+struct Shown {
+    text: String,
+}
+
+/// Runs one verb for session `sid`. Only `add`, `show`, `list` and `find` print anything.
 ///
 /// # Errors
 ///
@@ -154,19 +190,28 @@ struct Added {
 /// refusal and for a server that does not answer.
 pub fn run(ctx: &Context, sid: &str, verb: Verb) -> Result<ExitCode, Failure> {
     match verb {
-        Verb::Hub { none, .. } => {
-            write(ctx, sid, "hub", &json!({"declared": !none}))?;
+        Verb::Hub { notes, none, .. } => {
+            let body = json!({"declared": !none, "notes": notes});
+            write(ctx, sid, "hub", &body)?;
         }
-        Verb::Add { url, title, .. } => {
-            let reply = write(ctx, sid, "", &json!({"url": url, "title": title}))?;
-            println!("{}", read::<Added>(&reply)?.id);
-        }
+        Verb::Add { url, title, .. } => add(ctx, sid, &json!({"url": url, "title": title}))?,
         Verb::State {
-            id, state, note, ..
+            id,
+            state,
+            note,
+            question,
+            ..
         } => {
             let state = word::<RowState>(&state)?;
-            let body = json!({"state": state.as_str(), "note": note});
+            let body = json!({"state": state.as_str(), "note": note, "question": question});
             write(ctx, sid, &format!("{id}/state"), &body)?;
+        }
+        Verb::Hold { id, before, .. } => {
+            write(ctx, sid, &format!("{id}/hold"), &json!({"before": before}))?;
+        }
+        Verb::Show { id, .. } => {
+            let reply = get(ctx, &format!("sessions/{sid}/deployments/{id}"))?;
+            print!("{}", read::<Shown>(&reply)?.text);
         }
         Verb::Run {
             id,
@@ -217,10 +262,29 @@ fn write(ctx: &Context, sid: &str, path: &str, body: &Value) -> Result<String, F
     Ok(reply)
 }
 
+/// Prints the id on standard output alone, which scripts read; that the deployment is under way
+/// already is said on standard error.
+fn add(ctx: &Context, sid: &str, body: &Value) -> Result<(), Failure> {
+    let reply = write(ctx, sid, "", body)?;
+    let added = read::<Added>(&reply)?;
+    println!("{}", added.id);
+    if added.under_way {
+        eprintln!(
+            "deployment add: {} is under way already, in the state {}; nothing was changed",
+            added.id, added.state
+        );
+    }
+    Ok(())
+}
+
+fn get(ctx: &Context, route: &str) -> Result<String, Failure> {
+    Client::of_session(ctx)
+        .request("GET", route, None)
+        .map_err(|error| server_failure(&error))
+}
+
 fn list(ctx: &Context, sid: &str, all: bool) -> Result<(), Failure> {
-    let reply = Client::of_session(ctx)
-        .request("GET", &format!("sessions/{sid}/deployments"), None)
-        .map_err(|error| server_failure(&error))?;
+    let reply = get(ctx, &format!("sessions/{sid}/deployments"))?;
     for row in read::<Rows>(&reply)?.rows {
         if all || !row.finished {
             println!("{}", line(&row));

@@ -12,6 +12,7 @@ use super::start::StartDesk;
 use super::{answered, bind, check, live, relocate, replace, serve_session_host};
 use super::{session_info, session_name, until};
 use crate::common::Harness;
+use crate::common::deploy_hub::write_board_into;
 use board_core::session_tag::SessionTag;
 use board_core::time::format_millis;
 use board_session_host::protocol::{SessionInfo, SessionLocation};
@@ -23,6 +24,8 @@ const BOARD: &str = "/api/board";
 const NOW: &str = "2026-03-02T10:00:00.000Z";
 /// A typed text is on its way for some seconds after this many since the epoch: for good here.
 const NEVER_LONG_AGO: f64 = 4e9;
+/// A pull request that is being deployed.
+const BASKET: &str = "https://github.com/example-org/shop/pull/41";
 
 /// What a board file holds of a session that runs in the session host `name`.
 fn linked(name: &str, location: &str, program_pid: u32, session: &Value, items: &Value) -> Value {
@@ -160,8 +163,13 @@ fn checkout_items() -> Value {
         },
         "pull-request": {
             "kind": "pr", "status": "open", "title": "Checkout page", "automatic": true,
-            "url": "https://git.example/shop/pull/42", "prState": "open", "checks": "passing",
-            "prStateRead": NOW, "seq": 8, "updatedAt": NOW,
+            "url": "https://github.com/example-org/shop/pull/42", "prState": "open",
+            "checks": "passing", "prStateRead": NOW, "deployReady": true, "seq": 8,
+            "updatedAt": NOW,
+        },
+        "basket": {
+            "kind": "pr", "status": "open", "title": "Basket", "url": BASKET, "seq": 1,
+            "updatedAt": NOW,
         },
         "review": {
             "kind": "waiting", "status": "done", "title": "Review of the texts",
@@ -195,18 +203,26 @@ fn deliveries() -> Value {
     })
 }
 
-fn deploy_items() -> Value {
-    let url = "https://git.example/shop/pull/41";
+/// The board of a hub that ended before the board had a deploy queue. The queue of the server that
+/// starts on it takes over its row.
+fn deployments_board() -> Value {
     json!({
-        "deploy-shop-41": {
-            "kind": "deploy", "status": "open", "title": "Basket", "url": url,
+        "version": 1,
+        "seq": 5,
+        "session": {
+            "archived": true, "updatedAt": NOW, "finishedAt": NOW,
+            "finishedNote": "Both are live.", "views": ["deployments"],
+        },
+        "items": {"deploy-shop-41": {
+            "kind": "deploy", "status": "open", "title": "Basket", "url": BASKET,
             "repo": "shop", "number": 41, "deployState": "deploying",
             "runs": [{
-                "url": "https://git.example/shop/runs/7", "label": "Deploy", "state": "running",
-                "stage": "production",
+                "url": "https://github.com/example-org/shop/actions/runs/7", "label": "Deploy",
+                "state": "running", "stage": "production",
             }],
             "requestSeq": 5, "requestedAt": NOW, "seq": 5, "updatedAt": NOW,
-        },
+        }},
+        "deliveries": {},
     })
 }
 
@@ -335,20 +351,15 @@ fn write_boards(board: &Harness, plan: &Path, no_plan: &Path) {
     payments["link"]["takesDeliveries"] = json!(true);
     board.write_board("payments", &payments);
 
-    let session = json!({
-        "archived": true, "updatedAt": NOW, "finishedAt": NOW, "finishedNote": "Both are live.",
-        "views": ["deployments"],
-    });
-    let deployments = json!({
-        "version": 1, "seq": 5, "session": session, "items": deploy_items(), "deliveries": {},
-    });
-    board.write_board("deployments", &deployments);
     board.write_board_text("unreadable", "{");
 }
 
 #[tokio::test]
 async fn full_board() {
-    let desk = StartDesk::new();
+    let desk = StartDesk::configured(|config| {
+        config.deploy_owners = ["example-org".to_owned()].into();
+        write_board_into(&config.state_dir, "deployments", &deployments_board());
+    });
     let board = &desk.board;
     // Every session host in the directory is asked for its program, so none may stall yet.
     move_link(&desk).await;
@@ -418,6 +429,7 @@ async fn full_board() {
             replace(session, &format!("/messages/{message}/id"), &id);
         }
     }
+    replace(&mut sample, "/deploys/stamp", "stamp-1");
     for started in 0..3 {
         let directory = format!("/starting/{started}/directory");
         relocate(&mut sample, &directory, &desk.work());

@@ -145,7 +145,7 @@ impl Line {
                 .is_some_and(|(sid, reference)| marks.contains(&mark(sid, reference)))
     }
 
-    fn event(&self, name: &'static str, entry: Option<&str>) -> PendingEvent {
+    pub(super) fn event(&self, name: &'static str, entry: Option<&str>) -> PendingEvent {
         PendingEvent::new(
             name,
             [

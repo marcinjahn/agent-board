@@ -6,9 +6,10 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, RwLock};
 use std::time::Instant;
 
-use board_core::board::{Board, Fields, MalformedItem, displayed_title};
+use board_core::board::{Board, Fields, Item, displayed_title};
 use board_core::config::{Config, PushOff};
-use board_core::deploy::Deploys;
+use board_core::delivery::Applied;
+use board_core::deploy_queue::{DeployQueue, QueueRefusal};
 use board_core::derived_state::{SessionActivity, remove_open_dialogs};
 use board_core::events::{EventLog, PendingEvents};
 use board_core::initiative::Plan;
@@ -29,6 +30,7 @@ use crate::activity::Activities;
 use crate::addresses::ListenStates;
 use crate::callers_record::CallersRecord;
 use crate::controllable::Refusal;
+use crate::deploy_queue::KeptQueue;
 use crate::directory_checks::DirectoryChecks;
 use crate::ending::Endings;
 use crate::error::{Error, chain};
@@ -128,6 +130,7 @@ pub(crate) struct AppState {
 /// What only the holder of the board-write lock may touch.
 struct Boards {
     store: Store,
+    queue: KeptQueue,
     unreadable: UnreadableLog,
 }
 
@@ -143,6 +146,11 @@ impl AppState {
                 &store,
             ),
             boards: Mutex::new(Boards {
+                queue: KeptQueue::open(
+                    config.push.private_directory.as_deref(),
+                    &store,
+                    Timestamp::now(),
+                ),
                 store,
                 unreadable: UnreadableLog::default(),
             }),
@@ -471,6 +479,7 @@ impl<'a> Locked<'a> {
         let live = self.boards.store.is_live(sid)?;
         let ending = self.app.endings.shown(sid, live, Instant::now());
         let mut view = board.view(sid, live, epoch_seconds(self.at))?;
+        self.show_deployments(sid, &mut view)?;
         if let Some(ending) = ending {
             view.insert("ending".to_owned(), ending);
         }
@@ -526,8 +535,9 @@ impl<'a> Locked<'a> {
             .initiative_dir()
             .and_then(|directory| self.app.initiatives.plan(directory));
         let session = board.session();
-        let items = board.items().map(|(_, item)| item);
-        let to_draw = views::to_draw(&session, items, plan.is_some());
+        let items = view.get("items").and_then(Value::as_array);
+        let items = items.into_iter().flatten().filter_map(Value::as_object);
+        let to_draw = views::to_draw(&session, items.map(Item::new), plan.is_some());
         for (key, names) in [
             ("views", to_draw),
             ("declaredViews", views::declared(&session)),
@@ -560,6 +570,16 @@ impl<'a> Locked<'a> {
     /// typed.
     pub fn is_pause_message_held(&self, sid: &str, board: &Board) -> bool {
         self.read_activity(sid, board, |activity| pause::is_held(board, activity))
+    }
+
+    /// Whether the session is paused or about to be, or its resume message is still to be typed.
+    pub fn is_paused(&self, sid: &str, board: &Board) -> bool {
+        pause::is_message_due(board)
+            || self
+                .read_activity(sid, board, |activity| {
+                    pause::shown(board, activity, true, self.at)
+                })
+                .is_some_and(|shown| shown.state != pause::State::Resuming)
     }
 
     /// What `ask` reads from the activity of the session.
@@ -630,27 +650,89 @@ impl<'a> Locked<'a> {
     }
 
     /// The item as the API shows it, if the board has it.
-    pub fn item_view(&self, board: &Board, item_id: &str) -> Result<Option<Fields>, MalformedItem> {
-        board.item_view(item_id, epoch_seconds(self.at))
+    pub fn item_view(&self, board: &Board, item_id: &str) -> Result<Option<Fields>, Error> {
+        let mut item = board.item_view(item_id, epoch_seconds(self.at))?;
+        if let Some(item) = &mut item {
+            self.show_deploy(item)?;
+        }
+        Ok(item)
     }
 
-    pub fn deploys(&self) -> Deploys<'_, impl Fn(&str, &Board) -> bool> {
-        // The probe has no way to fail, so a lifeline that cannot be probed is taken for one of a
-        // session that does not run.
-        let is_live = |sid: &str| {
-            self.boards.store.is_live(sid).unwrap_or_else(|error| {
-                tracing::warn!("cannot tell whether session {sid} runs: {error}");
-                false
-            })
+    /// The deployment that the API shows as this item of the session, if it is one.
+    pub fn deployment_item(&self, sid: &str, item_id: &str) -> Option<Fields> {
+        let queue = self.deploy_queue();
+        if queue.last_hub() != Some(sid) {
+            return None;
+        }
+        queue.item(item_id, self.at).ok()
+    }
+
+    /// Tells on the items of a session how the deployments of its pull requests stand, and adds the
+    /// whole deploy queue to those of the hub.
+    fn show_deployments(&self, sid: &str, view: &mut Fields) -> Result<(), Error> {
+        let Some(items) = view.get_mut("items").and_then(Value::as_array_mut) else {
+            return Ok(());
         };
-        Deploys::new(
-            &self.boards.store,
-            &self.app.events,
-            &self.app.config.deploy_owners,
-            move |sid, board| {
-                board.link().is_some_and(|link| link.takes_deliveries) && is_live(sid)
-            },
-        )
+        for item in items.iter_mut().filter_map(Value::as_object_mut) {
+            self.show_deploy(item)?;
+        }
+        let queue = self.deploy_queue();
+        if queue.last_hub() == Some(sid) {
+            items.extend(queue.items(self.at).into_iter().map(Value::Object));
+        }
+        Ok(())
+    }
+
+    /// Tells on the item of a pull request how its deployment stands. It is derived here alone, so
+    /// one that is stored is taken off.
+    fn show_deploy(&self, item: &mut Fields) -> Result<(), Error> {
+        const DEPLOY: &str = "deploy";
+
+        item.shift_remove(DEPLOY);
+        let view = Item::new(&*item);
+        let Some(pull) = view.pull_request() else {
+            return Ok(());
+        };
+        let owners = &self.app.config.deploy_owners;
+        let is_open = view.is_open();
+        if let Some(deploy) = self.deploy_queue().pull_deploy(&pull, is_open, owners) {
+            item.insert(DEPLOY.to_owned(), serde_json::to_value(deploy)?);
+        }
+        Ok(())
+    }
+
+    pub fn deploy_queue(&self) -> &DeployQueue {
+        self.boards.queue.get()
+    }
+
+    /// Changes the deploy queue as someone asked for, and records the events once it is written.
+    /// Nothing changes when it is refused or cannot be written.
+    pub fn change_queue<T>(
+        &mut self,
+        change: impl FnOnce(&mut DeployQueue) -> Result<Applied<T>, QueueRefusal>,
+    ) -> Result<T, Error> {
+        self.boards.queue.check()?;
+        let mut queue = self.deploy_queue().clone();
+        let applied = change(&mut queue)?;
+        if applied.changed {
+            self.boards.queue.put(queue)?;
+            self.record(applied.events);
+        }
+        Ok(applied.value)
+    }
+
+    /// Lets the deploy queue follow what happened to a session. Nobody asked for that, so a queue
+    /// that cannot be written stays as it is and is logged.
+    pub fn update_queue(&mut self, change: impl FnOnce(&mut DeployQueue) -> Applied) {
+        let mut queue = self.deploy_queue().clone();
+        let applied = change(&mut queue);
+        if !applied.changed {
+            return;
+        }
+        match self.boards.queue.put(queue) {
+            Ok(()) => self.record(applied.events),
+            Err(error) => tracing::error!("cannot update the deploy queue:\n{}", chain(&error)),
+        }
     }
 }
 

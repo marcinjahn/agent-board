@@ -34,7 +34,10 @@ pub enum QueueRefusal {
     CalledOff(String),
     #[error("deployment {0} has no unconfirmed message to send again")]
     NothingToSendAgain(String),
-    #[error("only the accepted deploy hub can do this")]
+    #[error(
+        "only the accepted deploy hub can do this; a session that said it is the hub waits until \
+         the owner presses \"Accept\" on the Deploys place of the board"
+    )]
     NotTheHub,
     #[error("session {0} does not say that it is a deploy hub")]
     NotDeclared(String),
@@ -51,7 +54,7 @@ impl QueueRefusal {
             | Self::NoteTooLong
             | Self::NoHoldWords => 400,
             Self::NotTheHub => 403,
-            Self::Deployment(DeploymentError::IdTaken(_) | DeploymentError::Malformed(_))
+            Self::Deployment(DeploymentError::IdTaken(_))
             | Self::NoteUnread
             | Self::Finished(_)
             | Self::NotHeld(_)

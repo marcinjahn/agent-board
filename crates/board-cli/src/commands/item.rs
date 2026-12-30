@@ -2,8 +2,10 @@
 
 use std::process::ExitCode;
 
+use board_core::board::Fields;
 use board_core::id::is_valid_id;
-use serde_json::{Map, Value};
+use clap::Args;
+use serde_json::Value;
 
 use crate::client::Client;
 use crate::commands::{Failure, current_session};
@@ -12,34 +14,63 @@ use crate::json_io;
 
 const USAGE: &str = "usage: agent-board item <item-id> [json] [--session <SID>]";
 
-/// Adds item `id` to the board of session `sid`, or sets its fields from `json`, which is read
-/// from stdin when it is not given. `phase` and `task`, when given, are set as the fields of those
-/// names; `task` is only taken together with `phase`. The session is kept alive.
+/// The fields of an item that have an option of their own.
+#[derive(Debug, Default, PartialEq, Eq, Args)]
+pub struct FieldOptions {
+    /// The phase of the session's initiative the item belongs to
+    #[arg(long, value_name = "ID")]
+    pub phase: Option<String>,
+    /// The task of that phase the item stands for
+    #[arg(long, value_name = "ID")]
+    pub task: Option<String>,
+    /// Offer the pull request to the deploy queue
+    #[arg(long, conflicts_with = "no_deploy_ready")]
+    pub deploy_ready: bool,
+    /// Take the offer back
+    #[arg(long)]
+    pub no_deploy_ready: bool,
+}
+
+impl FieldOptions {
+    /// Whether the pull request is offered, `None` when neither option says.
+    fn offer(&self) -> Option<bool> {
+        (self.deploy_ready || self.no_deploy_ready).then_some(self.deploy_ready)
+    }
+}
+
+/// Adds item `id` to the board of session `sid`, or sets its fields from `json`, and those that
+/// `options` gives. Without `json` the fields are read from stdin, unless an option says whether
+/// the pull request is offered, which is a whole change by itself. The session is kept alive.
 ///
 /// # Errors
 ///
-/// Fails with a usage message for an invalid item id, for a `task` without a `phase`, when the
-/// fields are not a JSON object or hold a `phase` or `task` besides the one given, and with the
-/// server's error when it rejects them.
+/// Fails with a usage message for an invalid item id, for a task without a phase, when the fields
+/// are not a JSON object or hold one that an option gives too, and with the server's error when it
+/// rejects them.
 pub fn run(
     ctx: &Context,
     sid: &str,
     id: Option<String>,
     json: Option<String>,
-    phase: Option<String>,
-    task: Option<String>,
+    options: FieldOptions,
 ) -> Result<ExitCode, Failure> {
     let Some(id) = id.filter(|id| is_valid_id(id)) else {
         return Err(Failure::new(USAGE));
     };
-    if task.is_some() && phase.is_none() {
+    if options.task.is_some() && options.phase.is_none() {
         return Err(Failure::new(
             "--task goes with --phase, which names the phase the task is of",
         ));
     }
-    let mut fields = json_io::object_argument(json)?;
-    set_from_option(&mut fields, "phase", phase)?;
-    set_from_option(&mut fields, "task", task)?;
+    let offer = options.offer();
+    let mut fields = if json.is_none() && offer.is_some() {
+        Fields::new()
+    } else {
+        json_io::object_argument(json)?
+    };
+    set_from_option(&mut fields, "phase", "--phase", options.phase)?;
+    set_from_option(&mut fields, "task", "--task", options.task)?;
+    set_from_option(&mut fields, "deployReady", "--deploy-ready", offer)?;
     Client::of_session(ctx)
         .request(
             "PATCH",
@@ -51,11 +82,12 @@ pub fn run(
     Ok(ExitCode::SUCCESS)
 }
 
-/// Sets the field `name` to the value of the option of that name, when the option is given.
+/// Sets the field `name` to the value that `option` gives, when it is given.
 fn set_from_option(
-    fields: &mut Map<String, Value>,
+    fields: &mut Fields,
     name: &str,
-    value: Option<String>,
+    option: &str,
+    value: Option<impl Into<Value>>,
 ) -> Result<(), Failure> {
     let Some(value) = value else {
         return Ok(());
@@ -63,14 +95,13 @@ fn set_from_option(
     match fields.insert(name.to_owned(), value.into()) {
         None => Ok(()),
         Some(_) => Err(Failure::new(format!(
-            r#"give the {name} once, with --{name} or as "{name}" in the JSON"#
+            r#"give the {name} once, with {option} or as "{name}" in the JSON"#
         ))),
     }
 }
 
 /// Reads an argument that `item` ignores. Its own options are refused there, as
-/// [`current_session::ignored_argument`] refuses `--session`: their values would be dropped in
-/// silence.
+/// [`current_session::ignored_argument`] refuses `--session`: they would be dropped in silence.
 ///
 /// # Errors
 ///
@@ -80,6 +111,10 @@ pub fn ignored_argument(value: &str) -> Result<String, &'static str> {
         Err("--phase goes before the arguments that are ignored")
     } else if is_option(value, "--task") {
         Err("--task goes before the arguments that are ignored")
+    } else if is_option(value, "--deploy-ready") {
+        Err("--deploy-ready goes before the arguments that are ignored")
+    } else if is_option(value, "--no-deploy-ready") {
+        Err("--no-deploy-ready goes before the arguments that are ignored")
     } else {
         current_session::ignored_argument(value)
     }

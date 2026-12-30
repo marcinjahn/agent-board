@@ -1,5 +1,5 @@
 //! What a test puts in place or reads back around the server: the state directory, the event
-//! log, the lifelines of running sessions and deploy hubs.
+//! log, the lifelines and links of running sessions.
 
 use std::fs::{self, File};
 use std::path::PathBuf;
@@ -8,7 +8,7 @@ use std::time::{Duration, Instant};
 
 use board_core::board::Link;
 use rustix::process::{Pid, Signal, kill_process};
-use serde_json::{Value, json};
+use serde_json::Value;
 
 use super::{Board, DEPLOY_OWNER, POLL};
 
@@ -91,19 +91,8 @@ impl Board {
         })
     }
 
-    /// A deploy hub that takes requests: its Claude Code runs, and its board is linked to a session
-    /// host that takes deliveries. That session host does not exist, so typing a request fails.
-    pub fn make_hub(&self, sid: &str) {
-        self.session(
-            sid,
-            &json!({"title": "deploy hub", "views": ["deployments"]}),
-        );
-        self.link(sid);
-        self.make_live(sid);
-    }
-
     /// Links the board of `sid` to a session host of the same name that takes deliveries.
-    fn link(&self, sid: &str) {
+    pub(super) fn link(&self, sid: &str) {
         let store = self.store();
         let mut board = store.load(sid).expect("the board of the session");
         board.set_link(&Link {

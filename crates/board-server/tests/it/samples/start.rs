@@ -38,7 +38,7 @@ impl StartDesk {
     }
 
     /// As [`StartDesk::new`], with the server's configuration changed by `adjust`.
-    fn configured(adjust: impl FnOnce(&mut Config)) -> Self {
+    pub(super) fn configured(adjust: impl FnOnce(&mut Config)) -> Self {
         let directory = || tempfile::tempdir().expect("a temporary directory");
         let (runtime, server_bin, desktop_bin, work) =
             (directory(), directory(), directory(), directory());

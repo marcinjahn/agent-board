@@ -534,7 +534,7 @@ enum Linking {
 /// The session goes on under the new id, so it is given the initiative directory and the declared
 /// views of the board that loses the link, each unless it has decided on that itself. Its pause,
 /// its silence and its session tag move there, off the board that loses the link, each unless the
-/// new one has its own.
+/// new one has its own. A deploy hub is one under the new id as well.
 ///
 /// A session that registers through its resumed start goes on with the whole board it had, under
 /// whichever id, and is told to carry on if it was paused. The start is returned.
@@ -593,6 +593,10 @@ fn link(locked: &mut Locked<'_>, sid: &Id, host: &Host, again: bool) -> Result<L
         if let Some(resumed) = resumed {
             locked.record(resumed.events);
         }
+    }
+    let earlier = losing.iter().map(|(session, _)| session.as_str());
+    for from in former.into_iter().chain(earlier) {
+        locked.update_queue(|queue| queue.move_hub(from, sid.as_str()));
     }
     let start = started_as
         .as_deref()

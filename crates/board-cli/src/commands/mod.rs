@@ -430,12 +430,8 @@ pub enum ClientCommand {
         id: Option<String>,
         #[arg(allow_hyphen_values = true)]
         json: Option<String>,
-        /// The phase of the session's initiative the item belongs to
-        #[arg(long, value_name = "ID")]
-        phase: Option<String>,
-        /// The task of that phase the item stands for
-        #[arg(long, value_name = "ID")]
-        task: Option<String>,
+        #[command(flatten)]
+        options: item::FieldOptions,
         #[arg(
             hide = true,
             value_name = "IGNORED",
@@ -663,8 +659,7 @@ pub fn run(
             session,
             id,
             json,
-            phase,
-            task,
+            options,
             ..
         } => item::run(
             ctx,
@@ -672,8 +667,7 @@ pub fn run(
             non_empty(id),
             non_empty(json),
             // An empty phase or task is sent, for the server to refuse.
-            phase,
-            task,
+            options,
         ),
         ClientCommand::Show { session } => show::run(ctx, &session.resolve(environment)?),
         ClientCommand::Done {
@@ -709,6 +703,7 @@ fn non_empty(value: Option<String>) -> Option<String> {
 mod tests {
     use board_session_host::{host, pty};
 
+    use super::item::FieldOptions;
     use super::*;
 
     fn parse_line_or_help(words: &[&str]) -> Result<Parsed, Failure> {
@@ -812,7 +807,7 @@ The board:
       show the phases and tasks of the initiative in this directory on the
       session's tab
   deployment <verb> ...
-      the rows of a deploy hub: hub, add, state, run, note, list, find
+      the deploy queue: hub, add, show, state, hold, run, note, list, find
   --session <SID>, with any of these six:
       another session than the one this runs in
   serve  event  start-note"
@@ -919,8 +914,7 @@ The board:
                 session: SessionOption::default(),
                 id: None,
                 json: None,
-                phase: None,
-                task: None,
+                options: FieldOptions::default(),
                 _extra: vec![]
             }
         );
@@ -977,8 +971,7 @@ The board:
                 session: SessionOption::default(),
                 id: some(""),
                 json: some("{}"),
-                phase: None,
-                task: None,
+                options: FieldOptions::default(),
                 _extra: vec![]
             }
         );
@@ -1043,8 +1036,7 @@ The board:
                 session: SessionOption::default(),
                 id: some("--id"),
                 json: some("-j"),
-                phase: None,
-                task: None,
+                options: FieldOptions::default(),
                 _extra: vec![]
             }
         );
@@ -1076,8 +1068,11 @@ The board:
             &["done", "a", "--note"],
             &["initiative", "--none"],
             &["deployment", "hub", "--none"],
+            &["deployment", "hub", "--notes"],
             &["deployment", "add", "url", "--title", "--t"],
+            &["deployment", "show", "row"],
             &["deployment", "state", "row", "queued", "--note", "-n"],
+            &["deployment", "hold", "row", "--before", "-b"],
             &["deployment", "run", "row", "url", "queued", "--stage", "-s"],
             &["deployment", "note", "row", "--text"],
             &["deployment", "list", "--all"],
@@ -1093,7 +1088,7 @@ The board:
 
             for place in command_words..=line.len() {
                 // Right after an option that takes a value, a word is that value.
-                if ["--title", "--stage"].contains(&line[place - 1])
+                if ["--title", "--stage", "--before"].contains(&line[place - 1])
                     || (line[0] == "deployment" && line[place - 1] == "--note")
                 {
                     continue;
@@ -1130,8 +1125,10 @@ The board:
                     session: SessionOption::default(),
                     id: some("a"),
                     json: some("{}"),
-                    phase: some("63"),
-                    task: None,
+                    options: FieldOptions {
+                        phase: some("63"),
+                        ..FieldOptions::default()
+                    },
                     _extra: vec![]
                 },
                 "{line:?}"
@@ -1166,8 +1163,11 @@ The board:
                     session: SessionOption::default(),
                     id: some("a"),
                     json: some("{}"),
-                    phase: some("63"),
-                    task: some("13"),
+                    options: FieldOptions {
+                        phase: some("63"),
+                        task: some("13"),
+                        ..FieldOptions::default()
+                    },
                     _extra: vec![]
                 },
                 "{line:?}"
@@ -1187,6 +1187,44 @@ The board:
                 "{line:?}: {message}"
             );
         }
+    }
+
+    #[test]
+    fn item_offers_a_pull_request_or_takes_the_offer_back() {
+        for (option, deploy_ready) in [("--deploy-ready", true), ("--no-deploy-ready", false)] {
+            for line in [&["item", option, "a"], &["item", "a", option]] {
+                assert_eq!(
+                    client(line),
+                    ClientCommand::Item {
+                        session: SessionOption::default(),
+                        id: some("a"),
+                        json: None,
+                        options: FieldOptions {
+                            deploy_ready,
+                            no_deploy_ready: !deploy_ready,
+                            ..FieldOptions::default()
+                        },
+                        _extra: vec![]
+                    },
+                    "{line:?}"
+                );
+            }
+            let ignored = launcher_error(&["a", "{}", "more", option], "item");
+            assert!(
+                ignored.contains(&format!(
+                    "{option} goes before the arguments that are ignored"
+                )),
+                "{ignored}"
+            );
+        }
+        let both = launcher_error(&["a", "--deploy-ready", "--no-deploy-ready"], "item");
+        assert!(both.contains("cannot be used with"), "{both}");
+    }
+
+    #[test]
+    fn a_session_that_is_no_hub_any_more_does_not_say_what_it_reads() {
+        let message = launcher_error(&["hub", "--notes", "--none"], "deployment");
+        assert!(message.contains("cannot be used with"), "{message}");
     }
 
     #[test]

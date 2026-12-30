@@ -28,9 +28,29 @@ pub(crate) mod task_changes;
 pub(crate) mod usage;
 pub(crate) mod waiting;
 
-use board_core::board::Board;
+use board_core::board::{Board, Fields};
 use board_core::store::BOARD_VERSION;
-use serde_json::json;
+use serde_json::{Value, json};
+
+use crate::error::Error;
+
+/// The text under `key` of a request's body.
+fn text<'a>(body: &'a Fields, key: &str) -> Result<&'a str, Error> {
+    optional_text(body, key)?.ok_or_else(|| must_be_text(key))
+}
+
+/// The text under `key`, where `null` counts as none.
+fn optional_text<'a>(body: &'a Fields, key: &str) -> Result<Option<&'a str>, Error> {
+    match body.get(key) {
+        None | Some(Value::Null) => Ok(None),
+        Some(Value::String(text)) => Ok(Some(text)),
+        Some(_) => Err(must_be_text(key)),
+    }
+}
+
+fn must_be_text(key: &str) -> Error {
+    Error::bad_request(format!("{key} must be a text"))
+}
 
 /// The board of a session that has none yet.
 pub(crate) fn new_board() -> Board {

@@ -1,30 +1,36 @@
-//! The `deployments` view of a session: declaring it or taking it back, and the operations on its
-//! rows, which are items.
+//! What a session does with the deploy queue: it says that it is the deploy hub, or takes that
+//! back, and as the accepted hub it works on the entries.
 
-use board_core::board::{Board, Fields};
+use board_core::board::Fields;
 use board_core::delivery::Applied;
-use board_core::deployments::{self, DeploymentError, RowState, RunReport, RunState};
-use board_core::item_write::Write;
+use board_core::deploy_queue::{DeployQueue, Outcome, QueueRefusal};
+use board_core::deployments::{RowState, RunReport, RunState};
 use board_core::views::DEPLOYMENTS;
+use jiff::Timestamp;
 use serde_json::{Value, json};
 
+use crate::deploy_facts::settle_ended_hubs;
 use crate::error::Error;
-use crate::handlers::{items, sessions};
+use crate::handlers::{optional_text, sessions, text};
 use crate::routes::Id;
 use crate::state::Locked;
 
 /// Declares that the session is a deploy hub, or takes it back with `declared: false`, and answers
-/// with the session.
+/// with the session. `notes` says that it reads deploy notes. It gets deployments once the user has
+/// accepted it.
 pub(crate) fn declare(locked: &mut Locked<'_>, sid: &Id, body: &Fields) -> Result<Value, Error> {
-    let declared = body
-        .get("declared")
-        .and_then(Value::as_bool)
-        .ok_or_else(|| Error::bad_request("declared must be true or false"))?;
+    let declared =
+        optional_flag(body, "declared")?.ok_or_else(|| must_be_true_or_false("declared"))?;
+    let reads_notes = optional_flag(body, "notes")?.unwrap_or_default();
     let mut board = locked.load(sid)?;
+    settle_ended_hubs(locked);
+    let at = locked.at();
     if declared {
         board.declare_view(DEPLOYMENTS.name);
+        locked.change_queue(|queue| Ok(queue.declare(sid.as_str(), reads_notes, at)))?;
     } else {
         board.take_back_view(DEPLOYMENTS.name);
+        locked.change_queue(|queue| Ok(queue.hub_ended(sid.as_str(), at)))?;
     }
     board.session_mut().set_updated_at(&locked.stamp());
     locked.store().touch(&mut board)?;
@@ -32,41 +38,65 @@ pub(crate) fn declare(locked: &mut Locked<'_>, sid: &Id, body: &Fields) -> Resul
     sessions::view(locked, sid, &board)
 }
 
-/// Every row, finished ones too.
+/// Every entry of the queue in short, finished ones too.
 pub(crate) fn list(locked: &mut Locked<'_>, sid: &Id) -> Result<Value, Error> {
-    let board = locked.load(sid)?;
-    Ok(json!({"rows": deployments::rows(&board)}))
+    check_is_hub(locked, sid)?;
+    Ok(json!({"rows": locked.deploy_queue().rows()}))
 }
 
-/// Adds the row of a pull request or workflow run and answers with its id.
+/// Adds a pull request or workflow run, or takes over the request of the user for it, and answers
+/// with the entry's id and state, and whether its deployment was under way already.
 pub(crate) fn add(locked: &mut Locked<'_>, sid: &Id, body: &Fields) -> Result<Value, Error> {
     let url = text(body, "url")?;
     let title = optional_text(body, "title")?;
-    let (_, row_id) = apply(locked, sid, |board, write| {
-        deployments::add(board, write, url, title)
-    })?;
-    Ok(json!({"id": row_id}))
+    let placed = change(locked, sid, |queue, at| queue.add(url, title, at))?;
+    let entry = locked.deploy_queue().entry(&placed.id)?;
+    Ok(json!({
+        "id": placed.id,
+        "state": entry.state.as_str(),
+        "underWay": placed.outcome == Outcome::UnderWay,
+    }))
 }
 
-/// Sets the state of a row, with a note if one is given, and answers with the item.
+/// An entry as text, with the deploy note and the signals the user gave.
+pub(crate) fn show(locked: &mut Locked<'_>, sid: &Id, entry: &Id) -> Result<Value, Error> {
+    check_is_hub(locked, sid)?;
+    Ok(json!({"text": locked.deploy_queue().show(entry.as_str())?}))
+}
+
+/// Sets how far a deployment is, with a note if one is given, and answers with it as an item. For
+/// `needs_you`, `question` can name the item of the hub's board that asks the user.
 pub(crate) fn set_state(
     locked: &mut Locked<'_>,
     sid: &Id,
-    row_id: &Id,
+    entry: &Id,
     body: &Fields,
 ) -> Result<Value, Error> {
     let state: RowState = text(body, "state")?.parse()?;
     let note = optional_text(body, "note")?;
-    change(locked, sid, row_id, |board, write| {
-        deployments::state(board, write, row_id.as_str(), state, note)
+    let question = optional_text(body, "question")?;
+    if question.is_some() && state != RowState::NeedsYou {
+        return Err(Error::bad_request(
+            "a question goes with the state needs_you alone",
+        ));
+    }
+    change_item(locked, sid, entry, |queue, id, at| {
+        let set = queue.set_state(id, state, note, at)?;
+        if question.is_none() {
+            return Ok(set);
+        }
+        let asked = queue.ask(id, question, at)?;
+        let mut events = set.events;
+        events.extend(asked.events);
+        Ok(Applied { events, ..asked })
     })
 }
 
-/// Adds a workflow run to a row or updates it, and answers with the item.
+/// Adds a workflow run to a deployment or updates it, and answers with the deployment as an item.
 pub(crate) fn report_run(
     locked: &mut Locked<'_>,
     sid: &Id,
-    row_id: &Id,
+    entry: &Id,
     body: &Fields,
 ) -> Result<Value, Error> {
     let state: RunState = text(body, "state")?.parse()?;
@@ -76,69 +106,75 @@ pub(crate) fn report_run(
         label: optional_text(body, "label")?,
         stage: optional_text(body, "stage")?,
     };
-    change(locked, sid, row_id, |board, write| {
-        deployments::run(board, write, row_id.as_str(), &report)
+    change_item(locked, sid, entry, |queue, id, at| {
+        queue.report_run(id, &report, at)
     })
 }
 
-/// Sets the note of a row, or removes it with an empty one, and answers with the item.
+/// Sets the hub's note on a deployment, or removes it with an empty one, and answers with the
+/// deployment as an item.
 pub(crate) fn set_note(
     locked: &mut Locked<'_>,
     sid: &Id,
-    row_id: &Id,
+    entry: &Id,
     body: &Fields,
 ) -> Result<Value, Error> {
     let note = text(body, "note")?;
-    change(locked, sid, row_id, |board, write| {
-        deployments::note(board, write, row_id.as_str(), note)
+    change_item(locked, sid, entry, |queue, id, at| {
+        queue.set_hub_note(id, note, at)
     })
 }
 
-fn change(
+/// Holds a deployment before what `before` says, until the user lets the hub go on, and answers
+/// with the deployment as an item.
+pub(crate) fn hold(
     locked: &mut Locked<'_>,
     sid: &Id,
-    row_id: &Id,
-    operation: impl FnOnce(&mut Board, &Write<'_>) -> Result<Applied, DeploymentError>,
+    entry: &Id,
+    body: &Fields,
 ) -> Result<Value, Error> {
-    let (board, ()) = apply(locked, sid, operation)?;
-    items::item_view(locked, &board, row_id)
+    let before = text(body, "before")?;
+    change_item(locked, sid, entry, |queue, id, at| {
+        queue.hold(id, before, at)
+    })
 }
 
-/// Runs an operation on the session's board, and saves the board and records the events if the
-/// operation changed it.
-fn apply<T>(
+fn change_item(
     locked: &mut Locked<'_>,
     sid: &Id,
-    operation: impl FnOnce(&mut Board, &Write<'_>) -> Result<Applied<T>, DeploymentError>,
-) -> Result<(Board, T), Error> {
-    let mut board = locked.load(sid)?;
-    let stamp = locked.stamp();
-    let write = Write {
-        sid: sid.as_str(),
-        at: &stamp,
-        seq: locked.store().touch(&mut board)?,
-    };
-    let applied = operation(&mut board, &write)?;
-    if applied.changed {
-        locked.save(sid.as_str(), &board)?;
-        locked.record(applied.events);
-    }
-    Ok((board, applied.value))
+    entry: &Id,
+    operation: impl FnOnce(&mut DeployQueue, &str, Timestamp) -> Result<Applied, QueueRefusal>,
+) -> Result<Value, Error> {
+    change(locked, sid, |queue, at| {
+        operation(queue, entry.as_str(), at)
+    })?;
+    let item = locked.deploy_queue().item(entry.as_str(), locked.at())?;
+    Ok(Value::Object(item))
 }
 
-fn text<'a>(body: &'a Fields, key: &str) -> Result<&'a str, Error> {
-    optional_text(body, key)?.ok_or_else(|| must_be_text(key))
+/// Changes the queue for the accepted hub, and for no other session.
+fn change<T>(
+    locked: &mut Locked<'_>,
+    sid: &Id,
+    operation: impl FnOnce(&mut DeployQueue, Timestamp) -> Result<Applied<T>, QueueRefusal>,
+) -> Result<T, Error> {
+    check_is_hub(locked, sid)?;
+    let at = locked.at();
+    locked.change_queue(|queue| operation(queue, at))
 }
 
-/// The text under `key`, where `null` counts as none.
-fn optional_text<'a>(body: &'a Fields, key: &str) -> Result<Option<&'a str>, Error> {
-    match body.get(key) {
-        None | Some(Value::Null) => Ok(None),
-        Some(Value::String(text)) => Ok(Some(text)),
-        Some(_) => Err(must_be_text(key)),
-    }
+fn check_is_hub(locked: &mut Locked<'_>, sid: &Id) -> Result<(), Error> {
+    locked.load(sid)?;
+    Ok(locked.deploy_queue().check_hub(sid.as_str())?)
 }
 
-fn must_be_text(key: &str) -> Error {
-    Error::bad_request(format!("{key} must be a text"))
+/// The flag under `key` of a request's body, if it has one.
+fn optional_flag(body: &Fields, key: &str) -> Result<Option<bool>, Error> {
+    body.get(key)
+        .map(|value| value.as_bool().ok_or_else(|| must_be_true_or_false(key)))
+        .transpose()
+}
+
+fn must_be_true_or_false(key: &str) -> Error {
+    Error::bad_request(format!("{key} must be true or false"))
 }

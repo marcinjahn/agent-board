@@ -4,13 +4,14 @@ use std::io;
 
 use axum::http::StatusCode;
 use board_core::board::{MalformedItem, NoSuchItem};
-use board_core::deploy::DeployError;
-use board_core::deployments::{DeploymentError, UnknownState};
+use board_core::deploy_queue::QueueRefusal;
+use board_core::deployments::UnknownState;
 use board_core::store::{LoadError, StoreError};
 use board_core::typed_delivery::{CloseError, SendAgainError};
 use tokio::task::JoinError;
 
 use crate::cleanup::UnreadableDirectory;
+use crate::deploy_queue::DeployQueueError;
 use crate::paired_devices::PairingError;
 use crate::push::key::PushKeyError;
 use crate::push::subscriptions::SubscriptionStoreError;
@@ -38,9 +39,9 @@ pub(crate) enum Error {
     #[error(transparent)]
     Malformed(#[from] MalformedItem),
     #[error(transparent)]
-    Deploy(#[from] DeployError),
+    Queue(#[from] QueueRefusal),
     #[error(transparent)]
-    Deployment(#[from] DeploymentError),
+    DeployQueue(#[from] DeployQueueError),
     #[error(transparent)]
     UnknownState(#[from] UnknownState),
     #[error(transparent)]
@@ -63,6 +64,8 @@ pub(crate) enum Error {
     ResumedStartId(#[source] getrandom::Error),
     #[error("cannot make an id for the message")]
     MessageId(#[source] getrandom::Error),
+    #[error("the control sockets of the session hosts cannot be read")]
+    ControlSockets(#[source] io::Error),
     #[error("the images directory cannot be used")]
     ImagesDirectory(#[source] io::Error),
     #[error(transparent)]
@@ -109,33 +112,30 @@ impl Error {
             Self::Load(LoadError::NoBoard { .. })
             | Self::NoSuchItem(_)
             | Self::Close(CloseError::NoSuchItem(_))
-            | Self::Deployment(DeploymentError::NoSuchRow(_))
             | Self::SendAgain(SendAgainError::NoSuchItem(_)) => {
                 Some((StatusCode::NOT_FOUND, self.to_string()))
             }
             Self::Refused { .. }
             | Self::Registered { .. }
             | Self::Close(CloseError::NotClosable(_))
-            | Self::Deployment(DeploymentError::IdTaken(_))
+            | Self::DeployQueue(
+                DeployQueueError::NoPrivateDirectory | DeployQueueError::Unusable,
+            )
             | Self::SendAgain(SendAgainError::NothingToSendAgain(_))
             | Self::PushSubscriptions(SubscriptionStoreError::Full) => {
                 Some((StatusCode::CONFLICT, self.to_string()))
             }
-            Self::UnknownState(_)
-            | Self::Deployment(DeploymentError::NotDeployable | DeploymentError::NotARun) => {
-                Some((StatusCode::BAD_REQUEST, self.to_string()))
-            }
+            Self::UnknownState(_) => Some((StatusCode::BAD_REQUEST, self.to_string())),
             Self::Start(_) => Some((StatusCode::SERVICE_UNAVAILABLE, self.to_string())),
             Self::Load(LoadError::Unreadable(_)) => {
                 Some((StatusCode::INTERNAL_SERVER_ERROR, self.to_string()))
             }
             Self::Pairing(error) => error.status().map(|status| (status, self.to_string())),
-            Self::Deploy(DeployError::Refused(refusal)) => Some((
+            Self::Queue(refusal) => Some((
                 StatusCode::from_u16(refusal.status()).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR),
                 refusal.to_string(),
             )),
-            Self::Deploy(DeployError::Store(_) | DeployError::Malformed(_))
-            | Self::Deployment(DeploymentError::Malformed(_))
+            Self::DeployQueue(DeployQueueError::Directory(_) | DeployQueueError::Serialize(_))
             | Self::SendAgain(SendAgainError::Malformed(_))
             | Self::Malformed(_)
             | Self::Store(_)
@@ -145,6 +145,7 @@ impl Error {
             | Self::Task(_)
             | Self::ResumedStartId(_)
             | Self::MessageId(_)
+            | Self::ControlSockets(_)
             | Self::ImagesDirectory(_)
             | Self::PushSubscriptions(_)
             | Self::PushKey(_) => None,
@@ -196,7 +197,7 @@ mod tests {
 
     #[test]
     fn a_refused_deploy_request_keeps_its_status_and_message() {
-        let error = Error::from(DeployError::from(Refusal::NoHub));
+        let error = Error::from(QueueRefusal::from(Refusal::NoHub));
         assert_eq!(
             error.reply(),
             Some((

@@ -252,6 +252,7 @@ impl DeployQueue {
     ) -> Result<Applied<Placed>, QueueRefusal> {
         const QUEUED: EntryState = EntryState::Taken(RowState::Queued);
         let address = Address::from_url(url).ok_or(DeploymentError::NotDeployable)?;
+        let mut events = PendingEvents::new();
         let (position, outcome) = match self.position_of(&address) {
             None => (
                 self.put_new(&address, QUEUED, Requester::Hub, at)?,
@@ -259,7 +260,7 @@ impl DeployQueue {
             ),
             Some(position) if self.entries[position].state == EntryState::Requested => {
                 self.check_takeable(position)?;
-                self.entries[position].take(at);
+                events = self.entries[position].take(at);
                 (position, Outcome::TakenOver)
             }
             Some(position) if self.entries[position].state.is_finished() => {
@@ -269,7 +270,9 @@ impl DeployQueue {
             Some(position) => return Ok(self.unchanged(position, Outcome::UnderWay)),
         };
         self.entries[position].set_title(title);
-        Ok(self.placed(position, outcome, at))
+        let placed = self.placed(position, outcome, at);
+        events.extend(placed.events);
+        Ok(Applied { events, ..placed })
     }
 
     /// Sets how far a deployment is, and the hub's note on it if one is given: an empty one removes
@@ -352,13 +355,15 @@ impl DeployQueue {
         }
         self.check_takeable(position)?;
         let entry = &mut self.entries[position];
-        entry.take(at);
+        let mut events = entry.take(at);
         entry.set_state(EntryState::Taken(RowState::NeedsYou), at);
         entry.hold = Some(Hold {
             before: before.to_owned(),
             since: at,
         });
-        Ok(self.changed(position, "deploy_held", at))
+        let held = self.changed(position, "deploy_held", at);
+        events.extend(held.events);
+        Ok(Applied { events, ..held })
     }
 
     /// Names the item of the hub's own board in which it asks the owner about a deployment, which
@@ -401,14 +406,14 @@ impl DeployQueue {
         let position = self.position(id)?;
         self.check_takeable(position)?;
         let mut entry = self.entries[position].clone();
-        entry.take(at);
+        let events = entry.take(at);
         change(&mut entry)?;
         self.entries[position] = entry;
         self.touch(position, at);
         Ok(Applied {
             value: (),
             changed: true,
-            events: PendingEvents::new(),
+            events,
         })
     }
 
@@ -424,17 +429,25 @@ impl DeployQueue {
 }
 
 impl Entry {
-    /// Makes a request the hub's, which shows by that that it knows of it.
-    fn take(&mut self, at: Timestamp) {
-        if self.state == EntryState::Requested {
-            self.drop_due_lines(|kind| kind == LineKind::Requested);
-            for line in &mut self.lines {
-                if line.kind == LineKind::Requested {
-                    line.confirm();
-                }
-            }
-            self.set_state(EntryState::Taken(RowState::Queued), at);
+    /// Makes a request the hub's, which shows by that that it knows of it. The message of it that
+    /// this confirms is recorded as `confirmed`.
+    fn take(&mut self, at: Timestamp) -> PendingEvents {
+        if self.state != EntryState::Requested {
+            return PendingEvents::new();
         }
+        self.drop_due_lines(|kind| kind == LineKind::Requested);
+        let id = &self.id;
+        let events = self
+            .lines
+            .iter_mut()
+            .filter(|line| line.kind == LineKind::Requested && !line.is_confirmed())
+            .map(|line| {
+                line.confirm();
+                line.event("confirmed", Some(id))
+            })
+            .collect();
+        self.set_state(EntryState::Taken(RowState::Queued), at);
+        events
     }
 
     fn set_hub_note(&mut self, text: &str) {
@@ -560,9 +573,14 @@ mod tests {
         let line = queue.due(&RUNNING).remove(0);
         assert!(queue.record_sent(&line, 1, at(1)).changed);
 
-        for url in [PULL, OTHER_PULL] {
+        for (url, told) in [
+            (PULL, ["confirmed", "deploy_queued"].as_slice()),
+            (OTHER_PULL, ["deploy_queued"].as_slice()),
+        ] {
             let taken = queue.add(url, None, at(2)).unwrap();
             assert_eq!(taken.value.outcome, Outcome::TakenOver);
+            let names: Vec<_> = taken.events.iter().map(PendingEvent::name).collect();
+            assert_eq!(names, told);
         }
         assert_eq!(queue.due(&RUNNING).len(), 0, "it knows of both");
         let entry = queue.entry(ID).unwrap();

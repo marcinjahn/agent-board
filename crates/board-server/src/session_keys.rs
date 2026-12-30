@@ -32,6 +32,8 @@ pub(crate) struct SessionKeys {
 #[derive(Debug, Default)]
 struct Known {
     holders: HashMap<SecretDigest, Holder>,
+    /// The session hosts that said they know no session keys.
+    without_key: Vec<Holder>,
     dead_since: HashMap<SecretDigest, Instant>,
 }
 
@@ -67,6 +69,30 @@ impl SessionKeys {
         Ok(self.known().learn(answers, digest, Instant::now()))
     }
 
+    /// Whether the session host `name` is known to have no session key. Nothing is asked.
+    pub fn is_without_key(&self, directory: &SocketDirectory, name: &str) -> bool {
+        has_host(&self.known().without_key, directory, name)
+    }
+
+    /// Learns whether the session host `name` has a session key, asking only when that is not
+    /// known already.
+    ///
+    /// # Errors
+    ///
+    /// Fails when the control socket directory cannot be read.
+    pub async fn learn_of(&self, directory: &SocketDirectory, name: &str) -> io::Result<()> {
+        let is_known = {
+            let known = self.known();
+            has_host(&known.without_key, directory, name)
+                || has_host(known.holders.values(), directory, name)
+        };
+        if !is_known {
+            let answers = session_key::ask_all(directory).await?;
+            self.known().take_in(&answers);
+        }
+        Ok(())
+    }
+
     fn known(&self) -> MutexGuard<'_, Known> {
         self.known.lock().unwrap_or_else(PoisonError::into_inner)
     }
@@ -93,12 +119,11 @@ impl Known {
 
     /// Takes in what the session hosts answered, and tells what that makes of `digest`.
     fn learn(&mut self, answers: Answers, digest: SecretDigest, now: Instant) -> Resolution {
-        let Answers { held, unanswered } = answers;
-        self.holders
-            .retain(|_, holder| unanswered.contains(holder.name()));
-        self.holders
-            .extend(held.iter().map(|key| (key.digest, key.holder.clone())));
+        self.take_in(&answers);
         self.dead_since.retain(|_, since| is_recent(*since, now));
+        let Answers {
+            held, unanswered, ..
+        } = answers;
 
         // A holder that gave no answer now is not enough: whoever asks afresh wants its answer.
         if let Some(key) = held.iter().find(|key| key.digest == digest) {
@@ -111,6 +136,33 @@ impl Known {
             Resolution::Unanswered(unanswered)
         }
     }
+
+    /// Replaces what is known of every session host that answered, and forgets those that are gone.
+    fn take_in(&mut self, answers: &Answers) {
+        let Answers {
+            held,
+            without_key,
+            unanswered,
+        } = answers;
+        self.holders
+            .retain(|_, holder| unanswered.contains(holder.name()));
+        self.holders
+            .extend(held.iter().map(|key| (key.digest, key.holder.clone())));
+        self.without_key
+            .retain(|host| unanswered.contains(host.name()));
+        self.without_key.extend(without_key.iter().cloned());
+    }
+}
+
+/// Whether the session host that has `name` now is one of `hosts`.
+fn has_host<'a>(
+    hosts: impl IntoIterator<Item = &'a Holder>,
+    directory: &SocketDirectory,
+    name: &str,
+) -> bool {
+    hosts
+        .into_iter()
+        .any(|host| host.name().as_str() == name && host.is_there(directory))
 }
 
 fn is_recent(since: Instant, now: Instant) -> bool {
@@ -160,6 +212,22 @@ pub(crate) mod tests {
             name: &str,
             digest: SecretDigest,
         ) -> Self {
+            Self::answering(directory, name, digest, move || Message::SessionKey { digest })
+        }
+
+        /// One of an agent-board that knows no session keys. `digest` stands for none.
+        fn without_key(directory: &SocketDirectory, name: &str) -> Self {
+            Self::answering(directory, name, digest(), || Message::Refused {
+                reason: "unknown role".to_owned(),
+            })
+        }
+
+        fn answering(
+            directory: &SocketDirectory,
+            name: &str,
+            digest: SecretDigest,
+            answer: impl Fn() -> Message + Send + 'static,
+        ) -> Self {
             let name: SessionName = name.parse().unwrap();
             let claim = directory.claim(&name).unwrap();
             let listener = StdUnixListener::bind(directory.socket_path(&name)).unwrap();
@@ -173,7 +241,7 @@ pub(crate) mod tests {
                     counted.fetch_add(1, Ordering::Relaxed);
                     let hello = Hello::new(Role::SessionHost);
                     protocol::accept(&mut stream, &hello).await.unwrap();
-                    protocol::write_message(&mut stream, &Message::SessionKey { digest })
+                    protocol::write_message(&mut stream, &answer())
                         .await
                         .unwrap();
                 }
@@ -278,6 +346,29 @@ pub(crate) mod tests {
             keys.resolve(&directory, second.digest).await.unwrap(),
             Resolution::Host(second.name.clone())
         );
+    }
+
+    #[tokio::test]
+    async fn a_session_host_is_without_a_key_only_once_it_said_so_and_while_it_runs() {
+        let (_sockets, directory) = directory();
+        let older = Host::without_key(&directory, "older");
+        let _api = Host::start(&directory, "api");
+        let keys = SessionKeys::default();
+        assert!(!keys.is_without_key(&directory, "older"));
+
+        for _ in 0..2 {
+            for name in ["older", "api"] {
+                keys.learn_of(&directory, name).await.unwrap();
+            }
+        }
+
+        assert!(keys.is_without_key(&directory, "older"));
+        assert!(!keys.is_without_key(&directory, "api"));
+        assert_eq!(older.asked(), 1);
+
+        older.end(&directory).await;
+        let _newer = Host::start(&directory, "older");
+        assert!(!keys.is_without_key(&directory, "older"));
     }
 
     #[tokio::test]

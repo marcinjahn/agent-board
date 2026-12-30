@@ -5,11 +5,14 @@ use std::time::Instant;
 
 use board_core::board::{Board, Fields, Item};
 use board_core::config::BOARD_NAME;
+use board_core::deploy_queue::DeploysSummary;
 use board_core::derived_state::ShownActivity;
 use board_core::notices::{Notice, notices};
+use board_core::store::ListedBoard;
 use board_session_host::socket_dir::SocketDirectory;
 use serde_json::{Value, json};
 
+use crate::deploy_facts::DeployFacts;
 use crate::error::Error;
 use crate::handlers::initiative::named_directories;
 use crate::images;
@@ -68,7 +71,9 @@ async fn mark_shown(app: &AppState, input: &Fields, reply: &Value) {
 fn payload(locked: &mut Locked<'_>, answering: &Answering) -> Result<Value, Error> {
     let mut sessions = Vec::new();
     let mut unreadable = Vec::new();
-    for (sid, board) in locked.all_boards()? {
+    let boards = locked.all_boards()?;
+    let deploys = deploys(locked, &boards);
+    for (sid, board) in boards {
         let reason = match board {
             Ok(board) => match session(locked, &sid, &board) {
                 Ok(mut session) => {
@@ -91,14 +96,29 @@ fn payload(locked: &mut Locked<'_>, answering: &Answering) -> Result<Value, Erro
         .launcher
         .as_deref()
         .map_or(Cow::Borrowed(BOARD_NAME), Path::to_string_lossy);
-    Ok(json!({
+    let mut payload = json!({
         "sessions": sessions,
         "unreadable": unreadable,
         "moved": locked.moves().moved(Instant::now()),
         "starting": starting,
         "images": images::accepted(),
         "command": command,
-    }))
+    });
+    if let Some(deploys) = deploys {
+        payload["deploys"] = serde_json::to_value(deploys)?;
+    }
+    Ok(payload)
+}
+
+/// The deploy queue in short, `None` when there is nothing to tell.
+fn deploys(locked: &Locked<'_>, boards: &[ListedBoard]) -> Option<DeploysSummary> {
+    let readable = boards
+        .iter()
+        .filter_map(|(sid, board)| Some((sid.as_str(), board.as_ref().ok()?)));
+    let facts = DeployFacts::of_boards(locked, readable);
+    locked
+        .deploy_queue()
+        .summary(&facts.all(&locked.app().config.deploy_owners))
 }
 
 /// Takes the bodies of the reports the user is done with off a session of the payload, which every

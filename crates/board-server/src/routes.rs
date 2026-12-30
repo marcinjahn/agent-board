@@ -127,9 +127,9 @@ pub(crate) enum Route {
     /// A listing or removal of what is kept for gone sessions, which asks the session hosts before
     /// it takes the board lock.
     Cleanup,
-    /// A request to deploy a pull request. Its hub is chosen under the board lock, and the request
-    /// is typed into that hub's session after the lock is given back.
-    RequestDeploy,
+    /// What the user asks of the deploy queue. A line it makes due is typed into the deploy hub's
+    /// session after the board lock is given back.
+    Deploy(DeployRoute),
     /// Push notifications, which the board lock does not guard.
     Push(PushRoute),
     /// The paired devices, which the board lock does not guard.
@@ -168,6 +168,22 @@ pub(crate) enum DeviceRoute {
     MakeTicket,
 }
 
+/// A write of the user to the deploy queue. An id is that of a queue entry.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum DeployRoute {
+    /// A pull request to deploy.
+    Request,
+    /// The deploy note of an entry.
+    SetNote(Id),
+    /// The end of a hold.
+    GoOn(Id),
+    CallOff(Id),
+    /// A line that was typed and not confirmed, to be typed once more.
+    Resend(Id),
+    /// A session that said it is the deploy hub, to be the accepted one.
+    AcceptHub,
+}
+
 /// A route that runs under the board-write lock.
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum LockedRoute {
@@ -182,14 +198,19 @@ pub(crate) enum LockedRoute {
     DismissWindowNotice(Id),
     Finish(Id),
     GetDeployRequest,
+    /// The whole deploy queue, its hub and what sessions offer for it.
+    Deploys,
     DeclareDeployments(Id),
     Deployments(Id),
-    /// The rows of pull requests, wherever they are, for the session that waits for them.
+    /// The deployments of pull requests, for the session that waits for them.
     PullDeployments(Id),
     AddDeployment(Id),
+    /// One deployment as its hub reads it, with the deploy note.
+    Deployment(Id, Id),
     SetDeploymentState(Id, Id),
     ReportDeploymentRun(Id, Id),
     SetDeploymentNote(Id, Id),
+    HoldDeployment(Id, Id),
     Shutdown,
     SetSilenced(Id),
     /// Where the session host of this name, as the request gave it, stands.
@@ -242,7 +263,10 @@ impl Route {
             ("GET", ["directories"]) => return Some(Self::Directories),
             ("GET", ["board"]) => return Some(Self::Board),
             ("POST", ["cleanup"]) => return Some(Self::Cleanup),
-            ("POST", ["deploy-requests"]) => return Some(Self::RequestDeploy),
+            ("POST", ["deploy-requests"]) => return Some(Self::Deploy(DeployRoute::Request)),
+            ("POST", ["deploys", rest @ ..]) => {
+                return DeployRoute::parse(rest).map(Self::Deploy);
+            }
             (method, ["push", rest @ ..]) => {
                 return PushRoute::parse(method, rest).map(Self::Push);
             }
@@ -285,6 +309,9 @@ impl Route {
             ("POST", ["sessions", sid, "deployments", "hub"]) => {
                 LockedRoute::DeclareDeployments(Id::parse(sid)?)
             }
+            ("GET", ["sessions", sid, "deployments", row]) if *row != "hub" => {
+                LockedRoute::Deployment(Id::parse(sid)?, Id::parse(row)?)
+            }
             ("POST", ["sessions", sid, "deployments", row, "state"]) => {
                 LockedRoute::SetDeploymentState(Id::parse(sid)?, Id::parse(row)?)
             }
@@ -294,7 +321,11 @@ impl Route {
             ("POST", ["sessions", sid, "deployments", row, "note"]) => {
                 LockedRoute::SetDeploymentNote(Id::parse(sid)?, Id::parse(row)?)
             }
+            ("POST", ["sessions", sid, "deployments", row, "hold"]) => {
+                LockedRoute::HoldDeployment(Id::parse(sid)?, Id::parse(row)?)
+            }
             ("GET", ["deploy-requests"]) => LockedRoute::GetDeployRequest,
+            ("GET", ["deploys"]) => LockedRoute::Deploys,
             ("POST", ["shutdown"]) => LockedRoute::Shutdown,
             ("GET", ["start", name]) => LockedRoute::StartedSession((*name).to_owned()),
             ("GET", ["waiting"]) => LockedRoute::Waiting,
@@ -370,7 +401,7 @@ impl Route {
             Self::Directories => "GET /api/directories",
             Self::Board => "GET /api/board",
             Self::Cleanup => "POST /api/cleanup",
-            Self::RequestDeploy => "POST /api/deploy-requests",
+            Self::Deploy(route) => route.pattern(),
             Self::Push(route) => route.pattern(),
             Self::Devices(route) => route.pattern(),
             Self::Locked(route) => route.pattern(),
@@ -445,7 +476,7 @@ impl Route {
             }
             Self::Board => handlers::board::get(app, &input).await,
             Self::Cleanup => handlers::cleanup::post(app, input).await,
-            Self::RequestDeploy => handlers::deploy::request(app, input).await,
+            Self::Deploy(route) => route.serve(app, input).await,
             Self::Push(route) => route.serve(app, input, headers, caller).await,
             Self::Devices(route) => route.serve(app, input, credential).await,
             Self::Locked(route) => {
@@ -550,6 +581,43 @@ impl DeviceRoute {
     }
 }
 
+impl DeployRoute {
+    /// The route for the `rest` of a path below `/api/deploys`, for a `POST`.
+    fn parse(rest: &[&str]) -> Option<Self> {
+        match rest {
+            ["hub", "accept"] => Some(Self::AcceptHub),
+            ["hub", ..] => None,
+            [entry, "note"] => Id::parse(entry).map(Self::SetNote),
+            [entry, "go-on"] => Id::parse(entry).map(Self::GoOn),
+            [entry, "call-off"] => Id::parse(entry).map(Self::CallOff),
+            [entry, "resend"] => Id::parse(entry).map(Self::Resend),
+            _ => None,
+        }
+    }
+
+    const fn pattern(&self) -> &'static str {
+        match self {
+            Self::Request => "POST /api/deploy-requests",
+            Self::SetNote(_) => "POST /api/deploys/<id>/note",
+            Self::GoOn(_) => "POST /api/deploys/<id>/go-on",
+            Self::CallOff(_) => "POST /api/deploys/<id>/call-off",
+            Self::Resend(_) => "POST /api/deploys/<id>/resend",
+            Self::AcceptHub => "POST /api/deploys/hub/accept",
+        }
+    }
+
+    async fn serve(self, app: Arc<AppState>, input: Fields) -> Result<Value, Error> {
+        match self {
+            Self::Request => handlers::deploy::request(app, input).await,
+            Self::SetNote(entry) => handlers::deploy::set_note(app, entry, input).await,
+            Self::GoOn(entry) => handlers::deploy::go_on(app, entry).await,
+            Self::CallOff(entry) => handlers::deploy::call_off(app, entry).await,
+            Self::Resend(entry) => handlers::deploy::resend(app, entry).await,
+            Self::AcceptHub => handlers::deploy::accept_hub(app, input).await,
+        }
+    }
+}
+
 impl LockedRoute {
     const fn pattern(&self) -> &'static str {
         match self {
@@ -563,13 +631,16 @@ impl LockedRoute {
             Self::DismissWindowNotice(_) => "POST /api/sessions/<sid>/window-notice",
             Self::Finish(_) => "POST /api/sessions/<sid>/finished",
             Self::GetDeployRequest => "GET /api/deploy-requests",
+            Self::Deploys => "GET /api/deploys",
             Self::DeclareDeployments(_) => "POST /api/sessions/<sid>/deployments/hub",
             Self::Deployments(_) => "GET /api/sessions/<sid>/deployments",
             Self::PullDeployments(_) => "GET /api/sessions/<sid>/pull-deployments",
             Self::AddDeployment(_) => "POST /api/sessions/<sid>/deployments",
+            Self::Deployment(..) => "GET /api/sessions/<sid>/deployments/<row>",
             Self::SetDeploymentState(..) => "POST /api/sessions/<sid>/deployments/<row>/state",
             Self::ReportDeploymentRun(..) => "POST /api/sessions/<sid>/deployments/<row>/run",
             Self::SetDeploymentNote(..) => "POST /api/sessions/<sid>/deployments/<row>/note",
+            Self::HoldDeployment(..) => "POST /api/sessions/<sid>/deployments/<row>/hold",
             Self::Shutdown => "POST /api/shutdown",
             Self::SetSilenced(_) => "POST /api/sessions/<sid>/silenced",
             Self::StartedSession(_) => "GET /api/start/<name>",
@@ -588,15 +659,18 @@ impl LockedRoute {
             | Self::Deployments(sid)
             | Self::PullDeployments(sid)
             | Self::AddDeployment(sid)
+            | Self::Deployment(sid, _)
             | Self::SetDeploymentState(sid, _)
             | Self::ReportDeploymentRun(sid, _)
-            | Self::SetDeploymentNote(sid, _) => Some(sid),
+            | Self::SetDeploymentNote(sid, _)
+            | Self::HoldDeployment(sid, _) => Some(sid),
             Self::Item(..)
             | Self::SetUserInput(..)
             | Self::SendMessage(_)
             | Self::DismissWindowNotice(_)
             | Self::SetSilenced(_)
             | Self::GetDeployRequest
+            | Self::Deploys
             | Self::Shutdown
             | Self::StartedSession(_)
             | Self::Waiting => None,
@@ -606,9 +680,10 @@ impl LockedRoute {
     /// The session that may have something due for typed delivery once the request is served.
     const fn may_make_due(&self) -> Option<&Id> {
         match self {
-            Self::SetUserInput(sid, _) | Self::MarkDoneByAgent(sid, _) | Self::SendMessage(sid) => {
-                Some(sid)
-            }
+            Self::SetUserInput(sid, _)
+            | Self::MarkDoneByAgent(sid, _)
+            | Self::SendMessage(sid)
+            | Self::DeclareDeployments(sid) => Some(sid),
             _ => None,
         }
     }
@@ -631,10 +706,12 @@ impl LockedRoute {
             }
             Self::SendMessage(sid) => handlers::messages::send(locked, &sid, input),
             Self::GetDeployRequest => handlers::deploy::get(locked, input),
+            Self::Deploys => handlers::deploy::list(locked),
             Self::DeclareDeployments(sid) => handlers::deployments::declare(locked, &sid, input),
             Self::Deployments(sid) => handlers::deployments::list(locked, &sid),
             Self::PullDeployments(_) => handlers::deploy::rows_of(locked, input),
             Self::AddDeployment(sid) => handlers::deployments::add(locked, &sid, input),
+            Self::Deployment(sid, row) => handlers::deployments::show(locked, &sid, &row),
             Self::SetDeploymentState(sid, row) => {
                 handlers::deployments::set_state(locked, &sid, &row, input)
             }
@@ -643,6 +720,9 @@ impl LockedRoute {
             }
             Self::SetDeploymentNote(sid, row) => {
                 handlers::deployments::set_note(locked, &sid, &row, input)
+            }
+            Self::HoldDeployment(sid, row) => {
+                handlers::deployments::hold(locked, &sid, &row, input)
             }
             Self::Shutdown => Ok(handlers::shutdown::stop(locked)),
             Self::SetSilenced(sid) => handlers::sessions::set_silenced(locked, &sid, input),
@@ -980,6 +1060,10 @@ mod tests {
                 "deploy-shop.api-42/note",
                 LockedRoute::SetDeploymentNote(row().0, row().1),
             ),
+            (
+                "deploy-shop.api-42/hold",
+                LockedRoute::HoldDeployment(row().0, row().1),
+            ),
         ] {
             let path = format!("/api/sessions/s.1/deployments/{path}");
             assert_eq!(parse(&Method::POST, &path), Some(Route::Locked(route)));
@@ -994,6 +1078,10 @@ mod tests {
             parse(&Method::POST, path),
             Some(Route::Locked(LockedRoute::AddDeployment(id("s.1"))))
         );
+        assert_eq!(
+            parse(&Method::GET, &format!("{path}/deploy-shop.api-42")),
+            Some(Route::Locked(LockedRoute::Deployment(row().0, row().1)))
+        );
         for path in [
             "/api/sessions/s/deployments/",
             "/api/sessions/s/deployments/d",
@@ -1002,6 +1090,52 @@ mod tests {
             "/api/sessions/s%20x/deployments",
         ] {
             assert_eq!(parse(&Method::POST, path), None, "{path}");
+        }
+    }
+
+    #[test]
+    fn the_deploy_queue_has_a_route_for_each_write_of_the_user() {
+        let entry = || id("deploy-example-org-shop.api-42");
+        for (path, route) in [
+            ("deploy-requests", DeployRoute::Request),
+            (
+                "deploys/deploy-example-org-shop.api-42/note",
+                DeployRoute::SetNote(entry()),
+            ),
+            (
+                "deploys/deploy-example-org-shop.api-42/go-on",
+                DeployRoute::GoOn(entry()),
+            ),
+            (
+                "deploys/deploy-example-org-shop.api-42/call-off",
+                DeployRoute::CallOff(entry()),
+            ),
+            (
+                "deploys/deploy-example-org-shop.api-42/resend",
+                DeployRoute::Resend(entry()),
+            ),
+            ("deploys/hub/accept", DeployRoute::AcceptHub),
+        ] {
+            let path = format!("/api/{path}");
+            assert_eq!(parse(&Method::POST, &path), Some(Route::Deploy(route)));
+        }
+        assert_eq!(
+            parse(&Method::GET, "/api/deploys"),
+            Some(Route::Locked(LockedRoute::Deploys))
+        );
+        for path in [
+            "/api/deploys",
+            "/api/deploys/",
+            "/api/deploys/d",
+            "/api/deploys/d/title",
+            "/api/deploys/hub/note",
+            "/api/deploys/a%20b/note",
+            "/api/deploys/d/note/",
+        ] {
+            assert_eq!(parse(&Method::POST, path), None, "{path}");
+        }
+        for path in ["/api/deploys/d/note", "/api/deploys/hub/accept"] {
+            assert_eq!(parse(&Method::GET, path), None, "{path}");
         }
     }
 

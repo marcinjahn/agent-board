@@ -48,7 +48,7 @@ const SESSION_PRIVATE: [&str; 1] = [INITIATIVE_DIR];
 const SESSION_UNREAD: [&str; 4] = ["title", "goal", "state", "now"];
 
 /// Fields of an item the server derives, so a session may not write them.
-pub const ITEM_DERIVED: [&str; 12] = [
+pub const ITEM_DERIVED: [&str; 13] = [
     "id",
     "user",
     "createdAt",
@@ -61,6 +61,7 @@ pub const ITEM_DERIVED: [&str; 12] = [
     "prState",
     "checks",
     "prStateRead",
+    "deploy",
 ];
 
 /// The fields of a delivery. An older board file holds others beside them, which are left behind
@@ -393,14 +394,6 @@ impl<F: Borrow<Fields>> Item<F> {
     /// Returns [`MalformedItem`] when the item awaits the user or is an unread report, and holds a
     /// `user` that is set but no object.
     pub fn held_input(&self, item_id: &str) -> Result<Option<Input>, MalformedItem> {
-        if self.is_open() && self.kind() == Some("deploy") && self.deploy_state() == Some(REQUESTED)
-        {
-            return Ok(Some(Input {
-                item: item_id.to_owned(),
-                kind: InputKind::Request,
-                reference: self.request_seq(),
-            }));
-        }
         if self.awaits_user() && self.handed_back(item_id)? {
             return Ok(Some(self.hand_back_input(item_id)));
         }
@@ -408,6 +401,25 @@ impl<F: Borrow<Fields>> Item<F> {
             return Ok(Some(self.hand_back_input(item_id)));
         }
         Ok(None)
+    }
+
+    /// Whether this is a deployment that was kept on a board. The deploy queue holds them now, and
+    /// is made from these rows once.
+    #[must_use]
+    pub fn is_former_deployment(&self) -> bool {
+        self.kind() == Some("deploy")
+    }
+
+    /// The deploy request that a former deployment, the item of that id, still holds.
+    pub(crate) fn former_request(&self, item_id: &str) -> Option<Input> {
+        let is_requested = self.is_former_deployment()
+            && self.is_open()
+            && self.deploy_state() == Some(REQUESTED);
+        is_requested.then(|| Input {
+            item: item_id.to_owned(),
+            kind: InputKind::Request,
+            reference: self.request_seq(),
+        })
     }
 
     fn hand_back_input(&self, item_id: &str) -> Input {
@@ -440,7 +452,7 @@ impl<F: BorrowMut<Fields>> Item<F> {
 /// What kind of input an item holds for its session.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum InputKind {
-    /// A deploy the user requested.
+    /// A deploy the user requested, on a former deployment.
     Request,
     /// An answer, a reply to a report or a done mark the user handed back.
     HandBack,
@@ -849,8 +861,9 @@ impl Board {
     }
 
     /// The session as the API shows it: its stored fields without those only the server uses and
-    /// those no longer read, then what is derived from the board, then its items. `live` says whether the session's
-    /// Claude Code runs right now, and `now` is in epoch seconds.
+    /// those no longer read, then what is derived from the board, then its items without the former
+    /// deployments. `live` says whether the session's Claude Code runs right now, and `now` is in
+    /// epoch seconds.
     ///
     /// # Errors
     ///
@@ -859,6 +872,9 @@ impl Board {
         let mut items = Vec::new();
         let mut needs_you = 0_usize;
         for (item_id, item) in self.items() {
+            if item.is_former_deployment() {
+                continue;
+            }
             items.push(self.render_item(item_id, &item, now)?);
             if item.awaits_user() && !item.handed_back(item_id)? {
                 needs_you += 1;
@@ -908,20 +924,12 @@ impl Board {
         Ok(view)
     }
 
-    /// How far the typed delivery of what the user handed back or requested last on the item got,
-    /// if that was typed.
+    /// How far the typed delivery of what the user handed back last on the item got, if that was
+    /// typed.
     fn typed_state(&self, item_id: &str, item: &Item<&Fields>, now: f64) -> Option<TypedState> {
-        let (kind, reference) = if item.kind() == Some("deploy") {
-            (InputKind::Request, item.request_seq())
-        } else {
-            (InputKind::HandBack, item.user()?.seq())
-        };
-        let last = Input {
-            item: item_id.to_owned(),
-            kind,
-            reference,
-        };
-        self.delivery(&last).typed_state(now)
+        item.user()?;
+        self.delivery(&item.hand_back_input(item_id))
+            .typed_state(now)
     }
 
     // `from_value` and `add_item` keep these two members objects, so they are always found.
@@ -1200,28 +1208,44 @@ mod tests {
     }
 
     #[test]
-    fn an_item_holds_a_request_or_a_hand_back() {
+    fn a_former_deployment_holds_a_request_until_it_is_taken_up() {
+        let former = |fields: Value| {
+            let item = Item::new(object(fields));
+            assert_eq!(item.held_input("i"), Ok(None), "it is no input any more");
+            item.former_request("i")
+        };
+        let request = |reference| {
+            Some(Input {
+                item: "i".into(),
+                kind: InputKind::Request,
+                reference,
+            })
+        };
+        assert_eq!(
+            former(json!({"kind": "deploy", "deployState": "requested", "requestSeq": 9})),
+            request(Some(9))
+        );
+        assert_eq!(
+            former(json!({"kind": "deploy", "deployState": "requested"})),
+            request(None)
+        );
+        assert_eq!(
+            former(json!({"kind": "deploy", "deployState": "requested", "status": "done"})),
+            None
+        );
+        assert_eq!(
+            former(json!({"kind": "deploy", "deployState": "merged"})),
+            None
+        );
+    }
+
+    #[test]
+    fn an_open_item_holds_what_the_user_handed_back() {
         let held = |item: Value| {
             Item::new(object(item))
                 .held_input("i")
                 .expect("the user is an object or not set")
         };
-        assert_eq!(
-            held(json!({"kind": "deploy", "deployState": "requested", "requestSeq": 9})),
-            Some(Input {
-                item: "i".into(),
-                kind: InputKind::Request,
-                reference: Some(9),
-            })
-        );
-        assert_eq!(
-            held(json!({"kind": "deploy", "deployState": "requested"})),
-            Some(Input {
-                item: "i".into(),
-                kind: InputKind::Request,
-                reference: None,
-            })
-        );
         assert_eq!(
             held(json!({"kind": "decision", "user": {"answer": "A", "seq": 4}})),
             Some(Input {
@@ -1229,14 +1253,6 @@ mod tests {
                 kind: InputKind::HandBack,
                 reference: Some(4),
             })
-        );
-        assert_eq!(
-            held(json!({"kind": "deploy", "deployState": "requested", "status": "done"})),
-            None
-        );
-        assert_eq!(
-            held(json!({"kind": "deploy", "deployState": "merged"})),
-            None
         );
         assert_eq!(
             held(json!({"kind": "decision", "status": "done", "user": {"answer": "A"}})),
@@ -1378,13 +1394,6 @@ mod tests {
             ["kind", "status", "title", "user", "id", "pending"]
         );
         assert_eq!(
-            Value::Object(view("request")),
-            json!({
-                "kind": "deploy", "status": "open", "deployState": "requested", "requestSeq": 9,
-                "id": "request", "pending": true,
-            })
-        );
-        assert_eq!(
             Value::Object(view("stale")),
             json!({
                 "kind": "decision", "status": "open", "user": {"answer": "B", "seq": 6},
@@ -1448,14 +1457,8 @@ mod tests {
             .collect();
         assert_eq!(
             ids,
-            [
-                "answered",
-                "todo",
-                "request",
-                "stale",
-                "closed",
-                "confirmed"
-            ]
+            ["answered", "todo", "stale", "closed", "confirmed"],
+            "the former deployment is left out"
         );
         assert_eq!(items[0]["pending"], true);
     }
@@ -1537,7 +1540,7 @@ mod tests {
             .into_iter()
             .map(|(input, _)| input.item)
             .collect();
-        assert_eq!(pending, ["answered", "request", "stale"]);
+        assert_eq!(pending, ["answered", "stale"]);
     }
 
     #[test]

@@ -6,6 +6,7 @@ mod cleanup;
 mod common;
 mod deploy;
 mod deployments;
+mod deploys;
 mod images;
 mod initiative;
 mod items;

@@ -8,6 +8,7 @@ use std::sync::Arc;
 use board_core::board::Link;
 use board_core::config::{Config, PushSettings, StartSettings, TaskActivitySetting, UsageSettings};
 use board_core::listen::ListenAddresses;
+use board_core::store::Store;
 use board_session_host::Size;
 use board_session_host::protocol::{
     self, Hello, Message, Role, SessionInfo, SessionKind, SessionLocation,
@@ -164,10 +165,15 @@ impl Fixture {
 
     /// Holds the lifeline of `sid` for as long as the returned file is kept.
     pub fn hold_lifeline(&self, sid: &str) -> File {
-        let lifeline = self.app.lock().store().lifeline_file(sid);
-        fs::create_dir_all(lifeline.parent().unwrap()).unwrap();
-        let held = File::create(&lifeline).unwrap();
-        held.lock().unwrap();
-        held
+        hold_lifeline(self.app.lock().store(), sid)
     }
+}
+
+/// Holds the lifeline that `sid` has in `store` for as long as the returned file is kept.
+pub(crate) fn hold_lifeline(store: &Store, sid: &str) -> File {
+    let lifeline = store.lifeline_file(sid);
+    fs::create_dir_all(lifeline.parent().unwrap()).unwrap();
+    let held = File::create(&lifeline).unwrap();
+    held.lock().unwrap();
+    held
 }

@@ -5,7 +5,7 @@
 use crate::common::*;
 use serde_json::{Value, json};
 
-const ROW: &str = "deploy-acme-garden-search-412";
+const ROW: &str = "deploy-acmegroup-acme-garden-search-412";
 
 /// A running board with session `s1`, which has an action and a decision open.
 fn setup() -> Board {
@@ -91,7 +91,8 @@ fn a_deploy_request_stays_pending_until_its_row_leaves_requested() {
     board.make_hub("hub");
     board.request_deploy(&pull_url("acme-garden-search", 412));
 
-    board.sb_ok(&["deployment", "note", "--session", "hub", ROW, "Queued"]);
+    board.sb_ok_as("hub", &["deployment", "list", "--session", "hub"]);
+    board.sb_ok_as("hub", &["deployment", "show", "--session", "hub", ROW]);
     assert_pending(&board, "hub", ROW);
 
     board.deployment_state("hub", ROW, "merging");

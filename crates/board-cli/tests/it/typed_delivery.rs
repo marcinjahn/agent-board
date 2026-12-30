@@ -469,8 +469,11 @@ fn an_answer_to_an_ended_session_fails() {
 mod a_deploy_request {
     use super::*;
     use crate::common::pull_url;
+    use board_core::config::SESSION_KEY_VARIABLE;
 
-    const ROW: &str = "deploy-shop.api_x-1-42";
+    const ROW: &str = "deploy-acmegroup-shop.api_x-1-42";
+    /// How long before now an unconfirmed message was sent, in milliseconds.
+    const LONG_AGO: i64 = 60_000;
 
     fn pull() -> String {
         pull_url("shop.api_x-1", 42)
@@ -478,22 +481,54 @@ mod a_deploy_request {
 
     fn launched_hub(world: &LinkedWorld) -> HookedSession<'_> {
         let session = launched(world, Location::Host);
-        world
-            .board
-            .session(&session.sid, &json!({"views": ["deployments"]}));
+        deployment(world, &session, "hub", &[]);
+        world.board.accept_hub(&session.sid);
         session
     }
 
-    /// Requests the deployment as the userscript does. Returns the message that tells `sid` so.
-    fn request(world: &LinkedWorld, sid: &str) -> String {
+    /// Runs a verb that must succeed in the session, which holds its key. No assertion message may
+    /// hold the key.
+    fn deployment(world: &LinkedWorld, session: &HookedSession<'_>, verb: &str, args: &[&str]) {
+        let line = ["deployment", verb, "--session", &session.sid];
+        let key = session.variable(SESSION_KEY_VARIABLE);
+        let output = world.board.sb_with(
+            &[&line[..], args].concat(),
+            "",
+            &[(SESSION_KEY_VARIABLE, &key)],
+        );
+        assert!(output.success(), "{verb} {args:?}: {}", output.stderr);
+    }
+
+    /// Requests the deployment as the userscript does.
+    fn request(world: &LinkedWorld, sid: &str) {
         let (status, placed) = world.board.request_deploy(&pull()).expect("a reply");
         assert_eq!(status, 200, "{placed}");
         assert_eq!(placed["session"], sid);
-        let mark = mark(sid, &placed["item"]["requestSeq"]);
-        format!(
-            "Board: deploy requested: {} (deployment {ROW}) {mark}",
-            pull()
-        )
+    }
+
+    /// Takes the next prompt of the session, which must tell it of the request.
+    fn next_request(world: &LinkedWorld, session: &HookedSession<'_>) -> String {
+        let prompt = session.next_prompt();
+        let row = world.board.page_item(&session.sid, ROW);
+        let mark = mark(&session.sid, &row["requestSeq"]);
+        assert_eq!(
+            prompt,
+            format!(
+                "Board: deploy requested: {} (deployment {ROW}) {mark}",
+                pull()
+            )
+        );
+        prompt
+    }
+
+    /// Sets the time of the only send in the stored queue back, while the server is stopped.
+    fn let_the_confirmation_time_pass(world: &LinkedWorld) {
+        let file = world.board.home().join("private/deploy-queue.json");
+        let mut queue: Value =
+            serde_json::from_slice(&fs::read(&file).expect("the stored queue")).expect("JSON");
+        let sent = &mut queue["entries"][0]["lines"][0]["sentAt"];
+        *sent = json!(sent.as_i64().expect("the time of the send") - LONG_AGO);
+        fs::write(&file, queue.to_string()).expect("the queue is stored");
     }
 
     #[test]
@@ -501,16 +536,16 @@ mod a_deploy_request {
         let world = hooked_world();
         let session = launched_hub(&world);
 
-        let message = request(&world, &session.sid);
+        request(&world, &session.sid);
 
-        assert_eq!(session.next_prompt(), message);
+        let message = next_request(&world, &session);
         session.submit(&message);
         let shown = world.board.page_item(&session.sid, ROW);
         assert_eq!(shown["typed"], "delivered", "{shown}");
         assert_eq!(shown["deployState"], "requested", "{shown}");
         assert_open(&world, &session.sid, ROW);
 
-        world.board.deployment_state(&session.sid, ROW, "deploying");
+        deployment(&world, &session, "state", &[ROW, "deploying"]);
         request(&world, &session.sid);
         thread::sleep(QUIET);
         session.assert_nothing_more_typed();
@@ -521,20 +556,18 @@ mod a_deploy_request {
     fn that_is_not_confirmed_is_typed_again_only_when_the_user_asks() {
         let world = hooked_world();
         let session = launched_hub(&world);
-        let message = request(&world, &session.sid);
-        assert_eq!(session.next_prompt(), message);
+        request(&world, &session.sid);
+        let message = next_request(&world, &session);
 
         world.board.stop_serving();
-        rewrite_board(&world, &session.sid, |board| {
-            let sent = &mut board["deliveries"][format!("{ROW}#request")]["typedAt"];
-            *sent = json!(sent.as_f64().expect("the time of the send") - LONG_AGO);
-        });
+        let_the_confirmation_time_pass(&world);
         world.board.start_serving();
         until_shown_as(&world, &session.sid, ROW, "unconfirmed");
         thread::sleep(QUIET);
         session.assert_nothing_more_typed();
 
-        assert_eq!(send_again(&world, &session.sid, ROW), 200);
+        let path = format!("deploys/{ROW}/resend");
+        world.board.api("POST", &path, Some(&json!({})));
         assert_eq!(session.next_prompt(), message);
         session.quit();
     }
@@ -544,14 +577,14 @@ mod a_deploy_request {
         let world = hooked_world();
         let session = launched_hub(&world);
         let _page = page_with_draft(&world, &session, "draft");
-        let message = request(&world, &session.sid);
+        request(&world, &session.sid);
         thread::sleep(QUIET);
         session.assert_nothing_more_typed();
 
         world.board.stop_serving();
         world.board.start_serving();
 
-        assert_eq!(session.next_prompt(), message);
+        next_request(&world, &session);
         session.quit();
     }
 }

@@ -1,24 +1,18 @@
-//! The `deployments` view over HTTP: declaring it, writing its rows, and which custom views the
-//! board says a session has.
+//! The `deployments` view over HTTP: declaring it, what the accepted hub writes in the deploy queue,
+//! and which custom views the board says a session has.
 
 #![allow(clippy::expect_used, reason = "a helper that fails fails its test")]
 
 use std::fs;
 
-use crate::common::{Harness, Reply};
-use axum::http::StatusCode;
-use board_session_host::Size;
-use board_session_host::protocol::{
-    self, Hello, Message, Role, SessionInfo, SessionKind, SessionLocation,
+use crate::common::deploy_hub::{
+    DeployHub, ENTRY, HubDesk, PULL, assert_refused, done, write_board_into,
 };
-use board_session_host::socket_dir::SocketDirectory;
+use crate::common::{Harness, Reply};
+use axum::http::{Method, StatusCode};
 use serde_json::{Value, json};
 use tempfile::TempDir;
-use tokio::net::UnixListener;
-use tokio::task::JoinHandle;
 
-const PULL: &str = "https://github.com/example-org/shop/pull/42";
-const ROW: &str = "deploy-shop-42";
 const RUN: &str = "https://github.com/example-org/shop/actions/runs/9001";
 
 /// What the server answered for a session without views when it knew of none.
@@ -35,166 +29,177 @@ fn harness(session: &Value, items: &Value) -> Harness {
     harness
 }
 
-/// A board with session `s`, which has the row [`ROW`] in state `queued`.
-async fn with_row() -> Harness {
-    let harness = harness(&json!({}), &json!({}));
-    let added = post(&harness, "", &json!({"url": PULL})).await;
-    assert_eq!(added.json(), json!({"id": ROW}));
-    harness
+/// A board that had the rows `items` on the board of session `s` before there was a queue.
+fn carried_over(session: &Value, items: &Value) -> HubDesk {
+    HubDesk::over(|state| write_board_into(state, "s", &board_of(session, items)))
 }
 
-/// Posts to a path under the deployments of session `s`.
-async fn post(harness: &Harness, path: &str, body: &Value) -> Reply {
-    harness
-        .post(&format!("/api/sessions/s/deployments{path}"), body)
+/// The accepted hub `s`, which added [`ENTRY`] in state `queued`.
+async fn with_entry() -> (HubDesk, DeployHub) {
+    let desk = HubDesk::new();
+    let hub = desk.accepted("s").await;
+    let added = desk.hub_post(&hub, "", &json!({"url": PULL})).await;
+    assert_eq!(
+        done(&added),
+        json!({"id": ENTRY, "state": "queued", "underWay": false})
+    );
+    (desk, hub)
+}
+
+async fn entry_post(desk: &HubDesk, hub: &DeployHub, operation: &str, body: &Value) -> Reply {
+    desk.hub_post(hub, &format!("/{ENTRY}/{operation}"), body)
         .await
 }
 
-async fn row_post(harness: &Harness, operation: &str, body: &Value) -> Reply {
-    post(harness, &format!("/{ROW}/{operation}"), body).await
-}
-
-async fn rows(harness: &Harness) -> Value {
-    let reply = harness.get("/api/sessions/s/deployments").await;
-    assert_eq!(reply.status, StatusCode::OK);
-    reply.json()["rows"].clone()
+async fn rows(desk: &HubDesk, hub: &DeployHub) -> Value {
+    done(&desk.hub_get(hub, "").await)["rows"].clone()
 }
 
 async fn session(harness: &Harness, sid: &str) -> Value {
     harness.get(&format!("/api/sessions/{sid}")).await.json()
 }
 
-fn assert_refused(reply: &Reply, status: StatusCode, sentence: &str) {
-    assert_eq!(reply.status, status, "{}", reply.text());
-    assert_eq!(reply.json(), json!({"error": sentence}));
-}
-
 #[tokio::test]
 async fn a_session_declares_that_it_is_a_hub_and_takes_it_back() {
-    let harness = harness(&json!({"title": "Hub"}), &json!({}));
+    let desk = HubDesk::new();
+    let hub = desk.session("s");
 
-    let declared = post(&harness, "/hub", &json!({"declared": true})).await;
+    let declared = done(&desk.hub_post(&hub, "/hub", &json!({"declared": true})).await);
 
-    assert_eq!(declared.status, StatusCode::OK);
-    assert_eq!(declared.json()["id"], "s");
-    assert_eq!(declared.json()["views"], json!(["deployments"]));
-    assert_eq!(declared.json()["declaredViews"], json!(["deployments"]));
+    assert_eq!(declared["id"], "s");
+    assert_eq!(declared["views"], json!(["deployments"]));
+    assert_eq!(declared["declaredViews"], json!(["deployments"]));
     assert_eq!(
-        harness.read_board("s")["session"]["views"],
+        desk.board.read_board("s")["session"]["views"],
         json!(["deployments"])
     );
+    assert_eq!(desk.deploys().await["hub"]["state"], "declared");
 
-    let taken_back = post(&harness, "/hub", &json!({"declared": false})).await;
+    let taken_back = done(
+        &desk
+            .hub_post(&hub, "/hub", &json!({"declared": false}))
+            .await,
+    );
 
-    assert_eq!(taken_back.status, StatusCode::OK);
-    assert_eq!(taken_back.json().get("views"), None);
-    assert_eq!(taken_back.json().get("declaredViews"), None);
-    assert_eq!(harness.read_board("s")["session"]["views"], json!([]));
+    assert_eq!(taken_back.get("views"), None);
+    assert_eq!(taken_back.get("declaredViews"), None);
+    assert_eq!(desk.board.read_board("s")["session"]["views"], json!([]));
+    assert_eq!(desk.deploys().await["hub"]["state"], "none");
 }
 
 #[tokio::test]
 async fn a_pull_request_and_a_workflow_run_are_added_and_listed() {
-    let harness = with_row().await;
+    let (desk, hub) = with_entry().await;
 
-    let run = post(&harness, "", &json!({"url": RUN, "title": "Nightly"})).await;
+    let run = desk
+        .hub_post(&hub, "", &json!({"url": RUN, "title": "Nightly"}))
+        .await;
 
-    assert_eq!(run.status, StatusCode::OK);
-    assert_eq!(run.json(), json!({"id": "deploy-shop-run-9001"}));
+    let run_entry = "deploy-example-org-shop-run-9001";
     assert_eq!(
-        rows(&harness).await,
+        done(&run),
+        json!({"id": run_entry, "state": "queued", "underWay": false})
+    );
+    assert_eq!(
+        rows(&desk, &hub).await,
         json!([
-            {"id": ROW, "state": "queued", "finished": false, "endedRuns": 0, "runs": 0,
+            {"id": ENTRY, "state": "queued", "finished": false, "endedRuns": 0, "runs": 0,
              "title": "shop#42", "note": ""},
-            {"id": "deploy-shop-run-9001", "state": "queued", "finished": false, "endedRuns": 0,
-             "runs": 0, "title": "Nightly", "note": ""},
+            {"id": run_entry, "state": "queued", "finished": false, "endedRuns": 0, "runs": 0,
+             "title": "Nightly", "note": ""},
         ])
     );
 }
 
 #[tokio::test]
-async fn adding_a_row_that_is_under_way_leaves_the_board_as_it_was() {
-    let harness = with_row().await;
-    let before = harness.read_board("s");
+async fn adding_an_entry_that_is_under_way_leaves_the_queue_as_it_was() {
+    let (desk, hub) = with_entry().await;
+    desk.hub_does(&hub, "state", &json!({"state": "merging"}))
+        .await;
+    let before = desk.stored_queue();
 
-    let again = post(&harness, "", &json!({"url": PULL, "title": "Other"})).await;
+    let again = desk
+        .hub_post(&hub, "", &json!({"url": PULL, "title": "Other"}))
+        .await;
 
-    assert_eq!(again.json(), json!({"id": ROW}));
-    assert_eq!(harness.read_board("s"), before);
+    assert_eq!(
+        done(&again),
+        json!({"id": ENTRY, "state": "merging", "underWay": true})
+    );
+    assert_eq!(desk.stored_queue(), before);
 }
 
 #[tokio::test]
-async fn an_id_used_for_another_address_is_a_conflict() {
-    let harness = with_row().await;
+async fn repositories_of_one_name_are_told_apart() {
+    let (desk, hub) = with_entry().await;
 
     let other = json!({"url": "https://github.com/another-org/shop/pull/42"});
+    let added = done(&desk.hub_post(&hub, "", &other).await);
 
-    assert_refused(
-        &post(&harness, "", &other).await,
-        StatusCode::CONFLICT,
-        "deploy-shop-42 is already used for another address on this board",
-    );
+    assert_eq!(added["id"], "deploy-another-org-shop-42");
+    assert_eq!(rows(&desk, &hub).await[0]["id"], ENTRY);
 }
 
 #[tokio::test]
-async fn a_row_is_moved_on_noted_and_finished() {
-    let harness = with_row().await;
+async fn an_entry_is_moved_on_noted_and_finished() {
+    let (desk, hub) = with_entry().await;
 
-    let moved = row_post(
-        &harness,
-        "state",
-        &json!({"state": "needs_you", "note": "Approve the release"}),
-    )
-    .await;
-    assert_eq!(moved.status, StatusCode::OK);
-    let moved = moved.json();
-    assert_eq!(moved["id"], ROW);
+    let moved = desk
+        .hub_does(
+            &hub,
+            "state",
+            &json!({"state": "needs_you", "note": "Approve the release"}),
+        )
+        .await;
+    assert_eq!(moved["id"], ENTRY);
     assert_eq!(moved["deployState"], "needs_you");
     assert_eq!(moved["status"], "open");
     assert_eq!(moved["note"], "Approve the release");
 
-    let noted = row_post(&harness, "note", &json!({"note": ""})).await;
-    assert_eq!(noted.status, StatusCode::OK);
-    assert_eq!(noted.json().get("note"), None);
+    let noted = desk.hub_does(&hub, "note", &json!({"note": ""})).await;
+    assert_eq!(noted.get("note"), None);
 
-    let finished = row_post(&harness, "state", &json!({"state": "succeeded"})).await;
-    let finished = finished.json();
+    let finished = desk
+        .hub_does(&hub, "state", &json!({"state": "succeeded"}))
+        .await;
     assert_eq!(finished["status"], "done");
     assert!(finished["resolvedAt"].is_string(), "{finished}");
-    assert_eq!(rows(&harness).await[0]["finished"], true);
+    assert_eq!(rows(&desk, &hub).await[0]["finished"], true);
 }
 
 #[tokio::test]
-async fn a_run_is_added_to_a_row_and_updated() {
-    let harness = with_row().await;
+async fn a_run_is_added_to_an_entry_and_updated() {
+    let (desk, hub) = with_entry().await;
 
-    let added = row_post(
-        &harness,
-        "run",
-        &json!({"url": RUN, "state": "running", "label": "Production", "stage": "build"}),
-    )
-    .await;
-    assert_eq!(added.status, StatusCode::OK);
+    let added = desk
+        .hub_does(
+            &hub,
+            "run",
+            &json!({"url": RUN, "state": "running", "label": "Production", "stage": "build"}),
+        )
+        .await;
     assert_eq!(
-        added.json()["runs"],
+        added["runs"],
         json!([{"url": RUN, "label": "Production", "state": "running", "stage": "build"}])
     );
 
-    let updated = row_post(&harness, "run", &json!({"url": RUN, "state": "succeeded"})).await;
+    let updated = desk
+        .hub_does(&hub, "run", &json!({"url": RUN, "state": "succeeded"}))
+        .await;
     assert_eq!(
-        updated.json()["runs"],
+        updated["runs"],
         json!([{"url": RUN, "label": "Production", "state": "succeeded"}])
     );
-    let row = &rows(&harness).await[0];
+    let row = &rows(&desk, &hub).await[0];
     assert_eq!((&row["endedRuns"], &row["runs"]), (&json!(1), &json!(1)));
 }
 
 #[tokio::test]
 async fn a_wrong_value_is_refused_with_a_sentence_and_changes_nothing() {
-    let harness = with_row().await;
-    let before = harness.read_board("s");
-    let state = format!("/{ROW}/state");
-    let run = format!("/{ROW}/run");
-    let note = format!("/{ROW}/note");
+    let (desk, hub) = with_entry().await;
+    let before = desk.stored_queue();
+    let [state, run, note, hold] =
+        ["state", "run", "note", "hold"].map(|operation| format!("/{ENTRY}/{operation}"));
     let not_deployable = "expected the URL of a GitHub pull request \
         (https://github.com/<owner>/<repo>/pull/<number>) or of a workflow run \
         (https://github.com/<owner>/<repo>/actions/runs/<run id>)";
@@ -204,6 +209,7 @@ async fn a_wrong_value_is_refused_with_a_sentence_and_changes_nothing() {
         queued, merging, deploying, needs_you, succeeded, failed, cancelled";
     let run_states = "'waiting-approval' is not a run state; use one of: \
         queued, running, waiting_approval, succeeded, failed, cancelled";
+    let running = |key: &str, value: Value| json!({"url": RUN, "state": "running", key: value});
 
     for (path, body, sentence) in [
         ("/hub", json!({}), "declared must be true or false"),
@@ -211,6 +217,11 @@ async fn a_wrong_value_is_refused_with_a_sentence_and_changes_nothing() {
             "/hub",
             json!({"declared": "yes"}),
             "declared must be true or false",
+        ),
+        (
+            "/hub",
+            json!({"declared": true, "notes": "yes"}),
+            "notes must be true or false",
         ),
         ("", json!({}), "url must be a text"),
         (
@@ -226,6 +237,16 @@ async fn a_wrong_value_is_refused_with_a_sentence_and_changes_nothing() {
             json!({"state": "failed", "note": ["x"]}),
             "note must be a text",
         ),
+        (
+            &state,
+            json!({"state": "needs_you", "question": 1}),
+            "question must be a text",
+        ),
+        (
+            &state,
+            json!({"state": "merging", "question": "which-gate"}),
+            "a question goes with the state needs_you alone",
+        ),
         (&run, json!({"state": "running"}), "url must be a text"),
         (&run, json!({"url": PULL, "state": "running"}), not_a_run),
         (
@@ -233,104 +254,116 @@ async fn a_wrong_value_is_refused_with_a_sentence_and_changes_nothing() {
             json!({"url": RUN, "state": "waiting-approval"}),
             run_states,
         ),
-        (
-            &run,
-            json!({"url": RUN, "state": "running", "label": 1}),
-            "label must be a text",
-        ),
-        (
-            &run,
-            json!({"url": RUN, "state": "running", "stage": 1}),
-            "stage must be a text",
-        ),
+        (&run, running("label", 1.into()), "label must be a text"),
+        (&run, running("stage", 1.into()), "stage must be a text"),
         (&note, json!({}), "note must be a text"),
+        (&hold, json!({}), "before must be a text"),
+        (
+            &hold,
+            json!({"before": " "}),
+            "say in short words what the deployment is held before",
+        ),
     ] {
-        let reply = post(&harness, path, &body).await;
+        let reply = desk.hub_post(&hub, path, &body).await;
         assert_refused(&reply, StatusCode::BAD_REQUEST, sentence);
     }
-    assert_eq!(harness.read_board("s"), before);
+    assert_eq!(desk.stored_queue(), before);
 }
 
-/// Each operation on a row, with a body it takes.
-fn row_operations() -> [(&'static str, Value); 3] {
+/// Each operation on an entry, with a body it takes.
+fn entry_operations() -> [(&'static str, Value); 4] {
     [
         ("state", json!({"state": "merging"})),
         ("run", json!({"url": RUN, "state": "running"})),
         ("note", json!({"note": "Waits"})),
+        ("hold", json!({"before": "production"})),
     ]
 }
 
 #[tokio::test]
-async fn an_unknown_session_is_not_found() {
-    let harness = Harness::new();
-    let sentence =
-        "session s has no board; a session gets one when it is started with `agent-board launch`";
+async fn an_unknown_session_is_not_served_and_gets_no_board() {
+    let desk = HubDesk::new();
+    let hub = desk.accepted("s").await;
+    let before = desk.stored_queue();
+    let sentence = "this is for the session of this tab alone";
+    let elsewhere = "/api/sessions/unknown/deployments";
 
-    let list = harness.get("/api/sessions/s/deployments").await;
-    assert_refused(&list, StatusCode::NOT_FOUND, sentence);
-    for (path, body) in [
-        ("/hub", json!({"declared": true})),
-        ("", json!({"url": PULL})),
-    ] {
-        let reply = post(&harness, path, &body).await;
-        assert_refused(&reply, StatusCode::NOT_FOUND, sentence);
+    let list = desk.as_hub(&hub, Method::GET, elsewhere, None).await;
+    assert_refused(&list, StatusCode::FORBIDDEN, sentence);
+    let on_entry = entry_operations()
+        .map(|(operation, body)| (format!("{elsewhere}/{ENTRY}/{operation}"), body));
+    let on_queue = [
+        (format!("{elsewhere}/hub"), json!({"declared": true})),
+        (elsewhere.to_owned(), json!({"url": PULL})),
+    ];
+    for (path, body) in on_queue.into_iter().chain(on_entry) {
+        let reply = desk
+            .as_hub(&hub, Method::POST, &path, Some(&body))
+            .await;
+        assert_refused(&reply, StatusCode::FORBIDDEN, sentence);
     }
-    for (operation, body) in row_operations() {
-        let reply = row_post(&harness, operation, &body).await;
-        assert_refused(&reply, StatusCode::NOT_FOUND, sentence);
-    }
-    assert!(!harness.path("boards/s.json").exists());
+    assert!(!desk.board.path("boards/unknown.json").exists());
+    assert_eq!(desk.stored_queue(), before);
 }
 
 #[tokio::test]
-async fn an_unknown_row_and_an_item_that_is_no_row_are_not_found() {
-    let items = json!({ROW: {"kind": "note", "title": "No row", "status": "open"}});
-    for harness in [harness(&json!({}), &json!({})), harness(&json!({}), &items)] {
-        for (operation, body) in row_operations() {
-            let reply = row_post(&harness, operation, &body).await;
-            assert_refused(
-                &reply,
-                StatusCode::NOT_FOUND,
-                "no deployment deploy-shop-42 on this board",
-            );
+async fn an_unknown_entry_and_an_item_that_is_none_are_not_found() {
+    let sentence = format!("no deployment {ENTRY} on this board");
+    let note = json!({ENTRY: {"kind": "note", "title": "No row", "status": "open"}});
+    for items in [json!({}), note] {
+        let desk = HubDesk::new();
+        let hub = desk.session_with("s", &items);
+        desk.declare(&hub, true).await;
+        desk.accept(&hub).await;
+
+        for (operation, body) in entry_operations() {
+            let reply = entry_post(&desk, &hub, operation, &body).await;
+            assert_refused(&reply, StatusCode::NOT_FOUND, &sentence);
         }
+        let shown = desk.hub_get(&hub, &format!("/{ENTRY}")).await;
+        assert_refused(&shown, StatusCode::NOT_FOUND, &sentence);
     }
 }
 
 #[tokio::test]
-async fn a_requested_row_that_moves_on_confirms_the_request() {
-    let requested = json!({ROW: {
-        "kind": "deploy", "repo": "shop", "number": 42, "title": "shop#42", "url": PULL,
-        "deployState": "requested", "status": "open", "runs": [], "order": 1, "requestSeq": 1,
-    }});
+async fn a_request_that_moves_on_confirms_its_message() {
     for (state, status) in [("merging", "open"), ("succeeded", "done")] {
-        let harness = harness(&json!({}), &requested);
+        let desk = HubDesk::new();
+        drop(desk.board.app.spawn_background());
+        let hub = desk.accepted("s").await;
+        desk.request_pull().await;
+        hub.until_typed_count(1).await;
 
-        let moved = row_post(&harness, "state", &json!({"state": state})).await;
+        let moved = desk.hub_does(&hub, "state", &json!({"state": state})).await;
 
-        assert_eq!(moved.json()["deployState"], state);
-        assert_eq!(moved.json()["status"], status);
-        let events = harness.events();
-        assert_eq!(events[0]["event"], "confirmed", "{events:?}");
-        assert_eq!(events[0]["input"], "request");
+        assert_eq!(moved["deployState"], state);
+        assert_eq!(moved["status"], status);
+        assert_eq!(moved.get("pending"), None);
+        assert_eq!(moved["typed"], "delivered");
+        let entry = desk.entry(ENTRY).await;
+        assert_eq!(entry["lines"][0]["state"], "confirmed", "{entry}");
     }
 }
 
 #[tokio::test]
-async fn a_row_is_never_written_as_an_item() {
+async fn an_entry_is_never_written_as_an_item() {
+    let desk = HubDesk::new();
     let items = json!({"n": {"kind": "note", "title": "No row", "status": "open"}});
-    let harness = harness(&json!({}), &items);
-    post(&harness, "", &json!({"url": PULL})).await;
-    let before = harness.read_board("s");
+    let hub = desk.session_with("s", &items);
+    desk.declare(&hub, true).await;
+    desk.accept(&hub).await;
+    done(&desk.hub_post(&hub, "", &json!({"url": PULL})).await);
+    let before = (desk.board.read_board("s"), desk.stored_queue());
 
     for (item, body) in [
         ("new", json!({"kind": "deploy", "title": "shop#7"})),
         ("n", json!({"kind": "deploy"})),
-        (ROW, json!({"kind": "deploy", "deployState": "deploying"})),
-        (ROW, json!({"note": "Rolling out"})),
-        (ROW, json!({"kind": "note"})),
+        (ENTRY, json!({"kind": "deploy", "deployState": "deploying"})),
+        (ENTRY, json!({"note": "Rolling out"})),
+        (ENTRY, json!({"kind": "note"})),
     ] {
-        let reply = harness
+        let reply = desk
+            .board
             .patch(&format!("/api/sessions/s/items/{item}"), &body)
             .await;
 
@@ -338,7 +371,7 @@ async fn a_row_is_never_written_as_an_item() {
         let error = reply.error();
         assert!(error.contains("`agent-board deployment`"), "{error}");
     }
-    assert_eq!(harness.read_board("s"), before);
+    assert_eq!((desk.board.read_board("s"), desk.stored_queue()), before);
 }
 
 /// Makes an initiative with one phase and has session `s` name it.
@@ -367,7 +400,11 @@ async fn assert_views(harness: &Harness, views: Option<Value>, declared: Option<
 
 #[tokio::test]
 async fn a_session_shows_the_views_to_draw_and_those_it_declared() {
-    let row = |status: &str| json!({ROW: {"kind": "deploy", "status": status, "title": "Shop"}});
+    let row = |status: &str| {
+        json!({"deploy-shop-42": {
+            "kind": "deploy", "status": status, "title": "Shop", "url": PULL,
+        }})
+    };
     let hub = json!({"views": ["deployments"]});
     let deployments = || Some(json!(["deployments"]));
     let initiative = || Some(json!(["initiative"]));
@@ -380,15 +417,15 @@ async fn a_session_shows_the_views_to_draw_and_those_it_declared() {
     let with_declaration = harness(&hub, &json!({}));
     assert_views(&with_declaration, deployments(), deployments()).await;
 
-    let with_rows_only = harness(&json!({}), &row("done"));
-    assert_views(&with_rows_only, deployments(), None).await;
+    let with_entries_only = carried_over(&json!({}), &row("done"));
+    assert_views(&with_entries_only.board, deployments(), None).await;
 
-    let with_dropped_row = harness(&json!({}), &row("dropped"));
-    assert_views(&with_dropped_row, None, None).await;
+    let with_dropped_entry = carried_over(&json!({}), &row("dropped"));
+    assert_views(&with_dropped_entry.board, None, None).await;
 
-    let with_both = harness(&hub, &row("open"));
-    let _place = name_initiative(&with_both).await;
-    assert_views(&with_both, both(), both()).await;
+    let with_both = carried_over(&hub, &row("open"));
+    let _place = name_initiative(&with_both.board).await;
+    assert_views(&with_both.board, both(), both()).await;
 }
 
 #[tokio::test]
@@ -421,114 +458,46 @@ async fn a_session_without_views_is_sent_as_it_was_before_there_were_any() {
     );
 }
 
-/// A board that finds a stand-in session host, whose program is this test.
-struct Hosted {
-    board: Harness,
-    host: JoinHandle<()>,
-    _sockets: TempDir,
-}
-
-impl Hosted {
-    /// The board with session `s` running under the session host.
-    async fn running(session: &Value) -> Self {
-        let sockets = tempfile::tempdir().expect("a control-socket directory");
-        let path = sockets.path().to_owned();
-        let info = SessionInfo {
-            name: "work".to_owned(),
-            kind: SessionKind::Claude,
-            location: SessionLocation::Cage,
-            directory: "/work".to_owned(),
-            program_pid: std::process::id(),
-            session_host_pids: vec![1],
-            size: Size { cols: 80, rows: 24 },
-            viewers: Vec::new(),
-            size_owner: None,
-            takes_deliveries: false,
-            resumed_start: None,
-        };
-        let name = info.name.parse().expect("a session name");
-        let socket = SocketDirectory::new(path.clone()).socket_path(&name);
-        let listener = UnixListener::bind(socket).expect("a socket");
-        let host = tokio::spawn(async move {
-            while let Ok((mut stream, _)) = listener.accept().await {
-                protocol::accept(&mut stream, &Hello::new(Role::SessionHost))
-                    .await
-                    .expect("a handshake");
-                protocol::write_message(&mut stream, &Message::SessionInfo(info.clone()))
-                    .await
-                    .expect("the session information is sent");
-            }
-        });
-        let hosted = Self {
-            board: Harness::with_config(|config| config.control_sockets = Some(path)),
-            host,
-            _sockets: sockets,
-        };
-        hosted
-            .board
-            .write_board("s", &board_of(session, &json!({})));
-        hosted.goes_on_as("s").await;
-        hosted
-    }
-
-    /// Reports the session that runs under the session host as `sid`.
-    async fn goes_on_as(&self, sid: &str) {
-        let reply = self
-            .board
-            .post(
-                &format!("/api/sessions/{sid}/registration"),
-                &json!({"hostPid": std::process::id(), "cwd": "/work"}),
-            )
-            .await;
-        assert_eq!(reply.json(), json!({"controllable": true}));
-    }
-
-    async fn assert_declares(&self, sid: &str, declared: Option<Value>) {
-        let shown = session(&self.board, sid).await;
-        assert_eq!(shown.get("declaredViews"), declared.as_ref(), "{shown}");
-    }
-}
-
-impl Drop for Hosted {
-    fn drop(&mut self) {
-        self.host.abort();
-    }
+async fn assert_declares(desk: &HubDesk, sid: &str, declared: Option<Value>) {
+    let shown = session(&desk.board, sid).await;
+    assert_eq!(shown.get("declaredViews"), declared.as_ref(), "{shown}");
 }
 
 #[tokio::test]
 async fn a_hub_stays_one_under_each_new_id() {
-    let hosted = Hosted::running(&json!({"title": "Hub"})).await;
-    post(&hosted.board, "/hub", &json!({"declared": true})).await;
+    let desk = HubDesk::new();
+    let mut hub = desk.accepted("s").await;
 
     for sid in ["second", "third"] {
-        hosted.goes_on_as(sid).await;
-        hosted
-            .assert_declares(sid, Some(json!(["deployments"])))
-            .await;
+        hub = desk.clear(hub, sid).await;
+        assert_declares(&desk, sid, Some(json!(["deployments"]))).await;
+        assert_eq!(desk.deploys().await["hub"]["sid"], sid);
     }
 }
 
 #[tokio::test]
 async fn a_hub_that_was_taken_back_is_not_carried_to_the_new_id() {
-    let hosted = Hosted::running(&json!({"title": "Hub"})).await;
-    post(&hosted.board, "/hub", &json!({"declared": true})).await;
-    post(&hosted.board, "/hub", &json!({"declared": false})).await;
+    let desk = HubDesk::new();
+    let hub = desk.session("s");
+    desk.declare(&hub, true).await;
+    let taken_back = json!({"declared": false});
+    done(&desk.hub_post(&hub, "/hub", &taken_back).await);
 
-    hosted.goes_on_as("second").await;
+    let _hub = desk.clear(hub, "second").await;
 
-    hosted.assert_declares("second", None).await;
+    assert_declares(&desk, "second", None).await;
 }
 
 #[tokio::test]
 async fn a_session_that_decided_on_the_hub_itself_is_given_no_declaration() {
-    let hosted = Hosted::running(&json!({"views": ["deployments"]})).await;
+    let desk = HubDesk::new();
+    let hub = desk.session("s");
+    desk.declare(&hub, true).await;
     let decided = board_of(&json!({"views": []}), &json!({}));
-    hosted.board.write_board("second", &decided);
+    desk.board.write_board("second", &decided);
 
-    hosted.goes_on_as("second").await;
+    let _hub = desk.clear(hub, "second").await;
 
-    hosted.assert_declares("second", None).await;
-    hosted
-        .assert_declares("s", Some(json!(["deployments"])))
-        .await;
+    assert_declares(&desk, "second", None).await;
+    assert_declares(&desk, "s", Some(json!(["deployments"]))).await;
 }

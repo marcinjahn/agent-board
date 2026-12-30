@@ -6,6 +6,7 @@ use std::fs;
 use std::path::Path;
 
 use crate::common::{Board, Output};
+use board_core::config::SESSION_KEY_VARIABLE;
 use serde_json::{Value, json};
 use tempfile::TempDir;
 
@@ -13,7 +14,7 @@ const CURRENT: &str = "3f1c2a9e-7b4d-4e2a-9c61-5d8f0a1b2c3d";
 const OTHER: &str = "8a5d0c74-19be-4f63-a2d7-60e1b9c4f258";
 const PULL: &str = "https://github.com/example-org/shop/pull/12";
 const RUN: &str = "https://github.com/example-org/shop/actions/runs/901";
-const ROW: &str = "deploy-shop-12";
+const ROW: &str = "deploy-example-org-shop-12";
 const OUTSIDE: &str = "this runs outside a session; --session <SID> names one";
 
 /// How a line names the session it acts on.
@@ -30,16 +31,44 @@ impl Naming {
 
     /// Runs the line of `command` and `rest` for the session `sid`, and returns what it prints.
     fn run(self, board: &Board, sid: &str, command: &[&str], rest: &[&str]) -> String {
-        let (named, environment): (&[&str], _) = match self {
-            Self::Environment => (&[], sid),
-            Self::Option => (&["--session", sid], other_than(sid)),
-        };
-        let line = [command, named, rest].concat();
-        let output = run_in(board, environment, &line);
-        assert!(output.success(), "{line:?}: {output:?}");
-        assert_eq!(output.stderr, "", "{line:?}");
-        output.stdout
+        let (line, environment) = self.line(sid, command, rest);
+        printed(&line, run_in(board, environment, &line))
     }
+
+    /// As [`Naming::run`], with the session key of `sid`, which runs under a stand-in host. No
+    /// assertion message may hold the key.
+    fn run_with_key(self, board: &Board, sid: &str, command: &[&str], rest: &[&str]) -> String {
+        let (line, environment) = self.line(sid, command, rest);
+        let key = board.key_of(sid);
+        let variables = [
+            ("CLAUDE_CODE_SESSION_ID", environment),
+            (SESSION_KEY_VARIABLE, key.as_str()),
+        ];
+        printed(&line, board.sb_with(&line, "", &variables))
+    }
+
+    /// The line, and the session it is a command of.
+    fn line<'a>(
+        self,
+        sid: &'a str,
+        command: &[&'a str],
+        rest: &[&'a str],
+    ) -> (Vec<&'a str>, &'a str) {
+        match self {
+            Self::Environment => ([command, rest].concat(), sid),
+            Self::Option => (
+                [command, &["--session", sid], rest].concat(),
+                other_than(sid),
+            ),
+        }
+    }
+}
+
+/// What a line printed that must succeed without a warning.
+fn printed(line: &[&str], output: Output) -> String {
+    assert!(output.success(), "{line:?}: {output:?}");
+    assert_eq!(output.stderr, "", "{line:?}");
+    output.stdout
 }
 
 fn other_than(sid: &str) -> &'static str {
@@ -153,14 +182,27 @@ fn initiative_acts_on_the_session_however_it_is_named() {
 fn every_verb_of_deployment_acts_on_the_session_however_it_is_named() {
     for naming in Naming::ALL {
         let board = board_with_both_sessions();
-        let verb =
-            |verb: &str, rest: &[&str]| naming.run(&board, CURRENT, &["deployment", verb], rest);
+        board.run_session(CURRENT);
+        let verb = |verb: &str, rest: &[&str]| {
+            naming.run_with_key(&board, CURRENT, &["deployment", verb], rest)
+        };
 
         assert_eq!(verb("hub", &[]), "", "{naming:?}");
+        board.accept_hub(CURRENT);
         assert_eq!(verb("add", &[PULL]), format!("{ROW}\n"), "{naming:?}");
+        assert_eq!(
+            verb("hold", &[ROW, "--before", "production"]),
+            "",
+            "{naming:?}"
+        );
         assert_eq!(verb("state", &[ROW, "deploying"]), "", "{naming:?}");
         assert_eq!(verb("run", &[ROW, RUN, "running"]), "", "{naming:?}");
         assert_eq!(verb("note", &[ROW, "-- waits"]), "", "{naming:?}");
+        let shown = verb("show", &[ROW]);
+        assert!(
+            shown.starts_with(&format!("deployment {ROW}\n")),
+            "{naming:?}: {shown}"
+        );
         assert_eq!(
             verb("list", &[]),
             format!("{ROW}\tdeploying\t0/1\tshop#12\t-- waits\n"),
@@ -174,7 +216,7 @@ fn every_verb_of_deployment_acts_on_the_session_however_it_is_named() {
 }
 
 /// One line of every command and verb, without a session.
-const LINES: [&[&str]; 11] = [
+const LINES: [&[&str]; 13] = [
     &["item", "a", "{}"],
     &["show"],
     &["done", "a"],
@@ -182,7 +224,9 @@ const LINES: [&[&str]; 11] = [
     &["initiative", "/plan"],
     &["deployment", "hub"],
     &["deployment", "add", PULL],
+    &["deployment", "show", ROW],
     &["deployment", "state", ROW, "queued"],
+    &["deployment", "hold", ROW, "--before", "production"],
     &["deployment", "run", ROW, RUN, "queued"],
     &["deployment", "note", ROW, "text"],
     &["deployment", "list"],

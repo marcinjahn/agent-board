@@ -24,9 +24,13 @@ const PLAN_ID_FIELDS: [(&str, &str); 2] = [("phase", "a phase"), ("task", "a tas
 /// The longest phase or task id an item can name, in characters.
 const PLAN_ID_MAX_CHARS: usize = 80;
 
-/// The item with everything the board stores of it.
+/// The item with everything the board stores of it, or the deployment that is shown as one.
 pub(crate) fn get(locked: &mut Locked<'_>, sid: &Id, item_id: &Id) -> Result<Value, Error> {
     let board = locked.load(sid)?;
+    if let Some(deployment) = locked.deployment_item(sid.as_str(), item_id.as_str()) {
+        return Ok(Value::Object(deployment));
+    }
+    ensure_item(&board, item_id)?;
     item_view(locked, &board, item_id)
 }
 
@@ -47,9 +51,16 @@ pub(crate) fn patch(
     }
     let plan_ids = plan_ids_to_store(body)?;
     let mut board = locked.load(sid)?;
+    if locked
+        .deployment_item(sid.as_str(), item_id.as_str())
+        .is_some()
+    {
+        return Err(Error::bad_request(ITEM_WRITE_REFUSAL));
+    }
     check_is_no_deployment(&board, item_id, body)?;
     let written = item_as_written(&board, item_id, body);
     check_link_is_named(&written, body)?;
+    check_offer(&written, item_id, body)?;
     reports::check(&written).map_err(|error| Error::bad_request(error.to_string()))?;
 
     let stamp = locked.stamp();
@@ -261,6 +272,7 @@ pub(super) fn item_view(locked: &Locked<'_>, board: &Board, item_id: &Id) -> Res
 fn ensure_item<'a>(board: &'a Board, item_id: &Id) -> Result<Item<&'a Fields>, NoSuchItem> {
     board
         .item(item_id.as_str())
+        .filter(|item| !item.is_former_deployment())
         .ok_or_else(|| NoSuchItem(item_id.to_string()))
 }
 
@@ -354,6 +366,25 @@ fn check_link_is_named(item: &Fields, written: &Fields) -> Result<(), Error> {
         return Err(Error::bad_request(
             "say in linkLabel what the url leads to, so the page can name its link",
         ));
+    }
+    Ok(())
+}
+
+/// Refuses a write that offers for deploy, or takes back, what is no open pull request. `item` is
+/// the item as the write leaves it.
+fn check_offer(item: &Fields, item_id: &Id, written: &Fields) -> Result<(), Error> {
+    let Some(ready) = written.get("deployReady") else {
+        return Ok(());
+    };
+    if !ready.is_boolean() {
+        return Err(Error::bad_request("deployReady must be true or false"));
+    }
+    let item = Item::new(item);
+    if !item.is_open() || item.pull_request().is_none() {
+        return Err(Error::conflict(format!(
+            "item {item_id} is no open pull request of this session, so it cannot be offered for \
+             deploy"
+        )));
     }
     Ok(())
 }

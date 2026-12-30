@@ -53,7 +53,7 @@ The board:
       show the phases and tasks of the initiative in this directory on the
       session's tab
   deployment <verb> ...
-      the rows of a deploy hub: hub, add, state, run, note, list, find
+      the deploy queue: hub, add, show, state, hold, run, note, list, find
   --session <SID>, with any of these six:
       another session than the one this runs in
   serve  event  start-note";
@@ -272,6 +272,11 @@ pub const ITEM_AFTER_HELP: &str = r#"  <ID>             a short slug such as mer
   --session <SID>  another session than the one this runs in
   --phase <ID>     the phase of the session's initiative it belongs to
   --task <ID>      the task of that phase it stands for
+  --deploy-ready   offer your open pull request (kind pr) for deploying, when
+                   it is ready to be merged; the user decides
+  --no-deploy-ready
+                   take the offer back
+                   With either and no JSON, stdin is not read.
 
 Kinds (kind):
   decision     the user chooses
@@ -310,7 +315,7 @@ Rules:
   finished piece of work. A question is a decision, never a report.
 
 Silent on success. A refusal prints the reason and exits with status 1.
-Deployments are rows of their own: agent-board deployment --help.
+Deployments are in a queue of their own: agent-board deployment --help.
 
 Example:
   agent-board item merge-pr-412 <<'JSON'
@@ -392,7 +397,7 @@ Good to know:
   After /clear or a resume in a launched session the directory is kept.";
 
 pub const DEPLOYMENT_ABOUT: &str =
-    "The rows of a deploy hub: the deployments shown on the session's tab.";
+    "The deploy queue, which the session accepted as the deploy hub works on.";
 
 pub const DEPLOYMENT_USAGE: &str = "agent-board deployment <VERB> ...";
 
@@ -401,17 +406,23 @@ pub fn deployment_after_help() -> String {
     let row_states = RowState::words();
     let run_states = RunState::words();
     format!(
-        "  hub [--none]           declare that you are the deploy hub; --none: no more
+        "  hub [--notes | --none] declare that you are the deploy hub; --notes: you
+                         read deploy notes; --none: no more
   add <URL> [--title <TEXT>]
                          add a queued row and print its id
-  state <ID> <STATE> [--note <TEXT>]
-                         set the state; without --note the note stays
+  show <ID>              print a row, the user's deploy note, which is theirs
+                         and not yours to change, and the signals they gave
+  state <ID> <STATE> [--note <TEXT>] [--question <ITEM>]
+                         set the state; without --note your note stays;
+                         --question, with needs_you: your item that asks
+  hold <ID> --before <TEXT>
+                         hold before this, until the user lets you go on
   run <ID> <RUN_URL> <RUN_STATE> [--label <TEXT>] [--stage <TEXT>]
                          add or update a run; without --stage it has no stage
-  note <ID> <TEXT>       set the note; \"\" removes it
-  list [--all]           unfinished rows (--all: every row), tab-separated:
-                         id, state, ended/all runs, title, note
-  find <URL>...          what any hub's row says of these pull requests, as JSON
+  note <ID> <TEXT>       set your note on a row; \"\" removes it
+  list [--all]           the queue's unfinished rows (--all: every row),
+                         tab-separated: id, state, ended/all runs, title, note
+  find <URL>...          what the queue says of these pull requests, as JSON
                          (null: no row); exit 3 refused, 4 no server answers
   --session <SID>        another session than the one this runs in (any verb)
 
@@ -420,19 +431,23 @@ Run states: {run_states}
 
 <URL> is a GitHub pull request or workflow run, <RUN_URL> a workflow run
 (https://github.com/<owner>/<repo>/actions/runs/<run id>).
+A hub works on the queue once the user has pressed Accept for it on the Deploys
+place. Any session may use hub and find; the rest is for the accepted hub.
 succeeded and cancelled finish a row, and a cancelled one is not shown.
 add of a finished row starts it anew; of a requested one (asked for by the user,
-set by the server only) takes it over; of any other leaves it as it is.
-Only add, list and find print on success. A failure prints why and exits with 1.
+set by the server only) takes it over; of any other leaves it as it is and says
+on stderr that it is under way.
+Only add, show, list and find print on success. A failure prints why and exits
+with 1.
 An agent that is handed a row writes only that row: its state, runs and note.
 
 Example:
-  agent-board deployment hub
+  agent-board deployment hub --notes
   agent-board deployment add https://github.com/example-org/shop/pull/12
-  agent-board deployment state deploy-shop-12 deploying
-  agent-board deployment run deploy-shop-12 \\
+  agent-board deployment state deploy-example-org-shop-12 deploying
+  agent-board deployment run deploy-example-org-shop-12 \\
     https://github.com/example-org/shop/actions/runs/901 running --label build
-  agent-board deployment state deploy-shop-12 succeeded"
+  agent-board deployment state deploy-example-org-shop-12 succeeded"
     )
 }
 

@@ -73,6 +73,13 @@ impl HubFacts<'_> {
     pub const fn is_listening(&self) -> bool {
         self.is_usable() || self.missing.is_none()
     }
+
+    /// Whether a request stays without a hub until the owner sees to one: none lives, none is
+    /// coming and none can be started.
+    #[must_use]
+    pub const fn is_nobody_there(&self) -> bool {
+        !self.is_listening() && !self.is_coming()
+    }
 }
 
 /// An open pull request that its session offers for deploy.

@@ -61,13 +61,13 @@ class FixtureTest(board_support.BoardTestCase):
 
     def test_rows_made_by_the_verbs_are_on_the_board(self):
         self.session("hub", title="deploy hub")
+        self.make_hub("hub")
         self.sb_ok("deployment", "hub", "--session", "hub")
         url = board_support.pull_url("shop", 42, "example-org")
         row = self.sb_ok("deployment", "add", "--session", "hub", url).strip()
         self.sb_ok("deployment", "state", "--session", "hub", row, "deploying")
         items = {item["id"]: item for item in self.show("hub")["items"]}
-        self.assertEqual(items["deploy-shop-42"]["deployState"], "deploying")
-        self.assertIn(row, self.board_file("hub").read_text())
+        self.assertEqual(items["deploy-example-org-shop-42"]["deployState"], "deploying")
 
     def test_a_deploy_item_is_a_row_in_whatever_state_it_is_written(self):
         self.session("hub", title="deploy hub")

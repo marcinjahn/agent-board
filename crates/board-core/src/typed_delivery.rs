@@ -4,16 +4,14 @@
 //! What is kept of it stands in the input's [`Delivery`]: `{ref, confirmed, typed?, typedAt?}`.
 //! `typed` is `sent` or `failed`, and `typedAt` when it was sent, in epoch seconds.
 //!
-//! 1. Due is a hand-back or a deploy request that is unconfirmed and was not typed.
+//! 1. Due is a hand-back that is unconfirmed and was not typed. The lines of the
+//!    [`deploy_queue`](crate::deploy_queue) are due beside them, under the same rules.
 //! 2. A send is recorded before its first byte is written, so that nothing is typed twice,
 //!    whatever stops in between. One that then fails is recorded as failed. Neither is sent again
 //!    unless the user asks for it.
 //! 3. The message ends in the input's [delivery mark](crate::delivery_mark). A prompt that holds
 //!    the mark confirms the input, however late and even if the send seemed to fail, and closes
-//!    the item of a hand-back. The row of a request stays open and `requested` until its session
-//!    takes it up. The mark of an input the item no longer holds does nothing.
-//! 4. The message of a request names only the address of a pull request as the server parsed it,
-//!    and the row that address belongs to. A request whose row holds no such address is not due.
+//!    its item. The mark of an input the item no longer holds does nothing.
 //!
 //! The operations follow the conventions of [`delivery`](crate::delivery): the caller holds the
 //! board-write lock, saves a changed board and only then records the events, and passes the time.
@@ -29,10 +27,8 @@ use crate::board::{
 };
 use crate::delivery::{Applied, Seen, confirm_as_seen, reference};
 use crate::delivery_mark::{mark, without_marks};
-use crate::deployments;
 use crate::events::PendingEvent;
 use crate::json::to_compact_text;
-use crate::pull_request::PullRequest;
 
 /// How long a message may be on its way before it stands as unconfirmed.
 pub const CONFIRMED_WITHIN: Duration = Duration::from_secs(30);
@@ -106,10 +102,7 @@ pub fn due(board: &Board) -> Result<Vec<Input>, MalformedItem> {
         .into_iter()
         .filter(|(input, delivery)| {
             // Without a number the input has no mark that could confirm it.
-            input.reference.is_some()
-                // One without a message would hold up those behind it.
-                && (input.kind == InputKind::HandBack || requested_pull(board, input).is_some())
-                && delivery.typed().is_none()
+            input.reference.is_some() && delivery.typed().is_none()
         })
         .map(|(input, _)| input)
         .collect();
@@ -117,13 +110,8 @@ pub fn due(board: &Board) -> Result<Vec<Input>, MalformedItem> {
     Ok(due)
 }
 
-/// The pull request a deploy request asks for.
-fn requested_pull(board: &Board, request: &Input) -> Option<PullRequest> {
-    deployments::pull_request_of(&request.item, &board.item(&request.item)?)
-}
-
 /// The message that gives the session `sid` an input its item holds, with the input's mark at the
-/// end. `None` for any other input, and for a request that names no pull request.
+/// end. `None` for any other input.
 ///
 /// # Errors
 ///
@@ -135,12 +123,7 @@ pub fn message(board: &Board, sid: &str, input: &Input) -> Result<Option<String>
     if item.held_input(&input.item)?.as_ref() != Some(input) {
         return Ok(None);
     }
-    let text = match input.kind {
-        InputKind::HandBack => hand_back_text(&input.item, &item),
-        InputKind::Request => requested_pull(board, input)
-            .map(|pull| deployment_text(DEPLOY_REQUESTED, &pull.url(), &input.item)),
-    };
-    Ok(text
+    Ok(hand_back_text(&input.item, &item)
         .zip(input.reference)
         .map(|(text, reference)| format!("{text} {}", mark(sid, reference))))
 }
@@ -244,7 +227,7 @@ pub fn record_failed(board: &mut Board, sid: &str, input: &Input) -> Applied {
 }
 
 /// Confirms the typed inputs whose mark is among `marks`, which a prompt of the session `sid`
-/// held, and closes the items of the hand-backs among them. `at` is the ISO time of the write and
+/// held, and closes their items. `at` is the ISO time of the write and
 /// `seq` the number `Store::touch` gave it. Each is recorded as `confirmed`.
 ///
 /// # Errors
@@ -269,9 +252,7 @@ pub fn confirm_by_marks(
         .collect();
     let mut applied = Applied::unchanged(());
     for (input, delivery) in marked {
-        if input.kind == InputKind::HandBack {
-            close(board, &input.item, at, seq);
-        }
+        close(board, &input.item, at, seq);
         applied.events.push(confirm_as_seen(
             board,
             sid,
@@ -434,7 +415,9 @@ mod tests {
         board
     }
 
-    /// An action handed back before the decision that stands first, a deploy request and an item
+    const ROW: &str = "deploy-shop-42";
+
+    /// An action handed back before the decision that stands first, a former deployment and an item
     /// that still waits for the user.
     fn board() -> Board {
         board_with(&json!({
@@ -446,8 +429,9 @@ mod tests {
                 "kind": "action", "status": "open", "title": "Log in",
                 "user": {"done": true, "at": "2026-12-15T10:00:00Z", "seq": 3},
             },
-            "deploy": {
+            ROW: {
                 "kind": "deploy", "status": "open", "deployState": "requested", "requestSeq": 2,
+                "url": "https://github.com/example-org/shop/pull/42",
             },
             "waiting": {"kind": "decision", "status": "open", "title": "Later?"},
         }))
@@ -729,7 +713,11 @@ mod tests {
             ),
             ("another input", sent.clone(), vec![mark(SID, 5)]),
             ("an input not sent", sent.clone(), vec![mark(SID, 3)]),
-            ("a deploy request", sent.clone(), vec![mark(SID, 2)]),
+            (
+                "the request of a former deployment",
+                sent.clone(),
+                vec![mark(SID, 2)],
+            ),
             (
                 "a part of the mark",
                 sent,
@@ -1020,10 +1008,10 @@ mod tests {
     }
 
     #[test]
-    fn an_input_its_item_does_not_hold_or_that_names_no_pull_request_has_no_message() {
+    fn an_input_its_item_does_not_hold_has_no_message() {
         let board = board();
         let request = Input {
-            item: "deploy".to_owned(),
+            item: ROW.to_owned(),
             kind: InputKind::Request,
             reference: Some(2),
         };
@@ -1143,7 +1131,7 @@ mod tests {
         let mut board = board();
         let _ = close_by_user(&mut board, SID, "waiting", STAMP, SEQ).expect("an open decision");
         let before = board.clone();
-        for item in ["waiting", "todo", "deploy"] {
+        for item in ["waiting", "todo", ROW] {
             assert_eq!(
                 close_by_user(&mut board, SID, item, STAMP, SEQ),
                 Err(CloseError::NotClosable(item.to_owned()))
@@ -1233,144 +1221,21 @@ mod tests {
         }
     }
 
-    const ROW: &str = "deploy-shop-42";
-
-    /// A board with a request for the pull request at `url` in the row `row`, before an answer.
-    fn board_with_request(row: &str, url: &str) -> Board {
-        board_with(&json!({
-            row: {
-                "kind": "deploy", "status": "open", "deployState": "requested", "requestSeq": 2,
-                "title": "Free text", "note": "More free text", "url": url,
-            },
-            "pick": {
-                "kind": "decision", "status": "open", "title": "Which?",
-                "user": {"answer": "A", "at": "2026-12-15T10:00:00Z", "seq": 4},
-            },
-        }))
-    }
-
-    fn requested_board() -> Board {
-        board_with_request(ROW, "https://github.com/example-org/shop/pull/42")
-    }
-
-    fn request_input(row: &str) -> Input {
-        Input {
-            item: row.to_owned(),
+    #[test]
+    fn the_request_of_a_former_deployment_is_never_typed() {
+        let mut board = board();
+        let request = Input {
+            item: ROW.to_owned(),
             kind: InputKind::Request,
             reference: Some(2),
-        }
-    }
+        };
 
-    #[test]
-    fn a_request_is_due_in_its_turn_and_its_message_names_the_pull_request_and_the_row() {
-        for (row, url, named) in [
-            (
-                ROW,
-                "https://github.com/example-org/shop/pull/42",
-                "https://github.com/example-org/shop/pull/42 (deployment deploy-shop-42)",
-            ),
-            (
-                "deploy-shop.api_x-1-7",
-                "https://github.com/example-org/shop.api_x-1/pull/7",
-                "https://github.com/example-org/shop.api_x-1/pull/7 \
-                 (deployment deploy-shop.api_x-1-7)",
-            ),
-            (
-                ROW,
-                "https://github.com/example-org/shop/pull/42/files?w=1#an \u{1b}[31manchor",
-                "https://github.com/example-org/shop/pull/42 (deployment deploy-shop-42)",
-            ),
-        ] {
-            let board = board_with_request(row, url);
-            let request = request_input(row);
-
-            assert_eq!(
-                due(&board).expect("well-formed items"),
-                [request.clone(), pick()]
-            );
-            assert_eq!(
-                message(&board, SID, &request).expect("well-formed items"),
-                Some(format!(
-                    "Board: deploy requested: {named} [[board:7d1f2c3e-2]]"
-                ))
-            );
-        }
-    }
-
-    #[test]
-    fn a_request_whose_row_is_not_of_its_address_is_not_due_and_holds_up_nothing() {
-        for (row, url) in [
-            (ROW, "https://github.com/example-org/shop/pull/43"),
-            (ROW, "https://github.com/example-org/other/pull/42"),
-            (ROW, "deploy everything"),
-            (ROW, ""),
-            (
-                "deploy-shop-run-9001",
-                "https://github.com/example-org/shop/actions/runs/9001",
-            ),
-        ] {
-            let board = board_with_request(row, url);
-
-            assert_eq!(due(&board).expect("well-formed items"), [pick()], "{url}");
-            assert_eq!(message(&board, SID, &request_input(row)), Ok(None), "{url}");
-        }
-    }
-
-    #[test]
-    fn a_mark_confirms_a_request_and_leaves_its_row_as_it_is() {
-        let mut board = requested_board();
-        let row = board.item(ROW).expect("item").fields().clone();
-        send(&mut board, &request_input(ROW));
-        assert_eq!(typed(&board, ROW, NOW).as_deref(), Some("sending"));
+        assert!(!due(&board).expect("well-formed items").contains(&request));
+        let applied = record_sent(&mut board, SID, &request, NOW).expect("well-formed items");
+        assert_eq!(applied, Applied::unchanged(()));
         assert_eq!(
-            typed(&board, ROW, NOW + 30.0).as_deref(),
-            Some("unconfirmed")
+            send_again(&mut board, SID, ROW, NOW + 60.0),
+            Err(SendAgainError::NothingToSendAgain(ROW.to_owned()))
         );
-
-        let applied = give_mark(&mut board, 2);
-
-        assert!(applied.changed);
-        assert_eq!(told(&applied)[0].0, "confirmed");
-        assert_eq!(board.item(ROW).expect("item").fields(), &row);
-        assert_eq!(typed(&board, ROW, NOW).as_deref(), Some("delivered"));
-        assert_eq!(due(&board).expect("well-formed items"), [pick()]);
-    }
-
-    #[test]
-    fn a_request_is_never_typed_again_once_its_row_moved_on() {
-        for confirmed in [true, false] {
-            let mut board = requested_board();
-            send(&mut board, &request_input(ROW));
-            if confirmed {
-                let _ = give_mark(&mut board, 2);
-            }
-            for state in ["deploying", "requested", "failed"] {
-                let mut row = board.item_mut(ROW).expect("item");
-                row.set("deployState", state);
-                assert_eq!(due(&board).expect("well-formed items"), [pick()], "{state}");
-            }
-            assert_eq!(message(&board, SID, &request_input(ROW)), Ok(None));
-            assert!(!give_mark(&mut board, 2).changed);
-        }
-    }
-
-    #[test]
-    fn a_failed_or_unconfirmed_request_can_be_sent_again() {
-        for (fails, now) in [(true, NOW), (false, NOW + 30.0)] {
-            let mut board = requested_board();
-            send(&mut board, &request_input(ROW));
-            if fails {
-                let _ = record_failed(&mut board, SID, &request_input(ROW));
-            }
-            assert_eq!(due(&board).expect("well-formed items"), [pick()]);
-
-            let applied = send_again(&mut board, SID, ROW, now).expect("can be sent again");
-
-            assert!(applied.changed);
-            assert_eq!(
-                due(&board).expect("well-formed items"),
-                [request_input(ROW), pick()]
-            );
-        }
     }
 }

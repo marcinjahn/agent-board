@@ -52,7 +52,7 @@ The board:
       show the phases and tasks of the initiative in this directory on the
       session's tab
   deployment <verb> ...
-      the rows of a deploy hub: hub, add, state, run, note, list, find
+      the deploy queue: hub, add, show, state, hold, run, note, list, find
   --session <SID>, with any of these six:
       another session than the one this runs in
   serve  event  start-note
@@ -144,6 +144,17 @@ fn a_mistake_in_a_deployment_line_names_the_verb_its_usage_and_its_help() {
             &["deployment", "hub", "--session", "s1", "--all"],
             " hub",
             "'--all'",
+        ),
+        (
+            &["deployment", "hub", "--session", "s1", "--notes", "--none"],
+            " hub",
+            "'--none'",
+        ),
+        (&["deployment", "show", "--session", "s1"], " show", "<ID>"),
+        (
+            &["deployment", "hold", "--session", "s1", "row"],
+            " hold",
+            "--before <TEXT>",
         ),
         (&["deployment", "add", "--session", "s1"], " add", "<URL>"),
         (

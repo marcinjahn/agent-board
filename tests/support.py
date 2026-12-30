@@ -19,7 +19,6 @@ import http.client
 import json
 import os
 import pathlib
-import re
 import shlex
 import shutil
 import socket
@@ -41,21 +40,12 @@ BOARD_VERSION = 1
 SESSION_KEY_VARIABLE = "CLAUDE_AGENT_BOARD_SESSION_KEY"
 # The device that `request_deploy` sends its request as.
 FIXTURE_DEVICE = "test-fixture"
-# The states of a deployment row that `agent-board deployment state` sets.
-ROW_STATES = ("queued", "merging", "deploying", "needs_you", "succeeded", "failed", "cancelled")
+# The session host that holds the session key of `sb`.
+SESSION_NAME = "fixture"
 
 
 def pull_url(repo="acme-garden-search", number=412, owner=DEPLOY_OWNER):
     return f"https://github.com/{owner}/{repo}/pull/{number}"
-
-
-def _row_id(url):
-    """The id `agent-board deployment add` gives the row of `url`, or None if it takes no such address."""
-    address = re.fullmatch(r"https://github\.com/[^/]+/([^/]+)/(pull|actions/runs)/(\d+)", url or "")
-    if address is None:
-        return None
-    repository, kind, number = address.groups()
-    return f"deploy-{repository}-{number}" if kind == "pull" else f"deploy-{repository}-run-{number}"
 
 
 def _now():
@@ -181,7 +171,7 @@ class BoardTestCase(unittest.TestCase):
         fcntl.ioctl(terminal, termios.TIOCSWINSZ, struct.pack("4H", 24, 80, 0, 0))
         try:
             self._session_launcher = subprocess.Popen(
-                [CLI, "launch", "--name", "fixture", "--host"],
+                [CLI, "launch", "--name", SESSION_NAME, "--host"],
                 env=env,
                 cwd=directory,
                 stdin=terminal,
@@ -275,34 +265,44 @@ class BoardTestCase(unittest.TestCase):
         self._write_board(sid, board)
 
     def item(self, sid, item_id, **fields):
-        """Writes an item of the session's board, a `deploy` item as the row of a deploy hub."""
+        """Writes an item of the session's board, a `deploy` item as a deployment of a hub."""
         if fields.get("kind") == "deploy":
             self._deployment_row(sid, item_id, fields)
         else:
             self.sb_ok("item", "--session", sid, item_id, json.dumps(fields))
 
     def _deployment_row(self, sid, item_id, fields):
-        """Writes what the `deployment` verbs can through them, and the rest into the board file."""
-        rest = {key: value for key, value in fields.items() if key != "kind"}
-        if _row_id(rest.get("url")) == item_id:
-            title = ("--title", rest["title"]) if "title" in rest else ()
-            self.sb_ok("deployment", "add", "--session", sid, rest.pop("url"), *title)
+        """Puts a deployment on the deploy queue in any state, also one that no verb sets."""
         board = self._read_board(sid)
         self.assertIsNotNone(board, f"session {sid} has no board")
-        if item_id in board["items"]:
-            row = ("--session", sid, item_id)
-            if rest.get("deployState") in ROW_STATES:
-                note = ("--note", rest.pop("note")) if "note" in rest else ()
-                self.sb_ok("deployment", "state", *row, rest.pop("deployState"), *note)
-            elif "note" in rest:
-                self.sb_ok("deployment", "note", *row, rest.pop("note"))
-            board = self._read_board(sid)
-        written = board["items"].get(item_id, {})
-        rest = {key: value for key, value in rest.items() if written.get(key) != value}
-        if rest or item_id not in board["items"]:
-            item = board["items"].setdefault(item_id, {"kind": "deploy", "status": "open"})
-            item.update(rest, updatedAt=_now())
-            self._write_board(sid, board)
+        new = {"kind": "deploy", "status": "open", "order": len(board["items"]) + 1}
+        board["items"].setdefault(item_id, new).update(fields, updatedAt=_now())
+        self._carry_over(sid, board)
+
+    def make_hub(self, sid):
+        """Makes the session the accepted deploy hub, for which `sb` can call the `deployment` verbs."""
+        self.session_key()
+        self.make_live(sid)
+        link = {
+            "name": SESSION_NAME,
+            "programPid": os.getpid(),
+            "location": "host",
+            "cwd": str(self.state),
+            "takesDeliveries": True,
+        }
+        self.session(sid, views=["deployments"], link=link)
+        self._carry_over(sid, self._read_board(sid))
+
+    def _carry_over(self, sid, board):
+        """Restarts the server with the board and without a deploy queue, which it then makes from the
+        `deploy` items in the board files. What only the queue knew, such as an entry that a verb or
+        a request made, is gone: write the rows of a test before it calls those.
+        """
+        self._stop_server()
+        self._write_board(sid, board)
+        queue = pathlib.Path(self.env["AGENT_BOARD_PRIVATE_DIR"]) / "deploy-queue.json"
+        queue.unlink(missing_ok=True)
+        self.start_server()
 
     def show(self, sid):
         return json.loads(self.sb_ok("show", "--session", sid))

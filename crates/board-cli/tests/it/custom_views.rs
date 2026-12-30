@@ -1,5 +1,5 @@
-//! The custom views of a session end to end: a deploy hub that keeps its rows with the
-//! `deployment` verbs, the refusal of one that writes them as items, and the board files they
+//! The custom views of a session end to end: a deploy hub that works on the deploy queue with the
+//! `deployment` verbs, the refusal of one that writes its rows as items, and the board files they
 //! leave.
 
 #![allow(clippy::expect_used, reason = "a helper that fails fails its test")]
@@ -8,30 +8,56 @@ use std::fs;
 
 use crate::common::{Board, Output, REPORT_TIMEOUT, wait_until};
 use crate::pty::{HookedSession, LinkedWorld, Location, hook_sample, hooked_world_with};
+use board_core::config::SESSION_KEY_VARIABLE;
 use serde_json::{Value, json};
 
 const OWNERS: (&str, &str) = ("AGENT_BOARD_DEPLOY_OWNERS", "example-org");
 const PULL: &str = "https://github.com/example-org/shop/pull/42";
 const RUN: &str = "https://github.com/example-org/shop/actions/runs/9001";
-const ROW: &str = "deploy-shop-42";
+const ROW: &str = "deploy-example-org-shop-42";
 
-/// A `deployment` verb that succeeds and prints nothing.
-fn deployment(board: &Board, args: &[&str]) {
-    let output = board.sb(&[&["deployment"], args].concat());
-    assert_eq!(output, Output::of(0, ""), "deployment {args:?}");
+/// The deploy hub `sid`, whose programs hold its session key. No assertion message may hold the
+/// key.
+struct Hub<'a> {
+    board: &'a Board,
+    sid: &'a str,
+    key: String,
 }
 
-fn add(board: &Board, sid: &str) {
-    let added = board.sb(&["deployment", "add", "--session", sid, PULL]);
-    assert_eq!(added, Output::of(0, &format!("{ROW}\n")));
-}
-
-fn listed(board: &Board, sid: &str, all: bool) -> Output {
-    let mut args = vec!["deployment", "list", "--session", sid];
-    if all {
-        args.push("--all");
+impl<'a> Hub<'a> {
+    /// The hub that [`Board::make_hub`] makes of `sid`.
+    fn made(board: &'a Board, sid: &'a str) -> Self {
+        board.make_hub(sid);
+        let key = board.key_of(sid);
+        Self { board, sid, key }
     }
-    board.sb(&args)
+
+    fn of(world: &'a LinkedWorld, session: &'a HookedSession<'_>) -> Self {
+        Self {
+            board: &world.board,
+            sid: &session.sid,
+            key: session.variable(SESSION_KEY_VARIABLE),
+        }
+    }
+
+    /// Runs `verb` with the options and values that follow it.
+    fn run(&self, verb: &str, args: &[&str]) -> Output {
+        let verb = ["deployment", verb, "--session", self.sid];
+        let key = (SESSION_KEY_VARIABLE, self.key.as_str());
+        self.board.sb_with(&[&verb[..], args].concat(), "", &[key])
+    }
+
+    /// Runs a verb that must succeed in silence.
+    fn silent(&self, verb: &str, args: &[&str]) {
+        assert_eq!(self.run(verb, args), Output::of(0, ""), "{verb} {args:?}");
+    }
+
+    fn add(&self) {
+        assert_eq!(
+            self.run("add", &[PULL]),
+            Output::of(0, &format!("{ROW}\n"))
+        );
+    }
 }
 
 fn stored_board(board: &Board, sid: &str) -> Value {
@@ -39,8 +65,9 @@ fn stored_board(board: &Board, sid: &str) -> Value {
     serde_json::from_slice(&file).expect("a JSON board")
 }
 
-fn stored_row(board: &Board, sid: &str) -> Value {
-    stored_board(board, sid)["items"][ROW].clone()
+fn stored_queue(board: &Board) -> Vec<u8> {
+    let file = board.home().join("private/deploy-queue.json");
+    fs::read(file).expect("the file of the deploy queue")
 }
 
 /// A row, or a reply that tells of one, with what differs from write to write replaced, so that
@@ -81,7 +108,8 @@ mod a_hub_that_uses_the_verbs {
     fn launched_hub(world: &LinkedWorld) -> HookedSession<'_> {
         let session = HookedSession::launch(world, "work", Location::Host);
         session.start();
-        deployment(&world.board, &["hub", "--session", &session.sid]);
+        Hub::of(world, &session).silent("hub", &[]);
+        world.board.accept_hub(&session.sid);
         session
     }
 
@@ -94,12 +122,16 @@ mod a_hub_that_uses_the_verbs {
         assert_eq!(placed["session"], sid.as_str(), "{placed}");
         assert_eq!(placed["item"]["pending"], true, "{placed}");
         assert_eq!(placed["item"].get("typed"), None, "{placed}");
-        let message = format!(
-            "Board: deploy requested: {PULL} (deployment {ROW}) [[board:{}-{}]]",
-            &sid[..8],
-            placed["item"]["requestSeq"]
+        let message = session.next_prompt();
+        let typed = world.board.page_item(sid, ROW);
+        assert_eq!(
+            message,
+            format!(
+                "Board: deploy requested: {PULL} (deployment {ROW}) [[board:{}-{}]]",
+                &sid[..8],
+                typed["requestSeq"]
+            )
         );
-        assert_eq!(session.next_prompt(), message);
         session.submit(&message);
         let delivered = world.board.page_item(sid, ROW);
         assert_eq!(delivered["typed"], "delivered", "{delivered}");
@@ -113,45 +145,23 @@ mod a_hub_that_uses_the_verbs {
         let world = hooked_world_with(&[OWNERS]);
         let session = launched_hub(&world);
         let (board, sid) = (&world.board, session.sid.as_str());
+        let hub = Hub::of(&world, &session);
         request_typed_into(&world, &session);
 
-        add(board, sid);
+        hub.add();
         let taken_over = board.page_item(sid, ROW);
         assert_eq!(taken_over["deployState"], "queued", "{taken_over}");
         assert_eq!(taken_over.get("note"), None, "{taken_over}");
 
-        deployment(board, &["state", "--session", sid, ROW, "merging"]);
-        deployment(board, &["state", "--session", sid, ROW, "deploying"]);
-        deployment(
-            board,
-            &[
-                "run",
-                "--session",
-                sid,
-                ROW,
-                RUN,
-                "running",
-                "--label",
-                "Deploy",
-            ],
-        );
+        hub.silent("state", &[ROW, "merging"]);
+        hub.silent("state", &[ROW, "deploying"]);
+        hub.silent("run", &[ROW, RUN, "running", "--label", "Deploy"]);
         assert_eq!(
-            listed(board, sid, false),
+            hub.run("list", &[]),
             Output::of(0, &format!("{ROW}\tdeploying\t0/1\tshop#42\t\n"))
         );
-        deployment(board, &["run", "--session", sid, ROW, RUN, "succeeded"]);
-        deployment(
-            board,
-            &[
-                "state",
-                "--session",
-                sid,
-                ROW,
-                "succeeded",
-                "--note",
-                "Live",
-            ],
-        );
+        hub.silent("run", &[ROW, RUN, "succeeded"]);
+        hub.silent("state", &[ROW, "succeeded", "--note", "Live"]);
 
         let finished = board.page_item(sid, ROW);
         assert_eq!(finished["status"], "done", "{finished}");
@@ -159,9 +169,9 @@ mod a_hub_that_uses_the_verbs {
             finished["runs"],
             json!([{"url": RUN, "label": "Deploy", "state": "succeeded"}])
         );
-        assert_eq!(listed(board, sid, false), Output::of(0, ""));
+        assert_eq!(hub.run("list", &[]), Output::of(0, ""));
         assert_eq!(
-            listed(board, sid, true),
+            hub.run("list", &["--all"]),
             Output::of(0, &format!("{ROW}\tsucceeded\t1/1\tshop#42\tLive\n"))
         );
         session.assert_nothing_more_typed();
@@ -189,12 +199,15 @@ mod a_hub_that_uses_the_verbs {
         );
         request_typed_into(&world, &session);
         assert_ne!(session.sid, old_sid);
-        add(&world.board, &session.sid);
+        Hub::of(&world, &session).add();
         session.quit();
     }
 
-    /// A subagent is told no more than the session's id and the row's.
-    fn report_as_subagent(board: &Board, sid: &str, row: &str) {
+    /// A subagent is told no more than the session's id and the row's. The session key is in its
+    /// environment, as in that of every program the session starts.
+    fn report_as_subagent(hub: &Hub<'_>, row: &str) {
+        let sid = hub.sid;
+        let key = [(SESSION_KEY_VARIABLE, hub.key.as_str())];
         for args in [
             ["deployment", "state", "--session", sid, row, "deploying"].as_slice(),
             &[
@@ -215,21 +228,20 @@ mod a_hub_that_uses_the_verbs {
                 "Waits for an approval",
             ],
         ] {
-            assert_eq!(board.sb_detached(args, "", &[]), Output::of(0, ""));
+            assert_eq!(hub.board.sb_detached(args, "", &key), Output::of(0, ""));
         }
     }
 
     #[test]
     fn hands_a_row_to_a_subagent_that_writes_it_from_a_process_of_its_own() {
         let board = Board::serving();
-        board.session("hub", &json!({"title": "deploy hub"}));
-        deployment(&board, &["hub", "--session", "hub"]);
-        add(&board, "hub");
+        let hub = Hub::made(&board, "hub");
+        hub.add();
 
-        report_as_subagent(&board, "hub", ROW);
+        report_as_subagent(&hub, ROW);
 
         assert_eq!(
-            listed(&board, "hub", false),
+            hub.run("list", &[]),
             Output::of(
                 0,
                 &format!("{ROW}\tdeploying\t0/1\tshop#42\tWaits for an approval\n")
@@ -239,37 +251,32 @@ mod a_hub_that_uses_the_verbs {
 }
 
 #[test]
-fn a_request_and_its_status_are_answered_with_the_stored_row() {
+fn a_request_and_its_status_are_answered_with_the_row_the_hubs_board_shows() {
     let board = Board::serving_with(&[OWNERS]);
     board.make_hub("hub");
 
     let reply = requested(&board);
 
     let row = json!({
-        "kind": "deploy", "repo": "shop", "number": 42, "title": "shop#42", "url": PULL,
-        "runs": [], "order": 1, "status": "open", "deployState": "requested",
-        "note": "Requested from the pull request page", "createdAt": "<time>",
-        "requestedAt": "<time>",
-        "updatedAt": "<time>", "requestSeq": "<number>", "seq": "<number>",
+        "id": ROW, "kind": "deploy", "repo": "shop", "number": 42, "title": "shop#42",
+        "url": PULL, "runs": [], "order": 1, "status": "open", "deployState": "requested",
+        "createdAt": "<time>", "requestedAt": "<time>", "updatedAt": "<time>",
+        "seq": "<number>", "pending": true,
     });
-    assert_eq!(settled(stored_row(&board, "hub")), row);
     assert_eq!(
         settled(reply),
-        json!({
-            "item": with(&row, &json!({"id": ROW, "pending": true})),
-            "session": "hub",
-            "hubListening": true,
-        })
+        json!({"item": row, "session": "hub", "hubListening": true})
     );
-    // The hub has no session host that could take the request, so typing it fails.
-    board.wait_for_events("typed_failed", 1, REPORT_TIMEOUT);
+    board.wait_for_events("typed_sent", 1, REPORT_TIMEOUT);
 
     board.deployment_state("hub", ROW, "deploying");
 
-    let under_way = stored_row(&board, "hub");
+    let under_way = board.page_item("hub", ROW);
     assert_eq!(under_way["deployState"], "deploying", "{under_way}");
+    assert_eq!(under_way["typed"], "delivered", "{under_way}");
+    let stored = stored_queue(&board);
     let answer = json!({
-        "item": with(&settled(under_way.clone()), &json!({"id": ROW, "typed": "delivered"})),
+        "item": settled(under_way),
         "session": "hub",
         "hubListening": true,
     });
@@ -279,18 +286,17 @@ fn a_request_and_its_status_are_answered_with_the_stored_row() {
         .expect("a reply");
     assert_eq!(status, 200);
     assert_eq!(settled(read), answer);
-    assert_eq!(stored_row(&board, "hub"), under_way);
+    assert!(stored_queue(&board) == stored, "the queue was written");
 }
 
 #[test]
 fn a_row_written_as_an_item_is_refused_with_the_command_that_writes_it() {
     let board = Board::serving();
-    board.session("hub", &json!({"title": "deploy hub"}));
-    add(&board, "hub");
-    let before = stored_board(&board, "hub");
+    Hub::made(&board, "hub").add();
+    let before = (stored_board(&board, "hub"), stored_queue(&board));
 
     for (item, fields) in [
-        ("deploy-shop-43", json!({"kind": "deploy"})),
+        ("deploy-example-org-shop-43", json!({"kind": "deploy"})),
         (ROW, json!({"deployState": "succeeded", "status": "done"})),
     ] {
         let refused = board.sb(&["item", "--session", "hub", item, &fields.to_string()]);
@@ -302,7 +308,8 @@ fn a_row_written_as_an_item_is_refused_with_the_command_that_writes_it() {
             "{refused:?}"
         );
     }
-    assert_eq!(stored_board(&board, "hub"), before);
+    assert_eq!(stored_board(&board, "hub"), before.0);
+    assert!(stored_queue(&board) == before.1, "the queue was written");
 }
 
 #[test]
@@ -317,9 +324,7 @@ fn an_initiative_and_deployments_on_one_session_are_both_shown_in_their_order() 
         }],
     });
     fs::write(initiative.path().join("PHASES.json"), phases.to_string()).expect("the phases");
-    board.session("both", &json!({"title": "Plan and deploy"}));
-    deployment(&board, &["hub", "--session", "both"]);
-    add(&board, "both");
+    Hub::made(&board, "both").add();
 
     let directory = initiative.path().to_str().expect("a UTF-8 path");
     assert_eq!(
@@ -345,14 +350,13 @@ mod a_board_file {
     #[test]
     fn keeps_its_version_number_when_the_views_are_written() {
         let board = Board::serving();
-        board.session("hub", &json!({"title": "deploy hub"}));
-        deployment(&board, &["hub", "--session", "hub"]);
-        add(&board, "hub");
+        Hub::made(&board, "hub").add();
 
         let stored = stored_board(&board, "hub");
 
         assert_eq!(stored["version"], VERSION, "{stored}");
         assert_eq!(stored["session"]["views"], json!(["deployments"]));
+        assert_eq!(stored["items"], json!({}), "a row is in the queue alone");
     }
 
     #[test]

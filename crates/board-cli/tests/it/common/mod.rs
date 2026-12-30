@@ -11,6 +11,7 @@
 #![allow(clippy::expect_used, reason = "a helper that fails fails its test")]
 
 mod cli;
+mod deploy_hub;
 mod failing_programs;
 mod fake_server;
 mod fixtures;
@@ -21,6 +22,7 @@ mod service;
 mod temporary;
 
 use std::cell::RefCell;
+use std::collections::BTreeMap;
 use std::ffi::OsString;
 use std::fs::{self, File, OpenOptions};
 use std::hash::{BuildHasher, Hasher, RandomState};
@@ -47,6 +49,7 @@ pub use relay::Relay;
 pub use service::TEST_SERVICE;
 pub use temporary::{assert_temporary, assert_temporary_board};
 
+use deploy_hub::StandInHost;
 use service::StandIn;
 
 pub const DEPLOY_OWNER: &str = "acmegroup";
@@ -119,6 +122,8 @@ pub struct Board {
     server: RefCell<Option<Child>>,
     /// Held for the rest of the test, which is what keeps the sessions running.
     lifelines: RefCell<Vec<File>>,
+    /// The stand-in session hosts of the sessions that have one, by the session's id.
+    hosts: RefCell<BTreeMap<String, StandInHost>>,
     agent: Agent,
 }
 
@@ -188,6 +193,7 @@ impl Board {
             runner,
             server: RefCell::new(None),
             lifelines: RefCell::new(Vec::new()),
+            hosts: RefCell::default(),
             agent: http::agent(),
         }
     }

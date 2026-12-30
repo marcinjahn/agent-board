@@ -24,14 +24,26 @@ impl DeployQueue {
         self.entries.iter().map(|entry| entry.item(now)).collect()
     }
 
-    /// The entries that are not finished, in the order of the queue.
+    /// One entry as [`items`](Self::items) has it.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`QueueRefusal`] when there is no such entry.
+    pub fn item(&self, id: &str, now: Timestamp) -> Result<Fields, QueueRefusal> {
+        self.entry(id).map(|entry| entry.item(now))
+    }
+
+    /// The entry of a pull request as [`items`](Self::items) has it.
     #[must_use]
-    pub fn unfinished(&self) -> Vec<RowSummary<'_>> {
-        let mut entries: Vec<&Entry> = self
-            .entries
-            .iter()
-            .filter(|entry| !entry.state.is_finished())
-            .collect();
+    pub fn item_of(&self, pull: &PullRequest, now: Timestamp) -> Option<Fields> {
+        let position = self.position_of(&Address::PullRequest(pull.clone()))?;
+        Some(self.entries[position].item(now))
+    }
+
+    /// Every entry in short, finished ones too, in the order of the queue.
+    #[must_use]
+    pub fn rows(&self) -> Vec<RowSummary<'_>> {
+        let mut entries: Vec<&Entry> = self.entries.iter().collect();
         entries.sort_by_key(|entry| entry.order);
         entries.into_iter().map(Entry::summary).collect()
     }
@@ -119,7 +131,7 @@ impl Entry {
             finished: self.state.is_finished(),
             ended_runs: self.runs.iter().filter(|run| has_ended(run)).count(),
             runs: self.runs.len(),
-            title: self.title.as_deref().unwrap_or(&self.url),
+            title: self.shown_title(),
             note: self.hub_note.as_deref().unwrap_or_default(),
         }
     }
@@ -268,27 +280,34 @@ mod tests {
             (Some(true.into()), Some("unconfirmed".into()))
         );
         assert_eq!(queue.items(at(3))[0]["requestSeq"], 8);
+        assert_eq!(queue.item(ID, at(3)).unwrap(), queue.items(at(3))[0]);
+        let pull = PullRequest::from_url(PULL).unwrap();
+        assert_eq!(queue.item_of(&pull, at(3)), queue.item(ID, at(3)).ok());
         assert!(queue.add(PULL, None, at(4)).unwrap().changed);
         assert_eq!(typed(&queue, at(40)), (None, Some("delivered".into())));
     }
 
     #[test]
-    fn the_unfinished_entries_are_listed_in_their_order() {
+    fn the_entries_are_listed_in_their_order_with_those_that_are_finished_marked() {
         let mut queue = with_run();
         request(&mut queue, OTHER_PULL, None, at(4));
-        let listed: Vec<(&str, usize, usize)> = queue
-            .unfinished()
-            .iter()
+        let listed: Vec<(String, usize, usize)> = queue
+            .rows()
+            .into_iter()
             .map(|row| (row.title, row.ended_runs, row.runs))
             .collect();
-        assert_eq!(listed, [(PULL, 1, 1), (OTHER_PULL, 0, 0)]);
+        assert_eq!(
+            listed,
+            [("shop#42".to_owned(), 1, 1), ("depot#7".to_owned(), 0, 0)]
+        );
         assert!(
             queue
                 .set_state(ID, RowState::Cancelled, None, at(5))
                 .unwrap()
                 .changed
         );
-        assert_eq!(queue.unfinished().len(), 1);
+        let finished: Vec<bool> = queue.rows().iter().map(|row| row.finished).collect();
+        assert_eq!(finished, [true, false]);
     }
 
     #[test]

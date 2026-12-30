@@ -216,6 +216,9 @@ fn take_in(
         locked.record(confirmed.events);
     }
     locked.record(paused.events);
+    if !event.marks.is_empty() && locked.deploy_queue().is_hub(sid.as_str()) {
+        locked.update_queue(|queue| queue.confirm_by_marks(&event.marks));
+    }
     Ok(Applying {
         result: EventResult::Taken,
         report_wanted: false,

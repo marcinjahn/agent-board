@@ -10,8 +10,8 @@ use axum::body::{Body, to_bytes};
 use axum::extract::{Request, State};
 use axum::http::StatusCode;
 use axum::http::header::{AUTHORIZATION, HOST};
-use board_core::board::Board;
-use board_core::store::BOARD_VERSION;
+use board_core::board::{Board, Link};
+use board_core::store::{BOARD_VERSION, Store};
 use board_session_host::secret::SessionKey;
 use board_session_host::socket_dir::SocketDirectory;
 use serde_json::{Value, json};
@@ -19,23 +19,67 @@ use serde_json::{Value, json};
 use super::handle;
 use crate::caller::OwnersChannel;
 use crate::session_keys::tests::Host;
-use crate::starting_fixture::Fixture;
+use crate::start::StartTimings;
+use crate::starting_fixture::{Fixture, hold_lifeline};
 
 const PULL: &str = "https://github.com/example-org/shop/pull/12";
 const OTHER_PULL: &str = "https://github.com/example-org/shop/pull/13";
 const RUN: &str = "https://github.com/example-org/shop/actions/runs/901";
 const ROUTE: &str = "GET /api/sessions/<sid>/pull-deployments";
 
+/// The board of another session, which says that it is a deploy hub. The deploy queue is made from
+/// such boards when the server starts.
+struct OtherBoard {
+    sid: &'static str,
+    is_running: bool,
+    items: Value,
+}
+
+impl OtherBoard {
+    fn board(&self) -> Board {
+        let mut board = Board::from_value(json!({
+            "version": BOARD_VERSION,
+            "session": {"title": "secret title", "archived": false, "views": ["deployments"]},
+            "items": self.items,
+            "deliveries": {},
+        }))
+        .unwrap();
+        board.set_link(&Link {
+            name: self.sid.to_owned(),
+            program_pid: 1,
+            location: "host".to_owned(),
+            cwd: "/work/secret".to_owned(),
+            takes_deliveries: true,
+        });
+        board
+    }
+}
+
 /// The session `mine`, whose tab is linked to the session host that holds `key`.
 struct Waiting {
     fixture: Fixture,
     key: SessionKey,
     _host: Host,
+    _lifelines: Vec<File>,
 }
 
 impl Waiting {
     fn new() -> Self {
-        let fixture = Fixture::new();
+        Self::beside(&[])
+    }
+
+    /// With the boards of `others` there before the server starts.
+    fn beside(others: &[OtherBoard]) -> Self {
+        let mut lifelines = Vec::new();
+        let fixture = Fixture::configured(StartTimings::default(), |config| {
+            let store = Store::new(&config.state_dir);
+            for other in others {
+                store.save(other.sid, &other.board()).unwrap();
+                if other.is_running {
+                    lifelines.push(hold_lifeline(&store, other.sid));
+                }
+            }
+        });
         let key = SessionKey::random().unwrap();
         let directory = SocketDirectory::new(fixture.sockets.path().to_owned());
         let host = Host::holding(&directory, "app", key.digest());
@@ -44,22 +88,8 @@ impl Waiting {
             fixture,
             key,
             _host: host,
+            _lifelines: lifelines,
         }
-    }
-
-    fn put(&self, sid: &str, items: &Value) {
-        let board = Board::from_value(json!({
-            "version": BOARD_VERSION,
-            "session": {"title": "secret title", "archived": false, "views": ["deployments"]},
-            "items": items,
-            "deliveries": {},
-        }))
-        .unwrap();
-        self.fixture.app.lock().store().save(sid, &board).unwrap();
-    }
-
-    fn run(&self, sid: &str) -> File {
-        self.fixture.hold_lifeline(sid)
     }
 
     fn bearer(&self) -> String {
@@ -105,10 +135,10 @@ fn row(url: &str, seq: u32, state: &str) -> Value {
 
 #[tokio::test]
 async fn deploy_watch_is_told_the_asked_rows_and_nothing_else_of_any_board() {
-    let waiting = Waiting::new();
-    waiting.put(
-        "hub",
-        &json!({
+    let waiting = Waiting::beside(&[OtherBoard {
+        sid: "hub",
+        is_running: true,
+        items: json!({
             "deploy-shop-12": {
                 "kind": "deploy", "url": PULL, "seq": 9, "deployState": "deploying",
                 "status": "open", "title": "shop#12", "note": "Waits for a review",
@@ -120,8 +150,7 @@ async fn deploy_watch_is_told_the_asked_rows_and_nothing_else_of_any_board() {
             // Of the pull request, but no row of its deployment.
             "pr": {"kind": "pr", "url": PULL, "title": "secret pr", "status": "open", "seq": 40},
         }),
-    );
-    let _hub = waiting.run("hub");
+    }]);
 
     let answer = waiting.ask(PULL).await;
 
@@ -143,13 +172,18 @@ async fn deploy_watch_is_told_the_asked_rows_and_nothing_else_of_any_board() {
 
 #[tokio::test]
 async fn deploy_watch_gets_the_row_written_last_of_all_boards_in_the_order_it_asked() {
-    let waiting = Waiting::new();
-    waiting.put(
-        "old-hub",
-        &json!({"deploy-shop-12": row(PULL, 5, "failed")}),
-    );
-    waiting.put("hub", &json!({"deploy-shop-12": row(PULL, 9, "cancelled")}));
-    let _old_hub = waiting.run("old-hub");
+    let waiting = Waiting::beside(&[
+        OtherBoard {
+            sid: "old-hub",
+            is_running: false,
+            items: json!({"deploy-shop-12": row(PULL, 5, "failed")}),
+        },
+        OtherBoard {
+            sid: "hub",
+            is_running: false,
+            items: json!({"deploy-shop-12": row(PULL, 9, "cancelled")}),
+        },
+    ]);
     let unknown = "https://github.com/another-example-owner/shop/pull/1";
     let other_letters = "https://github.com/Example-Org/Shop/pull/12/files";
 
@@ -162,7 +196,8 @@ async fn deploy_watch_gets_the_row_written_last_of_all_boards_in_the_order_it_as
             json!({"pulls": [
                 {"pull": unknown, "row": null},
                 {"pull": "https://github.com/Example-Org/Shop/pull/12", "row": {
-                    "url": PULL, "deployState": "cancelled", "runs": [], "hubLive": false,
+                    "url": PULL, "deployState": "cancelled", "title": "shop#12", "runs": [],
+                    "hubLive": false,
                 }},
             ]})
         )
@@ -171,8 +206,11 @@ async fn deploy_watch_gets_the_row_written_last_of_all_boards_in_the_order_it_as
 
 #[tokio::test]
 async fn deploy_watch_is_refused_without_the_session_key_of_the_tab() {
-    let waiting = Waiting::new();
-    waiting.put("theirs", &json!({"deploy-shop-12": row(PULL, 1, "queued")}));
+    let waiting = Waiting::beside(&[OtherBoard {
+        sid: "theirs",
+        is_running: false,
+        items: json!({"deploy-shop-12": row(PULL, 1, "queued")}),
+    }]);
     let own = waiting.bearer();
     let dead = format!("Bearer {}", SessionKey::random().unwrap().expose());
 
@@ -260,8 +298,11 @@ async fn deploy_watch_gets_a_clear_error_for_what_is_no_pull_request_or_too_many
 
 #[tokio::test]
 async fn deploy_watch_appears_in_the_record_of_callers() {
-    let waiting = Waiting::new();
-    waiting.put("theirs", &json!({}));
+    let waiting = Waiting::beside(&[OtherBoard {
+        sid: "theirs",
+        is_running: false,
+        items: json!({}),
+    }]);
     waiting.ask(OTHER_PULL).await;
     waiting
         .ask_as("theirs", OTHER_PULL, Some(&waiting.bearer()), false)

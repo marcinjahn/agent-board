@@ -47,11 +47,6 @@ impl Board {
         self.sb_ok(&["item", "--session", sid, item_id, &fields.to_string()]);
     }
 
-    /// Moves a row of the deploy hub `sid` on to `state`.
-    pub fn deployment_state(&self, sid: &str, row: &str, state: &str) {
-        self.sb_ok(&["deployment", "state", "--session", sid, row, state]);
-    }
-
     pub fn show(&self, sid: &str) -> Value {
         let text = self.sb_ok(&["show", "--session", sid]);
         serde_json::from_str(&text).unwrap_or_else(|error| panic!("JSON ({error}): {text}"))
@@ -67,8 +62,10 @@ impl Board {
             .clone()
     }
 
-    /// Marks the session's Claude Code as ended, as the `SessionEnd` hook does.
+    /// Marks the session's Claude Code as ended, as the `SessionEnd` hook does. A stand-in session
+    /// host ends with it.
     pub fn make_ended(&self, sid: &str) {
+        self.hosts.borrow_mut().remove(sid);
         self.store().end_lifeline(sid).expect("the lifeline ends");
     }
 

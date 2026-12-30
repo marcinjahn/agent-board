@@ -29,7 +29,9 @@ const COMMANDS_WITH_HELP: [&str; 19] = [
     "noctalia",
 ];
 const NOCTALIA_VERBS: [&str; 3] = ["install", "status", "uninstall"];
-const VERBS: [&str; 7] = ["hub", "add", "state", "run", "note", "list", "find"];
+const VERBS: [&str; 9] = [
+    "hub", "add", "show", "state", "hold", "run", "note", "list", "find",
+];
 const PUSH_VERBS: [&str; 4] = ["list", "remove", "test", "status"];
 
 fn agent_board(args: &[&str], in_cage: bool) -> Output {

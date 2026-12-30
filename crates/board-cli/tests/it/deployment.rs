@@ -1,4 +1,5 @@
-//! The `deployment` command, end to end: its verbs write and list the rows of a real board server.
+//! The `deployment` command, end to end: its verbs write and list the entries of a real board
+//! server's deploy queue.
 
 #![allow(clippy::expect_used, reason = "a helper that fails fails its test")]
 
@@ -6,32 +7,37 @@ use std::io::{BufRead, BufReader, Write};
 use std::net::{Ipv4Addr, TcpListener};
 use std::thread;
 
-use crate::common::{Board, Output};
+use crate::common::{AT_ONCE, Board, Output, pull_url, wait_until};
 use crate::pty::{HookedSession, Location, hooked_world};
 use board_core::config::SESSION_KEY_VARIABLE;
 use board_core::deployments::{RowState, RunState};
 use serde_json::{Value, json};
 
 const PULL: &str = "https://github.com/example-org/shop/pull/12";
-const ROW: &str = "deploy-shop-12";
+const ROW: &str = "deploy-example-org-shop-12";
 const RUN: &str = "https://github.com/example-org/shop/actions/runs/901";
 const OTHER_RUN: &str = "https://github.com/example-org/shop/actions/runs/902";
 
+/// A board whose accepted deploy hub is the session `s`.
 fn desk() -> Board {
     let board = Board::serving();
-    board.session("s", &json!({"title": "s"}));
+    board.make_hub("s");
     board
 }
 
-/// Runs a verb that must succeed in silence.
+/// Runs a verb inside the session `s` that must succeed in silence.
 fn silent(board: &Board, args: &[&str]) {
     assert_eq!(deployment(board, args), Output::of(0, ""), "{args:?}");
 }
 
+/// Runs a verb inside the session `s`.
 fn deployment(board: &Board, args: &[&str]) -> Output {
-    let mut line = vec!["deployment"];
-    line.extend_from_slice(args);
-    board.sb(&line)
+    board.sb_as("s", &[&["deployment"], args].concat())
+}
+
+/// Runs a verb in a program that has no session key.
+fn without_key(board: &Board, args: &[&str]) -> Output {
+    board.sb(&[&["deployment"], args].concat())
 }
 
 fn refused(sentence: &str) -> Output {
@@ -48,7 +54,8 @@ fn session(board: &Board) -> Value {
 
 #[test]
 fn a_session_declares_the_deploy_hub_and_takes_it_back() {
-    let board = desk();
+    let board = Board::serving();
+    board.run_session("s");
 
     silent(&board, &["hub", "--session", "s"]);
     assert_eq!(session(&board)["declaredViews"], json!(["deployments"]));
@@ -58,12 +65,182 @@ fn a_session_declares_the_deploy_hub_and_takes_it_back() {
 }
 
 #[test]
+fn a_hub_works_on_the_queue_once_the_owner_accepted_it() {
+    let board = Board::serving();
+    board.run_session("s");
+    silent(&board, &["hub", "--session", "s", "--notes"]);
+
+    assert_eq!(
+        deployment(&board, &["add", "--session", "s", PULL]),
+        refused(
+            "only the accepted deploy hub can do this; a session that said it is the hub waits \
+             until the owner presses \"Accept\" on the Deploys place of the board"
+        )
+    );
+    board.accept_hub("s");
+
+    assert_eq!(
+        deployment(&board, &["add", "--session", "s", PULL]),
+        Output::of(0, &format!("{ROW}\n"))
+    );
+}
+
+#[test]
+fn a_hub_without_a_session_key_is_refused() {
+    let board = Board::serving();
+    board.session("s", &json!({"title": "s"}));
+
+    assert_eq!(
+        without_key(&board, &["hub", "--session", "s"]),
+        refused("This hub has no key of its own; start a fresh one")
+    );
+    assert_eq!(session(&board).get("declaredViews"), None);
+}
+
+#[test]
+fn a_deployment_under_way_is_not_added_again_and_that_is_said() {
+    let board = desk();
+    deployment(&board, &["add", "--session", "s", PULL]);
+
+    let again = deployment(&board, &["add", "--session", "s", PULL]);
+
+    assert_eq!(
+        again,
+        Output {
+            code: Some(0),
+            stdout: format!("{ROW}\n"),
+            stderr: format!(
+                "deployment add: {ROW} is under way already, in the state queued; nothing was \
+                 changed\n"
+            ),
+        }
+    );
+}
+
+#[test]
+fn a_hub_reads_the_deploy_note_and_the_signals_of_the_owner() {
+    let board = Board::serving();
+    board.make_hub_that_reads_notes("s");
+    let url = pull_url("shop", 12);
+    let entry = "deploy-acmegroup-shop-12";
+    board.api(
+        "POST",
+        "deploy-requests",
+        Some(&json!({"url": url, "note": "after the backup\nand slowly"})),
+    );
+
+    assert!(wait_until(AT_ONCE, || board.typed_into("s").len() == 1));
+    let typed = board.typed_into("s").remove(0);
+    let line = format!("Board: deploy requested, with a note: {url} (deployment {entry})");
+    assert!(typed.starts_with(&line), "{typed}");
+    assert!(!typed.contains("backup"), "{typed}");
+
+    let shown = || deployment(&board, &["show", "--session", "s", entry]).stdout;
+    let before = shown();
+    assert!(
+        before.contains("deploy note, the owner's words, "),
+        "{before}"
+    );
+    assert!(
+        before.contains("\n> after the backup\n> and slowly\n"),
+        "{before}"
+    );
+    assert!(
+        before.ends_with("\nsignals of the owner: none\n"),
+        "{before}"
+    );
+
+    let gate = "the production gate";
+    silent(
+        &board,
+        &["hold", "--session", "s", entry, "--before", gate],
+    );
+    assert!(shown().contains(&format!("\nheld before: {gate}, since ")));
+    board.api("POST", &format!("deploys/{entry}/go-on"), None);
+
+    let after = shown();
+    assert!(!after.contains("\nheld before: "), "{after}");
+    assert!(
+        after.ends_with(&format!(": go on, held before {gate}\n")),
+        "{after}"
+    );
+}
+
+#[test]
+fn a_deployment_that_asks_the_user_names_the_item_of_the_question() {
+    let board = desk();
+    board.item("s", "ask", &json!({"kind": "decision", "title": "Which?"}));
+    deployment(&board, &["add", "--session", "s", PULL]);
+
+    silent(
+        &board,
+        &[
+            "state",
+            "--session",
+            "s",
+            ROW,
+            "needs_you",
+            "--question",
+            "ask",
+        ],
+    );
+    let question = || board.api("GET", "deploys", None)["entries"][0]["question"].clone();
+    assert_eq!(question(), json!({"sid": "s", "item": "ask"}));
+
+    assert_eq!(
+        deployment(
+            &board,
+            &[
+                "state",
+                "--session",
+                "s",
+                ROW,
+                "queued",
+                "--question",
+                "ask",
+            ]
+        ),
+        refused("a question goes with the state needs_you alone")
+    );
+    assert_eq!(question(), json!({"sid": "s", "item": "ask"}));
+}
+
+#[test]
+fn a_session_offers_its_pull_request_and_takes_the_offer_back() {
+    let board = Board::serving();
+    board.session("s", &json!({"title": "s"}));
+    let url = pull_url("shop", 12);
+    board.item(
+        "s",
+        "cart",
+        &json!({"kind": "pr", "title": "Add a cart", "url": url}),
+    );
+    board.item("s", "ask", &json!({"kind": "decision", "title": "Which?"}));
+    let offers = || board.api("GET", "deploys", None)["offers"].clone();
+
+    board.sb_ok(&["item", "--session", "s", "cart", "--deploy-ready"]);
+    assert_eq!(offers()[0]["item"], "cart");
+    assert_eq!(offers()[0]["url"], url);
+
+    board.sb_ok(&["item", "--session", "s", "cart", "--no-deploy-ready"]);
+    assert_eq!(offers(), json!([]));
+
+    let output = board.sb(&["item", "--session", "s", "ask", "--deploy-ready"]);
+    assert_eq!(output.code, Some(1));
+    assert!(
+        output.stderr.contains("no open pull request"),
+        "{}",
+        output.stderr
+    );
+    assert_eq!(offers(), json!([]));
+}
+
+#[test]
 fn a_deployment_is_written_from_the_row_to_success() {
     let board = desk();
-    silent(&board, &["hub", "--session", "s"]);
 
     let added = deployment(&board, &["add", "--session", "s", PULL]);
-    assert_eq!(added, Output::of(0, "deploy-shop-12\n"));
+    assert_eq!(added, Output::of(0, "deploy-example-org-shop-12\n"));
     assert_eq!(board.board_item("s", ROW)["deployState"], "queued");
     assert_eq!(board.board_item("s", ROW)["title"], "shop#12");
 
@@ -123,7 +300,7 @@ fn a_deployment_is_written_from_the_row_to_success() {
         deployment(&board, &["list", "--session", "s"]),
         Output::of(
             0,
-            "deploy-shop-12\tdeploying\t1/2\tshop#12\t-h is the flag here and more\n"
+            "deploy-example-org-shop-12\tdeploying\t1/2\tshop#12\t-h is the flag here and more\n"
         )
     );
 
@@ -141,10 +318,10 @@ fn a_list_leaves_the_finished_rows_out_unless_all_are_asked_for() {
         &["add", "--session", "s", PULL, "--title", "-the first"],
     );
     let second = deployment(&board, &["add", "--session", "s", RUN]);
-    assert_eq!(second, Output::of(0, "deploy-shop-run-901\n"));
+    assert_eq!(second, Output::of(0, "deploy-example-org-shop-run-901\n"));
     silent(&board, &["state", "--session", "s", ROW, "succeeded"]);
 
-    let unfinished = "deploy-shop-run-901\tqueued\t0/0\tshop run 901\t\n";
+    let unfinished = "deploy-example-org-shop-run-901\tqueued\t0/0\tshop run 901\t\n";
     assert_eq!(
         deployment(&board, &["list", "--session", "s"]),
         Output::of(0, unfinished)
@@ -153,13 +330,13 @@ fn a_list_leaves_the_finished_rows_out_unless_all_are_asked_for() {
         deployment(&board, &["list", "--session", "s", "--all"]),
         Output::of(
             0,
-            &format!("deploy-shop-12\tsucceeded\t0/0\t-the first\t\n{unfinished}")
+            &format!("{ROW}\tsucceeded\t0/0\t-the first\t\n{unfinished}")
         )
     );
 }
 
 #[test]
-fn a_session_without_rows_lists_nothing() {
+fn an_empty_queue_lists_nothing() {
     let board = desk();
 
     assert_eq!(
@@ -222,17 +399,16 @@ fn what_the_server_refuses_is_said_and_fails() {
              (https://github.com/<owner>/<repo>/actions/runs/<run id>)",
         ),
         (
-            &[
-                "add",
-                "--session",
-                "s",
-                "https://github.com/another-org/shop/pull/12",
-            ],
-            "deploy-shop-12 is already used for another address on this board",
-        ),
-        (
             &["state", "--session", "s", "deploy-shop-13", "queued"],
             "no deployment deploy-shop-13 on this board",
+        ),
+        (
+            &["show", "--session", "s", "deploy-shop-13"],
+            "no deployment deploy-shop-13 on this board",
+        ),
+        (
+            &["hold", "--session", "s", ROW, "--before", " "],
+            "say in short words what the deployment is held before",
         ),
         (
             &["run", "--session", "s", ROW, PULL, "queued"],
@@ -251,15 +427,24 @@ fn what_the_server_refuses_is_said_and_fails() {
         &["list", "--session", "nobody"],
         &["add", "--session", "nobody", PULL],
     ] {
-        let output = deployment(&board, args);
-        assert_eq!(output.code, Some(1), "{args:?}");
-        assert_eq!(output.stdout, "", "{args:?}");
-        assert!(
-            output.stderr.contains("nobody"),
-            "{args:?}: {}",
-            output.stderr
+        assert_eq!(
+            deployment(&board, args),
+            refused("this is for the session of this tab alone"),
+            "{args:?}"
         );
     }
+}
+
+#[test]
+fn repositories_of_one_name_have_deployments_of_their_own() {
+    let board = desk();
+    deployment(&board, &["add", "--session", "s", PULL]);
+
+    let other = "https://github.com/another-org/shop/pull/12";
+    assert_eq!(
+        deployment(&board, &["add", "--session", "s", other]),
+        Output::of(0, "deploy-another-org-shop-12\n")
+    );
 }
 
 /// Answers like a board server that has no route of the deployments.
@@ -312,14 +497,16 @@ fn an_older_server_is_named_by_every_verb() {
     for args in [
         &["hub", "--session", "s"][..],
         &["add", "--session", "s", PULL],
+        &["show", "--session", "s", ROW],
         &["state", "--session", "s", ROW, "queued"],
+        &["hold", "--session", "s", ROW, "--before", "production"],
         &["run", "--session", "s", ROW, RUN, "queued"],
         &["note", "--session", "s", ROW, "text"],
         &["list", "--session", "s"],
         &["find", "--session", "s", PULL],
     ] {
         assert_eq!(
-            deployment(&board, args),
+            without_key(&board, args),
             refused("the board server is older than this command and has to be restarted"),
             "{args:?}"
         );
@@ -349,11 +536,9 @@ fn find_with_key(board: &Board, key: &str, sid: &str, urls: &[&str]) -> Output {
 fn find_prints_the_rows_to_the_session_of_the_tab_and_refuses_another_tab_and_a_dead_key() {
     let world = hooked_world();
     let board = &world.board;
+    board.make_hub("hub");
     board.session("hub", &json!({"title": "secret title"}));
-    silent(board, &["hub", "--session", "hub"]);
-    let added = deployment(board, &["add", "--session", "hub", PULL]);
-    assert_eq!(added.code, Some(0));
-    board.make_live("hub");
+    board.sb_ok_as("hub", &["deployment", "add", "--session", "hub", PULL]);
     let own = HookedSession::launch(&world, "own", Location::Host);
     own.start();
     let (sid, key) = (own.sid.clone(), own.variable(SESSION_KEY_VARIABLE));
@@ -396,8 +581,8 @@ fn find_without_a_session_key_is_a_refusal_and_not_an_empty_answer() {
     let board = desk();
 
     assert_eq!(
-        deployment(&board, &["find", "--session", "s", PULL]),
-        unanswered(3, "this needs the session key of a session")
+        without_key(&board, &["find", "--session", "s", PULL]),
+        unanswered(3,"this needs the session key of a session")
     );
 }
 
@@ -406,8 +591,8 @@ fn find_says_apart_that_no_server_answers_and_starts_none() {
     let board = Board::without_service();
 
     assert_eq!(
-        deployment(&board, &["find", "--session", "s", PULL]),
-        unanswered(4, "the board server did not answer (curl exit 7)")
+        without_key(&board, &["find", "--session", "s", PULL]),
+        unanswered(4,"the board server did not answer (curl exit 7)")
     );
 }
 

@@ -531,7 +531,6 @@ fn a_session_without_a_board_is_told_how_one_is_started_by_every_command_that_ne
         &["item", "--session", "unknown", "i", "{}"][..],
         &["initiative", "--session", "unknown", "--none"],
         &["finished", "--session", "unknown", "done"],
-        &["deployment", "hub", "--session", "unknown"],
     ] {
         let output = board.sb(args);
 

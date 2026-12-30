@@ -14,21 +14,6 @@ use crate::deployments::{
 use crate::time;
 
 impl DeployQueue {
-    /// The queue the board has, or one [`carried_over`](Self::carried_over) from the boards when it
-    /// has none yet, and whether it was, so that the caller saves it.
-    #[must_use]
-    pub fn or_carried_over(
-        existing: Option<Self>,
-        boards: &[(String, Board)],
-        hub: Option<&str>,
-        at: Timestamp,
-    ) -> (Self, bool) {
-        existing.map_or_else(
-            || (Self::carried_over(boards, hub, at), true),
-            |queue| (queue, false),
-        )
-    }
-
     /// The queue made of the newest row of each address on any board, in the order of the rows.
     /// `hub` is the session that takes requests now, which becomes the accepted hub. It counts as
     /// declared and as one that does not read notes until it says otherwise.
@@ -63,7 +48,10 @@ impl DeployQueue {
                 since: at,
                 unfinished: None,
             }),
-            last_hub: hub.map(str::to_owned),
+            // The board with the newest row goes on showing them when no session takes requests.
+            last_hub: hub
+                .or_else(|| Some(rows.iter().max_by_key(|(_, found)| found.row.seq())?.1.sid))
+                .map(str::to_owned),
             ..Self::default()
         };
         for (address, found) in &rows {
@@ -148,7 +136,7 @@ fn state_of(row: &Item<&Fields>) -> EntryState {
 /// not typed again.
 fn request_line(found: &FoundRow<'_>, at: Timestamp) -> Line {
     let mut line = Line::due(LineKind::Requested, at);
-    let Some(input) = found.row.held_input(found.id).ok().flatten() else {
+    let Some(input) = found.row.former_request(found.id) else {
         return line;
     };
     let delivery = found.board.delivery(&input);
@@ -245,23 +233,6 @@ mod tests {
     }
 
     #[test]
-    fn a_second_start_carries_nothing_over() {
-        let boards = [(
-            HUB.to_owned(),
-            board(&json!({"deploy-shop-42": row(PULL, "queued", 3)})),
-        )];
-        let (queue, carried) = DeployQueue::or_carried_over(None, &boards, None, at(0));
-        assert!(carried);
-        assert_eq!(queue.entries().len(), 1);
-        assert_eq!(queue.hub(), None);
-        let empty = DeployQueue::default();
-        assert_eq!(
-            DeployQueue::or_carried_over(Some(empty.clone()), &boards, Some(HUB), at(1)),
-            (empty, false)
-        );
-    }
-
-    #[test]
     fn repositories_of_one_name_are_told_apart() {
         let other = "https://github.com/other-org/shop/pull/42";
         let boards = [
@@ -281,6 +252,11 @@ mod tests {
             .map(|entry| entry.id.as_str())
             .collect();
         assert_eq!(ids, ["deploy-shop-42", "deploy-other-org-shop-42"]);
+        assert_eq!(
+            (queue.hub(), queue.last_hub()),
+            (None, Some("two")),
+            "the board of the newest row shows them on"
+        );
     }
 
     #[test]
@@ -320,8 +296,7 @@ mod tests {
         let input = one
             .item("deploy-shop-42")
             .unwrap()
-            .held_input("deploy-shop-42")
-            .unwrap()
+            .former_request("deploy-shop-42")
             .unwrap();
 
         let boards = [(HUB.to_owned(), one.clone())];

@@ -1,32 +1,15 @@
-//! Deploy requests: a pull request put on the board of the deploy hub, the session that
-//! deploys it.
-//!
-//! A request is addressed by the URL of the pull request. Its board item is called
-//! `deploy-{repo}-{number}` on every board, so the request is found again wherever it was last
-//! put. Asking for one that is under way or done changes nothing and tells where it is.
-//!
-//! A request reaches its hub typed into the hub's session as a message (see
-//! [`typed_delivery`](crate::typed_delivery)). One on the board of a session that cannot be typed
-//! into, and that has ended or was never sent it, is called off, so that the pull request can be
-//! requested from a hub that can be reached.
-//!
-//! Every request is recorded as `deploy_requested`, a refusal too, and the withdrawal of a
-//! stranded one as `deploy_request_withdrawn`. Each event is recorded after the board it tells
-//! of is saved. The caller holds the board-write lock around [`Deploys::request`], and passes the
-//! time: nothing here reads a clock.
+//! Which pull requests are taken for deploy, and what a deploy request is answered with. The
+//! requests themselves are kept in the [`deploy_queue`](crate::deploy_queue).
 
 use std::collections::BTreeSet;
 
-use jiff::Timestamp;
 use serde::Serialize;
 use serde_json::Value;
 
-use crate::board::{Board, Fields, InputKind, Item, MalformedItem};
-use crate::deployments::{self, Address, REQUESTED, RowState};
-use crate::events::{EventLog, PendingEvent, PendingEvents};
+use crate::board::{Board, Fields};
+use crate::deployments::RowState;
+use crate::events::PendingEvent;
 use crate::pull_request::PullRequest;
-use crate::store::{Store, StoreError};
-use crate::time::{epoch_seconds, format_seconds};
 
 /// The deploy states that end a request.
 pub(crate) const DEPLOY_OVER: [&str; 3] = [
@@ -42,10 +25,7 @@ pub enum Refusal {
     NotAPullRequest,
     #[error("deploy requests are not taken for repositories of {owner}")]
     ForeignOwner { owner: String },
-    /// The hub's board has another deployment under the id of this one, such as that of the pull
-    /// request of the same number in a repository of the same name.
-    #[error("{0} is already used for another address on this board")]
-    IdTaken(String),
+    /// The request is in the queue, and nothing is there to take it.
     #[error("no deploy hub runs; start one with /deploy-hub in a launched session")]
     NoHub,
 }
@@ -56,56 +36,19 @@ impl Refusal {
         match self {
             Self::NotAPullRequest => 400,
             Self::ForeignOwner { .. } => 403,
-            Self::IdTaken(_) => 409,
             Self::NoHub => 503,
         }
     }
 }
 
-#[derive(Debug, thiserror::Error)]
-pub enum DeployError {
-    #[error(transparent)]
-    Refused(#[from] Refusal),
-    #[error(transparent)]
-    Store(#[from] StoreError),
-    #[error(transparent)]
-    Malformed(#[from] MalformedItem),
-}
-
 /// Where a pull request's deployment stands: the item as the API shows it, the session whose board
-/// holds it, and whether a deploy hub runs now.
+/// shows it, and whether a request finds a deploy hub now.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct DeployStatus {
     pub item: Option<Fields>,
     pub session: Option<String>,
     #[serde(rename = "hubListening")]
     pub hub_listening: bool,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Placement {
-    Queued,
-    Unchanged,
-}
-
-impl Placement {
-    const fn as_str(self) -> &'static str {
-        match self {
-            Self::Queued => "queued",
-            Self::Unchanged => "unchanged",
-        }
-    }
-}
-
-/// A pull request that deploy requests are taken for.
-#[derive(Debug, Clone, PartialEq, Eq)]
-struct Pull {
-    item_id: String,
-    repo: String,
-    number: u64,
-    /// The URL in its normal form, whichever way the request wrote it.
-    url: String,
-    address: Address,
 }
 
 /// The pull request at `url`, if deploy requests are taken for its owner. `owners` are lowercased.
@@ -126,553 +69,104 @@ pub fn taken_pull(url: Option<&str>, owners: &BTreeSet<String>) -> Result<PullRe
     }
 }
 
-/// The deploy requests of one state directory.
-pub struct Deploys<'a, P> {
-    store: &'a Store,
-    events: &'a EventLog,
-    /// GitHub owners, lowercased, whose pull requests are taken.
-    owners: &'a BTreeSet<String>,
-    /// Whether a message can be typed into a session now, by its id and board.
-    is_reachable: P,
-}
-
-impl<'a, P: Fn(&str, &Board) -> bool> Deploys<'a, P> {
-    pub const fn new(
-        store: &'a Store,
-        events: &'a EventLog,
-        owners: &'a BTreeSet<String>,
-        is_reachable: P,
-    ) -> Self {
-        Self {
-            store,
-            events,
-            owners,
-            is_reachable,
-        }
-    }
-
-    /// Where the deployment of the pull request stands at `at`.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`DeployError::Refused`] unless `url` is that of a pull request of a known owner,
-    /// and [`DeployError::Store`] when the boards cannot be listed.
-    pub fn status(&self, url: Option<&str>, at: Timestamp) -> Result<DeployStatus, DeployError> {
-        let pull = self.parse_pull(url)?;
-        let boards = self.store.boards()?;
-        let found = find_deploy(&boards, &pull);
-        let hub_listening = self.hub(&boards).is_some();
-        Ok(Self::deploy_status(
-            &pull,
-            &boards,
-            found,
-            hub_listening,
-            at,
-        )?)
-    }
-
-    /// Puts the pull request on the hub's board as requested, unless its deployment is under way
-    /// or done, and records the request, or its refusal, at `at`.
-    ///
-    /// `url` is the request's `url` as it came, which is recorded as it is when the request is
-    /// refused.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`DeployError::Refused`] when `url` is not that of a pull request of a known
-    /// owner, when no deploy hub runs or when the hub's board uses the id for something
-    /// else, and [`DeployError::Store`] when a board cannot be read or saved.
-    pub fn request(&self, url: Option<&Value>, at: Timestamp) -> Result<DeployStatus, DeployError> {
-        match self.place(url.and_then(Value::as_str), at) {
-            Ok((status, event)) => {
-                PendingEvents::from(event).record(self.events, at);
-                Ok(status)
-            }
-            Err(DeployError::Refused(refusal)) => {
-                let event = PendingEvent::new(
-                    "deploy_requested",
-                    [
-                        ("url", url.cloned().unwrap_or(Value::Null)),
-                        ("outcome", "refused".into()),
-                        ("status", refusal.status().into()),
-                        ("error", refusal.to_string().into()),
-                    ],
-                );
-                PendingEvents::from(event).record(self.events, at);
-                Err(refusal.into())
-            }
-            Err(error) => Err(error),
-        }
-    }
-
-    fn place(
-        &self,
-        url: Option<&str>,
-        at: Timestamp,
-    ) -> Result<(DeployStatus, PendingEvent), DeployError> {
-        let pull = self.parse_pull(url)?;
-        let mut boards = self.store.boards()?;
-        let found = find_deploy(&boards, &pull);
-        let hub = self.hub(&boards);
-        let mut stranded = None;
-
-        if let Some(found) = found {
-            let (sid, board) = &boards[found];
-            let item = existing(board, &pull.item_id);
-            let deployed = item.deploy_state() == Some(RowState::Succeeded.as_str())
-                || item.status() == Some("done");
-            let under_way = item.is_open()
-                && item
-                    .deploy_state()
-                    .is_none_or(|state| !DEPLOY_OVER.contains(&state));
-            if deployed || under_way {
-                if hub.is_none() || !self.is_stranded(sid, board, &pull.item_id)? {
-                    let status =
-                        Self::deploy_status(&pull, &boards, Some(found), hub.is_some(), at)?;
-                    let event = requested_event(&status, Placement::Unchanged);
-                    return Ok((status, event));
-                }
-                stranded = Some(found);
-            }
-        }
-
-        let hub = hub.ok_or(Refusal::NoHub)?;
-        let (_, board) = &boards[hub];
-        if board
-            .item(&pull.item_id)
-            .is_some_and(|item| !deployments::is_row_of(&item, &pull.address))
-        {
-            return Err(Refusal::IdTaken(pull.item_id).into());
-        }
-        if let Some(stranded) = stranded {
-            self.withdraw(&mut boards[stranded], &pull.item_id, at)?;
-        }
-        self.put_request(&mut boards[hub], &pull, at)?;
-        let status = Self::deploy_status(&pull, &boards, Some(hub), true, at)?;
-        let event = requested_event(&status, Placement::Queued);
-        Ok((status, event))
-    }
-
-    fn parse_pull(&self, url: Option<&str>) -> Result<Pull, Refusal> {
-        let address = taken_pull(url, self.owners)?;
-        let (repo, number, url) = (
-            address.repository().to_owned(),
-            address.number(),
-            address.url(),
-        );
-        let address = Address::PullRequest(address);
-        Ok(Pull {
-            item_id: address.row_id(),
-            repo,
-            number,
-            url,
-            address,
-        })
-    }
-
-    /// Whether the session declared itself a deploy hub and a request can be typed into it now.
-    fn is_hub(&self, sid: &str, board: &Board) -> bool {
-        let session = board.session();
-        session.accepts_deploy_requests()
-            && !session.is_archived()
-            && (self.is_reachable)(sid, board)
-    }
-
-    /// The session a new request goes to, if a deploy hub runs.
-    #[must_use]
-    pub fn hub_session<'b>(&self, boards: &'b [(String, Board)]) -> Option<&'b str> {
-        self.hub(boards).map(|index| boards[index].0.as_str())
-    }
-
-    /// The board a new request goes to: of those of the hubs, the one written to last.
-    fn hub(&self, boards: &[(String, Board)]) -> Option<usize> {
-        boards
-            .iter()
-            .enumerate()
-            .filter(|(_, (sid, board))| self.is_hub(sid, board))
-            .max_by_key(|(_, (sid, board))| (board.seq(), sid.as_str()))
-            .map(|(index, _)| index)
-    }
-
-    /// Whether a request waits on a board whose session is not going to take it: the session is no
-    /// deploy hub any more or cannot be typed into, and it has ended or was never sent the request.
-    /// A running session that was sent it may be deploying the pull request without having said so
-    /// yet, so it keeps the request.
-    fn is_stranded(&self, sid: &str, board: &Board, item_id: &str) -> Result<bool, DeployError> {
-        let held = match board.item(item_id) {
-            Some(item) => item.held_input(item_id)?,
-            None => None,
-        };
-        let Some(held) = held else {
-            return Ok(false);
-        };
-        if held.kind != InputKind::Request || self.is_hub(sid, board) {
-            return Ok(false);
-        }
-        Ok(!self.store.is_live(sid)? || board.delivery(&held).how_seen().is_none())
-    }
-
-    /// Calls off a request on the board it is stranded on, so that the pull request can be
-    /// requested from another hub without its former one deploying it too when it comes back.
-    fn withdraw(
-        &self,
-        (sid, board): &mut (String, Board),
-        item_id: &str,
-        at: Timestamp,
-    ) -> Result<(), DeployError> {
-        let reference = match board.item(item_id) {
-            Some(item) => item.held_input(item_id)?.and_then(|held| held.reference),
-            None => None,
-        };
-        let seq = self.store.touch(board)?;
-        let stamp = format_seconds(at);
-        if let Some(mut item) = board.item_mut(item_id) {
-            item.set("status", "dropped");
-            item.set("deployState", RowState::Cancelled.as_str());
-            item.set("note", "Taken over by the deploy hub that listens now");
-            item.set("resolvedAt", stamp.as_str());
-            item.set_updated_at(&stamp);
-            item.set_seq(seq);
-        }
-        self.store.save(sid, board)?;
-        let event = PendingEvent::new(
-            "deploy_request_withdrawn",
-            [
-                ("session", sid.as_str().into()),
-                ("item", item_id.into()),
-                ("ref", reference.map_or(Value::Null, Value::from)),
-            ],
-        );
-        PendingEvents::from(event).record(self.events, at);
-        Ok(())
-    }
-
-    /// Creates the request's item on the hub's board, or renews the one it has there.
-    fn put_request(
-        &self,
-        (sid, board): &mut (String, Board),
-        pull: &Pull,
-        at: Timestamp,
-    ) -> Result<(), StoreError> {
-        let stamp = format_seconds(at);
-        if board.item(&pull.item_id).is_none() {
-            let title = deployments::pull_request_title(&pull.repo, pull.number);
-            let row = deployments::new_row(board, &pull.repo, Some(pull.number), &title, &pull.url);
-            board.add_item(&pull.item_id, row, &stamp);
-        }
-        if let Some(mut item) = board.item_mut(&pull.item_id) {
-            if item.url().is_none() {
-                item.set("url", pull.url.as_str());
-            }
-            item.set("status", "open");
-            item.set("deployState", REQUESTED);
-            item.set("note", "Requested from the pull request page");
-            item.remove("resolvedAt");
-            item.set("requestedAt", stamp.as_str());
-            item.set_updated_at(&stamp);
-        }
-        board.session_mut().set_updated_at(&stamp);
-        let seq = self.store.touch(board)?;
-        if let Some(mut item) = board.item_mut(&pull.item_id) {
-            item.set("requestSeq", seq);
-            item.set_seq(seq);
-        }
-        self.store.save(sid, board)
-    }
-
-    fn deploy_status(
-        pull: &Pull,
-        boards: &[(String, Board)],
-        found: Option<usize>,
-        hub_listening: bool,
-        at: Timestamp,
-    ) -> Result<DeployStatus, MalformedItem> {
-        let found = found.map(|index| &boards[index]);
-        let item = found
-            .map(|(_, board)| board.item_view(&pull.item_id, epoch_seconds(at)))
-            .transpose()?
-            .flatten();
-        Ok(DeployStatus {
-            item,
-            session: found.map(|(sid, _)| sid.clone()),
-            hub_listening,
-        })
-    }
-}
-
-/// The index of the board that holds the most recent deployment of the pull request: the one
-/// whose item for it was written last, on any board.
-fn find_deploy(boards: &[(String, Board)], pull: &Pull) -> Option<usize> {
-    let url = pull.url.to_lowercase();
-    boards
-        .iter()
-        .enumerate()
-        .filter_map(|(index, (sid, board))| {
-            let item = board.item(&pull.item_id)?;
-            (item.url()?.to_lowercase() == url).then_some((item.seq(), sid.as_str(), index))
-        })
-        .max_by_key(|&(seq, sid, _)| (seq, sid))
-        .map(|(.., index)| index)
-}
-
-fn requested_event(status: &DeployStatus, placement: Placement) -> PendingEvent {
-    let field = |key: &str| {
-        status
-            .item
-            .as_ref()
-            .and_then(|item| item.get(key))
-            .cloned()
-            .unwrap_or(Value::Null)
-    };
+/// The event of a request that was turned down. `url` is the request's as it came.
+#[must_use]
+pub fn refused_event(url: Option<&Value>, status: u16, error: &str) -> PendingEvent {
     PendingEvent::new(
         "deploy_requested",
         [
-            (
-                "session",
-                status.session.as_deref().map_or(Value::Null, Value::from),
-            ),
-            ("item", field("id")),
-            ("ref", field("requestSeq")),
-            ("url", field("url")),
-            ("outcome", placement.as_str().into()),
+            ("url", url.cloned().unwrap_or(Value::Null)),
+            ("outcome", "refused".into()),
+            ("status", status.into()),
+            ("error", error.into()),
         ],
     )
 }
 
-/// The item of a board that was found to hold one.
-fn existing<'a>(board: &'a Board, item_id: &str) -> Item<&'a Fields> {
-    board
-        .item(item_id)
-        .unwrap_or_else(|| unreachable!("the board was found by its item {item_id}"))
+/// The deploy hub of boards that a queue is made from: of the sessions that declared themselves
+/// one and that a message can be typed into, the one whose board was written to last.
+/// `is_reachable` tells the latter by a session's id and board.
+#[must_use]
+pub fn hub_of<'b>(
+    boards: &'b [(String, Board)],
+    is_reachable: impl Fn(&str, &Board) -> bool,
+) -> Option<&'b str> {
+    boards
+        .iter()
+        .filter(|(sid, board)| {
+            let session = board.session();
+            session.accepts_deploy_requests()
+                && !session.is_archived()
+                && is_reachable(sid, board)
+        })
+        .max_by_key(|(sid, board)| (board.seq(), sid.as_str()))
+        .map(|(sid, _)| sid.as_str())
 }
 
 #[cfg(test)]
 mod tests {
-    use std::fs::{self, File};
-
-    use rustix::fs::{FlockOperation, flock};
     use serde_json::json;
-    use tempfile::TempDir;
 
     use super::*;
-    use crate::deployments::DeploymentError;
 
-    const AT: &str = "2026-12-15T10:20:30Z";
-    const PULL: &str = "https://github.com/acmegroup/shop/pull/42";
-
-    struct Fixture {
-        _directory: TempDir,
-        store: Store,
-        events: EventLog,
-        owners: BTreeSet<String>,
-        reachable: BTreeSet<&'static str>,
-    }
-
-    impl Fixture {
-        fn new() -> Self {
-            let directory = tempfile::tempdir().expect("temporary directory");
-            Self {
-                store: Store::new(directory.path()),
-                events: EventLog::new(directory.path()),
-                owners: BTreeSet::from(["acmegroup".to_owned()]),
-                reachable: BTreeSet::new(),
-                _directory: directory,
-            }
-        }
-
-        fn put(&self, sid: &str, value: Value) {
-            let board = Board::from_value(value).expect("a board");
-            self.store.save(sid, &board).expect("saved");
-        }
-
-        fn load(&self, sid: &str) -> Value {
-            serde_json::to_value(self.store.load(sid).expect("readable")).expect("serializes")
-        }
-
-        /// Makes the session one that messages can be typed into.
-        fn reach(&mut self, sid: &'static str) {
-            self.reachable.insert(sid);
-        }
-
-        fn desk(&self) -> Deploys<'_, impl Fn(&str, &Board) -> bool> {
-            Deploys::new(
-                &self.store,
-                &self.events,
-                &self.owners,
-                |sid: &str, _: &Board| self.reachable.contains(sid),
-            )
-        }
-
-        fn request(&self, url: &str) -> Result<DeployStatus, DeployError> {
-            self.desk().request(Some(&json!(url)), at())
-        }
-
-        fn events(&self) -> Vec<Value> {
-            self.events
-                .recorded_events()
-                .expect("readable")
-                .into_iter()
-                .map(Value::Object)
-                .collect()
-        }
-
-        fn lock_lifeline(&self, sid: &str) -> File {
-            let path = self.store.lifeline_file(sid);
-            fs::create_dir_all(path.parent().expect("a directory")).expect("lifelines directory");
-            let lifeline = File::create(path).expect("lifeline");
-            flock(&lifeline, FlockOperation::NonBlockingLockExclusive).expect("lock");
-            lifeline
-        }
-    }
-
-    fn at() -> Timestamp {
-        AT.parse().expect("a timestamp")
-    }
-
-    fn refused(result: Result<DeployStatus, DeployError>) -> Refusal {
-        match result {
-            Err(DeployError::Refused(refusal)) => refusal,
-            other => panic!("expected a refusal, got {other:?}"),
-        }
-    }
-
-    fn keys(value: &Value) -> Vec<&str> {
-        value
-            .as_object()
-            .expect("an object")
-            .keys()
-            .map(String::as_str)
-            .collect()
-    }
-
-    fn hub_board(seq: i64) -> Value {
-        json!({
-            "version": 1, "seq": seq, "deliveries": {},
-            "session": {"title": "Hub", "views": ["deployments"], "updatedAt": "2026-12-14T08:00:00Z"},
-            "items": {},
-        })
-    }
-
-    fn with_items(mut board: Value, items: Value) -> Value {
-        board["items"] = items;
-        board
-    }
-
-    fn pull_request_item(deploy_state: &str, status: &str, seq: i64) -> Value {
-        json!({
-            "kind": "deploy", "repo": "shop", "number": 42, "title": "shop#42", "url": PULL,
-            "runs": [], "order": 1, "status": status, "deployState": deploy_state,
-            "note": "n", "requestedAt": "2026-12-14T08:00:00Z", "updatedAt": "2026-12-14T08:00:00Z",
-            "requestSeq": seq, "seq": seq,
-        })
-    }
-
-    fn parse(url: &str) -> Result<Pull, Refusal> {
-        let fixture = Fixture::new();
-        fixture.desk().parse_pull(Some(url))
+    fn taken(url: &str) -> Result<PullRequest, Refusal> {
+        taken_pull(Some(url), &BTreeSet::from(["example-org".to_owned()]))
     }
 
     #[test]
-    fn a_pull_request_url_gives_the_item_and_the_normal_url() {
-        let pull = parse("https://github.com/acmegroup/shop.api/pull/7").expect("a pull request");
-
-        assert_eq!(pull.item_id, "deploy-shop.api-7");
-        assert_eq!(pull.repo, "shop.api");
-        assert_eq!(pull.number, 7);
-        assert_eq!(pull.url, "https://github.com/acmegroup/shop.api/pull/7");
-    }
-
-    #[test]
-    fn what_follows_the_number_after_a_separator_is_ignored() {
+    fn a_pull_request_url_gives_the_normal_url() {
         for url in [
-            "https://github.com/acmegroup/shop/pull/42/files",
-            "https://github.com/acmegroup/shop/pull/42?x",
-            "https://github.com/acmegroup/shop/pull/42#y",
-            "https://github.com/acmegroup/shop/pull/42/",
+            "https://github.com/Example-Org/shop.api/pull/42",
+            "https://github.com/Example-Org/shop.api/pull/42/files",
+            "https://github.com/Example-Org/shop.api/pull/42?x",
+            "https://github.com/Example-Org/shop.api/pull/42#y",
+            "https://github.com/Example-Org/shop.api/pull/42/",
         ] {
-            let pull = parse(url).expect("a pull request");
-            assert_eq!(pull.item_id, "deploy-shop-42", "{url}");
-            assert_eq!(
-                pull.url, "https://github.com/acmegroup/shop/pull/42",
-                "{url}"
-            );
+            let pull = taken(url).expect("a pull request");
+            assert_eq!((pull.repository(), pull.number()), ("shop.api", 42));
+            assert_eq!(pull.url(), "https://github.com/Example-Org/shop.api/pull/42");
         }
     }
 
     #[test]
     fn anything_else_is_not_a_pull_request() {
+        assert_eq!(
+            taken_pull(None, &BTreeSet::new()),
+            Err(Refusal::NotAPullRequest)
+        );
         for url in [
-            "https://github.com/acmegroup/shop/pull/0",
-            "https://github.com/acmegroup/shop/pull/042",
-            "https://github.com/acmegroup/shop/pull/4x",
-            "https://github.com/acmegroup/shop/pull/42x",
-            "https://github.com/acmegroup/shop/pull/-1",
-            "https://github.com/acmegroup/shop/pull/",
-            "https://github.com/acmegroup/shop/pulls/42",
-            "https://github.com/acmegroup/shop/issues/42",
-            "https://github.com/acmegroup/pull/42",
-            "https://github.com/acmegroup/shop/pull/99999999999999999999999",
-            "https://github.com/acmegroup/shop/pull/42\n",
-            "https://github.com/acmegroup/shop/pull/42/a\nb",
-            " https://github.com/acmegroup/shop/pull/42",
-            "http://github.com/acmegroup/shop/pull/42",
-            "https://www.github.com/acmegroup/shop/pull/42",
-            "https://gitlab.com/acmegroup/shop/pull/42",
-            "https://github.com.evil.example/acmegroup/shop/pull/42",
-            "https://github.com/acmegroup/shop/pull/42",
+            "https://github.com/example-org/shop/pull/0",
+            "https://github.com/example-org/shop/pull/042",
+            "https://github.com/example-org/shop/pull/4x",
+            "https://github.com/example-org/shop/pull/42x",
+            "https://github.com/example-org/shop/pull/-1",
+            "https://github.com/example-org/shop/pull/",
+            "https://github.com/example-org/shop/pulls/42",
+            "https://github.com/example-org/shop/issues/42",
+            "https://github.com/example-org/pull/42",
+            "https://github.com/example-org/shop/pull/99999999999999999999999",
+            "https://github.com/example-org/shop/pull/42\n",
+            "https://github.com/example-org/shop/pull/42/a\nb",
+            " https://github.com/example-org/shop/pull/42",
+            "http://github.com/example-org/shop/pull/42",
+            "https://www.github.com/example-org/shop/pull/42",
+            "https://gitlab.com/example-org/shop/pull/42",
+            "https://github.com.evil.example/example-org/shop/pull/42",
+            "https://github.com/ex_ample/shop/pull/42",
             "",
         ] {
-            assert_eq!(parse(url), Err(Refusal::NotAPullRequest), "{url:?}");
+            assert_eq!(taken(url), Err(Refusal::NotAPullRequest), "{url:?}");
         }
     }
 
     #[test]
-    fn a_missing_or_foreign_typed_url_is_not_a_pull_request() {
-        let fixture = Fixture::new();
-
-        assert_eq!(
-            fixture.desk().parse_pull(None),
-            Err(Refusal::NotAPullRequest)
-        );
-        assert_eq!(
-            refused(fixture.desk().request(Some(&json!(42)), at())),
-            Refusal::NotAPullRequest
-        );
-        assert_eq!(
-            refused(fixture.desk().request(Some(&Value::Null), at())),
-            Refusal::NotAPullRequest
-        );
-    }
-
-    #[test]
     fn an_owner_that_is_not_configured_is_refused_with_its_own_spelling() {
-        let refusal = parse("https://github.com/Acme/shop/pull/1").expect_err("refused");
+        let refusal = taken("https://github.com/Acme/shop/pull/1").expect_err("refused");
 
-        assert_eq!(
-            refusal,
-            Refusal::ForeignOwner {
-                owner: "Acme".into()
-            }
-        );
         assert_eq!(refusal.status(), 403);
         assert_eq!(
             refusal.to_string(),
             "deploy requests are not taken for repositories of Acme"
-        );
-    }
-
-    #[test]
-    fn the_owner_is_matched_in_lower_case() {
-        let mut fixture = Fixture::new();
-        fixture.owners = BTreeSet::from(["acme".to_owned()]);
-
-        let pull = fixture
-            .desk()
-            .parse_pull(Some("https://github.com/ACME/shop/pull/1"));
-
-        assert_eq!(
-            pull.expect("taken").url,
-            "https://github.com/ACME/shop/pull/1"
         );
     }
 
@@ -692,639 +186,53 @@ mod tests {
                 "no deploy hub runs; start one with /deploy-hub in a launched session".to_owned()
             )
         );
-        let taken = Refusal::IdTaken("deploy-shop-42".to_owned());
-        assert_eq!(taken.status(), 409);
-        assert_eq!(
-            taken.to_string(),
-            DeploymentError::IdTaken("deploy-shop-42".to_owned()).to_string()
-        );
-    }
-
-    #[test]
-    fn a_request_without_a_hub_is_refused_and_recorded() {
-        let fixture = Fixture::new();
-        fixture.put("idle", hub_board(1));
-
-        let refusal = refused(fixture.request(PULL));
-
-        assert_eq!(refusal, Refusal::NoHub);
-        assert_eq!(
-            fixture.events(),
-            [json!({
-                "at": "2026-12-15T10:20:30.000Z", "event": "deploy_requested", "url": PULL,
-                "outcome": "refused", "status": 503,
-                "error": "no deploy hub runs; start one with /deploy-hub in a launched session",
-            })]
-        );
     }
 
     #[test]
     fn a_refusal_is_recorded_with_the_url_as_it_came() {
-        let fixture = Fixture::new();
-
-        fixture
-            .desk()
-            .request(Some(&json!(["x"])), at())
-            .expect_err("refused");
-        fixture.desk().request(None, at()).expect_err("refused");
-        fixture
-            .request("https://github.com/acme/shop/pull/1")
-            .expect_err("refused");
-
-        let events = fixture.events();
-        let summary: Vec<_> = events
-            .iter()
-            .map(|event| (&event["url"], &event["status"], &event["error"]))
-            .collect();
-        assert_eq!(
-            summary,
-            [
-                (
-                    &json!(["x"]),
-                    &json!(400),
-                    &json!("expected the URL of a GitHub pull request")
-                ),
-                (
-                    &Value::Null,
-                    &json!(400),
-                    &json!("expected the URL of a GitHub pull request")
-                ),
-                (
-                    &json!("https://github.com/acme/shop/pull/1"),
-                    &json!(403),
-                    &json!("deploy requests are not taken for repositories of acme")
-                ),
-            ]
-        );
-        assert_eq!(
-            keys(&events[1]),
-            ["at", "event", "url", "outcome", "status", "error"]
-        );
-    }
-
-    #[test]
-    fn a_request_creates_the_item_in_the_order_the_board_always_wrote_it() {
-        let mut fixture = Fixture::new();
-        fixture.put("hub", hub_board(5));
-        fixture.reach("hub");
-
-        let status = fixture
-            .request("https://github.com/acmegroup/shop/pull/42/files")
-            .expect("queued");
-
-        let board = fixture.load("hub");
-        let item = &board["items"]["deploy-shop-42"];
-        assert_eq!(
-            item,
-            &json!({
-                "kind": "deploy", "repo": "shop", "number": 42, "title": "shop#42", "url": PULL,
-                "runs": [], "order": 1, "status": "open", "deployState": "requested",
-                "note": "Requested from the pull request page",
-                "createdAt": AT, "requestedAt": AT, "updatedAt": AT, "requestSeq": 6, "seq": 6,
-            })
-        );
-        assert_eq!(
-            keys(item),
-            [
-                "kind",
-                "repo",
-                "number",
-                "title",
-                "url",
-                "runs",
-                "order",
-                "createdAt",
-                "status",
-                "deployState",
-                "note",
-                "requestedAt",
-                "updatedAt",
-                "requestSeq",
-                "seq",
-            ]
-        );
-        assert_eq!(board["seq"], 6);
-        assert_eq!(board["session"]["updatedAt"], AT);
-        let mut shown = item.as_object().expect("an object").clone();
-        let derived = json!({"id": "deploy-shop-42", "pending": true});
-        shown.extend(derived.as_object().expect("an object").clone());
-        assert_eq!(
-            serde_json::to_value(&status).expect("serializes"),
-            json!({"item": shown, "session": "hub", "hubListening": true})
-        );
-        assert_eq!(
-            keys(&serde_json::to_value(&status).expect("serializes")),
-            ["item", "session", "hubListening"]
-        );
-    }
-
-    #[test]
-    fn a_queued_request_is_recorded_with_the_item_it_went_to() {
-        let mut fixture = Fixture::new();
-        fixture.put("hub", hub_board(5));
-        fixture.reach("hub");
-
-        fixture.request(PULL).expect("queued");
-
-        let events = fixture.events();
-        assert_eq!(
-            events,
-            [json!({
-                "at": "2026-12-15T10:20:30.000Z", "event": "deploy_requested", "session": "hub",
-                "item": "deploy-shop-42", "ref": 6, "url": PULL, "outcome": "queued",
-            })]
-        );
-        assert_eq!(
-            keys(&events[0]),
-            ["at", "event", "session", "item", "ref", "url", "outcome"]
-        );
-    }
-
-    #[test]
-    fn orders_count_up_over_numbers_only() {
-        let mut fixture = Fixture::new();
-        fixture.put(
-            "hub",
-            with_items(
-                hub_board(5),
-                json!({
-                    "a": {"order": 3}, "b": {"order": 2.5}, "c": {"order": "9"}, "d": {"order": null},
-                    "e": {}, "f": {"order": [10]},
-                }),
-            ),
-        );
-        fixture.reach("hub");
-
-        fixture.request(PULL).expect("queued");
-        assert_eq!(fixture.load("hub")["items"]["deploy-shop-42"]["order"], 4);
-
-        fixture.put(
-            "hub",
-            with_items(
-                hub_board(5),
-                json!({"a": {"order": 1}, "b": {"order": 2.5}}),
-            ),
-        );
-        fixture.request(PULL).expect("queued");
-        assert_eq!(fixture.load("hub")["items"]["deploy-shop-42"]["order"], 3.5);
-
-        fixture.put(
-            "hub",
-            with_items(hub_board(5), json!({"a": {"order": 7.0}})),
-        );
-        fixture.request(PULL).expect("queued");
-        assert_eq!(fixture.load("hub")["items"]["deploy-shop-42"]["order"], 8.0);
-
-        fixture.put("hub", with_items(hub_board(5), json!({"a": {"order": -4}})));
-        fixture.request(PULL).expect("queued");
-        assert_eq!(fixture.load("hub")["items"]["deploy-shop-42"]["order"], -3);
-    }
-
-    #[test]
-    fn an_open_request_comes_back_unchanged() {
-        let mut fixture = Fixture::new();
-        for state in ["requested", "running", "waiting"] {
-            let board = with_items(
-                hub_board(5),
-                json!({"deploy-shop-42": pull_request_item(state, "open", 4)}),
-            );
-            fixture.put("hub", board.clone());
-            fixture.reach("hub");
-
-            let status = fixture.request(PULL).expect("unchanged");
-
-            assert_eq!(fixture.load("hub"), board, "{state}");
-            assert_eq!(status.session.as_deref(), Some("hub"));
-            assert_eq!(status.item.expect("item")["deployState"], json!(state));
-        }
-        let events = fixture.events();
-        assert_eq!(
-            events[0],
-            json!({
-                "at": "2026-12-15T10:20:30.000Z", "event": "deploy_requested", "session": "hub",
-                "item": "deploy-shop-42", "ref": 4, "url": PULL, "outcome": "unchanged",
-            })
-        );
-        assert_eq!(
-            keys(&events[0]),
-            ["at", "event", "session", "item", "ref", "url", "outcome"]
-        );
-    }
-
-    #[test]
-    fn a_deployed_request_comes_back_unchanged_even_without_a_hub() {
-        let fixture = Fixture::new();
-        let succeeded = with_items(
-            hub_board(5),
-            json!({"deploy-shop-42": pull_request_item("succeeded", "open", 4)}),
-        );
-        fixture.put("old", succeeded);
-
-        let status = fixture.request(PULL).expect("unchanged");
-
-        assert!(!status.hub_listening);
-        assert_eq!(status.session.as_deref(), Some("old"));
-
-        let done = with_items(
-            hub_board(5),
-            json!({"deploy-shop-42": pull_request_item("running", "done", 4)}),
-        );
-        fixture.put("old", done.clone());
-        fixture.request(PULL).expect("unchanged");
-        assert_eq!(fixture.load("old"), done);
-    }
-
-    #[test]
-    fn a_finished_request_is_put_again_in_place() {
-        for state in ["failed", "cancelled"] {
-            let mut fixture = Fixture::new();
-            let mut item = pull_request_item(state, "dropped", 4);
-            item["resolvedAt"] = json!("2026-12-14T09:00:00Z");
-            item["runs"] = json!([{"n": 1}]);
-            item["order"] = json!(7);
-            fixture.put(
-                "hub",
-                with_items(
-                    hub_board(5),
-                    json!({"first": {"order": 1}, "deploy-shop-42": item, "last": {"order": 90}}),
-                ),
-            );
-            fixture.reach("hub");
-
-            fixture.request(PULL).expect("queued");
-
-            let board = fixture.load("hub");
+        for (url, recorded) in [
+            (Some(json!(42)), json!(42)),
+            (Some(json!("nope")), json!("nope")),
+            (None, Value::Null),
+        ] {
+            let event = refused_event(url.as_ref(), 400, "no");
+            assert_eq!(event.name(), "deploy_requested");
             assert_eq!(
-                board["items"]["deploy-shop-42"],
-                json!({
-                    "kind": "deploy", "repo": "shop", "number": 42, "title": "shop#42", "url": PULL,
-                    "runs": [{"n": 1}], "order": 7, "status": "open", "deployState": "requested",
-                    "note": "Requested from the pull request page",
-                    "requestedAt": AT, "updatedAt": AT, "requestSeq": 6, "seq": 6,
-                }),
-                "{state}"
-            );
-            assert_eq!(
-                keys(&board["items"]["deploy-shop-42"]),
+                event.fields(),
                 [
-                    "kind",
-                    "repo",
-                    "number",
-                    "title",
-                    "url",
-                    "runs",
-                    "order",
-                    "status",
-                    "deployState",
-                    "note",
-                    "requestedAt",
-                    "updatedAt",
-                    "requestSeq",
-                    "seq",
+                    ("url", recorded),
+                    ("outcome", "refused".into()),
+                    ("status", 400.into()),
+                    ("error", "no".into()),
                 ]
             );
         }
     }
 
-    #[test]
-    fn the_most_recent_deployment_is_found_whichever_board_holds_it() {
-        let mut fixture = Fixture::new();
-        let item = |state: &str, seq| pull_request_item(state, "open", seq);
-        fixture.put(
-            "a",
-            with_items(hub_board(1), json!({"deploy-shop-42": item("failed", 3)})),
-        );
-        fixture.put(
-            "b",
-            with_items(hub_board(1), json!({"deploy-shop-42": item("running", 9)})),
-        );
-        fixture.put(
-            "c",
-            with_items(
-                hub_board(1),
-                json!({"deploy-shop-42": {"url": "https://github.com/acmegroup/shop/pull/43", "seq": 20}}),
-            ),
-        );
-        fixture.reach("a");
-
-        let status = fixture
-            .desk()
-            .status(Some("https://github.com/acmegroup/shop/pull/42?x"), at())
-            .expect("found");
-
-        assert_eq!(status.session.as_deref(), Some("b"));
-        assert_eq!(status.item.expect("item")["deployState"], "running");
-        assert!(status.hub_listening);
-    }
-
-    #[test]
-    fn a_pull_request_nobody_asked_for_has_no_item() {
-        let mut fixture = Fixture::new();
-        fixture.put("hub", hub_board(1));
-        fixture.reach("hub");
-
-        let status = fixture.desk().status(Some(PULL), at()).expect("status");
-
-        assert_eq!(
-            serde_json::to_value(&status).expect("serializes"),
-            json!({"item": null, "session": null, "hubListening": true})
-        );
-        assert_eq!(
-            refused(fixture.desk().status(None, at())),
-            Refusal::NotAPullRequest
-        );
-        assert_eq!(fixture.events(), Vec::<Value>::new());
+    fn board(seq: i64, session: &Value) -> Board {
+        Board::from_value(json!({"version": 1, "seq": seq, "session": session, "items": {}}))
+            .expect("a board")
     }
 
     #[test]
     fn the_hub_is_the_reachable_session_written_to_last() {
-        let mut fixture = Fixture::new();
-        fixture.put("unreachable", hub_board(99));
-        fixture.put("old", hub_board(10));
-        fixture.put("new", hub_board(20));
-        fixture.put(
-            "archived",
-            json!({"version": 1, "seq": 98, "deliveries": {}, "items": {},
-                "session": {"views": ["deployments"], "archived": true}}),
-        );
-        fixture.put(
-            "plain",
-            json!({"version": 1, "seq": 97, "deliveries": {}, "items": {}, "session": {}}),
-        );
-        for sid in ["old", "new", "archived", "plain"] {
-            fixture.reach(sid);
-        }
+        let hub = json!({"views": ["deployments"]});
+        let boards = [
+            ("unreachable", 99, &hub),
+            (
+                "archived",
+                98,
+                &json!({"views": ["deployments"], "archived": true}),
+            ),
+            ("plain", 97, &json!({})),
+            ("a", 20, &hub),
+            ("b", 20, &hub),
+            ("old", 10, &hub),
+        ]
+        .map(|(sid, seq, session)| (sid.to_owned(), board(seq, session)));
 
-        let status = fixture.request(PULL).expect("queued");
-        assert_eq!(status.session.as_deref(), Some("new"));
-        assert!(status.hub_listening);
-
-        fixture.reachable.remove("new");
-        let status = fixture
-            .request("https://github.com/acmegroup/shop/pull/43")
-            .expect("queued");
-        assert_eq!(status.session.as_deref(), Some("old"));
-    }
-
-    #[test]
-    fn equal_boards_are_told_apart_by_their_session_id() {
-        let mut fixture = Fixture::new();
-        fixture.put("a", hub_board(7));
-        fixture.put("b", hub_board(7));
-        fixture.reach("a");
-        fixture.reach("b");
-
-        let status = fixture.request(PULL).expect("queued");
-
-        assert_eq!(status.session.as_deref(), Some("b"));
-    }
-
-    fn stranded_board(deliveries: &Value) -> Value {
-        json!({
-            "version": 1, "seq": 3, "deliveries": deliveries,
-            "session": {"title": "Gone"},
-            "items": {"deploy-shop-42": pull_request_item("requested", "open", 3)},
-        })
-    }
-
-    #[test]
-    fn a_stranded_request_is_withdrawn_and_put_on_the_hub() {
-        let mut fixture = Fixture::new();
-        fixture.put("gone", stranded_board(&json!({})));
-        fixture.put("hub", hub_board(5));
-        fixture.reach("hub");
-
-        let status = fixture.request(PULL).expect("queued");
-
-        assert_eq!(status.session.as_deref(), Some("hub"));
-        let gone = fixture.load("gone");
-        let withdrawn = &gone["items"]["deploy-shop-42"];
-        assert_eq!(withdrawn["status"], "dropped");
-        assert_eq!(withdrawn["deployState"], "cancelled");
-        assert_eq!(
-            withdrawn["note"],
-            "Taken over by the deploy hub that listens now"
-        );
-        assert_eq!(withdrawn["resolvedAt"], AT);
-        assert_eq!(withdrawn["updatedAt"], AT);
-        assert_eq!(withdrawn["requestSeq"], 3);
-        assert_eq!(withdrawn["seq"], 6);
-        assert_eq!(gone["seq"], 6);
-        assert_eq!(gone["session"], json!({"title": "Gone"}));
-        assert_eq!(
-            keys(withdrawn),
-            [
-                "kind",
-                "repo",
-                "number",
-                "title",
-                "url",
-                "runs",
-                "order",
-                "status",
-                "deployState",
-                "note",
-                "requestedAt",
-                "updatedAt",
-                "requestSeq",
-                "seq",
-                "resolvedAt",
-            ]
-        );
-        let hub = fixture.load("hub");
-        assert_eq!(hub["items"]["deploy-shop-42"]["deployState"], "requested");
-        assert_eq!(hub["items"]["deploy-shop-42"]["requestSeq"], 7);
-
-        let events = fixture.events();
-        assert_eq!(
-            events,
-            [
-                json!({
-                    "at": "2026-12-15T10:20:30.000Z", "event": "deploy_request_withdrawn",
-                    "session": "gone", "item": "deploy-shop-42", "ref": 3,
-                }),
-                json!({
-                    "at": "2026-12-15T10:20:30.000Z", "event": "deploy_requested", "session": "hub",
-                    "item": "deploy-shop-42", "ref": 7, "url": PULL, "outcome": "queued",
-                }),
-            ]
-        );
-    }
-
-    #[test]
-    fn a_request_that_was_sent_to_a_running_session_is_kept() {
-        let mut fixture = Fixture::new();
-        fixture.reach("hub");
-        fixture.put("hub", hub_board(5));
-        let board = stranded_board(&json!({
-            "deploy-shop-42#request": {
-                "ref": 3, "confirmed": false, "typed": "sent", "typedAt": 1.0,
-            },
-        }));
-        fixture.put("gone", board.clone());
-        let _lifeline = fixture.lock_lifeline("gone");
-
-        let status = fixture.request(PULL).expect("unchanged");
-
-        assert_eq!(status.session.as_deref(), Some("gone"));
-        assert_eq!(fixture.load("gone"), board);
-        assert_eq!(
-            fixture.events().last().expect("recorded")["outcome"],
-            "unchanged"
-        );
-    }
-
-    #[test]
-    fn a_request_that_was_never_sent_to_a_running_session_is_withdrawn() {
-        let mut fixture = Fixture::new();
-        fixture.reach("hub");
-        fixture.put("hub", hub_board(5));
-        fixture.put("gone", stranded_board(&json!({})));
-        let _lifeline = fixture.lock_lifeline("gone");
-
-        let status = fixture.request(PULL).expect("queued");
-
-        assert_eq!(status.session.as_deref(), Some("hub"));
-        assert_eq!(
-            fixture.load("gone")["items"]["deploy-shop-42"]["status"],
-            "dropped"
-        );
-    }
-
-    #[test]
-    fn a_request_of_an_ended_session_is_withdrawn_though_it_was_sent() {
-        let mut fixture = Fixture::new();
-        fixture.reach("hub");
-        fixture.put("hub", hub_board(5));
-        fixture.put(
-            "gone",
-            stranded_board(&json!({
-                "deploy-shop-42#request": {
-                    "ref": 3, "confirmed": false, "typed": "sent", "typedAt": 1.0,
-                },
-            })),
-        );
-
-        fixture.request(PULL).expect("queued");
-
-        assert_eq!(
-            fixture.load("gone")["items"]["deploy-shop-42"]["deployState"],
-            "cancelled"
-        );
-    }
-
-    #[test]
-    fn a_request_stays_where_it_is_while_no_hub_could_take_it_over() {
-        let fixture = Fixture::new();
-        fixture.put("gone", stranded_board(&json!({})));
-
-        let status = fixture.request(PULL).expect("unchanged");
-
-        assert_eq!(status.session.as_deref(), Some("gone"));
-        assert!(!status.hub_listening);
-        assert_eq!(
-            fixture.load("gone")["items"]["deploy-shop-42"]["status"],
-            "open"
-        );
-    }
-
-    #[test]
-    fn a_request_on_a_board_that_still_takes_requests_is_not_stranded() {
-        let mut fixture = Fixture::new();
-        let mut board = stranded_board(&json!({}));
-        board["session"]["views"] = json!(["deployments"]);
-        fixture.put("old", board.clone());
-        fixture.put("hub", hub_board(50));
-        fixture.reach("old");
-        fixture.reach("hub");
-
-        let status = fixture.request(PULL).expect("unchanged");
-
-        assert_eq!(status.session.as_deref(), Some("old"));
-        assert_eq!(fixture.load("old"), board);
-    }
-
-    #[test]
-    fn a_request_typed_into_a_running_session_that_cannot_be_reached_any_more_is_kept() {
-        let mut fixture = Fixture::new();
-        let board = stranded_board(&json!({
-            "deploy-shop-42#request": {
-                "ref": 3, "confirmed": true, "typed": "sent", "typedAt": 1.0,
-            },
-        }));
-        fixture.put("gone", board.clone());
-        fixture.put("hub", hub_board(5));
-        fixture.reach("hub");
-        let lifeline = fixture.lock_lifeline("gone");
-
-        let status = fixture.request(PULL).expect("unchanged");
-        assert_eq!(status.session.as_deref(), Some("gone"));
-        assert_eq!(status.item.expect("item")["typed"], "delivered");
-        assert_eq!(fixture.load("gone"), board);
-
-        drop(lifeline);
-        let status = fixture.request(PULL).expect("queued");
-        assert_eq!(status.session.as_deref(), Some("hub"));
-    }
-
-    #[test]
-    fn a_request_whose_id_the_hub_uses_for_something_else_is_refused_and_changes_no_board() {
-        let other_owner = json!("https://github.com/example-org/shop/pull/42");
-        for (field, value) in [("url", other_owner), ("kind", json!("action"))] {
-            let mut fixture = Fixture::new();
-            let mut item = pull_request_item("deploying", "open", 1);
-            item[field] = value;
-            let hub = with_items(hub_board(5), json!({"deploy-shop-42": item}));
-            let stranded = stranded_board(&json!({}));
-            fixture.put("hub", hub.clone());
-            fixture.put("gone", stranded.clone());
-            fixture.reach("hub");
-
-            let refusal = refused(fixture.request(PULL));
-
-            assert_eq!(
-                refusal,
-                Refusal::IdTaken("deploy-shop-42".into()),
-                "{field}"
-            );
-            assert_eq!(fixture.load("hub"), hub, "{field}");
-            assert_eq!(fixture.load("gone"), stranded, "{field}");
-            let events = fixture.events();
-            assert_eq!(events.len(), 1, "{field}");
-            assert_eq!(events[0]["outcome"], "refused", "{field}");
-            assert_eq!(events[0]["status"], 409, "{field}");
-        }
-    }
-
-    #[test]
-    fn a_row_without_an_address_gets_that_of_the_request() {
-        let mut fixture = Fixture::new();
-        let mut item = pull_request_item("failed", "open", 4);
-        item.as_object_mut().expect("an object").remove("url");
-        fixture.put(
-            "hub",
-            with_items(hub_board(5), json!({"deploy-shop-42": item})),
-        );
-        fixture.reach("hub");
-
-        fixture.request(PULL).expect("queued");
-
-        assert_eq!(fixture.load("hub")["items"]["deploy-shop-42"]["url"], PULL);
-    }
-
-    #[test]
-    fn a_pull_request_that_failed_on_a_stranded_board_is_requested_again_on_the_hub() {
-        let mut fixture = Fixture::new();
-        let mut board = stranded_board(&json!({}));
-        board["items"]["deploy-shop-42"] = pull_request_item("failed", "open", 3);
-        fixture.put("gone", board.clone());
-        fixture.put("hub", hub_board(5));
-        fixture.reach("hub");
-
-        let status = fixture.request(PULL).expect("queued");
-
-        assert_eq!(status.session.as_deref(), Some("hub"));
-        assert_eq!(fixture.load("gone"), board);
-        assert_eq!(fixture.events().len(), 1);
+        assert_eq!(hub_of(&boards, |sid, _| sid != "unreachable"), Some("b"));
+        assert_eq!(hub_of(&boards, |sid, _| sid == "old"), Some("old"));
+        assert_eq!(hub_of(&boards, |_, _| false), None);
     }
 }

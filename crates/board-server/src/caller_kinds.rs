@@ -4,6 +4,7 @@
 //! whom the thing is for and is served to anyone who can reach the board, and some refuse a
 //! session alone.
 
+use board_core::deploy_queue::KEYLESS;
 use serde::Serialize;
 
 use crate::caller::{Caller, Credential};
@@ -75,6 +76,9 @@ enum Enforcement {
     Kinds,
     /// As [`Self::Kinds`], and a session only on its own tab, which [`crate::own_tab`] looks at.
     OwnTab,
+    /// As [`Self::OwnTab`]. Whoever shows neither a key nor a device token gets this answer: a
+    /// session that was started without a key asks like that.
+    OwnTabWithKey(&'static str),
 }
 
 /// What the table says of one thing the board serves.
@@ -93,6 +97,11 @@ impl Row {
     const OWNER: Self = Self::stated(Access::Header(&[CallerKind::Owner]));
     const DEVICE_OR_OWNER: Self =
         Self::stated(Access::Header(&[CallerKind::Device, CallerKind::Owner]));
+    /// For a session that is the deploy hub or says that it is. Its handler looks at which.
+    const DEPLOY_HUB: Self = Self {
+        enforcement: Enforcement::OwnTabWithKey(KEYLESS),
+        ..Self::SESSION
+    };
 
     const fn stated(access: Access) -> Self {
         Self {
@@ -131,7 +140,10 @@ impl Row {
 
     /// Whether a session is let through only on its own tab.
     pub const fn is_of_own_tab_alone(self) -> bool {
-        matches!(self.enforcement, Enforcement::OwnTab)
+        matches!(
+            self.enforcement,
+            Enforcement::OwnTab | Enforcement::OwnTabWithKey(_)
+        )
     }
 
     /// Lets the request of `caller` with `credential` through, unless the row is enforced and is
@@ -145,7 +157,12 @@ impl Row {
             },
             Enforcement::OwnersChannel(_) if caller.is_on_owners_channel() => Ok(()),
             Enforcement::OwnersChannel(refusal) => Err(Error::forbidden(refusal)),
-            Enforcement::Kinds | Enforcement::OwnTab => {
+            Enforcement::OwnTabWithKey(refusal)
+                if matches!(credential, Credential::None | Credential::NotRecognised) =>
+            {
+                Err(Error::forbidden(refusal))
+            }
+            Enforcement::Kinds | Enforcement::OwnTab | Enforcement::OwnTabWithKey(_) => {
                 self.admit_kind(CallerKind::shown_by(caller, credential))
             }
         }
@@ -200,8 +217,7 @@ impl Route {
             | Self::Initiative(_)
             | Self::StartSignal
             | Self::Directories
-            | Self::Board
-            | Self::RequestDeploy => Row::DEVICE,
+            | Self::Board => Row::DEVICE,
             Self::Register(_) | Self::NameInitiative(_) | Self::TakeEvent(_) => Row::SESSION,
             Self::Start => Row::DEVICE.refusing_sessions(),
             Self::ResumedStart(_)
@@ -209,7 +225,8 @@ impl Route {
             | Self::Pause(_)
             | Self::Resume(_)
             | Self::PauseAll
-            | Self::SetTag(_) => Row::DEVICE_OR_OWNER.refusing_sessions(),
+            | Self::SetTag(_)
+            | Self::Deploy(_) => Row::DEVICE_OR_OWNER.refusing_sessions(),
             Self::Usage
             | Self::SessionControls
             | Self::TaskTimeline { .. }
@@ -259,20 +276,22 @@ impl LockedRoute {
             Self::Session(_)
             | Self::PatchItem(..)
             | Self::MarkDoneByAgent(..)
-            | Self::Finish(_)
-            | Self::DeclareDeployments(_)
+            | Self::Finish(_) => Row::SESSION,
+            Self::DeclareDeployments(_)
             | Self::Deployments(_)
+            | Self::Deployment(..)
             | Self::AddDeployment(_)
             | Self::SetDeploymentState(..)
             | Self::ReportDeploymentRun(..)
-            | Self::SetDeploymentNote(..) => Row::SESSION,
-            // It tells of the boards of other sessions, so it is enforced although its neighbours
-            // are not.
+            | Self::SetDeploymentNote(..)
+            | Self::HoldDeployment(..) => Row::DEPLOY_HUB,
+            // It tells of what other sessions have, so it is enforced although most things for a
+            // session are not.
             Self::PullDeployments(_) => Row::SESSION.of_own_tab(),
             // A session archives its own tab.
             Self::GetDeployRequest | Self::SetArchived(_) => Row::SESSION_OR_DEVICE,
             Self::Item(..) | Self::DismissWindowNotice(_) | Self::Waiting => Row::DEVICE_OR_OWNER,
-            Self::SetSilenced(_) => Row::DEVICE_OR_OWNER.refusing_sessions(),
+            Self::SetSilenced(_) | Self::Deploys => Row::DEVICE_OR_OWNER.refusing_sessions(),
             Self::Shutdown => Row::OWNER,
         }
     }
@@ -405,7 +424,6 @@ mod tests {
             (&post, "/api/start/app/ending"),
             (&get, "/api/directories"),
             (&get, "/api/board"),
-            (&post, "/api/deploy-requests"),
             (&get, "/api/push"),
             (&post, "/api/push/subscriptions"),
             (&post, "/api/push/subscriptions/check"),
@@ -416,12 +434,6 @@ mod tests {
             (&post, "/api/sessions/s/events"),
             (&post, "/api/sessions/s/finished"),
             (&post, "/api/sessions/s/initiative"),
-            (&get, "/api/sessions/s/deployments"),
-            (&post, "/api/sessions/s/deployments"),
-            (&post, "/api/sessions/s/deployments/hub"),
-            (&post, "/api/sessions/s/deployments/d/state"),
-            (&post, "/api/sessions/s/deployments/d/run"),
-            (&post, "/api/sessions/s/deployments/d/note"),
             (&get, "/api/sessions/s"),
             (&patch, "/api/sessions/s/items/i"),
             (&post, "/api/sessions/s/items/i/done"),
@@ -474,6 +486,26 @@ mod tests {
                     (&post, "/api/pauses"),
                     (&post, "/api/sessions/s/silenced"),
                     (&post, "/api/sessions/s/tag"),
+                    (&get, "/api/deploys"),
+                    (&post, "/api/deploy-requests"),
+                    (&post, "/api/deploys/d/note"),
+                    (&post, "/api/deploys/d/go-on"),
+                    (&post, "/api/deploys/d/call-off"),
+                    (&post, "/api/deploys/d/resend"),
+                    (&post, "/api/deploys/hub/accept"),
+                ],
+            ),
+            (
+                Row::DEPLOY_HUB,
+                &[
+                    (&get, "/api/sessions/s/deployments"),
+                    (&post, "/api/sessions/s/deployments"),
+                    (&post, "/api/sessions/s/deployments/hub"),
+                    (&get, "/api/sessions/s/deployments/d"),
+                    (&post, "/api/sessions/s/deployments/d/state"),
+                    (&post, "/api/sessions/s/deployments/d/run"),
+                    (&post, "/api/sessions/s/deployments/d/note"),
+                    (&post, "/api/sessions/s/deployments/d/hold"),
                 ],
             ),
             (Row::OWNER.enforced(), &[(&get, "/api/callers")]),
@@ -570,6 +602,24 @@ mod tests {
     }
 
     #[test]
+    fn a_deploy_hub_without_a_key_is_told_so_on_either_channel() {
+        let [none, not_recognised, ..] = credentials();
+        assert!(Row::DEPLOY_HUB.is_of_own_tab_alone());
+
+        for on_owners_channel in [false, true] {
+            for credential in [none, not_recognised] {
+                let error = Row::DEPLOY_HUB
+                    .admit(&caller(on_owners_channel), credential)
+                    .unwrap_err();
+                assert_eq!(
+                    error.reply(),
+                    Some((StatusCode::FORBIDDEN, KEYLESS.to_owned()))
+                );
+            }
+        }
+    }
+
+    #[test]
     fn a_row_for_the_owners_channel_alone_goes_by_the_channel_and_no_credential() {
         let row = Row::on_owners_channel_alone("not here");
 
@@ -606,6 +656,8 @@ mod tests {
             (Row::SESSION.of_own_tab(), false, device, Some(forbidden)),
             (Row::SESSION.of_own_tab(), true, none, Some(forbidden)),
             (Row::SESSION.of_own_tab(), false, session, None),
+            (Row::DEPLOY_HUB, false, device, Some(forbidden)),
+            (Row::DEPLOY_HUB, false, session, None),
         ] {
             let admitted = row.admit(&caller(on_owners_channel), credential);
             let status = admitted

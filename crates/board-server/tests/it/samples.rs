@@ -8,6 +8,7 @@
 
 mod addresses;
 mod board;
+mod deploys;
 mod initiative;
 mod pausing;
 mod push;

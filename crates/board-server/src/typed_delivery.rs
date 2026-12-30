@@ -1,19 +1,23 @@
-//! Typed delivery: hands the user's hand-backs, deploy requests and messages, and the messages of a
-//! pause, to a session by having its session host type them.
+//! Typed delivery: hands the user's hand-backs and messages, the messages of a pause and, to the
+//! accepted deploy hub, the lines of the deploy queue to a session by having its session host type
+//! them.
 //!
 //! What is due and what is recorded of it is decided in [`board_core::typed_delivery`],
-//! [`board_core::pause`] and [`crate::session_messages`]. Here is what carries it out: at most one
-//! run per session, which gives what is due one after the other, each over a connection of its own.
-//! Only an open dialog is looked for before, and it holds only the message of a pause or a resume.
+//! [`board_core::pause`], [`crate::session_messages`] and [`board_core::deploy_queue`]. Here is what
+//! carries it out: at most one run per session, which gives what is due one after the other, each
+//! over a connection of its own. Only an open dialog is looked for before, and it holds only the
+//! message of a pause or a resume.
 //!
 //! The look through the boards for what is due also settles the pauses of sessions that are not
-//! live, as [`board_core::pause`] decides.
+//! live, as [`board_core::pause`] decides, and lets the deploy queue know of hubs that ended.
 
 use std::sync::Arc;
 use std::time::Duration;
 
 use board_core::board::{Board, Input};
+use board_core::delivery::Applied;
 use board_core::delivery_mark::mark;
+use board_core::deploy_queue::DueLine;
 use board_core::pause;
 use board_core::store::{LoadError, StoreError};
 use board_core::time::epoch_seconds;
@@ -24,6 +28,7 @@ use tokio::io::AsyncWriteExt;
 use tokio_util::sync::CancellationToken;
 
 use crate::controllable::{self, Refusal};
+use crate::deploy_facts::{due_lines, learn_of_hub_key, settle_ended_hubs};
 use crate::error::{Error, chain};
 use crate::prompt_turns::DeliveryTurn;
 use crate::routes::Id;
@@ -99,6 +104,12 @@ pub(crate) async fn sweep(app: Arc<AppState>, interval: Duration, shutdown: Canc
 
 /// Settles the pauses, and starts a run for every session that has input due.
 async fn look_through(app: &Arc<AppState>) {
+    if let Err(error) = learn_of_hub_key(app).await {
+        tracing::warn!(
+            "cannot tell whether the deploy hub has a session key:\n{}",
+            chain(&error)
+        );
+    }
     match app.with_lock(settle_and_find_due).await {
         Ok(sessions) => {
             for sid in &sessions {
@@ -113,7 +124,13 @@ async fn look_through(app: &Arc<AppState>) {
 /// to be typed. An archived one has only the message of its pause and what the user wrote in its
 /// message box. A board that cannot be checked is logged and passed over.
 fn settle_and_find_due(locked: &mut Locked<'_>) -> Result<Vec<Id>, Error> {
-    let mut sessions = Vec::new();
+    settle_ended_hubs(locked);
+    let hub = locked.deploy_queue().hub().map(|hub| hub.sid.clone());
+    let mut sessions: Vec<Id> = hub
+        .filter(|sid| !due_lines(locked, sid).is_empty())
+        .and_then(|sid| Id::parse(&sid))
+        .into_iter()
+        .collect();
     for (sid, board) in locked.all_boards()? {
         // One that cannot be read is logged as it is listed.
         let Ok(mut board) = board else { continue };
@@ -285,6 +302,8 @@ enum Due {
     Input(Input),
     /// What the user wrote in the message box.
     Message(MessageId),
+    /// A line of the deploy queue.
+    Line(DueLine),
 }
 
 /// What was recorded as sent.
@@ -292,6 +311,7 @@ enum Sent {
     PauseMessage { mark: String },
     Input(Input),
     Message(MessageId),
+    Line { line: DueLine, reference: i64 },
 }
 
 /// Whether the pause or resume message of the session is to be typed now: it is due, nothing
@@ -308,7 +328,8 @@ pub(crate) fn is_pause_message_to_type(
 }
 
 /// The first thing to type now, none once the server stops. The message of a pause goes ahead of
-/// the user's inputs and messages, unless it is held. These go in the order the user gave them.
+/// the user's inputs and messages, unless it is held. These go in the order the user gave them, and
+/// ahead of the lines of the deploy queue.
 fn next_due(locked: &mut Locked<'_>, sid: &Id) -> Result<Option<Due>, Error> {
     if locked.app().shutdown.is_cancelled() {
         return Ok(None);
@@ -322,7 +343,11 @@ fn next_due(locked: &mut Locked<'_>, sid: &Id) -> Result<Option<Due>, Error> {
         return Ok(Some(Due::PauseMessage));
     }
     let Some(waiting) = locked.app().messages.next_unsent(sid.as_str()) else {
-        return Ok(due(&board)?.into_iter().next().map(Due::Input));
+        if let Some(input) = due(&board)?.into_iter().next() {
+            return Ok(Some(Due::Input(input)));
+        }
+        let line = due_lines(locked, sid.as_str()).into_iter().next();
+        return Ok(line.map(Due::Line));
     };
     let input_before = due(&board)
         // The look through the boards reports that. No message is to wait for the board's repair.
@@ -345,6 +370,7 @@ fn take_next(locked: &mut Locked<'_>, sid: &Id) -> Result<Option<(Sent, String)>
         Some(Due::PauseMessage) => take_pause_message(locked, sid),
         Some(Due::Input(input)) => take_input(locked, sid, input),
         Some(Due::Message(id)) => Ok(take_message(locked, sid, id)),
+        Some(Due::Line(line)) => take_line(locked, sid, line),
         None => Ok(None),
     }
 }
@@ -402,6 +428,52 @@ fn take_input(
     Ok(Some((Sent::Input(input), text)))
 }
 
+fn take_line(
+    locked: &mut Locked<'_>,
+    sid: &Id,
+    line: DueLine,
+) -> Result<Option<(Sent, String)>, Error> {
+    let Some(reference) = record_line_sent(locked, sid, &line)? else {
+        return Ok(None);
+    };
+    let text = line.message(sid.as_str(), reference);
+    Ok(Some((Sent::Line { line, reference }, text)))
+}
+
+/// Records the line as sent under the number answered, `None` when it is not due any more.
+///
+/// A new number is one of the session's board, which is written before the queue. A crash between
+/// the two leaves a number nobody uses and the line due, and one after them a line that counts as
+/// sent and is not typed again by itself.
+fn record_line_sent(
+    locked: &mut Locked<'_>,
+    sid: &Id,
+    line: &DueLine,
+) -> Result<Option<i64>, Error> {
+    if !due_lines(locked, sid.as_str()).contains(line) {
+        return Ok(None);
+    }
+    let reference = match line.reference {
+        Some(reference) => reference,
+        None => {
+            let mut board = locked.load(sid)?;
+            let reference = locked.store().touch(&mut board)?;
+            locked.save(sid.as_str(), &board)?;
+            reference
+        }
+    };
+    let at = locked.at();
+    let is_sent = locked.change_queue(|queue| {
+        let sent = queue.record_sent(line, reference, at);
+        Ok(Applied {
+            value: sent.changed,
+            changed: sent.changed,
+            events: sent.events,
+        })
+    })?;
+    Ok(is_sent.then_some(reference))
+}
+
 /// Records that `wanted`, which was not sent, cannot be for `reason`, unless it is not due any more.
 fn record_undeliverable(
     locked: &mut Locked<'_>,
@@ -414,6 +486,12 @@ fn record_undeliverable(
         Due::Message(id) => {
             let failed = locked.app().messages.fail(sid.as_str(), id, reason);
             locked.record(failed);
+            return Ok(());
+        }
+        Due::Line(line) => {
+            if let Some(reference) = record_line_sent(locked, sid, line)? {
+                record_line_failed(locked, sid, line, reference)?;
+            }
             return Ok(());
         }
         Due::PauseMessage => {
@@ -447,6 +525,9 @@ fn record_undeliverable(
 fn record_failure(locked: &mut Locked<'_>, sid: &Id, sent: &Sent) -> Result<(), Error> {
     let mut board = locked.load(sid)?;
     let failed = match sent {
+        Sent::Line { line, reference } => {
+            return record_line_failed(locked, sid, line, *reference);
+        }
         Sent::PauseMessage { mark } => pause::typing_failed(&mut board, sid.as_str(), mark),
         Sent::Input(input) => record_failed(&mut board, sid.as_str(), input),
         Sent::Message(id) => {
@@ -461,6 +542,15 @@ fn record_failure(locked: &mut Locked<'_>, sid: &Id, sent: &Sent) -> Result<(), 
         locked.record(failed.events);
     }
     Ok(())
+}
+
+fn record_line_failed(
+    locked: &mut Locked<'_>,
+    sid: &Id,
+    line: &DueLine,
+    reference: i64,
+) -> Result<(), Error> {
+    locked.change_queue(|queue| Ok(queue.record_failed(line, sid.as_str(), reference)))
 }
 
 /// Sends the message and waits until the session host closes the connection, so that nothing

@@ -2,13 +2,11 @@
 
 #![allow(clippy::expect_used, reason = "a helper that fails fails its test")]
 
-use std::fs;
-
 use crate::common::*;
 use serde_json::{Value, json};
 
 const REPO: &str = "acme-garden-search";
-const ITEM: &str = "deploy-acme-garden-search-412";
+const ITEM: &str = "deploy-acmegroup-acme-garden-search-412";
 
 /// The pull request that most tests ask to be deployed.
 fn pull() -> String {
@@ -63,7 +61,7 @@ mod deploy_requests {
     }
 
     #[test]
-    fn a_request_goes_to_the_hub_written_to_last() {
+    fn a_request_goes_to_the_hub_accepted_last_whichever_was_written_to_last() {
         let board = Board::serving();
         board.make_hub("hub-a");
         board.make_hub("hub-b");
@@ -75,7 +73,11 @@ mod deploy_requests {
 
         let (_, reply) = requested(&board, &pull());
 
-        assert_eq!(reply["session"], "hub-a");
+        assert_eq!(reply["session"], "hub-b");
+        assert!(wait_until(REPORT_TIMEOUT, || {
+            board.typed_into("hub-b").len() == 1
+        }));
+        assert!(board.typed_into("hub-a").is_empty());
     }
 
     #[test]
@@ -92,21 +94,25 @@ mod deploy_requests {
     }
 
     #[test]
-    fn a_request_is_refused_once_the_hub_has_ended() {
+    fn a_request_is_refused_once_the_hub_has_ended_and_waits_for_the_next() {
         let board = Board::serving();
         board.make_hub("hub");
         board.make_ended("hub");
 
         assert_eq!(requested(&board, &pull()).0, 503);
+
+        let (status, reply) = deploy_status(&board, &pull());
+        assert_eq!(status, 200);
+        assert_eq!(reply["item"]["deployState"], "requested");
+        assert_eq!(reply["hubListening"], false);
     }
 
     #[test]
-    fn the_status_names_the_deployment_written_to_last_when_two_boards_hold_the_pull_request() {
+    fn the_status_names_the_accepted_hub_when_two_hubs_worked_on_the_pull_request() {
         let board = Board::serving();
-        board.make_hub("hub-b");
-        board.make_hub("hub-a");
         for (hub, state) in [("hub-b", "failed"), ("hub-a", "deploying")] {
-            board.sb_ok(&["deployment", "add", "--session", hub, &pull()]);
+            board.make_hub(hub);
+            board.sb_ok_as(hub, &["deployment", "add", "--session", hub, &pull()]);
             board.deployment_state(hub, ITEM, state);
         }
 
@@ -195,6 +201,7 @@ mod deploy_requests {
         let board = Board::serving();
         board.make_hub("hub");
         requested(&board, &pull());
+        board.wait_for_events("typed_sent", 1, REPORT_TIMEOUT);
         board.deployment_state("hub", ITEM, "deploying");
         let before = board.board_item("hub", ITEM);
 
@@ -271,23 +278,24 @@ mod a_request_left_on_a_hub_that_no_longer_takes_requests {
             .collect()
     }
 
-    /// A request to the hub `old`, the only one, which could not be typed into it.
-    fn request_that_failed(board: &Board) {
+    /// A request that was typed into the hub `old`, the only one, and not confirmed.
+    fn request_typed_into_old(board: &Board) {
         board.make_hub("old");
         requested(board, &pull());
-        let failed = board.wait_for_events("typed_failed", 1, REPORT_TIMEOUT);
-        assert_eq!(failed.len(), 1, "{failed:?}");
+        assert!(wait_until(REPORT_TIMEOUT, || {
+            board.typed_into("old").len() == 1
+        }));
     }
 
-    /// Stores the failed request as one that was typed into the hub.
-    fn make_told(board: &Board) {
-        let file = board.board_file("old");
-        let mut stored: Value =
-            serde_json::from_slice(&fs::read(&file).expect("the board file")).expect("JSON");
-        let typed = &mut stored["deliveries"][format!("{ITEM}#request")]["typed"];
-        assert_eq!(typed.take(), "failed");
-        *typed = json!("sent");
-        fs::write(&file, stored.to_string()).expect("the board file is written");
+    /// The request is on the board of the hub `new` alone, and was typed into it.
+    fn assert_new_has_it(board: &Board) {
+        assert_eq!(
+            deployments(board),
+            expected(&[("new", "requested", "open")])
+        );
+        assert!(wait_until(REPORT_TIMEOUT, || {
+            matches!(board.typed_into("new").as_slice(), [line] if line.contains(&pull()))
+        }));
     }
 
     fn archive(board: &Board) {
@@ -301,7 +309,7 @@ mod a_request_left_on_a_hub_that_no_longer_takes_requests {
     #[test]
     fn is_taken_over_by_another_hub_once_its_own_has_ended() {
         let board = Board::serving();
-        request_that_failed(&board);
+        request_typed_into_old(&board);
         board.make_ended("old");
         board.make_hub("new");
 
@@ -310,41 +318,28 @@ mod a_request_left_on_a_hub_that_no_longer_takes_requests {
         assert_eq!(status, 200);
         assert_eq!(reply["session"], "new");
         assert_eq!(reply["item"]["deployState"], "requested");
-        assert_eq!(
-            deployments(&board),
-            expected(&[
-                ("new", "requested", "open"),
-                ("old", "cancelled", "dropped")
-            ])
-        );
+        assert_new_has_it(&board);
     }
 
     #[test]
-    fn is_taken_over_when_its_running_hub_was_never_told_of_it() {
+    fn is_taken_over_when_its_running_hub_is_archived_and_another_accepted() {
         let board = Board::serving();
-        request_that_failed(&board);
+        request_typed_into_old(&board);
         archive(&board);
         board.make_hub("new");
 
         let (_, reply) = requested(&board, &pull());
 
         assert_eq!(reply["session"], "new");
-        assert_eq!(
-            deployments(&board),
-            expected(&[
-                ("new", "requested", "open"),
-                ("old", "cancelled", "dropped")
-            ])
-        );
+        assert_new_has_it(&board);
     }
 
     #[test]
-    fn stays_with_a_running_hub_that_was_told_of_it() {
+    fn stays_with_a_running_hub_until_the_owner_accepts_another() {
         let board = Board::serving();
-        request_that_failed(&board);
-        make_told(&board);
-        archive(&board);
-        board.make_hub("new");
+        request_typed_into_old(&board);
+        board.run_session("new");
+        board.sb_ok_as("new", &["deployment", "hub", "--session", "new"]);
 
         let (status, reply) = requested(&board, &pull());
 
@@ -354,16 +349,21 @@ mod a_request_left_on_a_hub_that_no_longer_takes_requests {
             deployments(&board),
             expected(&[("old", "requested", "open")])
         );
+        assert!(board.typed_into("new").is_empty());
+
+        board.accept_hub("new");
+        assert_new_has_it(&board);
     }
 
     #[test]
     fn stays_as_it_is_while_no_other_hub_takes_requests() {
         let board = Board::serving();
-        request_that_failed(&board);
+        request_typed_into_old(&board);
         board.make_ended("old");
 
-        let (status, reply) = requested(&board, &pull());
+        assert_eq!(requested(&board, &pull()).0, 503);
 
+        let (status, reply) = deploy_status(&board, &pull());
         assert_eq!(status, 200);
         assert_eq!(reply["session"], "old");
         assert_eq!(reply["hubListening"], false);

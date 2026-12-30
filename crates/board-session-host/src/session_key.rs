@@ -16,8 +16,10 @@ use crate::socket_dir::{SessionName, SocketDirectory};
 #[derive(Debug, Default)]
 pub struct Answers {
     pub held: Vec<HeldKey>,
+    /// The session hosts of an agent-board that knows no session keys.
+    pub without_key: Vec<Holder>,
     /// The session hosts that are there and gave no answer in time. One that ended meanwhile is
-    /// not among them, and neither is one of an agent-board that knows no session keys.
+    /// not among them.
     pub unanswered: Vec<SessionName>,
 }
 
@@ -81,7 +83,8 @@ pub async fn ask_all(dir: &SocketDirectory) -> io::Result<Answers> {
     for answer in join_all(names.into_iter().map(|name| ask(dir, name))).await {
         match answer {
             Answer::Holds(held) => answers.held.push(held),
-            Answer::HasNone => {}
+            Answer::HasNone(host) => answers.without_key.push(host),
+            Answer::Gone => {}
             Answer::Unanswered(name) => answers.unanswered.push(name),
         }
     }
@@ -90,26 +93,27 @@ pub async fn ask_all(dir: &SocketDirectory) -> io::Result<Answers> {
 
 enum Answer {
     Holds(HeldKey),
-    /// The session host is gone, or it knows no session keys.
-    HasNone,
+    /// The session host knows no session keys.
+    HasNone(Holder),
+    Gone,
     Unanswered(SessionName),
 }
 
 async fn ask(dir: &SocketDirectory, name: SessionName) -> Answer {
     // Read before asking: a session host that takes the name meanwhile has another socket.
     let Ok(socket) = SocketFile::of(dir, &name) else {
-        return Answer::HasNone;
+        return Answer::Gone;
     };
     match tokio::time::timeout(SESSION_TIMEOUT, first_message(dir, &name)).await {
         Ok(Ok(Some(Message::SessionKey { digest }))) => Answer::Holds(HeldKey {
             digest,
             holder: Holder { name, socket },
         }),
-        Ok(
-            Ok(Some(Message::Refused { .. }))
-            | Err(ClientError::NoSuchSession(_) | ClientError::Incompatible { .. }),
-        ) => Answer::HasNone,
-        Ok(_) if !dir.is_claimed(&name).unwrap_or(true) => Answer::HasNone,
+        Ok(Ok(Some(Message::Refused { .. })) | Err(ClientError::Incompatible { .. })) => {
+            Answer::HasNone(Holder { name, socket })
+        }
+        Ok(Err(ClientError::NoSuchSession(_))) => Answer::Gone,
+        Ok(_) if !dir.is_claimed(&name).unwrap_or(true) => Answer::Gone,
         Ok(_) | Err(_) => Answer::Unanswered(name),
     }
 }
@@ -178,6 +182,8 @@ mod tests {
 
         assert!(answers.held.is_empty());
         assert_eq!(answers.unanswered, Vec::<SessionName>::new());
+        let without_key: Vec<_> = answers.without_key.iter().map(Holder::name).collect();
+        assert_eq!(without_key, [&older]);
         host.join().unwrap();
     }
 
@@ -192,6 +198,7 @@ mod tests {
         let answers = ask_all(&fixture.dir).await.unwrap();
 
         assert!(answers.held.is_empty());
+        assert!(answers.without_key.is_empty());
         assert_eq!(answers.unanswered, [starting]);
         assert!(fixture.dir.socket_path(&left).exists());
     }

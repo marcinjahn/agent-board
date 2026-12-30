@@ -45,11 +45,6 @@ const HANDSHAKE: Duration = Duration::from_millis(100);
 /// How often a server sweeps its boards in the tests of the sweep.
 const SWEEP: Duration = Duration::from_millis(20);
 const HANDED_BACK_AT: &str = "2025-12-15T10:00:00Z";
-const PULL: &str = "https://github.com/example-org/shop/pull/42";
-/// The row of the deployment of [`PULL`].
-const ROW: &str = "deploy-shop-42";
-/// What a board files the delivery of a request for [`ROW`] under.
-const REQUEST: &str = "deploy-shop-42#request";
 
 /// How a session host treats those that connect.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -203,10 +198,7 @@ impl Desk {
         let sockets = tempfile::tempdir().expect("a control-socket directory");
         let path = sockets.path().to_owned();
         let board = Harness::with_session_host_timings(
-            |config| {
-                config.control_sockets = Some(path);
-                config.deploy_owners = ["example-org".to_owned()].into();
-            },
+            |config| config.control_sockets = Some(path),
             SessionHostTimings {
                 delivery,
                 ..SessionHostTimings::default()
@@ -852,44 +844,6 @@ async fn nothing_is_typed_twice_when_the_sweep_and_requests_meet() {
     assert_eq!(host.typed().len(), ids.len());
 }
 
-/// The row of a request that waits, as the server stores it under [`ROW`].
-fn requested_row(reference: u32) -> Value {
-    json!({
-        "kind": "deploy", "repo": "shop", "number": 42, "title": "shop#42", "url": PULL,
-        "runs": [], "order": 1, "status": "open", "deployState": "requested",
-        "requestSeq": reference, "seq": reference,
-    })
-}
-
-#[tokio::test]
-async fn a_deploy_request_is_typed_once_and_its_mark_confirms_it() {
-    let desk = Desk::new();
-    let host = desk.host("work", Manner::Takes);
-    let items = json!({ROW: requested_row(2), "due": answered("Due", 7)});
-    desk.board.write_board("s", &linked("work", &items));
-    let _live = desk.live("s");
-
-    drop(desk.board.app.spawn_background());
-    host.until_typed(&[
-        "Board: deploy requested: https://github.com/example-org/shop/pull/42 \
-         (deployment deploy-shop-42) [[board:s-2]]",
-        "Board: my answer to \"Due\" (item due): A [[board:s-7]]",
-    ])
-    .await;
-    assert_eq!(desk.recorded("s", REQUEST), "sent");
-    assert_eq!(desk.shown("s", ROW).await["typed"], "sending");
-
-    desk.prompt("s", "work", &["[[board:s-2]]"]).await;
-    tokio::time::sleep(QUIET).await;
-
-    let shown = desk.shown("s", ROW).await;
-    assert_eq!(shown["typed"], "delivered");
-    assert_eq!(shown.get("pending"), None);
-    assert_eq!(shown["status"], "open");
-    assert_eq!(shown["deployState"], "requested");
-    assert_eq!(host.typed().len(), 2);
-}
-
 #[tokio::test]
 async fn a_stopping_server_ends_the_delivery_under_way_and_starts_no_other() {
     let desk = Desk::new();
@@ -1369,135 +1323,4 @@ async fn an_input_sent_again_twice_at_once_is_typed_once() {
     statuses.sort();
     assert_eq!(statuses, [StatusCode::OK, StatusCode::CONFLICT]);
     assert_eq!(host.typed().len(), 1);
-}
-
-/// The board of a deploy hub linked to session host `name`, last written with the number `seq`.
-fn hub(name: &str, seq: u32) -> Value {
-    let mut board = linked(name, &json!({}));
-    board["session"]["views"] = json!(["deployments"]);
-    board["seq"] = json!(seq);
-    board
-}
-
-fn request_text(sid: &str, reference: &Value) -> String {
-    format!("Board: deploy requested: {PULL} (deployment {ROW}) [[board:{sid}-{reference}]]")
-}
-
-impl Desk {
-    /// Requests the deployment of [`PULL`] as the userscript does. Returns the reply.
-    async fn request(&self) -> Value {
-        let reply = self
-            .board
-            .post("/api/deploy-requests", &json!({"url": PULL}))
-            .await;
-        assert_eq!(reply.status, StatusCode::OK, "{}", reply.text());
-        reply.json()
-    }
-
-    async fn request_status(&self) -> Value {
-        let path = format!("/api/deploy-requests?url={PULL}");
-        self.board.get(&path).await.json()
-    }
-}
-
-#[tokio::test]
-async fn a_request_is_typed_once_into_a_declared_hub() {
-    let desk = Desk::new();
-    let host = desk.host("work", Manner::Takes);
-    desk.board.write_board("hub", &hub("work", 10));
-    let _live = desk.live("hub");
-    assert_eq!(desk.request_status().await["hubListening"], true);
-
-    let placed = desk.request().await;
-
-    assert_eq!(placed["session"], "hub");
-    assert_eq!(placed["hubListening"], true);
-    assert_eq!(placed["item"]["pending"], true);
-    let reference = &placed["item"]["requestSeq"];
-    host.until_typed(&[&request_text("hub", reference)]).await;
-    assert_eq!(desk.request_status().await["item"]["typed"], "sending");
-
-    let mark = format!("[[board:hub-{reference}]]");
-    desk.prompt("hub", "work", &[&mark]).await;
-    assert_eq!(desk.request().await["item"]["typed"], "delivered");
-
-    let moved = desk
-        .board
-        .post(
-            &format!("/api/sessions/hub/deployments/{ROW}/state"),
-            &json!({"state": "deploying"}),
-        )
-        .await;
-    assert_eq!(moved.status, StatusCode::OK, "{}", moved.text());
-    assert_eq!(desk.request().await["item"]["deployState"], "deploying");
-    tokio::time::sleep(QUIET).await;
-    assert_eq!(host.typed().len(), 1);
-}
-
-#[tokio::test]
-async fn of_two_hubs_the_one_written_last_is_given_the_request() {
-    let desk = Desk::new();
-    let older = desk.host("older", Manner::Takes);
-    let newer = desk.host("newer", Manner::Takes);
-    desk.board.write_board("older", &hub("older", 10));
-    desk.board.write_board("newer", &hub("newer", 20));
-    let _live = ["older", "newer"].map(|sid| desk.live(sid));
-
-    let placed = desk.request().await;
-
-    assert_eq!(placed["session"], "newer");
-    let text = request_text("newer", &placed["item"]["requestSeq"]);
-    newer.until_typed(&[&text]).await;
-    assert_eq!(older.typed(), Vec::<String>::new());
-}
-
-#[tokio::test]
-async fn an_unconfirmed_request_is_typed_again_when_the_user_asks() {
-    for typed in ["failed", "sent"] {
-        let desk = Desk::new();
-        let host = desk.host("work", Manner::Takes);
-        let mut board = hub("work", 10);
-        board["items"][ROW] = requested_row(4);
-        board["deliveries"][REQUEST] = typed_long_ago(4, typed);
-        desk.board.write_board("hub", &board);
-        let _live = desk.live("hub");
-        desk.request().await;
-        tokio::time::sleep(QUIET).await;
-        assert_eq!(host.typed(), Vec::<String>::new(), "{typed}");
-
-        let reply = desk.call("hub", ROW, &json!({"sendAgain": true})).await;
-
-        assert_eq!(reply.status, StatusCode::OK, "{}", reply.text());
-        host.until_typed(&[&request_text("hub", &json!(4))]).await;
-        assert_eq!(desk.recorded("hub", REQUEST), "sent", "{typed}");
-    }
-}
-
-#[tokio::test]
-async fn a_request_the_hub_ended_before_taking_goes_to_the_next_hub() {
-    let desk = Desk::new();
-    let ended = desk.host("ended", Manner::HangsUp);
-    desk.board.write_board("ended", &hub("ended", 10));
-    let live = desk.live("ended");
-    assert_eq!(desk.request().await["session"], "ended");
-    desk.until_recorded("ended", REQUEST, "failed").await;
-    drop(live);
-
-    let kept = desk.request().await;
-    assert_eq!(kept["session"], "ended");
-    assert_eq!(kept["hubListening"], false);
-
-    let next = desk.host("next", Manner::Takes);
-    desk.board.write_board("next", &hub("next", 5));
-    let _live = desk.live("next");
-    let placed = desk.request().await;
-
-    assert_eq!(placed["session"], "next");
-    let text = request_text("next", &placed["item"]["requestSeq"]);
-    next.until_typed(&[&text]).await;
-    assert_eq!(ended.typed(), Vec::<String>::new());
-    assert_eq!(
-        desk.board.read_board("ended")["items"][ROW]["status"],
-        "dropped"
-    );
 }

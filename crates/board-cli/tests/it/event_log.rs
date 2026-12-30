@@ -171,43 +171,51 @@ mod deploy_request_events {
         default_pull_url().replace(DEPLOY_OWNER, "someone-else")
     }
 
+    const ENTRY: &str = "deploy-acmegroup-acme-garden-search-412";
+
     #[test]
-    fn every_deploy_request_is_recorded_with_its_outcome() {
+    fn a_deploy_request_is_recorded_once_and_a_refused_one_with_its_status() {
         let board = Board::serving();
         board.make_hub("hub");
         board.request_deploy(&default_pull_url());
         board.request_deploy(&default_pull_url());
         board.request_deploy(&foreign_pull_url());
 
-        let requested = board.events(Some("deploy_requested"));
-        let outcomes: Vec<_> = requested.iter().map(|event| &event["outcome"]).collect();
-        assert_eq!(outcomes, ["queued", "unchanged", "refused"]);
-        let (queued, refused) = (&requested[0], &requested[2]);
-        let reference =
-            board.board_item("hub", "deploy-acme-garden-search-412")["requestSeq"].clone();
+        let [queued] = board
+            .events(Some("deploy_queued"))
+            .try_into()
+            .expect("one, for the second press changes nothing");
         assert_eq!(
-            (
-                &queued["session"],
-                &queued["item"],
-                &queued["ref"],
-                &queued["url"]
-            ),
-            (
-                &json!("hub"),
-                &json!("deploy-acme-garden-search-412"),
-                &reference,
-                &json!(default_pull_url())
-            )
+            without_time(&queued),
+            json!({
+                "at": null,
+                "event": "deploy_queued",
+                "item": ENTRY,
+                "url": default_pull_url(),
+            })
         );
+        let [refused] = board
+            .events(Some("deploy_requested"))
+            .try_into()
+            .expect("one");
         assert_eq!(
-            (&refused["status"], &refused["url"]),
-            (&json!(403), &json!(foreign_pull_url()))
+            (&refused["outcome"], &refused["status"], &refused["url"]),
+            (&json!("refused"), &json!(403), &json!(foreign_pull_url()))
         );
         let [sent] = board
             .wait_for_events("typed_sent", 1, REPORT_TIMEOUT)
             .try_into()
             .expect("one");
-        assert_eq!(sent["ref"], reference);
+        assert_eq!(
+            without_time(&sent),
+            json!({
+                "at": null,
+                "event": "typed_sent",
+                "session": "hub",
+                "item": ENTRY,
+                "ref": board.board_item("hub", ENTRY)["requestSeq"],
+            })
+        );
     }
 
     #[test]
@@ -215,46 +223,32 @@ mod deploy_request_events {
         let board = Board::serving();
         board.make_hub("hub");
         board.request_deploy(&default_pull_url());
+        let sent = board.wait_for_events("typed_sent", 1, REPORT_TIMEOUT);
 
-        board.deployment_state("hub", "deploy-acme-garden-search-412", "merging");
+        board.deployment_state("hub", ENTRY, "merging");
 
         let [confirmed] = board.events(Some("confirmed")).try_into().expect("one");
-        assert_eq!(
-            (&confirmed["item"], &confirmed["ref"], &confirmed["input"]),
-            (
-                &json!("deploy-acme-garden-search-412"),
-                &board.events(Some("deploy_requested"))[0]["ref"],
-                &json!("request")
-            )
-        );
+        assert_eq!(confirmed["item"], ENTRY);
+        assert_eq!(confirmed["ref"], sent[0]["ref"]);
     }
 
     #[test]
-    fn a_request_taken_over_from_a_hub_that_ended_is_recorded_as_withdrawn_there() {
+    fn a_request_taken_over_from_a_hub_that_ended_is_recorded_as_sent_to_the_next() {
         let board = Board::serving();
         board.make_hub("old");
         board.request_deploy(&default_pull_url());
+        board.wait_for_events("typed_sent", 1, REPORT_TIMEOUT);
         board.make_ended("old");
         board.make_hub("new");
 
-        board.request_deploy(&default_pull_url());
+        let sent = board.wait_for_events("typed_sent", 2, REPORT_TIMEOUT);
 
-        let [first, second] = board
-            .events(Some("deploy_requested"))
-            .try_into()
-            .expect("two");
-        let [withdrawn] = board
-            .events(Some("deploy_request_withdrawn"))
-            .try_into()
-            .expect("one");
-        assert_eq!(
-            (&withdrawn["session"], &withdrawn["ref"]),
-            (&json!("old"), &first["ref"])
-        );
-        assert_eq!(
-            (&second["session"], &second["outcome"]),
-            (&json!("new"), &json!("queued"))
-        );
+        let sessions: Vec<_> = sent.iter().map(|event| &event["session"]).collect();
+        assert_eq!(sessions, ["old", "new"]);
+        let accepted = board.events(Some("deploy_hub_accepted"));
+        let sessions: Vec<_> = accepted.iter().map(|event| &event["session"]).collect();
+        assert_eq!(sessions, ["old", "new"]);
+        assert_eq!(board.events(Some("deploy_queued")).len(), 1);
     }
 }
 
