@@ -90,7 +90,7 @@
     summary,
     label:has(input:is([type="checkbox"], [type="radio"])),
     .phone-bar,
-    .places-bar,
+    .places-row,
     .sheet .pane-head,
     .list-foot,
     .control-bar,

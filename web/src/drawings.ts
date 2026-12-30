@@ -48,6 +48,9 @@ const DRAWINGS = {
   /* The icons of controls. */
   plus: ["M8 3v10M3 8h10"],
   fold: ["M6 4l4 4-4 4"],
+  "chevron-down": ["M4 6l4 4 4-4"],
+  /* A speech bubble */
+  message: ["M2.5 3h11v8H8l-3 2.5V11H2.5z"],
   back: [ARROW_LEFT],
   "arrow-left": [ARROW_LEFT],
   "arrow-up": ["M8 13.5v-11M3.5 7L8 2.5 12.5 7"],

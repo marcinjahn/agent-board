@@ -2,11 +2,15 @@
 
 /* Custom properties only. Light is the default; data-theme on <html> wins over the system setting.
    A corner is a token, told by what it rounds: --r a surface, --r-s a control or a box inside one,
-   --r-x a small label or a bar, --r-key a key of the key row, --r-pill the message field, its
-   two buttons and a switch. data-corners="square" on <html> makes these five zero. The floating bar
-   of the places has two of its own, --places-radius and --places-mark-radius for the button of
-   the current place, which are only smaller there. --radius-round is for what is round in both, such
-   as a number in its box.
+   --r-x a small label or a bar, --r-key a key of the key row, --r-pill the message field, the
+   buttons beside it and a switch. data-corners="square" on <html> makes these five zero. The
+   floating bar of the places has two of its own, --places-radius and --places-mark-radius for the
+   button of the current place, which are only smaller there; the message button and the box that
+   opens in the bar's place share the first. --radius-round is for what is round in both, such as a
+   number in its box.
+
+   --motion-reveal-* is the way something the user opens comes and goes: its time in, its time out
+   and how it slows.
 
    The page is built of layers, told apart by tone and shadow instead of lines. From the back:
    --page, the ground everything lies on; --bg-sunken, the inside of a field; --bg, a surface;
@@ -24,8 +28,8 @@
 
    --key-* are the colours of the key row: the faces of its two kinds of keys and of a pressed one,
    their lower edge, and their labels, --key-ink-off while no key can be pressed. --keyboard-* are
-   those of a phone's own keyboard, which the terminal's inputs take while it is open. A key pressed
-   there takes the face of the other kind, not --key-pressed. */
+   those of a phone's own keyboard, which the inputs that stand on it take. A key pressed there
+   takes the face of the other kind, not --key-pressed. */
 @layer tokens {
   :root {
     color-scheme: light;
@@ -81,6 +85,9 @@
     --places-radius: 28px;
     --places-mark-radius: 24px;
     --places-blur: blur(16px) saturate(1.5);
+    --motion-reveal-in: 240ms;
+    --motion-reveal-out: 180ms;
+    --motion-reveal-ease: cubic-bezier(0.22, 1, 0.36, 1);
     --measure: 680px;
     --measure-alone: 760px;
     --pane-width: 560px;

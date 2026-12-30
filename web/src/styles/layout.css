@@ -222,22 +222,27 @@
     flex: none;
   }
 
-  /* The foot of the Overview stands over the end of what scrolls, which keeps --foot-height clear
-     for it, so that nothing moves when it grows. */
   .overview-foot {
-    z-index: 4;
     box-sizing: border-box;
     margin-inline: auto;
-    background: var(--page);
   }
 
-  /* Its padding is that of the column, for the box to end where the header does. */
+  /* The foot of the Overview stands over the end of what scrolls, which keeps --foot-height clear
+     for it, so that nothing moves when it grows. Its padding is that of the column, for the box to
+     end where the header does. */
   .wrap[data-arrangement="desk"] .overview-foot {
+    z-index: 4;
     grid-area: 1 / 1;
     align-self: end;
     width: 100%;
     max-width: calc(var(--measure-alone) + 2 * var(--space-3));
     padding: var(--space-2) var(--space-3) max(var(--space-2), env(safe-area-inset-bottom, 0px));
+    background: var(--page);
+  }
+
+  /* An on-screen keyboard leaves no room for it beside another field. */
+  .wrap[data-arrangement="desk"][data-keyboard] .overview-foot:not(:focus-within) {
+    display: none;
   }
 
   /* The start panel has columns of its own. */
@@ -414,16 +419,17 @@
     /* What is left of the safe area where no bar takes it. --bar-height is the bar's height, safe
        area included, and 0 without a bar. */
     --safe-above: max(0px, env(safe-area-inset-top, 0px) - var(--bar-height, 0px));
-    /* The same below, which the bar of the places keeps clear of while it stands. --places-below is
-       the gap under that bar, and --places-height the room it takes of the frame's lower end: the
-       bar with the gaps under and over it. */
+    /* The same below, which the row of the places keeps clear of while it stands. --places-below is
+       the gap under that row, and --places-height the room it takes of the frame's lower end: the
+       row with the gaps under and over it. */
     --safe-below: env(safe-area-inset-bottom, 0px);
     --places-below: max(var(--space-3), env(safe-area-inset-bottom, 0px));
     --places-height: 0px;
     /* The gap under the inputs at the frame's lower end, over the safe area. */
     --inputs-below: var(--space-2);
-    /* What covers the frame's lower end. The foot of the Overview reaches down to the frame's edge,
-       so its height holds the bar's room and the safe area already, and they are not added. */
+    /* What covers the frame's lower end. The message box has a height here only on an on-screen
+       keyboard, where it reaches down to the frame's edge, so its height holds the safe area
+       already. */
     --covered-below: max(var(--places-height), var(--safe-below), var(--foot-height, 0px));
     position: fixed;
     top: var(--frame-top, 0px);
@@ -439,9 +445,9 @@
     --inputs-below: var(--space-1);
   }
 
-  .wrap[data-arrangement="phone"]:not([data-keyboard]):has(> .places-bar) {
+  .wrap[data-arrangement="phone"]:not([data-keyboard]):has(> .places-row) {
     --safe-below: 0px;
-    /* The gap over the bar is all that parts the terminal's inputs from it. */
+    /* The gap over the row is all that parts the terminal's inputs from it. */
     --inputs-below: 0px;
     --places-height: calc(var(--places-below) + var(--places) + var(--space-2));
   }
@@ -466,28 +472,74 @@
     overscroll-behavior: contain;
   }
 
-  /* What it holds scrolls under the bar of the places, and its end comes clear of the bar. */
-  .wrap[data-arrangement="phone"]:not([data-keyboard]) .page-pane:has(+ .places-bar) {
+  /* What it holds scrolls under the row of the places, and its end comes clear of the row. */
+  .wrap[data-arrangement="phone"]:not([data-keyboard]) .page-pane:has(+ .places-row) {
     padding-bottom: calc(var(--covered-below) + var(--space-4));
   }
 
-  /* Its ground goes down to the frame's edge, behind the bar of the places, and what it holds stands
-     over that bar. Its sides are those of the search field and the rows. The pane holds it in the
-     document and does not scroll it, as it takes no position. */
+  /* The row of the places and the message box that opens over it. */
+  .places-row,
   .wrap[data-arrangement="phone"] .overview-foot {
-    --control: 44px;
+    --inset-right: max(var(--space-3), env(safe-area-inset-right, 0px));
+    --inset-left: max(var(--space-3), env(safe-area-inset-left, 0px));
     position: absolute;
-    right: var(--pad-right);
-    bottom: 0;
-    left: var(--pad-left);
-    max-width: var(--measure);
-    padding: var(--space-2) var(--space-3)
-      calc(var(--places-height) + var(--inputs-below) + var(--safe-below));
+    right: var(--inset-right);
+    bottom: var(--places-below);
+    left: var(--inset-left);
+    margin-inline: auto;
   }
 
-  /* An on-screen keyboard leaves no room for it beside another field. */
-  .wrap[data-keyboard] .overview-foot:not(:focus-within) {
-    display: none;
+  /* The message box grows upward from the row's lower edge, and with one line it is as high as the
+     row. What it tells stands above the field, which comes first in the document. The pane holds it
+     in the document and does not scroll it, as the pane takes no position. */
+  .wrap[data-arrangement="phone"] .overview-foot {
+    --control: 44px;
+    z-index: 7;
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    align-items: end;
+    column-gap: var(--space-2);
+    max-width: var(--measure);
+    padding: calc((var(--places) - var(--control)) / 2);
+  }
+
+  .wrap[data-arrangement="phone"] .delivery-box {
+    display: contents;
+  }
+
+  .wrap[data-arrangement="phone"] :is(.sent-messages, .delivery-notes) {
+    grid-column: 1 / -1;
+    min-width: 0;
+  }
+
+  .overview-foot[data-form="box"] .sent-messages {
+    grid-row: 1;
+  }
+
+  .overview-foot[data-form="box"] .delivery-notes {
+    grid-row: 2;
+  }
+
+  .overview-foot[data-form="box"] :is(.message-close, .message-box) {
+    grid-row: 3;
+  }
+
+  .overview-foot[data-form="none"] .sent-messages {
+    grid-column: 2;
+  }
+
+  .wrap[data-arrangement="phone"] .overview-foot textarea {
+    min-width: 120px;
+  }
+
+  /* On an on-screen keyboard it stands on the frame's lower edge, from side to side. */
+  .wrap[data-arrangement="phone"][data-keyboard] .overview-foot {
+    right: 0;
+    bottom: 0;
+    left: 0;
+    max-width: none;
+    padding: var(--space-2) var(--inset-right) calc(var(--inputs-below) + var(--safe-below))
+      var(--inset-left);
   }
 
   /* Without room to spare the blocks run from edge to edge. */
@@ -526,7 +578,7 @@
     max-width: none;
   }
 
-  /* Keeps the emulator's layers, which go up to 11, below the bar of the places. */
+  /* Keeps the emulator's layers, which go up to 11, below the row of the places. */
   .wrap[data-arrangement="phone"] .terminal-frame {
     isolation: isolate;
   }
@@ -565,37 +617,48 @@
       env(safe-area-inset-left, 0px);
   }
 
-  /* The bar of the places floats over what scrolls, in the middle and as wide as its buttons, which
-     give way where the room between the insets is narrower: fit-content alone is never less than
-     their widths. */
-  .places-bar {
-    --inset-right: max(var(--space-3), env(safe-area-inset-right, 0px));
-    --inset-left: max(var(--space-3), env(safe-area-inset-left, 0px));
-    position: absolute;
-    right: var(--inset-right);
-    bottom: var(--places-below);
-    left: var(--inset-left);
+  /* The bar of the places and the message button float over what scrolls, in the middle and as wide
+     as they are. Where the room between the insets is narrower, the bar's buttons give way:
+     fit-content alone is never less than their widths.
+     It has no opacity, transform or filter of its own, or the blur of the two would stop at it. */
+  .places-row {
     z-index: 6;
     display: flex;
-    gap: var(--space-1);
-    box-sizing: border-box;
+    gap: var(--space-2);
     width: fit-content;
     max-width: calc(100% - var(--inset-left) - var(--inset-right));
     height: var(--places);
-    margin-inline: auto;
+  }
+
+  .places-bar {
+    flex: 0 1 auto;
+    display: flex;
+    gap: var(--space-1);
+    box-sizing: border-box;
+    min-width: 0;
+    height: 100%;
     padding: var(--space-1);
   }
 
-  /* Takes the presses that miss the buttons, down to the frame's lower edge, so that none of them
-     reaches a row that shows through or under the bar. */
-  .places-bar::after {
+  .message-button {
+    position: relative;
+    flex: none;
+    box-sizing: border-box;
+    width: var(--places);
+    height: 100%;
+    padding: 0;
+  }
+
+  /* Takes the presses that miss the buttons, between them and down to the frame's lower edge, so
+     that none of them reaches a list row that shows through or under the row. */
+  .places-row::after {
     content: "";
     position: absolute;
     inset: 0 0 calc(-1 * var(--places-below));
     z-index: -1;
   }
 
-  .wrap[data-keyboard] .places-bar {
+  .wrap[data-keyboard] .places-row {
     display: none;
   }
 

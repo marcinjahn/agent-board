@@ -12,11 +12,13 @@ afterEach(() => {
   vi.doUnmock("../../src/cursor.ts");
   vi.doUnmock("../../src/components/open-on-phone.tsx");
   vi.doUnmock("../../src/layout.ts");
+  vi.doUnmock("../../src/message-opening.ts");
 });
 
 /* The module on a page that has read its board, with sessions `a`, `b` and `c`, of which `b` is
-   selected. `taken` are the keys that the Overview takes. */
-async function loaded({ taken = [] as string[] } = {}) {
+   selected. `taken` are the keys that the Overview takes, and `messageBoxOpen` tells of the box that
+   the message button opens on a phone. */
+async function loaded({ taken = [] as string[], messageBoxOpen = false } = {}) {
   const log: string[] = [];
   const doing = (what: string) => () => void log.push(what);
   class Element {
@@ -66,6 +68,14 @@ async function loaded({ taken = [] as string[] } = {}) {
   }));
   vi.doMock("../../src/control-opening.ts", () => ({
     focusBesideTerminal: doing("terminal"),
+  }));
+  vi.doMock("../../src/message-opening.ts", () => ({
+    openedBox: () =>
+      messageBoxOpen
+        ? { contains: ({ inside }: Element) => inside === "message box" }
+        : null,
+    closeMessageBox: (focus: string) =>
+      void log.push("message box closed, focus: " + focus),
   }));
   vi.doMock("../../src/open-session.ts", () => ({
     openSession: (sid: string, place?: string) =>
@@ -174,6 +184,19 @@ test("Escape in the Control view is left to it, and elsewhere closes the start f
   Form.start.value = { ...Form.start.value, form: "shown" };
   assert.deepStrictEqual(press("Escape", { inside: "#control" }), []);
   assert.deepStrictEqual(press("Escape"), ["form closed", "prevented"]);
+});
+
+test("Escape inside the opened message box closes it, but not while a character is composed", async () => {
+  const { press } = await loaded({ messageBoxOpen: true });
+  const inside = "message box";
+  assert.deepStrictEqual(press("Escape", { inside }), [
+    "message box closed, focus: button",
+    "prevented",
+  ]);
+  assert.ok(
+    !press("Escape", { inside, isComposing: true }).includes("prevented"),
+  );
+  assert.ok(!press("Escape").includes("prevented"));
 });
 
 test("leaving the settings without a key closes the phone panel first, then the settings", async () => {

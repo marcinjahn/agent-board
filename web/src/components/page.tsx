@@ -1,5 +1,6 @@
 import { createRef } from "preact";
 
+import { messageTarget } from "../message-opening.ts";
 import type { OverviewMessage } from "../overview-message.ts";
 import type { PauseAllSnapshot } from "../pause-all.ts";
 import type {
@@ -29,7 +30,7 @@ import type { OverviewSnapshot } from "./overview.tsx";
 import { PauseAll } from "./pause-all.tsx";
 import { PhoneBar } from "./phone-bar.tsx";
 import type { BarTitle } from "./phone-bar.tsx";
-import { PlacesBar } from "./places-bar.tsx";
+import { PlacesRow } from "./places-bar.tsx";
 import { ResumeSheet } from "./resume-sheet.tsx";
 import { ownValues } from "./row-values.ts";
 import type { RowValues } from "./row-values.ts";
@@ -184,7 +185,13 @@ export function Page(props: PageProps) {
         />
         <Workspace {...props} />
       </div>
-      {places && <PlacesBar {...places} onWheel={props.onBarWheel} />}
+      {props.snapshot && places && (
+        <PlacesRow
+          places={places}
+          target={messageTarget(props.snapshot, props.control)}
+          onWheel={props.onBarWheel}
+        />
+      )}
       {listInSight && props.snapshot?.ready && (
         <div class="list-foot" id="list-foot" onWheel={props.onBarWheel}>
           <StartButton
@@ -452,6 +459,7 @@ function Workspace({
         <OverviewFoot
           key={message.session.id}
           message={message}
+          floats={snapshot.arrangement === "phone"}
           onResize={onFootResize}
           onWheel={onFootWheel}
         />

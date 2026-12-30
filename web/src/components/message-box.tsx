@@ -40,6 +40,9 @@ export type MessageBoxElements = {
   field: HTMLTextAreaElement;
 };
 
+/* The id of Control's box, which another part of the page names as what it leads to. */
+export const CONTROL_BOX_ID = "control-message";
+
 export type MessageBoxProps = {
   place: "control" | "overview";
   /** The session whose draft the box shows, or null for none. */
@@ -50,6 +53,10 @@ export type MessageBoxProps = {
   /** Holds the elements of the box while it is on the page. */
   elements?: RefObject<MessageBoxElements | null>;
   shown?: boolean;
+  /** It stands on the page, and nothing of it can be reached. */
+  inert?: boolean;
+  /** What the empty field says, for a box with little room. */
+  placeholder?: string;
   /** Files are dragged over it. */
   dropTarget?: boolean;
   takesImages: boolean;
@@ -157,8 +164,10 @@ export function MessageBox(props: MessageBoxProps) {
   return (
     <div
       class={props.dropTarget ? "message-box drop-target" : "message-box"}
+      id={props.place === "control" ? CONTROL_BOX_ID : undefined}
       data-place={props.place}
       hidden={props.shown === false}
+      inert={props.inert}
       ref={box}
       onPaste={intake?.paste}
       onDragOver={intake?.dragOver}
@@ -180,7 +189,7 @@ export function MessageBox(props: MessageBoxProps) {
       <textarea
         class="field message-text"
         rows={1}
-        placeholder="Message to the session"
+        placeholder={props.placeholder ?? "Message to the session"}
         aria-label="Message to the session"
         disabled={props.ending}
         readOnly={sending}

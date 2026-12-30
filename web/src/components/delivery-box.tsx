@@ -20,12 +20,17 @@ export function DeliveryBox({
   session,
   bounds,
   elements,
+  placeholder,
+  isClosed = false,
 }: {
   session: ListedSession;
   /** How far the field may grow where the box stands. */
   bounds: () => GrowingBounds;
   /** Holds the elements of the message box while it is on the page. */
   elements?: MessageBoxProps["elements"];
+  placeholder?: string;
+  /** Unseen and out of reach, while a screen reader still tells what becomes of the messages. */
+  isClosed?: boolean;
 }) {
   const sid = session.id;
   const takesMessages = session.takesMessages === true;
@@ -50,8 +55,10 @@ export function DeliveryBox({
             takesImages={!!BoardStore.images.value && session.images === true}
             ending={session.ending?.state === "ending"}
             sends={!forTerminal}
+            placeholder={placeholder}
+            inert={isClosed}
           />
-          <div class="delivery-notes" aria-live="polite">
+          <div class="delivery-notes" aria-live="polite" inert={isClosed}>
             {dialogOpen && (
               <p class="hint">
                 A dialog is open in this session. A message would answer it.
@@ -66,7 +73,7 @@ export function DeliveryBox({
           </div>
         </>
       )}
-      <SentMessages session={session} />
+      <SentMessages session={session} isClosed={isClosed} />
     </div>
   );
 }

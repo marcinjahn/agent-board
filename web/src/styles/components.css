@@ -3925,7 +3925,8 @@
     box-shadow: none;
   }
 
-  .message-box .image-add {
+  .message-box .image-add,
+  .overview-foot .message-close {
     width: var(--control);
     padding: 0;
     border-color: transparent;
@@ -3934,12 +3935,14 @@
   }
 
   /* Weaker than the fills of a button that is hovered or pressed. */
-  :where(.message-box) .image-add {
+  :where(.message-box) .image-add,
+  .message-close {
     background: var(--fill);
   }
 
-  .overview-foot .field,
-  :where(.overview-foot) .image-add {
+  /* The page's ground is under the foot that does not float. */
+  .overview-foot:not([data-floating]) .field,
+  :where(.overview-foot:not([data-floating])) .image-add {
     background: var(--bg);
   }
 
@@ -4019,8 +4022,29 @@
     flex: none;
   }
 
-  /* While the on-screen keyboard is open, the inputs and their keys look like a part of it. */
-  .wrap[data-keyboard] .control-input {
+  /* In the box that opens on a phone the notes and the sent messages stand above the field, so the
+     space comes under them, and at their sides the rounding of the box. */
+  .overview-foot[data-floating] .delivery-notes > .hint {
+    margin: var(--space-1) var(--space-2) var(--space-2);
+  }
+
+  .overview-foot[data-floating] .sent-messages > ul {
+    margin: calc(var(--space-1) - var(--around)) calc(var(--space-2) - var(--around))
+      calc(var(--space-2) - var(--around));
+  }
+
+  /* What lies under the box shows through it, so its small text is darker than on the page. */
+  .overview-foot[data-floating] .hint:not(.warn, .bad) {
+    color: var(--ink-2);
+  }
+
+  /* A list that scrolls can be reached with the Tab key. */
+  .overview-foot[data-floating="closed"] .sent-messages > ul {
+    overflow: hidden;
+  }
+
+  /* While the on-screen keyboard is open, the inputs on it and their keys look like a part of it. */
+  .wrap[data-keyboard] :is(.control-input, .overview-foot[data-floating]) {
     --key-letter: var(--keyboard-letter);
     --key-function: var(--keyboard-function);
     --key-shade: var(--keyboard-shade);
@@ -4037,26 +4061,32 @@
       0 calc(var(--space-2) - 1px) 0 var(--keyboard-ground);
   }
 
-  .wrap[data-keyboard] .control-input .field {
+  .wrap[data-keyboard] :is(.control-input, .overview-foot[data-floating]) .field {
     background: var(--keyboard-field);
     color: var(--keyboard-ink);
   }
 
-  .wrap[data-keyboard] .control-input .field:disabled,
-  .wrap[data-keyboard] .control-input .field::placeholder {
+  .wrap[data-keyboard] :is(.control-input, .overview-foot[data-floating]) .field:disabled,
+  .wrap[data-keyboard] :is(.control-input, .overview-foot[data-floating]) .field::placeholder {
     color: var(--keyboard-ink-off);
   }
 
-  .wrap[data-keyboard] .control-input .image-add {
+  .wrap[data-keyboard]
+    :is(.control-input, .overview-foot[data-floating])
+    :is(.image-add, .message-close) {
     background: var(--key-function);
     color: var(--key-ink);
   }
 
-  .wrap[data-keyboard] .control-input .image-add:active:not(:disabled) {
+  .wrap[data-keyboard]
+    :is(.control-input, .overview-foot[data-floating])
+    :is(.image-add, .message-close):active:not(:disabled) {
     background: var(--key-letter);
   }
 
-  .wrap[data-keyboard] .control-input .image-add:disabled {
+  .wrap[data-keyboard]
+    :is(.control-input, .overview-foot[data-floating])
+    :is(.image-add, .message-close):disabled {
     color: var(--key-ink-off);
   }
 
@@ -5256,8 +5286,69 @@
     background: var(--bg-selected);
   }
 
-  /* The bar that floats over the page. */
-  .places-bar {
+  .message-button {
+    display: grid;
+    place-items: center;
+    border: 0;
+    color: var(--ink-2);
+    cursor: pointer;
+    transition: none;
+  }
+
+  .message-button[data-dimmed] {
+    color: var(--ink-3);
+  }
+
+  .message-button[aria-disabled="true"] {
+    cursor: default;
+  }
+
+  .message-button > .icon {
+    width: var(--space-6);
+    height: var(--space-6);
+  }
+
+  /* At the upper right of the drawing, parted from it by a ring of the button's body. Forced colours
+     take the fill and the ring away, and show the border. */
+  .message-mark {
+    position: absolute;
+    top: 10px;
+    right: 10px;
+    box-sizing: border-box;
+    width: 14px;
+    height: 14px;
+    border: 1px solid transparent;
+    border-radius: var(--radius-round);
+    box-shadow: 0 0 0 2px var(--places-body);
+    font-size: var(--text-micro);
+    font-weight: 700;
+    line-height: 12px;
+    text-align: center;
+  }
+
+  .message-mark[data-mark="draft"] {
+    top: 12px;
+    right: 12px;
+    width: 10px;
+    height: 10px;
+    background: var(--accent);
+  }
+
+  .message-mark[data-mark="warn"] {
+    background: var(--mark-warn);
+    color: var(--accent-ink);
+  }
+
+  .message-mark[data-mark="bad"] {
+    background: var(--mark-bad);
+    color: var(--accent-ink);
+  }
+
+  /* What floats over the page: the bar, the message button, and the box that opens in their place.
+     On an on-screen keyboard the box stands on the frame's edge and looks like a part of it. */
+  .places-bar,
+  .message-button,
+  .wrap:not([data-keyboard]) .overview-foot[data-floating] {
     border-radius: var(--places-radius);
     background: var(--places-body);
     box-shadow: var(--shadow-2);
@@ -5265,26 +5356,74 @@
     backdrop-filter: var(--places-blur);
   }
 
-  /* Without the blur, what lies under the bar would be read through it. */
+  /* Without the blur, what lies under them would be read through them. */
   @supports not ((backdrop-filter: none) or (-webkit-backdrop-filter: none)) {
-    .places-bar {
+    .places-bar,
+    .message-button,
+    .wrap:not([data-keyboard]) .overview-foot[data-floating] {
       background: var(--bg-raised);
     }
   }
 
   @media (prefers-reduced-transparency: reduce), (prefers-contrast: more), (forced-colors: active) {
-    .places-bar {
+    .places-bar,
+    .message-button,
+    .wrap:not([data-keyboard]) .overview-foot[data-floating] {
       background: var(--bg-raised);
       -webkit-backdrop-filter: none;
       backdrop-filter: none;
     }
   }
 
-  /* The browser draws no shadow there, so a line parts the bar from the page. */
+  /* The browser draws no shadow there, so a line parts them from the page. */
   @media (forced-colors: active) {
+    .places-bar,
+    .message-button,
+    .wrap:not([data-keyboard]) .overview-foot[data-floating] {
+      border: 1px solid var(--line-strong);
+    }
+
     .places-bar {
       padding: calc(var(--space-1) - 1px);
-      border: 1px solid var(--line-strong);
+    }
+
+    .wrap:not([data-keyboard]) .overview-foot[data-floating] {
+      padding: calc((var(--places) - var(--control)) / 2 - 1px);
+    }
+  }
+
+  /* One stands in the other's place. The row's parts fade each by itself: on the row an opacity
+     would take their blur away. */
+  .overview-foot[data-floating="closed"] {
+    opacity: 0;
+    pointer-events: none;
+  }
+
+  .places-row[data-message-open] > * {
+    opacity: 0;
+  }
+
+  /* The box grows out of the message button and goes back into it. The state is there at once; only
+     what is drawn follows. */
+  @media (prefers-reduced-motion: no-preference) {
+    .wrap:not([data-keyboard]) .overview-foot[data-floating] {
+      transform-origin: var(--reveal-x) var(--reveal-y);
+      transition:
+        opacity var(--motion-reveal-in) var(--motion-reveal-ease),
+        transform var(--motion-reveal-in) var(--motion-reveal-ease);
+    }
+
+    .wrap:not([data-keyboard]) .overview-foot[data-floating="closed"] {
+      transform: scale(0.92);
+      transition-duration: var(--motion-reveal-out);
+    }
+
+    .places-row > * {
+      transition: opacity calc(var(--motion-reveal-out) / 2) var(--motion-reveal-ease);
+    }
+
+    .places-row[data-message-open] > * {
+      transition-duration: calc(var(--motion-reveal-in) / 2);
     }
   }
 

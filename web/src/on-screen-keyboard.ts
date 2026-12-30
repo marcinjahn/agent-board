@@ -19,6 +19,7 @@ import { cssValue, writeProperty } from "./css-values.ts";
 import { isInOverview } from "./cursor.ts";
 import { drawnAs, writeCompactView, writeKeyboardUse } from "./frame.ts";
 import { arrangementNow, finePointer, updateLayout } from "./layout.ts";
+import { giveOwedFocus } from "./message-opening.ts";
 import {
   drawParts,
   drawTogether,
@@ -403,6 +404,8 @@ function readViewport({ again = false, waited = false } = {}): void {
   /* The safe areas may change after the window's own event, and the arrangement and the panes'
      widths go by them. */
   if (seen && seen.insets !== measures.insets) updateLayout();
+  /* Last, because a focus that moves has all of this read once more. */
+  giveOwedFocus();
 }
 
 /* Works out again whether the on-screen keyboard is open and what for. When it opens or closes for

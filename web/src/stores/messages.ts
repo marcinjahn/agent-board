@@ -1,9 +1,10 @@
-/* What the user writes to the sessions: the draft of each session, and the messages sent through the
-   server. */
+/* What the user writes to the sessions: the draft of each session, the messages sent through the
+   server, and the message box open on the phone. */
 
 import { signal } from "@preact/signals";
 import type { Signal } from "@preact/signals";
 
+import type { Place } from "../rules/places.ts";
 import type { SentMessage } from "../rules/sent-messages.ts";
 
 const drafts = new Map<string, Signal<string>>();
@@ -29,6 +30,9 @@ export function moveDraft(from: string, to: string): void {
 
 /* The newest first, by session. */
 export const sent = signal<Record<string, SentMessage[]>>({});
+
+/* Where the user has the message box open on the phone, or null while it is closed. */
+export const openBox = signal<{ sid: string; place: Place } | null>(null);
 
 /* The sessions with a draft or with messages sent through the server. */
 export function sessionsWrittenTo(): string[] {

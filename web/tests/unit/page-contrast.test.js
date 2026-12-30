@@ -14,6 +14,11 @@ import { colourOf, contrast, LIGHT, THEMES } from "./theme-colours.js";
 const LEAST_FOR_TEXT = 4.5;
 const LEAST_FOR_MARKS = 3;
 
+/* The inputs that stand on an open on-screen keyboard, and their round buttons. */
+const KEYBOARD_LOOK =
+  ".wrap[data-keyboard] :is(.control-input, .overview-foot[data-floating])";
+const KEYBOARD_BUTTON = `${KEYBOARD_LOOK} :is(.image-add, .message-close)`;
+
 /* A rule that writes or draws in each ink. */
 const INKS = {
   ink: "body",
@@ -34,9 +39,8 @@ const INKS = {
   "mark-turn": ".chip.merged, .chip.turn",
   "key-ink": ".key",
   "key-ink-off": ".key:disabled",
-  "keyboard-ink": ".wrap[data-keyboard] .control-input .field",
-  "keyboard-ink-off":
-    ".wrap[data-keyboard] .control-input .field:disabled, .wrap[data-keyboard] .control-input .field::placeholder",
+  "keyboard-ink": `${KEYBOARD_LOOK} .field`,
+  "keyboard-ink-off": `${KEYBOARD_LOOK} .field:disabled, ${KEYBOARD_LOOK} .field::placeholder`,
 };
 
 /* The marks that are an edge or a filled shape, each with a rule that draws it. */
@@ -81,7 +85,9 @@ const STATE_MARKS = [
   "mark-turn",
 ];
 
-const KEYBOARD_LOOK = ".wrap[data-keyboard] .control-input";
+/* The rule of what floats over the page of a phone. */
+const FLOATING =
+  ".places-bar, .message-button, .wrap:not([data-keyboard]) .overview-foot[data-floating]";
 
 /* A face of the key row, with the label of a live key on it. `off` is that of a key that cannot be
    pressed, which only a face at rest has. */
@@ -103,7 +109,7 @@ const FUNCTION_AT_REST = keyFace(
   true,
 );
 
-/* The faces of each look of the keys. While the keyboard is open the picture button is a function key,
+/* The faces of each look of the keys. While the keyboard is open the round buttons are function keys,
    and a pressed key takes the face of the other kind. */
 const KEY_LOOKS = {
   page: {
@@ -114,21 +120,18 @@ const KEY_LOOKS = {
     atRest: [
       LETTER_AT_REST,
       FUNCTION_AT_REST,
-      keyFace("key-function", `${KEYBOARD_LOOK} .image-add`, true),
+      keyFace("key-function", KEYBOARD_BUTTON, true),
     ],
     pressed: [
       keyFace(
         "key-function",
-        `${KEYBOARD_LOOK} .key[data-kind="letter"]:active:not(:disabled) > .key-face`,
+        '.wrap[data-keyboard] .control-input .key[data-kind="letter"]:active:not(:disabled) > .key-face',
       ),
       keyFace(
         "key-letter",
-        `${KEYBOARD_LOOK} .key[data-kind="function"]:active:not(:disabled) > .key-face`,
+        '.wrap[data-keyboard] .control-input .key[data-kind="function"]:active:not(:disabled) > .key-face',
       ),
-      keyFace(
-        "key-letter",
-        `${KEYBOARD_LOOK} .image-add:active:not(:disabled)`,
-      ),
+      keyFace("key-letter", `${KEYBOARD_BUTTON}:active:not(:disabled)`),
     ],
   },
 };
@@ -292,8 +295,23 @@ const GROUNDS = [
   },
   { token: "well", over: "page", rule: ".start-output", text: ["ink-2"] },
   /* Anything of the page scrolls under this one: a text is the worst of it, and a count. */
-  { token: "places-body", over: "ink", rule: ".places-bar", text: ["ink-2"] },
-  { token: "places-body", over: "needs", rule: ".places-bar", text: ["ink-2"] },
+  ...["ink", "needs"].map((over) => ({
+    token: "places-body",
+    over,
+    rule: FLOATING,
+    text: ["ink-2"],
+    marks: ["ink-3", "accent", "mark-warn", "mark-bad"],
+  })),
+  {
+    token: "mark-warn",
+    rule: '.message-mark[data-mark="warn"]',
+    text: ["accent-ink"],
+  },
+  {
+    token: "mark-bad",
+    rule: '.message-mark[data-mark="bad"]',
+    text: ["accent-ink"],
+  },
   ...new Set(Object.values(KEY_LOOKS).flatMap(facesOf)),
   { token: "keyboard-ground", rule: KEYBOARD_LOOK, text: ["ink", "ink-2"] },
   /* The message box, whose placeholder and whose icon while it is off are in --ink-3. */
@@ -305,18 +323,18 @@ const GROUNDS = [
   },
   {
     token: "fill",
-    rule: ":where(.message-box) .image-add",
-    text: ["ink", "ink-3"],
+    rule: ":where(.message-box) .image-add, .message-close",
+    text: ["ink", "ink-2", "ink-3"],
   },
   {
     token: "bg",
-    rule: ".overview-foot .field, :where(.overview-foot) .image-add",
+    rule: ".overview-foot:not([data-floating]) .field, :where(.overview-foot:not([data-floating])) .image-add",
     text: ["ink", "ink-3"],
     marks: ["edge"],
   },
   {
     token: "keyboard-field",
-    rule: ".wrap[data-keyboard] .control-input .field",
+    rule: `${KEYBOARD_LOOK} .field`,
     text: ["keyboard-ink", "keyboard-ink-off"],
     marks: ["edge"],
   },
@@ -366,10 +384,12 @@ const WITHOUT_TEXT = {
   "term-bg": "the terminal, which has colours of its own",
 };
 
-/* The rules that draw something paler than its colour. None of them holds a text. */
+/* The rules that draw something paler than its colour, or not at all. None of them shows a text. */
 const PALER_WITHOUT_TEXT = [
   ".choice-track input",
+  '.overview-foot[data-floating="closed"]',
   '.pending-image[data-state="sending"] img',
+  ".places-row[data-message-open] > *",
 ];
 
 const RULES = ["base.css", "layout.css", "components.css"].flatMap((file) =>

@@ -25,7 +25,9 @@ import {
   readStoredWidths,
   updateLayout,
 } from "./layout.ts";
+import { closeMessageBox, openedBox } from "./message-opening.ts";
 import { followKeyboard } from "./on-screen-keyboard.ts";
+import { followOutsideTaps } from "./outside-tap.ts";
 import { followKeys } from "./page-keys.ts";
 import { followReader } from "./notices.ts";
 import { openHistory } from "./page-history.ts";
@@ -59,6 +61,7 @@ followKeyboard();
 followPane();
 followMenu();
 followKeys();
+followOutsideTaps(openedBox, () => closeMessageBox("nowhere"));
 followNotifications(openTappedNotice);
 
 window.addEventListener("storage", function (e) {

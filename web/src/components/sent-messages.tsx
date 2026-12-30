@@ -12,7 +12,14 @@ import { useCopy } from "./copy-state.ts";
 /* Stands on the page without messages too: a screen reader says only what comes into a region it
    knows already. A delivered message goes with the typing of the next, so without a box it is not
    shown at all. */
-export function SentMessages({ session }: { session: ListedSession }) {
+export function SentMessages({
+  session,
+  isClosed = false,
+}: {
+  session: ListedSession;
+  /** In a box that is closed: read out as before, with nothing to press. */
+  isClosed?: boolean;
+}) {
   const sid = session.id;
   const takesMessages = session.takesMessages === true;
   const messages = takesMessages ? sentTo(sid) : undeliveredTo(sid);
@@ -28,6 +35,7 @@ export function SentMessages({ session }: { session: ListedSession }) {
               message={message}
               takesMessages={takesMessages}
               hasControl={hasControl}
+              isClosed={isClosed}
             />
           ))}
         </ul>
@@ -41,11 +49,13 @@ function SentLine({
   message,
   takesMessages,
   hasControl,
+  isClosed,
 }: {
   sid: string;
   message: SentMessage;
   takesMessages: boolean;
   hasControl: boolean;
+  isClosed: boolean;
 }) {
   const { tone, text } = SentRules.words(message);
   return (
@@ -53,7 +63,7 @@ function SentLine({
       <span class="sent-message-text">{SentRules.startOf(message.text)}</span>
       <span class={tone ? "hint " + tone : "hint"}>{text}</span>
       {SentRules.isLeftToUser(message) && (
-        <span class="sent-message-actions">
+        <span class="sent-message-actions" inert={isClosed}>
           {takesMessages && (
             <button
               type="button"

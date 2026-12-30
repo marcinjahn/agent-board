@@ -38,12 +38,18 @@ const CORNER = new RegExp(
 );
 
 /* What is round whatever corners are chosen. */
-const ROUND = [".count", ".grouped-box", ".place-mark", ".usage-dot"];
+const ROUND = [
+  ".count",
+  ".grouped-box",
+  ".place-mark",
+  ".usage-dot",
+  ".message-mark",
+];
 
-/* The one bar that floats has corners of its own, which are only smaller where the others are
-   square. */
+/* What floats has corners of its own, which are only smaller where the others are square. */
 const OWN = {
-  ".places-bar": "var(--places-radius)",
+  ".places-bar, .message-button, .wrap:not([data-keyboard]) .overview-foot[data-floating]":
+    "var(--places-radius)",
   ".place-button": "var(--places-mark-radius)",
 };
 
@@ -57,14 +63,14 @@ function corners() {
             .filter(({ property }) => RADIUS.test(property))
             .map((declaration) => ({
               file,
-              selector: selector.trim(),
+              selector: selector.trim().replace(/\s+/g, " "),
               ...declaration,
             })),
       ),
   );
 }
 
-test("every corner is one of the tokens, only what is round has the round one, and only the floating bar has its own", () => {
+test("every corner is one of the tokens, only what is round has the round one, and only what floats has its own", () => {
   const found = corners()
     .filter(
       ({ selector, value }) =>

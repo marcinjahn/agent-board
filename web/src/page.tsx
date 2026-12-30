@@ -18,7 +18,7 @@ import {
 import type { PageProps } from "./components/page.tsx";
 import { pauseAllHasFocus } from "./components/pause-all.tsx";
 import * as PhoneBar from "./components/phone-bar.tsx";
-import { placesBarHasFocus } from "./components/places-bar.tsx";
+import { placesRowHasFocus } from "./components/places-bar.tsx";
 import { readRowValues } from "./components/row-values.ts";
 import { withNothingAsked } from "./components/session-menu.tsx";
 import type { MenuSnapshot } from "./components/session-menu.tsx";
@@ -57,6 +57,7 @@ import {
   handleValues,
   leaveControlView,
 } from "./layout.ts";
+import { closeMessageBox, closeUnfitBox } from "./message-opening.ts";
 import { leaveSession } from "./open-session.ts";
 import { closeEntry } from "./opened-deploy.ts";
 import { closeOpenedRow, leaveOpenedRow } from "./opened-row.ts";
@@ -377,7 +378,13 @@ function renderPage(): void {
   const wrap = document.querySelector(".wrap");
   if (!wrap) throw new Error("index.html has no .wrap to mount the page in");
   drawn = { ...drawn, rowValues: takeOver(drawn.rowValues, readRowValues()) };
+  closeUnfitBox(drawn.snapshot, drawn.control);
   render(<Page {...drawn} />, wrap);
+}
+
+/* To be called when the message box was opened or closed: it stands so once this returns. */
+export function drawMessageBox(): void {
+  draw({});
 }
 
 /* Whether the state of a session with a row is another than when the page was last drawn. */
@@ -390,8 +397,10 @@ export function sessionStatesChanged(): boolean {
 /* The menu follows the store by itself, so that opening it draws nothing else. */
 function toggleSessionMenu(): void {
   if (LayoutStore.menuOpen.value) return closeSessionMenu();
-  if (LayoutStore.arrangement.value === "phone")
+  if (LayoutStore.arrangement.value === "phone") {
+    closeMessageBox("nowhere");
     tellHistory({ what: "opened", over: "sheet" });
+  }
   LayoutStore.menuOpen.value = true;
 }
 
@@ -665,7 +674,7 @@ export function focusSessionList(sid: string | null): void {
 export function barHasFocus(): boolean {
   return (
     PhoneBar.barHasFocus() ||
-    placesBarHasFocus() ||
+    placesRowHasFocus() ||
     (barStands() && (startButtonHasFocus() || pauseAllHasFocus()))
   );
 }

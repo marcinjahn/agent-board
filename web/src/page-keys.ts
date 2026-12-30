@@ -8,6 +8,7 @@ import { takeOverviewKey } from "./cursor.ts";
 import { closeDeployForm } from "./deploy-form.ts";
 import { isTypedIn } from "./focus.ts";
 import { closeControlView, closeSessions } from "./layout.ts";
+import { closeMessageBox, openedBox } from "./message-opening.ts";
 import { openSession } from "./open-session.ts";
 import { leaveOpenedRow } from "./opened-row.ts";
 import {
@@ -78,6 +79,9 @@ function offerKey(event: KeyboardEvent): void {
     /* The other keys are for the sheet's own controls. */
     return;
   }
+  /* An Escape that ends the composing of a character is the keyboard's own. */
+  if (escape && !event.isComposing && target && openedBox()?.contains(target))
+    return take(event, () => closeMessageBox("button"));
   if (target?.closest("#control")) return offerControlKey(event, target);
   if (escape && StartFormStore.start.value.form === "shown")
     return take(event, closeStartForm);
