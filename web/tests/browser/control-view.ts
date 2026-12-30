@@ -57,9 +57,7 @@ export async function openControl(
     "the page asks for the terminal's size",
     () => terminal.frames("fit").length === 1,
   );
-  await expect(
-    page.locator('.message-box[data-place="control"] .message-send'),
-  ).toBeEnabled();
+  await expect(page.locator("#control-state")).toHaveText("Connected");
 }
 
 /** What the terminal has on screen, a string for each row. */

@@ -2,6 +2,7 @@ import {
   leaveControl,
   openControl,
   returnToControl,
+  runUntil,
   terminalFocused,
 } from "./control-view";
 import { PhoneKeyboard } from "./phone-keyboard";
@@ -45,22 +46,31 @@ testOnKeptSession(
 );
 
 testOnKeptSession(
-  "Send gives the session the message and empties the box",
+  "Send gives the session the message and empties the box, and is quiet with nothing to send",
   { tag: "@any-size" },
   async ({ page, keptSession: { sid }, terminal }) => {
     await openControl(page, terminal, sid);
     const field = page.locator(
       '.message-box[data-place="control"] .message-text',
     );
+    const send = page.locator(
+      '.message-box[data-place="control"] .message-send',
+    );
+    await expect(send).toBeDisabled();
 
     await field.fill("Three weeks, please.\nAnd four for members.");
-    await page
-      .locator('.message-box[data-place="control"] .message-send')
-      .click();
+    await expect(send).toBeEnabled();
+    await send.click();
     await expect(field).toHaveValue("");
+    await expect(send).toBeDisabled();
     await field.fill("Thank you");
     await field.press("Control+Enter");
     await expect(field).toHaveValue("");
+    await field.fill("Goodbye");
+    await send.press("Enter");
+    await expect(field).toHaveValue("");
+    await expect(send).toBeDisabled();
+    await expect(send).toBeFocused();
 
     await expect
       .poll(() => terminal.frames("message"))
@@ -70,8 +80,33 @@ testOnKeptSession(
           text: "Three weeks, please.\nAnd four for members.",
         },
         { type: "message", text: "Thank you" },
+        { type: "message", text: "Goodbye" },
       ]);
     expect(await terminalFocused(page)).toBe(false);
+
+    await test.step("an image is something to send without text", async () => {
+      /* With text in the box a chosen image waits for Send. */
+      await field.fill("This cover.");
+      const chooser = page.waitForEvent("filechooser");
+      await page.getByRole("button", { name: "Add images" }).click();
+      await (
+        await chooser
+      ).setFiles({
+        name: "red.png",
+        mimeType: "image/png",
+        buffer: await page.screenshot({
+          clip: { x: 0, y: 0, width: 1, height: 1 },
+        }),
+      });
+      const remove = page.getByRole("button", { name: "Remove image 1" });
+      await runUntil(page, "the row of pending images shows", () =>
+        remove.isVisible(),
+      );
+      await field.fill("");
+      await expect(send).toBeEnabled();
+      await remove.click();
+      await expect(send).toBeDisabled();
+    });
   },
 );
 
@@ -109,5 +144,15 @@ test(
 
     await expect.poll(() => terminal.asked).toEqual([first.sid, second.sid]);
     await expect(field).toHaveValue("");
+
+    await page.evaluate((sid) => {
+      location.hash = `#${sid}/control`;
+    }, first.sid);
+    await expect(field).toHaveValue("For the first session");
+    await runUntil(page, "Send is ready for the draft that came back", () =>
+      page
+        .locator('.message-box[data-place="control"] .message-send')
+        .isEnabled(),
+    );
   },
 );

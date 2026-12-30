@@ -19,11 +19,16 @@ const UNREACHABLE = "Could not reach the board.";
 
 let lastKey = 0;
 
+/* The server takes no message of white space alone. */
+export function isBlank(text: string): boolean {
+  return !text.trim();
+}
+
 /* Sends the draft of the session, unless it is for the terminal, and empties it. */
 export function sendDraft(sid: string): void {
   const draft = MessageStore.draftOf(sid);
   const text = draft.value;
-  if (!text.trim() || SentMessages.isForTerminal(text)) return;
+  if (isBlank(text) || SentMessages.isForTerminal(text)) return;
   forgetDelivered(sid);
   const message: SentMessage = {
     key: ++lastKey,

@@ -133,12 +133,21 @@ function sendableTerminal(): OpenTerminal | null {
   return open && open.connected && !busy ? open : null;
 }
 
+/* The images that a Send to `open` would take along. */
+function imagesToSend(open: OpenTerminal | null): PendingImage<File>[] {
+  return open?.line ? ImageStore.pending.value.list() : [];
+}
+
+function isEmptyMessage(text: string, images: PendingImage<File>[]): boolean {
+  return text === "" && !images.length;
+}
+
 function sendMessage(): void {
   const open = sendableTerminal();
   const text = controlDraft();
   if (!open) return;
-  const images = open.line ? ImageStore.pending.value.list() : [];
-  if (text === "" && !images.length) return;
+  const images = imagesToSend(open);
+  if (isEmptyMessage(text, images)) return;
   clearFinishedStatus();
   if (images.length && ImageStore.pending.value.warnBeforeSend()) {
     showImageStatus(
@@ -217,6 +226,8 @@ function markDrop(messageDrop: boolean): void {
 /* Types the message into the terminal as the user's own keys would be. */
 export const terminalSender: MessageSender = {
   send: sendMessage,
+  nothingToSend: (text) =>
+    isEmptyMessage(text, imagesToSend(TerminalStore.terminal.value)),
   typed: () => {
     if (controlDraft() === "") withdrawTextAlone();
   },

@@ -17,6 +17,7 @@ vi.mock("../../src/control-opening.ts", () => ({
   openControlOf: (sid: string) => void opened.push(sid),
 }));
 vi.mock("../../src/message-delivery.ts", () => ({
+  isBlank: () => false,
   sendDraft: () => {},
   sendAgain: () => {},
 }));

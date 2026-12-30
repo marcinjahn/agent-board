@@ -793,9 +793,16 @@ test("a message says what became of it, and one that did not arrive is left to t
     line.getByRole("button", { name, exact: true }).click();
   const send = async (text: string) => {
     await field.fill(text);
-    await sendButton(page).click();
+    await expect(sendButton(page)).toBeEnabled();
+    await sendButton(page).press("Space");
     await expect(field).toHaveValue("");
+    await expect(sendButton(page)).toBeDisabled();
+    await expect(sendButton(page)).toBeFocused();
   };
+
+  await field.fill(" \n ");
+  await expect(sendButton(page)).toBeDisabled();
+  await field.fill("");
 
   await send("Label shelf 3 first.");
   await expect(line).toContainText("Label shelf 3 first.");

@@ -60,6 +60,10 @@ test("a session that has to be stopped by force is shown as ending until it has 
   });
   const { sid, title } = await sessions.add({ items: shelves(1) });
   await openControl(page, terminal, sid);
+  /* With text in the box, only the ending can disable Send. */
+  await page
+    .locator('.message-box[data-place="control"] .message-text')
+    .fill("One more shelf.");
   await openSessionMenu(page);
   replies.change((reply) =>
     changeSession(reply, sid, { ending: { state: "ending" } }),
@@ -221,6 +225,10 @@ test("an ending that fails says why, also with the menu closed, and can be asked
   await countEndings(page);
   const { sid, title } = await sessions.add();
   await openControl(page, terminal, sid);
+  /* Send is ready only with text, so that it can show that the session takes messages again. */
+  await page
+    .locator('.message-box[data-place="control"] .message-text')
+    .fill("One more shelf.");
   await openSessionMenu(page);
   replies.change((reply) =>
     changeSession(reply, sid, {

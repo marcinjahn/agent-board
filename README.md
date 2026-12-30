@@ -1057,6 +1057,7 @@ The message box of the Overview writes to a session without its terminal on the 
   has the keyboard, it is not shown.
 - Enter starts a new line, and "Send" or Ctrl+Enter (Cmd+Enter) sends. At a desk `m` moves the focus
   into the message box in sight, and Escape leaves the box of the Overview and keeps its text.
+- While there is nothing to send, "Send" looks quiet and does nothing, here and in the Control view.
 
 A live session that takes typed messages has the box, a paused one too. A live session that takes
 none has a line that says so instead. A session that is not running has no box; on a phone a line may

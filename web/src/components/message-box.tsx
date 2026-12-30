@@ -27,6 +27,8 @@ export type PictureIntake = {
 
 export type MessageSender = {
   send: () => void;
+  /** Whether send() would find nothing to send, with `text` in the field. */
+  nothingToSend: (text: string) => boolean;
   /** The user changed the text of this box. */
   typed: () => void;
   /** For a sender of text alone, what a press of the picture button does. */
@@ -62,6 +64,33 @@ export type MessageBoxProps = {
   /** Images are being made ready. */
   preparing?: boolean;
 };
+
+/* A component of its own, so that typing draws nothing else of the box. Not all that `quiet` reads
+   is a signal, so the box gives a new one each time it draws. A quiet Send stays focusable, or the
+   keyboard's focus would be lost as the field empties. */
+function SendButton({
+  disabled,
+  quiet,
+  send,
+}: {
+  disabled: boolean;
+  quiet: () => boolean;
+  send: () => void;
+}) {
+  return (
+    <button
+      type="button"
+      class="btn primary message-send"
+      title="Send (Ctrl+Enter)"
+      disabled={disabled}
+      aria-disabled={quiet() ? "true" : undefined}
+      onPointerDown={keepFocus}
+      onClick={send}
+    >
+      Send
+    </button>
+  );
+}
 
 export function MessageBox(props: MessageBoxProps) {
   const { sid, sender, sends, sending = false } = props;
@@ -161,16 +190,11 @@ export function MessageBox(props: MessageBoxProps) {
         onBlur={grow}
         onKeyDown={sendOnChord}
       />
-      <button
-        type="button"
-        class="btn primary message-send"
-        title="Send (Ctrl+Enter)"
-        disabled={!sends || sending || props.preparing}
-        onPointerDown={keepFocus}
-        onClick={sender.send}
-      >
-        Send
-      </button>
+      <SendButton
+        disabled={!sends || sending || !!props.preparing}
+        quiet={() => sender.nothingToSend(draft?.value ?? "")}
+        send={sender.send}
+      />
       {intake && (
         <input
           type="file"

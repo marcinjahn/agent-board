@@ -2,7 +2,7 @@
    what became of the messages sent. */
 
 import { openControlOf } from "../control-opening.ts";
-import { sendDraft } from "../message-delivery.ts";
+import { isBlank, sendDraft } from "../message-delivery.ts";
 import { fitMessageField } from "../message-field.ts";
 import type { GrowingBounds } from "../message-field.ts";
 import * as MirroredItems from "../rules/mirrored-items.ts";
@@ -33,6 +33,7 @@ export function DeliveryBox({
   const dialogOpen = MirroredItems.open(session, isEnded(session)).length > 0;
   const sender: MessageSender = {
     send: () => sendDraft(sid),
+    nothingToSend: isBlank,
     typed: () => forgetDelivered(sid),
     pictures: { openElsewhere: () => openControlOf(sid) },
   };

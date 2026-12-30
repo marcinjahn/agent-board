@@ -3214,7 +3214,14 @@ const MESSAGE_BOX_SCENES = [
     stored: undefined,
     terminal: DRAWN_TERMINAL,
     arrangements: ["desk"],
-    steps: [{ show: '.message-box[data-place="control"] .message-text' }],
+    // By touch the key row stands there only while the focus is in the view.
+    steps: [{ click: '.message-box[data-place="control"] .message-text' }],
+    focused: true,
+  }),
+  messageBoxScene("message-box-end", {
+    arrangements: ["phone"],
+    steps: [{ show: `${OVERVIEW_BOX} .message-text` }],
+    atEnd: true,
   }),
   messageBoxScene("message-box-none", {
     added: { sessions: { loans: { takesMessages: false } } },
