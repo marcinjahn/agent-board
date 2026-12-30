@@ -374,6 +374,18 @@ test("the mark on a tab is plain on the page, also while the tab is hovered", ()
   }
 });
 
+/* A thicker ring would leave so little amber that the mark is read by its dark edge. */
+test("the mark on a tab is filled as the count is, inside a thin ring", () => {
+  for (const selector of [".count", ".place-mark"])
+    assertSets(selector, "needs", groundsSet);
+
+  const [ring] = RULES.filter(({ selector }) => selector === ".place-mark")
+    .flatMap(({ declared }) => declared)
+    .filter(({ property }) => property === "box-shadow");
+  const [, width] = ring.value.match(/^inset 0 0 0 (\d+)px var\(--[\w-]+\)$/);
+  assert.ok(Number(width) <= 1, `the ring of .place-mark is ${width}px thick`);
+});
+
 test("a warning is not in a colour of what waits for the user", () => {
   for (const [name, theme] of Object.entries(THEMES))
     for (const token of ["needs", "needs-edge"])
