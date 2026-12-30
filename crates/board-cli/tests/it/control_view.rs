@@ -11,10 +11,14 @@ use std::process::Stdio;
 use std::thread;
 use std::time::{Duration, Instant};
 
+use board_session_host::host::OwnerReason;
+use board_session_host::protocol::{Role, ViewerKind};
+use board_session_host::recording::{RecordedKind, Recording};
+
 use crate::common::AT_ONCE;
 use crate::pty::{
     ControlView, LAUNCH_SIZE, LINE_PROGRAM, LINE_PROGRAM_EXIT, LinkedSession, LinkedWorld,
-    PATIENCE, POLL, RAW_RECORDER, Running, SCREEN_DRAWN, SCREEN_WORDS, Terminal, ViewFrame,
+    PATIENCE, POLL, Peer, RAW_RECORDER, Running, SCREEN_DRAWN, SCREEN_WORDS, Terminal, ViewFrame,
     contains, path_arg, report_dir, screen_stand_in, size_stand_in, wait_for_line, wait_until,
 };
 use serde_json::{Value, json};
@@ -28,24 +32,14 @@ const ASKED_LINE: &str = "30 100";
 /// How long a test waits to see that something did not happen.
 const QUIET: Duration = Duration::from_millis(500);
 
-/// A time within the wait before a gone page's size is handed over, which is 5 seconds.
-const BEFORE_THE_WAIT_ENDS: Duration = Duration::from_secs(3);
-
-/// A time that reaches past that wait.
-const AFTER_THE_WAIT_ENDS: Duration = Duration::from_secs(8);
-
 /// How long the board waits for a sign of life from a page before it ends the page's connection.
 const SILENCE_LIMIT: Duration = Duration::from_secs(6);
 
-/// How long the session host waits after the page that owns the size has gone before it hands the
-/// size to the launching terminal.
-const HAND_OVER_WAIT: Duration = Duration::from_secs(5);
-
-/// The time a loaded machine may add to the limit and the wait together.
+/// The time a loaded machine may add to the limit.
 const MARGIN: Duration = Duration::from_secs(3);
 
-/// How long a test watches a page that keeps reading, which is longer than the limit and the wait
-/// together, with a margin; the board sends it a frame about every 2 seconds meanwhile.
+/// How long a test watches a page that keeps reading, which is well past the limit; the board sends
+/// it a frame about every 2 seconds meanwhile.
 const WATCHED: Duration = Duration::from_secs(16);
 
 /// Launches a session whose program draws the screen stand-in's screen and records the input it is
@@ -93,6 +87,77 @@ fn take_the_size(view: &mut ControlView, sizes: &Path) {
     view.wait_for(|frame| frame.is_responder(true));
     view.wait_for(|frame| frame.is_size(cols, rows));
     wait_for_line(sizes, ASKED_LINE);
+}
+
+/// Waits up to `patience` until nobody owns the size of `session`, and then checks that this told
+/// the program reporting to `sizes` nothing: the page's size is the only one it was ever told.
+fn assert_size_left_to_nobody(
+    world: &LinkedWorld,
+    session: &LinkedSession,
+    sizes: &Path,
+    patience: Duration,
+) {
+    wait_until(
+        || {
+            Peer::connect(&world.sandbox, &session.name, Role::Listing)
+                .info()
+                .size_owner
+                .is_none()
+        },
+        patience,
+        "nobody to own the size",
+    );
+    thread::sleep(QUIET);
+    assert_eq!(reported(sizes), [ASKED_LINE]);
+}
+
+/// Launches a session as [`launch_size_stand_in`] does, recorded in `recording`.
+fn launch_recorded(
+    world: &LinkedWorld,
+    name: &str,
+    sizes: &Path,
+    recording: &Path,
+) -> LinkedSession {
+    let session = world.launch_recorded(recording, name, &size_stand_in(sizes), &[]);
+    session.terminal.wait_for(b"READY");
+    session
+}
+
+/// What a recording tells of the session size.
+#[derive(Debug, Default, PartialEq, Eq)]
+struct RecordedChanges {
+    /// The sizes the session changed to, as columns and rows.
+    sizes: Vec<(u16, u16)>,
+    /// The kinds of viewer that came to own the size, or `None` for nobody, and why.
+    owners: Vec<(Option<ViewerKind>, OwnerReason)>,
+}
+
+fn recorded_changes(recording: &Path) -> RecordedChanges {
+    let mut changes = RecordedChanges::default();
+    for event in Recording::open(recording)
+        .expect("a readable recording")
+        .into_events()
+    {
+        match event.kind {
+            RecordedKind::Size(size) => changes.sizes.push((size.cols, size.rows)),
+            RecordedKind::Owner { viewer, reason } => {
+                let kind = viewer.map(|(_, kind)| kind);
+                changes.owners.push((kind, reason));
+            }
+            _ => {}
+        }
+    }
+    changes
+}
+
+/// Makes the page take the size [`ASKED`] with its request number `seq`, and waits until it has it
+/// and the program is told.
+fn click(view: &mut ControlView, seq: u64, sizes: &Path) {
+    let (cols, rows) = ASKED;
+    view.send_want_size("take", seq, cols, rows);
+    view.wait_for(|frame| frame.is_responder(true));
+    view.wait_for(|frame| frame.is_size(cols, rows));
+    wait_for_line_last(sizes, ASKED_LINE);
 }
 
 /// How a page asks for the size.
@@ -505,7 +570,7 @@ fn input_bytes_reach_the_program_unchanged() {
 }
 
 #[test]
-fn a_page_takes_the_size_it_asks_for_and_gives_it_back_to_the_launching_terminal_with_release() {
+fn a_page_takes_the_size_it_asks_for_and_leaves_it_as_it_is_with_release() {
     let world = LinkedWorld::new();
     let reports = report_dir();
     let sizes = reports.path().join("sizes");
@@ -516,10 +581,7 @@ fn a_page_takes_the_size_it_asks_for_and_gives_it_back_to_the_launching_terminal
     view.send_release();
 
     view.wait_for(|frame| frame.is_responder(false));
-    view.wait_for(|frame| frame.is_size(LAUNCH_SIZE.cols, LAUNCH_SIZE.rows));
-    wait_for_line(&sizes, &launch_line());
-    thread::sleep(QUIET);
-    assert_eq!(reported(&sizes), [ASKED_LINE, &launch_line()]);
+    assert_size_left_to_nobody(&world, &session, &sizes, PATIENCE);
 }
 
 #[test]
@@ -599,7 +661,7 @@ fn two_pages_and_a_terminal_contending_for_the_size_of_a_shell_end_up_agreed() {
 }
 
 #[test]
-fn a_page_closing_its_connection_gives_the_size_back_after_the_wait() {
+fn a_page_closing_its_connection_leaves_the_size_as_it_is_and_nobody_owning_it() {
     let world = LinkedWorld::new();
     let reports = report_dir();
     let sizes = reports.path().join("sizes");
@@ -609,15 +671,11 @@ fn a_page_closing_its_connection_gives_the_size_back_after_the_wait() {
 
     view.close();
 
-    thread::sleep(BEFORE_THE_WAIT_ENDS);
-    assert_eq!(reported(&sizes), [ASKED_LINE]);
-    wait_for_line(&sizes, &launch_line());
-    thread::sleep(QUIET);
-    assert_eq!(reported(&sizes), [ASKED_LINE, &launch_line()]);
+    assert_size_left_to_nobody(&world, &session, &sizes, PATIENCE);
 }
 
 #[test]
-fn a_page_owning_the_size_that_goes_silent_loses_its_connection_and_the_size_goes_back() {
+fn a_page_owning_the_size_that_goes_silent_loses_its_connection_and_the_size_stays_as_it_is() {
     let world = LinkedWorld::new();
     let reports = report_dir();
     let sizes = reports.path().join("sizes");
@@ -626,20 +684,8 @@ fn a_page_owning_the_size_that_goes_silent_loses_its_connection_and_the_size_goe
     take_the_size(&mut view, &sizes);
 
     view.stop_reading();
-    let silent_since = Instant::now();
-    let gives_up = SILENCE_LIMIT + HAND_OVER_WAIT + MARGIN;
-    wait_until(
-        || reported(&sizes).contains(&launch_line()),
-        gives_up,
-        &format!("the program to be told the launching terminal's size within {gives_up:?}"),
-    );
-    let handed_over_after = silent_since.elapsed();
+    assert_size_left_to_nobody(&world, &session, &sizes, SILENCE_LIMIT + MARGIN);
 
-    assert!(
-        handed_over_after >= HAND_OVER_WAIT,
-        "the size went back after {handed_over_after:?}, before the wait of {HAND_OVER_WAIT:?}"
-    );
-    assert_eq!(reported(&sizes), [ASKED_LINE, &launch_line()]);
     view.resume_reading();
     view.wait_for_close();
 }
@@ -663,7 +709,7 @@ fn a_page_owning_the_size_that_keeps_reading_keeps_its_connection_and_the_size()
 }
 
 #[test]
-fn a_release_sent_just_before_closing_gives_the_size_back_at_once() {
+fn a_release_sent_just_before_closing_leaves_the_size_as_it_is_and_nobody_owning_it() {
     let world = LinkedWorld::new();
     let reports = report_dir();
     let sizes = reports.path().join("sizes");
@@ -674,17 +720,71 @@ fn a_release_sent_just_before_closing_gives_the_size_back_at_once() {
     view.send_release();
     view.close();
 
-    wait_until(
-        || reported(&sizes).contains(&launch_line()),
-        BEFORE_THE_WAIT_ENDS,
-        "the program to be told the launching terminal's size",
-    );
-    thread::sleep(QUIET);
-    assert_eq!(reported(&sizes), [ASKED_LINE, &launch_line()]);
+    assert_size_left_to_nobody(&world, &session, &sizes, PATIENCE);
 }
 
 #[test]
-fn a_page_reconnecting_within_the_wait_takes_the_size_back_and_the_program_is_told_nothing() {
+fn a_page_that_takes_the_size_and_leaves_makes_one_change_of_the_size_beside_a_terminal() {
+    let world = LinkedWorld::new();
+    let reports = report_dir();
+    let sizes = reports.path().join("sizes");
+    let recording = reports.path().join("rec");
+    let session = launch_recorded(&world, "visited", &sizes, &recording);
+    let mut view = open(&world, &session);
+    let (cols, rows) = ASKED;
+    click(&mut view, 1, &sizes);
+
+    view.send_want_size("release", 2, cols, rows);
+    view.wait_for(|frame| match frame {
+        ViewFrame::Json(fact) => fact["answered"] == 2 && fact["outcome"] == "refused",
+        ViewFrame::Bytes(_) => false,
+    });
+    view.close();
+
+    assert_size_left_to_nobody(&world, &session, &sizes, PATIENCE);
+    assert_eq!(
+        recorded_changes(&recording),
+        RecordedChanges {
+            sizes: vec![ASKED],
+            owners: vec![
+                (Some(ViewerKind::Browser), OwnerReason::PageAsked),
+                (None, OwnerReason::OwnerLeft),
+            ],
+        }
+    );
+}
+
+#[test]
+fn a_page_a_key_at_the_terminal_and_the_page_again_each_change_the_size_once() {
+    let world = LinkedWorld::new();
+    let reports = report_dir();
+    let sizes = reports.path().join("sizes");
+    let recording = reports.path().join("rec");
+    let session = launch_recorded(&world, "alternated", &sizes, &recording);
+    let mut view = open(&world, &session);
+
+    click(&mut view, 1, &sizes);
+    session.terminal.write(b"x");
+    view.wait_for(|frame| frame.is_responder(false));
+    wait_for_line_last(&sizes, &launch_line());
+    click(&mut view, 2, &sizes);
+
+    thread::sleep(QUIET);
+    assert_eq!(
+        recorded_changes(&recording),
+        RecordedChanges {
+            sizes: vec![ASKED, (LAUNCH_SIZE.cols, LAUNCH_SIZE.rows), ASKED],
+            owners: vec![
+                (Some(ViewerKind::Browser), OwnerReason::PageAsked),
+                (Some(ViewerKind::Desktop), OwnerReason::Typed),
+                (Some(ViewerKind::Browser), OwnerReason::PageAsked),
+            ],
+        }
+    );
+}
+
+#[test]
+fn a_page_that_connects_again_takes_the_size_back_and_the_program_is_told_nothing() {
     let world = LinkedWorld::new();
     let reports = report_dir();
     let sizes = reports.path().join("sizes");
@@ -692,18 +792,13 @@ fn a_page_reconnecting_within_the_wait_takes_the_size_back_and_the_program_is_to
     let mut view = open(&world, &session);
     take_the_size(&mut view, &sizes);
 
-    let dropped = Instant::now();
     drop(view);
     let mut view = open(&world, &session);
     let (cols, rows) = ASKED;
     view.send_fit(cols, rows);
-    assert!(
-        dropped.elapsed() < AT_ONCE,
-        "the page took too long to return"
-    );
 
     view.wait_for(|frame| frame.is_responder(true));
-    let frames = frames_within(&mut view, AFTER_THE_WAIT_ENDS);
+    let frames = frames_within(&mut view, QUIET);
     assert_size_kept(&frames, cols, rows);
     assert_eq!(reported(&sizes), [ASKED_LINE]);
 }

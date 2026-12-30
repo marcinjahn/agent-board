@@ -1,8 +1,10 @@
 //! Who has the size of one session's terminal, and what each page's request about it came to.
 //!
 //! Each page says what it wants and is told what is so. For each page connection the session host
-//! is sent one size request at a time, followed by a request to confirm it, and only for what is
-//! not so already. The outcome goes by what the session host sends back.
+//! is asked to give the page the size, one request at a time, each followed by a request to confirm
+//! it, and only for what is not so already. The outcome goes by what the session host sends back
+//! once the request was written. A page that gives the size up is only answered: the size stays as
+//! it is until another viewer takes it.
 //!
 //! This is the rule alone: it is given what was read and what time it is, and says what to do.
 //! `web/tests/unit/terminal-size-arbiter.ts` has the same rule, on which it is simulated with
@@ -119,14 +121,19 @@ struct Wish {
     seq: u64,
 }
 
-/// The request the session host was sent last.
+/// The request the session host was asked for last.
 #[derive(Debug)]
 #[expect(clippy::struct_excessive_bools, reason = "each is a fact of its own")]
 struct InFlight {
-    request: SizeRequest,
+    /// The size the page is to be given.
+    take: Size,
     confirmation: u64,
+    /// Whether it was written: until then, what is read comes from something else.
+    written: bool,
     /// Whether the session host was seen to do it.
     seen: bool,
+    /// Whether anything read since it was made showed it to be so.
+    shown: bool,
     /// Whether it was so already when it was sent, by frames that say nothing for sure because the
     /// outcome of the request before is unknown.
     so_before: bool,
@@ -171,6 +178,16 @@ impl SizeArbiter {
         self.take_effects()
     }
 
+    /// The request whose confirmation has this number was written to the session host.
+    pub(super) fn written(&mut self, id: RelayId, number: u64, now: Instant) -> Vec<Effect> {
+        if let Some(relay) = self.relays.get_mut(&id)
+            && relay.note_written(number)
+        {
+            self.pump(id, now);
+        }
+        self.take_effects()
+    }
+
     /// The connection to the session host ended, or was left. The page asks again once it is
     /// caught up on another one.
     pub(super) fn left(&mut self, id: RelayId) -> Vec<Effect> {
@@ -184,19 +201,11 @@ impl SizeArbiter {
     }
 
     /// The page went; the connection to the session host may stay for a while.
-    pub(super) fn page_gone(&mut self, id: RelayId) -> Vec<Effect> {
+    pub(super) fn page_gone(&mut self, id: RelayId) {
         if let Some(relay) = self.relays.get_mut(&id) {
-            let gives_up = relay.wish.take().is_some_and(|wish| !wish.active);
-            let has_it = match &relay.in_flight {
-                Some(in_flight) => in_flight.request != SizeRequest::Release,
-                None => relay.responder,
-            };
+            relay.wish = None;
             relay.limit = None;
-            if gives_up && has_it {
-                self.effects.push(Effect::Ask(SizeRequest::Release.into()));
-            }
         }
-        self.take_effects()
     }
 
     /// Forgets the page connection.
@@ -307,23 +316,19 @@ impl SizeArbiter {
             return;
         }
         let Some(wish) = &mut relay.wish else { return };
-        let request = if !wish.active {
-            relay.responder.then_some(SizeRequest::Release)
-        } else if std::mem::take(&mut wish.take)
-            || (relay.responder && relay.size != Some(wish.room))
-        {
-            Some(SizeRequest::Take(wish.room))
-        } else {
-            None
-        };
-        if let Some(request) = request {
-            let ask = relay.ask(request, now);
+        let active = wish.active;
+        let follows = active && relay.responder && relay.size != Some(wish.room);
+        if std::mem::take(&mut wish.take) || follows {
+            let room = wish.room;
+            let ask = relay.ask(room, now);
             self.effects.push(Effect::Ask(ask));
         } else if let Some(seq) = relay.unanswered() {
             relay.limit = None;
-            let late = relay.unsure;
+            // The session host is asked for nothing where a page gives the size up, so the outcome
+            // of that is always known.
+            let late = active && relay.unsure;
             self.answer(id, seq, late);
-        } else if relay.late && relay.done {
+        } else if relay.late && (relay.done || !active) {
             // The answer at the limit is followed by one with the outcome.
             let seq = relay.answered;
             self.answer(id, seq, false);
@@ -477,30 +482,57 @@ impl Relay {
         let Some(in_flight) = &self.in_flight else {
             return;
         };
-        if !self.is_done(in_flight.request) {
+        if !self.is_done(in_flight.take) {
             return;
         }
-        if !self.confirms || in_flight.confirmed {
+        let is_over = if self.confirms {
+            in_flight.confirmed
+        } else {
+            in_flight.written
+        };
+        if is_over {
             self.done = true;
             self.in_flight = None;
         } else if let Some(in_flight) = &mut self.in_flight {
             in_flight.seen = true;
+            in_flight.shown = true;
         }
     }
 
-    /// Makes `request` the one that is under way.
-    fn ask(&mut self, request: SizeRequest, now: Instant) -> SizeAsk {
+    /// The request whose confirmation has this number was written. Returns whether that ends it:
+    /// where nothing is sure to be confirmed, nothing more may come that says it was done.
+    fn note_written(&mut self, number: u64) -> bool {
+        let Some(in_flight) = &mut self.in_flight else {
+            return false;
+        };
+        if in_flight.confirmation != number {
+            return false;
+        }
+        in_flight.written = true;
+        let is_known = in_flight.shown || in_flight.overdue;
+        if !is_known || !self.is_so_unconfirmed() {
+            return false;
+        }
+        self.done = true;
+        self.in_flight = None;
+        true
+    }
+
+    /// Makes a take of `take` the request that is under way.
+    fn ask(&mut self, take: Size, now: Instant) -> SizeAsk {
         // Answered before anything the request does is read, so it shows in time whether this
         // session host confirms.
         let probe = (!self.confirms && !self.probed).then(|| self.next_number());
         self.probed = true;
         let confirmation = self.next_number();
-        let is_so = self.is_done(request);
+        let is_so = self.is_done(take);
         self.in_flight = Some(InFlight {
-            request,
+            take,
             confirmation,
+            written: false,
             // What the previous request left unknown says nothing about this one.
             seen: is_so && !self.unsure,
+            shown: false,
             so_before: is_so && self.unsure,
             resent: false,
             confirmed: false,
@@ -512,7 +544,7 @@ impl Relay {
             self.start_limit(now);
         }
         SizeAsk {
-            request,
+            request: SizeRequest::Take(take),
             probe,
             confirmation: Some(confirmation),
         }
@@ -529,7 +561,7 @@ impl Relay {
             .is_some_and(|in_flight| self.confirms || !in_flight.overdue)
     }
 
-    /// Whether what was asked for is so while nothing may ever come that says it was done: there is
+    /// Whether what was written is so while nothing may ever come that says it was done: there is
     /// nothing to read when it was so before.
     fn is_so_unconfirmed(&self) -> bool {
         !self.confirms
@@ -537,30 +569,27 @@ impl Relay {
             && self
                 .in_flight
                 .as_ref()
-                .is_some_and(|in_flight| self.is_done(in_flight.request))
+                .is_some_and(|in_flight| in_flight.written && self.is_done(in_flight.take))
     }
 
-    fn is_done(&self, request: SizeRequest) -> bool {
-        match request {
-            SizeRequest::Take(size) => self.responder && self.size == Some(size),
-            SizeRequest::Release => !self.responder,
-        }
+    fn is_done(&self, take: Size) -> bool {
+        self.responder && self.size == Some(take)
     }
 
     fn takes_another_size(&self) -> bool {
-        self.in_flight.as_ref().is_some_and(|in_flight| {
-            matches!(in_flight.request, SizeRequest::Take(size) if self.size != Some(size))
-        })
+        self.in_flight
+            .as_ref()
+            .is_some_and(|in_flight| self.size != Some(in_flight.take))
     }
 
     /// Whether what the page wants is so.
     fn is_granted(&self) -> bool {
         self.wish.as_ref().is_some_and(|wish| {
-            self.is_done(if wish.active {
-                SizeRequest::Take(wish.room)
+            if wish.active {
+                self.is_done(wish.room)
             } else {
-                SizeRequest::Release
-            })
+                !self.responder
+            }
         })
     }
 

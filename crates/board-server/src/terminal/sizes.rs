@@ -135,7 +135,16 @@ impl PageSize {
     }
 
     pub(super) fn page_gone(&self) {
-        self.handle(SizeArbiter::page_gone);
+        self.handle(|arbiter, number| {
+            arbiter.page_gone(number);
+            Vec::new()
+        });
+    }
+
+    /// The size request whose confirmation has the number `confirmation` was written to the
+    /// session host.
+    pub(super) fn written(&self, confirmation: u64) {
+        self.handle(|arbiter, number| arbiter.written(number, confirmation, Instant::now()));
     }
 
     /// The arbiter forgets the page connection.

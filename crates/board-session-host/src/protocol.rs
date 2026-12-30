@@ -248,8 +248,9 @@ pub enum Message {
     Detached {
         desktop_viewers: u32,
     },
-    /// Gives the size up, when the sending browser viewer is the size owner. Sent by the board
-    /// server only; a session host that does not know it ignores it.
+    /// Gives the size up, when the sending browser viewer is the size owner. Nobody owns the size
+    /// from then on, and it stays as it is until a viewer takes it. Sent by the board server only; a
+    /// session host that does not know it ignores it.
     ReleaseSize,
     /// A whole message for the program from the board server itself, sent on a connection that has
     /// not joined. It reaches the program as [`Message::Message`] does, but is no viewer's input: it

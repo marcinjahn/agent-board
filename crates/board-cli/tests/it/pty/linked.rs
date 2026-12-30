@@ -113,17 +113,29 @@ impl LinkedWorld {
     /// to the board under a session id of its own, and returns once the board shows the session
     /// controllable and live.
     pub fn launch(&self, name: &str, program: &str, args: &[&str]) -> LinkedSession {
-        self.launch_at(Location::Host, name, program, args)
+        self.launch_at(Location::Host, None, name, program, args)
+    }
+
+    /// Like [`launch`](Self::launch), with the session recorded in the directory `recording`.
+    pub fn launch_recorded(
+        &self,
+        recording: &Path,
+        name: &str,
+        program: &str,
+        args: &[&str],
+    ) -> LinkedSession {
+        self.launch_at(Location::Host, Some(recording), name, program, args)
     }
 
     /// Like [`launch`](Self::launch), for a session in a cage.
     pub fn launch_in_cage(&self, name: &str, program: &str, args: &[&str]) -> LinkedSession {
-        self.launch_at(Location::Cage, name, program, args)
+        self.launch_at(Location::Cage, None, name, program, args)
     }
 
     fn launch_at(
         &self,
         location: Location,
+        recording: Option<&Path>,
         name: &str,
         program: &str,
         args: &[&str],
@@ -136,7 +148,12 @@ impl LinkedWorld {
         let sid = self.next_sid();
         let program_args = [&[sid.as_str()], args].concat();
         self.sandbox.stand_in(BEHAVIOUR, program);
-        let (terminal, launcher) = self.start(name, location, self.board.home(), &program_args);
+        let mut options = vec![location.flag()];
+        if let Some(recording) = recording {
+            options.extend(["--record", path_arg(recording)]);
+        }
+        let (terminal, launcher) =
+            self.start_with(name, &options, self.board.home(), &program_args);
         wait_until(
             || self.is_controllable_and_live(&sid),
             PATIENCE,
@@ -159,9 +176,19 @@ impl LinkedWorld {
         directory: &Path,
         program_args: &[&str],
     ) -> (Terminal, Running) {
+        self.start_with(name, &[location.flag()], directory, program_args)
+    }
+
+    /// Like [`start`](Self::start), with the options `options` for `launch`.
+    fn start_with(
+        &self,
+        name: &str,
+        options: &[&str],
+        directory: &Path,
+        program_args: &[&str],
+    ) -> (Terminal, Running) {
         let terminal = Terminal::new(LAUNCH_SIZE);
-        let mut launch = vec!["launch", "--name", name, location.flag(), "--"];
-        launch.extend_from_slice(program_args);
+        let launch = [&["launch", "--name", name], options, &["--"], program_args].concat();
         let mut command = command_on_board(&self.sandbox, &self.board, &terminal, launch);
         command.current_dir(directory);
         let launcher = Running::spawn(command);

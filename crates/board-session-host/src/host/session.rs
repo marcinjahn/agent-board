@@ -22,7 +22,7 @@ use super::master::Master;
 use super::message_box;
 use super::queries::{Filtered, QueryFilter};
 use super::shell::{Shell, ShellLimits};
-use super::sizing::{self, Change, GoneOwnerReview, Handover, OwnerReason, Review};
+use super::sizing::{self, Change, Handover, OwnerReason, Review};
 use super::viewers::{self, Connection, Delivery, LAUNCHING, Screen, ViewerId, Viewers};
 use crate::Size;
 use crate::error_file::{ErrorReport, OutputTail};
@@ -203,8 +203,6 @@ pub(super) struct Session<'fd> {
     child: Child,
     exited: Option<u8>,
     quiet: Option<Pin<Box<Sleep>>>,
-    /// Wakes the loop when the size of a browser owner that left is due to be handed over.
-    gone_owner_wait: Option<Pin<Box<Sleep>>>,
     signals: Signals,
     snapshotter: Snapshotter,
     filter: QueryFilter,
@@ -256,7 +254,6 @@ impl<'fd> Session<'fd> {
             child: parts.child,
             exited: None,
             quiet: None,
-            gone_owner_wait: None,
             signals: parts.signals,
             snapshotter,
             filter: QueryFilter::new(),
@@ -277,9 +274,6 @@ impl<'fd> Session<'fd> {
             }
             self.record_owners_left();
             self.note_viewers_left();
-            if let Err(error) = self.review_gone_owner() {
-                break Ending::Failed(error);
-            }
         };
         self.shut_down(&ending).await;
         Finished {
@@ -310,7 +304,6 @@ impl<'fd> Session<'fd> {
             Some(request) = self.requests.recv() => self.on_request(request).await,
             status = self.child.wait(), if self.exited.is_none() => self.on_exit(status),
             () = elapsed(&mut self.quiet) => self.ending_after_exit(),
-            () = elapsed(&mut self.gone_owner_wait) => None,
             () = shell_due(&mut self.shell) => {
                 if let Some(shell) = &mut self.shell {
                     shell.on_due(self.viewers.is_any_attached(), &self.master);
@@ -487,10 +480,7 @@ impl<'fd> Session<'fd> {
     /// Makes desktop viewer `id` the size owner, at the size it counts with.
     fn take_size_at_desktop_viewer(&mut self, id: ViewerId, reason: OwnerReason) -> io::Result<()> {
         let size = self.viewers.counted_size(id);
-        let change = self
-            .viewers
-            .owner_mut()
-            .take(id, ViewerKind::Desktop, size, reason);
+        let change = self.viewers.owner_mut().take(id, size, reason);
         self.apply(change).map(drop)
     }
 
@@ -504,12 +494,10 @@ impl<'fd> Session<'fd> {
         if self.viewers.kind(id) != Some(ViewerKind::Browser) {
             return Ok(());
         }
-        let change = self.viewers.owner_mut().take(
-            id,
-            ViewerKind::Browser,
-            Some(size),
-            OwnerReason::PageAsked,
-        );
+        let change = self
+            .viewers
+            .owner_mut()
+            .take(id, Some(size), OwnerReason::PageAsked);
         self.apply(change).map(drop)
     }
 
@@ -519,34 +507,6 @@ impl<'fd> Session<'fd> {
         }
         let change = self.viewers.owner_mut().browser_gave_up(id);
         self.apply(change).map(drop)
-    }
-
-    /// Hands the size of a browser owner that gave it up or left to a desktop viewer once that is
-    /// due, at the desktop viewer's terminal size, or arms the wake-up for when it will be.
-    fn review_gone_owner(&mut self) -> io::Result<()> {
-        let desktop_viewers = self.viewers.desktop_viewers();
-        let outcome = self
-            .viewers
-            .owner_mut()
-            .review_gone_owner(Instant::now(), &desktop_viewers);
-        match outcome {
-            GoneOwnerReview::Nothing => {
-                self.gone_owner_wait = None;
-                Ok(())
-            }
-            GoneOwnerReview::WakeAt(due) => {
-                match &mut self.gone_owner_wait {
-                    Some(wait) if wait.deadline() == due && !wait.is_elapsed() => {}
-                    Some(wait) => wait.as_mut().reset(due),
-                    None => self.gone_owner_wait = Some(Box::pin(tokio::time::sleep_until(due))),
-                }
-                Ok(())
-            }
-            GoneOwnerReview::HandTo(id) => {
-                self.gone_owner_wait = None;
-                self.take_size_at_desktop_viewer(id, OwnerReason::HandedOver)
-            }
-        }
     }
 
     /// Records a change of the size owner, tells the previous and the new responder, and applies
@@ -1074,6 +1034,7 @@ async fn shell_due(shell: &mut Option<Shell>) {
 
 #[cfg(test)]
 mod tests {
+    mod gone_owner;
     mod recorded_sizes;
     mod tag_edge;
 
@@ -1125,7 +1086,7 @@ mod tests {
         requests: mpsc::Sender<Request>,
         /// The program exits with code 3 when this closes.
         program: ChildStdin,
-        _program_terminal: OwnedFd,
+        program_terminal: OwnedFd,
         _fixture: Fixture,
     }
 
@@ -1194,7 +1155,7 @@ mod tests {
             input: written,
             requests,
             program,
-            _program_terminal: program_terminal.slave,
+            program_terminal: program_terminal.slave,
             _fixture: fixture,
         }
     }
@@ -1217,11 +1178,16 @@ mod tests {
         }
 
         async fn connect_as(&mut self, role: Served) -> ViewerId {
+            self.connect_with(role, ViewerQueue::new()).await
+        }
+
+        /// Opens a connection that is sent its messages through `queue`.
+        async fn connect_with(&mut self, role: Served, queue: ViewerQueue) -> ViewerId {
             let (reply, id) = oneshot::channel();
             self.request(Request::Open(Opening {
                 role,
                 peer_pid: None,
-                queue: ViewerQueue::new(),
+                queue,
                 writer: tokio::spawn(async {}),
                 reply,
             }))
@@ -1526,7 +1492,7 @@ mod tests {
             mut input,
             requests,
             program: _program,
-            _program_terminal,
+            program_terminal: _program_terminal,
             _fixture,
         } = stage(&launching, true);
         let deliveries = async {
@@ -1559,7 +1525,7 @@ mod tests {
             mut input,
             requests,
             program: _program,
-            _program_terminal,
+            program_terminal: _program_terminal,
             _fixture,
         } = stage(&launching, true);
         let exchange = async {
@@ -1682,7 +1648,7 @@ mod tests {
                 input: _input,
                 requests,
                 program,
-                _program_terminal,
+                program_terminal: _program_terminal,
                 _fixture,
             } = stage(&launching, true);
             let server = async move {

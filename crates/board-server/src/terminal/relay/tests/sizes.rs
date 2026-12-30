@@ -404,7 +404,10 @@ impl Clock {
 fn every_recorded_session_gets_what_the_simulated_relays_did() {
     let sessions = recorded_sizes::sessions();
     assert!(!sessions.is_empty());
-    for session in &sessions {
+    for session in sessions
+        .iter()
+        .filter(|session| !shows_a_take_before_its_writing(session))
+    {
         tokio::runtime::Builder::new_current_thread()
             .enable_all()
             .start_paused(true)
@@ -412,6 +415,50 @@ fn every_recorded_session_gets_what_the_simulated_relays_did() {
             .unwrap()
             .block_on(replay(session));
     }
+}
+
+/// Whether a relay reads the size it asked for before its request is written, on a connection not
+/// known to confirm anything. The page is then answered with the writing, and the relays here write
+/// at once, so theirs would be answered earlier than the simulated one.
+fn shows_a_take_before_its_writing(session: &Recorded) -> bool {
+    let mut confirming = BTreeSet::new();
+    let mut unwritten = BTreeMap::new();
+    session.relays.iter().any(|entry| {
+        let mut shows = false;
+        match entry.event {
+            Event::Read {
+                relay,
+                frame: Frame::Info { shell: false, .. },
+                ..
+            } => {
+                confirming.remove(&relay);
+            }
+            Event::Read {
+                relay,
+                frame: Frame::Info { .. } | Frame::Handled { .. },
+                ..
+            } => {
+                confirming.insert(relay);
+            }
+            Event::Read {
+                relay,
+                frame: Frame::Size(size),
+                ..
+            } => {
+                shows = !confirming.contains(&relay) && unwritten.get(&relay) == Some(&size);
+            }
+            Event::Written { relay, .. } | Event::Left { relay, .. } => {
+                unwritten.remove(&relay);
+            }
+            _ => {}
+        }
+        for done in &entry.does {
+            if let What::Request(Request::Take { size, .. }) = done.what {
+                unwritten.insert(done.relay, size);
+            }
+        }
+        shows
+    })
 }
 
 async fn replay(session: &Recorded) {
@@ -494,7 +541,8 @@ async fn replay(session: &Recorded) {
                 now.end(number).await;
                 shown.remove(&number);
             }
-            Event::Limit { .. } => {}
+            // What is asked for is written at once here.
+            Event::Written { .. } | Event::Limit { .. } => {}
             Event::Restarted => unreachable!("it is of no relay"),
         }
         for message in asked {
@@ -556,7 +604,6 @@ impl Request {
     const fn message(self) -> Message {
         match self {
             Self::Take { size, .. } => Message::TakeSize(size),
-            Self::Release { .. } => Message::ReleaseSize,
             Self::Confirm { .. } => Message::ConfirmHandled,
         }
     }
@@ -645,7 +692,7 @@ async fn a_prompt_release_and_progress_marks_between_size_requests_get_the_repli
     company.page_sends(1, wants("take", 1, BIG)).await;
     company.page_sends(1, input(b"x")).await;
     company.page_sends(1, text(RELEASE)).await;
-    company.page_sends(1, wants("release", 2, BIG)).await;
+    company.page_sends(1, wants("take", 2, BIGGER)).await;
     company
         .assert_asked(
             1,
@@ -667,27 +714,21 @@ async fn a_prompt_release_and_progress_marks_between_size_requests_get_the_repli
 
     company.tell(1, Message::Handled).await;
     company
-        .assert_asked(1, &[Message::ReleaseSize, Message::ConfirmHandled])
+        .assert_asked(1, &[Message::TakeSize(BIGGER), Message::ConfirmHandled])
         .await;
-    company
-        .tell(1, Message::Responder { responder: false })
-        .await;
+    company.tell(1, Message::Size(BIGGER)).await;
     // The mark's reply ends neither the hold nor the size request.
     company.tell(1, Message::Handled).await;
     assert!(!may_deliver(&company.app, QUIET).await);
     company.tell(1, Message::Handled).await;
     assert!(may_deliver(&company.app, SOON).await);
     assert_eq!(company.fact(1).await.answered, 0);
-    assert_eq!(
-        company.shown(1).await,
-        frame(ServerFrame::Responder { responder: false })
-    );
     company.assert_nothing_shown(1).await;
 
     company.tell(1, Message::Handled).await;
     assert_eq!(
         told(company.answer(1, 2).await),
-        (SizeOwner::None, BIG, SizeOutcome::Applied)
+        (SizeOwner::You, BIGGER, SizeOutcome::Applied)
     );
 }
 
@@ -698,8 +739,8 @@ async fn wishes_behind_a_session_host_that_does_not_read_are_reduced_to_the_firs
     for frame in [
         wants("take", 1, BIG),
         input(b"x"),
-        wants("take", 2, BIGGER),
-        wants("release", 3, BIGGER),
+        wants("take", 2, SIZE),
+        wants("take", 3, BIGGER),
         input(b"y"),
     ] {
         company.page_sends(1, frame).await;
@@ -721,28 +762,58 @@ async fn wishes_behind_a_session_host_that_does_not_read_are_reduced_to_the_firs
     company.grant(1, BIG).await;
     company.tell(1, Message::Handled).await;
     company
-        .assert_asked(1, &[Message::ReleaseSize, Message::ConfirmHandled])
+        .assert_asked(1, &[Message::TakeSize(BIGGER), Message::ConfirmHandled])
         .await;
-    company
-        .tell(1, Message::Responder { responder: false })
-        .await;
+    company.tell(1, Message::Size(BIGGER)).await;
     company.tell(1, Message::Handled).await;
     assert_eq!(
         told(company.answer(1, 3).await),
-        (SizeOwner::None, BIG, SizeOutcome::Applied)
+        (SizeOwner::You, BIGGER, SizeOutcome::Applied)
     );
 }
 
 #[tokio::test]
-async fn a_waiting_take_of_a_gone_page_is_discarded_and_its_waiting_release_is_written() {
-    for (owns, want, written) in [
-        (false, "take", Vec::new()),
-        (
-            true,
-            "release",
-            vec![Message::ReleaseSize, Message::ConfirmHandled],
-        ),
+async fn a_page_that_gives_the_size_up_is_answered_and_the_session_host_is_asked_for_nothing() {
+    for (owns, answer) in [
+        (false, (SizeOwner::None, SIZE, SizeOutcome::Applied)),
+        (true, (SizeOwner::You, SIZE, SizeOutcome::Refused)),
     ] {
+        let mut company = Company::new(Settings::default());
+        company.join(1, shell_session_info()).await;
+        company.catch_up(1, owns).await;
+
+        company.page_sends(1, wants("release", 1, BIG)).await;
+
+        assert_eq!(told(company.answer(1, 1).await), answer);
+        company.assert_nothing_asked(1).await;
+    }
+}
+
+#[tokio::test]
+async fn giving_the_size_up_behind_a_take_under_way_is_answered_once_that_is_done() {
+    let mut company = Company::of_one(shell_session_info(), Settings::default()).await;
+    company.page_sends(1, wants("take", 1, BIG)).await;
+    company
+        .assert_asked(1, &[Message::TakeSize(BIG), Message::ConfirmHandled])
+        .await;
+
+    company.page_sends(1, wants("release", 2, BIG)).await;
+    company.assert_nothing_shown(1).await;
+    company.grant(1, BIG).await;
+    assert_eq!(company.fact(1).await.answered, 0);
+    company.assert_nothing_shown(1).await;
+    company.tell(1, Message::Handled).await;
+
+    assert_eq!(
+        told(company.answer(1, 2).await),
+        (SizeOwner::You, BIG, SizeOutcome::Refused)
+    );
+    company.assert_nothing_asked(1).await;
+}
+
+#[tokio::test]
+async fn a_waiting_size_request_of_a_gone_page_is_not_written() {
+    for (owns, want) in [(false, "take"), (true, "take"), (true, "release")] {
         let mut company = Company::new(Settings::default());
         company.join(1, shell_session_info()).await;
         company.catch_up(1, owns).await;
@@ -752,38 +823,33 @@ async fn a_waiting_take_of_a_gone_page_is_discarded_and_its_waiting_release_is_w
         company.page_goes(1).await;
 
         read_filler(company.host(1), filler).await;
-        company.assert_asked(1, &written).await;
         assert_eq!(company.asked(1).await, Message::Input(b"last".to_vec()));
         company.end(1).await;
     }
 }
 
 #[tokio::test]
-async fn a_page_that_goes_after_a_take_still_gives_the_size_up_if_it_asked_to() {
-    let mut company = Company::of_one(shell_session_info(), Settings::default()).await;
-    company.page_sends(1, wants("take", 1, BIG)).await;
-    company
-        .assert_asked(1, &[Message::TakeSize(BIG), Message::ConfirmHandled])
-        .await;
-    company.page_sends(1, wants("release", 2, BIG)).await;
-    company.assert_nothing_asked(1).await;
+async fn nothing_is_asked_for_after_a_take_under_way_when_its_page_goes() {
+    for gives_up in [false, true] {
+        let mut company = Company::of_one(shell_session_info(), Settings::default()).await;
+        company.page_sends(1, wants("take", 1, BIG)).await;
+        company
+            .assert_asked(1, &[Message::TakeSize(BIG), Message::ConfirmHandled])
+            .await;
+        if gives_up {
+            company.page_sends(1, wants("release", 2, BIG)).await;
+            company.page_is_read(1).await;
+        }
 
-    company.page_goes(1).await;
+        company.page_goes(1).await;
 
-    assert_eq!(company.asked(1).await, Message::ReleaseSize);
-    company.end(1).await;
+        company.end(1).await;
+    }
 }
 
 #[tokio::test]
-async fn a_take_read_after_a_failed_write_is_discarded_and_a_release_is_written() {
-    for (owns, want, written) in [
-        (false, "take", Vec::new()),
-        (
-            true,
-            "release",
-            vec![Message::ReleaseSize, Message::ConfirmHandled],
-        ),
-    ] {
+async fn a_size_request_read_after_a_failed_write_is_not_written() {
+    for (owns, want) in [(false, "take"), (true, "release")] {
         let mut company = Company::new(Settings::default());
         company.join(1, shell_session_info()).await;
         company.catch_up(1, owns).await;
@@ -792,28 +858,9 @@ async fn a_take_read_after_a_failed_write_is_discarded_and_a_release_is_written(
         company.page_breaks_off_after(1, sent).await;
 
         read_filler(company.host(1), filler).await;
-        company.assert_asked(1, &written).await;
         assert_eq!(company.asked(1).await, Message::Input(b"last".to_vec()));
         company.end(1).await;
     }
-}
-
-/// The release waits for the answer to the take, and nobody asks for it once the page counts as
-/// gone.
-#[tokio::test]
-async fn a_release_read_after_a_failed_write_gives_up_the_size_a_take_under_way_asked_for() {
-    let mut company = Company::of_one(shell_session_info(), Settings::default()).await;
-    company.page_sends(1, wants("take", 1, BIG)).await;
-    company
-        .assert_asked(1, &[Message::TakeSize(BIG), Message::ConfirmHandled])
-        .await;
-
-    company
-        .page_breaks_off_after(1, vec![wants("release", 2, BIG)])
-        .await;
-
-    assert_eq!(company.asked(1).await, Message::ReleaseSize);
-    company.end(1).await;
 }
 
 #[tokio::test]
@@ -930,7 +977,7 @@ async fn what_an_old_page_left_to_do_changes_what_a_new_page_is_told() {
     company.join(1, shell_session_info()).await;
     company.catch_up(1, true).await;
     let left = company.page_fills(1).await;
-    company.page_sends(1, wants("release", 1, SIZE)).await;
+    company.page_sends(1, text(OWN_RELEASE)).await;
     company.page_goes(1).await;
 
     company.join(2, shell_session_info()).await;
@@ -938,9 +985,7 @@ async fn what_an_old_page_left_to_do_changes_what_a_new_page_is_told() {
     assert_eq!(before.owner, SizeOwner::Page);
 
     read_filler(company.host(1), left).await;
-    company
-        .assert_asked(1, &[Message::ReleaseSize, Message::ConfirmHandled])
-        .await;
+    assert_eq!(company.asked(1).await, Message::ReleaseSize);
     company
         .tell(1, Message::Responder { responder: false })
         .await;

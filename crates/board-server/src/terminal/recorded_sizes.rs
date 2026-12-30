@@ -47,6 +47,12 @@ pub(super) enum Event {
         at: u64,
         message: PassedOn,
     },
+    /// The size request whose confirmation has this number was written to the session host.
+    Written {
+        relay: u64,
+        at: u64,
+        number: u64,
+    },
     /// A request was without an answer for too long.
     Limit {
         relay: u64,
@@ -77,6 +83,7 @@ impl Event {
             Self::Read { relay, .. }
             | Self::Asked { relay, .. }
             | Self::PassedOn { relay, .. }
+            | Self::Written { relay, .. }
             | Self::Limit { relay, .. }
             | Self::Left { relay, .. }
             | Self::PageGone { relay, .. }
@@ -91,6 +98,7 @@ impl Event {
             Self::Read { at, .. }
             | Self::Asked { at, .. }
             | Self::PassedOn { at, .. }
+            | Self::Written { at, .. }
             | Self::Limit { at, .. }
             | Self::Left { at, .. }
             | Self::PageGone { at, .. }
@@ -151,9 +159,6 @@ pub(super) enum Request {
         number: Option<u64>,
         #[serde(flatten)]
         size: Size,
-    },
-    Release {
-        number: Option<u64>,
     },
     Confirm {
         number: u64,

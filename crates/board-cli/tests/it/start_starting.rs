@@ -17,8 +17,8 @@ use serde_json::json;
 /// How often the page is made to poll in a test that waits for nothing to happen.
 const POLLS: usize = 5;
 const POLL_INTERVAL: Duration = Duration::from_millis(200);
-/// Past the 5 seconds a session host waits before it hands over the size of a page that has gone.
-const AFTER_THE_HAND_OVER_WAIT: Duration = Duration::from_millis(6500);
+/// How long a test waits to see that a page that has gone changes no size.
+const QUIET: Duration = Duration::from_millis(500);
 
 /// Reads what the page is sent for `duration`, which also keeps its connection alive.
 fn read_for(view: &mut ControlView, duration: Duration) {
@@ -137,7 +137,7 @@ fn replacing_the_terminal_by_name_with_the_one_by_sid_leaves_the_size_alone() {
     by_sid.send_fit(71, 19);
     by_sid.wait_for(|frame| frame.is_responder(true));
     by_name.close();
-    read_for(&mut by_sid, AFTER_THE_HAND_OVER_WAIT);
+    read_for(&mut by_sid, QUIET);
 
     assert_eq!(
         fs::read_to_string(&sizes).expect("the record of the sizes"),

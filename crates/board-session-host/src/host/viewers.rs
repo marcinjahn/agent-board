@@ -187,8 +187,7 @@ impl Viewers {
     /// end with what gives the held row back where it shows the tag edge.
     pub(super) fn take_launching(&mut self) -> Option<(TerminalLink, Vec<u8>)> {
         let launching = self.launching.take()?;
-        self.owners_left
-            .extend(self.owner.left(LAUNCHING, ViewerKind::Desktop));
+        self.owners_left.extend(self.owner.left(LAUNCHING));
         let mut waiting = launching.waiting;
         if let Some(edge) = launching.edge {
             waiting.extend(edge.leave());
@@ -735,8 +734,8 @@ impl Viewers {
     /// Notes that connection `id` is gone, and tells the size owner. A connection that never joined
     /// was no viewer and cannot own the size.
     fn connection_left(&mut self, id: ViewerId, connection: &Connection) {
-        if let Some(kind) = connection.kind() {
-            self.owners_left.extend(self.owner.left(id, kind));
+        if connection.viewer.is_some() {
+            self.owners_left.extend(self.owner.left(id));
             self.left.push(id);
         }
     }
@@ -785,10 +784,10 @@ fn snapshot_messages(snapshot: &[u8]) -> Vec<Message> {
 mod tests {
     use std::time::Duration;
 
-    use tokio::time::{Instant, timeout};
+    use tokio::time::timeout;
 
     use super::*;
-    use crate::host::sizing::{GONE_OWNER_WAIT, GoneOwnerReview, OwnerReason};
+    use crate::host::sizing::OwnerReason;
     use crate::pty::Pty;
 
     const SIZE: Size = Size { cols: 80, rows: 24 };
@@ -857,16 +856,13 @@ mod tests {
 
         assert_eq!(viewers.responder(), Some(LAUNCHING));
         assert_eq!(viewers.broadcast_output(&with_query()), []);
-        let _ = viewers.owner_mut().take(
-            browser_id,
-            ViewerKind::Browser,
-            None,
-            OwnerReason::PageAsked,
-        );
+        let _ = viewers
+            .owner_mut()
+            .take(browser_id, None, OwnerReason::PageAsked);
         assert_eq!(viewers.broadcast_output(&with_query()), []);
         let _ = viewers
             .owner_mut()
-            .take(desktop_id, ViewerKind::Desktop, None, OwnerReason::Typed);
+            .take(desktop_id, None, OwnerReason::Typed);
         assert_eq!(viewers.broadcast_output(&with_query()), []);
 
         assert_eq!(
@@ -889,7 +885,7 @@ mod tests {
         viewers.queue_output_for_launching(&with_query());
         let _ = viewers
             .owner_mut()
-            .take(desktop_id, ViewerKind::Desktop, None, OwnerReason::Typed);
+            .take(desktop_id, None, OwnerReason::Typed);
         viewers.queue_output_for_launching(&with_query());
 
         let (_, waiting) = viewers.take_launching().unwrap();
@@ -1003,21 +999,15 @@ mod tests {
         assert!(viewers.let_go_launching().is_some());
         assert_eq!(viewers.responder(), None);
         assert_eq!(viewers.take_owners_left(), [left(LAUNCHING)]);
-        let _ = viewers
-            .owner_mut()
-            .take(ids[0], ViewerKind::Desktop, None, OwnerReason::Typed);
+        let _ = viewers.owner_mut().take(ids[0], None, OwnerReason::Typed);
         viewers.remove(ids[0]);
         assert_eq!(viewers.responder(), None);
         assert_eq!(viewers.take_owners_left(), [left(ids[0])]);
-        let _ = viewers
-            .owner_mut()
-            .take(ids[1], ViewerKind::Desktop, None, OwnerReason::Typed);
+        let _ = viewers.owner_mut().take(ids[1], None, OwnerReason::Typed);
         viewers.let_go(ids[1], None);
         assert_eq!(viewers.responder(), None);
         assert_eq!(viewers.take_owners_left(), [left(ids[1])]);
-        let _ = viewers
-            .owner_mut()
-            .take(ids[2], ViewerKind::Desktop, None, OwnerReason::Typed);
+        let _ = viewers.owner_mut().take(ids[2], None, OwnerReason::Typed);
         drop(viewers.take_desktop_connections());
         assert_eq!(viewers.responder(), None);
         assert!(!viewers.has_desktop_viewer());
@@ -1026,7 +1016,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_browser_owner_is_handed_over_after_the_wait_however_it_goes() {
+    async fn a_browser_owner_leaves_nobody_owning_the_size_however_it_goes() {
         let goes: [fn(&mut Viewers, ViewerId, &ViewerQueue); 4] = [
             |viewers, _, queue| {
                 queue.discard();
@@ -1042,10 +1032,7 @@ mod tests {
             let queue = ViewerQueue::new();
             let id = connect(&mut viewers, &queue);
             viewers.join(id, ViewerKind::Browser);
-            let _ = viewers
-                .owner_mut()
-                .take(id, ViewerKind::Browser, None, OwnerReason::PageAsked);
-            let now = Instant::now();
+            let _ = viewers.owner_mut().take(id, None, OwnerReason::PageAsked);
 
             go(&mut viewers, id, &queue);
 
@@ -1060,37 +1047,7 @@ mod tests {
                 }],
                 "{index}"
             );
-            let desktop = viewers.desktop_viewers();
-            assert_eq!(
-                viewers.owner_mut().review_gone_owner(now, &desktop),
-                GoneOwnerReview::WakeAt(now + GONE_OWNER_WAIT),
-                "{index}"
-            );
         }
-    }
-
-    #[tokio::test]
-    async fn a_desktop_owner_whose_queue_is_closed_is_handed_nothing_over() {
-        let (_pty, link) = link();
-        let mut viewers = Viewers::new(link, SIZE);
-        let queue = ViewerQueue::new();
-        let id = connect(&mut viewers, &queue);
-        viewers.join(id, ViewerKind::Desktop);
-        let _ = viewers
-            .owner_mut()
-            .take(id, ViewerKind::Desktop, None, OwnerReason::Typed);
-        queue.discard();
-
-        assert_eq!(viewers.broadcast(&Message::Size(SIZE)), []);
-
-        assert_eq!(viewers.responder(), None);
-        let desktop = viewers.desktop_viewers();
-        assert_eq!(
-            viewers
-                .owner_mut()
-                .review_gone_owner(Instant::now(), &desktop),
-            GoneOwnerReview::Nothing
-        );
     }
 
     #[tokio::test]
@@ -1307,9 +1264,7 @@ mod tests {
         let id = connect(&mut viewers, &queue);
         viewers.join(id, ViewerKind::Browser);
 
-        let _ = viewers
-            .owner_mut()
-            .take(id, ViewerKind::Browser, None, OwnerReason::PageAsked);
+        let _ = viewers.owner_mut().take(id, None, OwnerReason::PageAsked);
         assert_eq!(
             viewers.send(id, Message::Responder { responder: true }),
             Delivery::Queued

@@ -1140,6 +1140,9 @@ async fn write_host(mut writer: OwnedWriteHalf, pending: Arc<Pending>, shared: S
                 if !write_size(&mut writer, ask, &pending).await {
                     return false;
                 }
+                if let Some(number) = ask.confirmation {
+                    shared.size.written(number);
+                }
                 continue;
             }
             Some(HostStep::Turn(TurnRequest::Release)) => {

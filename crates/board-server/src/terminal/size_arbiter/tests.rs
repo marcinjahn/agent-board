@@ -45,12 +45,19 @@ fn replay(session: &Recorded) {
                 };
                 arbiter.asked(relay, wish, time(*at))
             }
+            Event::Written { at, number, .. } => {
+                assert_not_overdue(&arbiter, relay, time(*at), &context);
+                arbiter.written(relay, *number, time(*at))
+            }
             Event::Limit { at, .. } => {
                 assert_eq!(arbiter.limit(relay), Some(time(*at)), "{context}");
                 arbiter.limit_reached(relay, time(*at))
             }
             Event::Left { .. } => arbiter.left(relay),
-            Event::PageGone { .. } => arbiter.page_gone(relay),
+            Event::PageGone { .. } => {
+                arbiter.page_gone(relay);
+                Vec::new()
+            }
             Event::Closed { .. } => arbiter.remove(relay),
             Event::PassedOn { .. } | Event::Restarted => Vec::new(),
         };
@@ -98,7 +105,7 @@ fn done(relay: RelayId, effects: Vec<Effect>) -> Vec<Done> {
                 let number = ask.confirmation;
                 let request = match ask.request {
                     SizeRequest::Take(size) => Request::Take { number, size },
-                    SizeRequest::Release => Request::Release { number },
+                    SizeRequest::Release => unreachable!("the arbiter asks for no release"),
                 };
                 add(relay, What::Request(request));
                 if let Some(number) = number {
@@ -145,6 +152,10 @@ impl Arbiter {
 
     fn read(&mut self, id: RelayId, frame: HostFrame) -> Vec<Effect> {
         self.arbiter.received(id, frame, self.now)
+    }
+
+    fn written(&mut self, id: RelayId, number: u64) -> Vec<Effect> {
+        self.arbiter.written(id, number, self.now)
     }
 
     fn catch_up(&mut self, id: RelayId, size: Size, responder: bool) -> Vec<Effect> {
@@ -204,13 +215,96 @@ fn a_page_that_became_the_owner_by_typing_gets_the_size_of_its_room() {
 }
 
 #[test]
-fn a_page_not_in_use_that_became_the_owner_by_typing_gives_the_size_up() {
+fn a_page_not_in_use_that_became_the_owner_by_typing_owns_the_size_as_it_is() {
     let mut arbiter = Arbiter::of(1, true);
     arbiter.wants(1, Want::Release, 1, ROOM);
 
     let typed = arbiter.read(1, HostFrame::Responder(true));
 
-    assert_eq!(asks(&typed), [SizeRequest::Release]);
+    assert_eq!(asks(&typed), []);
+    assert_eq!(
+        told(1, &typed),
+        [(SizeOwner::You, OLD, 1, SizeOutcome::Refused)]
+    );
+}
+
+#[test]
+fn a_page_that_gives_the_size_up_is_told_whether_it_still_owns_it_and_nothing_is_asked_for() {
+    for (owns, answer) in [
+        (false, (SizeOwner::None, OLD, 1, SizeOutcome::Applied)),
+        (true, (SizeOwner::You, OLD, 1, SizeOutcome::Refused)),
+    ] {
+        let mut arbiter = Arbiter::of(1, true);
+        arbiter.read(1, HostFrame::Responder(owns));
+
+        let given_up = arbiter.wants(1, Want::Release, 1, ROOM);
+
+        assert_eq!(asks(&given_up), []);
+        assert_eq!(told(1, &given_up), [answer]);
+    }
+}
+
+#[test]
+fn giving_the_size_up_is_answered_once_no_request_is_under_way_and_drops_a_take_still_to_be_made() {
+    let mut arbiter = Arbiter::of(1, true);
+    arbiter.wants(1, Want::Take, 1, ROOM);
+    arbiter.wants(1, Want::Take, 2, OTHER);
+
+    let given_up = arbiter.wants(1, Want::Release, 3, OTHER);
+    arbiter.read(1, HostFrame::Responder(true));
+    let taken = arbiter.read(1, HostFrame::Size(ROOM));
+    let confirmed = arbiter.read(1, HostFrame::Handled(1));
+
+    assert_eq!(given_up, []);
+    assert_eq!(
+        told(1, &taken),
+        [(SizeOwner::You, ROOM, 0, SizeOutcome::Refused)]
+    );
+    assert_eq!(asks(&confirmed), []);
+    assert_eq!(
+        told(1, &confirmed),
+        [(SizeOwner::You, ROOM, 3, SizeOutcome::Refused)]
+    );
+}
+
+#[test]
+fn giving_the_size_up_behind_a_request_without_an_answer_gets_its_outcome_after_the_limit() {
+    let mut arbiter = Arbiter::of(1, true);
+    arbiter.read(1, HostFrame::Responder(true));
+    arbiter.wants(1, Want::Take, 1, ROOM);
+    arbiter.wants(1, Want::Release, 2, ROOM);
+
+    let at_the_limit = arbiter.wait(1);
+    arbiter.read(1, HostFrame::Size(ROOM));
+    let confirmed = arbiter.read(1, HostFrame::Handled(1));
+
+    assert_eq!(
+        told(1, &at_the_limit),
+        [(SizeOwner::You, OLD, 2, SizeOutcome::NotYet)]
+    );
+    assert_eq!(
+        told(1, &confirmed),
+        [(SizeOwner::You, ROOM, 2, SizeOutcome::Refused)]
+    );
+}
+
+#[test]
+fn a_page_that_went_asks_for_nothing_and_waits_for_nothing() {
+    let mut arbiter = Arbiter::of(1, true);
+    arbiter.wants(1, Want::Take, 1, ROOM);
+    arbiter.wants(1, Want::Take, 2, OTHER);
+
+    arbiter.arbiter.page_gone(1);
+
+    assert_eq!(arbiter.arbiter.limit(1), None);
+    let later = [
+        arbiter.read(1, HostFrame::Responder(true)),
+        arbiter.read(1, HostFrame::Size(ROOM)),
+        arbiter.read(1, HostFrame::Handled(1)),
+    ];
+    for effects in later {
+        assert_eq!(asks(&effects), []);
+    }
 }
 
 #[test]
@@ -268,14 +362,52 @@ fn the_late_word_that_a_page_lost_the_size_does_not_take_it_from_the_new_owner()
 fn a_take_that_was_seen_is_answered_by_a_session_host_that_never_confirmed_anything() {
     let mut arbiter = Arbiter::of(1, false);
     arbiter.wants(1, Want::Take, 1, ROOM);
+    let written = arbiter.written(1, 2);
 
     arbiter.read(1, HostFrame::Responder(true));
     let taken = arbiter.read(1, HostFrame::Size(ROOM));
 
+    assert_eq!(written, []);
     assert_eq!(
         told(1, &taken).last(),
         Some(&(SizeOwner::You, ROOM, 1, SizeOutcome::Applied))
     );
+}
+
+#[test]
+fn a_take_that_is_so_before_it_was_written_is_answered_once_it_was() {
+    let mut arbiter = Arbiter::of(1, false);
+    arbiter.wants(1, Want::Take, 1, ROOM);
+
+    arbiter.read(1, HostFrame::Responder(true));
+    let so = arbiter.read(1, HostFrame::Size(ROOM));
+    let another = arbiter.written(1, 1);
+    let written = arbiter.written(1, 2);
+
+    assert!(
+        told(1, &so)
+            .iter()
+            .all(|(_, _, answered, _)| *answered == 0)
+    );
+    assert_eq!(another, []);
+    assert_eq!(
+        told(1, &written),
+        [(SizeOwner::You, ROOM, 1, SizeOutcome::Applied)]
+    );
+}
+
+#[test]
+fn a_take_that_was_so_but_never_written_is_asked_again_on_the_next_connection() {
+    let mut arbiter = Arbiter::of(1, false);
+    arbiter.wants(1, Want::Take, 1, ROOM);
+    arbiter.read(1, HostFrame::Responder(true));
+    arbiter.read(1, HostFrame::Size(ROOM));
+
+    arbiter.arbiter.left(1);
+    arbiter.read(1, HostFrame::Info { shell: false });
+    let caught_up = arbiter.catch_up(1, ROOM, false);
+
+    assert_eq!(asks(&caught_up), [SizeRequest::Take(ROOM)]);
 }
 
 #[test]
@@ -377,6 +509,7 @@ fn a_size_the_page_has_already_is_an_outcome_at_the_limit_without_a_confirmation
     let mut arbiter = Arbiter::of(1, false);
     arbiter.catch_up(1, ROOM, true);
     let asked = arbiter.wants(1, Want::Take, 1, ROOM);
+    arbiter.written(1, 2);
 
     let at_the_limit = arbiter.wait(1);
     let lost = arbiter.read(1, HostFrame::Responder(false));

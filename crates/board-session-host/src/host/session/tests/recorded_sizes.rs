@@ -8,7 +8,6 @@ use futures_util::FutureExt;
 use serde::Deserialize;
 
 use super::*;
-use crate::host::sizing::GONE_OWNER_WAIT;
 
 const SESSIONS: &str = include_str!(concat!(
     env!("CARGO_MANIFEST_DIR"),
@@ -38,7 +37,6 @@ enum Event {
     Handles { viewer: u64, request: Asked },
     Resent { viewer: u64 },
     Lost { viewer: u64 },
-    Waited,
 }
 
 #[derive(Debug, Deserialize)]
@@ -105,12 +103,10 @@ impl Replay<'_> {
                 self.stage.session.resynchronise(id);
             }
             Event::Lost { viewer } => self.close(*viewer).await,
-            Event::Waited => self.wait_for_the_gone_owner(),
         }
         let session = &mut self.stage.session;
         session.record_owners_left();
         session.note_viewers_left();
-        session.review_gone_owner().unwrap();
     }
 
     async fn handle(&mut self, viewer: u64, request: &Asked) {
@@ -182,20 +178,6 @@ impl Replay<'_> {
                 .on_terminal_event(TerminalEvent::Gone)
                 .await
                 .unwrap();
-        }
-    }
-
-    fn wait_for_the_gone_owner(&mut self) {
-        let session = &mut self.stage.session;
-        let desktops = session.viewers.desktop_viewers();
-        let after = Instant::now() + GONE_OWNER_WAIT;
-        let owner = session.viewers.owner_mut();
-        match owner.review_gone_owner(after, &desktops) {
-            GoneOwnerReview::Nothing => {}
-            GoneOwnerReview::HandTo(id) => session
-                .take_size_at_desktop_viewer(id, OwnerReason::HandedOver)
-                .unwrap(),
-            GoneOwnerReview::WakeAt(due) => panic!("the wait lasts until {due:?}"),
         }
     }
 
