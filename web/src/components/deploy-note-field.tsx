@@ -7,7 +7,6 @@ export function DeployNoteField({
   id,
   label,
   value,
-  placeholder,
   disabled,
   onInput,
 }: {
@@ -15,7 +14,6 @@ export function DeployNoteField({
   id: string;
   label: string;
   value: string;
-  placeholder?: string;
   disabled?: boolean;
   onInput: (text: string) => void;
 }) {
@@ -28,7 +26,7 @@ export function DeployNoteField({
         id={id}
         class="field"
         rows={3}
-        placeholder={placeholder}
+        placeholder="stop before the production deploy and wait for my signal"
         value={value}
         disabled={disabled}
         aria-invalid={fits ? undefined : "true"}

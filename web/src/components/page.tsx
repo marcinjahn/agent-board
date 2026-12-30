@@ -16,6 +16,7 @@ import { BoardWarnings } from "./board-warnings.tsx";
 import { ControlView } from "./control-view.tsx";
 import type { ControlSnapshot } from "./control-view.tsx";
 import { DeployEntrySheet } from "./deploy-entry.tsx";
+import { DeployForm } from "./deploy-form.tsx";
 import { DeploysPlace } from "./deploys-place.tsx";
 import { Handle } from "./handle.tsx";
 import { KeyHints } from "./key-hints.tsx";
@@ -208,6 +209,7 @@ export function Page(props: PageProps) {
         onEscape={props.onOpenedRowEscape}
       />
       <DeployEntrySheet timeLabels={props.timeLabels} />
+      <DeployForm />
       {onPhone && (
         <SessionMenuSheet
           menu={menu}

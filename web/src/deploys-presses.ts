@@ -3,7 +3,7 @@
 
 import { refresh } from "./board-reading.ts";
 import { readDeploys } from "./deploys-reading.ts";
-import type { DeployEntry, DeployOffer } from "./payloads.ts";
+import type { DeployEntry } from "./payloads.ts";
 import { noteSent } from "./rules/deploys.ts";
 import type { EntryPress } from "./rules/deploys.ts";
 import { str } from "./rules/notification-rules.ts";
@@ -16,18 +16,21 @@ export function pressKey(id: string, press: EntryPress | "note"): string {
   return id + "/" + press;
 }
 
-/* `about` is what a refusal is shown with. Says whether the server did it. */
-async function send(
+/* `about` is what a refusal is shown with, and `onAnswer` is told whether the server did it before the
+   queue is read again. Says the same once it was read. */
+export async function send(
   key: string,
   about: string,
   path: string,
   body: object,
+  onAnswer?: (done: boolean) => void,
 ): Promise<boolean> {
   if (DeploysStore.pressing.value[key]) return false;
   put(DeploysStore.pressing, key, true);
   drop(DeploysStore.refusals, about);
   const refusal = await refusalOf(path, body);
   if (refusal) put(DeploysStore.refusals, about, refusal);
+  onAnswer?.(!refusal);
   await Promise.all([readDeploys(), refresh().catch(() => {})]);
   drop(DeploysStore.pressing, key);
   return !refusal;
@@ -46,10 +49,13 @@ async function refusalOf(path: string, body: object): Promise<string> {
 
 /* ---------- an entry ---------- */
 
+/* "Deploy again" opens the form of a request instead, see `deployAgain()`. */
+export type SentPress = Exclude<EntryPress, "deploy_again">;
+
 /* What each press on an entry asks of the server. */
 function requestOf(
-  { id, url, note }: DeployEntry,
-  press: EntryPress,
+  { id }: DeployEntry,
+  press: SentPress,
 ): { path: string; body: object } {
   const entry = "deploys/" + encodeURIComponent(id) + "/";
   switch (press) {
@@ -57,11 +63,6 @@ function requestOf(
       return { path: entry + "go-on", body: {} };
     case "without_note":
       return { path: entry + "note", body: { note: null } };
-    case "deploy_again":
-      return {
-        path: "deploy-requests",
-        body: { url, ...(note && { note: note.text }) },
-      };
     case "call_off":
     case "give_up":
       return { path: entry + "call-off", body: {} };
@@ -70,7 +71,7 @@ function requestOf(
   }
 }
 
-export function pressEntry(entry: DeployEntry, press: EntryPress): void {
+export function pressEntry(entry: DeployEntry, press: SentPress): void {
   DeploysStore.confirming.value = null;
   const { path, body } = requestOf(entry, press);
   void send(pressKey(entry.id, press), entry.id, path, body);
@@ -106,11 +107,7 @@ export async function saveNote(id: string): Promise<void> {
   if (saved && DeploysStore.noteDrafts.value[id] === text) dropNoteDraft(id);
 }
 
-/* ---------- offers and the hub ---------- */
-
-export function deployOffer({ url }: DeployOffer): void {
-  void send(url, url, "deploy-requests", { url });
-}
+/* ---------- the hub ---------- */
 
 export function startHub(): void {
   void send(DeploysStore.HUB, DeploysStore.HUB, "deploys/hub/start", {});

@@ -12,9 +12,11 @@ import {
   deployedShown,
   deployRef,
   deploysRow,
+  deployTargetOf,
   deployTitle,
   hubLine,
   isDeployHub,
+  itemDeploy,
   lineWords,
   noteCount,
   noteFits,
@@ -25,6 +27,7 @@ import {
   runLabel,
   sectionsOf,
   waitWords,
+  withRequests,
 } from "../../src/rules/deploys.ts";
 import { clockText } from "../../src/rules/time-ago.ts";
 
@@ -88,7 +91,7 @@ describe("the row of the deploys", () => {
 
 test("a session is the hub if it declares the view of the hub", () => {
   assert.strictEqual(isDeployHub({ declaredViews: ["deployments"] }), true);
-  assert.strictEqual(isDeployHub({ declaredViews: ["shelves"] }), false);
+  assert.strictEqual(isDeployHub({ declaredViews: ["initiative"] }), false);
   assert.strictEqual(isDeployHub({}), false);
 });
 
@@ -352,5 +355,103 @@ describe("a note", () => {
   test("is sent as typed, and a blank one is none", () => {
     assert.strictEqual(noteSent(" after noon\n"), " after noon\n");
     assert.strictEqual(noteSent(" \n"), null);
+  });
+});
+
+describe("a request that the queue does not show yet", () => {
+  const at = "2026-03-04T11:59:00Z";
+  const request = (number: number, note: string | null = null) => ({
+    url: "https://github.com/harbour/ferry-times/pull/" + number,
+    repo: "ferry-times",
+    number,
+    title: "Show the winter timetable",
+    note,
+    at,
+  });
+  const offer = (number: number) => ({
+    sid: "a",
+    item: "pr-" + number,
+    url: request(number).url,
+    owner: "harbour",
+    repo: "ferry-times",
+    number,
+    title: "Show the winter timetable",
+  });
+
+  test("stands for itself, and its offer is gone", () => {
+    const asked = request(13, "after noon");
+    const { entries, offers, requested } = withRequests(
+      { entries: [entry()], offers: [offer(13), offer(14)] },
+      { [asked.url]: asked },
+    );
+    assert.deepStrictEqual(entries, [entry()]);
+    assert.deepStrictEqual(offers, [offer(14)]);
+    assert.deepStrictEqual(requested, [asked]);
+  });
+
+  test("renews the entry of its pull request, with nothing of the deploy before", () => {
+    const failed = entry({
+      state: "failed",
+      section: "waiting",
+      note: { text: "before noon", at: "2026-03-04T10:00:00Z" },
+      hubNote: "The tests failed",
+      runs: [{ url: "https://github.com/harbour/ferry-times/actions/runs/1" }],
+      can: ["deploy_again"],
+    } as Partial<DeployEntry>);
+    const asked = request(12, "after noon");
+    const { entries, requested } = withRequests(
+      { entries: [failed], offers: [] },
+      { [asked.url]: asked },
+    );
+    assert.deepStrictEqual(requested, []);
+    assert.deepStrictEqual(entries, [
+      entry({
+        state: "requested",
+        requestedAt: at,
+        note: { text: "after noon", at },
+      }),
+    ]);
+  });
+});
+
+describe("the pull request of an item", () => {
+  test("can be deployed where the server says so, and may be offered", () => {
+    const deploy = { can: true };
+    assert.deepStrictEqual(itemDeploy({ kind: "pr", deploy }), {
+      can: true,
+      offered: false,
+    });
+    assert.deepStrictEqual(
+      itemDeploy({ kind: "pr", deploy, deployReady: true }),
+      { can: true, offered: true },
+    );
+  });
+
+  test("tells the state of its entry", () => {
+    assert.deepStrictEqual(
+      itemDeploy({ kind: "pr", deploy: { id: "7", state: "queued" } }),
+      { can: false, id: "7", state: "queued" },
+    );
+  });
+
+  test("has nothing to do with the deploys where the server says nothing", () => {
+    assert.strictEqual(itemDeploy({ kind: "pr", deployReady: true }), null);
+    assert.strictEqual(itemDeploy({ kind: "pr", deploy: {} }), null);
+    assert.strictEqual(
+      itemDeploy({ kind: "action", deploy: { can: true } }),
+      null,
+    );
+  });
+
+  test("is named as the queue names it", () => {
+    const url = "https://github.com/harbour/ferry-times/pull/12";
+    const target = { url, repo: "ferry-times", number: 12, title: "Winter" };
+    const { title } = target;
+    for (const item of [
+      { url, title },
+      { url, title, repo: "ferry-times", number: 12 },
+      { url, title, repo: "harbour/ferry-times", number: "12" },
+    ])
+      assert.deepStrictEqual(deployTargetOf(item), target);
   });
 });

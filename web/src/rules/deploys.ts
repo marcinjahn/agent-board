@@ -9,8 +9,11 @@ import type {
   DeployRun,
   DeploysReply,
   DeploysSummary,
+  Item,
   Session,
 } from "../payloads.ts";
+import { pullRef } from "./item-rules.ts";
+import { str } from "./notification-rules.ts";
 import { clockText } from "./time-ago.ts";
 
 export type Chip = [tone: string, text: string];
@@ -205,8 +208,8 @@ export function deployRef({
   return number === null ? repo : repo + "#" + number;
 }
 
-export function deployTitle(entry: DeployEntry): string {
-  return entry.title || deployRef(entry);
+export function deployTitle(target: DeployTarget): string {
+  return target.title || deployRef(target);
 }
 
 /* What the entry waits for, in a sentence; "" where its state says it all. */
@@ -269,6 +272,103 @@ export function pressesOf(entry: DeployEntry): PressWords[] {
 
 export function resendable({ can }: DeployEntry): boolean {
   return can.includes("resend");
+}
+
+/* ---------- a request for a deploy ---------- */
+
+/* The pull request that a deploy is asked for, whatever offers the press. */
+export type DeployTarget = Pick<
+  DeployEntry,
+  "url" | "repo" | "number" | "title"
+>;
+
+/* A request that was sent and that the queue does not show yet. */
+export type DeployRequest = DeployTarget & { note: string | null; at: string };
+
+export type QueueShown = Pick<DeploysReply, "entries" | "offers"> & {
+  /** The requests for which the queue has no entry. */
+  requested: DeployRequest[];
+};
+
+/* The queue as it is once the server has taken the requests, which are kept by their address. */
+export function withRequests(
+  { entries, offers }: Pick<DeploysReply, "entries" | "offers">,
+  requests: Record<string, DeployRequest>,
+): QueueShown {
+  const queued = new Set(entries.map(({ url }) => url));
+  const asked = (url: string) => Object.hasOwn(requests, url);
+  return {
+    entries: entries.map((entry) =>
+      asked(entry.url) ? renewed(entry, requests[entry.url]) : entry,
+    ),
+    offers: offers.filter(({ url }) => !asked(url)),
+    requested: Object.values(requests).filter(({ url }) => !queued.has(url)),
+  };
+}
+
+/* The entry without what was said and done for the deploy before. */
+function renewed(
+  { id, url, owner, repo, number, title, order, offeredBy }: DeployEntry,
+  { note, at }: DeployRequest,
+): DeployEntry {
+  return {
+    id,
+    url,
+    owner,
+    repo,
+    number,
+    title,
+    order,
+    state: "requested",
+    requestedBy: "owner",
+    requestedAt: at,
+    ...(offeredBy && { offeredBy }),
+    ...(note !== null && { note: { text: note, at } }),
+    signals: [],
+    runs: [],
+    lines: [],
+    section: "under_way",
+    can: [],
+  };
+}
+
+/* ---------- a pull request among the items ---------- */
+
+/* What the server says of the pull request of an item: that it can be deployed, and whether its
+   session offers it, or how its entry in the queue stands. */
+export type ItemDeploy =
+  { can: true; offered: boolean } | { can: false; id: string; state: string };
+
+/* Null for an item that has nothing to do with the deploys. */
+export function itemDeploy({
+  kind,
+  deploy,
+  deployReady,
+}: {
+  kind?: unknown;
+  deploy?: unknown;
+  deployReady?: unknown;
+}): ItemDeploy | null {
+  if (kind !== "pr" || typeof deploy !== "object" || !deploy) return null;
+  const { can, id, state } = deploy as Record<string, unknown>;
+  if (can === true) return { can, offered: deployReady === true };
+  return typeof id === "string" && id && typeof state === "string"
+    ? { can: false, id, state }
+    : null;
+}
+
+/* Named as the queue names it, by its repository without the owner. */
+export function deployTargetOf(
+  item: Pick<Item, "url" | "repo" | "number" | "title">,
+): DeployTarget {
+  const ref = pullRef(item);
+  const [, repo, number] = /([^/#]+)#(\d+)$/.exec(ref) ?? [];
+  return {
+    url: str(item.url),
+    repo: repo ?? ref,
+    number: number ? Number(number) : null,
+    title: str(item.title) || null,
+  };
 }
 
 /* ---------- the lines typed to the hub ---------- */

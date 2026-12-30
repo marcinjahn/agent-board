@@ -3,6 +3,7 @@
 import { Fragment } from "preact";
 import { useLayoutEffect, useRef } from "preact/hooks";
 
+import { askDeploy, deployAgain, isAsked } from "../deploy-form.ts";
 import { askEntry, pressEntry, pressKey } from "../deploys-presses.ts";
 import { openSession } from "../open-session.ts";
 import type { DeployEntry, DeployRun } from "../payloads.ts";
@@ -13,7 +14,13 @@ import {
   runChip,
   waitWords,
 } from "../rules/deploys.ts";
-import type { Chip, EntryPress, PressWords } from "../rules/deploys.ts";
+import type {
+  Chip,
+  DeployTarget,
+  EntryPress,
+  ItemDeploy,
+  PressWords,
+} from "../rules/deploys.ts";
 import { writeFragment } from "../rules/fragment.ts";
 import * as DeploysStore from "../stores/deploys.ts";
 import { FreeParagraph, RefusalLine, Since } from "./row-parts.tsx";
@@ -41,6 +48,53 @@ export function SessionButton({ sid, name }: { sid: string; name: string }) {
       {name}
     </button>
   );
+}
+
+/* Opens the form for a pull request that has no entry in the queue. `name` tells it from the others of
+   a list. */
+export function DeployButton({
+  target,
+  name,
+}: {
+  target: DeployTarget;
+  name?: string;
+}) {
+  return (
+    <button
+      type="button"
+      class="btn"
+      aria-label={name}
+      disabled={isAsked(target.url)}
+      onClick={() => askDeploy(target)}
+    >
+      Deploy
+    </button>
+  );
+}
+
+/* How the deploy of a pull request among the items stands, with the way to its entry. */
+export function ItemDeployState({
+  deploy,
+  url,
+}: {
+  deploy: ItemDeploy;
+  url: string;
+}) {
+  if (!deploy.can)
+    return (
+      <>
+        <ChipOf chip={deployChip(deploy.state)} />
+        <a
+          class="deploy-question"
+          href={"#" + writeFragment({ sid: null, entry: deploy.id })}
+        >
+          Open the deploy
+        </a>
+      </>
+    );
+  if (Object.hasOwn(DeploysStore.requests.value, url))
+    return <ChipOf chip={deployChip("requested")} />;
+  return deploy.offered ? <span class="hint">offered for deploy</span> : null;
 }
 
 /* What the entry waits for and what was said about it, by the user and by the hub. */
@@ -91,12 +145,18 @@ export function EntryPresses({ entry }: { entry: DeployEntry }) {
   const asked = presses.find(
     ({ press }) => pressKey(entry.id, press) === confirming,
   );
-  const busy = presses.some(
-    ({ press }) => DeploysStore.pressing.value[pressKey(entry.id, press)],
-  );
+  const busy =
+    isAsked(entry.url) ||
+    presses.some(
+      ({ press }) => DeploysStore.pressing.value[pressKey(entry.id, press)],
+    );
   const ask = (press: EntryPress | null) => {
     pressedHere.current = true;
     askEntry(entry, press);
+  };
+  const go = (press: EntryPress) => {
+    if (press === "deploy_again") deployAgain(entry);
+    else pressEntry(entry, press);
   };
 
   /* The pressed button is gone, and the focus with it. */
@@ -114,7 +174,7 @@ export function EntryPresses({ entry }: { entry: DeployEntry }) {
             <button
               type="button"
               class="btn quiet danger"
-              onClick={() => pressEntry(entry, asked.press)}
+              onClick={() => go(asked.press)}
             >
               {asked.question}
             </button>
@@ -130,9 +190,7 @@ export function EntryPresses({ entry }: { entry: DeployEntry }) {
               words={words}
               busy={busy}
               onPress={() =>
-                words.question
-                  ? ask(words.press)
-                  : pressEntry(entry, words.press)
+                words.question ? ask(words.press) : go(words.press)
               }
             />
           ))

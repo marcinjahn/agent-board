@@ -1,23 +1,30 @@
 /* The deploys in place of a session: the hub, then the queue in its sections. They follow the queue on
    their own. */
 
-import { acceptHub, deployOffer, startHub } from "../deploys-presses.ts";
+import { useRef } from "preact/hooks";
+
+import { queueShown } from "../deploy-form.ts";
+import { acceptHub, startHub } from "../deploys-presses.ts";
 import { openEntry } from "../opened-deploy.ts";
 import type { DeployEntry, DeployHub, DeployOffer } from "../payloads.ts";
 import { keepPlace } from "../place.ts";
 import {
+  deployChip,
   deployedShown,
   deployRef,
   deployTitle,
   hubLine,
   sectionsOf,
 } from "../rules/deploys.ts";
+import type { DeployRequest, QueueShown } from "../rules/deploys.ts";
 import { displayedTitle, sessionOf } from "../sessions.ts";
 import * as BoardStore from "../stores/board.ts";
 import * as DeploysStore from "../stores/deploys.ts";
 import * as LayoutStore from "../stores/layout.ts";
 import { deployRowId } from "./deploy-entry.tsx";
 import {
+  ChipOf,
+  DeployButton,
   DeployState,
   DeployWords,
   EntryPresses,
@@ -33,12 +40,19 @@ import {
   PlainRow,
 } from "./grouped-list.tsx";
 import { NoticeBox } from "./marks.tsx";
-import { PullRequestChips, RefusalLine, Since } from "./row-parts.tsx";
+import {
+  FreeParagraph,
+  PullRequestChips,
+  RefusalLine,
+  Since,
+} from "./row-parts.tsx";
+import { useTrackedRow } from "./tracked-row.ts";
 
 /* `timeLabels` is another number when it is to say anew how long ago something was. */
 export function DeploysPlace(_: { timeLabels: number }) {
   if (!DeploysStore.chosen.value) return null;
   const answer = DeploysStore.answer.value;
+  const queue = queueShown();
   const failed = DeploysStore.readFailed.value;
   return (
     <main class="deploys" id="deploys">
@@ -53,8 +67,8 @@ export function DeploysPlace(_: { timeLabels: number }) {
           The deploys could not be read: {failed}
         </NoticeBox>
       )}
-      {answer ? (
-        <Queue entries={answer.entries} offers={answer.offers} />
+      {queue ? (
+        <Queue {...queue} />
       ) : (
         !failed && <p class="empty">Reading the deploys…</p>
       )}
@@ -101,15 +115,9 @@ function Hub({ hub }: { hub: DeployHub }) {
   );
 }
 
-function Queue({
-  entries,
-  offers,
-}: {
-  entries: DeployEntry[];
-  offers: DeployOffer[];
-}) {
+function Queue({ entries, offers, requested }: QueueShown) {
   const { waiting, underWay, deployed } = sectionsOf({ entries });
-  if (!entries.length && !offers.length)
+  if (!entries.length && !offers.length && !requested.length)
     return <p class="empty">Nothing is queued</p>;
   return (
     <div class="deploys-queue">
@@ -123,10 +131,13 @@ function Queue({
           ))}
         </ListGroup>
       )}
-      {underWay.length > 0 && (
+      {underWay.length + requested.length > 0 && (
         <ListGroup id="deploys-under-way" label="Under way">
           {underWay.map((entry, index) => (
             <EntryRow key={entry.id} entry={entry} number={index + 1} />
+          ))}
+          {requested.map((request) => (
+            <RequestRow key={request.url} request={request} />
           ))}
         </ListGroup>
       )}
@@ -148,8 +159,11 @@ function EntryRow({
   const run = entry.runs.at(-1);
   const said = !!(hold || note || hubNote || question || waits);
   const byHub = requestedBy === "hub";
+  const ref = useRef<HTMLButtonElement>(null);
+  useTrackedRow(ref, deployRowId(entry.id));
   return (
     <ListRow
+      rowRef={ref}
       id={deployRowId(entry.id)}
       number={
         number === undefined ? undefined : { value: number, word: "Number" }
@@ -203,16 +217,24 @@ function OfferRow({ offer }: { offer: DeployOffer }) {
           <RefusalLine text={DeploysStore.refusals.value[url] ?? null} />
         </>
       }
-      end={
-        <button
-          type="button"
-          class="btn"
-          aria-label={"Deploy " + deployRef(offer)}
-          disabled={!!DeploysStore.pressing.value[url]}
-          onClick={() => deployOffer(offer)}
-        >
-          Deploy
-        </button>
+      end={<DeployButton target={offer} name={"Deploy " + deployRef(offer)} />}
+    />
+  );
+}
+
+/* A request that the queue does not show yet, so there is nothing to open. */
+function RequestRow({ request }: { request: DeployRequest }) {
+  return (
+    <PlainRow
+      name={deployTitle(request)}
+      line={
+        <>
+          <span class="row">
+            <ChipOf chip={deployChip("requested")} />
+            <span class="grouped-ref">{deployRef(request)}</span>
+          </span>
+          <FreeParagraph text={request.note} prefix="Your note: " />
+        </>
       }
     />
   );
@@ -244,20 +266,7 @@ function Deployed({ deployed }: { deployed: DeployEntry[] }) {
         allOf="deploys-deployed"
       >
         {shown.map((entry) => (
-          <ListRow
-            key={entry.id}
-            id={deployRowId(entry.id)}
-            faint
-            title={deployTitle(entry)}
-            line={
-              <span class="row">
-                <DeployState entry={entry} />
-                <span class="grouped-ref">{deployRef(entry)}</span>
-                <Since iso={entry.finishedAt ?? null} />
-              </span>
-            }
-            onClick={() => openEntry(entry.id)}
-          />
+          <DeployedRow key={entry.id} entry={entry} />
         ))}
         {more > 0 && (
           <MoreRow
@@ -269,5 +278,26 @@ function Deployed({ deployed }: { deployed: DeployEntry[] }) {
         )}
       </ListGroup>
     </FoldedEnd>
+  );
+}
+
+function DeployedRow({ entry }: { entry: DeployEntry }) {
+  const ref = useRef<HTMLButtonElement>(null);
+  useTrackedRow(ref, deployRowId(entry.id));
+  return (
+    <ListRow
+      rowRef={ref}
+      id={deployRowId(entry.id)}
+      faint
+      title={deployTitle(entry)}
+      line={
+        <span class="row">
+          <DeployState entry={entry} />
+          <span class="grouped-ref">{deployRef(entry)}</span>
+          <Since iso={entry.finishedAt ?? null} />
+        </span>
+      }
+      onClick={() => openEntry(entry.id)}
+    />
   );
 }

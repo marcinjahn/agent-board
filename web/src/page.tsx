@@ -41,6 +41,7 @@ import {
   terminalRailHasFocus,
 } from "./components/terminal-rail.tsx";
 import { rescaleTerminalSoon } from "./control-view.ts";
+import { closeDeployForm } from "./deploy-form.ts";
 import { focusIfSeen } from "./focus.ts";
 import { barStands, writeArrangement, writeBarHeight } from "./frame.ts";
 import {
@@ -483,6 +484,7 @@ export function closeSheets(): void {
   closeOpenedRow();
   closeEntry();
   closeResumeSheet();
+  closeDeployForm();
 }
 
 /* For a sheet that is about to open and never stands over another one. It takes over the history
@@ -500,6 +502,7 @@ export function closeOverlays(overlays: readonly Overlay[]): void {
     closeSessionMenu();
     closeShortcuts();
     closeResumeSheet();
+    closeDeployForm();
   }
   if (overlays.includes("opened")) {
     closeOpenedRow();

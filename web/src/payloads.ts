@@ -156,6 +156,11 @@ export type Item = {
   repo?: unknown;
   number?: unknown;
 
+  /** Of a pull request: whether it can be deployed, or how its entry in the queue stands. */
+  deploy?: unknown;
+  /** Whether the session offers its pull request for a deploy. */
+  deployReady?: unknown;
+
   /** These four are of an item of the kind "deploy", which the page draws nowhere. */
   deployState?: unknown;
   runs?: unknown;

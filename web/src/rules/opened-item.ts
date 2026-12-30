@@ -1,6 +1,7 @@
 /* What an item that is open by itself says it is, and which buttons it has. */
 
 import type { Item } from "../payloads.ts";
+import { itemDeploy } from "./deploys.ts";
 import type { Delivery } from "./item-rules.ts";
 import * as ItemRules from "./item-rules.ts";
 import { isOpen, str } from "./notification-rules.ts";
@@ -30,7 +31,8 @@ export type ItemButton =
   | "copy-answer"
   | "send-again"
   | "close"
-  | "copy-typed";
+  | "copy-typed"
+  | "deploy";
 
 export type ItemShown = {
   item: Item;
@@ -52,6 +54,7 @@ export function buttonsOf(shown: ItemShown): ItemButton[] {
     return ItemRules.handedBack(item)
       ? [...sendAgain, "take-back-tick"]
       : ["mark-done", "copy-for-agent"];
+  if (itemDeploy(item)?.can) return ["deploy", ...sendAgain];
   if (item.kind !== "decision" && item.kind !== "report") return sendAgain;
   if (delivery)
     return [...sendAgain, "change-answer", ...copyAnswer(item), ...close];

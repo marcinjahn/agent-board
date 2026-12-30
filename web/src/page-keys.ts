@@ -1,13 +1,14 @@
 /* The keys of the page. One handler offers a key to the parts of the page in turn, and the first
    that takes it is the last. */
 
+import { leaveEntry } from "./components/deploy-entry.tsx";
 import { closePhonePanel } from "./components/open-on-phone.tsx";
 import { focusBesideTerminal } from "./control-opening.ts";
 import { takeOverviewKey } from "./cursor.ts";
+import { closeDeployForm } from "./deploy-form.ts";
 import { isTypedIn } from "./focus.ts";
 import { closeControlView, closeSessions } from "./layout.ts";
 import { openSession } from "./open-session.ts";
-import { leaveEntry } from "./opened-deploy.ts";
 import { leaveOpenedRow } from "./opened-row.ts";
 import {
   closeSessionMenu,
@@ -48,6 +49,10 @@ function offerKey(event: KeyboardEvent): void {
   }
   if (ControlsStore.resumeSheet.value !== null) {
     if (escape) take(event, closeResumeSheet);
+    return;
+  }
+  if (DeploysStore.asking.value) {
+    if (escape) take(event, closeDeployForm);
     return;
   }
   if (LayoutStore.settingsOpen.value) {

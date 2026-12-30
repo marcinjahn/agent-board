@@ -8,7 +8,7 @@ import type { Item, ViewName } from "../../src/payloads.ts";
 import { answerDelivery, offersClose } from "../../src/rules/item-rules.ts";
 import { rowsOf } from "../../src/rules/list-outline.ts";
 import { answered, heldReport, turned } from "../../src/rules/read-reports.ts";
-import { reportsToRead } from "../../src/sessions.ts";
+import { itemsShown, reportsToRead } from "../../src/sessions.ts";
 import type { ListedSession } from "../../src/sessions.ts";
 import * as BoardStore from "../../src/stores/board.ts";
 import * as DeploysStore from "../../src/stores/deploys.ts";
@@ -46,7 +46,7 @@ function lists(
   BoardStore.sessions.value = [session];
   BoardStore.itemsBy.value = { s: items };
   SelectionStore.sid.value = "s";
-  SelectionStore.items.value = items;
+  SelectionStore.items.value = itemsShown("s");
   SelectionStore.query.value = query;
   return readLists(session, null);
 }

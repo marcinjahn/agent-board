@@ -23,6 +23,7 @@ import type {
 } from "../overview-lists.ts";
 import type { Item } from "../payloads.ts";
 import { loadReport } from "../report-bodies.ts";
+import { deployTargetOf, itemDeploy } from "../rules/deploys.ts";
 import * as ItemRules from "../rules/item-rules.ts";
 import type { AnswerOption } from "../rules/item-rules.ts";
 import * as MirroredItems from "../rules/mirrored-items.ts";
@@ -39,8 +40,10 @@ import type { ItemButton } from "../rules/opened-item.ts";
 import { heldReport, shownReport } from "../rules/read-reports.ts";
 import type { ShownReport } from "../rules/read-reports.ts";
 import { ago } from "../rules/time-ago.ts";
+import * as DeploysStore from "../stores/deploys.ts";
 import { put } from "../stores/keyed.ts";
 import * as RowStore from "../stores/rows.ts";
+import { DeployButton, ItemDeployState } from "./deploy-parts.tsx";
 import { ReportBody } from "./report-body.tsx";
 import {
   AgentButton,
@@ -319,6 +322,7 @@ function AnswerForm({
 function PullRequestDetail({ of, entry, values }: PartOf) {
   const { item } = entry;
   const ref = ItemRules.pullRef(item);
+  const deploy = itemDeploy(item);
   return (
     <>
       <div class="row">
@@ -330,6 +334,7 @@ function PullRequestDetail({ of, entry, values }: PartOf) {
           checks={item.checks}
           finished={ItemRules.isFinishedPr(item)}
         />
+        {deploy && <ItemDeployState deploy={deploy} url={str(item.url)} />}
       </div>
       <FreeParagraph text={item.why} />
       <FreeParagraph text={item.unblocks} prefix="Unblocks: " />
@@ -525,7 +530,19 @@ function FootButton({
       return <CloseButton of={of} item={item} />;
     case "copy-typed":
       return <CopyTypedButton of={of} copied={copied} />;
+    case "deploy":
+      return <ItemDeployButton item={item} />;
   }
+}
+
+function ItemDeployButton({ item }: { item: Item }) {
+  const target = deployTargetOf(item);
+  return (
+    <>
+      <RefusalLine text={DeploysStore.refusals.value[target.url] ?? null} />
+      <DeployButton target={target} />
+    </>
+  );
 }
 
 function SubmitButton({ of, text }: { of: ItemRef; text: string }) {

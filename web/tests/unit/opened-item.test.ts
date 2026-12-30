@@ -89,6 +89,19 @@ describe("the buttons at the foot, the main one first", () => {
     assert.deepStrictEqual(buttons(item("action", { status: "done" })), []);
   });
 
+  test("of a pull request deploy it only where the server says that it can be", () => {
+    const deploy = { can: true };
+    assert.deepStrictEqual(buttons(item("pr", { deploy })), ["deploy"]);
+    assert.deepStrictEqual(
+      buttons(item("pr", { deploy: { id: "7", state: "queued" } })),
+      [],
+    );
+    assert.deepStrictEqual(buttons(item("pr", { deploy, status: "done" })), []);
+    assert.deepStrictEqual(buttons(item("pr", { deploy }), { gone: true }), [
+      "copy-typed",
+    ]);
+  });
+
   test("of an item that left the board only copy what was typed", () => {
     assert.deepStrictEqual(
       buttons(item("decision"), { close: true, gone: true }),

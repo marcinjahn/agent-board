@@ -323,15 +323,23 @@ test("each press on an entry and on an offer sends its own request", async ({
       sends: { path: "/api/deploy-requests", body: { url: pullUrl(44) } },
     },
   ];
+  const form = page.locator("#deploy-form");
+  const sendForm = async (noteShown: string) => {
+    await expect(form.getByRole("textbox")).toHaveValue(noteShown);
+    await form.getByRole("button", { name: "Deploy", exact: true }).click();
+    await expect(form).toBeHidden();
+  };
   for (const { number, name, sends } of presses) {
     await entryRow(page, number)
       .getByRole("button", { name, exact: true })
       .click();
+    if (name === "Deploy again") await sendForm(sends.body.note ?? "");
     await expect.poll(() => queue.sent.at(-1), name).toEqual(sends);
   }
   await place(page)
     .getByRole("button", { name: "Deploy ferry-times#45", exact: true })
     .click();
+  await sendForm("");
   await expect
     .poll(() => queue.sent.at(-1))
     .toEqual({ path: "/api/deploy-requests", body: { url: pullUrl(45) } });

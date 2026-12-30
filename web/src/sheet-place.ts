@@ -1,6 +1,7 @@
-/* Where the sheet of an opened row, the session's menu and the sheet to resume a session stand: the
-   box of the pane as far as it is seen, and how far down the page a sheet over it covers, handed to the style sheet. A sheet lies in
-   the browser's top layer, so no pane can hold it. */
+/* Where the sheet of an opened row, the session's menu, the sheet to resume a session and the form of
+   a deploy stand: the box of the pane as far as it is seen, and how far down the page a sheet over it
+   covers, handed to the style sheet. A sheet lies in the browser's top layer, so no pane can hold
+   it. */
 
 import { writeProperty } from "./css-values.ts";
 import { drawnAs, frameBox } from "./frame.ts";
@@ -16,10 +17,12 @@ import * as ControlsStore from "./stores/session-controls.ts";
 /* To be called when such a sheet opens and after whatever may move or resize the pane, or bring or
    take away the bar of the places over it. */
 export function placeSheet(): void {
-  const resume = ControlsStore.resumeSheet.value !== null;
   const opened =
     OpenedStore.opened.value !== null || DeploysStore.opened.value !== null;
-  if (!opened && !LayoutStore.menuOpen.value && !resume) return;
+  const form =
+    ControlsStore.resumeSheet.value !== null ||
+    DeploysStore.asking.value !== null;
+  if (!opened && !LayoutStore.menuOpen.value && !form) return;
   const arrangement = drawnAs("phone") ? "phone" : "desk";
   const follows = frameFollows({
     arrangement,
@@ -59,10 +62,11 @@ export function followPane(): void {
   observer.observe(mainScroll());
 }
 
-/* The menu, the sheet to resume a session and that of a deploy open without a draw of the page. A
+/* The menu, the sheet to resume a session and those of the deploys open without a draw of the page. A
    subscriber runs as the store changes, so the box is measured before they are drawn. */
 export function followMenu(): void {
   DeploysStore.opened.subscribe(placeSheet);
+  DeploysStore.asking.subscribe(placeSheet);
   LayoutStore.menuOpen.subscribe(placeSheet);
   ControlsStore.resumeSheet.subscribe(placeSheet);
 }

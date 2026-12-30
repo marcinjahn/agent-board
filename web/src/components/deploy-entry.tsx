@@ -4,6 +4,7 @@ import { createRef } from "preact";
 import type { ComponentChildren } from "preact";
 import { useLayoutEffect, useRef } from "preact/hooks";
 
+import { queueShown } from "../deploy-form.ts";
 import {
   changeNoteDraft,
   dropNoteDraft,
@@ -12,7 +13,8 @@ import {
   pressKey,
   saveNote,
 } from "../deploys-presses.ts";
-import { closeEntry, leaveEntry } from "../opened-deploy.ts";
+import { focusIfSeen } from "../focus.ts";
+import { closeEntry } from "../opened-deploy.ts";
 import type { DeployEntry } from "../payloads.ts";
 import {
   deployRef,
@@ -35,6 +37,7 @@ import {
 } from "./deploy-parts.tsx";
 import { SafeLink, Since } from "./row-parts.tsx";
 import { Sheet } from "./sheet.tsx";
+import { rowElement } from "./tracked-row.ts";
 
 const WIDTH = 640;
 
@@ -45,7 +48,7 @@ export function deployRowId(id: string): string {
   return "deploy-row-" + id;
 }
 
-export function isTypedInEntry(element: Element | null): boolean {
+function isTypedInEntry(element: Element | null): boolean {
   return (
     element instanceof HTMLTextAreaElement &&
     !!dialog.current?.contains(element)
@@ -53,15 +56,20 @@ export function isTypedInEntry(element: Element | null): boolean {
 }
 
 /* What scrolls gets the focus, so that the keys scroll it. */
-export function focusEntrySheet(): void {
+function focusEntrySheet(): void {
   body.current?.focus({ preventScroll: true });
+}
+
+/* One step out of the sheet: out of the field of the note first. */
+export function leaveEntry(): void {
+  if (isTypedInEntry(document.activeElement)) focusEntrySheet();
+  else closeEntry();
 }
 
 /* `timeLabels` is another number when it is to say anew how long ago something was. */
 export function DeployEntrySheet(_: { timeLabels: number }) {
   const opened = DeploysStore.opened.value;
-  const entry =
-    DeploysStore.answer.value?.entries.find(({ id }) => id === opened) ?? null;
+  const entry = queueShown()?.entries.find(({ id }) => id === opened) ?? null;
   useFocusOf(entry?.id ?? null);
   return (
     <Sheet
@@ -101,9 +109,7 @@ function useFocusOf(id: string | null): void {
     last.current = id;
     if (id !== null) focusEntrySheet();
     else if (left !== null)
-      document
-        .getElementById(deployRowId(left))
-        ?.focus({ preventScroll: true });
+      focusIfSeen(rowElement(deployRowId(left)), { preventScroll: true });
   }, [id]);
 }
 
@@ -154,7 +160,6 @@ function Note({ entry }: { entry: DeployEntry }) {
         id="deploy-entry-note"
         label="Note for the hub"
         value={draft}
-        placeholder="stop before the production deploy and wait for my signal"
         disabled={saving}
         onInput={(text) => changeNoteDraft(id, text)}
       />

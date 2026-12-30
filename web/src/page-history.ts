@@ -166,8 +166,10 @@ function overlaysOpen(): Overlay[] {
   /* The menu is a sheet on a phone only, else a small panel without an entry. */
   const menu =
     LayoutStore.menuOpen.value && LayoutStore.arrangement.value === "phone";
-  const resume = ControlsStore.resumeSheet.value !== null;
-  if (menu || resume || LayoutStore.shortcutsOpen.value) open.push("sheet");
+  const form =
+    ControlsStore.resumeSheet.value !== null ||
+    DeploysStore.asking.value !== null;
+  if (menu || form || LayoutStore.shortcutsOpen.value) open.push("sheet");
   return open;
 }
 

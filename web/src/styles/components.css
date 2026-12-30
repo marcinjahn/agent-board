@@ -2166,8 +2166,14 @@
     flex: 1 1 100%;
   }
 
-  .sheet-content > .pane-foot > .deploy-presses {
+  .sheet-content > .pane-foot > :is(.deploy-presses, .unsaved) {
     flex: 1 1 100%;
+  }
+
+  .deploy-form-title {
+    margin: 0;
+    font-size: var(--text-body);
+    overflow-wrap: anywhere;
   }
 
   .deploy-note,
@@ -2483,7 +2489,7 @@
     font-size: var(--text-note);
   }
 
-  :is(#opened-row, #deploy-entry) .pane-body {
+  :is(#opened-row, #deploy-entry, #deploy-form) .pane-body {
     font-size: var(--text-row);
   }
 
@@ -4069,7 +4075,7 @@
     .sheet-content > .pane-foot > .btn {
       font-size: var(--text-body);
     }
-    :is(#opened-row, #deploy-entry) .pane-body {
+    :is(#opened-row, #deploy-entry, #deploy-form) .pane-body {
       line-height: 23px;
     }
     button.fold {
