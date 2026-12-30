@@ -2,7 +2,9 @@ import assert from "node:assert";
 import { signal } from "@preact/signals";
 import { afterEach, beforeEach, test, vi } from "vitest";
 
+import type { Item, Session } from "../../src/payloads.ts";
 import { KEEP_PAGE, keptPagePrefix } from "../../src/rules/page-build.ts";
+import type { SentMessage } from "../../src/rules/sent-messages.ts";
 
 const PAGE = "https://mypc.tail1234.ts.net/a/";
 
@@ -14,7 +16,6 @@ beforeEach(() => {
 afterEach(() => {
   vi.useRealTimers();
   vi.unstubAllGlobals();
-  vi.doUnmock("../../src/components/message-box.tsx");
   vi.doUnmock("../../src/server.ts");
   vi.doUnmock("../../src/stores/board.ts");
 });
@@ -90,7 +91,6 @@ async function opened({
     kept: "kept" as string | null,
     older: false,
     writing: false,
-    field: { value: "" },
     asked: 0,
     keeps: 0,
     reloads: 0,
@@ -99,11 +99,16 @@ async function opened({
   };
   const offline = signal(false);
   const lastRead = signal<number | null>(null);
+  const sessions = signal<Session[]>([]);
+  const itemsBy = signal<Record<string, Item[]>>({});
 
-  vi.doMock("../../src/components/message-box.tsx", () => ({
-    messageField: () => state.field,
+  vi.doMock("../../src/stores/board.ts", () => ({
+    offline,
+    lastRead,
+    sessions,
+    itemsBy,
+    starting: signal([]),
   }));
-  vi.doMock("../../src/stores/board.ts", () => ({ offline, lastRead }));
   vi.doMock("../../src/server.ts", () => ({
     serverAddress: (path: string) => path,
     writeUnderWay: () => state.writing,
@@ -198,10 +203,13 @@ async function opened({
     page,
     offline,
     lastRead,
+    sessions,
+    itemsBy,
     Page: await import("../../src/page-build.ts"),
     Rows: await import("../../src/stores/rows.ts"),
     Layout: await import("../../src/stores/layout.ts"),
     Images: await import("../../src/stores/images.ts"),
+    Messages: await import("../../src/stores/messages.ts"),
     StartForm: await import("../../src/stores/start-form.ts"),
     Terminal: await import("../../src/stores/terminal.ts"),
     Modals: await import("../../src/modal-stack.ts"),
@@ -216,6 +224,75 @@ const settled = () => vi.advanceTimersByTimeAsync(0);
 async function readBoard({ lastRead }: Opened): Promise<void> {
   lastRead.value = (lastRead.value ?? 0) + 1;
   await settled();
+}
+
+const DECISION: Item = { id: "loan-period", kind: "decision", status: "open" };
+const ANSWERED: Item = { ...DECISION, user: { answer: "Six weeks" } };
+
+/* Has the board list session s1, which takes messages and has a live Control view, with `items`. */
+function listSession(
+  { sessions, itemsBy }: Opened,
+  session: Partial<Session> = {},
+  items: Item[] = [],
+): void {
+  sessions.value = [
+    {
+      id: "s1",
+      needsYou: 0,
+      live: true,
+      controllable: true,
+      takesMessages: true,
+      items,
+      ...session,
+    },
+  ];
+  itemsBy.value = { s1: items };
+}
+
+function listNoSession({ sessions, itemsBy }: Opened): void {
+  sessions.value = [];
+  itemsBy.value = {};
+}
+
+const ENDED = { live: false, controllable: false, takesMessages: undefined };
+const ONLY_CONTROL = { takesMessages: false };
+const ONLY_MESSAGES = { controllable: false };
+
+function typeAnswer(run: Opened, item: Item = DECISION): void {
+  listSession(run, {}, [item]);
+  run.Rows.drafts.value = { "s1/loan-period": "Five weeks" };
+}
+
+function typeMessage(run: Opened, session: Partial<Session> = {}): void {
+  listSession(run, session);
+  run.Messages.draftOf("s1").value = "Go on";
+}
+
+function leaveMessage(
+  run: Opened,
+  state: SentMessage["state"],
+  session: Partial<Session> = {},
+): void {
+  listSession(run, session);
+  run.Messages.sent.value = {
+    s1: [
+      { key: 1, text: "Go on", id: "m1", state, error: "", answeredAt: 1 },
+    ],
+  };
+}
+
+const IMAGE = new File([], "shelf.png");
+
+function addImage(run: Opened): void {
+  listSession(run);
+  run.Terminal.controlSid.value = "s1";
+  run.Images.pending.value.add([IMAGE]);
+}
+
+function leaveImage(run: Opened): void {
+  listSession(run);
+  const image = run.Images.pending.value.enter(IMAGE);
+  run.Terminal.imagesLeft.value = { sid: "s1", images: [image] };
 }
 
 test("a page that runs the host's page build stays as it is", async () => {
@@ -513,20 +590,90 @@ for (const [name, options, reloads] of [
 
 for (const [name, hold, release] of [
   [
-    "a draft of an answer",
-    ({ Rows }) => (Rows.drafts.value = { a: "text" }),
+    "a draft of an answer that is then cleared",
+    (run) => typeAnswer(run),
     ({ Rows }) => (Rows.drafts.value = {}),
   ],
   [
-    "a message not sent",
-    ({ state }) => (state.field.value = "text"),
-    ({ state }) => (state.field.value = ""),
+    "a draft of an answer to an item then answered elsewhere",
+    (run) => typeAnswer(run),
+    (run) => listSession(run, {}, [ANSWERED]),
   ],
   [
-    "a message its session did not take",
-    ({ Terminal }) =>
-      (Terminal.messageLeft.value = { sid: "s1", text: "text", images: [] }),
-    ({ Terminal }) => (Terminal.messageLeft.value = null),
+    "a draft of an answer to an item then closed",
+    (run) => typeAnswer(run),
+    (run) => listSession(run, {}, [{ ...DECISION, status: "done" }]),
+  ],
+  [
+    "a draft of an answer to an item that then leaves the board",
+    (run) => typeAnswer(run),
+    (run) => listSession(run),
+  ],
+  [
+    "a draft in the form to change an answer, which is then left,",
+    (run) => {
+      typeAnswer(run, ANSWERED);
+      run.Rows.editing.value = { "s1/loan-period": true };
+    },
+    ({ Rows }) => (Rows.editing.value = {}),
+  ],
+  [
+    "a draft in the form to change an answer whose item then leaves the board",
+    (run) => {
+      typeAnswer(run, ANSWERED);
+      run.Rows.editing.value = { "s1/loan-period": true };
+    },
+    (run) => listSession(run),
+  ],
+  [
+    "a message not sent",
+    (run) => typeMessage(run),
+    ({ Messages }) => (Messages.draftOf("s1").value = ""),
+  ],
+  [
+    "a message not sent to a session that then ends",
+    (run) => typeMessage(run),
+    (run) => listSession(run, ENDED),
+  ],
+  [
+    "a message not sent to a session that then leaves the board",
+    (run) => typeMessage(run),
+    listNoSession,
+  ],
+  [
+    "a message not sent to a session that has only its Control view",
+    (run) => typeMessage(run, ONLY_CONTROL),
+    (run) => listSession(run, { ...ONLY_CONTROL, controllable: false }),
+  ],
+  [
+    "a message not sent to a session that only takes messages",
+    (run) => typeMessage(run, ONLY_MESSAGES),
+    (run) => listSession(run, { ...ONLY_MESSAGES, takesMessages: false }),
+  ],
+  [
+    "a failed message to a session that then ends",
+    (run) => leaveMessage(run, "failed"),
+    (run) => listSession(run, ENDED),
+  ],
+  [
+    "a message still being sent after its request was answered",
+    (run) => leaveMessage(run, "sending"),
+    (run) => leaveMessage(run, "delivered"),
+  ],
+  [
+    "a message still being sent to a session that has ended",
+    (run) => leaveMessage(run, "sending", ENDED),
+    (run) => leaveMessage(run, "unknown", ENDED),
+  ],
+  [
+    "an image in the message box of a session that then ends",
+    addImage,
+    (run) => listSession(run, ENDED),
+  ],
+  [
+    "an image left behind for a session that then ends",
+    leaveImage,
+    (run) => listSession(run, ENDED),
   ],
   [
     "text in a focused field",
@@ -567,6 +714,7 @@ for (const [name, hold, release] of [
     assert.strictEqual(run.state.reloads, 0);
 
     release(run);
+    await readBoard(run);
     await readBoard(run);
 
     assert.strictEqual(run.state.reloads, 1);

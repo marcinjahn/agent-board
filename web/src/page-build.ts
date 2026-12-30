@@ -3,15 +3,19 @@
    running one, has the worker keep it and reloads. `rules/page-build.ts` decides, and
    `service-worker.js` keeps and answers. */
 
-import { messageField } from "./components/message-box.tsx";
 import { topmostModal } from "./modal-stack.ts";
+import { handedBack } from "./rules/item-rules.ts";
+import { isOpen } from "./rules/notification-rules.ts";
 import * as PageBuildRules from "./rules/page-build.ts";
-import type { PageBuild, ReloadHolds } from "./rules/page-build.ts";
+import type { PageBuild, ReloadHolds, Unsent } from "./rules/page-build.ts";
+import { itemKey } from "./rules/session-follow.ts";
 import { request, writeUnderWay } from "./server.ts";
 import { startWorker } from "./service-worker.ts";
+import { controlState, itemsShown, sessionOf } from "./sessions.ts";
 import * as BoardStore from "./stores/board.ts";
 import * as ImageStore from "./stores/images.ts";
 import * as LayoutStore from "./stores/layout.ts";
+import * as MessageStore from "./stores/messages.ts";
 import * as Remembered from "./stores/remembered.ts";
 import * as RowStore from "./stores/rows.ts";
 import * as StartFormStore from "./stores/start-form.ts";
@@ -210,12 +214,65 @@ function reloadHolds(): ReloadHolds {
 
 function textUnsent(): boolean {
   return (
-    Object.values(RowStore.drafts.value).some((draft) => draft.trim()) ||
-    messageField().value !== "" ||
-    ImageStore.pending.value.list().length > 0 ||
-    TerminalStore.messageLeft.value !== null ||
-    typingInField()
+    typingInField() ||
+    [...unsentAnswers(), ...unsentMessages(), ...unsentImages()].some(
+      PageBuildRules.holdsReload,
+    )
   );
+}
+
+/* The drafts of items that left the board are not among them: their keys lead to no item. */
+function unsentAnswers(): Unsent[] {
+  return Object.keys(BoardStore.itemsBy.value).flatMap((sid) =>
+    itemsShown(sid).map((item) => {
+      const key = itemKey(sid, item.id);
+      return {
+        kind: "answer" as const,
+        text: RowStore.drafts.value[key] ?? "",
+        itemOpen: isOpen(item),
+        answered: handedBack(item),
+        formOpen: !!RowStore.editing.value[key],
+      };
+    }),
+  );
+}
+
+function unsentMessages(): Unsent[] {
+  return MessageStore.sessionsWrittenTo().flatMap((sid) => {
+    const takesMessages = canTakeMessages(sid);
+    const messages = MessageStore.sent.value[sid] ?? [];
+    return [
+      {
+        kind: "draft" as const,
+        text: MessageStore.draftOf(sid).value,
+        takesMessages,
+      },
+      ...messages.map(({ state }) => ({
+        kind: "message" as const,
+        state,
+        takesMessages,
+      })),
+    ];
+  });
+}
+
+function unsentImages(): Unsent[] {
+  const inBox = ImageStore.pending.value.list().length > 0;
+  const left = TerminalStore.imagesLeft.value;
+  return [
+    ...(inBox ? [TerminalStore.controlSid.value] : []),
+    ...(left ? [left.sid] : []),
+  ].map((sid) => ({ kind: "images", controlLive: isControlLive(sid) }));
+}
+
+/* From the board or through the terminal of its Control view. */
+function canTakeMessages(sid: string): boolean {
+  return sessionOf(sid)?.takesMessages === true || isControlLive(sid);
+}
+
+function isControlLive(sid: string | null): boolean {
+  const session = sessionOf(sid);
+  return !!session && controlState(session) === "live";
 }
 
 /* The terminal takes its keys through a field of its own, whose text is not the user's. */

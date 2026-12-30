@@ -4,12 +4,13 @@ import { test } from "vitest";
 import {
   buildName,
   comparisonDue,
+  holdsReload,
   keptPagePrefix,
   mayReload,
   pageBuildIn,
   pageBuildOf,
 } from "../../src/rules/page-build.ts";
-import type { ReloadHolds } from "../../src/rules/page-build.ts";
+import type { ReloadHolds, Unsent } from "../../src/rules/page-build.ts";
 
 const BASE = "https://mypc.tail1234.ts.net/a/";
 const SCRIPT =
@@ -100,6 +101,84 @@ for (const [name, standing, due] of [
 ] as const) {
   test(`a comparison is ${due ? "" : "not "}due ${name}`, () => {
     assert.strictEqual(comparisonDue({ ...IN_SIGHT, ...standing }), due);
+  });
+}
+
+const ANSWER: Unsent = {
+  kind: "answer",
+  text: "Five weeks",
+  itemOpen: true,
+  answered: false,
+  formOpen: false,
+};
+const ANSWERED: Unsent = { ...ANSWER, answered: true };
+const DRAFT: Unsent = { kind: "draft", text: "Go on", takesMessages: true };
+const FAILED: Unsent = {
+  kind: "message",
+  state: "failed",
+  takesMessages: true,
+};
+
+for (const [name, unsent, holds] of [
+  ["an answer for an open item", ANSWER, true],
+  ["an answer for a closed item", { ...ANSWER, itemOpen: false }, false],
+  ["a blank answer", { ...ANSWER, text: " \n" }, false],
+  [
+    "an answer for an answered item whose form is open",
+    { ...ANSWERED, formOpen: true },
+    true,
+  ],
+  ["an answer for an answered item whose form is closed", ANSWERED, false],
+  [
+    "an answer for a closed item whose form was left open",
+    { ...ANSWERED, formOpen: true, itemOpen: false },
+    false,
+  ],
+  ["a draft for a session that takes messages", DRAFT, true],
+  [
+    "a draft for a session that takes none",
+    { ...DRAFT, takesMessages: false },
+    false,
+  ],
+  ["a blank draft", { ...DRAFT, text: " \n" }, false],
+  ["a failed message", FAILED, true],
+  ["an unconfirmed message", { ...FAILED, state: "unconfirmed" }, true],
+  ["a message of unknown outcome", { ...FAILED, state: "unknown" }, true],
+  [
+    "a failed message to a session that takes none",
+    { ...FAILED, takesMessages: false },
+    false,
+  ],
+  [
+    "an unconfirmed message to a session that takes none",
+    { ...FAILED, state: "unconfirmed", takesMessages: false },
+    false,
+  ],
+  [
+    "a message of unknown outcome to a session that takes none",
+    { ...FAILED, state: "unknown", takesMessages: false },
+    false,
+  ],
+  ["a message being sent", { ...FAILED, state: "sending" }, true],
+  [
+    "a message being sent to a session that takes none any more",
+    { ...FAILED, state: "sending", takesMessages: false },
+    true,
+  ],
+  ["a delivered message", { ...FAILED, state: "delivered" }, false],
+  [
+    "images for a live Control view",
+    { kind: "images", controlLive: true },
+    true,
+  ],
+  [
+    "images for a Control view that is not live",
+    { kind: "images", controlLive: false },
+    false,
+  ],
+] satisfies [string, Unsent, boolean][]) {
+  test(`${name} ${holds ? "holds" : "does not hold"} the reload back`, () => {
+    assert.strictEqual(holdsReload(unsent), holds);
   });
 }
 

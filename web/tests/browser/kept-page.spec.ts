@@ -3,6 +3,7 @@ import path from "node:path";
 
 import type { Page } from "@playwright/test";
 
+import { KEEP_PAGE } from "../../src/rules/page-build.ts";
 import { openPlan } from "./initiative";
 import { expectKept, openAgain, openFirst } from "./kept-page";
 import { boardRead, closeSheet, openItem, openedSheet, poll } from "./overview";
@@ -45,6 +46,24 @@ async function comparedAfter(
 
 const returnAndCompare = (page: Page) =>
   comparedAfter(page, () => leaveAndReturn(page));
+
+/**
+ * Waits until the worker has answered every keep the page asked for so far. It takes them in turn, so
+ * one more is answered last. The device has the page build some time before the page is told.
+ */
+async function keepsAnswered(page: Page): Promise<void> {
+  await page.evaluate(
+    (type) =>
+      new Promise<void>((resolve) => {
+        const { port1, port2 } = new MessageChannel();
+        port1.onmessage = ({ data }) => {
+          if ("result" in data) resolve();
+        };
+        navigator.serviceWorker.controller!.postMessage({ type }, [port2]);
+      }),
+    KEEP_PAGE,
+  );
+}
 
 test(
   "a request below api/ of a page the worker controls reaches the routes of the test",
@@ -269,34 +288,63 @@ for (const { what, file, damage } of BROKEN)
   );
 
 test.describe("a draft", () => {
-  /** Leaves a typed answer behind in a page whose host then serves another page build. */
-  async function draftOverUpdate(
-    page: Page,
-    host: StandInHost,
-    sid: string,
-  ): Promise<void> {
+  /** Types an answer to the loan period and leaves it unsaved in its closed sheet. */
+  async function leaveDraft(page: Page, sid: string): Promise<void> {
     await page.goto(`/#${sid}`);
     const sheet = await openItem(page, "loan-period");
     await sheet
       .getByRole("textbox", { name: "Your answer" })
       .fill("Five weeks");
     await closeSheet(page);
+  }
+
+  /** Has the host serve another page build, which the page keeps and does not reload for. */
+  async function expectHeldBack(page: Page, host: StandInHost): Promise<void> {
     host.serve("second");
 
     await leaveAndReturn(page);
     await expectKept(page, "second");
+    await keepsAnswered(page);
     await nextRead(page);
     await nextRead(page);
 
+    /* The window notes a reload before it asks for it, and the old page stays in sight until the new
+       one arrives. */
+    const noted = await page.evaluate(() => Object.keys(sessionStorage));
+    expect(noted, "no reload is on its way").toEqual([]);
     await expectBuild(page, "first");
-    await openItem(page, "loan-period");
+    const sheet = await openItem(page, "loan-period");
     await expect(
       sheet.getByRole("textbox", { name: "Your answer" }),
     ).toHaveValue("Five weeks");
   }
 
+  async function draftOverUpdate(
+    page: Page,
+    host: StandInHost,
+    sid: string,
+  ): Promise<void> {
+    await leaveDraft(page, sid);
+    await expectHeldBack(page, host);
+  }
+
+  /** Answers the item in a page of another device. */
+  async function answerElsewhere(
+    other: Page,
+    sid: string,
+    item: string,
+  ): Promise<void> {
+    await other.goto(`/#${sid}`);
+    const sheet = await openItem(other, item);
+    await sheet.getByRole("textbox", { name: "Your answer" }).fill("Six weeks");
+    const saved = other.waitForResponse(/\/user$/);
+    await sheet.getByRole("button", { name: "Save answer" }).click();
+    expect((await saved).ok()).toBe(true);
+  }
+
   const ITEMS = {
     "loan-period": { kind: "decision", title: "How long is a loan?" },
+    "reminder-time": { kind: "decision", title: "When is a reminder sent?" },
   };
 
   test(
@@ -339,6 +387,43 @@ test.describe("a draft", () => {
 
       await expectBuild(page, "second");
       expect(loads()).toBe(2);
+    },
+  );
+
+  test(
+    "lets the new page in once its item was answered on another device, after one reload",
+    ANY_SIZE,
+    async ({ context, host, sessions, openPage }) => {
+      const { sid } = await sessions.add({ items: ITEMS });
+      const { page, loads } = await openFirst(context);
+      await leaveDraft(page, sid);
+      await answerElsewhere(await openPage({}), sid, "loan-period");
+      await nextRead(page);
+      host.serve("second");
+
+      await leaveAndReturn(page);
+
+      await expectBuild(page, "second");
+      await returnAndCompare(page);
+      await nextRead(page);
+      await expectBuild(page, "second");
+      expect(loads()).toBe(2);
+    },
+  );
+
+  test(
+    "holds the new page back while only another item was answered on another device",
+    ANY_SIZE,
+    async ({ context, host, sessions, openPage }) => {
+      const { sid } = await sessions.add({ items: ITEMS });
+      const { page, loads } = await openFirst(context);
+      await leaveDraft(page, sid);
+      await answerElsewhere(await openPage({}), sid, "reminder-time");
+      await nextRead(page);
+
+      await expectHeldBack(page, host);
+
+      expect(loads()).toBe(1);
     },
   );
 });

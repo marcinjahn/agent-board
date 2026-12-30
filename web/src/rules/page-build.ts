@@ -1,6 +1,9 @@
 /* The rules of a page build: which one a document is, whether two are the same, and whether the page
    may reload now to show another one. */
 
+import { isLeftToUser } from "./sent-messages.ts";
+import type { SentMessage } from "./sent-messages.ts";
+
 /** The addresses of the script and the stylesheets that a document names. */
 export type PageBuild = { script: string; stylesheets: string[] };
 
@@ -107,10 +110,49 @@ export function comparisonDue(standing: ComparisonStanding): boolean {
   );
 }
 
+/** Something the user wrote or added that a reload would take away, and what is known of the place it
+ * is for. */
+export type Unsent =
+  | {
+      kind: "answer";
+      text: string;
+      /** Its item is on the board and open. */
+      itemOpen: boolean;
+      /** The user gave an answer to the item, here or on another device. */
+      answered: boolean;
+      /** The form to change that answer is open. */
+      formOpen: boolean;
+    }
+  | { kind: "draft"; text: string; takesMessages: boolean }
+  | { kind: "message"; state: SentMessage["state"]; takesMessages: boolean }
+  | { kind: "images"; controlLive: boolean };
+
+/** Whether the user can still send it, or it is on its way. What has nowhere to go any more would
+ * keep the page on an old page build without end. */
+export function holdsReload(unsent: Unsent): boolean {
+  switch (unsent.kind) {
+    case "answer":
+      return (
+        unsent.text.trim() !== "" &&
+        unsent.itemOpen &&
+        (!unsent.answered || unsent.formOpen)
+      );
+    case "draft":
+      return unsent.text.trim() !== "" && unsent.takesMessages;
+    case "message":
+      return (
+        unsent.state === "sending" ||
+        (isLeftToUser(unsent) && unsent.takesMessages)
+      );
+    case "images":
+      return unsent.controlLive;
+  }
+}
+
 /** What stands against a reload of the page. */
 export type ReloadHolds = {
   hidden: boolean;
-  /** Text was typed that is neither sent nor saved. */
+  /** There is text in the field with the focus, or something unsent that holdsReload(). */
   textUnsent: boolean;
   startFormOpen: boolean;
   sheetOpen: boolean;
