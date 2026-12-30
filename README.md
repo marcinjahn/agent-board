@@ -3442,7 +3442,7 @@ things on the board wait for you. It needs Noctalia 5.4 or newer, and `xdg-open`
 browser. Its first version ran on a real bar, a horizontal one with a dark theme. The tests run it
 without a bar; a light theme, a vertical bar and a second screen have not been tried.
 
-The **bar widget** is the board's mark, a glyph in the bar's own color:
+The **bar widget** is the board's mark, a glyph in the color of the bar's icons:
 
 - With things waiting, their number stands beside it, below it on a vertical bar, as text in the
   theme's color, `99+` above 99, and the tooltip says "{count} waiting for you".
@@ -3495,7 +3495,8 @@ The widget on a bar has two more:
 - "Hide at zero": hides the mark while nothing waits for you; off by default. The mark still shows
   when the board cannot be reached.
 - "Color of the count": "The theme's color", by default, which is the `primary` role of the theme's
-  palette, or "The bar's color", the same as the mark's. The number in the panel stays amber.
+  palette, or "The bar's color", which is the color of the bar's text. It differs from the mark's
+  where you gave the bar's icons a color of their own. The number in the panel stays amber.
 
 After an update of the board, run `agent-board noctalia install` again. It also removes a file of its
 own that the new version no longer has, and prints `Removed <path>`. `agent-board noctalia status`

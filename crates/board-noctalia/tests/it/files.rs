@@ -10,7 +10,7 @@ use sha2::{Digest as _, Sha256};
 
 /// The version whose files `RECORDED_DIGEST` was made of.
 const RECORDED_VERSION: &str = "1.1.0";
-const RECORDED_DIGEST: &str = "4cc3ecc51b7ffc41af0876e63f760e8b893e4c47cb5060d7326fd0f64918c282";
+const RECORDED_DIGEST: &str = "719da7a6dfe655bd67da06674cc9e4d9fcf6ef2abf47610e32e816523db7bfc9";
 
 fn plugin_directory() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))

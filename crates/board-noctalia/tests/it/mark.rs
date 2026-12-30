@@ -52,12 +52,12 @@ impl Bar {
             .expect("the opacity is a number")
     }
 
-    /// `None` is the bar's own color.
+    /// `None` is the color of the bar's icons.
     fn mark_color(&self) -> Option<Json> {
         self.glyph().props.get("color").cloned()
     }
 
-    /// `None` is the bar's own color.
+    /// `None` is the color of the bar's text.
     fn number_color(&self) -> Option<Json> {
         self.shell.bar().only("label").props.get("color").cloned()
     }
