@@ -1,7 +1,9 @@
 /* The on-screen keyboard: whether it is open, and what the page gives it. */
 
-import { controlHasFocus } from "./components/control-view.tsx";
-import { messageField } from "./components/message-box.tsx";
+import {
+  controlHasFocus,
+  controlMessageBox,
+} from "./components/control-view.tsx";
 import { searchInput } from "./components/items-frame.tsx";
 import {
   isMarkedForRoom,
@@ -48,7 +50,7 @@ function isTextField(element: Element): boolean {
 /* The message box and the terminal's own textarea, which stand above the keyboard by themselves. */
 function isSessionField(element: Element): boolean {
   return (
-    element === messageField() ||
+    element === controlMessageBox()?.field ||
     element === TerminalStore.terminal.value?.term.textarea
   );
 }
@@ -403,7 +405,7 @@ function updateKeyboard(
   refocused: boolean,
 ): void {
   const field = document.activeElement;
-  const inMessage = field === messageField();
+  const inMessage = !!field && field === controlMessageBox()?.field;
   const panes = PageLayout.touchPanes(arrangementAndPointer());
   const counts = (use: KeyboardUse | null) =>
     panes ? use !== null : use === "session";

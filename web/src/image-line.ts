@@ -1,6 +1,6 @@
 /* The line in which images and the message sent with them go into the prompt. */
 
-import { messageField } from "./components/message-box.tsx";
+import { controlMessageBox } from "./components/control-view.tsx";
 import { inputsNow } from "./control-view.ts";
 import {
   holdPendingImages,
@@ -9,7 +9,7 @@ import {
   showPendingImages,
 } from "./images.ts";
 import { finePointer } from "./layout.ts";
-import { resumeSend } from "./message-box.ts";
+import { messageSent, resumeSend } from "./message-box.ts";
 import { drawControl } from "./page.tsx";
 import type { Refusal } from "./payloads.ts";
 import * as ImageAttach from "./rules/image-attach.ts";
@@ -21,7 +21,9 @@ import type { OpenTerminal } from "./stores/terminal.ts";
 import { ENTER, pressKey, sendTerminal, sendText } from "./terminal-input.ts";
 
 /* The line of a session that takes images. */
-export function openImageLine(open: OpenTerminal): ImageAttach.ImageLine<PendingImage<File>> {
+export function openImageLine(
+  open: OpenTerminal,
+): ImageAttach.ImageLine<PendingImage<File>> {
   return new ImageAttach.ImageLine<PendingImage<File>>(
     {
       readiness: () => {
@@ -37,7 +39,7 @@ export function openImageLine(open: OpenTerminal): ImageAttach.ImageLine<Pending
       },
       /* On a touch screen the focus in the message box keeps the on-screen keyboard open. */
       makeRoom: () => {
-        if (!finePointer.matches) messageField().blur();
+        if (!finePointer.matches) controlMessageBox()?.field.blur();
       },
       paste: (path) => {
         open.pastingPath = true;
@@ -49,7 +51,8 @@ export function openImageLine(open: OpenTerminal): ImageAttach.ImageLine<Pending
       },
       /* Not sendInput(): neither changes the prompt. */
       hold: () => sendTerminal(open, JSON.stringify({ type: "holdPrompt" })),
-      release: () => sendTerminal(open, JSON.stringify({ type: "releasePrompt" })),
+      release: () =>
+        sendTerminal(open, JSON.stringify({ type: "releasePrompt" })),
       sendMessage: (text) => sendText(open, text),
       pressEnter: () => pressKey(open, ENTER),
       taken: (entry) => {
@@ -67,8 +70,7 @@ export function openImageLine(open: OpenTerminal): ImageAttach.ImageLine<Pending
       ended: (sent) => {
         ImageStore.sending.value = false;
         drawControl({ inputs: inputsNow(open) });
-        /* Read-only since the Send began, so it holds just what was sent. */
-        if (sent) messageField().value = "";
+        if (sent) messageSent();
       },
       idle: () => holdPendingImages(false),
     },
@@ -96,7 +98,9 @@ export function closeImageLine(open: OpenTerminal): void {
 export function pasteImages(open: OpenTerminal, images: File[]): void {
   if (!images.length) return;
   holdPendingImages(true);
-  open.line?.pasteImages(images.map((image) => ImageStore.pending.value.enter(image)));
+  open.line?.pasteImages(
+    images.map((image) => ImageStore.pending.value.enter(image)),
+  );
 }
 
 /* Calls `done(refusal)` or `done(null, path)`, unless the function it returns has been called
@@ -113,7 +117,9 @@ function uploadImage(sid: string, image: File, done: Done<string>): () => void {
     const data = url.slice(url.indexOf(",") + 1);
     sendForReply(sessionPath(sid) + "/images", { data }, cancelled.signal).then(
       (reply) => {
-        const body = (reply.body ?? {}) as { path?: unknown } & Partial<Refusal>;
+        const body = (reply.body ?? {}) as {
+          path?: unknown;
+        } & Partial<Refusal>;
         const path = reply.ok && str(body.path);
         if (path) answer(null, path);
         else answer(str(body.error) || "HTTP " + reply.status);

@@ -80,7 +80,9 @@ testOnKeptSession(
     const [before] = terminal.frames("fit");
     const area = { height: 480, top: 40 };
 
-    await page.locator("#message-text").tap();
+    await page
+      .locator('.message-box[data-place="control"] .message-text')
+      .tap();
     await keyboard.slides(
       [{ height: 700, top: 0 }, { height: 560, top: 20 }, area],
       60,
@@ -90,13 +92,15 @@ testOnKeptSession(
       for (const part of [
         "#phone-bar",
         "#terminal-frame",
-        "#message-box",
+        '.message-box[data-place="control"]',
         "#key-row",
       ]) {
         await expect(page.locator(part)).toBeVisible();
         await expectInside(page.locator(part), area);
       }
-      await expect(page.locator("#message-text")).toBeFocused();
+      await expect(
+        page.locator('.message-box[data-place="control"] .message-text'),
+      ).toBeFocused();
       await expect(page.locator("#places-bar")).toBeHidden();
       await expectFrameOn(page, area);
       await expectDocumentStill(page);
@@ -136,7 +140,9 @@ testOnKeptSession(
 
     /* Opens the keyboard, takes the focus away, and expects the whole view and one new size. */
     const expectWholeAfterLeaving = async (closes?: () => Promise<void>) => {
-      const field = page.locator("#message-text");
+      const field = page.locator(
+        '.message-box[data-place="control"] .message-text',
+      );
       const asked = terminal.frames("fit").length;
       await field.tap();
       await keyboard.leaves(area);
@@ -186,7 +192,7 @@ testOnKeptSession(
   async ({ page, keptSession: { sid }, terminal }) => {
     const keyboard = await PhoneKeyboard.of(page);
     await openControl(page, terminal, sid);
-    const message = page.locator("#message-box");
+    const message = page.locator('.message-box[data-place="control"]');
     const keys = page.locator("#key-row");
     const inputsEnd = async () => {
       await expect(message).toBeVisible();
@@ -208,7 +214,9 @@ testOnKeptSession(
     await expectAboveBar();
 
     const area = { height: 480, top: 40 };
-    await page.locator("#message-text").tap();
+    await page
+      .locator('.message-box[data-place="control"] .message-text')
+      .tap();
     await keyboard.leaves(area);
     await page.clock.runFor(SETTLED_MS);
     await expect(page.locator("#places-bar")).toBeHidden();
@@ -228,7 +236,9 @@ testOnKeptSession(
   async ({ page, keptSession: { sid }, terminal }) => {
     const keyboard = await PhoneKeyboard.of(page);
     await openControl(page, terminal, sid);
-    const field = page.locator("#message-text");
+    const field = page.locator(
+      '.message-box[data-place="control"] .message-text',
+    );
     const area = { height: 480, top: 40 };
     const settle = () => page.clock.runFor(SETTLED_MS);
     const expectBoxInSight = async () => {
@@ -283,7 +293,10 @@ testOnKeptSession(
 
     await expectInside(page.locator("#terminal-frame"), area);
     await expectInside(page.locator("#key-row"), area);
-    await expectInside(page.locator("#message-box"), area);
+    await expectInside(
+      page.locator('.message-box[data-place="control"]'),
+      area,
+    );
     await expectFrameOn(page, area);
     await expectDocumentStill(page);
   },
@@ -300,11 +313,13 @@ test.describe("on a phone held sideways", () => {
       const bar = page.locator("#phone-bar");
       const keys = page.locator("#key-row");
       const frame = page.locator("#terminal-frame");
-      const message = page.locator("#message-box");
+      const message = page.locator('.message-box[data-place="control"]');
       const area = { height: 190, top: 30 };
       await expect(bar).toBeVisible();
 
-      await page.locator("#message-text").tap();
+      await page
+        .locator('.message-box[data-place="control"] .message-text')
+        .tap();
       await keyboard.leaves(area);
       await page.clock.runFor(SETTLED_MS);
       await expect(bar).toBeHidden();
@@ -340,17 +355,21 @@ test.describe("on a phone held sideways", () => {
       const bar = page.locator("#phone-bar");
       const keys = page.locator("#key-row");
       const frame = page.locator("#terminal-frame");
-      const message = page.locator("#message-box");
+      const message = page.locator('.message-box[data-place="control"]');
       const area = { height: 100, top: 30 };
 
-      await page.locator("#message-text").tap();
+      await page
+        .locator('.message-box[data-place="control"] .message-text')
+        .tap();
       await keyboard.leaves(area);
       await page.clock.runFor(SETTLED_MS);
       for (const part of [bar, keys, frame]) await expect(part).toBeHidden();
       await expectInside(message, area);
 
       await test.step("a blur brings the other parts back while the area is still low", async () => {
-        await page.locator("#message-text").blur();
+        await page
+          .locator('.message-box[data-place="control"] .message-text')
+          .blur();
         await page.clock.runFor(1);
         for (const part of [bar, keys, frame, message])
           await expect(part).toBeVisible();

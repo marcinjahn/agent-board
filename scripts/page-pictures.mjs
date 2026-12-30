@@ -2126,7 +2126,7 @@ const terminalPaneScene = (
   arrangements: ["desk"],
   steps: [
     { show: "#terminal-frame .xterm-rows" },
-    { show: "#message-text" },
+    { show: '.message-box[data-place="control"] .message-text' },
     ...steps,
   ],
   window: true,
@@ -3522,7 +3522,10 @@ const SCENES = [
     hash: "loans/control",
     ready: "#terminal-frame .xterm-rows",
     arrangements: ["phone"],
-    steps: [{ click: "#message-text" }, { keyboard: { height: 480, top: 0 } }],
+    steps: [
+      { click: '.message-box[data-place="control"] .message-text' },
+      { keyboard: { height: 480, top: 0 } },
+    ],
     focused: true,
     window: true,
   },

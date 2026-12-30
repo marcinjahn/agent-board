@@ -74,8 +74,12 @@ test("a session that has to be stopped by force is shown as ending until it has 
     terminal.tell({ type: "alive" });
     await replies.read();
     await expect(status).toHaveText("Ending…");
-    await expect(page.locator("#message-text")).toBeDisabled();
-    await expect(page.locator("#message-send")).toBeDisabled();
+    await expect(
+      page.locator('.message-box[data-place="control"] .message-text'),
+    ).toBeDisabled();
+    await expect(
+      page.locator('.message-box[data-place="control"] .message-send'),
+    ).toBeDisabled();
   }
   expect(asked).toEqual([`/api/sessions/${sid}/ending`]);
 
@@ -103,7 +107,7 @@ test("a session that has to be stopped by force is shown as ending until it has 
   }
   await expect(page.locator("#control")).toBeHidden();
   await expect(page.locator("#terminal-frame")).toBeHidden();
-  await expect(page.locator("#message-box")).toBeHidden();
+  await expect(page.locator('.message-box[data-place="control"]')).toBeHidden();
   await expect(sessionMenu(page)).toBeHidden();
   await openSessionMenu(page);
   await expect(sessionMenu(page).locator("#archive")).toHaveText(
@@ -239,7 +243,9 @@ test("an ending that fails says why, also with the menu closed, and can be asked
   await expect(
     page.getByRole("button", { name: "End session", exact: true }),
   ).toBeVisible();
-  await expect(page.locator("#message-send")).toBeEnabled();
+  await expect(
+    page.locator('.message-box[data-place="control"] .message-send'),
+  ).toBeEnabled();
 
   await closeSessionMenu(page);
   await expect(page.locator("#end-note")).toBeVisible();

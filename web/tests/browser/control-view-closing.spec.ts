@@ -26,7 +26,9 @@ test.describe("at the desk", () => {
     await expect(wrap).toHaveAttribute("data-view", "both");
     await expect(rail).toBeHidden();
     expect(await storedValue(page, "agent-board.terminal")).toBeNull();
-    await page.locator("#message-text").fill("Ask the supplier once more");
+    await page
+      .locator('.message-box[data-place="control"] .message-text')
+      .fill("Ask the supplier once more");
 
     await page.locator("#terminal-close").click();
 
@@ -49,9 +51,9 @@ test.describe("at the desk", () => {
     await expect(control).toBeVisible();
     await expect(rail).toBeHidden();
     await expect(page.locator("#terminal-close")).toBeFocused();
-    await expect(page.locator("#message-text")).toHaveValue(
-      "Ask the supplier once more",
-    );
+    await expect(
+      page.locator('.message-box[data-place="control"] .message-text'),
+    ).toHaveValue("Ask the supplier once more");
     expect(await storedValue(page, "agent-board.terminal")).toBeNull();
     expect(terminal.typed(), "nothing is typed into the session").toBe("");
   });

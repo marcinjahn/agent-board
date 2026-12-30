@@ -1,7 +1,20 @@
-/* The message box: its height, and sending what it holds with the images beside it. */
+/* The message box of the Control view: its height, and sending what it holds to the terminal with the
+   images beside it. */
 
-import { messageBoxHeight, messageField } from "./components/message-box.tsx";
+import { controlMessageBox } from "./components/control-view.tsx";
+import type {
+  MessageBoxElements,
+  MessageSender,
+} from "./components/message-box.tsx";
 import { inputsNow, rescaleTerminalSoon } from "./control-view.ts";
+import {
+  chooseImages,
+  dragFilesAway,
+  dragFilesOver,
+  dropFiles,
+  pasteIntoMessageBox,
+  takeChosenImages,
+} from "./image-handover.ts";
 import {
   clearFinishedStatus,
   holdPendingImages,
@@ -13,16 +26,31 @@ import {
   showPendingRow,
   withdrawTextAlone,
 } from "./images.ts";
+import { fitMessageField } from "./message-field.ts";
 import { drawControl } from "./page.tsx";
 import * as ImageAttach from "./rules/image-attach.ts";
 import type { PendingImage } from "./rules/image-attach.ts";
 import * as PageLayout from "./rules/page-layout.ts";
 import * as ImageStore from "./stores/images.ts";
 import * as LayoutStore from "./stores/layout.ts";
+import * as MessageStore from "./stores/messages.ts";
 import * as TerminalStore from "./stores/terminal.ts";
-import type { MessageLeft, OpenTerminal } from "./stores/terminal.ts";
+import type { ImagesLeft, OpenTerminal } from "./stores/terminal.ts";
 import { sendText } from "./terminal-input.ts";
 import { leastRows } from "./terminal-room.ts";
+
+/* ---------- its text ---------- */
+
+/* The draft of the session that the Control view shows, which is what its message box holds. */
+export function controlDraft(): string {
+  const sid = TerminalStore.controlSid.value;
+  return sid === null ? "" : MessageStore.draftOf(sid).value;
+}
+
+function emptyControlDraft(): void {
+  const sid = TerminalStore.controlSid.value;
+  if (sid !== null) MessageStore.draftOf(sid).value = "";
+}
 
 /* ---------- its height ---------- */
 
@@ -36,71 +64,36 @@ export function sizeMessageBox(): void {
     placePendingImages();
     return;
   }
-  const field = messageField();
+  const elements = controlMessageBox();
+  if (!elements) return;
+  const { field } = elements;
   const shown = field.style.height;
   /* One line, which is where the row of pending images is placed from. */
   field.style.height = "";
   const placement = pendingPlacement();
   /* As it was on screen: showPendingRow() may measure the page before it changes anything. */
   field.style.height = shown;
-  showPendingRow(placement, fitMessageText);
-}
-
-function fitMessageText(): void {
-  const field = messageField();
-  const grows = LayoutStore.parts.value?.messageGrows;
-  const limited = LayoutStore.terminalGivesWay.value;
-  const focused = document.activeElement === field;
-  field.style.height = "";
-  if (!focused && !(grows === "focus-or-text" && field.value !== "")) return;
-  field.style.height = "auto";
-  const borders = field.offsetHeight - field.clientHeight;
-  const wanted = field.scrollHeight + borders;
-  field.style.height = (limited ? limitedMessageHeight(wanted) : wanted) + "px";
-  if (limited && focused) revealCaret(field);
-}
-
-/* A browser scrolls a field to its caret at a key typed, but not when the field gets lower or
-   narrower. A copy holding the text as far as the end of the caret's word ends with the caret's
-   line. */
-function revealCaret(field: HTMLTextAreaElement): void {
-  if (field.scrollHeight <= field.clientHeight) return;
-  const caret = field.selectionEnd;
-  const copy = document.createElement("textarea");
-  copy.className = "field";
-  copy.rows = 1;
-  copy.setAttribute("aria-hidden", "true");
-  Object.assign(copy.style, {
-    position: "absolute",
-    visibility: "hidden",
-    overflow: "hidden",
-    width: field.clientWidth + 2 * field.clientLeft + "px",
-    height: "0",
-    minHeight: "0",
-  });
-  const restOfWord = /^\S*/.exec(field.value.slice(caret))?.[0] ?? "";
-  copy.value = field.value.slice(0, caret) + restOfWord;
-  field.after(copy);
-  const style = getComputedStyle(copy);
-  const bottom = copy.scrollHeight;
-  const top =
-    bottom - parseFloat(style.paddingBottom) - parseFloat(style.lineHeight);
-  copy.remove();
-  field.scrollTop = Math.max(
-    Math.min(field.scrollTop, top),
-    bottom - field.clientHeight,
+  showPendingRow(placement, () =>
+    fitMessageField(elements, {
+      grows: LayoutStore.parts.value?.messageGrows,
+      limit: LayoutStore.terminalGivesWay.value
+        ? (wanted) => limitedMessageHeight(elements, wanted)
+        : undefined,
+    }),
   );
 }
 
-/* Called while the field's height is auto, which is one line: the room and the message box are
-   then measured in one state, and with the inputs at their lowest. */
-function limitedMessageHeight(wanted: number): number {
+/* The room and the message box are measured in one state, and with the inputs at their lowest. */
+function limitedMessageHeight(
+  { box, field }: MessageBoxElements,
+  wanted: number,
+): number {
   const least = leastRows();
   if (!least) return wanted;
   return PageLayout.messageBoxHeight({
     wanted,
-    line: messageField().offsetHeight,
-    taken: messageBoxHeight(),
+    line: field.offsetHeight,
+    taken: box.getBoundingClientRect().height,
     room: least.room,
     rows: least.rows,
   });
@@ -111,31 +104,18 @@ export function growMessageBox(): void {
   rescaleTerminalSoon();
 }
 
-export function messageTyped(): void {
-  if (messageField().value === "") withdrawTextAlone();
-  growMessageBox();
-}
-
-export function emptyMessageBox(): void {
-  const field = messageField();
-  field.value = "";
-  field.style.height = "";
-}
-
-/* ---------- what was not sent ---------- */
+/* ---------- images that were not sent ---------- */
 
 /* What the Control view of `sid` leaves unsent as it goes off the page. */
-export function messageLeftBehind(sid: string | null): MessageLeft | null {
-  const text = messageField().value;
+export function imagesLeftBehind(sid: string | null): ImagesLeft | null {
   const images = ImageStore.pending.value.list();
-  return sid && (text || images.length)
-    ? { sid, text, images }
-    : TerminalStore.messageLeft.value;
+  return sid && images.length
+    ? { sid, images }
+    : TerminalStore.imagesLeft.value;
 }
 
-export function putMessageBack(message: MessageLeft): void {
-  messageField().value = message.text;
-  ImageStore.pending.value.putBack(message.images);
+export function putImagesBack({ images }: ImagesLeft): void {
+  ImageStore.pending.value.putBack(images);
   showPendingImages();
   const failed = ImageStore.pending.value
     .list()
@@ -153,9 +133,9 @@ function sendableTerminal(): OpenTerminal | null {
   return open && open.connected && !busy ? open : null;
 }
 
-export function sendMessage(): void {
+function sendMessage(): void {
   const open = sendableTerminal();
-  const text = messageField().value;
+  const text = controlDraft();
   if (!open) return;
   const images = open.line ? ImageStore.pending.value.list() : [];
   if (text === "" && !images.length) return;
@@ -173,7 +153,7 @@ export function sendMessage(): void {
 
 export function sendTextAlone(): void {
   const open = sendableTerminal();
-  const text = messageField().value;
+  const text = controlDraft();
   if (!open || text === "") return;
   clearFinishedStatus();
   deliverMessage(open, [], text);
@@ -186,19 +166,27 @@ function deliverMessage(
   text: string,
 ): void {
   if (open.line && (images.length || open.line.isBusy())) {
-    beginSend();
+    beginSend(text);
     open.line.send(images, text);
     return;
   }
   sendText(open, text);
-  messageField().value = "";
-  growMessageBox();
+  emptyControlDraft();
 }
 
-function beginSend(): void {
+/* The text of the Send that is under way. */
+let textUnderWay = "";
+
+function beginSend(text: string): void {
+  textUnderWay = text;
   ImageStore.sending.value = true;
   holdPendingImages(true);
   drawControl({ inputs: inputsNow() });
+}
+
+/* The field is read-only during a Send, but the draft can be changed in another box. */
+export function messageSent(): void {
+  if (controlDraft() === textUnderWay) emptyControlDraft();
 }
 
 /* Takes up again the Send of `text` and the images of `entries`, if the page still holds just
@@ -211,11 +199,33 @@ export function resumeSend(
   const pending = ImageStore.pending.value.list();
   const unchanged =
     sendableTerminal() === open &&
-    messageField().value === text &&
+    controlDraft() === text &&
     pending.length === entries.length &&
     pending.every((entry, at) => entry.id === entries[at]?.id);
   if (!unchanged) return false;
   clearFinishedStatus();
-  beginSend();
+  beginSend(text);
   return true;
 }
+
+/* ---------- what the box does ---------- */
+
+function markDrop(messageDrop: boolean): void {
+  drawControl({ messageDrop });
+}
+
+/* Types the message into the terminal as the user's own keys would be. */
+export const terminalSender: MessageSender = {
+  send: sendMessage,
+  typed: () => {
+    if (controlDraft() === "") withdrawTextAlone();
+  },
+  pictures: {
+    paste: (event) => pasteIntoMessageBox(event),
+    dragOver: (event) => dragFilesOver(event, markDrop),
+    dragAway: (event) => dragFilesAway(event, markDrop),
+    drop: (event) => dropFiles(event, "message-box", markDrop),
+    choose: (field) => chooseImages(field),
+    chosen: (field) => takeChosenImages(field),
+  },
+};

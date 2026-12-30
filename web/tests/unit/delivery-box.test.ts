@@ -1,0 +1,134 @@
+/* What the message box that sends through the server says and offers. */
+
+import assert from "node:assert";
+import fs from "node:fs";
+import path from "node:path";
+import { toChildArray } from "preact";
+import type { ComponentChildren, VNode } from "preact";
+import { afterEach, beforeEach, expect, test, vi } from "vitest";
+
+import type { MessageBoxProps } from "../../src/components/message-box.tsx";
+import type { Session } from "../../src/payloads.ts";
+import { SCRIPTS, STYLES } from "./page-files.js";
+
+const opened: string[] = [];
+
+vi.mock("../../src/control-opening.ts", () => ({
+  openControlOf: (sid: string) => void opened.push(sid),
+}));
+vi.mock("../../src/message-delivery.ts", () => ({
+  sendDraft: () => {},
+  sendAgain: () => {},
+}));
+
+const { DeliveryBox } = await import("../../src/components/delivery-box.tsx");
+const { MessageBox } = await import("../../src/components/message-box.tsx");
+const { OpenControl, SentMessages } =
+  await import("../../src/components/sent-messages.tsx");
+const { draftOf, sent } = await import("../../src/stores/messages.ts");
+
+const SESSION: Session = {
+  id: "a",
+  needsYou: 0,
+  live: true,
+  controllable: true,
+  items: [],
+  takesMessages: true,
+};
+
+beforeEach(() => void (opened.length = 0));
+afterEach(() => void (draftOf("a").value = ""));
+
+type Node = VNode<Partial<MessageBoxProps> & { children?: ComponentChildren }>;
+
+/* The elements and the texts of the tree, without what other components draw. */
+function partsOf(children: ComponentChildren): (Node | string)[] {
+  return toChildArray(children).flatMap((child) =>
+    typeof child === "object"
+      ? [child as Node, ...partsOf((child as Node).props.children)]
+      : [String(child)],
+  );
+}
+
+function shown(fields: Partial<Session> = {}) {
+  const parts = partsOf(
+    DeliveryBox({
+      session: { ...SESSION, ...fields },
+      bounds: () => ({ grows: "focus" }),
+    }),
+  );
+  const elements = parts.filter((part) => typeof part === "object");
+  const drawn = (component: unknown) =>
+    elements.find(({ type }) => type === component);
+  return {
+    box: drawn(MessageBox)?.props,
+    text: parts.filter((part) => typeof part === "string").join(""),
+    offersControl: !!drawn(OpenControl),
+    listsSent: !!drawn(SentMessages),
+  };
+}
+
+test("text for the terminal is not sent, and the box says where it goes", () => {
+  assert.strictEqual(shown().box?.sends, true);
+  assert.strictEqual(shown().text, "");
+
+  draftOf("a").value = " /clear";
+  const { box, text, offersControl } = shown();
+  assert.strictEqual(box?.sends, false);
+  expect(text).toContain("Input that begins with / or ! goes to the terminal.");
+  assert.ok(offersControl);
+});
+
+test("an open dialog is named and blocks nothing", () => {
+  const dialog = {
+    id: "d",
+    kind: "plan",
+    openedAt: "2026-01-01T10:00:00.000Z",
+  } as const;
+  const open = shown({ mirroredItems: [dialog] });
+  expect(open.text).toContain("A message would answer it.");
+  assert.strictEqual(open.box?.sends, true);
+
+  const ended = { how: "approved", at: dialog.openedAt } as const;
+  assert.strictEqual(shown({ mirroredItems: [{ ...dialog, ended }] }).text, "");
+});
+
+test("a press of the picture button opens Control", () => {
+  const pictures = shown().box?.sender?.pictures;
+  assert.ok(pictures && "openElsewhere" in pictures);
+  pictures.openElsewhere();
+  assert.deepStrictEqual(opened, ["a"]);
+});
+
+test("typing takes a delivered message away and no other", () => {
+  const message = { text: "Add the loans", id: "m", error: "", answeredAt: 1 };
+  sent.value = {
+    a: [
+      { ...message, key: 2, state: "delivered" },
+      { ...message, key: 1, state: "unconfirmed" },
+    ],
+  };
+  shown().box?.sender?.typed();
+  assert.deepStrictEqual(
+    sent.value.a?.map(({ key }) => key),
+    [1],
+  );
+});
+
+test("a session that takes no messages has no box but keeps the messages sent", () => {
+  for (const takesMessages of [false, undefined]) {
+    const { box, listsSent } = shown({ takesMessages });
+    assert.strictEqual(box, undefined);
+    assert.ok(listsSent);
+  }
+});
+
+test("no message box has an id, so that several can stand on the page", () => {
+  const styles = fs.readdirSync(STYLES).map((file) => path.join(STYLES, file));
+  const naming = [...SCRIPTS, ...styles].filter((file) =>
+    /#(message-(box|text|send)|image-(add|field))\b|\bid="(message-(box|text|send)|image-(add|field))"/.test(
+      fs.readFileSync(file, "utf8"),
+    ),
+  );
+  assert.deepStrictEqual(naming, []);
+});

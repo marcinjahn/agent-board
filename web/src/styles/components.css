@@ -3687,14 +3687,60 @@
     resize: none;
   }
 
-  #message-send {
+  .message-box .message-send {
     border-radius: var(--r-pill);
   }
 
-  #image-add {
+  .message-box .image-add {
     flex: none;
     width: var(--control);
     padding: 0;
+  }
+
+  /* The live regions under the box stand there empty too, so what is in them brings the space. */
+  .delivery-notes > .hint,
+  .sent-messages > ul {
+    margin-top: var(--space-2);
+  }
+
+  .sent-messages > ul {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-2);
+    max-height: calc(8 * var(--leading));
+    margin-bottom: 0;
+    padding: 0;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    list-style: none;
+  }
+
+  .sent-message {
+    display: flex;
+    flex: none;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 0 var(--space-2);
+  }
+
+  .sent-message-text {
+    max-width: 100%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .sent-message > .hint {
+    min-width: 0;
+    overflow-wrap: anywhere;
+  }
+
+  .sent-message-actions {
+    display: flex;
+    flex: 1 0 100%;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--space-1) var(--space-2);
   }
 
   /* Eight keys in one row, each 44 px wide on a screen of 360 px. */
@@ -4027,7 +4073,7 @@
     white-space: nowrap;
   }
 
-  .wrap.compact #message-send {
+  .wrap.compact .message-box .message-send {
     min-width: 56px;
   }
 

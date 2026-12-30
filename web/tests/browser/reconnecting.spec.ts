@@ -9,13 +9,17 @@ testOnKeptSession(
     await openControl(page, terminal, sid);
     const state = page.locator("#control-state");
     await expect(state).toHaveText("Connected");
-    await page.locator("#message-text").fill("Still here");
+    await page
+      .locator('.message-box[data-place="control"] .message-text')
+      .fill("Still here");
 
     terminal.refuse();
     await terminal.close();
 
     await expect(state).toHaveText("Reconnecting… (attempt 1)");
-    await expect(page.locator("#message-send")).toBeDisabled();
+    await expect(
+      page.locator('.message-box[data-place="control"] .message-send'),
+    ).toBeDisabled();
     await page.clock.runFor(999);
     expect(terminal.asked).toHaveLength(1);
     await page.clock.runFor(1);
@@ -33,8 +37,12 @@ testOnKeptSession(
     expect((await terminalRows(page)).join("\n")).not.toContain(
       "Before the break",
     );
-    await expect(page.locator("#message-text")).toHaveValue("Still here");
-    await expect(page.locator("#message-send")).toBeEnabled();
+    await expect(
+      page.locator('.message-box[data-place="control"] .message-text'),
+    ).toHaveValue("Still here");
+    await expect(
+      page.locator('.message-box[data-place="control"] .message-send'),
+    ).toBeEnabled();
 
     await test.step("the next break starts with the shortest delay again", async () => {
       await terminal.close();

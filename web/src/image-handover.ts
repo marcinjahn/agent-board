@@ -1,13 +1,23 @@
 /* The ways in for images: pasted, dropped or chosen. Each image is made ready for the server
    before it goes on to the prompt or to the message box. */
 
-import { messageField } from "./components/message-box.tsx";
+import { controlMessageBox } from "./components/control-view.tsx";
 import { inputsNow } from "./control-view.ts";
 import { pasteImages } from "./image-line.ts";
-import { clearFinishedStatus, refuseImages, showPendingImages } from "./images.ts";
+import {
+  clearFinishedStatus,
+  refuseImages,
+  showPendingImages,
+} from "./images.ts";
+import { controlDraft } from "./message-box.ts";
 import { drawControl } from "./page.tsx";
 import * as ImageAttach from "./rules/image-attach.ts";
-import type { Done, Handed, ImageLimits, ImageSource } from "./rules/image-attach.ts";
+import type {
+  Done,
+  Handed,
+  ImageLimits,
+  ImageSource,
+} from "./rules/image-attach.ts";
 import { startingName } from "./server.ts";
 import * as BoardStore from "./stores/board.ts";
 import * as ImageStore from "./stores/images.ts";
@@ -22,7 +32,9 @@ ImageStore.intake.value = new ImageAttach.ImageIntake(prepareImage);
    session that has not registered yet, a refusal. Otherwise pastes and drops are the browser's. */
 function answersImages(open: OpenTerminal | null): open is OpenTerminal {
   return (
-    !!open && (!!open.line || (!!BoardStore.images.value && startingName(open.sid) !== null))
+    !!open &&
+    (!!open.line ||
+      (!!BoardStore.images.value && startingName(open.sid) !== null))
   );
 }
 
@@ -43,14 +55,17 @@ export function pasteIntoTerminal(event: ClipboardEvent): void {
   const open = TerminalStore.terminal.value;
   if (!answersImages(open) || !event.clipboardData) return;
   const handed = handedOver(event.clipboardData, false);
-  const action = open.pasteKey ? open.pasteKey.pasted(handed.kind) : handed.kind;
+  const action = open.pasteKey
+    ? open.pasteKey.pasted(handed.kind)
+    : handed.kind;
   if (action !== "images" && action !== "ignore") return;
   stopEvent(event);
   if (action === "images") giveImages("terminal", handed.images);
 }
 
 export function pasteIntoMessageBox(event: ClipboardEvent): void {
-  if (!answersImages(TerminalStore.terminal.value) || !event.clipboardData) return;
+  if (!answersImages(TerminalStore.terminal.value) || !event.clipboardData)
+    return;
   const handed = handedOver(event.clipboardData, false);
   if (handed.kind !== "images") return;
   stopEvent(event);
@@ -60,7 +75,8 @@ export function pasteIntoMessageBox(event: ClipboardEvent): void {
 /* What is dragged is files, never text. */
 function takesDrag({ dataTransfer }: DragEvent): boolean {
   return (
-    answersImages(TerminalStore.terminal.value) && !!dataTransfer?.types.includes("Files")
+    answersImages(TerminalStore.terminal.value) &&
+    !!dataTransfer?.types.includes("Files")
   );
 }
 
@@ -73,7 +89,10 @@ export function dragFilesOver(event: DragEvent, mark: MarkDrop): void {
   mark(!!TerminalStore.terminal.value?.line);
 }
 
-export function dragFilesAway({ currentTarget, relatedTarget }: DragEvent, mark: MarkDrop): void {
+export function dragFilesAway(
+  { currentTarget, relatedTarget }: DragEvent,
+  mark: MarkDrop,
+): void {
   const stays =
     currentTarget instanceof Node &&
     relatedTarget instanceof Node &&
@@ -82,7 +101,11 @@ export function dragFilesAway({ currentTarget, relatedTarget }: DragEvent, mark:
 }
 
 /* A drop without images is taken too, or the browser would leave the page to open the file. */
-export function dropFiles(event: DragEvent, from: ImageSource, mark: MarkDrop): void {
+export function dropFiles(
+  event: DragEvent,
+  from: ImageSource,
+  mark: MarkDrop,
+): void {
   mark(false);
   if (!takesDrag(event) || !event.dataTransfer) return;
   stopEvent(event);
@@ -97,7 +120,8 @@ export function chooseImages(field: HTMLInputElement): void {
 }
 
 export function takeChosenImages(field: HTMLInputElement): void {
-  if (!ImageStore.pickerStale.value) giveImages("button", Array.from(field.files ?? []));
+  if (!ImageStore.pickerStale.value)
+    giveImages("button", Array.from(field.files ?? []));
   field.value = "";
 }
 
@@ -109,18 +133,22 @@ function giveImages(from: ImageSource, files: File[]): void {
     refuseImages([ImageAttach.SENTENCES.notRegistered]);
     return;
   }
-  const field = messageField();
+  const field = controlMessageBox()?.field;
   const destination = ImageAttach.destination({
     from,
-    messageFocused: document.activeElement === field,
-    messageText: field.value,
+    messageFocused: !!field && document.activeElement === field,
+    messageText: controlDraft(),
     pending: ImageStore.pending.value.list().length,
   });
   ImageStore.intake.value?.give(files, (images, refusals) => {
     let refused = refusals;
     /* A session followed to its new id has a new terminal and line; as with images already in
        the line, those not yet in the prompt then wait at the message box. */
-    if (destination === "prompt" && open && open === TerminalStore.terminal.value)
+    if (
+      destination === "prompt" &&
+      open &&
+      open === TerminalStore.terminal.value
+    )
       pasteImages(open, images);
     else if (ImageStore.pending.value.add(images).length)
       refused = [...refusals, ImageAttach.SENTENCES.tooMany];
@@ -144,7 +172,10 @@ function prepareImage(file: File, done: Done<File>): void {
 }
 
 /* Null for an image that stays too large. */
-async function readyImage(file: File, limits: ImageLimits | null): Promise<File | null> {
+async function readyImage(
+  file: File,
+  limits: ImageLimits | null,
+): Promise<File | null> {
   const data = new Uint8Array(await file.arrayBuffer());
   if (!limits) throw new Error("the board takes no images");
   let image = file;
@@ -163,7 +194,8 @@ async function madeSmaller(file: File): Promise<Blob> {
   canvas.width = width;
   canvas.height = height;
   const context = canvas.getContext("2d");
-  if (!context) throw new Error("the browser gives no canvas to draw the image on");
+  if (!context)
+    throw new Error("the browser gives no canvas to draw the image on");
   /* A JPEG has no transparency, and without this it would turn black. */
   context.fillStyle = "#fff";
   context.fillRect(0, 0, width, height);

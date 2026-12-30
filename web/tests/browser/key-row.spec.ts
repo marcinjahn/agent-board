@@ -18,7 +18,7 @@ test("each key of the row sends its bytes and leaves the focus where it is", asy
   const { sid } = await sessions.add();
   await openControl(page, terminal, sid);
   const row = page.locator("#key-row");
-  await page.locator("#message-text").tap();
+  await page.locator('.message-box[data-place="control"] .message-text').tap();
 
   const press = async (name: string, bytes: string) => {
     const before = terminal.typed();
@@ -36,7 +36,9 @@ test("each key of the row sends its bytes and leaves the focus where it is", asy
   await press("Enter", "\r");
   await press("Control-C", "\x03");
   await expect(row.getByRole("button")).toHaveCount(8);
-  await expect(page.locator("#message-text")).toBeFocused();
+  await expect(
+    page.locator('.message-box[data-place="control"] .message-text'),
+  ).toBeFocused();
 
   await test.step("the arrows follow the mode a full-screen program asks for", async () => {
     terminal.send("\x1b[?1hFull screen");
@@ -61,6 +63,8 @@ test("a desk has no row of keys", async ({
   test.skip(isMobile, "a phone has the row");
   const { sid } = await sessions.add();
   await openControl(page, terminal, sid);
-  await expect(page.locator("#message-box")).toBeVisible();
+  await expect(
+    page.locator('.message-box[data-place="control"]'),
+  ).toBeVisible();
   await expect(page.locator("#key-row")).toBeHidden();
 });

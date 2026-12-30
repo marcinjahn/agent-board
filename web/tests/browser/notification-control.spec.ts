@@ -911,11 +911,13 @@ test("a tap on a notification opens the session and view it names", async ({
   await expect(settingsSheet(page)).toBeHidden();
   await expect(page).toHaveURL(new RegExp(`#${second.sid}/control$`));
   await expect(page.locator("#bar-name")).toHaveText(second.title);
-  await expect(page.locator("#message-box")).toBeVisible();
+  await expect(
+    page.locator('.message-box[data-place="control"]'),
+  ).toBeVisible();
 
   await tap({ sid: first.sid, view: "overview" });
 
   await expect(page).toHaveURL(new RegExp(`#${first.sid}$`));
   await expect(page.locator("#bar-name")).toHaveText(first.title);
-  await expect(page.locator("#message-box")).toBeHidden();
+  await expect(page.locator('.message-box[data-place="control"]')).toBeHidden();
 });

@@ -43,6 +43,7 @@ import {
   showAddressed,
   startingSession,
 } from "./selected-session.ts";
+import { followMovedMessages, followSent } from "./sent-messages.ts";
 import { POLL_MS, request, startingName } from "./server.ts";
 import { readSessionControls } from "./session-controls.ts";
 import { needsYouCount, sessionOf, startingListed } from "./sessions.ts";
@@ -113,6 +114,8 @@ export function refresh(settle?: () => void): Promise<void> {
       const opening = BoardStore.phase.value === "loading";
       if (opening) takeAddressedItem();
       showBoard(overtaken ? BoardStore.shownBoard.value : answer, settle);
+      /* Of an unchanged board too: that it is a newer one can end a message. */
+      followSent(BoardStore.sessions.value, BoardStore.shownRead.value);
       if (opening) landAddressed();
       followStarting(null);
       showNeedsYouCount(needsYouCount());
@@ -271,6 +274,7 @@ function applyBoard(
       ? board.moved
       : {};
   followSession(true);
+  followMovedMessages(BoardStore.sessions.value, BoardStore.moved.value);
   forgetViewsOfOtherSessions();
   forgetTerminalEnd();
   forgetStartingEnds();

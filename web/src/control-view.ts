@@ -11,9 +11,8 @@ import {
 } from "./images.ts";
 import { sizeColumns } from "./layout.ts";
 import {
-  emptyMessageBox,
-  messageLeftBehind,
-  putMessageBack,
+  imagesLeftBehind,
+  putImagesBack,
   sizeMessageBox,
 } from "./message-box.ts";
 import {
@@ -98,19 +97,18 @@ export function showControl(session: ListedSession | null): void {
   });
   SelectionStore.handOver.value = null;
   const shownBefore = TerminalStore.controlSid.value;
-  const message = TerminalStore.messageLeft.value;
+  const images = TerminalStore.imagesLeft.value;
   TerminalStore.controlSid.value = sid;
   TerminalStore.controlState.value = state;
   closeTerminal(takeOver.keepSize);
   if (!takeOver.keepMessage) {
-    TerminalStore.messageLeft.value = sid
-      ? null
-      : messageLeftBehind(shownBefore);
-    emptyMessageBox();
+    TerminalStore.imagesLeft.value = sid ? null : imagesLeftBehind(shownBefore);
     dropPendingImages();
-    /* Before the terminal opens, which takes its size from the room this leaves. */
-    if (state === "live" && message?.sid === sid) putMessageBack(message);
   }
+  /* Before the terminal opens, which takes its size from the room this leaves. */
+  drawControl({ messageSid: state === "live" ? sid : null });
+  if (!takeOver.keepMessage && state === "live" && images?.sid === sid)
+    putImagesBack(images);
   cancelAnimationFrame(opening);
   /* Only where drawn lists have just given way to the Control view is there a switch to show first. */
   if (shownBefore === null && DrawingStore.hiddenLists.value)

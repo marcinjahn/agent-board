@@ -542,7 +542,9 @@ test.describe("on a tablet", () => {
     });
     await openControl(page, terminal, sid);
     const overview = page.locator("#main-scroll");
-    const message = page.locator("#message-text");
+    const message = page.locator(
+      '.message-box[data-place="control"] .message-text',
+    );
     const keyRow = page.locator("#key-row");
     const size = () => {
       const { cols, rows } = terminal.frames("fit").at(-1)!;
@@ -626,7 +628,9 @@ test.describe("on a tablet", () => {
       expect(whole.cols).toBeLessThan(80);
       await page.clock.runFor(SETTLED_MS);
 
-      await page.locator("#message-text").tap();
+      await page
+        .locator('.message-box[data-place="control"] .message-text')
+        .tap();
       await keyboard.leaves({ height: 480, top: 0 });
       await runUntil(
         page,
@@ -639,7 +643,7 @@ test.describe("on a tablet", () => {
       expect(fits).toHaveLength(2);
       expect(fits[1].cols).toBe(whole.cols);
       expect(fits[1].rows).toBeLessThan(whole.rows as number);
-      for (const part of ["#message-box", "#key-row"]) {
+      for (const part of ['.message-box[data-place="control"]', "#key-row"]) {
         await expect(page.locator(part)).toBeVisible();
         const shown = await rectangleOf(page.locator(part));
         expect(shown.top, part).toBeGreaterThanOrEqual(0);
@@ -681,12 +685,16 @@ test.describe("on a tablet", () => {
       "phone",
     );
     await expect(initiative).toBeVisible();
-    await expect(page.locator("#message-box")).toBeHidden();
+    await expect(
+      page.locator('.message-box[data-place="control"]'),
+    ).toBeHidden();
 
     await page.setViewportSize(TABLET);
 
     await expect(initiative).toBeVisible();
-    await expect(page.locator("#message-box")).toBeVisible();
+    await expect(
+      page.locator('.message-box[data-place="control"]'),
+    ).toBeVisible();
     await expect.poll(panes).toEqual(before);
   });
 
@@ -809,8 +817,12 @@ test("the sessions and Control close to rails by button and by key, and stay clo
   await expectRails(false, false);
   expect(await page.evaluate(() => history.length)).toBe(entries);
 
-  await page.locator("#message-text").pressSequentially("[]");
-  await expect(page.locator("#message-text")).toHaveValue("[]");
+  await page
+    .locator('.message-box[data-place="control"] .message-text')
+    .pressSequentially("[]");
+  await expect(
+    page.locator('.message-box[data-place="control"] .message-text'),
+  ).toHaveValue("[]");
   await expectRails(false, false);
   await page.locator("#terminal-frame").click();
   await page.keyboard.type("[]");
@@ -1032,7 +1044,7 @@ for (const hasTouch of [false, true]) {
         .locator("#places-bar")
         .getByLabel("3 in all: 2 need you, 1 to read");
       const items = page.locator("#main-items");
-      const message = page.locator("#message-box");
+      const message = page.locator('.message-box[data-place="control"]');
       await expect(counted).toHaveText("3");
       await expect(counted).toHaveAttribute("title", "Needs you · 1 to read");
       await expect(items).toBeVisible();

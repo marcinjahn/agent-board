@@ -191,11 +191,11 @@ export function closeTerminal(keepSize: boolean): void {
 }
 
 /* Has what the page holds of the terminal of session `from` go on under the id `to`: its size and
-   focus, and the message that was not sent. */
+   focus, and the images that were not sent. */
 export function handOverTerminal(from: string, to: string): void {
   if (TerminalStore.terminal.value?.sid === from)
     SelectionStore.handOver.value = from;
-  const left = TerminalStore.messageLeft.value;
+  const left = TerminalStore.imagesLeft.value;
   if (left?.sid === from) left.sid = to;
 }
 

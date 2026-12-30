@@ -13,6 +13,7 @@ import { landingAt, placeRemembered, viewOf } from "./rules/places.ts";
 import type { Place } from "./rules/places.ts";
 import * as SessionFollow from "./rules/session-follow.ts";
 import * as SessionStarting from "./rules/session-starting.ts";
+import { forgetDelivered, handOverMessages } from "./sent-messages.ts";
 import { getJson, startingName } from "./server.ts";
 import { placeFacts } from "./session-places.ts";
 import {
@@ -138,7 +139,9 @@ export function selectSession(sid: string, place: Place): void {
 }
 
 function select(sid: string | null): void {
-  if (sid === SelectionStore.sid.value) return;
+  const left = SelectionStore.sid.value;
+  if (sid === left) return;
+  if (left !== null) forgetDelivered(left);
   SelectionStore.startingShown.value =
     sid && startingName(sid) ? shownStarting(sid) : null;
   SelectionStore.sid.value = sid;
@@ -243,6 +246,7 @@ export function followSession(fromPoll: boolean): void {
 function handOverSession(from: string, to: string, place: Place): void {
   if (hashTarget()?.sid === from) correctAddress(to, place);
   handOverTerminal(from, to);
+  handOverMessages(from, to);
   selectSession(to, place);
 }
 

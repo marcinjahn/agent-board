@@ -26,7 +26,9 @@ for (const focus of ["the terminal", "the message box"] as const) {
     replies.change(without(next.sid));
     terminal.screen = "Before the move";
     await openControl(page, terminal, old.sid);
-    const message = page.locator("#message-text");
+    const message = page.locator(
+      '.message-box[data-place="control"] .message-text',
+    );
     await message.fill("Not sent yet");
     if (focus === "the terminal") await page.locator("#terminal-frame").click();
 
@@ -152,6 +154,6 @@ test("a session followed without its terminal on screen opens none", async ({
 
   await expect(page).toHaveURL(address.replace(old.sid, next.sid));
   await expect(sessionName(page, project.name)).toContainText(next.title);
-  await expect(page.locator("#message-box")).toBeHidden();
+  await expect(page.locator('.message-box[data-place="control"]')).toBeHidden();
   expect(terminal.asked).toEqual([old.sid]);
 });

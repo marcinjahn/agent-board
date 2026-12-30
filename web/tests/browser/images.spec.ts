@@ -73,7 +73,9 @@ function cutOffBox(hidden: number, rows: string[]): string {
 
 async function addPending(page: Page, names: string[]) {
   /* With text in the box a chosen image waits for Send. */
-  await page.locator("#message-text").fill(TEXT);
+  await page
+    .locator('.message-box[data-place="control"] .message-text')
+    .fill(TEXT);
   const chooser = page.waitForEvent("filechooser");
   await page.getByRole("button", { name: "Add images" }).click();
   await (await chooser).setFiles(names.map(picture));
@@ -102,7 +104,9 @@ testOnKeptSession(
       "blue.png",
     ]);
 
-    await page.locator("#message-send").click();
+    await page
+      .locator('.message-box[data-place="control"] .message-send')
+      .click();
     let labels = "  ";
     for (const number of [1, 2]) {
       await runUntil(page, `image ${number} is put into the prompt`, () =>
@@ -130,7 +134,9 @@ testOnKeptSession(
       ]);
     expect(given).toEqual([{ data: PIXEL }, { data: PIXEL }]);
     await expect(page.locator(".pending-image")).toHaveCount(0);
-    await expect(page.locator("#message-text")).toHaveValue("");
+    await expect(
+      page.locator('.message-box[data-place="control"] .message-text'),
+    ).toHaveValue("");
   },
 );
 
@@ -143,7 +149,9 @@ testOnKeptSession(
     await openControl(page, terminal, sid);
     await addPending(page, ["red.png", "blue.png"]);
 
-    await page.locator("#message-send").click();
+    await page
+      .locator('.message-box[data-place="control"] .message-send')
+      .click();
     await runUntil(
       page,
       "the page says why",
@@ -156,10 +164,12 @@ testOnKeptSession(
     await expect(rows.first()).toHaveAttribute("data-state", "failed");
     await expect(rows.first()).toContainText(`failed: ${reason}`);
     await expect(page.locator("#image-status")).toContainText(reason);
-    await expect(page.locator("#message-text")).toHaveValue(
-      "Which cover is better?",
-    );
-    await expect(page.locator("#message-send")).toBeEnabled();
+    await expect(
+      page.locator('.message-box[data-place="control"] .message-text'),
+    ).toHaveValue("Which cover is better?");
+    await expect(
+      page.locator('.message-box[data-place="control"] .message-send'),
+    ).toBeEnabled();
     expect(terminal.frames("message")).toEqual([]);
     expect(terminal.typed()).toBe("");
   },
@@ -190,7 +200,7 @@ testOnKeptSession(
         await page.locator(target).dispatchEvent(type, { dataTransfer });
     };
 
-    await drop("#message-box", "waits.png");
+    await drop('.message-box[data-place="control"]', "waits.png");
     await expect(page.locator(".pending-name")).toHaveText(["waits.png"]);
     await page.clock.runFor(1000);
     expect(sent(terminal)).toEqual([]);
@@ -274,7 +284,9 @@ async function sendOneImage(
   terminal.screen = PROMPT;
   await openControl(page, terminal, sid);
   await addPending(page, ["red.png"]);
-  await page.locator("#message-send").click();
+  await page
+    .locator('.message-box[data-place="control"] .message-send')
+    .click();
   await runUntil(page, "the image is put into the prompt", () =>
     terminal.typed().includes(pasted("/images/cover-1.png")),
   );
@@ -343,7 +355,9 @@ test.describe("on a small phone, with the keyboard over all but five rows of the
       const keyboard = await PhoneKeyboard.of(page);
       await takeImages(page, () => ({ json: { path: "/images/cover-1.png" } }));
       await openControl(page, terminal, sid);
-      const text = page.locator("#message-text");
+      const text = page.locator(
+        '.message-box[data-place="control"] .message-text',
+      );
       await text.tap();
       await keyboard.leaves({ height: 300, top: 0 });
       await addPending(page, ["red.png"]);
@@ -360,7 +374,9 @@ test.describe("on a small phone, with the keyboard over all but five rows of the
       terminal.send(`\x1b[?2004h${clear}Ready\x1b[5;1H${rule}\x1b[5;3H`);
       await terminalShows(page, rule);
 
-      await page.locator("#message-send").tap();
+      await page
+        .locator('.message-box[data-place="control"] .message-send')
+        .tap();
       /* A phone closes its keyboard when the text field loses the focus. */
       await runUntil(page, "the text field loses the focus", () =>
         text.evaluate((field) => field !== document.activeElement),
@@ -443,7 +459,9 @@ for (const { device, viewport, typed } of TOUCH_SCREENS) {
         );
         await page.clock.runFor(SETTLED_MS);
         await expectStatus(page, "Waiting for the session\u2026");
-        await expect(page.locator("#message-send")).toBeDisabled();
+        await expect(
+          page.locator('.message-box[data-place="control"] .message-send'),
+        ).toBeDisabled();
 
         terminal.send("[Image #1] ");
         await runUntil(
@@ -460,7 +478,9 @@ for (const { device, viewport, typed } of TOUCH_SCREENS) {
             { type: "releasePrompt" },
           ]);
         await expect(page.locator(".pending-image")).toHaveCount(0);
-        await expect(page.locator("#message-text")).toHaveValue("");
+        await expect(
+          page.locator('.message-box[data-place="control"] .message-text'),
+        ).toHaveValue("");
         await expect(page.locator(".image-status-text")).toHaveText("");
       },
     );
@@ -485,7 +505,9 @@ for (const { device, viewport, typed } of TOUCH_SCREENS) {
           (one) => one.requests().length,
         );
         await resizeWindow(desk.page, -200);
-        await page.locator("#message-send").click();
+        await page
+          .locator('.message-box[data-place="control"] .message-send')
+          .click();
         await session.until(
           "both pages ask for a size",
           () =>
@@ -518,7 +540,9 @@ for (const { device, viewport, typed } of TOUCH_SCREENS) {
           ]);
         expect(desk.typed()).toBe("");
         await expect(page.locator(".pending-image")).toHaveCount(0);
-        await expect(page.locator("#message-text")).toHaveValue("");
+        await expect(
+          page.locator('.message-box[data-place="control"] .message-text'),
+        ).toHaveValue("");
         await expect(page.locator(".image-status-text")).toHaveText("");
       },
     );
@@ -536,7 +560,9 @@ for (const { device, viewport, typed } of TOUCH_SCREENS) {
         await openControl(page, terminal, sid);
         await addPending(page, ["red.png"]);
 
-        await page.locator("#message-send").click();
+        await page
+          .locator('.message-box[data-place="control"] .message-send')
+          .click();
         await runUntil(page, "the image is uploaded", () => held.length === 1);
         await expectStatus(page, "Uploading image 1 of 1\u2026");
 
@@ -556,8 +582,12 @@ for (const { device, viewport, typed } of TOUCH_SCREENS) {
           "data-state",
           "failed",
         );
-        await expect(page.locator("#message-text")).toHaveValue(TEXT);
-        await expect(page.locator("#message-send")).toBeEnabled();
+        await expect(
+          page.locator('.message-box[data-place="control"] .message-text'),
+        ).toHaveValue(TEXT);
+        await expect(
+          page.locator('.message-box[data-place="control"] .message-send'),
+        ).toBeEnabled();
 
         await held[0].fulfill({ json: { path: "/images/late.png" } });
         await page.clock.runFor(SETTLED_MS);
@@ -575,7 +605,9 @@ for (const { device, viewport, typed } of TOUCH_SCREENS) {
           expect(await statusLines(page, LOOK)).toBeLessThanOrEqual(2);
         }
 
-        await page.locator("#message-send").click();
+        await page
+          .locator('.message-box[data-place="control"] .message-send')
+          .click();
         await expectStatus(page, WARNING);
         await page.clock.runFor(SETTLED_MS);
         expect(terminal.frames("message")).toEqual([]);
@@ -585,7 +617,9 @@ for (const { device, viewport, typed } of TOUCH_SCREENS) {
         await expect
           .poll(() => terminal.frames("message"))
           .toEqual([{ type: "message", text: TEXT }]);
-        await expect(page.locator("#message-text")).toHaveValue("");
+        await expect(
+          page.locator('.message-box[data-place="control"] .message-text'),
+        ).toHaveValue("");
         await expect(page.locator(".pending-image .pending-name")).toHaveText([
           "red.png",
         ]);
@@ -600,9 +634,13 @@ for (const { device, viewport, typed } of TOUCH_SCREENS) {
       async ({ page, keptSession: { sid }, terminal }) => {
         const given = await sendWithoutAnAnswer(page, terminal, sid, typed);
 
-        await page.locator("#message-send").click();
+        await page
+          .locator('.message-box[data-place="control"] .message-send')
+          .click();
         await expectStatus(page, WARNING);
-        await page.locator("#message-send").click();
+        await page
+          .locator('.message-box[data-place="control"] .message-send')
+          .click();
         await runUntil(page, "the image is put into the prompt again", () =>
           terminal.typed().includes(pasted("/images/cover-2.png")),
         );

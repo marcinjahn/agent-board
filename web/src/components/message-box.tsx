@@ -1,126 +1,186 @@
-/* The message to the session, with the button that adds images to it. */
+/* The message to a session: its field, Send, and the button for pictures. Where the box stands gives
+   it what sends the message and how the field grows, so that several can stand on the page. */
 
-import { createRef } from "preact";
-
+import type { RefObject } from "preact";
 import {
-  chooseImages,
-  dragFilesAway,
-  dragFilesOver,
-  dropFiles,
-  pasteIntoMessageBox,
-  takeChosenImages,
-} from "../image-handover.ts";
-import { growMessageBox, messageTyped, sendMessage } from "../message-box.ts";
-import { drawControl } from "../page.tsx";
+  useImperativeHandle,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+} from "preact/hooks";
+import { effect, untracked } from "@preact/signals";
+
+import * as MessageStore from "../stores/messages.ts";
 import { keepFocus } from "./keep-focus.ts";
 import { Icon } from "./marks.tsx";
 
-const box = createRef<HTMLDivElement>();
-const text = createRef<HTMLTextAreaElement>();
-const files = createRef<HTMLInputElement>();
+/* What is done with pictures given to the box. */
+export type PictureIntake = {
+  paste: (event: ClipboardEvent) => void;
+  dragOver: (event: DragEvent) => void;
+  dragAway: (event: DragEvent) => void;
+  drop: (event: DragEvent) => void;
+  /** Opens the browser's file chooser, which is `field`. */
+  choose: (field: HTMLInputElement) => void;
+  chosen: (field: HTMLInputElement) => void;
+};
 
-/* Its text and height are the message box's own (`message-box.ts`); no render writes them. */
-export function messageField(): HTMLTextAreaElement {
-  if (!text.current) throw new Error("the message box is not on the page");
-  return text.current;
-}
+export type MessageSender = {
+  send: () => void;
+  /** The user changed the text of this box. */
+  typed: () => void;
+  /** For a sender of text alone, what a press of the picture button does. */
+  pictures: PictureIntake | { openElsewhere: () => void };
+};
 
-export function messageBoxHeight(): number {
-  return box.current?.getBoundingClientRect().height ?? 0;
-}
-
-function markDrop(messageDrop: boolean): void {
-  drawControl({ messageDrop });
-}
-
-function sendOnChord(event: KeyboardEvent): void {
-  if (event.key !== "Enter" || !(event.ctrlKey || event.metaKey) || event.isComposing) return;
-  event.preventDefault();
-  sendMessage();
-}
+export type MessageBoxElements = {
+  box: HTMLElement;
+  field: HTMLTextAreaElement;
+};
 
 export type MessageBoxProps = {
-  shown: boolean;
+  place: "control" | "overview";
+  /** The session whose draft the box shows, or null for none. */
+  sid: string | null;
+  sender: MessageSender;
+  /** Gives the field its height, after its text or its focus changed. */
+  grow: (elements: MessageBoxElements) => void;
+  /** Holds the elements of the box while it is on the page. */
+  elements?: RefObject<MessageBoxElements | null>;
+  shown?: boolean;
   /** Files are dragged over it. */
-  dropTarget: boolean;
+  dropTarget?: boolean;
   takesImages: boolean;
+  /** The types of images the file chooser offers. */
+  accept?: string;
   /** The session is ending. */
-  ending: boolean;
-  /** The terminal takes what is sent. */
+  ending?: boolean;
+  /** What is sent is taken. */
   sends: boolean;
   /** A message with images is on its way. */
-  sending: boolean;
+  sending?: boolean;
   /** Images are being made ready. */
-  preparing: boolean;
+  preparing?: boolean;
 };
 
 export function MessageBox(props: MessageBoxProps) {
+  const { sid, sender, sends, sending = false } = props;
+  const box = useRef<HTMLDivElement>(null);
+  const text = useRef<HTMLTextAreaElement>(null);
+  const files = useRef<HTMLInputElement>(null);
+  const intake = "paste" in sender.pictures ? sender.pictures : null;
+
+  const present = (): MessageBoxElements | null =>
+    box.current && text.current
+      ? { box: box.current, field: text.current }
+      : null;
+  useImperativeHandle<MessageBoxElements | null, MessageBoxElements | null>(
+    props.elements,
+    present,
+    [],
+  );
+
+  const grow = () => {
+    const elements = present();
+    if (elements) props.grow(elements);
+  };
+  const latestGrow = useRef(grow);
+  latestGrow.current = grow;
+
+  /* The draft writes the field, and no render does: the terminal takes its size from the height the
+     field has right after a change, and a field that holds the text already keeps its caret. */
+  const draft = useMemo(
+    () => (sid === null ? null : MessageStore.draftOf(sid)),
+    [sid],
+  );
+  useLayoutEffect(
+    () =>
+      effect(() => {
+        const written = draft?.value ?? "";
+        const field = text.current;
+        if (!field || field.value === written) return;
+        field.value = written;
+        untracked(() => latestGrow.current());
+      }),
+    [draft],
+  );
+
+  const type = (field: HTMLTextAreaElement) => {
+    if (draft) draft.value = field.value;
+    sender.typed();
+    grow();
+  };
+  const sendOnChord = (event: KeyboardEvent) => {
+    if (
+      event.key !== "Enter" ||
+      !(event.ctrlKey || event.metaKey) ||
+      event.isComposing
+    )
+      return;
+    event.preventDefault();
+    sender.send();
+  };
+  const addPictures = () => {
+    if ("openElsewhere" in sender.pictures) sender.pictures.openElsewhere();
+    else if (files.current) sender.pictures.choose(files.current);
+  };
+
   return (
     <div
       class={props.dropTarget ? "message-box drop-target" : "message-box"}
-      id="message-box"
-      hidden={!props.shown}
+      data-place={props.place}
+      hidden={props.shown === false}
       ref={box}
-      onPaste={pasteIntoMessageBox}
-      onDragOver={(event) => dragFilesOver(event, markDrop)}
-      onDragLeave={(event) => dragFilesAway(event, markDrop)}
-      onDrop={(event) => dropFiles(event, "message-box", markDrop)}
+      onPaste={intake?.paste}
+      onDragOver={intake?.dragOver}
+      onDragLeave={intake?.dragAway}
+      onDrop={intake?.drop}
     >
       <button
         type="button"
-        class="btn"
-        id="image-add"
+        class="btn image-add"
         aria-label="Add images"
         title="Add images"
-        disabled={!props.sends || props.sending}
+        disabled={!!intake && (!sends || sending)}
         hidden={!props.takesImages}
         onPointerDown={keepFocus}
-        onClick={() => {
-          if (files.current) chooseImages(files.current);
-        }}
+        onClick={addPictures}
       >
         <Icon name="image" />
       </button>
       <textarea
-        id="message-text"
-        class="field"
+        class="field message-text"
         rows={1}
         placeholder="Message to the session"
         aria-label="Message to the session"
         disabled={props.ending}
-        readOnly={props.sending}
+        readOnly={sending}
         ref={text}
-        onInput={messageTyped}
-        onFocus={growMessageBox}
-        onBlur={growMessageBox}
+        onInput={(event) => type(event.currentTarget)}
+        onFocus={grow}
+        onBlur={grow}
         onKeyDown={sendOnChord}
       />
       <button
         type="button"
-        class="btn primary"
-        id="message-send"
+        class="btn primary message-send"
         title="Send (Ctrl+Enter)"
-        disabled={!props.sends || props.sending || props.preparing}
+        disabled={!sends || sending || props.preparing}
         onPointerDown={keepFocus}
-        onClick={sendMessage}
+        onClick={sender.send}
       >
         Send
       </button>
+      {intake && (
+        <input
+          type="file"
+          multiple
+          hidden
+          accept={props.accept}
+          ref={files}
+          onChange={(event) => intake.chosen(event.currentTarget)}
+        />
+      )}
     </div>
-  );
-}
-
-/* What opens the browser's file chooser. */
-export function ImageField({ accept }: { accept: string }) {
-  return (
-    <input
-      type="file"
-      id="image-field"
-      multiple
-      hidden
-      accept={accept}
-      ref={files}
-      onChange={(event) => takeChosenImages(event.currentTarget)}
-    />
   );
 }

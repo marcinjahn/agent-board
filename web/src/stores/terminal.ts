@@ -3,7 +3,11 @@
 import { signal } from "@preact/signals";
 import type { Terminal } from "@xterm/xterm";
 
-import type { ImageLine, PasteKey, PendingImage } from "../rules/image-attach.ts";
+import type {
+  ImageLine,
+  PasteKey,
+  PendingImage,
+} from "../rules/image-attach.ts";
 import type { TerminalQueue } from "../rules/terminal-queue.ts";
 import type { Follower } from "../rules/terminal-size.ts";
 
@@ -33,9 +37,17 @@ export type OpenTerminal = {
 };
 
 /* Where the finger was last, how far it still has to scroll, and how far it went in all. */
-export type TerminalTouch = { x: number; y: number; pending: number; travelled: number };
+export type TerminalTouch = {
+  x: number;
+  y: number;
+  pending: number;
+  travelled: number;
+};
 
-export type MessageLeft = { sid: string; text: string; images: PendingImage<File>[] };
+export type ImagesLeft = {
+  sid: string;
+  images: PendingImage<File>[];
+};
 
 export const controlSid = signal<string | null>(null);
 
@@ -62,5 +74,5 @@ export const stateLine = signal("");
 /* What the phone's bar says instead of the terminal's state, if anything. */
 export const stateBrief = signal<string | null>(null);
 
-/* What was not sent when its Control view went off the page. It is changed in place. */
-export const messageLeft = signal<MessageLeft | null>(null);
+/* The images not sent when their Control view went off the page. It is changed in place. */
+export const imagesLeft = signal<ImagesLeft | null>(null);

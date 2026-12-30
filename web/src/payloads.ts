@@ -51,6 +51,10 @@ export type Session = {
   declaredViews?: ViewName[];
   initiative?: InitiativeSummary;
   mirroredItems?: MirroredItem[];
+  /** Whether the session takes a typed delivery. Only while it is live. */
+  takesMessages?: boolean;
+  /** The last messages sent through the server, the oldest first. A restart forgets them. */
+  messages?: TypedMessage[];
   excerpt?: string;
   /** What the start had to tell about the session's window, until the user dismisses it. */
   windowNotice?: string;
@@ -67,6 +71,14 @@ export type Session = {
   updatedAt?: unknown;
   finishedAt?: unknown;
   finishedNote?: unknown;
+};
+
+/* A message without its text, which the server never gives back. */
+export type TypedMessage = {
+  id: string;
+  state: "sending" | "delivered" | "failed" | "unconfirmed";
+  /** Why it failed. */
+  error?: string;
 };
 
 export type Ending =

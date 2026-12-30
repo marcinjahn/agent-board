@@ -15,7 +15,9 @@ testOnKeptSession(
   async ({ page, isMobile, keptSession: { sid }, terminal }) => {
     const keyboard = await PhoneKeyboard.of(page);
     await openControl(page, terminal, sid);
-    const field = page.locator("#message-text");
+    const field = page.locator(
+      '.message-box[data-place="control"] .message-text',
+    );
     const frame = page.locator("#terminal-frame");
     const line = (await rectangleOf(field)).height;
 
@@ -47,10 +49,14 @@ testOnKeptSession(
   { tag: "@any-size" },
   async ({ page, keptSession: { sid }, terminal }) => {
     await openControl(page, terminal, sid);
-    const field = page.locator("#message-text");
+    const field = page.locator(
+      '.message-box[data-place="control"] .message-text',
+    );
 
     await field.fill("Three weeks, please.\nAnd four for members.");
-    await page.locator("#message-send").click();
+    await page
+      .locator('.message-box[data-place="control"] .message-send')
+      .click();
     await expect(field).toHaveValue("");
     await field.fill("Thank you");
     await field.press("Control+Enter");
@@ -73,7 +79,9 @@ testOnKeptSession(
   "the message box keeps its text while another view is shown",
   async ({ page, isMobile, keptSession: { sid }, terminal }) => {
     await openControl(page, terminal, sid);
-    const field = page.locator("#message-text");
+    const field = page.locator(
+      '.message-box[data-place="control"] .message-text',
+    );
     await field.fill("Not sent yet");
 
     await leaveControl(page, isMobile);
@@ -90,7 +98,9 @@ test(
   async ({ page, sessions, terminal }) => {
     const [first, second] = await sessions.addAll([{}, {}]);
     await openControl(page, terminal, first.sid);
-    const field = page.locator("#message-text");
+    const field = page.locator(
+      '.message-box[data-place="control"] .message-text',
+    );
     await field.fill("For the first session");
 
     await page.evaluate((sid) => {

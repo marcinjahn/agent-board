@@ -103,6 +103,7 @@ const NO_CONTROL: ControlSnapshot = {
   ending: false,
   beside: false,
   messageBox: true,
+  messageSid: null,
   keyRow: true,
   messageDrop: false,
   inputs: { connected: false, sending: false, preparing: false },

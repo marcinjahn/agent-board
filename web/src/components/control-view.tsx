@@ -2,6 +2,7 @@
 
 import { createRef } from "preact";
 
+import { growMessageBox, terminalSender } from "../message-box.ts";
 import type { PendingImage } from "../rules/image-attach.ts";
 import * as TerminalStore from "../stores/terminal.ts";
 import { ControlBar } from "./control-bar.tsx";
@@ -9,7 +10,8 @@ import type { ControlBarProps } from "./control-bar.tsx";
 import { ImageStatus } from "./image-status.tsx";
 import type { StatusSnapshot } from "./image-status.tsx";
 import { KeyRow } from "./key-row.tsx";
-import { ImageField, MessageBox } from "./message-box.tsx";
+import { MessageBox } from "./message-box.tsx";
+import type { MessageBoxElements } from "./message-box.tsx";
 import { EndNote } from "./note.tsx";
 import { PendingImages } from "./pending-images.tsx";
 import type { PendingRowPlace } from "./pending-images.tsx";
@@ -24,6 +26,8 @@ export type ControlSnapshot = ControlBarProps & {
   /** The session is ending, so nothing more is sent to it. */
   ending: boolean;
   messageBox: boolean;
+  /** The session whose draft the message box shows, or null while it takes none. */
+  messageSid: string | null;
   keyRow: boolean;
   messageDrop: boolean;
   inputs: {
@@ -47,6 +51,7 @@ export type ControlSnapshot = ControlBarProps & {
 const view = createRef<HTMLElement>();
 const live = createRef<HTMLDivElement>();
 const input = createRef<HTMLDivElement>();
+const messageBox = createRef<MessageBoxElements>();
 
 /* What the terminal's room is measured from: the view, all of it but the hint, and what stands
    under the terminal. */
@@ -58,6 +63,11 @@ export function controlBox(): {
   if (!view.current || !live.current || !input.current)
     throw new Error("the Control view is not on the page");
   return { view: view.current, live: live.current, input: input.current };
+}
+
+/* The one owner of the Control view's message box; null while that is not on the page. */
+export function controlMessageBox(): MessageBoxElements | null {
+  return messageBox.current;
 }
 
 export function controlHasFocus(): boolean {
@@ -113,9 +123,15 @@ export function ControlView({
             sending={inputs.sending}
           />
           <MessageBox
+            place="control"
+            sid={control.messageSid}
+            sender={terminalSender}
+            grow={growMessageBox}
+            elements={messageBox}
             shown={control.messageBox}
             dropTarget={control.messageDrop}
             takesImages={control.takesImages}
+            accept={control.accept}
             ending={ending}
             sends={sends}
             sending={inputs.sending}
@@ -123,7 +139,6 @@ export function ControlView({
           />
           <KeyRow shown={control.keyRow} sends={sends} />
         </div>
-        <ImageField accept={control.accept} />
       </div>
     </section>
   );

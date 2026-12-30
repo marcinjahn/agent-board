@@ -73,7 +73,9 @@ test("a desk's tabs show the initiative beside the terminal, and an address open
   };
   await open(`/#${sid}/control`);
   await expectPlace("items");
-  await expect(page.locator("#message-box")).toBeVisible();
+  await expect(
+    page.locator('.message-box[data-place="control"]'),
+  ).toBeVisible();
   await open(`/#${sid}/item/shelf-10`);
   await expectPlace("items");
   await expect(rowOf(page, "shelf-10")).toHaveAttribute("data-landed", "");
@@ -110,7 +112,9 @@ test("the row being read stands where it stood after a visit to the Control view
   expect(await focusInLists()).toBe(true);
 
   await show("control");
-  await expect(page.locator("#message-box")).toBeVisible();
+  await expect(
+    page.locator('.message-box[data-place="control"]'),
+  ).toBeVisible();
   await expect(read).toBeHidden();
   await expect.poll(focusInLists).toBe(false);
 

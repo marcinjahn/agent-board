@@ -57,7 +57,9 @@ export async function openControl(
     "the page asks for the terminal's size",
     () => terminal.frames("fit").length === 1,
   );
-  await expect(page.locator("#message-send")).toBeEnabled();
+  await expect(
+    page.locator('.message-box[data-place="control"] .message-send'),
+  ).toBeEnabled();
 }
 
 /** What the terminal has on screen, a string for each row. */
@@ -87,11 +89,13 @@ export function terminalFocused(page: Page): Promise<boolean> {
 export async function leaveControl(page: Page, isMobile: boolean) {
   if (isMobile) await openPlace(page, "items");
   else await page.locator("#terminal-close").click();
-  await expect(page.locator("#message-box")).toBeHidden();
+  await expect(page.locator('.message-box[data-place="control"]')).toBeHidden();
 }
 
 export async function returnToControl(page: Page, isMobile: boolean) {
   if (isMobile) await openPlace(page, "control");
   else await page.locator("#terminal-open").click();
-  await expect(page.locator("#message-box")).toBeVisible();
+  await expect(
+    page.locator('.message-box[data-place="control"]'),
+  ).toBeVisible();
 }

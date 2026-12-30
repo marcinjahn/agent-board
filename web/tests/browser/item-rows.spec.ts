@@ -61,7 +61,7 @@ test("what a session asks in its terminal leads to the Control view, by its shee
     hasText: "Bash wants to run: Count the returned books",
   });
   const sheet = openedSheet(page);
-  const message = page.locator("#message-box");
+  const message = page.locator('.message-box[data-place="control"]');
 
   /* A desk starts with the terminal beside the lists, where the button would show nothing new. */
   if (!isMobile) await leaveControl(page, isMobile);

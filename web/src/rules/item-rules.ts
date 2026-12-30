@@ -356,6 +356,10 @@ var TYPED: Record<TypedState, Said> = {
   unconfirmed: { tone: "warn", text: "Sent, not confirmed.", sendAgain: true },
 };
 
+function typedWords(state: TypedState): Pick<Said, "tone" | "text"> {
+  return TYPED[state];
+}
+
 function typedState(item: StoredItem): TypedState | null {
   return Object.prototype.hasOwnProperty.call(TYPED, str(item.typed))
     ? (str(item.typed) as TypedState)
@@ -468,6 +472,7 @@ function offersClose(item: unknown, shown: Delivery | null): boolean {
 }
 
 export {
+  typedWords,
   answerDelivery,
   requestDelivery,
   deploymentNeedsUser,
