@@ -628,6 +628,17 @@ test.describe("the usage line", () => {
             state: count ? "ok" : "no_accounts",
           });
           await page.clock.runFor(MINUTE);
+          /* So long a leap ends a read of the board that is on its way, and the machine has no
+             figures until the next read is answered. */
+          await expect
+            .poll(
+              async () => {
+                await page.clock.runFor(500);
+                return part.textContent();
+              },
+              { intervals: [10] },
+            )
+            .toContain("This PC");
           /* An old reading's age stands where the count of the other accounts does. */
           let rest: string[] = [];
           if (count > 1) rest = [`+${count - 1} more`];

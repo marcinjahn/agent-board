@@ -1,10 +1,16 @@
 /* Asks for the usage of the subscriptions and for the machine's CPU and memory, for as long as the
-   page is in sight. */
+   page is in sight and the host is reached. */
 
+import { computed } from "@preact/signals";
 import type { Signal } from "@preact/signals";
 
+import { hostReached } from "./host-reached.ts";
 import type { Answered } from "./rules/answered.ts";
-import { isMachineReply, isUnmetered } from "./rules/machine-meters.ts";
+import {
+  isMachineMissing,
+  isMachineReply,
+  isUnmetered,
+} from "./rules/machine-meters.ts";
 import { isUsageReply } from "./rules/usage-accounts.ts";
 import { getForReply } from "./server.ts";
 import type { Reply } from "./server.ts";
@@ -29,7 +35,11 @@ type Route<Body> = {
   /** For a route of which nothing is told from the time of its answer: an answer that says what is
       held already is not taken, so that nothing is drawn for it. */
   keepsSame?: boolean;
+  /** Whether what is held is let go when the host is no longer reached. */
+  isOnlyTrueNow?: (held: Answered<Body>) => boolean;
 };
+
+const isReached = computed(hostReached);
 
 export function followResources(): void {
   follow({
@@ -53,40 +63,61 @@ export function followResources(): void {
       return MACHINE;
     },
     keepsSame: true,
+    isOnlyTrueNow: (held) => !isMachineMissing(held),
   });
 }
 
-/* One request of a route at a time, the next one timed from the end of the last. */
+/* One request of a route at a time, the next one timed from the end of the last, and none while the
+   host is not reached. */
 function follow<Body>(route: Route<Body>): void {
-  const { path, held, isReply, pace, keepsSame = false } = route;
-  let isAsking = false;
+  const { path, held, isReply, pace, keepsSame = false, isOnlyTrueNow } = route;
+  let underWay: AbortController | null = null;
   let startedAt = -Infinity;
   let next: ReturnType<typeof setTimeout> | undefined;
+  /* What is held may be from before the host was away, or from a proxy that answered for it: until
+     the host has answered, no pace of "never" counts. */
+  let hasAnswered = false;
 
   function askAfter(wait: (pace: Pace) => number): void {
     clearTimeout(next);
-    const now = pace(held.peek());
-    if (!now || isAsking || document.hidden) return;
+    const now = pace(held.peek()) ?? (hasAnswered ? null : EACH_MINUTE);
+    if (!now || underWay || document.hidden || !isReached.peek()) return;
     const untilApart = startedAt + now.apart - Date.now();
     next = setTimeout(ask, Math.max(0, wait(now), untilApart));
   }
 
   async function ask(): Promise<void> {
-    isAsking = true;
-    startedAt = Date.now();
     const request = new AbortController();
+    underWay = request;
+    startedAt = Date.now();
     const limit = setTimeout(() => request.abort(), GIVEN_UP_AFTER_MS);
     const reply = await getForReply(path, request.signal).catch(() => null);
     clearTimeout(limit);
-    isAsking = false;
+    if (underWay !== request) return;
+    underWay = null;
     if (reply) take(reply);
     askAfter(({ pause }) => pause);
   }
 
   function take({ ok, status, body }: Reply): void {
     if (status === 404) held.value = { kind: "absent" };
-    else if (ok && isReply(body) && !(keepsSame && saysWhatIsHeld(body)))
+    else if (!ok || !isReply(body)) return;
+    else if (!(keepsSame && saysWhatIsHeld(body)))
       held.value = { kind: "answered", reply: body, at: Date.now() };
+    hasAnswered = true;
+  }
+
+  function startOver(): void {
+    startedAt = -Infinity;
+    hasAnswered = false;
+    askAfter(() => 0);
+  }
+
+  function stop(): void {
+    clearTimeout(next);
+    underWay?.abort();
+    underWay = null;
+    if (isOnlyTrueNow?.(held.peek())) held.value = { kind: "awaited" };
   }
 
   function saysWhatIsHeld(body: Body): boolean {
@@ -98,5 +129,8 @@ function follow<Body>(route: Route<Body>): void {
   }
 
   document.addEventListener("visibilitychange", () => askAfter(() => 0));
-  askAfter(() => 0);
+  isReached.subscribe((isReachedNow) => {
+    if (isReachedNow) startOver();
+    else stop();
+  });
 }

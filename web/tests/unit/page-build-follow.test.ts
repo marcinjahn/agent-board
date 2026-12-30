@@ -844,6 +844,32 @@ test("the open form of a deploy holds the reload back until it is closed", async
   assert.strictEqual(run.state.reloads, 1);
 });
 
+test("the open view of the usage and the machine holds the reload back until it is closed", async () => {
+  const { run, sheetOf } = await openedAtDeploys();
+  const { Page } = await import("../../src/components/page.tsx");
+  const { readRowValues } = await import("../../src/components/row-values.ts");
+  let usageOpen = true;
+  const redraw = sheetOf(() => {
+    const drawn = Page({
+      usageOpen,
+      handleValues: {},
+      rowValues: readRowValues(),
+    } as Parameters<typeof Page>[0]);
+    const parts = drawn.props.children as VNode<{ id?: string }>[];
+    return parts.find((part) => part?.props?.id === "usage-details")!;
+  });
+  run.Page.followPageBuild();
+  await settled();
+  await readBoard(run);
+  assert.strictEqual(run.state.reloads, 0);
+
+  usageOpen = false;
+  redraw();
+  await readBoard(run);
+
+  assert.strictEqual(run.state.reloads, 1);
+});
+
 test("a press on a deploy holds the reload back until the host has answered it", async () => {
   const { run } = await openedAtDeploys();
   const { pressEntry } = await import("../../src/deploys-presses.ts");

@@ -21,6 +21,19 @@ export function standingParts(
   return { usage: !isUsageMissing(usage), machine: !isMachineMissing(machine) };
 }
 
+/* Whether the short forms say that the host is not reached: only where neither part has anything else
+   to show. */
+export function saysNotReached(
+  usage: Answered<UsageReply>,
+  machine: Answered<MachineReply>,
+  isOffline: boolean,
+): boolean {
+  const isUsageEmpty = usage.kind === "awaited" || isUsageMissing(usage);
+  const isMachineEmpty =
+    machine.kind === "awaited" || isMachineMissing(machine);
+  return isOffline && isUsageEmpty && isMachineEmpty;
+}
+
 export function accountSpoken(account: AccountView): string {
   const { label, activity, line, age, fiveHour, sevenDay } = account;
   const isCurrent = age === null;

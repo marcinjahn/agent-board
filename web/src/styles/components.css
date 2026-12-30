@@ -1234,8 +1234,7 @@
     min-width: 0;
   }
 
-  /* Wider words fill their line and no more, which leaves the age at its end. */
-  .state-line > :is(.state-said, .head-trouble) {
+  .state-line > .head-trouble {
     max-width: 100%;
   }
 
@@ -1247,6 +1246,11 @@
   :is(.state-label, .state-room) {
     font-weight: 600;
     overflow-wrap: anywhere;
+  }
+
+  /* A line narrower than a time with the word before it breaks them, and nothing sticks out of it. */
+  .state-said > .state-label {
+    min-width: 0;
   }
 
   /* Takes only the room that the other parts of its line leave, not even a gap, so that it neither
@@ -1317,9 +1321,16 @@
   .state-line > .state-held > .state-room {
     box-sizing: border-box;
     width: max-content;
-    max-width: 100cqi;
+    /* Words that are wider than the line stay wider by the least that counts, which sends the room of
+       the figure to the next line, as the words do after the first read. */
+    max-width: calc(100cqi + 0.02px);
     /* The mark with its gap. */
     padding-inline-start: calc(10px + var(--space-2));
+  }
+
+  /* No figure is shown over the kept board, so what the line has left is for the age. */
+  .state-line > .state-held + .head-figure {
+    flex-grow: 0;
   }
 
   /* On its ground, because beside a trouble the age can be wider than the unseen words. */
@@ -1339,10 +1350,6 @@
   /* The gap to the age, which goes before the age is cut. */
   .state-kept > .state-said::after {
     content: "";
-  }
-
-  .state-kept .state-label {
-    min-width: 0;
   }
 
   .cut-parts {
@@ -5339,6 +5346,10 @@
     min-width: 34px;
   }
 
+  .usage-strip > .is-room-only {
+    visibility: hidden;
+  }
+
   .usage-top {
     display: flex;
     flex-direction: column;
@@ -5634,6 +5645,18 @@
     font-weight: 700;
   }
 
+  /* As high as the figure beside it with its two sizes, so that the plot stands still when that
+     goes. */
+  .usage-plot-head h4::before,
+  .usage-plot-head h4::after {
+    font-size: var(--text-title);
+    content: "\200b";
+  }
+
+  .usage-plot-head h4::before {
+    font-size: var(--text-small);
+  }
+
   .usage-fact,
   .usage-now {
     color: var(--ink-3);
@@ -5722,6 +5745,21 @@
 
   .usage-plot-times > :last-child {
     justify-self: end;
+  }
+
+  /* The words that stand in place of the list lie over the room it holds. */
+  .usage-uses-place {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    align-items: start;
+  }
+
+  .usage-uses-place > * {
+    grid-area: 1 / 1;
+  }
+
+  .usage-uses.is-room-only {
+    visibility: hidden;
   }
 
   .usage-uses {

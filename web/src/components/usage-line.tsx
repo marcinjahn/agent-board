@@ -1,8 +1,10 @@
 /* The usage of the first account and the load of the server's machine, at the head of the page that
    holds the sessions list. Each row follows only the store it shows. */
 
+import { computed } from "@preact/signals";
 import { createRef } from "preact";
 
+import { NOT_REACHED } from "../host-reached.ts";
 import {
   cpuGraph,
   isMachineMissing,
@@ -18,7 +20,9 @@ import {
   accountSpoken,
   meterSpoken,
   moreAccountsSpoken,
+  saysNotReached,
 } from "../rules/usage-strip.ts";
+import * as BoardStore from "../stores/board.ts";
 import { machine } from "../stores/machine.ts";
 import { usage } from "../stores/usage.ts";
 import { Icon } from "./marks.tsx";
@@ -27,6 +31,10 @@ import { GraphLine, Said, WindowParts } from "./usage-parts.tsx";
 const GRAPH = { width: 44, height: 16 };
 
 const line = createRef<HTMLButtonElement>();
+
+const isHostAway = computed(() =>
+  saysNotReached(usage.value, machine.value, BoardStore.offline.value),
+);
 
 export function usageLineHasFocus(): boolean {
   return !!line.current && line.current === document.activeElement;
@@ -49,11 +57,25 @@ export function UsageLine({
     >
       <Said words="Usage" />
       <span class="usage-rows">
-        <FirstAccount timeLabels={timeLabels} />
-        <Machine />
+        <Rows timeLabels={timeLabels} />
       </span>
       <Icon name="chevron" />
     </button>
+  );
+}
+
+function Rows({ timeLabels }: { timeLabels: number }) {
+  if (isHostAway.value)
+    return (
+      <span class="usage-row">
+        <span class="usage-words">{NOT_REACHED}</span>
+      </span>
+    );
+  return (
+    <>
+      <FirstAccount timeLabels={timeLabels} />
+      <Machine />
+    </>
   );
 }
 

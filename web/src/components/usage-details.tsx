@@ -1,12 +1,20 @@
 /* All that is told of the usage of the accounts and of the load of the server's machine, in the view
    that the usage strip and the usage line open. Each part follows only the stores it shows. */
 
+import { useRef } from "preact/hooks";
+
+import { hostReached, whyNotReached } from "../host-reached.ts";
 import {
   isMachineMissing,
   machinePlots,
   sessionsByUse,
 } from "../rules/machine-meters.ts";
-import type { OtherRow, Plot, UseRow } from "../rules/machine-meters.ts";
+import type {
+  OtherRow,
+  Plot,
+  SessionsByUse,
+  UseRow,
+} from "../rules/machine-meters.ts";
 import {
   isUsageMissing,
   leftOutWords,
@@ -119,8 +127,18 @@ function Window({
   );
 }
 
+/* Why nothing of the machine can be told now, or null while its answer is only to come. */
+function whyNoMachine(): string | null {
+  return hostReached() ? null : whyNotReached();
+}
+
 function ThisPc() {
-  const plots = machinePlots(machine.value, PLOT.width, PLOT.height);
+  const plots = machinePlots(
+    machine.value,
+    whyNoMachine(),
+    PLOT.width,
+    PLOT.height,
+  );
   if (!plots) return null;
   return (
     <section class="usage-section">
@@ -166,28 +184,46 @@ function MeterPlot({ name, plot }: { name: string; plot: Plot }) {
   );
 }
 
+/* While the machine's answer is awaited again, the list that was told last holds its room out of sight:
+   a view that grew shorter would lose the reader's place. */
 function Sessions() {
+  const lastTold = useRef<SessionsByUse | null>(null);
   const held = machine.value;
   if (isMachineMissing(held)) return null;
-  const use = sessionsByUse(held);
+  const told = sessionsByUse(held);
+  if (told) lastTold.current = told;
+  const words = told ? told.words : whyNoMachine();
+  const list = lastTold.current;
   return (
     <section class="usage-section">
       <h3>Sessions by use</h3>
-      {use?.words && <p class="usage-quiet">{use.words}</p>}
-      {use && !use.words && (
-        <ul class="usage-uses">
-          <li class="usage-use usage-use-head">
-            <span>Session</span>
-            <span>CPU</span>
-            <span class="usage-use-memory">Memory</span>
-          </li>
-          {use.rows.map((row) => (
-            <SessionRow key={row.sessionId} row={row} />
-          ))}
-          {use.other && <Other row={use.other} />}
-        </ul>
-      )}
+      <div class="usage-uses-place">
+        {words && <p class="usage-quiet">{words}</p>}
+        {list && !list.words && <UseList use={list} isRoomOnly={!told} />}
+      </div>
     </section>
+  );
+}
+
+function UseList({
+  use,
+  isRoomOnly,
+}: {
+  use: SessionsByUse;
+  isRoomOnly: boolean;
+}) {
+  return (
+    <ul class={isRoomOnly ? "usage-uses is-room-only" : "usage-uses"}>
+      <li class="usage-use usage-use-head">
+        <span>Session</span>
+        <span>CPU</span>
+        <span class="usage-use-memory">Memory</span>
+      </li>
+      {use.rows.map((row) => (
+        <SessionRow key={row.sessionId} row={row} />
+      ))}
+      {use.other && <Other row={use.other} />}
+    </ul>
   );
 }
 

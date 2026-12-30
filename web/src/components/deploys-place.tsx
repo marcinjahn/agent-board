@@ -6,7 +6,7 @@ import { useRef } from "preact/hooks";
 
 import { queueShown } from "../deploy-form.ts";
 import { acceptHub, startHub } from "../deploys-presses.ts";
-import { BEING_READ, hostReached, NOT_REACHED } from "../host-reached.ts";
+import { hostReached, whyNotReached } from "../host-reached.ts";
 import { openEntry } from "../opened-deploy.ts";
 import type { DeployEntry, DeployHub, DeployOffer } from "../payloads.ts";
 import { keepPlace } from "../place.ts";
@@ -91,8 +91,7 @@ export function DeploysPlace(_: { timeLabels: number }) {
 
 /* What a queue that was not read yet waits for. */
 function awaitedWords(): string {
-  if (hostReached()) return "Reading the deploys…";
-  return BoardStore.offline.value ? NOT_REACHED : BEING_READ;
+  return hostReached() ? "Reading the deploys…" : whyNotReached();
 }
 
 /* What stands in place of the queue. */

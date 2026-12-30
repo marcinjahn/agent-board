@@ -134,7 +134,10 @@
     `stores/usage.ts` and `stores/machine.ts` in the same way. A figure (`session-figure.tsx`) follows
     a value worked out for its one session, so an answer that leaves it as it was draws nothing, and
     an answer of `/api/machine` that says all that the last one said is not taken at all
-    (`resource-reading.ts`). The times left and the ages are said anew with `timeLabels`. What these
+    (`resource-reading.ts`). Both routes are asked only while the host is reached
+    (`host-reached.ts`), and at once when it is reached again. The machine's answer is let go while
+    the host is away, since it is true only for its moment, and the usage stays. A 404 counts only
+    from a host that is reached. The times left and the ages are said anew with `timeLabels`. What these
     parts say is worked out in `rules/usage-accounts.ts`, `rules/machine-meters.ts` and
     `rules/usage-strip.ts`. The order of the accounts, by their use and then by their shares, is
     `usagePart()`'s. Where the account on the usage line has an old reading, its age stands in the
@@ -151,6 +154,9 @@
   No answer moves anything on the page. The room of the strip and of the line is there from the
   first draw, whatever they hold, and goes only when the server is known to tell neither the usage
   nor the machine's load (`standingParts()`, followed by `page.tsx`, which keeps the reader's place).
+  With nothing at all to show while the host is not reached they say that it is not
+  (`saysNotReached()`), in the same room. While the board is being read they stay empty, so that a
+  usual start flashes no sentence.
   The figure of a row lies in a slot as wide as the widest figure, at the end of the first line of
   the row's words, so the title keeps its width and no other figure wraps the words anew. A time in
   the words stands on one line with the word before it (`partPieces()` of `rules/line-parts.ts`);

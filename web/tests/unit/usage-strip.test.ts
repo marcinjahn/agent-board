@@ -12,6 +12,7 @@ import {
   accountSpoken,
   meterSpoken,
   moreAccountsSpoken,
+  saysNotReached,
   standingParts,
 } from "../../src/rules/usage-strip.ts";
 import measuring from "../fixtures/payloads/machine-measuring.ts";
@@ -75,6 +76,22 @@ test("a part stands until the server is known to tell nothing of it", () => {
     usage: false,
     machine: false,
   });
+});
+
+test("the host is said to be not reached only where neither part has anything to show", () => {
+  const NO_READING = answered<UsageReply>({
+    enabled: true,
+    state: "no_reading_yet",
+    intervalMinutes: 5,
+    activeWithinMinutes: 20,
+  });
+  for (const usage of [AWAITED, USAGE_OFF, ABSENT])
+    for (const machine of [AWAITED, UNMETERED, ABSENT]) {
+      assert.strictEqual(saysNotReached(usage, machine, true), true);
+      assert.strictEqual(saysNotReached(usage, machine, false), false);
+    }
+  assert.strictEqual(saysNotReached(NO_READING, AWAITED, true), false);
+  assert.strictEqual(saysNotReached(AWAITED, answered(measuring), true), false);
 });
 
 test("an account is said with its use, its windows and their times left", () => {

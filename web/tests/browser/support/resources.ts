@@ -1,7 +1,7 @@
 /* Made-up answers to the two routes of the usage and the machine. The board of the suite runs with
    the usage off, but tells the figures of the computer that runs it. */
 
-import type { BrowserContext, Page } from "@playwright/test";
+import type { BrowserContext, Page, Route } from "@playwright/test";
 
 import type {
   MachineReply,
@@ -144,10 +144,17 @@ export const MISSING = "missing";
 
 type Answer<Reply> = Reply | typeof MISSING;
 
-/** Answers both routes for one page. What is changed here is what the page's next request gets. */
+type Answers = {
+  usage?: Answer<UsageReply>;
+  machine?: Answer<MachineReply>;
+};
+
+/** Answers both routes. What is changed here is what the next request gets. */
 export class Resources {
   usage: Answer<UsageReply>;
   machine: Answer<MachineReply>;
+  /** What a request gets that the host itself does not answer: no answer, or that of a proxy. */
+  withoutHost: "nothing" | typeof MISSING = "nothing";
   /** How often each route has been asked. */
   readonly asked = { usage: 0, machine: 0 };
 
@@ -159,21 +166,37 @@ export class Resources {
     this.machine = machine;
   }
 
-  static async answer(
-    page: Page,
-    {
-      usage = usageReply(accounts(2)),
-      machine = machineReply(),
-    }: {
-      usage?: Answer<UsageReply>;
-      machine?: Answer<MachineReply>;
-    } = {},
+  /** For one page, whether its host answers or not. */
+  static answer(page: Page, answers: Answers = {}): Promise<Resources> {
+    return Resources.#over(page, answers, async () => true);
+  }
+
+  /** For every page of the context, and only while the host answers. */
+  static answerWithHost(
+    context: BrowserContext,
+    answers: Answers = {},
+  ): Promise<Resources> {
+    return Resources.#over(context, answers, (route) =>
+      route.fetch().then(
+        (answer) => answer.ok(),
+        () => false,
+      ),
+    );
+  }
+
+  static async #over(
+    pages: Page | BrowserContext,
+    { usage = usageReply(accounts(2)), machine = machineReply() }: Answers,
+    hostAnswers: (route: Route) => Promise<boolean>,
   ): Promise<Resources> {
     const resources = new Resources(usage, machine);
     for (const name of ["usage", "machine"] as const)
-      await page.route(`**/api/${name}`, (route) => {
+      await pages.route(`**/api/${name}`, async (route) => {
         resources.asked[name] += 1;
-        const reply = resources[name];
+        const reply = (await hostAnswers(route))
+          ? resources[name]
+          : resources.withoutHost;
+        if (reply === "nothing") return route.abort();
         return reply === MISSING
           ? route.fulfill({ status: 404, json: { error: "not found" } })
           : route.fulfill({ json: reply });

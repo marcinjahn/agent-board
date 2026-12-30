@@ -138,10 +138,11 @@ export function memoryGraph(
   return graph(state, values, totalBytes, size, width, height);
 }
 
-/* Null where the server tells nothing of its machine. Before its answer both plots stand, measuring,
-   so that they keep their room. */
+/* Null where the server tells nothing of its machine. Before its answer both plots stand, so that they
+   keep their room, and say `whyNone`, or that they are measuring where there is no such reason. */
 export function machinePlots(
   held: Answered<MachineReply>,
+  whyNone: string | null,
   width: number,
   height: number,
 ): { cpu: Plot; memory: Plot } | null {
@@ -153,6 +154,7 @@ export function machinePlots(
     cpu: plot({
       name: "CPU",
       meter: view?.cpu,
+      whyNone,
       fact: null,
       scale: { top: "100%", half: "50%" },
       graph: cpuGraph(held, width, height),
@@ -160,6 +162,7 @@ export function machinePlots(
     memory: plot({
       name: "Memory",
       meter: view?.memory,
+      whyNone,
       fact: view?.memory.figure ?? null,
       scale: total
         ? {
@@ -250,16 +253,23 @@ function gibCount(bytes: number): string {
 function plot({
   name,
   meter,
+  whyNone,
   fact,
   scale,
   graph,
 }: {
   name: string;
   meter: Meter | undefined;
+  whyNone: string | null;
   fact: string | null;
   scale: Plot["scale"];
   graph: Graph | null;
 }): Plot {
+  if (!meter && whyNone) {
+    // Without its stop, which every spoken part gets where it is drawn.
+    const spoken = `${name}: ${whyNone.replace(/\.$/, "")}`;
+    return { fact, now: null, scale, graph, words: whyNone, spoken };
+  }
   const drawn = graph?.kind === "drawn" ? graph : null;
   const words = drawn ? null : (meter?.words ?? MEASURING);
   const now = meter?.percent ?? null;

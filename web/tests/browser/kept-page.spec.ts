@@ -7,6 +7,7 @@ import { KEEP_PAGE } from "../../src/rules/page-build.ts";
 import { openPlan } from "./initiative";
 import { expectKept, openAgain, openFirst } from "./kept-page";
 import { boardRead, closeSheet, openItem, openedSheet, poll } from "./overview";
+import { Resources } from "./support/resources";
 import {
   expectBuild,
   type BuildFile,
@@ -509,6 +510,8 @@ test(
         ],
       },
     });
+    /* A route that goes on answering without the host would be taken for the device. */
+    await Resources.answerWithHost(context);
     const { page } = await openFirst(context);
     const asked = new Set<string>();
     const boards: string[] = [];
@@ -549,6 +552,7 @@ test(
     expect([...asked]).toEqual(
       expect.arrayContaining([
         "GET /api/board",
+        "GET /api/machine",
         "GET /api/session-controls",
         `GET /api/sessions/${sid}/initiative`,
         `POST /api/sessions/${sid}/items/loan-period/user`,

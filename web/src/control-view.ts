@@ -4,7 +4,7 @@
 import { showFrame, terminalFrame } from "./components/terminal-frame.tsx";
 import type { ControlSnapshot } from "./components/control-view.tsx";
 import { focusCursor, rowsInSight } from "./cursor.ts";
-import { BEING_READ, hostReached, NOT_REACHED } from "./host-reached.ts";
+import { hostReached, whyNotReached } from "./host-reached.ts";
 import {
   dropPendingImages,
   fitImageStatus,
@@ -82,7 +82,7 @@ function hintOf(session: ListedSession | null): string {
   if (!session) return "";
   const why = whyNoTerminal(session);
   if (why || BoardStore.phase.value !== "kept") return why;
-  return BoardStore.offline.value ? NOT_REACHED : BEING_READ;
+  return whyNotReached();
 }
 
 /* The name by which a terminal joins a starting session that no window shows, else "". */

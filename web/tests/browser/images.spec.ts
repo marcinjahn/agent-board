@@ -554,12 +554,13 @@ for (const { device, viewport, typed } of TOUCH_SCREENS) {
         await page.route("**/api/sessions/*/images", (route) => {
           held.push(route);
         });
-        const cancelled: string[] = [];
-        /* A read of the board is aborted by its own 10 s limit when the passed time covers that
-           before the server's answer, which takes real time, has arrived. */
+        const cancelledUploads: string[] = [];
+        /* The page's own reads can be cancelled too: the passed time covers the 10 s limit of a read
+           of the board before the answer, which takes real time, has arrived, and with the host then
+           not reached the reads beside it are given up. */
         page.on("requestfailed", (request) => {
           const { pathname } = new URL(request.url());
-          if (pathname !== "/api/board") cancelled.push(pathname);
+          if (pathname.endsWith("/images")) cancelledUploads.push(pathname);
         });
         terminal.screen = PROMPT;
         await openControl(page, terminal, sid);
@@ -573,7 +574,7 @@ for (const { device, viewport, typed } of TOUCH_SCREENS) {
 
         await passTime(page, terminal, 85_000);
         await expectStatus(page, "Uploading image 1 of 1\u2026");
-        expect(cancelled).toEqual([]);
+        expect(cancelledUploads).toEqual([]);
 
         await passTime(page, terminal, 8000);
         await expectStatus(
@@ -581,8 +582,7 @@ for (const { device, viewport, typed } of TOUCH_SCREENS) {
           "The image could not be uploaded within 90 seconds. The connection may be too slow. " +
             "Nothing was sent; your message and images are kept.",
         );
-        await expect.poll(() => cancelled).toHaveLength(1);
-        expect(cancelled[0]).toContain("/images");
+        await expect.poll(() => cancelledUploads).toHaveLength(1);
         await expect(page.locator(".pending-image")).toHaveAttribute(
           "data-state",
           "failed",

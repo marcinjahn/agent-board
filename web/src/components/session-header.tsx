@@ -463,14 +463,12 @@ function Full({
                 </span>
               </InRoomOfState>
             ) : (
-              <>
-                <span class="state-said">
-                  {stateMark}
-                  <StateLabel parts={parts} />
-                </span>
-                <HeadFigure sid={sid} ended={ended} />
-              </>
+              <span class="state-said">
+                {stateMark}
+                <StateLabel parts={parts} />
+              </span>
             )}
+            <HeadFigure sid={sid} ended={ended} />
             {trouble}
             {resume}
           </div>

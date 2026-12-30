@@ -1,8 +1,14 @@
 /* The usage of the accounts and the load of the server's machine, above the panes that stand side by
    side. Each part follows only the store it shows, so that an answer draws nothing else again. */
 
+import { computed } from "@preact/signals";
 import { createRef } from "preact";
+import type { RefObject } from "preact";
+import { useRef } from "preact/hooks";
 
+import { NOT_REACHED } from "../host-reached.ts";
+import type { MachineReply } from "../payloads.ts";
+import type { Answered } from "../rules/answered.ts";
 import {
   cpuGraph,
   isMachineMissing,
@@ -19,9 +25,11 @@ import {
   meterSpoken,
   moreAccountsSpoken,
   MOST_CPU,
+  saysNotReached,
   THREE_ACCOUNTS,
 } from "../rules/usage-strip.ts";
 import { displayedTitle, sessionOf } from "../sessions.ts";
+import * as BoardStore from "../stores/board.ts";
 import { machine } from "../stores/machine.ts";
 import { usage } from "../stores/usage.ts";
 import { AccountName, GraphLine, Said, WindowParts } from "./usage-parts.tsx";
@@ -29,7 +37,14 @@ import { useMedia } from "./use-media.ts";
 
 const GRAPH = { width: 64, height: 20 };
 
+/** What was last told of the machine, for as long as the page stands. */
+type LastTold = RefObject<Answered<MachineReply> | null>;
+
 const strip = createRef<HTMLButtonElement>();
+
+const isHostAway = computed(() =>
+  saysNotReached(usage.value, machine.value, BoardStore.offline.value),
+);
 
 export function observeUsageStrip(observer: ResizeObserver): void {
   if (strip.current) observer.observe(strip.current);
@@ -48,6 +63,7 @@ export function UsageStrip({
   timeLabels: number;
   onOpen: (opener: HTMLElement) => void;
 }) {
+  const lastTold: LastTold = useRef(null);
   return (
     <button
       ref={strip}
@@ -60,13 +76,20 @@ export function UsageStrip({
       {shown && (
         <>
           <Said words="Usage" />
+          <HostAway />
           <Accounts timeLabels={timeLabels} />
-          <Machine />
-          <MostCpu />
+          <Machine last={lastTold} />
+          <MostCpu last={lastTold} />
         </>
       )}
     </button>
   );
+}
+
+function HostAway() {
+  return isHostAway.value ? (
+    <span class="usage-words">{NOT_REACHED}</span>
+  ) : null;
 }
 
 /* Says its times anew whenever `timeLabels` is another. */
@@ -145,8 +168,21 @@ function TimedWindow({
   );
 }
 
-function Machine() {
+/* What is told of the machine now. While that is awaited again, what was told last: out of sight, it
+   holds the room of its parts, which the accounts would else take. */
+function machineToDraw(last: LastTold): {
+  held: Answered<MachineReply>;
+  isRoomOnly: boolean;
+} {
   const held = machine.value;
+  if (held.kind === "awaited" && last.current)
+    return { held: last.current, isRoomOnly: true };
+  last.current = held;
+  return { held, isRoomOnly: false };
+}
+
+function Machine({ last }: { last: LastTold }) {
+  const { held, isRoomOnly } = machineToDraw(last);
   const view = machineView(held);
   if (!view || isMachineMissing(held)) return null;
   const { width, height } = GRAPH;
@@ -156,11 +192,13 @@ function Machine() {
         name="CPU"
         meter={view.cpu}
         graph={cpuGraph(held, width, height)}
+        isRoomOnly={isRoomOnly}
       />
       <MeterParts
         name="Memory"
         meter={view.memory}
         graph={memoryGraph(held, width, height)}
+        isRoomOnly={isRoomOnly}
       />
     </>
   );
@@ -170,31 +208,36 @@ function MeterParts({
   name,
   meter,
   graph,
+  isRoomOnly,
 }: {
   name: string;
   meter: Meter;
   graph: Graph | null;
+  isRoomOnly: boolean;
 }) {
   return (
     <>
-      <Said words={meterSpoken(name, meter)} />
-      <span class="usage-meter" aria-hidden="true">
+      {!isRoomOnly && <Said words={meterSpoken(name, meter)} />}
+      <span class={partClass("usage-meter", isRoomOnly)} aria-hidden="true">
         {name}
       </span>
       {meter.state !== "not_available" && (
-        <GraphLine graph={graph} {...GRAPH} />
+        <GraphLine graph={isRoomOnly ? null : graph} {...GRAPH} />
       )}
-      <span class="usage-figure" aria-hidden="true">
+      <span class={partClass("usage-figure", isRoomOnly)} aria-hidden="true">
         {meter.figure ?? meter.words}
       </span>
     </>
   );
 }
 
-function MostCpu() {
+const partClass = (name: string, isRoomOnly: boolean) =>
+  isRoomOnly ? `${name} is-room-only` : name;
+
+function MostCpu({ last }: { last: LastTold }) {
   const hasRoom = useMedia(MOST_CPU);
+  const { held, isRoomOnly } = machineToDraw(last);
   if (!hasRoom) return null;
-  const held = machine.value;
   const rows = (sessionsByUse(held)?.top ?? []).flatMap(({ sessionId }) => {
     const session = sessionOf(sessionId);
     if (!session) return [];
@@ -209,10 +252,10 @@ function MostCpu() {
   if (rows.length === 0) return null;
   return (
     <>
-      <span class="usage-meter" aria-hidden="true">
+      <span class={partClass("usage-meter", isRoomOnly)} aria-hidden="true">
         Most CPU
       </span>
-      <span class="usage-top" aria-hidden="true">
+      <span class={partClass("usage-top", isRoomOnly)} aria-hidden="true">
         {rows.map(({ sessionId, title, figure }) => (
           <span key={sessionId} class="usage-top-row">
             <span class="usage-top-title">{title}</span>

@@ -249,7 +249,7 @@ test("the large plots say their value, their scale and the highest one", () => {
       ],
     },
   });
-  const plots = machinePlots(held, 600, 80);
+  const plots = machinePlots(held, null, 600, 80);
   assert.deepStrictEqual(plain({ ...plots?.cpu, graph: null }), {
     fact: null,
     now: "23%",
@@ -274,6 +274,7 @@ test("a plot without a line says why, also before the first answer", () => {
       cpu: { state: "ok", percent: 5, history: [] },
       memory: { state: "not_available", history: [] },
     }),
+    null,
     600,
     80,
   );
@@ -285,12 +286,30 @@ test("a plot without a line says why, also before the first answer", () => {
     [untold?.memory.words, untold?.memory.scale, untold?.memory.spoken],
     ["not available", null, "Memory not available"],
   );
-  const awaited = machinePlots({ kind: "awaited" }, 600, 80);
+  const awaited = machinePlots({ kind: "awaited" }, null, 600, 80);
   assert.deepStrictEqual(
     [awaited?.cpu.words, awaited?.cpu.now, awaited?.cpu.spoken],
     ["measuring", null, "CPU measuring"],
   );
-  assert.strictEqual(machinePlots({ kind: "absent" }, 600, 80), null);
+  assert.strictEqual(machinePlots({ kind: "absent" }, null, 600, 80), null);
+});
+
+test("both plots say why no answer can come, and stand nowhere for a server without the figures", () => {
+  const why = "The host is not reached.";
+  const plots = machinePlots({ kind: "awaited" }, why, 600, 80);
+  assert.deepStrictEqual(
+    [plots?.cpu, plots?.memory].map((plot) => [
+      plot?.words,
+      plot?.now,
+      plot?.fact,
+      plot?.spoken,
+    ]),
+    [
+      [why, null, null, "CPU: The host is not reached"],
+      [why, null, null, "Memory: The host is not reached"],
+    ],
+  );
+  assert.strictEqual(machinePlots({ kind: "absent" }, why, 600, 80), null);
 });
 
 test("sessions stand by CPU, then memory, then as listed, with the unmeasured after them", () => {
