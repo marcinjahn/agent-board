@@ -35,7 +35,7 @@ test("the notice of a start stands below what needs the user and above what wait
     "needs",
     "window-notice/a",
     "waiting",
-    "finished",
+    "finished-items",
   ]);
 });
 

@@ -741,9 +741,9 @@ What browsers do, as read on 2026-12-30:
   take it, and then only it and the first row in sight, which serves when the button is gone
   afterwards, are measured before the change. A press on a fold of the items goes to
   `changeFinishedFold()` of `folds.ts` with the fold's key, and one on "Completed" to its
-  `changeFold()`, whose redraw opens or closes it, so that the button is seen before. Which rows are not folded away follows from
-  the lists that are drawn (`openRows()`), for `markCursor()` too. The user's own opening of the
-  start form does not go through it.
+  `changeFold()`, whose redraw opens or closes it, so that the button is seen before. Which rows are
+  not folded away follows from the lists that are drawn (`openRows()`), for `markCursor()` too. The
+  user's own opening of the start form does not go through it.
   At its very top and end the page does what every web page does, on purpose:
   there is no correction at the top, and what the end of the page leaves of one is dropped, so a
   header moves down where folding leaves the page too short to be scrolled as far as before.
