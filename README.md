@@ -1640,8 +1640,9 @@ entries. One entry, `PostToolBatch`, runs after every batch of tool calls: no ot
 you refused a plan or a permission prompt with typed feedback, or a subagent's prompt in any way.
 These hooks print nothing, but for the one at the session's start when the server refuses its
 registration (see [Linking to the board](#linking-to-the-board)). They run in the background but for
-three that Claude Code waits for: at an interrupt, which gives up within a second, and at the
-session's start and end, for at most 10 seconds each. The one at the start sends the registration
+three that Claude Code waits for: at an interrupt, where the hook stops waiting for the server
+0.9 seconds after it starts and Claude Code ends it after 3 seconds, and at the session's start and
+end, for at most 10 seconds each. The one at the start sends the registration
 report before the event, so a session that is started again is live and controllable at once; the
 one at the end ends the session's lifeline, also while the server is not running. When a report was
 missed, the hook of the start itself or of a later event sends it again after its event, as soon as

@@ -37,8 +37,14 @@ const IN_A_CAGE: [(&str, &str); 3] = [
     ("AGENT_CAGE_HOST_PID", "4242"),
     (PROGRAM_PID, "4242"),
 ];
+/// The program's own deadline for an interrupt: how long after its start it waits for the server.
+const INTERRUPT_DEADLINE: Duration = Duration::from_millis(900);
+/// What the start and the end of the process, which that deadline does not cover, may take on a
+/// loaded machine.
+const PROCESS_ALLOWANCE: Duration = Duration::from_millis(1100);
 /// What the run of any event but a session's start may take in all, whatever the server does.
-const IN_TIME: Duration = Duration::from_secs(1);
+/// Claude Code ends the hook of an interrupt after 3 seconds.
+const IN_TIME: Duration = INTERRUPT_DEADLINE.saturating_add(PROCESS_ALLOWANCE);
 /// What the run of a session's start may take, whose registration has a longer limit of its own.
 /// Claude Code gives up on it after 10 seconds.
 const START_IN_TIME: Duration = Duration::from_secs(8);
