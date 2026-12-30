@@ -247,7 +247,7 @@ fn a_session_without_a_window_outlives_the_board_server() {
     starting.board.start_serving();
 
     wait_until_linked(&starting, &name);
-    let mut page = ControlView::connect(starting.board.port, ASKED_SESSION_ID);
+    let mut page = ControlView::connect(starting.board.port, ASKED_SESSION_ID).joined();
     page.send_input(b"typed after the restart");
     wait_until_typed(&starting, "typed after the restart");
 }

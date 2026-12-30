@@ -204,6 +204,13 @@ impl ControlView {
         }
     }
 
+    /// Waits until the board has joined the session for this view: it drops what is typed before
+    /// that.
+    pub fn joined(mut self) -> Self {
+        self.wait_for(|frame| frame.is("responder"));
+        self
+    }
+
     /// Every frame read so far, in the order they came.
     pub fn frames(&self) -> &[ViewFrame] {
         &self.frames
