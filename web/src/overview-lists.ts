@@ -31,6 +31,7 @@ import { hasAnswerField } from "./rules/opened-item.ts";
 import type { ItemState } from "./rules/row-marks.ts";
 import { hasSearchField } from "./rules/search-field.ts";
 import * as SessionFollow from "./rules/session-follow.ts";
+import * as SessionState from "./rules/session-state.ts";
 import { takeOver, takeOverList } from "./rules/unchanged.ts";
 import { found, matches, searching } from "./search.ts";
 import { initiativeView, itemViewsOf } from "./session-places.ts";
@@ -40,6 +41,7 @@ import {
   itemsShown,
   reportsToRead,
   sessionOf,
+  sessionShown,
 } from "./sessions.ts";
 import type { ListedSession } from "./sessions.ts";
 import * as BoardStore from "./stores/board.ts";
@@ -628,9 +630,28 @@ function emptySentence(
       ? null
       : noMatchSentence(session);
   if (showsNeed(parts)) return null;
-  return reportsToRead(session).length
+  const toRead = reportsToRead(session).length > 0;
+  const shown = sessionShown(session);
+  if (shown.state === "error") return stopSentence(session, shown, toRead);
+  return toRead
     ? "Nothing needs you, but there is something to read below."
     : "Nothing needs you right now.";
+}
+
+/* A stop on an error waits for the user although no item says so. */
+function stopSentence(
+  session: ListedSession,
+  shown: SessionState.ShownState,
+  toRead: boolean,
+): string {
+  return [
+    SessionState.stateWords(shown) + ".",
+    controlState(session) === "live" &&
+      "A message in Control lets it try again.",
+    toRead && "There is something to read below.",
+  ]
+    .filter(Boolean)
+    .join(" ");
 }
 
 function readSearch(session: ListedSession): boolean {

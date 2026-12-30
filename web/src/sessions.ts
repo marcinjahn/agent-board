@@ -207,21 +207,30 @@ export function reportsToRead(session: ListedSession): Item[] {
   return toRead(itemsShown(session.id));
 }
 
-/* How much of `session` waits for the user, as the counts show it: the stored items of
-   needsYou(), which alone are handed back and delivered, the open mirrored items, one for a turn
-   that stopped on an error while the session is on the board, and the reports to read. Nothing
-   waits in a paused session that is not running. */
-export function waitingCount(
-  session: ListedSession,
-): SessionState.WaitingCount {
+/* The part of waitingCount() that the Items view lists: the stored items of needsYou(), which alone
+   are handed back and delivered, the open mirrored items and the reports to read. Nothing waits in
+   a paused session that is not running. */
+export function listedCount(session: ListedSession): SessionState.WaitingCount {
   if (pauseOf(session)?.notRunning) return { count: 0, toRead: 0 };
   const toRead = reportsToRead(session).length;
   const dialogs = MirroredItems.open(session, isEnded(session)).length;
+  return { count: needsYou(session).length + dialogs + toRead, toRead };
+}
+
+/* How much of `session` waits for the user, as the counts of a whole session show it: what
+   listedCount() has and one for a turn that stopped on an error while the session is on the
+   board. */
+export function waitingCount(
+  session: ListedSession,
+): SessionState.WaitingCount {
+  const { count, toRead } = listedCount(session);
   const stops =
-    onBoard(session) && SessionState.isStoppedOnError(session.derivedState)
+    !pauseOf(session)?.notRunning &&
+    onBoard(session) &&
+    SessionState.isStoppedOnError(session.derivedState)
       ? 1
       : 0;
-  return { count: needsYou(session).length + dialogs + stops + toRead, toRead };
+  return { count: count + stops, toRead };
 }
 
 /* How much waits in all sessions that call for the user. */

@@ -3,6 +3,7 @@ import { beforeEach, test } from "vitest";
 
 import type { BoardReply, Item, Session } from "../../src/payloads.ts";
 import { input, notices } from "../../src/rules/notification-rules.ts";
+import { placesOnScreen } from "../../src/session-places.ts";
 import * as Sessions from "../../src/sessions.ts";
 import * as BoardStore from "../../src/stores/board.ts";
 import * as RowStore from "../../src/stores/rows.ts";
@@ -193,6 +194,20 @@ test("a stop on an error counts as one thing more that needs the user", () => {
     toRead: 0,
   });
   assert.strictEqual(Sessions.needsYouCount(), 3);
+});
+
+test("the number on Items leaves out the stop, which the row keeps", () => {
+  const stopped = session("stopped", { derivedState: STOPPED });
+  BoardStore.sessions.value = [stopped];
+  const counts = () => ({
+    items: placesOnScreen(stopped).waiting.count,
+    row: Sessions.sessionRows().find((r) => r.session.id === "stopped")?.count,
+  });
+  assert.deepStrictEqual(counts(), { items: 0, row: 1 });
+  BoardStore.itemsBy.value = {
+    stopped: [DECISION, { ...DECISION, id: "another" }],
+  };
+  assert.deepStrictEqual(counts(), { items: 2, row: 3 });
 });
 
 test("a session with only reports to read shows their number and does not wait for the user", () => {

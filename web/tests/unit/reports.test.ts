@@ -43,8 +43,9 @@ function lists(
   items: Item[],
   query = "",
   views: ViewName[] = [],
+  fields: Partial<ListedSession> = {},
 ): ListsSnapshot {
-  const session = { ...SESSION, views };
+  const session = { ...SESSION, views, ...fields };
   BoardStore.sessions.value = [session];
   BoardStore.itemsBy.value = { s: items };
   SelectionStore.sid.value = "s";
@@ -139,6 +140,62 @@ test("the page does not say that nothing needs the user beside a deployment that
   assert.strictEqual(
     emptyWith([deployment("queued")]),
     "Nothing needs you right now.",
+  );
+});
+
+const STOPPED = {
+  state: "your_turn",
+  since: "2026-01-01T10:00:00Z",
+  reason: "error",
+  errorKind: "rate_limit",
+};
+
+const STOP = "Stopped on an error: the rate limit was reached.";
+const RETRY = " A message in Control lets it try again.";
+
+function emptyAfterStop(
+  fields: Partial<ListedSession> = {},
+  items: Item[] = [],
+): string | null {
+  return lists(items, "", [], {
+    derivedState: STOPPED,
+    controllable: true,
+    ...fields,
+  }).empty;
+}
+
+test("a session stopped on an error says so, and how to try again where Control is live", () => {
+  assert.strictEqual(emptyAfterStop(), STOP + RETRY);
+  assert.strictEqual(emptyAfterStop({ controllable: false }), STOP);
+  const { errorKind, ...unnamed } = STOPPED;
+  assert.strictEqual(
+    emptyAfterStop({ derivedState: unnamed }),
+    "Stopped on an error." + RETRY,
+  );
+});
+
+test("a session stopped on an error still points to the reports below", () => {
+  const below = " There is something to read below.";
+  assert.strictEqual(
+    emptyAfterStop({}, [report("open")]),
+    STOP + RETRY + below,
+  );
+  assert.strictEqual(
+    emptyAfterStop({ controllable: false }, [report("open")]),
+    STOP + below,
+  );
+});
+
+test("an ended session says nothing of its stop, and an open item leaves no sentence", () => {
+  assert.strictEqual(
+    emptyAfterStop({ live: false }),
+    "Nothing needs you right now.",
+  );
+  assert.strictEqual(
+    emptyAfterStop({}, [
+      { id: "choice", kind: "decision", status: "open", title: "Choose" },
+    ]),
+    null,
   );
 });
 

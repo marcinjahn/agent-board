@@ -616,24 +616,24 @@ A silenced session raises none of these, and neither an ended turn nor a stop on
 of while a session has a pause.
 
 Blocked sessions, ended turns and stops on an error need the [hook
-set](#what-a-launched-session-reports). There are
-three switches under "Notifications on this device" in the board's settings, which the Settings
-button opens (see [On a desk and on a phone](#on-a-desk-and-on-a-phone)): "Something needs you" for
-items, blocked sessions, stops on an error and paused sessions that work again and "A turn ends" for
-ended turns, both off until you turn them on, and
-"A report to read", which is on until you turn it off, also on a device that already had
-notifications. It raises nothing until
-the browser has given its permission. The browser asks for permission when a switch needs it. The
-choices are remembered in that browser. Switching off stops them without changing the
-browser's permission. Where [push notifications](#push-notifications) can reach the device, the same
-switches subscribe it to them.
+set](#what-a-launched-session-reports). There are three switches under "Notifications on this device"
+in the board's settings, which the Settings button opens (see [On a desk and on a
+phone](#on-a-desk-and-on-a-phone)): "Something needs you" for items, blocked sessions, stops on an
+error and paused sessions that work again and "A turn ends" for ended turns, both off until you turn
+them on, and "A report to read", which is on until you turn it off, also on a device that already had
+notifications. It raises nothing until the browser has given its permission. The browser asks for
+permission when a switch needs it. The choices are remembered in that browser. Switching off stops
+them without changing the browser's permission. Where [push notifications](#push-notifications) can
+reach the device, the same switches subscribe it to them.
 
 Of stops on an error: a device with only "A turn ends" on does not hear of them. A session started
 before the board was updated to tell the kinds of error apart reports no kind until it is started
 again. A subagent that ends on an error of the API is not told of by itself: Claude Code's
 documentation names no hook for it, so the board tells only of the session's own failed request,
 which follows when the limit is the account's and the session goes on to ask again. Claude Code's
-documentation says that it retries transient failures before it shows an error.
+documentation says that it retries transient failures before it shows an error. A failed request of
+one of Claude Code's own helper queries may count as a stop of the session. A stop in `claude -p`
+mode may be missed.
 
 - What was already so when the page loads does not notify. Each item and report notifies once, and
   again if it is done and later opened again. Several items, or several reports, of one session
@@ -734,8 +734,9 @@ A click on a [browser notification](#browser-notifications) does the same.
   that switch is off. Blocked sessions, ended turns and stops on an error need the hook set. A
   report's notification has the session and the report's title, never its text.
 - A [silenced](#pausing-and-silencing-a-session) session gets none. While a session has a pause, no
-  ended turn and no stop on an error of it is told of. A paused session that works again for two unbroken minutes is told of
-  once in a pause, as "Paused, but working again", under "Something needs you".
+  ended turn and no stop on an error of it is told of. A paused session that works again for two
+  unbroken minutes is told of once in a pause, as "Paused, but working again", under "Something needs
+  you".
 - Only while you are away: nobody gave the PC keyboard or mouse input for 120 s
   (`AGENT_BOARD_AWAY_AFTER_SECONDS`), as the compositor's idle signal tells it. **A locked screen
   alone does not count as away.** With no signal from the compositor you count as away, and every
@@ -906,12 +907,14 @@ was never sent is kept.
 
 One amber number says what a session has for you: its open decisions and actions that are not handed
 back, its open [dialogs](#dialogs-on-the-board), one while its turn is [stopped on an
-error](#the-states) and its unread reports, except those with a reply already sent. The one for a stop
-is never among what is "to read". Where it holds reports alone it is grey, as nothing waits for you. It stands on the
-session's tab and on the "Items" button, which a phone has in its bottom bar, and the number on the icon and in the browser tab's title adds up the sessions on the
-board. A [silenced](#pausing-and-silencing-a-session) session's number is grey and is not added
-there, and a paused session that does not run any more has no number. The number of the "Needs you"
-group holds no report. A row of [the sessions
+error](#the-states) and its unread reports, except those with a reply already sent. The one for a
+stop is never among what is "to read". Where it holds reports alone it is grey, as nothing waits for
+you. It stands on the session's tab, and the number on the icon and in the browser tab's title adds
+up the sessions on the board. The "Items" button, which a phone has in its bottom bar, has this
+number without the one for a stop, as the view it leads to lists no such thing. A
+[silenced](#pausing-and-silencing-a-session) session's number is grey and is not added there, and a
+paused session that does not run any more has no number. The number of the "Needs you" group holds no
+report. A row of [the sessions
 list](#the-sessions-list) says what the number holds in its second line, such as "2 need you, 1 to
 read". The number's tooltip says it so:
 
@@ -921,8 +924,8 @@ read". The number's tooltip says it so:
 | No report                  | Needs you, or Waiting for you in a session that is waiting |
 | Reports and something else | Needs you · 2 to read, or Waiting for you · 2 to read      |
 
-The session's header has no count. The "Items" button shows the whole number without words; its
-tooltip and name say the parts.
+The session's header has no count. The "Items" button shows its number without words, the whole
+number but for the one for a stop; its tooltip and name say the parts.
 
 The text is drawn from a subset of Markdown: headings, bold, italic, inline and fenced code, bulleted
 and numbered lists, tables of at most 20 columns and `https` links, whose address stands beside their

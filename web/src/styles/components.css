@@ -4140,12 +4140,17 @@
      has no limit to its length, gives way. */
   .bar-state {
     display: flex;
-    align-items: center;
+    align-items: flex-start;
     gap: var(--space-1);
     color: var(--ink-2);
     font-size: var(--text-micro);
     line-height: 16px;
     white-space: nowrap;
+  }
+
+  /* Level with the first line of the words, which may take more than one. */
+  .bar-state > .grouped-mark {
+    height: 1lh;
   }
 
   .bar-label {

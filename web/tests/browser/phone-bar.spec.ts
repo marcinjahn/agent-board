@@ -438,6 +438,56 @@ test("the bar of the places is blurred glass, and solid where more contrast is a
   await expect(places).toHaveCSS("background-color", /^rgb\(/);
 });
 
+/** How far the middle of the state's mark is below the middle of the words' first line, and how
+    many lines the words have. */
+const markAndWords = (page: Page) =>
+  page.evaluate(() => {
+    const middle = (id: string) => {
+      const { top, height } = document
+        .getElementById(id)!
+        .getBoundingClientRect();
+      return top + height / 2;
+    };
+    const label = document.getElementById("bar-label")!;
+    const line = parseFloat(getComputedStyle(label).lineHeight);
+    const { top, height } = label.getBoundingClientRect();
+    return {
+      lines: Math.round(height / line),
+      off: middle("bar-mark") - (top + line / 2),
+    };
+  });
+
+test("the state's mark stands level with the first line of the state's words", async ({
+  page,
+  board,
+  sessions,
+}) => {
+  const [plain, refused] = await sessions.addAll([
+    {},
+    { turn: { state: "working", minutes: 1 } },
+  ]);
+  await board.request(`api/sessions/${refused.sid}/events`, {
+    name: refused.sid,
+    event: "StopFailure",
+    at: new Date().toISOString(),
+    errorKind: "oauth_org_not_allowed",
+  });
+  await page.setViewportSize({ width: 320, height: 568 });
+  const label = page.locator("#bar-label");
+
+  for (const [sid, words, wraps] of [
+    [plain.sid, "Idle", false],
+    [refused.sid, /^Stopped on an error: /, true],
+  ] as const) {
+    await page.goto(`/#${sid}`);
+    await useWideFont(page);
+    await expect(label).toHaveText(words);
+    const measured = await markAndWords(page);
+    expect(measured.lines > 1, `whether ${words} wraps`).toBe(wraps);
+    expect(Math.abs(measured.off), `the mark beside ${words}`).toBeLessThan(1);
+  }
+});
+
 test("with ten other sessions waiting and a wide font, the state is whole and the name is cut", async ({
   page,
   sessions,

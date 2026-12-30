@@ -3160,6 +3160,7 @@ const ERROR_SCENES = [
     steps: [...TO_THE_SESSIONS, { show: "#sessions-waiting" }],
   }),
   errorScene("error-stop-open"),
+  errorScene("error-stop-longest-kind", { hash: "renewals" }),
 ];
 
 const SCENES = [

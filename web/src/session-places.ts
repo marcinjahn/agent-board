@@ -7,6 +7,7 @@ import type { Place, PlaceFacts } from "./rules/places.ts";
 import { startingName } from "./server.ts";
 import {
   controlState,
+  listedCount,
   sessionOf,
   sessionShown,
   silenceShown,
@@ -51,6 +52,7 @@ export function placesOnScreen(session: ListedSession): PlacesOnScreen {
       ? { count: 0, toRead: 0 }
       : {
           ...sessionShown(session),
+          ...listedCount(session),
           ...(silenceShown(session) && { silenced: true as const }),
         },
     waitingPhases: waitingPhasesOf(session),
