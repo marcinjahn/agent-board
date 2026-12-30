@@ -4,6 +4,7 @@
 import type { ComponentChildren, RefObject } from "preact";
 import { useLayoutEffect, useRef } from "preact/hooks";
 
+import type { SheetRoom } from "../rules/page-layout.ts";
 import { Icon } from "./marks.tsx";
 
 type SheetProps = {
@@ -139,10 +140,12 @@ export function Sheet({
             Close
           </button>
         </div>
-        <div ref={body} class="pane-body" tabIndex={bodyRef ? -1 : undefined}>
-          {open && children}
+        <div class="sheet-content">
+          <div ref={body} class="pane-body" tabIndex={bodyRef ? -1 : undefined}>
+            {open && children}
+          </div>
+          {foot && <div class="pane-foot">{foot}</div>}
         </div>
-        {foot && <div class="pane-foot">{foot}</div>}
       </div>
     </dialog>
   );
@@ -151,6 +154,27 @@ export function Sheet({
 /* The sheet that holds the element, whichever it is. */
 export function sheetAround(element: Element): HTMLDialogElement | null {
   return element.closest<HTMLDialogElement>("dialog.sheet");
+}
+
+/* Marks what the sheet does about the little height left to it, for the style sheet. Says whether
+   that is new. */
+export function markSheetRoom(
+  sheet: HTMLDialogElement,
+  room: SheetRoom | null,
+): boolean {
+  if ((sheet.dataset.room ?? null) === room) return false;
+  if (room) sheet.dataset.room = room;
+  else {
+    delete sheet.dataset.room;
+    /* The browser may give it back its place when it scrolls again. */
+    const content = sheet.querySelector(".sheet-content");
+    if (content) content.scrollTop = 0;
+  }
+  return true;
+}
+
+export function isMarkedForRoom(sheet: HTMLDialogElement): boolean {
+  return sheet.dataset.room !== undefined;
 }
 
 /* The box within fills the dialog, so only the dimmed page has the dialog itself as its target. */

@@ -3,7 +3,11 @@
 import { controlHasFocus } from "./components/control-view.tsx";
 import { messageField } from "./components/message-box.tsx";
 import { searchInput } from "./components/items-frame.tsx";
-import { sheetAround } from "./components/sheet.tsx";
+import {
+  isMarkedForRoom,
+  markSheetRoom,
+  sheetAround,
+} from "./components/sheet.tsx";
 import { applyControlParts, rescaleTerminalSoon } from "./control-view.ts";
 import { cssValue, writeProperty } from "./css-values.ts";
 import { isInOverview } from "./cursor.ts";
@@ -128,10 +132,13 @@ function typeInSheet(field: Element | null): void {
   if (!field || !sheet) {
     if (typedSheet && opensKeyboard(field)) {
       undoDocumentScroll(typedSheet);
+      markSheetRoom(typedSheet.sheet, null);
       typedSheet = null;
     }
     return;
   }
+  if (typedSheet && typedSheet.sheet !== sheet)
+    markSheetRoom(typedSheet.sheet, null);
   if (typedSheet?.sheet === sheet && LayoutStore.keyboardUse.value !== null) {
     typedSheet.field = field;
   } else {
@@ -161,6 +168,23 @@ function putBack(typed: TypedSheet): void {
   undoDocumentScroll(typed);
   if (typed.sheet.open && typed.pane) typed.pane.scrollTop = typed.paneTop;
   followed = null;
+}
+
+/* Gives the sheet typed in what it does about little height, and says whether that is new. Once the
+   field has lost the focus, only a sheet that was marked stays so while the keyboard goes, which
+   keeps its button under the finger that presses it. */
+function markRoom(
+  { sheet }: TypedSheet,
+  { height, scale }: LayoutStore.ViewportMeasures,
+  fieldFocused: boolean,
+): boolean {
+  const keyboardUp =
+    LayoutStore.keyboardUse.value !== null ||
+    (!fieldFocused && isMarkedForRoom(sheet));
+  return markSheetRoom(
+    sheet,
+    keyboardUp && scale <= 1 ? PageLayout.sheetRoom(height) : null,
+  );
 }
 
 /* Reads on each frame for a while, see KEYBOARD_FOLLOW_MS. */
@@ -342,14 +366,18 @@ function readViewport({ again = false, waited = false } = {}): void {
   const hadKeyboard = LayoutStore.keyboardUse.value !== null;
   writePlaces(inUse, measures);
   updateKeyboard(measures, takesFocusUp);
+  const remarked = !!typedSheet && markRoom(typedSheet, measures, fieldFocused);
   placeSheet();
-  if (changed) showFollowedField();
+  if (changed || remarked) showFollowedField();
   /* After a blur only once the frame is at rest: until then the sheet stays under the finger that
      presses its button. */
   const dismissed =
     hadKeyboard && fieldFocused && LayoutStore.keyboardUse.value === null;
   if (typedSheet && (dismissed || !inUse)) putBack(typedSheet);
-  if (!inUse) typedSheet = null;
+  if (!inUse && typedSheet) {
+    markSheetRoom(typedSheet.sheet, null);
+    typedSheet = null;
+  }
   /* Coming to rest, or into use again, moves the page only where the visible viewport is not the
      whole window. */
   const moved =

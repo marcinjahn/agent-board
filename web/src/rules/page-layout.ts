@@ -116,6 +116,8 @@ type KeyboardUse = "session" | "page";
 
 type KeyboardRoom = { keyboardOpen: boolean; visibleHeight: number };
 
+type SheetRoom = "short" | "scrolling-foot";
+
 /* What the browser says of the visible viewport. */
 type VisibleViewport = { height: number; offsetTop: number; scale: number };
 
@@ -288,6 +290,9 @@ var SQUEEZED_HEIGHT = 120;
 /* The visible viewport's height, in CSS pixels, that the bar, the message box, the key row
    and five rows of the terminal need together above an open on-screen keyboard. */
 var LOW_WITH_KEYBOARD_HEIGHT = 220;
+
+/* A visible viewport lower than this, in CSS pixels, has no room for a sheet's usual margins. */
+var SHORT_SHEET_HEIGHT = 360;
 
 /* A visible viewport lower and narrower than this, in CSS pixels, is a short upright screen: a
    small phone held upright above its keyboard. */
@@ -844,7 +849,10 @@ function scrollToField(pane: Span, field: Span, label: Span | null): number {
     : field;
   const room = pane.bottom - pane.top;
   const shown = both.bottom - both.top <= room ? both : field;
-  if (shown.top >= pane.top && shown.bottom <= pane.bottom) return 0;
+  const inSight =
+    shown.top >= pane.top - SCROLL_END_SLACK &&
+    shown.bottom <= pane.bottom + SCROLL_END_SLACK;
+  if (inSight) return 0;
   return (shown.top + shown.bottom - pane.top - pane.bottom) / 2;
 }
 
@@ -906,6 +914,16 @@ function lowWithKeyboard(input: KeyboardRoom): boolean {
     finite(input.visibleHeight) &&
     input.visibleHeight < LOW_WITH_KEYBOARD_HEIGHT
   );
+}
+
+/* What a sheet whose field is typed in does about the little an on-screen keyboard leaves. Null:
+   nothing. "short": it takes all that is seen, with its head on one line. "scrolling-foot": as
+   "short", and its foot scrolls with what the sheet holds, as a fixed one would leave no room for
+   that. */
+function sheetRoom(visibleHeight: number): SheetRoom | null {
+  if (!finite(visibleHeight) || visibleHeight >= SHORT_SHEET_HEIGHT)
+    return null;
+  return visibleHeight < LOW_WITH_KEYBOARD_HEIGHT ? "scrolling-foot" : "short";
 }
 
 /* Whether there is so little height and width that what lies over the terminal elsewhere stands
@@ -1214,6 +1232,7 @@ export type {
   KeyboardInput,
   KeyboardUse,
   KeyboardRoom,
+  SheetRoom,
   VisibleViewport,
   FramePlace,
   ViewportOffsets,
@@ -1273,6 +1292,7 @@ export {
   squeezed,
   LOW_WITH_KEYBOARD_HEIGHT,
   lowWithKeyboard,
+  sheetRoom,
   shortUpright,
   statusRoom,
   controlParts,

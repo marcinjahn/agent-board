@@ -57,6 +57,7 @@ const {
   SQUEEZED_HEIGHT,
   LOW_WITH_KEYBOARD_HEIGHT,
   lowWithKeyboard,
+  sheetRoom,
   shortUpright,
   statusRoom,
   controlParts,
@@ -900,6 +901,14 @@ test("the view is low only with the keyboard open and less than 220 pixels visib
   assert.strictEqual(low(220, true), false);
   assert.strictEqual(low(219, false), false);
   assert.strictEqual(low(malformed(undefined), true), false);
+});
+
+test("a sheet typed in takes all that is seen under 360 pixels, and its foot scrolls with it under 220", function () {
+  assert.strictEqual(sheetRoom(360), null);
+  assert.strictEqual(sheetRoom(359), "short");
+  assert.strictEqual(sheetRoom(220), "short");
+  assert.strictEqual(sheetRoom(219), "scrolling-foot");
+  assert.strictEqual(sheetRoom(malformed(undefined)), null);
 });
 
 /* Page areas of phones, each with the height an open on-screen keyboard leaves visible, or null for
@@ -1858,6 +1867,11 @@ test("a pane scrolls only for a field that is not in sight whole, together with 
     scrollToField(pane, { top: 256, bottom: 300 }, null),
     0,
     "in sight",
+  );
+  assert.strictEqual(
+    scrollToField(pane, { top: 256.4, bottom: 300.4 }, null),
+    0,
+    "a fraction past the end",
   );
   assert.strictEqual(scrollToField(pane, { top: 380, bottom: 420 }, null), 200);
   assert.strictEqual(

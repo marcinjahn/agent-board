@@ -19,15 +19,17 @@ export function placeSheet(): void {
   if (!OpenedStore.opened.value && !LayoutStore.menuOpen.value && !resume)
     return;
   const arrangement = drawnAs("phone") ? "phone" : "desk";
+  const follows = frameFollows({
+    arrangement,
+    finePointer: finePointer.matches,
+  });
   const { box, lowerEdge } = sheetPlace({
     arrangement,
     pane: scrollerOf(mainScroll()).getBoundingClientRect(),
     frame: frameBox(),
-    frameTop: frameFollows({ arrangement, finePointer: finePointer.matches })
-      ? frameTop()
-      : null,
+    frameTop: follows ? frameTop() : null,
     placesRoom: placesBarRoom(),
-    inUse: LayoutStore.frameInUse.value,
+    inUse: follows && LayoutStore.frameInUse.value,
     viewport: LayoutStore.viewportSeen.value,
   });
   writeProperty("--sheet-pane-top", box.top);

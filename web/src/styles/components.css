@@ -2374,12 +2374,12 @@
     background: var(--bg);
   }
 
-  .sheet-box > .pane-foot {
+  .sheet-content > .pane-foot {
     flex-flow: row wrap;
     align-items: center;
   }
 
-  .sheet-box > .pane-foot > .btn {
+  .sheet-content > .pane-foot > .btn {
     font-size: var(--text-note);
   }
 
@@ -3097,7 +3097,7 @@
     font-weight: 400;
   }
 
-  .sheet-box > .pane-foot > .start-status {
+  .sheet-content > .pane-foot > .start-status {
     flex-basis: 100%;
   }
 
@@ -3802,7 +3802,7 @@
     .opt {
       min-height: 52px;
     }
-    .sheet-box > .pane-foot > .btn {
+    .sheet-content > .pane-foot > .btn {
       font-size: var(--text-body);
     }
     #opened-row .pane-body {

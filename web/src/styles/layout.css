@@ -664,7 +664,14 @@
     justify-content: space-between;
   }
 
-  .sheet-box > .pane-body {
+  .sheet-content {
+    flex: 1 1 auto;
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+  }
+
+  .sheet-content > .pane-body {
     flex: 1 1 auto;
     min-height: 0;
     overflow-y: auto;
@@ -741,8 +748,44 @@
     }
   }
 
-  .sheet-box > .pane-foot {
+  .sheet-content > .pane-foot {
     flex: none;
+  }
+
+  /* With little height left to a sheet typed in, see sheetRoom(). After the rules above, whose
+     places and heights these take over. */
+  .sheet[data-room] {
+    top: var(--frame-top, 0px);
+    bottom: calc(100% - var(--frame-top, 0px) - var(--frame-height, 100%));
+    height: var(--frame-height, 100dvh);
+    max-height: none;
+    margin-block: 0;
+  }
+
+  .sheet[data-room] > .sheet-box {
+    padding-top: env(safe-area-inset-top, 0px);
+  }
+
+  .sheet[data-room] > .sheet-box > .pane-head {
+    flex-wrap: nowrap;
+  }
+
+  .sheet[data-room] :is(.pane-head h2, .sheet-head) {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  /* The body and the foot scroll as one, so that the foot's buttons are reached below the field. */
+  .sheet[data-room="scrolling-foot"] > .sheet-box > .sheet-content {
+    overflow-y: auto;
+    overscroll-behavior: contain;
+  }
+
+  .sheet[data-room="scrolling-foot"] > .sheet-box > .sheet-content > .pane-body {
+    flex: 1 0 auto;
+    overflow: visible;
   }
 
   /* The start form scrolls with its pane, and its foot stays at the pane's lower edge, above the
