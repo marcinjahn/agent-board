@@ -142,6 +142,7 @@ let drawn: PageProps = {
   compact: false,
   settingsOpen: false,
   shortcutsOpen: false,
+  usageOpen: false,
   startFormShown: false,
   keyboardOpen: false,
   resourcesStand: true,
@@ -166,7 +167,8 @@ let drawn: PageProps = {
   onOpenedRowEscape: () => leaveOpenedRow(),
   onShortcutsFromSettings: openShortcutsFromSettings,
   onOpenSettings: openSettings,
-  onOpenUsage: () => {},
+  onOpenUsage: openUsage,
+  onCloseUsage: closeUsage,
   onOpenTerminal: openTerminal,
   onOpenSessions: openSessions,
   onCloseSessions: closeSessionsPane,
@@ -190,7 +192,7 @@ export function mountPage(): void {
 }
 
 /* The strip and the line go only once the server is known to tell nothing of either part, and come
-   back when it does. */
+   back when it does. The view they open goes with them. */
 function followResources(): void {
   effect(() => {
     const { usage, machine } = standingParts(
@@ -199,7 +201,11 @@ function followResources(): void {
     );
     const resourcesStand = usage || machine;
     if (resourcesStand === drawn.resourcesStand) return;
-    untracked(() => keepPlace(() => draw({ resourcesStand })));
+    untracked(() => {
+      keepPlace(() => draw({ resourcesStand }));
+      /* After the redraw: the focus must not go back to what has just left the page. */
+      if (!resourcesStand) closeUsage();
+    });
   });
 }
 
@@ -506,10 +512,35 @@ export function closeShortcuts(): void {
     focusIfSeen(opener, { preventScroll: true });
 }
 
+/* ---------- the view of all usage and of this PC ---------- */
+
+/* What opened it and gets the focus back. */
+let usageOpener: HTMLElement | null = null;
+
+/* The opener is handed in, because iOS gives a tapped button no focus. */
+export function openUsage(opener: HTMLElement): void {
+  makeRoomForSheet();
+  usageOpener = opener;
+  LayoutStore.usageOpen.value = true;
+  draw({ usageOpen: true });
+}
+
+export function closeUsage(): void {
+  if (!LayoutStore.usageOpen.value) return;
+  const opener = usageOpener;
+  usageOpener = null;
+  LayoutStore.usageOpen.value = false;
+  draw({ usageOpen: false });
+  tellHistory({ what: "closed", over: "sheet" });
+  const options = { preventScroll: true };
+  if (!focusIfSeen(opener, options)) focusOwnSettingsButton(options);
+}
+
 /* Closes whatever lies over the page, for something that is to be seen on it. */
 export function closeSheets(): void {
   closeSettings();
   closeShortcuts();
+  closeUsage();
   closeOpenedRow();
   closeEntry();
   closeResumeSheet();
@@ -530,6 +561,7 @@ export function closeOverlays(overlays: readonly Overlay[]): void {
   if (overlays.includes("sheet")) {
     closeSessionMenu();
     closeShortcuts();
+    closeUsage();
     closeResumeSheet();
     closeDeployForm();
   }

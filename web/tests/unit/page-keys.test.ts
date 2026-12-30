@@ -46,6 +46,7 @@ async function loaded({ taken = [] as string[] } = {}) {
     closeSessionMenu: doing("menu closed"),
     closeSettings: doing("settings closed"),
     closeShortcuts: doing("shortcuts closed"),
+    closeUsage: doing("usage view closed"),
     closeStartForm: doing("form closed"),
     openShortcuts: doing("shortcuts"),
     showStartForm: doing("form"),
@@ -186,10 +187,11 @@ test("leaving the settings without a key closes the phone panel first, then the 
   assert.deepStrictEqual(log, ["phone panel closed", "settings closed"]);
 });
 
-test("every key but Escape is left to the settings, the shortcuts and the session's menu while they are open", async () => {
+test("every key but Escape is left to the settings, the usage view, the shortcuts and the session's menu while they are open", async () => {
   const { press, Layout } = await loaded({ taken: ["j", "k", " ", "Enter"] });
   for (const open of [
     Layout.settingsOpen,
+    Layout.usageOpen,
     Layout.shortcutsOpen,
     Layout.menuOpen,
   ]) {
@@ -242,6 +244,13 @@ test("no single key acts while the sessions list is the page, in the Control vie
     assert.deepStrictEqual(press("l", { [modifier]: true }), []);
   Board.phase.value = "loading";
   assert.deepStrictEqual(press("l"), []);
+});
+
+test("Escape closes the view of usage and of this PC before the row that is open beneath it", async () => {
+  const { press, Layout, Opened } = await loaded();
+  Opened.opened.value = OPENED;
+  Layout.usageOpen.value = true;
+  assert.deepStrictEqual(press("Escape"), ["usage view closed", "prevented"]);
 });
 
 test("Escape closes the keyboard shortcuts", async () => {

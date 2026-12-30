@@ -1,7 +1,8 @@
-/* What the usage strip and the usage line are made of. All of it is for the eye alone: what a screen
-   reader says of a part stands beside it in a `Said`. */
+/* What the usage strip, the usage line and the view of all usage are made of. In the strip and the
+   line all of it is for the eye alone: what a screen reader says of a part stands beside it in a
+   `Said`. */
 
-import type { Graph } from "../rules/machine-meters.ts";
+import type { Graph, Point } from "../rules/machine-meters.ts";
 import type { AccountView, WindowView } from "../rules/usage-accounts.ts";
 
 /* Ends with a stop, because the parts of a button are read as one name. */
@@ -60,16 +61,19 @@ export function WindowParts({
   );
 }
 
-/* The line of a graph that was worked out for `width` and `height`; its box may be narrower. Empty
+/* The line of a graph that was worked out for `width` and `height`; its box may be another. Empty
    while there is nothing to draw. */
 export function GraphLine({
   graph,
   width,
   height,
+  filled = false,
 }: {
   graph: Graph | null;
   width: number;
   height: number;
+  /** With the area under each segment as a shape of its own, so that a hole stays one. */
+  filled?: boolean;
 }) {
   return (
     <svg
@@ -80,13 +84,26 @@ export function GraphLine({
       preserveAspectRatio="none"
       aria-hidden="true"
     >
+      {filled &&
+        graph?.kind === "drawn" &&
+        graph.segments.map((segment, index) => (
+          <polygon
+            key={`fill-${index}`}
+            points={pointList([
+              ...segment,
+              { x: segment.at(-1)!.x, y: height },
+              { x: segment[0]!.x, y: height },
+            ])}
+          />
+        ))}
       {graph?.kind === "drawn" &&
         graph.segments.map((segment, index) => (
-          <polyline
-            key={index}
-            points={segment.map(({ x, y }) => `${x},${y}`).join(" ")}
-          />
+          <polyline key={index} points={pointList(segment)} />
         ))}
     </svg>
   );
+}
+
+function pointList(points: Point[]): string {
+  return points.map(({ x, y }) => `${x},${y}`).join(" ");
 }

@@ -34,7 +34,7 @@
   | `drawing.ts`          | what was drawn last, which only the page's own drawing reads                    |
   | `ending.ts`           | ending a session: the confirmation, requests and each session's last failure    |
   | `images.ts`           | the images given to the shown session that are not in its prompt yet            |
-  | `layout.ts`           | arrangement, keyboard, panes, handles, the open menu, settings and shortcuts    |
+  | `layout.ts`           | arrangement, keyboard, panes, handles, the open menu and what lies over it      |
   | `machine.ts`          | the CPU and memory of the server's machine, as the server last told them        |
   | `notifications.ts`    | the notification switches and the subscription to push notifications            |
   | `remembered.ts`       | what the browser remembers from one visit to the next, and its storage          |
@@ -81,7 +81,7 @@
   board's settings (`board-settings.tsx`, with `appearance-settings.tsx`,
   `notifications-control.tsx` and `this-board.tsx`, which has the addresses, the panel of
   `open-on-phone.tsx` and the way to the shortcuts) in a sheet (`sheet.tsx`, which knows nothing of
-  what it shows), the two
+  what it shows), the view of all usage and of this PC (`usage-details.tsx`) in a sheet, the two
   handles (`handle.tsx`), `#main-scroll` (the start form,
   `start-form.tsx` with `directory-browser.tsx`; the note, `note.tsx`; `#app`, `overview.tsx`
   with `items-frame.tsx`, `window-notice.tsx`, `custom-view.tsx` and `initiative-part.tsx`), the
@@ -91,8 +91,8 @@
   `#control` (`control-view.tsx`), its bar `#control-bar` (`control-bar.tsx`), and the rail of a
   closed terminal (`terminal-rail.tsx`), all in `components/`. In the code, the reading view (the
   places Overview and Initiative together) is `Overview`. `components/marks.tsx` has
-  the marks, counts and notices they share, `components/usage-parts.tsx` what the usage strip and the
-  usage line are made of, and `components/grouped-list.tsx` the building stones of
+  the marks, counts and notices they share, `components/usage-parts.tsx` what the usage strip, the
+  usage line and the view of all usage share, and `components/grouped-list.tsx` the building stones of
   a list drawn as groups of rows (groups, rows, switches and choices), which the sessions list, the
   settings and the reading view's lists use. `web/src/appearance.ts` alone writes `data-theme` and
   `data-corners` of `<html>` and the colour of the browser's bars (the `theme-color` metas, which
@@ -129,7 +129,15 @@
     `stores/usage.ts` and `stores/machine.ts` in the same way. A figure (`session-figure.tsx`) follows
     a value worked out for its one session, so an answer that leaves it as it was draws nothing. The
     times left and the ages are said anew with `timeLabels`. What these parts say is worked out in
-    `rules/usage-accounts.ts`, `rules/machine-meters.ts` and `rules/usage-strip.ts`.
+    `rules/usage-accounts.ts`, `rules/machine-meters.ts` and `rules/usage-strip.ts`. Where the
+    account on the usage line has an old reading, its age stands in the place of "+N more".
+
+  A press on the strip or on the line opens the view of all usage and of this PC: every account,
+  the last five minutes of CPU and memory, and the sessions by use. It follows the same signals
+  while it is open, draws nothing while closed and asks the server for nothing of its own. It is
+  closed as the settings are, which gives the focus back to what opened it, and it closes by itself
+  when the server is known to tell neither part, with the focus on the settings button where its
+  opener is gone.
 
   No answer moves anything on the page. The room of the strip and of the line is there from the
   first draw, whatever they hold, and goes only when the server is known to tell neither the usage
@@ -197,9 +205,10 @@
   `web/src/page-keys.ts` has the page's one `keydown` listener on the document: it offers a key to the
   open menus, panels and forms in turn, then to the reading view (`takeOverviewKey()` of
   `cursor.ts`), and last to `pane-scroll.ts`. Escape closes one thing: the session menu, the "Open
-  on phone" panel, the settings, the shortcuts, the opened row, then the start form; the sheet to
-  resume comes right after the menu, and the question of Pause all takes Escape itself. While the menu,
-  the sheet to resume, the settings, the shortcuts or a row is open no other key is taken. `n` starts a session or moves
+  on phone" panel, the settings, the view of usage, the shortcuts, the opened row, then the start
+  form; the sheet to resume comes right after the menu, and the question of Pause all takes Escape
+  itself. While the menu, the sheet to resume, the settings, the view of usage, the shortcuts or a
+  row is open no other key is taken. `n` starts a session or moves
   the focus into an open form, `?` opens the shortcuts (not on a phone), and `1`, `2` and `3` go to
   the places Overview, Initiative and Control, where the session has them; beside the reading view `3` moves the focus to
   the terminal. While a tab of the row of tabs has the focus, the row takes the left and right arrows,
@@ -211,7 +220,8 @@
   press that button), also by Ctrl+Home, Ctrl+End and Meta with the up and down arrows, and by the
   wheel over those bars. The session's name in a phone's top bar takes two lines at most, and one in
   Control; a press on it scrolls the pane to the top. `pane-scroll.ts` does
-  nothing while the start form, the settings, the shortcuts or the session menu is open.
+  nothing while the start form, the settings, the view of usage, the shortcuts or the session menu
+  is open.
   `web/src/passing-time.ts` has the page's 30-second timer.
 
 ## The styles and the page build
@@ -316,7 +326,10 @@
   has a box only in `phone` (`display: contents` otherwise). There `.wrap` is the page frame, fixed
   in the window with the top bar at its head and the pane below; at the lower edge the bar of places
   floats over the pane, or the foot of the sessions list stands; the start form that opens over the page is placed inside the
-  frame, below the top bar; the settings, shortcuts, session menu and opened row are sheets. The
+  frame, below the top bar; the settings, the view of usage, shortcuts, session menu and opened row
+  are sheets. A sheet with `underHead` (the view of usage) is, wider than 700 px, a panel 64 px
+  below the frame's top, under the usage strip, and at most the frame's height less 88 px; up to
+  700 px it comes from the bottom as the others do. The
   frame stands at `--frame-top` and is `--frame-height` high; without them the style sheet gives it
   the whole window, top 0 and `100dvh`. It is in use from the focus of a field that opens the
   keyboard until, after the focus has left the last one, a wait of `KEYBOARD_SETTLE_MS` without new

@@ -47,11 +47,13 @@ import { Sheet } from "./sheet.tsx";
 import { StartButton } from "./start-button.tsx";
 import { StartForm } from "./start-form.tsx";
 import { TerminalRail } from "./terminal-rail.tsx";
+import { UsageDetails, UsageDetailsFoot } from "./usage-details.tsx";
 import { UsageLine } from "./usage-line.tsx";
 import { UsageStrip } from "./usage-strip.tsx";
 
 const SETTINGS_WIDTH = 480;
 const SHORTCUTS_WIDTH = 480;
+const USAGE_WIDTH = 720;
 
 /* What one redraw shows, read from the stores once for all parts. */
 export type PageSnapshot = {
@@ -89,6 +91,7 @@ export type PageProps = {
   compact: boolean;
   settingsOpen: boolean;
   shortcutsOpen: boolean;
+  usageOpen: boolean;
   startFormShown: boolean;
   /** The on-screen keyboard is open. */
   keyboardOpen: boolean;
@@ -120,6 +123,7 @@ export type PageProps = {
   onShortcutsFromSettings: () => void;
   onOpenSettings: (opener: HTMLElement) => void;
   onOpenUsage: (opener: HTMLElement) => void;
+  onCloseUsage: () => void;
   onOpenTerminal: () => void;
   onOpenSessions: () => void;
   onCloseSessions: () => void;
@@ -214,6 +218,19 @@ export function Page(props: PageProps) {
         onClose={props.onCloseShortcuts}
       >
         {shortcuts && <KeyHints {...shortcuts} />}
+      </Sheet>
+      <Sheet
+        id="usage-details"
+        label="Usage and this PC"
+        width={USAGE_WIDTH}
+        underHead
+        open={props.usageOpen}
+        onClose={props.onCloseUsage}
+        foot={
+          props.usageOpen && <UsageDetailsFoot timeLabels={props.timeLabels} />
+        }
+      >
+        <UsageDetails timeLabels={props.timeLabels} />
       </Sheet>
       <ResumeSheet />
       <OpenedRow

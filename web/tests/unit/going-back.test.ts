@@ -171,6 +171,7 @@ async function opened({
           : `${selection.sid.value}/${selection.place.value}`,
         layout.settingsOpen.value && "settings",
         layout.shortcutsOpen.value && "shortcuts",
+        layout.usageOpen.value && "usage",
         layout.menuOpen.value && "menu",
         openedRow.opened.value && "row",
         forms.start.value.form === "shown" && "form",
@@ -500,6 +501,7 @@ const overlays: [string, (page: Opened) => void | Promise<void>][] = [
   ["the form", (page) => page.openForm()],
   ["the settings", (page) => page.openSettings()],
   ["the shortcuts", (page) => page.page.openShortcuts()],
+  ["the view of usage", (page) => page.page.openUsage(null as never)],
   ["the menu", (page) => page.openMenu()],
   ["a row", (page) => void page.openRow()],
 ];

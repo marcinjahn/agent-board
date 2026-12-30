@@ -15,6 +15,7 @@ import {
   closeSettings,
   closeShortcuts,
   closeStartForm,
+  closeUsage,
   isInStartForm,
   openShortcuts,
   showStartForm,
@@ -58,6 +59,10 @@ function offerKey(event: KeyboardEvent): void {
   if (LayoutStore.settingsOpen.value) {
     if (escape) take(event, leaveSettings);
     /* The other keys are for the settings' own controls. */
+    return;
+  }
+  if (LayoutStore.usageOpen.value) {
+    if (escape) take(event, closeUsage);
     return;
   }
   if (LayoutStore.shortcutsOpen.value) {

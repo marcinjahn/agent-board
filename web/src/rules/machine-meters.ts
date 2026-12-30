@@ -32,13 +32,33 @@ export type UseRow = {
   state: "ok" | "measuring" | "cannot_be_read";
   /** Stands in place of the figure. */
   words: string | null;
+  /** Both of the two below, as one. */
   figure: string | null;
+  cpu: string | null;
+  memory: string | null;
   cpuShare: number | null;
   memoryShare: number | null;
 };
 
-export type OtherRow = Pick<UseRow, "figure" | "cpuShare" | "memoryShare"> & {
-  label: string;
+type Used = Pick<
+  UseRow,
+  "figure" | "cpu" | "memory" | "cpuShare" | "memoryShare"
+>;
+
+export type OtherRow = Used & { label: string };
+
+/* What is shown of one meter beside and in its large graph. */
+export type Plot = {
+  /** Stands beside the name. */
+  fact: string | null;
+  /** The newest value. */
+  now: string | null;
+  /** What the lines above the graph and at half of its height stand for. */
+  scale: { top: string; half: string } | null;
+  graph: Graph | null;
+  /** Stands in the middle where there is no line. */
+  words: string | null;
+  spoken: string;
 };
 
 export type SessionsByUse = {
@@ -122,6 +142,40 @@ export function memoryGraph(
   return graph(state, values, totalBytes, size, width, height);
 }
 
+/* Null where the server tells nothing of its machine. Before its answer both plots stand, measuring,
+   so that they keep their room. */
+export function machinePlots(
+  held: Answered<MachineReply>,
+  width: number,
+  height: number,
+): { cpu: Plot; memory: Plot } | null {
+  if (isMachineMissing(held)) return null;
+  const view = machineView(held);
+  const total =
+    held.kind === "answered" ? held.reply.memory.totalBytes : undefined;
+  return {
+    cpu: plot({
+      name: "CPU",
+      meter: view?.cpu,
+      fact: null,
+      scale: { top: "100%", half: "50%" },
+      graph: cpuGraph(held, width, height),
+    }),
+    memory: plot({
+      name: "Memory",
+      meter: view?.memory,
+      fact: view?.memory.figure ?? null,
+      scale: total
+        ? {
+            top: unbroken(gibCount(total) + " GiB"),
+            half: unbroken(gibCount(total / 2) + " GiB"),
+          }
+        : null,
+      graph: memoryGraph(held, width, height),
+    }),
+  };
+}
+
 /* The figure of one session, as a string so that a computed signal changes only with it; null where
    there is none to show. */
 export function sessionFigure(
@@ -188,14 +242,42 @@ function memoryMeter({
   if (state !== "ok" || usedBytes === undefined || !totalBytes)
     return withoutFigures(state);
   const usedGib = (usedBytes / GIB).toFixed(1);
-  const totalGib = (totalBytes / GIB).toFixed(1).replace(/\.0$/, "");
   return {
     state: "ok",
     words: null,
-    figure: unbroken(`${usedGib} of ${totalGib} GiB`),
+    figure: unbroken(`${usedGib} of ${gibCount(totalBytes)} GiB`),
     percent: percentText((usedBytes / totalBytes) * 100),
     share: share(usedBytes, totalBytes),
   };
+}
+
+/* A whole number of GiB stands without a decimal. */
+function gibCount(bytes: number): string {
+  return (bytes / GIB).toFixed(1).replace(/\.0$/, "");
+}
+
+function plot({
+  name,
+  meter,
+  fact,
+  scale,
+  graph,
+}: {
+  name: string;
+  meter: Meter | undefined;
+  fact: string | null;
+  scale: Plot["scale"];
+  graph: Graph | null;
+}): Plot {
+  const drawn = graph?.kind === "drawn" ? graph : null;
+  const words = drawn ? null : (meter?.words ?? MEASURING);
+  const now = meter?.percent ?? null;
+  let spoken = `${name} ${meter?.words ?? MEASURING}`;
+  if (now !== null) {
+    spoken = `${name} ${fact ? fact + ", " : ""}${now} now`;
+    if (drawn) spoken += `, highest ${drawn.highest}`;
+  }
+  return { fact, now, scale, graph, words, spoken };
 }
 
 /* A meter that is not told, or whose state this page does not know. */
@@ -262,18 +344,19 @@ function useRow(session: MachineSession, total: number | undefined): UseRow {
     state: isMeasuring ? "measuring" : "cannot_be_read",
     words: isMeasuring ? MEASURING : CANNOT_BE_READ,
     figure: null,
+    cpu: null,
+    memory: null,
     cpuShare: null,
     memoryShare: null,
   };
 }
 
-function used(
-  resources: UsedResources,
-  total: number | undefined,
-): Pick<UseRow, "figure" | "cpuShare" | "memoryShare"> {
+function used(resources: UsedResources, total: number | undefined): Used {
   const { cpuPercent, memoryBytes } = resources;
   return {
     figure: figure(resources, "full"),
+    cpu: cpuPercent === undefined ? null : percentText(cpuPercent),
+    memory: memoryBytes === undefined ? null : size(memoryBytes),
     cpuShare: cpuPercent === undefined ? null : share(cpuPercent, 100),
     memoryShare:
       memoryBytes === undefined || !total ? null : share(memoryBytes, total),

@@ -838,6 +838,15 @@
     flex: none;
   }
 
+  /* Its top clear of the head of the page, and as much room left below it as beside that head. */
+  @media not all and (max-width: 700px) {
+    .sheet.under-head {
+      top: calc(var(--frame-top, 0px) + 64px);
+      max-height: calc(var(--frame-height, 100dvh) - 88px);
+      margin-block: 0 auto;
+    }
+  }
+
   /* With little height left to a sheet typed in, see sheetRoom(). After the rules above, whose
      places and heights these take over. */
   .sheet[data-room] {

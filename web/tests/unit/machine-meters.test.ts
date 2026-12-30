@@ -8,6 +8,7 @@ import {
   isMachineMissing,
   isMachineReply,
   isUnmetered,
+  machinePlots,
   machineView,
   memoryGraph,
   sessionFigure,
@@ -228,6 +229,70 @@ test("there is no figure for a session that is not measured, not listed or ended
   assert.strictEqual(sessionFigure(held, "a", true, "full"), null);
 });
 
+test("the large plots say their value, their scale and the highest one", () => {
+  const held = answered({
+    cpu: {
+      state: "ok",
+      percent: 23,
+      history: [
+        { at: at(0), percent: 72 },
+        { at: at(5), percent: 23 },
+      ],
+    },
+    memory: {
+      state: "ok",
+      usedBytes: 9 * GIB,
+      totalBytes: 16 * GIB,
+      history: [
+        { at: at(0), usedBytes: 10 * GIB },
+        { at: at(5), usedBytes: 9 * GIB },
+      ],
+    },
+  });
+  const plots = machinePlots(held, 600, 80);
+  assert.deepStrictEqual(plain({ ...plots?.cpu, graph: null }), {
+    fact: null,
+    now: "23%",
+    scale: { top: "100%", half: "50%" },
+    graph: null,
+    words: null,
+    spoken: "CPU 23% now, highest 72%",
+  });
+  assert.deepStrictEqual(plain({ ...plots?.memory, graph: null }), {
+    fact: "9.0 of 16 GiB",
+    now: "56%",
+    scale: { top: "16 GiB", half: "8 GiB" },
+    graph: null,
+    words: null,
+    spoken: "Memory 9.0 of 16 GiB, 56% now, highest 10.0 GiB",
+  });
+});
+
+test("a plot without a line says why, also before the first answer", () => {
+  const untold = machinePlots(
+    answered({
+      cpu: { state: "ok", percent: 5, history: [] },
+      memory: { state: "not_available", history: [] },
+    }),
+    600,
+    80,
+  );
+  assert.deepStrictEqual(
+    [untold?.cpu.words, untold?.cpu.spoken],
+    ["measuring", "CPU 5% now"],
+  );
+  assert.deepStrictEqual(
+    [untold?.memory.words, untold?.memory.scale, untold?.memory.spoken],
+    ["not available", null, "Memory not available"],
+  );
+  const awaited = machinePlots({ kind: "awaited" }, 600, 80);
+  assert.deepStrictEqual(
+    [awaited?.cpu.words, awaited?.cpu.now, awaited?.cpu.spoken],
+    ["measuring", null, "CPU measuring"],
+  );
+  assert.strictEqual(machinePlots({ kind: "absent" }, 600, 80), null);
+});
+
 test("sessions stand by CPU, then memory, then as listed, with the unmeasured after them", () => {
   const view = sessionsByUse(
     sessions(
@@ -254,6 +319,8 @@ test("sessions stand by CPU, then memory, then as listed, with the unmeasured af
   assert.deepStrictEqual(plain(view?.other), {
     label: "Other on this PC",
     figure: "80% · 4.0 GiB",
+    cpu: "80%",
+    memory: "4.0 GiB",
     cpuShare: 0.8,
     memoryShare: 0.25,
   });

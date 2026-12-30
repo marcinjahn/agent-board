@@ -4848,6 +4848,248 @@
     margin-left: auto;
   }
 
+  /* ---------- the view of all usage and of this PC ---------- */
+
+  .usage-section {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-3);
+    min-width: 0;
+    font-size: var(--text-small);
+    font-variant-numeric: tabular-nums;
+  }
+
+  .usage-section + .usage-section {
+    margin-top: var(--space-3);
+  }
+
+  .usage-section h3 {
+    font-size: var(--text-body);
+  }
+
+  .usage-section :is(h4, p) {
+    margin: 0;
+  }
+
+  .usage-section h4 {
+    font-size: var(--text-body);
+    font-weight: 600;
+  }
+
+  .usage-quiet {
+    color: var(--ink-2);
+  }
+
+  .usage-note {
+    margin: 0;
+    color: var(--ink-3);
+    font-size: var(--text-micro);
+  }
+
+  .usage-account {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-1);
+  }
+
+  .usage-account-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    column-gap: var(--space-2);
+  }
+
+  .usage-activity {
+    display: flex;
+    gap: var(--space-1);
+    color: var(--ink-3);
+  }
+
+  .usage-limit {
+    display: grid;
+    grid-template-columns: 52px minmax(0, 1fr) 38px 136px;
+    align-items: center;
+    column-gap: var(--space-2);
+    white-space: nowrap;
+  }
+
+  .usage-limit > .usage-label {
+    grid-column: 1;
+  }
+
+  .usage-limit > .usage-bar {
+    grid-column: 2;
+    height: 8px;
+  }
+
+  .usage-limit > .usage-percent {
+    grid-column: 3;
+  }
+
+  .usage-limit > .usage-ended {
+    grid-column: 2 / 4;
+  }
+
+  .usage-limit > .usage-left {
+    grid-column: 4;
+    text-align: end;
+  }
+
+  .usage-plot {
+    /* Holds its unseen words. */
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-1);
+  }
+
+  .usage-plot-head {
+    display: flex;
+    align-items: baseline;
+    gap: var(--space-2);
+  }
+
+  .usage-plot-head h4 {
+    font-weight: 700;
+  }
+
+  .usage-fact,
+  .usage-now {
+    color: var(--ink-3);
+  }
+
+  .usage-now {
+    margin-left: auto;
+  }
+
+  .usage-now > strong {
+    color: var(--ink);
+    font-size: var(--text-title);
+    font-weight: 700;
+  }
+
+  /* The lines above, below and at half of the plot. */
+  .usage-plot-box {
+    position: relative;
+    height: 84px;
+    border-block: 1px solid var(--line);
+  }
+
+  .usage-plot-box::before {
+    position: absolute;
+    top: 50%;
+    right: 0;
+    left: 0;
+    border-top: 1px solid var(--line);
+    content: "";
+  }
+
+  .usage-plot-box > .usage-graph {
+    position: relative;
+    width: 100%;
+    height: 100%;
+    stroke-width: 2;
+  }
+
+  .usage-graph > polygon {
+    fill: var(--accent);
+    fill-opacity: 0.14;
+    stroke: none;
+  }
+
+  .usage-scale {
+    position: absolute;
+    top: 0;
+    left: 0;
+    color: var(--ink-2);
+    font-size: var(--text-place);
+    line-height: 16px;
+  }
+
+  .usage-scale.at-half {
+    top: 50%;
+  }
+
+  .usage-plot-words {
+    position: absolute;
+    inset: 0;
+    display: grid;
+    place-items: center;
+    color: var(--ink-3);
+  }
+
+  .usage-plot-times {
+    display: grid;
+    grid-template-columns: 1fr auto 1fr;
+    color: var(--ink-3);
+    font-size: var(--text-place);
+  }
+
+  .usage-plot-times > :last-child {
+    justify-self: end;
+  }
+
+  .usage-uses {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-2);
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+
+  .usage-use {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 96px 60px;
+    align-items: center;
+    column-gap: var(--space-2);
+    white-space: nowrap;
+  }
+
+  .usage-use-head {
+    color: var(--ink-3);
+    font-size: var(--text-micro);
+    font-weight: 600;
+  }
+
+  .usage-use-other {
+    color: var(--ink-2);
+  }
+
+  .usage-use-title {
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .usage-use-words {
+    grid-column: 2 / 4;
+    color: var(--ink-3);
+    text-align: end;
+  }
+
+  .usage-use-cpu {
+    display: flex;
+    align-items: center;
+    gap: var(--space-1);
+  }
+
+  .usage-use-cpu > .usage-bar {
+    flex: 1 1 0;
+  }
+
+  .usage-use-memory {
+    text-align: end;
+  }
+
+  /* The foot of this view: a line for each note, and none where there is nothing to say. */
+  .sheet.under-head .sheet-content > .pane-foot > .usage-note {
+    flex-basis: 100%;
+  }
+
+  .sheet.under-head .sheet-content > .pane-foot:empty {
+    display: none;
+  }
+
   .phone-bar > .btn {
     min-width: 44px;
     height: var(--bar);

@@ -45,6 +45,7 @@ const account = (fields: Partial<AccountView>): AccountView => ({
   sevenDay: null,
   line: null,
   age: null,
+  ago: null,
   activity: null,
   ...fields,
 });

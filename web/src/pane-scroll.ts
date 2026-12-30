@@ -52,6 +52,7 @@ function paneIsOpen(): boolean {
     barStands() &&
     !LayoutStore.settingsOpen.value &&
     !LayoutStore.shortcutsOpen.value &&
+    !LayoutStore.usageOpen.value &&
     !LayoutStore.menuOpen.value &&
     StartFormStore.start.value.form !== "shown"
   );

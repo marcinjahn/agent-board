@@ -10,7 +10,9 @@ import type { Answered } from "../../src/rules/answered.ts";
 import {
   isUsageMissing,
   isUsageReply,
+  leftOutWords,
   shortForm,
+  usageFoot,
   usagePart,
 } from "../../src/rules/usage-accounts.ts";
 import off from "../fixtures/payloads/usage-off.ts";
@@ -311,6 +313,7 @@ test("an account whose limits cannot be shown has one line and nothing of an old
       sevenDay: null,
       line,
       age: null,
+      ago: null,
       activity: null,
     });
   }
@@ -321,6 +324,30 @@ test("a reading that is not current says its age, which grows with the page's cl
   assert.strictEqual(plain(only(old).age), "read 26 min ago");
   assert.strictEqual(plain(only(old, NOW + 5 * MINUTE).age), "read 31 min ago");
   assert.strictEqual(only(used("north", 5, { ageSeconds: 40 })).age, null);
+  assert.strictEqual(plain(only(old).ago), "26 min ago");
+  assert.strictEqual(only(used("north", 5, { ageSeconds: 40 })).ago, null);
+});
+
+test("the accounts that the server left out are counted in words", () => {
+  assert.strictEqual(leftOutWords(0), null);
+  assert.strictEqual(leftOutWords(1), "1 more account left out");
+  assert.strictEqual(leftOutWords(3), "3 more accounts left out");
+});
+
+test("the foot says when usage was read and what active means", () => {
+  const held = answered({ readSecondsAgo: 2 * 60 });
+  assert.deepStrictEqual(plain(usageFoot(held, NOW + MINUTE)), {
+    read: "Usage read 3 min ago",
+    active:
+      "Active: use rose in a reading of the last 20 min. It follows the readings, so it can lag.",
+  });
+  const bare = answered({ activeWithinMinutes: undefined });
+  assert.deepStrictEqual(usageFoot(bare, NOW), { read: null, active: null });
+  assert.strictEqual(usageFoot({ kind: "awaited" }, NOW), null);
+  assert.strictEqual(
+    usageFoot({ kind: "answered", reply: off, at: 0 }, 0),
+    null,
+  );
 });
 
 const activityOf = (more: Partial<UsageAccount>, now = NOW) =>

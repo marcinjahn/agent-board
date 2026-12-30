@@ -169,7 +169,8 @@ function overlaysOpen(): Overlay[] {
   const form =
     ControlsStore.resumeSheet.value !== null ||
     DeploysStore.asking.value !== null;
-  if (menu || form || LayoutStore.shortcutsOpen.value) open.push("sheet");
+  const view = LayoutStore.shortcutsOpen.value || LayoutStore.usageOpen.value;
+  if (menu || form || view) open.push("sheet");
   return open;
 }
 

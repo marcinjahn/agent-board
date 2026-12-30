@@ -114,6 +114,9 @@ export const settingsOpen = signal(false);
 /* Whether the keyboard shortcuts are open over the page. */
 export const shortcutsOpen = signal(false);
 
+/* Whether the view of all usage and of this PC is open over the page. */
+export const usageOpen = signal(false);
+
 /* Whether the keyboard leaves too little for the bar. */
 export const low = signal(false);
 

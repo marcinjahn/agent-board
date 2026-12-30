@@ -553,7 +553,12 @@ test("the mark on a tab is plain on the page, also while the tab is hovered", ()
 test("what the usage strip and the usage line draw is plain on its ground", () => {
   for (const [rule, token, property, grounds] of [
     [".usage-amount", "ink-2", "background", ["fill"]],
-    [".usage-graph", "accent", "stroke", ["bg", "bg-hover", "bg-selected"]],
+    [
+      ".usage-graph",
+      "accent",
+      "stroke",
+      ["bg", "bg-hover", "bg-raised", "bg-selected"],
+    ],
     [
       ".usage-dot",
       "accent",
@@ -584,6 +589,16 @@ test("the words and figures of the usage parts are plain on their grounds", () =
       ["bg", "bg-hover", "bg-selected", "tint-accent"],
     ],
     [".head-figure", "ink-3", ["page", "bg"]],
+    [".usage-quiet", "ink-2", ["bg-raised"]],
+    [".usage-note", "ink-3", ["bg-raised"]],
+    [".usage-activity", "ink-3", ["bg-raised"]],
+    [".usage-fact", "ink-3", ["bg-raised"]],
+    [".usage-now", "ink-3", ["bg-raised"]],
+    [".usage-plot-words", "ink-3", ["bg-raised"]],
+    [".usage-plot-times", "ink-3", ["bg-raised"]],
+    [".usage-use-head", "ink-3", ["bg-raised"]],
+    [".usage-use-words", "ink-3", ["bg-raised"]],
+    [".usage-use-other", "ink-2", ["bg-raised"]],
   ]) {
     const rules = RULES.filter(({ selector }) =>
       selector.split(", ").includes(rule),
@@ -600,6 +615,37 @@ test("the words and figures of the usage parts are plain on their grounds", () =
           `${name}: ${rule} on --${ground} is ${figure}`,
         );
       }
+  }
+});
+
+/* The fill under a large plot is the line's own colour, thinned, on the sheet. */
+test("a plot's line and scale marks are plain on the fill under the line", () => {
+  assertSets(".usage-graph > polygon", "accent", (rule) =>
+    coloursSet(rule, ["fill"]),
+  );
+  assertSets(".usage-scale", "ink-2", inksSet);
+  const share = RULES.filter(
+    ({ selector }) => selector === ".usage-graph > polygon",
+  )
+    .flatMap(({ declared }) => declared)
+    .find(({ property }) => property === "fill-opacity").value;
+
+  for (const [name, theme] of Object.entries(THEMES)) {
+    const [red, green, blue] = colourOf(theme, "accent");
+    const filled = {
+      ...theme,
+      "plot-fill": `rgb(${red} ${green} ${blue} / ${share})`,
+    };
+    for (const [ink, least] of [
+      ["accent", LEAST_FOR_MARKS],
+      ["ink-2", LEAST_FOR_TEXT],
+    ]) {
+      const figure = contrast(filled, ink, {
+        token: "plot-fill",
+        over: "bg-raised",
+      });
+      assert.ok(figure >= least, `${name}: --${ink} on the fill is ${figure}`);
+    }
   }
 });
 

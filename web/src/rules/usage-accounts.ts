@@ -37,7 +37,17 @@ export type AccountView = {
   line: string | null;
   /** How old the reading is, where it is not current. */
   age: string | null;
+  /** The age without its "read", for where only little room is. */
+  ago: string | null;
   activity: Activity | null;
+};
+
+/* What is said below all of the usage. */
+export type UsageFoot = {
+  /** When the server read it. */
+  read: string | null;
+  /** What "active" means. */
+  active: string | null;
 };
 
 export type WindowView =
@@ -128,7 +138,7 @@ export function usagePart(held: Answered<UsageReply>, now: number): UsagePart {
       (state === "stale" || state === "ok" ? NO_ACCOUNTS : UNAVAILABLE);
     return { kind: "quiet", words, reason };
   }
-  const answer = { reply, since: Math.max(0, now - at), now };
+  const answer = { reply, since: sinceAnswer(at, now), now };
   const ranked = accounts.map((account) => ({
     account,
     ...standing(account, state === "stale", now),
@@ -149,6 +159,36 @@ export function shortForm(
 ): { shown: AccountView[]; more: number } {
   const shown = accounts.slice(0, places);
   return { shown, more: accounts.length - shown.length };
+}
+
+export function leftOutWords(leftOut: number): string | null {
+  if (leftOut === 0) return null;
+  return (
+    leftOut + " more " + (leftOut === 1 ? "account" : "accounts") + " left out"
+  );
+}
+
+export function usageFoot(
+  held: Answered<UsageReply>,
+  now: number,
+): UsageFoot | null {
+  if (held.kind !== "answered" || !held.reply.enabled) return null;
+  const { readSecondsAgo, activeWithinMinutes: within } = held.reply;
+  return {
+    read:
+      readSecondsAgo === undefined
+        ? null
+        : "Usage read " +
+          agoAfter(readSecondsAgo * 1000 + sinceAnswer(held.at, now)),
+    active:
+      within === undefined
+        ? null
+        : `Active: use rose in a reading of the last ${within} min. It follows the readings, so it can lag.`,
+  };
+}
+
+function sinceAnswer(at: number, now: number): number {
+  return Math.max(0, now - at);
 }
 
 /* The group in which an account stands, and by what it is ordered within it. */
@@ -188,19 +228,22 @@ function accountView(
       sevenDay: null,
       line: WITHOUT_LIMITS[status] ?? UNREADABLE,
       age: null,
+      ago: null,
       activity: null,
     };
   const ageSeconds = account.ageSeconds ?? reply.readSecondsAgo;
+  const ago =
+    isOld && ageSeconds !== undefined
+      ? agoAfter(ageSeconds * 1000 + since)
+      : null;
   return {
     label,
     isOld,
     fiveHour: windowView(account.fiveHour, now),
     sevenDay: windowView(account.sevenDay, now),
     line: null,
-    age:
-      isOld && ageSeconds !== undefined
-        ? unbroken("read ") + agoAfter(ageSeconds * 1000 + since)
-        : null,
+    age: ago === null ? null : unbroken("read ") + ago,
+    ago,
     activity: activity(account, reply.activeWithinMinutes, since),
   };
 }

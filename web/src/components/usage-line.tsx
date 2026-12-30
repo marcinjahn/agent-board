@@ -70,15 +70,24 @@ function FirstAccount(_: { timeLabels: number }) {
       {shown.map((account) => (
         <Account key={account.label} account={account} />
       ))}
-      {more > 0 && (
-        <>
-          <span class="usage-rest" aria-hidden="true">
-            +{more} more
-          </span>
-          <Said words={moreAccountsSpoken(more)} />
-        </>
-      )}
+      <Rest ago={shown[0]?.ago ?? null} more={more} />
     </span>
+  );
+}
+
+/* The end of the row. An old reading's age takes the place of the count of the other accounts; it
+   is already spoken with the account. */
+function Rest({ ago, more }: { ago: string | null; more: number }) {
+  const seen = ago ?? (more > 0 ? `+${more} more` : null);
+  return (
+    <>
+      {seen && (
+        <span class="usage-rest" aria-hidden="true">
+          {seen}
+        </span>
+      )}
+      {more > 0 && <Said words={moreAccountsSpoken(more)} />}
+    </>
   );
 }
 
