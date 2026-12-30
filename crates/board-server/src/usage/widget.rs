@@ -43,7 +43,9 @@ struct ListedAccount {
     on_bar: bool,
     #[serde(flatten)]
     windows: Option<ListedWindows>,
-    words: String,
+    /// Only where there are no current figures.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    words: Option<String>,
 }
 
 #[derive(Serialize)]
@@ -113,7 +115,7 @@ fn listed(facts: &Facts<'_>, reading: &Reading) -> ListedReading {
         .collect();
     let bar = chosen(facts, reading).and_then(|Chosen { index, dimmed }| {
         let account = accounts.get_mut(index)?;
-        let bar = bar(account, dimmed)?;
+        let bar = bar(facts, reading.accounts.get(index)?, account, dimmed)?;
         account.on_bar = true;
         Some(bar)
     });
@@ -137,20 +139,25 @@ fn listed_account(facts: &Facts<'_>, account: &Account) -> ListedAccount {
     }
 }
 
-fn account_words(facts: &Facts<'_>, account: &Account) -> String {
+/// Why `account` has no figures or that they are not current; `None` where they are current.
+fn account_words(facts: &Facts<'_>, account: &Account) -> Option<String> {
     let Some(usage) = usage_of(&account.status) else {
         let reason = reason_of(&account.status).unwrap_or(match account.status {
             AccountStatus::Error => "no usage given",
             _ => "status not known",
         });
-        return reason.to_owned();
+        return Some(reason.to_owned());
     };
-    if !facts.is_current(account) {
-        return facts.age_of(usage).map_or_else(
+    (!facts.is_current(account)).then(|| {
+        facts.age_of(usage).map_or_else(
             || "not current".to_owned(),
             |age| format!("not current, {} old", length(age)),
-        );
-    }
+        )
+    })
+}
+
+/// What is known of the use of an account whose figures are current.
+fn use_words(facts: &Facts<'_>, account: &Account) -> String {
     match (facts.is_active(account), facts.last_rise(account)) {
         (Some(true), Some(rose_at)) => {
             format!("use last rose {} ago", length(elapsed(rose_at, facts.now)))
@@ -231,22 +238,25 @@ fn chosen(facts: &Facts<'_>, reading: &Reading) -> Option<Chosen> {
     })
 }
 
-fn bar(account: &ListedAccount, dimmed: bool) -> Option<Bar> {
+fn bar(facts: &Facts<'_>, account: &Account, listed: &ListedAccount, dimmed: bool) -> Option<Bar> {
     let ListedWindows {
         five_hour,
         seven_day,
-    } = account.windows.as_ref()?;
+    } = listed.windows.as_ref()?;
+    let last_part = listed
+        .words
+        .clone()
+        .unwrap_or_else(|| use_words(facts, account));
     Some(Bar {
-        label: account.label.clone(),
+        label: listed.label.clone(),
         five_hour: five_hour.figure.clone(),
         seven_day: seven_day.figure.clone(),
         dimmed,
         words: format!(
-            "{}: 5 hours {}; week {}; {}",
-            account.label,
+            "{}: 5 hours {}; week {}; {last_part}",
+            listed.label,
             window_words(five_hour),
             window_words(seven_day),
-            account.words
         ),
     })
 }
@@ -364,14 +374,12 @@ mod tests {
                         "onBar": true,
                         "fiveHour": {"figure": "35%", "resets": "resets in 58 min"},
                         "sevenDay": {"figure": "22%", "resets": "resets in 6 d"},
-                        "words": "use last rose 2 min ago",
                     },
                     {
                         "label": "example-two",
                         "active": false,
                         "fiveHour": {"figure": "11%", "resets": "resets in 58 min"},
                         "sevenDay": {"figure": "22%", "resets": "resets in 6 d"},
-                        "words": "no rise in the last 20 min",
                     },
                     {"label": "Account 3", "words": "sign in again in cswap"},
                 ],
@@ -437,7 +445,12 @@ mod tests {
 
         assert_eq!(on_bar(&member), Some(("example-two", true)));
         assert_eq!(member["accounts"][1]["active"], false);
-        assert_eq!(member["accounts"][1]["words"], "no rise in the last 20 min");
+        assert_eq!(member["accounts"][1].get("words"), None);
+        let tooltip = member["bar"]["words"].as_str().expect("words");
+        assert!(
+            tooltip.ends_with("; no rise in the last 20 min"),
+            "{tooltip}"
+        );
     }
 
     #[test]
@@ -648,40 +661,44 @@ mod tests {
     fn each_status_has_its_words() {
         let last_good = json!({"fiveHour": {"pct": 77.0}});
         for (row, words) in [
-            (healthy(1), "whether it is in use is not known"),
+            (healthy(1), None),
             (
                 not_current(&last_good, &json!(21_600)),
-                "not current, 6 h old",
+                Some("not current, 6 h old"),
             ),
-            (not_current(&last_good, &Value::Null), "not current"),
+            (not_current(&last_good, &Value::Null), Some("not current")),
             (
                 json!({"number": 1, "usageStatus": "relogin_required"}),
-                "sign in again in cswap",
+                Some("sign in again in cswap"),
             ),
             (
                 json!({"number": 1, "usageStatus": "no_credentials"}),
-                "no credentials in cswap",
+                Some("no credentials in cswap"),
             ),
             (
                 json!({"number": 1, "usageStatus": "api_key"}),
-                "an API key has no subscription limits",
+                Some("an API key has no subscription limits"),
             ),
             (
                 json!({"number": 1, "usageStatus": "unavailable"}),
-                "no usage given",
+                Some("no usage given"),
             ),
             (
                 json!({"number": 1, "usageStatus": "something_new"}),
-                "status not known",
+                Some("status not known"),
             ),
         ] {
             let member = member_at(&kept(&json!([row])), 0);
             let account = &member["accounts"][0];
-            assert_eq!(account["words"], words);
-            assert_eq!(account.get("active"), None, "{words}");
+            assert_eq!(
+                account.get("words"),
+                words.map(Value::from).as_ref(),
+                "{row}"
+            );
+            assert_eq!(account.get("active"), None, "{row}");
             let has_usage = row.get("usage").or(row.get("lastGoodUsage")).is_some();
             for window in ["fiveHour", "sevenDay"] {
-                assert_eq!(account.get(window).is_some(), has_usage, "{words}");
+                assert_eq!(account.get(window).is_some(), has_usage, "{row}");
             }
         }
     }
@@ -738,7 +755,7 @@ mod tests {
     }
 
     #[test]
-    fn neither_an_e_mail_nor_an_organisation_nor_a_slot_is_told() {
+    fn neither_an_e_mail_nor_an_organisation_is_told() {
         let private = |number: u64, alias: &str, percent: f64| {
             let mut row = named(used(number, percent, 1), alias);
             row["email"] = json!("one@example.invalid");

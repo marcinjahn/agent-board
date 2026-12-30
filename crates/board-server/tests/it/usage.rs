@@ -488,7 +488,6 @@ async fn the_waiting_summary_tells_the_usage_by_the_clock_of_the_readings() {
                     "onBar": true,
                     "fiveHour": {"figure": "11%", "resets": "resets in 50 min"},
                     "sevenDay": {"figure": "–"},
-                    "words": "whether it is in use is not known",
                 }],
                 "accountsLeftOut": 0,
                 "bar": {

@@ -130,23 +130,26 @@ fn usage() -> Json {
                 "onBar": true,
                 "fiveHour": window("35%", "resets in 2 h 10 min"),
                 "sevenDay": window("70%", "resets in 3 d 4 h"),
-                "words": "use last rose 2 min ago",
             },
             {
                 "label": "example-two",
                 "active": true,
                 "fiveHour": window("12%", "resets in 4 h"),
                 "sevenDay": { "figure": "–" },
-                "words": "use last rose 9 min ago",
             },
             {
-                "label": "one@example.invalid",
+                "label": "Account 3",
                 "active": false,
                 "fiveHour": window("–", "resets in 1 h"),
                 "sevenDay": window("8%", "resets in 6 d"),
-                "words": "no rise in the last 20 min",
             },
-            { "label": "Account 3", "words": "sign in again in cswap" },
+            {
+                "label": "Account 4",
+                "fiveHour": window("40%", "resets in 2 h"),
+                "sevenDay": window("55%", "resets in 4 d"),
+                "words": "not current, 6 h old",
+            },
+            { "label": "Account 5", "words": "sign in again in cswap" },
         ],
         "accountsLeftOut": 2,
     })
@@ -405,7 +408,6 @@ fn the_panel_lists_every_subscription_after_the_sessions() {
                 "Week",
                 "70%",
                 "resets in 3 d 4 h",
-                "use last rose 2 min ago",
                 "example-two",
                 "active",
                 "5 hours",
@@ -413,16 +415,22 @@ fn the_panel_lists_every_subscription_after_the_sessions() {
                 "resets in 4 h",
                 "Week",
                 "–",
-                "use last rose 9 min ago",
-                "one@example.invalid",
+                "Account 3",
                 "5 hours",
                 "–",
                 "resets in 1 h",
                 "Week",
                 "8%",
                 "resets in 6 d",
-                "no rise in the last 20 min",
-                "Account 3",
+                "Account 4",
+                "5 hours",
+                "40%",
+                "resets in 2 h",
+                "Week",
+                "55%",
+                "resets in 4 d",
+                "not current, 6 h old",
+                "Account 5",
                 "sign in again in cswap",
                 "2 more not listed",
                 "Open the board",
@@ -445,7 +453,7 @@ fn the_account_on_the_bar_alone_is_stronger() {
     let panel = widget.shell.panel();
 
     assert_eq!(label(&panel, "example-one").props["fontWeight"], "semibold");
-    for other in ["example-two", "one@example.invalid", "Account 3"] {
+    for other in ["example-two", "Account 3", "Account 4", "Account 5"] {
         assert_eq!(
             label(&panel, other).props.get("fontWeight"),
             None,
@@ -461,7 +469,7 @@ fn the_account_on_the_bar_alone_is_stronger() {
             .count()
     };
     assert_eq!(widths("account-1"), 4, "a name and a figure in two rows");
-    assert_eq!(widths("account-4"), 0);
+    assert_eq!(widths("account-5"), 0);
 }
 
 #[test]

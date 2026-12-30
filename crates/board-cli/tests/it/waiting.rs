@@ -199,7 +199,6 @@ fn the_usage_is_passed_on_whole_and_changes_no_word() {
                 "onBar": true,
                 "fiveHour": {"figure": "35%", "resets": "resets in 2 h 10 min"},
                 "sevenDay": {"figure": "–"},
-                "words": "use last rose 2 min ago",
             },
             {"label": "Account 3", "words": "sign in again in cswap"},
         ],

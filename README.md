@@ -3513,9 +3513,10 @@ goes on with the account's name, when its limits reset and what is known of its 
   started, and where the board cannot be asked.
 
 The panel then lists under "Claude subscriptions", after the sessions, when the usage was read and
-every listed account: its name, "active" where it is, both limits with their figures and reset times,
-and a line on its use, or why it has no figures. The account on the bar has the stronger name. The
-widget shows nothing of the CPU or memory of this computer.
+every listed account: its name, "active" where it is, and both limits with their figures and reset
+times. An account has a line of words only where its figures are not current or it has none, and the
+line says why. The account on the bar has the stronger name. The widget shows nothing of the CPU or
+memory of this computer.
 
 The widget reads through `agent-board waiting --json`, every five seconds unless set otherwise. It
 writes nothing, keeps no credential and never starts a stopped board.
@@ -3614,15 +3615,13 @@ one document, also when the board cannot be read:
         "active": true,
         "onBar": true,
         "fiveHour": { "figure": "35%", "resets": "resets in 2 h 10 min" },
-        "sevenDay": { "figure": "70%", "resets": "resets in 3 d 4 h" },
-        "words": "use last rose 2 min ago"
+        "sevenDay": { "figure": "70%", "resets": "resets in 3 d 4 h" }
       },
       {
         "label": "example-two",
         "active": false,
         "fiveHour": { "figure": "–", "resets": "reset, nothing newer known" },
-        "sevenDay": { "figure": "9%", "resets": "resets in 5 d" },
-        "words": "no rise in the last 20 min"
+        "sevenDay": { "figure": "9%", "resets": "resets in 5 d" }
       }
     ],
     "accountsLeftOut": 0,
@@ -3662,21 +3661,21 @@ answer could not be read` or `the board's address is not known`.
 [usage of Claude subscriptions](#usage-of-claude-subscriptions). It holds what the board last read,
 in words and figures to show as they are; asking for it causes no reading. Its fields:
 
-| Field                  | What it is                                                                                                                                      |
-| ---------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------- |
-| `state`                | `ok`, `stale`, `no_reading_yet`, `not_available` or `no_accounts`.                                                                              |
-| `words`                | The state in words, with `ok` and `stale` also the time since the reading.                                                                      |
-| `accounts`             | The listed accounts; missing where there is no reading.                                                                                         |
-| `accountsLeftOut`      | How many accounts are not listed; missing where there is no reading.                                                                            |
-| `bar`                  | The account to show where there is room for one; missing where none has a figure, or several have one and no use was seen to rise.              |
-| `label`                | Of an account and of `bar`, the account's name.                                                                                                 |
-| `active`               | Of an account, whether its use rose lately; missing where that is not known, the account has no current usage or the `state` is not `ok`.       |
-| `onBar`                | `true` on the account that `bar` shows; missing on any other.                                                                                   |
-| `fiveHour`, `sevenDay` | Of an account, its two limits; both missing where it has no usage. Of `bar`, their figures as text.                                             |
-| `figure`               | Of a limit, the used share, or `–` where it is not known or the limit has reset since. `100%` is shown only once the limit is reached.          |
-| `resets`               | Of a limit, when it resets; missing where that is not known.                                                                                    |
-| `words`                | Of an account, its use, how old its figures are where they are not current, or why it has none. Of `bar`, all of it in one line, for a tooltip. |
-| `dimmed`               | Of `bar`, always there: `false` where the account is active, `true` where it only was the last seen to rise or is the only one with a figure.   |
+| Field                  | What it is                                                                                                                                                                                 |
+| ---------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `state`                | `ok`, `stale`, `no_reading_yet`, `not_available` or `no_accounts`.                                                                                                                         |
+| `words`                | The state in words, with `ok` and `stale` also the time since the reading.                                                                                                                 |
+| `accounts`             | The listed accounts; missing where there is no reading.                                                                                                                                    |
+| `accountsLeftOut`      | How many accounts are not listed; missing where there is no reading.                                                                                                                       |
+| `bar`                  | The account to show where there is room for one; missing where none has a figure, or several have one and no use was seen to rise.                                                         |
+| `label`                | Of an account and of `bar`, the account's name.                                                                                                                                            |
+| `active`               | Of an account, whether its use rose lately; missing where that is not known, the account has no current usage or the `state` is not `ok`.                                                  |
+| `onBar`                | `true` on the account that `bar` shows; missing on any other.                                                                                                                              |
+| `fiveHour`, `sevenDay` | Of an account, its two limits; both missing where it has no usage. Of `bar`, their figures as text.                                                                                        |
+| `figure`               | Of a limit, the used share, or `–` where it is not known or the limit has reset since. `100%` is shown only once the limit is reached.                                                     |
+| `resets`               | Of a limit, when it resets; missing where that is not known.                                                                                                                               |
+| `words`                | Of an account, how old its figures are where they are not current, or why it has none; missing on any other. Of `bar`, all of it in one line with what is known of its use, for a tooltip. |
+| `dimmed`               | Of `bar`, always there: `false` where the account is active, `true` where it only was the last seen to rise or is the only one with a figure.                                              |
 
 | Exit code | `state`       | On standard error, without `--json`                 |
 | --------- | ------------- | --------------------------------------------------- |
