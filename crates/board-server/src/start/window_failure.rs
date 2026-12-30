@@ -1,10 +1,11 @@
 //! Why no window could be opened for a session that runs, in the words the page shows.
 
+use std::io;
 use std::time::Duration;
 
 use board_desktop::placement::PlacementError;
 
-use super::failure::StartFailure;
+use super::failure::{StartFailure, spawn_detail};
 
 /// A window for a running session that did not open. The session itself is untouched by it, so none
 /// of the words are those of a session that did not come up.
@@ -15,6 +16,8 @@ pub(crate) enum WindowFailure {
     Unprepared(#[from] StartFailure),
     #[error("the window did not open: no random word for it could be made: {0}")]
     Word(getrandom::Error),
+    #[error("the window did not open: its opening mark could not be left: {0}")]
+    Mark(io::Error),
     /// The placement failed before the window or the viewer in it was waited for.
     #[error("the window did not open: {0}")]
     Placement(StartFailure),
@@ -37,6 +40,25 @@ impl WindowFailure {
             PlacementError::SessionTimeout | PlacementError::Stopped => Self::ViewerTimeout(appear),
             error => Self::Placement(StartFailure::of_placement(error, appear)),
         }
+    }
+}
+
+/// Why the board cannot tell where a window is whose terminal is attached, though the placement
+/// failed with `error`. The words of a [`WindowFailure`] would deny the window.
+pub(super) fn why_not_found(error: PlacementError, appear: Duration) -> String {
+    match error {
+        PlacementError::WindowTimeout => format!(
+            "its window was not found within {} seconds",
+            appear.as_secs_f64()
+        ),
+        PlacementError::SessionTimeout | PlacementError::Stopped => {
+            "its terminal attached only as the wait ended".to_owned()
+        }
+        PlacementError::Spawn(failure) => format!(
+            "the request to start it was not answered properly: {}",
+            spawn_detail(&failure)
+        ),
+        error => StartFailure::of_placement(error, appear).to_string(),
     }
 }
 

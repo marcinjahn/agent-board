@@ -69,6 +69,19 @@ impl WindowOutcome {
         }
     }
 
+    /// That of a window whose terminal is attached but which the placement did not find, for the
+    /// reason `why`.
+    pub fn opened_somewhere(why: &str) -> Self {
+        Self {
+            outcome: OutcomeKind::Opened,
+            place: None,
+            fallback: None,
+            says: format!(
+                "A window opened on the desktop, but the board could not tell where: {why}"
+            ),
+        }
+    }
+
     /// Whether the request opened a window.
     pub const fn opened_one(&self) -> bool {
         !matches!(self.outcome, OutcomeKind::AlreadyOpen)

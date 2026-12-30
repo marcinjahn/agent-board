@@ -99,7 +99,7 @@ fn window_manager_words(failure: &WindowManagerFailure) -> String {
     }
 }
 
-fn spawn_detail(failure: &SpawnFailure) -> String {
+pub(super) fn spawn_detail(failure: &SpawnFailure) -> String {
     match failure {
         SpawnFailure::WindowManager(failure) => window_manager_words(failure),
         SpawnFailure::Program(detail) => detail.clone(),

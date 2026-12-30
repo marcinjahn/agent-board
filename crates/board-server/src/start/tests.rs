@@ -1,14 +1,16 @@
 use std::collections::BTreeSet;
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
+use std::panic::{self, AssertUnwindSafe};
 use std::sync::{Arc, Mutex};
 use std::thread;
 
 use board_core::config::{Config, PushSettings, StartSettings, TaskActivitySetting, UsageSettings};
 use board_core::listen::ListenAddresses;
-use board_desktop::placement::{PlacementError, SessionWatch, Stopped};
+use board_desktop::placement::{PlacementError, SessionWatch, SpawnFailure, Stopped};
 use board_desktop::terminal::shell_quote;
 use board_session_host::error_file::ErrorReport;
+use board_session_host::opening_mark::{self, Removal};
 use tempfile::TempDir;
 use tokio_util::sync::CancellationToken;
 
@@ -917,6 +919,17 @@ fn a_terminal_attached_by_hand_or_of_another_board_does_not_hold_a_window_back()
     }
 }
 
+/// What the terminal of `opening` would run after the launcher, none of whose words holds a space.
+fn viewer_words<'a>(opening: &Opening<'a>) -> Vec<&'a str> {
+    opening
+        .command
+        .split(' ')
+        .skip_while(|word| !word.contains(LAUNCHER))
+        .skip(1)
+        .map(|word| word.trim_matches('\''))
+        .collect()
+}
+
 /// The `plain` placement, during whose wait terminals attach to the session: one the user attaches
 /// by hand, one of another opening, and the one it is asked to open, if that one comes.
 struct PlainAmongOthers {
@@ -941,15 +954,7 @@ impl Placement for PlainAmongOthers {
             &self.directory,
         ));
         if self.its_own_comes {
-            // What the terminal would run after the launcher, none of whose words holds a space.
-            let words: Vec<&str> = opening
-                .command
-                .split(' ')
-                .skip_while(|word| !word.contains(LAUNCHER))
-                .skip(1)
-                .map(|word| word.trim_matches('\''))
-                .collect();
-            attached.push(Viewer::with_words(&words, &self.directory));
+            attached.push(Viewer::with_words(&viewer_words(opening), &self.directory));
         }
         self.plain.open(opening, watch)
     }
@@ -1000,6 +1005,227 @@ fn a_window_for_a_running_session_fails_in_words_of_the_window() {
         failure.to_string(),
         "the window did not open: no terminal attached to the session within 0.3 seconds"
     );
+}
+
+/// What becomes of the opening mark while the placement works.
+#[derive(Debug, Clone, Copy)]
+enum Mark {
+    Stays,
+    IsTaken,
+    /// Its directory takes no change until the test allows it again.
+    CannotBeRemoved,
+}
+
+/// A placement whose terminal comes up as the test says before it answers.
+struct ComingUp {
+    sockets: SocketDirectory,
+    mark: Mark,
+    viewer_runs: bool,
+    /// What it answers the one time it is asked.
+    answer: Mutex<Option<Result<Opened, PlacementError>>>,
+    directory: TempDir,
+    attached: Mutex<Option<Viewer>>,
+    /// The word of the opening it was asked for.
+    opening: Arc<Mutex<Option<OpeningWord>>>,
+}
+
+impl Placement for ComingUp {
+    fn open(
+        &self,
+        opening: &Opening<'_>,
+        _: &mut dyn SessionWatch,
+    ) -> Result<Opened, PlacementError> {
+        let words = viewer_words(opening);
+        let word: OpeningWord = words[2].parse().unwrap();
+        *self.opening.lock().unwrap() = Some(word.clone());
+        if self.viewer_runs {
+            *self.attached.lock().unwrap() = Some(Viewer::with_words(&words, &self.directory));
+        }
+        match self.mark {
+            Mark::Stays => {}
+            Mark::IsTaken => {
+                assert_eq!(
+                    opening_mark::remove(&self.sockets, &word).unwrap(),
+                    Removal::Removed
+                );
+            }
+            Mark::CannotBeRemoved => allow_changes(&self.sockets, false),
+        }
+        self.answer.lock().unwrap().take().unwrap()
+    }
+
+    fn start_kind(&self, _: &UserEnvironment) -> Result<StartKind, WindowManagerFailure> {
+        Ok(StartKind::Ordinary)
+    }
+}
+
+fn allow_changes(sockets: &SocketDirectory, allowed: bool) {
+    let mode = if allowed { 0o700 } else { 0o500 };
+    fs::set_permissions(sockets.path(), fs::Permissions::from_mode(mode)).unwrap();
+}
+
+/// Opens a window with a placement that answers with `answer`. Returns what came of it, and what a
+/// terminal of the opening that comes up afterwards finds of the mark.
+fn opened_with(
+    mark: Mark,
+    viewer_runs: bool,
+    answer: Result<Opened, PlacementError>,
+) -> (Result<serde_json::Value, String>, Removal) {
+    let world = World::new();
+    let used = Arc::default();
+    let prepared = world.prepared_placing(Box::new(ComingUp {
+        sockets: world.sockets(),
+        mark,
+        viewer_runs,
+        answer: Mutex::new(Some(answer)),
+        directory: tempfile::tempdir().unwrap(),
+        attached: Mutex::default(),
+        opening: Arc::clone(&used),
+    }));
+
+    let outcome = attach_in_window(&world.app(|_| {}), &prepared, &world.name());
+
+    allow_changes(&world.sockets(), true);
+    let opening = used.lock().unwrap().take().unwrap();
+    (
+        outcome
+            .map(|outcome| serde_json::to_value(outcome).unwrap())
+            .map_err(|failure| failure.to_string()),
+        opening_mark::remove(&world.sockets(), &opening).unwrap(),
+    )
+}
+
+#[test]
+fn a_window_that_did_not_open_is_a_failure_and_leaves_no_mark() {
+    for (mark, viewer_runs) in [
+        (Mark::Stays, false),
+        // It came up as the mark was withdrawn, and so attaches to nothing.
+        (Mark::Stays, true),
+        (Mark::IsTaken, false),
+    ] {
+        assert_eq!(
+            opened_with(mark, viewer_runs, Err(PlacementError::WindowTimeout)),
+            (
+                Err("the window did not open within 0.3 seconds".to_owned()),
+                Removal::NotThere
+            ),
+            "{mark:?}, viewer runs: {viewer_runs}"
+        );
+    }
+}
+
+#[test]
+fn a_mark_that_cannot_be_withdrawn_leaves_the_viewer_to_tell_whether_a_window_opened() {
+    let answer = |viewer_runs| {
+        let failure = Err(PlacementError::WindowTimeout);
+        opened_with(Mark::CannotBeRemoved, viewer_runs, failure).0
+    };
+
+    assert_eq!(answer(true).unwrap()["outcome"], "opened");
+    assert_eq!(
+        answer(false).unwrap_err(),
+        "the window did not open within 0.3 seconds"
+    );
+}
+
+#[test]
+fn a_window_that_was_not_found_beside_its_viewer_opened_and_says_why_its_place_is_not_known() {
+    let output = || "DP-3".to_owned();
+    let no_answer = || WindowManagerFailure::NotAnswering("umbriel is stuck".to_owned());
+    let failures = [
+        (
+            PlacementError::WindowTimeout,
+            "its window was not found within 0.3 seconds",
+        ),
+        (
+            PlacementError::SessionTimeout,
+            "its terminal attached only as the wait ended",
+        ),
+        (
+            PlacementError::Stopped,
+            "its terminal attached only as the wait ended",
+        ),
+        (
+            PlacementError::WindowManager(no_answer()),
+            "the window manager does not answer: umbriel is stuck",
+        ),
+        (
+            PlacementError::Spawn(SpawnFailure::WindowManager(no_answer())),
+            "the request to start it was not answered properly: the window manager does not \
+             answer: umbriel is stuck",
+        ),
+        (
+            PlacementError::Spawn(SpawnFailure::Program("systemd-run failed".to_owned())),
+            "the request to start it was not answered properly: systemd-run failed",
+        ),
+        (
+            PlacementError::NoOutput,
+            "the window manager reports no output that has focus",
+        ),
+        (
+            PlacementError::NoEmptyWorkspace { output: output() },
+            "the output DP-3 has no empty workspace at its end",
+        ),
+        (
+            PlacementError::NoFocus { output: output() },
+            "the window manager did not move the focus to the new workspace on DP-3",
+        ),
+    ];
+
+    for (failure, why) in failures {
+        let (outcome, _) = opened_with(Mark::IsTaken, true, Err(failure));
+
+        assert_eq!(
+            outcome,
+            Ok(serde_json::json!({
+                "outcome": "opened",
+                "says": format!(
+                    "A window opened on the desktop, but the board could not tell where: {why}"
+                ),
+            }))
+        );
+    }
+}
+
+#[test]
+fn a_window_that_opened_leaves_the_mark_to_its_viewer() {
+    let (outcome, mark) = opened_with(Mark::Stays, true, Ok(on_new_workspace().into()));
+
+    assert_eq!(outcome.unwrap()["says"], OPENED);
+    assert_eq!(mark, Removal::Removed);
+}
+
+#[test]
+fn no_terminal_is_asked_for_when_the_opening_mark_cannot_be_left() {
+    let world = World::new();
+    let (prepared, asked) =
+        world.prepared_answering(Ok(StartKind::Ordinary), |_| Ok(on_new_workspace().into()));
+    allow_changes(&world.sockets(), false);
+
+    let failure = attach_in_window(&world.app(|_| {}), &prepared, &world.name());
+
+    allow_changes(&world.sockets(), true);
+    let failure = failure.unwrap_err().to_string();
+    assert!(
+        failure.starts_with("the window did not open: its opening mark could not be left: "),
+        "{failure}"
+    );
+    assert!(asked.lock().unwrap().is_empty());
+}
+
+#[test]
+fn an_opening_that_panics_leaves_no_mark() {
+    let world = World::new();
+    let (prepared, _) = world.prepared_answering(Ok(StartKind::Ordinary), |_| panic!("a defect"));
+    let app = world.app(|_| {});
+
+    let opening = panic::catch_unwind(AssertUnwindSafe(|| {
+        attach_in_window(&app, &prepared, &world.name())
+    }));
+
+    assert!(opening.is_err());
+    let left: Vec<_> = fs::read_dir(world.sockets().path()).unwrap().collect();
+    assert!(left.is_empty(), "{left:?}");
 }
 
 #[test]

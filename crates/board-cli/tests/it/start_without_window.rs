@@ -12,6 +12,7 @@ use board_session_host::protocol::{Message, Role, SessionInfo};
 use rustix::process::{Pid, Signal, kill_process};
 use serde_json::{Value, json};
 
+use crate::common::Asked;
 use crate::pty::{
     ASKED_SESSION_ID, ControlView, FIRST_OUTPUT, PATIENCE, Peer, Spawning, Starting, Terminal,
     WindowOpening, board_state, focus, host_request, path_arg, resumed_start_path, separate_spawn,
@@ -81,7 +82,12 @@ fn listed(starting: &Starting, name: &str) -> SessionInfo {
 
 /// A session that a start without a window brought up, and its name.
 fn started_without_a_window() -> (Starting, String) {
-    let starting = Starting::new(&[]);
+    started_without_a_window_on(&[])
+}
+
+/// Like [`started_without_a_window`], on a board with `settings`.
+fn started_without_a_window_on(settings: &[(&str, &str)]) -> (Starting, String) {
+    let starting = Starting::new(settings);
     starting.register(ASKED_SESSION_ID);
     let directory = starting.directory_outside_work_roots("harbor-app");
     plan_a_unit(&starting);
@@ -124,6 +130,69 @@ fn ask_for_a_window_of(starting: &Starting, sid: &str, body: &Value) -> (u16, Va
 
 fn ask_for_a_window(starting: &Starting) -> (u16, Value) {
     ask_for_a_window_of(starting, ASKED_SESSION_ID, &json!({}))
+}
+
+/// Like [`ask_for_a_window`], for a request that waits for one of the server's own timeouts or for
+/// what the test does meanwhile.
+fn ask_slowly_for_a_window(starting: &Starting) -> Asked {
+    starting.board.send_slowly_over_the_owners_channel(
+        &format!("sessions/{ASKED_SESSION_ID}/window"),
+        &json!({}),
+    )
+}
+
+fn wait_until_a_window_is_asked_for(starting: &Starting) {
+    wait_until(
+        || {
+            let requests = starting.desktop.umbriel_requests();
+            requests.iter().any(|request| request[0] == "spawn")
+        },
+        PATIENCE,
+        "the window's terminal to be asked for",
+    );
+}
+
+/// Runs the terminal that was held back while its opening failed, and asserts that it ends by
+/// itself with nothing attached, and that the next request, answered with `opened`, opens the only
+/// window of the session.
+fn assert_the_late_terminal_leaves_room_for_one_window(
+    starting: &Starting,
+    name: &str,
+    opened: &(u16, Value),
+) {
+    let desktop = &starting.desktop;
+    desktop.release_spawns();
+    let late = desktop.wait_for_spawns(2)[1].pid;
+    wait_until(
+        || desktop.has_ended(late) || !listed(starting, name).viewers.is_empty(),
+        PATIENCE,
+        "the late terminal to end or to attach",
+    );
+    let viewers = listed(starting, name).viewers;
+    assert!(
+        viewers.is_empty(),
+        "the late terminal attached: {viewers:?}"
+    );
+    assert_runs_on_without_a_window(starting, name);
+    let windows_before = desktop.windows().len();
+
+    assert_eq!(&ask_for_a_window(starting), opened);
+
+    wait_until(
+        || listed(starting, name).viewers.len() == 1,
+        PATIENCE,
+        "the window's terminal to be the only viewer",
+    );
+    let spawned = desktop.spawned();
+    assert_eq!(spawned.len(), 3, "{spawned:?}");
+    assert!(!desktop.has_ended(spawned[2].pid));
+    wait_until(
+        || desktop.windows().len() == windows_before + 1,
+        PATIENCE,
+        "one window more",
+    );
+    let events = starting.board.events(Some(WINDOW_OPENED));
+    assert_eq!(events.len(), 1, "{events:?}");
 }
 
 /// The answer to a request that opened a window on the new workspace `workspace`.
@@ -483,6 +552,128 @@ fn a_window_the_window_manager_refuses_leaves_the_session_as_it_was() {
     );
     assert!(error.ends_with("no room for a window"), "{error}");
     assert_runs_on_without_a_window(&starting, &name);
+}
+
+#[test]
+fn a_terminal_that_comes_up_after_the_wait_for_its_window_attaches_to_nothing() {
+    let (starting, name) = started_without_a_window();
+    starting.desktop.hold_spawns();
+
+    assert_eq!(
+        ask_slowly_for_a_window(&starting).answer(),
+        (
+            503,
+            json!({"error": "the window did not open within 15 seconds"})
+        )
+    );
+
+    assert_the_late_terminal_leaves_room_for_one_window(&starting, &name, &opened_on_workspace(2));
+}
+
+#[test]
+fn a_terminal_that_comes_up_after_the_window_manager_failed_attaches_to_nothing() {
+    let (starting, name) = started_without_a_window();
+    let desktop = &starting.desktop;
+    desktop.hold_spawns();
+
+    let asked = ask_slowly_for_a_window(&starting);
+    wait_until_a_window_is_asked_for(&starting);
+    desktop.fail_umbriel("windows", 1, "error: no list");
+    let (status, reply) = asked.answer();
+    desktop.stop_failing_umbriel("windows");
+
+    assert_eq!(status, 503, "{reply}");
+    let error = reply["error"].as_str().expect("a reason");
+    assert!(error.starts_with("the window did not open: "), "{error}");
+    assert!(error.ends_with("no list"), "{error}");
+    assert_the_late_terminal_leaves_room_for_one_window(&starting, &name, &opened_on_workspace(2));
+}
+
+/// Asserts that a terminal the desktop started without answering the request for it attaches to
+/// nothing, with a failure that ends with `ending`, and that the next request is answered with
+/// `opened`.
+fn assert_an_unanswered_request_leaves_no_window(
+    (starting, name): (Starting, String),
+    ending: &str,
+    opened: &(u16, Value),
+) {
+    let desktop = &starting.desktop;
+    desktop.hold_spawns();
+    desktop.leave_spawns_unanswered();
+
+    let (status, reply) = ask_slowly_for_a_window(&starting).answer();
+    desktop.answer_spawns();
+
+    assert_eq!(status, 503, "{reply}");
+    let error = reply["error"].as_str().expect("a reason");
+    assert!(
+        error.starts_with("the window did not open: the terminal could not be started: "),
+        "{error}"
+    );
+    assert!(error.ends_with(ending), "{error}");
+    assert_the_late_terminal_leaves_room_for_one_window(&starting, &name, opened);
+}
+
+#[test]
+fn a_terminal_the_window_manager_started_without_answering_attaches_to_nothing() {
+    assert_an_unanswered_request_leaves_no_window(
+        started_without_a_window(),
+        "did not answer in time",
+        &opened_on_workspace(2),
+    );
+}
+
+#[test]
+fn a_terminal_the_user_manager_started_without_answering_attaches_to_nothing() {
+    assert_an_unanswered_request_leaves_no_window(
+        started_without_a_window_on(&[("AGENT_BOARD_WINDOW_MANAGER", "plain")]),
+        "systemd-run did not answer within 5 seconds",
+        &(
+            200,
+            json!({"window": {
+                "outcome": "opened",
+                "says": "A window opened on the desktop",
+            }}),
+        ),
+    );
+}
+
+#[test]
+fn a_window_that_attached_and_was_not_found_is_said_to_have_opened() {
+    let (starting, name) = started_without_a_window();
+    let desktop = &starting.desktop;
+    desktop.next_spawn(Spawning {
+        window: WindowOpening::Never,
+        ..Spawning::default()
+    });
+
+    let asked = ask_slowly_for_a_window(&starting);
+    wait_until(
+        || listed(&starting, &name).viewers.len() == 1,
+        PATIENCE,
+        "the window's terminal to be a viewer",
+    );
+    desktop.fail_umbriel("windows", 1, "error: no list");
+    let (status, reply) = asked.answer();
+    desktop.stop_failing_umbriel("windows");
+
+    assert_eq!(status, 200, "{reply}");
+    let window = reply["window"].as_object().expect("a window");
+    let members: Vec<&str> = window.keys().map(String::as_str).collect();
+    assert_eq!(members, ["outcome", "says"]);
+    assert_eq!(window["outcome"], "opened");
+    let says = window["says"].as_str().expect("a sentence");
+    assert!(
+        says.starts_with("A window opened on the desktop, but the board could not tell where: "),
+        "{says}"
+    );
+    assert!(says.ends_with("no list"), "{says}");
+    assert_eq!(starting.board.events(Some(WINDOW_OPENED)).len(), 1);
+    assert_still_open(&starting);
+
+    desktop.close_terminal(desktop.spawned()[1].pid);
+    assert_eq!(ask_for_a_window(&starting), opened_on_workspace(1));
+    assert_eq!(desktop.spawned().len(), 3);
 }
 
 #[test]

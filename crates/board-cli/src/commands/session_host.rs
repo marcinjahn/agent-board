@@ -25,6 +25,7 @@ use board_session_host::end::{
 use board_session_host::error_file::{self, ErrorReport};
 use board_session_host::host::{self, LaunchOptions, ShellOptions};
 use board_session_host::list::{self, ListError, Listed, ListedState};
+use board_session_host::opening_mark::{self, OpeningWord, Removal};
 use board_session_host::protocol::{SessionLocation, ViewerKind};
 use board_session_host::pty::{self, ProgramPid};
 use board_session_host::socket_dir::{
@@ -48,6 +49,8 @@ const CAGE_SESSION_UNREACHABLE: &str =
 const CAGE_CANNOT_REACH_SESSIONS: &str = "a cage cannot reach the sessions' control sockets";
 /// What `list` says when there is no session to list.
 const NO_SESSIONS: &str = "no controllable sessions are running";
+/// What `attach` says when the opening of a window it belongs to was given up.
+const GIVEN_UP: &str = "the board gave up opening this window, so no session is attached in it";
 /// Separates the columns of the listing.
 const COLUMN_GAP: &str = "  ";
 
@@ -271,17 +274,38 @@ pub fn run_list() -> Result<ExitCode, Failure> {
 
 /// Joins session `name` as its desktop viewer, and returns the exit status of the viewer.
 ///
+/// With `opening`, the word of the opening of a window that this belongs to, it joins only when it
+/// can take the mark of that opening. Where there is none, the board gave the window up: this says
+/// so and succeeds, so that the terminal closes.
+///
 /// The terminal's input may still be read by a thread of the library afterwards, so the process
 /// must exit without reading it.
 ///
 /// # Errors
 ///
-/// Fails inside a cage, without a runtime directory, for a name that is not valid, and when the
-/// session cannot be joined.
-pub fn run_attach(name: &str) -> Result<ExitCode, Failure> {
+/// Fails inside a cage, without a runtime directory, for a name or a word that is not valid, when
+/// the mark cannot be taken for another reason than that there is none, and when the session cannot
+/// be joined.
+pub fn run_attach(name: &str, opening: Option<&str>) -> Result<ExitCode, Failure> {
     refuse_in_cage("attach", CAGE_CANNOT_REACH_SESSIONS)?;
     let socket_dir = socket_directory("attach")?;
     let name = session_name("attach", name)?;
+    let opening = opening
+        .map(str::parse::<OpeningWord>)
+        .transpose()
+        .map_err(|error| Failure::new(format!("attach: {error}")))?;
+
+    if let Some(word) = opening {
+        let taken = opening_mark::remove(&socket_dir, &word).map_err(|error| {
+            Failure::new(format!("attach: cannot take the opening mark: {error}"))
+        })?;
+        if taken == Removal::NotThere {
+            writeln!(io::stdout().lock(), "{GIVEN_UP}").map_err(|error| {
+                Failure::new(format!("attach: cannot write the result: {error}"))
+            })?;
+            return Ok(ExitCode::SUCCESS);
+        }
+    }
 
     let code = attach::attach(AttachOptions { socket_dir, name })
         .map_err(|error| Failure::new(format!("attach: {error}")))?;

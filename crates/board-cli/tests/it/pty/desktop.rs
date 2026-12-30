@@ -68,6 +68,8 @@ const FOCUSED_WINDOW: &str = "focused-window";
 const DARK_OUTPUTS: &str = "dark-outputs";
 /// Not empty while every enabled output is powered off.
 const SCREENS_OFF: &str = "screens-off";
+/// There while a request to start a command is not answered.
+const SPAWNS_UNANSWERED: &str = "spawns-unanswered";
 
 /// What `workspace-switch` does.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -483,6 +485,19 @@ impl Desktop {
         self.world().held = false;
     }
 
+    /// Has the desktop take every later request to start a command, the window manager's `spawn`
+    /// and the user manager's `systemd-run`, as ever and then not answer it, until
+    /// [`Desktop::answer_spawns`].
+    pub fn leave_spawns_unanswered(&self) {
+        write_atomically(&self.files.path().join(SPAWNS_UNANSWERED), b"");
+    }
+
+    /// Answers the later requests to start a command again.
+    pub fn answer_spawns(&self) {
+        fs::remove_file(self.files.path().join(SPAWNS_UNANSWERED))
+            .expect("spawns are left unanswered");
+    }
+
     pub fn outputs(&self) -> Vec<DesktopOutput> {
         self.settled().model.outputs.clone()
     }
@@ -589,16 +604,19 @@ impl Desktop {
         let group = Pid::from_raw(pid.cast_signed()).expect("a process ID above 0");
         kill_process_group(group, Signal::HUP).expect("the command runs");
         super::wait_until(
-            || {
-                self.world()
-                    .spawned
-                    .iter_mut()
-                    .find(|spawned| spawned.pid == pid)
-                    .is_some_and(|spawned| matches!(spawned.child.try_wait(), Ok(Some(_))))
-            },
+            || self.has_ended(pid),
             PATIENCE,
             "the window's command to end",
         );
+    }
+
+    /// Whether the spawned command `pid` has ended.
+    pub fn has_ended(&self, pid: u32) -> bool {
+        self.world()
+            .spawned
+            .iter_mut()
+            .find(|spawned| spawned.pid == pid)
+            .is_some_and(|spawned| matches!(spawned.child.try_wait(), Ok(Some(_))))
     }
 
     /// Everything the pseudo-terminal of the spawned command `pid` has shown.
@@ -1319,7 +1337,8 @@ fn write_stand_ins(sandbox: &Sandbox, files: &Path) {
         &format!(
             "#!/bin/sh\n\
              files={files}\n\
-             printf '%s\\0' \"$#\" \"$@\" >>\"$files/{SYSTEMD_RUN_LOG}\"\n"
+             printf '%s\\0' \"$#\" \"$@\" >>\"$files/{SYSTEMD_RUN_LOG}\"\n\
+             [ ! -e \"$files/{SPAWNS_UNANSWERED}\" ] || exec /bin/sleep 600\n"
         ),
     );
     write_umbriel_stand_in(sandbox, &files);
@@ -1391,6 +1410,9 @@ fn write_umbriel_stand_in(sandbox: &Sandbox, files: &str) {
                esac\n\
              fi\n\
              printf '%s\\0' \"$status\" \"$#\" \"$@\" >>\"$files/{UMBRIEL_LOG}\"\n\
+             if [ \"$key\" = msg-spawn ] && [ -e \"$files/{SPAWNS_UNANSWERED}\" ]; then\n\
+               exec /bin/sleep 600\n\
+             fi\n\
              exit \"$status\"\n"
         ),
     );

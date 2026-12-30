@@ -37,13 +37,7 @@ fn main() -> ExitCode {
             Ok(()) => commands::serve::run(),
             Err(failure) => report(&failure),
         },
-        Command::Install => match run_install() {
-            Ok(()) => ExitCode::SUCCESS,
-            Err(error) => {
-                eprintln!("error: {error}");
-                ExitCode::FAILURE
-            }
-        },
+        Command::Install => run_install(),
         Command::Launch {
             host,
             name,
@@ -81,7 +75,9 @@ fn main() -> ExitCode {
             program_and_args,
         )),
         Command::List => finish(session_host::run_list()),
-        Command::Attach { name, .. } => finish(session_host::run_attach(&name)),
+        Command::Attach { opening, name } => {
+            finish(session_host::run_attach(&name, opening.as_deref()))
+        }
         Command::Detach { name } => finish(session_host::run_detach(&name)),
         Command::Kill { names, all, force } => finish(session_host::run_kill(&names, all, force)),
         Command::Cleanup {
@@ -159,7 +155,17 @@ fn report(failure: &Failure) -> ExitCode {
     ExitCode::from(failure.code())
 }
 
-fn run_install() -> anyhow::Result<()> {
+fn run_install() -> ExitCode {
+    match install() {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(error) => {
+            eprintln!("error: {error}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+fn install() -> anyhow::Result<()> {
     let in_cage = cage::in_this_cage();
     let home = env::var_os("HOME")
         .filter(|home| !home.is_empty())

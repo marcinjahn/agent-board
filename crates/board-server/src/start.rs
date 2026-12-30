@@ -4,6 +4,7 @@
 mod attach_watch;
 pub(crate) mod command;
 mod failure;
+mod pending_opening;
 mod request;
 mod watch;
 mod window_failure;
@@ -27,16 +28,18 @@ use board_desktop::terminal::{TerminalCommand, shell_quote};
 use board_desktop::transient_unit::TransientUnits;
 use board_desktop::user_manager::{UserEnvironment, UserManagerError, find_program_in};
 use board_session_host::error_file;
+use board_session_host::opening_mark::OpeningWord;
 use board_session_host::socket_dir::{ClaimError, SessionName, SessionNaming, SocketDirectory};
 
 use self::attach_watch::{ATTACH, AttachWatch, OPENING};
 use self::command::launcher_words;
 pub(crate) use self::failure::StartFailure;
+use self::pending_opening::PendingOpening;
 pub(crate) use self::request::{ResumedStartRequest, StartRequest};
 use self::watch::LauncherWatch;
 pub(crate) use self::window_failure::WindowFailure;
 pub(crate) use self::window_outcome::WindowOutcome;
-use crate::resumed_starts::random_word;
+use crate::resumed_starts::random_number;
 use crate::starting::HostIdentity;
 use crate::state::AppState;
 
@@ -485,24 +488,30 @@ fn attach_unless_open(
     attach_in_window(app, prepared, name)
 }
 
+/// Opens a window whose terminal can attach only until this returns a failure: a terminal that comes
+/// up after that ends with nothing attached.
 fn attach_in_window(
     app: &AppState,
     prepared: &WithWindow,
     name: &SessionName,
 ) -> Result<WindowOutcome, WindowFailure> {
-    let opening = random_word().map_err(WindowFailure::Word)?;
+    let word = OpeningWord::from(random_number().map_err(WindowFailure::Word)?);
     let words = [
         prepared.launcher.to_string_lossy().into_owned(),
         ATTACH.to_owned(),
         OPENING.to_owned(),
-        opening.clone(),
+        word.to_string(),
         name.to_string(),
     ];
-    let mut watch = AttachWatch::new(&prepared.launcher, name, opening);
-    prepared
-        .open(&words, &app.config.start, &mut watch)
-        .map(WindowOutcome::from)
-        .map_err(|error| WindowFailure::of_placement(error, app.start_timings.placement.appear))
+    let mut watch = AttachWatch::new(&prepared.launcher, name, word.to_string());
+    let pending = PendingOpening::begin(&prepared.sockets, word).map_err(WindowFailure::Mark)?;
+    match prepared.open(&words, &app.config.start, &mut watch) {
+        Ok(opened) => {
+            pending.succeeded();
+            Ok(opened.into())
+        }
+        Err(error) => pending.failed(error, &watch, app.start_timings.placement.appear),
+    }
 }
 
 /// The first name for `directory` that no session holds.

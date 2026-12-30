@@ -6,6 +6,7 @@ use std::thread;
 use std::time::Instant;
 
 use board_session_host::Size;
+use board_session_host::opening_mark::{self, OpeningWord, Removal};
 use board_session_host::protocol::{
     self, Hello, Message, Role, SessionInfo, SessionLocation, ViewerInfo, ViewerKind,
 };
@@ -543,6 +544,65 @@ fn attach_refuses_an_unknown_session_and_inside_a_cage() {
         "attach: this runs on the host, not inside a cage: a cage cannot reach the sessions' \
          control sockets; run it in a terminal on the host",
     );
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn attach_for_an_opening_takes_its_mark_and_without_one_attaches_to_nothing() {
+    let sandbox = Sandbox::new();
+    let reports = report_dir();
+    let (mut launching, launcher) = launch_recording_program(&sandbox, "marked", reports.path());
+    launching.hang_up();
+    let sockets = sandbox.socket_directory();
+    let word = OpeningWord::from(0x0bad_c0de);
+    let given = word.to_string();
+    let for_the_opening = ["attach", "--opening", &given, "marked"];
+
+    let without_a_mark = sandbox
+        .command(for_the_opening)
+        .output()
+        .expect("attach runs");
+
+    assert_eq!(without_a_mark.status.code(), Some(0));
+    assert_eq!(
+        String::from_utf8_lossy(&without_a_mark.stdout),
+        "the board gave up opening this window, so no session is attached in it\n"
+    );
+    assert_eq!(String::from_utf8_lossy(&without_a_mark.stderr), "");
+
+    opening_mark::leave(&sockets, &word).expect("a mark");
+    let attaching = Terminal::new(ATTACH_SIZE);
+    let attach = sandbox.start(&attaching, for_the_opening);
+    wait_for_all(&attaching, MODES_ON);
+    assert_eq!(
+        opening_mark::remove(&sockets, &word).expect("a readable directory"),
+        Removal::NotThere
+    );
+    let mut listing = connect(&sandbox, "marked", Role::Listing).await;
+    let ids: Vec<_> = session_info(&mut listing)
+        .await
+        .viewers
+        .iter()
+        .map(|viewer| viewer.id)
+        .collect();
+    assert_eq!(ids, [1], "only the second attach was a viewer");
+    end_session(&attaching, attach, launcher);
+}
+
+#[test]
+fn attach_refuses_a_word_that_is_not_one_of_an_opening() {
+    let sandbox = Sandbox::new();
+
+    for word in ["0badc0de", "../../0000000000000000000badc0de"] {
+        let refused = sandbox
+            .command(["attach", "--opening", word, "nowhere"])
+            .output()
+            .expect("attach runs");
+
+        assert_refused(
+            &refused,
+            "attach: the word of an opening is 32 lowercase hex digits",
+        );
+    }
 }
 
 #[test]

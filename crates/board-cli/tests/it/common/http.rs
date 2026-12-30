@@ -11,6 +11,8 @@ use ureq::{Agent, Error};
 use super::Board;
 
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(10);
+/// Longer than the server's longest wait of its own, which is 15 seconds for a window.
+const SLOW_REQUEST_TIMEOUT: Duration = Duration::from_secs(40);
 
 /// Why a request got no answer.
 #[derive(Debug)]
@@ -83,10 +85,21 @@ impl Board {
     /// As [`Board::post_over_the_owners_channel`], for a request that may be refused or fail: the
     /// status with the answer.
     pub fn send_over_the_owners_channel(&self, path: &str, body: &Value) -> (u16, Value) {
+        self.ask_over_the_owners_channel(path, body, REQUEST_TIMEOUT)
+            .answer()
+    }
+
+    /// Like [`Board::send_over_the_owners_channel`], for a request that may wait for one of the
+    /// server's own timeouts before it is answered. It returns once the request is sent.
+    pub fn send_slowly_over_the_owners_channel(&self, path: &str, body: &Value) -> Asked {
+        self.ask_over_the_owners_channel(path, body, SLOW_REQUEST_TIMEOUT)
+    }
+
+    fn ask_over_the_owners_channel(&self, path: &str, body: &Value, limit: Duration) -> Asked {
         let body = body.to_string();
         let mut stream = UnixStream::connect(self.owners_channel()).expect("the owner's channel");
         stream
-            .set_read_timeout(Some(REQUEST_TIMEOUT))
+            .set_read_timeout(Some(limit))
             .expect("a read timeout");
         write!(
             stream,
@@ -96,15 +109,7 @@ impl Board {
             body.len()
         )
         .expect("the request is sent");
-        let mut answer = String::new();
-        stream.read_to_string(&mut answer).expect("the answer");
-        let status = answer
-            .split(' ')
-            .nth(1)
-            .and_then(|status| status.parse().ok())
-            .expect("a status");
-        let (_, reply) = answer.split_once("\r\n\r\n").expect("a body");
-        (status, serde_json::from_str(reply).expect("a JSON answer"))
+        Asked { stream }
     }
 
     /// What the user hands back of an item, as the page does.
@@ -168,6 +173,26 @@ impl Board {
             .read_to_string()
             .map_err(|_| Unanswered::Dropped)?;
         Ok((response.status().as_u16(), text))
+    }
+}
+
+/// A request that was sent and whose answer was not read yet.
+pub struct Asked {
+    stream: UnixStream,
+}
+
+impl Asked {
+    /// Waits for the answer: the status with the reply.
+    pub fn answer(mut self) -> (u16, Value) {
+        let mut answer = String::new();
+        self.stream.read_to_string(&mut answer).expect("the answer");
+        let status = answer
+            .split(' ')
+            .nth(1)
+            .and_then(|status| status.parse().ok())
+            .expect("a status");
+        let (_, reply) = answer.split_once("\r\n\r\n").expect("a body");
+        (status, serde_json::from_str(reply).expect("a JSON answer"))
     }
 }
 

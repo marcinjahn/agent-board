@@ -9,6 +9,7 @@ pub mod error_file;
 pub mod host;
 pub mod ledger;
 pub mod list;
+pub mod opening_mark;
 pub mod presence;
 mod private_file;
 pub mod protocol;

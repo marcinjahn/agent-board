@@ -37,6 +37,11 @@ impl AttachWatch {
         }
     }
 
+    /// Whether the viewer runs at this moment, also when it was found before.
+    pub fn viewer_runs(&self) -> bool {
+        self.find_viewer().is_some()
+    }
+
     fn find_viewer(&self) -> Option<u32> {
         find_process(|_, command_line| {
             is_viewer(command_line, &self.launcher, &self.name, &self.opening)

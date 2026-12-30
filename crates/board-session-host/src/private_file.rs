@@ -12,7 +12,7 @@ use serde::de::DeserializeOwned;
 
 use crate::socket_dir::SessionName;
 
-const FILE_MODE: u32 = 0o600;
+pub(crate) const FILE_MODE: u32 = 0o600;
 
 /// Writes `content` to `path`, replacing an earlier file.
 pub(crate) fn write(path: &Path, content: &impl Serialize) -> io::Result<()> {

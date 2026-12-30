@@ -384,6 +384,14 @@ back when the tag goes, at a detach and at the session's end (`host/viewers.rs`)
   must use this board's control-socket directory if its environment shows one. The path it was called
   by is compared, not its `exe` link, which names no such file once an update has replaced the
   binary.
+- An opening that failed can bring no window later, by its opening mark
+  (`board-session-host/src/opening_mark.rs`): an empty file in the control-socket directory, named by
+  the word of the opening. The server leaves it before it asks for the terminal, `attach --opening`
+  attaches only if it could remove it, and the server removes it when the placement failed or
+  panicked. Only one removal of a file succeeds. If the viewer's came first and the viewer still
+  runs, the request is answered with `opened` and with why the place of the window is not known. An
+  opening that succeeded leaves the mark to the viewer, which a placement can see before it has
+  removed it.
 - Such a unit has a fixed description, and no word of the start is in it: without one the user
   manager writes the command line into the journal. By the manual pages only, not tried: a line
   printed outside the session's terminal (by the terminal, its shell, the launcher or something they

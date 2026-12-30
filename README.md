@@ -3028,8 +3028,15 @@ open a new one.
   directory of their control sockets. Where the process in a window does not show which one it uses,
   they are not.
 
-What the menu says, and that a second press opens no other window, was tested with a stand-in for the
-desktop only: not tried in a real window.
+A press that failed leaves no window behind. A terminal that comes up after the menu said that no
+window opened attaches to nothing and closes itself, and the next press opens a window. A terminal
+that is set to stay open after its command shows one line, "the board gave up opening this window, so
+no session is attached in it", and stays until you close it. If the terminal had already attached
+when something else failed, the menu says that a window opened on the desktop, that the board could
+not tell where, and why.
+
+What the menu says, that a second press opens no other window, and that a press that failed leaves
+none, was tested with a stand-in for the desktop only: not tried in a real window.
 
 The "Resume in…" sheet of an ended session has the same switch. "Resume" follows the setting.
 

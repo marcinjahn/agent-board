@@ -192,8 +192,8 @@ pub enum Command {
         term_width = 80
     )]
     Attach {
-        // Changes nothing in what `attach` does. It marks, in the process's command line, the
-        // attach that one opening of a window started, by which the board tells it apart.
+        // The word of the opening of a window that started this `attach`. The board tells the
+        // process apart by it, and `attach` attaches only while that opening is not given up.
         #[arg(long, hide = true)]
         opening: Option<String>,
         #[arg(help = help::SESSION_NAME_HELP)]
