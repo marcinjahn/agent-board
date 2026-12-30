@@ -108,15 +108,15 @@ export function overviewFoot(page: Page): Locator {
 }
 
 /**
- * The lower edge of what the lists are seen in: the foot of the Overview and a phone's bar of the
- * places lie over their end.
+ * The lower edge of what the lists are seen in: the desk's foot of the Overview and a phone's row of
+ * the places lie over their end.
  */
 export async function endOfLists(page: Page, project: string): Promise<number> {
+  if (project !== "desk")
+    return (await rectangleOf(page.locator("#places-bar"))).top;
   const foot = overviewFoot(page);
   if (await foot.isVisible()) return (await rectangleOf(foot)).top;
-  return project === "desk"
-    ? page.viewportSize()!.height
-    : (await rectangleOf(page.locator("#places-bar"))).top;
+  return page.viewportSize()!.height;
 }
 
 /** Scrolls until `row` stands `below` px under the window's top edge. */

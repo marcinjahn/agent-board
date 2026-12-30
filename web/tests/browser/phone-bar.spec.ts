@@ -1,6 +1,7 @@
 import type { Locator, Page } from "@playwright/test";
 
 import { expectNoSidewaysScrolling, openPlan } from "./initiative";
+import { messageButton } from "./message-button";
 import {
   backButton,
   backToList,
@@ -121,12 +122,13 @@ async function expectBars(
   expect(bottom.bottom, "the places' end").toBeCloseTo(size.height - gap, 0);
   expect(bottom.height, "the places' height").toBeCloseTo(56, 0);
   expect(bottom.left, "clear of the left edge").toBeGreaterThanOrEqual(12);
-  expect(bottom.right, "clear of the right edge").toBeLessThanOrEqual(
+  const message = await rectangleOf(messageButton(page));
+  expect(message.right, "clear of the right edge").toBeLessThanOrEqual(
     size.width - 12,
   );
   expect(
-    Math.abs(bottom.left + bottom.right - size.width) / 2,
-    "how far the places are off the middle",
+    Math.abs(bottom.left + message.right - size.width) / 2,
+    "how far the row of the places is off the middle",
   ).toBeLessThanOrEqual(1);
   await expectWhole(bar, [back, others, name, menuButton(page)]);
   await expectWhole(places, [items, items.locator(".count"), control]);
@@ -152,19 +154,21 @@ async function expectBars(
   await expectFloating(page, gap);
 }
 
-/** What the point hits: the bar of the places itself, the pane or something in it, or neither. */
+/** What the point hits: the bar of the places or its row, the pane or something in it, or
+    neither. */
 const hitAt = (page: Page, x: number, y: number) =>
   page.evaluate(
     ([x, y]) => {
       const hit = document.elementFromPoint(x, y);
       if (hit?.id === "places-bar") return "the bar";
+      if (hit?.id === "places-row") return "the row";
       return hit?.closest("#page-pane") ? "the page" : (hit?.id ?? null);
     },
     [x, y],
   );
 
-/** That the bar of the places keeps the presses that miss its buttons, leaves the page those beside
-    it, and lets the last row scroll clear of it. */
+/** That the bar of the places and its row keep the presses that miss their buttons, leave the page
+    those beside them, and that the last row scrolls clear of the bar. */
 async function expectFloating(page: Page, gap: number): Promise<void> {
   const places = await rectangleOf(page.locator("#places-bar"));
   const items = await rectangleOf(placeButton(page, "items"));
@@ -175,8 +179,11 @@ async function expectFloating(page: Page, gap: number): Promise<void> {
     y: places.bottom + gap / 2,
   };
   expect(await hitAt(page, places.left - 6, middle), "beside").toBe("the page");
-  for (const [name, { x, y }] of Object.entries({ padding, strip })) {
-    expect(await hitAt(page, x, y), name).toBe("the bar");
+  for (const [name, { x, y }, kept] of [
+    ["padding", padding, "the bar"],
+    ["strip", strip, "the row"],
+  ] as const) {
+    expect(await hitAt(page, x, y), name).toBe(kept);
     await page.touchscreen.tap(x, y);
     await expect(openedSheet(page), `after a tap on the ${name}`).toBeHidden();
     await expect(placeButton(page, "items")).toHaveAttribute(
@@ -372,7 +379,7 @@ const linesOf = (button: Locator) =>
     });
   });
 
-test("three places share the width of a narrow phone, their words whole also in a wide font", async ({
+test("three places share a narrow phone's width with the message button, their words whole also in a wide font", async ({
   page,
   sessions,
 }) => {
@@ -442,6 +449,11 @@ test("three places share the width of a narrow phone, their words whole also in 
           Math.max(...widths) - Math.min(...widths),
           "how far the widths differ",
         ).toBeLessThanOrEqual(0.5);
+        const message = await rectangleOf(messageButton(page));
+        expect(message.width, "the message button's width").toBeCloseTo(56, 0);
+        expect(message.right, "clear of the right edge").toBeLessThanOrEqual(
+          size.width - 12,
+        );
         await expectNoSidewaysScrolling(page);
       });
   }
