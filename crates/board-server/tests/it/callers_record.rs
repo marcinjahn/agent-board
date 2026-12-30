@@ -233,6 +233,7 @@ async fn each_credential_and_each_kind_of_program_is_counted_by_itself() {
     get(&desk.board, "/api/board", None, PAGE).await;
     get(&desk.board, "/api/board", Some(&token), USERSCRIPT).await;
     get_as_owner(&desk.board, "/api/usage", COMMAND_LINE).await;
+    get_as_owner(&desk.board, "/api/waiting", COMMAND_LINE).await;
     for _ in 0..2 {
         get(
             &desk.board,
@@ -249,6 +250,13 @@ async fn each_credential_and_each_kind_of_program_is_counted_by_itself() {
             row("GET /api/board", "nothing", "page", "yes", 1),
             row("GET /api/board", "device token", "userscript", "no", 1),
             row("GET /api/usage", "owner's channel", "command line", "no", 1),
+            row(
+                "GET /api/waiting",
+                "owner's channel",
+                "command line",
+                "no",
+                1,
+            ),
             row("GET /api/sessions/<sid>", "session key", "other", "no", 2),
         ],
     )

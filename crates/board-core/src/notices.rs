@@ -17,7 +17,7 @@ use crate::json::is_truthy;
 use crate::paused_and_silenced::PausedAndSilenced;
 use crate::time;
 
-const BLOCKED_TEXT: &str = "Blocked in the terminal";
+pub(crate) const BLOCKED_TEXT: &str = "Blocked in the terminal";
 const TURN_ENDED_TEXT: &str = "Its turn ended";
 const TURN_FAILED_TEXT: &str = "Its turn stopped on an error";
 const WORKING_AGAIN_TEXT: &str = "Paused, but working again";
@@ -224,13 +224,13 @@ pub fn notices(session: &Value) -> Vec<Notice> {
 }
 
 /// A session of the payload that is on the board.
-struct Session<'a> {
-    id: &'a str,
-    fields: &'a Fields,
+pub(crate) struct Session<'a> {
+    pub(crate) id: &'a str,
+    pub(crate) fields: &'a Fields,
 }
 
 impl Session<'_> {
-    fn title(&self) -> String {
+    pub(crate) fn title(&self) -> String {
         non_empty_or(written(self.fields.get("displayedTitle")), UNTITLED_SESSION)
     }
 
@@ -238,7 +238,7 @@ impl Session<'_> {
         format!("{}/{rest}", self.id)
     }
 
-    fn list(&self, key: &str) -> impl Iterator<Item = &Fields> {
+    pub(crate) fn list(&self, key: &str) -> impl Iterator<Item = &Fields> {
         self.fields
             .get(key)
             .and_then(Value::as_array)
@@ -248,7 +248,7 @@ impl Session<'_> {
     }
 
     /// The field of the session's derived state, empty when there is no such text.
-    fn derived(&self, key: &str) -> &str {
+    pub(crate) fn derived(&self, key: &str) -> &str {
         str_of(
             self.fields
                 .get("derivedState")
@@ -317,7 +317,7 @@ impl Session<'_> {
     }
 
     /// The entry of a mirrored item that is open, `None` for one that ended or is none.
-    fn mirrored_entry(&self, item: &Fields) -> Option<Entry> {
+    pub(crate) fn mirrored_entry(&self, item: &Fields) -> Option<Entry> {
         let id = str_of(item.get("id"));
         let kind = DialogKind::deserialize(item.get("kind")?).ok()?;
         if id.is_empty() || item.get("ended").is_some_and(|ended| !ended.is_null()) {
@@ -388,7 +388,7 @@ fn waits_for(item: &Fields, kind: DialogKind) -> String {
     }
 }
 
-fn str_of(value: Option<&Value>) -> &str {
+pub(crate) fn str_of(value: Option<&Value>) -> &str {
     value.and_then(Value::as_str).unwrap_or_default()
 }
 

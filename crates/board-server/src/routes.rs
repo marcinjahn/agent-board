@@ -190,6 +190,8 @@ pub(crate) enum LockedRoute {
     SetSilenced(Id),
     /// Where the session host of this name, as the request gave it, stands.
     StartedSession(String),
+    /// The waiting summary, made without asking a session host.
+    Waiting,
 }
 
 impl Route {
@@ -287,6 +289,7 @@ impl Route {
             ("GET", ["deploy-requests"]) => LockedRoute::GetDeployRequest,
             ("POST", ["shutdown"]) => LockedRoute::Shutdown,
             ("GET", ["start", name]) => LockedRoute::StartedSession((*name).to_owned()),
+            ("GET", ["waiting"]) => LockedRoute::Waiting,
             _ => return None,
         };
         Some(Self::Locked(locked))
@@ -559,6 +562,7 @@ impl LockedRoute {
             Self::Shutdown => "POST /api/shutdown",
             Self::SetSilenced(_) => "POST /api/sessions/<sid>/silenced",
             Self::StartedSession(_) => "GET /api/start/<name>",
+            Self::Waiting => "GET /api/waiting",
         }
     }
 
@@ -582,7 +586,8 @@ impl LockedRoute {
             | Self::SetSilenced(_)
             | Self::GetDeployRequest
             | Self::Shutdown
-            | Self::StartedSession(_) => None,
+            | Self::StartedSession(_)
+            | Self::Waiting => None,
         }
     }
 
@@ -627,6 +632,7 @@ impl LockedRoute {
             Self::Shutdown => Ok(handlers::shutdown::stop(locked)),
             Self::SetSilenced(sid) => handlers::sessions::set_silenced(locked, &sid, input),
             Self::StartedSession(name) => handlers::start::started_session(locked, &name),
+            Self::Waiting => handlers::waiting::get(locked),
         }
     }
 }
@@ -695,6 +701,10 @@ mod tests {
         );
         assert_eq!(parse(&Method::GET, "/api/usage"), Some(Route::Usage));
         assert_eq!(parse(&Method::GET, "/api/machine"), Some(Route::Machine));
+        assert_eq!(
+            parse(&Method::GET, "/api/waiting"),
+            Some(Route::Locked(LockedRoute::Waiting))
+        );
         assert_eq!(
             parse(&Method::POST, "/api/sessions/s/registration"),
             Some(Route::Register(id("s")))
@@ -980,6 +990,7 @@ mod tests {
         assert_eq!(parse(&Method::POST, "/api/addresses"), None);
         assert_eq!(parse(&Method::POST, "/api/usage"), None);
         assert_eq!(parse(&Method::POST, "/api/machine"), None);
+        assert_eq!(parse(&Method::POST, "/api/waiting"), None);
         assert_eq!(parse(&Method::GET, "/api/shutdown"), None);
         assert_eq!(parse(&Method::GET, "/api/sessions/s/registration"), None);
         for method in [Method::GET, Method::PATCH, Method::PUT, Method::DELETE] {

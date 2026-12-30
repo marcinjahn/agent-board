@@ -268,7 +268,7 @@ impl LockedRoute {
             Self::PullDeployments(_) => Row::SESSION.of_own_tab(),
             // A session archives its own tab.
             Self::GetDeployRequest | Self::SetArchived(_) => Row::SESSION_OR_DEVICE,
-            Self::Item(..) | Self::DismissWindowNotice(_) => Row::DEVICE_OR_OWNER,
+            Self::Item(..) | Self::DismissWindowNotice(_) | Self::Waiting => Row::DEVICE_OR_OWNER,
             Self::SetSilenced(_) => Row::DEVICE_OR_OWNER.refusing_sessions(),
             Self::Shutdown => Row::OWNER,
         }
@@ -442,6 +442,7 @@ mod tests {
                 Row::DEVICE_OR_OWNER,
                 &[
                     (&get, "/api/usage"),
+                    (&get, "/api/waiting"),
                     (&get, "/api/sessions/s/items/i"),
                     (&post, "/api/sessions/s/window-notice"),
                     (&get, "/api/session-controls"),
@@ -491,6 +492,15 @@ mod tests {
         let cleanup = row_of(&post, "/api/cleanup");
         assert_eq!(cleanup.access, Row::OWNER.access);
         assert!(matches!(cleanup.enforcement, Enforcement::OwnersChannel(_)));
+    }
+
+    #[test]
+    fn the_waiting_summary_is_for_a_device_and_the_owner_and_for_no_session() {
+        let row = row_of(&Method::GET, "/api/waiting");
+
+        assert!(row.admits_kind(Some(CallerKind::Device)));
+        assert!(row.admits_kind(Some(CallerKind::Owner)));
+        assert!(!row.admits_kind(Some(CallerKind::Session)));
     }
 
     #[test]

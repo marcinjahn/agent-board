@@ -42,4 +42,5 @@ pub mod tool_call;
 pub mod transcript;
 pub mod typed_delivery;
 pub mod views;
+pub mod waiting_summary;
 pub mod workflow_run;

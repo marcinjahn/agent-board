@@ -24,6 +24,7 @@ pub(crate) mod shutdown;
 pub(crate) mod start;
 pub(crate) mod task_changes;
 pub(crate) mod usage;
+pub(crate) mod waiting;
 
 use board_core::board::Board;
 use board_core::store::BOARD_VERSION;

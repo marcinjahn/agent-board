@@ -1,0 +1,794 @@
+{
+  "about": "The page's sessions list and the host's waiting summary are both held to these cases: a change of the page's count, groups, order or words changes this file, and the host's rule with it. `place` counts from 1 inside the group; `expected` is null for a session that is not listed.",
+  "now": "2026-12-29T12:00:00.000Z",
+  "total": 13,
+  "cases": [
+    {
+      "name": "the last one heard of is listed last among the running ones, whatever its place in the payload",
+      "session": {
+        "id": "untitled",
+        "displayedTitle": "",
+        "live": true,
+        "archived": false,
+        "updatedAt": "2026-12-29T10:00:00.000Z",
+        "items": []
+      },
+      "expected": {
+        "group": "running",
+        "place": 18,
+        "title": "Untitled session",
+        "count": 0,
+        "state": "Idle"
+      }
+    },
+    {
+      "name": "open decisions and actions need the user",
+      "session": {
+        "id": "items",
+        "displayedTitle": "Tidy the import script",
+        "live": true,
+        "archived": false,
+        "updatedAt": "2026-12-29T11:59:00.000Z",
+        "derivedState": {
+          "state": "your_turn",
+          "reason": "finished",
+          "since": "2026-12-29T11:59:00.000Z"
+        },
+        "items": [
+          { "id": "format", "kind": "decision", "status": "open", "title": "Which format?" },
+          { "id": "backup", "kind": "action", "status": "open", "title": "Make a backup" },
+          { "id": "old", "kind": "action", "status": "done", "title": "Read the notes" },
+          { "id": "gone", "kind": "decision", "status": "dropped", "title": "Keep the old name?" }
+        ]
+      },
+      "expected": {
+        "group": "waiting",
+        "place": 1,
+        "title": "Tidy the import script",
+        "count": 2,
+        "state": "2 need you · waiting"
+      }
+    },
+    {
+      "name": "an open dialog counts and an ended one does not",
+      "session": {
+        "id": "dialog",
+        "displayedTitle": "Sort the photos",
+        "live": true,
+        "archived": false,
+        "updatedAt": "2026-12-29T11:58:00.000Z",
+        "derivedState": {
+          "state": "blocked",
+          "reason": "question",
+          "since": "2026-12-29T11:58:00.000Z"
+        },
+        "items": [],
+        "mirroredItems": [
+          {
+            "id": "d1",
+            "kind": "question",
+            "questions": [{ "question": "By year or by place?", "options": [] }]
+          },
+          {
+            "id": "d2",
+            "kind": "plan",
+            "ended": { "how": "closed", "at": "2026-12-29T11:50:00.000Z" }
+          },
+          { "id": "d3", "kind": "something else" }
+        ]
+      },
+      "expected": {
+        "group": "waiting",
+        "place": 2,
+        "title": "Sort the photos",
+        "count": 1,
+        "state": "1 needs you · Blocked in the terminal"
+      }
+    },
+    {
+      "name": "an answered decision and an answered report wait no more",
+      "session": {
+        "id": "reports",
+        "displayedTitle": "Compare the two lists",
+        "live": true,
+        "archived": false,
+        "updatedAt": "2026-12-29T11:57:00.000Z",
+        "derivedState": {
+          "state": "your_turn",
+          "reason": "finished",
+          "since": "2026-12-29T11:57:00.000Z"
+        },
+        "items": [
+          { "id": "first", "kind": "report", "status": "open", "title": "What differs" },
+          {
+            "id": "second",
+            "kind": "report",
+            "status": "open",
+            "title": "What is missing",
+            "user": { "answer": "Thank you", "seq": 4 },
+            "pending": true,
+            "typed": "sending"
+          },
+          {
+            "id": "third",
+            "kind": "decision",
+            "status": "open",
+            "title": "Which list wins?",
+            "user": { "answer": "The newer one", "seq": 5 },
+            "pending": true,
+            "typed": "delivered"
+          },
+          { "id": "fourth", "kind": "action", "status": "open", "title": "Send the list" }
+        ]
+      },
+      "expected": {
+        "group": "waiting",
+        "place": 3,
+        "title": "Compare the two lists",
+        "count": 2,
+        "state": "1 needs you, 1 to read · waiting"
+      }
+    },
+    {
+      "name": "a turn that stopped on an error waits for the user and counts nothing",
+      "session": {
+        "id": "error",
+        "displayedTitle": "Rename the chapters",
+        "live": true,
+        "archived": false,
+        "updatedAt": "2026-12-29T11:56:00.000Z",
+        "derivedState": {
+          "state": "your_turn",
+          "reason": "error",
+          "since": "2026-12-29T11:56:00.000Z"
+        },
+        "items": []
+      },
+      "expected": {
+        "group": "waiting",
+        "place": 4,
+        "title": "Rename the chapters",
+        "count": 0,
+        "state": "Stopped on an error"
+      }
+    },
+    {
+      "name": "a session that works on beside a decision waits for the user",
+      "session": {
+        "id": "working-with-item",
+        "displayedTitle": "Draw the garden plan",
+        "live": true,
+        "archived": false,
+        "updatedAt": "2026-12-29T11:55:00.000Z",
+        "derivedState": {
+          "state": "working",
+          "reason": "prompt",
+          "since": "2026-12-29T11:40:00.000Z"
+        },
+        "items": [
+          { "id": "hedge", "kind": "decision", "status": "open", "title": "Hedge or fence?" }
+        ]
+      },
+      "expected": {
+        "group": "waiting",
+        "place": 5,
+        "title": "Draw the garden plan",
+        "count": 1,
+        "state": "1 needs you · Working"
+      }
+    },
+    {
+      "name": "a session blocked by what the board does not show counts nothing",
+      "session": {
+        "id": "blocked",
+        "displayedTitle": "Check the recipes",
+        "live": true,
+        "archived": false,
+        "updatedAt": "2026-12-29T11:54:00.000Z",
+        "derivedState": {
+          "state": "blocked",
+          "reason": "permission",
+          "since": "2026-12-29T11:54:00.000Z"
+        },
+        "items": []
+      },
+      "expected": {
+        "group": "waiting",
+        "place": 6,
+        "title": "Check the recipes",
+        "count": 0,
+        "state": "Blocked in the terminal"
+      }
+    },
+    {
+      "name": "a session without a state says only what needs the user",
+      "session": {
+        "id": "idle-with-item",
+        "displayedTitle": "Plan the picnic",
+        "live": true,
+        "archived": false,
+        "updatedAt": "2026-12-29T11:53:00.000Z",
+        "items": [{ "id": "date", "kind": "action", "status": "open", "title": "Pick a date" }]
+      },
+      "expected": {
+        "group": "waiting",
+        "place": 7,
+        "title": "Plan the picnic",
+        "count": 1,
+        "state": "1 needs you"
+      }
+    },
+    {
+      "name": "a dialog alone does not make the user's turn a wait of the items",
+      "session": {
+        "id": "dialog-in-turn",
+        "displayedTitle": "Label the boxes",
+        "live": true,
+        "archived": false,
+        "updatedAt": "2026-12-29T11:52:00.000Z",
+        "derivedState": {
+          "state": "your_turn",
+          "reason": "finished",
+          "since": "2026-12-29T11:52:00.000Z"
+        },
+        "items": [],
+        "mirroredItems": [{ "id": "d1", "kind": "permission", "tool": "Bash" }]
+      },
+      "expected": {
+        "group": "waiting",
+        "place": 8,
+        "title": "Label the boxes",
+        "count": 1,
+        "state": "1 needs you"
+      }
+    },
+    {
+      "name": "a delivery that failed is said alone, before one that is not confirmed",
+      "session": {
+        "id": "failed-with-item",
+        "displayedTitle": "Translate the menu",
+        "live": true,
+        "archived": false,
+        "updatedAt": "2026-12-29T11:51:00.000Z",
+        "derivedState": {
+          "state": "your_turn",
+          "reason": "finished",
+          "since": "2026-12-29T11:51:00.000Z"
+        },
+        "items": [
+          {
+            "id": "soup",
+            "kind": "decision",
+            "status": "open",
+            "title": "Which soup?",
+            "user": { "answer": "Tomato", "seq": 2 },
+            "pending": true,
+            "typed": "unconfirmed"
+          },
+          {
+            "id": "print",
+            "kind": "action",
+            "status": "open",
+            "title": "Print it",
+            "user": { "done": true, "seq": 3 },
+            "pending": true,
+            "typed": "failed"
+          },
+          { "id": "bread", "kind": "decision", "status": "open", "title": "Which bread?" }
+        ]
+      },
+      "expected": {
+        "group": "waiting",
+        "place": 9,
+        "title": "Translate the menu",
+        "count": 1,
+        "state": "Could not deliver."
+      }
+    },
+    {
+      "name": "a board that cannot be read is last among those that wait",
+      "unreadable": { "id": "broken", "error": "it holds no board of a session", "live": true },
+      "expected": {
+        "group": "waiting",
+        "place": 10,
+        "title": "Unreadable board",
+        "count": 0,
+        "state": "This board could not be read"
+      }
+    },
+    {
+      "name": "a session with reports only runs",
+      "session": {
+        "id": "reports-only",
+        "displayedTitle": "Count the birds",
+        "live": true,
+        "archived": false,
+        "updatedAt": "2026-12-29T11:50:00.000Z",
+        "derivedState": {
+          "state": "your_turn",
+          "reason": "finished",
+          "since": "2026-12-29T11:50:00.000Z"
+        },
+        "items": [
+          { "id": "spring", "kind": "report", "status": "open", "title": "Spring" },
+          { "id": "summer", "kind": "report", "status": "open", "title": "Summer" },
+          { "id": "winter", "kind": "report", "status": "done", "title": "Winter" }
+        ]
+      },
+      "expected": {
+        "group": "running",
+        "place": 1,
+        "title": "Count the birds",
+        "count": 2,
+        "state": "2 to read · Your turn"
+      }
+    },
+    {
+      "name": "a session heard of 30 minutes ago works",
+      "session": {
+        "id": "just-within",
+        "displayedTitle": "Index the letters",
+        "live": true,
+        "archived": false,
+        "updatedAt": "2026-12-29T11:30:00.000Z",
+        "derivedState": {
+          "state": "working",
+          "reason": "prompt",
+          "since": "2026-12-29T11:00:00.000Z"
+        },
+        "items": []
+      },
+      "expected": {
+        "group": "running",
+        "place": 2,
+        "title": "Index the letters",
+        "count": 0,
+        "state": "Working"
+      }
+    },
+    {
+      "name": "a session heard of a moment more than 30 minutes ago gives no word",
+      "session": {
+        "id": "just-over",
+        "displayedTitle": "Clean the audio",
+        "live": true,
+        "archived": false,
+        "updatedAt": "2026-12-29T11:29:59.999Z",
+        "derivedState": {
+          "state": "working",
+          "reason": "prompt",
+          "since": "2026-12-29T11:00:00.000Z"
+        },
+        "items": []
+      },
+      "expected": {
+        "group": "running",
+        "place": 3,
+        "title": "Clean the audio",
+        "count": 0,
+        "state": "No word"
+      }
+    },
+    {
+      "name": "what a session does now is heard of it, and does not move it in the list",
+      "session": {
+        "id": "heard-now",
+        "displayedTitle": "Convert the maps",
+        "live": true,
+        "archived": false,
+        "updatedAt": "2026-12-29T11:00:00.000Z",
+        "derivedState": {
+          "state": "working",
+          "reason": "prompt",
+          "since": "2026-12-29T10:58:00.000Z"
+        },
+        "derivedNow": { "text": "Reads a file", "at": "2026-12-29T11:59:30.000Z" },
+        "items": []
+      },
+      "expected": {
+        "group": "running",
+        "place": 4,
+        "title": "Convert the maps",
+        "count": 0,
+        "state": "Working"
+      }
+    },
+    {
+      "name": "finished work with a report",
+      "session": {
+        "id": "finished-with-report",
+        "displayedTitle": "Test the kettle",
+        "live": true,
+        "archived": false,
+        "updatedAt": "2026-12-29T10:55:00.000Z",
+        "finishedAt": "2026-12-29T10:55:00.000Z",
+        "finishedNote": "It boils",
+        "derivedState": {
+          "state": "your_turn",
+          "reason": "finished",
+          "since": "2026-12-29T10:55:00.000Z"
+        },
+        "items": [{ "id": "result", "kind": "report", "status": "open", "title": "It boils" }]
+      },
+      "expected": {
+        "group": "running",
+        "place": 5,
+        "title": "Test the kettle",
+        "count": 1,
+        "state": "1 to read · Finished"
+      }
+    },
+    {
+      "name": "finished work",
+      "session": {
+        "id": "finished",
+        "displayedTitle": "Fold the maps",
+        "live": true,
+        "archived": false,
+        "updatedAt": "2026-12-29T10:50:00.000Z",
+        "finishedAt": "2026-12-29T10:50:00.000Z",
+        "finishedNote": "All folded",
+        "derivedState": {
+          "state": "your_turn",
+          "reason": "finished",
+          "since": "2026-12-29T10:50:00.000Z"
+        },
+        "items": []
+      },
+      "expected": {
+        "group": "running",
+        "place": 6,
+        "title": "Fold the maps",
+        "count": 0,
+        "state": "Finished"
+      }
+    },
+    {
+      "name": "a session without a state is idle",
+      "session": {
+        "id": "idle",
+        "displayedTitle": "Water the plants",
+        "live": true,
+        "archived": false,
+        "updatedAt": "2026-12-29T10:45:00.000Z",
+        "items": []
+      },
+      "expected": {
+        "group": "running",
+        "place": 7,
+        "title": "Water the plants",
+        "count": 0,
+        "state": "Idle"
+      }
+    },
+    {
+      "name": "the user's turn asks nothing of them",
+      "session": {
+        "id": "your-turn",
+        "displayedTitle": "Tune the piano",
+        "live": true,
+        "archived": false,
+        "updatedAt": "2026-12-29T10:40:00.000Z",
+        "derivedState": {
+          "state": "your_turn",
+          "reason": "finished",
+          "since": "2026-12-29T10:40:00.000Z"
+        },
+        "items": []
+      },
+      "expected": {
+        "group": "running",
+        "place": 8,
+        "title": "Tune the piano",
+        "count": 0,
+        "state": "Your turn"
+      }
+    },
+    {
+      "name": "a delivery that was not confirmed",
+      "session": {
+        "id": "unconfirmed",
+        "displayedTitle": "Paint the shed",
+        "live": true,
+        "archived": false,
+        "updatedAt": "2026-12-29T10:35:00.000Z",
+        "derivedState": {
+          "state": "your_turn",
+          "reason": "finished",
+          "since": "2026-12-29T10:35:00.000Z"
+        },
+        "items": [
+          {
+            "id": "colour",
+            "kind": "decision",
+            "status": "open",
+            "title": "Which colour?",
+            "user": { "answer": "Green", "seq": 2 },
+            "pending": true,
+            "typed": "unconfirmed"
+          }
+        ]
+      },
+      "expected": {
+        "group": "running",
+        "place": 9,
+        "title": "Paint the shed",
+        "count": 0,
+        "state": "Sent, not confirmed."
+      }
+    },
+    {
+      "name": "a delivery that failed",
+      "session": {
+        "id": "failed",
+        "displayedTitle": "Mend the gate",
+        "live": true,
+        "archived": false,
+        "updatedAt": "2026-12-29T10:30:00.000Z",
+        "derivedState": {
+          "state": "your_turn",
+          "reason": "finished",
+          "since": "2026-12-29T10:30:00.000Z"
+        },
+        "items": [
+          {
+            "id": "hinge",
+            "kind": "report",
+            "status": "open",
+            "title": "The hinge",
+            "user": { "answer": "Take the brass one", "seq": 2 },
+            "pending": true,
+            "typed": "failed"
+          }
+        ]
+      },
+      "expected": {
+        "group": "running",
+        "place": 10,
+        "title": "Mend the gate",
+        "count": 0,
+        "state": "Could not deliver."
+      }
+    },
+    {
+      "name": "a delivery that is over is no trouble any more",
+      "session": {
+        "id": "no-longer-pending",
+        "displayedTitle": "Oil the lock",
+        "live": true,
+        "archived": false,
+        "updatedAt": "2026-12-29T10:29:00.000Z",
+        "derivedState": {
+          "state": "your_turn",
+          "reason": "finished",
+          "since": "2026-12-29T10:29:00.000Z"
+        },
+        "items": [
+          {
+            "id": "oil",
+            "kind": "decision",
+            "status": "open",
+            "title": "Which oil?",
+            "user": { "answer": "Linseed", "seq": 2 },
+            "pending": false,
+            "typed": "failed"
+          },
+          {
+            "id": "key",
+            "kind": "decision",
+            "status": "done",
+            "title": "Which key?",
+            "user": { "answer": "The small one", "seq": 3 },
+            "pending": true,
+            "typed": "failed"
+          }
+        ]
+      },
+      "expected": {
+        "group": "running",
+        "place": 11,
+        "title": "Oil the lock",
+        "count": 0,
+        "state": "Your turn"
+      }
+    },
+    {
+      "name": "a deploy item counts nothing",
+      "session": {
+        "id": "deploy",
+        "displayedTitle": "Publish the calendar",
+        "live": true,
+        "archived": false,
+        "updatedAt": "2026-12-29T10:25:00.000Z",
+        "derivedState": {
+          "state": "your_turn",
+          "reason": "finished",
+          "since": "2026-12-29T10:25:00.000Z"
+        },
+        "items": [
+          {
+            "id": "calendar",
+            "kind": "deploy",
+            "status": "open",
+            "title": "Calendar",
+            "deployState": "needs_you"
+          }
+        ]
+      },
+      "expected": {
+        "group": "running",
+        "place": 12,
+        "title": "Publish the calendar",
+        "count": 0,
+        "state": "Your turn"
+      }
+    },
+    {
+      "name": "a requested deploy whose delivery failed",
+      "session": {
+        "id": "deploy-failed",
+        "displayedTitle": "Publish the almanac",
+        "live": true,
+        "archived": false,
+        "updatedAt": "2026-12-29T10:20:00.000Z",
+        "derivedState": {
+          "state": "your_turn",
+          "reason": "finished",
+          "since": "2026-12-29T10:20:00.000Z"
+        },
+        "items": [
+          {
+            "id": "almanac",
+            "kind": "deploy",
+            "status": "open",
+            "title": "Almanac",
+            "deployState": "requested",
+            "pending": true,
+            "typed": "failed"
+          }
+        ]
+      },
+      "expected": {
+        "group": "running",
+        "place": 13,
+        "title": "Publish the almanac",
+        "count": 0,
+        "state": "Could not deliver."
+      }
+    },
+    {
+      "name": "a session that is being ended",
+      "session": {
+        "id": "ending",
+        "displayedTitle": "Pack the tent",
+        "live": true,
+        "archived": false,
+        "updatedAt": "2026-12-29T10:15:00.000Z",
+        "derivedState": {
+          "state": "blocked",
+          "reason": "permission",
+          "since": "2026-12-29T10:15:00.000Z"
+        },
+        "ending": { "state": "ending" },
+        "items": []
+      },
+      "expected": {
+        "group": "running",
+        "place": 14,
+        "title": "Pack the tent",
+        "count": 0,
+        "state": "Ending…"
+      }
+    },
+    {
+      "name": "a session that ended and is live for a moment more",
+      "session": {
+        "id": "going-down",
+        "displayedTitle": "Pack the stove",
+        "live": true,
+        "archived": false,
+        "updatedAt": "2026-12-29T10:14:00.000Z",
+        "ending": { "state": "ended" },
+        "items": []
+      },
+      "expected": {
+        "group": "running",
+        "place": 15,
+        "title": "Pack the stove",
+        "count": 0,
+        "state": "Ending…"
+      }
+    },
+    {
+      "name": "a session that could not be ended",
+      "session": {
+        "id": "ending-failed",
+        "displayedTitle": "Pack the lamp",
+        "live": true,
+        "archived": false,
+        "updatedAt": "2026-12-29T10:13:00.000Z",
+        "derivedState": {
+          "state": "your_turn",
+          "reason": "finished",
+          "since": "2026-12-29T10:13:00.000Z"
+        },
+        "ending": { "state": "failed", "error": "it did not answer" },
+        "items": []
+      },
+      "expected": {
+        "group": "running",
+        "place": 16,
+        "title": "Pack the lamp",
+        "count": 0,
+        "state": "Could not be ended"
+      }
+    },
+    {
+      "name": "of two sessions of the same time the first in the payload is first",
+      "session": {
+        "id": "same-time",
+        "displayedTitle": "Air the attic",
+        "live": true,
+        "archived": false,
+        "updatedAt": "2026-12-29T10:00:00.000Z",
+        "items": []
+      },
+      "expected": {
+        "group": "running",
+        "place": 19,
+        "title": "Air the attic",
+        "count": 0,
+        "state": "Idle"
+      }
+    },
+    {
+      "name": "a report whose text says it is a decision is still a report",
+      "session": {
+        "id": "one-report",
+        "displayedTitle": "Weigh the parcels",
+        "live": true,
+        "archived": false,
+        "updatedAt": "2026-12-29T10:12:00.000Z",
+        "items": [
+          { "id": "weights", "kind": "report", "status": "open", "title": "Decision: weights" }
+        ]
+      },
+      "expected": {
+        "group": "running",
+        "place": 17,
+        "title": "Weigh the parcels",
+        "count": 1,
+        "state": "1 to read · Idle"
+      }
+    },
+    {
+      "name": "an archived session is not listed",
+      "session": {
+        "id": "archived",
+        "displayedTitle": "Archive the slides",
+        "live": true,
+        "archived": true,
+        "updatedAt": "2026-12-29T11:59:30.000Z",
+        "items": [{ "id": "one", "kind": "decision", "status": "open", "title": "Which slides?" }]
+      },
+      "expected": null
+    },
+    {
+      "name": "an ended session is not listed",
+      "session": {
+        "id": "ended",
+        "displayedTitle": "Write the invitation",
+        "live": false,
+        "archived": false,
+        "updatedAt": "2026-12-29T11:59:40.000Z",
+        "items": [{ "id": "one", "kind": "action", "status": "open", "title": "Read it" }]
+      },
+      "expected": null
+    },
+    {
+      "name": "the unreadable board of an ended session is not listed",
+      "unreadable": { "id": "broken-ended", "error": "it is no JSON", "live": false },
+      "expected": null
+    }
+  ]
+}
