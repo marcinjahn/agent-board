@@ -13,6 +13,8 @@ export const REPORT_NOTIFY_PREF_KEY = "agent-board.report-notifications";
 export const NOTIFIED_KEY = "agent-board.notified";
 /* The id the host gave this browser when a tap subscribed it to push notifications. */
 export const PUSH_DEVICE_KEY = "agent-board.push-device";
+/* The page build this window reloaded for last. */
+export const RELOADED_FOR_KEY = "agent-board.reloaded-for";
 const VIEWS_KEY = "agent-board.views";
 export const TERMINAL_KEY = "agent-board.terminal";
 export const SESSIONS_PANE_KEY = "agent-board.sessions-pane";
@@ -45,6 +47,22 @@ export function storeValue(key: string, value: string | null): void {
   try {
     if (value === null) window.localStorage.removeItem(key);
     else window.localStorage.setItem(key, value);
+  } catch (e) {}
+}
+
+/* As the two above, for what only this window remembers, over its reloads and until it closes. */
+export function windowValue(key: string): string | null {
+  try {
+    return window.sessionStorage.getItem(key);
+  } catch (e) {
+    return null;
+  }
+}
+
+export function storeWindowValue(key: string, value: string | null): void {
+  try {
+    if (value === null) window.sessionStorage.removeItem(key);
+    else window.sessionStorage.setItem(key, value);
   } catch (e) {}
 }
 

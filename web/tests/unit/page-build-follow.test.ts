@@ -1,0 +1,565 @@
+import assert from "node:assert";
+import { signal } from "@preact/signals";
+import { afterEach, beforeEach, test, vi } from "vitest";
+
+import { KEEP_PAGE, keptPagePrefix } from "../../src/rules/page-build.ts";
+
+const PAGE = "https://mypc.tail1234.ts.net/a/";
+
+beforeEach(() => {
+  vi.resetModules();
+  vi.useFakeTimers();
+});
+
+afterEach(() => {
+  vi.useRealTimers();
+  vi.unstubAllGlobals();
+  vi.doUnmock("../../src/components/message-box.tsx");
+  vi.doUnmock("../../src/server.ts");
+  vi.doUnmock("../../src/stores/board.ts");
+});
+
+class TextArea {
+  value = "";
+}
+
+class Input {
+  value = "";
+  selectionStart: number | null = 0;
+}
+
+/* The listeners of the window or the document. */
+function eventTarget() {
+  const listeners: [string, (event: object) => void][] = [];
+  return {
+    addEventListener: (type: string, listener: (event: object) => void) => {
+      listeners.push([type, listener]);
+    },
+    fire(type: string, event: object = {}) {
+      for (const [name, listener] of listeners)
+        if (name === type) listener(event);
+    },
+  };
+}
+
+/* A channel whose answer arrives without waiting for a timer. */
+class Channel {
+  port1 = {
+    onmessage: null as ((event: { data: unknown }) => void) | null,
+    close() {},
+  };
+  port2 = {
+    postMessage: (data: unknown) =>
+      queueMicrotask(() => this.port1.onmessage?.({ data })),
+  };
+}
+
+function documentOf(build: string): string {
+  return `<script type="module" src="./assets/${build}.js"></script>
+    <link rel="stylesheet" href="./assets/${build}.css">`;
+}
+
+type Answer = {
+  html: string;
+  status?: number;
+  redirected?: boolean;
+  content?: string;
+};
+
+/* A page that runs the page build "old" in a window whose session storage is `session`, before
+   anything follows the host. The host serves `state.host`, a page build by name or another answer,
+   and is away with null; the worker answers a keep with `state.kept`, or not at all with null. */
+async function opened({
+  running = "old",
+  session = new Map<string, string>(),
+  sessionRefused = false,
+  worker = true,
+  registration = "accepted",
+}: {
+  running?: string;
+  session?: Map<string, string>;
+  sessionRefused?: boolean;
+  worker?: boolean;
+  registration?: "accepted" | "refused" | "unsupported";
+} = {}) {
+  const state = {
+    host: "new" as string | Answer | null,
+    kept: "kept" as string | null,
+    writing: false,
+    field: { value: "" },
+    asked: 0,
+    keeps: 0,
+    reloads: 0,
+    registered: [] as string[],
+    cacheNames: [] as string[],
+  };
+  const offline = signal(false);
+  const lastRead = signal<number | null>(null);
+
+  vi.doMock("../../src/components/message-box.tsx", () => ({
+    messageField: () => state.field,
+  }));
+  vi.doMock("../../src/stores/board.ts", () => ({ offline, lastRead }));
+  vi.doMock("../../src/server.ts", () => ({
+    serverAddress: (path: string) => path,
+    writeUnderWay: () => state.writing,
+    async request(path: string) {
+      assert.strictEqual(path, "./");
+      state.asked++;
+      const { host } = state;
+      if (host === null) throw new TypeError("Failed to fetch");
+      const {
+        html,
+        status = 200,
+        redirected = false,
+        content = "text/html; charset=utf-8",
+      } = typeof host === "string" ? { html: documentOf(host) } : host;
+      return {
+        ok: status >= 200 && status < 300,
+        redirected,
+        headers: new Headers({ "Content-Type": content }),
+        text: async () => html,
+      };
+    },
+  }));
+
+  const page = {
+    ...eventTarget(),
+    hidden: false,
+    activeElement: null as object | null,
+    querySelectorAll: (selector: string) =>
+      selector.startsWith("script")
+        ? [{ src: `${PAGE}assets/${running}.js` }]
+        : [{ href: `${PAGE}assets/${running}.css` }],
+  };
+  const caches = {
+    keys: async () => [...state.cacheNames],
+    async delete(name: string) {
+      state.cacheNames = state.cacheNames.filter((other) => other !== name);
+      return true;
+    },
+  };
+  const sessionStorage = {
+    getItem: (key: string) => session.get(key) ?? null,
+    setItem: (key: string, value: string) => session.set(key, value),
+    removeItem: (key: string) => session.delete(key),
+  };
+  const window = {
+    ...eventTarget(),
+    caches,
+    get sessionStorage() {
+      if (sessionRefused) throw new Error("refused");
+      return sessionStorage;
+    },
+  };
+  const active = {
+    postMessage(message: unknown, [port]: Channel["port2"][]) {
+      assert.deepStrictEqual(message, { type: KEEP_PAGE });
+      state.keeps++;
+      if (state.kept !== null) port?.postMessage({ result: state.kept });
+    },
+  };
+  vi.stubGlobal("window", window);
+  vi.stubGlobal("document", page);
+  vi.stubGlobal("location", {
+    href: PAGE + "#s1",
+    reload: () => state.reloads++,
+  });
+  vi.stubGlobal("caches", caches);
+  vi.stubGlobal("MessageChannel", Channel);
+  vi.stubGlobal("HTMLTextAreaElement", TextArea);
+  vi.stubGlobal("HTMLInputElement", Input);
+  vi.stubGlobal(
+    "navigator",
+    registration === "unsupported"
+      ? {}
+      : {
+          serviceWorker: {
+            async register(address: string) {
+              state.registered.push(address);
+              if (registration === "refused") throw new Error("not allowed");
+            },
+            getRegistration: async () => (worker ? { active } : undefined),
+          },
+        },
+  );
+
+  return {
+    state,
+    session,
+    window,
+    page,
+    offline,
+    lastRead,
+    Page: await import("../../src/page-build.ts"),
+    Rows: await import("../../src/stores/rows.ts"),
+    Layout: await import("../../src/stores/layout.ts"),
+    Images: await import("../../src/stores/images.ts"),
+    StartForm: await import("../../src/stores/start-form.ts"),
+    Terminal: await import("../../src/stores/terminal.ts"),
+    Modals: await import("../../src/modal-stack.ts"),
+  };
+}
+
+type Opened = Awaited<ReturnType<typeof opened>>;
+
+/* Lets everything go on that waits for no timer. */
+const settled = () => vi.advanceTimersByTimeAsync(0);
+
+async function readBoard({ lastRead }: Opened): Promise<void> {
+  lastRead.value = (lastRead.value ?? 0) + 1;
+  await settled();
+}
+
+test("a page that runs the host's page build stays as it is", async () => {
+  const run = await opened({ running: "new" });
+
+  run.Page.followPageBuild();
+  await settled();
+
+  assert.strictEqual(run.state.asked, 1);
+  assert.strictEqual(run.state.keeps, 0);
+  assert.strictEqual(run.state.reloads, 0);
+});
+
+test("a new page build is kept, and the page reloads for it once", async () => {
+  const run = await opened();
+
+  run.Page.followPageBuild();
+  await settled();
+  assert.strictEqual(run.state.keeps, 1);
+  assert.strictEqual(run.state.reloads, 1);
+
+  await readBoard(run);
+  run.page.fire("visibilitychange");
+  await settled();
+  assert.strictEqual(run.state.reloads, 1);
+});
+
+test("a window that still runs the old page build after its reload does not reload again", async () => {
+  const { Page, session } = await opened();
+  Page.followPageBuild();
+  await settled();
+
+  vi.resetModules();
+  const again = await opened({ session });
+  again.Page.followPageBuild();
+  await settled();
+
+  assert.strictEqual(again.state.asked, 1);
+  assert.strictEqual(again.state.reloads, 0);
+
+  again.state.host = "newer";
+  again.page.fire("visibilitychange");
+  await settled();
+  assert.strictEqual(again.state.reloads, 1);
+});
+
+test("a host that goes back to an earlier page build and on again is followed each time", async () => {
+  const session = new Map<string, string>();
+
+  for (const [running, host, reloads] of [
+    ["old", "new", 1],
+    ["new", "new", 0],
+    ["new", "old", 1],
+    ["old", "old", 0],
+    ["old", "new", 1],
+  ] as const) {
+    vi.resetModules();
+    const run = await opened({ running, session });
+    run.state.host = host;
+    run.Page.followPageBuild();
+    await settled();
+    assert.strictEqual(run.state.reloads, reloads, `${running} to ${host}`);
+  }
+});
+
+for (const [name, host] of [
+  ["a host that is away", null],
+  ["a failing host", { html: documentOf("new"), status: 502 }],
+  ["a redirect", { html: documentOf("new"), redirected: true }],
+  ["text that is no HTML", { html: documentOf("new"), content: "text/plain" }],
+  ["a sign-in page", { html: "<title>Sign in</title>" }],
+] satisfies [string, Answer | null][]) {
+  test(`${name} says nothing about the page build`, async () => {
+    const run = await opened();
+    run.state.host = host;
+
+    run.Page.followPageBuild();
+    await settled();
+
+    assert.strictEqual(run.state.asked, 1);
+    assert.strictEqual(run.state.keeps, 0);
+    assert.strictEqual(run.state.reloads, 0);
+  });
+}
+
+test("a device that stores no page still gets the new page build", async () => {
+  const run = await opened();
+  run.state.kept = "refused";
+
+  run.Page.followPageBuild();
+  await settled();
+
+  assert.strictEqual(run.state.reloads, 1);
+});
+
+for (const [name, options] of [
+  ["without a worker", { worker: false }],
+  ["whose browser has no workers", { registration: "unsupported" }],
+  ["whose worker is refused", { registration: "refused", worker: false }],
+] as const) {
+  test(`a page ${name} still gets the new page build`, async () => {
+    const run = await opened(options);
+
+    run.Page.followPageBuild();
+    await settled();
+
+    assert.strictEqual(run.state.keeps, 0);
+    assert.strictEqual(run.state.reloads, 1);
+  });
+}
+
+test("a keep that the host left unanswered is tried again at the next return", async () => {
+  const run = await opened();
+  run.state.kept = "unanswered";
+  run.Page.followPageBuild();
+  await settled();
+  await readBoard(run);
+  assert.strictEqual(run.state.reloads, 0);
+
+  run.state.kept = "kept";
+  run.page.fire("visibilitychange");
+  await settled();
+
+  assert.strictEqual(run.state.reloads, 1);
+});
+
+test("a worker that says nothing for ten seconds is asked again at the next return", async () => {
+  const run = await opened();
+  run.state.kept = null;
+  run.Page.followPageBuild();
+  await settled();
+  await vi.advanceTimersByTimeAsync(10000);
+  await readBoard(run);
+  assert.strictEqual(run.state.keeps, 1);
+  assert.strictEqual(run.state.reloads, 0);
+
+  run.state.kept = "kept";
+  run.page.fire("visibilitychange");
+  await settled();
+
+  assert.strictEqual(run.state.keeps, 2);
+  assert.strictEqual(run.state.reloads, 1);
+});
+
+for (const [name, comeBack] of [
+  ["a return to the page", ({ page }) => page.fire("visibilitychange")],
+  [
+    "a page taken out of the browser's memory",
+    ({ window }) => window.fire("pageshow", { persisted: true }),
+  ],
+  [
+    "a host that answers again",
+    ({ offline }) => {
+      offline.value = true;
+      offline.value = false;
+    },
+  ],
+] satisfies [string, (run: Opened) => void][]) {
+  test(`${name} compares the page builds`, async () => {
+    const run = await opened();
+    run.state.host = "old";
+    run.Page.followPageBuild();
+    await settled();
+    assert.strictEqual(run.state.asked, 1);
+
+    run.state.host = "new";
+    comeBack(run);
+    await settled();
+
+    assert.strictEqual(run.state.asked, 2);
+    assert.strictEqual(run.state.reloads, 1);
+  });
+}
+
+test("a page that is hidden, first shown or without its host compares nothing", async () => {
+  const run = await opened({ running: "new" });
+  run.Page.followPageBuild();
+  await settled();
+
+  run.window.fire("pageshow", { persisted: false });
+  run.page.hidden = true;
+  run.page.fire("visibilitychange");
+  run.offline.value = true;
+  await settled();
+
+  assert.strictEqual(run.state.asked, 1);
+});
+
+for (const [name, hold, release] of [
+  [
+    "a draft of an answer",
+    ({ Rows }) => (Rows.drafts.value = { a: "text" }),
+    ({ Rows }) => (Rows.drafts.value = {}),
+  ],
+  [
+    "a message not sent",
+    ({ state }) => (state.field.value = "text"),
+    ({ state }) => (state.field.value = ""),
+  ],
+  [
+    "a message its session did not take",
+    ({ Terminal }) =>
+      (Terminal.messageLeft.value = { sid: "s1", text: "text", images: [] }),
+    ({ Terminal }) => (Terminal.messageLeft.value = null),
+  ],
+  [
+    "text in a focused field",
+    ({ page }) =>
+      (page.activeElement = Object.assign(new TextArea(), { value: "text" })),
+    ({ page }) => (page.activeElement = null),
+  ],
+  [
+    "a start form put aside",
+    ({ StartForm }) =>
+      (StartForm.start.value = { form: "hidden", generation: 1 }),
+    ({ StartForm }) =>
+      (StartForm.start.value = { form: "closed", generation: 2 }),
+  ],
+  [
+    "an open menu",
+    ({ Layout }) => (Layout.menuOpen.value = true),
+    ({ Layout }) => (Layout.menuOpen.value = false),
+  ],
+  [
+    "a write without an answer",
+    ({ state }) => (state.writing = true),
+    ({ state }) => (state.writing = false),
+  ],
+  [
+    "an image being sent",
+    ({ Images }) => (Images.sending.value = true),
+    ({ Images }) => (Images.sending.value = false),
+  ],
+] satisfies [string, (run: Opened) => unknown, (run: Opened) => unknown][]) {
+  test(`${name} holds the reload back until a later read of the board`, async () => {
+    const run = await opened();
+    hold(run);
+    run.Page.followPageBuild();
+    await settled();
+    await readBoard(run);
+    assert.strictEqual(run.state.keeps, 1);
+    assert.strictEqual(run.state.reloads, 0);
+
+    release(run);
+    await readBoard(run);
+
+    assert.strictEqual(run.state.reloads, 1);
+  });
+}
+
+test("an open dialog holds the reload back until it is closed", async () => {
+  const run = await opened();
+  const dialog = { open: true, isConnected: true };
+  run.Modals.noteModalOpened(dialog as HTMLDialogElement);
+  run.Page.followPageBuild();
+  await settled();
+  assert.strictEqual(run.state.reloads, 0);
+
+  dialog.open = false;
+  await readBoard(run);
+
+  assert.strictEqual(run.state.reloads, 1);
+});
+
+test("a ticked box that has the focus is no text", async () => {
+  const run = await opened();
+  run.page.activeElement = Object.assign(new Input(), {
+    value: "on",
+    selectionStart: null,
+  });
+
+  run.Page.followPageBuild();
+  await settled();
+
+  assert.strictEqual(run.state.reloads, 1);
+});
+
+test("a hidden page reloads only when it is seen again", async () => {
+  const run = await opened();
+  run.page.hidden = true;
+  run.Page.followPageBuild();
+  await settled();
+  await readBoard(run);
+  assert.strictEqual(run.state.reloads, 0);
+
+  run.page.hidden = false;
+  run.page.fire("visibilitychange");
+  assert.strictEqual(run.state.reloads, 1);
+});
+
+test("typing in the terminal holds the reload back until it rests for ten seconds", async () => {
+  const run = await opened();
+  run.Terminal.terminalFocused.value = true;
+  run.Page.followPageBuild();
+  run.window.fire("keydown");
+  await settled();
+  await vi.advanceTimersByTimeAsync(9999);
+  await readBoard(run);
+  assert.strictEqual(run.state.reloads, 0);
+
+  await vi.advanceTimersByTimeAsync(1);
+  await readBoard(run);
+
+  assert.strictEqual(run.state.reloads, 1);
+});
+
+test("a held reload is dropped once the host serves the running page build again", async () => {
+  const run = await opened();
+  run.state.writing = true;
+  run.Page.followPageBuild();
+  await settled();
+
+  run.state.host = "old";
+  run.page.fire("visibilitychange");
+  await settled();
+  run.state.writing = false;
+  await readBoard(run);
+
+  assert.strictEqual(run.state.reloads, 0);
+});
+
+test("a window that cannot remember its reload is not reloaded", async () => {
+  const run = await opened({ sessionRefused: true });
+
+  run.Page.followPageBuild();
+  await settled();
+
+  assert.strictEqual(run.state.keeps, 1);
+  assert.strictEqual(run.state.reloads, 0);
+});
+
+test("the worker is registered at every start, also in a browser without push", async () => {
+  const run = await opened({ running: "new" });
+
+  run.Page.followPageBuild();
+  await settled();
+
+  assert.strictEqual("PushManager" in run.window, false);
+  assert.deepStrictEqual(run.state.registered, ["service-worker.js"]);
+});
+
+test("the kept page of this board is deleted and nothing else", async () => {
+  const run = await opened();
+  const others = [keptPagePrefix("/") + "files", "another app"];
+  run.state.cacheNames = [
+    keptPagePrefix("/a/") + "build:1",
+    ...others,
+    keptPagePrefix("/a/") + "files",
+  ];
+
+  await run.Page.deleteKeptPage();
+
+  assert.deepStrictEqual(run.state.cacheNames, others);
+});

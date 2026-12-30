@@ -1,5 +1,5 @@
 /* What a tap on a notification switch does, and the subscription to push notifications: the page
-   registers the worker, makes and drops the subscription and has the host hold the same.
+   makes and drops the subscription and has the host hold the same.
    `rules/push-rules.ts` decides, and the control draws itself from `stores/notifications.ts`. */
 
 import type {
@@ -12,8 +12,9 @@ import { str } from "./rules/notification-rules.ts";
 import * as PushRules from "./rules/push-rules.ts";
 import type { Switches } from "./rules/push-rules.ts";
 import type { TappedNotice } from "./rules/tapped-notice.ts";
-import { getForReply, sendForReply, serverAddress } from "./server.ts";
+import { getForReply, sendForReply } from "./server.ts";
 import type { Reply } from "./server.ts";
+import { registerWorker } from "./service-worker.ts";
 import * as NotificationStore from "./stores/notifications.ts";
 import type { PushCause } from "./stores/notifications.ts";
 import * as Remembered from "./stores/remembered.ts";
@@ -226,12 +227,6 @@ function switchPushOff(): Promise<unknown> {
       if (subscription)
         return holdPush(subscription, NotificationStore.storedSwitches());
     });
-  });
-}
-
-function registerWorker(): Promise<ServiceWorkerRegistration> {
-  return navigator.serviceWorker.register(serverAddress("service-worker.js"), {
-    updateViaCache: "none",
   });
 }
 

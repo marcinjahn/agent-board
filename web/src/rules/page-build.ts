@@ -1,0 +1,118 @@
+/* The rules of a page build: which one a document is, whether two are the same, and whether the page
+   may reload now to show another one. */
+
+/** The addresses of the script and the stylesheets that a document names. */
+export type PageBuild = { script: string; stylesheets: string[] };
+
+/** What the names of all caches of kept pages begin with; `service-worker.js` has the same. */
+const PAGE_CACHES = "agent-board-page:";
+
+/** The type of the message that asks the worker to keep the host's page build. */
+export const KEEP_PAGE = "agent-board-keep-page";
+
+/** What the names of the caches begin with that hold the kept page of the board below `path`. */
+export function keptPagePrefix(path: string): string {
+  return PAGE_CACHES + path + ":";
+}
+
+/** The page build that a document served at `base` is, or null for any other document. */
+export function pageBuildIn(html: string, base: string): PageBuild | null {
+  const markup = html
+    .replace(/<!--[\s\S]*?-->/g, "")
+    .replace(/(<script\b[^>]*>)[\s\S]*?<\/script\s*>/gi, "$1");
+  const scripts: string[] = [];
+  const stylesheets: string[] = [];
+  const tags = /<(script|link)\b((?:"[^"]*"|'[^']*'|[^'">])*)>/gi;
+  for (const [, element = "", rest = ""] of markup.matchAll(tags)) {
+    const attributes = attributesOf(rest);
+    const valueOf = (name: string) => attributes.get(name) ?? "";
+    if (element.toLowerCase() === "script") {
+      if (valueOf("type").toLowerCase() === "module")
+        scripts.push(valueOf("src"));
+    } else if (valueOf("rel").toLowerCase().split(/\s+/).includes("stylesheet"))
+      stylesheets.push(valueOf("href"));
+  }
+  return pageBuildOf(scripts, stylesheets, base);
+}
+
+/** The page build of a document that names these scripts and stylesheets, or null: it names exactly
+ * one script and at least one stylesheet, all of them the board's own. */
+export function pageBuildOf(
+  scripts: readonly string[],
+  stylesheets: readonly string[],
+  base: string,
+): PageBuild | null {
+  if (scripts.length !== 1 || !stylesheets.length) return null;
+  const [script, ...rest] = [...scripts, ...stylesheets].map((name) =>
+    ownAddress(name, base),
+  );
+  const styles = rest.filter((address) => address !== null);
+  if (!script || styles.length !== rest.length) return null;
+  return { script, stylesheets: styles };
+}
+
+function attributesOf(tag: string): Map<string, string> {
+  const attributes = new Map<string, string>();
+  const pattern =
+    /([^\s=>"'/]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'>]+)))?/g;
+  for (const [, name = "", double, single, bare] of tag.matchAll(pattern))
+    attributes.set(name.toLowerCase(), double ?? single ?? bare ?? "");
+  return attributes;
+}
+
+/* The whole address of a file of the page, or null for one outside the board's path or of its API. */
+function ownAddress(name: string, base: string): string | null {
+  if (!name) return null;
+  const scope = new URL("./", base);
+  let address: URL;
+  try {
+    address = new URL(name, scope);
+  } catch {
+    return null;
+  }
+  const { origin, pathname } = address;
+  if (
+    origin !== scope.origin ||
+    !pathname.startsWith(scope.pathname) ||
+    pathname.startsWith(scope.pathname + "api/")
+  )
+    return null;
+  address.hash = "";
+  return address.href;
+}
+
+/** What tells a page build from every other one. */
+export function buildName({ script, stylesheets }: PageBuild): string {
+  return [script, ...stylesheets].join(" ");
+}
+
+/** What stands against a reload of the page. */
+export type ReloadHolds = {
+  hidden: boolean;
+  /** Text was typed that is neither sent nor saved. */
+  textUnsent: boolean;
+  startFormOpen: boolean;
+  sheetOpen: boolean;
+  /** A write to the host has no answer yet. */
+  writing: boolean;
+  imageSending: boolean;
+  /** How long ago the last key went to the terminal that has the focus, or null without one. */
+  sinceTerminalKey: number | null;
+};
+
+/* Who types in a terminal pauses, and a focus that is only left there ends no wait. */
+const TERMINAL_REST_MS = 10000;
+
+/** Whether a reload now takes nothing from the user. */
+export function mayReload(holds: ReloadHolds): boolean {
+  return !(
+    holds.hidden ||
+    holds.textUnsent ||
+    holds.startFormOpen ||
+    holds.sheetOpen ||
+    holds.writing ||
+    holds.imageSending ||
+    (holds.sinceTerminalKey !== null &&
+      holds.sinceTerminalKey < TERMINAL_REST_MS)
+  );
+}

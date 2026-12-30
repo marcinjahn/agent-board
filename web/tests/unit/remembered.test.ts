@@ -30,10 +30,46 @@ test("a storage the browser refuses reads as nothing stored", async () => {
   });
   const Remembered = await import("../../src/stores/remembered.ts");
 
-  assert.doesNotThrow(() => Remembered.storeValue("agent-board.terminal", "closed"));
+  assert.doesNotThrow(() =>
+    Remembered.storeValue("agent-board.terminal", "closed"),
+  );
   assert.strictEqual(Remembered.storedValue("agent-board.terminal"), null);
   assert.deepStrictEqual(Remembered.rememberedViews(), {});
   assert.deepStrictEqual({ ...Remembered.readNotified() }, {});
+});
+
+test("a window's value is read back until it is removed, and is no value of the browser", async () => {
+  const { values, Remembered } = await loadedWith({});
+  const ofWindow = new Map<string, string>();
+  vi.stubGlobal("window", {
+    ...window,
+    sessionStorage: {
+      getItem: (key: string) => ofWindow.get(key) ?? null,
+      setItem: (key: string, value: string) => ofWindow.set(key, value),
+      removeItem: (key: string) => ofWindow.delete(key),
+    },
+  });
+  const key = Remembered.RELOADED_FOR_KEY;
+
+  assert.strictEqual(Remembered.windowValue(key), null);
+  Remembered.storeWindowValue(key, "a page build");
+  assert.strictEqual(Remembered.windowValue(key), "a page build");
+  assert.strictEqual(values.has(key), false);
+  Remembered.storeWindowValue(key, null);
+  assert.strictEqual(Remembered.windowValue(key), null);
+});
+
+test("a window whose storage the browser refuses remembers nothing", async () => {
+  const { Remembered } = await loadedWith({});
+  vi.stubGlobal("window", {
+    get sessionStorage() {
+      throw new Error("refused");
+    },
+  });
+  const key = Remembered.RELOADED_FOR_KEY;
+
+  assert.doesNotThrow(() => Remembered.storeWindowValue(key, "a page build"));
+  assert.strictEqual(Remembered.windowValue(key), null);
 });
 
 test("values stored under the page's earlier name are there once the module is loaded", async () => {
