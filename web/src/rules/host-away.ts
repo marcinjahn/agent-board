@@ -2,9 +2,11 @@
 
 import { ago } from "./time-ago.ts";
 
-/* Said above the lists where the page is on the desk, whose user can start the server. */
-export const AWAY_NOTE =
-  "The board server is not running. Start it with: systemctl --user start agent-board.service";
+/* Said above the lists where the page is on the desk, whose user can start the server: the words, and
+   the command they end with. */
+export const AWAY_WORDS = "The board server is not running. Start it with: ";
+export const START_COMMAND = "systemctl --user start agent-board.service";
+export const AWAY_NOTE = AWAY_WORDS + START_COMMAND;
 
 const RECONNECTING = "Reconnecting…";
 

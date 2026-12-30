@@ -5,8 +5,11 @@ import { signal } from "@preact/signals";
 import type { SessionControls } from "../payloads.ts";
 
 /* By sid, what the server last said can be done with a session. Null while it has not said it yet,
-   and where it is from before it could. */
+   and where it is from before it could, which `controlsAbsent` tells apart. */
 export const controls = signal<Record<string, SessionControls> | null>(null);
+
+/* The server said that it knows no session controls. */
+export const controlsAbsent = signal<boolean>(false);
 
 export type Press = "pause" | "resume" | "start";
 

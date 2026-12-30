@@ -4,11 +4,12 @@ import { CONFIRM_MS } from "./end-session.ts";
 import { hostReached } from "./host-reached.ts";
 import { redraw, requestRedraw } from "./redraw.ts";
 import { pauseAll, sessionsAtWork } from "./session-pausing.ts";
+import * as BoardStore from "./stores/board.ts";
 import * as ControlsStore from "./stores/session-controls.ts";
 
 export type PauseAllSnapshot = {
-  /** How many sessions it would ask. */
-  atWork: number;
+  /** How many sessions it would ask. Null until the server has said what can be done with them. */
+  atWork: number | null;
   /** Its request is on its way. */
   pausing: boolean;
   asking: boolean;
@@ -16,15 +17,17 @@ export type PauseAllSnapshot = {
   report: string[] | null;
 };
 
-/* Null where the server has no session controls. */
+/* Null where the server has no session controls, and before there is a board to draw. */
 export function readPauseAll(): PauseAllSnapshot | null {
-  if (ControlsStore.controls.value === null) return null;
-  const atWork = sessionsAtWork().length;
+  if (BoardStore.phase.value === "loading") return null;
+  if (ControlsStore.controlsAbsent.value) return null;
+  const said = ControlsStore.controls.value !== null;
+  const atWork = said ? sessionsAtWork().length : null;
   const pausing = ControlsStore.pausingAll.value;
   return {
     atWork,
     pausing,
-    asking: ControlsStore.pauseAllConfirm.value && atWork > 0 && !pausing,
+    asking: ControlsStore.pauseAllConfirm.value && !!atWork && !pausing,
     report: ControlsStore.pauseAllReport.value,
   };
 }

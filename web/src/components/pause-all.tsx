@@ -35,11 +35,13 @@ export function PauseAll({
   onSaid?: (part: HTMLElement) => void;
 }) {
   const { atWork, pausing, asking, report } = pauseAll;
-  const name = pauseAllName(atWork);
-  const usable = atWork > 0 && !pausing && hostReached();
+  const name = atWork === null ? "Pause all" : pauseAllName(atWork);
+  const usable = !!atWork && !pausing && hostReached();
   const said = (
     <>
-      {asking && <Question atWork={atWork} onSaid={onSaid} />}
+      {asking && atWork !== null && (
+        <Question atWork={atWork} onSaid={onSaid} />
+      )}
       {report && <Report sentences={report} onSaid={onSaid} />}
     </>
   );
@@ -59,7 +61,7 @@ export function PauseAll({
         class={iconOnly ? "btn quiet icon-only" : "btn small"}
         id="pause-all-open"
         aria-label={name}
-        title={atWork > 0 ? name : "No session is working"}
+        title={atWork === 0 ? "No session is working" : name}
         /* Not `disabled`, which would lose the focus that comes back to it. */
         aria-disabled={usable ? undefined : "true"}
         aria-expanded={asking ? "true" : "false"}
@@ -76,7 +78,9 @@ export function PauseAll({
         {!iconOnly && (
           <>
             <span class="pause-all-words">Pause all</span>{" "}
-            <span>{`(${atWork})`}</span>
+            <span class="pause-all-number">
+              {atWork === null ? "" : `(${atWork})`}
+            </span>
           </>
         )}
       </button>

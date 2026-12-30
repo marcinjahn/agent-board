@@ -4,7 +4,7 @@
 import { showFrame, terminalFrame } from "./components/terminal-frame.tsx";
 import type { ControlSnapshot } from "./components/control-view.tsx";
 import { focusCursor, rowsInSight } from "./cursor.ts";
-import { hostReached, NOT_REACHED } from "./host-reached.ts";
+import { BEING_READ, hostReached, NOT_REACHED } from "./host-reached.ts";
 import {
   dropPendingImages,
   fitImageStatus,
@@ -28,6 +28,7 @@ import * as SessionFollow from "./rules/session-follow.ts";
 import {
   controlLive,
   controlState,
+  currentSession,
   displayedTitle,
   startingOver,
   whyNoTerminal,
@@ -62,12 +63,26 @@ export function drawControlOf(session: ListedSession | null): void {
   const kept = BoardStore.phase.value === "kept";
   drawControl({
     shown: !!session,
-    hint: session ? whyNoTerminal(session) || (kept ? NOT_REACHED : "") : "",
+    hint: hintOf(session),
     live: !!session && !kept && controlState(session) === "live",
     attachName: attachNameOf(session),
   });
   /* The session's menu shows this line also with no Control view. */
   if (!session) showControlState("", CONTROL_MARKS.none);
+}
+
+/* Draws what a read of the board that just failed changes in the Control view. */
+export function drawHostAway(): void {
+  const session = LayoutStore.shown.value.control ? currentSession() : null;
+  drawControl({ hint: hintOf(session ?? null), inputs: inputsNow() });
+}
+
+/* What stands in place of the terminal, or "" where the terminal does. */
+function hintOf(session: ListedSession | null): string {
+  if (!session) return "";
+  const why = whyNoTerminal(session);
+  if (why || BoardStore.phase.value !== "kept") return why;
+  return BoardStore.offline.value ? NOT_REACHED : BEING_READ;
 }
 
 /* The name by which a terminal joins a starting session that no window shows, else "". */

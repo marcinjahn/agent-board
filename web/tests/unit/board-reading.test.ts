@@ -145,7 +145,10 @@ async function loaded(hash = "") {
     showTerminalState: () => {},
     terminalConnection: () => null,
   }));
-  vi.doMock("../../src/control-view.ts", () => ({ inputsNow: () => ({}) }));
+  vi.doMock("../../src/control-view.ts", () => ({
+    inputsNow: () => ({}),
+    drawHostAway: doing("host drawn as away"),
+  }));
   vi.doMock("../../src/view-details.ts", () => ({
     reviewDetails: doing("details reviewed"),
     askForDetails: doing("details asked for"),
@@ -445,6 +448,7 @@ test("a lost server is said once and asked again, until it answers", async () =>
   assert.deepStrictEqual(page.log, [
     "count hidden",
     "note The board server is not running. St",
+    "host drawn as away",
   ]);
   assert.notStrictEqual(page.notifications.switchFacts.value, null);
 

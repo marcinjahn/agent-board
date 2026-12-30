@@ -1,7 +1,7 @@
 /* Reading the board from the server, again and again, and taking what it says into the stores. */
 
 import { hashTarget, takeAddressedItem } from "./address.ts";
-import { inputsNow } from "./control-view.ts";
+import { drawHostAway, inputsNow } from "./control-view.ts";
 import { followDeploys, readDeploys } from "./deploys-reading.ts";
 import { hideNeedsYouCount, showNeedsYouCount } from "./needs-you.ts";
 import { expectTap, landTap, notifyOfBoard } from "./notices.ts";
@@ -102,7 +102,7 @@ export function poll(): void {
       if (BoardStore.offline.value) return;
       BoardStore.offline.value = true;
       setNote(AWAY_NOTE);
-      drawControl({ inputs: inputsNow() });
+      drawHostAway();
     })
     .then(() => {
       BoardStore.polling.value = false;

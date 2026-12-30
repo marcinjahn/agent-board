@@ -917,6 +917,19 @@
     }
   }
 
+  /* As wide as two digits from the start, so that the button keeps its box when the number comes. */
+  .pause-all-number {
+    font-variant-numeric: tabular-nums;
+  }
+
+  .pause-all-number::before {
+    content: "(00)";
+    display: block;
+    height: 0;
+    overflow: hidden;
+    visibility: hidden;
+  }
+
   .list-foot .pause-all > .btn {
     flex: 1 1 auto;
     min-height: 44px;
@@ -1221,6 +1234,11 @@
     min-width: 0;
   }
 
+  /* Wider words fill their line and no more, which leaves the age at its end. */
+  .state-line > :is(.state-said, .head-trouble) {
+    max-width: 100%;
+  }
+
   /* On the middle of the first line. */
   .state-said > .grouped-mark {
     margin-top: calc((1lh - 10px) / 2);
@@ -1270,8 +1288,18 @@
     content: "CPU 100% · 99.9 GiB";
   }
 
+  /* Without a width of its own to the wrapping of the line, whose gap it takes back, so that it never
+     opens a line: it has what the words leave of theirs. */
   .state-age {
+    flex: 1 1 0;
+    min-width: 0;
+    max-width: max-content;
+    margin-inline-start: calc(-1 * var(--space-2));
+    text-indent: var(--space-2);
+    overflow: hidden;
     color: var(--ink-2);
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
 
   .head-trouble {
@@ -2560,6 +2588,14 @@
     box-shadow: none;
     color: var(--ink-2);
     font-size: var(--text-note);
+  }
+
+  /* On a line of its own rather than broken, unless it is wider than the whole line. */
+  #note code {
+    display: inline-block;
+    max-width: 100%;
+    font-family: var(--font-mono);
+    font-size: var(--text-small);
   }
 
   /* The button stands at the end of the text, or below it where the box has no room for both. */

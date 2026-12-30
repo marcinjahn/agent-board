@@ -48,7 +48,8 @@ async function loaded() {
     requestRedraw: () => void draws++,
   }));
   const module = await import("../../src/session-controls.ts");
-  const { controls } = await import("../../src/stores/session-controls.ts");
+  const { controls, controlsAbsent } =
+    await import("../../src/stores/session-controls.ts");
   const board = await import("../../src/stores/board.ts");
   board.shownBoard.value = "first board";
   return {
@@ -56,6 +57,7 @@ async function loaded() {
     board,
     requests,
     known: () => controls.value,
+    absent: () => controlsAbsent.value,
     draws: () => draws,
     pass: (seconds: number) =>
       void vi.setSystemTime(Date.now() + seconds * 1000),
@@ -126,6 +128,27 @@ test("a server that does not know them is asked again only after 60 s, also afte
   assert.strictEqual(page.requests.length, 3);
   await page.requests[2]?.answer({ sessions: PAUSABLE });
   assert.deepStrictEqual(page.known(), PAUSABLE);
+});
+
+test("a server that knows none is told from one that has not said it yet, and that is drawn", async () => {
+  const page = await loaded();
+  assert.strictEqual(page.absent(), false);
+  page.readSessionControls();
+  await page.requests[0]?.answer({ error: "out of order" }, 500);
+  assert.strictEqual(page.absent(), false);
+  assert.strictEqual(page.draws(), 0);
+
+  page.readSessionControlsAnew();
+  await page.requests[1]?.answer({ error: "not found" }, 404);
+  assert.strictEqual(page.known(), null);
+  assert.strictEqual(page.absent(), true);
+  assert.strictEqual(page.draws(), 1);
+
+  page.pass(60);
+  page.readSessionControls();
+  await page.requests[2]?.answer({ sessions: {} });
+  assert.strictEqual(page.absent(), false);
+  assert.strictEqual(page.draws(), 2);
 });
 
 test("any other failure keeps what is known", async () => {

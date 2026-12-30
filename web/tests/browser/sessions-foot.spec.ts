@@ -130,7 +130,8 @@ test.describe("on the desk", () => {
       const row = list(page).locator(".tab").first();
       await expect(row).toBeVisible();
       await expect(settings(page)).toBeVisible();
-      await expect(pauseAll(page)).toHaveCount(0);
+      await expect(pauseAll(page)).toHaveAccessibleName("Pause all");
+      await expect(pauseAll(page)).toHaveAttribute("aria-disabled", "true");
       const boxes = () =>
         Promise.all(
           [head(page), list(page), row, foot(page), settings(page)].map(
@@ -143,7 +144,8 @@ test.describe("on the desk", () => {
       release();
       await (await answered).finished();
 
-      if (answer) await expect(pauseAll(page)).toBeVisible();
+      if (answer)
+        await expect(pauseAll(page)).toHaveAccessibleName("Pause all (1)");
       else await expect(pauseAll(page)).toHaveCount(0);
       expect(await boxes()).toEqual(before);
     });

@@ -72,9 +72,16 @@ function take(reply: Reply): void {
   }
 }
 
+/* Null for a server that knows none. */
 function show(controls: SessionControlsReply["sessions"] | null): void {
   const before = ControlsStore.controls.value;
-  if (JSON.stringify(controls) === JSON.stringify(before)) return;
+  const absent = controls === null;
+  if (
+    absent === ControlsStore.controlsAbsent.value &&
+    JSON.stringify(controls) === JSON.stringify(before)
+  )
+    return;
   ControlsStore.controls.value = controls;
+  ControlsStore.controlsAbsent.value = absent;
   requestRedraw();
 }

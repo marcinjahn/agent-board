@@ -422,7 +422,11 @@ function Full({
             </span>
             <HeadFigure sid={sid} ended={ended} />
             {trouble}
-            {age && <span class="state-age">{age}</span>}
+            {age && (
+              <span class="state-age" title={age}>
+                {age}
+              </span>
+            )}
             {resume}
           </div>
         </>

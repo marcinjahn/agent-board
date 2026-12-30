@@ -4,6 +4,7 @@ import type { Page } from "@playwright/test";
 
 import { openAgain, openFirst } from "./kept-page";
 import { openItem, poll, rowOf } from "./overview";
+import { rectangleOf } from "./support/geometry";
 import { expectBuild } from "./support/stand-in-host";
 import { expect, testOnStandInHost as test } from "./support/test";
 
@@ -12,6 +13,8 @@ const ITEMS = {
 };
 
 const START_COMMAND = "systemctl --user start agent-board.service";
+
+const BOARD_READS = /^\/api\/board$/;
 
 /** The page's one line on its host: the note above a desk's lists, or a line of the phone's bar. */
 const awayLine = (page: Page, isMobile: boolean) =>
@@ -62,6 +65,223 @@ test("an open without the host shows the board last read, and how old it is, unt
   expect(loads()).toBe(1);
 });
 
+for (const size of [
+  { width: 1133, height: 744 },
+  { width: 1400, height: 900 },
+])
+  test.describe(`a desk of ${size.width}x${size.height}`, () => {
+    test.skip(({ isMobile }) => isMobile, "a desk's layout");
+    test.use({ viewport: size });
+
+    const pauseAll = (page: Page) => page.locator("#pause-all-open");
+
+    test("keeps everything in its place when the first read replaces the kept board", async ({
+      context,
+      host,
+      sessions,
+    }) => {
+      const { sid } = await sessions.add({
+        items: ITEMS,
+        turn: { state: "working", minutes: 1 },
+      });
+      const first = await openFirst(context, `/#${sid}`);
+      await expect(pauseAll(first.page)).toHaveAccessibleName(/\(\d+\)$/);
+      await first.page.close();
+      const release = host.hold(BOARD_READS);
+
+      const { page } = await openAgain(context, `/#${sid}`);
+      const boxes = async () => ({
+        pauseAll: await rectangleOf(pauseAll(page)),
+        pauseAllWords: await rectangleOf(
+          pauseAll(page).locator(".pause-all-words"),
+        ),
+        search: await rectangleOf(
+          page.locator('.search input[type="search"]').first(),
+        ),
+        list: await rectangleOf(page.locator("#tabs")),
+        items: await rectangleOf(rowOf(page, "loan-period")),
+      });
+      await expect(page.locator(".state-age")).toBeVisible();
+      await expect(pauseAll(page)).toHaveAccessibleName("Pause all");
+      await expect(pauseAll(page)).toHaveAttribute("aria-disabled", "true");
+      const before = await boxes();
+
+      release();
+      await expect(pauseAll(page)).toHaveAccessibleName(/\(\d+\)$/);
+      await expect(page.locator(".state-age")).toHaveCount(0);
+      expect(await boxes()).toEqual(before);
+    });
+
+    test("has Pause all on its rail from the kept board on", async ({
+      context,
+      host,
+      sessions,
+    }) => {
+      const { sid } = await sessions.add({
+        turn: { state: "working", minutes: 1 },
+      });
+      const first = await openFirst(context, `/#${sid}`);
+      const onRail = (page: Page) =>
+        page.locator("#sessions-rail #pause-all-open");
+      await expect(pauseAll(first.page)).toHaveAccessibleName(/\(\d+\)$/);
+      if (!(await onRail(first.page).isVisible()))
+        await first.page.locator("#sessions-close").click();
+      await expect(onRail(first.page)).toBeVisible();
+      await first.page.close();
+      const release = host.hold(BOARD_READS);
+
+      const { page } = await openAgain(context, `/#${sid}`);
+      await expect(onRail(page)).toHaveAccessibleName("Pause all");
+      await expect(onRail(page)).toHaveAttribute("aria-disabled", "true");
+      const before = await rectangleOf(onRail(page));
+
+      release();
+      await expect(onRail(page)).toHaveAccessibleName(/\(\d+\)$/);
+      expect(await rectangleOf(onRail(page))).toEqual(before);
+    });
+
+    test("ends without Pause all where the server knows no session controls", async ({
+      context,
+      host,
+      sessions,
+    }) => {
+      const { sid } = await sessions.add();
+      await context.route("**/api/session-controls", (route) =>
+        route.fulfill({ status: 404, json: { error: "not found" } }),
+      );
+      await (await openFirst(context, `/#${sid}`)).page.close();
+      const release = host.hold(BOARD_READS);
+
+      const { page } = await openAgain(context, `/#${sid}`);
+      await expect(pauseAll(page)).toHaveAccessibleName("Pause all");
+
+      release();
+      await expect(pauseAll(page)).toHaveCount(0);
+    });
+
+    test("says in the terminal's place that the board is read, and that the host is not reached once that fails", async ({
+      context,
+      host,
+      sessions,
+    }) => {
+      const { sid } = await sessions.add();
+      await (await openFirst(context, `/#${sid}/control`)).page.close();
+      const release = host.hold(BOARD_READS);
+
+      const { page } = await openAgain(context, `/#${sid}/control`);
+      const hint = page.locator("#control-hint");
+      await expect(hint).toHaveText("The board is being read.");
+
+      host.stop();
+      await expect(hint).toHaveText("The host is not reached.");
+      release();
+    });
+
+    test("has the age of the kept board on the line of the state, however narrow that is", async ({
+      context,
+      host,
+      sessions,
+    }) => {
+      const { sid } = await sessions.add({
+        turn: { state: "working", minutes: 1 },
+      });
+      await (await openFirst(context, `/#${sid}`)).page.close();
+      await context.clock.fastForward("05:00");
+      host.stop();
+
+      const { page } = await openAgain(context, `/#${sid}`);
+      const age = page.locator(".state-age");
+      await expect(age).toHaveText("Last read 5 min ago");
+      await expect(age).toHaveAttribute("title", /^Last read 5\smin\sago$/);
+
+      const measured = await page.locator(".state-line").evaluate((line) => {
+        const age = line.querySelector<HTMLElement>(".state-age")!;
+        const heightsAdded = new Set<number>();
+        let whole = 0;
+        let cut = 0;
+        let cutWithRoomLeft = 0;
+        for (let width = 600; width >= 40; width -= 4) {
+          line.style.width = `${width}px`;
+          const { height, right } = line.getBoundingClientRect();
+          if (age.scrollWidth <= age.clientWidth) whole++;
+          else {
+            cut++;
+            if (right - age.getBoundingClientRect().right > 1)
+              cutWithRoomLeft++;
+          }
+          age.style.display = "none";
+          heightsAdded.add(height - line.getBoundingClientRect().height);
+          age.style.display = "";
+        }
+        return {
+          whole: whole > 0,
+          cut: cut > 0,
+          cutWithRoomLeft,
+          heightsAdded: [...heightsAdded],
+        };
+      });
+      expect(measured).toEqual({
+        whole: true,
+        cut: true,
+        cutWithRoomLeft: 0,
+        heightsAdded: [0],
+      });
+      await expect(age).toHaveCSS("text-overflow", "ellipsis");
+    });
+  });
+
+test("the command that starts the server stands on one line at 1400x900, and breaks only where it is wider than the line", async ({
+  context,
+  host,
+  sessions,
+  isMobile,
+}) => {
+  test.skip(isMobile, "the note is a desk's");
+  const { sid } = await sessions.add();
+  await (await openFirst(context, `/#${sid}`)).page.close();
+  host.stop();
+
+  const { page } = await openAgain(context, `/#${sid}`);
+  await page.setViewportSize({ width: 1400, height: 900 });
+  const command = page.locator("#note code");
+  await expect(command).toHaveText(START_COMMAND);
+  // The note is narrowed step by step, so that the end of a line passes through every place in the
+  // command, whatever the font.
+  const measured = await command.evaluate((code) => {
+    const note = code.closest<HTMLElement>("#note")!;
+    const words = document.createRange();
+    words.selectNodeContents(code);
+    const lines = () =>
+      new Set([...words.getClientRects()].map(({ top }) => top)).size;
+    const atFirst = lines();
+    const holder = code.parentElement!;
+    holder.style.whiteSpace = "nowrap";
+    const whole = words.getBoundingClientRect().width;
+    holder.style.whiteSpace = "";
+    const whileItFits = new Set<number>();
+    let width = note.getBoundingClientRect().width;
+    for (; width > 0; width -= 4) {
+      note.style.width = `${width}px`;
+      if (holder.getBoundingClientRect().width < whole) break;
+      whileItFits.add(lines());
+    }
+    note.style.width = `${width - 40}px`;
+    return {
+      atFirst,
+      whileItFits: [...whileItFits],
+      breaksWhereTooWide: lines() > 1,
+      reachesOut:
+        code.getBoundingClientRect().right > note.getBoundingClientRect().right,
+    };
+  });
+  expect(measured).toEqual({
+    atFirst: 1,
+    whileItFits: [1],
+    breaksWhereTooWide: true,
+    reachesOut: false,
+  });
+});
+
 for (const { what, leave } of [
   { what: "is stopped", leave: "stop" },
   { what: "has a proxy that answers for it", leave: "answerBadGateway" },
@@ -98,7 +318,7 @@ test("a host that takes the question for the board and never answers counts as a
   const { sid } = await sessions.add({ items: ITEMS });
   const { page } = await openFirst(context, `/#${sid}`);
   await expect(rowOf(page, "loan-period")).toBeVisible();
-  const release = host.hold(/^\/api\/board$/);
+  const release = host.hold(BOARD_READS);
   const asked = page.waitForRequest(/\/api\/board(\?|$)/);
   await poll(page);
   await asked;

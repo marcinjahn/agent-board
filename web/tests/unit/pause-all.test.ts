@@ -48,6 +48,27 @@ async function loaded(atWork: number) {
 test("a server without the session controls has no Pause all", async () => {
   const page = await loaded(2);
   page.store.controls.value = null;
+  page.store.controlsAbsent.value = true;
+  for (const phase of ["kept", "ready"] as const) {
+    page.board.phase.value = phase;
+    assert.strictEqual(page.readPauseAll(), null);
+  }
+});
+
+test("until the server has said its session controls, Pause all stands without a number and asks nothing", async () => {
+  const page = await loaded(2);
+  page.store.controls.value = null;
+  page.store.pauseAllConfirm.value = true;
+  for (const phase of ["kept", "ready"] as const) {
+    page.board.phase.value = phase;
+    assert.deepStrictEqual(page.readPauseAll(), {
+      atWork: null,
+      pausing: false,
+      asking: false,
+      report: null,
+    });
+  }
+  page.board.phase.value = "loading";
   assert.strictEqual(page.readPauseAll(), null);
 });
 
