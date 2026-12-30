@@ -9,8 +9,8 @@ use board_noctalia::{DIRECTORY, FILES, VERSION};
 use sha2::{Digest as _, Sha256};
 
 /// The version whose files `RECORDED_DIGEST` was made of.
-const RECORDED_VERSION: &str = "1.1.0";
-const RECORDED_DIGEST: &str = "719da7a6dfe655bd67da06674cc9e4d9fcf6ef2abf47610e32e816523db7bfc9";
+const RECORDED_VERSION: &str = "1.2.0";
+const RECORDED_DIGEST: &str = "3afc3cfaf76e295fbed70e4fff30c8a83dfe4883f2742e2d26267b87a4c060ed";
 
 fn plugin_directory() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))

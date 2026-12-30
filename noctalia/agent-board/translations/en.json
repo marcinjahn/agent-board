@@ -8,6 +8,10 @@
   "settings.count_color.label": "Color of the count",
   "settings.count_color.theme": "The theme's color",
   "settings.count_color.plain": "The bar's color",
+  "settings.usage_on_bar.label": "Usage on the bar",
+  "settings.usage_on_bar.full": "Both limits, with their names",
+  "settings.usage_on_bar.short": "Both limits, short",
+  "settings.usage_on_bar.off": "Hidden",
   "name": "agent-board",
   "reading": "Reading agent-board",
   "nothing": "Nothing waits for you",
@@ -20,5 +24,12 @@
   "more.running": "{count} more running",
   "more.paused": "{count} more paused",
   "more.sessions": "{count} more sessions",
-  "open_board": "Open the board"
+  "open_board": "Open the board",
+  "usage.bar.full": "{fiveHour} (5h)/{sevenDay} (7d)",
+  "usage.bar.short": "{fiveHour}/{sevenDay}",
+  "usage.title": "Claude subscriptions",
+  "usage.active": "active",
+  "usage.five_hour": "5 hours",
+  "usage.seven_day": "Week",
+  "usage.left_out": "{count} more not listed"
 }

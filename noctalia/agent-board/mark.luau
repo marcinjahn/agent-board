@@ -2,7 +2,12 @@
 local view = require("./view.luau")
 
 local function draw(reading)
-  local mark = view.mark(reading, noctalia.getConfig("hide_at_zero"), noctalia.getConfig("count_color"))
+  local mark = view.mark(
+    reading,
+    noctalia.getConfig("hide_at_zero"),
+    noctalia.getConfig("count_color"),
+    noctalia.getConfig("usage_on_bar")
+  )
   barWidget.setVisible(mark.visible)
   barWidget.setTooltip(mark.tooltip)
   barWidget.render(view.markTree(mark, barWidget.isVertical()))

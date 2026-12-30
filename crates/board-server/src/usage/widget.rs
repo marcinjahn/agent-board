@@ -95,8 +95,7 @@ pub(crate) fn build(
 fn state_words(facts: &Facts<'_>) -> String {
     let read = facts
         .last
-        .map(|(_, age)| format!("Read {} ago", length(age)))
-        .unwrap_or_default();
+        .map_or_default(|(_, age)| format!("Read {} ago", length(age)));
     match facts.state {
         State::Ok => read,
         State::Stale => format!("{read}, not current"),

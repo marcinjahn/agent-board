@@ -6,7 +6,7 @@ pub const PLUGIN_ID: &str = "marcinjahn/agent-board";
 pub const DIRECTORY: &str = "agent-board";
 
 /// The `version` of the plugin's manifest.
-pub const VERSION: &str = "1.1.0";
+pub const VERSION: &str = "1.2.0";
 
 pub struct PluginFile {
     /// Relative to the plugin's directory.

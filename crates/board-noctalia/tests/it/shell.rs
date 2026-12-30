@@ -104,7 +104,7 @@ pub struct Node {
     pub kind: String,
     pub props: Map<String, Json>,
     on_click: Option<Function>,
-    children: Vec<Node>,
+    pub children: Vec<Node>,
 }
 
 impl Node {

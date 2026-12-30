@@ -1,10 +1,10 @@
 id = "marcinjahn/agent-board"
 name = "agent-board"
-version = "1.1.0"
+version = "1.2.0"
 plugin_api = 42
 license = "MIT"
 icon = "layout-list"
-description = "Shows how many items on agent-board wait for you, and the sessions they are in."
+description = "Shows how many items on agent-board wait for you, the sessions they are in, and the usage of your Claude subscriptions."
 tags = ["development"]
 dependencies = ["agent-board", "xdg-open"]
 
@@ -47,6 +47,17 @@ entry = "mark.luau"
   options = [
     { value = "theme", label_key = "settings.count_color.theme" },
     { value = "plain", label_key = "settings.count_color.plain" },
+  ]
+
+  [[widget.setting]]
+  key = "usage_on_bar"
+  type = "select"
+  label_key = "settings.usage_on_bar.label"
+  default = "full"
+  options = [
+    { value = "full", label_key = "settings.usage_on_bar.full" },
+    { value = "short", label_key = "settings.usage_on_bar.short" },
+    { value = "off", label_key = "settings.usage_on_bar.off" },
   ]
 
 [[panel]]

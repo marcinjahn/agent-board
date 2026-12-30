@@ -3473,7 +3473,8 @@ names a session by its session id alone.
 A plugin for Noctalia, a desktop shell, shows on its bar how many
 things on the board wait for you. It needs Noctalia 5.4 or newer, and `xdg-open` to open the
 browser. Its first version ran on a real bar, a horizontal one with a dark theme. The tests run it
-without a bar; a light theme, a vertical bar and a second screen have not been tried.
+without a bar; a light theme, a vertical bar, a second screen and the figures of the subscriptions
+have not been tried.
 
 The **bar widget** is the board's mark, a glyph in the color of the bar's icons:
 
@@ -3497,6 +3498,24 @@ nothing to list, the panel says why instead: "Reading agent-board", "agent-board
 "The agent-board command was not found" or "The board is older than this widget: restart it". After
 an update of the board it may also say "This widget is older than the board. Run: agent-board
 noctalia install".
+
+Where the board reads the [usage of Claude subscriptions](#usage-of-claude-subscriptions), the bar
+also holds the figures of one of them, after the mark and the number: `35% (5h)/70% (7d)`, the used
+shares of the 5-hour and of the weekly limit, in the color of the bar's text. On a vertical bar the
+two figures stand one under the other, without the names. An unknown share reads `–`. The tooltip
+goes on with the account's name, when its limits reset and what is known of its use.
+
+- The account is an **active** one, in the sense of [What the board tells](#what-the-board-tells):
+  of several, the one whose use rose last.
+- The figures are dimmed where no account is active: they are then those of the account whose use was
+  last seen to rise, or of the only account that has figures.
+- Nothing stands there with usage off, with several accounts and no rise seen since the board
+  started, and where the board cannot be asked.
+
+The panel then lists under "Claude subscriptions", after the sessions, when the usage was read and
+every listed account: its name, "active" where it is, both limits with their figures and reset times,
+and a line on its use, or why it has no figures. The account on the bar has the stronger name. The
+widget shows nothing of the CPU or memory of this computer.
 
 The widget reads through `agent-board waiting --json`, every five seconds unless set otherwise. It
 writes nothing, keeps no credential and never starts a stopped board.
@@ -3523,10 +3542,13 @@ The plugin has two settings:
 - "Path of the agent-board command": empty by default, which means the program that installed the
   widget.
 
-The widget on a bar has two more:
+The widget on a bar has three more:
 
 - "Hide at zero": hides the mark while nothing waits for you; off by default. The mark still shows
-  when the board cannot be reached.
+  when the board cannot be reached. Where figures of a subscription stand on the bar, they stay and
+  the mark alone goes.
+- "Usage on the bar": "Both limits, with their names", by default (`35% (5h)/70% (7d)`), "Both
+  limits, short" (`35%/70%`) or "Hidden". The tooltip and the panel say the same with each.
 - "Color of the count": "The theme's color", by default, which is the `primary` role of the theme's
   palette, or "The bar's color", which is the color of the bar's text. It differs from the mark's
   where you gave the bar's icons a color of their own. The number in the panel stays amber.
@@ -3537,7 +3559,7 @@ says which of these holds:
 
 ```text
 Not installed.
-Installed, version 1.1.0, the one this agent-board carries.
+Installed, version 1.2.0, the one this agent-board carries.
 Installed, version 1.1.0; this agent-board carries 1.2.0. Run: agent-board noctalia install
 ```
 
