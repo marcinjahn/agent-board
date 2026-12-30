@@ -4,6 +4,7 @@
 import type { Page } from "@playwright/test";
 
 import { BoardReplies, changeSession } from "./board-replies";
+import { deployEntry, DeployQueue, pullUrl } from "./deploy-queue";
 import {
   atRest,
   closeBoxButton,
@@ -143,10 +144,8 @@ test.describe("on a phone", () => {
             .evaluateAll((elements) =>
               elements.map((element) => ({
                 width: element.getBoundingClientRect().width,
-                isCut: [element, ...element.querySelectorAll("*")].some(
-                  (part) =>
-                    part.clientWidth > 0 && part.scrollWidth > part.clientWidth,
-                ),
+                /* The label is text of the button itself. The count stands out of its drawing. */
+                isCut: element.scrollWidth > element.clientWidth,
               })),
             );
           expect(buttons).toHaveLength(3);
@@ -565,11 +564,14 @@ test.describe("on a phone", () => {
 
     const devtools = await page.context().newCDPSession(page);
     const { width } = page.viewportSize()!;
-    await devtools.send("Input.synthesizeScrollGesture", {
-      x: width / 2,
-      y: 400,
-      yDistance: -200,
-      gestureSourceType: "touch",
+    for (const y of [400, 350, 300, 250, 200])
+      await devtools.send("Input.dispatchTouchEvent", {
+        type: y === 400 ? "touchStart" : "touchMove",
+        touchPoints: [{ x: width / 2, y }],
+      });
+    await devtools.send("Input.dispatchTouchEvent", {
+      type: "touchEnd",
+      touchPoints: [],
     });
     await expect
       .poll(() => pane(page).evaluate((element) => element.scrollTop))
@@ -634,6 +636,72 @@ test.describe("on a phone", () => {
     await page.setViewportSize({ width: 1400, height: 900 });
     await expect(messageButton(page)).toHaveCount(0);
     await expect(page.locator(".overview-foot[data-floating]")).toHaveCount(0);
+  });
+
+  test("Escape closes the form of a deploy asked for in the items, and the box stays closed under it", async ({
+    page,
+    sessions,
+  }) => {
+    const { sid } = await sessions.add({
+      items: { "pr-41": { kind: "action", title: "Timetable 41" } },
+    });
+    await DeployQueue.of(page, (reply) => {
+      const session = reply.sessions.find(({ id }) => id === sid);
+      const [item] = (session?.items ?? []) as Record<string, unknown>[];
+      const pull = { kind: "pr", url: pullUrl(41), deploy: { can: true } };
+      changeSession(reply, sid, {
+        takesMessages: true,
+        messages: [],
+        items: [{ ...item, ...pull }],
+      });
+    });
+    const form = page.locator("#deploy-form");
+    await page.goto(`/#${sid}`);
+    await openMessageBox(page);
+    await rowOf(page, "pr-41").dispatchEvent("click");
+    await openedSheet(page)
+      .getByRole("button", { name: "Deploy", exact: true })
+      .tap();
+    await expect(form).toBeVisible();
+    await expect(messageButton(page)).toHaveAttribute("aria-expanded", "false");
+    await page.keyboard.press("Escape");
+    await expect(form).toBeHidden();
+    await expectBoxClosed(page);
+
+    await openMessageBox(page);
+    await page.keyboard.press("Escape");
+    await expectBoxClosed(page);
+  });
+
+  test("the deploys close the box and have no message button, with the sheet of an entry and without", async ({
+    page,
+    sessions,
+  }) => {
+    const { sid } = await sessions.add({ items: shelves() });
+    const queue = await DeployQueue.of(page, (reply) =>
+      changeSession(reply, sid, { takesMessages: true, messages: [] }),
+    );
+    queue.entries = [deployEntry(41)];
+    const entry = page.locator("#deploy-entry");
+    const goTo = (address: string) =>
+      page.evaluate((hash) => (location.hash = hash), address);
+
+    for (const address of ["deploys/ferry-41", "deploys"]) {
+      await page.goto(`/#${sid}`);
+      await openMessageBox(page);
+      await goTo(address);
+      await expect(page.locator("#deploys-place")).toBeVisible();
+      await expect(messageButton(page)).toHaveCount(0);
+      await expect(overviewFoot(page)).toHaveCount(0);
+      if (address !== "deploys") {
+        await expect(entry).toBeVisible();
+        await page.keyboard.press("Escape");
+        await expect(entry).toBeHidden();
+        await expect(messageButton(page)).toHaveCount(0);
+      }
+      await goTo(sid);
+      await expectBoxClosed(page);
+    }
   });
 
   test("a session that goes on under a new id closes the box", async ({
@@ -895,7 +963,7 @@ test.describe("on a phone", () => {
                     id,
                     property: transition.transitionProperty,
                     duration: effect.getTiming().duration,
-                    easing: effect.getKeyframes()[0].easing,
+                    easing: effect.getTiming().easing,
                   },
                 ]
               : [];

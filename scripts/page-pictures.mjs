@@ -3689,9 +3689,7 @@ const MESSAGE_BOX_SCENES = [
       OPEN_MESSAGE_BOX,
       ...SEND_MESSAGE,
       SHOWN_AS("sending"),
-      typeMessage(
-        "Then list what is overdue,\nwho has been reminded twice,\nand what the desk should ask for",
-      ),
+      typeMessage("List the overdue,\nwho has a note,\nand what to ask"),
     ],
     focused: true,
   }),

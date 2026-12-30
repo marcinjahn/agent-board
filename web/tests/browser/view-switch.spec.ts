@@ -503,8 +503,9 @@ test("the floating bar's buttons keep their size and say which place is on scree
       await expect(button).not.toHaveAttribute("aria-selected");
       const { width, height } = await rectangleOf(button);
       expect(height, place).toBe(48);
-      /* A third of the window less the bar's insets, padding and gaps. */
-      expect(width, place).toBeCloseTo((375 - 24 - 8 - 8) / 3, 1);
+      /* A third of the window less the row's insets, the message button and its gap, and the bar's
+         padding and gaps. */
+      expect(width, place).toBeCloseTo((375 - 24 - 64 - 8 - 8) / 3, 1);
     }
     await expect(page.locator(`#main-${chosen}`)).toBeVisible();
     await expect(page.locator(`#main-${chosen}`)).not.toHaveAttribute("role");

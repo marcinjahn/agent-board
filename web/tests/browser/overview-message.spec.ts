@@ -286,8 +286,15 @@ test.describe("in the phone's arrangement", () => {
         await delivery.stopsTaking();
         const line = foot.locator(".overview-foot-line");
         await expectOpenBox(line);
-        if (suiteFont() === undefined)
-          expect.soft(await linesOfText(line), "the line's lines").toBe(1);
+        /* Beside the two buttons a narrow phone leaves the line half of its width. */
+        if (suiteFont() === undefined) {
+          expect
+            .soft(await linesOfText(line), "the line's lines")
+            .toBe(viewport.width === 375 ? 2 : 1);
+          expect
+            .soft((await rectangleOf(foot)).height, "as high as the row")
+            .toBeCloseTo(56, 0);
+        }
       });
     });
 
@@ -692,14 +699,19 @@ test("what did not arrive stays in the Overview of a session that has ended", as
     await lines.first().getByRole("button", { name: "Discard" }).click();
     await expect(lines).toHaveCount(left);
   }
-  await expect(foot).toHaveCount(0);
   if (isMobile) {
-    await expect(messageButton(page)).toHaveAttribute("aria-disabled", "true");
-    await expect(messageButton(page)).toHaveAttribute("aria-expanded", "false");
-  } else
+    /* A phone's header does not say it. */
+    await expect(foot).toHaveText("This session has ended.");
+    await closeMessageBox(page);
+    await expect(messageButton(page)).toHaveAccessibleName(
+      "Messages: This session has ended.",
+    );
+  } else {
+    await expect(foot).toHaveCount(0);
     await expect
       .poll(async () => Math.abs(before - (await room()) - height))
       .toBeLessThanOrEqual(1);
+  }
 });
 
 test("the last row and the last fold scroll clear of the foot, whatever it says", async ({

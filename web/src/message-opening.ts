@@ -18,6 +18,7 @@ import type {
   MessageTarget,
 } from "./rules/message-button.ts";
 import { undeliveredTo } from "./sent-messages.ts";
+import * as DeploysStore from "./stores/deploys.ts";
 import * as LayoutStore from "./stores/layout.ts";
 import * as MessageStore from "./stores/messages.ts";
 import * as OpenedStore from "./stores/opened.ts";
@@ -96,6 +97,8 @@ function sheetOpen(): boolean {
     LayoutStore.settingsOpen.value ||
     LayoutStore.shortcutsOpen.value ||
     OpenedStore.opened.value !== null ||
+    DeploysStore.opened.value !== null ||
+    DeploysStore.asking.value !== null ||
     ControlsStore.resumeSheet.value !== null ||
     StartFormStore.start.value.form === "shown"
   );

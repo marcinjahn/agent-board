@@ -4033,14 +4033,29 @@
       calc(var(--space-2) - var(--around));
   }
 
-  /* What lies under the box shows through it, so its small text is darker than on the page. */
-  .overview-foot[data-floating] .hint:not(.warn, .bad) {
-    color: var(--ink-2);
+  /* What lies under the box shows through it and would make these colours too faint, so they get a
+     ground of their own. */
+  .overview-foot[data-floating] .hint:is(.warn, .bad) {
+    padding: 0 var(--space-1);
+    border-radius: var(--r-s);
+  }
+
+  .overview-foot[data-floating] .hint.warn {
+    background: var(--tint-warn);
+  }
+
+  .overview-foot[data-floating] .hint.bad {
+    background: var(--tint-bad);
   }
 
   /* A list that scrolls can be reached with the Tab key. */
   .overview-foot[data-floating="closed"] .sent-messages > ul {
     overflow: hidden;
+  }
+
+  /* As the controls of the row, it stands in the rounded end of the box. */
+  .overview-foot[data-floating] .overview-foot-line .btn {
+    border-radius: var(--r-pill);
   }
 
   /* While the on-screen keyboard is open, the inputs on it and their keys look like a part of it. */
@@ -5456,17 +5471,29 @@
 
   .place-drawing {
     position: relative;
+    display: flex;
+    align-self: stretch;
+    height: var(--space-6);
   }
 
   .place-drawing > .icon {
+    position: absolute;
+    left: calc(50% - var(--space-6) / 2);
     width: var(--space-6);
     height: var(--space-6);
   }
 
+  /* The way to the count's place beside the middle, which gives way where a wide count would stand
+     out of a narrow button. */
+  .place-drawing::before {
+    content: "";
+    flex: 0 1 calc(50% + var(--space-1));
+  }
+
   .place-drawing > .count {
-    position: absolute;
-    bottom: calc(100% - var(--space-4));
-    left: calc(100% - var(--space-2));
+    position: relative;
+    top: calc(-1 * var(--space-1));
+    align-self: flex-start;
   }
 
   /* The bar's state line and the session's menu say what it would, but for how to join a session

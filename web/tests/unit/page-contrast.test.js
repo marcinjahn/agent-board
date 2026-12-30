@@ -295,13 +295,23 @@ const GROUNDS = [
   },
   { token: "well", over: "page", rule: ".start-output", text: ["ink-2"] },
   /* Anything of the page scrolls under this one: a text is the worst of it, and a count. */
-  ...["ink", "needs"].map((over) => ({
+  ...["ink", "needs", "bg", "page"].map((over) => ({
     token: "places-body",
     over,
     rule: FLOATING,
-    text: ["ink-2"],
+    text: ["ink", "ink-2"],
     marks: ["ink-3", "accent", "mark-warn", "mark-bad"],
   })),
+  {
+    token: "tint-warn",
+    rule: ".overview-foot[data-floating] .hint.warn",
+    text: ["mark-warn"],
+  },
+  {
+    token: "tint-bad",
+    rule: ".overview-foot[data-floating] .hint.bad",
+    text: ["mark-bad"],
+  },
   {
     token: "mark-warn",
     rule: '.message-mark[data-mark="warn"]',
