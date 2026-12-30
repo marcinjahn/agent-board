@@ -4,7 +4,12 @@ import { test } from "vitest";
 import {
   countAttributes,
   noticeClass,
+  placeAttributes,
   placeCountAttributes,
+  placePanelAttributes,
+  placeTabAttributes,
+  waitingPhasesAttributes,
+  waitingPhasesWords,
 } from "../../src/marks.ts";
 import type { Counted } from "../../src/marks.ts";
 
@@ -104,6 +109,68 @@ test("every count of a silenced session is quiet and says the same", () => {
   assert.deepStrictEqual(placeCountAttributes(silenced), {
     ...placeCountAttributes(counted),
     class: "count quiet",
+  });
+});
+
+test("the words for the phases that wait tell one from several, and are none for none", () => {
+  assert.deepStrictEqual([0, 1, 2].map(waitingPhasesWords), [
+    "",
+    "1 phase waits for you",
+    "2 phases wait for you",
+  ]);
+});
+
+test("the mark of the phases that wait says them, and is quiet for a silenced session", () => {
+  assert.deepStrictEqual(waitingPhasesAttributes(1), {
+    class: "place-mark",
+    role: "img",
+    "aria-label": "1 phase waits for you",
+  });
+  assert.deepStrictEqual(waitingPhasesAttributes(2, true), {
+    class: "place-mark quiet",
+    role: "img",
+    "aria-label": "2 phases wait for you",
+  });
+});
+
+test("a tab says whether it is chosen and what it leads to, and only the chosen one is a stop of the Tab key", () => {
+  assert.deepStrictEqual(placeTabAttributes("items", "items", 0), {
+    type: "button",
+    id: "place-items",
+    role: "tab",
+    "aria-selected": true,
+    "aria-controls": "main-items",
+    tabIndex: undefined,
+    title: undefined,
+  });
+  assert.deepStrictEqual(placeTabAttributes("initiative", "items", 2), {
+    type: "button",
+    id: "place-initiative",
+    role: "tab",
+    "aria-selected": false,
+    "aria-controls": "main-initiative",
+    tabIndex: -1,
+    title: "2 phases wait for you",
+  });
+});
+
+test("the block of a place is named by its tab", () => {
+  assert.deepStrictEqual(placePanelAttributes("initiative"), {
+    role: "tabpanel",
+    "aria-labelledby": placeTabAttributes("initiative", "items", 0).id,
+  });
+});
+
+test("a button of the floating bar is no tab", () => {
+  assert.deepStrictEqual(placeAttributes("items", "items"), {
+    type: "button",
+    id: "place-items",
+    "aria-current": "true",
+  });
+  assert.deepStrictEqual(placeAttributes("control", "items"), {
+    type: "button",
+    id: "place-control",
+    "aria-current": undefined,
   });
 });
 

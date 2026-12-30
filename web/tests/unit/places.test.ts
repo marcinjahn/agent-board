@@ -4,6 +4,7 @@ import { describe, test } from "vitest";
 import {
   landingAt,
   placeOfKey,
+  placeOfTabKey,
   placeOnEntering,
   placeRemembered,
   placesOf,
@@ -92,4 +93,37 @@ test("a key always means the same place, and nothing where the session lacks it"
     ["1", "2", "3"].map((key) => placeOfKey(key, lacking)),
     ["items", null, "control"],
   );
+});
+
+const NOT_HELD = { ctrlKey: false, altKey: false, metaKey: false };
+
+test.each([
+  ["ArrowRight", ["initiative", "control", "items"]],
+  ["ArrowLeft", ["control", "items", "initiative"]],
+  ["Home", ["items", "items", "items"]],
+  ["End", ["control", "control", "control"]],
+  ["ArrowDown", [null, null, null]],
+  ["l", [null, null, null]],
+  ["2", [null, null, null]],
+])("%s on a tab, from each tab of the row", (key, chosen) => {
+  const places = placesOf(facts());
+  assert.deepStrictEqual(
+    places.map((place) => placeOfTabKey(places, place, { key, ...NOT_HELD })),
+    chosen,
+  );
+});
+
+test("the row of tabs takes no key with Ctrl, Alt or Meta", () => {
+  const places = placesOf(facts());
+  for (const held of ["ctrlKey", "altKey", "metaKey"])
+    for (const key of ["ArrowLeft", "ArrowRight", "Home", "End"])
+      assert.strictEqual(
+        placeOfTabKey(places, "initiative", {
+          key,
+          ...NOT_HELD,
+          [held]: true,
+        }),
+        null,
+        `${held} ${key}`,
+      );
 });

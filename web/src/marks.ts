@@ -83,19 +83,79 @@ export const PLACE_LABELS: Record<Place, string> = {
   control: "Control",
 };
 
+export const PLACE_DRAWINGS: Record<Place, DrawingName> = {
+  items: "items",
+  initiative: "initiative",
+  control: "terminal",
+};
+
+/* The ids of the blocks that hold the places. */
+const PLACE_BLOCKS: Record<Place, string> = {
+  items: "main-items",
+  initiative: "main-initiative",
+  control: "control",
+};
+
 /* What names the buttons that lead to the places of the session on screen. */
 export const PLACES_LABEL = "Places of the session";
 
-/* A button that leads to a place, wherever it stands. */
+function placeButtonId(place: Place): string {
+  return "place-" + place;
+}
+
+/* A button of the floating bar that leads to a place. */
 export function placeAttributes(place: Place, current: Place) {
   return {
     type: "button" as const,
-    id: "place-" + place,
+    id: placeButtonId(place),
     "aria-current": place === current ? ("true" as const) : undefined,
   };
 }
 
-/* The count on such a button. */
+/* A tab that leads to a place. The Tab key stops at the chosen one alone. */
+export function placeTabAttributes(
+  place: Place,
+  current: Place,
+  waitingPhases: number,
+) {
+  const chosen = place === current;
+  return {
+    type: "button" as const,
+    id: placeButtonId(place),
+    role: "tab" as const,
+    "aria-selected": chosen,
+    "aria-controls": PLACE_BLOCKS[place],
+    tabIndex: chosen ? undefined : -1,
+    title: waitingPhasesWords(waitingPhases) || undefined,
+  };
+}
+
+/* The block of a place that a tab leads to. */
+export function placePanelAttributes(place: Place) {
+  return {
+    role: "tabpanel" as const,
+    "aria-labelledby": placeButtonId(place),
+  };
+}
+
+/* "" for none. */
+export function waitingPhasesWords(count: number): string {
+  if (count <= 0) return "";
+  return (
+    count + (count === 1 ? " phase waits for you" : " phases wait for you")
+  );
+}
+
+/* The mark on a tab whose place has phases that wait for the user. */
+export function waitingPhasesAttributes(count: number, silenced?: boolean) {
+  return {
+    class: silenced ? "place-mark quiet" : "place-mark",
+    role: "img" as const,
+    "aria-label": waitingPhasesWords(count),
+  };
+}
+
+/* The count on a button or a tab that leads to a place. */
 export function placeCountAttributes(counted: Counted) {
   return {
     class: countClass(counted),

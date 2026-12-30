@@ -12,14 +12,14 @@ beforeEach(() => {
   vi.stubGlobal("document", {
     querySelector: () => ({ getAttribute: () => "desk" }),
   });
-  vi.doMock("../../src/components/place-switch.tsx", () => ({
-    PlaceSwitch: () => null,
+  vi.doMock("../../src/components/place-tabs.tsx", () => ({
+    PlaceTabs: () => null,
   }));
 });
 
 afterEach(() => {
   vi.unstubAllGlobals();
-  vi.doUnmock("../../src/components/place-switch.tsx");
+  vi.doUnmock("../../src/components/place-tabs.tsx");
 });
 
 /* The words of a tree of plain elements. */

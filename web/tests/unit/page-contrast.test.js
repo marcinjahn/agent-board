@@ -265,6 +265,7 @@ const WITHOUT_TEXT = {
   "ink-3": "the knob of a switch that is off",
   "accent-ink": "the knob of a switch that is on",
   "mark-good": "the amount of a bar",
+  "mark-idle": "the mark on a tab of a silenced session",
   ...Object.fromEntries(TAGS.map((tag) => [tag, "a tag edge or its square"])),
   dim: "what covers the page under a sheet",
   "qr-bg": "the ground of a picture to scan",
@@ -351,6 +352,23 @@ test("what tells a paused or a silenced row is plain on each ground of a row", (
         assert.ok(
           figure >= least,
           `${name}: ${mark} on --${token} is ${figure}`,
+        );
+      }
+  }
+});
+
+test("the mark on a tab is plain on the page, also while the tab is hovered", () => {
+  for (const [rule, token, property] of [
+    [".place-mark", "needs-edge", "box-shadow"],
+    [".place-mark.quiet", "mark-idle", "background"],
+  ]) {
+    assertSets(rule, token, (found) => coloursSet(found, [property]));
+    for (const ground of ["page", "page-hover"])
+      for (const [name, theme] of Object.entries(THEMES)) {
+        const figure = contrast(theme, token, { token: ground });
+        assert.ok(
+          figure >= LEAST_FOR_MARKS,
+          `${name}: ${rule} on --${ground} is ${figure}`,
         );
       }
   }

@@ -1,4 +1,4 @@
-import { placeButton } from "./navigation";
+import { expectPlaceChosen } from "./navigation";
 import { expect, test } from "./support/test";
 
 test("?, n and the places' numbers open what they name", async ({
@@ -36,16 +36,10 @@ test("?, n and the places' numbers open what they name", async ({
   await expect(page.locator("#start-panel")).toBeHidden();
 
   await page.keyboard.press("2");
-  await expect(placeButton(page, "initiative")).toHaveAttribute(
-    "aria-current",
-    "true",
-  );
+  await expectPlaceChosen(page, "initiative");
   await expect(page).toHaveURL(new RegExp(`#${sid}/initiative$`));
   await page.keyboard.press("1");
-  await expect(placeButton(page, "items")).toHaveAttribute(
-    "aria-current",
-    "true",
-  );
+  await expectPlaceChosen(page, "items");
   await expect(page).toHaveURL(new RegExp(`#${sid}$`));
   await page.keyboard.press("3");
   await expect

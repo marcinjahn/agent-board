@@ -1285,32 +1285,93 @@
     color: var(--mark-turn);
   }
 
-  /* The switch between the places of a session: joined buttons. */
-  .places {
+  /* The row of tabs for the places of a session. It reaches over the header's padding, so that its
+     line is the header's lower edge. */
+  .place-tabs {
     display: flex;
-    flex-wrap: wrap;
+    margin: 0 calc(-1 * var(--space-4)) calc(-1 * var(--space-2));
+    border-bottom: 1px solid var(--line);
   }
 
-  .btn.place {
-    color: var(--ink-2);
-    font-weight: 400;
-  }
-
-  .btn.place + .btn.place {
-    margin-left: -1px;
-  }
-
-  .btn.place[aria-current="true"] {
+  /* The outer columns are the padding, which gives way before a word would be cut. */
+  .place-tab {
     position: relative;
-    border-color: var(--accent);
-    background: var(--bg-selected);
-    box-shadow: inset 0 -2px 0 var(--accent);
-    color: var(--ink);
-    font-weight: 600;
+    display: grid;
+    flex: 0 1 auto;
+    grid-template-columns: minmax(0, var(--space-4)) max-content minmax(0, var(--space-4));
+    align-items: center;
+    box-sizing: border-box;
+    height: 44px;
+    padding: 0;
+    border: 0;
+    border-top-left-radius: var(--r-s);
+    border-top-right-radius: var(--r-s);
+    background: transparent;
+    color: var(--ink-2);
+    font-size: var(--text-row);
+    font-weight: 700;
+    cursor: pointer;
   }
 
-  .btn.place > .count {
-    margin-inline-start: var(--space-1);
+  .place-tab[aria-selected="true"] {
+    color: var(--ink);
+  }
+
+  /* A box of its own, since the background and the shadow of a button fade. */
+  .place-tab[aria-selected="true"]::after {
+    content: "";
+    position: absolute;
+    inset: auto 0 -1px;
+    height: 3px;
+    background: var(--accent);
+    pointer-events: none;
+  }
+
+  .place-tab-words {
+    display: flex;
+    grid-column: 2;
+    align-items: center;
+    gap: var(--space-2);
+    /* With the padding, a tab is at least 112px wide. */
+    min-width: 80px;
+    white-space: nowrap;
+  }
+
+  .place-tab-words > .icon {
+    width: 20px;
+    height: 20px;
+  }
+
+  .place-tab[aria-selected="true"] .icon {
+    color: var(--accent);
+  }
+
+  /* On the page's own ground the fill alone is too faint, so the edge gives it its shape. */
+  .place-mark {
+    flex: none;
+    width: var(--space-2);
+    height: var(--space-2);
+    border-radius: var(--radius-round);
+    background: var(--needs);
+    box-shadow: inset 0 0 0 2px var(--needs-edge);
+  }
+
+  .place-mark.quiet {
+    background: var(--mark-idle);
+    box-shadow: none;
+  }
+
+  @media (pointer: coarse) {
+    .place-tab {
+      height: 48px;
+    }
+  }
+
+  @media (hover: hover) {
+    .place-tab:not([aria-selected="true"]):hover {
+      background: var(--page-hover);
+      color: var(--ink);
+    }
   }
 
   .search {
@@ -1578,16 +1639,16 @@
 
   /* Joined buttons get only their outer corners rounded, below; the directory browser's path rows
      get none. */
-  :where(.btn:not(.places > .btn, .key-row > .btn, .path)) {
+  :where(.btn:not(.key-row > .btn, .path)) {
     border-radius: var(--r-s);
   }
 
-  :where(.places > .btn, .key-row > .btn):where(:first-child) {
+  :where(.key-row > .btn):where(:first-child) {
     border-top-left-radius: var(--r-s);
     border-bottom-left-radius: var(--r-s);
   }
 
-  :where(.places > .btn, .key-row > .btn):where(:last-child) {
+  :where(.key-row > .btn):where(:last-child) {
     border-top-right-radius: var(--r-s);
     border-bottom-right-radius: var(--r-s);
   }
@@ -1777,10 +1838,6 @@
     .btn.primary:where(:not(:disabled, [aria-disabled="true"])):hover {
       border-color: var(--accent-hover);
       background: var(--accent-hover);
-    }
-
-    .btn.place:hover {
-      color: var(--ink);
     }
 
     .field:where(:not(:disabled)):hover,

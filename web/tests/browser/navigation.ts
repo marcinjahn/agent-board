@@ -4,16 +4,26 @@ import { expect } from "./support/test";
 
 export type Place = "items" | "initiative" | "control";
 
-/** A place of the session, in the bar at the bottom of a phone or in the switch of its header. */
+/** What leads to a place of the session: a button of the floating bar, or a tab of the header. */
 export const placeButton = (page: Page, place: Place) =>
   page.locator(`#place-${place}`);
 
+const CHOSEN = '[role="tab"][aria-selected="true"], [aria-current="true"]';
+
+/** Waits until the button or the tab of `place` says that it is the chosen one. */
+export async function expectPlaceChosen(
+  page: Page,
+  place: Place,
+): Promise<void> {
+  await expect(
+    placeButton(page, place).and(page.locator(CHOSEN)),
+    `${place} is the chosen place`,
+  ).toHaveCount(1);
+}
+
 export async function openPlace(page: Page, place: Place): Promise<void> {
   await placeButton(page, place).click();
-  await expect(placeButton(page, place)).toHaveAttribute(
-    "aria-current",
-    "true",
-  );
+  await expectPlaceChosen(page, place);
 }
 
 /** The way from a session up to the list, on a phone. */

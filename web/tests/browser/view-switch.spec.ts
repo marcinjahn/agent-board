@@ -1,7 +1,33 @@
-import { openPlace, placeButton } from "./navigation";
+import type { Page } from "@playwright/test";
+
+import { BoardReplies, changeSession } from "./board-replies";
+import { expectPlaceChosen, openPlace, placeButton } from "./navigation";
 import { openedSheet, rowOf, scrollRowTo, shelves } from "./overview";
-import { rectangleOf } from "./support/geometry";
+import { inkOf, rectangleOf } from "./support/geometry";
 import { expect, test } from "./support/test";
+
+const INITIATIVE = {
+  name: "catalogue-migration",
+  phases: [{ title: "Export the records", status: "in_progress" }],
+};
+const ONE_WAITS = { waiting: 1, work: 0, next: 0, completed: 0 };
+
+const rowOfTabs = (page: Page) =>
+  page.getByRole("tablist", { name: "Places of the session" });
+
+/** Changes fields of the summary that every reply gives of the session's initiative. */
+function changeSummary(
+  replies: BoardReplies,
+  sid: string,
+  fields: Record<string, unknown>,
+): void {
+  replies.change((reply) => {
+    const session = reply.sessions.find(({ id }) => id === sid);
+    changeSession(reply, sid, {
+      initiative: { ...(session?.initiative as object), ...fields },
+    });
+  });
+}
 
 /* A mouse's window too narrow for panes, so it shows one place at a time, as a phone does. */
 test.use({
@@ -10,28 +36,22 @@ test.use({
   },
 });
 
-test("a desk's switch shows the initiative beside the terminal, and an address opens its place", async ({
+test("a desk's tabs show the initiative beside the terminal, and an address opens its place", async ({
   page,
   sessions,
   isMobile,
 }) => {
-  test.skip(isMobile, "only a desk has the switch beside the terminal");
+  test.skip(isMobile, "only a desk has tabs beside the terminal");
   await page.setViewportSize({ width: 1400, height: 900 });
   const { sid } = await sessions.add({
     items: shelves(),
-    initiative: {
-      name: "catalogue-migration",
-      phases: [{ title: "Export the records", status: "in_progress" }],
-    },
+    initiative: INITIATIVE,
   });
   const items = page.locator("#main-items");
   const initiative = page.locator('#main-initiative [data-view="initiative"]');
   const control = page.locator("#control");
   const expectPlace = async (place: "items" | "initiative") => {
-    await expect(placeButton(page, place)).toHaveAttribute(
-      "aria-current",
-      "true",
-    );
+    await expectPlaceChosen(page, place);
     await expect(items).toBeVisible({ visible: place === "items" });
     await expect(initiative).toBeVisible({ visible: place === "initiative" });
     await expect(control).toBeVisible();
@@ -101,4 +121,325 @@ test("the row being read stands where it stood after a visit to the Control view
       message: "how far the row is from its place",
     })
     .toBeLessThanOrEqual(1);
+});
+
+test.describe("the row of tabs", () => {
+  test.skip(({ isMobile }) => isMobile, "a phone has the floating bar");
+  test.use({ viewport: { width: 1400, height: 900 } });
+
+  test("it is the lower edge of the header, over its whole width, and a press, 1 and 2 choose a tab", async ({
+    page,
+    sessions,
+    terminal,
+  }) => {
+    const { sid } = await sessions.add({
+      items: shelves(),
+      initiative: INITIATIVE,
+    });
+    await page.goto(`/#${sid}`);
+    await terminal.connected();
+    const row = rowOfTabs(page);
+    const items = placeButton(page, "items");
+    const initiative = placeButton(page, "initiative");
+
+    const header = await rectangleOf(page.locator("#session"));
+    const before = await rectangleOf(row);
+    expect(before.left).toBeCloseTo(header.left, 0);
+    expect(before.right).toBeCloseTo(header.right, 0);
+    expect(before.bottom).toBeCloseTo(header.bottom, 0);
+    await expect(row).toHaveCSS("border-bottom-width", "1px");
+    await expect(page.locator("#session")).toHaveCSS(
+      "border-bottom-width",
+      "0px",
+    );
+    for (const tab of [items, initiative]) {
+      const { width, height } = await rectangleOf(tab);
+      expect(height).toBe(44);
+      expect(width).toBeGreaterThanOrEqual(112);
+    }
+    expect((await rectangleOf(items)).left).toBeCloseTo(header.left, 0);
+    expect((await rectangleOf(items.locator(".icon"))).left).toBeCloseTo(
+      (await rectangleOf(page.locator("#session h1"))).left,
+      0,
+    );
+
+    const barOf = (tab: typeof items) =>
+      tab.evaluate((button) => {
+        const { content, height } = getComputedStyle(button, "::after");
+        return content === "none" ? null : height;
+      });
+    const expectChosen = async (
+      place: "items" | "initiative",
+      other: "items" | "initiative",
+    ) => {
+      await expectPlaceChosen(page, place);
+      await expect(placeButton(page, other)).toHaveAttribute(
+        "aria-selected",
+        "false",
+      );
+      expect(await barOf(placeButton(page, place))).toBe("3px");
+      expect(await barOf(placeButton(page, other))).toBeNull();
+      expect((await rectangleOf(row)).height).toBe(before.height);
+    };
+    await expectChosen("items", "initiative");
+    await page.keyboard.press("2");
+    await expectChosen("initiative", "items");
+    await expect(row.locator(":focus")).toHaveCount(0);
+    await page.keyboard.press("1");
+    await expectChosen("items", "initiative");
+    await expect(row.locator(":focus")).toHaveCount(0);
+    await initiative.click();
+    await expectChosen("initiative", "items");
+    await expect(initiative).toBeFocused();
+  });
+
+  test("with the focus on a tab the arrows choose among the tabs, and the page's keys do what they always do", async ({
+    page,
+    sessions,
+    terminal,
+  }) => {
+    const plan = { items: shelves(), initiative: INITIATIVE };
+    const [{ sid }, { sid: next }] = await sessions.addAll([plan, plan]);
+    await page.goto(`/#${sid}`);
+    await terminal.connected();
+    const items = placeButton(page, "items");
+    const initiative = placeButton(page, "initiative");
+    const atInitiative = new RegExp(`#${sid}/initiative$`);
+
+    await items.focus();
+    for (const [key, tab] of [
+      ["ArrowRight", initiative],
+      ["ArrowRight", items],
+      ["ArrowLeft", initiative],
+      ["Home", items],
+      ["End", initiative],
+      ["1", items],
+      ["2", initiative],
+    ] as const) {
+      await page.keyboard.press(key);
+      await expect(tab, `after ${key}`).toBeFocused();
+      await expect(tab).toHaveAttribute("aria-selected", "true");
+      await expect(page).toHaveURL(
+        tab === initiative ? atInitiative : new RegExp(`#${sid}$`),
+      );
+    }
+
+    /* A real press could also be the browser's own way back in its history. */
+    const leftToTheBrowser = await initiative.evaluate((tab) =>
+      tab.dispatchEvent(
+        new KeyboardEvent("keydown", {
+          key: "ArrowLeft",
+          altKey: true,
+          bubbles: true,
+          cancelable: true,
+        }),
+      ),
+    );
+    expect(leftToTheBrowser).toBe(true);
+    await expect(initiative).toBeFocused();
+    await expect(initiative).toHaveAttribute("aria-selected", "true");
+    await expect(page).toHaveURL(atInitiative);
+
+    await page.keyboard.press("l");
+    await expect(page).toHaveURL(new RegExp(`#${next}(/|$)`));
+  });
+
+  test("the Tab key stops at the chosen tab alone, between the header and the search field", async ({
+    page,
+    sessions,
+    terminal,
+  }) => {
+    const { sid } = await sessions.add({
+      items: shelves(),
+      initiative: INITIATIVE,
+    });
+    await page.goto(`/#${sid}`);
+    await terminal.connected();
+    const items = placeButton(page, "items");
+
+    await items.focus();
+    await page.keyboard.press("Tab");
+    await expect(page.locator("#q")).toBeFocused();
+    await page.keyboard.press("Shift+Tab");
+    await expect(items).toBeFocused();
+    await page.keyboard.press("Shift+Tab");
+    await expect(page.locator("#session :focus")).toHaveCount(1);
+    await expect(rowOfTabs(page).locator(":focus")).toHaveCount(0);
+  });
+
+  test("it names the blocks it leads to, and a session without an initiative has none", async ({
+    page,
+    sessions,
+  }) => {
+    const [{ sid }, { sid: plain }] = await sessions.addAll([
+      { items: shelves(), initiative: INITIATIVE },
+      { items: shelves() },
+    ]);
+    await page.goto(`/#${sid}`);
+    for (const place of ["items", "initiative"] as const) {
+      await openPlace(page, place);
+      const block = page.locator(`#main-${place}`);
+      await expect(block).toHaveRole("tabpanel");
+      await expect(block).toHaveAttribute("aria-labelledby", `place-${place}`);
+      await expect(placeButton(page, place)).toHaveAttribute(
+        "aria-controls",
+        `main-${place}`,
+      );
+    }
+
+    await page.goto(`/#${plain}`);
+    await expect(rowOf(page, "shelf-01")).toBeVisible();
+    await expect(page.locator("#session")).toBeVisible();
+    await expect(page.getByRole("tablist")).toHaveCount(0);
+    await expect(page.locator("#main-items")).not.toHaveAttribute("role");
+    await expect(page.locator("#main-items")).not.toHaveAttribute(
+      "aria-labelledby",
+    );
+  });
+
+  test("the tab of the initiative has a mark while a phase waits for the user", async ({
+    page,
+    sessions,
+  }) => {
+    const { sid } = await sessions.add({
+      items: shelves(),
+      initiative: INITIATIVE,
+    });
+    await page.clock.install();
+    const replies = await BoardReplies.of(page);
+    changeSummary(replies, sid, { groups: ONE_WAITS });
+    await page.goto(`/#${sid}`);
+    const tab = placeButton(page, "initiative");
+    const mark = tab.locator(".place-mark");
+    const words = "1 phase waits for you";
+
+    await expect(tab).toHaveAccessibleName(`Initiative ${words}`);
+    await expect(tab).toHaveAttribute("title", words);
+    await expect(tab).toHaveText("Initiative");
+    const { width, height } = await rectangleOf(mark);
+    expect([width, height]).toEqual([8, 8]);
+    const marked = await rectangleOf(rowOfTabs(page));
+
+    changeSummary(replies, sid, { groups: undefined });
+    await replies.read();
+    await expect(mark).toHaveCount(0);
+    await expect(tab).toHaveAccessibleName("Initiative");
+    await expect(tab).not.toHaveAttribute("title", /./);
+    expect((await rectangleOf(rowOfTabs(page))).height).toBe(marked.height);
+  });
+
+  for (const anchoring of [true, false])
+    test(`the row being read stays in place while the tabs go and come back, ${
+      anchoring ? "with" : "without"
+    } the browser's scroll anchoring`, async ({ page, sessions }) => {
+      const { sid } = await sessions.add({
+        items: shelves(40),
+        initiative: INITIATIVE,
+      });
+      await page.clock.install();
+      const replies = await BoardReplies.of(page);
+      await page.goto(`/#${sid}`);
+      const row = rowOfTabs(page);
+      await expect(row).toBeVisible();
+      if (!anchoring)
+        await page.addStyleTag({ content: "* { overflow-anchor: none }" });
+      const read = rowOf(page, "shelf-15");
+      await scrollRowTo(page.locator("#main-scroll"), read, 300);
+      const { top } = await rectangleOf(read);
+      const stays = async (after: string) =>
+        expect(
+          Math.abs((await rectangleOf(read)).top - top),
+          `how far the row is from its place after ${after}`,
+        ).toBeLessThanOrEqual(1);
+
+      replies.change((reply) =>
+        changeSession(reply, sid, { initiative: undefined }),
+      );
+      await replies.read();
+      await expect(row).toHaveCount(0);
+      await stays("the tabs went");
+
+      replies.change(() => {});
+      await replies.read();
+      await expect(row).toHaveCount(1);
+      await stays("the tabs came back");
+    });
+
+  test.describe("by touch, with the Overview at its least width", () => {
+    test.use({ viewport: { width: 1133, height: 744 }, hasTouch: true });
+
+    test("the tabs are higher, and no word is cut, even of three in 356 px", async ({
+      page,
+      sessions,
+    }) => {
+      const { sid } = await sessions.add({
+        items: shelves(),
+        initiative: INITIATIVE,
+      });
+      const replies = await BoardReplies.of(page);
+      changeSummary(replies, sid, { groups: ONE_WAITS });
+      await page.goto(`/#${sid}`);
+      const row = rowOfTabs(page);
+      const tabs = row.getByRole("tab");
+      await expect(row.locator(".place-mark")).toBeVisible();
+      await expect(tabs.first()).toContainText("20");
+      expect((await rectangleOf(page.locator("#main-scroll"))).width).toBe(380);
+
+      const expectWhole = async (count: number) => {
+        await expect(tabs).toHaveCount(count);
+        const { right } = await rectangleOf(row);
+        for (const tab of await tabs.all()) {
+          const box = await rectangleOf(tab);
+          expect(box.height).toBe(48);
+          expect(box.right).toBeLessThanOrEqual(right + 0.5);
+          expect((await inkOf(tab, tab)).cutOff).toBeLessThanOrEqual(0.5);
+        }
+      };
+      await expectWhole(2);
+
+      /* No session has a third tab, so a copy of one stands in for that of the Control view. */
+      await row.evaluate((element) => {
+        const third = element.lastElementChild!.cloneNode(true) as Element;
+        third.removeAttribute("id");
+        const drawing = third.querySelector(".icon")!;
+        drawing.parentElement!.replaceChildren(drawing, "Control");
+        element.append(third);
+        (element as HTMLElement).style.width = "356px";
+      });
+      await expectWhole(3);
+    });
+  });
+});
+
+test("the floating bar's buttons keep their size and say which place is on screen, and the blocks are no tab panels", async ({
+  page,
+  sessions,
+  isMobile,
+}) => {
+  test.skip(!isMobile, "a desk has the row of tabs");
+  await page.setViewportSize({ width: 375, height: 667 });
+  const { sid } = await sessions.add({
+    items: shelves(),
+    initiative: INITIATIVE,
+  });
+  await page.goto(`/#${sid}`);
+  const places = ["items", "initiative", "control"] as const;
+  for (const chosen of ["initiative", "items"] as const) {
+    await placeButton(page, chosen).click();
+    for (const place of places) {
+      const button = placeButton(page, place);
+      if (place === chosen)
+        await expect(button).toHaveAttribute("aria-current", "true");
+      else await expect(button).not.toHaveAttribute("aria-current");
+      await expect(button).not.toHaveAttribute("role");
+      await expect(button).not.toHaveAttribute("aria-selected");
+      const { width, height } = await rectangleOf(button);
+      expect(height, place).toBe(48);
+      /* A third of the window less the bar's insets, padding and gaps. */
+      expect(width, place).toBeCloseTo((375 - 24 - 8 - 8) / 3, 1);
+    }
+    await expect(page.locator(`#main-${chosen}`)).toBeVisible();
+    await expect(page.locator(`#main-${chosen}`)).not.toHaveAttribute("role");
+  }
+  await expect(page.getByRole("tablist")).toHaveCount(0);
 });

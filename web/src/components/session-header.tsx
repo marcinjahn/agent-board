@@ -1,5 +1,5 @@
 /* The header above the places: which session is on screen, how it is doing and, where the page has no
-   bar, the switch between its places and the session's menu. Where the bar heads the page it names
+   bar, the session's menu and the row of tabs for its places. Where the bar heads the page it names
    the session and its state, so the header holds only what the bar does not say. */
 
 import { createRef } from "preact";
@@ -33,7 +33,7 @@ import * as LayoutStore from "../stores/layout.ts";
 import * as Views from "../views.ts";
 import { LineParts } from "./line-parts.tsx";
 import { Mark, NoticeContent, SignBeside, SilencedBell } from "./marks.tsx";
-import { PlaceSwitch } from "./place-switch.tsx";
+import { PlaceTabs } from "./place-tabs.tsx";
 
 type Titled = {
   title: string;
@@ -50,7 +50,7 @@ type SessionFacts = {
 };
 
 type Places = {
-  /** Null where there is nothing to switch between. */
+  /** What the row of tabs shows, null where there is no row. */
   places: PlacesOnScreen | null;
 };
 
@@ -117,7 +117,7 @@ function readContent(session: ListedSession): HeaderContent {
   return {
     form: "full",
     underBar,
-    places: switchedPlaces(session),
+    places: tabbedPlaces(session),
     noTerminal:
       drawnAs("desk") && !saysEnd(session, standing)
         ? whyNoTerminal(session)
@@ -140,13 +140,18 @@ function saysEnd(session: ListedSession, standing: SessionStanding): boolean {
 }
 
 /* The terminal stands beside the Overview, so only the places of the Overview take turns. */
-function switchedPlaces(session: ListedSession): PlacesOnScreen | null {
+function tabbedPlaces(session: ListedSession): PlacesOnScreen | null {
   if (barStands()) return null;
   const all = placesOnScreen(session);
   const places = all.places.filter((place) => place !== "control");
   return places.length > 1
     ? { ...all, places, current: overviewPlace(all.current) }
     : null;
+}
+
+/* Whether the header draws the row of tabs. */
+export function hasPlaceTabs({ content }: HeaderSnapshot): boolean {
+  return content?.form === "full" && content.places !== null;
 }
 
 const head = createRef<HTMLElement>();
@@ -422,7 +427,7 @@ function Full({
         </div>
       )}
       {noTerminal && <p class="no-terminal">{noTerminal}</p>}
-      {places && <PlaceSwitch {...places} />}
+      {places && <PlaceTabs {...places} />}
     </>
   );
 }

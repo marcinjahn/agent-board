@@ -4,6 +4,7 @@
 
 import type { ComponentChildren } from "preact";
 
+import { placePanelAttributes } from "../marks.ts";
 import type {
   InitiativeView,
   ItemsPart,
@@ -16,7 +17,7 @@ import { FinishedItems, ItemGroup, Search } from "./items-frame.tsx";
 import { PageStateText } from "./page-states.tsx";
 import type { PageState } from "./page-states.tsx";
 import type { RowValues } from "./row-values.ts";
-import { SessionHeader } from "./session-header.tsx";
+import { hasPlaceTabs, SessionHeader } from "./session-header.tsx";
 import type { HeaderSnapshot } from "./session-header.tsx";
 import { WindowNoticeLine } from "./window-notice.tsx";
 
@@ -44,13 +45,19 @@ export function Overview({ overview, menu, rowValues, timeLabels }: Props) {
   const lists = overview?.lists ?? overview?.hiddenLists;
   const place = overview?.lists?.place;
   const drawn = { rowValues, timeLabels };
+  const tabbed = !!overview && hasPlaceTabs(overview.header);
   return (
     <main id="app" hidden={!!overview?.hidden}>
       <div class="main-column" id="main-views">
         <SessionHeader header={overview && overview.header} menu={menu} />
         {overview?.state && <PageStateText state={overview.state} />}
       </div>
-      <div class="main-column" id="main-items" hidden={place !== "items"}>
+      <div
+        class="main-column"
+        id="main-items"
+        {...(tabbed && placePanelAttributes("items"))}
+        hidden={place !== "items"}
+      >
         {lists && (
           <ItemsContent
             {...itemsOf(lists)}
@@ -62,6 +69,7 @@ export function Overview({ overview, menu, rowValues, timeLabels }: Props) {
       <div
         class="main-column"
         id="main-initiative"
+        {...(tabbed && placePanelAttributes("initiative"))}
         hidden={place !== "initiative"}
       >
         {lists?.initiative && (

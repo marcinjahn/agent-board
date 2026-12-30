@@ -347,7 +347,7 @@
     .wrap[data-arrangement="desk"] .sessions :is(.start-bar, .grouped-head),
     .wrap[data-arrangement="desk"]
       .main-scroll
-      :is(.places, .search, .grouped-rows, button.grouped-label, .start-browser) {
+      :is(.place-tabs, .search, .grouped-rows, button.grouped-label, .start-browser) {
       position: relative;
       z-index: 4;
     }

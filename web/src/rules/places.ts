@@ -80,3 +80,28 @@ export function placeOfKey(key: string, facts: PlaceFacts): Place | null {
 export function keyOfPlace(place: Place): string {
   return KEYS[place];
 }
+
+type PressedKey = Pick<KeyboardEvent, "key" | "ctrlKey" | "altKey" | "metaKey">;
+
+/* The place that a key chooses while a tab of `places` has the focus, null for a key that the row of
+   tabs leaves to the page or the browser. */
+export function placeOfTabKey(
+  places: Place[],
+  chosen: Place,
+  { key, ctrlKey, altKey, metaKey }: PressedKey,
+): Place | null {
+  if (ctrlKey || altKey || metaKey) return null;
+  const at = places.indexOf(chosen);
+  switch (key) {
+    case "ArrowLeft":
+      return places.at(at - 1) ?? null;
+    case "ArrowRight":
+      return places[(at + 1) % places.length] ?? null;
+    case "Home":
+      return places[0] ?? null;
+    case "End":
+      return places.at(-1) ?? null;
+    default:
+      return null;
+  }
+}

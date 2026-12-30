@@ -3,13 +3,18 @@
 import assert from "node:assert";
 import { afterEach, beforeEach, test, vi } from "vitest";
 
-import type { Pause, Session, SessionControls } from "../../src/payloads.ts";
+import type {
+  InitiativeSummary,
+  Pause,
+  Session,
+  SessionControls,
+} from "../../src/payloads.ts";
 import type { Arrangement } from "../../src/rules/page-layout.ts";
 
 beforeEach(() => vi.resetModules());
 afterEach(() => {
   vi.unstubAllGlobals();
-  vi.doUnmock("../../src/components/place-switch.tsx");
+  vi.doUnmock("../../src/components/place-tabs.tsx");
   vi.doUnmock("../../src/session-pausing.ts");
 });
 
@@ -36,8 +41,8 @@ async function loaded(arrangement: Arrangement) {
   vi.stubGlobal("document", {
     querySelector: () => ({ getAttribute: () => arrangement }),
   });
-  vi.doMock("../../src/components/place-switch.tsx", () => ({
-    PlaceSwitch: () => null,
+  vi.doMock("../../src/components/place-tabs.tsx", () => ({
+    PlaceTabs: () => null,
   }));
   vi.doMock("../../src/session-pausing.ts", () => ({
     resumeSession: async () => {},
@@ -119,19 +124,21 @@ test("the bar has the tag of a tagged session, and none for another", async () =
 });
 
 /* What the header holds beside the terminal. */
+const DESK_PARTS = {
+  header: "full",
+  bar: false,
+  frame: true,
+  keyRow: false,
+  messageBox: true,
+  messageGrows: "focus-or-text",
+  form: "block",
+} as const;
+
 async function headerOf(session: Session) {
   const { Layout } = await loaded("desk");
   const { readHeader } =
     await import("../../src/components/session-header.tsx");
-  Layout.parts.value = {
-    header: "full",
-    bar: false,
-    frame: true,
-    keyRow: false,
-    messageBox: true,
-    messageGrows: "focus-or-text",
-    form: "block",
-  };
+  Layout.parts.value = DESK_PARTS;
   const { content } = readHeader(session);
   return content?.form === "full" ? content : null;
 }
@@ -288,6 +295,68 @@ test("the header and the bar mark a silenced session", async () => {
   const { readBarTitle } = await import("../../src/components/phone-bar.tsx");
   Board.sessions.value = [silenced];
   assert.strictEqual(readBarTitle()?.silenced, true);
+});
+
+const PLAN: InitiativeSummary = {
+  slug: "catalogue-migration",
+  stamp: "1",
+  total: 5,
+  counts: { in_progress: 5 },
+  groups: { waiting: 2, work: 2, next: 1, completed: 0 },
+  current: null,
+  currentCount: 0,
+  problem: null,
+};
+
+/* What the row of tabs in the header is drawn from, null where there is no row. */
+async function tabsOf(changes: Partial<Session>) {
+  const session: Session = {
+    ...live,
+    views: ["initiative"],
+    ...changes,
+  };
+  const { Board, Layout } = await loaded("desk");
+  const { register, registered } = await import("../../src/views.ts");
+  if (!registered().length)
+    register((await import("../../src/views/initiative.ts")).default);
+  Board.sessions.value = [session];
+  Layout.parts.value = DESK_PARTS;
+  const { hasPlaceTabs, readHeader } =
+    await import("../../src/components/session-header.tsx");
+  const header = readHeader(session);
+  assert.ok(header.content?.form === "full");
+  const { places } = header.content;
+  assert.strictEqual(hasPlaceTabs(header), places !== null);
+  return places;
+}
+
+test("the header has tabs for the places beside the terminal, and none for a single one", async () => {
+  const tabs = await tabsOf({ initiative: PLAN });
+  assert.deepStrictEqual(tabs?.places, ["items", "initiative"]);
+  assert.strictEqual(tabs.current, "items");
+  assert.strictEqual(await tabsOf({}), null);
+});
+
+test("the tabs have the number of the phases that wait, where the summary can be relied on for it", async () => {
+  const { groups, ...ungrouped } = PLAN;
+  const problem = { reason: "It could not be read.", since: ASKED };
+  for (const [name, initiative, waiting] of [
+    ["with groups", PLAN, 2],
+    ["without groups", ungrouped, 0],
+    ["with a problem", { ...PLAN, problem }, 0],
+  ] as const) {
+    const tabs = await tabsOf({ initiative });
+    assert.strictEqual(tabs?.waitingPhases, waiting, name);
+  }
+});
+
+test("the tabs of a silenced session are quiet and count the same phases", async () => {
+  const tabs = await tabsOf({
+    initiative: PLAN,
+    silenced: { since: ASKED },
+  });
+  assert.strictEqual(tabs?.waiting.silenced, true);
+  assert.strictEqual(tabs.waitingPhases, 2);
 });
 
 test("the Overview of a starting session says so where it stands beside the terminal", async () => {

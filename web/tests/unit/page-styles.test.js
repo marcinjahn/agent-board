@@ -38,7 +38,7 @@ const CORNER = new RegExp(
 );
 
 /* What is round whatever corners are chosen. */
-const ROUND = [".count", ".grouped-box"];
+const ROUND = [".count", ".grouped-box", ".place-mark"];
 
 /* The one bar that floats has corners of its own, which are only smaller where the others are
    square. */
