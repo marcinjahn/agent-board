@@ -428,6 +428,8 @@ for (const { name, wide } of [
       "#session-pause",
       "#session-force-pause",
       "#session-silence",
+      "#session-attach-copy",
+      "#session-window",
       "#archive",
       "#end-session",
     ]) {
@@ -637,6 +639,8 @@ test("the keyboard goes through the buttons of a phone's menu and passes over it
     "#session-pause",
     "#session-force-pause",
     "#session-silence",
+    "#session-attach-copy",
+    "#session-window",
     "#archive",
     "#end-session",
   ];
@@ -669,3 +673,151 @@ test("on a desk the menu does not repeat the title of the header above it", asyn
   await expect(sessionMenu(page).getByRole("heading")).toHaveCount(0);
   await expect(sessionMenu(page)).not.toContainText(title);
 });
+
+const WINDOW_ROUTE = /\/api\/sessions\/[^/]+\/window$/;
+const windowEntry = (page: Page) =>
+  sessionMenu(page).locator("#session-window");
+
+test(
+  "the menu of a live session with a name says how to join it and offers a window, above Archive",
+  { tag: "@any-size" },
+  async ({ page, sessions }) => {
+    const replies = await BoardReplies.of(page);
+    const { sid } = await sessions.add();
+    await page.goto(`/#${sid}`);
+    await openSessionMenu(page);
+
+    const menu = sessionMenu(page);
+    await expect(menu.locator("#session-attach code")).toHaveText(
+      `agent-board attach ${sid}`,
+    );
+    await expect(menu.locator("#session-attach-copy")).toHaveText("Copy");
+    await expect(windowEntry(page)).toHaveText("Open a terminal window");
+    const below = async (id: string) =>
+      (await rectangleOf(menu.locator(id))).top;
+    expect(await below("#session-attach")).toBeLessThan(
+      await below("#session-window"),
+    );
+    expect(await below("#session-window")).toBeLessThan(
+      await below("#archive"),
+    );
+
+    for (const fields of [{ name: undefined }, { live: false }]) {
+      await closeSessionMenu(page);
+      replies.change((reply) => changeSession(reply, sid, fields));
+      await page.reload();
+      await openSessionMenu(page);
+      await expect(menu.locator("#archive")).toBeVisible();
+      await expect(menu.locator("#session-attach")).toHaveCount(0);
+      await expect(windowEntry(page)).toHaveCount(0);
+    }
+  },
+);
+
+test(
+  "a window is asked for once, and the menu closes when it is there",
+  { tag: "@any-size" },
+  async ({ page, sessions }) => {
+    const sent: unknown[] = [];
+    let answer!: () => void;
+    const answered = new Promise<void>((resolve) => (answer = resolve));
+    await page.route(WINDOW_ROUTE, async (route) => {
+      sent.push(route.request().postDataJSON());
+      await answered;
+      await route.fulfill({ json: {} });
+    });
+    const { sid } = await sessions.add();
+    await page.goto(`/#${sid}`);
+    await openSessionMenu(page);
+
+    await windowEntry(page).click();
+    await expect(windowEntry(page)).toHaveAttribute("aria-disabled", "true");
+    await windowEntry(page).click({ force: true });
+    answer();
+    await expect(sessionMenu(page)).toBeHidden();
+    expect(sent).toEqual([{}]);
+  },
+);
+
+test(
+  "a window that could not be opened is said in the menu, in the server's words",
+  { tag: "@any-size" },
+  async ({ page, sessions }) => {
+    const words = "No window can be opened: there is no desktop";
+    await page.route(WINDOW_ROUTE, (route) =>
+      route.fulfill({ status: 409, json: { error: words } }),
+    );
+    const { sid } = await sessions.add();
+    await page.goto(`/#${sid}`);
+    await openSessionMenu(page);
+
+    await windowEntry(page).click();
+    await expect(sessionMenu(page).getByRole("alert")).toHaveText(words);
+    await expect(sessionMenu(page)).toBeVisible();
+
+    await closeSessionMenu(page);
+    await openSessionMenu(page);
+    await expect(sessionMenu(page).getByRole("alert")).toHaveCount(0);
+  },
+);
+
+test("over plain HTTP the command is copied from within a phone's menu", async ({
+  page,
+  isMobile,
+  sessions,
+}) => {
+  test.skip(!isMobile, "a phone reaches the board without the clipboard API");
+  /* What the browser itself copies: the selection of the field that the copy starts in. */
+  await page.addInitScript(() => {
+    Object.defineProperty(navigator, "clipboard", { value: undefined });
+    document.addEventListener("copy", ({ target }) => {
+      if (target instanceof HTMLTextAreaElement)
+        document.documentElement.dataset.copied = target.value.slice(
+          target.selectionStart,
+          target.selectionEnd,
+        );
+    });
+  });
+  const { sid } = await sessions.add();
+  await page.goto(`/#${sid}`);
+  await openSessionMenu(page);
+
+  const copy = sessionMenu(page).locator("#session-attach-copy");
+  await copy.click();
+  await expect(page.locator("html")).toHaveAttribute(
+    "data-copied",
+    `agent-board attach ${sid}`,
+  );
+  await expect(copy).toHaveText("Copied");
+  await expect(copy).toBeFocused();
+  await expect(page.locator("textarea.clipboard-buffer")).toHaveCount(0);
+  await expect(copy).toHaveText("Copy");
+});
+
+for (const { name, wide } of [
+  { name: "the default font", wide: false },
+  { name: "a wide font", wide: true },
+])
+  test(`in ${name} a long name breaks inside a narrow phone's menu`, async ({
+    page,
+    isMobile,
+    sessions,
+  }) => {
+    test.skip(!isMobile, "only a phone's menu is this narrow");
+    const long = "opening-hours-of-every-branch-".repeat(5);
+    const replies = await BoardReplies.of(page);
+    const { sid } = await sessions.add();
+    replies.change((reply) => changeSession(reply, sid, { name: long }));
+    await page.setViewportSize({ width: 320, height: 568 });
+    await page.goto(`/#${sid}`);
+    if (wide) await useWideFont(page);
+    await openSessionMenu(page);
+
+    const command = sessionMenu(page).locator("#session-attach code");
+    await expect(command).toHaveText(`agent-board attach ${long}`);
+    for (const part of [command, sessionMenu(page).locator(".pane-body")]) {
+      const { width, visibleWidth } = await scrollOf(part);
+      expect(width, `the width of ${part}`).toBeLessThanOrEqual(visibleWidth);
+    }
+    await pressForTrial(page, "#session-attach-copy");
+  });

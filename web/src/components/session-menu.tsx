@@ -1,7 +1,7 @@
-/* The menu of the session on screen with its button: the tag, the pause and the silence, the archiving
-   and the end of the session and, on a phone, before them the session's whole title and what the
-   terminal says. Both follow
-   `LayoutStore.menuOpen` by themselves, so that opening the menu draws nothing else of the page. */
+/* The menu of the session on screen with its button: the tag, the pause and the silence, the ways to
+   its terminal, the archiving and the end of the session and, on a phone, before them the session's
+   whole title and what the terminal says. Both follow `LayoutStore.menuOpen` by themselves, so that
+   opening the menu draws nothing else of the page. */
 
 import { createRef } from "preact";
 import { useLayoutEffect, useRef } from "preact/hooks";
@@ -10,6 +10,8 @@ import { focusIfSeen } from "../focus.ts";
 import * as LayoutStore from "../stores/layout.ts";
 import { ArchiveControl, focusArchiveControl } from "./archive-control.tsx";
 import type { ArchiveSnapshot } from "./archive-control.tsx";
+import { AttachControl, focusAttachControl } from "./attach-control.tsx";
+import type { AttachSnapshot } from "./attach-control.tsx";
 import { EndControl, focusEndControl } from "./end-control.tsx";
 import type { EndSnapshot } from "./end-control.tsx";
 import { Icon } from "./marks.tsx";
@@ -34,16 +36,25 @@ export type MenuSnapshot = {
   tag: TagSnapshot | null;
   /** Null where the session can be neither paused, resumed nor silenced. */
   pause: PauseSnapshot | null;
+  /** Null where no terminal can join the session. */
+  attach: AttachSnapshot | null;
 };
 
 /* The menu with nothing asked and no failure said; the same object where that is so already. */
 export function withNothingAsked(menu: MenuSnapshot): MenuSnapshot {
-  const { archive, tag } = menu;
-  if (!archive?.confirming && !archive?.failed && !tag?.failed) return menu;
+  const { archive, tag, attach } = menu;
+  if (
+    !archive?.confirming &&
+    !archive?.failed &&
+    !tag?.failed &&
+    !attach?.failed
+  )
+    return menu;
   return {
     ...menu,
     archive: archive && { ...archive, confirming: false, failed: false },
     tag: tag && { ...tag, failed: false },
+    attach: attach && { ...attach, failed: "" },
   };
 }
 
@@ -160,6 +171,7 @@ function MenuEntries({
     <>
       <TagControl tag={menu && menu.tag} />
       <PauseControl pause={menu && menu.pause} onPressed={onClose} />
+      <AttachControl attach={menu && menu.attach} />
       <ArchiveControl archive={menu && menu.archive} />
       <EndControl end={menu && menu.end} />
     </>
@@ -167,7 +179,12 @@ function MenuEntries({
 }
 
 function focusFirstEntry(): void {
-  if (!focusTagControl() && !focusPauseControl() && !focusArchiveControl())
+  if (
+    !focusTagControl() &&
+    !focusPauseControl() &&
+    !focusAttachControl() &&
+    !focusArchiveControl()
+  )
     focusEndControl();
 }
 

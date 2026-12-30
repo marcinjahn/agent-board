@@ -52,10 +52,13 @@ export function chosenLocation(
 export function startChoiceOf(
   location: SessionLocation | undefined,
   mode: string,
+  window?: boolean,
 ): StartChoice | undefined {
   if (!location) return undefined;
-  if (location !== "cage" || !mode) return { location };
-  return { location, mode: mode as CageMode };
+  const choice: StartChoice = { location };
+  if (location === "cage" && mode) choice.mode = mode as CageMode;
+  if (window !== undefined) choice.window = window;
+  return choice;
 }
 
 export function whatWillHappen(paused: boolean): string {

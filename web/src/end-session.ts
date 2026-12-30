@@ -6,6 +6,7 @@ import {
   focusArchiveControl,
 } from "./components/archive-control.tsx";
 import type { ArchiveSnapshot } from "./components/archive-control.tsx";
+import type { AttachSnapshot } from "./components/attach-control.tsx";
 import {
   endControlHasFocus,
   focusEndControl,
@@ -224,6 +225,21 @@ function readMenu(end: EndSnapshot | null): MenuSnapshot | null {
     archive,
     tag: readTag(session),
     pause: readPause(session),
+    attach: live ? readAttach(session) : null,
+  };
+}
+
+/* The server names a session that a terminal can join. */
+function readAttach(session: ListedSession): AttachSnapshot | null {
+  const name = str(session.name);
+  if (!session.live || !name) return null;
+  const sid = session.id;
+  const failed = SelectionStore.windowFailed.value;
+  return {
+    sid,
+    name,
+    underWay: !!SelectionStore.windowsOpening.value[sid],
+    failed: failed?.sid === sid ? failed.words : "",
   };
 }
 

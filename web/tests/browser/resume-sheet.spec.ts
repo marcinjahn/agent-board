@@ -17,6 +17,8 @@ type Stubs = {
   location?: SessionLocation;
   cageModes?: string[];
   refusal?: { status: number; json: object };
+  /** What the server says beside what an older one does. */
+  offer?: object;
 };
 
 /** An ended session that can be resumed, and a server that only notes what it is asked to start. */
@@ -28,6 +30,7 @@ async function endedSession(
     location = "host",
     cageModes = ["auto", "plan"],
     refusal,
+    offer,
   }: Stubs = {},
 ) {
   const posted: unknown[] = [];
@@ -57,6 +60,7 @@ async function endedSession(
         recentDirectories: [],
         cageModes,
         defaultCageMode: "auto",
+        ...offer,
       },
     }),
   );
@@ -313,4 +317,86 @@ test("at 320 px in a wide font every control is whole and large enough", async (
         .map((element) => element.outerHTML.slice(0, 80)),
     );
   expect(overflowing).toEqual([]);
+});
+
+/** A host with no desktop, under a setting that opens a window. */
+const NO_DESKTOP = {
+  available: false,
+  reason: "there is no desktop",
+  openWindow: true,
+  withoutWindow: { available: true, reason: null },
+};
+const windowSwitch = (page: Page) => sheet(page).locator("#resume-window");
+
+test("a server that knows no start without a window gets no switch in the sheet", async ({
+  page,
+  sessions,
+}) => {
+  await endedSession(page, sessions);
+  await openSheet(page);
+
+  await expect(resume(page)).toBeEnabled();
+  await expect(windowSwitch(page)).toHaveCount(0);
+});
+
+test("a host with no desktop resumes with the switch off, and says why not with it on", async ({
+  page,
+  sessions,
+}) => {
+  const { posted } = await endedSession(page, sessions, { offer: NO_DESKTOP });
+  await openSheet(page);
+  const reason = "Sessions cannot be started right now: there is no desktop";
+  const words = sheet(page).getByText("The session runs without a window.");
+
+  await expect(windowSwitch(page)).toBeChecked();
+  await expect(resume(page)).toBeDisabled();
+  await expect(sheet(page)).toContainText(reason);
+
+  await windowSwitch(page).uncheck();
+  await expect(resume(page)).toBeEnabled();
+  await expect(sheet(page)).not.toContainText(reason);
+  await expect(words).toHaveText(
+    "The session runs without a window. Use it from the board, or join it later with agent-board attach.",
+  );
+
+  await page.keyboard.press("Escape");
+  await expect(sheet(page)).toBeHidden();
+  await openSheet(page);
+  await expect(windowSwitch(page)).toBeChecked();
+
+  await windowSwitch(page).uncheck();
+  await resume(page).click();
+  await expect
+    .poll(() => posted)
+    .toEqual([{ location: "host", window: false }]);
+});
+
+test("the switch opens off under that setting, and a resumed start left so says nothing of a window", async ({
+  page,
+  sessions,
+}) => {
+  const { posted } = await endedSession(page, sessions, {
+    offer: { ...NO_DESKTOP, openWindow: false },
+  });
+  await openSheet(page);
+
+  await expect(windowSwitch(page)).not.toBeChecked();
+  await resume(page).click();
+  await expect.poll(() => posted).toEqual([{ location: "host" }]);
+});
+
+test("the one-press Resume says nothing of a window", async ({
+  page,
+  sessions,
+}) => {
+  const { posted } = await endedSession(page, sessions, {
+    offer: { ...NO_DESKTOP, openWindow: false },
+  });
+  await openSessionMenu(page);
+  await sessionMenu(page)
+    .getByRole("button", { name: "Resume", exact: true })
+    .click();
+
+  await expect.poll(() => posted).toHaveLength(1);
+  expect(posted[0]).not.toHaveProperty("window");
 });

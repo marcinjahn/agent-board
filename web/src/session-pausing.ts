@@ -37,8 +37,13 @@ import * as RowStore from "./stores/rows.ts";
 import * as ControlsStore from "./stores/session-controls.ts";
 import type { Press, SilenceFailure } from "./stores/session-controls.ts";
 
-/* Where to start a session again, and with what permissions in a cage. */
-export type StartChoice = { location: SessionLocation; mode?: CageMode };
+/* Where to start a session again, with what permissions in a cage, and whether in a terminal
+   window where the server's setting is not to decide. */
+export type StartChoice = {
+  location: SessionLocation;
+  mode?: CageMode;
+  window?: boolean;
+};
 
 /* ---------- one session ---------- */
 

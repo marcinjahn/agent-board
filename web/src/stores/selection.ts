@@ -60,3 +60,9 @@ export const archiveFailed = signal<string | null>(null);
 
 /* The sid whose last chosen tag was not saved. */
 export const tagFailed = signal<string | null>(null);
+
+/* The sids for which a terminal window is being opened. */
+export const windowsOpening = signal<Record<string, true>>({});
+
+/* Why the last press for a terminal window opened none. */
+export const windowFailed = signal<{ sid: string; words: string } | null>(null);

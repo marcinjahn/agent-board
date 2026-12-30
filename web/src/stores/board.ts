@@ -13,6 +13,8 @@ export type ShownStartingSession = {
   live: true;
   controllable: true;
   directory: string;
+  /** No terminal window shows it, so the page says how to join it from a terminal. */
+  withoutWindow?: true;
 };
 
 /* A session whose board the server could not read. */

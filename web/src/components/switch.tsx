@@ -3,10 +3,12 @@
 /* While `busy` a press changes nothing; the switch is not `disabled`, which would take the focus
    from it. */
 export function Switch({
+  id,
   on,
   busy = false,
   onSwitch,
 }: {
+  id?: string;
   on: boolean;
   busy?: boolean;
   onSwitch: (on: boolean) => void;
@@ -18,6 +20,7 @@ export function Switch({
   return (
     <input
       type="checkbox"
+      id={id}
       class={drawn ? "switch drawn" : "switch"}
       {...asSwitch}
       checked={on}

@@ -34,6 +34,19 @@ test("a cage mode is sent for a cage only", () => {
   assert.strictEqual(startChoiceOf(undefined, "plan"), undefined);
 });
 
+test("a start says whether to open a window only where it was asked", () => {
+  assert.deepStrictEqual(startChoiceOf("host", "plan", false), {
+    location: "host",
+    window: false,
+  });
+  assert.deepStrictEqual(startChoiceOf("cage", "plan", true), {
+    location: "cage",
+    mode: "plan",
+    window: true,
+  });
+  assert.strictEqual(startChoiceOf(undefined, "plan", false), undefined);
+});
+
 test("the location it ran in is chosen until another is picked", () => {
   assert.strictEqual(chosenLocation(BOTH, null), "host");
   assert.strictEqual(chosenLocation(BOTH, "cage"), "cage");

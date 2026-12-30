@@ -9,6 +9,7 @@ import type {
   StartedReply,
 } from "./payloads.ts";
 import { str } from "./rules/notification-rules.ts";
+import type { WindowChoice } from "./rules/start-window.ts";
 import { getJson, sendForReply } from "./server.ts";
 import * as StartFormStore from "./stores/start-form.ts";
 import type {
@@ -23,6 +24,8 @@ export type StartRequest = {
   location: string;
   mode?: string;
   prompt?: string;
+  /** Whether a terminal window opens; absent where the server's setting decides. */
+  window?: boolean;
 };
 
 function stringList(value: unknown): string[] {
@@ -83,10 +86,22 @@ function offerOf(info: Partial<StartReply>): StartOffer {
     available: info.available === true,
     reason: str(info.reason),
     notice: str(info.startNotice),
+    windowChoice: windowChoiceOf(info),
     home: str(info.home),
     recentDirectories: stringList(info.recentDirectories),
     cageModes,
     cageMode: cageModes.includes(usual) ? usual : cageModes[0],
+  };
+}
+
+function windowChoiceOf(info: Partial<StartReply>): WindowChoice {
+  if (typeof info.openWindow !== "boolean") return null;
+  return {
+    openByDefault: info.openWindow,
+    withoutWindow: {
+      available: info.withoutWindow?.available === true,
+      reason: str(info.withoutWindow?.reason),
+    },
   };
 }
 

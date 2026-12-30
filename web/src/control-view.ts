@@ -25,7 +25,13 @@ import {
 import type { ControlParts } from "./rules/page-layout.ts";
 import type { RowMark } from "./rules/row-marks.ts";
 import * as SessionFollow from "./rules/session-follow.ts";
-import { controlLive, controlState, whyNoTerminal } from "./sessions.ts";
+import {
+  controlLive,
+  controlState,
+  displayedTitle,
+  startingOver,
+  whyNoTerminal,
+} from "./sessions.ts";
 import type { ListedSession } from "./sessions.ts";
 import * as BoardStore from "./stores/board.ts";
 import * as DrawingStore from "./stores/drawing.ts";
@@ -57,9 +63,16 @@ export function drawControlOf(session: ListedSession | null): void {
     shown: !!session,
     hint: session ? whyNoTerminal(session) : "",
     live: !!session && controlState(session) === "live",
+    attachName: attachNameOf(session),
   });
   /* The session's menu shows this line also with no Control view. */
   if (!session) showControlState("", CONTROL_MARKS.none);
+}
+
+/* The name by which a terminal joins a starting session that no window shows, else "". */
+function attachNameOf(session: ListedSession | null): string {
+  if (!session?.starting || !session.withoutWindow) return "";
+  return startingOver(session.id) ? "" : displayedTitle(session);
 }
 
 /* Whether the Control view shows `session`, and in the state it is in. */

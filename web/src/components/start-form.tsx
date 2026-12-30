@@ -12,18 +12,20 @@ import type {
 import { useLayoutEffect, useRef, useState } from "preact/hooks";
 
 import { scrollsWithin } from "../rules/page-layout.ts";
+import { opensWindow, startWayOf, windowAsked } from "../rules/start-window.ts";
 import { browseDirectories, closeBrowser } from "../start-form.ts";
 import type { StartRequest } from "../start-form.ts";
 import * as LayoutStore from "../stores/layout.ts";
 import * as StartFormStore from "../stores/start-form.ts";
 import type { StartOffer } from "../stores/start-form.ts";
 import { DirectoryBrowser, DirectoryButton } from "./directory-browser.tsx";
-import { NoticeBox } from "./marks.tsx";
 import {
   Choice,
   chosenIn,
+  OfferNotice,
   OfferUnread,
   StartFailure,
+  WindowSwitch,
 } from "./start-controls.tsx";
 
 const panel = createRef<HTMLElement>();
@@ -154,6 +156,9 @@ function Fields({ offer, onClose, onSubmit }: { offer: StartOffer } & Actions) {
   const prompt = useRef<HTMLTextAreaElement>(null);
   const directoryChosen = useRef(false);
   const [location, setLocation] = useState("cage");
+  const [pickedWindow, setPickedWindow] = useState<boolean | null>(null);
+  const openWindow = opensWindow(offer.windowChoice, pickedWindow);
+  const way = startWayOf(offer, openWindow);
   const browser = StartFormStore.browser.value;
   const busy = StartFormStore.course.value === "running";
 
@@ -179,6 +184,8 @@ function Fields({ offer, onClose, onSubmit }: { offer: StartOffer } & Actions) {
       request.mode = chosenIn(event.currentTarget, "start-mode");
     const text = prompt.current?.value ?? "";
     if (text.trim()) request.prompt = text;
+    const asked = windowAsked(offer.windowChoice, openWindow);
+    if (asked !== undefined) request.window = asked;
     onSubmit(request);
   }
 
@@ -195,14 +202,14 @@ function Fields({ offer, onClose, onSubmit }: { offer: StartOffer } & Actions) {
           foot={
             <>
               <div class="start-status" id="start-status" role="status">
-                <Course />
+                <Course openWindow={openWindow} />
               </div>
               <div class="start-actions">
                 <button
                   type="submit"
                   class="btn primary"
                   id="start-submit"
-                  disabled={busy || !offer.available}
+                  disabled={busy || !way.available}
                 >
                   Start
                 </button>
@@ -211,7 +218,7 @@ function Fields({ offer, onClose, onSubmit }: { offer: StartOffer } & Actions) {
             </>
           }
         >
-          <OfferNotice offer={offer} />
+          <OfferNotice way={way} noticeId="start-notice" />
           <fieldset class="start-fields" id="start-fields" disabled={busy}>
             <div class="start-field">
               <label class="start-label" for="start-directory">
@@ -257,6 +264,13 @@ function Fields({ offer, onClose, onSubmit }: { offer: StartOffer } & Actions) {
               values={["cage", "host"]}
               chosen="cage"
             />
+            {offer.windowChoice && (
+              <WindowSwitch
+                id="start-window"
+                on={openWindow}
+                onSwitch={setPickedWindow}
+              />
+            )}
             {/* The cage mode applies to a cage only. */}
             <Choice
               name="start-mode"
@@ -294,21 +308,6 @@ function Fields({ offer, onClose, onSubmit }: { offer: StartOffer } & Actions) {
   );
 }
 
-function OfferNotice({ offer }: { offer: StartOffer }) {
-  if (!offer.available)
-    return (
-      <NoticeBox tone="bad">
-        {"Sessions cannot be started right now" +
-          (offer.reason ? ": " + offer.reason : "")}
-      </NoticeBox>
-    );
-  return offer.notice ? (
-    <NoticeBox tone="warn" id="start-notice">
-      {offer.notice}
-    </NoticeBox>
-  ) : null;
-}
-
 function RecentDirectories({
   directories,
   onChoose,
@@ -335,11 +334,17 @@ function RecentDirectories({
   );
 }
 
-function Course() {
+function Course({ openWindow }: { openWindow: boolean }) {
   const course = StartFormStore.course.value;
   if (!course) return null;
   if (course === "running")
-    return <p class="hint">Opening a window on the desktop…</p>;
+    return (
+      <p class="hint">
+        {openWindow
+          ? "Opening a window on the desktop…"
+          : "Starting without a window…"}
+      </p>
+    );
   return <StartFailure failure={course.failure} output={course.output} />;
 }
 

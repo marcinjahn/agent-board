@@ -66,13 +66,44 @@ test("a form that opens asks what may be started", async () => {
     recentDirectories: ["/work/made-up"],
     cageModes: ["auto", "plan"],
     cageMode: "plan",
+    windowChoice: null,
   });
+});
+
+test.each([true, false])(
+  "a server that can start without a window says which way it takes: %s",
+  async (openWindow) => {
+    const { form, store, requests } = await loaded();
+    form.openForm();
+    await requests[0]?.answer({
+      available: false,
+      reason: "no desktop",
+      openWindow,
+      withoutWindow: { available: true, reason: null },
+    });
+    assert.partialDeepStrictEqual(store.offer.value, {
+      windowChoice: {
+        openByDefault: openWindow,
+        withoutWindow: { available: true, reason: "" },
+      },
+    });
+  },
+);
+
+test("a start sends what was asked about the window", async () => {
+  const { form, requests } = await loaded();
+  form.openForm();
+  form.submitStart({ ...REQUEST, window: false });
+  assert.deepStrictEqual(requests[1]?.body, { ...REQUEST, window: false });
 });
 
 test("the first cage mode is chosen where the usual one is not offered", async () => {
   const { form, store, requests } = await loaded();
   form.openForm();
-  await requests[0]?.answer({ cageModes: ["auto", "plan"], defaultCageMode: "bypass" });
+  await requests[0]?.answer({
+    cageModes: ["auto", "plan"],
+    defaultCageMode: "bypass",
+  });
   assert.partialDeepStrictEqual(store.offer.value, { cageMode: "auto" });
 });
 
@@ -100,14 +131,22 @@ test("a listing for a form closed and opened again changes nothing", async () =>
     [true, null],
   );
   assert.strictEqual(requests[3]?.path, "api/directories?path=%2Fsecond%20dir");
-  await requests[3]?.answer({ path: "/second dir", parent: null, directories: ["a"] });
+  await requests[3]?.answer({
+    path: "/second dir",
+    parent: null,
+    directories: ["a"],
+  });
   assert.strictEqual(store.browser.value.listing?.path, "/second dir");
 });
 
 test("a directory that cannot be read leaves the last one listed", async () => {
   const { form, store, requests } = await loaded();
   form.browseDirectories("");
-  await requests[0]?.answer({ path: "/work", parent: "/", directories: ["locked"] });
+  await requests[0]?.answer({
+    path: "/work",
+    parent: "/",
+    directories: ["locked"],
+  });
   form.listDirectory("/work/locked");
   await requests[1]?.answer({ error: "Permission denied" }, 400);
   assert.strictEqual(requests[0]?.path, "api/directories");
@@ -129,7 +168,12 @@ test("a start goes on to the starting session and leaves the form locked", async
 });
 
 test.each([
-  [{ error: "No such directory", output: "said" }, 400, "No such directory", "said"],
+  [
+    { error: "No such directory", output: "said" },
+    400,
+    "No such directory",
+    "said",
+  ],
   [{}, 502, "The board server could not start the session (HTTP 502)", ""],
 ])("a refused start says why: %o", async (body, status, failure, output) => {
   const { form, store, requests, started } = await loaded();

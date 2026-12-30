@@ -2865,6 +2865,27 @@
     color: var(--ink-2);
   }
 
+  /* Under what the other rows hold, not under their labels. */
+  .start-window {
+    display: flex;
+    flex-direction: column;
+    grid-column: -2;
+    gap: var(--space-1);
+    min-width: 0;
+  }
+
+  .start-window-label {
+    display: flex;
+    align-items: center;
+    gap: var(--space-2);
+    min-height: var(--control);
+    cursor: pointer;
+  }
+
+  .start-window code {
+    font-family: var(--font-mono);
+  }
+
   .start-directory {
     display: flex;
     flex-wrap: wrap;
@@ -3220,6 +3241,12 @@
     box-shadow: var(--shadow-1);
   }
 
+  /* Off the edges also where the terminal takes the column's whole width. */
+  #starting-attach {
+    padding: var(--space-1) var(--space-3);
+    overflow-wrap: anywhere;
+  }
+
   .control,
   .control-live,
   .control-input {
@@ -3323,6 +3350,25 @@
 
   .control-actions:not(:empty) + .control-actions:not(:empty) {
     margin-top: 8px;
+  }
+
+  .session-attach {
+    display: flex;
+    align-items: center;
+    gap: var(--space-2);
+  }
+
+  /* A long name breaks inside the menu and does not widen it. */
+  .session-attach code {
+    flex: 1;
+    min-width: 0;
+    font-family: var(--font-mono);
+    font-size: var(--text-small);
+    overflow-wrap: anywhere;
+  }
+
+  .session-attach .btn {
+    flex: none;
   }
 
   /* What an entry of the session's menu does, or why there is none. */

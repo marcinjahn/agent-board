@@ -93,6 +93,7 @@ export { focusRailButton } from "./components/terminal-rail.tsx";
 const NO_CONTROL: ControlSnapshot = {
   shown: false,
   hint: "",
+  attachName: "",
   live: false,
   state: { text: "", mark: null },
   keys: null,
@@ -347,6 +348,7 @@ function putSessionMenuAway(): void {
   SelectionStore.confirmArchive.value = null;
   SelectionStore.archiveFailed.value = null;
   SelectionStore.tagFailed.value = null;
+  SelectionStore.windowFailed.value = null;
   const menu = drawn.menu && withNothingAsked(drawn.menu);
   if (menu !== drawn.menu) draw({ menu });
 }

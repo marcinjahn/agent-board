@@ -1,7 +1,9 @@
-/* What every form that starts a Claude Code has: the choice among a few, and what it says of a start
-   that failed. */
+/* What every form that starts a Claude Code has: the choice among a few, the switch of the terminal
+   window, and what it says of a start that cannot be made or failed. */
 
+import type { StartWay } from "../rules/start-window.ts";
 import { NoticeBox } from "./marks.tsx";
+import { Switch } from "./switch.tsx";
 
 /* A row that holds a choice of one of `values`, as joined segments over their radio buttons. `note`
    stands under the value it belongs to. */
@@ -63,6 +65,57 @@ export function Choice({
 export function chosenIn(form: HTMLFormElement, name: string): string {
   const value = new FormData(form).get(name);
   return typeof value === "string" ? value : "";
+}
+
+export function WindowSwitch({
+  id,
+  on,
+  busy,
+  onSwitch,
+}: {
+  id: string;
+  on: boolean;
+  busy?: boolean;
+  onSwitch: (on: boolean) => void;
+}) {
+  return (
+    <div class="start-field">
+      <div class="start-window">
+        <label class="start-window-label">
+          <Switch id={id} on={on} busy={busy} onSwitch={onSwitch} />
+          Open a terminal window
+        </label>
+        {!on && (
+          <p class="hint">
+            The session runs without a window. Use it from the board, or join it
+            later with <code>agent-board attach</code>.
+          </p>
+        )}
+      </div>
+    </div>
+  );
+}
+
+/* Why a session cannot be started the way chosen, or what to know before it is. */
+export function OfferNotice({
+  way,
+  noticeId,
+}: {
+  way: StartWay;
+  noticeId: string;
+}) {
+  if (!way.available)
+    return (
+      <NoticeBox tone="bad">
+        {"Sessions cannot be started right now" +
+          (way.reason ? ": " + way.reason : "")}
+      </NoticeBox>
+    );
+  return way.notice ? (
+    <NoticeBox tone="warn" id={noticeId}>
+      {way.notice}
+    </NoticeBox>
+  ) : null;
 }
 
 /* Why a start failed, and what it said while failing. */

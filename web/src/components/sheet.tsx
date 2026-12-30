@@ -4,6 +4,7 @@
 import type { ComponentChildren, RefObject } from "preact";
 import { useLayoutEffect, useRef } from "preact/hooks";
 
+import { noteModalOpened } from "../modal-stack.ts";
 import type { SheetRoom } from "../rules/page-layout.ts";
 import { Icon } from "./marks.tsx";
 
@@ -73,6 +74,7 @@ export function Sheet({
       return;
     }
     element.showModal();
+    noteModalOpened(element);
     /* The body outlives a close, and the browser gives it back where it was scrolled to. It can be
        scrolled only once it is shown. */
     if (body.current) body.current.scrollTop = 0;

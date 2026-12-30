@@ -16,9 +16,15 @@ import { expect, test } from "./support/test";
 const HOME = "/home/reader";
 const NAME = "opening-hours-1";
 
-/** Stands in for the part of the server that starts sessions. Returns what the page posted. */
-async function scriptStarts(page: Page) {
-  const posted: unknown[] = [];
+/**
+ * Stands in for the part of the server that starts sessions. `offer` is what it says beside what an
+ * older server does. Returns what the page posted.
+ */
+async function scriptStarts(
+  page: Page,
+  offer: { openWindow?: boolean; [field: string]: unknown } = {},
+) {
+  const posted: { window?: boolean }[] = [];
   await page.route(/\/api\/start$/, (route) => {
     if (route.request().method() === "GET")
       return route.fulfill({
@@ -30,6 +36,7 @@ async function scriptStarts(page: Page) {
           recentDirectories: [`${HOME}/opening-hours`, `${HOME}/catalogue`],
           cageModes: ["normal", "strict"],
           defaultCageMode: "normal",
+          ...offer,
         },
       });
     posted.push(route.request().postDataJSON());
@@ -50,8 +57,17 @@ async function scriptStarts(page: Page) {
   await page.route(/\/api\/board(\?|$)/, async (route) => {
     const response = await route.fetch();
     const board = await response.json();
-    if (posted.length)
-      board.starting = [{ name: NAME, directory: `${HOME}/opening-hours` }];
+    const start = posted.at(-1);
+    if (start)
+      board.starting = [
+        {
+          name: NAME,
+          directory: `${HOME}/opening-hours`,
+          ...(!(start.window ?? offer.openWindow ?? true) && {
+            withoutWindow: true,
+          }),
+        },
+      ];
     await route.fulfill({ response, json: board });
   });
   return posted;
@@ -184,6 +200,7 @@ test("a start leads to the starting session's terminal, to which the page types 
       prompt: "Draft the summer hours",
     },
   ]);
+  await expect(page.locator("#starting-attach")).toHaveCount(0);
   expect(terminal.asked.at(-1)).toBe(NAME);
   expect(decodeURIComponent(new URL(page.url()).hash)).toContain(
     `starting:${NAME}`,
@@ -279,4 +296,147 @@ test("a starting session that the server no longer knows is said to be so", asyn
     await expect(state).toBeVisible();
     await expect(state).toHaveText(note);
   }
+});
+
+const WITHOUT_WINDOW =
+  "The session runs without a window. Use it from the board, or join it later with agent-board attach.";
+const NOTICE = "The monitors are off";
+
+/** A server that can start without a window, on a host that can open one too. */
+const BOTH_WAYS = {
+  openWindow: true,
+  startNotice: NOTICE,
+  withoutWindow: { available: true, reason: null },
+};
+
+const windowSwitch = (page: Page) => page.locator("#start-window");
+
+test("a server that knows no start without a window gets no switch", async ({
+  page,
+  sessions,
+}, { project }) => {
+  await scriptStarts(page);
+  const { sid } = await sessions.add();
+  await page.goto(`/#${sid}`);
+  await openForm(page, project.name);
+
+  await expect(page.locator("#start-submit")).toBeEnabled();
+  await expect(windowSwitch(page)).toHaveCount(0);
+});
+
+for (const openWindow of [true, false])
+  test(`each time the form opens, the switch stands as the setting says: ${openWindow}`, async ({
+    page,
+    sessions,
+  }, { project }) => {
+    await scriptStarts(page, { ...BOTH_WAYS, openWindow });
+    const { sid } = await sessions.add();
+    await page.goto(`/#${sid}`);
+    await openForm(page, project.name);
+    const form = page.locator("#start-panel");
+    const words = form.getByText("The session runs without a window.");
+
+    for (let time = 0; time < 2; time += 1) {
+      await expect(windowSwitch(page)).toBeChecked({ checked: openWindow });
+      await expect(words).toHaveCount(openWindow ? 0 : 1);
+      await form.getByText("Open a terminal window").click();
+      await expect(windowSwitch(page)).toBeChecked({ checked: !openWindow });
+      await expect(words).toHaveCount(openWindow ? 1 : 0);
+      if (openWindow) await expect(words).toHaveText(WITHOUT_WINDOW);
+      await page.keyboard.press("Escape");
+      await expect(form).toBeHidden();
+      await openForm(page, project.name);
+    }
+  });
+
+test("a host with no desktop starts a session with the switch off, and says why not with it on", async ({
+  page,
+  sessions,
+  terminal,
+}, { project }) => {
+  const posted = await scriptStarts(page, {
+    ...BOTH_WAYS,
+    available: false,
+    reason: "there is no desktop",
+  });
+  let answer!: () => void;
+  const answered = new Promise<void>((resolve) => (answer = resolve));
+  await page.route(/\/api\/start$/, async (route) => {
+    if (route.request().method() === "POST") await answered;
+    await route.fallback();
+  });
+  await page.route(`**/api/start/${NAME}`, (route) =>
+    route.fulfill({
+      json: { sid: null, running: true, directory: `${HOME}/opening-hours` },
+    }),
+  );
+  const { sid } = await sessions.add();
+  await page.goto(`/#${sid}`);
+  await openForm(page, project.name);
+  await page.locator("#start-directory").fill(`${HOME}/opening-hours`);
+  const submit = page.locator("#start-submit");
+  const panel = page.locator("#start-panel");
+
+  await expect(submit).toBeDisabled();
+  await expect(panel).toContainText(
+    "Sessions cannot be started right now: there is no desktop",
+  );
+  await expect(page.locator("#start-notice")).toHaveCount(0);
+
+  await windowSwitch(page).uncheck();
+  await expect(submit).toBeEnabled();
+  await expect(panel).not.toContainText("there is no desktop");
+  await expect(panel).not.toContainText(NOTICE);
+
+  await submit.click();
+  await expect(panel).toContainText("Starting without a window…");
+  answer();
+
+  const line = page.locator("#starting-attach");
+  const words = `agent-board attach ${NAME} joins it from a terminal`;
+  await expect(panel).toBeHidden();
+  await expect(line).toBeVisible();
+  await expect(line).toHaveText(words);
+  expect(posted).toEqual([expect.objectContaining({ window: false })]);
+
+  await page.reload();
+  await terminal.connected();
+  await expect(line).toBeVisible();
+  await expect(line).toHaveText(words);
+});
+
+test("the notice of a start stands only with the switch on", async ({
+  page,
+  sessions,
+}, { project }) => {
+  await scriptStarts(page, BOTH_WAYS);
+  const { sid } = await sessions.add();
+  await page.goto(`/#${sid}`);
+  await openForm(page, project.name);
+  const notice = page.locator("#start-notice");
+
+  await expect(notice).toContainText(NOTICE);
+  await windowSwitch(page).uncheck();
+  await expect(notice).toHaveCount(0);
+  await windowSwitch(page).check();
+  await expect(notice).toContainText(NOTICE);
+});
+
+test("a start as the setting says sends nothing about a window", async ({
+  page,
+  sessions,
+}, { project }) => {
+  const posted = await scriptStarts(page, {
+    ...BOTH_WAYS,
+    openWindow: false,
+  });
+  const { sid } = await sessions.add();
+  await page.goto(`/#${sid}`);
+  await openForm(page, project.name);
+  await page.locator("#start-directory").fill(`${HOME}/opening-hours`);
+  await page.locator("#start-submit").click();
+
+  await expect(page.locator("#starting-attach")).toBeVisible();
+  expect(posted).toHaveLength(1);
+  expect(posted[0]).not.toHaveProperty("window");
 });

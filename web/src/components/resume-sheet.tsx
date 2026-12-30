@@ -15,6 +15,7 @@ import {
   startRefusal,
   whatWillHappen,
 } from "../rules/resume-sheet.ts";
+import { opensWindow, startWayOf, windowAsked } from "../rules/start-window.ts";
 import { closeResumeSheet, resumeFromSheet } from "../session-pausing.ts";
 import { displayedTitle, sessionOf } from "../sessions.ts";
 import { readOffer } from "../start-form.ts";
@@ -24,8 +25,10 @@ import { Sheet } from "./sheet.tsx";
 import {
   Choice,
   chosenIn,
+  OfferNotice,
   OfferUnread,
   StartFailure,
+  WindowSwitch,
 } from "./start-controls.tsx";
 
 const FORM_ID = "resume-form";
@@ -51,6 +54,12 @@ export function ResumeSheet() {
   const location = controls && chosenLocation(controls, picked);
   /* A cage is not started before its modes are there to choose from. */
   const awaitsModes = location === "cage" && !offer;
+  const [pickedWindow, setPickedWindow] = useState<boolean | null>(null);
+  const read = offer && !("problem" in offer) ? offer : null;
+  const windowChoice = read?.windowChoice ?? null;
+  const openWindow = opensWindow(windowChoice, pickedWindow);
+  /* Null where there is no switch, and the sheet says nothing of what may be started. */
+  const way = read && windowChoice ? startWayOf(read, openWindow) : null;
   const form = useRef<HTMLFormElement>(null);
   const resume = useRef<HTMLButtonElement>(null);
   const wasOpen = useRef(false);
@@ -61,11 +70,16 @@ export function ResumeSheet() {
 
   useLayoutEffect(() => {
     if (open) {
-      if (!offer || "problem" in offer) readOffer();
-      const chosen = form.current?.querySelector<HTMLElement>("input:checked");
+      /* Read anew unless the start form holds it, as what may be started changes. */
+      const held = StartFormStore.start.value.form !== "closed";
+      if (!held || !offer || "problem" in offer) readOffer();
+      const chosen = form.current?.querySelector<HTMLElement>(
+        'input[type="radio"]:checked',
+      );
       (chosen ?? resume.current)?.focus();
     } else if (wasOpen.current) {
       setPicked(null);
+      setPickedWindow(null);
       /* By its id, as it stands in the header or in the bar, by the arrangement. */
       focusIfSeen(document.getElementById("control-menu"), {
         preventScroll: true,
@@ -78,7 +92,8 @@ export function ResumeSheet() {
     event.preventDefault();
     if (!sid) return;
     const mode = chosenIn(event.currentTarget, "resume-mode");
-    void resumeFromSheet(sid, startChoiceOf(location, mode));
+    const asked = windowAsked(windowChoice, openWindow);
+    void resumeFromSheet(sid, startChoiceOf(location, mode, asked));
   }
 
   return (
@@ -100,7 +115,7 @@ export function ResumeSheet() {
               type="submit"
               form={FORM_ID}
               class="btn primary"
-              disabled={!!underWay || awaitsModes}
+              disabled={!!underWay || awaitsModes || way?.available === false}
             >
               {underWay === "start" ? "Resuming…" : "Resume"}
             </button>
@@ -126,6 +141,15 @@ export function ResumeSheet() {
           <h3 class="resume-title">{displayedTitle(session)}</h3>
           <Directory path={controls.directory} />
           <Location controls={controls} />
+          {windowChoice && (
+            <WindowSwitch
+              id="resume-window"
+              on={openWindow}
+              busy={!!underWay}
+              onSwitch={setPickedWindow}
+            />
+          )}
+          {way && <OfferNotice way={way} noticeId="resume-notice" />}
           <CageModes controls={controls} location={location} />
           <p>{whatWillHappen(!!pauseOf(session))}</p>
         </form>

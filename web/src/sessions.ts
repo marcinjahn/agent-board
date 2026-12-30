@@ -34,7 +34,11 @@ export {
 
 /* A session of the board, a starting one or one whose board could not be read. */
 export type ListedSession = Pick<Session, "id" | "live"> &
-  Partial<Session> & { starting?: true; unreadable?: string };
+  Partial<Session> & {
+    starting?: true;
+    withoutWindow?: true;
+    unreadable?: string;
+  };
 
 export function startingListed(id: string): boolean {
   return BoardStore.starting.value.some((s) => s.id === id);

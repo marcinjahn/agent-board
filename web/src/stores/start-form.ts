@@ -2,6 +2,8 @@
 
 import { signal } from "@preact/signals";
 
+import type { StartWay, WindowChoice } from "../rules/start-window.ts";
+
 export type StartForm = {
   /** "hidden" keeps what the form holds. */
   form: "closed" | "shown" | "hidden";
@@ -12,11 +14,8 @@ export type StartForm = {
 export const start = signal<StartForm>({ form: "closed", generation: 0 });
 
 /* What the server said when the form opened of what may be started. */
-export type StartOffer = {
-  available: boolean;
-  /** Why nothing can be started, "" where the server gives no reason. */
-  reason: string;
-  notice: string;
+export type StartOffer = StartWay & {
+  windowChoice: WindowChoice;
   home: string;
   recentDirectories: string[];
   cageModes: string[];
@@ -28,9 +27,15 @@ export type StartOffer = {
 export const offer = signal<StartOffer | { problem: string } | null>(null);
 
 /* How the start goes that was asked for last; null before the first. */
-export const course = signal<"running" | { failure: string; output: string } | null>(null);
+export const course = signal<
+  "running" | { failure: string; output: string } | null
+>(null);
 
-export type Listing = { path: string; parent: string | null; directories: string[] };
+export type Listing = {
+  path: string;
+  parent: string | null;
+  directories: string[];
+};
 
 export type DirectoryBrowser = {
   open: boolean;

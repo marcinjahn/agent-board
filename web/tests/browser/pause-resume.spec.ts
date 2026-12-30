@@ -185,10 +185,14 @@ for (const {
       await openSessionMenu(page);
 
       const menu = sessionMenu(page);
+      /* A live session with a name can be joined from a terminal and given a window. */
+      const joins =
+        fields.live === false ? [] : ["Copy", "Open a terminal window"];
       await expect(entriesOf(menu)).toHaveText([
         ...presses.map(({ label }) => label),
         ...others,
         "Silence",
+        ...joins,
         "Archive session",
         ...(end ? [end] : []),
       ]);

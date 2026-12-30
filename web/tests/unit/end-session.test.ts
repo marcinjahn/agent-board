@@ -192,6 +192,7 @@ test("the menu of a session without a terminal holds its tag and its archiving, 
       archive: unasked(sid),
       tag: untagged(sid),
       pause: null,
+      attach: null,
     });
   assert.strictEqual(menuOf(null), null);
 });
@@ -234,6 +235,7 @@ test("a starting session is neither tagged nor archived, and the menu of an unre
     archive: null,
     tag: null,
     pause: null,
+    attach: null,
   });
 });
 
@@ -623,6 +625,28 @@ test("a pause that is given up leaves nothing to end, and one that is not says w
   assert.strictEqual(menuOf("a")?.end, null);
 });
 
+test("the menu joins and opens a live session that has a name", async () => {
+  const { menuOf, Board, Selection } = await loaded();
+  Board.sessions.value = [
+    session("a", { name: "made-up" }),
+    session("b"),
+    session("over", { live: false, name: "gone" }),
+  ];
+  assert.deepStrictEqual(menuOf("a")?.attach, {
+    sid: "a",
+    name: "made-up",
+    underWay: false,
+    failed: "",
+  });
+  assert.strictEqual(menuOf("b")?.attach, null);
+  assert.strictEqual(menuOf("over")?.attach, null);
+
+  Selection.windowsOpening.value = { a: true };
+  Selection.windowFailed.value = { sid: "a", words: "no desktop" };
+  assert.strictEqual(menuOf("a")?.attach?.underWay, true);
+  assert.strictEqual(menuOf("a")?.attach?.failed, "no desktop");
+});
+
 /* The page at the session a, drawn nowhere, with its menu open. */
 async function menuOnThePage() {
   let ofA: Partial<Session> = {};
@@ -775,6 +799,34 @@ describe("the menu on the page", { timeout: 30_000 }, () => {
       assert.deepStrictEqual(archive, unasked(sid));
       assert.deepStrictEqual(tag, untagged(sid));
     });
+
+  test("it closes once the window is opened, which is asked for once", async () => {
+    const page = await menuOnThePage();
+    const { openSessionWindow } = await import("../../src/session-window.ts");
+    await page.readWith({ name: "made-up" });
+    page.draw();
+    const opened = openSessionWindow("a");
+    assert.strictEqual(page.menu().attach?.underWay, true);
+    await openSessionWindow("a");
+    assert.strictEqual(page.Layout.menuOpen.value, true);
+    await opened;
+    assert.strictEqual(page.Layout.menuOpen.value, false);
+  });
+
+  test("it stays open and says why there is no window, until it is closed", async () => {
+    const page = await menuOnThePage();
+    const { openSessionWindow } = await import("../../src/session-window.ts");
+    await page.readWith({ name: "made-up" });
+    page.draw();
+    page.refuse();
+    await openSessionWindow("a");
+    assert.strictEqual(page.Layout.menuOpen.value, true);
+    assert.strictEqual(page.menu().attach?.underWay, false);
+    assert.strictEqual(page.menu().attach?.failed, "HTTP 500");
+
+    page.Page.closeSessionMenu();
+    assert.strictEqual(page.Selection.windowFailed.value, null);
+  });
 
   test("asking one of its two questions takes back the other", async () => {
     const page = await menuOnThePage();

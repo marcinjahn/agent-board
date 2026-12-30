@@ -149,6 +149,7 @@ function select(sid: string | null): void {
   SelectionStore.confirmArchive.value = null;
   SelectionStore.archiveFailed.value = null;
   SelectionStore.tagFailed.value = null;
+  SelectionStore.windowFailed.value = null;
 }
 
 /* Takes the items of the selected session as they are to be shown. */
@@ -260,6 +261,7 @@ export function startingSession(
     live: true,
     controllable: true,
     directory: str(entry.directory),
+    ...(entry.withoutWindow && { withoutWindow: true }),
   };
 }
 
