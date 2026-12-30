@@ -26,24 +26,25 @@
   `npm run build`, `npm test` and `npm run test:browser`.
 - A store is a module of `web/src/stores/` whose signals own one part of the page's state:
 
-  | Store              | What it owns                                                                    |
-  | ------------------ | ------------------------------------------------------------------------------- |
-  | `addresses.ts`     | the board's addresses and the panel that brings one to a phone                  |
-  | `appearance.ts`    | the chosen theme and corners                                                    |
-  | `board.ts`         | what was last read from the server about its sessions, and how the reading goes |
-  | `drawing.ts`       | what was drawn last, which only the page's own drawing reads                    |
-  | `ending.ts`        | ending a session: the confirmation, requests and each session's last failure    |
-  | `images.ts`        | the images given to the shown session that are not in its prompt yet            |
-  | `layout.ts`        | arrangement, keyboard, panes, handles, the open menu, settings and shortcuts    |
-  | `notifications.ts` | the notification switches and the subscription to push notifications            |
-  | `remembered.ts`    | what the browser remembers from one visit to the next, and its storage          |
-  | `opened.ts`        | the row that is open by itself                                                  |
-  | `rows.ts`          | what the user has begun, changed or copied in the rows, and what is asked again |
-  | `selection.ts`     | the selected session and what of it is shown                                    |
-  | `start-form.ts`    | the form that starts a session, and the starts this page made                   |
-  | `step-work.ts`     | what the server has told of the work on the step whose sheet is open            |
-  | `tap.ts`           | a tap on a notification: awaited, where it lands and the row it points at       |
-  | `terminal.ts`      | the terminal of the open Control view and its connection                        |
+  | Store                 | What it owns                                                                    |
+  | --------------------- | ------------------------------------------------------------------------------- |
+  | `addresses.ts`        | the board's addresses and the panel that brings one to a phone                  |
+  | `appearance.ts`       | the chosen theme and corners                                                    |
+  | `board.ts`            | what was last read from the server about its sessions, and how the reading goes |
+  | `drawing.ts`          | what was drawn last, which only the page's own drawing reads                    |
+  | `ending.ts`           | ending a session: the confirmation, requests and each session's last failure    |
+  | `images.ts`           | the images given to the shown session that are not in its prompt yet            |
+  | `layout.ts`           | arrangement, keyboard, panes, handles, the open menu, settings and shortcuts    |
+  | `notifications.ts`    | the notification switches and the subscription to push notifications            |
+  | `remembered.ts`       | what the browser remembers from one visit to the next, and its storage          |
+  | `opened.ts`           | the row that is open by itself                                                  |
+  | `rows.ts`             | what the user has begun, changed or copied in the rows, and what is asked again |
+  | `selection.ts`        | the selected session and what of it is shown                                    |
+  | `session-controls.ts` | what can be done with each session, presses, Pause all and the sheet to resume  |
+  | `start-form.ts`       | the form that starts a session, and the starts this page made                   |
+  | `step-work.ts`        | what the server has told of the work on the step whose sheet is open            |
+  | `tap.ts`              | a tap on a notification: awaited, where it lands and the row it points at       |
+  | `terminal.ts`         | the terminal of the open Control view and its connection                        |
 
   `stores/keyed.ts` is no store: its `put()` and `drop()` change a signal that holds a record by
   key. Keep these rules:
@@ -61,13 +62,16 @@
   do before anything looks up or wires an element, and has what other modules ask of it. Its parts
   are the top bar of a phone
   (`phone-bar.tsx`), its bar of places (`places-bar.tsx`), the foot of its sessions list, the session
-  menu (`session-menu.tsx` with `archive-control.tsx` and `end-control.tsx`: a panel in the
+  menu (`session-menu.tsx` with `pause-control.tsx`, `archive-control.tsx` and `end-control.tsx`: a panel in the
   session's header, a sheet on a phone, which begins with the session's whole title as a heading
   where the header's panel has none, since the header above it shows the title), the sheet of
   keyboard shortcuts, the sessions column (the start button, `start-button.tsx`; the settings button,
   `settings-button.tsx`; the list, `sessions-list.tsx`; the warnings, `board-warnings.tsx`; side by
   side also the button that closes the column, and in its place when closed the sessions rail,
-  `sessions-rail.tsx`, with the warnings folded at the head of `#main-scroll`), the
+  `sessions-rail.tsx`, with the warnings folded at the head of `#main-scroll`), Pause all with its
+  question and report (`pause-all.tsx`, in the column, the rail or the list's foot), the sheet to
+  resume a session (`resume-sheet.tsx`, with the choices and failures of `start-controls.tsx`, which
+  the start form draws too), the
   board's settings (`board-settings.tsx`, with `appearance-settings.tsx`,
   `notifications-control.tsx` and `this-board.tsx`, which has the addresses, the panel of
   `open-on-phone.tsx` and the way to the shortcuts) in a sheet (`sheet.tsx`, which knows nothing of
@@ -105,8 +109,8 @@
     redraw waits while the user types or holds the mouse on a control, or the page is hidden
     (`requestRedraw()`). So one of them reads no `signal.value` while rendering.
   - The parts of the board's settings (the appearance, the notifications control and this board's
-    addresses, with the panel that brings one to a phone), the warnings and the start form stand
-    outside the lists, subscribe to the signals they read and redraw themselves. So does the session
+    addresses, with the panel that brings one to a phone), the warnings, the start form and the sheet
+    to resume stand outside the lists, subscribe to the signals they read and redraw themselves. So does the session
     menu, which follows `LayoutStore.menuOpen`, and so do the blocks of the sheet of a phase or a
     task that follow `work` of `stores/step-work.ts`, so that an answer draws nothing else of the
     page: a task's activity, timeline and changes (`step-activity.tsx`, `step-timeline.tsx` and
@@ -147,6 +151,15 @@
   screen, follows it to another id and holds what becomes of a starting one; `web/src/address.ts`
   reads what the page's hash names (`rules/fragment.ts`), the item a notification names included.
   `web/src/open-session.ts` goes to a session, a place or the sessions list.
+- `web/src/session-controls.ts` asks `GET /api/session-controls` what can be done with each session.
+  The answer costs the server more than the board does, so it follows a read of the board only when
+  the board changed or 10 s have passed, and a press at once. A request without an answer is given up
+  after 20 s. A 404 means a server without session controls: the page then offers no pause, silence,
+  resume or Pause all, and asks again after a minute.
+- `web/src/session-pausing.ts` carries out what the user presses (pause, resume, resumed start,
+  silence and Pause all) and writes what came of it to `stores/session-controls.ts`.
+  `web/src/pause-all.ts` reads what Pause all shows, and `web/src/session-standing.ts` what the
+  header and the phone's bar say and offer for a session's pause, resumed start or silence.
 - `web/src/page-history.ts` alone changes the browser's history or moves in it, as
   `rules/page-history.ts` decides. Each entry holds its position in `history.state`, which tells
   going back from going forward, and one entry from another made for the same. `popstate` and
@@ -164,8 +177,9 @@
   `web/src/page-keys.ts` has the page's one `keydown` listener on the document: it offers a key to the
   open menus, panels and forms in turn, then to the Overview (`takeOverviewKey()` of
   `cursor.ts`), and last to `pane-scroll.ts`. Escape closes one thing: the session menu, the "Open
-  on phone" panel, the settings, the shortcuts, the opened row, then the start form. While the menu,
-  the settings, the shortcuts or a row is open no other key is taken. `n` starts a session or moves
+  on phone" panel, the settings, the shortcuts, the opened row, then the start form; the sheet to
+  resume comes right after the menu, and the question of Pause all takes Escape itself. While the menu,
+  the sheet to resume, the settings, the shortcuts or a row is open no other key is taken. `n` starts a session or moves
   the focus into an open form, `?` opens the shortcuts (not on a phone), and `1`, `2` and `3` go to the places Items,
   Initiative and Control, where the session has them; beside the Overview `3` moves the focus to the
   terminal. Side by side, `[` closes and opens the sessions and `]` the Control view, also while the
@@ -392,18 +406,29 @@
     `board_server::cleanup` removes there, the directories of session hosts that are gone.
     `readable_from` in `images.rs` decides both what the route takes and `images` in the board payload.
 - `session-groups.ts` holds the rule of how a session stands in the sessions list (`sessionRow()`):
-  its group (Waiting for you, Running or Ended), its mark and its second line, as parts (what waits,
+  its group (Waiting for you, Running, Paused or Ended), its mark and its second line, as parts (what waits,
   the state with its time, how far the initiative is; a trouble is the only part) and as words with
   no time in them. `state-parts.ts` says which time belongs to a state and makes the parts of it for
   the row, the header and the phone's bar; a part holds its time as data, and `line-parts.ts` words
   it where it is drawn. When a session finished or stopped is a part of its own, such as "stopped
   7 min ago". `row-marks.ts` has two marks of a session: the header and the phone's bar show that of
   the state alone (`stateMark()`), beside the state's words, and a row of the list and of the rail
-  that of the row (`sessionMark()`), which is amber for every session in "Waiting for you". The
+  that of the row (`sessionMark()`), which is amber for every session in "Waiting for you" that is not
+  silenced and pause bars in "Paused". The
   header and the phone's bar say a trouble in words. Reports alone do not put a session into "Waiting for you". `sessionRows()` of
   `sessions.ts` puts the rows group by group, the order the list draws and the keys for the previous
-  and next session follow, and `otherSessionsWaiting()` counts its rows of the group "Waiting for
-  you", without the selected session, for the phone's back arrow.
+  and next session follow, and `otherSessionsWaiting()` counts its rows that call for the user,
+  without the selected session, for the phone's back arrow.
+- `rules/paused-and-silenced.ts` says what a pause or a silence changes for a reader: the group, the
+  words, whether the count is in a total and whether a notice is due. The server has the same rule in
+  `crates/board-core/src/paused_and_silenced.rs`, and the cases in
+  `web/tests/fixtures/paused-and-silenced.json` hold both together: change one side with the other and
+  the cases. `rules/pausing-words.ts` has what the page says of pausing, resuming and silencing, and
+  `rules/resume-sheet.ts` the rules of the sheet to resume.
+- `callsForUser()` of `sessions.ts` alone says which sessions call for the user: the ones on the
+  board that are not silenced. The counts in the title, on the icon and on the back arrow go by it,
+  and by `silenceShown()`, which takes a silence the page has not read back yet
+  (`pendingSilences` of `stores/rows.ts`, written as a pending tag is).
 - `session-state.ts` holds the one rule for the state of a session and for
   what the header and the phone's bar show of it, which `session-groups.ts` draws on for its row:
   the first state that applies, its texts, the count, the one trouble sign, since when, when the
@@ -439,8 +464,8 @@
 ## Notifications on the page
 
 - `notification-rules.ts` holds the rules of which browser notifications
-  are due, in four kinds: items that need the user, reports to read, a blocked session and an ended
-  turn. A notification of reports has titles only, never a body. `input()`
+  are due, in five kinds: items that need the user, reports to read, a blocked session, an ended turn
+  and a paused session that works again. A silenced session has none, and a paused one no ended turn. A notification of reports has titles only, never a body. `input()`
   makes what `notices()` takes from a session of `GET /api/board` and its stored items. The server
   makes the same notices in Rust (`crates/board-core/src/notices.rs`), and the cases in
   `web/tests/fixtures/notices/` hold both together: change one side with the other and the cases.

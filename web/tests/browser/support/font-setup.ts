@@ -9,7 +9,11 @@ import {
   ThrowawayRun,
 } from "../../../../scripts/lib/throwaway-board.mjs";
 import { boardBinary } from "./board-binary";
-import { checkSuiteFont, fontConfiguration, suiteFont } from "./suite-font";
+import {
+  checkSuiteFont,
+  suiteFont,
+  writeFontConfiguration,
+} from "./suite-font";
 
 /**
  * Gives every browser of the run the font that BROWSER_SUITE_FONT names. The workers inherit the
@@ -27,12 +31,7 @@ export default async function setUpFont(): Promise<void> {
   process.once("exit", () =>
     fs.rmSync(directory, { recursive: true, force: true }),
   );
-  const file = path.join(directory, "fonts.conf");
-  fs.writeFileSync(
-    file,
-    fontConfiguration(font, path.join(directory, "cache")),
-  );
-  process.env.FONTCONFIG_FILE = file;
+  process.env.FONTCONFIG_FILE = writeFontConfiguration(font, directory);
 
   const run = new ThrowawayRun("browser-suite-font-check");
   try {

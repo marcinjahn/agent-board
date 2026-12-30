@@ -590,7 +590,7 @@ name.
 
 ### Browser notifications
 
-The board page can raise a browser notification about a live session that is not archived, for four
+The board page can raise a browser notification about a live session that is not archived, for five
 things:
 
 - an item starts needing you: an open action or decision that is not handed back;
@@ -601,12 +601,17 @@ things:
 - a turn ends: "Its turn ended", or "Its turn stopped on an error". Not for a turn you interrupted or
   a session that has just started;
 - a session writes a [report](#reports): the session and the report's title, or how many reports
-  there are to read, never a report's text.
+  there are to read, never a report's text;
+- a [paused](#pausing-and-silencing-a-session) session works again for two unbroken minutes: "Paused,
+  but working again", once in a pause.
+
+A silenced session raises none of these, and no ended turn is told of while a session has a pause.
 
 Blocked sessions and ended turns need the [hook set](#what-a-launched-session-reports). There are
 three switches under "Notifications on this device" in the board's settings, which the Settings
 button opens (see [On a desk and on a phone](#on-a-desk-and-on-a-phone)): "Something needs you" for
-items and blocked sessions and "A turn ends" for ended turns, both off until you turn them on, and
+items, blocked sessions and paused sessions that work again and "A turn ends" for ended turns, both
+off until you turn them on, and
 "A report to read", which is on until you turn it off, also on a device that already had
 notifications. It raises nothing until
 the browser has given its permission. The browser asks for permission when a switch needs it. The
@@ -714,8 +719,7 @@ A click on a [browser notification](#browser-notifications) does the same.
   and the report's title, never its text.
 - A [silenced](#pausing-and-silencing-a-session) session gets none. While a session has a pause, no
   ended turn of it is told of. A paused session that works again for two unbroken minutes is told of
-  once in a pause, as "Paused, but working again", under "Something needs you". The notifications
-  that an open board page raises itself do not know of pauses and silences yet.
+  once in a pause, as "Paused, but working again", under "Something needs you".
 - Only while you are away: nobody gave the PC keyboard or mouse input for 120 s
   (`AGENT_BOARD_AWAY_AFTER_SECONDS`), as the compositor's idle signal tells it. **A locked screen
   alone does not count as away.** With no signal from the compositor you count as away, and every
@@ -885,7 +889,9 @@ One amber number says what a session has for you: its open decisions and actions
 back, its open [dialogs](#dialogs-on-the-board) and its unread reports, except those with a reply
 already sent. Where it holds reports alone it is grey, as nothing waits for you. It stands on the
 session's tab and on the "Items" button, which a phone has in its bottom bar, and the number on the icon and in the browser tab's title adds up the sessions on the
-board. The number of the "Needs you" group holds no report. A row of [the sessions
+board. A [silenced](#pausing-and-silencing-a-session) session's number is grey and is not added
+there, and a paused session that does not run any more has no number. The number of the "Needs you"
+group holds no report. A row of [the sessions
 list](#the-sessions-list) says what the number holds in its second line, such as "2 need you, 1 to
 read". The number's tooltip says it so:
 
@@ -1933,7 +1939,7 @@ Initiative together are called the Overview below.
 The address says which place is open: `#<sid>` is Items, `#<sid>/initiative` Initiative and
 `#<sid>/control` the Control view, so a link to any of them can be shared or bookmarked. An empty
 address is the list of sessions on a phone. The browser tab's title names the session on screen, as
-"(2) <title> - agent-board", with the number of what waits for you on all sessions. The page
+"(2) <title> - agent-board", with the number of what waits for you on all sessions that are not silenced. The page
 remembers per session in the browser whether you last used the Control view, so a session you switch
 to with `h` and `l`, or beside the list, comes up there again; an address with a fragment always
 wins. A session you choose from the list on a phone always opens at Items. A session started from the page that has not registered yet has no `sid`; its address is
@@ -2153,14 +2159,19 @@ goes by the window, one of 700 px or less in width or 480 px or less in height.
 
 #### The sessions list
 
-The rows lie in three groups, each headed by its name and number. A group with no session is left
+The rows lie in four groups, each headed by its name and number. A group with no session is left
 out.
 
 | Group           | Which sessions                                                                                                                                                                   | Mark                                                                                              |
 | --------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------- |
 | Waiting for you | With an open decision, action or question, blocked in the terminal, stopped on an error, waiting, or with a board not readable. Reports to read alone do not put a session here. | Amber square                                                                                      |
 | Running         | Every other session that has not ended, starting ones among them.                                                                                                                | Green check mark when finished, grey ring in "Your turn" and without a state, else an accent dot. |
-| Ended           | The session has ended.                                                                                                                                                           | Faint ring                                                                                        |
+| Paused          | With a [pause](#pausing-and-silencing-a-session), from the press on, unless it waits for you. One that does not run any more is here also when it would wait.                    | Grey pause bars                                                                                   |
+| Ended           | The session has ended and has no pause.                                                                                                                                          | Faint ring                                                                                        |
+
+A paused session that waits for you stays in "Waiting for you", with small grey pause bars after its
+title. A silenced session keeps its group, with a crossed-out bell after its title; its title is not
+bold, its square is grey, and the group's number leaves it out and says "· 1 silenced" beside it.
 
 A row has its mark, the title in at most two lines, a second line that takes the lines it needs and,
 when there is any, the [count](#the-count-of-a-session). The second line says the trouble if there is one,
@@ -2171,7 +2182,9 @@ and nothing else. Otherwise it says, in this order:
   "No word" and "waiting" for "Claude is working", "Working, no word" and "Waiting for you". Beside an
   initiative, "Working" has no time. After a count the state is said only where the session is
   waiting, blocked, stopped on an error, working, quiet, starting, ending or finished, and with only
-  reports to read also in "Your turn" and "Idle".
+  reports to read also in "Your turn" and "Idle". The words of a pause or a resumed start, such as
+  "Paused" or "Resuming…", stand in the state's place; where the session waits for you by its state
+  alone, the state is said before them.
 - **How far its initiative is,** such as "3 of 8 phases · 2 in work", with "1 waits for you" where the
   session has no count. It is left out while the files have a problem.
 
@@ -2181,7 +2194,8 @@ tooltip has the title and the second line whole.
 "Ended" is folded until you press its label; an ended session on screen keeps its row. The keys for
 the previous and the next session follow the order of the list.
 
-The back arrow of a phone's session bar counts the other sessions of the group "Waiting for you".
+The back arrow of a phone's session bar counts the other sessions of the group "Waiting for you" that
+are not silenced.
 
 #### The session tag
 
@@ -2247,7 +2261,8 @@ A session that has ended, or cannot be reached yet, has no Control place: the pa
 
 #### Not tried on a device
 
-Nothing below was tried on a phone or tablet. What you might see:
+Nothing below was tried on a phone or tablet, and neither were [the controls of pausing, resuming and
+silencing](#pausing-resuming-and-silencing-on-the-page). What you might see:
 
 - A swipe from the edge may do nothing. Use the back arrow.
 - The system's back may skip a level or leave the app. The back arrow still works.
@@ -2586,16 +2601,15 @@ available.
 Ending a session this way also ends its [pause](#pausing-and-silencing-a-session), which
 `agent-board kill` leaves. For a session that has a pause and does not run any more, `POST
 /api/sessions/<sid>/ending` ends the pause only and answers 200 `{"pauseEnded": true}`; the page's
-control is off for such a session. The same request forgets a failed [resumed
-start](#starting-an-ended-session-again) of the session, with the same answer. A request that is
-refused leaves the pause.
+menu has "Give up the pause" for it, which asks "Give up the pause of <title>?" first. The menu of a
+live paused session says "Ends the pause too" under "End session". The same request forgets a failed
+[resumed start](#starting-an-ended-session-again) of the session, with the same answer. A request that
+is refused leaves the pause.
 
 ### Pausing and silencing a session
 
-The board server can pause a session, resume it and silence it. **The page has no controls for this
-yet, and shows nothing of a pause or a silence before it has them.** Until then there are the
-requests below; you see the typed messages in the terminal, and [push
-notifications](#when-one-is-sent) follow the pause and the silence.
+You can pause a session, resume it and silence it, [from the page](#pausing-resuming-and-silencing-on-the-page)
+or with [the requests](#the-requests) below. You see the typed messages in the terminal.
 
 A pause asks the agent to stop, by a fixed message that the board types into the session. It has two
 strengths:
@@ -2653,9 +2667,56 @@ dialog open in the terminal is not paused yet.
 - **Which sessions** can be paused: a live one that was launched with the launcher, takes typed
   messages and is not being ended.
 
-A silenced session sends no push notification, until you end the silence. The notifications that an
-open board page raises itself are not held back yet. A silence does not touch a pause, and any session
-with a board can be silenced, whether it runs or not.
+A silenced session raises no notification, neither a push one nor one of an open board page, until
+you end the silence. A silence does not touch a pause, and any session with a board can be silenced,
+whether it runs or not.
+
+#### Pausing, resuming and silencing on the page
+
+The controls are in the session's menu, the `⋯` button, between "Tag" and "Archive". A starting
+session and a session whose board cannot be read have none. Paused sessions are in the group
+"Paused" of [the sessions list](#the-sessions-list), and a paused session's header says since when.
+
+- **"Pause" and "Force pause"** type the two messages above. Neither interrupts anything or kills
+  anything: the agent reads the message when its running step ends. "Force pause" says so under it,
+  and is also offered while a gentle pause is still "Pausing…".
+- **"Resume"** is in the menu and, beside the state, in the header. On a live session that is pausing
+  or paused it types the resume message. On a session that does not run it makes a [resumed
+  start](#starting-an-ended-session-again) where the session ran, in its directory, paused or not.
+- **"Resume in…"**, for a session that does not run, opens a sheet with the directory, the session
+  location and, for a cage, the cage mode. It is offered where there is more than one location, or
+  the one there is is a cage.
+- **"Silence"** takes the session out of what calls for you until you choose "Unsilence": no
+  notification, and it is left out of the numbers of the list's groups, of the back arrow and of the
+  browser tab's title. Its row stays where it is, and its items and reports are listed as before,
+  with their number in grey.
+- **"Pause all (n)"**, under "New session" and "Settings" (beside them in a narrow list, an icon on
+  the closed list, at the foot of a phone's list), asks only the sessions that work or are blocked.
+  It asks first, "Pause 3 working sessions?", with "Pause", "Force pause" and "Cancel", and
+  afterwards reports how many were asked, which wait for a question, which did not answer, could not
+  be saved or could not be reached, and how many cannot be paused or were idle and left alone. With
+  no session to ask it is off, and its tooltip says "No session is working".
+
+Where a control cannot be used, the page says why:
+
+| The page says                                                                                                          | What it means                                           |
+| ---------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------- |
+| "Cannot be paused from the board: not started with the launcher"                                                       | Only a session started with the launcher can be paused. |
+| "Cannot be paused from the board: its terminal takes no messages"                                                      | The board cannot type into it.                          |
+| "The board has no record of where this session ran. In its directory, run Claude Code with --resume and the id below." | Start it by hand; the header shows the id with "Copy".  |
+| "Its directory is gone: <directory>"                                                                                   | There is nowhere to start it.                           |
+| "Its conversation is no longer on this PC."                                                                            | There is nothing to go on with.                         |
+| "Its Claude Code still runs, but the board has lost touch with it. End it in its terminal, then resume it here."       | The program runs, so the board starts no second one.    |
+| "Its conversation can be opened only where it ran."                                                                    | The chosen session location was refused.                |
+
+Right after the board server has started, an ended session, a paused one that does not run among
+them, can say for a moment "Its conversation is no longer on this PC." and offer no "Resume", also
+when the conversation is there. The server has not read the conversations yet; the page asks again
+every 10 seconds and then shows what is so.
+
+What was not tried with a real session is listed under [session locations](#session-locations), and
+none of these controls was tried on a phone or tablet (see [Not tried on a
+device](#not-tried-on-a-device)).
 
 #### The requests
 
@@ -2741,12 +2802,12 @@ paused while the others were being asked is left out of the answer, and is not p
 A pause or a resume that is refused answers `{"error": "<words>", "kind": "<kind>"}`, without `kind`
 for 503:
 
-| Status | `kind`             | `error`                                                                         | When                                                                                                |
-| ------ | ------------------ | ------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------- |
-| 409    | `cannot_be_paused` | "cannot be paused from the board"                                               | No link, a link that takes no messages, a session being ended, or, for Pause, one that is not live. |
-| 409    | `not_paused`       | "the session has no pause"                                                      | Resume without a pause.                                                                             |
-| 409    | `not_running`      | "Start it in its directory with the launcher and `--resume`, then press Resume" | Resume of a session that is not live.                                                               |
-| 503    |                    | "the session does not answer"                                                   | Its session host does not answer. Nothing is recorded.                                              |
+| Status | `kind`             | `error`                                                       | When                                                                                                |
+| ------ | ------------------ | ------------------------------------------------------------- | --------------------------------------------------------------------------------------------------- |
+| 409    | `cannot_be_paused` | "cannot be paused from the board"                             | No link, a link that takes no messages, a session being ended, or, for Pause, one that is not live. |
+| 409    | `not_paused`       | "the session has no pause"                                    | Resume without a pause.                                                                             |
+| 409    | `not_running`      | "This session is not running. Press Resume again to start it" | Resume of a session that is not live.                                                               |
+| 503    |                    | "the session does not answer"                                 | Its session host does not answer. Nothing is recorded.                                              |
 
 Resume checks `not_paused`, `not_running` and `cannot_be_paused` in this order. A body other than the
 one named is answered with 400, a session without a board with 404.
@@ -3017,7 +3078,8 @@ at a time; the board keeps answering meanwhile. A failed start is written to the
 
 A **resumed start** starts a session that does not run any more, on the same conversation. The board
 starts the launcher with `--resume` and the session's id in the session's directory, and the window
-opens as for any start. **No page has a control for it yet**; until then there is the request below.
+opens as for any start. The page has ["Resume" and "Resume in…"](#pausing-resuming-and-silencing-on-the-page)
+for it.
 
 `POST /api/sessions/<sid>/resumed-start` with `{}` starts the session where it ran. The body can name
 a session location (`"location": "host"` or `"cage"`) and, for a cage, a `mode`, as a new start
@@ -3324,8 +3386,8 @@ The record of a shell that has ended goes by age too, counted from its last chan
 
 **Paused sessions.** A session with a [pause](#pausing-and-silencing-a-session) is kept, however old
 it is. The listing and the report of a removal count those that would otherwise go, as "1 paused
-session kept" or "3 paused sessions kept". To give one up, end its pause with `POST
-/api/sessions/<sid>/ending` (the page has no control for it yet). A silenced session is removed as
+session kept" or "3 paused sessions kept". To give one up, choose "Give up the pause" in its menu on
+the page, or end its pause with `POST /api/sessions/<sid>/ending`. A silenced session is removed as
 any other.
 
 A dead session goes with its board, registration record, lifeline and images, so its ended tab

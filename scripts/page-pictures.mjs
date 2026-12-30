@@ -9,6 +9,10 @@ import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 
 import { PhoneKeyboard } from "../web/tests/browser/phone-keyboard.ts";
+import {
+  checkSuiteFont,
+  writeFontConfiguration,
+} from "../web/tests/browser/support/suite-font.ts";
 import { openBrowser, routeTerminals } from "./lib/browser.mjs";
 import { decision, MANY_BOARD, MANY_SHOWN } from "./lib/many-board.mjs";
 import {
@@ -36,6 +40,8 @@ const USAGE = `usage: node scripts/page-pictures.mjs --out <directory> [options]
   --theme light|dark    one theme (default both)
   --corners soft|square how corners are (default soft)
   --phone              a coarse pointer, touch and device scale 2
+  --font <name>         draw in this font, "DejaVu Sans" or "Noto Sans", as the browser suite does
+                        with BROWSER_SUITE_FONT (default the machine's fonts)
   --page <file>         what the browser gets for / instead of the served page
   --styles              write the computed styles of every element beside each picture
   --serve               start the board, print its address and wait until interrupted`;
@@ -1111,7 +1117,8 @@ const BOARDS = {
       items: { "loan-period": decision, "renewal-notes": report },
     },
   },
-  /* The three groups of the sessions list, with every mark a row can have. */
+  /* The four groups of the sessions list, with every mark a row can have. PAUSED_SESSIONS adds
+     what a browser is told of their pauses and silences. */
   groups: {
     asking: {
       title: "Lending desk: renewals",
@@ -1137,6 +1144,29 @@ const BOARDS = {
     },
     newsletter: { title: "Newsletter draft" },
     inventory: { title: "Yearly inventory", ended: true },
+    holds: { title: "Holds queue", turn: stopped(21) },
+    shelving: {
+      title: "Shelf labels",
+      turn: working(3, "Printing the labels"),
+    },
+    kiosk: { title: "Self-service kiosk", turn: working(1, "Drawing screens") },
+    receipts: { title: "Receipt printer", ended: true },
+    overdue: { title: "Overdue notices", ended: true },
+    interlibrary: { title: "Interlibrary loans", ended: true },
+    purchases: {
+      title: "Purchase requests",
+      turn: stopped(12),
+      items: { "loan-period": decision },
+    },
+    donations: {
+      title: "Donated books",
+      turn: stopped(15),
+      items: { "shelf-codes": action },
+    },
+    binding: {
+      title: "Book binding orders",
+      turn: working(5, "Comparing the offers"),
+    },
   },
   work: {
     shelving: {
@@ -1957,6 +1987,249 @@ const TAG_SCENES = [
   standInScene("full-screen", "teal"),
 ];
 
+/* ---------- paused and silenced sessions ---------- */
+
+/* A pause as the board tells it: asked `minutes` ago and, once it holds, holding since then. */
+function madeUpPause(state, words, minutes, more) {
+  const since = ago({ minutes });
+  return {
+    state,
+    words,
+    forced: false,
+    askedAt: since,
+    ...(state === "paused" && { pausedAt: since }),
+    ...more,
+  };
+}
+
+const PAUSED_NOT_RUNNING = madeUpPause(
+  "paused",
+  "Paused, its Claude Code is not running",
+  50,
+  { notRunning: true },
+);
+
+const SILENCED = { since: ago({ hours: 2 }) };
+
+/* What a browser is told of the sessions of the board `groups` besides what the board holds. */
+const PAUSED_SESSIONS = {
+  holds: {
+    pause: madeUpPause("paused", "Paused", 20, { backgroundRunning: 1 }),
+  },
+  shelving: { pause: madeUpPause("pausing", "Pausing…", 2) },
+  kiosk: {
+    pause: madeUpPause("paused", "Paused, working again", 40, {
+      workingAgain: { since: ago({ minutes: 1 }) },
+    }),
+  },
+  receipts: { pause: PAUSED_NOT_RUNNING },
+  overdue: {
+    pause: PAUSED_NOT_RUNNING,
+    resuming: { name: null, words: "Resuming…" },
+  },
+  interlibrary: {
+    pause: PAUSED_NOT_RUNNING,
+    resumeFailed: {
+      reason: "its window did not open",
+      words: "Could not be resumed: its window did not open",
+    },
+  },
+  purchases: { pause: madeUpPause("paused", "Paused", 10) },
+  donations: { silenced: SILENCED },
+  binding: { silenced: SILENCED, tag: "teal" },
+};
+
+const PAUSABLE = { pausable: true };
+
+const notLive = (more) => ({
+  pausable: false,
+  why: "not_live",
+  resumable: true,
+  location: "host",
+  locations: ["host", "cage"],
+  directory: "/srv/lending-library",
+  ...more,
+});
+
+const PAUSE_CONTROLS = {
+  ...Object.fromEntries(
+    [
+      "asking",
+      "catalogue",
+      "rota",
+      "reminders",
+      "holds",
+      "shelving",
+      "kiosk",
+      "purchases",
+      "donations",
+      "binding",
+    ].map((sid) => [sid, PAUSABLE]),
+  ),
+  newsletter: { pausable: false, why: "takes_no_messages" },
+  inventory: notLive(),
+  receipts: notLive(),
+  overdue: notLive({ resumable: false, whyNotResumable: "resuming" }),
+  interlibrary: notLive(),
+};
+
+/* A scene of the board `groups` with its pauses and silences. `sessions` changes what is told of a
+   session, and `controls` what can be done with it. */
+function pauseScene(
+  name,
+  { hash = "asking", sessions, controls, answers, ...more } = {},
+) {
+  return {
+    name,
+    board: "groups",
+    hash,
+    ready: SESSION_SHOWN,
+    added: { sessions: { ...PAUSED_SESSIONS, ...sessions } },
+    answers: {
+      "api/session-controls": answered({
+        sessions: { ...PAUSE_CONTROLS, ...controls },
+      }),
+      ...answers,
+    },
+    window: true,
+    ...more,
+  };
+}
+
+const TO_THE_SESSIONS = [TO_THE_LIST, OPEN_THE_SESSIONS];
+const PAUSE_ALL_ASKED = [...TO_THE_SESSIONS, { click: "#pause-all-open" }];
+
+const PAUSE_ALL_REPORT = {
+  asked: [
+    { sid: "catalogue", title: "Catalogue migration" },
+    { sid: "binding", title: "Book binding orders" },
+  ],
+  held: [{ sid: "asking", title: "Lending desk: renewals" }],
+  notReached: [
+    {
+      sid: "rota",
+      title: "Volunteer rota",
+      reason: "it did not answer",
+      kind: "not_answering",
+    },
+    {
+      sid: "reminders",
+      title: "Reminder e-mails",
+      reason: "the board cannot be written",
+      kind: "not_saved",
+    },
+  ],
+  leftAlone: { idle: 2, alreadyPaused: 4, cannotBePaused: 1, starting: 0 },
+};
+
+function menuScene(name, hash, shown) {
+  return pauseScene(name, {
+    hash,
+    steps: [OPEN_THE_MENU, { show: shown }],
+  });
+}
+
+function headScene(name, hash, shown, more) {
+  return pauseScene(name, { hash, steps: [{ show: shown }], ...more });
+}
+
+/* The sheet to resume the ended session `inventory`, with the session locations it offers. */
+function resumeSheetScene(name, { locations, location, steps = [] }) {
+  return pauseScene(name, {
+    hash: "inventory",
+    controls: { inventory: notLive({ locations, location }) },
+    answers: START_ANSWERS,
+    steps: [
+      OPEN_THE_MENU,
+      { click: "#session-resume-in" },
+      ...steps,
+      { show: "#resume-form" },
+    ],
+  });
+}
+
+const inResumeForm = (name, value) =>
+  `#resume-form label:has(input[name="${name}"]${value ? `[value="${value}"]` : ""})`;
+
+const PAUSE_SCENES = [
+  pauseScene("session-groups", {
+    steps: [...TO_THE_SESSIONS, { click: "#ended-toggle" }, { show: "#tabs" }],
+  }),
+  // The same list from its other end, where it is longer than the window.
+  pauseScene("session-groups-end", {
+    steps: [
+      ...TO_THE_SESSIONS,
+      { click: "#ended-toggle" },
+      { scroll: "#ended-toggle", share: 1 },
+    ],
+    scrolled: 1,
+  }),
+  pauseScene("session-groups-rail", {
+    stored: { "agent-board.sessions-pane": "closed" },
+    arrangements: ["desk"],
+  }),
+  pauseScene("pause-all-asked", {
+    steps: [...PAUSE_ALL_ASKED, { show: "#pause-all-question" }],
+  }),
+  pauseScene("pause-all-report", {
+    answers: { "api/pauses": { POST: { body: PAUSE_ALL_REPORT } } },
+    steps: [
+      ...PAUSE_ALL_ASKED,
+      { click: '#pause-all-question button:text-is("Pause")' },
+      { show: "#pause-all-report" },
+    ],
+  }),
+  // Every working session is paused already, so there is none left to ask.
+  pauseScene("pause-all-none", {
+    sessions: {
+      catalogue: { pause: madeUpPause("paused", "Paused", 8) },
+      binding: { pause: madeUpPause("paused", "Paused", 8) },
+    },
+    steps: [...TO_THE_SESSIONS, { show: "#pause-all-open" }],
+  }),
+  menuScene("menu-running", "binding", "#session-pause"),
+  menuScene("menu-pausing", "shelving", "#session-force-pause"),
+  menuScene("menu-paused", "holds", "#session-resume"),
+  menuScene("menu-not-pausable", "newsletter", "#pause-actions p.entry-says"),
+  menuScene("menu-ended", "inventory", "#session-resume-in"),
+  menuScene("menu-give-up", "receipts", "#end-session"),
+  headScene("head-paused", "holds", "#head-resume"),
+  headScene("head-resuming", "overdue", "#session .state-line"),
+  headScene("head-resume-failed", "interlibrary", "#session .state-line"),
+  headScene("head-ended", "inventory", "#head-resume"),
+  headScene("head-no-record", "inventory", "#session-id-copy", {
+    controls: {
+      inventory: notLive({ resumable: false, whyNotResumable: "no_record" }),
+    },
+  }),
+  headScene("head-still-running", "inventory", "#session p.no-terminal", {
+    controls: {
+      inventory: notLive({ resumable: false, whyNotResumable: "running" }),
+    },
+  }),
+  headScene(
+    "head-silenced",
+    "donations",
+    '#session h1 [aria-label="silenced"]',
+  ),
+  resumeSheetScene("resume-sheet", {
+    locations: ["host", "cage"],
+    location: "host",
+  }),
+  resumeSheetScene("resume-sheet-cage", {
+    locations: ["host", "cage"],
+    location: "host",
+    steps: [
+      { click: inResumeForm("resume-location", "cage") },
+      { show: inResumeForm("resume-mode") },
+    ],
+  }),
+  resumeSheetScene("resume-sheet-one", {
+    locations: ["cage"],
+    location: "cage",
+  }),
+];
+
 const SCENES = [
   { name: "waiting", board: "main", hash: "loans", ready: SESSION_SHOWN },
   {
@@ -2230,19 +2503,7 @@ const SCENES = [
     steps: [TO_THE_LIST, { click: "#settings-open" }],
     window: true,
   },
-  {
-    name: "session-groups",
-    board: "groups",
-    hash: "asking",
-    ready: SESSION_SHOWN,
-    steps: [
-      TO_THE_LIST,
-      OPEN_THE_SESSIONS,
-      { click: "#ended-toggle" },
-      { show: "#tabs" },
-    ],
-    window: true,
-  },
+  ...PAUSE_SCENES,
   {
     name: "phone-panel",
     board: "main",
@@ -2324,14 +2585,6 @@ const SCENES = [
     ready: SESSION_SHOWN,
     window: true,
   })),
-  {
-    name: "menu-ended",
-    board: "main",
-    hash: "inventory",
-    ready: SESSION_SHOWN,
-    steps: [{ click: "#control-menu" }],
-    window: true,
-  },
   {
     name: "items-end",
     board: "main",
@@ -2785,6 +3038,7 @@ function parseOptions() {
       theme: { type: "string" },
       corners: { type: "string", default: "soft" },
       phone: { type: "boolean", default: false },
+      font: { type: "string" },
       page: { type: "string" },
       styles: { type: "boolean", default: false },
       serve: { type: "boolean", default: false },
@@ -2847,8 +3101,12 @@ async function serve(run, options, now) {
 async function takePictures(run, options, now) {
   const out = path.resolve(options.out);
   fs.mkdirSync(out, { recursive: true });
+  const fontconfig = options.font && {
+    FONTCONFIG_FILE: writeFontConfiguration(options.font, run.directory),
+  };
   // Without these, the browser does not lay out and draw the same page the same way every time.
   const browser = await openBrowser(run, {
+    env: fontconfig,
     args: [
       "--disable-font-subpixel-positioning",
       "--disable-partial-raster",
@@ -2874,6 +3132,10 @@ async function takePictures(run, options, now) {
       kept.set(name, await startMadeUpBoard(run, options.binary, name, now));
     return { ...kept.get(name), done: () => {} };
   };
+  if (options.font) {
+    const { board } = await boardFor("none");
+    await checkSuiteFont(browser, board.address, options.font);
+  }
   let failed = 0;
   for (const scene of options.scenes) {
     for (const viewport of options.sizes)

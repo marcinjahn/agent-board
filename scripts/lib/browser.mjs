@@ -29,9 +29,10 @@ function loadPlaywright() {
  * the program.
  *
  * @param {import("./throwaway-board.mjs").ThrowawayRun} run
- * @param {{args?: string[]}} [options] what the browser is started with
+ * @param {{args?: string[], env?: Record<string, string>}} [options] what the browser is started
+ *   with, its environment besides the run's own
  */
-export async function openBrowser(run, { args = [] } = {}) {
+export async function openBrowser(run, { args = [], env } = {}) {
   const { chromium } = loadPlaywright();
   const home = path.join(run.directory, "browser", "home");
   const temporary = path.join(run.directory, "browser", "tmp");
@@ -47,6 +48,7 @@ export async function openBrowser(run, { args = [] } = {}) {
         LANG: "C.UTF-8",
         HOME: home,
         TMPDIR: temporary,
+        ...env,
       },
       // Playwright's own handlers would end the program before the caller's have closed it.
       handleSIGINT: false,

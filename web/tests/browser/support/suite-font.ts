@@ -80,13 +80,27 @@ ${[...directories].map((directory) => `  <dir>${directory}</dir>`).join("\n")}
 `;
 }
 
+/** Writes the fontconfig file for `font` and its cache into `directory` and returns the file's path,
+ * which a browser takes from FONTCONFIG_FILE. */
+export function writeFontConfiguration(
+  font: string,
+  directory: string,
+): string {
+  const file = path.join(directory, "fonts.conf");
+  fs.writeFileSync(
+    file,
+    fontConfiguration(font, path.join(directory, "cache")),
+  );
+  return file;
+}
+
 /** Throws unless the browser draws the text of an empty board in the fonts that the run asks for. A
  * browser says nothing when it takes another font than it was told to. */
 export async function checkSuiteFont(
   browser: Browser,
   address: string,
+  font: string | undefined = suiteFont(),
 ): Promise<void> {
-  const font = suiteFont();
   if (!font) return;
   const page = await browser.newPage();
   try {
