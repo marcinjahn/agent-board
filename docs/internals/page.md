@@ -375,9 +375,10 @@ moves. Fields outside a sheet are not concerned.
   at least 320 px high. `showInPane()` scrolls what scrolls in the sheet for it, by `scrollToField()`
   of `page-layout.ts`, never the document.
 - In a visual viewport under 360 px high the sheet takes all of it and its head is one line, and head
-  and foot leave at least 96 px for the body. Where there is no room for a fixed foot, the foot
-  scrolls with the body, so that the field and the control that sends it both stay reachable. The
-  style sheet keeps this.
+  and foot leave at least 96 px for the body. Under 220 px the foot scrolls with the body, so that the
+  field and the control that sends it both stay reachable. `sheetRoom()` of `page-layout.ts` holds
+  both limits and decides which applies; `markSheetRoom()` writes that as `data-room` on the dialog,
+  and the style sheet goes by it.
 - The bar of places is not drawn over or beside the sheet while the keyboard is open
   (`updateKeyboard()`; `sheetPlace()` lets the sheet cover the bar's room), and returns after.
 - The style sheet places every sheet by `--frame-top` and `--frame-height`, the variables of the page
