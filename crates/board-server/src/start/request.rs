@@ -1,14 +1,16 @@
 //! The request to start a session, as the page sends it, checked before anything is started.
 
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use board_core::board::Fields;
-use board_core::config::expand_home;
+use board_core::config::{DeployHubSettings, expand_home};
+use board_core::start_location::{CageMode, StartLocation, UnknownCageMode};
 use board_session_host::protocol::SessionLocation;
 use serde_json::Value;
 
-use super::command::{CageMode, Given, StartLocation, UnknownCageMode};
+use super::command::Given;
+use super::id::StartId;
 use crate::error::Error;
 
 /// A valid request to start a session.
@@ -41,6 +43,19 @@ impl StartRequest {
             given,
             window: window(body)?,
         })
+    }
+
+    /// The start `start` of a deploy hub in `directory`, the canonical one of the settings.
+    pub fn of_deploy_hub(directory: String, settings: &DeployHubSettings, start: StartId) -> Self {
+        Self {
+            directory,
+            location: settings.location,
+            given: Given::Hub {
+                prompt: settings.prompt.clone(),
+                start,
+            },
+            window: Some(settings.open_window),
+        }
     }
 }
 
@@ -140,17 +155,28 @@ fn directory(body: &Fields, home: Option<&Path>) -> Result<String, Error> {
         .and_then(|text| expand_home(text, home))
         .filter(|path| path.is_absolute())
         .ok_or_else(|| Error::bad_request("give the directory as an absolute path"))?;
-    let missing = || Error::bad_request(format!("there is no directory at {}", given.display()));
-    let canonical = fs::canonicalize(&given).map_err(|_| missing())?;
-    if !canonical.is_dir() {
-        return Err(missing());
-    }
-    canonical.into_os_string().into_string().map_err(|_| {
-        Error::bad_request(format!(
-            "the directory {} has a path that is not valid UTF-8",
-            given.display()
-        ))
-    })
+    canonical_directory(&given).map_err(|error| Error::bad_request(error.to_string()))
+}
+
+/// Why no session can start in a directory.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub(crate) enum UnusableDirectory {
+    #[error("there is no directory at {}", .0.display())]
+    Missing(PathBuf),
+    #[error("the directory {} has a path that is not valid UTF-8", .0.display())]
+    NotUtf8(PathBuf),
+}
+
+/// The canonical path of the directory `given`, which is absolute.
+pub(crate) fn canonical_directory(given: &Path) -> Result<String, UnusableDirectory> {
+    let canonical = fs::canonicalize(given)
+        .ok()
+        .filter(|canonical| canonical.is_dir())
+        .ok_or_else(|| UnusableDirectory::Missing(given.to_owned()))?;
+    canonical
+        .into_os_string()
+        .into_string()
+        .map_err(|_| UnusableDirectory::NotUtf8(given.to_owned()))
 }
 
 #[cfg(test)]

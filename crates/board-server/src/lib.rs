@@ -16,6 +16,7 @@ mod error;
 mod finishing;
 mod github;
 mod handlers;
+mod hub_start;
 mod images;
 mod initiative_readings;
 mod machine;

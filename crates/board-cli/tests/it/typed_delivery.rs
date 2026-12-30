@@ -470,10 +470,11 @@ mod a_deploy_request {
     use super::*;
     use crate::common::pull_url;
     use board_core::config::SESSION_KEY_VARIABLE;
+    use board_core::time;
 
     const ROW: &str = "deploy-acmegroup-shop.api_x-1-42";
-    /// How long before now an unconfirmed message was sent, in milliseconds.
-    const LONG_AGO: i64 = 60_000;
+    /// How long before now an unconfirmed message was sent.
+    const LONG_AGO: Duration = Duration::from_secs(60);
 
     fn pull() -> String {
         pull_url("shop.api_x-1", 42)
@@ -524,11 +525,12 @@ mod a_deploy_request {
     /// Sets the time of the only send in the stored queue back, while the server is stopped.
     fn let_the_confirmation_time_pass(world: &LinkedWorld) {
         let file = world.board.home().join("private/deploy-queue.json");
-        let mut queue: Value =
+        let mut stored: Value =
             serde_json::from_slice(&fs::read(&file).expect("the stored queue")).expect("JSON");
-        let sent = &mut queue["entries"][0]["lines"][0]["sentAt"];
-        *sent = json!(sent.as_i64().expect("the time of the send") - LONG_AGO);
-        fs::write(&file, queue.to_string()).expect("the queue is stored");
+        let sent = &mut stored["queue"]["entries"][0]["lines"][0]["sentAt"];
+        let at = time::parse(sent.as_str().expect("the time of the send")).expect("a time");
+        *sent = json!(time::format_millis(at - LONG_AGO));
+        fs::write(&file, stored.to_string()).expect("the queue is stored");
     }
 
     #[test]

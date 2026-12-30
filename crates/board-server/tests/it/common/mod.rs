@@ -35,6 +35,7 @@ use tower::ServiceExt;
 use tracing_subscriber::fmt::MakeWriter;
 
 pub mod deploy_hub;
+pub mod desktop;
 
 pub const PORT: u16 = 47433;
 
@@ -105,13 +106,7 @@ impl Harness {
         launcher: impl Into<PathBuf>,
         timings: StartTimings,
     ) -> Self {
-        Self::build(adjust, |config| {
-            assert!(
-                config.listen.local_name().is_none(),
-                "a board that starts sessions must not run the name check"
-            );
-            App::with_start_timings(config, launcher, timings)
-        })
+        Self::build(adjust, |config| starting_app(config, launcher, timings))
     }
 
     /// A board that waits for the session hosts it ends or types into as `timings` say.
@@ -206,6 +201,20 @@ impl Harness {
         drop(app);
         Self::build_in(dir, adjust, |config| {
             App::with_name_check(config, unanswered_name_check())
+        })
+    }
+
+    /// As [`Harness::restarted`], for a board that starts sessions as [`Harness::with_start`] says.
+    pub fn restarted_with_start(
+        self,
+        adjust: impl FnOnce(&mut Config),
+        launcher: impl Into<PathBuf>,
+        timings: StartTimings,
+    ) -> Self {
+        let Self { dir, app, .. } = self;
+        drop(app);
+        Self::build_in(dir, adjust, |config| {
+            starting_app(config, launcher, timings)
         })
     }
 
@@ -404,6 +413,14 @@ impl Harness {
             .uri(path)
             .header(header::HOST, host)
     }
+}
+
+fn starting_app(config: Config, launcher: impl Into<PathBuf>, timings: StartTimings) -> App {
+    assert!(
+        config.listen.local_name().is_none(),
+        "a board that starts sessions must not run the name check"
+    );
+    App::with_start_timings(config, launcher, timings)
 }
 
 /// Settings that read the CPU and memory of nothing: `directory` has none of their files, and

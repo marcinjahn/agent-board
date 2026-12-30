@@ -261,7 +261,7 @@ mod tests {
 
         let mut kept = KeptQueue::open(Some(directory.path()), &store, Timestamp::UNIX_EPOCH);
 
-        assert!(ids(&kept).is_empty());
+        assert_eq!(ids(&kept), [""; 0]);
         assert!(matches!(kept.check(), Err(DeployQueueError::Unusable)));
         assert!(kept.put(DeployQueue::default()).is_err());
         assert_eq!(directory.read(FILE_NAME).unwrap().unwrap(), b"{");

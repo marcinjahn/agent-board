@@ -4,7 +4,8 @@ use axum::http::StatusCode;
 use serde_json::{Value, json};
 
 const PULL: &str = "https://github.com/acmegroup/shop/pull/42";
-const NO_HUB: &str = "no deploy hub runs; start one with /deploy-hub in a launched session";
+const NO_HUB: &str = "no deploy hub runs and the board cannot start one: \
+    AGENT_BOARD_DEPLOY_HUB_DIRECTORY is not set; start one with /deploy-hub in a launched session";
 
 #[tokio::test]
 async fn a_request_for_something_that_is_no_pull_request_is_refused_and_recorded() {

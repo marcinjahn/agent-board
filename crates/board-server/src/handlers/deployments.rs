@@ -3,7 +3,7 @@
 
 use board_core::board::Fields;
 use board_core::delivery::Applied;
-use board_core::deploy_queue::{DeployQueue, Outcome, QueueRefusal};
+use board_core::deploy_queue::{Declared, DeployQueue, Outcome, QueueRefusal};
 use board_core::deployments::{RowState, RunReport, RunState};
 use board_core::views::DEPLOYMENTS;
 use jiff::Timestamp;
@@ -27,7 +27,11 @@ pub(crate) fn declare(locked: &mut Locked<'_>, sid: &Id, body: &Fields) -> Resul
     let at = locked.at();
     if declared {
         board.declare_view(DEPLOYMENTS.name);
-        locked.change_queue(|queue| Ok(queue.declare(sid.as_str(), reads_notes, at)))?;
+        let declared =
+            locked.change_queue(|queue| Ok(queue.declare(sid.as_str(), reads_notes, at)))?;
+        if declared == Declared::Accepted {
+            locked.app().hub_start().forget();
+        }
     } else {
         board.take_back_view(DEPLOYMENTS.name);
         locked.change_queue(|queue| Ok(queue.hub_ended(sid.as_str(), at)))?;

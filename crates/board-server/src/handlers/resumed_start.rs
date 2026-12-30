@@ -9,9 +9,9 @@ use std::time::Instant;
 
 use board_core::board::{Board, Fields, Link};
 use board_core::config::StartSettings;
+use board_core::start_location::StartLocation;
 use board_core::store::LoadError;
 use board_core::transcript;
-use board_session_host::error_file;
 use board_session_host::protocol::SessionLocation;
 use board_session_host::socket_dir::{SessionName, SocketDirectory};
 use serde_json::{Map, Value, json};
@@ -20,69 +20,20 @@ use crate::error::{Error, chain};
 use crate::handlers::registration::is_same_program;
 use crate::handlers::{pause, start};
 use crate::resumed_starts::{
-    Attempt, KnownProgram, NotResumable, RegisteredStart, ResumedStartId, ResumedStarts,
-    can_be_a_conversation, offered_locations,
+    Attempt, KnownProgram, NotResumable, RegisteredStart, ResumedStarts, can_be_a_conversation,
+    offered_locations,
 };
 use crate::routes::Id;
 use crate::session_hosts;
-use crate::start::command::{Given, StartLocation};
-use crate::start::{ResumedStartRequest, StartFailure, StartRequest, Started};
-use crate::starting::HostIdentity;
+use crate::start::command::{Given, session_location};
+use crate::start::ending::{self, Learned};
+use crate::start::id::StartId;
+use crate::start::{ResumedStartRequest, StartRequest, Started};
 use crate::state::{AppState, Locked};
 use crate::typed_delivery;
 
-/// Why a start failed whose session host left no report.
-const ENDED_EARLY: &str = "it ended before it registered";
 /// Why a start failed whose session host cannot be asked for.
 const NOT_REGISTERED: &str = "it did not register";
-/// How many characters of a program's line are quoted.
-const QUOTED_LIMIT: usize = 200;
-
-/// When a resumed start learned that it failed.
-#[derive(Debug, Clone, Copy)]
-enum Learned {
-    WhileStarting,
-    ByWatch,
-}
-
-/// Why a resumed start failed, as its session shows it. A program that ended is quoted with the
-/// last line it printed, for the page alone: what a program printed goes into no log.
-fn reason(failure: &StartFailure, learned: Learned) -> String {
-    let StartFailure::Ended { exit_code, output } = failure else {
-        return failure.to_string();
-    };
-    let ended = match learned {
-        Learned::WhileStarting => failure.to_string(),
-        Learned::ByWatch => format!("{ENDED_EARLY}, with exit status {exit_code}"),
-    };
-    match last_line(output) {
-        Some(line) => format!("{ended}; its last line was \"{line}\""),
-        None => ended,
-    }
-}
-
-/// The last line of `output` that is not blank, cut to [`QUOTED_LIMIT`].
-fn last_line(output: &str) -> Option<String> {
-    let line = output
-        .lines()
-        .rev()
-        .map(printable)
-        .find(|line| !line.is_empty())?;
-    Some(match line.char_indices().nth(QUOTED_LIMIT) {
-        Some((end, _)) => format!("{}…", &line[..end]),
-        None => line,
-    })
-}
-
-/// `line` without control characters, where a tab is a space, and trimmed.
-fn printable(line: &str) -> String {
-    let printed: String = line
-        .chars()
-        .map(|character| if character == '\t' { ' ' } else { character })
-        .filter(|character| !character.is_control())
-        .collect();
-    printed.trim().to_owned()
-}
 
 /// Where a session ran, by the board's record of it.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -121,15 +72,15 @@ async fn check_and_run(
     request: ResumedStartRequest,
     remote: Option<IpAddr>,
 ) -> Result<Started, Error> {
-    let resumed_start = ResumedStartId::random().map_err(Error::ResumedStartId)?;
-    let entered = enter(&app, &sid, &request, &resumed_start).await?;
+    let id = StartId::random().map_err(Error::StartId)?;
+    let entered = enter(&app, &sid, &request, &id).await?;
     let attempt = entered.attempt;
     let request = StartRequest {
         directory: entered.record.link.cwd,
         location: entered.location,
         given: Given::Conversation {
             sid: sid.as_str().to_owned(),
-            resumed_start,
+            start: id,
         },
         window: request.window,
     };
@@ -145,7 +96,7 @@ async fn check_and_run(
         }
         Err(error) => {
             if let Error::Start(failure) = &error {
-                attempt.fail(reason(failure, Learned::WhileStarting));
+                attempt.fail(ending::reason(failure, Learned::WhileStarting));
             }
             Err(error)
         }
@@ -168,7 +119,7 @@ async fn enter(
     app: &Arc<AppState>,
     sid: &Id,
     request: &ResumedStartRequest,
-    resumed_start: &ResumedStartId,
+    resumed_start: &StartId,
 ) -> Result<Entered, Error> {
     loop {
         let checked = sid.clone();
@@ -185,7 +136,7 @@ async fn enter(
             Path::new(&record.link.cwd),
             &app.config.start,
         );
-        if !offered.contains(&location.session_location()) {
+        if !offered.contains(&session_location(location)) {
             return Err(NotResumable::OtherLocation.into());
         }
         let (looking, checked, directory) = (Arc::clone(app), sid.clone(), record.link.cwd.clone());
@@ -298,46 +249,18 @@ impl Watch {
                 return;
             }
             match self.started.identity {
-                Some(identity) if self.is_gone(identity).await => {
-                    let reason = self.reported().await;
-                    return self
-                        .attempt
-                        .fail(reason.unwrap_or_else(|| ENDED_EARLY.to_owned()));
+                Some(identity) => {
+                    let name = &self.started.name;
+                    if let Some(reason) = ending::why_gone(&self.app, name, identity).await {
+                        return self.attempt.fail(reason);
+                    }
                 }
                 None if tokio::time::Instant::now() >= gives_up_at => {
                     return self.attempt.fail(NOT_REGISTERED.to_owned());
                 }
-                _ => {}
+                None => {}
             }
         }
-    }
-
-    /// Whether the session host has ended. One that does not answer in time has not.
-    async fn is_gone(&self, identity: HostIdentity) -> bool {
-        let (starting, name) = (&self.app.starting, &self.started.name);
-        if let Some(path) = self.app.config.control_sockets.clone() {
-            // Asking forgets the start of a session host that is gone.
-            starting.ask_one(&SocketDirectory::new(path), name).await;
-        }
-        !starting.remembers(name, identity)
-    }
-
-    /// What the session host left to say of its end. A later start under the same name has the
-    /// report to itself.
-    async fn reported(&self) -> Option<String> {
-        let sockets = SocketDirectory::new(self.app.config.control_sockets.clone()?);
-        let name = self.started.name.clone();
-        let _start = self.app.starts.lock().await;
-        if self.app.starting.is_remembered(&name) {
-            return None;
-        }
-        let taken = tokio::task::spawn_blocking(move || {
-            error_file::take(&sockets, &name)
-                .inspect_err(|error| tracing::warn!("cannot read the report of {name}: {error}"))
-        })
-        .await;
-        let report = taken.ok()?.ok()??;
-        Some(reason(&StartFailure::from(report), Learned::ByWatch))
     }
 }
 
@@ -552,8 +475,6 @@ mod tests {
     use std::sync::atomic::{AtomicUsize, Ordering};
     use std::time::Duration;
 
-    use board_session_host::error_file::ErrorReport;
-
     use super::*;
     use crate::start::{RegistrationWaits, StartTimings};
     use crate::starting_fixture::{Fixture, answer_listing};
@@ -582,9 +503,7 @@ mod tests {
         fn watch(&self) {
             self.0.link_board_to_app(Self::SID);
             let starts = self.app().resumed_starts();
-            let _attempt = starts
-                .begin(Self::SID, ResumedStartId::random().unwrap())
-                .unwrap();
+            let _attempt = starts.begin(Self::SID, StartId::random().unwrap()).unwrap();
             let start = starts.registered(Self::SID, Self::SID).unwrap();
             let board = self.app().lock().store().load(Self::SID).unwrap();
             watch_registered(self.app(), start, board.link().unwrap());
@@ -654,61 +573,5 @@ mod tests {
         assert!(watched.is_held());
         until("let go", || !watched.is_held()).await;
         assert!(began.elapsed() >= unwatched, "{:?}", began.elapsed());
-    }
-
-    const AT_ONCE: &str = "the session ended at once with exit status";
-    const LATER: &str = "it ended before it registered, with exit status";
-
-    #[test]
-    fn a_program_that_ended_is_said_with_its_exit_status_and_its_last_line() {
-        let long = "ż".repeat(250);
-        let just_fits = "ż".repeat(200);
-        let cut = format!("{just_fits}…");
-        let table: [(u8, &[u8], Option<&str>); 7] = [
-            (
-                1,
-                b"the made-up program gave up\r\n",
-                Some("the made-up program gave up"),
-            ),
-            (0, b"first\r\n  last  \r\n\r\n \t \r\n\r\n", Some("last")),
-            (1, b"", None),
-            (1, b"\r\n  \r\n\t\r\n", None),
-            (1, long.as_bytes(), Some(&cut)),
-            (1, just_fits.as_bytes(), Some(&just_fits)),
-            (
-                1,
-                b"\x1b[31mred\x1b[0m\twords\x07\r\n\x1b[2K\x1b[0m\r\n",
-                Some("red words"),
-            ),
-        ];
-        let name = "work".parse().unwrap();
-
-        for (exit_code, printed, line) in table {
-            let failure = StartFailure::from(ErrorReport::ended(&name, exit_code, printed));
-            let quoted = line.map_or_else(String::new, |line| {
-                format!("; its last line was \"{line}\"")
-            });
-
-            for (learned, ended) in [(Learned::WhileStarting, AT_ONCE), (Learned::ByWatch, LATER)] {
-                assert_eq!(
-                    reason(&failure, learned),
-                    format!("{ended} {exit_code}{quoted}"),
-                    "{learned:?} {printed:?}"
-                );
-            }
-        }
-    }
-
-    #[test]
-    fn a_launcher_that_failed_is_said_in_its_own_words() {
-        let name = "work".parse().unwrap();
-        let failure = StartFailure::from(ErrorReport::failed(&name, "claude-cage is not on PATH"));
-
-        for learned in [Learned::WhileStarting, Learned::ByWatch] {
-            assert_eq!(
-                reason(&failure, learned),
-                "the launcher failed: claude-cage is not on PATH"
-            );
-        }
     }
 }

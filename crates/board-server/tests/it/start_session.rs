@@ -4,51 +4,41 @@
 #![allow(clippy::expect_used, reason = "a helper that fails fails its test")]
 
 use std::fs;
-use std::os::unix::fs::PermissionsExt;
-use std::path::{Path, PathBuf};
+use std::ops::Deref;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
+use crate::common::desktop::{Desktop, LAUNCHER, timings};
 use crate::common::{self, Harness};
 use axum::http::StatusCode;
 use board_core::config::{Config, WindowManager};
-use board_desktop::placement::Timings;
 use board_desktop::terminal::shell_quote;
 use board_server::StartTimings;
 use board_session_host::Size;
 use board_session_host::protocol::{
     self, Hello, Message, Role, SessionInfo, SessionKind, SessionLocation,
 };
-use board_session_host::socket_dir::{SessionName, SessionNaming, SocketDirectory};
+use board_session_host::socket_dir::{SessionName, SocketDirectory};
 use serde_json::{Value, json};
-use tempfile::TempDir;
 use tokio::net::UnixListener;
 use tokio::task::JoinHandle;
 
-pub(crate) const LAUNCHER: &str = "/checkout/bin/agent-board";
 /// How long the board may take to answer while a start is under way.
 const ANSWERED_WITHIN: Duration = Duration::from_secs(1);
-
-pub(crate) fn timings(appear: Duration) -> StartTimings {
-    StartTimings {
-        placement: Timings {
-            appear,
-            poll: Duration::from_millis(10),
-            ..Timings::default()
-        },
-        settle: Duration::from_millis(100),
-        ..StartTimings::default()
-    }
-}
 
 /// A board that starts sessions through the plain integration on a desktop of stand-ins.
 pub(crate) struct Desk {
     pub(crate) board: Harness,
-    pub(crate) runtime: TempDir,
-    server_bin: TempDir,
-    desktop_bin: TempDir,
-    pub(crate) work: TempDir,
+    desktop: Desktop,
+}
+
+impl Deref for Desk {
+    type Target = Desktop;
+
+    fn deref(&self) -> &Desktop {
+        &self.desktop
+    }
 }
 
 impl Desk {
@@ -66,98 +56,17 @@ impl Desk {
         launcher: Option<&str>,
         adjust: impl FnOnce(&mut Config),
     ) -> Self {
-        let runtime = tempfile::tempdir().expect("a runtime directory");
-        let server_bin = tempfile::tempdir().expect("a directory for the server's programs");
-        let desktop_bin = tempfile::tempdir().expect("a directory for the desktop's programs");
-        let work = tempfile::Builder::new()
-            .prefix("app")
-            .tempdir()
-            .expect("a directory to start in");
-        let sockets = runtime.path().join("agent-board");
-        let search_path = server_bin.path().as_os_str().to_owned();
+        let desktop = Desktop::new();
+        let on_desktop = desktop.configuration();
         let adjust = |config: &mut Config| {
-            config.control_sockets = Some(sockets);
-            config.search_path = Some(search_path);
+            on_desktop(config);
             adjust(config);
         };
         let board = match launcher {
             Some(launcher) => Harness::with_start(adjust, launcher, timings),
             None => Harness::with_config(adjust),
         };
-        let environment = [
-            format!("PATH={}", desktop_bin.path().display()),
-            "WAYLAND_DISPLAY=wayland-0".to_owned(),
-        ]
-        .map(|line| shell_quote(&line))
-        .join(" ");
-        executable(
-            server_bin.path(),
-            "systemctl",
-            &format!("printf '%s\\n' {environment}"),
-        );
-        executable(server_bin.path(), "systemd-run", "exit 0");
-        executable(desktop_bin.path(), "alacritty", "exit 99");
-        Self {
-            board,
-            runtime,
-            server_bin,
-            desktop_bin,
-            work,
-        }
-    }
-
-    pub(crate) fn sockets(&self) -> SocketDirectory {
-        SocketDirectory::new(self.runtime.path().join("agent-board"))
-    }
-
-    pub(crate) fn directory(&self) -> PathBuf {
-        fs::canonicalize(self.work.path()).expect("a canonical directory")
-    }
-
-    pub(crate) fn name(&self) -> SessionName {
-        SessionNaming::from_directory(&self.directory())
-            .candidates()
-            .next()
-            .expect("a name")
-    }
-
-    /// A `systemd-run` that runs `body` in place of the terminal command.
-    pub(crate) fn systemd_run(&self, body: &str) {
-        executable(self.server_bin.path(), "systemd-run", body);
-    }
-
-    /// Has every stand-in program, with one for umbriel, write down its calls before it does what
-    /// it did.
-    fn record_calls(&self) {
-        executable(self.desktop_bin.path(), "umbriel", "exit 99");
-        let calls = shell_quote(&self.calls_file().to_string_lossy());
-        for (directory, name) in [
-            (&self.server_bin, "systemctl"),
-            (&self.server_bin, "systemd-run"),
-            (&self.desktop_bin, "alacritty"),
-            (&self.desktop_bin, "umbriel"),
-        ] {
-            let script = fs::read_to_string(directory.path().join(name)).expect("a script");
-            let body = script.trim_start_matches("#!/bin/sh\n");
-            executable(
-                directory.path(),
-                name,
-                &format!("{{ printf '{name}'; printf '\\t%s' \"$@\"; echo; }} >> {calls}\n{body}"),
-            );
-        }
-    }
-
-    fn calls_file(&self) -> PathBuf {
-        self.runtime.path().join("calls")
-    }
-
-    /// The program and the arguments of each call since [`Self::record_calls`].
-    fn calls(&self) -> Vec<Vec<String>> {
-        fs::read_to_string(self.calls_file())
-            .unwrap_or_default()
-            .lines()
-            .map(|call| call.split('\t').map(str::to_owned).collect())
-            .collect()
+        Self { board, desktop }
     }
 
     async fn start(&self, body: &Value) -> common::Reply {
@@ -167,12 +76,6 @@ impl Desk {
     fn cage(&self) -> Value {
         json!({"directory": self.directory(), "location": "cage", "prompt": "hello"})
     }
-}
-
-fn executable(directory: &Path, name: &str, body: &str) {
-    let path = directory.join(name);
-    fs::write(&path, format!("#!/bin/sh\n{body}\n")).expect("a script");
-    fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).expect("an executable");
 }
 
 /// Stands in for the session host of `name`, answering every listing with its information.
@@ -417,7 +320,7 @@ async fn a_request_for_a_window_opens_one_with_the_setting_off() {
 #[tokio::test]
 async fn without_a_desktop_only_a_start_without_a_window_is_available() {
     let desk = desk_opening(false, None);
-    executable(desk.server_bin.path(), "systemctl", "echo PATH=/nowhere");
+    desk.systemctl("echo PATH=/nowhere");
     let host = serve_session_host(&desk.sockets(), &desk.name());
 
     let signal = desk.board.get("/api/start").await.json();

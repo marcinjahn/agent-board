@@ -5,6 +5,7 @@
 //! while the board answers 404 for the first and matches ids undecoded.
 
 use std::fmt;
+use std::net::IpAddr;
 use std::sync::Arc;
 
 use axum::http::{HeaderMap, Method};
@@ -182,6 +183,8 @@ pub(crate) enum DeployRoute {
     Resend(Id),
     /// A session that said it is the deploy hub, to be the accepted one.
     AcceptHub,
+    /// A fresh deploy hub, unless one lives or comes up.
+    StartHub,
 }
 
 /// A route that runs under the board-write lock.
@@ -299,30 +302,11 @@ impl Route {
             }
             ("POST", ["sessions", sid, "finished"]) => LockedRoute::Finish(Id::parse(sid)?),
             ("POST", ["sessions", sid, "silenced"]) => LockedRoute::SetSilenced(Id::parse(sid)?),
-            ("GET", ["sessions", sid, "deployments"]) => LockedRoute::Deployments(Id::parse(sid)?),
             ("GET", ["sessions", sid, "pull-deployments"]) => {
                 LockedRoute::PullDeployments(Id::parse(sid)?)
             }
-            ("POST", ["sessions", sid, "deployments"]) => {
-                LockedRoute::AddDeployment(Id::parse(sid)?)
-            }
-            ("POST", ["sessions", sid, "deployments", "hub"]) => {
-                LockedRoute::DeclareDeployments(Id::parse(sid)?)
-            }
-            ("GET", ["sessions", sid, "deployments", row]) if *row != "hub" => {
-                LockedRoute::Deployment(Id::parse(sid)?, Id::parse(row)?)
-            }
-            ("POST", ["sessions", sid, "deployments", row, "state"]) => {
-                LockedRoute::SetDeploymentState(Id::parse(sid)?, Id::parse(row)?)
-            }
-            ("POST", ["sessions", sid, "deployments", row, "run"]) => {
-                LockedRoute::ReportDeploymentRun(Id::parse(sid)?, Id::parse(row)?)
-            }
-            ("POST", ["sessions", sid, "deployments", row, "note"]) => {
-                LockedRoute::SetDeploymentNote(Id::parse(sid)?, Id::parse(row)?)
-            }
-            ("POST", ["sessions", sid, "deployments", row, "hold"]) => {
-                LockedRoute::HoldDeployment(Id::parse(sid)?, Id::parse(row)?)
+            (method, ["sessions", sid, "deployments", rest @ ..]) => {
+                LockedRoute::parse_deployments(method, Id::parse(sid)?, rest)?
             }
             ("GET", ["deploy-requests"]) => LockedRoute::GetDeployRequest,
             ("GET", ["deploys"]) => LockedRoute::Deploys,
@@ -476,7 +460,7 @@ impl Route {
             }
             Self::Board => handlers::board::get(app, &input).await,
             Self::Cleanup => handlers::cleanup::post(app, input).await,
-            Self::Deploy(route) => route.serve(app, input).await,
+            Self::Deploy(route) => route.serve(app, input, remote).await,
             Self::Push(route) => route.serve(app, input, headers, caller).await,
             Self::Devices(route) => route.serve(app, input, credential).await,
             Self::Locked(route) => {
@@ -586,6 +570,7 @@ impl DeployRoute {
     fn parse(rest: &[&str]) -> Option<Self> {
         match rest {
             ["hub", "accept"] => Some(Self::AcceptHub),
+            ["hub", "start"] => Some(Self::StartHub),
             ["hub", ..] => None,
             [entry, "note"] => Id::parse(entry).map(Self::SetNote),
             [entry, "go-on"] => Id::parse(entry).map(Self::GoOn),
@@ -603,22 +588,44 @@ impl DeployRoute {
             Self::CallOff(_) => "POST /api/deploys/<id>/call-off",
             Self::Resend(_) => "POST /api/deploys/<id>/resend",
             Self::AcceptHub => "POST /api/deploys/hub/accept",
+            Self::StartHub => "POST /api/deploys/hub/start",
         }
     }
 
-    async fn serve(self, app: Arc<AppState>, input: Fields) -> Result<Value, Error> {
+    async fn serve(
+        self,
+        app: Arc<AppState>,
+        input: Fields,
+        remote: Option<IpAddr>,
+    ) -> Result<Value, Error> {
         match self {
-            Self::Request => handlers::deploy::request(app, input).await,
+            Self::Request => handlers::deploy::request(app, input, remote).await,
             Self::SetNote(entry) => handlers::deploy::set_note(app, entry, input).await,
-            Self::GoOn(entry) => handlers::deploy::go_on(app, entry).await,
+            Self::GoOn(entry) => handlers::deploy::go_on(app, entry, remote).await,
             Self::CallOff(entry) => handlers::deploy::call_off(app, entry).await,
             Self::Resend(entry) => handlers::deploy::resend(app, entry).await,
             Self::AcceptHub => handlers::deploy::accept_hub(app, input).await,
+            Self::StartHub => handlers::deploy::start_hub(app, remote).await,
         }
     }
 }
 
 impl LockedRoute {
+    /// The route for the `rest` of a path below the deployments of the session `sid`.
+    fn parse_deployments(method: &str, sid: Id, rest: &[&str]) -> Option<Self> {
+        match (method, rest) {
+            ("GET", []) => Some(Self::Deployments(sid)),
+            ("POST", []) => Some(Self::AddDeployment(sid)),
+            ("POST", ["hub"]) => Some(Self::DeclareDeployments(sid)),
+            ("GET", [row]) if *row != "hub" => Some(Self::Deployment(sid, Id::parse(row)?)),
+            ("POST", [row, "state"]) => Some(Self::SetDeploymentState(sid, Id::parse(row)?)),
+            ("POST", [row, "run"]) => Some(Self::ReportDeploymentRun(sid, Id::parse(row)?)),
+            ("POST", [row, "note"]) => Some(Self::SetDeploymentNote(sid, Id::parse(row)?)),
+            ("POST", [row, "hold"]) => Some(Self::HoldDeployment(sid, Id::parse(row)?)),
+            _ => None,
+        }
+    }
+
     const fn pattern(&self) -> &'static str {
         match self {
             Self::Session(_) => "GET /api/sessions/<sid>",
@@ -1115,6 +1122,7 @@ mod tests {
                 DeployRoute::Resend(entry()),
             ),
             ("deploys/hub/accept", DeployRoute::AcceptHub),
+            ("deploys/hub/start", DeployRoute::StartHub),
         ] {
             let path = format!("/api/{path}");
             assert_eq!(parse(&Method::POST, &path), Some(Route::Deploy(route)));
@@ -1134,7 +1142,11 @@ mod tests {
         ] {
             assert_eq!(parse(&Method::POST, path), None, "{path}");
         }
-        for path in ["/api/deploys/d/note", "/api/deploys/hub/accept"] {
+        for path in [
+            "/api/deploys/d/note",
+            "/api/deploys/hub/accept",
+            "/api/deploys/hub/start",
+        ] {
             assert_eq!(parse(&Method::GET, path), None, "{path}");
         }
     }

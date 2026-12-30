@@ -9,6 +9,7 @@ use board_core::board::Fields;
 use board_core::config::WindowManager;
 use board_core::notices::UNTITLED_SESSION;
 use board_core::recent::RecentDirectories;
+use board_core::start_location::{CageMode, StartLocation};
 use board_desktop::placement::StartKind;
 use board_session_host::socket_dir::{InvalidSessionName, SessionName, SocketDirectory};
 use jiff::Timestamp;
@@ -17,14 +18,16 @@ use serde_json::{Value, json};
 use crate::error::Error;
 use crate::handlers::pause::FROM;
 use crate::pipeline::remote_text;
-use crate::start::command::{CageMode, Given, StartLocation};
+use crate::start::command::{Given, session_location};
 use crate::start::{self, START_NOTICE, StartFailure, StartRequest, Started};
 use crate::starting::RememberedStart;
 use crate::state::{AppState, Locked};
 
-/// The event of a session that was started, and of an ended one that was started again.
+/// The event of a session that was started, of an ended one that was started again, and of a deploy
+/// hub that was started.
 const STARTED: &str = "session_started";
 const RESUMED: &str = "session_resumed";
+const HUB_STARTED: &str = "deploy_hub_started";
 
 pub(super) type EventFields = Vec<(&'static str, Value)>;
 
@@ -82,14 +85,18 @@ pub(super) async fn run_and_record(
     let started = tokio::task::spawn_blocking(move || {
         let prepared = start::prepare(&worker, &requested)?;
         let started = start::run(&worker, &prepared, &requested, named)?;
-        if !matches!(requested.given, Given::Conversation { .. }) {
+        if matches!(requested.given, Given::Nothing | Given::Prompt(_)) {
             remember_recent(&worker.config.state_dir, &requested.directory);
         }
         Ok::<_, StartFailure>(started)
     })
     .await?
-    .inspect_err(|failure| {
-        tracing::warn!("cannot start a session in {}: {failure}", request.directory);
+    .inspect_err(|failure| match &request.given {
+        // Its failure may name its directory, and the hub's line on the page says it.
+        Given::Hub { .. } => tracing::warn!("cannot start a deploy hub"),
+        Given::Nothing | Given::Prompt(_) | Given::Conversation { .. } => {
+            tracing::warn!("cannot start a session in {}: {failure}", request.directory);
+        }
     })?;
     remember_start(&app, &started, &request);
     let (event, fields) = event(&started, &request, remote);
@@ -112,7 +119,7 @@ fn remember_start(app: &AppState, started: &Started, request: &StartRequest) {
         started.name.clone(),
         RememberedStart {
             identity,
-            location: request.location.session_location(),
+            location: session_location(request.location),
             directory: request.directory.clone(),
             window_notice: started.window_notice(),
             without_window: started.window.is_none(),
@@ -240,7 +247,7 @@ fn event(
     let name = ("name", started.name.as_str().into());
     let location = (
         "location",
-        request.location.session_location().to_string().into(),
+        session_location(request.location).to_string().into(),
     );
     let mode = match request.location {
         StartLocation::Cage(mode) => Some(("mode", mode.as_str().into())),
@@ -274,6 +281,7 @@ fn event(
                 vec![Some(session), Some(name), Some(location), mode, Some(from)],
             )
         }
+        Given::Hub { .. } => (HUB_STARTED, vec![Some(name), Some(location), mode]),
     };
     (event, fields.into_iter().flatten().chain(remote).collect())
 }
@@ -285,7 +293,7 @@ mod tests {
     use board_desktop::placement::{Placed, WindowManagerFailure};
 
     use super::*;
-    use crate::start::command::CageMode;
+    use crate::start::id::StartId;
 
     fn started() -> Started {
         Started {
@@ -336,6 +344,33 @@ mod tests {
                 ("directory", json!("/work/app")),
                 ("mode", json!("dont-ask")),
                 ("prompt", json!("go")),
+                ("remote", json!("::1")),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_start_of_a_deploy_hub_records_neither_its_directory_nor_its_prompt() {
+        let request = StartRequest {
+            directory: "/work/hub".to_owned(),
+            location: StartLocation::Cage(CageMode::Auto),
+            given: Given::Hub {
+                prompt: "/deploy-hub".to_owned(),
+                start: StartId::random().unwrap(),
+            },
+            window: Some(false),
+        };
+        let remote = Some(IpAddr::V6(Ipv6Addr::LOCALHOST));
+
+        let (event, fields) = event(&started(), &request, remote);
+
+        assert_eq!(event, "deploy_hub_started");
+        assert_eq!(
+            fields,
+            [
+                ("name", json!("app")),
+                ("location", json!("cage")),
+                ("mode", json!("auto")),
                 ("remote", json!("::1")),
             ]
         );

@@ -10,6 +10,7 @@ use crate::forwarding;
 use crate::listen::ListenAddresses;
 use crate::local_name::LocalName;
 use crate::settings::{OldNameUsed, Setting, Settings};
+use crate::start_location::{CageMode, StartLocation, UnknownCageMode};
 use crate::task_changes::{DenyList, PatternError};
 
 /// The name that the directories, files and unit of an install are named after.
@@ -51,12 +52,19 @@ const CAGE_WORK_ROOTS: &str = "AGENT_BOARD_CAGE_WORK_ROOTS";
 const TASK_ACTIVITY: &str = "AGENT_BOARD_TASK_ACTIVITY";
 const CHANGES_DENY: &str = "AGENT_BOARD_CHANGES_DENY";
 const TAG_EDGE: &str = "AGENT_BOARD_TAG_EDGE";
+/// The variable that names the directory the board starts its deploy hub in.
+pub const DEPLOY_HUB_DIRECTORY: &str = "AGENT_BOARD_DEPLOY_HUB_DIRECTORY";
+const DEPLOY_HUB_LOCATION: &str = "AGENT_BOARD_DEPLOY_HUB_LOCATION";
+const DEPLOY_HUB_MODE: &str = "AGENT_BOARD_DEPLOY_HUB_MODE";
+const DEPLOY_HUB_PROMPT: &str = "AGENT_BOARD_DEPLOY_HUB_PROMPT";
+const DEPLOY_HUB_WINDOW: &str = "AGENT_BOARD_DEPLOY_HUB_WINDOW";
 
 const DEFAULT_PORT: u16 = 7433;
 const DEFAULT_DEPLOY_OWNERS: &str = "acmegroup";
 const DEFAULT_TERMINAL: &str = "alacritty -e";
 const DEFAULT_AWAY_AFTER: Duration = Duration::from_mins(2);
 const LONGEST_AWAY_AFTER: Duration = Duration::from_hours(24);
+const DEFAULT_DEPLOY_HUB_PROMPT: &str = "/deploy-hub";
 const DEFAULT_USAGE_COMMAND: &str = "cswap";
 const DEFAULT_USAGE_REFRESH_MINUTES: u32 = 5;
 /// `cswap` answers from its own cache for 3 minutes, so reading more often brings nothing new.
@@ -93,6 +101,17 @@ pub enum ConfigError {
     InvalidAwayAfter { variable: String, value: String },
     #[error("{variable} must be an absolute directory, got {value:?}")]
     InvalidPrivateDirectory { variable: String, value: String },
+    #[error("{variable} must be an absolute directory, got {value:?}")]
+    InvalidDeployHubDirectory { variable: String, value: String },
+    #[error("{variable} must be cage or host, got {value:?}")]
+    InvalidDeployHubLocation { variable: String, value: String },
+    #[error(
+        "{variable} must be one of {modes}, got {value:?}",
+        modes = CageMode::ALL.map(CageMode::as_str).join(", ")
+    )]
+    InvalidDeployHubMode { variable: String, value: String },
+    #[error("{variable} must be on or off, got {value:?}")]
+    InvalidDeployHubWindow { variable: String, value: String },
     #[error(
         "the home directory is unknown, so the default state or projects directory cannot be placed"
     )]
@@ -368,7 +387,57 @@ impl WindowManager {
     }
 }
 
-/// The settings for starting sessions from the page.
+/// The settings of the deploy hub that the board starts.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DeployHubSettings {
+    /// The directory it runs in; `None` when the board starts no hub.
+    pub directory: Option<PathBuf>,
+    pub location: StartLocation,
+    /// Its first prompt.
+    pub prompt: String,
+    /// Whether it opens in a terminal window, whatever the other sessions do.
+    pub open_window: bool,
+}
+
+impl DeployHubSettings {
+    /// The settings when nothing is set.
+    #[must_use]
+    pub fn defaults() -> Self {
+        Self {
+            directory: None,
+            location: StartLocation::Cage(CageMode::default()),
+            prompt: DEFAULT_DEPLOY_HUB_PROMPT.to_owned(),
+            open_window: false,
+        }
+    }
+
+    fn read(
+        settings: &Settings<impl Fn(&str) -> Option<String>>,
+        home: Option<&Path>,
+    ) -> Result<Self, ConfigError> {
+        let defaults = Self::defaults();
+        let mode = settings
+            .get(DEPLOY_HUB_MODE)
+            .map_or(Ok(CageMode::default()), parse_deploy_hub_mode)?;
+        Ok(Self {
+            directory: settings
+                .get(DEPLOY_HUB_DIRECTORY)
+                .map(|directory| parse_deploy_hub_directory(directory, home))
+                .transpose()?,
+            location: settings
+                .get(DEPLOY_HUB_LOCATION)
+                .map_or(Ok(StartLocation::Cage(mode)), |location| {
+                    parse_deploy_hub_location(location, mode)
+                })?,
+            prompt: read_trimmed(settings, DEPLOY_HUB_PROMPT).unwrap_or(defaults.prompt),
+            open_window: settings
+                .get(DEPLOY_HUB_WINDOW)
+                .map_or(Ok(defaults.open_window), parse_deploy_hub_window)?,
+        })
+    }
+}
+
+/// The settings for the sessions that the board starts.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct StartSettings {
     /// Whether a session opens in a terminal window when the request to start it does not say.
@@ -386,6 +455,7 @@ pub struct StartSettings {
     pub cage_work_roots: Vec<PathBuf>,
     /// The home directory, if known.
     pub home: Option<PathBuf>,
+    pub deploy_hub: DeployHubSettings,
 }
 
 impl StartSettings {
@@ -404,6 +474,7 @@ impl StartSettings {
                     .collect()
             }),
             home: home.map(Path::to_owned),
+            deploy_hub: DeployHubSettings::defaults(),
         }
     }
 
@@ -430,6 +501,7 @@ impl StartSettings {
                     parse_work_roots(&roots, home)
                 })?,
             home: defaults.home,
+            deploy_hub: DeployHubSettings::read(settings, home)?,
         })
     }
 }
@@ -662,6 +734,44 @@ fn parse_task_activity(
         "full" => Ok(TaskActivitySetting::Full),
         "off" => Ok(TaskActivitySetting::Off),
         _ => Err(ConfigError::InvalidTaskActivity { variable, value }),
+    }
+}
+
+fn parse_deploy_hub_directory(
+    Setting { variable, value }: Setting<String>,
+    home: Option<&Path>,
+) -> Result<PathBuf, ConfigError> {
+    expand_home(&value, home)
+        .filter(|directory| directory.is_absolute())
+        .ok_or(ConfigError::InvalidDeployHubDirectory { variable, value })
+}
+
+fn parse_deploy_hub_location(
+    Setting { variable, value }: Setting<String>,
+    mode: CageMode,
+) -> Result<StartLocation, ConfigError> {
+    match value.as_str() {
+        "cage" => Ok(StartLocation::Cage(mode)),
+        "host" => Ok(StartLocation::Host),
+        _ => Err(ConfigError::InvalidDeployHubLocation { variable, value }),
+    }
+}
+
+fn parse_deploy_hub_mode(
+    Setting { variable, value }: Setting<String>,
+) -> Result<CageMode, ConfigError> {
+    value
+        .parse()
+        .map_err(|UnknownCageMode| ConfigError::InvalidDeployHubMode { variable, value })
+}
+
+fn parse_deploy_hub_window(
+    Setting { variable, value }: Setting<String>,
+) -> Result<bool, ConfigError> {
+    match value.as_str() {
+        "on" => Ok(true),
+        "off" => Ok(false),
+        _ => Err(ConfigError::InvalidDeployHubWindow { variable, value }),
     }
 }
 
@@ -1356,6 +1466,93 @@ mod tests {
         );
     }
 
+    fn deploy_hub(variables: &[(&str, &str)]) -> DeployHubSettings {
+        load(variables).expect("valid values").start.deploy_hub
+    }
+
+    #[test]
+    fn without_a_directory_the_board_starts_no_deploy_hub() {
+        for unset in [
+            deploy_hub(&[]),
+            deploy_hub(&[
+                (DEPLOY_HUB_DIRECTORY, ""),
+                (DEPLOY_HUB_LOCATION, ""),
+                (DEPLOY_HUB_MODE, ""),
+                (DEPLOY_HUB_PROMPT, " "),
+                (DEPLOY_HUB_WINDOW, ""),
+            ]),
+        ] {
+            assert_eq!(
+                unset,
+                DeployHubSettings {
+                    directory: None,
+                    location: StartLocation::Cage(CageMode::Auto),
+                    prompt: "/deploy-hub".to_owned(),
+                    open_window: false,
+                }
+            );
+        }
+    }
+
+    #[test]
+    fn a_deploy_hub_runs_as_its_settings_say() {
+        assert_eq!(
+            deploy_hub(&[
+                (DEPLOY_HUB_DIRECTORY, "~/code/hub"),
+                (DEPLOY_HUB_MODE, "plan"),
+                (DEPLOY_HUB_PROMPT, " deploy what waits "),
+                (DEPLOY_HUB_WINDOW, "on"),
+            ]),
+            DeployHubSettings {
+                directory: Some(PathBuf::from("/home/tester/code/hub")),
+                location: StartLocation::Cage(CageMode::Plan),
+                prompt: "deploy what waits".to_owned(),
+                open_window: true,
+            }
+        );
+        assert_eq!(
+            deploy_hub(&[(DEPLOY_HUB_LOCATION, "host"), (DEPLOY_HUB_MODE, "plan")]).location,
+            StartLocation::Host
+        );
+        assert_eq!(
+            deploy_hub(&[(DEPLOY_HUB_LOCATION, "cage")]).location,
+            StartLocation::Cage(CageMode::Auto)
+        );
+    }
+
+    #[test]
+    fn the_window_of_the_deploy_hub_is_not_that_of_the_other_sessions() {
+        let start = load(&[(START_WINDOW, "1"), (DEPLOY_HUB_WINDOW, "off")])
+            .expect("valid values")
+            .start;
+
+        assert!(start.open_window);
+        assert!(!start.deploy_hub.open_window);
+        assert!(!deploy_hub(&[(START_WINDOW, "1")]).open_window);
+    }
+
+    #[test]
+    fn a_bad_setting_of_the_deploy_hub_is_a_configuration_error() {
+        for (variable, value, must) in [
+            (DEPLOY_HUB_DIRECTORY, "code/hub", "an absolute directory"),
+            (DEPLOY_HUB_DIRECTORY, "~other/hub", "an absolute directory"),
+            (DEPLOY_HUB_LOCATION, "Cage", "cage or host"),
+            (
+                DEPLOY_HUB_MODE,
+                "acceptEdits",
+                "one of auto, default, accept-edits, plan, dont-ask, bypass",
+            ),
+            (DEPLOY_HUB_WINDOW, "1", "on or off"),
+        ] {
+            assert_eq!(
+                load(&[(variable, value)])
+                    .expect_err("not a value of the setting")
+                    .to_string(),
+                format!("{variable} must be {must}, got {value:?}")
+            );
+        }
+    }
+
     #[test]
     fn the_task_activity_is_full_or_off() {
         for (value, setting) in [
@@ -1773,6 +1970,7 @@ mod tests {
                     session_output: Some("DP-3".to_owned()),
                     cage_work_roots: roots(&["/work"]),
                     home: Some(home.path().to_owned()),
+                    deploy_hub: DeployHubSettings::defaults(),
                 },
                 push: PushSettings::defaults(None),
                 usage: UsageSettings::defaults(),

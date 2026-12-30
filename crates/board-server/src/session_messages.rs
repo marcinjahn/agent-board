@@ -17,7 +17,7 @@ use board_core::typed_delivery::{CONFIRMED_WITHIN, TypedState, user_message};
 use jiff::Timestamp;
 use serde::Serialize;
 
-use crate::resumed_starts::random_word;
+use crate::start::id::random_word;
 
 /// The most messages kept of one session, and so the most that may wait to be typed.
 const KEPT_MAX: usize = 20;

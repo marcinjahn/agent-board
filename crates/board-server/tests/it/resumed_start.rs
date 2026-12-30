@@ -21,8 +21,9 @@ use serde_json::{Value, json};
 use tokio::task::JoinHandle;
 
 use crate::callers_record::{Host, bearer, pair};
+use crate::common::desktop::{LAUNCHER, launcher_option, terminal_commands, timings};
 use crate::common::{Reply, capture_logs, logged};
-use crate::start_session::{Desk, LAUNCHER, serve_listings, timings};
+use crate::start_session::{Desk, serve_listings};
 
 mod registering;
 mod running;
@@ -59,16 +60,9 @@ fn earlier_name() -> SessionName {
     EARLIER_NAME.parse().expect("a session name")
 }
 
-fn terminal_commands(started: &Path) -> Vec<String> {
-    let text = fs::read_to_string(started).unwrap_or_default();
-    text.lines().map(str::to_owned).collect()
-}
-
 /// The id of the resumed start in a terminal command.
 fn resumed_start_in(command: &str) -> Option<String> {
-    let mut words = command.split(' ').map(|word| word.trim_matches('\''));
-    words.find(|word| *word == "--resumed-start")?;
-    words.next().map(str::to_owned)
+    launcher_option(command, "--resumed-start")
 }
 
 impl Bench {
@@ -101,7 +95,7 @@ impl Bench {
             ..timings(Duration::from_secs(5))
         };
         let desk = Desk::configured(timings, Some(LAUNCHER), adjust);
-        let started = desk.runtime.path().join("started");
+        let started = desk.commands_file();
         let bench = Self { desk, started };
         bench.starts_work();
         bench
@@ -116,10 +110,7 @@ impl Bench {
     }
 
     fn starts_work(&self) {
-        let started = shell_quote(&self.started.to_string_lossy());
-        self.desk.systemd_run(&format!(
-            "for command; do :; done\nprintf '%s\\n' \"$command\" >> {started}"
-        ));
+        self.desk.record_commands();
     }
 
     fn starts_fail(&self) {

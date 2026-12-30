@@ -212,7 +212,9 @@ pub(crate) mod tests {
             name: &str,
             digest: SecretDigest,
         ) -> Self {
-            Self::answering(directory, name, digest, move || Message::SessionKey { digest })
+            Self::answering(directory, name, digest, move || Message::SessionKey {
+                digest,
+            })
         }
 
         /// One of an agent-board that knows no session keys. `digest` stands for none.

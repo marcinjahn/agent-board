@@ -65,22 +65,6 @@ async fn summary(desk: &HubDesk) -> Value {
     summary
 }
 
-/// Waits until the hub stands as `state` says, and answers with it.
-async fn until_hub_is(desk: &HubDesk, state: &str) -> Value {
-    let standing = async {
-        loop {
-            let hub = desk.deploys().await["hub"].clone();
-            if hub["state"] == state {
-                return hub;
-            }
-            tokio::time::sleep(Duration::from_millis(10)).await;
-        }
-    };
-    tokio::time::timeout(Duration::from_secs(15), standing)
-        .await
-        .expect("the hub never stood so")
-}
-
 #[tokio::test]
 async fn a_request_is_typed_once_after_the_users_inputs_and_its_mark_confirms_it() {
     let desk = HubDesk::new();
@@ -155,7 +139,7 @@ async fn of_two_hubs_the_accepted_one_is_given_the_request() {
 
     assert_eq!(reply["session"], "hub");
     accepted.until_typed_count(1).await;
-    assert!(declared.typed().is_empty());
+    assert_eq!(declared.typed(), [""; 0]);
 }
 
 #[tokio::test]
@@ -169,14 +153,11 @@ async fn an_unconfirmed_request_is_typed_again_when_the_owner_asks() {
         let entry = desk.entry(CARRIED).await;
         assert_eq!(entry["lines"][0]["state"], "unconfirmed", "{typed}");
         assert_eq!(entry["can"], json!(["note", "call_off", "resend"]));
-        let resent = desk
-            .owner(&format!("/{CARRIED}/resend"), &json!({}))
-            .await;
+        let resent = desk.owner(&format!("/{CARRIED}/resend"), &json!({})).await;
 
         assert_eq!(done(&resent)["entry"]["lines"][0]["state"], "due");
         let line = format!("Board: deploy requested: {PULL} (deployment {CARRIED})");
-        hub.until_typed(&[&format!("{line} [[board:hub-4]]")])
-            .await;
+        hub.until_typed(&[&format!("{line} [[board:hub-4]]")]).await;
         assert_eq!(desk.told(&["sent_again"]), ["sent_again"]);
     }
 }
@@ -400,32 +381,33 @@ async fn a_deploy_note_is_read_by_the_hub_and_typed_or_logged_nowhere() {
 #[tokio::test]
 async fn a_deployment_is_called_off_with_and_without_a_hub_that_has_it() {
     let desk = HubDesk::new();
-    let hub = desk.accepted("hub").await;
+    let hub = desk.session("hub");
+    desk.declare(&hub, true).await;
     desk.request_pull().await;
-    hub.until_typed_count(1).await;
     assert_eq!(desk.press("call-off", &json!({})).await, Value::Null);
     assert_eq!(desk.entry(ENTRY).await, Value::Null);
 
+    desk.accept(&hub).await;
     done(&desk.hub_post(&hub, "", &json!({"url": PULL})).await);
     desk.hub_does(&hub, "hold", &json!({"before": "production"}))
         .await;
     let told = desk.press("call-off", &json!({})).await;
 
     assert_eq!(told["can"], json!([]));
-    let typed = hub.until_typed_count(2).await;
+    let typed = hub.until_typed_count(1).await;
     assert_eq!(
-        without_marks(&typed)[1],
-        format!("Board: called off: {PULL} (deployment {ENTRY})")
+        without_marks(&typed),
+        [format!("Board: called off: {PULL} (deployment {ENTRY})")]
     );
-    let on = desk
+    let held_again = desk
         .hub_post(
             &hub,
-            &format!("/{ENTRY}/state"),
-            &json!({"state": "merging"}),
+            &format!("/{ENTRY}/hold"),
+            &json!({"before": "production"}),
         )
         .await;
     let sentence = format!("deployment {ENTRY} was called off; end it as cancelled");
-    assert_refused(&on, StatusCode::CONFLICT, &sentence);
+    assert_refused(&held_again, StatusCode::CONFLICT, &sentence);
     desk.hub_does(&hub, "state", &json!({"state": "cancelled"}))
         .await;
     let ended = desk.entry(ENTRY).await;
@@ -515,7 +497,10 @@ async fn a_session_with_its_key_is_refused_what_is_the_owners() {
     let list = desk.as_hub(&hub, Method::GET, "/api/deploys", None).await;
     assert_refused(&list, StatusCode::FORBIDDEN, sentence);
     for (path, body) in [
-        ("/api/deploy-requests".to_owned(), json!({"url": OTHER_PULL})),
+        (
+            "/api/deploy-requests".to_owned(),
+            json!({"url": OTHER_PULL}),
+        ),
         (
             format!("/api/deploys/{ENTRY}/note"),
             json!({"note": "Mine"}),
@@ -524,6 +509,7 @@ async fn a_session_with_its_key_is_refused_what_is_the_owners() {
         (format!("/api/deploys/{ENTRY}/call-off"), json!({})),
         (format!("/api/deploys/{ENTRY}/resend"), json!({})),
         ("/api/deploys/hub/accept".to_owned(), json!({"sid": "hub"})),
+        ("/api/deploys/hub/start".to_owned(), json!({})),
     ] {
         let reply = desk.as_hub(&hub, Method::POST, &path, Some(&body)).await;
         assert_refused(&reply, StatusCode::FORBIDDEN, sentence);
@@ -573,7 +559,7 @@ async fn a_hub_without_a_key_is_refused_and_shown_as_such() {
     let (desk, _hub) = updated_under_a_hub(&json!({}), Keys::KnowsNone);
     drop(desk.board.app.spawn_background());
 
-    let hub = until_hub_is(&desk, "keyless").await;
+    let hub = desk.until_hub_is("keyless").await;
 
     assert_eq!(hub["sid"], "hub");
     assert_eq!(hub["problem"], KEYLESS);
@@ -595,12 +581,20 @@ async fn a_hub_that_ran_through_the_update_goes_on_without_notes() {
     let line = format!("Board: deploy requested: {PULL} (deployment {CARRIED})");
     assert_eq!(without_marks(&hub.until_typed_count(1).await), [line]);
     assert_eq!(desk.deploys().await["hub"]["state"], "running");
+    let with_note = json!({"url": OTHER_PULL, "note": "Slowly"});
+    done(&desk.request(&with_note).await);
+    let waiting = desk.entry("deploy-example-org-depot-7").await;
+    assert_eq!(
+        (&waiting["state"], &waiting["waits"]),
+        (&json!("requested"), &json!("note_unread"))
+    );
     let before = desk.stored_queue();
-    let with_note = desk
-        .request(&json!({"url": OTHER_PULL, "note": "Slowly"}))
+    let noted = desk
+        .owner(&format!("/{CARRIED}/note"), &json!({"note": "Slowly"}))
         .await;
-    assert_refused(&with_note, StatusCode::CONFLICT, READS_NO_NOTES);
+    assert_refused(&noted, StatusCode::CONFLICT, READS_NO_NOTES);
     assert_eq!(desk.stored_queue(), before);
+    assert_eq!(hub.typed().len(), 1);
 
     let state = json!({"state": "succeeded"});
     done(
@@ -642,7 +636,7 @@ async fn a_queue_of_another_version_is_left_alone_and_named() {
 
     let reply = desk.request(&json!({"url": PULL})).await;
 
-    assert_eq!(reply.status, StatusCode::SERVICE_UNAVAILABLE);
+    assert_eq!(reply.status, StatusCode::CONFLICT);
     let error = reply.error();
     assert!(error.contains("deploy-queue.json"), "{error}");
     assert_eq!(desk.stored_queue().as_deref(), Some(NEWER));
@@ -665,10 +659,18 @@ async fn an_offer_is_shown_until_the_pull_request_is_requested() {
             .find(|item| item["id"] == "cart")
             .expect("the item")
     };
-    assert_eq!(cart(shown(&desk, "shop").await)["deploy"], json!({"can": true}));
+    assert_eq!(
+        cart(shown(&desk, "shop").await)["deploy"],
+        json!({"can": true})
+    );
 
     let offer = json!({"deployReady": true});
-    done(&desk.board.patch("/api/sessions/shop/items/cart", &offer).await);
+    done(
+        &desk
+            .board
+            .patch("/api/sessions/shop/items/cart", &offer)
+            .await,
+    );
 
     let offers = desk.deploys().await["offers"].clone();
     assert_eq!(
@@ -718,7 +720,9 @@ async fn only_an_open_pull_request_is_offered() {
     let _shop = desk.session_with("shop", &items);
     let before = desk.board.read_board("shop");
     let none = |item| {
-        format!("item {item} is no open pull request of this session, so it cannot be offered for deploy")
+        format!(
+            "item {item} is no open pull request of this session, so it cannot be offered for deploy"
+        )
     };
 
     for (item, ready, status, sentence) in [
@@ -755,7 +759,7 @@ async fn a_session_that_waits_to_be_accepted_calls_the_owner() {
         "calls": [{"key": "accept:hub", "kind": "accept"}],
     });
     assert_eq!(summary(&desk).await, expected);
-    assert!(hub.typed().is_empty());
+    assert_eq!(hub.typed(), [""; 0]);
 
     let accepted = desk.accept(&hub).await;
 

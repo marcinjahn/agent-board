@@ -20,8 +20,9 @@ use serde_json::{Value, json};
 
 use crate::caller::Credential;
 use crate::error::Error;
-use crate::handlers::new_board;
 use crate::handlers::resumed_start::watch_registered;
+use crate::handlers::{hub_start, new_board};
+use crate::hub_start::Told;
 use crate::resumed_starts::RegisteredStart;
 use crate::routes::Id;
 use crate::session_hosts;
@@ -114,6 +115,8 @@ struct Host {
     link: Link,
     /// The id of the resumed start it says it was started by.
     resumed_start: Option<String>,
+    /// What it tells of the start of a deploy hub, if it was started by one.
+    told: Option<Told>,
 }
 
 /// What a registration report came to.
@@ -260,6 +263,7 @@ pub(crate) async fn register(
     }
     let again = registration.again;
     let host = session_host.map(|info| Host {
+        told: Told::of(&info),
         link: Link {
             name: info.name,
             program_pid: info.program_pid,
@@ -418,6 +422,11 @@ fn settle(
             Linking::Linked { released, start } => {
                 if let Some(start) = start {
                     watch_registered(app, start, to.link.clone());
+                }
+                if let Some(told) = &to.told
+                    && app.hub_start().registered(told, sid.as_str())
+                {
+                    hub_start::accept_started(app, locked, sid);
                 }
                 locked.activities().report_wishes().linked(sid.as_str());
                 // Under the board lock, so a poll never sees the old board gone without the move,

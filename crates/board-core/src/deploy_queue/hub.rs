@@ -193,8 +193,7 @@ impl DeployQueue {
 
     fn end_called_off(&mut self, at: Timestamp) {
         for position in 0..self.entries.len() {
-            let entry = &self.entries[position];
-            if !entry.state.is_finished() && entry.is_called_off() {
+            if self.entries[position].is_called_off() {
                 self.cancel(position, at);
             }
         }

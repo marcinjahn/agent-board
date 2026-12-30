@@ -7,7 +7,7 @@ use board_session_host::protocol::SessionInfo;
 use board_session_host::socket_dir::{SessionName, SocketDirectory};
 
 use super::failure::StartFailure;
-use crate::resumed_starts::ResumedStartId;
+use super::id::StartId;
 use crate::session_hosts::{ASK_TIMEOUT, session_info};
 use crate::starting::HostIdentity;
 
@@ -16,8 +16,8 @@ use crate::starting::HostIdentity;
 pub(crate) struct LauncherWatch<'a> {
     directory: &'a SocketDirectory,
     name: &'a SessionName,
-    /// The resumed start the launcher is of, if it is of one.
-    resumed_start: Option<&'a ResumedStartId>,
+    /// The id its launcher was given, if it was given one.
+    start: Option<&'a StartId>,
     /// What the session host said first, once it answered.
     answer: Option<SessionInfo>,
     failure: Option<StartFailure>,
@@ -27,12 +27,12 @@ impl<'a> LauncherWatch<'a> {
     pub const fn new(
         directory: &'a SocketDirectory,
         name: &'a SessionName,
-        resumed_start: Option<&'a ResumedStartId>,
+        start: Option<&'a StartId>,
     ) -> Self {
         Self {
             directory,
             name,
-            resumed_start,
+            start,
             answer: None,
             failure: None,
         }
@@ -55,11 +55,11 @@ impl<'a> LauncherWatch<'a> {
     }
 
     /// The identity of the session host that answered, `None` before it answered, when it did not
-    /// report its own process id or when it is not the one of the resumed start.
+    /// report its own process id or when it does not tell the id its launcher was given.
     pub fn identity(&self) -> Option<HostIdentity> {
         let answer = self.answer.as_ref()?;
         let is_its_own = self
-            .resumed_start
+            .start
             .is_none_or(|id| id.is_told_by(answer.resumed_start.as_deref()));
         is_its_own.then(|| HostIdentity::of(answer)).flatten()
     }
@@ -251,8 +251,8 @@ mod tests {
 
     #[test]
     fn a_resumed_start_has_the_identity_only_of_the_session_host_that_tells_its_id() {
-        let id = ResumedStartId::random().unwrap();
-        let another = ResumedStartId::random().unwrap();
+        let id = StartId::random().unwrap();
+        let another = StartId::random().unwrap();
         for (told, is_its_own) in [
             (Some(id.as_str().to_owned()), true),
             (Some(another.as_str().to_owned()), false),

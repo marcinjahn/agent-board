@@ -157,6 +157,7 @@ class BoardTestCase(unittest.TestCase):
             "#!/bin/sh\n"
             f"dir={shlex.quote(str(directory))}\n"
             "umask 077\n"
+            'printf %s "$$" >"$dir/pid"\n'
             f'printf %s "${SESSION_KEY_VARIABLE}" >"$dir/key.part"\n'
             'mv "$dir/key.part" "$dir/key"\n'
             f'while [ -e "$dir/running" ] && kill -0 {os.getpid()} 2>/dev/null; do sleep 0.1; done\n'
@@ -194,6 +195,7 @@ class BoardTestCase(unittest.TestCase):
             if self._session_launcher.poll() is not None or time.monotonic() >= deadline:
                 self.fail(f"the stand-in session did not start: {output.decode(errors='replace')}")
             time.sleep(0.01)
+        self._session_pid = int((directory / "pid").read_text())
         key = key_file.read_text()
         key_file.unlink()
         return key
@@ -283,15 +285,16 @@ class BoardTestCase(unittest.TestCase):
         """Makes the session the accepted deploy hub, for which `sb` can call the `deployment` verbs."""
         self.session_key()
         self.make_live(sid)
-        link = {
+        self.session(sid, views=["deployments"])
+        board = self._read_board(sid)
+        board["link"] = {
             "name": SESSION_NAME,
-            "programPid": os.getpid(),
+            "programPid": self._session_pid,
             "location": "host",
             "cwd": str(self.state),
             "takesDeliveries": True,
         }
-        self.session(sid, views=["deployments"], link=link)
-        self._carry_over(sid, self._read_board(sid))
+        self._carry_over(sid, board)
 
     def _carry_over(self, sid, board):
         """Restarts the server with the board and without a deploy queue, which it then makes from the

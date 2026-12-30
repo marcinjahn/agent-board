@@ -18,10 +18,9 @@ use board_session_host::socket_dir::SessionName;
 use serde_json::{Value, json};
 
 use crate::error::Error;
+use crate::start::NOT_FINISHED;
 use crate::start::command::is_home;
-
-/// Why a start failed that was given up without a reason of its own.
-const NOT_FINISHED: &str = "the board server did not finish the start";
+use crate::start::id::StartId;
 
 /// Why a session cannot be started again, in the order it is looked at.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -88,40 +87,6 @@ pub(crate) fn can_be_a_conversation(sid: &str) -> bool {
     !sid.starts_with('-')
 }
 
-/// A number nobody can have or guess, for a word made of it.
-pub(crate) fn random_number() -> Result<u128, getrandom::Error> {
-    let mut bytes = [0; 16];
-    getrandom::fill(&mut bytes)?;
-    Ok(u128::from_ne_bytes(bytes))
-}
-
-/// A word nobody can have or guess, which the launcher can be given as the value of an option.
-pub(crate) fn random_word() -> Result<String, getrandom::Error> {
-    // Not base64, which may begin with a hyphen and so look like an option to the launcher.
-    random_number().map(|number| format!("{number:032x}"))
-}
-
-/// What a resumed start is known by. Its launcher is given it and its session host tells it, so
-/// that a session started by hand is never taken for the one of the start.
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
-pub(crate) struct ResumedStartId(String);
-
-impl ResumedStartId {
-    pub fn random() -> Result<Self, getrandom::Error> {
-        random_word().map(Self)
-    }
-
-    pub fn as_str(&self) -> &str {
-        &self.0
-    }
-
-    /// Whether a session host that tells `told` was started by this start. Nothing else says so:
-    /// names are used again, and a session started by hand may have the name of the launcher.
-    pub fn is_told_by(&self, told: Option<&str>) -> bool {
-        told == Some(self.as_str())
-    }
-}
-
 /// A program the board knows of a session that is not live, which may run without a lifeline.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub(crate) enum KnownProgram {
@@ -130,7 +95,7 @@ pub(crate) enum KnownProgram {
     /// The one of a resumed start that failed, whose launcher may run all the same.
     Launched {
         name: SessionName,
-        resumed_start: ResumedStartId,
+        resumed_start: StartId,
     },
 }
 
@@ -165,7 +130,7 @@ impl KnownProgram {
 /// The launcher of a resumed start.
 #[derive(Debug, Clone)]
 struct Launcher {
-    resumed_start: ResumedStartId,
+    resumed_start: StartId,
     /// Its name, once that is claimed.
     name: Option<SessionName>,
 }
@@ -251,7 +216,7 @@ impl ResumedStarts {
 
     /// Enters the start `resumed_start` of the session as under way, which also clears an earlier
     /// failure. `None` when one is under way already.
-    pub fn begin(self: &Arc<Self>, sid: &str, resumed_start: ResumedStartId) -> Option<Attempt> {
+    pub fn begin(self: &Arc<Self>, sid: &str, resumed_start: StartId) -> Option<Attempt> {
         let mut entries = self.entries();
         if entries.is_under_way(sid) {
             return None;
@@ -502,8 +467,8 @@ mod tests {
         }
     }
 
-    fn id() -> ResumedStartId {
-        ResumedStartId::random().unwrap()
+    fn id() -> StartId {
+        StartId::random().unwrap()
     }
 
     #[test]
@@ -511,7 +476,7 @@ mod tests {
         let starts = Arc::new(ResumedStarts::default());
         let name: SessionName = "app".parse().unwrap();
         let (first, second) = (id(), id());
-        let failed = |resumed_start: &ResumedStartId| {
+        let failed = |resumed_start: &StartId| {
             let attempt = starts.begin(SID, resumed_start.clone()).unwrap();
             attempt.naming()(&name);
             attempt.fail("slow".to_owned());

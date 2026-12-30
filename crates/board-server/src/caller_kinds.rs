@@ -493,6 +493,7 @@ mod tests {
                     (&post, "/api/deploys/d/call-off"),
                     (&post, "/api/deploys/d/resend"),
                     (&post, "/api/deploys/hub/accept"),
+                    (&post, "/api/deploys/hub/start"),
                 ],
             ),
             (

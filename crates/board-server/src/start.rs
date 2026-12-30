@@ -3,7 +3,9 @@
 
 mod attach_watch;
 pub(crate) mod command;
+pub(crate) mod ending;
 mod failure;
+pub(crate) mod id;
 mod pending_opening;
 mod request;
 mod watch;
@@ -17,7 +19,7 @@ use std::path::{Path, PathBuf};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use board_core::config::{StartSettings, WindowManager};
+use board_core::config::{DEPLOY_HUB_DIRECTORY, StartSettings, WindowManager};
 use board_desktop::placement::plain::PlainPlacement;
 use board_desktop::placement::umbriel::UmbrielPlacement;
 use board_desktop::placement::{
@@ -34,12 +36,12 @@ use board_session_host::socket_dir::{ClaimError, SessionName, SessionNaming, Soc
 use self::attach_watch::{ATTACH, AttachWatch, OPENING};
 use self::command::launcher_words;
 pub(crate) use self::failure::StartFailure;
+use self::id::random_number;
 use self::pending_opening::PendingOpening;
-pub(crate) use self::request::{ResumedStartRequest, StartRequest};
+pub(crate) use self::request::{ResumedStartRequest, StartRequest, canonical_directory};
 use self::watch::LauncherWatch;
 pub(crate) use self::window_failure::WindowFailure;
 pub(crate) use self::window_outcome::WindowOutcome;
-use crate::resumed_starts::random_number;
 use crate::starting::HostIdentity;
 use crate::state::AppState;
 
@@ -49,6 +51,9 @@ const UMBRIEL_SOCKET: &str = "UMBRIEL_SOCKET";
 const UNIT_DESCRIPTION: &str = "Agent board: session without a window";
 
 const NO_SYSTEMD_RUN: &str = "systemd-run is not on the board server's PATH";
+
+/// Why a start that the server watches failed when it was given up without a reason of its own.
+pub(crate) const NOT_FINISHED: &str = "the board server did not finish the start";
 
 /// What the start information tells the user about a screens-off start.
 pub(crate) const START_NOTICE: &str = "the monitors are powered off, so the session's window will \
@@ -64,6 +69,8 @@ pub struct StartTimings {
     pub settle: Duration,
     /// The waits for the session of a resumed start to register.
     pub registration: RegistrationWaits,
+    /// How long a deploy hub has from its start to its declaration.
+    pub hub_declaration: Duration,
 }
 
 impl Default for StartTimings {
@@ -72,6 +79,7 @@ impl Default for StartTimings {
             placement: Timings::default(),
             settle: Duration::from_secs(2),
             registration: RegistrationWaits::default(),
+            hub_declaration: Duration::from_secs(180),
         }
     }
 }
@@ -171,7 +179,7 @@ pub(crate) struct Started {
     /// Its window, `None` for a session that was started without one.
     pub window: Option<Opened>,
     /// The identity of its session host, `None` when that did not report its own process id or, for
-    /// a resumed start, did not tell the id of the start.
+    /// a start with an id, did not tell that.
     pub identity: Option<HostIdentity>,
 }
 
@@ -309,6 +317,27 @@ pub(crate) fn prepare_without_window(app: &AppState) -> Result<WithoutWindow, St
     })
 }
 
+/// What is missing for a deploy hub to be started, `None` when nothing is. A desktop is not asked
+/// for, which takes a while: a start that needs one says so itself.
+pub(crate) fn what_a_hub_misses(app: &AppState) -> Option<String> {
+    let settings = &app.config.start.deploy_hub;
+    let Some(directory) = &settings.directory else {
+        return Some(format!("{DEPLOY_HUB_DIRECTORY} is not set"));
+    };
+    if let Err(unusable) = canonical_directory(directory) {
+        return Some(unusable.to_string());
+    }
+    let missing = if settings.open_window {
+        match &app.launcher {
+            Some(_) => control_sockets(app).err(),
+            None => Some(StartFailure::NoLauncher),
+        }
+    } else {
+        prepare_without_window(app).err()
+    };
+    missing.map(|failure| failure.to_string())
+}
+
 fn control_sockets(app: &AppState) -> Result<SocketDirectory, StartFailure> {
     app.config
         .control_sockets
@@ -427,7 +456,7 @@ pub(crate) fn run(
         matches!(prepared, Prepared::WithWindow(_)),
         settings,
     );
-    let mut watch = LauncherWatch::new(sockets, &name, request.given.resumed_start());
+    let mut watch = LauncherWatch::new(sockets, &name, request.given.start_id());
     let window = open(prepared, &words, app, &mut watch)
         .map_err(|failure| watch.take_failure().unwrap_or(failure))?;
     settle(&watch, timings)?;

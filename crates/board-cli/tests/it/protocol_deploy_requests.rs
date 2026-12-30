@@ -77,7 +77,7 @@ mod deploy_requests {
         assert!(wait_until(REPORT_TIMEOUT, || {
             board.typed_into("hub-b").len() == 1
         }));
-        assert!(board.typed_into("hub-a").is_empty());
+        assert_eq!(board.typed_into("hub-a"), [""; 0]);
     }
 
     #[test]
@@ -349,7 +349,7 @@ mod a_request_left_on_a_hub_that_no_longer_takes_requests {
             deployments(&board),
             expected(&[("old", "requested", "open")])
         );
-        assert!(board.typed_into("new").is_empty());
+        assert_eq!(board.typed_into("new"), [""; 0]);
 
         board.accept_hub("new");
         assert_new_has_it(&board);

@@ -53,10 +53,7 @@ impl<'a> Hub<'a> {
     }
 
     fn add(&self) {
-        assert_eq!(
-            self.run("add", &[PULL]),
-            Output::of(0, &format!("{ROW}\n"))
-        );
+        assert_eq!(self.run("add", &[PULL]), Output::of(0, &format!("{ROW}\n")));
     }
 }
 

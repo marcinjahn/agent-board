@@ -412,9 +412,8 @@ impl<F: Borrow<Fields>> Item<F> {
 
     /// The deploy request that a former deployment, the item of that id, still holds.
     pub(crate) fn former_request(&self, item_id: &str) -> Option<Input> {
-        let is_requested = self.is_former_deployment()
-            && self.is_open()
-            && self.deploy_state() == Some(REQUESTED);
+        let is_requested =
+            self.is_former_deployment() && self.is_open() && self.deploy_state() == Some(REQUESTED);
         is_requested.then(|| Input {
             item: item_id.to_owned(),
             kind: InputKind::Request,

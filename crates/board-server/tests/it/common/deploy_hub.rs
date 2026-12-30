@@ -10,8 +10,9 @@ use std::time::Duration;
 
 use axum::body::Body;
 use axum::http::{Method, StatusCode, header};
-use board_core::config::Config;
+use board_core::config::{Config, DeployHubSettings};
 use board_core::json::to_file_text;
+use board_server::StartTimings;
 use board_session_host::Size;
 use board_session_host::protocol::{
     self, Hello, Message, Role, SessionInfo, SessionKind, SessionLocation,
@@ -19,11 +20,11 @@ use board_session_host::protocol::{
 use board_session_host::secret::{SecretDigest, SessionKey};
 use board_session_host::socket_dir::{NameClaim, SessionName, SocketDirectory};
 use serde_json::{Value, json};
-use tempfile::TempDir;
 use tokio::net::{UnixListener, UnixStream};
 use tokio::task::JoinHandle;
 use tokio::time::Instant;
 
+use super::desktop::{self, Desktop, LAUNCHER, launcher_option, terminal_commands};
 use super::{Harness, Reply};
 
 /// Longer than anything a test waits for takes.
@@ -51,21 +52,53 @@ pub enum Keys {
     KnowsNone,
 }
 
-/// A session that runs under a stand-in session host of its own.
-pub struct DeployHub {
-    pub sid: String,
+/// A stand-in session host, in which no session has registered yet or one runs.
+pub struct SessionHost {
     name: SessionName,
+    program_pid: u32,
     key: SessionKey,
     typed: Arc<Mutex<Vec<String>>>,
     serving: JoinHandle<()>,
     claim: NameClaim,
+}
+
+impl SessionHost {
+    /// One that listens in `directory` and tells `info` of itself.
+    fn serve(directory: &SocketDirectory, info: SessionInfo, keys: Keys) -> Self {
+        let name: SessionName = info.name.parse().expect("a session name");
+        let program_pid = info.program_pid;
+        let key = SessionKey::random().expect("a session key");
+        let claim = directory.claim(&name).expect("a free name");
+        let listener = UnixListener::bind(directory.socket_path(&name)).expect("a control socket");
+        let typed = Arc::new(Mutex::new(Vec::new()));
+        let answers = (keys == Keys::Answers).then(|| key.digest());
+        let serving = tokio::spawn(serve(listener, info, answers, Arc::clone(&typed)));
+        Self {
+            name,
+            program_pid,
+            key,
+            typed,
+            serving,
+            claim,
+        }
+    }
+
+    fn bearer(&self) -> String {
+        format!("Bearer {}", self.key.expose())
+    }
+}
+
+/// A session that runs under a stand-in session host of its own.
+pub struct DeployHub {
+    pub sid: String,
+    host: SessionHost,
     lifeline: File,
 }
 
 impl DeployHub {
     /// What was typed into it, oldest first.
     pub fn typed(&self) -> Vec<String> {
-        self.typed.lock().expect("what was typed").clone()
+        self.host.typed.lock().expect("what was typed").clone()
     }
 
     pub async fn until_typed(&self, expected: &[&str]) {
@@ -85,59 +118,209 @@ impl DeployHub {
         self.typed()
     }
 
-    pub fn bearer(&self) -> String {
-        format!("Bearer {}", self.key.expose())
-    }
-
     /// The address of an operation of this session on the deployments.
     pub fn path(&self, operation: &str) -> String {
         format!("/api/sessions/{}/deployments{operation}", self.sid)
     }
 }
 
-/// A board that takes deploy requests, with the directory its session hosts listen in.
+/// How a board starts deploy hubs.
+#[derive(Clone)]
+struct HubStarts {
+    hub: DeployHubSettings,
+    timings: StartTimings,
+}
+
+/// The launch of a deploy hub, which started nothing.
+pub struct Launch {
+    /// The terminal command.
+    pub command: String,
+    program_pid: u32,
+}
+
+impl Launch {
+    fn option(&self, option: &str) -> String {
+        launcher_option(&self.command, option).expect("an option of the launcher")
+    }
+
+    /// What the session host tells of itself that this launch would have started.
+    pub fn session_info(&self) -> SessionInfo {
+        let location = if self.command.contains("'--cage'") {
+            SessionLocation::Cage
+        } else {
+            SessionLocation::Host
+        };
+        SessionInfo {
+            location,
+            program_pid: self.program_pid,
+            session_host_pids: vec![self.program_pid - 2, 1],
+            resumed_start: Some(self.option("--resumed-start")),
+            ..session_info(&self.option("--name"))
+        }
+    }
+}
+
+/// A board that takes deploy requests, with the desktop it starts its hubs on.
 pub struct HubDesk {
     pub board: Harness,
-    sockets: TempDir,
+    pub desktop: Desktop,
+    starts: Option<HubStarts>,
 }
 
 impl HubDesk {
+    /// A desk that starts no hub.
     pub fn new() -> Self {
         Self::over(|_| {})
     }
 
     /// A desk whose state directory `prepare` fills before the server opens it.
     pub fn over(prepare: impl FnOnce(&Path)) -> Self {
-        let sockets = tempfile::tempdir().expect("a control-socket directory");
-        let adjust = Self::configuration(&sockets);
+        let desktop = Self::desktop();
+        let adjust = Self::configuration(&desktop, None);
         let board = Harness::with_config(|config| {
             adjust(config);
             prepare(&config.state_dir);
         });
-        Self { board, sockets }
+        Self {
+            board,
+            desktop,
+            starts: None,
+        }
+    }
+
+    /// A desk that starts its hubs in a cage, without a window.
+    pub fn starting_hubs() -> Self {
+        Self::starting_hubs_as(|_, _| {})
+    }
+
+    /// As [`HubDesk::starting_hubs`], with the settings and the waits changed by `adjust`.
+    pub fn starting_hubs_as(
+        adjust: impl FnOnce(&mut DeployHubSettings, &mut StartTimings),
+    ) -> Self {
+        let desktop = Self::desktop();
+        desktop.record_commands();
+        let mut hub = DeployHubSettings {
+            directory: Some(desktop.directory()),
+            ..DeployHubSettings::defaults()
+        };
+        let mut timings = desktop::timings(Duration::from_secs(5));
+        timings.registration.ask_every = POLL;
+        adjust(&mut hub, &mut timings);
+        let starts = HubStarts { hub, timings };
+        let board = Harness::with_start(
+            Self::configuration(&desktop, Some(&starts)),
+            LAUNCHER,
+            timings,
+        );
+        Self {
+            board,
+            desktop,
+            starts: Some(starts),
+        }
     }
 
     /// The same desk with a server that was started anew.
     pub fn restarted(self) -> Self {
-        let Self { board, sockets } = self;
-        let board = board.restarted(Self::configuration(&sockets));
-        Self { board, sockets }
+        let Self {
+            board,
+            desktop,
+            starts,
+        } = self;
+        let adjust = Self::configuration(&desktop, starts.as_ref());
+        let board = match &starts {
+            Some(starts) => board.restarted_with_start(adjust, LAUNCHER, starts.timings),
+            None => board.restarted(adjust),
+        };
+        Self {
+            board,
+            desktop,
+            starts,
+        }
     }
 
     /// The same desk, looked through for lines to type every `interval`.
     pub fn sweeping_every(self, interval: Duration) -> Self {
-        let Self { board, sockets } = self;
         Self {
-            board: board.sweeping_every(interval),
-            sockets,
+            board: self.board.sweeping_every(interval),
+            ..self
         }
     }
 
-    fn configuration(sockets: &TempDir) -> impl FnOnce(&mut Config) + use<> {
-        let path = sockets.path().to_owned();
+    fn desktop() -> Desktop {
+        let desktop = Desktop::new();
+        let sockets = desktop.sockets();
+        sockets.ensure().expect("a control-socket directory");
+        desktop
+    }
+
+    fn configuration(
+        desktop: &Desktop,
+        starts: Option<&HubStarts>,
+    ) -> impl FnOnce(&mut Config) + use<> {
+        let on_desktop = desktop.configuration();
+        let hub = starts.map(|starts| starts.hub.clone());
         move |config| {
-            config.control_sockets = Some(path);
+            on_desktop(config);
             config.deploy_owners = ["example-org".to_owned()].into();
+            if let Some(hub) = hub {
+                config.start.deploy_hub = hub;
+            }
+        }
+    }
+
+    /// How many hubs were launched so far.
+    pub fn launches(&self) -> usize {
+        terminal_commands(&self.desktop.commands_file()).len()
+    }
+
+    /// Waits for the launch `number`, counted from one, which must be the last so far.
+    pub async fn launched(&self, number: usize) -> Launch {
+        until("launched a hub", || self.launches() >= number).await;
+        let mut commands = terminal_commands(&self.desktop.commands_file());
+        assert_eq!(commands.len(), number, "{commands:?}");
+        Launch {
+            command: commands.pop().expect("a launch"),
+            program_pid: 4242 + 10 * u32::try_from(number).expect("a few launches"),
+        }
+    }
+
+    /// Runs a session host that tells `info` of itself and has a session key.
+    pub fn host(&self, info: SessionInfo) -> SessionHost {
+        SessionHost::serve(&self.desktop.sockets(), info, Keys::Answers)
+    }
+
+    /// Has the session `sid` register with the session host it runs in.
+    pub async fn register(&self, host: SessionHost, sid: &str) -> DeployHub {
+        let report = json!({"hostPid": host.program_pid, "cwd": "/work"});
+        let path = format!("/api/sessions/{sid}/registration");
+        let reply = self
+            .with_key(&host, Method::POST, &path, Some(&report))
+            .await;
+        assert_eq!(reply.json(), json!({"controllable": true}));
+        DeployHub {
+            sid: sid.to_owned(),
+            host,
+            lifeline: self.lifeline(sid),
+        }
+    }
+
+    /// Has the hub of the launch `number` come up as the session `sid`, which has not said yet that
+    /// it is the hub.
+    pub async fn comes_up(&self, number: usize, sid: &str) -> DeployHub {
+        let host = self.host(self.launched(number).await.session_info());
+        self.register(host, sid).await
+    }
+
+    /// Waits until the hub stands as `state` says, and answers with it.
+    pub async fn until_hub_is(&self, state: &str) -> Value {
+        let deadline = Instant::now() + PATIENCE;
+        loop {
+            let hub = self.deploys().await["hub"].clone();
+            if hub["state"] == state {
+                return hub;
+            }
+            assert!(Instant::now() < deadline, "never {state}: {hub}");
+            tokio::time::sleep(POLL).await;
         }
     }
 
@@ -154,27 +337,9 @@ impl HubDesk {
 
     /// Runs the session `sid`, whose board is there and linked to the session host of that name.
     pub fn run(&self, sid: &str, keys: Keys) -> DeployHub {
-        let name: SessionName = sid.parse().expect("a session name");
-        let key = SessionKey::random().expect("a session key");
-        let directory = SocketDirectory::new(self.sockets.path().to_owned());
-        let claim = directory.claim(&name).expect("a free name");
-        let listener =
-            UnixListener::bind(directory.socket_path(&name)).expect("a control socket");
-        let typed = Arc::new(Mutex::new(Vec::new()));
-        let answers = (keys == Keys::Answers).then(|| key.digest());
-        let serving = tokio::spawn(serve(
-            listener,
-            session_info(&name),
-            answers,
-            Arc::clone(&typed),
-        ));
         DeployHub {
             sid: sid.to_owned(),
-            name,
-            key,
-            typed,
-            serving,
-            claim,
+            host: SessionHost::serve(&self.desktop.sockets(), session_info(sid), keys),
             lifeline: self.lifeline(sid),
         }
     }
@@ -189,36 +354,26 @@ impl HubDesk {
 
     /// Ends the session with its session host.
     pub async fn end(&self, hub: DeployHub) {
-        let DeployHub {
-            name,
-            serving,
-            claim,
-            lifeline,
-            ..
-        } = hub;
-        serving.abort();
-        let _ = serving.await;
-        let directory = SocketDirectory::new(self.sockets.path().to_owned());
-        fs::remove_file(directory.socket_path(&name)).expect("its control socket");
-        claim.release().expect("its name");
+        let DeployHub { host, lifeline, .. } = hub;
+        self.end_host(host).await;
         drop(lifeline);
     }
 
+    /// Ends a session host.
+    pub async fn end_host(&self, host: SessionHost) {
+        host.serving.abort();
+        let _ = host.serving.await;
+        fs::remove_file(self.desktop.sockets().socket_path(&host.name))
+            .expect("its control socket");
+        host.claim.release().expect("its name");
+    }
+
     /// Goes on in the session host of `hub` as the session `sid`, as after `/clear`.
-    pub async fn clear(&self, mut hub: DeployHub, sid: &str) -> DeployHub {
-        let report = json!({"hostPid": std::process::id(), "cwd": "/work"});
-        let reply = self
-            .as_hub(
-                &hub,
-                Method::POST,
-                &format!("/api/sessions/{sid}/registration"),
-                Some(&report),
-            )
-            .await;
-        assert_eq!(reply.json(), json!({"controllable": true}));
-        hub.lifeline = self.lifeline(sid);
-        sid.clone_into(&mut hub.sid);
-        hub
+    pub async fn clear(&self, hub: DeployHub, sid: &str) -> DeployHub {
+        let DeployHub { host, lifeline, .. } = hub;
+        let moved = self.register(host, sid).await;
+        drop(lifeline);
+        moved
     }
 
     /// Sends a request with the session key of `hub`.
@@ -229,10 +384,20 @@ impl HubDesk {
         path: &str,
         body: Option<&Value>,
     ) -> Reply {
+        self.with_key(&hub.host, method, path, body).await
+    }
+
+    async fn with_key(
+        &self,
+        host: &SessionHost,
+        method: Method,
+        path: &str,
+        body: Option<&Value>,
+    ) -> Reply {
         let request = self
             .board
             .request(method, path)
-            .header(header::AUTHORIZATION, hub.bearer())
+            .header(header::AUTHORIZATION, host.bearer())
             .header(header::CONTENT_TYPE, "application/json")
             .body(body.map_or_else(Body::empty, |body| Body::from(body.to_string())))
             .expect("a request");
@@ -321,7 +486,7 @@ impl HubDesk {
     /// Reports a prompt of `hub` with `marks`, as its hook does.
     pub async fn prompt(&self, hub: &DeployHub, marks: &[&str]) {
         let event = json!({
-            "name": hub.name.as_str(),
+            "name": hub.host.name.as_str(),
             "event": "UserPromptSubmit",
             "at": "2025-12-15T10:00:05Z",
             "marks": marks,
@@ -395,9 +560,9 @@ pub fn write_board_into(state_dir: &Path, sid: &str, board: &Value) {
     fs::write(boards.join(format!("{sid}.json")), to_file_text(board)).expect("board file");
 }
 
-fn session_info(name: &SessionName) -> SessionInfo {
+fn session_info(name: &str) -> SessionInfo {
     SessionInfo {
-        name: name.to_string(),
+        name: name.to_owned(),
         kind: SessionKind::Claude,
         location: SessionLocation::Host,
         directory: "/work".to_owned(),

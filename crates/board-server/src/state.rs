@@ -36,6 +36,7 @@ use crate::ending::Endings;
 use crate::error::{Error, chain};
 use crate::finishing::FinishingConnections;
 use crate::handlers::events::DERIVED_STATE;
+use crate::hub_start::HubStart;
 use crate::images;
 use crate::images::directory::ImagesDirectory;
 use crate::initiative_readings::InitiativeReadings;
@@ -116,6 +117,8 @@ pub(crate) struct AppState {
     endings: Endings,
     /// Shared, as each start under way holds it to end its own state.
     resumed_starts: Arc<ResumedStarts>,
+    /// Shared, as the start under way holds it to end its own state.
+    hub_start: Arc<HubStart>,
     directory_checks: DirectoryChecks,
     /// Shared, as each refresh holds it to keep its answer.
     program_checks: Arc<ProgramChecks>,
@@ -160,6 +163,7 @@ impl AppState {
             )),
             endings: Endings::default(),
             resumed_starts: Arc::default(),
+            hub_start: Arc::default(),
             directory_checks: DirectoryChecks::default(),
             program_checks: Arc::default(),
             moves: Moves::default(),
@@ -261,6 +265,10 @@ impl AppState {
 
     pub(crate) const fn resumed_starts(&self) -> &Arc<ResumedStarts> {
         &self.resumed_starts
+    }
+
+    pub(crate) const fn hub_start(&self) -> &Arc<HubStart> {
+        &self.hub_start
     }
 
     pub(crate) const fn directory_checks(&self) -> &DirectoryChecks {

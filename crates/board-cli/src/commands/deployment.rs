@@ -31,7 +31,7 @@ pub enum Verb {
     Hub {
         #[command(flatten)]
         session: SessionOption,
-        /// You read deploy notes, so requests with one can come to you
+        /// You read deploy notes, so requests with one may come
         #[arg(long, conflicts_with = "none")]
         notes: bool,
         /// Take the declaration back
@@ -60,8 +60,12 @@ pub enum Verb {
         /// The note; "" removes it, without --note it stays
         #[arg(long, value_name = "TEXT", allow_hyphen_values = true)]
         note: Option<String>,
-        /// With needs_you: the item of your board that asks the user
-        #[arg(long, value_name = "ITEM", value_parser = id)]
+        #[arg(
+            long,
+            value_name = "ITEM",
+            value_parser = id,
+            help = "With needs_you: your board's item that asks the user"
+        )]
         question: Option<String>,
     },
     /// Hold a deployment until the user lets you go on

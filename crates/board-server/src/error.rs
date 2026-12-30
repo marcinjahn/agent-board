@@ -61,7 +61,7 @@ pub(crate) enum Error {
     #[error(transparent)]
     Start(#[from] StartFailure),
     #[error("cannot make an id for the start")]
-    ResumedStartId(#[source] getrandom::Error),
+    StartId(#[source] getrandom::Error),
     #[error("cannot make an id for the message")]
     MessageId(#[source] getrandom::Error),
     #[error("the control sockets of the session hosts cannot be read")]
@@ -143,7 +143,7 @@ impl Error {
             | Self::Serialize(_)
             | Self::MissingAsset(_)
             | Self::Task(_)
-            | Self::ResumedStartId(_)
+            | Self::StartId(_)
             | Self::MessageId(_)
             | Self::ControlSockets(_)
             | Self::ImagesDirectory(_)
@@ -197,13 +197,13 @@ mod tests {
 
     #[test]
     fn a_refused_deploy_request_keeps_its_status_and_message() {
-        let error = Error::from(QueueRefusal::from(Refusal::NoHub));
+        let refusal = Refusal::NoHub {
+            missing: "a setting is not set".to_owned(),
+        };
+        let message = refusal.to_string();
         assert_eq!(
-            error.reply(),
-            Some((
-                StatusCode::SERVICE_UNAVAILABLE,
-                "no deploy hub runs; start one with /deploy-hub in a launched session".to_owned()
-            ))
+            Error::from(QueueRefusal::from(refusal)).reply(),
+            Some((StatusCode::SERVICE_UNAVAILABLE, message))
         );
     }
 

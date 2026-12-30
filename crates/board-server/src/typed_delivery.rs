@@ -453,14 +453,13 @@ fn record_line_sent(
     if !due_lines(locked, sid.as_str()).contains(line) {
         return Ok(None);
     }
-    let reference = match line.reference {
-        Some(reference) => reference,
-        None => {
-            let mut board = locked.load(sid)?;
-            let reference = locked.store().touch(&mut board)?;
-            locked.save(sid.as_str(), &board)?;
-            reference
-        }
+    let reference = if let Some(reference) = line.reference {
+        reference
+    } else {
+        let mut board = locked.load(sid)?;
+        let reference = locked.store().touch(&mut board)?;
+        locked.save(sid.as_str(), &board)?;
+        reference
     };
     let at = locked.at();
     let is_sent = locked.change_queue(|queue| {

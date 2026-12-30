@@ -437,8 +437,7 @@ succeeded and cancelled finish a row, and a cancelled one is not shown.
 add of a finished row starts it anew; of a requested one (asked for by the user,
 set by the server only) takes it over; of any other leaves it as it is and says
 on stderr that it is under way.
-Only add, show, list and find print on success. A failure prints why and exits
-with 1.
+Only add, show, list and find print on success. A failure prints why, exits 1.
 An agent that is handed a row writes only that row: its state, runs and note.
 
 Example:

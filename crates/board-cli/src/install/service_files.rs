@@ -48,6 +48,18 @@ const DEFAULT_ENV_FILE: &str = "\
 #AGENT_BOARD_SESSION_OUTPUT=
 # The cage's work roots, separated by commas or spaces; a cage started outside them gets --mount-cwd.
 #AGENT_BOARD_CAGE_WORK_ROOTS=~/code ~/code-private ~/triage-issues ~/tmp
+# The directory the board starts a deploy hub in when a deployment needs one and none runs. Unset:
+# the board starts no hub.
+#AGENT_BOARD_DEPLOY_HUB_DIRECTORY=
+# Where the deploy hub runs: cage or host.
+#AGENT_BOARD_DEPLOY_HUB_LOCATION=cage
+# The mode of its cage: auto, default, accept-edits, plan, dont-ask or bypass.
+#AGENT_BOARD_DEPLOY_HUB_MODE=auto
+# The first prompt it is given.
+#AGENT_BOARD_DEPLOY_HUB_PROMPT=/deploy-hub
+# Whether it opens in a terminal window on this desktop, whatever AGENT_BOARD_START_WINDOW says: on
+# or off.
+#AGENT_BOARD_DEPLOY_HUB_WINDOW=off
 # Push notifications to subscribed devices while nobody uses this computer. 1 turns them on: the
 # board then sends encrypted messages to Apple's and Google's push services (see the README).
 #AGENT_BOARD_PUSH_NOTIFICATIONS=1
@@ -356,6 +368,19 @@ WantedBy=default.target
             "#AGENT_BOARD_USAGE=1",
             "#AGENT_BOARD_USAGE_COMMAND=cswap",
             "#AGENT_BOARD_USAGE_REFRESH_MINUTES=5",
+        ] {
+            assert!(DEFAULT_ENV_FILE.lines().any(|set| set == line), "{line}");
+        }
+    }
+
+    #[test]
+    fn the_default_environment_file_lists_the_settings_of_the_deploy_hub() {
+        for line in [
+            "#AGENT_BOARD_DEPLOY_HUB_DIRECTORY=",
+            "#AGENT_BOARD_DEPLOY_HUB_LOCATION=cage",
+            "#AGENT_BOARD_DEPLOY_HUB_MODE=auto",
+            "#AGENT_BOARD_DEPLOY_HUB_PROMPT=/deploy-hub",
+            "#AGENT_BOARD_DEPLOY_HUB_WINDOW=off",
         ] {
             assert!(DEFAULT_ENV_FILE.lines().any(|set| set == line), "{line}");
         }

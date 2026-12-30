@@ -1,5 +1,6 @@
 //! What the user, and the userscript for them, does with the deploy queue, and what is read of it.
 
+use std::net::IpAddr;
 use std::sync::Arc;
 
 use board_core::board::{Board, Fields};
@@ -14,6 +15,7 @@ use serde_json::{Value, json};
 
 use crate::deploy_facts::{DeployFacts, settle_ended_hubs};
 use crate::error::Error;
+use crate::handlers::hub_start::start_if_needed;
 use crate::handlers::{optional_text, text};
 use crate::routes::Id;
 use crate::state::{AppState, Locked};
@@ -98,25 +100,47 @@ fn named_pulls(addresses: Option<&str>) -> Result<Vec<PullRequest>, Error> {
 }
 
 /// Puts a pull request into the queue as requested, unless its deployment is under way or done.
-/// The request is then typed into the hub's session.
+/// The request is then typed into the hub's session, and a hub is started if none is there.
 ///
-/// One that nobody is there to take is kept for the next hub, and answered with
-/// [`Refusal::NoHub`].
-pub(crate) async fn request(app: Arc<AppState>, body: Fields) -> Result<Value, Error> {
-    write(app, move |locked| {
+/// One that nobody can take is kept for the next hub, and answered with [`Refusal::NoHub`].
+pub(crate) async fn request(
+    app: Arc<AppState>,
+    body: Fields,
+    remote: Option<IpAddr>,
+) -> Result<Value, Error> {
+    write(Arc::clone(&app), move |locked| {
         let placed = place(locked, &body);
         if let Err(Error::Queue(refusal)) = &placed {
             let refused = refused_event(body.get("url"), refusal.status(), &refusal.to_string());
             locked.record(refused.into());
         }
-        let Requested { pull, entry, facts } = placed?;
-        let is_untaken = locked.deploy_queue().entry(&entry)?.state == EntryState::Requested;
-        if is_untaken && facts.hub().is_nobody_there() {
-            return Err(QueueRefusal::from(Refusal::NoHub).into());
+        let Requested {
+            pull,
+            entry,
+            mut facts,
+        } = placed?;
+        let state = locked.deploy_queue().entry(&entry)?.state;
+        if !state.is_finished() {
+            start_if_needed(&app, locked, remote)?;
+            facts.look_at_hub_again(locked);
+        }
+        if state == EntryState::Requested {
+            check_somebody_is_there(&facts.hub())?;
         }
         status(locked, &pull, &facts)
     })
     .await
+}
+
+/// Refuses when no hub lives, none is coming and none can be started, with what is missing for that.
+fn check_somebody_is_there(hub: &HubFacts<'_>) -> Result<(), QueueRefusal> {
+    match hub.missing {
+        Some(missing) if hub.is_nobody_there() => Err(Refusal::NoHub {
+            missing: missing.to_owned(),
+        }
+        .into()),
+        _ => Ok(()),
+    }
 }
 
 /// A pull request that was requested, with its entry, which may be an older one.
@@ -176,14 +200,24 @@ pub(crate) async fn set_note(app: Arc<AppState>, entry: Id, body: Fields) -> Res
     .await
 }
 
-/// Lets the hub go on with an entry it holds.
-pub(crate) async fn go_on(app: Arc<AppState>, entry: Id) -> Result<Value, Error> {
-    change_entry(app, entry, |queue, id, _, at| queue.go_on(id, at)).await
+/// Lets the hub go on with an entry it holds, and starts a hub if none is there.
+pub(crate) async fn go_on(
+    app: Arc<AppState>,
+    entry: Id,
+    remote: Option<IpAddr>,
+) -> Result<Value, Error> {
+    write(Arc::clone(&app), move |locked| {
+        let at = locked.at();
+        locked.change_queue(|queue| queue.go_on(entry.as_str(), at))?;
+        start_if_needed(&app, locked, remote)?;
+        Ok(entry_answer(locked, &entry, &DeployFacts::gather(locked)?))
+    })
+    .await
 }
 
 /// Calls an entry off, or gives up one that failed.
 pub(crate) async fn call_off(app: Arc<AppState>, entry: Id) -> Result<Value, Error> {
-    change_entry(app, entry, |queue, id, hub, at| queue.call_off(id, hub, at)).await
+    change_entry(app, entry, DeployQueue::call_off).await
 }
 
 /// Makes the unconfirmed messages of an entry due again.
@@ -197,13 +231,41 @@ pub(crate) async fn accept_hub(app: Arc<AppState>, body: Fields) -> Result<Value
     write(app, move |locked| {
         let at = locked.at();
         locked.change_queue(|queue| queue.accept(&sid, at))?;
-        let facts = DeployFacts::gather(locked)?;
-        let hub = locked
-            .deploy_queue()
-            .hub_view(&facts.all(&locked.app().config.deploy_owners));
-        Ok(json!({"hub": hub}))
+        locked.app().hub_start().forget();
+        Ok(hub_answer(locked, &DeployFacts::gather(locked)?))
     })
     .await
+}
+
+/// Starts a deploy hub unless one lives, comes up or waits to be accepted, and answers with how the
+/// hub stands.
+pub(crate) async fn start_hub(app: Arc<AppState>, remote: Option<IpAddr>) -> Result<Value, Error> {
+    write(Arc::clone(&app), move |locked| {
+        start_if_needed(&app, locked, remote)?;
+        let facts = DeployFacts::gather(locked)?;
+        check_somebody_is_there(&facts.hub())?;
+        Ok(hub_answer(locked, &facts))
+    })
+    .await
+}
+
+fn hub_answer(locked: &Locked<'_>, facts: &DeployFacts) -> Value {
+    let hub = locked
+        .deploy_queue()
+        .hub_view(&facts.all(&locked.app().config.deploy_owners));
+    json!({"hub": hub})
+}
+
+/// The entry as the page shows it, `null` when it is gone.
+fn entry_answer(locked: &Locked<'_>, entry: &Id, facts: &DeployFacts) -> Value {
+    let entry = locked
+        .deploy_queue()
+        .view(
+            entry.as_str(),
+            &facts.all(&locked.app().config.deploy_owners),
+        )
+        .ok();
+    json!({"entry": entry})
 }
 
 /// Changes an entry for the user, and answers with the entry, `null` when it is gone.
@@ -223,14 +285,7 @@ async fn change_entry<T>(
         let facts = DeployFacts::gather(locked)?;
         let at = locked.at();
         locked.change_queue(|queue| change(queue, entry.as_str(), &facts.hub(), at))?;
-        let entry = locked
-            .deploy_queue()
-            .view(
-                entry.as_str(),
-                &facts.all(&locked.app().config.deploy_owners),
-            )
-            .ok();
-        Ok(json!({"entry": entry}))
+        Ok(entry_answer(locked, &entry, &facts))
     })
     .await
 }

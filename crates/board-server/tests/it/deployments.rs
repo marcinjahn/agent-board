@@ -64,7 +64,11 @@ async fn a_session_declares_that_it_is_a_hub_and_takes_it_back() {
     let desk = HubDesk::new();
     let hub = desk.session("s");
 
-    let declared = done(&desk.hub_post(&hub, "/hub", &json!({"declared": true})).await);
+    let declared = done(
+        &desk
+            .hub_post(&hub, "/hub", &json!({"declared": true}))
+            .await,
+    );
 
     assert_eq!(declared["id"], "s");
     assert_eq!(declared["views"], json!(["deployments"]));
@@ -297,9 +301,7 @@ async fn an_unknown_session_is_not_served_and_gets_no_board() {
         (elsewhere.to_owned(), json!({"url": PULL})),
     ];
     for (path, body) in on_queue.into_iter().chain(on_entry) {
-        let reply = desk
-            .as_hub(&hub, Method::POST, &path, Some(&body))
-            .await;
+        let reply = desk.as_hub(&hub, Method::POST, &path, Some(&body)).await;
         assert_refused(&reply, StatusCode::FORBIDDEN, sentence);
     }
     assert!(!desk.board.path("boards/unknown.json").exists());

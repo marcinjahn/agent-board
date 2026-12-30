@@ -26,8 +26,11 @@ pub enum Refusal {
     #[error("deploy requests are not taken for repositories of {owner}")]
     ForeignOwner { owner: String },
     /// The request is in the queue, and nothing is there to take it.
-    #[error("no deploy hub runs; start one with /deploy-hub in a launched session")]
-    NoHub,
+    #[error(
+        "no deploy hub runs and the board cannot start one: {missing}; start one with /deploy-hub \
+         in a launched session"
+    )]
+    NoHub { missing: String },
 }
 
 impl Refusal {
@@ -36,7 +39,7 @@ impl Refusal {
         match self {
             Self::NotAPullRequest => 400,
             Self::ForeignOwner { .. } => 403,
-            Self::NoHub => 503,
+            Self::NoHub { .. } => 503,
         }
     }
 }
@@ -87,17 +90,15 @@ pub fn refused_event(url: Option<&Value>, status: u16, error: &str) -> PendingEv
 /// one and that a message can be typed into, the one whose board was written to last.
 /// `is_reachable` tells the latter by a session's id and board.
 #[must_use]
-pub fn hub_of<'b>(
-    boards: &'b [(String, Board)],
+pub fn hub_of(
+    boards: &[(String, Board)],
     is_reachable: impl Fn(&str, &Board) -> bool,
-) -> Option<&'b str> {
+) -> Option<&str> {
     boards
         .iter()
         .filter(|(sid, board)| {
             let session = board.session();
-            session.accepts_deploy_requests()
-                && !session.is_archived()
-                && is_reachable(sid, board)
+            session.accepts_deploy_requests() && !session.is_archived() && is_reachable(sid, board)
         })
         .max_by_key(|(sid, board)| (board.seq(), sid.as_str()))
         .map(|(sid, _)| sid.as_str())
@@ -124,7 +125,10 @@ mod tests {
         ] {
             let pull = taken(url).expect("a pull request");
             assert_eq!((pull.repository(), pull.number()), ("shop.api", 42));
-            assert_eq!(pull.url(), "https://github.com/Example-Org/shop.api/pull/42");
+            assert_eq!(
+                pull.url(),
+                "https://github.com/Example-Org/shop.api/pull/42"
+            );
         }
     }
 
@@ -179,11 +183,16 @@ mod tests {
             ),
             (400, "expected the URL of a GitHub pull request".to_owned())
         );
+        let no_hub = Refusal::NoHub {
+            missing: "a setting is not set".to_owned(),
+        };
         assert_eq!(
-            (Refusal::NoHub.status(), Refusal::NoHub.to_string()),
+            (no_hub.status(), no_hub.to_string()),
             (
                 503,
-                "no deploy hub runs; start one with /deploy-hub in a launched session".to_owned()
+                "no deploy hub runs and the board cannot start one: a setting is not set; start \
+                 one with /deploy-hub in a launched session"
+                    .to_owned()
             )
         );
     }

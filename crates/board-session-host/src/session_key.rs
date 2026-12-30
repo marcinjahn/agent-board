@@ -198,7 +198,7 @@ mod tests {
         let answers = ask_all(&fixture.dir).await.unwrap();
 
         assert!(answers.held.is_empty());
-        assert!(answers.without_key.is_empty());
+        assert_eq!(answers.without_key, []);
         assert_eq!(answers.unanswered, [starting]);
         assert!(fixture.dir.socket_path(&left).exists());
     }

@@ -15,7 +15,9 @@ use tempfile::TempDir;
 use tokio_util::sync::CancellationToken;
 
 use super::attach_watch::tests::Viewer;
-use super::command::{CageMode, Given, StartLocation};
+use board_core::start_location::{CageMode, StartLocation};
+
+use super::command::Given;
 use super::*;
 use crate::name_check::NameCheckSettings;
 
@@ -30,7 +32,7 @@ fn short_timings() -> StartTimings {
             poll: Duration::from_millis(5),
         },
         settle: Duration::from_millis(30),
-        registration: RegistrationWaits::default(),
+        ..StartTimings::default()
     }
 }
 

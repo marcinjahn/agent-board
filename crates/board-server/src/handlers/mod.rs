@@ -10,6 +10,7 @@ pub(crate) mod devices;
 pub(crate) mod directories;
 pub(crate) mod ending;
 pub(crate) mod events;
+pub(crate) mod hub_start;
 pub(crate) mod images;
 pub(crate) mod initiative;
 pub(crate) mod items;

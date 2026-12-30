@@ -17,7 +17,8 @@ fn fix_times(value: &mut Value) {
     match value {
         Value::Object(fields) => {
             for (name, value) in fields.iter_mut() {
-                let is_time = matches!(name.as_str(), "at" | "since" | "requestedAt" | "finishedAt");
+                let is_time =
+                    matches!(name.as_str(), "at" | "since" | "requestedAt" | "finishedAt");
                 if is_time && value.is_string() {
                     *value = NOW.into();
                 } else {

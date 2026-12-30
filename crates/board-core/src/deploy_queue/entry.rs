@@ -246,16 +246,17 @@ impl Entry {
                 .any(|line| line.kind == LineKind::Requested && !line.is_due())
     }
 
-    /// Whether the hub is told, or about to be told, to end the deployment, and has not called for
-    /// the owner again since.
+    /// Whether the hub is told, or about to be told, to end the deployment, and has neither done so
+    /// nor called for the owner again since.
     pub(super) fn is_called_off(&self) -> bool {
         let calls_again = matches!(
             self.state,
             EntryState::Taken(RowState::Failed | RowState::NeedsYou)
         );
-        self.lines.last().is_some_and(|line| {
-            line.kind == LineKind::CalledOff && !(calls_again && self.state_since > line.at)
-        })
+        !self.state.is_finished()
+            && self.lines.last().is_some_and(|line| {
+                line.kind == LineKind::CalledOff && !(calls_again && self.state_since > line.at)
+            })
     }
 
     /// Adds a line that is due, in the place of one of the kind that was not typed yet.

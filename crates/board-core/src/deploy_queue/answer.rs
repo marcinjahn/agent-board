@@ -804,6 +804,19 @@ mod tests {
     }
 
     #[test]
+    fn an_entry_the_hub_ended_after_it_was_called_off_can_be_deployed_again() {
+        let mut queue = requested(Hub::ReadsNotes);
+        hold(&mut queue, 2);
+        assert!(queue.call_off(ID, &RUNNING, at(3)).unwrap().changed);
+        send_all(&mut queue, 1, at(4));
+        set(&mut queue, RowState::Cancelled, 5);
+        assert_eq!(
+            shown(&queue, RUNNING),
+            (Section::Deployed, None, vec![Action::DeployAgain])
+        );
+    }
+
+    #[test]
     fn an_entry_needs_a_hub_when_none_lives_or_comes() {
         let queue = requested(Hub::ReadsNotes);
         assert_eq!(

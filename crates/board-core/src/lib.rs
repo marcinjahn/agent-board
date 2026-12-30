@@ -33,6 +33,7 @@ pub mod reports;
 pub mod session_event;
 pub mod session_tag;
 pub mod settings;
+pub mod start_location;
 pub mod state_directory;
 pub mod store;
 pub mod task_activity;

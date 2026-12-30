@@ -151,10 +151,7 @@ fn a_hub_reads_the_deploy_note_and_the_signals_of_the_owner() {
     );
 
     let gate = "the production gate";
-    silent(
-        &board,
-        &["hold", "--session", "s", entry, "--before", gate],
-    );
+    silent(&board, &["hold", "--session", "s", entry, "--before", gate]);
     assert!(shown().contains(&format!("\nheld before: {gate}, since ")));
     board.api("POST", &format!("deploys/{entry}/go-on"), None);
 
@@ -582,7 +579,7 @@ fn find_without_a_session_key_is_a_refusal_and_not_an_empty_answer() {
 
     assert_eq!(
         without_key(&board, &["find", "--session", "s", PULL]),
-        unanswered(3,"this needs the session key of a session")
+        unanswered(3, "this needs the session key of a session")
     );
 }
 
@@ -592,7 +589,7 @@ fn find_says_apart_that_no_server_answers_and_starts_none() {
 
     assert_eq!(
         without_key(&board, &["find", "--session", "s", PULL]),
-        unanswered(4,"the board server did not answer (curl exit 7)")
+        unanswered(4, "the board server did not answer (curl exit 7)")
     );
 }
 

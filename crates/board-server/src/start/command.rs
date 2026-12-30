@@ -2,80 +2,19 @@
 //! session's directory.
 
 use std::path::Path;
-use std::str::FromStr;
 
 use board_core::config::StartSettings;
+use board_core::start_location::StartLocation;
 use board_session_host::protocol::SessionLocation;
 use board_session_host::socket_dir::SessionName;
 
-use crate::resumed_starts::ResumedStartId;
+use super::id::StartId;
 
-/// The permission modes of a session in a cage, named as agent-cage names them.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub(crate) enum CageMode {
-    #[default]
-    Auto,
-    Default,
-    AcceptEdits,
-    Plan,
-    DontAsk,
-    Bypass,
-}
-
-impl CageMode {
-    /// Every mode, in the order the page offers them.
-    pub(crate) const ALL: [Self; 6] = [
-        Self::Auto,
-        Self::Default,
-        Self::AcceptEdits,
-        Self::Plan,
-        Self::DontAsk,
-        Self::Bypass,
-    ];
-
-    /// The name agent-cage and the page use for this mode.
-    pub(crate) const fn as_str(self) -> &'static str {
-        match self {
-            Self::Auto => "auto",
-            Self::Default => "default",
-            Self::AcceptEdits => "accept-edits",
-            Self::Plan => "plan",
-            Self::DontAsk => "dont-ask",
-            Self::Bypass => "bypass",
-        }
-    }
-}
-
-/// The text is not the name of a cage mode.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
-#[error("mode must be one of auto, default, accept-edits, plan, dont-ask, bypass")]
-pub(crate) struct UnknownCageMode;
-
-impl FromStr for CageMode {
-    type Err = UnknownCageMode;
-
-    fn from_str(text: &str) -> Result<Self, Self::Err> {
-        Self::ALL
-            .into_iter()
-            .find(|mode| mode.as_str() == text)
-            .ok_or(UnknownCageMode)
-    }
-}
-
-/// Where a started session runs.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum StartLocation {
-    Host,
-    Cage(CageMode),
-}
-
-impl StartLocation {
-    /// Where the session runs, whatever the mode of its cage.
-    pub const fn session_location(self) -> SessionLocation {
-        match self {
-            Self::Host => SessionLocation::Host,
-            Self::Cage(_) => SessionLocation::Cage,
-        }
+/// Where a session started at `location` runs, whatever the mode of its cage.
+pub(crate) const fn session_location(location: StartLocation) -> SessionLocation {
+    match location {
+        StartLocation::Host => SessionLocation::Host,
+        StartLocation::Cage(_) => SessionLocation::Cage,
     }
 }
 
@@ -109,17 +48,31 @@ pub(crate) enum Given {
     Conversation {
         /// Its session id, which does not begin with a hyphen, as that would make it an option.
         sid: String,
-        /// The resumed start this is, which the launcher is told and the program is not.
-        resumed_start: ResumedStartId,
+        /// The start this is, which the launcher is told and the program is not.
+        start: StartId,
+    },
+    /// The first prompt of a deploy hub.
+    Hub {
+        prompt: String,
+        /// The start this is, as for a conversation.
+        start: StartId,
     },
 }
 
 impl Given {
-    /// The id of the resumed start, `None` for a start from the page's form.
-    pub const fn resumed_start(&self) -> Option<&ResumedStartId> {
+    /// The id of a start that the board watches until its session registers, `None` for one from
+    /// the page's form.
+    pub const fn start_id(&self) -> Option<&StartId> {
         match self {
-            Self::Conversation { resumed_start, .. } => Some(resumed_start),
+            Self::Conversation { start, .. } | Self::Hub { start, .. } => Some(start),
             Self::Nothing | Self::Prompt(_) => None,
+        }
+    }
+
+    fn prompt(&self) -> Option<&str> {
+        match self {
+            Self::Prompt(prompt) | Self::Hub { prompt, .. } => Some(prompt),
+            Self::Nothing | Self::Conversation { .. } => None,
         }
     }
 }
@@ -153,9 +106,9 @@ pub(crate) fn launcher_words(
         "--cwd".to_owned(),
         directory.to_owned(),
     ];
-    if let Some(resumed_start) = given.resumed_start() {
+    if let Some(start) = given.start_id() {
         words.push("--resumed-start".to_owned());
-        words.push(resumed_start.as_str().to_owned());
+        words.push(start.as_str().to_owned());
     }
     if !in_window {
         words.push("--no-terminal".to_owned());
@@ -169,15 +122,16 @@ pub(crate) fn launcher_words(
             if needs_mount_cwd(Path::new(directory), settings) {
                 words.push("--mount-cwd".to_owned());
             }
-            if matches!(given, Given::Prompt(_)) {
+            if given.prompt().is_some() {
                 words.push("--".to_owned());
             }
         }
     }
-    match given {
-        Given::Nothing => {}
-        Given::Prompt(prompt) => words.extend(["--".to_owned(), prompt.clone()]),
-        Given::Conversation { sid, .. } => words.extend(["--resume".to_owned(), sid.clone()]),
+    if let Some(prompt) = given.prompt() {
+        words.extend(["--".to_owned(), prompt.to_owned()]);
+    }
+    if let Given::Conversation { sid, .. } = given {
+        words.extend(["--resume".to_owned(), sid.clone()]);
     }
     words
 }
@@ -185,6 +139,8 @@ pub(crate) fn launcher_words(
 #[cfg(test)]
 mod tests {
     use std::path::PathBuf;
+
+    use board_core::start_location::CageMode;
 
     use super::*;
 
@@ -359,11 +315,11 @@ mod tests {
 
     #[test]
     fn a_conversation_to_resume_is_an_option_with_no_separator_of_its_own() {
-        let resumed_start = ResumedStartId::random().unwrap();
-        let id = resumed_start.as_str().to_owned();
+        let start = StartId::random().unwrap();
+        let id = start.as_str().to_owned();
         let given = Given::Conversation {
             sid: "s-1".to_owned(),
-            resumed_start,
+            start,
         };
         let host = words_given("/srv/project", StartLocation::Host, &given);
         let cage = words_given("/srv/project", StartLocation::Cage(CageMode::Plan), &given);
@@ -379,12 +335,37 @@ mod tests {
     }
 
     #[test]
+    fn the_launcher_of_a_hub_is_told_the_start_and_the_program_its_prompt() {
+        let start = StartId::random().unwrap();
+        let id = start.as_str().to_owned();
+        let given = Given::Hub {
+            prompt: "/deploy-hub".to_owned(),
+            start,
+        };
+        let host = words_given("/srv/project", StartLocation::Host, &given);
+        let cage = words_given("/srv/project", StartLocation::Cage(CageMode::Auto), &given);
+
+        let told_to_the_launcher = ["--resumed-start", id.as_str(), "--"];
+        assert_eq!(strs(&host)[7..10], told_to_the_launcher);
+        assert_eq!(strs(&cage)[7..10], told_to_the_launcher);
+        assert_eq!(strs(&host)[10..], ["--", "/deploy-hub"]);
+        assert_eq!(
+            strs(&cage)[10..],
+            ["--mode", "auto", "--mount-cwd", "--", "--", "/deploy-hub"]
+        );
+    }
+
+    #[test]
     fn without_a_window_only_the_launcher_is_told_that_it_has_no_terminal() {
         let resumed = Given::Conversation {
             sid: "s-1".to_owned(),
-            resumed_start: ResumedStartId::random().unwrap(),
+            start: StartId::random().unwrap(),
         };
-        for given in [Given::Nothing, Given::Prompt("go".to_owned()), resumed] {
+        let hub = Given::Hub {
+            prompt: "/deploy-hub".to_owned(),
+            start: StartId::random().unwrap(),
+        };
+        for given in [Given::Nothing, Given::Prompt("go".to_owned()), resumed, hub] {
             for location in [StartLocation::Host, StartLocation::Cage(CageMode::Plan)] {
                 let mut words = words_opening(false, "/srv/project", location, &given);
 
@@ -484,43 +465,5 @@ mod tests {
 
         assert!(!needs_mount_cwd(Path::new("/work/app"), &settings));
         assert!(needs_mount_cwd(Path::new("/home/user"), &settings));
-    }
-
-    #[test]
-    fn cage_modes_round_trip_through_their_names() {
-        for mode in CageMode::ALL {
-            assert_eq!(mode.as_str().parse::<CageMode>(), Ok(mode));
-        }
-        assert_eq!(
-            CageMode::ALL.map(CageMode::as_str),
-            [
-                "auto",
-                "default",
-                "accept-edits",
-                "plan",
-                "dont-ask",
-                "bypass"
-            ]
-        );
-    }
-
-    #[test]
-    fn the_default_cage_mode_is_auto() {
-        assert_eq!(CageMode::default(), CageMode::Auto);
-    }
-
-    #[test]
-    fn an_unknown_cage_mode_names_the_valid_ones() {
-        for text in ["", "Auto", "acceptEdits", "yolo", " auto"] {
-            let error = text.parse::<CageMode>().unwrap_err();
-
-            assert_eq!(
-                error.to_string(),
-                format!(
-                    "mode must be one of {}",
-                    CageMode::ALL.map(CageMode::as_str).join(", ")
-                )
-            );
-        }
     }
 }

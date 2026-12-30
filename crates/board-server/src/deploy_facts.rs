@@ -3,10 +3,11 @@
 
 use std::collections::BTreeSet;
 use std::sync::Arc;
+use std::time::Duration;
 
 use board_core::board::{Board, Fields, Item};
 use board_core::deploy_queue::{
-    DeclaredSession, DueLine, Facts, HubFacts, Offer, Question, ShownSession, Standing,
+    AcceptedHub, DeclaredSession, DueLine, Facts, HubFacts, Offer, Question, ShownSession, Standing,
 };
 use board_core::pull_request::PullRequest;
 use board_core::store::{LoadError, StoreError};
@@ -15,34 +16,43 @@ use jiff::Timestamp;
 
 use crate::deploy_queue::is_reachable;
 use crate::error::Error;
+use crate::start::what_a_hub_misses;
 use crate::state::{AppState, Locked};
 
-/// What is missing for the board to start a deploy hub, in one sentence, or `None` when it can
-/// start one.
-pub(crate) const fn what_a_start_misses(_app: &AppState) -> Option<&'static str> {
-    Some("this board does not start a deploy hub; start one with /deploy-hub in a launched session")
-}
+/// Why a hub that was started is none: its session did not say so in time.
+pub(crate) const DID_NOT_COME_UP: &str = "The hub did not come up.";
 
-/// The sessions the queue knows as its hub or as one that wants to be.
+/// The sessions the queue knows as its hub or as one that wants to be, and how the start of one
+/// stands.
 #[derive(Debug, Default)]
 pub(crate) struct HubSessions {
     standing: Standing,
     hub: Shown,
     /// The newest session that lives and waits to be accepted.
     declared: Option<(String, Shown)>,
-    missing: Option<&'static str>,
+    starting: bool,
+    failure: Option<String>,
+    missing: Option<String>,
 }
 
 impl HubSessions {
     pub fn look(locked: &Locked<'_>) -> Self {
         let queue = locked.deploy_queue();
-        let hub = queue.hub().and_then(|hub| living(locked, &hub.sid));
+        let start = locked.app().hub_start();
+        let hub = queue.hub().and_then(|hub| standing_hub(locked, hub));
+        let unchecked = start.unchecked_session();
         let declared = queue
             .declared()
             .iter()
+            .filter(|declared| unchecked.as_ref() != Some(&declared.sid))
             .filter_map(|declared| living(locked, &declared.sid).map(|board| (declared, board)))
             .max_by_key(|(declared, _)| declared.since)
-            .map(|(declared, board)| (declared.sid.clone(), Shown::of(locked, &declared.sid, &board)));
+            .map(|(declared, board)| {
+                (
+                    declared.sid.clone(),
+                    Shown::of(locked, &declared.sid, &board),
+                )
+            });
         let (standing, hub) = match (queue.hub(), hub) {
             (Some(accepted), Some(board)) => (
                 standing(locked, &accepted.sid, &board),
@@ -50,11 +60,16 @@ impl HubSessions {
             ),
             _ => (Standing::Ended, Shown::default()),
         };
+        let starting = start.is_under_way();
         Self {
             standing,
             hub,
             declared,
-            missing: what_a_start_misses(locked.app()),
+            starting,
+            failure: start.failure().or_else(|| {
+                (!starting && is_overdue(locked, queue.hub())).then(|| DID_NOT_COME_UP.to_owned())
+            }),
+            missing: what_a_hub_misses(locked.app()),
         }
     }
 
@@ -62,15 +77,24 @@ impl HubSessions {
         HubFacts {
             standing: self.standing,
             shown: self.hub.as_ref(),
-            starting: false,
+            starting: self.starting,
             declared: self.declared.as_ref().map(|(sid, shown)| DeclaredSession {
                 sid,
                 shown: shown.as_ref(),
             }),
-            failure: None,
-            missing: self.missing,
+            failure: self.failure.as_deref(),
+            missing: self.missing.as_deref(),
         }
     }
+}
+
+/// Whether the accepted hub was started and has not said in time that it is the hub. A start this
+/// server did not make, as it was restarted since, is known by that alone.
+fn is_overdue(locked: &Locked<'_>, hub: Option<&AcceptedHub>) -> bool {
+    hub.is_some_and(|hub| {
+        let waited = Duration::try_from(locked.at().duration_since(hub.since)).unwrap_or_default();
+        !hub.declared && waited >= locked.app().start_timings.hub_declaration
+    })
 }
 
 #[derive(Debug, Default)]
@@ -153,6 +177,11 @@ impl DeployFacts {
         self.hub.facts()
     }
 
+    /// Looks again how the hub stands, after a start of one may have begun.
+    pub fn look_at_hub_again(&mut self, locked: &Locked<'_>) {
+        self.hub = HubSessions::look(locked);
+    }
+
     /// The first session's offer of a pull request.
     pub fn offer_of(&self, pull: &PullRequest) -> Option<&Offer> {
         self.offers
@@ -215,6 +244,18 @@ pub(crate) async fn learn_of_hub_key(app: &Arc<AppState>) -> Result<(), Error> {
             .map_err(Error::ControlSockets)?;
     }
     Ok(())
+}
+
+/// The board of the accepted hub while it lives. One that has not declared itself may still wait for
+/// the user before it is live, and lives as long as its session host does.
+fn standing_hub(locked: &Locked<'_>, hub: &AcceptedHub) -> Option<Board> {
+    living(locked, &hub.sid).or_else(|| {
+        let board = locked.store().load(&hub.sid).ok()?;
+        let comes_up = !hub.declared
+            && !board.session().is_archived()
+            && has_session_host(locked.app(), &board);
+        comes_up.then_some(board)
+    })
 }
 
 /// The board of a session that runs, is not archived and can be typed into.
