@@ -85,6 +85,15 @@ prefix is what lets agent-cage pass it into a cage, so do not rename it to anoth
   typed, shown or titled. Tests start a shell with `launch_stand_in` of
   `crates/board-cli/tests/it/launch_shell.rs`, which runs `launch-shell` on a stand-in program with no
   terminal.
+- `board-session-host`, a Claude session without a launching terminal (`launch --no-terminal`): it
+  starts at 100x30 until a viewer takes the size, and nothing of the launcher's standard input or
+  output is touched, so there is no terminal guard. Its program gets `TERM=xterm-256color` and
+  `COLORTERM=truecolor`, in place of what was inherited: a unit of the user manager has no terminal
+  to inherit them from. The session host answers DA1 (`ESC [ c`, `ESC [ 0 c`) with `ESC [ ? 1 ; 2 c`
+  while no viewer at all is attached, and leaves it to the viewers from then on until none is. A
+  session with a launching terminal is never answered for, also after its viewers left. In a trial
+  with Claude Code 2.1.358 this was the one answer it needed; it then used neither synchronised
+  output nor its extended keyboard protocol, also after a viewer joined.
 - `board-server`: `handlers/events.rs` takes an event, `activity.rs` keeps each session's
   activity in memory, `report_wishes.rs` keeps which sessions may be asked for a registration
   report, `program_checks.rs` keeps the session hosts' last answers on whether a session's program
@@ -339,12 +348,22 @@ back when the tag goes, at a detach and at the session's end (`host/viewers.rs`)
   the host and a cage, one of a cage the cage alone. A session of the host that ran in the home
   itself is offered the host alone, since a cage has a scratch directory in its place and would not
   find the conversation. The offer depends on nothing else.
-- `open()` in `start.rs` is the one place that decides whether a start gets a window.
-- The unit of a terminal that `systemd-run` starts has a fixed description, and no word of the start
-  is in it: without one the user manager writes the command line into the journal. By the manual
-  pages only, not tried: a line printed by the terminal, its shell or something they start outside
-  the terminal's screen is kept in the journal with the command line of a process of the unit, which
-  can hold the session's name, directory, options, start id and first prompt.
+- A start, new or resumed, has a window or has none, and `opens_window()` in `start.rs` is the one
+  place that decides it: the request's `window`, else `AGENT_BOARD_START_WINDOW`. With one, the
+  launcher runs in the terminal command through the configured placement. Without one, the launcher
+  gets `--no-terminal` and runs in a unit of the user manager of its own, whatever placement is
+  configured; no desktop is asked for and there is no window notice.
+- `TransientUnits` (`board-desktop/src/transient_unit.rs`) is the one piece that runs a line as a
+  unit, for the `plain` placement and for a start without a window.
+- A placement looks for the window of the process that the opening spawned, by the ancestry its
+  watch gives: for a start, the session host's, and for "Open a terminal window"
+  (`POST /api/sessions/<sid>/window`), that of the `agent-board attach` it spawned, since a session
+  that already runs is no ancestor of its new window.
+- Such a unit has a fixed description, and no word of the start is in it: without one the user
+  manager writes the command line into the journal. By the manual pages only, not tried: a line
+  printed outside the session's terminal (by the terminal, its shell, the launcher or something they
+  start) is kept in the journal with the command line of a process of the unit, which can hold the
+  session's name, directory, options, start id and first prompt.
 - What is under way and what failed is kept in memory only. A restart of the server forgets both: a
   start under way then registers like one started by hand and is typed no resume message, and under
   another id it gets a board of its own.

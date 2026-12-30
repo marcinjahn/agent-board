@@ -279,10 +279,10 @@ and shells first.
 - `AGENT_BOARD_PROJECTS_DIR`: Claude Code's projects directory, where the board looks for session
   titles (see [Session titles](#session-titles)). The default is `~/.claude/projects`; the service
   unit does not change.
-- `AGENT_BOARD_TERMINAL`, `AGENT_BOARD_WINDOW_MANAGER`, `AGENT_BOARD_SESSION_OUTPUT` and
-  `AGENT_BOARD_CAGE_WORK_ROOTS` are the settings of starting a session from the page (see
-  [Settings of starting a session](#settings-of-starting-a-session)). `install` lists them,
-  commented out, in a new environment file.
+- `AGENT_BOARD_TERMINAL`, `AGENT_BOARD_WINDOW_MANAGER`, `AGENT_BOARD_SESSION_OUTPUT`,
+  `AGENT_BOARD_CAGE_WORK_ROOTS` and `AGENT_BOARD_START_WINDOW` are the settings of starting a session
+  from the page (see [Settings of starting a session](#settings-of-starting-a-session)). `install`
+  lists them, commented out, in a new environment file.
 - `AGENT_BOARD_DEPLOY_OWNERS`: the GitHub owners, separated by commas, whose pull requests a deploy
   request is accepted for. Without it, a built-in default owner. `install` lists it too.
 - `AGENT_BOARD_PUSH_NOTIFICATIONS`: `1`, `true` or `yes` turns [push
@@ -1387,7 +1387,7 @@ find `agent-board` on their `PATH`. What the launcher adds is control: the sessi
 terminal closing, and you can list it, join it from another terminal and let go of it.
 
 ```text
-agent-board launch [--host | --cage] [--name <NAME>] [--cwd <DIR>] [--] [ARGS]...
+agent-board launch [--host | --cage] [--name <NAME>] [--cwd <DIR>] [--no-terminal] [--] [ARGS]...
 agent-board list
 agent-board attach <NAME>
 agent-board detach <NAME>
@@ -1408,6 +1408,8 @@ agent-board launch --name api --cwd ~/code/api
   an error.
 - `--name <NAME>` names the session, `--cwd <DIR>` is the directory to start the program in, and
   `--help` shows the launcher's help (`agent-board <command> --help` works for each command).
+- `--no-terminal` starts the session without a launching terminal (see [Leaving and
+  rejoining](#leaving-and-rejoining)).
 - The launcher's options come first. From the first word it does not recognise, that word and
   everything after it go to the program unchanged and in order, so `launch --resume` gives
   `claude-cage` `--resume`, and a mistyped launcher option reaches the program, which reports it.
@@ -1415,8 +1417,9 @@ agent-board launch --name api --cwd ~/code/api
   program's arguments is the hook set's `--settings` (see [A `--settings` of your
   own](#a---settings-of-your-own)).
 - A leading `--` ends the launcher's options and is not passed on. It is needed only when the
-  program's first argument is spelt like a launcher option (`--name`, `--cwd`, `--host`, `--cage` or
-  `--help`): `launch --name api -- --name x` names the session `api` and gives the program `--name x`.
+  program's first argument is spelt like a launcher option (`--name`, `--cwd`, `--host`, `--cage`,
+  `--no-terminal` or `--help`): `launch --name api -- --name x` names the session `api` and gives the
+  program `--name x`.
   A first word `host` or `cage` is simply the program's first argument.
 - `agent-board launch -- --resume <id>` in the session's directory puts an ended session back on its
   old row. A [pause and a silence](#pausing-and-silencing-a-session) stay, as does the [session
@@ -1796,7 +1799,12 @@ agent-board list
 It shows each session's name, its kind (`claude` or `shell`), where it runs (host or cage), its size,
 the desktop viewers (terminals) and browser viewers (Control views in a browser) showing it, and its
 directory. A `shell` is a session host that runs a shell and was started without a launching
-terminal; nothing starts a shell yet. Join a session from any terminal on the host:
+terminal; nothing starts a shell yet. A Claude session can be started without a launching terminal
+too, with `agent-board launch --no-terminal`: the launcher draws nothing and reads nothing where you
+run it, stays running there until the session ends, and you join the session like any other. The
+session is 100 columns by 30 rows until a viewer takes its size, and its program is told it has an
+`xterm-256color` terminal with 24-bit colour. The board uses this to [start a session without a
+window](#starting-without-a-window). Join a session from any terminal on the host:
 
 ```sh
 agent-board attach api
@@ -1898,8 +1906,8 @@ The limits:
 The commands run on the host only; inside a cage they refuse. The control sockets are in
 `$XDG_RUNTIME_DIR/agent-board/`, a directory private to the user that no cage can reach, so
 `$XDG_RUNTIME_DIR` must be set. If the launcher is killed outright, a guard process restores the
-terminal, but the session is lost. The session host of a shell has no launching terminal and no such
-guard.
+terminal, but the session is lost. The session host of a shell, and that of a session started with
+`--no-terminal`, has no launching terminal and no such guard.
 
 A launcher given a `--name` that fails, or whose program ends before a board server joined the
 session, leaves `<name>.error` next to the control sockets, for the board's own use. A program ended
@@ -2830,8 +2838,8 @@ one named is answered with 400, a session without a board with 404.
 
 ## Starting a session from the page
 
-The "New session" button opens a form that starts a session on the desktop of the machine the board
-runs on. The button heads the sessions list, and stands in its rail while the list is closed; in a
+The "New session" button opens a form that starts a session on the machine the board runs on, in a
+window on its desktop or [without a window](#starting-without-a-window). The button heads the sessions list, and stands in its rail while the list is closed; in a
 window narrower than 900 px it is at the foot of the list's page. The key `n` opens the form too.
 
 With a terminal on screen the form opens over the page, beside the sessions list or its rail: nothing
@@ -2855,10 +2863,13 @@ Closing discards what was typed, as does reloading the page. It asks for:
   `dont-ask` or `bypass`, the names of agent-cage's permission modes.
 - **First prompt**, optional. A blank one counts as none, and one that starts with `-` is still a
   prompt, never an option.
+- **Open a terminal window**, a switch under "Where it runs". It opens on, or off with
+  `AGENT_BOARD_START_WINDOW=0` (see [Settings of starting a session](#settings-of-starting-a-session)).
+  Off, the session [starts without a window](#starting-without-a-window).
 
 "Start" runs the checkout's own `agent-board launch` (see [Sessions you can leave and
-rejoin](#sessions-you-can-leave-and-rejoin)) in a terminal window of its own, so a started session is
-an ordinary launched session: it has a name, it is listed by `agent-board list`, it links to the
+rejoin](#sessions-you-can-leave-and-rejoin)), with the switch on in a terminal window of its own.
+Either way a started session is an ordinary launched session: it has a name, it is listed by `agent-board list`, it links to the
 board when it registers, and notifications find it like any other. As soon as the session is up, the
 page closes the form and shows its terminal (see [When the session asks something
 first](#when-the-session-asks-something-first)), and once the session has registered, its Control
@@ -2866,7 +2877,7 @@ view. That can take a while, because a cage may need tens of seconds to start it
 is no time limit; if the session ends before it registered, the page says so. When the session's
 link names another directory than the one asked for, the page tells where it runs.
 
-While the monitors are powered off, the form shows a note: "the monitors are powered
+While the monitors are powered off and the switch is on, the form shows a note: "the monitors are powered
 off, so the session's window will get no workspace of its own; it will appear on the workspace a
 monitor shows when the monitors come on" (see [While the monitors are powered
 off](#while-the-monitors-are-powered-off)). It is the `startNotice` of the start information the page
@@ -2882,6 +2893,53 @@ minute earlier does not decide anything.
 - **The window and the session survive restarts of the board.** The window is a child of the window
   manager, and the session host is a child of the window, never of the board service. Closing the
   window does not end the session either (see [Leaving and rejoining](#leaving-and-rejoining)).
+
+### Starting without a window
+
+With "Open a terminal window" off, the form says "The session runs without a window. Use it from the
+board, or join it later with `agent-board attach`." The board then runs `agent-board launch
+--no-terminal` as a unit of the user manager of its own, with `systemd-run --user`, whatever
+`AGENT_BOARD_WINDOW_MANAGER` says:
+
+- Nothing opens on the desktop, and no desktop session is needed: the start works where one with a
+  window is refused because none is reachable. It needs `systemd-run` on the board server's `PATH`.
+- `claude` or `claude-cage` is looked up on the user manager's `PATH`, which may differ from your
+  shell's. The board does not check for it before a start.
+- The session goes on through a restart of the board, since it is not a child of the board service.
+
+The page says "Starting without a window…" while it starts, and then shows its terminal as for any
+start. Until the session has registered, the page also says that `agent-board attach <name>` joins it
+from a terminal. Use the session from the board, join it with that command, or open a window for it
+from its menu.
+
+The menu of a live controllable session, however it was started, has the line `agent-board attach
+<name>` with a "Copy" button, and "Open a terminal window". The latter opens a window that runs
+`attach`, where a start's window would open; closing it leaves the session running. It needs what a
+start with a window needs, and when no window opens the menu says why and the session is untouched.
+It works also with `AGENT_BOARD_START_WINDOW=0`.
+
+The "Resume in…" sheet of an ended session has the same switch. "Resume" follows the setting.
+
+For a script, `POST /api/start` and `POST /api/sessions/<sid>/resumed-start` take an optional boolean
+`window`; without it the setting decides. `GET /api/start` has `openWindow`, the setting, and
+`withoutWindow` with `available` and `reason` for a start without a window. `POST
+/api/sessions/<sid>/window` with `{}` opens the window; a paired device and the owner may ask, a
+session never.
+
+By the manual pages only, not tried: if the launcher prints a line outside the session's own
+terminal, the journal keeps it with the command line of a process of that unit, which can hold the
+session's name, directory, options, start id and first prompt.
+
+**What was and was not tried.** With a real Claude Code (2.1.358), on the host only and with no
+terminal emulator, a start without a window came up and registered, answered its first prompt and a
+message typed by the board, was joined later by a page's terminal and by `agent-board attach`, and
+held a folder-trust question until it was answered from the page. A stand-in took the place of
+`systemd-run`, so a real unit of the user manager was not tried. **No start in a cage was tried**,
+and neither was a real browser, a real window or a phone: none of this was tried on a device.
+
+In the tried session Claude Code, which only got an answer about the terminal's device attributes
+while nobody was attached, used neither synchronised output nor its extended keyboard protocol, also
+after a viewer joined.
 
 ### When the session asks something first
 
@@ -2920,10 +2978,12 @@ its argument, not through the terminal.
   terminal only if it was in the starting session's terminal.
 - **The monitors are powered off**: the session's window shows on no monitor, so the page is where
   you can see and answer the question.
+- **It started without a window**: above the terminal the page also says "`agent-board attach
+  <name>` joins it from a terminal".
 - **The board server restarts**: it keeps starting sessions in memory only, so it forgets them,
   while the session runs on. A page that was showing it says "the board server no longer knows
   `<name>`; it may still run: agent-board list shows it, agent-board attach `<name>` joins it,
-  agent-board kill `<name>` ends it". Once the question is answered, in the session's window or
+  agent-board kill `<name>` ends it". Once the question is answered, in the session's window, if it has one, or
   at a terminal that attached, the session registers by itself and gets its tab, and a page still
   showing it goes to its Control view.
 
@@ -2932,6 +2992,9 @@ started](#when-a-session-cannot-be-started)), is not a starting session, even wh
 still runs.
 
 ### Where the window opens
+
+This section and the next are about a window: a start [without one](#starting-without-a-window)
+changes nothing on the desktop and has no notice.
 
 With the `umbriel` integration, the window opens on a new last workspace of one monitor (see
 `AGENT_BOARD_SESSION_OUTPUT`), and the desktop is then returned to how it was. This is what a start
@@ -3037,7 +3100,11 @@ Nothing is left running when:
 - the board server does not know where its launcher is, or cannot use its control-socket directory,
   or every session name for the directory is taken;
 - no desktop session is reachable: `systemctl` is not on the board server's `PATH`, the user manager
-  does not answer, or its environment has neither `WAYLAND_DISPLAY` nor `DISPLAY`;
+  does not answer, or its environment has neither `WAYLAND_DISPLAY` nor `DISPLAY` (this and the
+  reasons below about the desktop, the window manager and the terminal are those of a start with a
+  window);
+- for a start without a window, `systemd-run` is not on the board server's `PATH` or cannot start the
+  unit: "the session could not be started: <detail>";
 - the window manager does not answer, cannot be reached or refuses a request (see below), or
   `umbriel` is not on the desktop's `PATH` (or `systemd-run` not on the board server's, for `plain`);
 - the terminal's program is not on the desktop's `PATH`;
@@ -3064,7 +3131,7 @@ the kind after it: "the terminal could not be started: the window manager refuse
 `plain` integration, is "the terminal could not be started: <detail>", as before. The start
 information (`GET /api/start`) asks the window manager too: when that fails, it says `available:
 false` with the message of the failure as its `reason`, which the page shows above the form, whose
-Start button is then disabled.
+Start button is then disabled while "Open a terminal window" is on.
 
 No session is left either when the launcher failed, or the session ended at once (within 2 seconds
 of coming up); the message then shows what it printed. The terminal window closes together with the
@@ -3078,7 +3145,8 @@ control socket did not appear within 15 seconds" does not mean that nothing runs
 - a terminal window may be open on the desktop, because it opened late, or because its program is
   not running the launcher;
 - if the session came up but the board could not match its window to it (a window that publishes no
-  process id, for instance), the session runs and registers on the board later like any other.
+  process id, for instance), the session runs and registers on the board later like any other;
+- after a start without a window, the unit may still be running the launcher.
 
 Such a start is not a starting session: the page shows no terminal for it. To clean up after such a
 timeout, run `agent-board list`: a session that runs shows there under the name the start used,
@@ -3093,13 +3161,14 @@ at a time; the board keeps answering meanwhile. A failed start is written to the
 ### Starting an ended session again
 
 A **resumed start** starts a session that does not run any more, on the same conversation. The board
-starts the launcher with `--resume` and the session's id in the session's directory, and the window
-opens as for any start. The page has ["Resume" and "Resume in…"](#pausing-resuming-and-silencing-on-the-page)
+starts the launcher with `--resume` and the session's id in the session's directory, with or without
+a window as for any start. The page has ["Resume" and "Resume in…"](#pausing-resuming-and-silencing-on-the-page)
 for it.
 
 `POST /api/sessions/<sid>/resumed-start` with `{}` starts the session where it ran. The body can name
 a session location (`"location": "host"` or `"cage"`) and, for a cage, a `mode`, as a new start
-does; a cage without one gets `auto`. It can name nothing else: no directory, prompt or arguments.
+does; a cage without one gets `auto`. It can also name `window`, a boolean, as a new start can, and
+nothing else: no directory, prompt or arguments.
 The directory is always the board's own record of the session. The answer is that of a start from
 the page: `{"name": "<name>"}`, with a `warning` where the window needs one.
 
@@ -3173,9 +3242,13 @@ They go into the environment file `~/.config/agent-board/agent-board.env`; then 
 | `AGENT_BOARD_WINDOW_MANAGER`  | unset: `umbriel` when the desktop has `UMBRIEL_SOCKET`, else `plain` | `umbriel` or `plain`. Any other value stops the board server from starting.                                                                                                                                                                                                                                                                                                     |
 | `AGENT_BOARD_SESSION_OUTPUT`  | unset: the monitor that has the focus                                | The monitor the window opens on, by its connector name, such as `DP-3`, or by its identity, the `config_name` of `umbriel outputs --json`, either without regard to case. When no connected, enabled monitor matches at the moment of a start, or the one that matches is powered off, a powered monitor is used (the focused one, among the powered ones) and the start warns. |
 | `AGENT_BOARD_CAGE_WORK_ROOTS` | `~/code`, `~/code-private`, `~/triage-issues`, `~/tmp`               | The directories a cage reaches without `--mount-cwd`, separated by commas or whitespace. Every entry is absolute or starts with `~`.                                                                                                                                                                                                                                            |
+| `AGENT_BOARD_START_WINDOW`    | on                                                                   | A switch: `1`, `true` or `yes` on, `0`, `false` or `no` off. Whether a start from the page opens a terminal window when its request does not say. Any other value stops the board server from starting.                                                                                                                                                                         |
 
 The work roots also matter for [images](#images): with a state directory outside `~/.claude`, a cage
 session can take them only when that directory is under a work root.
+
+To have sessions start without a window unless the form's switch says otherwise, add
+`AGENT_BOARD_START_WINDOW=0` to the environment file and restart the service.
 
 To choose the monitor, add `AGENT_BOARD_SESSION_OUTPUT=DP-3`, with the monitor's connector name
 from `umbriel outputs`, to the environment file and restart the service. The monitor's identity
@@ -3193,7 +3266,7 @@ part (see [While the monitors are powered
 off](#while-the-monitors-are-powered-off)).
 
 The board reads the user manager's environment (`systemctl --user show-environment`) at every
-start, never its own, because the board service has no display variables of its own. `WAYLAND_DISPLAY`
+start with a window, never its own, because the board service has no display variables of its own. `WAYLAND_DISPLAY`
 or `DISPLAY` there means a desktop session is reachable.
 `UMBRIEL_SOCKET`, `umbriel`, the terminal's program and everything the window manager runs are looked
 up on that environment's `PATH`; `systemctl` and `systemd-run` are found on the board server's own.
@@ -3813,13 +3886,15 @@ message.
 sessions and its leftovers, and nothing else. It is answered over the owner's channel only; on the
 port it gets 403.
 
-They can also start sessions: `POST /api/start` opens a terminal window on the desktop of the machine
-the board runs on (see [Starting a session from the page](#starting-a-session-from-the-page)) and
-starts a session in any directory they name, with any prompt. A host session runs as you, on the host,
-and a cage session in agent-cage. Nothing asks you first, and the window appears on your screen. A
-tailnet listener is included: every device in the tailnet can do it. The same holds for a [resumed
+They can also start sessions: `POST /api/start` starts a session on the machine the board runs on
+(see [Starting a session from the page](#starting-a-session-from-the-page)), in any directory they
+name, with any prompt. A host session runs as you, on the host, and a cage session in agent-cage.
+Nothing asks you first. With a window, it appears on your screen; [without
+one](#starting-without-a-window), which the request can ask for, nothing shows there. A tailnet
+listener is included: every device in the tailnet can do it. The same holds for a [resumed
 start](#starting-an-ended-session-again), which starts an ended session in its own directory, as the
-board recorded it, with no prompt. Both refuse a caller that shows a session key, as above.
+board recorded it, with no prompt. Both refuse a caller that shows a session key, as above, and so
+does `POST /api/sessions/<sid>/window`, which opens a window for a running session.
 
 A session started this way can be reached by its name before it registers, when it has no `sid`:
 `GET /api/start/<name>/terminal` (a WebSocket) watches and types into its terminal, and `POST
@@ -4076,3 +4151,5 @@ A [resumed start](#starting-an-ended-session-again) that worked is recorded as a
 event instead: the `session`, the session host's `name`, the `location`, the cage `mode` (cages
 only), `from` (`a page`) and the `remote` address of the requester when known. It holds no directory
 and no prompt, and one that failed is not recorded there.
+
+A window opened for a running session from the page is recorded as a `session_window_opened` event.

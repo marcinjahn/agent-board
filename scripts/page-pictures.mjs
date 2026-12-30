@@ -729,17 +729,19 @@ const DIALOGS = {
 
 const STARTING = { name: "returns-shelf", directory: "/srv/returns-shelf" };
 
+const START_OFFER = {
+  available: true,
+  home: "/srv",
+  recentDirectories: ["/srv/lending-library", "/srv/reading-room"],
+  cageModes: ["default", "offline", "read-only"],
+  defaultCageMode: "default",
+  openWindow: true,
+  withoutWindow: { available: true, reason: null },
+};
+
 const START_ANSWERS = {
   "api/start": {
-    GET: {
-      body: {
-        available: true,
-        home: "/srv",
-        recentDirectories: ["/srv/lending-library", "/srv/reading-room"],
-        cageModes: ["default", "offline", "read-only"],
-        defaultCageMode: "default",
-      },
-    },
+    GET: { body: START_OFFER },
     POST: {
       status: 500,
       body: {
@@ -2228,6 +2230,11 @@ const PAUSE_ALL_REPORT = {
   leftAlone: { idle: 2, alreadyPaused: 4, cannotBePaused: 1, starting: 0 },
 };
 
+/* As long as the launcher makes a name from a directory: 60 characters and a suffix. */
+const LONGEST_NAME = `${"overdue-notices-".repeat(4).slice(0, 60)}-999`;
+const WINDOW_REFUSED =
+  "the terminal's program alacritty is not on the desktop's PATH";
+
 function menuScene(name, hash, shown) {
   return pauseScene(name, {
     hash,
@@ -2299,6 +2306,25 @@ const PAUSE_SCENES = [
   menuScene("menu-not-pausable", "newsletter", "#pause-actions p.entry-says"),
   menuScene("menu-ended", "inventory", "#session-resume-in"),
   menuScene("menu-give-up", "receipts", "#end-session"),
+  menuScene("menu-attach", "catalogue", "#session-attach"),
+  pauseScene("menu-attach-long", {
+    hash: "catalogue",
+    sessions: { catalogue: { name: LONGEST_NAME } },
+    steps: [OPEN_THE_MENU, { show: "#session-attach" }],
+  }),
+  pauseScene("menu-attach-failed", {
+    hash: "catalogue",
+    answers: {
+      "api/sessions/catalogue/window": {
+        POST: { status: 503, body: { error: WINDOW_REFUSED } },
+      },
+    },
+    steps: [
+      OPEN_THE_MENU,
+      { click: "#session-window" },
+      { show: `text=${WINDOW_REFUSED}` },
+    ],
+  }),
   headScene("head-paused", "holds", "#head-resume"),
   headScene("head-resuming", "overdue", "#session .state-label"),
   headScene("head-resume-failed", "interlibrary", "#session .state-label"),
@@ -2329,6 +2355,11 @@ const PAUSE_SCENES = [
   resumeSheetScene("resume-sheet-one", {
     locations: ["cage"],
     location: "cage",
+  }),
+  resumeSheetScene("resume-sheet-no-window", {
+    locations: ["host", "cage"],
+    location: "host",
+    steps: [{ click: "#resume-window" }],
   }),
 ];
 
@@ -2473,6 +2504,30 @@ const READ_SCENES = [
     ],
   }),
 ];
+
+const NO_DESKTOP =
+  "no desktop session is reachable: the user manager's environment has neither " +
+  "WAYLAND_DISPLAY nor DISPLAY";
+const NO_DESKTOP_ANSWERS = {
+  ...START_ANSWERS,
+  "api/start": {
+    ...START_ANSWERS["api/start"],
+    ...answered({ ...START_OFFER, available: false, reason: NO_DESKTOP }),
+  },
+};
+const SWITCH_THE_WINDOW_OFF = { click: "#start-window" };
+
+function startFormScene(name, { answers = START_ANSWERS, steps = [] } = {}) {
+  return {
+    name,
+    board: "main",
+    hash: "loans",
+    ready: SESSION_SHOWN,
+    answers,
+    steps: [TO_THE_LIST, { click: "#start-open" }, ...steps],
+    window: true,
+  };
+}
 
 const SCENES = [
   { name: "waiting", board: "main", hash: "loans", ready: SESSION_SHOWN },
@@ -2690,14 +2745,26 @@ const SCENES = [
     window: true,
   },
   {
-    name: "start-form",
+    name: "starting-no-window",
     board: "main",
-    hash: "loans",
-    ready: SESSION_SHOWN,
-    answers: START_ANSWERS,
-    steps: [TO_THE_LIST, { click: "#start-open" }],
+    hash: "starting:returns-shelf",
+    ready: "#terminal-frame .xterm-rows",
+    added: { starting: [{ ...STARTING, withoutWindow: true }] },
+    steps: [{ show: "#starting-attach" }],
     window: true,
   },
+  startFormScene("start-form"),
+  startFormScene("start-form-no-window", {
+    steps: [SWITCH_THE_WINDOW_OFF, { show: "#start-window" }],
+  }),
+  startFormScene("start-form-no-desktop", {
+    answers: NO_DESKTOP_ANSWERS,
+    steps: [{ show: `text=${NO_DESKTOP}` }],
+  }),
+  startFormScene("start-form-no-desktop-off", {
+    answers: NO_DESKTOP_ANSWERS,
+    steps: [SWITCH_THE_WINDOW_OFF, { show: "#start-window" }],
+  }),
   {
     name: "start-browse",
     board: "main",

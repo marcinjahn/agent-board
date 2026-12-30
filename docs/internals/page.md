@@ -590,6 +590,17 @@ What browsers do, as read on 2026-12-30:
   is starting. The page never sends anything to the terminal by itself (no Enter, message, start-form text
   or page shortcut) and never moves the focus into it: what the program asks there may be a
   folder-trust question. Only what the user types or presses on the key row reaches it.
+- The start form and the sheet to resume have the switch "Open a terminal window" (`#start-window`,
+  `#resume-window`), which opens as `openWindow` of `GET /api/start` says. What is offered and why
+  not go by the pair that fits the switch: with it on, `available`, `reason` and `startNotice`; with
+  it off, `available` and `reason` of `withoutWindow`, and no notice. `window` is sent only where the
+  switch differs from `openWindow`, and a server without `openWindow` gets no switch.
+- The session menu of a live session with a `name` has two entries: the line `agent-board attach
+  <name>` (`#session-attach`) with "Copy", and "Open a terminal window" (`#session-window`), which
+  posts `{}` to `/api/sessions/<sid>/window` and shows the server's words when it is refused.
+- On a phone the session menu is a modal dialog, and everything outside one is inert, so the hidden
+  field that `copyText()` selects without `navigator.clipboard` has to stand in the topmost open
+  dialog rather than in the body.
 
 ## Items, lists and views
 
