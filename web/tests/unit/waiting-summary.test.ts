@@ -55,7 +55,7 @@ beforeAll(async () => {
     replaceState: () => {},
     go: () => {},
   });
-  vi.stubGlobal("location", { hash: "" });
+  vi.stubGlobal("location", { hash: "", pathname: "/" });
   vi.stubGlobal("window", {
     localStorage: { getItem: () => null, setItem() {}, removeItem() {} },
     addEventListener: () => {},
@@ -68,7 +68,10 @@ beforeAll(async () => {
     ...(await original<typeof import("preact")>()),
     render: () => {},
   }));
-  vi.doMock("../../src/needs-you.ts", () => ({ showNeedsYouCount: () => {} }));
+  vi.doMock("../../src/needs-you.ts", () => ({
+    showNeedsYouCount: () => {},
+    hideNeedsYouCount: () => {},
+  }));
   vi.doMock("../../src/place.ts", () => ({
     keepPlace: (change: () => void) => change(),
     openRows: () => [],

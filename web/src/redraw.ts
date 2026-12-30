@@ -100,7 +100,7 @@ function drawAll(): void {
   const focus = rememberFocus();
   const followPanes = rememberPaneFocus();
   const session =
-    (BoardStore.phase.value === "ready" && currentSession()) || null;
+    (BoardStore.phase.value !== "loading" && currentSession()) || null;
   const deploys = DeploysStore.chosen.value;
   nameWindow(deploys ? "Deploys" : session && displayedTitle(session));
   const shown = viewsShown(session);
@@ -136,7 +136,8 @@ function drawAll(): void {
   /* The bar of the places may have come or gone, which resizes no pane. */
   placeSheet();
   if (layoutChanged || resized) rescaleTerminalSoon();
-  showControl(controlled);
+  /* The kept board opens no terminal: its session may be over by now. */
+  showControl(BoardStore.phase.value === "kept" ? null : controlled);
   settleEndControl();
   /* The bar says what the terminal does, which may just have been opened or closed. */
   drawBar();

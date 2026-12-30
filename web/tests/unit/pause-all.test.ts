@@ -36,7 +36,10 @@ async function loaded(atWork: number) {
   }));
   const store = await import("../../src/stores/session-controls.ts");
   store.controls.value = {};
+  const board = await import("../../src/stores/board.ts");
+  board.phase.value = "ready";
   return Object.assign(page, {
+    board,
     store,
     ...(await import("../../src/pause-all.ts")),
   });
@@ -94,6 +97,19 @@ test("an answer sends its kind of pause and ends the question", async () => {
   }
   assert.deepStrictEqual(page.sent, [false, true]);
   assert.strictEqual(vi.getTimerCount(), 0);
+});
+
+test("while the host is away nothing is asked, and an answer to an earlier question sends nothing", async () => {
+  const page = await loaded(2);
+  page.board.offline.value = true;
+  page.askToPauseAll();
+  assert.strictEqual(page.readPauseAll()?.asking, false);
+
+  page.board.offline.value = false;
+  page.askToPauseAll();
+  page.board.offline.value = true;
+  await page.confirmedPauseAll(true);
+  assert.deepStrictEqual(page.sent, []);
 });
 
 test("nothing is asked when no session works any more or a pause is on its way", async () => {

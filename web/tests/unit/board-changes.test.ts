@@ -6,6 +6,7 @@ import { itemKey } from "../../src/rules/session-follow.ts";
 const MOCKED = [
   "../../src/components/opened-row.tsx",
   "../../src/components/tracked-row.ts",
+  "../../src/control-view.ts",
   "../../src/end-session.ts",
   "../../src/sheet-place.ts",
   "../../src/page.tsx",
@@ -85,7 +86,7 @@ async function loaded(...items: object[]) {
     removeItem: () => {},
   };
   vi.stubGlobal("window", { localStorage, addEventListener: () => {} });
-  vi.stubGlobal("location", { hash: "#" + SID });
+  vi.stubGlobal("location", { hash: "#" + SID, pathname: "/" });
   vi.stubGlobal("document", {
     visibilityState: "visible",
     activeElement: null,
@@ -125,10 +126,15 @@ async function loaded(...items: object[]) {
   vi.doMock("../../src/components/tracked-row.ts", () => ({
     focusRow: (key: string) => focused.push(key) > 0,
   }));
+  vi.doMock("../../src/control-view.ts", () => ({
+    inputsNow: () => ({}),
+    rescaleTerminalSoon: () => {},
+  }));
   vi.doMock("../../src/end-session.ts", () => ({ confirmEnd: () => {} }));
   vi.doMock("../../src/sheet-place.ts", () => ({ placeSheet: () => {} }));
   vi.doMock("../../src/page.tsx", () => ({
     changeOverview: noteDraw,
+    drawControl: () => {},
     focusBackButton: () => {},
     focusSessionList: () => {},
     setNote: (text: string) => void (board.note.value = text),
@@ -139,6 +145,7 @@ async function loaded(...items: object[]) {
   vi.doMock("../../src/open-session.ts", () => ({ leaveSession: () => {} }));
   vi.doMock("../../src/needs-you.ts", () => ({
     showNeedsYouCount: (count: number) => void counts.push(count),
+    hideNeedsYouCount: () => {},
   }));
   vi.doMock("../../src/notices.ts", () => ({
     notifyOfBoard: () => {},
@@ -195,8 +202,10 @@ async function loaded(...items: object[]) {
   await poll(...items);
   return {
     ...changes,
+    board,
     reading,
     rows,
+    selection,
     requests,
     counts,
     draws,
@@ -510,6 +519,46 @@ test("a change of an item that the board no longer has is not sent, and says so"
     page.note(),
     "Not saved: this item is no longer on the board.",
   );
+});
+
+test.each([
+  ["while the host is away", "ready", true],
+  ["on the kept board", "kept", false],
+] as const)(
+  "nothing is written and no change begins %s",
+  async (_when, phase, offline) => {
+    const page = await loaded(DECISION, ACTION);
+    page.open(DECISION.id);
+    page.rows.drafts.value = { [LOANS]: "Four weeks" };
+    page.board.phase.value = phase;
+    page.board.offline.value = offline;
+    const requests = page.requests.length;
+
+    page.saveAnswer({ sid: SID, id: DECISION.id }, "Four weeks");
+    page.save({ sid: SID, id: ACTION.id }, { done: true });
+    page.setTag(SID, "teal");
+    page.dismissWindowNotice(SID);
+    page.askToArchive(SID);
+    await page.archive(SID);
+
+    assert.strictEqual(page.requests.length, requests);
+    assert.deepStrictEqual(page.rows.pending.value, {});
+    assert.deepStrictEqual(page.rows.pendingTags.value, {});
+    assert.deepStrictEqual(page.rows.noticesDismissed.value, {});
+    assert.strictEqual(page.selection.confirmArchive.value, null);
+    assert.strictEqual(page.sheet()?.key, LOANS);
+    assert.deepStrictEqual(page.rows.drafts.value, { [LOANS]: "Four weeks" });
+  },
+);
+
+test("what was refused while the host was away is not sent when it answers again", async () => {
+  const page = await loaded(ACTION);
+  page.board.offline.value = true;
+  page.save({ sid: SID, id: ACTION.id }, { done: true });
+  await page.poll(ACTION);
+  assert.strictEqual(page.posts().length, 0);
+  page.save({ sid: SID, id: ACTION.id }, { done: true });
+  assert.strictEqual(page.posts().length, 1);
 });
 
 const TAG_PATH = `api/sessions/${SID}/tag`;

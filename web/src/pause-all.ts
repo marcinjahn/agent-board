@@ -1,6 +1,7 @@
 /* Pause all: its question, its request and its report. */
 
 import { CONFIRM_MS } from "./end-session.ts";
+import { hostReached } from "./host-reached.ts";
 import { redraw, requestRedraw } from "./redraw.ts";
 import { pauseAll, sessionsAtWork } from "./session-pausing.ts";
 import * as ControlsStore from "./stores/session-controls.ts";
@@ -40,6 +41,7 @@ function confirmPauseAll(asking: boolean): void {
 }
 
 export function askToPauseAll(): void {
+  if (!hostReached()) return;
   confirmPauseAll(true);
   redraw();
 }
@@ -49,9 +51,10 @@ export function takeBackPauseAll(): void {
   redraw();
 }
 
-export function confirmedPauseAll(force: boolean): Promise<void> {
+export async function confirmedPauseAll(force: boolean): Promise<void> {
+  if (!hostReached()) return;
   confirmPauseAll(false);
-  return pauseAll(force);
+  await pauseAll(force);
 }
 
 export function dismissPauseAllReport(): void {

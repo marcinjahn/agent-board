@@ -17,7 +17,11 @@ import type {
 } from "./rules/page-layout.ts";
 import { overviewPlace } from "./rules/places.ts";
 import type { Place } from "./rules/places.ts";
-import { chooseSession, rememberPlace } from "./selected-session.ts";
+import {
+  chooseOnKeptBoard,
+  chooseSession,
+  rememberPlace,
+} from "./selected-session.ts";
 import { controlLive, currentSession } from "./sessions.ts";
 import * as BoardStore from "./stores/board.ts";
 import * as DrawingStore from "./stores/drawing.ts";
@@ -80,11 +84,12 @@ export function updateLayout(): void {
 /* The sessions list that was a page of its own now has room for a session beside it. */
 function openFirstBesideList(): void {
   if (
-    LayoutStore.arrangement.value !== "phone" &&
-    SelectionStore.sid.value === null &&
-    BoardStore.phase.value === "ready"
+    LayoutStore.arrangement.value === "phone" ||
+    SelectionStore.sid.value !== null
   )
-    chooseSession();
+    return;
+  if (BoardStore.phase.value === "ready") chooseSession();
+  else if (BoardStore.phase.value === "kept") chooseOnKeptBoard();
 }
 
 /* Where only one of the two views stays on screen, it is the one that has the focus, or the only
@@ -103,11 +108,13 @@ function goOnInFocusedView(): void {
   goOnAt(sid, place);
 }
 
-/* Goes on at a place of the selected session, without a redraw. */
+/* Goes on at a place of the selected session, without a redraw. The kept board neither changes the
+   address nor what is remembered. */
 function goOnAt(sid: string, place: Place): void {
+  SelectionStore.place.value = place;
+  if (BoardStore.phase.value === "kept") return;
   rememberPlace(sid, place);
   tellHistory({ what: "corrected", address: { sid, place, item: null } });
-  SelectionStore.place.value = place;
 }
 
 /* The focus stays in what now covers the Control view. */

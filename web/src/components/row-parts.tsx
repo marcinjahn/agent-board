@@ -21,6 +21,7 @@ import * as NotificationRules from "../rules/notification-rules.ts";
 import { checksWords, pullStateWords } from "../rules/row-lines.ts";
 import { ago } from "../rules/time-ago.ts";
 import * as RowStore from "../stores/rows.ts";
+import { hostHeld } from "./host-held.ts";
 import { Icon } from "./marks.tsx";
 import type { OwnValues } from "./row-values.ts";
 import { useTrackedRow } from "./tracked-row.ts";
@@ -374,6 +375,7 @@ export function SendAgainButton({ of }: { of: ItemRef }) {
       type="button"
       id={"rsnd-" + of.id}
       onClick={() => save(of, { sendAgain: true })}
+      {...hostHeld()}
     >
       Send again
     </button>
@@ -388,6 +390,7 @@ export function CloseButton({ of, item }: { of: ItemRef; item: Item }) {
       id={"cls-" + of.id}
       aria-label={ItemRules.closeName(item)}
       onClick={() => closeDecision(of)}
+      {...hostHeld()}
     >
       Close item
     </button>

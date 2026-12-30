@@ -2,6 +2,7 @@
 
 import { controlMessageBox } from "./components/control-view.tsx";
 import { inputsNow } from "./control-view.ts";
+import { hostReached } from "./host-reached.ts";
 import {
   holdPendingImages,
   replaceImageStatus,
@@ -27,7 +28,7 @@ export function openImageLine(
   return new ImageAttach.ImageLine<PendingImage<File>>(
     {
       readiness: () => {
-        if (!open.connected) return "disconnected";
+        if (!open.connected || !hostReached()) return "disconnected";
         if (!open.queue.isIdle() || !open.size.isSettled()) return "wait";
         return open.term.modes.bracketedPasteMode ? "ready" : "noPaste";
       },

@@ -15,6 +15,7 @@ import {
   followTimeline,
   openChanges,
 } from "./step-changes.ts";
+import * as BoardStore from "./stores/board.ts";
 import * as StepWorkStore from "./stores/step-work.ts";
 import type { StepWork } from "./stores/step-work.ts";
 
@@ -42,9 +43,11 @@ export function followSight(): void {
 }
 
 /* To be called with the lists on screen whenever they or the row that is open by itself change, and
-   with null when none is open any more. */
+   with null when none is open any more. A step of the kept board waits for the first read. */
 export function followOpenedStep(lists: ListsSnapshot | null): void {
-  const step = lists?.opened?.kind === "step" ? lists.opened.step : null;
+  const isAsked = BoardStore.phase.value !== "kept";
+  const step =
+    isAsked && lists?.opened?.kind === "step" ? lists.opened.step : null;
   if (!lists || !step) {
     leave();
     return;

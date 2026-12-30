@@ -1,5 +1,6 @@
 /* Opening a terminal window for a running session from its menu. */
 
+import { hostReached } from "./host-reached.ts";
 import type { Refusal, SessionWindowReply } from "./payloads.ts";
 import { redraw, requestRedraw } from "./redraw.ts";
 import { str } from "./rules/notification-rules.ts";
@@ -12,7 +13,7 @@ import type { WindowSaid } from "./stores/selection.ts";
 
 /* The menu stays open and says what became of the press, unless it was closed in the meantime. */
 export async function openSessionWindow(sid: string): Promise<void> {
-  if (SelectionStore.windowsOpening.value[sid]) return;
+  if (SelectionStore.windowsOpening.value[sid] || !hostReached()) return;
   SelectionStore.windowSaid.value = null;
   put(SelectionStore.windowsOpening, sid, true);
   redraw();

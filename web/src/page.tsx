@@ -227,7 +227,7 @@ export function drawPage(chosen: {
   draw({
     snapshot: {
       ...chosen,
-      ready: BoardStore.phase.value === "ready",
+      ready: BoardStore.phase.value !== "loading",
       sessions,
       besideTerminal: hasBesideTerminal(),
       listInSight: listInSight(),
@@ -243,7 +243,7 @@ export function drawPage(chosen: {
 
 function readPlaces(): PlacesOnScreen | null {
   const session =
-    BoardStore.phase.value === "ready" ? currentSession() : undefined;
+    BoardStore.phase.value !== "loading" ? currentSession() : undefined;
   return session ? placesOnScreen(session) : null;
 }
 

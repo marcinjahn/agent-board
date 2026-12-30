@@ -7,6 +7,7 @@ import { useState } from "preact/hooks";
 import { setTag } from "../board-changes.ts";
 import { SESSION_TAGS, tagName } from "../rules/session-tag.ts";
 import type { SessionTag } from "../rules/session-tag.ts";
+import { hostHeld } from "./host-held.ts";
 import { Icon } from "./marks.tsx";
 
 export type TagSnapshot = {
@@ -92,6 +93,7 @@ function Choices({ sid, chosen }: Omit<TagSnapshot, "failed">) {
             currentTarget.focus({ preventScroll: true });
             setTag(sid, choice);
           }}
+          {...hostHeld()}
         >
           <span class={"tag-square tag-" + (choice ?? "none")} />
           {tagName(choice)}

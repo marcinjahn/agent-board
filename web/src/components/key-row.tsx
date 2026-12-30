@@ -4,6 +4,7 @@ import type { DrawingName } from "../drawings.ts";
 import * as TerminalStore from "../stores/terminal.ts";
 import { KEYS, pressKey } from "../terminal-input.ts";
 import type { KeySpec } from "../terminal-input.ts";
+import { hostHeld } from "./host-held.ts";
 import { keepFocus } from "./keep-focus.ts";
 import { Icon } from "./marks.tsx";
 
@@ -35,6 +36,7 @@ export function KeyRow({ shown, sends }: { shown: boolean; sends: boolean }) {
             disabled={!sends}
             onPointerDown={keepFocus}
             onClick={() => press(spec)}
+            {...hostHeld()}
           >
             <span class="key-face">
               {arrow ? <Icon name={arrow} /> : spec.label}

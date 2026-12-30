@@ -106,6 +106,7 @@ beforeEach(() => {
   });
   vi.stubGlobal("document", { hidden: false });
   vi.mocked(getJson).mockClear();
+  BoardStore.phase.value = "loading";
   BoardStore.sessions.value = [SESSION];
   BoardStore.detailRequest.value = null;
   BoardStore.details.value = {};
@@ -229,4 +230,11 @@ test("the plan is asked for at the place Initiative alone, whatever is stored of
       assert.strictEqual(asksAt(arrangement, "initiative"), true, arrangement);
     }
   }
+});
+
+test("the plan is not asked for on the kept board, only after the first read", () => {
+  BoardStore.phase.value = "kept";
+  assert.strictEqual(asksAt("desk", "initiative"), false);
+  BoardStore.phase.value = "ready";
+  assert.strictEqual(asksAt("desk", "initiative"), true);
 });

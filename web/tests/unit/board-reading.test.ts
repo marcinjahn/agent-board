@@ -7,6 +7,7 @@ import type { TappedNotice } from "../../src/rules/tapped-notice.ts";
 beforeEach(() => vi.resetModules());
 afterEach(() => {
   vi.unstubAllGlobals();
+  vi.doUnmock("../../src/control-view.ts");
   vi.doUnmock("../../src/page.tsx");
   vi.doUnmock("../../src/needs-you.ts");
   vi.doUnmock("../../src/notices.ts");
@@ -33,8 +34,11 @@ async function loaded(hash = "") {
   }[] = [];
   vi.stubGlobal(
     "fetch",
-    (path: string) =>
+    (path: string, options?: RequestInit) =>
       new Promise((resolve, reject) => {
+        options?.signal?.addEventListener("abort", () =>
+          reject(new DOMException("took too long", "AbortError")),
+        );
         requests.push({
           path,
           answer: async (body, status = 200) => {
@@ -54,7 +58,7 @@ async function loaded(hash = "") {
     setItem: (key: string, value: string) => void stored.set(key, value),
     removeItem: (key: string) => void stored.delete(key),
   };
-  const location = { hash };
+  const location = { hash, pathname: "/", search: "" };
   const pushState = vi.fn();
   const history = {
     state: null as unknown,
@@ -62,7 +66,7 @@ async function loaded(hash = "") {
     replaceState: (state: unknown, _title: string, address?: string) => {
       history.state = state;
       if (address === undefined) return;
-      location.hash = address;
+      location.hash = address.startsWith("#") ? address : "";
       log.push("address " + address);
     },
     go: () => {},
@@ -79,13 +83,26 @@ async function loaded(hash = "") {
   }
   vi.stubGlobal("window", { localStorage, addEventListener });
   vi.stubGlobal("location", location);
-  vi.stubGlobal("document", { visibilityState: "visible" });
+  const hidings: (() => void)[] = [];
+  const document = {
+    visibilityState: "visible",
+    addEventListener: (type: string, listener: () => void) => {
+      if (type === "visibilitychange") hidings.push(listener);
+    },
+  };
+  function hide() {
+    document.visibilityState = "hidden";
+    hidings.forEach((listener) => listener());
+  }
+  vi.stubGlobal("document", document);
   vi.stubGlobal("history", history);
+  vi.stubGlobal("setInterval", () => 0);
   const tap = await import("../../src/stores/tap.ts");
   vi.doMock("../../src/page.tsx", () => ({
     setNote: (text: string) => void log.push("note " + text.slice(0, 35)),
     closeSheets: () => void log.push("sheets closed"),
     closeOverlays: () => {},
+    drawControl: () => {},
     hideStartForm: () => {},
   }));
   vi.doMock("../../src/open-session.ts", () => ({
@@ -93,6 +110,7 @@ async function loaded(hash = "") {
   }));
   vi.doMock("../../src/needs-you.ts", () => ({
     showNeedsYouCount: (count: number) => void log.push("count " + count),
+    hideNeedsYouCount: () => void log.push("count hidden"),
   }));
   vi.doMock("../../src/notices.ts", () => ({
     notifyOfBoard: () => void log.push("notices"),
@@ -118,12 +136,16 @@ async function loaded(hash = "") {
     },
   }));
   vi.doMock("../../src/redraw.ts", () => ({
-    redraw: () => {},
+    redraw: doing("drawn"),
     requestRedraw: doing("redraw"),
   }));
   vi.doMock("../../src/terminal.ts", () => ({
     handOverTerminal: doing("terminal handed over"),
+    resumeTerminal: () => {},
+    showTerminalState: () => {},
+    terminalConnection: () => null,
   }));
+  vi.doMock("../../src/control-view.ts", () => ({ inputsNow: () => ({}) }));
   vi.doMock("../../src/view-details.ts", () => ({
     reviewDetails: doing("details reviewed"),
     askForDetails: doing("details asked for"),
@@ -154,6 +176,7 @@ async function loaded(hash = "") {
   return {
     reading,
     board,
+    layout,
     selection,
     terminal,
     ending,
@@ -164,6 +187,7 @@ async function loaded(hash = "") {
     stored,
     location,
     goTo,
+    hide,
     pushState,
     watch,
   };
@@ -419,7 +443,7 @@ test("a lost server is said once and asked again, until it answers", async () =>
   page.reading.poll();
   await page.requests[1]?.fail();
   assert.deepStrictEqual(page.log, [
-    "count 0",
+    "count hidden",
     "note The board server is not running. St",
   ]);
   assert.notStrictEqual(page.notifications.switchFacts.value, null);
@@ -427,7 +451,7 @@ test("a lost server is said once and asked again, until it answers", async () =>
   page.log.length = 0;
   page.reading.poll();
   await page.requests[2]?.answer({}, 500);
-  assert.deepStrictEqual(page.log, ["count 0"]);
+  assert.deepStrictEqual(page.log, ["count hidden"]);
 
   page.log.length = 0;
   page.reading.poll();
@@ -443,21 +467,282 @@ test("a lost server is said once and asked again, until it answers", async () =>
   ]);
 });
 
-test("a tapped notification opens its session once the board is read, and without a server too", async () => {
-  const page = await loaded();
+const openings = (log: string[]) =>
+  log.filter((entry) => entry.startsWith("opened"));
 
+test("a tapped notification opens its session once the board is read", async () => {
+  const page = await loaded();
   page.reading.openTappedNotice({ sid: "a", view: "control", item: null });
-  assert.ok(!page.log.includes("opened a control null"));
+  assert.deepStrictEqual(openings(page.log), []);
   await page.requests[0]?.answer({ sessions: [session("a")] });
   assert.strictEqual(page.log.at(-1), "opened a control null");
+});
+
+test("a tapped notification waits for the next board where its own read fails", async () => {
+  const page = await loaded();
+  page.reading.poll();
+  await page.requests[0]?.answer({ sessions: [session("b")] });
 
   page.reading.openTappedNotice({ sid: "b", view: null, item: "one" });
   await page.requests[1]?.fail();
-  assert.strictEqual(page.log.at(-1), "opened b null one");
+  assert.deepStrictEqual(openings(page.log), []);
+
+  page.reading.poll();
+  await page.requests[2]?.answer({ sessions: [session("b")] });
+  assert.deepStrictEqual(openings(page.log), ["opened b null one"]);
+
+  page.reading.poll();
+  await page.requests[3]?.answer({ sessions: [session("b")] });
+  assert.strictEqual(openings(page.log).length, 1);
 });
 
-const openings = (log: string[]) =>
-  log.filter((entry) => entry.startsWith("opened"));
+test("a first read that fails leaves the tapped notification for the first that succeeds", async () => {
+  const page = await loaded("#a/item/one");
+  page.reading.followAddress();
+  page.reading.poll();
+  await page.requests[0]?.fail();
+  assert.deepStrictEqual(openings(page.log), []);
+  assert.strictEqual(page.location.hash, "#a/item/one");
+
+  page.reading.poll();
+  await page.requests[1]?.answer({ sessions: [session("a")] });
+  assert.deepStrictEqual(openings(page.log), ["opened a overview one"]);
+});
+
+test("each read of the board notes its time, also of a board that did not change", async () => {
+  const page = await loaded();
+  assert.strictEqual(page.board.lastRead.value, null);
+  const before = Date.now();
+  page.reading.poll();
+  await page.requests[0]?.answer({ sessions: [] });
+  assert.ok((page.board.lastRead.value ?? 0) >= before);
+
+  page.board.lastRead.value = 1;
+  page.reading.poll();
+  await page.requests[1]?.fail();
+  assert.strictEqual(page.board.lastRead.value, 1);
+
+  page.reading.poll();
+  await page.requests[2]?.answer({ sessions: [] });
+  assert.ok((page.board.lastRead.value ?? 0) >= before);
+});
+
+test("a read without an answer in 10 seconds has failed, and the next one is asked", async () => {
+  const page = await loaded();
+  const limits: (() => void)[] = [];
+  const realTimeout = setTimeout;
+  vi.stubGlobal("setTimeout", (act: () => void, ms?: number) => {
+    if (ms !== 10000) return realTimeout(act, ms);
+    limits.push(act);
+    return 0;
+  });
+
+  page.reading.poll();
+  await settled();
+  assert.strictEqual(page.board.offline.value, false);
+  assert.strictEqual(limits.length, 1);
+  limits[0]?.();
+  await settled();
+  assert.strictEqual(page.board.offline.value, true);
+
+  page.reading.poll();
+  assert.strictEqual(page.requests.length, 2);
+  await page.requests[1]?.answer({ sessions: [] });
+  assert.strictEqual(page.board.offline.value, false);
+});
+
+test("the last board read is kept: the first at once, the newest when the page is hidden", async () => {
+  const page = await loaded();
+  page.reading.startPolling();
+  const first = { sessions: [session("first")] };
+  await page.requests[0]?.answer(first);
+  assert.deepStrictEqual(keptText(page.stored), first);
+
+  const earlier = page.reading.refresh();
+  const later = page.reading.refresh();
+  const newest = { sessions: [session("later")] };
+  await page.requests[2]?.answer(newest);
+  await page.requests[1]?.answer({ sessions: [session("overtaken")] });
+  await Promise.all([earlier, later]);
+  assert.deepStrictEqual(keptText(page.stored), first);
+  page.hide();
+  assert.deepStrictEqual(keptText(page.stored), newest);
+});
+
+/* ---------- on the kept board ---------- */
+
+const KEPT_BOARD = "agent-board.kept-board./";
+
+const keptText = (stored: Map<string, string>) =>
+  JSON.parse(JSON.parse(stored.get(KEPT_BOARD) ?? "").text);
+
+/* A page that starts at `hash` with `board` kept on the device. */
+async function onKeptBoard(
+  board: object,
+  hash = "",
+  arrangement: "desk" | "phone" = "desk",
+) {
+  const page = await loaded(hash);
+  page.layout.arrangement.value = arrangement;
+  const readAt = Date.now() - 300000;
+  page.stored.set(
+    KEPT_BOARD,
+    JSON.stringify({ readAt, text: JSON.stringify(board) }),
+  );
+  page.reading.followAddress();
+  return { ...page, readAt };
+}
+
+const decision = { id: "one", kind: "decision", status: "open", title: "One" };
+const twoSessions = {
+  sessions: [session("a"), session("b", { items: [decision], needsYou: 1 })],
+};
+
+test("the kept board is drawn before the host answers, as no read", async () => {
+  const page = await onKeptBoard(twoSessions, "#b");
+  page.reading.startPolling();
+  const kept = await import("../../src/stores/kept-board.ts");
+  assert.strictEqual(page.board.phase.value, "kept");
+  assert.deepStrictEqual(
+    page.board.sessions.value.map((s) => s.id),
+    ["a", "b"],
+  );
+  assert.strictEqual(page.selection.sid.value, "b");
+  assert.deepStrictEqual(page.selection.items.value, [decision]);
+  assert.ok(page.log.includes("drawn"));
+  assert.strictEqual(kept.drawnFrom.value, page.readAt);
+  assert.strictEqual(page.board.lastRead.value, null);
+
+  await page.requests[0]?.answer(twoSessions);
+  assert.strictEqual(page.board.phase.value, "ready");
+  assert.strictEqual(kept.drawnFrom.value, null);
+});
+
+test("the kept board stays while the first read fails", async () => {
+  const page = await onKeptBoard(twoSessions);
+  page.reading.startPolling();
+  await page.requests[0]?.fail();
+  assert.strictEqual(page.board.phase.value, "kept");
+  assert.strictEqual(page.board.offline.value, true);
+  assert.strictEqual(page.board.sessions.value.length, 2);
+});
+
+test("the kept board gives no notice, counts nothing and writes no notified record", async () => {
+  const page = await onKeptBoard(twoSessions);
+  page.reading.startPolling();
+  await settled();
+  assert.deepStrictEqual(page.log, ["drawn"]);
+  await page.requests[0]?.answer(twoSessions);
+  assert.ok(page.log.includes("count 1"));
+  assert.ok(page.log.includes("notices"));
+});
+
+test("the kept board changes nothing that is remembered", async () => {
+  const page = await onKeptBoard(twoSessions, "#b/control");
+  page.stored.set("agent-board.views", JSON.stringify({ gone: "control" }));
+  const before = new Map(page.stored);
+  page.reading.startPolling();
+  await page.requests[0]?.fail();
+  assert.deepStrictEqual(page.stored, before);
+
+  page.reading.poll();
+  await page.requests[1]?.answer(twoSessions);
+  assert.deepStrictEqual(
+    JSON.parse(page.stored.get("agent-board.views") ?? ""),
+    { b: "control" },
+  );
+});
+
+test("the kept board changes neither the address nor the history, and the first read does", async () => {
+  const page = await onKeptBoard(twoSessions);
+  page.reading.startPolling();
+  assert.strictEqual(page.selection.sid.value, "a");
+  assert.strictEqual(page.location.hash, "");
+  assert.strictEqual(page.pushState.mock.calls.length, 0);
+
+  await page.requests[0]?.answer(twoSessions);
+  assert.strictEqual(page.selection.sid.value, "a");
+  assert.strictEqual(page.location.hash, "#a");
+  assert.strictEqual(page.pushState.mock.calls.length, 0);
+});
+
+test("on a phone the kept board leaves an address it does not know", async () => {
+  const page = await onKeptBoard(twoSessions, "#new", "phone");
+  page.reading.startPolling();
+  assert.strictEqual(page.selection.sid.value, null);
+  assert.strictEqual(page.location.hash, "#new");
+
+  await page.requests[0]?.answer({ sessions: [session("new")] });
+  assert.strictEqual(page.selection.sid.value, "new");
+});
+
+test("the kept board uses up no tapped notification, and the first read lands it", async () => {
+  const page = await onKeptBoard(twoSessions, "#b/item/one");
+  page.reading.startPolling();
+  await settled();
+  assert.strictEqual(page.selection.sid.value, "b");
+  assert.deepStrictEqual(openings(page.log), []);
+  assert.strictEqual(page.location.hash, "#b/item/one");
+
+  await page.requests[0]?.answer(twoSessions);
+  assert.deepStrictEqual(openings(page.log), ["opened b overview one"]);
+  assert.strictEqual(page.location.hash, "#b");
+});
+
+test("the kept board hands no terminal over to the id that a session went on under", async () => {
+  const moved = { sessions: [session("new")], moved: { old: "new" } };
+  const page = await onKeptBoard(moved, "#old/control");
+  page.reading.startPolling();
+  assert.ok(!page.log.includes("terminal handed over old new"));
+  assert.strictEqual(page.location.hash, "#old/control");
+
+  await page.requests[0]?.answer(moved);
+  assert.ok(page.log.includes("terminal handed over old new"));
+  assert.strictEqual(page.location.hash, "#new/control");
+});
+
+test("the kept board has nothing asked of the host but the board", async () => {
+  const page = await onKeptBoard(twoSessions, "#b");
+  page.reading.startPolling();
+  await page.requests[0]?.fail();
+  assert.strictEqual(page.requests.length, 1);
+  assert.ok(page.requests[0]?.path.includes("api/board"));
+  for (const asked of ["details asked for", "controls read"])
+    assert.ok(!page.log.includes(asked), asked);
+});
+
+test("the kept board has no starting session looked up", async () => {
+  const page = await onKeptBoard(twoSessions, "#starting:new");
+  const { followStarting } = await import("../../src/selected-session.ts");
+  page.reading.startPolling();
+  assert.strictEqual(page.selection.sid.value, "starting:new");
+  followStarting(null);
+  assert.strictEqual(page.requests.length, 1);
+
+  await page.requests[0]?.answer(twoSessions);
+  assert.ok(page.requests[1]?.path.includes("start/new"));
+});
+
+test("a new address on the kept board shows its session and is left as it is", async () => {
+  const page = await onKeptBoard(twoSessions, "#a");
+  page.reading.startPolling();
+  page.goTo("#b/item/one");
+  assert.strictEqual(page.selection.sid.value, "b");
+  assert.strictEqual(page.location.hash, "#b/item/one");
+  assert.strictEqual(page.requests.length, 1);
+
+  await page.requests[0]?.answer(twoSessions);
+  assert.deepStrictEqual(openings(page.log), ["opened b overview one"]);
+});
+
+test("a kept board that is none is deleted, and the page loads as without one", async () => {
+  const page = await loaded();
+  page.stored.set(KEPT_BOARD, JSON.stringify({ readAt: 1, text: "{}" }));
+  page.reading.startPolling();
+  assert.strictEqual(page.board.phase.value, "loading");
+  assert.ok(!page.stored.has(KEPT_BOARD));
+  assert.strictEqual(page.requests.length, 1);
+});
 
 test("the item in the address is opened with the first board, and no later one opens it again", async () => {
   const page = await loaded("#a/item/one");

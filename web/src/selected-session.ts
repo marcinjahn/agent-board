@@ -117,6 +117,27 @@ export function chooseSession(): void {
   selectSession(first.id, place);
 }
 
+/* The same for the kept board, but only on screen: a board that may be out of date changes neither the
+   address nor what is remembered. */
+export function chooseOnKeptBoard(): void {
+  const wanted = hashTarget();
+  if (wanted && (startingName(wanted.sid) || sessionOf(wanted.sid)))
+    return selectSession(wanted.sid, wanted.place);
+  if (LayoutStore.arrangement.value === "phone") return selectNone();
+  const current = currentSession();
+  if (current && !current.archived) return;
+  const first = BoardStore.sessions.value.find(onBoard);
+  if (first) selectSession(first.id, rememberedPlace(first.id));
+  else selectNone();
+}
+
+/* A session that was chosen on the kept board and stays gets its address with the first read. */
+export function addressWhatIsShown(): void {
+  const sid = SelectionStore.sid.value;
+  if (sid !== null && !addressShown())
+    correctAddress(sid, SelectionStore.place.value);
+}
+
 /* Has the address name what is on screen instead of what it names now. */
 function correctAddress(sid: string, place: Place): void {
   tellHistory({ what: "corrected", address: { sid, place, item: null } });
@@ -133,7 +154,8 @@ export function leaveLostPlace(): void {
   );
   if (!corrected) return;
   SelectionStore.place.value = place;
-  if (hashTarget()?.sid === sid) correctAddress(sid, place);
+  if (hashTarget()?.sid === sid && BoardStore.phase.value !== "kept")
+    correctAddress(sid, place);
 }
 
 export function selectNone(): void {
@@ -409,7 +431,7 @@ export function followStarting(lookup: StartingSessionReply | null): void {
 
 /* A failed lookup decides nothing: the next poll asks again. */
 function lookUpStarting(shown: StartingShown): void {
-  if (shown.asking) return;
+  if (shown.asking || BoardStore.phase.value === "kept") return;
   const asking = {};
   changeStartingShown({ asking });
   getJson("start/" + encodeURIComponent(startingName(shown.session.id) ?? ""))

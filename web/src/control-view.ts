@@ -4,6 +4,7 @@
 import { showFrame, terminalFrame } from "./components/terminal-frame.tsx";
 import type { ControlSnapshot } from "./components/control-view.tsx";
 import { focusCursor, rowsInSight } from "./cursor.ts";
+import { hostReached, NOT_REACHED } from "./host-reached.ts";
 import {
   dropPendingImages,
   fitImageStatus,
@@ -58,10 +59,11 @@ export function showControlState(text: string, mark: RowMark): void {
 /* Draws what the Control view says of the session it is to show, of which a hint is all there is
    without a terminal. The terminal follows with showControl(), once all else is drawn. */
 export function drawControlOf(session: ListedSession | null): void {
+  const kept = BoardStore.phase.value === "kept";
   drawControl({
     shown: !!session,
-    hint: session ? whyNoTerminal(session) : "",
-    live: !!session && controlState(session) === "live",
+    hint: session ? whyNoTerminal(session) || (kept ? NOT_REACHED : "") : "",
+    live: !!session && !kept && controlState(session) === "live",
     attachName: attachNameOf(session),
   });
   /* The session's menu shows this line also with no Control view. */
@@ -148,13 +150,13 @@ export function showImageButton(session: ListedSession | null): void {
   });
 }
 
-/* What the parts that send need to know: whether `open` takes what is sent, and what goes on with
-   the images. */
+/* What the parts that send need to know: whether `open` takes what is sent, which it does not while
+   the host does not answer, and what goes on with the images. */
 export function inputsNow(
   open: OpenTerminal | null = TerminalStore.terminal.value,
 ): ControlSnapshot["inputs"] {
   return {
-    connected: !!open?.connected,
+    connected: !!open?.connected && hostReached(),
     sending: ImageStore.sending.value,
     preparing: !!ImageStore.intake.value?.isBusy(),
   };

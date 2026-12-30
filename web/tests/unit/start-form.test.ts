@@ -32,7 +32,10 @@ async function loaded() {
   vi.doMock("../../src/open-session.ts", () => ({
     openStartingSession: (session: unknown) => started.push(session),
   }));
+  const board = await import("../../src/stores/board.ts");
+  board.phase.value = "ready";
   return {
+    board,
     form: await import("../../src/start-form.ts"),
     store: await import("../../src/stores/start-form.ts"),
     requests,
@@ -183,6 +186,18 @@ test.each([
   assert.strictEqual(await failed, true);
   assert.deepStrictEqual(store.course.value, { failure, output });
   assert.deepStrictEqual(started, []);
+});
+
+test("a start is not sent while the host is away, and says why in the form", async () => {
+  const { board, form, store, requests } = await loaded();
+  form.openForm();
+  board.offline.value = true;
+  assert.strictEqual(await form.submitStart(REQUEST), true);
+  assert.strictEqual(requests.length, 1);
+  assert.deepStrictEqual(store.course.value, {
+    failure: "The host is not reached.",
+    output: "",
+  });
 });
 
 test("a start of a form closed and opened again changes nothing", async () => {

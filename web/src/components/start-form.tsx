@@ -19,6 +19,7 @@ import * as LayoutStore from "../stores/layout.ts";
 import * as StartFormStore from "../stores/start-form.ts";
 import type { StartOffer } from "../stores/start-form.ts";
 import { DirectoryBrowser, DirectoryButton } from "./directory-browser.tsx";
+import { hostHeld } from "./host-held.ts";
 import {
   Choice,
   chosenIn,
@@ -210,6 +211,7 @@ function Fields({ offer, onClose, onSubmit }: { offer: StartOffer } & Actions) {
                   class="btn primary"
                   id="start-submit"
                   disabled={busy || !way.available}
+                  {...hostHeld()}
                 >
                   Start
                 </button>

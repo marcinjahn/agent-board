@@ -4,6 +4,7 @@ import { useRef } from "preact/hooks";
 
 import { dismissWindowNotice } from "../board-changes.ts";
 import type { WindowNotice } from "../overview-lists.ts";
+import { hostHeld } from "./host-held.ts";
 import { useTrackedRow } from "./tracked-row.ts";
 
 export function WindowNoticeLine({
@@ -24,6 +25,7 @@ export function WindowNoticeLine({
         id="window-notice-dismiss"
         aria-label="Dismiss the notice about this session's start"
         onClick={() => dismissWindowNotice(sid)}
+        {...hostHeld()}
       >
         Dismiss
       </button>

@@ -11,6 +11,7 @@ import {
 import { effect, untracked } from "@preact/signals";
 
 import * as MessageStore from "../stores/messages.ts";
+import { hostHeld } from "./host-held.ts";
 import { keepFocus } from "./keep-focus.ts";
 import { Icon } from "./marks.tsx";
 
@@ -93,6 +94,7 @@ function SendButton({
       aria-disabled={quiet() ? "true" : undefined}
       onPointerDown={keepFocus}
       onClick={send}
+      {...hostHeld()}
     >
       Send
     </button>
@@ -183,6 +185,7 @@ export function MessageBox(props: MessageBoxProps) {
         hidden={!props.takesImages}
         onPointerDown={keepFocus}
         onClick={addPictures}
+        {...hostHeld()}
       >
         <Icon name="image" />
       </button>

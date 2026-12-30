@@ -100,7 +100,10 @@ async function opened({
     ...(await original<object>()),
     focusTab: () => {},
   }));
-  vi.doMock("../../src/needs-you.ts", () => ({ showNeedsYouCount: () => {} }));
+  vi.doMock("../../src/needs-you.ts", () => ({
+    showNeedsYouCount: () => {},
+    hideNeedsYouCount: () => {},
+  }));
   vi.doMock("../../src/place.ts", () => ({
     keepPlace: (change: () => void) => change(),
     openRows: () => [],

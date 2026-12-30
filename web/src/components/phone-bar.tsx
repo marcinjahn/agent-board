@@ -6,6 +6,7 @@ import { createRef } from "preact";
 import type { ComponentChildren } from "preact";
 
 import { barStands } from "../frame.ts";
+import { awayLine } from "../rules/host-away.ts";
 import { partWords } from "../rules/line-parts.ts";
 import type { LinePart } from "../rules/line-parts.ts";
 import type { RowMark } from "../rules/row-marks.ts";
@@ -24,6 +25,7 @@ import {
 import type { ListedSession } from "../sessions.ts";
 import * as BoardStore from "../stores/board.ts";
 import * as DeploysStore from "../stores/deploys.ts";
+import * as KeptBoardStore from "../stores/kept-board.ts";
 import * as LayoutStore from "../stores/layout.ts";
 import * as TerminalStore from "../stores/terminal.ts";
 import { Icon, Mark, SilencedBell } from "./marks.tsx";
@@ -61,7 +63,7 @@ const DEPLOYS_TITLE = {
 /* Null while the bar does not head the page or there is neither a session nor the deploys on
    screen. */
 export function readBarTitle(): BarTitle | null {
-  if (!barStands() || BoardStore.phase.value !== "ready") return null;
+  if (!barStands() || BoardStore.phase.value === "loading") return null;
   if (DeploysStore.chosen.value)
     return { ...DEPLOYS_TITLE, others: otherSessionsWaiting() };
   const session = currentSession();
@@ -122,6 +124,10 @@ export function PhoneBar({
   onName: () => void;
   onWheel: (event: WheelEvent) => void;
 }) {
+  const away = awayLine({
+    offline: BoardStore.offline.value,
+    keptFrom: KeptBoardStore.drawnFrom.value,
+  });
   return (
     <div
       ref={bar}
@@ -133,6 +139,11 @@ export function PhoneBar({
       {listInSight ? (
         <>
           <h2 class="bar-heading">Sessions</h2>
+          {away && (
+            <span class="bar-away" id="bar-away">
+              {away}
+            </span>
+          )}
           {settingsButton}
         </>
       ) : (
@@ -140,7 +151,7 @@ export function PhoneBar({
           <BackButton others={title?.others ?? 0} onPress={onBack} />
           {/* A shortcut of the touch alone, so it is not told as a control. */}
           <div class="bar-text" onClick={onName}>
-            {title && <TitleContent title={title} />}
+            {title && <TitleContent title={title} away={away} />}
           </div>
           {menuButton}
         </>
@@ -179,12 +190,16 @@ function BackButton({
   );
 }
 
-/* The session's name over its state. */
+/* The session's name over its state, or over `away`: while the host does not answer, the state on the
+   page is not known to hold. */
 function TitleContent({
   title: { session, name, tag, silenced, label, note, mark },
+  away,
 }: {
   title: BarTitle;
+  away: string;
 }) {
+  const said = away || note;
   const nameText = (
     <span class="bar-name" id="bar-name">
       {name}
@@ -207,11 +222,11 @@ function TitleContent({
       ) : (
         nameText
       )}
-      <span class="bar-state" id="bar-state" hidden={!label && !note}>
-        {mark && <Mark id="bar-mark" mark={mark} />}
-        {note ? (
+      <span class="bar-state" id="bar-state" hidden={!label && !said}>
+        {mark && !away && <Mark id="bar-mark" mark={mark} />}
+        {said ? (
           <span class="bar-note" id="bar-note">
-            {note}
+            {said}
           </span>
         ) : (
           <span class="bar-label" id="bar-label">

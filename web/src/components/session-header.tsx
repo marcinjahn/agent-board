@@ -9,6 +9,7 @@ import { useLayoutEffect } from "preact/hooks";
 import { focusIfSeen } from "../focus.ts";
 import { barStands, drawnAs } from "../frame.ts";
 import { HUB_LABEL, isDeployHub } from "../rules/deploys.ts";
+import { keptAge } from "../rules/host-away.ts";
 import { overviewPlace } from "../rules/places.ts";
 import type { RowMark } from "../rules/row-marks.ts";
 import type { ShownState, Trouble } from "../rules/session-state.ts";
@@ -29,9 +30,11 @@ import {
   whyNoTerminal,
 } from "../sessions.ts";
 import type { ListedSession } from "../sessions.ts";
+import * as KeptBoardStore from "../stores/kept-board.ts";
 import * as LayoutStore from "../stores/layout.ts";
 import * as Views from "../views.ts";
 import { useCopy } from "./copy-state.ts";
+import { hostHeld } from "./host-held.ts";
 import { LineParts } from "./line-parts.tsx";
 import { Mark, NoticeContent, SignBeside, SilencedBell } from "./marks.tsx";
 import { PlaceTabs } from "./place-tabs.tsx";
@@ -312,6 +315,7 @@ function ResumeButton({ sid, underWay }: { sid: string; underWay: boolean }) {
       onClick={() => {
         if (!underWay) void resumeSession(sid);
       }}
+      {...hostHeld()}
     >
       Resume
     </button>
@@ -383,6 +387,7 @@ function Full({
     </span>
   );
   const resume = resumable && <ResumeButton sid={sid} underWay={underWay} />;
+  const age = keptAge(KeptBoardStore.drawnFrom.value);
   return (
     <>
       {underBar ? (
@@ -417,6 +422,7 @@ function Full({
             </span>
             <HeadFigure sid={sid} ended={ended} />
             {trouble}
+            {age && <span class="state-age">{age}</span>}
             {resume}
           </div>
         </>

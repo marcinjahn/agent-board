@@ -1270,6 +1270,10 @@
     content: "CPU 100% · 99.9 GiB";
   }
 
+  .state-age {
+    color: var(--ink-2);
+  }
+
   .head-trouble {
     display: flex;
     align-items: flex-start;
@@ -1712,12 +1716,12 @@
     box-shadow: inset 0 0 0 2px var(--accent);
   }
 
-  .opt:active:not(:disabled) {
+  .opt:active:not(:disabled, [aria-disabled="true"]) {
     background: var(--bg-selected);
   }
 
-  .opt:disabled,
-  .opt:disabled span {
+  .opt:is(:disabled, [aria-disabled="true"]),
+  .opt:is(:disabled, [aria-disabled="true"]) span {
     color: var(--ink-3);
     cursor: default;
   }
@@ -1969,7 +1973,7 @@
       border-color: var(--ink);
     }
 
-    .opt:where(:not(:disabled)):hover {
+    .opt:where(:not(:disabled, [aria-disabled="true"])):hover {
       background: var(--bg-hover);
     }
 
@@ -4805,11 +4809,23 @@
 
   .bar-heading {
     flex: 1 1 0;
-    min-width: 0;
+    min-width: max-content;
     padding-inline: var(--space-3);
     font-size: var(--text-title);
     font-weight: 700;
     line-height: var(--leading-title);
+  }
+
+  /* It comes and goes without moving the heading or the button beside it. */
+  .bar-away {
+    flex: 0 1 auto;
+    min-width: 0;
+    overflow: hidden;
+    color: var(--ink-2);
+    font-size: var(--text-micro);
+    line-height: 16px;
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
 
   .bar-text {

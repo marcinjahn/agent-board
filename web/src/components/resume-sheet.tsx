@@ -21,6 +21,7 @@ import { displayedTitle, sessionOf } from "../sessions.ts";
 import { readOffer } from "../start-form.ts";
 import * as ControlsStore from "../stores/session-controls.ts";
 import * as StartFormStore from "../stores/start-form.ts";
+import { hostHeld } from "./host-held.ts";
 import { Sheet } from "./sheet.tsx";
 import {
   Choice,
@@ -116,6 +117,7 @@ export function ResumeSheet() {
               form={FORM_ID}
               class="btn primary"
               disabled={!!underWay || awaitsModes || way?.available === false}
+              {...hostHeld()}
             >
               {underWay === "start" ? "Resuming…" : "Resume"}
             </button>

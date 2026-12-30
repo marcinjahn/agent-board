@@ -7,6 +7,7 @@ import type {
   MessageSender,
 } from "./components/message-box.tsx";
 import { inputsNow, rescaleTerminalSoon } from "./control-view.ts";
+import { hostReached } from "./host-reached.ts";
 import {
   chooseImages,
   dragFilesAway,
@@ -130,7 +131,7 @@ export function putImagesBack({ images }: ImagesLeft): void {
 function sendableTerminal(): OpenTerminal | null {
   const open = TerminalStore.terminal.value;
   const busy = ImageStore.sending.value || ImageStore.intake.value?.isBusy();
-  return open && open.connected && !busy ? open : null;
+  return open && open.connected && hostReached() && !busy ? open : null;
 }
 
 /* The images that a Send to `open` would take along. */

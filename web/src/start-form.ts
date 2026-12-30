@@ -1,6 +1,7 @@
 /* The start form's requests: what may be started, what is in a directory, and the start. They write
    the form's store only. */
 
+import { hostReached, NOT_REACHED } from "./host-reached.ts";
 import { openStartingSession } from "./open-session.ts";
 import type {
   DirectoriesReply,
@@ -164,6 +165,10 @@ function listingOf(reply: Partial<DirectoriesReply>): Listing {
 /* Says whether the start failed in the form that asked for it. After a start the form stays locked
    until the session's terminal takes its place. */
 export async function submitStart(request: StartRequest): Promise<boolean> {
+  if (!hostReached()) {
+    StartFormStore.course.value = { failure: NOT_REACHED, output: "" };
+    return true;
+  }
   const { generation } = StartFormStore.start.value;
   StartFormStore.course.value = "running";
   const reply = await sendForReply("start", request).catch(() => null);

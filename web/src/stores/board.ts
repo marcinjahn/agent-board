@@ -35,9 +35,15 @@ export type DetailRequest = {
 
 export type HeldDetail = DetailRequest & { detail: { stamp: string } };
 
-export const phase = signal<"loading" | "ready">("loading");
+/* "kept" while the page draws the kept board, before the first answer of the host. It is no read:
+   nothing is asked, stored, notified or changed in the address on the strength of it. */
+export const phase = signal<"loading" | "kept" | "ready">("loading");
 
+/* The last read of the board failed. */
 export const offline = signal(false);
+
+/* When the board was last read, in ms, null before the first time. The kept board does not count. */
+export const lastRead = signal<number | null>(null);
 
 /* What the page says above the lists; "" for nothing. */
 export const note = signal("");

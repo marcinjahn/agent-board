@@ -4,6 +4,7 @@
 import { createRef } from "preact";
 import { useLayoutEffect, useRef } from "preact/hooks";
 
+import { hostReached } from "../host-reached.ts";
 import {
   askToPauseAll,
   confirmedPauseAll,
@@ -12,6 +13,7 @@ import {
 } from "../pause-all.ts";
 import type { PauseAllSnapshot } from "../pause-all.ts";
 import { pauseAllName, pauseAllQuestion } from "../rules/pausing-words.ts";
+import { hostHeld } from "./host-held.ts";
 import { Icon } from "./marks.tsx";
 
 const whole = createRef<HTMLDivElement>();
@@ -34,7 +36,7 @@ export function PauseAll({
 }) {
   const { atWork, pausing, asking, report } = pauseAll;
   const name = pauseAllName(atWork);
-  const usable = atWork > 0 && !pausing;
+  const usable = atWork > 0 && !pausing && hostReached();
   const said = (
     <>
       {asking && <Question atWork={atWork} onSaid={onSaid} />}
@@ -68,6 +70,7 @@ export function PauseAll({
           /* After the drawing, which puts the focus back where it was. */
           question.current?.focus({ preventScroll: true });
         }}
+        {...hostHeld()}
       >
         <Icon name="pause" />
         {!iconOnly && (
@@ -114,6 +117,7 @@ function Question({
           type="button"
           class="btn primary small"
           onClick={() => void confirmedPauseAll(false)}
+          {...hostHeld()}
         >
           Pause
         </button>
@@ -121,6 +125,7 @@ function Question({
           type="button"
           class="btn small"
           onClick={() => void confirmedPauseAll(true)}
+          {...hostHeld()}
         >
           Force pause
         </button>

@@ -4,6 +4,7 @@ import { createRef } from "preact";
 
 import { clearFinishedStatus } from "../images.ts";
 import { sendTextAlone } from "../message-box.ts";
+import { hostHeld } from "./host-held.ts";
 import { keepFocus } from "./keep-focus.ts";
 import { Icon } from "./marks.tsx";
 
@@ -12,7 +13,8 @@ const text = createRef<HTMLSpanElement>();
 
 /* The line's greatest height is written by `images.ts`, which measures it; no render does. */
 export function statusElements(): { line: HTMLElement; text: HTMLElement } {
-  if (!line.current || !text.current) throw new Error("the image status is not on the page");
+  if (!line.current || !text.current)
+    throw new Error("the image status is not on the page");
   return { line: line.current, text: text.current };
 }
 
@@ -55,6 +57,7 @@ export function ImageStatus({
         hidden={!offersTextAlone}
         onPointerDown={keepFocus}
         onClick={sendTextAlone}
+        {...hostHeld()}
       >
         Send the text alone
       </button>

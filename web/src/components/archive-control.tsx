@@ -4,6 +4,7 @@ import { createRef, Fragment } from "preact";
 
 import { archive, askToArchive, keepSession } from "../board-changes.ts";
 import { sessionOf } from "../sessions.ts";
+import { hostHeld } from "./host-held.ts";
 
 const actions = createRef<HTMLDivElement>();
 
@@ -61,6 +62,7 @@ function ArchiveButtons({ sid, confirming }: ArchiveSnapshot) {
         class="btn"
         id="archive"
         onClick={() => askToArchive(sid)}
+        {...hostHeld()}
       >
         Archive session
       </button>
@@ -82,6 +84,7 @@ function ArchiveButtons({ sid, confirming }: ArchiveSnapshot) {
         onClick={() => {
           if (sessionOf(sid)) archive(sid);
         }}
+        {...hostHeld()}
       >
         Archive this session
       </button>

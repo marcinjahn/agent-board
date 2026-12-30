@@ -28,6 +28,7 @@ import {
 } from "./components/tag-control.tsx";
 import type { TagSnapshot } from "./components/tag-control.tsx";
 import { inputsNow, rescaleTerminalSoon } from "./control-view.ts";
+import { hostReached } from "./host-reached.ts";
 import { drawControl, drawMenu, drawTogether } from "./page.tsx";
 import type { Refusal, SessionControls } from "./payloads.ts";
 import { keepPlace } from "./place.ts";
@@ -70,7 +71,7 @@ function endControlSession(): ListedSession | null {
 }
 
 function shownSession(): ListedSession | undefined {
-  return BoardStore.phase.value === "ready" ? currentSession() : undefined;
+  return BoardStore.phase.value !== "loading" ? currentSession() : undefined;
 }
 
 /* Whether nothing of the session runs and its pause still stands. */
@@ -93,6 +94,7 @@ export function confirmEnd(sid: string | null): void {
 
 /* The menu asks one question at a time. */
 export function askToEnd(sid: string): void {
+  if (!hostReached()) return;
   SelectionStore.confirmArchive.value = null;
   SelectionStore.archiveFailed.value = null;
   confirmEnd(sid);
@@ -105,6 +107,7 @@ export function takeBackEnd(): void {
 }
 
 export async function endSession(sid: string): Promise<void> {
+  if (!hostReached()) return;
   const starting = startingName(sid) !== null;
   const session = sessionOf(sid);
   const failure =

@@ -2,12 +2,14 @@
 
 import { createRef, Fragment } from "preact";
 
+import { hostReached } from "../host-reached.ts";
 import {
   openResumeSheet,
   pauseSession,
   resumeSession,
   setSilenced,
 } from "../session-pausing.ts";
+import { hostHeld } from "./host-held.ts";
 
 export type PauseEntry = "pause" | "force" | "resume" | "resume-in";
 
@@ -59,8 +61,9 @@ function EntryButton({
       aria-disabled={underWay ? "true" : undefined}
       aria-describedby={describedBy}
       onClick={() => {
-        if (!underWay) press();
+        if (!underWay && hostReached()) press();
       }}
+      {...hostHeld()}
     >
       {label}
     </button>
@@ -194,6 +197,7 @@ function SilenceButton({
           event.currentTarget.focus({ preventScroll: true });
           setSilenced(sid, !silenced);
         }}
+        {...hostHeld()}
       >
         {silenced ? "Unsilence" : "Silence"}
       </button>

@@ -90,7 +90,7 @@ function offerKey(event: KeyboardEvent): void {
     if (endChord(event)) scrollPaneByKey(event);
     return;
   }
-  if (BoardStore.phase.value === "ready") {
+  if (BoardStore.phase.value !== "loading") {
     if (!listInSight() && takeBoardKey(event)) return;
     if (!isTypedIn(target) && takePageKey(event)) return;
   }
@@ -103,7 +103,7 @@ function offerKey(event: KeyboardEvent): void {
 function offerControlKey(event: KeyboardEvent, target: Element): void {
   if (event.ctrlKey || event.metaKey || event.altKey) return;
   if (isTypedIn(target)) return;
-  if (BoardStore.phase.value === "ready") takePaneKey(event);
+  if (BoardStore.phase.value !== "loading") takePaneKey(event);
 }
 
 /* Offers a key to what is on screen of a session, if one is, and to the way to the next one. Says

@@ -8,6 +8,7 @@ import {
   showAnswerField,
 } from "./components/opened-row.tsx";
 import { confirmEnd } from "./end-session.ts";
+import { hostReached } from "./host-reached.ts";
 import { itemAt, keyOf, placeOf, rowKeyOf } from "./item-place.ts";
 import type { ItemRef } from "./item-place.ts";
 import { showNeedsYouCount } from "./needs-you.ts";
@@ -73,13 +74,14 @@ function readWritten(settle?: () => void): Promise<void> {
 function drawItem(of: ItemRef): void {
   readItems();
   redrawItem(of);
-  if (!BoardStore.offline.value) showNeedsYouCount(needsYouCount());
+  if (hostReached()) showNeedsYouCount(needsYouCount());
 }
 
 /* Draws what the user asks of a row's item, then writes it. The change is pending until a board that
    has it is drawn, and is taken back when it is refused. The sheet of the item closes with the draw,
    save for sending again, which only shows there how the delivery is doing. */
 export function save(of: ItemRef, patch: Patch): void {
+  if (!hostReached()) return;
   const { item, missing } = placeOf(of);
   if (missing || !item) {
     showGone(of, missing ?? "item");
@@ -262,6 +264,7 @@ function drawnMark(key: string): string | null {
 
 /* It goes at once, and stays away from boards read before the server knew. */
 export function dismissWindowNotice(sid: string): void {
+  if (!hostReached()) return;
   put(RowStore.noticesDismissed, sid, true);
   redraw();
   send("sessions/" + sid + "/window-notice", { dismissed: true }).then(
@@ -285,7 +288,7 @@ export function dismissWindowNotice(sid: string): void {
    waits for it, so that the last one chosen is the last one written. */
 export function setTag(sid: string, tag: SessionTag | null): void {
   const session = sessionOf(sid);
-  if (!session) return;
+  if (!session || !hostReached()) return;
   const failedBefore = SelectionStore.tagFailed.value !== null;
   SelectionStore.tagFailed.value = null;
   if (tag === tagShown(session)) {
@@ -327,6 +330,7 @@ async function writeTag(sid: string): Promise<void> {
 
 /* The menu asks one question at a time. */
 export function askToArchive(sid: string): void {
+  if (!hostReached()) return;
   confirmEnd(null);
   SelectionStore.confirmArchive.value = sid;
   SelectionStore.archiveFailed.value = null;
@@ -340,6 +344,7 @@ export function keepSession(): void {
 }
 
 export function archive(sid: string): Promise<void> {
+  if (!hostReached()) return Promise.resolve();
   /* Gone from the menu until this try fails as well, so that it is announced again. */
   if (SelectionStore.archiveFailed.value) {
     SelectionStore.archiveFailed.value = null;

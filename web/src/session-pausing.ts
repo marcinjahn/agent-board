@@ -1,6 +1,7 @@
 /* What the user asks of a session: to pause, to go on, to be started again and to be silenced. */
 
 import { refresh } from "./board-reading.ts";
+import { hostReached } from "./host-reached.ts";
 import { showNeedsYouCount } from "./needs-you.ts";
 import { tellHistory } from "./page-history.ts";
 import { makeRoomForSheet } from "./page.tsx";
@@ -73,6 +74,7 @@ async function press(
   body: object,
   wordsOf: (refused: RefusedPress) => string,
 ): Promise<void> {
+  if (!hostReached()) return;
   if (!sessionOf(sid) || ControlsStore.pressesUnderWay.value[sid]) return;
   drop(ControlsStore.pressOutcomes, sid);
   put(ControlsStore.pressesUnderWay, sid, pressed);
@@ -116,7 +118,7 @@ function outcomeOf(
    for it, so that the last one chosen is the last one written. */
 export function setSilenced(sid: string, silenced: boolean): void {
   const session = sessionOf(sid);
-  if (!session) return;
+  if (!session || !hostReached()) return;
   const failedBefore = !!ControlsStore.silencesFailed.value[sid];
   drop(ControlsStore.silencesFailed, sid);
   if (silenced === silenceShown(session)) {
@@ -183,7 +185,7 @@ function noteStanding(sid: string, failure: SilenceFailure): void {
 
 /* Offline the title counts nothing. */
 function countAnew(): void {
-  if (!BoardStore.offline.value) showNeedsYouCount(needsYouCount());
+  if (hostReached()) showNeedsYouCount(needsYouCount());
 }
 
 /* ---------- all sessions ---------- */
@@ -207,7 +209,7 @@ function isAtWork({ derivedState }: ListedSession): boolean {
 }
 
 export async function pauseAll(force: boolean): Promise<void> {
-  if (ControlsStore.pausingAll.value) return;
+  if (ControlsStore.pausingAll.value || !hostReached()) return;
   ControlsStore.pauseAllReport.value = null;
   ControlsStore.pausingAll.value = true;
   redraw();
@@ -224,6 +226,7 @@ export async function pauseAll(force: boolean): Promise<void> {
 /* ---------- the sheet to resume a session ---------- */
 
 export function openResumeSheet(sid: string): void {
+  if (!hostReached()) return;
   makeRoomForSheet();
   /* The sheet says only what became of the presses made in it. */
   drop(ControlsStore.pressOutcomes, sid);

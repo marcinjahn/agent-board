@@ -317,6 +317,17 @@ test("the question falls back by itself, and with another session on screen", as
   assert.strictEqual(menuOf("a")?.end?.stage, "idle");
 });
 
+test("while the host is away no end is asked for or begun", async () => {
+  const { menuOf, askToEnd, endSession, Board } = await loaded();
+  Board.offline.value = true;
+  askToEnd("a");
+  assert.strictEqual(menuOf("a")?.end?.stage, "idle");
+  /* A request would wait here for its answer. */
+  await endSession("a");
+  assert.strictEqual(menuOf("a")?.end?.stage, "idle");
+  assert.strictEqual(menuOf("a")?.end?.reason, "");
+});
+
 test("a refused end says why until the next try", async () => {
   const { menuOf, end } = await loaded();
   const answer = end("a");
@@ -716,7 +727,10 @@ async function menuOnThePage() {
       drawn = page.props;
     },
   }));
-  vi.doMock("../../src/needs-you.ts", () => ({ showNeedsYouCount: () => {} }));
+  vi.doMock("../../src/needs-you.ts", () => ({
+    showNeedsYouCount: () => {},
+    hideNeedsYouCount: () => {},
+  }));
   vi.doMock("../../src/place.ts", () => ({
     keepPlace: (change: () => void) => change(),
     openRows: () => [],
@@ -903,6 +917,18 @@ describe("the menu on the page", { timeout: 30_000 }, () => {
     page.Page.closeSessionMenu();
     await opened;
     assert.strictEqual(page.Selection.windowSaid.value, null);
+  });
+
+  test("no window is asked for while the host is away", async () => {
+    const page = await menuOnThePage();
+    const { openSessionWindow } = await import("../../src/session-window.ts");
+    await page.readWith({ name: "made-up" });
+    page.Board.offline.value = true;
+    const opened = openSessionWindow("a");
+    assert.deepStrictEqual(page.Selection.windowsOpening.value, {});
+    await opened;
+    assert.strictEqual(page.Selection.windowSaid.value, null);
+    assert.strictEqual(page.Layout.menuOpen.value, true);
   });
 
   test("it stays open and says why there is no window, until it is closed", async () => {

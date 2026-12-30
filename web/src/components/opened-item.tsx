@@ -44,6 +44,7 @@ import * as DeploysStore from "../stores/deploys.ts";
 import { put } from "../stores/keyed.ts";
 import * as RowStore from "../stores/rows.ts";
 import { DeployButton, ItemDeployState } from "./deploy-parts.tsx";
+import { hostHeld } from "./host-held.ts";
 import { ReportBody } from "./report-body.tsx";
 import {
   AgentButton,
@@ -272,6 +273,7 @@ function OptionButton({
       id={"opt-" + of.id + "-" + index}
       data-choice=""
       onClick={choose}
+      {...hostHeld()}
     >
       <span class="lab">{option.label}</span>
       {option.detail && <span class="det">{option.detail}</span>}
@@ -510,6 +512,7 @@ function FootButton({
           type="button"
           id={"got-" + of.id}
           onClick={() => closeDecision(of)}
+          {...hostHeld()}
         >
           Got it
         </button>
@@ -552,6 +555,7 @@ function SubmitButton({ of, text }: { of: ItemRef; text: string }) {
       type="submit"
       form={formId(of)}
       id={"sub-" + of.id}
+      {...hostHeld()}
     >
       {text}
     </button>
@@ -586,6 +590,7 @@ function TickButton({ of, done }: { of: ItemRef; done: boolean }) {
       type="button"
       id={"chk-" + of.id}
       onClick={() => tickAction(of, done)}
+      {...hostHeld()}
     >
       {done ? "Mark as done" : "Mark as not done"}
     </button>

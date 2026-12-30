@@ -1,9 +1,11 @@
 /* What the page asks of the board server goes through here: every request, and the address of a
    terminal's WebSocket. */
 
+import { NOT_REACHED } from "./host-reached.ts";
 import { STARTING } from "./rules/fragment.ts";
 import { str } from "./rules/notification-rules.ts";
 import type { Refusal } from "./payloads.ts";
+import * as BoardStore from "./stores/board.ts";
 
 /* How often the page reads the board. */
 export const POLL_MS = 2000;
@@ -46,17 +48,33 @@ export function terminalUrl(sid: string): string {
   );
 }
 
-export function postJson(
+/* How many posts have no reply yet. */
+let writes = 0;
+
+/* Whether something that the page sent is still on its way. */
+export function writeUnderWay(): boolean {
+  return writes > 0;
+}
+
+/* Refuses while the host does not answer, so that nothing arrives later than the user meant it. Before
+   the first read it does not, because the page's own subscription to push is posted then. */
+export async function postJson(
   path: string,
   body: unknown,
   signal?: AbortSignal,
 ): Promise<Response> {
-  return request("api/" + path, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(body),
-    signal,
-  });
+  if (BoardStore.offline.value) throw new Error(NOT_REACHED);
+  writes++;
+  try {
+    return await request("api/" + path, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+      signal,
+    });
+  } finally {
+    writes--;
+  }
 }
 
 /* The body of a reply that is JSON, or the reason it is not one that can be used. */

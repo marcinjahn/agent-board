@@ -11,6 +11,7 @@ import { isOpen } from "./rules/notification-rules.ts";
 import { answered, heldReport, turned } from "./rules/read-reports.ts";
 import type { ReadReport } from "./rules/read-reports.ts";
 import { getJson, sessionPath } from "./server.ts";
+import * as BoardStore from "./stores/board.ts";
 import { put } from "./stores/keyed.ts";
 import * as RowStore from "./stores/rows.ts";
 
@@ -32,8 +33,10 @@ export function followOpenedReport(
 }
 
 /* Fetches the body of the report where it is not there, also where that failed before. `item` is
-   the one on screen: while a redraw waits, the board may have a later version already. */
+   the one on screen: while a redraw waits, the board may have a later version already. On the kept
+   board nothing is fetched; followOpenedReport() asks after the first read. */
 export function loadReport(of: ItemRef, item: Item): void {
+  if (BoardStore.phase.value === "kept") return;
   const key = keyOf(of);
   const held = RowStore.readReports.value[key];
   const next = turned(item, held, true);

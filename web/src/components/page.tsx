@@ -3,6 +3,7 @@ import { createRef } from "preact";
 import { messageTarget } from "../message-opening.ts";
 import type { OverviewMessage } from "../overview-message.ts";
 import type { PauseAllSnapshot } from "../pause-all.ts";
+import { AWAY_NOTE } from "../rules/host-away.ts";
 import type {
   Arrangement,
   DividerValues,
@@ -60,7 +61,7 @@ const USAGE_WIDTH = 720;
 export type PageSnapshot = {
   arrangement: Arrangement;
   shown: ShownViews;
-  /** The board was read. */
+  /** There is a board to show, be it the kept one. */
   ready: boolean;
   sessions: SessionsSnapshot;
   /** The terminal stands beside the Overview, open or closed. */
@@ -424,6 +425,8 @@ function Workspace({
   const message = snapshot?.message;
   const inHeader = snapshot && snapshot.arrangement !== "phone";
   const endReason = menu?.end?.reason ?? "";
+  /* The bar of a phone says it in its own words, and nobody starts the server from there. */
+  const saidInBar = snapshot?.arrangement === "phone" && note === AWAY_NOTE;
   return (
     <div class="workspace">
       <div
@@ -436,7 +439,7 @@ function Workspace({
           <BoardWarnings folded onOpenSettings={onOpenSettings} />
         )}
         <StartForm onClose={onCloseStartForm} onSubmit={onStart} />
-        <Note text={note} />
+        <Note text={saidInBar ? "" : note} />
         {!compact && <EndNote reason={endReason} />}
         <Overview
           overview={overview}

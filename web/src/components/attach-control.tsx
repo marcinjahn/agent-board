@@ -7,6 +7,7 @@ import { useLayoutEffect, useRef } from "preact/hooks";
 import { openSessionWindow, splitAtNames } from "../session-window.ts";
 import type { WindowSaid } from "../stores/selection.ts";
 import { CommandToCopy } from "./command-to-copy.tsx";
+import { hostHeld } from "./host-held.ts";
 
 export type AttachSnapshot = {
   sid: string;
@@ -87,6 +88,7 @@ export function AttachControl({ attach }: { attach: AttachSnapshot | null }) {
               event.currentTarget.focus({ preventScroll: true });
               if (!attach.underWay) void openSessionWindow(attach.sid);
             }}
+            {...hostHeld()}
           >
             Open a window on the desktop
           </button>

@@ -23,6 +23,8 @@ export function readPageState(
   if (DeploysStore.chosen.value) return null;
   if (session) return isStartingOnDesk(session) ? "starting" : null;
   if (listInSight() && tabbedSessions().length) return null;
+  /* That there is no session is for the host to say. */
+  if (BoardStore.phase.value === "kept") return "loading";
   return endedSessions().length ? "all-ended" : "no-sessions";
 }
 

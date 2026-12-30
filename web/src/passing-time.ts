@@ -11,7 +11,7 @@ const EVERY_MS = 30000;
 export function followTime(): void {
   setInterval(() => {
     drawTimes();
-    if (BoardStore.phase.value === "ready" && sessionStatesChanged())
+    if (BoardStore.phase.value !== "loading" && sessionStatesChanged())
       requestRedraw();
     readAddresses();
   }, EVERY_MS);

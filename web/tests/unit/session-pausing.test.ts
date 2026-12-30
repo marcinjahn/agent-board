@@ -2,6 +2,7 @@ import assert from "node:assert";
 import { afterEach, beforeEach, test, vi } from "vitest";
 
 const MOCKED = [
+  "../../src/control-view.ts",
   "../../src/needs-you.ts",
   "../../src/notices.ts",
   "../../src/open-session.ts",
@@ -71,7 +72,7 @@ async function loaded(...sessions: object[]) {
     removeItem: () => {},
   };
   vi.stubGlobal("window", { localStorage, addEventListener: () => {} });
-  vi.stubGlobal("location", { hash: "#" + SID });
+  vi.stubGlobal("location", { hash: "#" + SID, pathname: "/" });
   vi.stubGlobal("document", { visibilityState: "visible" });
   vi.stubGlobal("history", {
     state: null,
@@ -80,8 +81,13 @@ async function loaded(...sessions: object[]) {
     go: () => {},
   });
   const counts: number[] = [];
+  vi.doMock("../../src/control-view.ts", () => ({
+    inputsNow: () => ({}),
+    rescaleTerminalSoon: () => {},
+  }));
   vi.doMock("../../src/needs-you.ts", () => ({
     showNeedsYouCount: (count: number) => void counts.push(count),
+    hideNeedsYouCount: () => {},
   }));
   vi.doMock("../../src/notices.ts", () => ({
     notifyOfBoard: () => {},
@@ -91,6 +97,7 @@ async function loaded(...sessions: object[]) {
   vi.doMock("../../src/open-session.ts", () => ({ leaveSession: () => {} }));
   vi.doMock("../../src/page.tsx", () => ({
     setNote: () => {},
+    drawControl: () => {},
     closeSheets: () => {},
     closeOverlays: () => {},
     hideStartForm: () => {},
@@ -109,6 +116,7 @@ async function loaded(...sessions: object[]) {
     askForDetails: () => {},
   }));
 
+  const board = await import("../../src/stores/board.ts");
   const pausing = await import("../../src/session-pausing.ts");
   const reading = await import("../../src/board-reading.ts");
   const { silenceShown, sessionOf, needsYouCount } =
@@ -129,6 +137,7 @@ async function loaded(...sessions: object[]) {
   counts.length = 0;
   return {
     ...pausing,
+    board,
     store,
     rows,
     selection,
@@ -461,6 +470,32 @@ test("Pause all is sent once at a time and leaves its report", async () => {
     "That did not work. Try again.",
   ]);
 });
+
+test.each([
+  ["while the host is away", "ready", true],
+  ["on the kept board", "kept", false],
+] as const)(
+  "nothing is pressed, silenced or paused %s",
+  async (_when, phase, offline) => {
+    const page = await loaded(session({ items: [DECISION] }));
+    page.board.phase.value = phase;
+    page.board.offline.value = offline;
+
+    await page.pauseSession(SID, false);
+    await page.resumeSession(SID);
+    await page.startAgain(SID);
+    page.setSilenced(SID, true);
+    await page.pauseAll(false);
+    page.openResumeSheet(SID);
+
+    assert.deepStrictEqual(page.requests, []);
+    assert.strictEqual(page.underWay(), undefined);
+    assert.deepStrictEqual(page.rows.pendingSilences.value, {});
+    assert.strictEqual(page.silenced(), false);
+    assert.strictEqual(page.store.pausingAll.value, false);
+    assert.strictEqual(page.store.resumeSheet.value, null);
+  },
+);
 
 test("the sheet sends one resumed start and closes when it is made", async () => {
   const ended = session({ live: false });

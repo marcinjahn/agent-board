@@ -147,6 +147,17 @@ test("without the sheet of a read report nothing is asked for", async () => {
   assert.strictEqual(asked.length, 0);
 });
 
+test("a read report on the kept board is asked for only after the first read", async () => {
+  const { asked, follow, BoardStore } = await loaded();
+  BoardStore.phase.value = "kept";
+  follow(drawn(read(1)), { again: true });
+  assert.strictEqual(asked.length, 0);
+
+  BoardStore.phase.value = "ready";
+  follow(drawn(read(1)));
+  assert.strictEqual(asked.length, 1);
+});
+
 test("the text on screen stands until the next one has come or failed, and the sheet is never blank", () => {
   const held = { version: "2", open: true, body: null, asked: true };
   for (const waiting of [null, held]) {

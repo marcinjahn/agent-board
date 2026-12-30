@@ -34,7 +34,13 @@ import * as LayoutStore from "./stores/layout.ts";
 import * as SelectionStore from "./stores/selection.ts";
 import * as TerminalStore from "./stores/terminal.ts";
 import type { OpenTerminal } from "./stores/terminal.ts";
-import { CTRL_V, pressKey, sendInput, sendTerminal } from "./terminal-input.ts";
+import {
+  CTRL_V,
+  pressKey,
+  sendAside,
+  sendInput,
+  sendTerminal,
+} from "./terminal-input.ts";
 import { sizeFont, terminalTheme } from "./terminal-look.ts";
 import { answerQueriesOnlyAsResponder } from "./terminal-queries.ts";
 import {
@@ -92,12 +98,12 @@ export function openTerminal(sid: string): OpenTerminal {
   term.onResize(() => open.line?.interrupted());
   term.onData((text) => {
     const data = new TextEncoder().encode(text);
-    if (open.pastingPath || isReport(text)) sendTerminal(open, data);
+    if (open.pastingPath || isReport(text)) sendAside(open, data);
     else sendInput(open, data);
   });
   /* Only mouse reports come this way, which are no input to the prompt. */
   term.onBinary((text) =>
-    sendTerminal(
+    sendAside(
       open,
       Uint8Array.from(text, (character) => character.charCodeAt(0) & 0xff),
     ),

@@ -41,6 +41,20 @@ test("the sheet of a task asks as it opens, and holds the answer", async () => {
   });
 });
 
+test("a step opened on the kept board is asked for only after the first read", async () => {
+  const { asked, follow, last } = await loaded();
+  const { phase } = await import("../../src/stores/board.ts");
+  phase.value = "kept";
+  follow(opened());
+  await vi.advanceTimersByTimeAsync(ROUND_MS);
+  assert.strictEqual(asked.length, 0);
+
+  phase.value = "ready";
+  follow(opened());
+  assert.strictEqual(asked.length, 1);
+  await last().answer(timeline);
+});
+
 test("a task in progress is asked for every ten seconds, and a redraw asks nothing", async () => {
   const { asked, follow, last } = await loaded();
   follow(opened());

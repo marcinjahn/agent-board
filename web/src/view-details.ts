@@ -41,10 +41,11 @@ function lacksDetail(session: ListedSession, view: ViewModule): boolean {
 }
 
 /* Asks for the detail that a view on screen lacks. One request is on its way at a time, and after a
-   failed one the next poll asks again. */
+   failed one the next poll asks again. The kept board asks for none. */
 export function askForDetails(): void {
   const session = currentSession();
   if (
+    BoardStore.phase.value === "kept" ||
     BoardStore.detailRequest.value ||
     !session ||
     !DrawingStore.lists.value ||

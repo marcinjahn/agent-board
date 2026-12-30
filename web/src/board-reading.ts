@@ -1,8 +1,9 @@
 /* Reading the board from the server, again and again, and taking what it says into the stores. */
 
 import { hashTarget, takeAddressedItem } from "./address.ts";
+import { inputsNow } from "./control-view.ts";
 import { followDeploys, readDeploys } from "./deploys-reading.ts";
-import { showNeedsYouCount } from "./needs-you.ts";
+import { hideNeedsYouCount, showNeedsYouCount } from "./needs-you.ts";
 import { expectTap, landTap, notifyOfBoard } from "./notices.ts";
 import { leaveSession } from "./open-session.ts";
 import { dropEntry } from "./opened-deploy.ts";
@@ -14,15 +15,18 @@ import {
   takeOverlaysLeft,
   tellHistory,
 } from "./page-history.ts";
-import { closeOverlays, closeSheets, hideStartForm, setNote } from "./page.tsx";
-import type {
-  BoardReply,
-  DeploysSummary,
-  UnreadableBoard,
-} from "./payloads.ts";
+import {
+  closeOverlays,
+  closeSheets,
+  drawControl,
+  hideStartForm,
+  setNote,
+} from "./page.tsx";
+import type { UnreadableBoard } from "./payloads.ts";
 import { keepPlace } from "./place.ts";
-import { requestRedraw } from "./redraw.ts";
+import { redraw, requestRedraw } from "./redraw.ts";
 import type { Address } from "./rules/fragment.ts";
+import { AWAY_NOTE } from "./rules/host-away.ts";
 import { askedAgain } from "./rules/item-groups.ts";
 import { handedBack } from "./rules/item-rules.ts";
 import { isOpen, str } from "./rules/notification-rules.ts";
@@ -40,12 +44,15 @@ import type { TappedNotice } from "./rules/tapped-notice.ts";
 import {
   addressKnown,
   addressShown,
+  addressWhatIsShown,
+  chooseOnKeptBoard,
   chooseSession,
   followSession,
   followStarting,
   forgetViewsOfOtherSessions,
   readItems,
   readStartingShown,
+  selectNone,
   showAddressed,
   startingSession,
 } from "./selected-session.ts";
@@ -58,6 +65,8 @@ import type { UnreadableSession } from "./stores/board.ts";
 import * as DeploysStore from "./stores/deploys.ts";
 import * as EndingStore from "./stores/ending.ts";
 import { drop, put } from "./stores/keyed.ts";
+import * as KeptBoardStore from "./stores/kept-board.ts";
+import type { KeptBoard } from "./stores/kept-board.ts";
 import * as LayoutStore from "./stores/layout.ts";
 import * as NotificationStore from "./stores/notifications.ts";
 import * as Remembered from "./stores/remembered.ts";
@@ -70,9 +79,18 @@ import * as TerminalStore from "./stores/terminal.ts";
 
 /* ---------- asking ---------- */
 
+/* A read that takes longer has failed: a network that went away without a word would hold it for
+   minutes. */
+const BOARD_READ_MS = 10000;
+
 export function startPolling(): void {
+  drawKeptBoard();
   poll();
   setInterval(poll, POLL_MS);
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState === "hidden") KeptBoardStore.writeKeptBoard();
+  });
+  window.addEventListener("pagehide", KeptBoardStore.writeKeptBoard);
 }
 
 export function poll(): void {
@@ -80,12 +98,11 @@ export function poll(): void {
   BoardStore.polling.value = true;
   refresh()
     .catch(() => {
-      showNeedsYouCount(0);
+      hideNeedsYouCount();
       if (BoardStore.offline.value) return;
       BoardStore.offline.value = true;
-      setNote(
-        "The board server is not running. Start it with: systemctl --user start agent-board.service",
-      );
+      setNote(AWAY_NOTE);
+      drawControl({ inputs: inputsNow() });
     })
     .then(() => {
       BoardStore.polling.value = false;
@@ -108,32 +125,63 @@ export function refresh(settle?: () => void): Promise<void> {
     Remembered.storedValue(Remembered.PUSH_DEVICE_KEY),
     document.visibilityState === "visible",
   );
-  return request("api/board" + query)
-    .then((response) => {
-      if (!response.ok) throw new Error("HTTP " + response.status);
-      return response.text();
-    })
-    .then((answer) => {
-      /* An answer overtaken by that of a later read is out of date. */
-      const overtaken = read < BoardStore.shownRead.value;
-      if (!overtaken) BoardStore.shownRead.value = read;
-      /* For a browser that did not say it had gone back. */
-      closeWhatWasLeft();
-      const opening = BoardStore.phase.value === "loading";
-      if (opening) takeAddressedItem();
-      showBoard(overtaken ? BoardStore.shownBoard.value : answer, settle);
-      /* Of an unchanged board too: that it is a newer one can end a message. */
-      followSent(BoardStore.sessions.value, BoardStore.shownRead.value);
-      if (opening) landAddressed();
-      followStarting(null);
-      showNeedsYouCount(needsYouCount());
-      notifyOfBoard(startedAt);
+  return askForBoard(query).then((answer) => {
+    /* An answer overtaken by that of a later read is out of date. */
+    const overtaken = read < BoardStore.shownRead.value;
+    if (!overtaken) BoardStore.shownRead.value = read;
+    /* For a browser that did not say it had gone back. */
+    closeWhatWasLeft();
+    const opening = BoardStore.phase.value !== "ready";
+    if (opening) takeAddressedItem();
+    showBoard(overtaken ? BoardStore.shownBoard.value : answer, settle);
+    /* Of an unchanged board too: that it is a newer one can end a message. */
+    followSent(BoardStore.sessions.value, BoardStore.shownRead.value);
+    const readAt = Date.now();
+    BoardStore.lastRead.value = readAt;
+    if (!overtaken) KeptBoardStore.keepBoard(answer, readAt);
+    if (opening) landAddressed();
+    followStarting(null);
+    showNeedsYouCount(needsYouCount());
+    notifyOfBoard(startedAt);
+    doAfterRead(read);
+  });
+}
+
+async function askForBoard(query: string): Promise<string> {
+  const limit = new AbortController();
+  const timer = setTimeout(() => limit.abort(), BOARD_READ_MS);
+  try {
+    const response = await request("api/board" + query, {
+      signal: limit.signal,
     });
+    if (!response.ok) throw new Error("HTTP " + response.status);
+    return await response.text();
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/* What waits for a board that is read from now on, each with the number of the first read that will
+   do. */
+let afterRead: { from: number; act: () => void }[] = [];
+
+/* Reads the board and then does `act`, after a later read if this one fails. */
+function readThen(act: () => void): void {
+  afterRead.push({ from: BoardStore.reads.value + 1, act });
+  refresh().catch(() => {});
+}
+
+function doAfterRead(read: number): void {
+  const due = afterRead.filter(({ from }) => from <= read);
+  afterRead = afterRead.filter(({ from }) => from > read);
+  for (const { act } of due) act();
 }
 
 function showBoard(text: string, settle?: () => void): void {
   const changed =
     text !== BoardStore.shownBoard.value || !!SelectionStore.held.value;
+  /* Before anything is taken over: an answer that is no board is a failed read. */
+  const board = changed ? boardIn(text) : null;
   const ended = Object.entries(RowStore.pending.value).filter(([, change]) =>
     endedBy(change, BoardStore.shownRead.value),
   );
@@ -153,10 +201,11 @@ function showBoard(text: string, settle?: () => void): void {
     if (BoardStore.offline.value) {
       BoardStore.offline.value = false;
       setNote("");
+      drawControl({ inputs: inputsNow() });
     }
-    if (changed) {
+    if (board) {
       BoardStore.shownBoard.value = text;
-      applyBoard(JSON.parse(text));
+      applyBoard(board);
     } else if (ended.length) readItems();
     if (settle) settle();
     if (changed || settle || settled) requestRedraw();
@@ -193,6 +242,7 @@ function showNewAddress(): void {
   hideStartForm();
   if (BoardStore.phase.value !== "ready") {
     expectAddressed(hashTarget());
+    if (BoardStore.phase.value === "kept") showOnKeptBoard();
     return;
   }
   const tapped = takeAddressedItem();
@@ -202,13 +252,11 @@ function showNewAddress(): void {
   if (known && !tapped) return;
   const asked = known ? null : (hashTarget()?.sid ?? null);
   sessionAsked = asked;
-  refresh()
-    .catch(() => {})
-    .then(() => {
-      if (sessionAsked === asked) sessionAsked = null;
-      if (!known) showAddressed();
-      landAddressed();
-    });
+  readThen(() => {
+    if (sessionAsked === asked) sessionAsked = null;
+    if (!known) showAddressed();
+    landAddressed();
+  });
 }
 
 /* Brings the page to the entry that the user went back or forward to. Unlike a new address, it lands
@@ -217,6 +265,7 @@ function showEntry(): void {
   /* Showing the entry may change its address. */
   const arrival = takeArrival();
   const asking = sessionAsked !== null && hashTarget()?.sid === sessionAsked;
+  if (BoardStore.phase.value === "kept") showOnKeptBoard();
   if (BoardStore.phase.value === "ready" && !asking) {
     const left = takeAddressedItem();
     const shown = addressShown();
@@ -249,18 +298,48 @@ function landAddressed(): void {
    yet, so the board is read first. */
 export function openTappedNotice(notice: TappedNotice): void {
   expectTap(notice);
-  refresh()
-    .catch(() => {})
-    .then(() => landTap(notice));
+  readThen(() => landTap(notice));
+}
+
+/* ---------- the kept board ---------- */
+
+/* Draws the kept board until the host answers. That is no read of the board: what the page forgets,
+   says, asks for or remembers after one waits for the first that succeeds. A kept board that cannot
+   be drawn must not keep the page from asking either. */
+function drawKeptBoard(): void {
+  const kept = KeptBoardStore.readKeptBoard();
+  if (!kept) return;
+  try {
+    takeIn(kept.board, "kept");
+    KeptBoardStore.drawnFrom.value = kept.readAt;
+    showOnKeptBoard();
+  } catch (e) {
+    KeptBoardStore.deleteKeptBoard();
+    KeptBoardStore.drawnFrom.value = null;
+    takeIn({ sessions: [] }, "loading");
+    selectNone();
+  }
+}
+
+function showOnKeptBoard(): void {
+  chooseOnKeptBoard();
+  readItems();
+  redraw();
 }
 
 /* ---------- taking a board in ---------- */
 
-/* Takes the board into the state; drawing it is up to the caller. */
-function applyBoard(
-  board: Pick<BoardReply, "sessions"> & Partial<BoardReply>,
-): void {
-  const itemsBefore = BoardStore.itemsBy.value;
+type TakenBoard = KeptBoard["board"];
+
+function boardIn(text: string): TakenBoard {
+  const board = JSON.parse(text) as TakenBoard | null;
+  if (!Array.isArray(board?.sessions))
+    throw new Error("The answer is no board");
+  return board;
+}
+
+/* Takes what the board says into the state, and nothing that follows from it. */
+function takeIn(board: TakenBoard, phase: typeof BoardStore.phase.value): void {
   BoardStore.itemsBy.value = {};
   BoardStore.sessions.value = [
     ...board.sessions
@@ -273,7 +352,7 @@ function applyBoard(
   ];
   BoardStore.starting.value = (board.starting || []).map(startingSession);
   readStartingShown();
-  BoardStore.phase.value = "ready";
+  BoardStore.phase.value = phase;
   BoardStore.images.value = board.images || null;
   BoardStore.command.value = str(board.command);
   BoardStore.moved.value =
@@ -282,7 +361,20 @@ function applyBoard(
     !Array.isArray(board.moved)
       ? board.moved
       : {};
-  takeDeploysSummary(board.deploys ?? null);
+  DeploysStore.summary.value = board.deploys ?? null;
+}
+
+/* Takes a board just read into the state, with all that follows from it; drawing it is up to the
+   caller. */
+function applyBoard(board: TakenBoard): void {
+  const opening = BoardStore.phase.value !== "ready";
+  /* What was asked again since the kept board is no news of this page. */
+  const itemsBefore = opening ? {} : BoardStore.itemsBy.value;
+  /* Of a kept board no queue was read. */
+  const queueStamp = opening ? undefined : DeploysStore.summary.value?.stamp;
+  takeIn(board, "ready");
+  KeptBoardStore.drawnFrom.value = null;
+  followDeploysSummary(queueStamp);
   followSession(true);
   followMovedMessages(BoardStore.sessions.value, BoardStore.moved.value);
   forgetViewsOfOtherSessions();
@@ -295,15 +387,15 @@ function applyBoard(
   forgetDismissals();
   noteAskedAgain(itemsBefore);
   chooseSession();
+  if (opening) addressWhatIsShown();
   readItems();
   reviewDetails();
 }
 
-/* Another stamp than the last one says that the queue on screen is out of date. */
-function takeDeploysSummary(summary: DeploysSummary | null): void {
-  const stamp = DeploysStore.summary.value?.stamp;
-  DeploysStore.summary.value = summary;
-  if (DeploysStore.chosen.value && summary && summary.stamp !== stamp)
+/* Another stamp than the `last` one says that the queue on screen is out of date. */
+function followDeploysSummary(last: string | undefined): void {
+  const summary = DeploysStore.summary.value;
+  if (DeploysStore.chosen.value && summary && summary.stamp !== last)
     void readDeploys();
 }
 

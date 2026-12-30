@@ -107,6 +107,8 @@ describe("dismissing", () => {
     vi.doMock("../../src/components/opened-row.tsx", () => ({}));
     const { dismissWindowNotice } = await import("../../src/board-changes.ts");
     const RowStore = await import("../../src/stores/rows.ts");
+    const BoardStore = await import("../../src/stores/board.ts");
+    BoardStore.phase.value = "ready";
     dismissWindowNotice("a");
     const atOnce = { ...RowStore.noticesDismissed.value };
     await new Promise((resolve) => setTimeout(resolve));

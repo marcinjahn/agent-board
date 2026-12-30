@@ -4,6 +4,7 @@ import { createRef, Fragment } from "preact";
 
 import { askToEnd, endSession, takeBackEnd } from "../end-session.ts";
 import type { EndStage } from "../sessions.ts";
+import { hostHeld } from "./host-held.ts";
 
 const actions = createRef<HTMLDivElement>();
 
@@ -75,6 +76,7 @@ function EndControlParts({ sid, stage, title, reason, pause }: EndSnapshot) {
             class="btn quiet danger"
             id="end-confirm"
             onClick={() => endSession(sid)}
+            {...hostHeld()}
           >
             {pause === "only"
               ? `Give up the pause of ${title}?`
@@ -96,6 +98,7 @@ function EndControlParts({ sid, stage, title, reason, pause }: EndSnapshot) {
           id="end-session"
           aria-describedby={pause === "with" ? "end-says" : undefined}
           onClick={() => askToEnd(sid)}
+          {...hostHeld()}
         >
           {pause === "only" ? "Give up the pause" : "End session"}
         </button>
