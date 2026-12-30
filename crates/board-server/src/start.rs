@@ -7,6 +7,7 @@ mod failure;
 mod request;
 mod watch;
 mod window_failure;
+mod window_outcome;
 
 #[cfg(test)]
 mod tests;
@@ -34,6 +35,7 @@ pub(crate) use self::failure::StartFailure;
 pub(crate) use self::request::{ResumedStartRequest, StartRequest};
 use self::watch::LauncherWatch;
 pub(crate) use self::window_failure::WindowFailure;
+pub(crate) use self::window_outcome::WindowOutcome;
 use crate::resumed_starts::random_word;
 use crate::starting::HostIdentity;
 use crate::state::AppState;
@@ -184,46 +186,64 @@ impl Started {
             )
         });
         let placed = match &window.placed {
-            Placed::Elsewhere { output, workspace } => Some(format!(
-                "the session {title} runs, but its window opened on workspace {workspace} of \
-                 {output}, not on a new workspace; it was left there"
+            Placed::Elsewhere { output, workspace } => Some(left_elsewhere(
+                &format!("the session {title} runs, but its window"),
+                output,
+                workspace,
             )),
             Placed::Waiting => Some(format!(
                 "the session {title} runs, but the monitors are powered off, so its window has no \
-                 workspace of its own; it will appear on the workspace a monitor shows when the \
-                 monitors come on"
+                 workspace of its own; {ON_A_LIT_MONITOR}"
             )),
             Placed::OnNewWorkspace { .. } | Placed::Unplaced => None,
         };
-        joined(fallback, placed)
+        joined_if_any(fallback, placed)
     }
 
     /// What [`Self::warning`] tells, for the session's own page, where it needs no name.
     pub fn window_notice(&self) -> Option<String> {
         let window = self.window.as_ref()?;
-        let fallback = window.fallback.as_ref().map(|fallback| {
-            format!(
-                "This session's window opened on {}, because the session output {} is {}",
-                used_output(fallback),
-                fallback.configured,
-                state_of(fallback)
-            )
-        });
+        let fallback = window
+            .fallback
+            .as_ref()
+            .map(|fallback| fallback_notice(ITS_WINDOW, fallback));
         let placed = match &window.placed {
-            Placed::Elsewhere { output, workspace } => Some(format!(
-                "This session's window opened on workspace {workspace} of {output}, not on a new \
-                 workspace; it was left there"
+            Placed::Elsewhere { output, workspace } => {
+                Some(left_elsewhere(ITS_WINDOW, output, workspace))
+            }
+            Placed::Waiting => Some(format!(
+                "{ITS_WINDOW} has no workspace of its own, because the monitors are powered off; \
+                 {ON_A_LIT_MONITOR}"
             )),
-            Placed::Waiting => Some(
-                "This session's window has no workspace of its own, because the monitors are \
-                 powered off; it will appear on the workspace a monitor shows when the monitors \
-                 come on"
-                    .to_owned(),
-            ),
             Placed::OnNewWorkspace { .. } | Placed::Unplaced => None,
         };
-        joined(fallback, placed)
+        joined_if_any(fallback, placed)
     }
+}
+
+/// What a session's own page calls the window the session was started in.
+const ITS_WINDOW: &str = "This session's window";
+
+/// Where a waiting window goes.
+const ON_A_LIT_MONITOR: &str =
+    "it will appear on the workspace a monitor shows when the monitors come on";
+
+/// That `window` is not on the session output, and why.
+fn fallback_notice(window: &str, fallback: &OutputFallback) -> String {
+    format!(
+        "{window} opened on {}, because the session output {} is {}",
+        used_output(fallback),
+        fallback.configured,
+        state_of(fallback)
+    )
+}
+
+/// That `window` got no workspace of its own on a lit monitor.
+fn left_elsewhere(window: &str, output: &str, workspace: &str) -> String {
+    format!(
+        "{window} opened on workspace {workspace} of {output}, not on a new workspace; it was left \
+         there"
+    )
 }
 
 /// The output a window opened on instead of the session output, with its identity if it has one.
@@ -242,9 +262,18 @@ const fn state_of(fallback: &OutputFallback) -> &'static str {
     }
 }
 
-fn joined(fallback: Option<String>, placed: Option<String>) -> Option<String> {
-    let sentences: Vec<String> = fallback.into_iter().chain(placed).collect();
-    (!sentences.is_empty()).then(|| sentences.join("; "))
+fn joined_if_any(fallback: Option<String>, placed: Option<String>) -> Option<String> {
+    match placed {
+        Some(placed) => Some(joined(fallback, placed)),
+        None => fallback,
+    }
+}
+
+fn joined(fallback: Option<String>, placed: String) -> String {
+    match fallback {
+        Some(fallback) => format!("{fallback}; {placed}"),
+        None => placed,
+    }
 }
 
 /// Whether the session `request` asks for opens in a window: as the request says, and as the
@@ -433,17 +462,34 @@ fn open(
 }
 
 /// Opens a terminal window that attaches to the session `name`, which runs already, and returns once
-/// it did. The setting that starts sessions without a window plays no part.
-pub(crate) fn open_window(app: &AppState, name: &SessionName) -> Result<(), WindowFailure> {
+/// it did, unless one that was opened so is still open. The setting that starts sessions without a
+/// window plays no part.
+pub(crate) fn open_window(
+    app: &AppState,
+    name: &SessionName,
+) -> Result<WindowOutcome, WindowFailure> {
     let prepared = prepare_with_window(app)?;
-    attach_in_window(app, &prepared, name)
+    attach_unless_open(app, &prepared, name)
+}
+
+/// Opens no second window beside one that this board opened for the session, which is known by what
+/// runs at this moment: nothing remembers the windows that were opened.
+fn attach_unless_open(
+    app: &AppState,
+    prepared: &WithWindow,
+    name: &SessionName,
+) -> Result<WindowOutcome, WindowFailure> {
+    if attach_watch::has_window(&prepared.launcher, &prepared.sockets, name) {
+        return Ok(WindowOutcome::already_open());
+    }
+    attach_in_window(app, prepared, name)
 }
 
 fn attach_in_window(
     app: &AppState,
     prepared: &WithWindow,
     name: &SessionName,
-) -> Result<(), WindowFailure> {
+) -> Result<WindowOutcome, WindowFailure> {
     let opening = random_word().map_err(WindowFailure::Word)?;
     let words = [
         prepared.launcher.to_string_lossy().into_owned(),
@@ -455,7 +501,7 @@ fn attach_in_window(
     let mut watch = AttachWatch::new(&prepared.launcher, name, opening);
     prepared
         .open(&words, &app.config.start, &mut watch)
-        .map(|_| ())
+        .map(WindowOutcome::from)
         .map_err(|error| WindowFailure::of_placement(error, app.start_timings.placement.appear))
 }
 

@@ -834,6 +834,89 @@ fn a_window_for_a_running_session_attaches_to_it_on_the_session_output() {
     assert_ne!(words[0], words[1]);
 }
 
+/// The binary that [`LAUNCHER`] replaces itself with.
+const BINARY: &str = "/checkout/.bin/agent-board";
+
+/// Asks for a window for the session of `world` while a process runs that was called as `binary`
+/// with `words` and uses the control sockets in the runtime directory `runtime`, and again once it
+/// ended. Returns, for each request, what it says and how often the placement was asked by then.
+fn asked_during_and_after(
+    world: &World,
+    binary: &str,
+    words: &[&str],
+    runtime: &Path,
+) -> [(String, usize); 2] {
+    let app = world.app(|_| {});
+    let (prepared, asked) =
+        world.prepared_answering(Ok(StartKind::Ordinary), |_| Ok(on_new_workspace().into()));
+    let ask = || {
+        let outcome = attach_unless_open(&app, &prepared, &world.name()).unwrap();
+        let outcome = serde_json::to_value(outcome).unwrap();
+        let says = outcome["says"].as_str().unwrap().to_owned();
+        (says, asked.lock().unwrap().len())
+    };
+    let directory = tempfile::tempdir().unwrap();
+    let environment = [
+        ("AGENT_BOARD_RUNTIME_DIR", runtime),
+        ("HOME", directory.path()),
+    ];
+    let process = Viewer::running(binary, words, &environment, &directory);
+    let during = ask();
+    drop(process);
+    [during, ask()]
+}
+
+const OPENED: &str = "A window opened on workspace 4 of DP-3";
+
+#[test]
+fn no_second_window_opens_while_the_one_of_an_earlier_opening_is_open() {
+    let world = World::new();
+    let name = world.name();
+
+    let answers = asked_during_and_after(
+        &world,
+        BINARY,
+        &[ATTACH, OPENING, "0ddba115", name.as_str()],
+        world.runtime.path(),
+    );
+
+    assert_eq!(
+        answers,
+        [
+            (
+                "A window the board opened for this session is still open on the desktop; no other \
+                 was opened"
+                    .to_owned(),
+                0
+            ),
+            (OPENED.to_owned(), 1),
+        ]
+    );
+}
+
+#[test]
+fn a_terminal_attached_by_hand_or_of_another_board_does_not_hold_a_window_back() {
+    let elsewhere = tempfile::tempdir().unwrap();
+    for case in ["by hand", "another binary", "other control sockets"] {
+        let world = World::new();
+        let name = world.name();
+        let by_hand = [ATTACH, name.as_str()];
+        let of_an_opening = [ATTACH, OPENING, "0ddba115", name.as_str()];
+        let own = world.runtime.path();
+        let (binary, words, runtime): (_, &[&str], _) = match case {
+            "by hand" => (BINARY, &by_hand, own),
+            "another binary" => ("/other/.bin/agent-board", &of_an_opening, own),
+            _ => (BINARY, &of_an_opening, elsewhere.path()),
+        };
+
+        assert_eq!(
+            asked_during_and_after(&world, binary, words, runtime),
+            [(OPENED.to_owned(), 1), (OPENED.to_owned(), 2)],
+            "{case}"
+        );
+    }
+}
+
 /// The `plain` placement, during whose wait terminals attach to the session: one the user attaches
 /// by hand, one of another opening, and the one it is asked to open, if that one comes.
 struct PlainAmongOthers {

@@ -583,6 +583,24 @@ impl Desktop {
         self.spawned()
     }
 
+    /// Hangs up the terminal of the spawned command `pid`, as closing its window does, and waits
+    /// until the command has ended. [`Self::windows`] still lists the window.
+    pub fn close_terminal(&self, pid: u32) {
+        let group = Pid::from_raw(pid.cast_signed()).expect("a process ID above 0");
+        kill_process_group(group, Signal::HUP).expect("the command runs");
+        super::wait_until(
+            || {
+                self.world()
+                    .spawned
+                    .iter_mut()
+                    .find(|spawned| spawned.pid == pid)
+                    .is_some_and(|spawned| matches!(spawned.child.try_wait(), Ok(Some(_))))
+            },
+            PATIENCE,
+            "the window's command to end",
+        );
+    }
+
     /// Everything the pseudo-terminal of the spawned command `pid` has shown.
     pub fn spawned_output(&self, pid: u32) -> Vec<u8> {
         self.world()

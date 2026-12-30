@@ -241,12 +241,12 @@ function readAttach(session: ListedSession): AttachSnapshot | null {
   const name = str(session.name);
   if (!session.live || !name) return null;
   const sid = session.id;
-  const failed = SelectionStore.windowFailed.value;
+  const said = SelectionStore.windowSaid.value;
   return {
     sid,
     name,
     underWay: !!SelectionStore.windowsOpening.value[sid],
-    failed: failed?.sid === sid ? failed.words : "",
+    said: said?.sid === sid ? said : null,
   };
 }
 

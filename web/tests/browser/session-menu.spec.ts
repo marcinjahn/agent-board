@@ -483,7 +483,8 @@ for (const { name, wide, size } of [
     await pressInMenu(page, "#archive-keep");
     await expect(menu.locator("#archive")).toBeVisible();
     await pressInMenu(page, "#session-window");
-    await expect(menu).toBeHidden();
+    await expect(windowLine(page)).toHaveText("A window opened on the desktop");
+    await expect(menu).toBeVisible();
     expect(windows).toBe(1);
   });
 
@@ -703,6 +704,9 @@ test("on a desk the menu does not repeat the title of the header above it", asyn
 const WINDOW_ROUTE = /\/api\/sessions\/[^/]+\/window$/;
 const windowEntry = (page: Page) =>
   sessionMenu(page).locator("#session-window");
+/** What the menu says of the press for a window that did not fail. */
+const windowLine = (page: Page) =>
+  sessionMenu(page).locator("#attach-actions").getByRole("status");
 
 test(
   "the menu of a live session with a name says how to join it and offers a window, above Archive",
@@ -718,7 +722,9 @@ test(
       `agent-board attach ${sid}`,
     );
     await expect(menu.locator("#session-attach-copy")).toHaveText("Copy");
-    await expect(windowEntry(page)).toHaveText("Open a terminal window");
+    await expect(windowEntry(page)).toHaveText(
+      "Open a terminal window on the desktop",
+    );
     const below = async (id: string) =>
       (await rectangleOf(menu.locator(id))).top;
     expect(await below("#session-attach")).toBeLessThan(
@@ -744,7 +750,7 @@ test(
 );
 
 test(
-  "a window is asked for once, and the menu closes when it is there",
+  "a window is asked for once, and the menu says that it is being opened and then that it opened",
   { tag: "@any-size" },
   async ({ page, sessions }) => {
     const sent: unknown[] = [];
@@ -761,12 +767,157 @@ test(
 
     await windowEntry(page).click();
     await expect(windowEntry(page)).toHaveAttribute("aria-disabled", "true");
+    await expect(windowLine(page)).toHaveText(
+      "Opening a window on the desktop…",
+    );
     await windowEntry(page).click({ force: true });
     answer();
-    await expect(sessionMenu(page)).toBeHidden();
+    await expect(windowLine(page)).toHaveText("A window opened on the desktop");
+    await expect(windowEntry(page)).not.toHaveAttribute("aria-disabled");
+    await expect(windowEntry(page)).toBeFocused();
     expect(sent).toEqual([{}]);
   },
 );
+
+for (const { window, notice } of [
+  {
+    window: {
+      outcome: "opened",
+      output: "DP-3",
+      workspace: "7",
+      newWorkspace: true,
+      says: "A window opened on workspace 7 of DP-3",
+    },
+    notice: false,
+  },
+  {
+    window: {
+      outcome: "waiting",
+      says: "A window opened, but the monitors are powered off, so it has no workspace of its own; it will appear on the workspace a monitor shows when the monitors come on",
+    },
+    notice: true,
+  },
+  {
+    window: {
+      outcome: "alreadyOpen",
+      says: "A window the board opened for this session is still open on the desktop; no other was opened",
+    },
+    notice: true,
+  },
+])
+  test(
+    `the menu stays open and says what a press for a window did: ${window.outcome}`,
+    { tag: "@any-size" },
+    async ({ page, sessions }) => {
+      await page.route(WINDOW_ROUTE, (route) =>
+        route.fulfill({ json: { window } }),
+      );
+      const { sid } = await sessions.add();
+      await page.goto(`/#${sid}`);
+      await openSessionMenu(page);
+
+      await windowEntry(page).click();
+      await expect(windowLine(page)).toHaveText(window.says);
+      await expect(windowLine(page)).toContainClass(
+        notice ? "entry-says notice" : "entry-says",
+      );
+      if (!notice) await expect(windowLine(page)).not.toContainClass("notice");
+      await expect(sessionMenu(page)).toBeVisible();
+      await expect(windowEntry(page)).toBeFocused();
+      await expect(
+        sessionMenu(page).locator("#attach-actions").getByRole("alert"),
+      ).toHaveCount(0);
+
+      await closeSessionMenu(page);
+      await openSessionMenu(page);
+      await expect(windowEntry(page)).toBeVisible();
+      await expect(windowLine(page)).toHaveCount(0);
+    },
+  );
+
+test(
+  "another press for a window takes away what the last one said",
+  { tag: "@any-size" },
+  async ({ page, sessions }) => {
+    const says = "A window opened on workspace 7 of DP-3";
+    let presses = 0;
+    let answer!: () => void;
+    const answered = new Promise<void>((resolve) => (answer = resolve));
+    await page.route(WINDOW_ROUTE, async (route) => {
+      presses += 1;
+      if (presses === 1)
+        return route.fulfill({ json: { window: { outcome: "opened", says } } });
+      await answered;
+      return route.fulfill({ status: 503, json: { error: "made-up refusal" } });
+    });
+    const { sid } = await sessions.add();
+    await page.goto(`/#${sid}`);
+    await openSessionMenu(page);
+
+    await windowEntry(page).click();
+    await expect(windowLine(page)).toHaveText(says);
+    await windowEntry(page).click();
+    await expect(windowLine(page)).toHaveText(
+      "Opening a window on the desktop…",
+    );
+    answer();
+    await expect(
+      sessionMenu(page).locator("#attach-actions").getByRole("alert"),
+    ).toHaveText("made-up refusal");
+    await expect(windowLine(page)).toHaveCount(0);
+  },
+);
+
+test(
+  "markup in what the server says of a window is shown as it is written",
+  { tag: "@any-size" },
+  async ({ page, sessions }) => {
+    const says = 'A window opened on workspace <b id="bold">7</b> of DP-3';
+    await page.route(WINDOW_ROUTE, (route) =>
+      route.fulfill({ json: { window: { outcome: "opened", says } } }),
+    );
+    const { sid } = await sessions.add();
+    await page.goto(`/#${sid}`);
+    await openSessionMenu(page);
+
+    await windowEntry(page).click();
+    await expect(windowLine(page)).toHaveText(says);
+    await expect(page.locator("#bold")).toHaveCount(0);
+  },
+);
+
+test("in a wide font the longest sentence on a window stays inside a phone's menu", async ({
+  page,
+  isMobile,
+  sessions,
+}) => {
+  test.skip(!isMobile, "only a phone's menu is this narrow");
+  const says =
+    "The window opened on DP-3 (Maker Model 0001), because the session output DP-9 is not connected; A window opened on workspace 7 of DP-3, not on a new workspace; it was left there";
+  await page.route(WINDOW_ROUTE, (route) =>
+    route.fulfill({ json: { window: { outcome: "opened", says } } }),
+  );
+  const { sid } = await sessions.add();
+  await page.setViewportSize({ width: 375, height: 667 });
+  await page.goto(`/#${sid}`);
+  await useWideFont(page);
+  await openSessionMenu(page);
+
+  await pressInMenu(page, "#session-window");
+  const line = windowLine(page);
+  await expect(line).toHaveText(says);
+  const { width, height, visibleWidth, visibleHeight } = await scrollOf(line);
+  expect(width, "the width of the sentence").toBeLessThanOrEqual(visibleWidth);
+  expect(height, "the height of the sentence").toBeLessThanOrEqual(
+    visibleHeight,
+  );
+  const sheet = await rectangleOf(sessionMenu(page));
+  const { left, right } = await rectangleOf(line);
+  expect(left).toBeGreaterThanOrEqual(sheet.left);
+  expect(right).toBeLessThanOrEqual(sheet.right);
+  await pressForTrial(page, "#archive");
+  await pressForTrial(page, "#end-session");
+});
 
 test(
   "a window that could not be opened is said in the menu, in the server's words",

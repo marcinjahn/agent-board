@@ -4,6 +4,7 @@
 import { createRef } from "preact";
 
 import { openSessionWindow } from "../session-window.ts";
+import type { WindowSaid } from "../stores/selection.ts";
 import { CommandToCopy } from "./command-to-copy.tsx";
 
 export type AttachSnapshot = {
@@ -12,8 +13,8 @@ export type AttachSnapshot = {
   name: string;
   /** A window is being opened, so another press would do nothing. */
   underWay: boolean;
-  /** Why the last press opened no window, or "". */
-  failed: string;
+  /** What became of the last press. */
+  said: WindowSaid | null;
 };
 
 const actions = createRef<HTMLDivElement>();
@@ -24,6 +25,29 @@ export function focusAttachControl(): boolean {
   const button = actions.current?.querySelector("button");
   button?.focus({ preventScroll: true });
   return !!button;
+}
+
+function WindowLine({
+  underWay,
+  said,
+}: Pick<AttachSnapshot, "underWay" | "said">) {
+  if (!underWay && said?.look === "failure")
+    return (
+      <span key="failure" class="pause-reason" role="alert">
+        {said.words}
+      </span>
+    );
+  const words = underWay ? "Opening a window on the desktop…" : said?.words;
+  if (!words) return null;
+  return (
+    <p
+      key="says"
+      class={"entry-says" + (said?.look === "notice" ? " notice" : "")}
+      role="status"
+    >
+      {words}
+    </p>
+  );
 }
 
 export function AttachControl({ attach }: { attach: AttachSnapshot | null }) {
@@ -42,17 +66,15 @@ export function AttachControl({ attach }: { attach: AttachSnapshot | null }) {
             class="btn"
             id="session-window"
             aria-disabled={attach.underWay ? "true" : undefined}
-            onClick={() => {
+            onClick={(event) => {
+              /* By hand, because iOS gives a tapped button none. */
+              event.currentTarget.focus({ preventScroll: true });
               if (!attach.underWay) void openSessionWindow(attach.sid);
             }}
           >
-            Open a terminal window
+            Open a terminal window on the desktop
           </button>
-          {attach.failed && (
-            <span class="pause-reason" role="alert">
-              {attach.failed}
-            </span>
-          )}
+          <WindowLine underWay={attach.underWay} said={attach.said} />
         </>
       )}
     </div>

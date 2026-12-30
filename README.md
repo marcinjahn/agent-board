@@ -2927,10 +2927,26 @@ from a terminal. Use the session from the board, join it with that command, or o
 from its menu.
 
 The menu of a live controllable session, however it was started, has the line `agent-board attach
-<name>` with a "Copy" button, and "Open a terminal window". The latter opens a window that runs
-`attach`, where a start's window would open; closing it leaves the session running. It needs what a
-start with a window needs, and when no window opens the menu says why and the session is untouched.
-It works also with `AGENT_BOARD_START_WINDOW=0`.
+<name>` with a "Copy" button, and "Open a terminal window on the desktop". The latter opens a window
+that runs `attach`, where a start's window would open; closing it leaves the session running. It
+needs what a start with a window needs, and when no window opens the menu says why and the session is
+untouched. It works also with `AGENT_BOARD_START_WINDOW=0`.
+
+The menu stays open after the press and says what it did: on which workspace of which output the
+window opened, that it waits for the monitors to come on, or that a window the board opened for this
+session is still open. In the last case no other window opens. Close that window, or detach in it, to
+open a new one.
+
+- Only a window opened from the menu counts. A terminal in which you ran `agent-board attach`
+  yourself does not, nor does the window the session was started in.
+- A window counts while its `attach` runs, so a press in the moment it closes may still say that it
+  is open.
+- Two boards that run from one checkout and have sessions of the same name are told apart by the
+  directory of their control sockets. Where the process in a window does not show which one it uses,
+  they are not.
+
+What the menu says, and that a second press opens no other window, was tested with a stand-in for the
+desktop only: not tried in a real window.
 
 The "Resume in…" sheet of an ended session has the same switch. "Resume" follows the setting.
 
@@ -2938,7 +2954,9 @@ For a script, `POST /api/start` and `POST /api/sessions/<sid>/resumed-start` tak
 `window`; without it the setting decides. `GET /api/start` has `openWindow`, the setting, and
 `withoutWindow` with `available` and `reason` for a start without a window. `POST
 /api/sessions/<sid>/window` with `{}` opens the window; a paired device and the owner may ask, a
-session never.
+session never. Its answer has `window`: `outcome` is `opened`, `waiting` (every monitor is powered
+off) or `alreadyOpen`, and `says` is the sentence the menu shows. Where they are known it also has
+`output`, `workspace` and `newWorkspace`, and `fallback` if the window is not on the session output.
 
 By the manual pages only, not tried: if the launcher prints a line outside the session's own
 terminal, the journal keeps it with the command line of a process of that unit, which can hold the

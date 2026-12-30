@@ -14,7 +14,7 @@ use crate::error::Error;
 use crate::handlers::start::{EventFields, record};
 use crate::pipeline::remote_text;
 use crate::routes::Id;
-use crate::start;
+use crate::start::{self, WindowOutcome};
 use crate::state::AppState;
 
 const OPENED: &str = "session_window_opened";
@@ -22,8 +22,8 @@ const OPENED: &str = "session_window_opened";
 const NOT_LAUNCHED: &str =
     "this session was not started with the launcher, so no window can be opened for it";
 
-/// Opens a window that attaches to the session and answers once it is there. Whatever fails, the
-/// session runs on as it did.
+/// Opens a window that attaches to the session, unless one the board opened is still open, and
+/// answers what it did once the window is there. Whatever fails, the session runs on as it did.
 pub(crate) async fn open(
     app: Arc<AppState>,
     sid: Id,
@@ -36,26 +36,33 @@ pub(crate) async fn open(
     // Before the lock of starts, so that a refusal does not wait for a start that is under way.
     resolve(&app, &sid).await?;
     // In a task of its own, as a client that leaves drops this future.
-    tokio::spawn(open_and_record(app, sid, remote)).await??;
-    Ok(json!({}))
+    let outcome = tokio::spawn(open_and_record(app, sid, remote)).await??;
+    Ok(json!({"window": outcome}))
 }
 
-/// Opens the window under the lock of starts, as both move the focus, and records it.
-async fn open_and_record(app: Arc<AppState>, sid: Id, remote: Option<IpAddr>) -> Result<(), Error> {
+/// Opens the window under the lock of starts, as both move the focus, and records one that was
+/// opened.
+async fn open_and_record(
+    app: Arc<AppState>,
+    sid: Id,
+    remote: Option<IpAddr>,
+) -> Result<WindowOutcome, Error> {
     let _start = app.starts.lock().await;
     // Looked up again, as the session may have ended while the lock was waited for.
     let session = resolve(&app, &sid).await?;
     session.info().await?;
     let name = session.name().clone();
     let (worker, attached) = (Arc::clone(&app), name.clone());
-    tokio::task::spawn_blocking(move || start::open_window(&worker, &attached))
+    let outcome = tokio::task::spawn_blocking(move || start::open_window(&worker, &attached))
         .await?
         .map_err(|failure| {
             tracing::warn!("cannot open a window for session {sid}: {failure}");
             Error::rejected(StatusCode::SERVICE_UNAVAILABLE, failure.to_string())
         })?;
-    record(&app, OPENED, event_fields(&sid, &name, remote)).await;
-    Ok(())
+    if outcome.opened_one() {
+        record(&app, OPENED, event_fields(&sid, &name, remote)).await;
+    }
+    Ok(outcome)
 }
 
 async fn resolve(app: &Arc<AppState>, sid: &Id) -> Result<ControllableSession, Error> {

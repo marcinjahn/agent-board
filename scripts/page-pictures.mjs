@@ -2688,6 +2688,19 @@ function menuScene(name, hash, shown) {
   });
 }
 
+/* The menu after a press for a window, which the server answers with `answer`. */
+function windowScene(name, answer) {
+  return pauseScene(name, {
+    hash: "catalogue",
+    answers: { "api/sessions/catalogue/window": { POST: answer } },
+    steps: [
+      OPEN_THE_MENU,
+      { click: "#session-window" },
+      { show: "#attach-actions [role=status]" },
+    ],
+  });
+}
+
 function headScene(name, hash, shown, more) {
   return pauseScene(name, { hash, steps: [{ show: shown }], ...more });
 }
@@ -2770,6 +2783,34 @@ const PAUSE_SCENES = [
       { click: "#session-window" },
       { show: `text=${WINDOW_REFUSED}` },
     ],
+  }),
+  windowScene("menu-attach-opening", { never: true }),
+  windowScene("menu-attach-opened", {
+    body: {
+      window: {
+        outcome: "opened",
+        output: "DP-3",
+        workspace: "7",
+        newWorkspace: true,
+        says: "A window opened on workspace 7 of DP-3",
+      },
+    },
+  }),
+  windowScene("menu-attach-waiting-window", {
+    body: {
+      window: {
+        outcome: "waiting",
+        says: "A window opened, but the monitors are powered off, so it has no workspace of its own; it will appear on the workspace a monitor shows when the monitors come on",
+      },
+    },
+  }),
+  windowScene("menu-attach-already-open", {
+    body: {
+      window: {
+        outcome: "alreadyOpen",
+        says: "A window the board opened for this session is still open on the desktop; no other was opened",
+      },
+    },
   }),
   // An id as long as Claude's own, which the made-up ids of the boards are not.
   pauseScene("menu-session-id", {

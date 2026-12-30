@@ -653,15 +653,19 @@ test("the menu joins and opens a live session that has a name", async () => {
     sid: "a",
     name: "made-up",
     underWay: false,
-    failed: "",
+    said: null,
   });
   assert.strictEqual(menuOf("b")?.attach, null);
   assert.strictEqual(menuOf("over")?.attach, null);
 
   Selection.windowsOpening.value = { a: true };
-  Selection.windowFailed.value = { sid: "a", words: "no desktop" };
   assert.strictEqual(menuOf("a")?.attach?.underWay, true);
-  assert.strictEqual(menuOf("a")?.attach?.failed, "no desktop");
+
+  const ofA = { sid: "a", look: "failure", words: "no desktop" } as const;
+  Selection.windowSaid.value = ofA;
+  assert.deepStrictEqual(menuOf("a")?.attach?.said, ofA);
+  Selection.windowSaid.value = { ...ofA, sid: "b" };
+  assert.strictEqual(menuOf("a")?.attach?.said, null);
 });
 
 /* The page at the session a, drawn nowhere, with its menu open. */
@@ -817,7 +821,7 @@ describe("the menu on the page", { timeout: 30_000 }, () => {
       assert.deepStrictEqual(tag, untagged(sid));
     });
 
-  test("it closes once the window is opened, which is asked for once", async () => {
+  test("it stays open and says that the window opened, which is asked for once", async () => {
     const page = await menuOnThePage();
     const { openSessionWindow } = await import("../../src/session-window.ts");
     await page.readWith({ name: "made-up" });
@@ -825,9 +829,26 @@ describe("the menu on the page", { timeout: 30_000 }, () => {
     const opened = openSessionWindow("a");
     assert.strictEqual(page.menu().attach?.underWay, true);
     await openSessionWindow("a");
-    assert.strictEqual(page.Layout.menuOpen.value, true);
+    assert.strictEqual(page.menu().attach?.said, null);
     await opened;
-    assert.strictEqual(page.Layout.menuOpen.value, false);
+    assert.strictEqual(page.Layout.menuOpen.value, true);
+    assert.strictEqual(page.menu().attach?.underWay, false);
+    assert.deepStrictEqual(page.menu().attach?.said, {
+      sid: "a",
+      look: "plain",
+      words: "A window opened on the desktop",
+    });
+  });
+
+  test("closed while a window is being opened, it says nothing of it later", async () => {
+    const page = await menuOnThePage();
+    const { openSessionWindow } = await import("../../src/session-window.ts");
+    await page.readWith({ name: "made-up" });
+    page.draw();
+    const opened = openSessionWindow("a");
+    page.Page.closeSessionMenu();
+    await opened;
+    assert.strictEqual(page.Selection.windowSaid.value, null);
   });
 
   test("it stays open and says why there is no window, until it is closed", async () => {
@@ -839,10 +860,14 @@ describe("the menu on the page", { timeout: 30_000 }, () => {
     await openSessionWindow("a");
     assert.strictEqual(page.Layout.menuOpen.value, true);
     assert.strictEqual(page.menu().attach?.underWay, false);
-    assert.strictEqual(page.menu().attach?.failed, "HTTP 500");
+    assert.deepStrictEqual(page.menu().attach?.said, {
+      sid: "a",
+      look: "failure",
+      words: "HTTP 500",
+    });
 
     page.Page.closeSessionMenu();
-    assert.strictEqual(page.Selection.windowFailed.value, null);
+    assert.strictEqual(page.Selection.windowSaid.value, null);
   });
 
   test("asking one of its two questions takes back the other", async () => {

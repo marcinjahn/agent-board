@@ -64,5 +64,12 @@ export const tagFailed = signal<string | null>(null);
 /* The sids for which a terminal window is being opened. */
 export const windowsOpening = signal<Record<string, true>>({});
 
-/* Why the last press for a terminal window opened none. */
-export const windowFailed = signal<{ sid: string; words: string } | null>(null);
+/* What became of a press for a terminal window. */
+export type WindowSaid = {
+  sid: string;
+  look: "plain" | "notice" | "failure";
+  words: string;
+};
+
+/* Of the last press, until the next one or until the menu is closed. */
+export const windowSaid = signal<WindowSaid | null>(null);

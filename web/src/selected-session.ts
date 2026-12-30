@@ -149,7 +149,7 @@ function select(sid: string | null): void {
   SelectionStore.confirmArchive.value = null;
   SelectionStore.archiveFailed.value = null;
   SelectionStore.tagFailed.value = null;
-  SelectionStore.windowFailed.value = null;
+  SelectionStore.windowSaid.value = null;
 }
 
 /* Takes the items of the selected session as they are to be shown. */

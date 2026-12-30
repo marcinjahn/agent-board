@@ -42,7 +42,7 @@ const entriesOf = (menu: Locator) =>
   menu.locator(".control-actions .btn:not(.tag-choice)");
 
 /** A live session with a name can be joined from a terminal and given a window. */
-const JOINS = ["Copy", "Open a terminal window"];
+const JOINS = ["Copy", "Open a terminal window on the desktop"];
 
 /** What a press left in the head, whose menu can say the same. */
 const headReason = (page: Page) => page.locator("#session > .pause-reason");

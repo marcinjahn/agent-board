@@ -356,11 +356,17 @@ back when the tag goes, at a detach and at the session's end (`host/viewers.rs`)
 - `TransientUnits` (`board-desktop/src/transient_unit.rs`) is the one piece that runs a line as a
   unit, for the `plain` placement and for a start without a window.
 - A placement looks for the window of the process that the opening spawned, by the ancestry its
-  watch gives: for a start, the session host's, and for "Open a terminal window"
+  watch gives: for a start, the session host's, and for "Open a terminal window on the desktop"
   (`POST /api/sessions/<sid>/window`), that of the `agent-board attach` it spawned, since a session
   that already runs is no ancestor of its new window. The board knows its own `attach` by a random
   word of that opening, which it gives by the hidden option `attach --opening <word> <name>`. No
   other `attach` to the session is taken for it, also with `plain`, which compares no window.
+- That request opens no window while an `attach --opening` of any word runs for the session
+  (`has_window()` in `start/attach_watch.rs`). Sessions of another board can have the same name, so
+  the process must have been called by the whole path of the binary this board's launcher runs, and
+  must use this board's control-socket directory if its environment shows one. The path it was called
+  by is compared, not its `exe` link, which names no such file once an update has replaced the
+  binary.
 - Such a unit has a fixed description, and no word of the start is in it: without one the user
   manager writes the command line into the journal. By the manual pages only, not tried: a line
   printed outside the session's terminal (by the terminal, its shell, the launcher or something they

@@ -3451,13 +3451,17 @@
     user-select: text;
   }
 
-  /* What an entry of the session's menu does, or why there is none. */
+  /* What an entry of the session's menu does or did, or why there is none. */
   .entry-says {
     margin: 0;
     color: var(--ink-2);
     font-size: var(--text-small);
     line-height: var(--leading-small);
     overflow-wrap: anywhere;
+  }
+
+  .entry-says.notice {
+    color: var(--mark-warn);
   }
 
   .pause-reason {

@@ -126,6 +126,52 @@ fn ask_for_a_window(starting: &Starting) -> (u16, Value) {
     ask_for_a_window_of(starting, ASKED_SESSION_ID, &json!({}))
 }
 
+/// The answer to a request that opened a window on the new workspace `workspace`.
+fn opened_on_workspace(workspace: u32) -> (u16, Value) {
+    (
+        200,
+        json!({"window": {
+            "outcome": "opened",
+            "output": FIRST_OUTPUT,
+            "workspace": workspace.to_string(),
+            "newWorkspace": true,
+            "says": format!("A window opened on workspace {workspace} of {FIRST_OUTPUT}"),
+        }}),
+    )
+}
+
+/// Asserts that a request for a window is answered that one is still open, and that nothing was
+/// asked of the desktop for it.
+fn assert_still_open(starting: &Starting) {
+    let desktop = &starting.desktop;
+    let before = (
+        desktop.terminal_calls().len(),
+        desktop.umbriel_requests(),
+        desktop.windows().len(),
+        starting.board.events(Some(WINDOW_OPENED)).len(),
+    );
+
+    assert_eq!(
+        ask_for_a_window(starting),
+        (
+            200,
+            json!({"window": {
+                "outcome": "alreadyOpen",
+                "says": "A window the board opened for this session is still open on the desktop; \
+                         no other was opened",
+            }})
+        )
+    );
+
+    let after = (
+        desktop.terminal_calls().len(),
+        desktop.umbriel_requests(),
+        desktop.windows().len(),
+        starting.board.events(Some(WINDOW_OPENED)).len(),
+    );
+    assert_eq!(after, before);
+}
+
 /// Asserts that the session runs on after a window that did not open, which left no event.
 fn assert_runs_on_without_a_window(starting: &Starting, name: &str) {
     assert!(is_live(starting));
@@ -297,7 +343,7 @@ fn a_window_for_a_running_session_attaches_to_it_and_gives_the_keyboard_back() {
     let desktop = &starting.desktop;
     let earlier = desktop.add_window(FIRST_OUTPUT);
 
-    assert_eq!(ask_for_a_window(&starting), (200, json!({})));
+    assert_eq!(ask_for_a_window(&starting), opened_on_workspace(2));
 
     let terminal = starting.terminal_words();
     let opening = terminal.get(4).map_or("", String::as_str);
@@ -342,7 +388,7 @@ fn a_window_is_found_while_another_terminal_is_attached() {
         u32::try_from(attached.pid().as_raw_nonzero().get()).expect("a process ID is positive");
     let earlier = desktop.add_window_on(&desktop.workspace_id(FIRST_OUTPUT, 1), attached_pid);
 
-    assert_eq!(ask_for_a_window(&starting), (200, json!({})));
+    assert_eq!(ask_for_a_window(&starting), opened_on_workspace(2));
 
     let (requests, _) = separate_spawn(&desktop.umbriel_requests());
     assert_eq!(requests, requests_of_a_window(&earlier));
@@ -356,6 +402,53 @@ fn a_window_is_found_while_another_terminal_is_attached() {
         PATIENCE,
         "both terminals to be viewers",
     );
+}
+
+#[test]
+fn no_other_window_opens_until_the_one_the_board_opened_is_closed() {
+    let (starting, _) = started_without_a_window();
+    let desktop = &starting.desktop;
+    assert_eq!(ask_for_a_window(&starting), opened_on_workspace(1));
+
+    assert_still_open(&starting);
+
+    desktop.close_terminal(desktop.spawned()[1].pid);
+    assert_eq!(ask_for_a_window(&starting), opened_on_workspace(2));
+    assert_eq!(desktop.spawned().len(), 3);
+    assert_eq!(starting.board.events(Some(WINDOW_OPENED)).len(), 2);
+}
+
+#[test]
+fn a_window_from_before_an_update_of_the_board_is_still_known() {
+    let (starting, _) = started_without_a_window();
+    assert_eq!(ask_for_a_window(&starting), opened_on_workspace(1));
+
+    let binary = starting.board.checkout().join(".bin/agent-board");
+    let staged = binary.with_file_name("staged");
+    fs::copy(&binary, &staged).expect("a new binary");
+    fs::rename(&staged, &binary).expect("it takes the place of the old one");
+
+    assert_still_open(&starting);
+}
+
+#[test]
+fn a_window_opened_while_the_monitors_are_powered_off_waits() {
+    let (starting, _) = started_without_a_window();
+    starting.desktop.power_off();
+
+    assert_eq!(
+        ask_for_a_window(&starting),
+        (
+            200,
+            json!({"window": {
+                "outcome": "waiting",
+                "says": "A window opened, but the monitors are powered off, so it has no workspace \
+                         of its own; it will appear on the workspace a monitor shows when the \
+                         monitors come on",
+            }})
+        )
+    );
+    assert_eq!(starting.board.events(Some(WINDOW_OPENED)).len(), 1);
 }
 
 #[test]

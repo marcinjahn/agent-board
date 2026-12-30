@@ -46,21 +46,16 @@ export type MenuSnapshot = {
   sessionId: string | null;
 };
 
-/* The menu with nothing asked and no failure said; the same object where that is so already. */
+/* The menu with nothing asked and nothing said of a press; the same object where that is so already. */
 export function withNothingAsked(menu: MenuSnapshot): MenuSnapshot {
   const { archive, tag, attach } = menu;
-  if (
-    !archive?.confirming &&
-    !archive?.failed &&
-    !tag?.failed &&
-    !attach?.failed
-  )
+  if (!archive?.confirming && !archive?.failed && !tag?.failed && !attach?.said)
     return menu;
   return {
     ...menu,
     archive: archive && { ...archive, confirming: false, failed: false },
     tag: tag && { ...tag, failed: false },
-    attach: attach && { ...attach, failed: "" },
+    attach: attach && { ...attach, said: null },
   };
 }
 

@@ -574,6 +574,26 @@ export type PausedSession = { sid: string; title: string | null };
 /** `POST /api/sessions/{sid}/ending` on a paused session that is not live. */
 export type PauseEndedReply = { pauseEnded: true };
 
+/** `POST /api/sessions/{sid}/window`. */
+export type SessionWindowReply = {
+  window: {
+    outcome: OrNewer<"opened" | "waiting" | "alreadyOpen">;
+    /** Where it opened, if the placement knows. */
+    output?: string;
+    workspace?: string;
+    newWorkspace?: boolean;
+    /** When the session output could not be used. */
+    fallback?: {
+      configured: string;
+      reason: OrNewer<"notConnected" | "poweredOff">;
+      used: string;
+      usedIdentity?: string;
+    };
+    /** All of it in a sentence. */
+    says: string;
+  };
+};
+
 /* Of the board's addresses, `GET /api/addresses`. */
 
 export type AddressesReply = {
