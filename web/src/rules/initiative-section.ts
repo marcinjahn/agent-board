@@ -158,6 +158,8 @@ export type StepRow = {
   title: string;
   mark: Mark;
   done: boolean;
+  /** How many of the tasks are done, of a phase in progress; null on every other row. */
+  progress: Progress | null;
   parts: LinePart[];
 };
 
@@ -322,15 +324,15 @@ function counted(number: number, one: string, many?: string): string {
   return number + " " + (number === 1 ? one : many || one + "s");
 }
 
-function progress(done: number, total: number, one: string): string {
-  return done + " of " + counted(total, one);
+function taskProgress(phase: Phase): Progress {
+  var tasks = phase.tasks || [];
+  return { done: tasks.filter(isCompleted).length, total: tasks.length };
 }
 
 /* Null for a phase without tasks: its sentence says why it has none. */
 function taskCountText(phase: Phase): string | null {
-  if (!phase.tasks || !phase.tasks.length) return null;
-  var done = phase.tasks.filter(isCompleted).length;
-  return progress(done, phase.tasks.length, "task");
+  var { done, total } = taskProgress(phase);
+  return total ? done + " of " + counted(total, "task") : null;
 }
 
 /* "2 entries and 1 field could not be read", or null where nothing was left out. */
@@ -498,12 +500,38 @@ function nextFirst(open: Phase[], plan: Plan): Phase[] {
   });
 }
 
+/* The phase with more of its tasks done comes first. The fractions are compared by their cross
+   products, which are exact; a phase without tasks has none done. */
+function furthestFirst(one: Phase, other: Phase): number {
+  var a = taskProgress(one);
+  var b = taskProgress(other);
+  return b.done * (a.total || 1) - a.done * (b.total || 1);
+}
+
+/* The phases in progress of each group change places among themselves, the furthest first, and
+   equal ones stay as they stand. Every other phase keeps its place. */
+function byProgress(phases: Phase[]): Phase[] {
+  var ranked = new Map<GroupKey, Phase[]>();
+  phases
+    .filter(isInProgress)
+    .sort(furthestFirst)
+    .forEach(function (phase) {
+      var group = groupOf(phase);
+      var sharing = ranked.get(group);
+      if (sharing) sharing.push(phase);
+      else ranked.set(group, [phase]);
+    });
+  return phases.map(function (phase) {
+    return isInProgress(phase) ? ranked.get(groupOf(phase))!.shift()! : phase;
+  });
+}
+
 function groups(plan: Plan): Groups {
   var completed = latestFirst(plan.phases.filter(isFinished));
   var open = plan.phases.filter(function (phase) {
     return !isFinished(phase);
   });
-  return { open: nextFirst(open, plan), completed: completed };
+  return { open: byProgress(nextFirst(open, plan)), completed: completed };
 }
 
 /* The mark of a phase or a task. Without a sentence, as from an earlier server, its status is
@@ -638,12 +666,14 @@ function phaseSays(phase: Phase): LinePart[] {
   return parts.length ? parts : said([sentencePart(mark)]);
 }
 
+/* Beside the bar of a phase in progress the count is drawn without what it counts. */
 function phaseParts(phase: Phase): LinePart[] {
   var count = taskCountText(phase);
   var says = phaseSays(phase);
-  return count
-    ? [{ text: count, spoken: count + " done", look: "whole" }, ...says]
-    : says;
+  if (!count) return says;
+  var { done, total } = taskProgress(phase);
+  var text = isInProgress(phase) ? done + " of " + total : count;
+  return [{ text: text, spoken: count + " done", look: "whole" }, ...says];
 }
 
 function startedPart(task: Task): LinePart | null {
@@ -692,6 +722,7 @@ function taskRow(key: string, task: Task, group: GroupKey): StepRow {
     title: task.title || "",
     mark: stepMark(task),
     done: isCompleted(task),
+    progress: null,
     parts: taskParts(task),
   };
 }
@@ -740,6 +771,7 @@ function rows(plan: Plan | null, folds: Folds): Row[] {
       title: phase.title || "",
       mark: stepMark(phase),
       done: isFinished(phase),
+      progress: isInProgress(phase) ? taskProgress(phase) : null,
       parts: phaseParts(phase),
     };
     if (!row.open) return [row];

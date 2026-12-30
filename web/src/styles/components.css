@@ -584,6 +584,30 @@
     flex: 1 1 auto;
   }
 
+  /* The bar of a phase in progress, a thin line as wide as the row's text. The fill has the whole
+     height, so the edge is painted as the last background, seen only where nothing is filled. */
+  .grouped-row[data-step] .meter {
+    --filled: calc(var(--share) * 100%);
+    width: auto;
+    height: var(--space-1);
+    margin: 2px 0;
+    border-color: transparent;
+    /* Anything done shows 2 px at least, and anything left to do leaves 2 px unfilled. */
+    background:
+      linear-gradient(
+          to right,
+          var(--mark-good)
+            min(
+              max(var(--filled), min(var(--share) * 1000000px, 2px)),
+              100% - min((1 - var(--share)) * 1000000px, 2px)
+            ),
+          transparent 0
+        )
+        border-box,
+      linear-gradient(var(--figure-ground), var(--figure-ground)) padding-box,
+      var(--figure-edge);
+  }
+
   .grouped-note {
     margin: 0;
     padding: 6px 28px 0;

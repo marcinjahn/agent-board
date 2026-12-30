@@ -1271,13 +1271,18 @@ The rows are not items: they have no item numbers and no search applies to them.
 walks them, and Space shows or hides a phase's tasks.
 
 The order within a group: first those in progress, then the others, each behind the phases it waits
-for. A phase that waits for one the plan does not have, or in a circle, comes last. Phases that this
-leaves equal stay in the order of the file. The completed ones are ordered by when they ended. Where
+for. A phase that waits for one the plan does not have, or in a circle, comes last. Those in progress
+go from the one with the largest share of its tasks done to the one with the smallest, so tasks added
+to a phase can move it down. Phases that this leaves equal stay in the order of the file. The
+completed ones are ordered by when they ended. Where
 that is not recorded, the time the phase's `TASKS.json` last changed stands in for it, for the order
 only.
 
 The line of a phase says first how many of its tasks are done, then, while it is worked on, for how
-long (`9 of 16 tasks · working for 2 h`), and in short what it is doing. A completed phase with
+long, and in short what it is doing. A phase in progress has a thin bar of the share done between its
+title and its line, as wide as the title's column, so that the bars of the list stand under each
+other, and its count leaves out the word "tasks" (`9 of 16 · working for 2 h`); without tasks the bar
+is empty and there is no count. A completed phase with
 nothing else to say says how long ago it finished. The line of a task says when it started or
 finished, such as `started 42 min ago` or `finished 2 h ago`, and that of a finished task also how
 long it ran (`ran 1 h 20 min`), as a sheet does: the time from start to finish on the clock, waits

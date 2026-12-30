@@ -70,6 +70,7 @@ const ROW_MARKS = [
   "mark-warn",
   "mark-idle",
   "edge",
+  "figure-edge",
 ];
 
 const STATE_MARKS = [
@@ -357,6 +358,7 @@ const WITHOUT_TEXT = {
   "ink-3": "the knob of a switch that is off",
   "accent-ink": "the knob of a switch that is on",
   "mark-good": "the amount of a bar",
+  "figure-edge": "the edge of what a row's bar leaves unfilled",
   "mark-idle": "the mark on a tab of a silenced session",
   ...Object.fromEntries(TAGS.map((tag) => [tag, "a tag edge or its square"])),
   dim: "what covers the page under a sheet",

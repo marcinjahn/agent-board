@@ -300,6 +300,47 @@ test("every task sent is counted, and only completed is done", () => {
   assert.strictEqual(taskCountText(phase("1", "pending", { tasks: [] })), null);
 });
 
+/* Tasks of which the first `done` are completed. */
+const tasksDone = (done: number, total: number) =>
+  Array.from({ length: total }, (_, index) =>
+    task(String(index + 1), index < done ? "completed" : "pending"),
+  );
+
+test("the row of a phase in progress has its done tasks and all of them", () => {
+  const ofPhase = (status: string, tasks: Task[] | null, mark?: string) =>
+    rowOf(
+      phase("1", status, {
+        tasks,
+        ...(mark ? { says: says("a sentence", mark) } : {}),
+      }),
+    ).progress;
+  assert.deepStrictEqual(ofPhase("in_progress", tasksDone(3, 7)), {
+    done: 3,
+    total: 7,
+  });
+  assert.deepStrictEqual(ofPhase("in_progress", tasksDone(2, 2), "waiting"), {
+    done: 2,
+    total: 2,
+  });
+  for (const none of [null, []])
+    assert.deepStrictEqual(ofPhase("in_progress", none), {
+      done: 0,
+      total: 0,
+    });
+  assert.strictEqual(ofPhase("pending", tasksDone(1, 2)), null);
+  assert.strictEqual(ofPhase("completed", tasksDone(1, 2), "warn"), null);
+  assert.strictEqual(ofPhase("completed", tasksDone(2, 2), "done"), null);
+});
+
+test("a row with a bar draws its count without the word, which is still heard", () => {
+  const countPart = (status: string) =>
+    rowOf(phase("1", status, { tasks: tasksDone(3, 7) })).parts[0];
+  assert.strictEqual(partWords(countPart("in_progress")), "3 of 7");
+  assert.strictEqual(countPart("in_progress").spoken, "3 of 7 tasks done");
+  assert.strictEqual(partWords(countPart("pending")), "3 of 7 tasks");
+  assert.strictEqual(countPart("pending").spoken, "3 of 7 tasks done");
+});
+
 test("a row's count is of the task rows under it", () => {
   const { detail, session } = fixture;
   const drawn = rows(
@@ -313,13 +354,13 @@ test("a row's count is of the task rows under it", () => {
       (other) => other.kind === "task" && other.key.startsWith(`${row.key}/`),
     );
     const count = countOf(row);
-    const total = count ? Number(/ of (\d+) /.exec(count)![1]) : 0;
+    const total = count ? Number(/ of (\d+)/.exec(count)![1]) : 0;
     assert.strictEqual(listed.length, total, row.key);
   }
   const { current } = session.initiative;
   assert.strictEqual(
     countOf(phaseRows.find((row) => row.key === `phase/${current.id}`)!),
-    `${current.done} of ${current.total} tasks`,
+    `${current.done} of ${current.total}`,
   );
 });
 
@@ -393,6 +434,133 @@ test("open phases: those that warn, those in progress, then the rest by what the
     ),
     ["5", "7", "4", "6", "3", "8", "2", "1"],
   );
+});
+
+/* A phase in progress with `done` of `total` tasks done, waiting for nothing. */
+const under = (
+  id: string,
+  done: number,
+  total: number,
+  more: Partial<Phase> = {},
+) =>
+  phase(id, "in_progress", {
+    waitsFor: [],
+    tasks: tasksDone(done, total),
+    ...more,
+  });
+
+test("phases in progress stand from the one with the most of its tasks done to the one with the least", () => {
+  assert.deepStrictEqual(
+    open(
+      under("1", 1, 12),
+      under("2", 3, 5),
+      under("3", 5, 6),
+      under("4", 2, 3),
+      under("5", 199, 200),
+      under("6", 2, 2),
+    ),
+    ["6", "5", "3", "4", "2", "1"],
+  );
+});
+
+test("phases in progress with equal shares done stand in the file's order", () => {
+  assert.deepStrictEqual(
+    open(under("1", 1, 2), under("2", 2, 4), under("3", 3, 6)),
+    ["1", "2", "3"],
+  );
+  assert.deepStrictEqual(
+    open(under("3", 3, 6), under("2", 2, 4), under("1", 1, 2)),
+    ["3", "2", "1"],
+  );
+  /* Without tasks, none is done. */
+  assert.deepStrictEqual(
+    open(under("1", 0, 0), under("2", 0, 5), under("3", 0, 0)),
+    ["1", "2", "3"],
+  );
+  assert.deepStrictEqual(open(under("1", 0, 0), under("2", 1, 12)), ["2", "1"]);
+});
+
+test("shares that round alike are still told apart", () => {
+  assert.deepStrictEqual(open(under("1", 199, 300), under("2", 200, 301)), [
+    "2",
+    "1",
+  ]);
+});
+
+test("the phases in progress that wait for the user are ordered by their shares too", () => {
+  const asks = { says: says("waits for you: the decision", "waiting") };
+  const drawn = rows(
+    plan(
+      under("1", 1, 4, asks),
+      under("2", 1, 3),
+      under("3", 3, 4, asks),
+      under("4", 1, 2),
+    ),
+    { "phase/1": false },
+  );
+  assert.deepStrictEqual(grouped(drawn), [
+    ["3", "waiting"],
+    ["1", "waiting"],
+    ["4", "work"],
+    ["2", "work"],
+  ]);
+});
+
+test("a completed phase that warns stays first, and the pending ones behind those in progress", () => {
+  assert.deepStrictEqual(
+    open(
+      waiting("1", ["2"]),
+      under("3", 0, 2),
+      waiting("2", []),
+      under("4", 1, 2),
+      phase("5", "completed", {
+        says: says("CI failed", "warn"),
+        tasks: tasksDone(1, 1),
+      }),
+    ),
+    ["5", "4", "3", "2", "1"],
+  );
+});
+
+test("where a phase does not say what it waits for, only those in progress change places", () => {
+  const untold = (id: string, done: number, total: number) =>
+    under(id, done, total, { waitsFor: undefined });
+  const split = phase("2", "pending", {
+    says: says("being split into tasks", "running"),
+  });
+  assert.deepStrictEqual(
+    open(untold("1", 1, 4), split, untold("3", 3, 4), phase("4")),
+    ["3", "2", "1", "4"],
+  );
+});
+
+test("phases change places only within their group", () => {
+  const drawn = rows(
+    plan(
+      under("1", 0, 2, {
+        waitsFor: undefined,
+        says: says("waits for you: the decision", "waiting"),
+      }),
+      phase("2", "pending", {
+        says: says("being split into tasks", "running"),
+      }),
+      under("3", 1, 2, { waitsFor: undefined }),
+    ),
+    { "phase/1": false },
+  );
+  assert.deepStrictEqual(grouped(drawn), [
+    ["1", "waiting"],
+    ["2", "work"],
+    ["3", "work"],
+  ]);
+});
+
+test("a task that finishes moves its phase up, and a task that is added moves it down", () => {
+  const second = (done: number, total: number) =>
+    open(under("1", 1, 2), under("2", done, total));
+  assert.deepStrictEqual(second(1, 3), ["1", "2"]);
+  assert.deepStrictEqual(second(2, 3), ["2", "1"]);
+  assert.deepStrictEqual(second(2, 5), ["1", "2"]);
 });
 
 test("an open phase that is being split keeps its place", () => {
@@ -500,6 +668,17 @@ test("the order leaves the plan, the keys and the phase open by default alone", 
     "phase/1",
     "phase/3#2",
     "phase/3",
+  ]);
+  assert.deepStrictEqual(value, before);
+});
+
+test("the order by tasks done leaves the plan, the keys and the phase open by default alone", () => {
+  const value = plan(under("1", 0, 1), under("2", 1, 2));
+  const before = structuredClone(value);
+  assert.deepStrictEqual(keys(rows(value)), [
+    "phase/2",
+    "phase/1",
+    "phase/1/task/1",
   ]);
   assert.deepStrictEqual(value, before);
 });
@@ -926,7 +1105,7 @@ test("the line of a phase has its time and the short words of the server", () =>
     const tasks = [task("1", "completed"), task("2")];
     const split = rowOf(phase("1", status, { ...told, tasks }));
     const count = {
-      text: "1 of 2 tasks",
+      text: status === "in_progress" ? "1 of 2" : "1 of 2 tasks",
       spoken: "1 of 2 tasks done",
       look: "whole",
     };
@@ -1141,6 +1320,7 @@ test("the first phase in progress is unfolded, its tasks right after it", () => 
     title: "Title 2",
     mark: { kind: "other", text: "pending", forUser: false },
     done: false,
+    progress: null,
     parts: [{ text: "pending" }, { text: "sonnet" }],
   });
 });

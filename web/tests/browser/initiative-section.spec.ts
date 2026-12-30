@@ -437,7 +437,10 @@ test("the head and the groups say where the plan stands, and the sheet of a phas
   await expect(asking).not.toContainText("5 h");
   await expect(asking).not.toContainText("loan & its due date");
   await expect(stepRow(page, 3)).toContainText("0 of 1 task done");
-  await expect(stepRow(page, 3)).toContainText("working for 12 min");
+  await expect(stepRow(page, 3).locator(".line-part")).toHaveText([
+    "0 of 1",
+    "working for 12 min",
+  ]);
   await expect(stepRow(page, 4)).toContainText("after 2");
   await expect(stepRow(page, 5)).toContainText(
     "not started · being split into tasks",
@@ -691,7 +694,11 @@ test("a row of the plan is read whole in a narrow list, but for a free text, whi
       await expectOnlyArrowAtEnd(row);
 
     const count = leftAlone.locator(".line-part").first();
-    await expect(count).toHaveText("100 of 126 tasks");
+    await expect(count).toHaveText("100 of 126");
+    await expect(working.locator(".line-part")).toHaveText([
+      "9 of 16",
+      "working for 2 h",
+    ]);
     const line = await rectangleOf(leftAlone.locator(".line-parts"));
     const { left, top, height } = await rectangleOf(count);
     expect.soft(left, "the start of the count").toBeCloseTo(line.left, 0);
@@ -1585,4 +1592,318 @@ test("on a phone a control whose short form is cut is never narrower after a pre
       { of: "phase", row: stepRow(page, phase) },
     ]),
   );
+});
+
+/** A phase in progress as the server sends it, with `done` of `total` tasks done. */
+const underWay = (
+  id: string,
+  done: number,
+  total: number,
+  more: object = {},
+) => ({
+  id,
+  title: `Shelf ${id}`,
+  status: "in_progress",
+  waitsFor: [],
+  startedAt: minutesAgo(125),
+  says: { text: "working", mark: "running", short: "" },
+  tasks: tasksDone(done, total),
+  ...more,
+});
+
+const BAR_PHASES = [
+  underWay("1", 3, 7, { title: LONG_TITLE }),
+  underWay("2", 1, 2, {
+    says: { text: "waits for you", mark: "waiting", short: LONG_WAIT },
+  }),
+  underWay("3", 9, 16),
+  underWay("4", 1, 200),
+  underWay("5", 199, 200, {
+    says: { text: LEFT_ALONE, mark: "warn", short: LONG_WAIT },
+  }),
+  underWay("6", 200, 200),
+  underWay("7", 0, 0, {
+    says: {
+      text: "not split into tasks yet",
+      mark: "running",
+      short: "not split into tasks yet",
+    },
+  }),
+  {
+    id: "8",
+    title: "Reminders",
+    status: "completed",
+    waitsFor: [],
+    says: { text: "CI failed", mark: "warn" },
+    tasks: tasksDone(2, 2),
+  },
+  {
+    id: "9",
+    title: "Fines",
+    status: "pending",
+    waitsFor: ["1"],
+    says: { text: "not started", mark: "open" },
+    tasks: tasksDone(0, 4),
+  },
+];
+
+async function openBarPlan(page: Page, sid: string): Promise<void> {
+  await page.route(PLAN_REQUEST, async (route) => {
+    const response = await route.fetch();
+    const sent = await response.json();
+    await route.fulfill({ response, json: { ...sent, phases: BAR_PHASES } });
+  });
+  await openPlan(page, sid);
+}
+
+const barOf = (page: Page, phase: number) =>
+  stepRow(page, phase).locator(".meter");
+
+/** How much taller a row of a phase in progress is for its bar, in px. */
+const BAR_GROWTH = 8;
+
+/** Every row in progress has a bar and no other row has one. A bar lies between its row's title and
+ * line, from where the titles begin to where the column of text ends, the same on every row, and the
+ * lines begin where those of rows without a bar do. */
+async function expectBarsAlike(page: Page): Promise<void> {
+  expect(
+    await section(page)
+      .locator("[data-step]:has(.meter)")
+      .evaluateAll((rows) =>
+        rows
+          .map((row) => row.getAttribute("data-step")!.split("/phase/")[1])
+          .sort(),
+      ),
+  ).toEqual(["1", "2", "3", "4", "5", "6", "7"]);
+
+  const rows = [1, 2, 3, 4, 5, 6, 7, 8, 9].map((phase) => stepRow(page, phase));
+  await expectTitlesAligned(rows);
+  expectOnePlace(
+    await Promise.all(
+      rows.map(
+        async (row) =>
+          (await rectangleOf(row.locator(".grouped-line-words > :first-child")))
+            .left,
+      ),
+    ),
+    "the starts of the lines, with and without a bar",
+  );
+
+  const places = [];
+  for (const row of rows.slice(0, 7))
+    places.push(
+      await row.evaluate((button) => {
+        const rectangleOf = (part: string) =>
+          button.querySelector(part)!.getBoundingClientRect();
+        const bar = button.querySelector<HTMLElement>(".meter")!;
+        const { left, right, width, top, bottom, height } =
+          bar.getBoundingClientRect();
+        const words = document.createRange();
+        words.selectNodeContents(button.querySelector(".grouped-title")!);
+        const withBar = button.getBoundingClientRect().height;
+        bar.style.display = "none";
+        const withoutBar = button.getBoundingClientRect().height;
+        bar.style.display = "";
+        return {
+          left,
+          right,
+          width,
+          height,
+          fromTitle: left - words.getBoundingClientRect().left,
+          fromColumnEnd: rectangleOf(".grouped-text").right - right,
+          belowTitle: top - rectangleOf(".grouped-title").bottom,
+          aboveLine: rectangleOf(".grouped-line").top - bottom,
+          growth: withBar - withoutBar,
+        };
+      }),
+    );
+  expectOnePlace(
+    places.map(({ left }) => left),
+    "the left edges of the bars",
+  );
+  expectOnePlace(
+    places.map(({ right }) => right),
+    "the right ends of the bars",
+  );
+  for (const place of places) {
+    expect(place.fromTitle, "from the title's left edge").toBeCloseTo(0, 0);
+    expect(place.fromColumnEnd, "from the column's end").toBeCloseTo(0, 0);
+    expect(place.belowTitle, "between the title and a bar").toBeGreaterThan(0);
+    expect(place.aboveLine, "between a bar and the line").toBeGreaterThan(0);
+    expect(place.height, "the height of a bar").toBeCloseTo(4, 1);
+    expect(place.growth, "what a row grows by").toBeCloseTo(BAR_GROWTH, 1);
+  }
+}
+
+/** A bar as drawn: each of its pixels named by the colour of the bar that it is nearest to, how many
+ * px of its middle line are filled, and what stands in the column through its middle. */
+async function drawnBar(bar: Locator) {
+  const png = await bar.screenshot({ scale: "css", animations: "disabled" });
+  return bar.evaluate(async (_, png) => {
+    const bytes = Uint8Array.from(atob(png), (byte) => byte.charCodeAt(0));
+    const image = await createImageBitmap(new Blob([bytes]));
+    const context = new OffscreenCanvas(image.width, image.height).getContext(
+      "2d",
+    )!;
+    context.drawImage(image, 0, 0);
+    const probe = document.body.appendChild(document.createElement("i"));
+    const colours = Object.entries({
+      fill: "--mark-good",
+      ground: "--figure-ground",
+      edge: "--figure-edge",
+    }).map(([part, name]) => {
+      probe.style.color = `var(${name})`;
+      const colour = getComputedStyle(probe).color.match(/\d+/g)!.map(Number);
+      return { part, colour };
+    });
+    probe.remove();
+    const partAt = (x: number, y: number) => {
+      const pixel = context.getImageData(x, y, 1, 1).data;
+      const from = (colour: number[]) =>
+        colour.reduce(
+          (sum, value, channel) => sum + Math.abs(pixel[channel] - value),
+          0,
+        );
+      return colours.sort((a, b) => from(a.colour) - from(b.colour))[0].part;
+    };
+    const filled = Array.from({ length: image.width }, (_, x) =>
+      partAt(x, Math.floor(image.height / 2)),
+    ).filter((part) => part === "fill").length;
+    const column = Array.from({ length: image.height }, (_, y) =>
+      partAt(Math.floor(image.width / 2), y),
+    );
+    return { filled, width: image.width, column };
+  }, png.toString("base64"));
+}
+
+test("every phase in progress has a bar of its done tasks, all bars as wide as the text and under each other", async ({
+  page,
+  sessions,
+}, { project }) => {
+  const { sid } = await sessions.add({
+    initiative: {
+      name: NAME,
+      phases: [{ title: "Card index", status: "in_progress" }],
+    },
+  });
+  if (project.name === "phone")
+    await page.setViewportSize({ width: 375, height: 667 });
+  await openBarPlan(page, sid);
+  await expect(barOf(page, 7)).toBeVisible();
+
+  expect(await phasesIn(page, "waiting")).toEqual([2]);
+  expect(await phasesIn(page, "work")).toEqual([8, 6, 5, 3, 1, 4, 7]);
+  expect(await phasesIn(page, "next")).toEqual([9]);
+  await expect(stepRow(page, 1, 1).locator(".meter")).toHaveCount(0);
+  await expect(stepRow(page, 9).locator(".line-part").first()).toHaveText(
+    "0 of 4 tasks",
+  );
+  await expectBarsAlike(page);
+
+  const drawn = [];
+  for (const phase of [7, 4, 5, 6])
+    drawn.push(await drawnBar(barOf(page, phase)));
+  const [none, one, allButOne, all] = drawn;
+  expect(none!.filled, "nothing done").toBe(0);
+  expect(one!.filled, "one of 200 done").toBeGreaterThanOrEqual(2);
+  expect(one!.filled, "one of 200 done").toBeLessThanOrEqual(3);
+  expect(allButOne!.filled, "199 of 200 done").toBeLessThanOrEqual(
+    allButOne!.width - 2,
+  );
+  expect(all!.filled, "all done").toBeGreaterThanOrEqual(all!.width - 1);
+  expect(none!.column, "an unfilled part").toEqual([
+    "edge",
+    "ground",
+    "ground",
+    "edge",
+  ]);
+  expect(all!.column, "a filled part").toEqual([
+    "fill",
+    "fill",
+    "fill",
+    "fill",
+  ]);
+
+  /* The bar is for the eye alone: the row's text says the count, once. */
+  const row = stepRow(page, 1);
+  await expect(barOf(page, 1)).toHaveAttribute("aria-hidden", "true");
+  await expect(section(page).getByRole("progressbar")).toHaveCount(0);
+  await expect(row).toHaveAccessibleName(/3 of 7 tasks done/);
+  expect((await row.ariaSnapshot()).match(/3 of 7/g)).toHaveLength(1);
+
+  for (const phase of [1, 7]) {
+    await stepRow(page, phase).hover();
+    const { edge, ground } = await barOf(page, phase).evaluate((bar) => {
+      const probe = bar.appendChild(document.createElement("i"));
+      probe.style.color = "var(--figure-edge)";
+      const edge = getComputedStyle(probe).color;
+      probe.remove();
+      return {
+        edge,
+        ground: getComputedStyle(bar.closest("button")!).backgroundColor,
+      };
+    });
+    expect((await drawnBar(barOf(page, phase))).column.at(-1)).toBe("edge");
+    expect(edge, "the edge of a hovered row's bar").not.toBe(ground);
+  }
+  await expectNoSidewaysScrolling(page);
+
+  if (project.name === "phone") {
+    await useWideFont(page);
+    await expectBarsAlike(page);
+    await expectRowsWhole(page);
+    await expectNoSidewaysScrolling(page);
+  }
+});
+
+test("a phase that a finished task moves up leaves the rows it does not pass where they were, and no redraw moves a row", async ({
+  page,
+  board,
+  sessions,
+}, { project }) => {
+  /* A task in progress, so that the phase's line says how long it has been worked on. */
+  const drawers = (done: number) => ({
+    status: "in_progress",
+    startedAt: minutesAgo(12.2),
+    tasks: tasksDone(done, 4).map((task, index) =>
+      index === done ? { ...task, status: "in_progress" } : task,
+    ),
+  });
+  const { sid } = await sessions.add({
+    initiative: longPlan({ 4: drawers(1), 12: drawers(0) }),
+  });
+  await page.clock.install();
+  await openPlan(page, sid);
+  await page.addStyleTag({ content: "* { overflow-anchor: none }" });
+  expect((await phasesIn(page, "work")).slice(0, 4)).toEqual([4, 2, 3, 5]);
+
+  const read = stepRow(page, 6);
+  const edge = await topOfLists(page, project.name);
+  await scrollRowTo(listsScroller(page, project.name), read, edge - 4);
+  const seen = await rowsBelow(page, project.name, read);
+  const phaseOf = (name: string) => Number(name.split("/phase/")[1]);
+  /* The rows the moving phase does not pass: those behind its old place close up. */
+  const between = seen.filter(({ name }) => phaseOf(name) < 12);
+  expect(between.length, "rows in sight below").toBeGreaterThan(3);
+  const expectInPlace = async (rows: typeof seen) => {
+    for (const { element, name, top } of rows) {
+      const now = await element.evaluate(
+        (item: Element) => item.getBoundingClientRect().top,
+      );
+      expect(Math.abs(now - top), `how far ${name} moved`).toBeLessThanOrEqual(
+        1,
+      );
+    }
+  };
+
+  await page.clock.fastForward("02:00");
+  await expect(stepRow(page, 4)).toContainText("working for 14 min");
+  await expectInPlace(seen);
+
+  board.changeInitiative(sid, longPlan({ 4: drawers(1), 12: drawers(2) }));
+  await expect(async () => {
+    await poll(page);
+    expect((await phasesIn(page, "work")).slice(0, 4)).toEqual([12, 4, 2, 3]);
+  }).toPass({ timeout: 15000 });
+  await expectInPlace(between);
 });

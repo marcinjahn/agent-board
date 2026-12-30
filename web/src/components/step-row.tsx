@@ -5,6 +5,7 @@ import { useContext, useRef } from "preact/hooks";
 
 import type { StepRow as StepRowModel } from "../rules/initiative-section.ts";
 import { stepMark } from "../rules/row-marks.ts";
+import type { Progress } from "../views.ts";
 import { ListRow } from "./grouped-list.tsx";
 import type { NumberBox } from "./grouped-list.tsx";
 import { LineParts } from "./line-parts.tsx";
@@ -34,7 +35,7 @@ export function StepRow({
   const { entryKey, onFold } = place;
   const ref = useRef<HTMLButtonElement>(null);
   useTrackedRow(ref, entryKey);
-  const { id, mark, parts } = row;
+  const { id, mark, parts, progress } = row;
   const rowMark = stepMark(mark.kind, mark.forUser);
   const look =
     row.kind === "phase"
@@ -50,6 +51,7 @@ export function StepRow({
       title={row.title}
       strong={mark.forUser}
       faint={row.done}
+      underTitle={progress && <TaskBar {...progress} />}
       lineMark={row.kind === "phase" ? rowMark : undefined}
       line={parts.length > 0 && <LineParts parts={parts} />}
       chevron={!row.foldable}
@@ -64,6 +66,17 @@ export function StepRow({
           : undefined
       }
       onClick={onOpen}
+    />
+  );
+}
+
+/* The bar is for the eye alone: the line says the count in words. */
+function TaskBar({ done, total }: Progress) {
+  return (
+    <span
+      class="meter"
+      aria-hidden="true"
+      style={{ "--share": String(total ? done / total : 0) }}
     />
   );
 }

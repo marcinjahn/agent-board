@@ -790,8 +790,12 @@ What browsers do, as read on 2026-12-30:
   a new version, and shows the text it has until that one's comes.
 - `initiative-section.ts` holds the rules of the initiative: which shapes of a session's
   `initiative` and of its plan the page knows, the four groups and their order (from the server's
-  `ended` and `waitsFor` and from `step-sentences.ts`; the rows' keys keep the file's order), the
-  head (its count, figures and warning) and the rows. `initiative-step.ts` says what is told of one
+  `ended` and `waitsFor`, from `step-sentences.ts`, and among the phases in progress of a group from
+  the share of their tasks done; the rows' keys keep the file's order), the head (its count, figures
+  and warning) and the rows, those of phases in progress with what their bar draws.
+  `components/step-row.tsx` gives that bar to `ListRow` to stand between title and line, a child of
+  the column of text and so as wide as it on every row, with no width of its own.
+  `initiative-step.ts` says what is told of one
   phase or task opened by itself, and makes its `reference`: the one line that names it to a session
   and the short form of it that the sheet's head shows (`StepHead` of `components/opened-step.tsx`,
   whose control copies through `useCopy()` and not through the rows' store). `ended` may be

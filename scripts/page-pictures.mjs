@@ -951,6 +951,83 @@ const FIGURE_PHASES = [
   },
 ];
 
+/* As `countedTasks`, with the first task left in progress for `hours`. */
+function tasksUnderWay(completed, total, hours) {
+  return countedTasks(completed, total).map((counted, index) =>
+    index === completed
+      ? { ...counted, status: "in_progress", startedAt: ago({ hours }) }
+      : counted,
+  );
+}
+
+/* The first `completed` of `total` tasks are done and the next one is the user's to do. */
+function tasksForUser(completed, total) {
+  return countedTasks(completed, total).map((counted, index) =>
+    index === completed
+      ? { ...counted, type: "user", model: undefined }
+      : counted,
+  );
+}
+
+/* Phases at every share of done tasks, written in another order than their rows stand in. */
+const PROGRESS_PHASES = [
+  {
+    title: "Printed catalogue",
+    status: "completed",
+    tasks: countedTasks(3, 3),
+  },
+  { title: "Opening hours", status: "in_progress", tasks: countedTasks(0, 5) },
+  { title: "Shelf survey", status: "in_progress", tasks: countedTasks(1, 2) },
+  {
+    ...inProgressSince(2, "Loan history"),
+    tasks: tasksUnderWay(9, 16, 2),
+  },
+  { title: "Card index", status: "in_progress", tasks: countedTasks(1, 12) },
+  {
+    title: "Member records",
+    status: "in_progress",
+    commitUrl: COMMIT_URL,
+    tasks: countedTasks(6, 6),
+  },
+  {
+    ...inProgressSince(3, "Returns desk"),
+    now: {
+      text: "waits for the bookbinder: the cards of drawers 7 to 12 come back on Thursday",
+      since: ago({ minutes: 5 }),
+    },
+    tasks: countedTasks(3, 7),
+  },
+  {
+    title: "Holds queue",
+    status: "in_progress",
+    splitStartedAt: ago({ minutes: 4 }),
+  },
+  { title: "Overdue report", status: "in_progress", tasks: countedTasks(2, 4) },
+  {
+    ...inProgressSince(1, LONG_TITLE),
+    tasks: tasksUnderWay(5, 6, 1),
+  },
+  { title: "Shelf labels", status: "in_progress", tasks: tasksForUser(1, 4) },
+  {
+    title: "Branch transfers",
+    status: "in_progress",
+    tasks: tasksForUser(3, 4),
+  },
+  { title: "Fine receipts", status: "completed", tasks: countedTasks(1, 3) },
+  {
+    title: "Public search",
+    status: "pending",
+    blockedBy: [4],
+    tasks: countedTasks(0, 4),
+  },
+  { title: "Self-service kiosk", status: "pending", blockedBy: [14] },
+  {
+    title: "Lending terms",
+    status: "completed",
+    tasks: countedTasks(2, 2),
+  },
+];
+
 const workspaceOf = (name) => `/srv/.jj-workspaces/lending-library/${name}`;
 
 /* Its agent was last heard of 25 minutes ago, while the session goes on. */
@@ -2085,6 +2162,14 @@ const BOARDS = {
         name: "holds-queue",
         phases: [{ title: "Store the holds", status: "pending" }],
       },
+    },
+  },
+  /* A plan of many phases in progress, for how far each of them is. */
+  progress: {
+    shelving: {
+      title: "Card index migration",
+      turn: { state: "working", minutes: 2, description: "Moving the records" },
+      initiative: { name: "card-index", phases: PROGRESS_PHASES },
     },
   },
   read: READ_BOARD,
@@ -3958,6 +4043,35 @@ const SCENES = [
     ready: SESSION_SHOWN,
     steps: [{ unfold: true }],
   },
+  ...[
+    ["phase-progress", {}],
+    [
+      "phase-progress-unfolded",
+      {
+        steps: [{ click: 'li:has([data-step$="/phase/5"]) > .grouped-unfold' }],
+        centred: '[data-step$="/phase/5"]',
+      },
+    ],
+    ["phase-progress-hovered", { hover: '[data-step$="/phase/4"]' }],
+    ["phase-progress-hovered-empty", { hover: '[data-step$="/phase/8"]' }],
+    /* The keyboard's cursor stays on the row whose sheet is closed. */
+    [
+      "phase-progress-selected",
+      {
+        steps: [{ click: '[data-step$="/phase/4"]' }, { press: "Escape" }],
+        centred: '[data-step$="/phase/4"]',
+        focused: true,
+      },
+    ],
+    /* 9 of 16, 1 of 2, its tie 2 of 4, and 3 of 7, each under the one before it. */
+    ["phase-progress-shares", { centred: '[data-step$="/phase/9"]' }],
+  ].map(([name, more]) => ({
+    name,
+    board: "progress",
+    hash: "shelving/initiative",
+    ready: SESSION_SHOWN,
+    ...more,
+  })),
   /* The phase's rows are longer than a phone's window, so its end is pictured too. */
   ...[
     ["task-durations", false],

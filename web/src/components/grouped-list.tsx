@@ -165,7 +165,8 @@ export function GroupLabel({
 
 /* A row that is one target, with a second one beside it only where there is an `unfold`, and with
    what stands in `below` under it, which is no part of the target. `box`
-   stands in place of the `mark`, `number` quietly in a column of its own before the text. `line`
+   stands in place of the `mark`, `number` quietly in a column of its own before the text.
+   `underTitle` is as wide as the text and stands between the title and `line`. `line`
    takes the lines that it needs, `lineMark` stands before it and `lineEnd` at the end of its first
    line. `strong` is for what waits for the user and `faint` for what is over. A `nested` row belongs
    to the one above and, where the window has room, begins where the text of that one does. `tag` is
@@ -185,6 +186,7 @@ export function ListRow({
   strong,
   faint,
   nested,
+  underTitle,
   lineMark,
   line,
   lineEnd,
@@ -207,6 +209,7 @@ export function ListRow({
   strong?: boolean;
   faint?: boolean;
   nested?: boolean;
+  underTitle?: ComponentChildren;
   lineMark?: RowMark;
   line?: ComponentChildren;
   lineEnd?: ComponentChildren;
@@ -225,6 +228,7 @@ export function ListRow({
     <RowText
       name={title}
       signs={signs}
+      underTitle={underTitle}
       lineMark={lineMark}
       line={line}
       lineEnd={lineEnd}
@@ -403,12 +407,14 @@ function NumberText({ number: { word, value } }: { number: RowNumber }) {
 function RowText({
   name,
   signs,
+  underTitle,
   lineMark,
   line,
   lineEnd,
 }: {
   name: ComponentChildren;
   signs?: ComponentChildren;
+  underTitle?: ComponentChildren;
   lineMark?: RowMark;
   line?: ComponentChildren;
   lineEnd?: ComponentChildren;
@@ -423,6 +429,7 @@ function RowText({
       ) : (
         title
       )}{" "}
+      {underTitle}
       {line && (
         <span class="grouped-line">
           <span class="grouped-line-words">
