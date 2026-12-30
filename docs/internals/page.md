@@ -296,10 +296,11 @@
   the caller asks for another, as `terminal-room.ts` does with `leastTerminalColumns()` of
   `page-layout.ts`: 40 side by side, 60 on a phone;
   `leastHeight()` is the height on screen of those fewest rows), and the
-  rules of when the page takes the size and gives it up, with their timings. It decides nothing about
+  rules of when the page takes the size, with their timings: a page never gives it up, and the owner
+  follows its room while it is visible, also without the focus. It decides nothing about
   other pages: it says what it wants (`wantSize`) and believes the latest `sizeFact`. Until the first
   fact of a connection, which a server that tells facts sends before the first catch-up ends, it
-  uses `fit` and `release` and goes by the `size` and `responder` frames. An adjustment of a
+  uses `fit` and goes by the `size` and `responder` frames. An adjustment of a
   handle (one drag, one run of its key presses or one reset) asks for no size while it lasts and for
   at most one at its end (`adjustmentStarted()`, `adjustmentEnded()`, `adjustmentCut()`).
 - `page-layout.ts` holds the page's layout rules: how the window is
@@ -536,7 +537,7 @@ What browsers do, as read on 2026-12-30:
   object of `GET /api/board`, old `sid` to new `sid`) leads, whether a kept board without its link is
   followed, and when to hold the terminal during the gap between the old session's end and the new
   one's start. `terminalSwitch()` says what a replacing terminal takes over from the one on screen:
-  the session size, only if it was in that terminal, the focus, and whether the message box keeps what
+  the focus, only if it was in that terminal, and whether the message box keeps what
   it holds. `itemPlace()` finds the item a row's input is for, or says that its session or item is
   gone; it never follows `moved`, since items stay under the old `sid`. The server only remembers the moves; the link stays in the board file, and
   `moved` decides nothing but where a page looks.

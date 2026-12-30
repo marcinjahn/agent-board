@@ -266,8 +266,14 @@ The rules are in `board-core/src/typed_delivery.rs`. Keep them:
   that connection; the first size request goes behind a probe for that. A request to such a host is
   waited for without a time limit. With any other the arbiter goes by the frames that come back, for
   `SIZE_ANSWER_LIMIT` (3 s) at most. After that limit the page is told `notYet` in either case.
+- The relay's writer tells the arbiter once a size request is written to the session host
+  (`written`). What is read before comes from something else, so until then nothing ends the request,
+  and within its limit the page is not told that it is `applied`.
+- The arbiter asks a session host only to give a page the size. A `wantSize` that gives the size up,
+  sent by a page loaded before the board's update, is only answered.
 - `fit` and `release` are the size messages of pages loaded before `wantSize` existed. They pass the
-  arbiter by, and are ignored on a connection that has sent `wantSize`.
+  arbiter by, and are ignored on a connection that has sent `wantSize`. The `release` reaches the
+  session host, which leaves nobody owning the size and the size as it is.
 - Tests type only into stand-ins they started.
 
 A message of the user (`POST /api/sessions/<sid>/messages`) is typed delivery without an item:

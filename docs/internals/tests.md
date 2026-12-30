@@ -138,9 +138,10 @@ else.
 - Typed delivery is tested in `crates/board-server/tests/it/typed_delivery.rs` (in process, with sockets
   that play session hosts) and `crates/board-cli/tests/it/typed_delivery.rs` (real session hosts);
   the user's messages in `typed_delivery/messages.rs` of the former.
-- The hand-over of the session size is tested in `crates/board-cli/tests/it/viewers.rs` (session hosts
+- The session size and its owner are tested in `crates/board-cli/tests/it/viewers.rs` (session hosts
   and their viewers) and `crates/board-cli/tests/it/control_view.rs` (a page through a real board
-  server). The 5-second wait before a gone page's size is handed over is real time in those tests.
+  server). What becomes of the size once its owner page is gone is also tested inside the session
+  host, in `crates/board-session-host/src/host/session/tests/gone_owner.rs`, with a paused clock.
 - The relay's loop (keepalive pings, the silence limit, and not counting silence while the session
   host does not read) is tested in `crates/board-server/src/terminal/relay.rs` with a stand-in page,
   and short timings handed to the loop; there is no setting for the timings. So are the wait for the
@@ -148,7 +149,7 @@ else.
   whole way, with a real session host, is
   `takes_an_answer_only_after_all_a_page_sent_that_closed_at_once` in
   `crates/board-cli/tests/it/typed_delivery.rs`. The frozen-page tests in
-  `crates/board-cli/tests/it/control_view.rs` use the real 6-second limit and the real 5-second wait.
+  `crates/board-cli/tests/it/control_view.rs` use the real 6-second limit.
 - Tests keep images in a temporary state directory, never under the real `~/.claude`, and never
   read or write the clipboard.
 - `cleanup` and the server's start delete. Every test that starts the binary sets

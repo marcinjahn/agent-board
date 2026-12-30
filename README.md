@@ -30,7 +30,7 @@ This repository holds the server and the tools that build and install it.
     modules and views import:
     - `terminal-queue.ts`: the ordered queue of the terminal WebSocket's frames.
     - `terminal-size.ts`: the page's side of the terminal size (the arithmetic from the room the
-      terminal has to a size, and when the page takes the size and gives it up).
+      terminal has to a size, and when the page takes the size and follows its room).
     - `storage-carry-over.ts`: copies once the values the browser remembers for the page from the
       keys of the board's earlier name to the present ones.
     - `page-layout.ts`: the layout rules (the window width from which the sessions, the reading view
@@ -1649,11 +1649,12 @@ page writes it into what "Copy for agent" copies.
 something first](#when-the-session-asks-something-first)) as `{"name", "location", "directory"}`
 objects sorted by name, `location` being `host` or `cage` and `directory` the one the start asked for
 (`[]` when there is none). A starting session is never among `sessions`. Once `POST /api/start` has
-answered, the page opens the session's terminal by its name. When a starting session registers, the page on its terminal opens the Control view of the new `sid` in its place, rewrites
-the address to `#<sid>/control` and hands the terminal over as it does when it follows a move, so
-the session size does not go back to the window's in between. It changes once, to fit the Control
-view, which has the message box and, in a wide window, the reading view beside it. If the focus was
-in the terminal, it goes into the new one; a focus anywhere else is left where it is.
+answered, the page opens the session's terminal by its name. When a starting session registers, the
+page on its terminal opens the Control view of the new `sid` in its place, rewrites the address to
+`#<sid>/control` and hands the terminal over as it does when it follows a move. The session size
+changes once, to fit the Control view, which has the message box and, in a wide window, the reading
+view beside it. If the focus was in the terminal, it goes into the new one; a focus anywhere else is
+left where it is.
 
 An open page follows the move. At every board poll, on load and when the address changes, a page
 whose wanted `sid` (the one in the address, or else the one on screen) is gone from the board goes to
@@ -1676,9 +1677,8 @@ said over it that the session ended, the page holds the terminal for up to two p
 seconds) instead of showing the session as ended. A session that really ended is shown as ended at
 once when its session host says so, otherwise after those two polls at the latest.
 
-A follow closes the old terminal connection without `release` and opens the new one, which takes the
-size within the session host's wait, so the program and the terminal at the desk see no change of the
-session size. Every other way of closing a terminal still sends `release`.
+A follow closes the old terminal connection and opens the new one. The session size stays as it is in
+between, and the new terminal takes the size again if the page is active then.
 
 The report of a launched session carries its session key, and the server checks the link against it.
 A session resumed in a second terminal while the first still runs keeps its tab with the first, and
@@ -1731,11 +1731,11 @@ recording private. The recording is two files:
 
 An `owner` event says who owns the session's size afterwards: the `viewer` number and its `kind`
 (left out when nobody owns it), and the `reason`: `typed`, `focus_report`, `page_asked`,
-`browser_input`, `desktop_joined`, `gave_up`, `owner_left` or `handed_over`. It comes beside the
-`size` event of the same change, written just before it, and also when the owner changes without the
-size changing. Viewers let go before the recording ends, so it usually has an `owner_left` event
-just before `end`. A session that is not recorded writes nothing of this. An older binary cannot read a recording that
-has `owner` events.
+`browser_input`, `desktop_joined`, `gave_up`, `owner_left` or `handed_over`, the last one in older
+recordings only. It comes beside the `size` event of the same change, written just before it, and
+also when the owner changes without the size changing. Viewers let go before the recording ends, so
+it usually has an `owner_left` event just before `end`. A session that is not recorded writes
+nothing of this. An older binary cannot read a recording that has `owner` events.
 
 ### The board in every launched session
 
@@ -2188,54 +2188,57 @@ the screen. A session that was started before you opened the page shows its curr
 earlier history. This is polished for Claude Code's fullscreen renderer; with the classic renderer
 the page shows only the visible screen at first.
 
-The page you look at gives the session its own size by itself; there is no control for it. A page
-that shows a session's Control view, is visible and whose window has the focus (an active page)
-takes the size when it becomes active, after every reconnection, and when its room changes (the
-window, a phone or tablet turned, the panes, the on-screen keyboard, the message box), once the
-room has settled. A tablet that shows the terminal takes the size like any other page that shows
-one, side by side too. The room is what the terminal has between its top and the bottom of the
-window (the visible viewport by touch), less the message box and the key row under it, and in a
-window narrower than 900 px less the bar of the places and the gaps around it; there is no minimum height in pixels, but
-the session never gets fewer than 5 rows. In a window narrower than 900 px it never gets fewer than
-60 columns, and in the Control view of the side-by-side layout never fewer than 40: there it gets the
-columns that fit the pane at the terminal's own text size. Where the room is narrower than those
-fewest columns, the page shows them scaled down. In a narrower window the Control view uses the
-window's full width; the reading view keeps its reading column. In the side-by-side layout the room
-of the Control pane counts, also while you only read the reading view, and scrolling the reading
-view does not change it.
+The session keeps the size of the viewer used last, a page or a desktop terminal. The page you use
+gives the session its own size by itself; there is no control for it. A page that shows a session's
+Control view, is visible and whose window has the focus (an active page) takes the size when it
+becomes active, also after a reconnection, and when you use it. The page that owns the size then
+follows its room (the window, a phone or tablet turned, the panes, the on-screen keyboard, the
+message box) once the room has settled, for as long as it is visible, with or without the window's
+focus. A hidden page asks for nothing and is measured again when it is shown. A tablet that shows
+the terminal takes the size like any other page that shows one, side by side too. The room is what
+the terminal has between its top and the bottom of the window (the visible viewport by touch), less
+the message box and the key row under it, and in a window narrower than 900 px less the bar of the
+places and the gaps around it; there is no minimum height in pixels, but the session never gets
+fewer than 5 rows. In a window narrower than 900 px it never gets fewer than 60 columns, and in the
+Control view of the side-by-side layout never fewer than 40: there it gets the columns that fit the
+pane at the terminal's own text size. Where the room is narrower than those fewest columns, the page
+shows them scaled down. In a narrower window the Control view uses the window's full width; the
+reading view keeps its reading column. In the side-by-side layout the room of the Control pane
+counts, also while you only read the reading view, and scrolling the reading view does not change
+it.
 
-Opening the Control view, and every reconnection, asks for the size once, after the room has
-settled (about a quarter of a second), so a page whose layout is still moving does not resize the
-session several times. Showing the page's browser tab again, and a click or a key in the Control
-view, take the size at once. A window that gets the focus back after it had lost it for a second or
-more takes the size only when the focus is held for about 300 ms, so a window you pass through on the
-way to another does not take the size from the desktop terminal.
+Opening the Control view, and every reconnection of an active page, asks for the size once, after
+the room has settled (about a quarter of a second), so a page whose layout is still moving does not
+resize the session several times. Showing the page's browser tab again in a focused window, and a
+click or a key in the Control view, take the size at once. A window that gets the focus back takes the
+size only when the focus is held for about 300 ms, so a window you pass through on the way to another
+does not take the size from another viewer.
 
-A page gives the size up when you show another session, show the Inbox or Initiative in the place of the
-Control view, close the Control view of the side-by-side layout, hide the browser tab, move to
-another window (after a second), or close the page. The session then takes the size of a
-desktop terminal: the one that had it last, else the one it was launched in, else another attached
-one. When the page's connection is lost, or the board server restarts, the same happens after 5
-seconds, unless a page takes the size again within them; a reconnecting page does, so a server
-update does not resize the session twice. A connection that dies without saying so, such as a phone
-that lost its network or a laptop that went to sleep, is noticed too: the board server pings the page
-every 2 seconds and ends a connection it has heard nothing from for 6 seconds, so the desktop
-terminal has the size back about 10 seconds after the connection died. While input of the page is still
-being typed (see [Answers from the page](#answers-from-the-page)), the 5 seconds begin only after it,
-so the size can come back up to 60 seconds later than that. The page does not have to do
-anything for this, and a page that is only slow is kept as long as it answers. With no desktop terminal attached, the size stays as it
-is when the page leaves. Typing a key in a desktop terminal takes the size back, as does clicking
-into its window while the program has focus reporting on.
+Looking elsewhere resizes nothing. The session keeps its size when you show another session, show the
+Inbox or Initiative in the place of the Control view, close the Control view of the side-by-side
+layout, hide the browser tab, move to another window or close the page, and when the page's
+connection is lost or the board server restarts. A desktop terminal gets its size back when you use
+it: by a click into its window or a switch to it where the program has focus reporting on (Claude
+Code has), otherwise by the first key there. A page that owned the size and was closed, or lost its
+connection, leaves nobody owning it until a viewer is used; a desktop terminal that attaches
+meanwhile owns it. A page that reconnects without the focus owns nothing until you use it. A
+connection that dies without saying so, such as a phone that lost its network or a laptop that went
+to sleep, is noticed too: the board server pings the page every 2 seconds and ends a connection it has
+heard nothing from for 6 seconds. A page that is only slow is kept as long as it answers.
+
+A page loaded before an update of the board may still send that it gives the size up; the size stays
+as it is then. A session started before the update keeps its earlier session host until it ends: that
+one hands the size to a desktop terminal 5 seconds after the connection of the page that owned it
+ended, and at once where the `release` of a page older still reaches it.
 
 - **Two pages on one session**, such as a phone and a desktop browser: the one you used last
   (opened, focused, tapped or typed into) owns the size, and the other shows the session scaled
   until you use it. A narrow Control pane that owns the size can leave the session with fewer than 80
-  columns, until you use another viewer. When the owning page leaves, the size goes to the desktop
-  terminal even if the other page is still open.
+  columns, also after you closed it, until you use another viewer.
 - **A desktop terminal and a page showing the same session on one screen** cannot both fit: one of
   them shows the session at the other's size, with a notice in a smaller desktop terminal and a
   scaled picture in the page.
-- **Every hand-over is a size change** that the program redraws for. With the classic renderer each
+- **Every change of the session size** is one the program redraws for. With the classic renderer each
   redraw prints the screen again into the scrollback.
 
 When several pages and a terminal window ask at almost the same moment, the board decides for all of
@@ -2795,6 +2798,8 @@ Known limits:
 - A label that shows very late still finishes a "Send" whose text stands unchanged in the box.
 - A page's request that is already on its way can take the size back from a terminal window on the PC
   that has just taken it. A key press in that window takes it again.
+- A page's request that had no final answer when the board's connection to its session was replaced
+  is asked again, and may win over a viewer used in between.
 - With a session started long ago, the board's answer can take up to 3 seconds. Such a session may
   never confirm anything; a page can then stay at "not known yet" although the owner and the size
   are right.
