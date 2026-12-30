@@ -7,7 +7,7 @@ import {
   openSessionMenu,
   sessionMenu,
 } from "./navigation";
-import { openedSheet, openItem, rowOf } from "./overview";
+import { openedSheet, openItem, poll, rowOf, sessionName } from "./overview";
 import { isAmber } from "./support/amber";
 import { rectangleOf, scrollOf } from "./support/geometry";
 import { expect, test } from "./support/test";
@@ -131,7 +131,7 @@ test("on a small phone the rows of items are read whole, however long their titl
     }),
   );
   await page.goto(`/#${sid}`);
-  await page.locator("#finished-toggle").click();
+  await page.locator("#finished-items-toggle").click();
 
   const lines = {
     "loan-period": ["Decision", "2 answers, one recommended"],
@@ -161,7 +161,7 @@ test("on a small phone the rows of items are read whole, however long their titl
   }
 });
 
-test("on a small phone the Finished end's label and a replied report's row are read whole", async ({
+test("on a small phone the headers of the folds and a replied report's row are read whole", async ({
   page,
   sessions,
   isMobile,
@@ -194,12 +194,24 @@ test("on a small phone the Finished end's label and a replied report's row are r
           title: "Confirm the fines",
           ...ended,
         })),
+        {
+          id: "fines-pr",
+          kind: "pr",
+          title: "Count the fines",
+          url: `${REPOSITORY}/pull/38`,
+          ...ended,
+        },
       ],
     }),
   );
   await page.goto(`/#${sid}`);
-  const toggle = page.locator("#finished-toggle");
+  const toggle = page.locator("#read-reports-toggle");
   const row = rowOf(page, "night-run");
+  const headers = {
+    "read-reports": "Read reports 7",
+    "finished-items": "Finished items 5",
+    "finished-prs": "Closed pull requests 1",
+  };
 
   for (const size of [
     { width: 320, height: 568 },
@@ -207,17 +219,22 @@ test("on a small phone the Finished end's label and a replied report's row are r
   ]) {
     await page.setViewportSize(size);
     const at = `at ${size.width}x${size.height}`;
-    await expect(toggle).toHaveText("Finished 12 · 7 read reports");
-    const outer = await rectangleOf(toggle);
-    for (const part of [
-      toggle.locator(".grouped-counted"),
-      toggle.locator(".grouped-aside"),
-    ]) {
-      const { left, right, top, bottom } = await rectangleOf(part);
-      expect(left, at).toBeGreaterThanOrEqual(outer.left);
-      expect(right, at).toBeLessThanOrEqual(outer.right);
-      expect(top, at).toBeGreaterThanOrEqual(outer.top);
-      expect(bottom, at).toBeLessThanOrEqual(outer.bottom);
+    for (const [fold, words] of Object.entries(headers)) {
+      const header = page.locator(`#${fold}-toggle`);
+      await expect(header).toHaveText(words);
+      const outer = await rectangleOf(header);
+      expect(outer.height, at).toBeGreaterThanOrEqual(44);
+      const label = await rectangleOf(header.locator(`#items-${fold}-label`));
+      const number = await rectangleOf(header.locator(".grouped-number"));
+      for (const { left, right, top, bottom } of [label, number]) {
+        expect(left, at).toBeGreaterThanOrEqual(outer.left);
+        expect(right, at).toBeLessThanOrEqual(outer.right);
+        expect(top, at).toBeGreaterThanOrEqual(outer.top);
+        expect(bottom, at).toBeLessThanOrEqual(outer.bottom);
+      }
+      const middle = (number.top + number.bottom) / 2;
+      expect(middle, `the number's line ${at}`).toBeGreaterThan(label.top);
+      expect(middle, `the number's line ${at}`).toBeLessThan(label.bottom);
     }
     if ((await toggle.getAttribute("aria-expanded")) === "false")
       await toggle.click();
@@ -254,15 +271,129 @@ test("the read reports that appear after Got it move nothing above them", async 
     },
   });
   await page.goto(`/#${sid}`);
-  await page.locator("#finished-toggle").click();
   const above = rowOf(page, "loan-period");
   const sheet = await openItem(page, "night-run");
   const before = await rectangleOf(above);
+  await expect(page.locator("#items-read-reports")).toHaveCount(0);
 
   await sheet.getByRole("button", { name: "Got it" }).click();
-  await expect(page.locator("#items-read-reports")).toBeVisible();
+  await expect(page.locator("#read-reports-toggle")).toHaveAttribute(
+    "aria-expanded",
+    "false",
+  );
   await expect(sheet).toBeHidden();
   expect(await rectangleOf(above)).toEqual(before);
+});
+
+const FOLDS = [
+  { key: "read-reports", label: "Read reports", title: "The night run" },
+  { key: "finished-items", label: "Finished items", title: "Fines" },
+  { key: "finished-prs", label: "Closed pull requests", title: "Count fines" },
+];
+
+for (const ended of [false, true])
+  test(`what is over stands in three folds, closed at first, and each header opens its own rows${
+    ended ? " in a session that has ended" : ""
+  }`, async ({ page, sessions }) => {
+    const { sid } = await sessions.add({
+      ended,
+      items: {
+        "fines-pr": {
+          kind: "pr",
+          title: "Count fines",
+          url: `${REPOSITORY}/pull/38`,
+          status: "done",
+        },
+        "fine-table": { kind: "action", title: "Fines", status: "done" },
+        "night-run": {
+          kind: "report",
+          title: "The night run",
+          body: "All letters went out.",
+          status: "done",
+        },
+      },
+    });
+    await page.goto(`/#${sid}`);
+    const headers = page.locator(".folded-end > .grouped-label");
+    const titles = page.locator(".folded-end .grouped-title");
+    const expectOpen = async (...open: string[]) => {
+      for (const { key } of FOLDS)
+        await expect(page.locator(`#${key}-toggle`)).toHaveAttribute(
+          "aria-expanded",
+          String(open.includes(key)),
+        );
+      await expect(titles).toHaveText(
+        FOLDS.filter(({ key }) => open.includes(key)).map(({ title }) => title),
+      );
+    };
+
+    await expect(headers).toHaveText(FOLDS.map(({ label }) => `${label} 1`));
+    await expectOpen();
+    const opened: string[] = [];
+    for (const { key, label } of FOLDS) {
+      await page.locator(`#${key}-toggle`).click();
+      opened.push(key);
+      await expectOpen(...opened);
+      await expect(
+        page.locator(`#items-${key}`).getByRole("list"),
+      ).toHaveAccessibleName(label);
+    }
+    const ids = await page
+      .locator("[id]")
+      .evaluateAll((all) => all.map((element) => element.id));
+    expect(ids.filter((id, index) => ids.indexOf(id) !== index)).toEqual([]);
+
+    await page.locator("#finished-items-toggle").click();
+    await expectOpen("read-reports", "finished-prs");
+  });
+
+test("the folds stay as they are while their session is selected, and are closed after another one was", async ({
+  page,
+  board,
+  sessions,
+}, { project }) => {
+  const [{ sid, title }, other] = await sessions.addAll([
+    {
+      items: Object.fromEntries(
+        Array.from({ length: 7 }, (_, index) => [
+          `returned-${index + 1}`,
+          { kind: "action", title: "Confirm a return", status: "done" },
+        ]),
+      ),
+    },
+    {},
+  ]);
+  await page.clock.install();
+  await page.goto(`/#${sid}`);
+  const header = page.locator("#finished-items-toggle");
+  const rows = page.locator("#items-finished-items [data-item]");
+  const more = page.getByRole("button", { name: "Show 2 more" });
+
+  await header.click();
+  await more.click();
+  await expect(rows).toHaveCount(7);
+  await board.cli(
+    "item",
+    "--session",
+    sid,
+    "new-shelf",
+    JSON.stringify({ kind: "action", title: "Clear the shelf" }),
+  );
+  await poll(page);
+  await expect(rowOf(page, "new-shelf")).toBeVisible();
+  await expect(rows).toHaveCount(7);
+
+  await page.keyboard.press("l");
+  await expect(sessionName(page, project.name)).toContainText(other.title);
+  await page.keyboard.press("h");
+  await expect(sessionName(page, project.name)).toContainText(title);
+  await expect(header).toHaveAttribute("aria-expanded", "false");
+  await header.click();
+  await expect(rows).toHaveCount(5);
+  await expect(more).toBeVisible();
+
+  await page.reload();
+  await expect(header).toHaveAttribute("aria-expanded", "false");
 });
 
 test("items stand in groups in their order, only what waits for the user is amber, and a row's title is whole", async ({
@@ -329,10 +460,11 @@ test("items stand in groups in their order, only what waits for the user is ambe
   await expect(page.locator(".window-notice")).toBeVisible();
   const items = page.locator("#main-items");
   const deployments = items.locator('[data-view="deployments"]');
-  const finished = items.locator("#items-finished");
+  const folds = items.locator(".folded-end");
 
-  await expect(finished.locator("li")).toHaveCount(0);
-  await page.locator("#finished-toggle").click();
+  await expect(folds.locator("li")).toHaveCount(0);
+  await page.locator("#finished-items-toggle").click();
+  await page.locator("#finished-prs-toggle").click();
   await expectTopToBottom([
     items.locator("#items-needs"),
     items.locator("#items-reports"),
@@ -340,9 +472,9 @@ test("items stand in groups in their order, only what waits for the user is ambe
     items.locator("#items-prs"),
     deployments,
     items.locator("#items-waiting"),
-    finished.locator("#items-finished-items"),
-    finished.locator("#items-finished-prs"),
-    finished.locator("#items-finished-prs [data-item]").last(),
+    items.locator("#items-finished-items"),
+    items.locator("#items-finished-prs"),
+    items.locator("#items-finished-prs [data-item]").last(),
   ]);
   await expect(items.locator("#archive")).toHaveCount(0);
   await expect(deployments).toContainText("Print shelf labels");
@@ -380,8 +512,8 @@ test("items stand in groups in their order, only what waits for the user is ambe
   const quiet = [
     items.locator(".grouped-label"),
     items.locator(".grouped-line-words"),
-    finished.locator(".grouped-title"),
-    finished.locator(".line-part", { hasText: /^done\s/ }),
+    folds.locator(".grouped-title"),
+    folds.locator(".line-part", { hasText: /^done\s/ }),
   ];
   const completed = page.locator("#initiative-completed");
   const quietOfInitiative = [

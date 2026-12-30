@@ -1,4 +1,4 @@
-/* The bodies of the reports in the finished end, which the page asks for one at a time. */
+/* The bodies of the read reports, which the page asks for one at a time. */
 
 import { itemAt, keyOf } from "./item-place.ts";
 import type { ItemRef } from "./item-place.ts";

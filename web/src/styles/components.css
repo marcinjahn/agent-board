@@ -55,19 +55,20 @@
     white-space: nowrap;
   }
 
-  /* The label of a folded end is a control of its own height, with the room above it outside. */
+  /* The label of a folded end is a control of its own height, with the room above it outside. Folds
+     that follow one another are one stack, with that room above the first. */
   .folded-end {
     margin-top: var(--space-3);
+  }
+
+  .folded-end + .folded-end {
+    margin-top: 0;
   }
 
   .folded-end > .grouped-label {
     width: 100%;
     min-height: 44px;
     padding-block: 0;
-  }
-
-  .folded-end > .grouped-label + .grouped .grouped-label {
-    padding-top: 0;
   }
 
   .grouped-head-end {

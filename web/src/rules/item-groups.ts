@@ -14,23 +14,19 @@ export type Dialog<Shown> = { shown: Shown; waits: boolean };
 
 export type Member<One, Shown> = { item: One } | { dialog: Shown };
 
-export type FinishedSection<One> = {
-  key: FinishedKey;
-  items: One[];
-  /** How many are left out of `items`. */
-  more: number;
-};
-
 export type Part<One, Shown, View> =
   | { part: "group"; key: OpenGroupKey; members: Member<One, Shown>[] }
   | { part: "notice" }
   | { part: "view"; view: View }
   | {
       part: "finished";
-      /** Of all sections, whole. */
+      key: FinishedKey;
+      /** Of all it holds, those left out of `items` included. */
       count: number;
       open: boolean;
-      sections: FinishedSection<One>[];
+      items: One[];
+      /** How many are left out of `items`. */
+      more: number;
     };
 
 export type GroupFacts<One, Shown, View> = {
@@ -49,12 +45,13 @@ export type GroupFacts<One, Shown, View> = {
     item: (item: One) => boolean;
     dialog: (dialog: Shown) => boolean;
   } | null;
-  finishedOpen: boolean;
-  /** The sections of the finished end that show all they have. */
+  /** The folds of finished things that are open. */
+  finishedOpen: readonly FinishedKey[];
+  /** The folds of finished things that show all they have. */
   whole: readonly FinishedKey[];
 };
 
-/* How many a section of the finished end shows until the user asks for the rest. */
+/* How many a fold of finished things shows until the user asks for the rest. */
 export const NEWEST = 5;
 
 function takesAnswer({ kind }: StoredItem): boolean {
@@ -98,7 +95,7 @@ type DoneFacts<One> = Pick<
   "items" | "deliveryOf" | "kindsOfViews"
 >;
 
-/* What stands in the finished end besides the pull requests. */
+/* What is over besides the pull requests. */
 function doneItems<One extends StoredItem>({
   items,
   deliveryOf,
@@ -145,18 +142,23 @@ export function itemParts<One extends StoredItem, Shown, View>(
     return members.length ? [{ part: "group", key, members }] : [];
   }
 
-  function section(key: FinishedKey, found: One[]): FinishedSection<One>[] {
+  function finished(key: FinishedKey, found: One[]): Part<One, Shown, View>[] {
     if (!found.length) return [];
     const whole = !!search || facts.whole.includes(key);
     const shown = whole ? found : found.slice(0, NEWEST);
-    return [{ key, items: shown, more: found.length - shown.length }];
+    return [
+      {
+        part: "finished",
+        key,
+        count: found.length,
+        open: !!search || facts.finishedOpen.includes(key),
+        items: shown,
+        more: found.length - shown.length,
+      },
+    ];
   }
 
   const done = doneItems(facts).filter(matches).sort(newestFirst);
-  const readReports = done.filter(({ kind }) => kind === "report");
-  const finishedItems = done.filter(({ kind }) => kind !== "report");
-  const finishedPrs = prs.finished.map(({ item }) => item);
-  const count = done.length + finishedPrs.length;
 
   return [
     ...group(
@@ -181,20 +183,18 @@ export function itemParts<One extends StoredItem, Shown, View>(
       ],
       dialogs.filter(({ waits }) => !waits),
     ),
-    ...(count
-      ? [
-          {
-            part: "finished" as const,
-            count,
-            open: facts.finishedOpen || !!search,
-            sections: [
-              ...section("read-reports", readReports),
-              ...section("finished-items", finishedItems),
-              ...section("finished-prs", finishedPrs),
-            ],
-          },
-        ]
-      : []),
+    ...finished(
+      "read-reports",
+      done.filter(({ kind }) => kind === "report"),
+    ),
+    ...finished(
+      "finished-items",
+      done.filter(({ kind }) => kind !== "report"),
+    ),
+    ...finished(
+      "finished-prs",
+      prs.finished.map(({ item }) => item),
+    ),
   ];
 }
 

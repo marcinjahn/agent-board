@@ -421,7 +421,7 @@ test(
     );
     await page.goto(`/#${sid}`);
     const rows = page.locator("#main-items button[data-item]");
-    const finished = page.locator("#finished-toggle");
+    const finished = page.locator("#finished-items-toggle");
 
     await test.step("the counter counts", async () => {
       await expect(rows).toHaveCount(23);
@@ -523,7 +523,7 @@ test(
         const { root, rows: rendered, sheet } = await rendersSince(page);
         expect(root).toBe(1);
         expect(rendered.map(({ group }) => group)).toEqual(
-          Array(5).fill("finished"),
+          Array(5).fill("finished-items"),
         );
         expect(sheet).toEqual([]);
       });

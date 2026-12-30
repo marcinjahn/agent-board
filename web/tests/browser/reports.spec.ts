@@ -337,7 +337,7 @@ test("reports to read count with what waits, and a read one keeps its text, whic
   await page.route(fetched, (route) =>
     route.fulfill({ status: 500, json: { error: "out of order" } }),
   );
-  await page.locator("#finished-toggle").click();
+  await page.locator("#read-reports-toggle").click();
   const sheet = await openItem(page, "overdue-run");
   await expect(sheet).toContainText("The report could not be loaded.");
 
@@ -351,10 +351,11 @@ test("reports to read count with what waits, and a read one keeps its text, whic
 const READ_TITLE = "The returns desk is open again";
 const READ_TEXT = "The new shelf is up and the desk took its first books.";
 
-/** The report is in the Finished end, which the caller has opened, and its whole text in the sheet. */
+/** The report is among the read reports, whose fold the caller has opened, and its whole text in the
+    sheet. */
 async function expectReadAgain(page: Page): Promise<void> {
   const row = page
-    .locator("#items-finished [data-item]")
+    .locator("#items-read-reports [data-item]")
     .filter({ hasText: READ_TITLE });
   await expect(row.locator(".line-part")).toHaveText([
     /^read\s(\d\d:\d\d|\d{1,2}\s\w{3,4})$/,
@@ -379,7 +380,7 @@ for (const ended of [false, true])
     const sheet = await openItem(page, "returns-desk");
     await sheet.getByRole("button", { name: "Got it" }).click();
     await expect(sheet).toBeHidden();
-    await page.locator("#finished-toggle").click();
+    await page.locator("#read-reports-toggle").click();
     await expectReadAgain(page);
 
     /* A desk has the Control view beside the Overview until it is closed. */
@@ -390,7 +391,7 @@ for (const ended of [false, true])
     }
   });
 
-test("read reports make no count anywhere, and the closed Finished end says how many there are", async ({
+test("read reports make no count anywhere, and their closed fold says how many there are", async ({
   page,
   sessions,
 }, { project }) => {
@@ -406,8 +407,8 @@ test("read reports make no count anywhere, and the closed Finished end says how 
     turn: { state: "stopped", minutes: 5 },
   });
   await page.goto(`/#${sid}`);
-  const toggle = page.locator("#finished-toggle");
-  await expect(toggle).toHaveText("Finished 7 · 7 read reports");
+  const toggle = page.locator("#read-reports-toggle");
+  await expect(toggle).toHaveText("Read reports 7");
   await expect(page).toHaveTitle(`${title} - agent-board`);
   expect(await isAmber(toggle), "the fold's label").toBe(false);
 
@@ -425,8 +426,10 @@ test("read reports make no count anywhere, and the closed Finished end says how 
   if (project.name === "phone") await tab.click();
 
   await toggle.click();
-  /* The only section needs no label of its own. */
-  await expect(page.locator("#items-finished .grouped-label")).toHaveCount(1);
+  /* The header names its rows, with no second label. */
+  await expect(page.locator("#items-read-reports .grouped-label")).toHaveCount(
+    1,
+  );
 });
 
 test("the read reports stand with the last read first, five of them until the rest are asked for", async ({
@@ -449,7 +452,7 @@ test("the read reports stand with the last read first, five of them until the re
     }),
   );
   await page.goto(`/#${sid}`);
-  await page.locator("#finished-toggle").click();
+  await page.locator("#read-reports-toggle").click();
 
   const rows = page.locator("#items-read-reports [data-item]");
   const titles = rows.locator(".grouped-title");
@@ -516,7 +519,7 @@ test("a reply to a report is typed through polls and saved as the user's words",
   await expect(sheet).toBeHidden();
   await expect(nothingToDo).toHaveText("Nothing needs you right now.");
 
-  await page.locator("#finished-toggle").click();
+  await page.locator("#read-reports-toggle").click();
   const replied = /^replied\s(\d\d:\d\d|\d{1,2}\s\w{3,4})$/;
   await expect(row.locator(".line-part")).toHaveText([
     replied,

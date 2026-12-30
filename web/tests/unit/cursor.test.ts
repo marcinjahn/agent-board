@@ -83,7 +83,7 @@ async function loaded(items: Item[], mirroredItems: object[] = []) {
   const Selection = await import("../../src/stores/selection.ts");
   const { readLists } = await import("../../src/overview-lists.ts");
   Selection.items.value = items;
-  Selection.doneOpen.value = true;
+  Selection.finishedOpen.value = ["finished-items"];
   Drawing.lists.value = readLists(
     { id: SID, live: true, controllable: true, items, mirroredItems } as never,
     null,

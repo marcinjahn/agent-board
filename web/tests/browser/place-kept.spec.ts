@@ -139,6 +139,12 @@ test("a fold's header keeps its place when the fold is opened or closed, also at
       ...actions("shelf"),
       ...actions("fine", { status: "done" }),
       ...actions("label", { kind: "waiting" }),
+      ...actions("note", {
+        kind: "report",
+        body: "Nothing to add.",
+        status: "done",
+      }),
+      ...actions("pull", { kind: "pr", status: "done" }),
     },
     deployments: Array.from({ length: 5 }, (_, index) => ({
       number: index + 1,
@@ -159,15 +165,17 @@ test("a fold's header keeps its place when the fold is opened or closed, also at
   await page.goto(`/#${sid}`);
   const scroller = listsScroller(page, project.name);
   const first = page.locator("#main-items [data-item]").first();
-  const finished = page.locator("#finished-toggle");
   await expect(first).toBeVisible();
-  await scroller.evaluate((lists) => (lists.scrollTop = lists.scrollHeight));
-  expect((await scrollOf(scroller)).top).toBeGreaterThan(0);
-  await pressedStays(finished, first);
-  await pressedStays(finished, first);
-  const byKeyboard = () => finished.press("Enter");
-  await pressedStays(finished, first, byKeyboard);
-  await pressedStays(finished, first, byKeyboard);
+  for (const fold of ["read-reports", "finished-items", "finished-prs"]) {
+    const header = page.locator(`#${fold}-toggle`);
+    await scroller.evaluate((lists) => (lists.scrollTop = lists.scrollHeight));
+    expect((await scrollOf(scroller)).top).toBeGreaterThan(0);
+    await pressedStays(header, first);
+    await pressedStays(header, first);
+    const byKeyboard = () => header.press("Enter");
+    await pressedStays(header, first, byKeyboard);
+    await pressedStays(header, first, byKeyboard);
+  }
 
   /* A view's fold, with nothing in sight above its header and rows below what it folds. */
   const deployed = page.locator(

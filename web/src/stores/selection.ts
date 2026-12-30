@@ -44,10 +44,10 @@ export const searchFocused = signal(false);
 /* The row the keyboard cursor is on, by rowKey(). */
 export const cursor = signal<string | null>(null);
 
-/* The finished end of the items is open. */
-export const doneOpen = signal(false);
+/* The folds of finished things, at the end of the items, that are open. */
+export const finishedOpen = signal<FinishedKey[]>([]);
 
-/* The sections of the finished end that show all they have. */
+/* Those of them that show all they have. */
 export const finishedWhole = signal<FinishedKey[]>([]);
 
 export const showEnded = signal(false);

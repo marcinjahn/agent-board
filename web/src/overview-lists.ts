@@ -133,21 +133,17 @@ export type InitiativeView = CustomView & {
 /* What the server says of the start of the session, until the user dismisses it. */
 export type WindowNotice = { key: string; mark: string; text: string };
 
-export type FinishedRows = {
+export type GroupPart = { kind: "group"; key: OpenGroupKey; rows: ItemEntry[] };
+
+/* One fold of finished things. */
+export type FinishedPart = {
+  kind: "finished";
   key: FinishedKey;
+  count: number;
+  open: boolean;
   rows: ItemEntry[];
   /** How many older ones are left out. */
   more: number;
-};
-
-export type GroupPart = { kind: "group"; key: OpenGroupKey; rows: ItemEntry[] };
-
-export type FinishedPart = {
-  kind: "finished";
-  key: "finished";
-  count: number;
-  open: boolean;
-  sections: FinishedRows[];
 };
 
 /* What stands in the place of the items, from top to bottom. */
@@ -348,28 +344,8 @@ function unchangedPart(
       view: takeOver(before.view, unchangedView(before.view, next.view)),
     };
   if (before?.kind === "finished" && next.kind === "finished")
-    return {
-      ...next,
-      sections: unchangedSections(before.sections, next.sections),
-    };
+    return { ...next, rows: takeOverList(before.rows, next.rows, sameItemRow) };
   return next;
-}
-
-function unchangedSections(
-  before: FinishedRows[],
-  next: FinishedRows[],
-): FinishedRows[] {
-  return takeOverList(
-    before,
-    next.map((section) => ({
-      ...section,
-      rows: takeOverList(
-        before.find(({ key }) => key === section.key)?.rows ?? [],
-        section.rows,
-        sameItemRow,
-      ),
-    })),
-  );
 }
 
 function unchangedView<View extends CustomView>(
@@ -432,15 +408,7 @@ function itemsPartOutline(part: ItemsPart): Outline {
   if (part.kind === "view") return viewOutline(part.view);
   if (part.kind === "group")
     return partOutline(part.key, part.rows.map(rowOutline));
-  return partOutline(
-    part.key,
-    foldedUnder(
-      part,
-      part.sections.map(({ key, rows }) =>
-        partOutline(key, rows.map(rowOutline)),
-      ),
-    ),
-  );
+  return partOutline(part.key, foldedUnder(part, part.rows.map(rowOutline)));
 }
 
 /* The head stays to be seen where the frame is closed. */
@@ -603,7 +571,7 @@ function readParts(session: ListedSession): ItemsPart[] {
           dialog: ({ mirrored }) => found(MirroredItems.searchText(mirrored)),
         }
       : null,
-    finishedOpen: SelectionStore.doneOpen.value,
+    finishedOpen: SelectionStore.finishedOpen.value,
     whole: SelectionStore.finishedWhole.value,
   });
   return parts.flatMap((part) => readPart(session, notice, part));
@@ -625,19 +593,9 @@ function readPart(
       "item" in member ? readEntry(session, member.item) : member.dialog;
     return [{ kind: "group", key: part.key, rows: part.members.map(entryOf) }];
   }
-  return [
-    {
-      kind: "finished",
-      key: "finished",
-      count: part.count,
-      open: part.open,
-      sections: part.sections.map(({ key, items, more }) => ({
-        key,
-        rows: items.map((item) => readEntry(session, item)),
-        more,
-      })),
-    },
-  ];
+  const { key, count, open, items, more } = part;
+  const rows = items.map((item) => readEntry(session, item));
+  return [{ kind: "finished", key, count, open, rows, more }];
 }
 
 /* Whether something in sight says that it needs the user: the group of such items, or a row of a
@@ -784,7 +742,14 @@ function partsAnew(
     ...group("prs"),
     ...views,
     ...group("waiting"),
-    ...finishedAnew(finishedOf(drawn), finishedOf(wanted), key),
+    ...FINISHED.flatMap((name) =>
+      finishedAnew(
+        name,
+        finishedOf(drawn, name),
+        finishedOf(wanted, name),
+        key,
+      ),
+    ),
   ];
 }
 
@@ -797,8 +762,14 @@ function groupOf(
   );
 }
 
-function finishedOf(parts: ItemsPart[]): FinishedPart | undefined {
-  return parts.find((part): part is FinishedPart => part.kind === "finished");
+function finishedOf(
+  parts: ItemsPart[],
+  name: FinishedKey,
+): FinishedPart | undefined {
+  return parts.find(
+    (part): part is FinishedPart =>
+      part.kind === "finished" && part.key === name,
+  );
 }
 
 function groupAnew(
@@ -818,42 +789,29 @@ const FINISHED: FinishedKey[] = [
   "finished-prs",
 ];
 
+/* A fold that does not show all it has keeps to its number of rows. */
 function finishedAnew(
+  name: FinishedKey,
   drawn: FinishedPart | undefined,
   wanted: FinishedPart | undefined,
   key: string,
 ): FinishedPart[] {
-  const sectionOf = (part: FinishedPart | undefined, name: FinishedKey) =>
-    part?.sections.find((section) => section.key === name);
-  const sections = FINISHED.flatMap((name) => {
-    const before = sectionOf(drawn, name);
-    return sectionAnew(name, before, sectionOf(wanted, name), key);
-  });
-  const end = wanted ?? drawn;
-  if (!end || !sections.length) return [];
-  return [
-    takeOver(drawn, {
-      ...end,
-      sections: takeOver(drawn?.sections, sections),
-    }),
-  ];
-}
-
-/* A section that does not show all it has keeps to its number of rows. */
-function sectionAnew(
-  name: FinishedKey,
-  drawn: FinishedRows | undefined,
-  wanted: FinishedRows | undefined,
-  key: string,
-): FinishedRows[] {
   const anew = rowsAnew(drawn?.rows ?? [], wanted?.rows ?? [], key);
   const rows = wanted?.more ? anew.slice(0, wanted.rows.length) : anew;
-  if (!rows.length) return [];
+  const part = wanted ?? drawn;
+  if (!part || !rows.length) return [];
   const more = wanted?.more
     ? wanted.rows.length + wanted.more - rows.length
     : 0;
   return [
-    takeOver(drawn, { key: name, rows: takeOver(drawn?.rows, rows), more }),
+    takeOver(drawn, {
+      kind: "finished",
+      key: name,
+      count: rows.length + more,
+      open: part.open,
+      rows: takeOver(drawn?.rows, rows),
+      more,
+    }),
   ];
 }
 
@@ -929,8 +887,5 @@ export function itemEntryOf(
 }
 
 function itemRowsOf(part: ItemsPart): ItemEntry[] {
-  if (part.kind === "group") return part.rows;
-  if (part.kind === "finished")
-    return part.sections.flatMap(({ rows }) => rows);
-  return [];
+  return part.kind === "group" || part.kind === "finished" ? part.rows : [];
 }

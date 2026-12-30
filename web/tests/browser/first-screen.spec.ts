@@ -73,7 +73,8 @@ test("what is open stands above what is finished, and the initiative in a place 
   });
   await page.goto(`/#${sid}`);
 
-  await page.locator("#finished-toggle").click();
+  for (const fold of ["read-reports", "finished-items", "finished-prs"])
+    await page.locator(`#${fold}-toggle`).click();
   const headings = page.locator(
     "#main-items .grouped-label > span:first-child",
   );
@@ -81,7 +82,6 @@ test("what is open stands above what is finished, and the initiative in a place 
     "Needs you",
     "Pull requests, in merge order",
     "Waiting on others",
-    "Finished 3 · 1 read report",
     "Read reports",
     "Finished items",
     "Closed pull requests",

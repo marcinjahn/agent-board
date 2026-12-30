@@ -84,14 +84,20 @@ test(
     ];
     await found(...open);
 
+    const readReports = page.locator("#read-reports-toggle");
+    const finishedItems = page.locator("#finished-items-toggle");
     await search.fill("confirm");
     await found("opening-hours", "fine-table");
+    await expect(finishedItems).toHaveText("Finished items 1");
+    await expect(readReports).toHaveCount(0);
     await search.fill("FRIDAY poster");
     await found("opening-hours");
     await search.fill("codes.csv");
     await found("shelf-codes");
     await search.fill("night run");
     await found("night-run");
+    await expect(readReports).toHaveText("Read reports 1");
+    await expect(finishedItems).toHaveCount(0);
     await search.fill("periodical");
     await found();
     await expect(page.locator("#main-items")).toContainText(
@@ -102,10 +108,8 @@ test(
     await expect(search).toHaveValue("");
     await expect(search).not.toBeFocused();
     await found(...open);
-    await expect(page.locator("#finished-toggle")).toHaveAttribute(
-      "aria-expanded",
-      "false",
-    );
+    for (const header of [readReports, finishedItems])
+      await expect(header).toHaveAttribute("aria-expanded", "false");
   },
 );
 
@@ -201,8 +205,57 @@ test("the keys move one cursor through the rows of both places, into the search 
   await expect(row("loan-period")).toBeVisible();
 });
 
+test("the arrow keys pass over a closed fold and through an open one", async ({
+  page,
+  sessions,
+}) => {
+  const { sid } = await sessions.add({
+    items: {
+      "loan-period": ITEMS["loan-period"],
+      "night-run": {
+        kind: "report",
+        title: "The night run",
+        body: "All letters went out.",
+        status: "done",
+      },
+      "fine-table": ITEMS["fine-table"],
+      "fines-pr": {
+        kind: "pr",
+        title: "Count the fines per day",
+        url: "https://github.com/example-library/lending-library/pull/38",
+        status: "done",
+      },
+    },
+  });
+  await page.goto(`/#${sid}`);
+  const press = (fold: string) => page.locator(`#${fold}-toggle`).click();
+  /* Down through all the rows there are, past the last one, and up again. */
+  const walks = async (...ids: string[]) => {
+    for (const id of ids.slice(1)) await expect(rowOf(page, id)).toBeVisible();
+    await rowOf(page, ids[0]).focus();
+    for (const id of [...ids.slice(1), ids.at(-1)!]) {
+      await page.keyboard.press("ArrowDown");
+      await expect(rowOf(page, id)).toBeFocused();
+    }
+    for (const id of ids.slice(0, -1).reverse()) {
+      await page.keyboard.press("ArrowUp");
+      await expect(rowOf(page, id)).toBeFocused();
+    }
+  };
+
+  await walks("loan-period");
+  await press("finished-items");
+  await walks("loan-period", "fine-table");
+  await press("finished-prs");
+  await walks("loan-period", "fine-table", "fines-pr");
+  await press("read-reports");
+  await walks("loan-period", "night-run", "fine-table", "fines-pr");
+  await press("finished-items");
+  await walks("loan-period", "night-run", "fines-pr");
+});
+
 test(
-  "the finished end shows its newest rows and the rest when asked, and a search leaves it as it was",
+  "a fold shows its newest rows and the rest when asked, and a search leaves it as it was",
   { tag: "@any-size" },
   async ({ page, sessions }) => {
     const finished = Object.fromEntries(
@@ -220,11 +273,14 @@ test(
     });
     await page.goto(`/#${sid}`);
     const search = page.getByRole("searchbox", { name: "Search items" });
-    const header = page.locator("#finished-toggle");
-    const rows = page.locator("#items-finished [data-item]");
+    const header = page.locator("#finished-items-toggle");
+    const rows = page.locator("#items-finished-items [data-item]");
     await expect(rows).toHaveCount(0);
     await header.click();
     await expect(rows).toHaveCount(5);
+    await expect(header, "those not shown count too").toHaveText(
+      "Finished items 7",
+    );
     await page.getByRole("button", { name: "Show 2 more" }).click();
     await expect(rows).toHaveCount(7);
     /* The first of the two that were asked for, whichever items the server's times put there. */
@@ -241,12 +297,13 @@ test(
     await expect(rows).toHaveCount(0);
     await search.fill("return 7");
     await expect(rows).toHaveCount(1);
+    await expect(header).toHaveText("Finished items 1");
     await search.press("Escape");
     await expect(header).toHaveAttribute("aria-expanded", "false");
   },
 );
 
-test("with everything finished the search stands ready, and the finished end is open only while it holds words", async ({
+test("with everything finished the search stands ready, and the folds are open only while it holds words", async ({
   page,
   sessions,
 }) => {
@@ -263,7 +320,9 @@ test("with everything finished the search stands ready, and the finished end is 
   });
   await page.goto(`/#${sid}`);
   const search = page.locator("#q");
-  await expect(page.locator("#finished-toggle")).toBeVisible();
+  await expect(page.locator("#finished-items-toggle")).toBeVisible();
+  await expect(page.locator("#finished-prs-toggle")).toBeVisible();
+  await expect(page.locator("#read-reports-toggle")).toHaveCount(0);
   await expect(search).toBeVisible();
   await expect(rowOf(page, "fine-table")).toHaveCount(0);
   await expect(rowOf(page, "fines-pr")).toHaveCount(0);

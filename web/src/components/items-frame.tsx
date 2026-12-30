@@ -80,8 +80,6 @@ const FINISHED: Record<FinishedKey, GroupLook> = {
   "finished-prs": { label: "Closed pull requests" },
 };
 
-const FINISHED_ID = "items-finished";
-
 type PartProps<Shown> = {
   sid: string;
   part: Shown;
@@ -106,44 +104,31 @@ export class ItemGroup extends DrawnOnChange<PartProps<GroupPart>> {
   }
 }
 
-/* Said beside the fold's number, so that the reports are found while it is closed. */
-function readReportsWords(count: number): string {
-  const reports = count === 1 ? "report" : "reports";
-  return `·\u00a0${count}\u00a0read\u00a0${reports}`;
-}
-
 export class FinishedItems extends DrawnOnChange<PartProps<FinishedPart>> {
   override render({ part, ...place }: PartProps<FinishedPart>) {
-    const { count, open, sections } = part;
-    const reports = sections.find(({ key }) => key === "read-reports");
+    const { key, count, open, rows, more } = part;
+    const look = FINISHED[key];
+    const id = "items-" + key;
     return (
       <FoldedEnd
-        id={FINISHED_ID}
-        label="Finished"
+        id={id}
+        label={look.label}
         number={count}
-        aside={reports && readReportsWords(reports.rows.length + reports.more)}
         fold={{
-          id: "finished-toggle",
+          id: key + "-toggle",
           open,
-          onToggle: (header) => changeFinishedFold(!open, header),
+          onToggle: (header) => changeFinishedFold(key, !open, header),
         }}
       >
-        {sections.map(({ key, rows, more }) => (
-          <ListGroup
-            key={key}
-            id={"items-" + key}
-            label={FINISHED[key].label}
-            allOf={sections.length === 1 ? FINISHED_ID : undefined}
-          >
-            {itemRows({ ...place, look: FINISHED[key], rows, faint: true })}
-            {more > 0 && (
-              <MoreRow
-                words={"Show " + more + " more"}
-                onPress={() => showWholeSection(key)}
-              />
-            )}
-          </ListGroup>
-        ))}
+        <ListGroup id={key + "-rows"} label={look.label} allOf={id}>
+          {itemRows({ ...place, look, rows, faint: true })}
+          {more > 0 && (
+            <MoreRow
+              words={"Show " + more + " more"}
+              onPress={() => showWholeSection(key)}
+            />
+          )}
+        </ListGroup>
       </FoldedEnd>
     );
   }

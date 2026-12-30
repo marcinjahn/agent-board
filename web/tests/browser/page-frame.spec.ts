@@ -243,7 +243,7 @@ test("a long press selects the words that are read, not what is pressed as a who
     "#control-menu",
     "#phone-bar",
     "#places-bar",
-    "#finished-toggle",
+    "#finished-items-toggle",
     '#main-items [data-item="count-shelves"]',
   ])
     expect(await selection(page.locator(pressed)), pressed).toBe("none");

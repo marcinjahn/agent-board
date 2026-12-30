@@ -7,6 +7,7 @@ import { beforeEach, test } from "vitest";
 import {
   outlineOf,
   readLists,
+  withItemAnew,
   withTakenBack,
 } from "../../src/overview-lists.ts";
 import type {
@@ -90,10 +91,7 @@ function partOf(shown: ListsSnapshot, key: string): ItemsPart | undefined {
 }
 
 function rowsIn(part: ItemsPart): ItemEntry[] {
-  if (part.kind === "group") return part.rows;
-  if (part.kind === "finished")
-    return part.sections.flatMap(({ rows }) => rows);
-  return [];
+  return part.kind === "group" || part.kind === "finished" ? part.rows : [];
 }
 
 function rowOf(shown: ListsSnapshot, id: string): ItemEntry | undefined {
@@ -118,6 +116,7 @@ function same(before: ListsSnapshot, after: ListsSnapshot): string[] {
 beforeEach(() => {
   SelectionStore.query.value = "";
   SelectionStore.place.value = "items";
+  SelectionStore.finishedOpen.value = [];
   RowStore.editing.value = {};
 });
 
@@ -134,7 +133,7 @@ test("a changed item gives another row for itself alone, and another group aroun
   });
   assert.deepStrictEqual(same(before, after), ["first", "report", "done"]);
   assert.notStrictEqual(partOf(after, "needs"), partOf(before, "needs"));
-  for (const key of ["reports", "finished"]) {
+  for (const key of ["reports", "finished-items"]) {
     assert.ok(partOf(after, key), key);
     assert.strictEqual(partOf(after, key), partOf(before, key), key);
   }
@@ -149,7 +148,7 @@ test("a report written again gives another row, also with the same words", () =>
     );
 });
 
-test("one read report changed leaves the other rows and sections of the finished end the same", () => {
+test("one read report changed leaves the other rows and folds the same", () => {
   const read = (id: string, title: string): Item => ({
     id,
     kind: "report",
@@ -166,18 +165,90 @@ test("one read report changed leaves the other rows and sections of the finished
   const after = lists([items[0]!, read("reworded", "After"), items[2]!], {
     shown: before,
   });
-  const sectionOf = (shown: ListsSnapshot, key: string) => {
-    const part = partOf(shown, "finished");
-    assert.ok(part?.kind === "finished");
-    return part.sections.find((section) => section.key === key);
-  };
   assert.strictEqual(rowOf(after, "kept"), rowOf(before, "kept"));
   assert.notStrictEqual(rowOf(after, "reworded"), rowOf(before, "reworded"));
+  assert.ok(partOf(after, "finished-items"));
   assert.strictEqual(
-    sectionOf(after, "finished-items"),
-    sectionOf(before, "finished-items"),
+    partOf(after, "finished-items"),
+    partOf(before, "finished-items"),
   );
   assert.strictEqual(lists(items, { shown: before }).parts, before.parts);
+});
+
+/* The lists on screen with one item anew, as a change of it is drawn while the redraw waits. */
+function anew(before: ListsSnapshot, items: Item[], id: string): ListsSnapshot {
+  SelectionStore.items.value = structuredClone(items);
+  return withItemAnew(before, session("s"), { sid: "s", id });
+}
+
+/* Each fold as its key, whether it is open, the ids in it, how many more it has and its number. */
+function foldsIn(shown: ListsSnapshot) {
+  return shown.parts.flatMap((part) =>
+    part.kind === "finished"
+      ? [[part.key, part.open, idsIn(shown, part.key), part.more, part.count]]
+      : [],
+  );
+}
+
+test("an item that is over lands in its fold, one not drawn before too, and the others stay", () => {
+  const items: Item[] = [
+    { id: "choice", kind: "action", status: "open", title: "Choose" },
+    { id: "note", kind: "report", status: "open", title: "Note" },
+    { id: "done", kind: "action", status: "done", title: "Done" },
+  ];
+  const read = items.map((item) =>
+    item.id === "note" ? { ...item, status: "done" } : item,
+  );
+  for (const open of [false, true]) {
+    SelectionStore.finishedOpen.value = open ? ["read-reports"] : [];
+    const before = lists(items);
+    assert.deepStrictEqual(foldsIn(before), [
+      ["finished-items", false, ["done"], 0, 1],
+    ]);
+    const after = anew(before, read, "note");
+    assert.deepStrictEqual(foldsIn(after), [
+      ["read-reports", open, ["note"], 0, 1],
+      ["finished-items", false, ["done"], 0, 1],
+    ]);
+    assert.strictEqual(
+      partOf(after, "finished-items"),
+      partOf(before, "finished-items"),
+    );
+    assert.strictEqual(partOf(after, "needs"), partOf(before, "needs"));
+  }
+});
+
+test("a fold that is cut keeps its number of rows and counts the item that came anew", () => {
+  const done = (day: number): Item => ({
+    id: "done-" + day,
+    kind: "action",
+    status: "done",
+    title: "Done " + day,
+    resolvedAt: `2026-01-0${day}T10:00:00Z`,
+  });
+  const items: Item[] = [
+    ...[1, 2, 3, 4, 5].map(done),
+    { id: "late", kind: "action", status: "open", title: "Late" },
+    { id: "read", kind: "report", status: "done", title: "Read" },
+  ];
+  const closed = items.map((item) =>
+    item.id === "late"
+      ? { ...item, status: "done", resolvedAt: "2026-01-09T10:00:00Z" }
+      : item,
+  );
+  const before = lists(items);
+  const after = anew(before, closed, "late");
+  assert.deepStrictEqual(foldsIn(after)[1], [
+    "finished-items",
+    false,
+    ["late", "done-5", "done-4", "done-3", "done-2"],
+    1,
+    6,
+  ]);
+  assert.strictEqual(
+    partOf(after, "read-reports"),
+    partOf(before, "read-reports"),
+  );
 });
 
 test("an item that leaves its group leaves the other rows the same", () => {
@@ -200,7 +271,7 @@ test("a tick that the session takes back puts the item's row alone among what ne
   );
   assert.ok(after);
   assert.deepStrictEqual(idsIn(after, "needs"), ["first", "second"]);
-  assert.deepStrictEqual(idsIn(after, "finished"), ["done"]);
+  assert.deepStrictEqual(idsIn(after, "finished-items"), ["done"]);
   assert.deepStrictEqual(same(before, after), ["first", "report", "done"]);
 });
 

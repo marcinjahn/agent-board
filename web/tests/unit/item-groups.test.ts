@@ -7,6 +7,7 @@ import {
   itemParts,
   NEWEST,
   type GroupFacts,
+  type FinishedKey,
   type Part,
 } from "../../src/rules/item-groups.ts";
 import * as ItemRules from "../../src/rules/item-rules.ts";
@@ -36,7 +37,7 @@ const parts = (facts: Partial<Facts>) =>
     notice: false,
     views: [],
     search: null,
-    finishedOpen: false,
+    finishedOpen: [],
     whole: [],
     ...facts,
   });
@@ -53,17 +54,17 @@ function outline(found: Part<StoredItem, string, string>[]) {
           "item" in one ? one.item.id : one.dialog,
         ),
       ];
-    return [
-      "finished",
-      ...part.sections.flatMap(({ items }) => items.map(({ id }) => id)),
-    ];
+    return [part.key, ...part.items.map(({ id }) => id)];
   });
 }
 
-function finishedOf(found: Part<StoredItem, string, string>[]) {
-  const part = found.find((one) => one.part === "finished");
-  assert.ok(part?.part === "finished");
-  return part;
+const folds = (found: Part<StoredItem, string, string>[]) =>
+  found.filter((one) => one.part === "finished");
+
+function foldOf(found: Part<StoredItem, string, string>[], key: FinishedKey) {
+  const fold = folds(found).find((one) => one.key === key);
+  assert.ok(fold, key);
+  return fold;
 }
 
 const search = (text: string): Facts["search"] => ({
@@ -93,7 +94,8 @@ test("the groups stand in one fixed order", () => {
     ["view", "first"],
     ["view", "second"],
     ["waiting", "wait"],
-    ["finished", "closed", "closed-pr"],
+    ["finished-items", "closed"],
+    ["finished-prs", "closed-pr"],
   ]);
 });
 
@@ -104,7 +106,7 @@ test("a group without a row is left out", () => {
   ]);
 });
 
-test("the pull requests stand in merge order, and the finished ones in the finished end", () => {
+test("the pull requests stand in merge order, and the finished ones in their fold at the end", () => {
   const items = [
     item("second", "pr", { order: 2, prState: "open" }),
     item("merged", "pr", { order: 0, prState: "merged" }),
@@ -112,11 +114,11 @@ test("the pull requests stand in merge order, and the finished ones in the finis
   ];
   assert.deepStrictEqual(outline(parts({ items })), [
     ["prs", "first", "second"],
-    ["finished", "merged"],
+    ["finished-prs", "merged"],
   ]);
 });
 
-test("an answered item leaves what needs the user for the finished end, a report for its own section", () => {
+test("an answered item leaves what needs the user for the finished ones, a report for its own fold", () => {
   const items = [
     item("answered", "decision", {
       user: { answer: "Yes" },
@@ -129,24 +131,22 @@ test("an answered item leaves what needs the user for the finished end, a report
   ];
   const found = outline(parts({ items }));
   assert.deepStrictEqual(found[0], ["needs", "open"]);
-  assert.deepStrictEqual(found[1], [
-    "finished",
-    "replied",
-    "answered",
-    "ticked",
+  assert.deepStrictEqual(found.slice(1), [
+    ["read-reports", "replied"],
+    ["finished-items", "answered", "ticked"],
   ]);
-  assert.strictEqual(found.length, 2);
 });
 
-/* Each section of the finished end as its key, the ids it shows and how many more it has. */
-const sectionsOf = (found: Part<StoredItem, string, string>[]) =>
-  finishedOf(found).sections.map(({ key, items, more }) => [
+/* Each fold as its key, the ids it shows, how many more it has and its number. */
+const foldsOf = (found: Part<StoredItem, string, string>[]) =>
+  folds(found).map(({ key, items, more, count }) => [
     key,
     items.map(({ id }) => id),
     more,
+    count,
   ]);
 
-test("the finished end has the read reports, then the other finished items, then the pull requests", () => {
+test("the read reports, the other finished items and the pull requests have a fold each, in this order", () => {
   const closed = (day: number): StoredItem => ({
     status: "done",
     resolvedAt: `2026-03-0${day}T10:00:00Z`,
@@ -159,13 +159,25 @@ test("the finished end has the read reports, then the other finished items, then
     item("dropped", "report", { ...closed(3), status: "dropped" }),
     item("unread", "report"),
   ];
-  const found = parts({ items });
-  assert.deepStrictEqual(sectionsOf(found), [
-    ["read-reports", ["read-last", "dropped", "read-first"], 0],
-    ["finished-items", ["ticked"], 0],
-    ["finished-prs", ["merged"], 0],
+  assert.deepStrictEqual(foldsOf(parts({ items })), [
+    ["read-reports", ["read-last", "dropped", "read-first"], 0, 3],
+    ["finished-items", ["ticked"], 0, 1],
+    ["finished-prs", ["merged"], 0, 1],
   ]);
-  assert.strictEqual(finishedOf(found).count, 5);
+});
+
+test("a fold without a row is left out", () => {
+  const only = (one: StoredItem) =>
+    folds(parts({ items: [one] })).map(({ key }) => key);
+  assert.deepStrictEqual(only(item("r", "report", { status: "done" })), [
+    "read-reports",
+  ]);
+  assert.deepStrictEqual(only(item("a", "action", { status: "done" })), [
+    "finished-items",
+  ]);
+  assert.deepStrictEqual(only(item("p", "pr", { prState: "merged" })), [
+    "finished-prs",
+  ]);
 });
 
 test("a replied report is read unless the delivery of its reply is in trouble", () => {
@@ -180,9 +192,8 @@ test("a replied report is read unless the delivery of its reply is in trouble", 
   });
   assert.deepStrictEqual(outline(found), [
     ["waiting", "failed"],
-    ["finished", "sent"],
+    ["read-reports", "sent"],
   ]);
-  assert.deepStrictEqual(sectionsOf(found), [["read-reports", ["sent"], 0]]);
 });
 
 test("a read report of a kind that a view draws is left to the view", () => {
@@ -261,57 +272,75 @@ test("closed rows of a view are not repeated among the finished items", () => {
   );
 });
 
-test("the finished end is closed until it is opened", () => {
-  const items = [item("closed", "action", { status: "done" })];
-  assert.strictEqual(finishedOf(parts({ items })).open, false);
-  assert.strictEqual(
-    finishedOf(parts({ items, finishedOpen: true })).open,
-    true,
-  );
+test("each fold is closed until it is opened, by its own key and no other", () => {
+  const items = [
+    item("read", "report", { status: "done" }),
+    item("closed", "action", { status: "done" }),
+    item("merged", "pr", { prState: "merged" }),
+  ];
+  const keys: FinishedKey[] = [
+    "read-reports",
+    "finished-items",
+    "finished-prs",
+  ];
+  const openWith = (finishedOpen: FinishedKey[]) =>
+    folds(parts({ items, finishedOpen }))
+      .filter(({ open }) => open)
+      .map(({ key }) => key);
+  assert.deepStrictEqual(openWith([]), []);
+  for (const key of keys) assert.deepStrictEqual(openWith([key]), [key]);
+  assert.deepStrictEqual(openWith(keys), keys);
 });
 
-test("a section of the finished end shows the newest and counts the rest until it is shown whole", () => {
+test("a fold shows its newest and counts all until it is shown whole", () => {
   const items = Array.from({ length: NEWEST + 2 }, (_, index) =>
     item("done-" + index, "action", {
       status: "done",
       resolvedAt: "2026-03-0" + (index + 1) + "T10:00:00Z",
     }),
   );
-  const short = finishedOf(parts({ items, finishedOpen: true }));
+  const short = foldOf(parts({ items }), "finished-items");
   assert.strictEqual(short.count, NEWEST + 2);
-  assert.strictEqual(short.sections[0].more, 2);
+  assert.strictEqual(short.more, 2);
   assert.deepStrictEqual(
-    short.sections[0].items.map(({ id }) => id),
+    short.items.map(({ id }) => id),
     ["done-6", "done-5", "done-4", "done-3", "done-2"],
   );
 
-  const whole = finishedOf(
-    parts({ items, finishedOpen: true, whole: ["finished-items"] }),
+  const whole = foldOf(
+    parts({ items, whole: ["finished-items"] }),
+    "finished-items",
   );
-  assert.strictEqual(whole.sections[0].more, 0);
-  assert.strictEqual(whole.sections[0].items.length, NEWEST + 2);
+  assert.strictEqual(whole.count, NEWEST + 2);
+  assert.strictEqual(whole.more, 0);
+  assert.strictEqual(whole.items.length, NEWEST + 2);
 });
 
-test("the read reports show their newest and count the rest by themselves", () => {
+test("each fold shows its newest and is shown whole by itself", () => {
+  const over = (name: string, kind: string, more: StoredItem) =>
+    Array.from({ length: NEWEST + 2 }, (_, index) =>
+      item(name + index, kind, { order: index, ...more }),
+    );
   const items = [
-    ...Array.from({ length: NEWEST + 2 }, (_, index) =>
-      item("read-" + index, "report", {
-        status: "done",
-        resolvedAt: "2026-03-0" + (index + 1) + "T10:00:00Z",
-      }),
-    ),
-    item("ticked", "action", { status: "done" }),
+    ...over("read-", "report", { status: "done" }),
+    ...over("done-", "action", { status: "done" }),
+    ...over("pr-", "pr", { prState: "merged" }),
   ];
-  assert.deepStrictEqual(sectionsOf(parts({ items })), [
-    ["read-reports", ["read-6", "read-5", "read-4", "read-3", "read-2"], 2],
-    ["finished-items", ["ticked"], 0],
-  ]);
-  const whole = parts({ items, whole: ["read-reports"] });
-  assert.strictEqual(finishedOf(whole).sections[0].items.length, NEWEST + 2);
-  assert.strictEqual(finishedOf(whole).count, NEWEST + 3);
+  const shown = (whole: FinishedKey[]) =>
+    folds(parts({ items, whole })).map(({ items, more, count }) => [
+      items.length,
+      more,
+      count,
+    ]);
+  const cut = [NEWEST, 2, NEWEST + 2];
+  const all = [NEWEST + 2, 0, NEWEST + 2];
+  assert.deepStrictEqual(shown([]), [cut, cut, cut]);
+  assert.deepStrictEqual(shown(["read-reports"]), [all, cut, cut]);
+  assert.deepStrictEqual(shown(["finished-items"]), [cut, all, cut]);
+  assert.deepStrictEqual(shown(["finished-prs"]), [cut, cut, all]);
 });
 
-test("a search looks through every group and opens the finished end with all it finds", () => {
+test("a search looks through every group, opens each fold with a match and counts the matches", () => {
   const closed = Array.from({ length: NEWEST + 1 }, (_, index) =>
     item("closed-" + index, "action", {
       status: "done",
@@ -324,6 +353,7 @@ test("a search looks through every group and opens the finished end with all it 
       item("far", "decision", { title: "Which chair" }),
       item("lamp-pr", "pr", { prState: "merged", title: "A lamp" }),
       item("lamp-report", "report", { status: "done", title: "The lamp" }),
+      item("chair-report", "report", { status: "done", title: "The chair" }),
       ...closed,
     ],
     dialogs: [
@@ -333,16 +363,28 @@ test("a search looks through every group and opens the finished end with all it 
     search: search("lamp"),
   });
   assert.deepStrictEqual(outline(found)[0], ["needs", "a lamp waits", "near"]);
-  const finished = finishedOf(found);
-  assert.strictEqual(finished.open, true);
-  assert.strictEqual(finished.count, NEWEST + 3);
   assert.deepStrictEqual(
-    finished.sections.map(({ key, items, more }) => [key, items.length, more]),
+    folds(found).map(({ key, open, items, more, count }) => [
+      key,
+      open,
+      items.length,
+      more,
+      count,
+    ]),
     [
-      ["read-reports", 1, 0],
-      ["finished-items", NEWEST + 1, 0],
-      ["finished-prs", 1, 0],
+      ["read-reports", true, 1, 0, 1],
+      ["finished-items", true, NEWEST + 1, 0, NEWEST + 1],
+      ["finished-prs", true, 1, 0, 1],
     ],
+  );
+  assert.deepStrictEqual(
+    folds(
+      parts({
+        items: [...closed, item("r", "report", { status: "done" })],
+        search: search("rotate"),
+      }),
+    ).map(({ key }) => key),
+    ["finished-items"],
   );
   assert.deepStrictEqual(parts({ items: closed, search: search("chair") }), []);
 });

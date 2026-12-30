@@ -87,20 +87,18 @@ export function ListGroup({
   );
 }
 
-/* The end of a list, folded under its label. `number` and `aside` say what is in it while it is
-   folded. `children` are `ListGroup`s, there only while it is open. */
+/* What stands at the end of a list, folded under its label. `number` says how much is in it while it
+   is folded. `children` hold its rows, there only while it is open. */
 export function FoldedEnd({
   id,
   label,
   number,
-  aside,
   fold,
   children,
 }: {
   id: string;
   label: string;
   number: number;
-  aside?: string;
   fold: Fold;
   children?: ComponentChildren;
 }) {
@@ -110,7 +108,6 @@ export function FoldedEnd({
         id={labelIdOf(id)}
         label={label}
         number={number}
-        aside={aside}
         fold={fold}
       />
       {fold.open && children}

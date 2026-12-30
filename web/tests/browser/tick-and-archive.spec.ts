@@ -46,7 +46,7 @@ test(
 
     expect((await posted).postDataJSON()).toEqual({ done: true });
     await expect(sheet).toBeHidden();
-    await page.locator("#finished-toggle").click();
+    await page.locator("#finished-items-toggle").click();
     const expectTicked = async () => {
       await expect(needing).toHaveCount(0);
       await expect(row.locator(".line-part")).toHaveText([

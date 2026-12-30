@@ -14,14 +14,22 @@ import { framedView, termsFor } from "./view-frames.ts";
 import * as Views from "./views.ts";
 import type { ViewModule } from "./views.ts";
 
-/* The finished end of the items, at a press of `header`. It lasts until another session is selected.
+/* One fold of finished things, at a press of `header`. It lasts until another session is selected.
    A search has it open and remembers nothing. */
-export function changeFinishedFold(open: boolean, header: Element): void {
-  if (!searching()) SelectionStore.doneOpen.value = open;
+export function changeFinishedFold(
+  key: FinishedKey,
+  open: boolean,
+  header: Element,
+): void {
+  if (!searching()) {
+    const opened = SelectionStore.finishedOpen;
+    const others = opened.value.filter((other) => other !== key);
+    opened.value = open ? [...others, key] : others;
+  }
   redraw({ keep: header });
 }
 
-/* The older rows of a section of the finished end. They come where the pressed button was, so nothing
+/* The older rows of a fold of finished things. They come where the pressed button was, so nothing
    above them moves and there is no place to keep; the first of them takes the focus from it. */
 export function showWholeSection(key: FinishedKey): void {
   const before = finishedRows(key).length;
@@ -33,10 +41,10 @@ export function showWholeSection(key: FinishedKey): void {
 }
 
 function finishedRows(key: FinishedKey): ItemEntry[] {
-  const sections = DrawingStore.lists.value?.parts.flatMap((part) =>
-    part.kind === "finished" ? part.sections : [],
+  const part = DrawingStore.lists.value?.parts.find(
+    (other) => other.key === key,
   );
-  return sections?.find((section) => section.key === key)?.rows ?? [];
+  return part?.kind === "finished" ? part.rows : [];
 }
 
 /* A part of a custom view. `sid` is the session the row was drawn from, which may no longer be the

@@ -118,18 +118,18 @@ test(
 
     await expect(sheet).toBeHidden();
     await expect(page).toHaveTitle(`${title} - agent-board`);
-    await page.locator("#finished-toggle").click();
+    await page.locator("#finished-items-toggle").click();
     await expect(
       groupedRow(page, "items-finished-items", "loan-period").locator(
         ".line-part",
       ),
     ).toHaveText(["Decision", "Sending."]);
-    const finished = page.locator("#items-finished");
-    await expect(finished.getByText("Finished items")).toHaveCount(0);
+    const finished = page.locator("#items-finished-items");
+    await expect(finished.getByText("Finished items")).toHaveCount(1);
     await expect(
       finished.getByRole("list"),
       "the label of the fold names its only list",
-    ).toHaveAccessibleName("Finished");
+    ).toHaveAccessibleName("Finished items");
     await letSave();
     const stored = await board.request(`api/sessions/${sid}`);
     expect(JSON.stringify(stored)).toContain('"answer":"Four weeks"');
@@ -197,7 +197,7 @@ test(
       JSON.stringify({ status: "done" }),
     );
     await poll(page);
-    await page.locator("#finished-toggle").click();
+    await page.locator("#finished-items-toggle").click();
     await expect(row.locator(".line-part")).toContainText([
       /^answered\s/,
       "“Five weeks”",
@@ -280,7 +280,7 @@ test(
     await expect(sheet).toBeHidden();
     await reread;
 
-    await page.locator("#finished-toggle").click();
+    await page.locator("#finished-items-toggle").click();
     await openItem(page, "loan-period");
     await sheet.getByRole("button", { name: "Change" }).click();
     await expect(answer, "the draft went with its answer").toHaveValue("");

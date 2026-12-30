@@ -64,10 +64,11 @@ function unreadIn(shown: ListsSnapshot): string[] {
 }
 
 function readIn(shown: ListsSnapshot): string[] {
-  return shown.parts
-    .flatMap((part) => (part.kind === "finished" ? part.sections : []))
-    .filter(({ key }) => key === "read-reports")
-    .flatMap(({ rows }) => idsOf(rows));
+  return shown.parts.flatMap((part) =>
+    part.kind === "finished" && part.key === "read-reports"
+      ? idsOf(part.rows)
+      : [],
+  );
 }
 
 beforeEach(() => {
@@ -105,7 +106,7 @@ test("without an unread report there is no group for reports", () => {
   const { parts } = lists([report("read", { status: "done" })]);
   assert.deepStrictEqual(
     parts.map(({ key }) => key),
-    ["finished"],
+    ["read-reports"],
   );
 });
 
