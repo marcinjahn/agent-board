@@ -1086,8 +1086,9 @@ test("at the desk the bar over a starting session's terminal keeps its sentence 
   await page.setViewportSize({ width: 1400, height: 900 });
   await expectControlBarWhole(page, terminal);
 
+  await page.locator("#terminal-frame").click();
   const keys = page.locator("#control-keys");
-  await expect(keys).toHaveText(/back to Overview|or click to type here/);
+  await expect(keys).toHaveText("Alt ` back to Inbox");
   expect(await widthOf(keys.locator("> span"))).toBeLessThanOrEqual(1);
 });
 
@@ -1118,7 +1119,7 @@ async function expectBarInOneRow(page: Page, hint: string): Promise<void> {
 /** `expectBarInOneRow` with the hint of a focused terminal and with that of one left by its chord. */
 async function expectOneRowWithEitherHint(page: Page): Promise<void> {
   await page.locator("#terminal-frame").click();
-  await expectBarInOneRow(page, "Alt ` back to Overview");
+  await expectBarInOneRow(page, "Alt ` back to Inbox");
   await page.keyboard.press("Alt+Backquote");
   await expectBarInOneRow(page, "i or click to type here");
 }

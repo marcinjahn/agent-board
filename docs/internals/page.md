@@ -90,7 +90,7 @@
   `step-changes.tsx`),
   `#control` (`control-view.tsx`), its bar `#control-bar` (`control-bar.tsx`), and the rail of a
   closed terminal (`terminal-rail.tsx`), all in `components/`. In the code, the reading view (the
-  places Overview and Initiative together) is `Overview`. `components/marks.tsx` has
+  places Inbox and Initiative together) is `Overview`. `components/marks.tsx` has
   the marks, counts and notices they share, `components/usage-parts.tsx` what the usage strip, the
   usage line and the view of all usage share, and `components/grouped-list.tsx` the building stones of
   a list drawn as groups of rows (groups, rows, switches and choices), which the sessions list, the
@@ -225,7 +225,7 @@
   question of Pause all takes Escape itself. While the menu, the sheet to resume, the form for a
   deploy, the settings, the view of usage, the shortcuts, a row or a deploy is open no other key is
   taken. `n` starts a session or moves the focus into an open form, `?` opens the shortcuts (not on a
-  phone), and `1`, `2` and `3` go to the places Overview, Initiative and Control, where the session
+  phone), and `1`, `2` and `3` go to the places Inbox, Initiative and Control, where the session
   has them; beside the reading view `3` moves the focus to the terminal. While a tab of the row of tabs has the focus, the row takes the left and right arrows,
   Home and End itself, and only from there do `1` and `2` take the focus along to the chosen tab.
   Side by side, `[` closes and opens the sessions and `]` the Control view, also while the
@@ -628,7 +628,7 @@ What browsers do, as read on 2026-12-30:
   No field is taken to be well formed, and every text is inserted as text. No other code reads
   `session.mirroredItems`. Open ones count with what waits for the user in what the page shows, never
   in what is handed back or delivered (`needsYou()`). `listedCount()` of `sessions.ts` is that count
-  of what the place Overview lists, which the number on the "Overview" button shows, and `waitingCount()`
+  of what the place Inbox lists, which the number on the "Inbox" button shows, and `waitingCount()`
   adds one for a turn stopped on an error, for the counts of a whole session.
 - `rules/session-tag.ts` holds the tag's words and names. A tag is drawn in two forms: the tag edge,
   a bar along the left edge of a session's row in the sessions list and of its button in the rail
@@ -695,7 +695,7 @@ What browsers do, as read on 2026-12-30:
 - What a start has to tell about its window (`window_notice()` in `start.rs`) is kept with the start,
   in memory only, and is `windowNotice` of the session linked to it in `GET /api/board`.
   `POST /api/sessions/<sid>/window-notice` with `{"dismissed": true}` dismisses it, for a paired
-  device or the owner. The page shows it in that session's place Overview, after "To read"; a
+  device or the owner. The page shows it in that session's place Inbox, after "To read"; a
   starting session shows none. The reply of `POST /api/start` still has `warning`, which the page
   does not read.
 - A starting session has the Control view, with no row of tabs or message box: alone in `phone`, and
@@ -757,7 +757,7 @@ What browsers do, as read on 2026-12-30:
 - `tapped-notice.ts` says where a tap on a notification takes the reader (`landingOf()`): to its item
   if that still waits, or is a report still to be read, and is on the page, which then opens, else
   to the top of the lists, and nowhere once the reader has scrolled or typed.
-- `places.ts` says which places a session has (Overview, Initiative, Control), where the reader lands
+- `places.ts` says which places a session has (Inbox, Initiative, Control), where the reader lands
   and which key goes to each.
 - `fragment.ts` reads and writes what the page's hash names: nothing for the sessions list, else
   `<sid>`, `<sid>/item/<id>`, `<sid>/initiative`, `<sid>/control` or `starting:<name>`.

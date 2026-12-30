@@ -198,7 +198,7 @@ test("a stop on an error counts as one thing more that needs the user", () => {
   assert.strictEqual(Sessions.needsYouCount(), 3);
 });
 
-test("the number on Overview leaves out the stop, which the row keeps", () => {
+test("the number on Inbox leaves out the stop, which the row keeps", () => {
   const stopped = session("stopped", { derivedState: STOPPED });
   BoardStore.sessions.value = [stopped];
   const counts = () => ({

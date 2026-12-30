@@ -38,7 +38,7 @@ This repository holds the server and the tools that build and install it.
       how wide they are, which parts of the page surround
       the terminal, how high the terminal's frame, the message box and the status line are, when the
       on-screen keyboard counts as open, and the recognition of the Alt+` chord).
-    - `places.ts`: a session's places, Overview, Initiative and Control (which it has, where one
+    - `places.ts`: a session's places, Inbox, Initiative and Control (which it has, where one
       opens and the key of each).
     - `fragment.ts`: what the page's address names, and how it is written.
     - `page-history.ts`: what the page does with the browser's history, so that going back goes up a
@@ -726,7 +726,7 @@ a phone, on the list of sessions), and the button "Open Settings" with that line
 
 #### What a tap on a notification opens
 
-- One about items opens the session's Overview, scrolls once to the item, marks its row for a moment
+- One about items opens the session's Inbox, scrolls once to the item, marks its row for a moment
   and opens its sheet. Of several items it goes to the one that has waited longest. An item that no
   longer waits for you leaves you at the top of the lists instead, with no sheet, as does one that
   your search hides. If you have scrolled, touched, clicked or typed since the tap, the page is not
@@ -735,7 +735,7 @@ a phone, on the list of sessions), and the button "Open Settings" with that line
 - One about a deployment opens it in [the place Deploys](#deploys), and one about a hub to accept
   opens the place.
 - One about a blocked session opens its Control view, where it has one.
-- One about an ended turn opens the session in Overview or the Control view, whichever you used last
+- One about an ended turn opens the session in the Inbox or the Control view, whichever you used last
   there.
 
 A click on a [browser notification](#browser-notifications) does the same.
@@ -845,7 +845,7 @@ renames and nothing else changes.
 
 ### Items on the page
 
-The place Overview is a list of short rows in groups, in this order:
+The place Inbox is a list of short rows in groups, in this order:
 
 1. "Needs you": the dialogs open in the terminal, then the open decisions and actions;
 2. "To read": the unread [reports](#reports);
@@ -892,7 +892,7 @@ The reading view has three copy controls, which work over plain HTTP too:
 
 The items that stand for [dialogs open in a session's terminal](#dialogs-on-the-board) come first
 under "Needs you", with a mark of the terminal. While open they count like the items that need
-you: on the session's tab, on the "Overview" button, in the count of the session, on the badge and
+you: on the session's tab, on the "Inbox" button, in the count of the session, on the badge and
 in the title. The session does not write them and they are not stored, so they are not in
 `agent-board show`. They have none of the controls of the session's own items, and nothing is
 delivered for them: the sheet of one shows what it asks, with "Open Control view".
@@ -926,7 +926,7 @@ back, its open [dialogs](#dialogs-on-the-board), one while its turn is [stopped 
 error](#the-states) and its unread reports, except those with a reply already sent. The one for a
 stop is never among what is "to read". Where it holds reports alone it is grey, as nothing waits for
 you. It stands on the session's tab, and the number on the icon and in the browser tab's title adds
-up the sessions on the board and what calls for you among [the deploys](#deploys). The "Overview"
+up the sessions on the board and what calls for you among [the deploys](#deploys). The "Inbox"
 button, which a phone has in its bottom bar, has this number without the one for a stop, as the view
 it leads to lists no such thing. A [silenced](#pausing-and-silencing-a-session) session's number is
 grey and is not added there, and a paused session that does not run any more has no number. The
@@ -940,7 +940,7 @@ says it so:
 | No report                  | Needs you, or Waiting for you in a session that is waiting |
 | Reports and something else | Needs you · 2 to read, or Waiting for you · 2 to read      |
 
-The session's header has no count. The "Overview" button shows its number without words, the whole
+The session's header has no count. The "Inbox" button shows its number without words, the whole
 number but for the one for a stop; its tooltip and name say the parts.
 
 The text is drawn from a subset of Markdown: headings, bold, italic, inline and fenced code, bulleted
@@ -1068,7 +1068,7 @@ dropped.
 
 The message box of the reading view writes to a session without its terminal on the screen:
 
-- **On a phone or tablet** (below 900 px) it stands in Overview and Initiative, directly above the bar
+- **On a phone or tablet** (below 900 px) it stands in the Inbox and Initiative, directly above the bar
   of the places: "Add images", the field and "Send". The list of sessions, the settings and the start
   form have none.
 - **At a desk** it stands under the reading view while the Control view is
@@ -1221,7 +1221,7 @@ under another id), it runs the command again.
 
 #### What the section shows
 
-It is the session's place Initiative, beside Overview. Its head has the initiative's name, a meter with
+It is the session's place Initiative, beside the Inbox. Its head has the initiative's name, a meter with
 how many phases are done, such as `40 of 52 completed`, and the number of phases "Waiting for you",
 "In work" and "To come". Under them stands at most one warning: what kept the files from being read
 whole, with the times of day, or else which phase, or how many phases, have a warning.
@@ -2142,27 +2142,27 @@ and screen together take at most 500,000 bytes, unless the screen alone takes mo
 The board page can show a controllable session's terminal, live, and type into it. A session has up
 to three places:
 
-- **Overview:** the board's items.
+- **Inbox:** the board's items.
 - **Initiative:** the [initiative section](#the-initiative-section), for a session that has one.
 - **Control:** the terminal, the Control view, for a live controllable session.
 
-In a window 900 px wide or more, by touch as with a mouse or trackpad, Overview or Initiative and the
+In a window 900 px wide or more, by touch as with a mouse or trackpad, the Inbox or Initiative and the
 Control view are shown side by side (see [Both views side by side](#both-views-side-by-side)), and
-a row of tabs under the session's header chooses between Overview and Initiative: Overview with its
+a row of tabs under the session's header chooses between Inbox and Initiative: Inbox with its
 number, Initiative with a round mark while a phase waits for you. In a narrower window the bar at
-the bottom of the page chooses among all three places. The number on Overview is the [count of the
+the bottom of the page chooses among all three places. The number on the Inbox is the [count of the
 session](#the-count-of-a-session) without the one for a stop on an error, and it stays in sight in
 the Control view. The Control view has no search, and the page's keyboard shortcuts are off while
 the focus is in it, except `[` and `]`, which are off only in the terminal and the message box.
-Overview and Initiative together are called the reading view below.
+The Inbox and Initiative together are called the reading view below.
 
-The address says which place is open: `#<sid>` is Overview, `#<sid>/initiative` Initiative and
+The address says which place is open: `#<sid>` is the Inbox, `#<sid>/initiative` Initiative and
 `#<sid>/control` the Control view, so a link to any of them can be shared or bookmarked. An empty
 address is the list of sessions on a phone. The browser tab's title names the session on screen, as
 "(2) <title> - agent-board", with the number of what waits for you on all sessions that are not silenced. The page
 remembers per session in the browser whether you last used the Control view, so a session you switch
 to with `h` and `l`, or beside the list, comes up there again; an address with a fragment always
-wins. A session you choose from the list on a phone always opens at Overview. A session started from the page that has not registered yet has no `sid`; its address is
+wins. A session you choose from the list on a phone always opens at the Inbox. A session started from the page that has not registered yet has no `sid`; its address is
 `#starting:<name>` (see [When the session asks something
 first](#when-the-session-asks-something-first)). When a session's link moves to a new `sid` (after
 `/clear` or a resume), the page follows it and rewrites the address to the new `sid` in the same
@@ -2211,7 +2211,7 @@ view, take the size at once. A window that gets the focus back after it had lost
 more takes the size only when the focus is held for about 300 ms, so a window you pass through on the
 way to another does not take the size from the desktop terminal.
 
-A page gives the size up when you show another session, show Overview or Initiative in the place of the
+A page gives the size up when you show another session, show the Inbox or Initiative in the place of the
 Control view, close the Control view of the side-by-side layout, hide the browser tab, move to
 another window (after a second), or close the page. The session then takes the size of a
 desktop terminal: the one that had it last, else the one it was launched in, else another attached
@@ -2341,7 +2341,7 @@ below it scrolls; the page as a whole does not move.
   button `⋯`. Beside the title stands the square of the [session tag](#the-session-tag), if the
   session has one. While the terminal of the open Control view is not connected, the state of the
   connection stands in place of the state. A press on the title scrolls to the top.
-- **A bar at the bottom** switches between the session's [places](#the-control-view): Overview, with
+- **A bar at the bottom** switches between the session's [places](#the-control-view): Inbox, with
   the number of what waits for you, Initiative and Control. It floats in the middle, clear of the
   window's edges, and what you scroll shows through it, blurred; the end of a list scrolls clear of
   it. A press on the bar beside its buttons, or just under it, does nothing. Where the system asks
@@ -2361,7 +2361,7 @@ below it scrolls; the page as a whole does not move.
   and have a "Sessions" back button; in a wider one "Close" closes them. Escape closes them too.
 
 With a keyboard, `?` opens the list of the page's shortcuts (not in a window narrower than 900 px).
-Among them, `1`, `2` and `3` open Overview, Initiative and Control, `n` starts a new session, and side
+Among them, `1`, `2` and `3` open Inbox, Initiative and Control, `n` starts a new session, and side
 by side `[` and `]` close and open the sessions and the Control view. `]` is listed only for a
 session that has a Control view. `m` moves the focus into the
 [message box](#a-message-from-the-reading-view). `j`, `k` and the arrows walk the rows of items, phases and tasks,
@@ -2513,7 +2513,7 @@ the visible viewport, the part of the window the on-screen keyboard does not cov
   before and with the field keeping the focus, still counts as open until the focus
   leaves the field or you have opened and closed the keyboard again.
 
-A session that has ended, or cannot be reached yet, has no Control place: the page shows its Overview.
+A session that has ended, or cannot be reached yet, has no Control place: the page shows its Inbox.
 
 #### Not tried on a device
 
@@ -2542,7 +2542,7 @@ silencing](#pausing-resuming-and-silencing-on-the-page). What you might see:
 In a window 900 px wide or more, by touch as with a mouse or trackpad, the page stands in three
 panes: the sessions list, the reading view and the Control view, each scrolling by itself. This is
 the side-by-side layout. The session's header is in the reading view, and there is no Control tab: a
-session with an initiative has the tabs Overview and Initiative under its header. A session without a
+session with an initiative has the tabs Inbox and Initiative under its header. A session without a
 terminal to reach (not reported yet, ended or with a board not readable) has no Control pane, and a
 starting session has its header with the `⋯` menu in the reading view, over "This session is starting.
 What it reports will appear here.", beside its terminal.
@@ -2848,7 +2848,7 @@ manager's `PATH`.
   same, because the board server holds the ending, not the page that asked. The session's tab and
   header say "Ending" meanwhile.
 - When the session has ended, it has no Control place any more: a page that shows its terminal goes
-  to Overview. Side by side the Control view goes and the reading view shows "This session has ended."
+  to the Inbox. Side by side the Control view goes and the reading view shows "This session has ended."
   under the session's header.
 - When it could not be ended, the page says "Could not end this session:" with the reason, in the
   menu and above the lists (by touch in a window narrower than 900 px, over the terminal), the
@@ -3220,7 +3220,7 @@ session is linked.
 The page shows its terminal at once after Start, under the line "`<name>` has not registered yet; if
 it asks something, answer it here", with the key row where the Control view has one (by touch; side
 by side only while the focus is in it) and no message box. What the start has to tell about the window is not shown there, but in
-the session's Overview once it has registered (see [Where the window
+the session's Inbox once it has registered (see [Where the window
 opens](#where-the-window-opens)). Answer the
 question there with the keyboard or the key row; click or tap the terminal first, because the page
 does not move the focus into it. The board never answers for you: it sends nothing to a starting
@@ -3286,7 +3286,7 @@ If the window turns out to be on another workspace than the new one, the session
 its terminal all the same, and a notice names the workspace and the monitor. The window is left where
 it is.
 
-A notice of a start is a quiet line in the session's own Overview, below the open items, with a
+A notice of a start is a quiet line in the session's own Inbox, below the open items, with a
 "Dismiss" button. It is there once the session has registered, and dismissing it removes it on every
 device. The board server keeps it in memory only, so a restart of the server loses it.
 
@@ -3323,7 +3323,7 @@ The window the terminal opens has no workspace of its own. When the monitors com
 workspace a monitor shows then, next to whatever is there; several such starts leave several such
 windows. The session runs from the start, and the page shows its terminal at once, which is then the
 only place to see and answer a question it asks (see [When the session asks something
-first](#when-the-session-asks-something-first)). Once it has registered, its Overview has this
+first](#when-the-session-asks-something-first)). Once it has registered, its Inbox has this
 notice:
 
 > This session's window has no workspace of its own, because the monitors are powered off; it will

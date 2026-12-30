@@ -56,7 +56,7 @@ export function ControlBar({
       </span>
       <span class="control-keys" id="control-keys" hidden={!keys}>
         {keys === "leave" && (
-          <KeyHint keys={["Alt", "`"]} label="back to Overview" />
+          <KeyHint keys={["Alt", "`"]} label="back to Inbox" />
         )}
         {keys === "reach" &&
           (LayoutStore.fine.value ? (

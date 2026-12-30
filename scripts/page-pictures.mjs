@@ -1886,7 +1886,7 @@ const BOARDS = {
     },
   },
   /* A session with both places of the reading view, each with something that waits, and one with
-     Overview alone. */
+     Inbox alone. */
   places: {
     bookings: {
       title: "Reading room bookings",

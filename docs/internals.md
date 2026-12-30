@@ -515,7 +515,7 @@ The API still shows the entries as items of kind `deploy` on the board of the la
 refuses to write them. What a deployment is, with its states and workflow runs, is
 `board_core::deployments`.
 
-On the page `components/custom-view.tsx` draws a view of the place Overview as a group
+On the page `components/custom-view.tsx` draws a view of the place Inbox as a group
 (`ViewGroup` of `components/view-frame.tsx`). Neither knows a view by name. The rows of a read view
 are no items: they have no `item`, number or `data-item`, and only the initiative's have
 `data-step`, so code that walks the lists' rows must not take each for an item. The page's own

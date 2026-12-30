@@ -487,12 +487,12 @@ async function timePresses(tab, address) {
       `#place-${place}[aria-current="true"]`,
     );
   results["to Control"] = [];
-  results["to Overview"] = [];
+  results["to Inbox"] = [];
   results["to Initiative"] = [];
   for (let run = 0; run < RUNS; run += 1) {
     results["to Control"].push(await timePlace("control"));
     await tab.locator("#terminal-frame .xterm-rows").waitFor();
-    results["to Overview"].push(await timePlace("items"));
+    results["to Inbox"].push(await timePlace("items"));
     results["to Initiative"].push(await timePlace("initiative"));
   }
 

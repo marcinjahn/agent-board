@@ -109,30 +109,35 @@ test("a desk's tabs show the initiative beside the terminal, and an address open
   await expect(openedSheet(page)).toContainText("Label shelf 10");
 });
 
-test("the first place is named Overview, and no control names it Items", async ({
+test("the first place is named Inbox, and no control names it Items or Overview", async ({
   page,
   sessions,
   terminal,
   isMobile,
 }) => {
+  const expectNoOtherName = async (part: Locator) => {
+    const said = await saidBy(part);
+    expect(said).not.toContain("Items");
+    expect(said).not.toContain("Overview");
+  };
   if (!isMobile) await page.setViewportSize({ width: 1400, height: 900 });
   const { sid } = await sessions.add({
     items: shelves(),
     initiative: INITIATIVE,
   });
   await page.goto(`/#${sid}`);
-  await expect(placeButton(page, "items")).toContainText("Overview");
+  await expect(placeButton(page, "items")).toContainText("Inbox");
 
   let parts = [page.locator("#places-bar")];
   if (!isMobile) {
     await terminal.connected();
     await page.keyboard.press("?");
     const shortcuts = page.locator("#shortcuts");
-    await expect(shortcuts).toContainText("Overview");
-    expect(await saidBy(shortcuts)).not.toContain("Items");
+    await expect(shortcuts).toContainText("Inbox");
+    await expectNoOtherName(shortcuts);
     await page.keyboard.press("Escape");
     await page.locator("#terminal-frame").click();
-    await expect(page.locator("#control-keys")).toContainText("Overview");
+    await expect(page.locator("#control-keys")).toContainText("Inbox");
     parts = [
       rowOfTabs(page),
       page.locator("#control-bar"),
@@ -141,7 +146,7 @@ test("the first place is named Overview, and no control names it Items", async (
   }
   for (const part of parts) {
     await expect(part).toBeVisible();
-    expect(await saidBy(part)).not.toContain("Items");
+    await expectNoOtherName(part);
   }
 });
 
@@ -344,7 +349,7 @@ test.describe("the row of tabs", () => {
     ]);
     await page.goto(`/#${sid}`);
     await expect(rowOfTabs(page).getByRole("tab")).toHaveText([
-      /^Overview/,
+      /^Inbox/,
       "Initiative",
     ]);
     for (const place of ["items", "initiative"] as const) {

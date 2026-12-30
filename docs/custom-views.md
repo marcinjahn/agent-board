@@ -3,10 +3,10 @@
 A custom view is a named block of a session's reading view that only some sessions have. It has its
 own rows. The board has two: `initiative`, the plan a session works through, and `deployments`, by
 which a session says that it is a deploy hub and which has [no rows on a session's
-page](#the-deployments-view). The reading view is the session's two places Overview and Initiative.
-The view `initiative` alone is the place Initiative. Every other view is a group in Overview, below
+page](#the-deployments-view). The reading view is the session's two places Inbox and Initiative.
+The view `initiative` alone is the place Initiative. Every other view is a group in the Inbox, below
 "Needs you", "To read" and the pull requests, and above "Waiting on others" and the finished items. A
-search works on Overview alone.
+search works on the Inbox alone.
 
 A custom view has up to four parts:
 
@@ -288,7 +288,7 @@ to keep a trial off the board of the session you are in.
 | `kind`     | Optional. One or two words for what the view shows, such as "Initiative". It is then the heading of the view, and `title` stands under it. Without it `title` is the heading: the page makes none up from the module's name.                              |
 | `count`    | A number, a text or `null`. A number stands beside the heading, a text in the line under the heading.                                                                                                                                                     |
 | `progress` | Optional: `{done, total}`, two numbers. The head draws them as a meter in the line under the heading, for the eye alone, so `count` still has to say them. There is no meter without it or with a `total` of 0, and no number is ever read out of a text. |
-| `figures`  | Optional: a list of `{label, value, forUser}`, which Initiative draws in equal columns under the meter, one with `forUser` above 0 marked as waiting for the user. A group in Overview draws none.                                                        |
+| `figures`  | Optional: a list of `{label, value, forUser}`, which Initiative draws in equal columns under the meter, one with `forUser` above 0 marked as waiting for the user. A group in the Inbox draws none.                                                       |
 | `empty`    | The sentence shown when there is no row. It must not be empty.                                                                                                                                                                                            |
 | `notes`    | Optional. Each is a text, or `{text, tone, since}`. The notes stand under the head, one with a tone (`warn`, `bad`) in its colour and behind the sign of that tone; each shows the time since `since` after its text.                                     |
 | `rows`     | The rows, from top to bottom.                                                                                                                                                                                                                             |
@@ -634,7 +634,7 @@ How it uses the contract:
 - `summary` returns `null` until there is a valid summary.
 - A detail with another slug is of a directory named before, and is ignored. Until the detail is
   there, a row says that the plan is loading, and the place says why where it could not be loaded.
-- There is no `startsFolded`, no `search` and no `label`: a search works on Overview alone, and no row
+- There is no `startsFolded`, no `search` and no `label`: a search works on the Inbox alone, and no row
   is an item.
 - `draw` builds the rows of phases and tasks from `StepRow` of
   `web/src/components/step-row.tsx`, not from `tools.row`, and opens one with `openStep`. That is a

@@ -110,7 +110,7 @@ async function expectBars(
   const items = placeButton(page, "items");
   const control = placeButton(page, "control");
 
-  await expect(places.locator("button")).toHaveText([/Overview$/, "Control"]);
+  await expect(places.locator("button")).toHaveText([/Inbox$/, "Control"]);
   await expect(items.locator(".count")).toHaveText(/^\d+$/);
   await expect(others).toHaveText("1");
 
@@ -395,7 +395,7 @@ test("three places share the width of a narrow phone, their words whole also in 
   );
 
   await expect(places.locator("button")).toHaveText([
-    /Overview$/,
+    /Inbox$/,
     "Initiative",
     "Control",
   ]);
