@@ -3025,6 +3025,40 @@
     border: 0;
   }
 
+  /* The sheet to resume a session, in the rows of the start form. */
+  .resume-form {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-3);
+    min-width: 0;
+  }
+
+  .resume-form > :is(h3, p) {
+    margin: 0;
+  }
+
+  .resume-title {
+    font-size: var(--text-body);
+    overflow-wrap: anywhere;
+  }
+
+  .resume-directory {
+    align-self: center;
+    min-width: 0;
+    font-family: var(--font-mono);
+    font-size: var(--text-small);
+    overflow-wrap: anywhere;
+  }
+
+  .segment span.segment-note {
+    display: block;
+    text-align: center;
+  }
+
+  .sheet-box > .pane-foot > .start-status {
+    flex-basis: 100%;
+  }
+
   /* Never so high that the buttons under it leave the pane. */
   .start-status {
     display: flex;

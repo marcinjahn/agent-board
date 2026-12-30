@@ -15,6 +15,7 @@ import {
 import type { Entry, Happening, Overlay } from "./rules/page-history.ts";
 import * as LayoutStore from "./stores/layout.ts";
 import * as OpenedStore from "./stores/opened.ts";
+import * as ControlsStore from "./stores/session-controls.ts";
 import * as StartFormStore from "./stores/start-form.ts";
 
 /* An entry and where it lies. The position tells it from another one made for the same. */
@@ -163,7 +164,8 @@ function overlaysOpen(): Overlay[] {
   /* The menu is a sheet on a phone only, else a small panel without an entry. */
   const menu =
     LayoutStore.menuOpen.value && LayoutStore.arrangement.value === "phone";
-  if (menu || LayoutStore.shortcutsOpen.value) open.push("sheet");
+  const resume = ControlsStore.resumeSheet.value !== null;
+  if (menu || resume || LayoutStore.shortcutsOpen.value) open.push("sheet");
   return open;
 }
 

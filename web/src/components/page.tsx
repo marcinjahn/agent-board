@@ -25,6 +25,7 @@ import { PauseAll } from "./pause-all.tsx";
 import { PhoneBar } from "./phone-bar.tsx";
 import type { BarTitle } from "./phone-bar.tsx";
 import { PlacesBar } from "./places-bar.tsx";
+import { ResumeSheet } from "./resume-sheet.tsx";
 import { ownValues } from "./row-values.ts";
 import type { RowValues } from "./row-values.ts";
 import {
@@ -181,6 +182,7 @@ export function Page(props: PageProps) {
       >
         {shortcuts && <KeyHints {...shortcuts} />}
       </Sheet>
+      <ResumeSheet />
       <OpenedRow
         sid={props.overview?.lists?.sid ?? ""}
         entry={opened}

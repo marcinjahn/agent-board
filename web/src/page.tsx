@@ -63,6 +63,7 @@ import type {
 import type { Overlay } from "./rules/page-history.ts";
 import { sessionsRail } from "./rules/sessions-rail.ts";
 import { takeOver } from "./rules/unchanged.ts";
+import { closeResumeSheet } from "./session-pausing.ts";
 import { placesOnScreen } from "./session-places.ts";
 import type { PlacesOnScreen } from "./session-places.ts";
 import * as StartForm from "./start-form.ts";
@@ -459,6 +460,15 @@ export function closeSheets(): void {
   closeSettings();
   closeShortcuts();
   closeOpenedRow();
+  closeResumeSheet();
+}
+
+/* For a sheet that is about to open and never stands over another one. It takes over the history
+   entry of the session's menu. */
+export function makeRoomForSheet(): void {
+  closeSheets();
+  putSessionMenuAway();
+  tellHistory({ what: "opened", over: "sheet" });
 }
 
 /* Closes what the user went back from. */
@@ -467,6 +477,7 @@ export function closeOverlays(overlays: readonly Overlay[]): void {
   if (overlays.includes("sheet")) {
     closeSessionMenu();
     closeShortcuts();
+    closeResumeSheet();
   }
   if (overlays.includes("opened")) closeOpenedRow();
   if (overlays.includes("form") && StartFormStore.start.value.form === "shown")

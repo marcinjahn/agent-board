@@ -94,6 +94,7 @@ async function loaded(...sessions: object[]) {
     closeSheets: () => {},
     closeOverlays: () => {},
     hideStartForm: () => {},
+    makeRoomForSheet: () => {},
   }));
   vi.doMock("../../src/place.ts", () => ({
     keepPlace: (change: () => void) => change(),
@@ -395,6 +396,37 @@ test("Pause all is sent once at a time and leaves its report", async () => {
   assert.deepStrictEqual(page.store.pauseAllReport.value, [
     "That did not work. Try again.",
   ]);
+});
+
+test("the sheet sends one resumed start and closes when it is made", async () => {
+  const ended = session({ live: false });
+  const page = await loaded(ended);
+  page.openResumeSheet(SID);
+  void page.resumeFromSheet(SID, { location: "host" });
+  void page.resumeFromSheet(SID, { location: "host" });
+  assert.deepStrictEqual(page.posts(), [
+    [PATH + "/resumed-start", { location: "host" }],
+  ]);
+  assert.strictEqual(page.store.resumeSheet.value, SID);
+
+  await page.last().answer({ name: "shop" });
+  await page.last().answer({ sessions: [ended] });
+  assert.strictEqual(page.store.resumeSheet.value, null);
+});
+
+test("the sheet stays open over a start that failed, and a new one says nothing of it", async () => {
+  const ended = session({ live: false });
+  const page = await loaded(ended);
+  page.openResumeSheet(SID);
+  void page.resumeFromSheet(SID, { location: "cage", mode: "plan" });
+  await page.last().answer({ error: "no room" }, 503);
+  await page.last().answer({ sessions: [ended] });
+  assert.strictEqual(page.store.resumeSheet.value, SID);
+  assert.strictEqual(page.outcome()?.words, "Could not be resumed: no room");
+
+  page.closeResumeSheet();
+  page.openResumeSheet(SID);
+  assert.strictEqual(page.outcome(), undefined);
 });
 
 test("the sheet to resume a session is open for one of them", async () => {

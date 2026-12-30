@@ -2,16 +2,33 @@
    the form's store only. */
 
 import { openStartingSession } from "./open-session.ts";
-import type { DirectoriesReply, Refusal, StartReply, StartedReply } from "./payloads.ts";
+import type {
+  DirectoriesReply,
+  Refusal,
+  StartReply,
+  StartedReply,
+} from "./payloads.ts";
 import { str } from "./rules/notification-rules.ts";
 import { getJson, sendForReply } from "./server.ts";
 import * as StartFormStore from "./stores/start-form.ts";
-import type { DirectoryBrowser, Listing, StartForm, StartOffer } from "./stores/start-form.ts";
+import type {
+  DirectoryBrowser,
+  Listing,
+  StartForm,
+  StartOffer,
+} from "./stores/start-form.ts";
 
-export type StartRequest = { directory: string; location: string; mode?: string; prompt?: string };
+export type StartRequest = {
+  directory: string;
+  location: string;
+  mode?: string;
+  prompt?: string;
+};
 
 function stringList(value: unknown): string[] {
-  return Array.isArray(value) ? value.filter((entry) => typeof entry === "string") : [];
+  return Array.isArray(value)
+    ? value.filter((entry) => typeof entry === "string")
+    : [];
 }
 
 /* Whether the form is still the one that was open as `generation`. */
@@ -24,13 +41,20 @@ function stillOpen(generation: number): boolean {
 /* What the form holds is made once per opening, from what the server says right then. */
 export function openForm(): void {
   startOver("shown");
+  readOffer();
+}
+
+/* Asks what may be started. An answer that the form was opened or closed over is dropped. */
+export function readOffer(): void {
   const { generation } = StartFormStore.start.value;
   getJson("start").then(
     (info) => {
-      if (stillOpen(generation)) StartFormStore.offer.value = offerOf(info as Partial<StartReply>);
+      if (stillOpen(generation))
+        StartFormStore.offer.value = offerOf(info as Partial<StartReply>);
     },
     (error: Error) => {
-      if (stillOpen(generation)) StartFormStore.offer.value = { problem: error.message };
+      if (stillOpen(generation))
+        StartFormStore.offer.value = { problem: error.message };
     },
   );
 }
@@ -81,13 +105,23 @@ export function browseDirectories(path: string): void {
 /* What was listed before stays until the answer is there. */
 export function listDirectory(path: string): void {
   const request = StartFormStore.browser.value.requests + 1;
-  changeBrowser({ requests: request, loading: !StartFormStore.browser.value.listing });
+  changeBrowser({
+    requests: request,
+    loading: !StartFormStore.browser.value.listing,
+  });
   const answered = (change: Partial<DirectoryBrowser>) => {
     const { requests, answers } = StartFormStore.browser.value;
-    if (request === requests) changeBrowser({ loading: false, answers: answers + 1, ...change });
+    if (request === requests)
+      changeBrowser({ loading: false, answers: answers + 1, ...change });
   };
-  getJson("directories" + (path ? "?path=" + encodeURIComponent(path) : "")).then(
-    (reply) => answered({ listing: listingOf(reply as Partial<DirectoriesReply>), problem: "" }),
+  getJson(
+    "directories" + (path ? "?path=" + encodeURIComponent(path) : ""),
+  ).then(
+    (reply) =>
+      answered({
+        listing: listingOf(reply as Partial<DirectoriesReply>),
+        problem: "",
+      }),
     (error: Error) => answered({ problem: error.message }),
   );
 }
@@ -120,7 +154,10 @@ export async function submitStart(request: StartRequest): Promise<boolean> {
   const reply = await sendForReply("start", request).catch(() => null);
   if (!stillOpen(generation)) return false;
   if (!reply) {
-    StartFormStore.course.value = { failure: "Could not reach the board server", output: "" };
+    StartFormStore.course.value = {
+      failure: "Could not reach the board server",
+      output: "",
+    };
     return true;
   }
   const body = (reply.body ?? {}) as Partial<StartedReply & Refusal>;
@@ -135,7 +172,10 @@ export async function submitStart(request: StartRequest): Promise<boolean> {
   }
   StartFormStore.course.value = {
     failure:
-      str(body.error) || "The board server could not start the session (HTTP " + reply.status + ")",
+      str(body.error) ||
+      "The board server could not start the session (HTTP " +
+        reply.status +
+        ")",
     output: str(body.output),
   };
   return true;

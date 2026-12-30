@@ -2,6 +2,8 @@
 
 import { refresh } from "./board-reading.ts";
 import { showNeedsYouCount } from "./needs-you.ts";
+import { tellHistory } from "./page-history.ts";
+import { makeRoomForSheet } from "./page.tsx";
 import type {
   CageMode,
   PauseAllReply,
@@ -194,9 +196,27 @@ export async function pauseAll(force: boolean): Promise<void> {
 /* ---------- the sheet to resume a session ---------- */
 
 export function openResumeSheet(sid: string): void {
+  makeRoomForSheet();
+  /* The sheet says only what became of the presses made in it. */
+  drop(ControlsStore.pressOutcomes, sid);
   ControlsStore.resumeSheet.value = sid;
 }
 
 export function closeResumeSheet(): void {
+  if (ControlsStore.resumeSheet.value === null) return;
   ControlsStore.resumeSheet.value = null;
+  tellHistory({ what: "closed", over: "sheet" });
+}
+
+/* A start that was made closes the sheet. */
+export async function resumeFromSheet(
+  sid: string,
+  choice?: StartChoice,
+): Promise<void> {
+  await startAgain(sid, choice);
+  if (
+    ControlsStore.resumeSheet.value === sid &&
+    ControlsStore.pressOutcomes.value[sid]?.ok
+  )
+    closeResumeSheet();
 }

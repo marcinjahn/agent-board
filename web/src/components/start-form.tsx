@@ -19,6 +19,12 @@ import * as StartFormStore from "../stores/start-form.ts";
 import type { StartOffer } from "../stores/start-form.ts";
 import { DirectoryBrowser, DirectoryButton } from "./directory-browser.tsx";
 import { NoticeBox } from "./marks.tsx";
+import {
+  Choice,
+  chosenIn,
+  OfferUnread,
+  StartFailure,
+} from "./start-controls.tsx";
 
 const panel = createRef<HTMLElement>();
 const directoryField = createRef<HTMLInputElement>();
@@ -105,10 +111,7 @@ function Unread({
           </div>
         }
       >
-        <NoticeBox tone="bad">
-          {"Could not ask the board server whether a session can be started: " +
-            problem}
-        </NoticeBox>
+        <OfferUnread problem={problem} />
       </Pane>
     </div>
   );
@@ -332,73 +335,12 @@ function RecentDirectories({
   );
 }
 
-/* A row of the form that holds a choice of one of `values`, as joined segments over their radio
-   buttons. */
-function Choice({
-  name,
-  label,
-  values,
-  chosen,
-  id,
-  hidden,
-}: {
-  name: string;
-  label: string;
-  values: string[];
-  chosen: string | undefined;
-  id?: string;
-  hidden?: boolean;
-}) {
-  const labelId = name + "-label";
-  return (
-    <div
-      class="start-field"
-      id={id}
-      role="radiogroup"
-      aria-labelledby={labelId}
-      hidden={hidden}
-    >
-      <span class="start-label" id={labelId}>
-        {label}
-      </span>
-      <div class="segments">
-        {values.map((value) => (
-          <label key={value} class="segment">
-            <input
-              type="radio"
-              name={name}
-              value={value}
-              defaultChecked={value === chosen}
-            />
-            <span>{value}</span>
-          </label>
-        ))}
-      </div>
-    </div>
-  );
-}
-
-/* The value chosen in the form's choice `name`, "" where there is none to choose. */
-function chosenIn(form: HTMLFormElement, name: string): string {
-  const value = new FormData(form).get(name);
-  return typeof value === "string" ? value : "";
-}
-
 function Course() {
   const course = StartFormStore.course.value;
   if (!course) return null;
   if (course === "running")
     return <p class="hint">Opening a window on the desktop…</p>;
-  return (
-    <>
-      <NoticeBox tone="bad">{course.failure}</NoticeBox>
-      {!!course.output && (
-        <pre class="start-output" tabIndex={0}>
-          {course.output}
-        </pre>
-      )}
-    </>
-  );
+  return <StartFailure failure={course.failure} output={course.output} />;
 }
 
 /* ---------- the focus ---------- */

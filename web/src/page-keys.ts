@@ -17,6 +17,7 @@ import {
   showStartForm,
 } from "./page.tsx";
 import { scrollPaneByKey } from "./pane-scroll.ts";
+import { closeResumeSheet } from "./session-pausing.ts";
 import { endChord } from "./rules/page-layout.ts";
 import { placeOfKey } from "./rules/places.ts";
 import { placeFacts } from "./session-places.ts";
@@ -26,6 +27,7 @@ import * as BoardStore from "./stores/board.ts";
 import * as LayoutStore from "./stores/layout.ts";
 import * as OpenedStore from "./stores/opened.ts";
 import * as SelectionStore from "./stores/selection.ts";
+import * as ControlsStore from "./stores/session-controls.ts";
 import * as StartFormStore from "./stores/start-form.ts";
 
 export function followKeys(): void {
@@ -39,6 +41,10 @@ function offerKey(event: KeyboardEvent): void {
   if (LayoutStore.menuOpen.value) {
     if (escape) take(event, closeSessionMenu);
     /* The other keys are for the menu's own controls. */
+    return;
+  }
+  if (ControlsStore.resumeSheet.value !== null) {
+    if (escape) take(event, closeResumeSheet);
     return;
   }
   if (LayoutStore.settingsOpen.value) {

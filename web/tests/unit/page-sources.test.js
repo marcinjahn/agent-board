@@ -115,7 +115,13 @@ test("only a tap, a key and the opening of the page add an entry", () => {
   assertOnlyInPlaces(/\btellHistory\(\{ what: "opened"/g, [
     [
       MOUNT_SCRIPT,
-      ["toggleSessionMenu", "openSettings", "openShortcuts", "showStartForm"],
+      [
+        "toggleSessionMenu",
+        "openSettings",
+        "openShortcuts",
+        "showStartForm",
+        "makeRoomForSheet",
+      ],
     ],
     [OPENED_ROW, ["openRow"]],
   ]);
