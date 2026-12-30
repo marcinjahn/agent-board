@@ -156,8 +156,8 @@ This repository holds the server and the tools that build and install it.
   and those over 33 ms.
 - `scripts/render-rasters`: generates the favicon's rasters.
 - `tests/support.py`: the Python fixture that `deploy-watch`'s tests load to run a real board; it
-  starts the board with `bin/agent-board serve`. Every board test is in Rust, except the page's,
-  which are in `web/tests/`.
+  starts the board with `bin/agent-board serve`, and its `make_hub(sid)` makes a session the
+  accepted deploy hub. Every board test is in Rust, except the page's, which are in `web/tests/`.
 - `rust-toolchain.toml`, `Cargo.toml`, `Cargo.lock`, `clippy.toml`, `deny.toml`: the Rust toolchain
   and workspace configuration.
 
@@ -283,8 +283,8 @@ and shells first.
   `AGENT_BOARD_CAGE_WORK_ROOTS` and `AGENT_BOARD_START_WINDOW` are the settings of starting a session
   from the page (see [Settings of starting a session](#settings-of-starting-a-session)). `install`
   lists them, commented out, in a new environment file.
-- `AGENT_BOARD_DEPLOY_OWNERS`: the GitHub owners, separated by commas, whose pull requests a deploy
-  request is accepted for. Without it, a built-in default owner. `install` lists it too.
+- `AGENT_BOARD_DEPLOY_OWNERS` and `AGENT_BOARD_DEPLOY_HUB_*` are the [settings of the
+  deploys](#settings-of-the-deploys). `install` lists them, commented out, in a new environment file.
 - `AGENT_BOARD_PUSH_NOTIFICATIONS`: `1`, `true` or `yes` turns [push
   notifications](#push-notifications) on; `0`, `false`, `no` or no value leaves them off; any other
   value stops the server with a configuration error.
@@ -620,16 +620,22 @@ session, followed where there is more to say by a colon and the item's title, th
 would run or the kind of error. A silenced session raises none of these, and neither an ended turn
 nor a stop on an error is told of while a session has a pause.
 
+[The deploys](#deploys) raise one too, apart from any session, for each thing that calls for you
+there: "Deploy waits for your signal", "Deploy failed", "Deploy needs you", "Deploy needs a hub",
+"This hub does not read notes" when a deployment has a note that the hub does not read, and "A
+session says it is the deploy hub". Its text names the repository and the number of the pull
+request, or for a session that says it is the hub reads "Deploys".
+
 Blocked sessions, ended turns and stops on an error need the [hook
 set](#what-a-launched-session-reports). There are three switches under "Notifications on this device"
 in the board's settings, which the Settings button opens (see [On a desk and on a
 phone](#on-a-desk-and-on-a-phone)): "Something needs you" for items, blocked sessions, stops on an
-error and paused sessions that work again and "A turn ends" for ended turns, both off until you turn
-them on, and "A report to read", which is on until you turn it off, also on a device that already had
-notifications. It raises nothing until the browser has given its permission. The browser asks for
-permission when a switch needs it. The choices are remembered in that browser. Switching off stops
-them without changing the browser's permission. Where [push notifications](#push-notifications) can
-reach the device, the same switches subscribe it to them.
+error, paused sessions that work again and the deploys and "A turn ends" for ended turns, both off
+until you turn them on, and "A report to read", which is on until you turn it off, also on a device
+that already had notifications. It raises nothing until the browser has given its permission. The
+browser asks for permission when a switch needs it. The choices are remembered in that browser.
+Switching off stops them without changing the browser's permission. Where [push
+notifications](#push-notifications) can reach the device, the same switches subscribe it to them.
 
 Of stops on an error: a device with only "A turn ends" on does not hear of them. A session started
 before the board was updated to tell the kinds of error apart reports no kind until it is started
@@ -726,6 +732,8 @@ a phone, on the list of sessions), and the button "Open Settings" with that line
   your search hides. If you have scrolled, touched, clicked or typed since the tap, the page is not
   scrolled and opens nothing.
 - One about reports goes to its report as one about items goes to its item.
+- One about a deployment opens it in [the place Deploys](#deploys), and one about a hub to accept
+  opens the place.
 - One about a blocked session opens its Control view, where it has one.
 - One about an ended turn opens the session in Overview or the Control view, whichever you used last
   there.
@@ -739,7 +747,7 @@ A click on a [browser notification](#browser-notifications) does the same.
   switch of its subscription is off, ended turns, only when that switch is on, and reports, unless
   that switch is off. Blocked sessions, ended turns and stops on an error need the hook set. A
   report's notification reads "Report to read", with the session and the report's title, never its
-  text.
+  text. What calls for you among [the deploys](#deploys) is told under "Something needs you".
 - A [silenced](#pausing-and-silencing-a-session) session gets none. While a session has a pause, no
   ended turn and no stop on an error of it is told of. A paused session that works again for two
   unbroken minutes is told of once in a pause, as "Paused, but working again", under "Something needs
@@ -777,10 +785,10 @@ push service, Apple's or Google's. That service gets:
   public internet address.
 
 Inside the encryption are the text shown (for a session its title and what waits, such as an item's
-title or a report's title, a dialog's question, or the tool and description of a permission prompt),
-the board's https
-address, and for a session its id, the id of the item to open at, the view to open and a tag that
-names it. No contact address is
+title or a report's title, a dialog's question, or the tool and description of a permission prompt;
+for a deploy the repository and the number of the pull request), the board's https
+address, for a session its id, the id of the item to open at, the view to open and a tag that
+names it, and for a deploy the id of the deployment. No contact address is
 sent, there is no relay and no account, and nothing goes to GitHub.
 
 #### Who can subscribe and manage
@@ -844,8 +852,9 @@ The place Overview is a list of short rows in groups, in this order:
 3. what a start from the page had to tell about [the window](#where-the-window-opens), where it
    told something;
 4. "Pull requests, in merge order";
-5. a group for each block that only some sessions have, such as the rows of a deploy hub. The
-   [initiative](#the-initiative-section) is instead the place Initiative;
+5. a group for each block that only some sessions have. The [initiative](#the-initiative-section) is
+   instead the place Initiative, and a deploy hub's deployments are in [the place
+   Deploys](#deploys);
 6. "Waiting on others": also an answer of yours that could not be delivered or was not confirmed;
 7. Three folds with their numbers: "Read reports", those you have read or replied to; "Finished
    items", the other finished ones; and "Closed pull requests", those merged, closed, done or
@@ -917,12 +926,13 @@ back, its open [dialogs](#dialogs-on-the-board), one while its turn is [stopped 
 error](#the-states) and its unread reports, except those with a reply already sent. The one for a
 stop is never among what is "to read". Where it holds reports alone it is grey, as nothing waits for
 you. It stands on the session's tab, and the number on the icon and in the browser tab's title adds
-up the sessions on the board. The "Overview" button, which a phone has in its bottom bar, has this
-number without the one for a stop, as the view it leads to lists no such thing. A
-[silenced](#pausing-and-silencing-a-session) session's number is grey and is not added there, and a
-paused session that does not run any more has no number. The number of the "Needs you" group holds no
-report. A row of [the sessions list](#the-sessions-list) says what the number holds in its second
-line, such as "2 need you, 1 to read". The number's tooltip says it so:
+up the sessions on the board and what calls for you among [the deploys](#deploys). The "Overview"
+button, which a phone has in its bottom bar, has this number without the one for a stop, as the view
+it leads to lists no such thing. A [silenced](#pausing-and-silencing-a-session) session's number is
+grey and is not added there, and a paused session that does not run any more has no number. The
+number of the "Needs you" group holds no report. A row of [the sessions list](#the-sessions-list)
+says what the number holds in its second line, such as "2 need you, 1 to read". The number's tooltip
+says it so:
 
 | What it holds              | Words                                                      |
 | -------------------------- | ---------------------------------------------------------- |
@@ -963,8 +973,8 @@ Besides the mark, a write of the session confirms an answer only when it ends it
 item, or opens the action or decision again. A write that leaves the answer on the item, such as a
 note, confirms nothing.
 
-A deploy request is typed into a deploy hub in the same way, and its row stays open until the hub
-takes it up.
+What you ask of [the deploys](#deploys) is typed into the deploy hub in the same way. A message that
+the hub has confirmed leaves the deployment in the queue.
 
 A reply to a [report](#reports) is typed the same way, and the report is read once the message
 reaches Claude Code. A message that answers an item is data beyond that answer. A reply to a report,
@@ -981,6 +991,11 @@ Board: I have done "<title>" (item <id>). [[board:...]]
 Board: an agent marked "<title>" (item <id>) as done. [[board:...]]
 Board: an agent marked "<title>" (item <id>) as done: <note> [[board:...]]
 Board: deploy requested: <PR URL> (deployment <id>) [[board:...]]
+Board: deploy requested, with a note: <PR URL> (deployment <id>) [[board:...]]
+Board: note changed: <PR URL> (deployment <id>) [[board:...]]
+Board: go on: <PR URL> (deployment <id>) [[board:...]]
+Board: called off: <PR URL> (deployment <id>) [[board:...]]
+Board: deployments left unfinished: <number> [[board:...]]
 ```
 
 The item shows how far your answer got, with "Copy answer" to copy it, or "Copy reply" on a
@@ -1432,25 +1447,115 @@ A denied file's content is **not** recognised under another name in these cases:
 Whoever can reach the board can read the changes of a session's initiative, as they can read its plan
 today.
 
-### The deploy hub's view
+### Deploys
 
-A session that drives deployments for others, a deploy hub, has a group of its own among its items:
-one row for each pull request or workflow run, with its state, its workflow runs and a note. The rows
-are items of kind `deploy`, and finished ones are grouped below the others.
+Pull requests that wait to be deployed stand in one queue of the board, whichever session opened
+them. A deploy hub, a session that drives deployments for others, works on it. The board keeps the
+queue, tells the hub what you ask and starts one when there is none; it merges and deploys nothing
+itself.
 
-The hub writes them with `agent-board deployment`: `hub` declares the session a deploy hub (with
-`--none`, no more), `add` puts a row in the queue, `state` sets how far it is, `run` adds or updates a
-workflow run, `note` says what is happening and `list` prints the rows. `agent-board deployment
---help` gives the arguments and the states. [docs/custom-views.md](docs/custom-views.md#the-deployments-view)
-says what each write leaves alone.
+#### The place Deploys
 
-`agent-board deployment find <URL>...` prints, as JSON, what the latest deploy hub row says of each
-named pull request: its state, title, note, run addresses and whether the hub's session runs, or
-`null` when there is no row. It shows nothing else of any board and takes at most 50 pull requests.
-It needs the session key of the session it names, and exits with 3 when the board refuses it, 4 when
-no server answers and 1 on any other failure. A session launched before the update has no session
-key, so `find` is refused for it; `deploy-watch`, with its updated lines, then reads
-`GET /api/board` as before and reports an error if the board refuses that.
+The first row of the list of sessions, "Deploys", opens it, once there is a queue or an offer. The
+row says such as "1 waits for you · 2 under way", with an amber number of what waits for you. Its
+address is `#deploys`, and `#deploys/<id>` for one deployment. The page of the hub's session has a
+row "Deploys" that leads there too.
+
+The place starts with a line on the hub, followed by "Waiting for you", "Under way" (numbered, in
+the order of the queue) and "Deployed", which holds the finished ones, the cancelled among them. It
+is folded, shows the newest five and has "Show more". A deployment opens in a sheet with your note,
+what the hub says, the workflow runs, your signals and what was typed to the hub. What calls for you
+there (a deployment that waits for you, or a hub to accept) also counts in the number on the icon
+and in the browser tab's title, and notifies under "Something needs you", even while the hub's
+session is silenced.
+
+#### Queueing a pull request
+
+A session may offer its own open pull request, an item of kind `pr`, with `agent-board item <id>
+--deploy-ready` (`--no-deploy-ready` takes the offer back). That queues nothing. You queue it with
+"Deploy", on the offer in the place or on the sheet of the item, or with the "Send to deploy-hub"
+userscript on GitHub. A request is taken for pull requests of `AGENT_BOARD_DEPLOY_OWNERS` only.
+
+The page's "Deploy" opens a form with a note for the hub, at most 500 characters, such as "stop
+before the production deploy and wait for my signal". You can change the note of a deployment that
+is not finished. A hub has to declare that it reads notes. With one that does not, a note on a
+deployment it has taken is refused, and one already there makes the deployment wait for you with
+"This hub does not read notes", until you deploy without it or a hub that reads notes takes over.
+
+#### While it runs
+
+- **Held, "Go on".** When the note says to stop before something, the hub says that it holds the
+  deployment and before what. "Go on" sends it your signal. A hold is the hub following your note:
+  the board cannot stop a pipeline, and cannot check that the hub stopped.
+- **Calling off.** "Call off" serves a deployment that is requested, held or failed, or one not
+  finished while no accepted hub lives. A living hub that took it is told, and ends it. Otherwise it
+  ends at once as cancelled, and a request that no hub took is removed. A pipeline that runs is not
+  stopped. Calling off never starts a hub.
+- **Giving up and deploying again.** A failed deployment waits for you: "Give up" ends it as
+  cancelled, and "Deploy again" queues it anew, at the end. A second request for a failed or
+  cancelled one, such as the userscript's, does the same. A succeeded one is not queued again.
+- **Send again.** A message that the hub did not confirm is typed again only when you press "Send
+  again", or when you accept another hub.
+
+A request, a note, a signal or a call-off reaches the hub as a short message `Board: ...` that names
+the pull request and the deployment, typed while its session runs; the hub reads the note itself from
+the queue. A paused hub gets nothing typed: the messages wait, and no second hub is started.
+
+#### The hub
+
+A session says that it is the hub with `agent-board deployment hub --notes` (without `--notes` it
+reads no notes; `hub --none` takes it back). It works on the queue only once you press "Accept" on
+the place. A hub that the board started needs no "Accept". The hub you accept takes over from the one
+before.
+
+"Deploy", "Deploy again", "Go on" and "Start a hub" start a hub when no accepted hub lives, none is
+starting or waits to be accepted, and `AGENT_BOARD_DEPLOY_HUB_DIRECTORY` names a directory. It runs
+in a cage without a terminal window, with `/deploy-hub` as its first prompt. **Starting a hub in a
+cage without a window has not been tried on a real cage.** If it does not come up, set
+`AGENT_BOARD_DEPLOY_HUB_WINDOW=on` to watch it in a window, or
+`AGENT_BOARD_DEPLOY_HUB_LOCATION=host` to run it on the host. A hub that has not said within 3
+minutes that it is one counts as not started. With nothing to start it with, the hub's line says what
+is missing, a request is kept, and its sender is told that no hub can be started.
+
+#### Settings of the deploys
+
+In the environment file (see [The board service](#the-board-service)). A wrong value of a hub's
+directory, location, mode or window stops the server with a configuration error.
+
+| Setting                            | What it says                                                                             | Default                 |
+| ---------------------------------- | ---------------------------------------------------------------------------------------- | ----------------------- |
+| `AGENT_BOARD_DEPLOY_OWNERS`        | The GitHub owners, separated by commas, whose pull requests can be deployed.             | A built-in owner        |
+| `AGENT_BOARD_DEPLOY_HUB_DIRECTORY` | The directory a hub is started in, absolute or from `~`.                                 | None: no hub is started |
+| `AGENT_BOARD_DEPLOY_HUB_LOCATION`  | `cage` or `host`.                                                                        | `cage`                  |
+| `AGENT_BOARD_DEPLOY_HUB_MODE`      | The mode of its cage: `auto`, `default`, `accept-edits`, `plan`, `dont-ask` or `bypass`. | `auto`                  |
+| `AGENT_BOARD_DEPLOY_HUB_PROMPT`    | Its first prompt.                                                                        | `/deploy-hub`           |
+| `AGENT_BOARD_DEPLOY_HUB_WINDOW`    | `on` or `off`: whether it opens in a window, whatever `AGENT_BOARD_START_WINDOW` says.   | `off`                   |
+
+#### Who may do what
+
+- **You.** Queueing, the note, the signal, calling off, giving up, sending again, starting a hub and
+  accepting one are your presses, and so is reading the whole queue. A caller that shows a session
+  key is refused these. Until the board requires a credential, one that shows none is served, as
+  everywhere on the port (see [Security](#security)).
+- **Any session** may offer its own pull request, say that it is a hub and ask `deployment find`.
+- **The accepted hub alone** reads and writes the queue's deployments, by its session key. It may
+  also add one, which gives it no new power, as it is the session that deploys. A hub without a
+  session key is refused and has to be started fresh.
+
+#### The hub's commands
+
+`agent-board deployment` has `hub`, `add` (takes a requested pull request over, or queues a new one),
+`show`, `state`, `hold` (says what it waits before), `run` (a workflow run), `note` (what is
+happening) and `list` (the unfinished ones, with `--all` the succeeded too). `agent-board deployment
+--help` gives the arguments and the states.
+
+`agent-board deployment find <URL>...` prints, as JSON, what the queue says of each named pull
+request: its state, title, note, run addresses and whether the hub's session runs, or `null` when it
+is not queued. It shows nothing else of any board and takes at most 50 pull requests. It needs the
+session key of the session it names, and exits with 3 when the board refuses it, 4 when no server
+answers and 1 on any other failure. A session launched before the update has no session key, so
+`find` is refused for it; `deploy-watch`, with its updated lines, then reads `GET /api/board` as
+before and reports an error if the board refuses that.
 
 ## Sessions you can leave and rejoin
 
@@ -1780,7 +1885,7 @@ A session has at most one trouble, the first of these that applies. The second l
 that and nothing else, and its header says it too, after a sign:
 
 1. the board could not be read: "This board could not be read";
-2. an answer or a deploy request could not be delivered: "Could not deliver.";
+2. an answer could not be delivered: "Could not deliver.";
 3. one was sent and not confirmed: "Sent, not confirmed.";
 4. the board reports that the session could not be ended: "Could not be ended".
 
@@ -2279,8 +2384,9 @@ goes by the window, one of 700 px or less in width or 480 px or less in height.
 
 #### The sessions list
 
-The rows lie in four groups, each headed by its name and number. A group with no session is left
-out.
+The first row is "Deploys", which opens [the place Deploys](#deploys), once there is a queue or an
+offer. The sessions' rows lie in four groups, each headed by its name and number. A group with no
+session is left out.
 
 | Group           | Which sessions                                                                                                                                                                   | Mark                                                                                              |
 | --------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------- |
@@ -3570,7 +3676,7 @@ names a session by its session id alone.
 ## On the Noctalia bar
 
 A plugin for Noctalia, a desktop shell, shows on its bar how many
-things on the board wait for you. It needs Noctalia 5.4 or newer, and `xdg-open` to open the
+things of the board's sessions wait for you; [the deploys](#deploys) are not counted there. It needs Noctalia 5.4 or newer, and `xdg-open` to open the
 browser. Its first version ran on a real bar, a horizontal one with a dark theme. The tests run it
 without a bar; a light theme, a vertical bar, a second screen and the figures of the subscriptions
 have not been tried.
@@ -3876,6 +3982,7 @@ something is written there.
 | Push key              | `<private>/push-key.json`                                                                                                | One file, made on first use and never replaced.                                                                         | No.                                                  |
 | Push subscriptions    | `<private>/push-subscriptions.json`                                                                                      | At most 8; see [Push notifications](#push-notifications).                                                               | No.                                                  |
 | Switches for reports  | `<private>/report-notifications.json`                                                                                    | At most one entry a subscription.                                                                                       | No.                                                  |
+| Deploy queue          | `<private>/deploy-queue.json`                                                                                            | The server's start removes deployments finished for more than 30 days.                                                  | No.                                                  |
 | Paired devices        | `<private>/paired-devices.json`                                                                                          | One entry a device, until `devices revoke`.                                                                             | No.                                                  |
 | Timeline files        | `<private>/timelines/<sid>.jsonl`                                                                                        | 5,000 entries. The server's start removes those without a board, and all with the setting off.                          | Yes, with the session's board.                       |
 | Repository reads      | `<private>/repository-reads/read-<random>/`                                                                              | One a running read, removed after it; the server's start removes what was left.                                         | No.                                                  |
@@ -3894,6 +4001,10 @@ small `git` directory with a fixed configuration, rebuilt indexes and tree objec
 modes and ids, never the content of a file. Where there is no private directory, or the directory
 cannot be made in it, commits are read through such a directory in the system's temporary directory,
 and working files are not read. The server's start does not remove one left there.
+
+A server without a deploy queue makes it from the deploy rows of the boards. One that cannot use the
+file leaves it as it is, says why in its log and deploys nothing until you mend it or move it away
+and restart it. A server without a private directory deploys nothing either.
 
 The list of paired devices holds a digest of each device token, not the token. Pairing codes and
 terminal tickets are kept in memory only.
@@ -3970,7 +4081,9 @@ scripts/build
 .bin/agent-board install
 ```
 
-The earlier binary reads boards that the newer one saved.
+The earlier binary reads boards that the newer one saved. One from before the [deploy
+queue](#deploys) does not read the queue's file, and shows a hub's rows as they were when you
+updated.
 
 ## Changing the look
 
@@ -4064,7 +4177,9 @@ The board has no authentication yet: [pairing a device](#pairing-and-callers) is
 until the board requires a credential. It speaks plain HTTP with no TLS, though [`tailscale
 serve`](#over-tailscale-serve) can put https in front of it. Whoever can reach the board can read
 every session's board (titles, items and answers), answer decisions, tick actions as done, send
-[messages](#a-message-from-the-reading-view) into sessions, archive sessions, and request deployments through the deploy hub. An answer or a tick is also typed
+[messages](#a-message-from-the-reading-view) into sessions, archive sessions, queue
+[deployments](#deploys), give the hub your signals, call deployments off, and start or accept a
+deploy hub. An answer or a tick is also typed
 into a session with the hook set as a message (see
 [Answers from the page](#answers-from-the-page)), which allows no more than the Control view already
 does; they can also close an open decision. Titles from Claude Code (the names you give with

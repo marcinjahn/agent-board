@@ -213,9 +213,10 @@ The rules are in `board-core/src/typed_delivery.rs`. Keep them:
   only the message's mark or the user settles it.
 - An item set `open` again after its input was sent or confirmed holds no input, so a new tick or
   answer is a new input with its own message.
-- A deploy request is typed as a hand-back is, but its mark leaves the row open: the request is held
-  until the row's state moves on. Its message holds only the parsed address of the pull request and
-  the row's id, never other text of the row or the request.
+- The lines of the [deploy queue](#deploy-queue) are typed into the accepted hub by the same rules,
+  but they are not inputs of a board: the queue records how far each got, and a line's mark confirms
+  that line and leaves its queue entry as it is. A line holds fixed words, the parsed address of the
+  pull request and the entry's id, never its deploy note or other text of the entry.
 - A dialog or an ended turn neither starts a delivery nor holds one up, except that a pause message
   waits while a question is open and a resume message while any dialog is (see
   [Pause and silence](#pause-and-silence)). A submitted prompt with marks changes the derived state
@@ -499,17 +500,19 @@ for each task. A phase's row says `now` while nothing in the phase's tasks is ne
 `docs/custom-views.md` says how to add one and is the only definition of the view contract.
 
 A custom view is a named block of a session's reading view that only some sessions have:
-`initiative`, which the server reads, and `deployments`, which sessions write. On the page
-`initiative` alone is the session's place Initiative; the other views stand in the place Overview,
-and only they take part in a search. Views are registered in
+`initiative`, which the server reads, and `deployments`, by which a session says that it is a deploy
+hub. On the page `initiative` is the session's place Initiative. The rows of `deployments` are the
+entries of the [deploy queue](#deploy-queue), which the page draws in its place Deploys and on no
+session's page. Views are registered in
 `board_core::views`, in the order they are shown in, with the rules for which ones a session declared
 and which are drawn. `Locked::view` sends those as `declaredViews` and `views`, each left out when
 empty; what a board file stores as `views` is only the declared written views. `link()` carries them
 to a session's new id as it does the initiative directory.
 
-The rows of a written view are items: a row of `deployments` is an item of kind `deploy`. Only a
-deploy request and the routes in `handlers/deployments.rs` (over `board_core::deployments`) write
-them; the route for items refuses them. All share the step after a write, `board_core::item_write`.
+The API still shows the entries as items of kind `deploy` on the board of the last hub
+(`deploy_queue/items.rs`), for whoever reads items; no board stores them, and the route for items
+refuses to write them. What a deployment is, with its states and workflow runs, is
+`board_core::deployments`.
 
 On the page `components/custom-view.tsx` draws a view of the place Overview as a group
 (`ViewGroup` of `components/view-frame.tsx`). Neither knows a view by name. The rows of a read view
@@ -518,6 +521,75 @@ are no items: they have no `item`, number or `data-item`, and only the initiativ
 groups of items (`components/items-frame.tsx`) are no registered view. The state of each of their
 folds, "Read reports", "Finished items" and "Closed pull requests", is kept in memory only, until
 another session is selected; "Completed" is a fold of the view `initiative`, stored like its others.
+
+## Deploy queue
+
+The `deploy queue` (`board_core::deploy_queue`) is one list for the whole board of what is to go to
+production, is on its way there or got there lately. There is one queue entry for each address. The
+module holds the rules and reads no clock and no disk; what the owner is shown and called for is
+decided by `DeployQueue::answer` alone.
+
+### The store and its lock
+
+The queue is one file, `deploy-queue.json` in the private directory, with a format version of its
+own. `crates/board-server/src/deploy_queue.rs` keeps it, and the server has the one copy in memory.
+Every change is made under the board-write lock, on a copy of the queue, in this order:
+
+1. The operation runs. A refused one changes nothing.
+2. The new queue is written to the file.
+3. Only then does it take the place of the one in memory, and its events are recorded.
+
+So a restart never undoes what someone was told. A board with no private directory keeps no queue,
+and a file that cannot be read, or that a newer version wrote, is left as it is: in both cases the
+server starts and every operation that would write is refused with the reason. What follows from a
+session's own life, such as its end, is written the same way, but a failure there is only logged,
+since nobody asked for the change.
+
+### The carry-over
+
+While there is no file, the server's start makes the queue from the rows of kind `deploy` that
+boards still hold (`deploy_queue/carry_over.rs`): the newest row of each address, with its id where
+that is a valid one. The boards are only read, never written, so an older board finds its rows as
+they were. A declared hub session that can be typed into becomes the accepted hub, one that has not
+said that it reads deploy notes.
+
+### The lines and the order of writes
+
+A press of the owner that the hub has to know of makes a line due on the entry
+(`deploy_queue/lines.rs`); `due` gives the lines in the order in which they are typed. Nothing is due
+while the hub is paused, does not run or has not declared itself, and nothing of an entry whose note
+the hub does not read. The send of a line is written to the queue before its first byte is typed, so
+no stop in between types it twice. A line is typed again only when the owner asks for it or another
+hub is accepted, which is handed every line that was not confirmed.
+
+### The hub's start and its watch
+
+A press on "Deploy" or "Go on", and `POST /api/deploys/hub/start`, start a hub when no hub lives,
+none comes up or waits to be accepted and the settings let one start (`handlers/hub_start.rs`,
+`deploy_facts.rs`). The start runs in a task of its own, so the request does not wait for it. The
+session it brings is the accepted hub without a press of the owner. The server then watches until
+that session has declared itself, its session host is gone, or 180 s have passed. The state of the
+attempt (`hub_start.rs`) is kept in memory only: after a restart of the server, a session of an
+earlier start is one started by hand. A session that registers after its start was given up is still
+the hub.
+
+### The callers
+
+The routes of the deploys have their rows in `caller_kinds.rs`, as every route does (see
+[Cleaning up](#cleaning-up)). Queueing, the note, the signal, calling off and starting or accepting
+a hub are the owner's: they are served to a paired device and the owner's channel, and refused to a
+caller that shows a session key. A hub's writes are a session's own, from a tab that shows its
+session key (`Row::DEPLOY_HUB`, so a hub without a key is told to be started afresh), and the handler
+then asks the queue whether that session is the accepted hub. Which refusal is which status is
+decided with the refusals (`deploy_queue/refusal.rs`).
+
+The events name the session, the entry's id and the ref of a mark, or for a start the location and
+the mode. They never hold a deploy note, a title or a path.
+
+### The cleanup
+
+An entry that is finished, and has been for 30 days, is dropped when the server starts
+(`drop_old`). The `cleanup` command does not touch the queue.
 
 ## The live board
 
@@ -585,7 +657,8 @@ A notification about items says which one a tap opens at: `item` in the message,
 an item the address is `#<sid>`, and `#<sid>/control` for a blocked session. The service worker
 hands a board window that is already open `sid`, `view` and `item`, and otherwise opens `navigate`.
 The page takes the item out of its address once read, and lands on it once
-(`web/src/rules/tapped-notice.ts`).
+(`web/src/rules/tapped-notice.ts`). A notification about deploys is about no session and opens
+`<origin>/#deploys/<entry id>`, or `#deploys`.
 
 A test never sends a push and never contacts Apple's or Google's push hosts, not even for a plain
 request. Tests of the server use `board_server::test_support::PushStandIn` in place of the push
@@ -634,7 +707,8 @@ written a second time, in Rust, for a reader that runs no page. The page holds t
 `web/tests/fixtures/waiting-summary.json` hold both: `web/tests/unit/waiting-summary.test.ts` and
 `crates/board-core/tests/it/waiting_summary.rs` read them. **A change of the page's rule changes that
 file and the Rust in the same change.** The summary's form has a version; a later one may add to it
-and takes nothing away.
+and takes nothing away. The deploys that wait for the owner are in the page's count and not in the
+summary.
 
 What only the page's memory has, the summary cannot know: an ending just asked for, a failure known
 only at the page's End control, and answers, silences and tags that the page has sent but the board

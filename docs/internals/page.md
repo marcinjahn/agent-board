@@ -652,6 +652,28 @@ What browsers do, as read on 2026-12-30:
   field that `copyText()` selects without `navigator.clipboard` has to stand in the topmost open
   dialog rather than in the body.
 
+## The place Deploys
+
+- A session that says it is a deploy hub has a row "Deploys" on its page, which leads here; the
+  deploys are drawn on no session's page.
+- The deploys are a place of the board and not of a session: no session is selected while they are
+  on screen. Their address is `#deploys`, and `#deploys/<entry id>` with the sheet of an entry open
+  (`rules/fragment.ts`, `web/src/opened-deploy.ts`).
+- Every answer of the board may carry `deploys`, a summary with a stamp, the number that waits, the
+  numbers under way and offered, and what calls. The sessions list's row, the count in the title and
+  the icon and the notices are made from it alone.
+- The whole queue, `GET /api/deploys`, is read only while the place is on screen
+  (`web/src/deploys-reading.ts`): as it comes on screen, with every read of the board (every 2 s),
+  when the summary's stamp changes and after a press. A read overtaken by a later one changes
+  nothing, and the last queue that was read stays on screen when a read fails.
+- `stores/deploys.ts` has what the page knows of the deploys and what the user has open or typed
+  there. `rules/deploys.ts` words and orders the queue; which entries wait for the user and what can
+  be pressed on one are the server's to say.
+- `web/src/deploys-presses.ts` sends the presses, each of which stays under way until a read shows
+  its outcome, and `web/src/deploy-form.ts` has the form that asks for a deploy, from an offer, an
+  entry or a pull request's item. `components/deploys-place.tsx`, `deploy-entry.tsx`,
+  `deploy-form.tsx` and `deploy-parts.tsx` draw them.
+
 ## Items, lists and views
 
 - `search-field.ts` says when the search field is there: while the session has an item, a view has
@@ -673,8 +695,7 @@ What browsers do, as read on 2026-12-30:
   (`hasOption()`), what each copy control copies and its button id (the id, a block, the answer, "Copy for
   agent"), what that button reads and is named (`copyLabel()`), what the search looks through, which
   pull requests are finished, and the order and numbering of items. `answerDelivery()` alone says
-  what became of an answer on an item, and `requestDelivery()` of a requested deployment; whatever
-  shows that reads it and not the item's delivery
+  what became of an answer on an item; whatever shows that reads it and not the item's delivery
   fields. `tick()` says what marking an action done or not done asks of the server, and
   `askedAgain()` of `item-groups.ts` whether the session has taken that back. A stored item is not
   taken to be well formed. Which `commands` the server accepts is `board_core::commands`.

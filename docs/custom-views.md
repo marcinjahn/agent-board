@@ -1,11 +1,12 @@
 # Custom views
 
 A custom view is a named block of a session's reading view that only some sessions have. It has its
-own rows. The board has two: `initiative`, the plan a session works through, and `deployments`, the
-rows of a deploy hub. The reading view is the session's two places Overview and Initiative. The view
-`initiative` alone is the place Initiative. Every other view is a group in Overview, below "Needs
-you", "To read" and the pull requests, and above "Waiting on others" and the finished items. A search
-works on Overview alone.
+own rows. The board has two: `initiative`, the plan a session works through, and `deployments`, by
+which a session says that it is a deploy hub and which has [no rows on a session's
+page](#the-deployments-view). The reading view is the session's two places Overview and Initiative.
+The view `initiative` alone is the place Initiative. Every other view is a group in Overview, below
+"Needs you", "To read" and the pull requests, and above "Waiting on others" and the finished items. A
+search works on Overview alone.
 
 A custom view has up to four parts:
 
@@ -18,10 +19,10 @@ This document is the only definition of the view contract.
 
 ## The two kinds
 
-| Kind      | The session               | The rows                             | Example       |
-| --------- | ------------------------- | ------------------------------------ | ------------- |
-| `read`    | names a source once       | come from the server, which reads it | `initiative`  |
-| `written` | and its agents write them | are items on the session's board     | `deployments` |
+| Kind      | The session               | The rows                             | Example      |
+| --------- | ------------------------- | ------------------------------------ | ------------ |
+| `read`    | names a source once       | come from the server, which reads it | `initiative` |
+| `written` | and its agents write them | are items on the session's board     | `reviews`    |
 
 Choose `read` when the truth already stands somewhere the server can read, such as files. The session
 then has nothing to keep current.
@@ -224,8 +225,8 @@ export default {
 `ViewModule` takes the types of the module's summary, detail and row. A stored item's fields are
 `unknown` unless the server makes them, so a module checks what it reads.
 
-A module that needs the page's rules on items, for `search` say, imports them, as
-`web/src/views/deployments.ts` does: `import * as ItemRules from "../rules/item-rules.ts";`.
+A module that needs the page's rules on items, for `search` say, imports them:
+`import * as ItemRules from "../rules/item-rules.ts";`.
 
 Its sample, `web/tests/fixtures/views/reviews.json`:
 
@@ -316,16 +317,16 @@ an element needs is said when it is made, so `const el = tools.element("span", {
 attributes and `on…` handlers, and leaves out those that are `null` or `false`. An `on…` handler must
 be a function: an object with `handleEvent` is not taken. `true` as a text or a child draws nothing.
 
-| Tool                                                | What it makes                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
-| --------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `tools.element(tag, props, ...children)`            | A node for one element. `props` are attributes, with `class` and `text`. A child is such a node, a text, an array or `null`.                                                                                                                                                                                                                                                                                                                                        |
-| `tools.link(url, text)`                             | A link that opens in a new tab, or the text alone when `url` is no `http` or `https` address.                                                                                                                                                                                                                                                                                                                                                                       |
-| `tools.chip(tone, text, sign)`                      | A chip. Tones: `""`, `accent`, `ok`, `warn`, `bad`, `merged`. `sign` is a mark for the eye only.                                                                                                                                                                                                                                                                                                                                                                    |
-| `tools.pullRequestChips(prState, checks, finished)` | The chips of a pull request.                                                                                                                                                                                                                                                                                                                                                                                                                                        |
-| `tools.time(iso)`                                   | How long ago `iso` was, kept up to date, or `null` when it is no time.                                                                                                                                                                                                                                                                                                                                                                                              |
-| `tools.row(options, name, facts)`                   | A row that is no item. `options` is `{foldable, open, nested}`. `name`, a node or a text, names the row; the page puts it in the button that folds the row when it is `foldable`, else in a plain box. `facts` stand below the name.                                                                                                                                                                                                                                |
-| `tools.group(options, label, count)`                | A group header: a row that is no item and heads the rows after it, which stay rows of the view. `label` is a text and `count` a number, shown beside it. It is for a row that the model gave as `foldable`, and folds it as `tools.row` does. `options` is `{open, past}`: `open` is whether the group is unfolded, and with `past` the rows after the header in the view are history, drawn quieter.                                                               |
-| `tools.itemRow(itemId, options, body)`              | The row of an item. `options` is `{number, gone, delivery}`. `number` is the number or mark in front of the row, the module's choice: `web/src/views/deployments.ts` numbers its unfinished rows by their place and gives a finished one `✓`. `gone` draws it as finished. The page adds the item's commands, the id button and, when `delivery` is given, its words and "Send again". `delivery` has the shape `ItemRules.answerDelivery()` returns, or is `null`. |
+| Tool                                                | What it makes                                                                                                                                                                                                                                                                                                                                                                                                                           |
+| --------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `tools.element(tag, props, ...children)`            | A node for one element. `props` are attributes, with `class` and `text`. A child is such a node, a text, an array or `null`.                                                                                                                                                                                                                                                                                                            |
+| `tools.link(url, text)`                             | A link that opens in a new tab, or the text alone when `url` is no `http` or `https` address.                                                                                                                                                                                                                                                                                                                                           |
+| `tools.chip(tone, text, sign)`                      | A chip. Tones: `""`, `accent`, `ok`, `warn`, `bad`, `merged`. `sign` is a mark for the eye only.                                                                                                                                                                                                                                                                                                                                        |
+| `tools.pullRequestChips(prState, checks, finished)` | The chips of a pull request.                                                                                                                                                                                                                                                                                                                                                                                                            |
+| `tools.time(iso)`                                   | How long ago `iso` was, kept up to date, or `null` when it is no time.                                                                                                                                                                                                                                                                                                                                                                  |
+| `tools.row(options, name, facts)`                   | A row that is no item. `options` is `{foldable, open, nested}`. `name`, a node or a text, names the row; the page puts it in the button that folds the row when it is `foldable`, else in a plain box. `facts` stand below the name.                                                                                                                                                                                                    |
+| `tools.group(options, label, count)`                | A group header: a row that is no item and heads the rows after it, which stay rows of the view. `label` is a text and `count` a number, shown beside it. It is for a row that the model gave as `foldable`, and folds it as `tools.row` does. `options` is `{open, past}`: `open` is whether the group is unfolded, and with `past` the rows after the header in the view are history, drawn quieter.                                   |
+| `tools.itemRow(itemId, options, body)`              | The row of an item. `options` is `{number, gone, delivery}`. `number` is the number or mark in front of the row, the module's choice, such as a row's place among the unfinished ones, or `✓` for a finished one. `gone` draws it as finished. The page adds the item's commands, the id button and, when `delivery` is given, its words and "Send again". `delivery` has the shape `ItemRules.answerDelivery()` returns, or is `null`. |
 
 A group inside a view, such as the finished rows, is headed by `tools.group`. `tools.row` is for
 every other row that is no item. The page draws the rows of a view whole, and a press on one opens no
@@ -423,25 +424,23 @@ A new or changed help text fails its snapshot in `crates/board-cli/tests/it/help
 Only `deployments` takes requests. What follows is server code of that view alone. Another view that
 takes requests needs its own.
 
-A userscript on GitHub's pull request pages sends `POST /api/deploy-requests` with `{"url": ...}`,
-and reads with `GET /api/deploy-requests?url=...`. The server takes only pull request addresses of the
-owners in `AGENT_BOARD_DEPLOY_OWNERS` (403 otherwise). It answers 503 when no deploy hub runs, and
-409 when the row's id belongs to another address.
+The page's place Deploys and a userscript on GitHub's pull request pages send
+`POST /api/deploy-requests` with `{"url": ...}`, and read with `GET /api/deploy-requests?url=...`.
+The server takes only pull request addresses of the owners in `AGENT_BOARD_DEPLOY_OWNERS` (403
+otherwise). It answers 503 when no deploy hub runs and the board cannot start one; the entry stays in
+the queue.
 
-The request puts a row on the hub's board with `deployState: "requested"`. A hub is a live session
-that declared the view, is not archived and whose session host takes typed messages. Of several, the
-one written to last is taken.
-
-The server types a message into the hub: `Board: deploy requested: <PR URL> (deployment <row id>)`,
-followed by the delivery mark. The message is made only from the address as the server parsed it and
-the row's id.
+The request puts an entry in the deploy queue with the state `requested`, and starts a hub where one
+is needed and can be started. The server types a message into the accepted hub:
+`Board: deploy requested: <PR URL> (deployment <row id>)`, followed by the delivery mark, with
+`, with a note` before the address where the user gave one. The message is made only from the address
+as the server parsed it and the entry's id, never from the note.
 
 The send is recorded before the first byte is written, so nothing is typed twice. The prompt with the
-mark confirms it. A confirmed request leaves the row open and `requested` until a write moves it on.
-
-A `requested` row shows how far the request got: sending, delivered, "Could not deliver." or "Sent,
-not confirmed." (after 30 seconds). The last two have "Send again", and only the user sends again. A
-second request for a pull request that is under way or deployed changes nothing.
+mark confirms it, and so does a write of the hub to the entry. A line that failed or stayed
+unconfirmed for 30 seconds has "Send again", and only the user sends again. A second request for a
+pull request that is under way or deployed changes nothing; one for a failed or cancelled deployment
+starts it anew.
 
 ## What the owning skill must carry
 
@@ -450,9 +449,17 @@ when. For a deploy hub:
 
 ```markdown
 - `agent-board deployment --help` lists the verbs.
-- Declare yourself the hub once: `agent-board deployment hub`.
+- Declare yourself the hub once: `agent-board deployment hub --notes`. Say `--notes` only if you
+  read the user's deploy notes as the next lines say.
 - A message `Board: deploy requested: <PR URL> (deployment <row id>)` asks for the deployment of that
-  one pull request.
+  one pull request. Read `agent-board deployment show <row id>` before you start on it, and after
+  `note changed` and `go on`: it has the user's deploy note and the signals they gave.
+- Where the note has you wait before a step, run
+  `agent-board deployment hold <row id> --before '<the step, in short words>'` and do not take the
+  step until the message `go on`.
+- On `called off`, stop and set the state `cancelled`.
+- `left unfinished` says that a hub before you left deployments: `agent-board deployment list` has
+  them.
 - Write the row's state, runs and note as they change.
 - An agent you hand a row writes only that row: its state, runs and note. Give it the row's id. A
   subagent of yours runs the same commands with no session id; an agent that is a session of its own
@@ -635,17 +642,23 @@ How it uses the contract:
 
 ## The `deployments` view
 
-A `written` view. Its rows are items of kind `deploy`, one for each pull request or workflow run a
-deploy hub takes through a deployment.
+A `written` view by which a session declares that it is a deploy hub. It has no view module: its rows
+are the entries of the deploy queue, one for each pull request or workflow run that is to go to
+production, and the page draws them in its place Deploys, not on a session's page. No board stores
+them. The API shows them as items of kind `deploy` on the board of the last hub.
 
-- Declaration: `agent-board deployment hub`, `--none` takes it back. Its `label` is
-  "Deploy hub". A hub that was taken back stays taken back after `/clear`.
-- Commands: `agent-board deployment` with `hub`, `add`, `state`, `run`, `note` and `list`.
-  `agent-board deployment --help` prints them with their arguments. They are the only way to write
-  a row: `agent-board item` refuses one.
-- Rules: `crates/board-core/src/deployments.rs`. Routes: `handlers/deployments.rs`, below
+- Declaration: `agent-board deployment hub`, with `--notes` by a hub that reads deploy notes;
+  `--none` takes it back. Its `label` is "Deploy hub". A hub that was taken back stays taken back
+  after `/clear`. A session that declares it works on the queue once it is the accepted hub: the
+  user presses "Accept" for it, or the board started it.
+- Commands: `agent-board deployment` with `hub`, `add`, `show`, `state`, `hold`, `run`, `note`,
+  `list` and `find`. `agent-board deployment --help` prints them with their arguments. `hub` and
+  `find` are for any session, the rest for the accepted hub. `agent-board item` refuses a row.
+- Rules: `crates/board-core/src/deploy_queue/` and, for what a deployment is,
+  `crates/board-core/src/deployments.rs`. Routes: `handlers/deployments.rs`, below
   `/api/sessions/<sid>/deployments`.
-- Ids: `deploy-<repo>-<number>` for a pull request, `deploy-<repo>-run-<run id>` for a workflow run.
+- Ids: `deploy-<owner>-<repo>-<number>` for a pull request and `deploy-<owner>-<repo>-run-<run id>`
+  for a workflow run. An entry carried over from a board keeps the id it had there.
 - States of a row: `queued`, `merging`, `deploying`, `needs_you`, `succeeded`, `failed`, `cancelled`,
   and `requested`, which only the server sets. States of a run: `queued`, `running`,
   `waiting_approval`, `succeeded`, `failed`, `cancelled`.
@@ -656,23 +669,10 @@ What a write leaves alone or removes:
 
 - `add` of a finished row starts it anew. Of a `requested` row it takes it over. Of any other row,
   `failed` included, it changes nothing.
-- `state` without `--note` keeps the note. `--note ''` removes it.
+- `state` without `--note` keeps the note. `--note ''` removes it. Any state but `needs_you` lifts a
+  hold.
 - `run` without `--stage` removes the run's stage. Without `--label` the label stays.
 - `note` with `""` removes the note.
 
-How `web/src/views/deployments.ts` uses the contract:
-
-- `itemKind` is `deploy`.
-- `summary` takes the items of kind `deploy` that are not `dropped`.
-- Unfinished rows stand first, numbered in their `order`. The number beside the heading is theirs.
-  There is no `kind` and no `progress`.
-- Finished rows (`succeeded`, or `done`) stand newest first under one group header, "Deployed" with
-  their number, which is open until the user folds it. It is the only row that is no item.
-- A row shows the pull request, a chip for its state, the title, its runs and the note. An unknown
-  state is shown as it is written.
-- `search` looks through the item's texts. The group row matches nothing, so a search leaves only
-  rows.
-- A `requested` row has a `delivery`, from `ItemRules.requestDelivery()`, which gives the words and
-  "Send again" of [Requests from outside](#requests-from-outside).
-- There is no `detail`, `foldScope` or `startsFolded`: the view is open, and its folds are remembered
-  for the session.
+The note that `note` and `state` write is the hub's. The deploy note is the user's: the hub reads it
+with `show` and cannot change it.

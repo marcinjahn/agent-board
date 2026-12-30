@@ -40,7 +40,9 @@ const FAILING_PROGRAMS = [
  * @property {Record<string, object>} [items]
  * @property {HookEvent[]} [events] in their order
  * @property {{state: "stopped" | "working", minutes: number, description?: string}} [turn]
- * @property {object[]} [deployments]
+ * @property {string[]} [views] the written views the session declares
+ * @property {object} [link] what its launch link says beyond its name, program, location and
+ *   directory, or instead of them
  * @property {{name: string, phases: object[]}} [initiative] a phase's `tasks`, `splitStartedAt` and
  *   `now` go to its `TASKS.json`, its other keys to `PHASES.json`
  * @property {boolean} [ended]
@@ -189,41 +191,27 @@ function boardEnvironment(root, bin, port) {
  * Starts a board server that ends with `run`.
  *
  * @param {ThrowawayRun} run
- * @param {{binary: string, name?: string}} options `name` tells the boards of one run apart
+ * @param {{binary: string, name?: string, startsDeployHubs?: boolean}} options `name` tells the
+ *   boards of one run apart; `startsDeployHubs` names a directory to start a deploy hub in, so that
+ *   the page offers to start one
  * @returns {Promise<ThrowawayBoard>}
  */
-export async function startBoard(run, { binary, name = "board" }) {
+export async function startBoard(
+  run,
+  { binary, name = "board", startsDeployHubs = false },
+) {
   const root = path.join(run.directory, name);
   const port = await freePort();
   const env = boardEnvironment(root, path.join(run.directory, "bin"), port);
   for (const part of ["home", "state", "private", "run", "projects"])
     fs.mkdirSync(path.join(root, part), { recursive: true, mode: 0o700 });
+  if (startsDeployHubs)
+    env.AGENT_BOARD_DEPLOY_HUB_DIRECTORY = path.join(root, "home");
   const address = `http://127.0.0.1:${port}/`;
 
-  const server = spawn(binary, ["serve"], {
-    env,
-    stdio: ["ignore", "ignore", "pipe"],
-  });
-  let log = "";
-  server.stderr
-    .setEncoding("utf8")
-    .on("data", (text) => (log = (log + text).slice(-4000)));
-  server.on("error", (error) => (log = error.message));
-  run.onEnd(async () => {
-    if (server.pid === undefined) return;
-    server.kill("SIGTERM");
-    const force = setTimeout(() => server.kill("SIGKILL"), 5000);
-    await exited(server);
-    clearTimeout(force);
-  });
   const board = new ThrowawayBoard({ run, binary, root, env, address });
-  await until("the board server", async () => {
-    if (server.pid === undefined || server.exitCode !== null)
-      throw new Error("the server has ended");
-    return (await board.request("health")).service === "session-board";
-  }).catch((error) => {
-    throw new Error(`${error.message}\n${log}`);
-  });
+  run.onEnd(() => board.stopServer());
+  await board.startServer();
   return board;
 }
 
@@ -234,6 +222,9 @@ class ThrowawayBoard {
   #env;
   /* What lets go of a session's lifeline, by its sid. */
   #lifelines = new Map();
+  /* The titles of the sessions that were added, by their sid. */
+  #titles = new Map();
+  #server = null;
 
   constructor({ run, binary, root, env, address }) {
     this.#run = run;
@@ -242,6 +233,52 @@ class ThrowawayBoard {
     this.#env = env;
     /** @type {string} */
     this.address = address;
+  }
+
+  /* Starts the board's server and waits until it answers. */
+  async startServer() {
+    const server = spawn(this.#binary, ["serve"], {
+      env: this.#env,
+      stdio: ["ignore", "ignore", "pipe"],
+    });
+    this.#server = server;
+    let log = "";
+    server.stderr
+      .setEncoding("utf8")
+      .on("data", (text) => (log = (log + text).slice(-4000)));
+    server.on("error", (error) => (log = error.message));
+    await until("the board server", async () => {
+      if (server.pid === undefined || server.exitCode !== null)
+        throw new Error("the server has ended");
+      return (await this.request("health")).service === "session-board";
+    }).catch((error) => {
+      throw new Error(`${error.message}\n${log}`);
+    });
+  }
+
+  async stopServer() {
+    const server = this.#server;
+    this.#server = null;
+    if (server?.pid === undefined) return;
+    server.kill("SIGTERM");
+    const force = setTimeout(() => server.kill("SIGKILL"), 5000);
+    await exited(server);
+    clearTimeout(force);
+  }
+
+  /**
+   * Starts the server anew on the deploy queue `queue`. The server reads the queue's file only as it
+   * starts, and then drops a hub whose session has no board, so the sessions are added first.
+   *
+   * @param {object} queue as the file holds it
+   */
+  async restartWithDeployQueue(queue) {
+    await this.stopServer();
+    const file = path.join(this.#root, "private", "deploy-queue.json");
+    writeFile(file, JSON.stringify({ version: 1, queue }));
+    fs.chmodSync(file, 0o600);
+    await this.startServer();
+    await this.#untilTitled();
   }
 
   /**
@@ -265,13 +302,19 @@ class ThrowawayBoard {
       writeFile(file, JSON.stringify(board));
     });
 
+    for (const [sid, session] of Object.entries(sessions))
+      this.#titles.set(sid, session.title);
+    await this.#untilTitled();
+  }
+
+  async #untilTitled() {
     await until("the sessions' titles", async () => {
       const board = await this.request("api/board");
       const titles = new Map(
         board.sessions.map((session) => [session.id, session.displayedTitle]),
       );
-      return Object.entries(sessions).every(
-        ([sid, session]) => titles.get(sid) === session.title,
+      return [...this.#titles].every(
+        ([sid, title]) => titles.get(sid) === title,
       );
     });
   }
@@ -319,6 +362,7 @@ class ThrowawayBoard {
   async removeSession(sid) {
     await this.#lifelines.get(sid)?.();
     this.#lifelines.delete(sid);
+    this.#titles.delete(sid);
     await until(`the end of ${sid}`, async () => {
       for (const file of [
         this.#boardFile(sid),
@@ -400,12 +444,17 @@ class ThrowawayBoard {
       programPid: session.ended ? process.pid : this.#holdLifeline(sid),
       location: "host",
       cwd: "/srv/lending-library",
+      ...session.link,
     };
     writeFile(
       this.#boardFile(sid),
       JSON.stringify({
         version: 1,
-        session: { archived: false, updatedAt: minutesBefore(now, 0) },
+        session: {
+          archived: false,
+          updatedAt: minutesBefore(now, 0),
+          views: session.views,
+        },
         items: {},
         deliveries: {},
         link,
@@ -418,8 +467,6 @@ class ThrowawayBoard {
 
     for (const [id, item] of Object.entries(session.items ?? {}))
       await this.cli("item", "--session", sid, id, JSON.stringify(item));
-    if (session.deployments)
-      await this.#seedDeployments(sid, session.deployments);
     if (session.initiative) {
       const plan = this.#planDirectory(sid);
       writePlan(plan, session.initiative, new Date(minutesBefore(now, 3)));
@@ -429,38 +476,6 @@ class ThrowawayBoard {
       await this.#sendEvent(sid, event, now);
     if (session.turn && !session.ended)
       await this.#sendTurn(sid, session.turn, now);
-  }
-
-  async #seedDeployments(sid, deployments) {
-    await this.cli("deployment", "hub", "--session", sid);
-    for (const { number, title, state, run: workflow } of deployments) {
-      const repository = `https://github.com/${DEPLOY_OWNER}/lending-library`;
-      const row = `deploy-lending-library-${number}`;
-      await this.cli(
-        "deployment",
-        "add",
-        "--session",
-        sid,
-        `${repository}/pull/${number}`,
-        "--title",
-        title,
-      );
-      await this.cli("deployment", "state", "--session", sid, row, state);
-      if (workflow)
-        await this.cli(
-          "deployment",
-          "run",
-          "--session",
-          sid,
-          row,
-          `${repository}/actions/runs/${workflow.number}`,
-          workflow.state,
-          "--label",
-          workflow.label,
-          "--stage",
-          workflow.stage,
-        );
-    }
   }
 
   async #sendTurn(sid, turn, now) {

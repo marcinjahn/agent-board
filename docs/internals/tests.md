@@ -158,6 +158,9 @@ else.
   server a temporary private directory and a runtime directory, and calls the board as each kind of
   caller: `sb` with the session key of a stand-in session (the real launcher with a stand-in
   `claude`), `request_deploy` with the device token of a device it pairs over the owner's channel.
+  `make_hub(sid)` makes a session the accepted deploy hub: it restarts the server without a deploy
+  queue, which is then made from the boards, so a test writes its rows before it calls anything that
+  adds to the queue.
 - `web/tests/unit/` holds the Vitest tests, `.test.ts` or `.test.js`, of the page's logic that needs
   no browser (`terminal-queue.ts` against xterm.js itself), with their data in
   `web/tests/fixtures/`. `page-build.test.js` reads `web/dist`, so build the page before `npm test`.

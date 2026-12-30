@@ -725,19 +725,6 @@ const UNAVAILABLE = [
   { kind: "notRecorded", reason: "baseDoesNotFit" },
 ];
 
-const DEPLOYMENTS = [
-  { number: 31, title: "Show the due date on receipts", state: "succeeded" },
-  { number: 32, title: "Send a reminder two days before", state: "failed" },
-  {
-    number: 33,
-    title: "Search the catalogue by shelf code",
-    state: "deploying",
-    run: { number: 7001, state: "running", label: "Build", stage: "staging" },
-  },
-  { number: 34, title: "Let members place a hold", state: "needs_you" },
-  { number: 35, title: "Export the loan statistics", state: "queued" },
-];
-
 /* What the server says of a session with open dialogs and with answers on their way. */
 const DIALOGS = {
   mirroredItems: [
@@ -1392,9 +1379,316 @@ const FOLDS_CLOSED_AT = Object.fromEntries(
   ]),
 );
 
+/* ---------- the deploys ---------- */
+
+const deployUrl = (repo, number) =>
+  `https://github.com/${DEPLOY_OWNER}/${repo}/pull/${number}`;
+const deployId = (repo, number) => `deploy-${DEPLOY_OWNER}-${repo}-${number}`;
+
+/* A pull request that its session offers for a deploy. */
+const offeredPr = (repo, number, title) => ({
+  kind: "pr",
+  title,
+  url: deployUrl(repo, number),
+  deployReady: true,
+});
+
+const HUB_SESSION = {
+  title: "Night deploys",
+  turn: stopped(5),
+  views: ["deployments"],
+  link: { takesDeliveries: true, location: "cage" },
+};
+
+const DEPLOY_SESSIONS = {
+  loans: {
+    title: "Loan reminders",
+    turn: stopped(4),
+    items: {
+      "renewal-pr": offeredPr(
+        "lending-library",
+        41,
+        "Let a loan be renewed online",
+      ),
+    },
+  },
+  catalogue: {
+    title: "Catalogue search",
+    turn: stopped(12),
+    items: {
+      "shelf-pr": offeredPr(
+        "catalogue-search",
+        58,
+        "Search the catalogue by shelf code",
+      ),
+    },
+  },
+};
+
+const HUB_BOARD = { hub: HUB_SESSION, ...DEPLOY_SESSIONS };
+
+const before = (now, minutes) => new Date(now - minutes * 60000).toISOString();
+
+/* An entry of the queue as its file holds it, its times `minutes` before `now`. One that the hub
+   has was typed to it and confirmed, so that nothing is typed while the pictures are taken. */
+function queueEntry(now, order, minutes, fields) {
+  const { repo, number, state, requestedBy = "owner" } = fields;
+  const at = before(now, minutes);
+  const taken = requestedBy === "owner" && state !== "requested";
+  const finished = state === "succeeded" || state === "cancelled";
+  return {
+    id: deployId(repo, number),
+    url: deployUrl(repo, number),
+    owner: DEPLOY_OWNER,
+    order,
+    requestedBy,
+    requestedAt: at,
+    ...(finished && { finishedAt: at }),
+    signals: [],
+    runs: [],
+    lines: taken
+      ? [
+          {
+            kind: "requested",
+            at,
+            ref: order,
+            sid: "hub",
+            sentAt: at,
+            progress: "confirmed",
+          },
+        ]
+      : [],
+    stateSince: at,
+    updatedAt: at,
+    seq: order,
+    ...fields,
+  };
+}
+
+const workflowRun = (repo, number, state, stage) => ({
+  url: `https://github.com/${DEPLOY_OWNER}/${repo}/actions/runs/${number}`,
+  state,
+  label: "Deploy",
+  stage,
+});
+
+const deployedEntries = (now, count) =>
+  [
+    "Show the due date on receipts",
+    "Print the branch on the card",
+    "Let a member change the address",
+    "Count the loans of a month",
+    "Sort the holds by their date",
+    "Name the shelf on the slip",
+  ]
+    .slice(0, count)
+    .map((title, index) =>
+      queueEntry(now, 20 + index, (index + 1) * 26 * 60, {
+        repo: "lending-library",
+        number: 30 - index,
+        title,
+        state: "succeeded",
+      }),
+    );
+
+const heldEntry = (now) =>
+  queueEntry(now, 1, 50, {
+    repo: "lending-library",
+    number: 38,
+    title: "Send a reminder two days before a loan ends",
+    state: "needs_you",
+    note: {
+      text: "stop before the production deploy and wait for my signal",
+      at: before(now, 50),
+    },
+    hold: { before: "the production deploy", since: before(now, 6) },
+    signals: [{ at: before(now, 24), before: "the merge" }],
+    runs: [workflowRun("lending-library", 7001, "succeeded", "staging")],
+    hubNote: "Staging is up and its smoke test passed.",
+  });
+
+const queuedEntry = (now, order, repo, number, title, fields) =>
+  queueEntry(now, order, 40 - order, {
+    repo,
+    number,
+    title,
+    state: "queued",
+    ...fields,
+  });
+
+const acceptedHub = (now, minutes, fields) => ({
+  sid: "hub",
+  readsNotes: true,
+  declared: true,
+  since: before(now, minutes),
+  ...fields,
+});
+
+const deployQueue = ({ hub = null, declared = [], entries = [] }) => ({
+  seq: 100,
+  hub,
+  lastHub: hub && hub.sid,
+  declared,
+  entries,
+});
+
+const runningQueue = (now) =>
+  deployQueue({
+    hub: acceptedHub(now, 90),
+    entries: [
+      heldEntry(now),
+      queuedEntry(now, 2, "shelf-map", 12, "Draw the map of the new shelves"),
+      ...deployedEntries(now, 2),
+    ],
+  });
+
+/* By board, the queue the server is started on. */
+const DEPLOY_QUEUES = {
+  "deploys-full": (now) =>
+    deployQueue({
+      declared: [{ sid: "hub", readsNotes: true, since: before(now, 3) }],
+      entries: [
+        heldEntry(now),
+        queueEntry(now, 2, 45, {
+          repo: "lending-library",
+          number: 36,
+          title: "Export the loan statistics",
+          state: "failed",
+          runs: [workflowRun("lending-library", 7002, "failed", "staging")],
+          hubNote: "The smoke test of staging failed twice.",
+        }),
+        queuedEntry(
+          now,
+          3,
+          "shelf-map",
+          12,
+          "Draw the map of the new shelves",
+          {
+            note: {
+              text: "after the catalogue one, not before",
+              at: before(now, 30),
+            },
+          },
+        ),
+        queueEntry(now, 4, 20, {
+          repo: "lending-library",
+          number: 40,
+          title: "Let members place a hold",
+          state: "merging",
+          requestedBy: "hub",
+        }),
+        queuedEntry(now, 5, "catalogue-search", 57, "Find a book by its ISBN"),
+        ...deployedEntries(now, 6),
+      ],
+    }),
+  "deploys-running": runningQueue,
+  "deploys-quiet": (now) =>
+    deployQueue({
+      hub: acceptedHub(now, 90),
+      entries: [
+        queuedEntry(now, 1, "shelf-map", 12, "Draw the map of the new shelves"),
+        queuedEntry(now, 2, "lending-library", 40, "Let members place a hold"),
+      ],
+    }),
+  "deploys-unread": (now) =>
+    deployQueue({
+      hub: acceptedHub(now, 90, { readsNotes: false }),
+      entries: [
+        queueEntry(now, 1, 8, {
+          repo: "lending-library",
+          number: 38,
+          title: "Send a reminder two days before a loan ends",
+          state: "requested",
+          note: {
+            text: "stop before the production deploy and wait for my signal",
+            at: before(now, 8),
+          },
+        }),
+      ],
+    }),
+  "deploys-hub-none": (now) =>
+    deployQueue({ entries: deployedEntries(now, 1) }),
+  "deploys-hub-needing": (now) =>
+    deployQueue({
+      entries: [
+        queuedEntry(now, 1, "shelf-map", 12, "Draw the map of the new shelves"),
+        queuedEntry(now, 2, "lending-library", 40, "Let members place a hold"),
+      ],
+    }),
+  // The server gives a hub it did not start a few minutes to come up, counted from `since`.
+  "deploys-hub-starting": (now) =>
+    deployQueue({ hub: acceptedHub(now, 0, { declared: false }) }),
+  "deploys-hub-declared": (now) =>
+    deployQueue({
+      declared: [{ sid: "hub", readsNotes: true, since: before(now, 3) }],
+    }),
+  "deploys-hub-failed": (now) =>
+    deployQueue({
+      hub: acceptedHub(now, 10, { declared: false }),
+      entries: [
+        queuedEntry(now, 1, "shelf-map", 12, "Draw the map of the new shelves"),
+      ],
+    }),
+  "deploys-hub-cannot": (now) =>
+    deployQueue({ entries: deployedEntries(now, 1) }),
+};
+
+/* The boards whose server offers to start a deploy hub. No scene presses it. */
+const STARTS_A_HUB = new Set([
+  ...Object.keys(DEPLOY_QUEUES).filter((name) => name !== "deploys-hub-cannot"),
+  "deploys-empty",
+]);
+
+const OTHER_OWNER = "example-other";
+const otherPr = (number, title, fields) => ({
+  kind: "pr",
+  title,
+  url: `https://github.com/${OTHER_OWNER}/reading-room/pull/${number}`,
+  ...fields,
+});
+
+const DEPLOY_BOARDS = {
+  "deploys-full": HUB_BOARD,
+  "deploys-running": HUB_BOARD,
+  "deploys-unread": HUB_BOARD,
+  "deploys-quiet": {
+    hub: HUB_SESSION,
+    loans: { title: "Loan reminders", turn: stopped(4) },
+  },
+  "deploys-empty": { loans: { title: "Loan reminders", turn: stopped(4) } },
+  "deploys-hub-none": DEPLOY_SESSIONS,
+  "deploys-hub-needing": DEPLOY_SESSIONS,
+  // Started anew for each picture, so that the hub has not been coming up for too long.
+  "deploys-hub-starting": () => HUB_BOARD,
+  "deploys-hub-declared": HUB_BOARD,
+  "deploys-hub-failed": {
+    ...DEPLOY_SESSIONS,
+    // A session that cannot be typed into yet.
+    hub: { ...HUB_SESSION, views: [], link: { location: "cage" } },
+  },
+  "deploys-hub-cannot": DEPLOY_SESSIONS,
+  // No queue and no offer: the pull requests are of an owner whose repositories are not deployed
+  // from the board. A server of before the deploys were a place takes this board too.
+  "deploys-unchanged": {
+    loans: {
+      title: "Reading room",
+      turn: stopped(4),
+      items: {
+        "seat-pr": otherPr(7, "Book a seat in the reading room"),
+        "lamp-pr": otherPr(8, "Report a broken lamp", { status: "done" }),
+        "seat-count": {
+          kind: "action",
+          title: "Count the seats of the new room",
+        },
+      },
+    },
+  },
+};
+
 /* A board defined as a function is started anew for each picture: its times and the page's fixed
    clock are then both the moment of that start. */
 const BOARDS = {
+  ...DEPLOY_BOARDS,
   main: {
     loans: {
       title: "Lending desk: renewals",
@@ -1413,7 +1707,6 @@ const BOARDS = {
     releases: {
       title: "Library releases",
       turn: { state: "stopped", minutes: 25 },
-      deployments: DEPLOYMENTS,
     },
     reminders: {
       title: "Reminder e-mails",
@@ -1456,7 +1749,6 @@ const BOARDS = {
         },
         "renewal-notes": report,
       },
-      deployments: DEPLOYMENTS,
       initiative: { name: "catalogue-migration", phases: PHASES },
     },
   },
@@ -3250,6 +3542,119 @@ const MESSAGE_BOX_SCENES = [
   }),
 ];
 
+const PLACE_SHOWN = "#deploys-hub";
+const ITEM_DEPLOY = '#opened-row button:text-is("Deploy")';
+const SEND_DEPLOY = '#deploy-form button:text-is("Deploy")';
+const LONG_NOTE =
+  "Merge after the catalogue one. ".repeat(15) + "Then wait for me.";
+
+/* The sessions list with the row of the deploys. */
+function deploysRowScene(name, board, { hash = "loans", ready } = {}) {
+  return {
+    name,
+    board,
+    hash,
+    ready: ready ?? SESSION_SHOWN,
+    steps: [TO_THE_LIST, OPEN_THE_SESSIONS, { show: "#deploys-row" }],
+    window: true,
+  };
+}
+
+const placeOfDeploys = (name, board, more) => ({
+  name,
+  board,
+  hash: "deploys",
+  ready: PLACE_SHOWN,
+  ...more,
+});
+
+/* The sheet of an offered pull request's item, and what is done in it. */
+const pressScene = (name, steps, more) => ({
+  name,
+  board: "deploys-running",
+  hash: "loans",
+  ready: SESSION_SHOWN,
+  steps: [{ click: "#it-renewal-pr" }, ...steps],
+  window: true,
+  ...more,
+});
+
+const HUB_LINES = [
+  "none",
+  "needing",
+  "starting",
+  "running",
+  "declared",
+  "failed",
+  "cannot",
+];
+
+const DEPLOYS_SCENES = [
+  deploysRowScene("deploys-row", "deploys-full"),
+  deploysRowScene("deploys-row-plain", "deploys-quiet"),
+  deploysRowScene("deploys-row-chosen", "deploys-full", {
+    hash: "deploys",
+    ready: PLACE_SHOWN,
+  }),
+  placeOfDeploys("deploys-full", "deploys-full"),
+  ...HUB_LINES.map((state) =>
+    placeOfDeploys(
+      `deploys-hub-${state}`,
+      state === "running" ? "deploys-running" : `deploys-hub-${state}`,
+    ),
+  ),
+  pressScene("deploys-press-item", [{ show: ITEM_DEPLOY }]),
+  pressScene("deploys-press-form", [{ click: ITEM_DEPLOY }]),
+  pressScene("deploys-press-form-long", [
+    { click: ITEM_DEPLOY },
+    { fill: "#deploy-form-note", text: LONG_NOTE },
+  ]),
+  pressScene(
+    "deploys-press-refused",
+    [{ click: ITEM_DEPLOY }, { click: SEND_DEPLOY }],
+    {
+      // The board is told nothing, so the scenes after this one find the queue as it was.
+      answers: {
+        "api/deploy-requests": {
+          POST: {
+            status: 503,
+            body: {
+              error:
+                "no deploy hub runs and the board cannot start one: AGENT_BOARD_DEPLOY_HUB_DIRECTORY is not set; start one with /deploy-hub in a launched session",
+            },
+          },
+        },
+      },
+    },
+  ),
+  {
+    name: "deploys-held",
+    board: "deploys-running",
+    hash: `deploys/${deployId("lending-library", 38)}`,
+    ready: "#deploy-entry",
+    window: true,
+  },
+  placeOfDeploys("deploys-note-unread", "deploys-unread"),
+  {
+    name: "deploys-hub-session",
+    board: "deploys-running",
+    hash: "hub",
+    ready: "#hub-deploys",
+  },
+  {
+    name: "deploys-empty",
+    board: "deploys-empty",
+    hash: "deploys",
+    ready: "#deploys .empty:text-is('Nothing is queued')",
+  },
+  {
+    name: "deploys-unchanged",
+    board: "deploys-unchanged",
+    hash: "loans",
+    ready: SESSION_SHOWN,
+  },
+];
+
 const SCENES = [
   { name: "waiting", board: "main", hash: "loans", ready: SESSION_SHOWN },
   {
@@ -3427,12 +3832,6 @@ const SCENES = [
       { click: '[data-step$="/phase/4/task/2"]' },
     ],
     window: true,
-  },
-  {
-    name: "deployments",
-    board: "main",
-    hash: "releases",
-    ready: SESSION_SHOWN,
   },
   { name: "your-turn", board: "main", hash: "reminders", ready: SESSION_SHOWN },
   {
@@ -3811,6 +4210,7 @@ const SCENES = [
   ...COUNTED_SCENES,
   ...ERROR_SCENES,
   ...MESSAGE_BOX_SCENES,
+  ...DEPLOYS_SCENES,
 ];
 
 const isStartedAnew = (name) => typeof BOARDS[name] === "function";
@@ -3819,12 +4219,18 @@ const isStartedAnew = (name) => typeof BOARDS[name] === "function";
    got. */
 async function startMadeUpBoard(run, binary, name, now) {
   const sessions = isStartedAnew(name) ? BOARDS[name]() : BOARDS[name];
-  const board = await startBoard(run, { binary, name });
+  const board = await startBoard(run, {
+    binary,
+    name,
+    startsDeployHubs: STARTS_A_HUB.has(name),
+  });
   await board.addSessions(sessions, now);
   for (const sid of UNREADABLE[name] ?? []) board.addDamagedSession(sid);
   for (const [sid, note] of Object.entries(FINISHED[name] ?? {}))
     await board.cli("finished", "--session", sid, note);
   for (const sid of DAMAGED_PLANS[name] ?? []) await board.damagePlan(sid);
+  if (DEPLOY_QUEUES[name])
+    await board.restartWithDeployQueue(DEPLOY_QUEUES[name](now));
   return { board, sessions, now };
 }
 
