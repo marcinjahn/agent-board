@@ -1,0 +1,57 @@
+/* What the short forms of the usage and the machine show: which of their parts stand, how much they
+   have room for, and what a screen reader says of them. */
+
+import type { MachineReply, UsageReply } from "../payloads.ts";
+import type { Answered } from "./answered.ts";
+import { isMachineMissing } from "./machine-meters.ts";
+import type { Meter } from "./machine-meters.ts";
+import { isUsageMissing } from "./usage-accounts.ts";
+import type { AccountView, WindowView } from "./usage-accounts.ts";
+
+/* Widths of the page from which the strip shows more. */
+export const THREE_ACCOUNTS = "(min-width: 1300px)";
+export const MOST_CPU = "(min-width: 1400px)";
+
+/* Both stand until the server is known to tell nothing of them, so that a first answer moves
+   nothing. */
+export function standingParts(
+  usage: Answered<UsageReply>,
+  machine: Answered<MachineReply>,
+): { usage: boolean; machine: boolean } {
+  return { usage: !isUsageMissing(usage), machine: !isMachineMissing(machine) };
+}
+
+export function accountSpoken(account: AccountView): string {
+  const { label, activity, line, age, fiveHour, sevenDay } = account;
+  const isCurrent = age === null;
+  const said = [
+    activity?.spoken,
+    line,
+    windowSpoken("5 hours", fiveHour, isCurrent),
+    windowSpoken("week", sevenDay, isCurrent),
+    age,
+  ].filter((words) => !!words);
+  return said.length > 0 ? label + ": " + said.join(", ") : label;
+}
+
+export function meterSpoken(name: string, meter: Meter): string {
+  return name + " " + (meter.figure ?? meter.words ?? "");
+}
+
+export function moreAccountsSpoken(more: number): string {
+  return more + (more === 1 ? " more account" : " more accounts");
+}
+
+function windowSpoken(
+  name: string,
+  window: WindowView | null,
+  isCurrent: boolean,
+): string | null {
+  if (!window) return null;
+  if (window.kind === "ended") return name + " " + window.words;
+  const { percent, timeLeft } = window;
+  const said = [percent, isCurrent ? timeLeft?.long : null].filter(
+    (words) => !!words,
+  );
+  return said.length > 0 ? name + " " + said.join(", ") : null;
+}

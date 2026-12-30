@@ -27,9 +27,12 @@ import * as DeploysStore from "../stores/deploys.ts";
 import * as LayoutStore from "../stores/layout.ts";
 import * as TerminalStore from "../stores/terminal.ts";
 import { Icon, Mark, SilencedBell } from "./marks.tsx";
+import { HeadFigure } from "./session-figure.tsx";
 
 /* What the bar says of the session or the deploys on screen. */
 export type BarTitle = {
+  sid: string;
+  ended: boolean;
   name: string;
   tag: SessionTag | null;
   silenced: boolean;
@@ -69,6 +72,8 @@ export function readBarTitle(): BarTitle | null {
   const note = shown?.state === "ending" ? "" : terminalNote(session);
   const standing = note || !shown ? null : sessionStanding(session, shown);
   return {
+    sid: session.id,
+    ended: isEnded(session),
     name: displayedTitle(session),
     tag: tagShown(session),
     silenced: silenceShown(session),
@@ -176,7 +181,7 @@ function BackButton({
 
 /* The session's name over its state. */
 function TitleContent({
-  title: { name, tag, silenced, label, note, mark },
+  title: { sid, ended, name, tag, silenced, label, note, mark },
 }: {
   title: BarTitle;
 }) {
@@ -213,6 +218,7 @@ function TitleContent({
             {label && partWords(label)}
           </span>
         )}
+        <HeadFigure sid={sid} ended={ended} />
       </span>
     </>
   );

@@ -8,6 +8,7 @@ import type {
 } from "../../src/payloads.ts";
 import type { Answered } from "../../src/rules/answered.ts";
 import {
+  isUsageMissing,
   isUsageReply,
   shortForm,
   usagePart,
@@ -83,6 +84,13 @@ test("nothing is shown before an answer, without the route or with usage off", (
   ];
   for (const held of none)
     assert.deepStrictEqual(usagePart(held, NOW), { kind: "nothing" });
+});
+
+test("usage is missing without the route or switched off, but not before an answer", () => {
+  assert.ok(isUsageMissing({ kind: "absent" }));
+  assert.ok(isUsageMissing({ kind: "answered", reply: off, at: NOW }));
+  assert.ok(!isUsageMissing({ kind: "awaited" }));
+  assert.ok(!isUsageMissing(answered({ state: "not_available" })));
 });
 
 test("a part without accounts is one quiet line, with its reason where there is one", () => {
@@ -323,8 +331,14 @@ test("an account is active until its last rise is too long ago, and then not kno
   const active = {
     state: "active",
     words: "active · use last rose 4 min ago",
+    spoken: "active, use rose 4 minutes ago",
   };
   assert.deepStrictEqual(activityOf(rose), active);
+  assert.deepStrictEqual(activityOf({ active: true }), {
+    state: "active",
+    words: "active",
+    spoken: "active",
+  });
   assert.strictEqual(
     only(row("north", rose), NOW + 16 * MINUTE).activity?.state,
     "active",
@@ -332,6 +346,7 @@ test("an account is active until its last rise is too long ago, and then not kno
   assert.deepStrictEqual(activityOf(rose, NOW + 16 * MINUTE + 1000), {
     state: "not_known",
     words: "not known yet",
+    spoken: null,
   });
 });
 
@@ -339,17 +354,20 @@ test("an account that is not active says since when, and one not known says so",
   assert.deepStrictEqual(activityOf({ active: false }), {
     state: "not_active",
     words: "no rise in the last 20 min",
+    spoken: null,
   });
   assert.deepStrictEqual(
     activityOf({ active: false, roseSecondsAgo: 2 * 3600 }),
     {
       state: "not_active",
       words: "no rise in the last 20 min · last rose 2 h ago",
+      spoken: null,
     },
   );
   assert.deepStrictEqual(activityOf({}), {
     state: "not_known",
     words: "not known yet",
+    spoken: null,
   });
 });
 

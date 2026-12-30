@@ -8,7 +8,13 @@ import type {
   UsageWindow,
 } from "../payloads.ts";
 import type { Answered } from "./answered.ts";
-import { agoAfter, instant, timeLeft, unbroken } from "./time-ago.ts";
+import {
+  agoAfter,
+  agoSpoken,
+  instant,
+  timeLeft,
+  unbroken,
+} from "./time-ago.ts";
 
 export type UsagePart =
   | { kind: "nothing" }
@@ -47,6 +53,8 @@ export type WindowView =
 export type Activity = {
   state: "active" | "not_active" | "not_known";
   words: string;
+  /** What a screen reader says of an account in use, null for any other. */
+  spoken: string | null;
 };
 
 const UNAVAILABLE = "usage not available";
@@ -94,6 +102,13 @@ export function isUsageReply(body: unknown): body is UsageReply {
         typeof account?.label === "string" &&
         typeof account.status === "string",
     )
+  );
+}
+
+/* The server is known to tell no usage: it cannot, or it is switched off there. */
+export function isUsageMissing(held: Answered<UsageReply>): boolean {
+  return (
+    held.kind === "absent" || (held.kind === "answered" && !held.reply.enabled)
   );
 }
 
@@ -241,12 +256,14 @@ function activity(
     return {
       state: "not_active",
       words: lastRose ? none + " · " + lastRose : none,
+      spoken: null,
     };
   }
   if (active && !hasLapsed)
     return {
       state: "active",
       words: lastRose ? "active · use " + lastRose : "active",
+      spoken: rose === null ? "active" : "active, use rose " + agoSpoken(rose),
     };
-  return { state: "not_known", words: "not known yet" };
+  return { state: "not_known", words: "not known yet", spoken: null };
 }

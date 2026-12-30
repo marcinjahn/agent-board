@@ -35,6 +35,7 @@ import { useCopy } from "./copy-state.ts";
 import { LineParts } from "./line-parts.tsx";
 import { Mark, NoticeContent, SignBeside, SilencedBell } from "./marks.tsx";
 import { PlaceTabs } from "./place-tabs.tsx";
+import { HeadFigure } from "./session-figure.tsx";
 
 type Titled = {
   title: string;
@@ -45,6 +46,7 @@ type Titled = {
 
 type SessionFacts = {
   sid: string;
+  ended: boolean;
   state: ShownState;
   mark: RowMark;
   standing: SessionStanding;
@@ -128,6 +130,7 @@ function readContent(session: ListedSession): HeaderContent {
         : "",
     ...titled,
     sid: session.id,
+    ended: isEnded(session),
     state,
     mark: standing.mark,
     standing,
@@ -362,6 +365,7 @@ function Full({
   tag,
   silenced,
   sid,
+  ended,
   state,
   mark,
   standing,
@@ -411,6 +415,7 @@ function Full({
               <Mark id="session-mark" mark={mark} />
               {words}
             </span>
+            <HeadFigure sid={sid} ended={ended} />
             {trouble}
             {resume}
           </div>

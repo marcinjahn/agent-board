@@ -23,6 +23,20 @@ export function agoAfter(ms: number): string {
   return inOneUnit(minutes) + NO_BREAK + "ago";
 }
 
+/* As agoAfter(), with the unit in full, for words that are only heard. */
+export function agoSpoken(ms: number): string {
+  const minutes = Math.floor(ms / 60000);
+  if (minutes < 1) return "just now";
+  const hours = Math.floor(minutes / 60);
+  if (hours < 1) return counted(minutes, "minute") + " ago";
+  if (hours < 24) return counted(hours, "hour") + " ago";
+  return counted(Math.floor(hours / 24), "day") + " ago";
+}
+
+function counted(count: number, unit: string): string {
+  return count + " " + unit + (count === 1 ? "" : "s");
+}
+
 /* How long `ms` milliseconds still are, rounded down to the minute and in two units at most. */
 export function timeLeft(ms: number): string {
   const minutes = Math.floor(ms / 60000);

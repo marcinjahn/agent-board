@@ -63,7 +63,9 @@
 - The page's frame is `Page` of `components/page.tsx`. `page.tsx` mounts it, which `main.ts` has it
   do before anything looks up or wires an element, and has what other modules ask of it. Its parts
   are the top bar of a phone
-  (`phone-bar.tsx`), its bar of places (`places-bar.tsx`), the foot of its sessions list, the session
+  (`phone-bar.tsx`), the usage strip above the panes that stand side by side (`usage-strip.tsx`), in
+  its place on a phone the usage line at the head of the page that holds the sessions list
+  (`usage-line.tsx`), the phone's bar of places (`places-bar.tsx`), the foot of its sessions list, the session
   menu (`session-menu.tsx`, whose entries under the tag's are `pause-control.tsx`, `attach-control.tsx`,
   `session-id-control.tsx`, `archive-control.tsx` and `end-control.tsx`, in that order: a panel in the
   session's header, a sheet on a phone, which begins with the session's whole title as a heading
@@ -89,7 +91,8 @@
   `#control` (`control-view.tsx`), its bar `#control-bar` (`control-bar.tsx`), and the rail of a
   closed terminal (`terminal-rail.tsx`), all in `components/`. In the code, the reading view (the
   places Overview and Initiative together) is `Overview`. `components/marks.tsx` has
-  the marks, counts and notices they share, and `components/grouped-list.tsx` the building stones of
+  the marks, counts and notices they share, `components/usage-parts.tsx` what the usage strip and the
+  usage line are made of, and `components/grouped-list.tsx` the building stones of
   a list drawn as groups of rows (groups, rows, switches and choices), which the sessions list, the
   settings and the reading view's lists use. `web/src/appearance.ts` alone writes `data-theme` and
   `data-corners` of `<html>` and the colour of the browser's bars (the `theme-color` metas, which
@@ -122,6 +125,17 @@
     page: a task's activity, timeline and changes (`step-activity.tsx`, `step-timeline.tsx` and
     `step-changes.tsx`) and a phase's agents and changes (`phase-agents.tsx` and
     `step-changes.tsx`).
+  - The usage strip, the usage line and the figure of a session on its row and in its head follow
+    `stores/usage.ts` and `stores/machine.ts` in the same way. A figure (`session-figure.tsx`) follows
+    a value worked out for its one session, so an answer that leaves it as it was draws nothing. The
+    times left and the ages are said anew with `timeLabels`. What these parts say is worked out in
+    `rules/usage-accounts.ts`, `rules/machine-meters.ts` and `rules/usage-strip.ts`.
+
+  No answer moves anything on the page. The room of the strip and of the line is there from the
+  first draw, whatever they hold, and goes only when the server is known to tell neither the usage
+  nor the machine's load (`standingParts()`, followed by `page.tsx`, which keeps the reader's place).
+  The figure of a row lies in a slot as wide as the widest figure, at the end of the first line of
+  the row's words, so the title keeps its width and no other figure wraps the words anew.
 
   A redraw renders the page once. `drawAll()` of `redraw.ts` gathers all snapshots within
   `drawTogether()` of `page.tsx`, which renders when it ends; what is gathered there neither measures
@@ -325,6 +339,10 @@
   of them: the class `low-panes` of `.wrap` takes the bars of all panes away together where little
   is left (the sessions foot stays), the key row shows only while the Control pane has the focus
   (`LayoutStore.controlFocused`), and what is read in the reading view keeps its place (`keepPlace()`).
+  The usage strip above the panes goes with the keyboard and comes back after it, in the same draw as
+  these parts (`drawParts()`) and not by following the signal, so the terminal's size is asked for
+  once each way. While it stands, `--strip-height` of `.wrap` is its height, for what is fixed to the
+  window.
   On a touch screen a focused field of the page is
   scrolled to the centre, of its own pane where there are panes, at every step of the keyboard
   until the reader scrolls, and no input sticks to the pane's edge over it; a field in a sheet is

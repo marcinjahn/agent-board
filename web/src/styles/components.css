@@ -328,6 +328,46 @@
     display: block;
   }
 
+  .grouped-line:has(> .session-figure) {
+    display: flex;
+    align-items: flex-start;
+    gap: var(--space-2);
+  }
+
+  .grouped-line:has(> .session-figure) > .grouped-line-words {
+    flex: 1 1 auto;
+    min-width: 0;
+  }
+
+  /* As wide as the widest figure, which lies unseen under the one shown, so that another figure
+     never wraps the words beside it anew. */
+  .session-figure {
+    flex: none;
+    display: grid;
+    color: var(--ink-3);
+    font-size: var(--text-micro);
+    font-variant-numeric: tabular-nums;
+    text-align: end;
+    white-space: nowrap;
+  }
+
+  .session-figure::before,
+  .session-figure > * {
+    grid-area: 1 / 1;
+  }
+
+  .session-figure::before {
+    visibility: hidden;
+  }
+
+  .session-figure.full::before {
+    content: "100% · 99.9 GiB";
+  }
+
+  .session-figure.short::before {
+    content: "100%";
+  }
+
   .grouped-refusal {
     color: var(--mark-bad);
   }
@@ -462,12 +502,6 @@
   .grouped-row[data-landed] {
     outline: 2px solid var(--focus);
     outline-offset: -2px;
-  }
-
-  .grouped-figure {
-    flex: none;
-    color: var(--ink-3);
-    font-size: var(--text-micro);
   }
 
   /* Holds the unseen text of its parts, which would else stand out of what scrolls around it. */
@@ -864,7 +898,7 @@
     box-sizing: border-box;
     width: max-content;
     max-width: 380px;
-    max-height: calc(100dvh - 3 * var(--control));
+    max-height: calc(100dvh - var(--strip-height, 0px) - 3 * var(--control));
     padding: var(--space-3);
     overflow-y: auto;
     border-radius: var(--r);
@@ -1149,6 +1183,18 @@
   .state-label {
     font-weight: 600;
     overflow-wrap: anywhere;
+  }
+
+  /* Asks for no room of its own, so that what stands after it is not sent to another line. */
+  .head-figure {
+    flex: 1 1 0;
+    min-width: 0;
+    max-width: max-content;
+    overflow: hidden;
+    color: var(--ink-3);
+    font-variant-numeric: tabular-nums;
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
 
   .head-trouble {
@@ -4450,6 +4496,356 @@
     min-width: 0;
     overflow: hidden;
     text-overflow: ellipsis;
+  }
+
+  /* Gives way before the terminal's note does. */
+  .bar-state > .head-figure {
+    flex: 0 1000 auto;
+    margin-left: var(--space-1);
+  }
+
+  /* ---------- the usage strip and the usage line ---------- */
+
+  .usage-strip,
+  .usage-line {
+    /* Holds the unseen text of its parts. */
+    position: relative;
+    display: flex;
+    align-items: center;
+    box-sizing: border-box;
+    min-width: 0;
+    margin: 0;
+    border: 0;
+    background: var(--bg);
+    font-size: var(--text-micro);
+    font-variant-numeric: tabular-nums;
+    line-height: 16px;
+    text-align: start;
+    white-space: nowrap;
+    cursor: pointer;
+  }
+
+  @media (hover: hover) {
+    :is(.usage-strip, .usage-line):hover {
+      background: var(--bg-hover);
+    }
+  }
+
+  /* Where the room runs out its parts give way one after the other, by how strongly they shrink: the
+     graph lines, the word "active", the names, and the bars last. No figure is ever cut. */
+  .usage-strip {
+    gap: 6px;
+    height: var(--strip-height);
+    padding: 0 var(--space-4) 0 var(--space-1);
+    overflow: hidden;
+    box-shadow: inset 0 -1px 0 var(--line-strong);
+  }
+
+  .usage-strip > * {
+    flex: none;
+  }
+
+  .usage-line {
+    gap: var(--space-2);
+    min-height: 56px;
+    padding: var(--space-2) var(--space-3);
+    border-radius: var(--r);
+    box-shadow: var(--shadow-1);
+  }
+
+  .usage-line > .icon {
+    flex: none;
+    color: var(--ink-3);
+  }
+
+  /* One part alone stands in the middle of the room for both. */
+  .usage-rows {
+    flex: 1 1 0;
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+    gap: var(--space-1);
+    min-width: 0;
+    min-height: 36px;
+  }
+
+  .usage-row {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    min-width: 0;
+    height: 16px;
+  }
+
+  .usage-row > * {
+    flex: none;
+  }
+
+  .usage-name {
+    overflow: hidden;
+    font-size: var(--text-small);
+    font-weight: 600;
+    text-overflow: ellipsis;
+  }
+
+  .usage-strip > .usage-name {
+    flex-shrink: 100;
+    min-width: 40px;
+    max-width: 72px;
+    margin-left: var(--space-3);
+  }
+
+  .usage-row > .usage-name {
+    flex: 0 100 52px;
+    min-width: 24px;
+  }
+
+  /* The word goes to a second line, which is out of sight, where it cannot stand beside the dot: it
+     is there whole or not at all. */
+  .usage-active {
+    display: flex;
+    flex-wrap: wrap;
+    column-gap: var(--space-1);
+    min-width: 6px;
+    height: 16px;
+    overflow: hidden;
+    color: var(--ink-3);
+  }
+
+  :is(.usage-strip, .usage-row) > .usage-active {
+    flex-shrink: 10000;
+  }
+
+  .usage-dot {
+    flex: none;
+    width: 6px;
+    height: 6px;
+    margin-block: 5px;
+    border-radius: var(--radius-round);
+    background: var(--accent);
+  }
+
+  .usage-label,
+  .usage-left,
+  .usage-age,
+  .usage-ended,
+  .usage-meter,
+  .usage-rest {
+    color: var(--ink-3);
+  }
+
+  .usage-bar {
+    height: 6px;
+    overflow: hidden;
+    border-radius: var(--r-x);
+    background: var(--fill);
+  }
+
+  .usage-amount {
+    display: block;
+    height: 100%;
+    background: var(--ink-2);
+  }
+
+  .usage-percent,
+  .usage-figure {
+    font-weight: 600;
+  }
+
+  .usage-percent {
+    min-width: 34px;
+    text-align: end;
+  }
+
+  .usage-graph {
+    display: block;
+    overflow: visible;
+    fill: none;
+    stroke: var(--accent);
+    stroke-width: 1.5;
+    stroke-linejoin: round;
+  }
+
+  /* The box may be narrower than the drawing, and the line keeps its thickness. */
+  .usage-graph > polyline {
+    vector-effect: non-scaling-stroke;
+  }
+
+  .usage-strip > .usage-graph {
+    flex-shrink: 1000000;
+    width: 64px;
+    min-width: 32px;
+    height: 20px;
+  }
+
+  .usage-windows {
+    --usage-bar: 40px;
+    display: grid;
+    grid-template-columns:
+      max-content minmax(12px, var(--usage-bar))
+      max-content max-content;
+    grid-auto-rows: 16px;
+    align-items: center;
+    column-gap: 6px;
+  }
+
+  .usage-strip > .usage-windows {
+    flex-shrink: 1;
+  }
+
+  @media (min-width: 1300px) {
+    .usage-windows {
+      --usage-bar: 32px;
+    }
+  }
+
+  .usage-windows > .usage-label {
+    grid-column: 1;
+    min-width: 32px;
+  }
+
+  .usage-windows > .usage-bar {
+    grid-column: 2;
+  }
+
+  .usage-windows > .usage-percent {
+    grid-column: 3;
+  }
+
+  .usage-windows > .usage-ended {
+    grid-column: 2 / 4;
+  }
+
+  .usage-windows > .usage-left {
+    grid-column: 4;
+  }
+
+  .usage-windows > .usage-age {
+    grid-area: 1 / 4 / span 2;
+  }
+
+  /* Two lines at most, in place of the windows of an account or of all accounts. */
+  .usage-words {
+    display: -webkit-box;
+    overflow: hidden;
+    color: var(--ink-2);
+    white-space: normal;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    line-clamp: 2;
+  }
+
+  .usage-strip > .usage-words {
+    flex-shrink: 1;
+    min-width: 60px;
+    max-width: 160px;
+    margin-left: var(--space-3);
+  }
+
+  .usage-strip > .usage-name ~ .usage-words {
+    margin-left: 0;
+  }
+
+  .usage-row > .usage-words {
+    display: block;
+    flex: 0 1 auto;
+    min-width: 0;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .usage-more {
+    margin-left: var(--space-3);
+    padding-inline: 6px;
+    border-radius: var(--r-x);
+    background: var(--fill);
+    color: var(--ink-2);
+    line-height: 24px;
+  }
+
+  .usage-meter {
+    padding-left: var(--space-3);
+  }
+
+  /* The first of the meters takes them all to the right. */
+  .usage-strip > .usage-meter:not(.usage-meter ~ .usage-meter) {
+    margin-left: auto;
+  }
+
+  .usage-strip > .usage-figure {
+    min-width: 34px;
+  }
+
+  .usage-top {
+    display: flex;
+    flex-direction: column;
+    width: 180px;
+  }
+
+  .usage-strip > .usage-top {
+    flex-shrink: 100;
+    min-width: 120px;
+  }
+
+  .usage-top-row {
+    display: flex;
+    gap: 6px;
+  }
+
+  .usage-top-title {
+    flex: 1 1 0;
+    min-width: 0;
+    overflow: hidden;
+    color: var(--ink-2);
+    text-overflow: ellipsis;
+  }
+
+  .usage-top-row > .usage-percent {
+    flex: none;
+  }
+
+  .usage-window {
+    display: flex;
+    align-items: center;
+    gap: var(--space-1);
+  }
+
+  .usage-row > .usage-window {
+    flex-shrink: 1;
+    min-width: 0;
+  }
+
+  .usage-window > * {
+    flex: none;
+  }
+
+  .usage-window > .usage-bar {
+    flex: 0 1 30px;
+    min-width: 8px;
+  }
+
+  .usage-window > .usage-percent {
+    min-width: 30px;
+  }
+
+  .usage-window > .usage-figure {
+    min-width: 34px;
+  }
+
+  .usage-window > .usage-ended {
+    flex: 0 1 auto;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .usage-window > .usage-graph {
+    width: 44px;
+    height: 16px;
+  }
+
+  .usage-rest {
+    margin-left: auto;
   }
 
   .phone-bar > .btn {

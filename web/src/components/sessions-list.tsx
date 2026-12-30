@@ -20,6 +20,7 @@ import type { SessionTag } from "../rules/session-tag.ts";
 import {
   displayedTitle,
   endedSessions,
+  isEnded,
   listInSight,
   sessionRows,
   sessionShown,
@@ -35,6 +36,7 @@ import * as SelectionStore from "../stores/selection.ts";
 import { ListGroup, ListRow } from "./grouped-list.tsx";
 import { LineParts } from "./line-parts.tsx";
 import { Count } from "./marks.tsx";
+import { RowFigure } from "./session-figure.tsx";
 
 /* The row that opens the deploys, which on a phone leads to a page of its own. */
 type DeploysEntrance = DeploysRow & { leadsOn: boolean };
@@ -45,6 +47,7 @@ type Tab = SessionRow &
     id: string;
     title: string;
     current: boolean;
+    ended: boolean;
     tag: SessionTag | null;
     /** See RowOfSession. */
     calls: boolean;
@@ -87,6 +90,7 @@ function tabOf(row: RowOfSession, arrangement: Arrangement): Tab {
     id: session.id,
     title: displayedTitle(session),
     current: session.id === SelectionStore.sid.value,
+    ended: isEnded(session),
     leadsOn: arrangement === "phone",
   };
 }
@@ -265,6 +269,13 @@ class Row extends Component<RowProps> {
         strong={tab.calls}
         faint={tab.group === "ended"}
         line={<LineParts parts={tab.parts} />}
+        lineEnd={
+          <RowFigure
+            sid={tab.id}
+            ended={tab.ended}
+            form={tab.leadsOn ? "full" : "short"}
+          />
+        }
         count={tab.count > 0 && <Count counted={tab} />}
         chevron={tab.leadsOn}
         aria-current={tab.current ? "true" : undefined}

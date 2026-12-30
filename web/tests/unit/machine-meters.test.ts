@@ -5,6 +5,7 @@ import type { MachineReply, MachineSession } from "../../src/payloads.ts";
 import type { Answered } from "../../src/rules/answered.ts";
 import {
   cpuGraph,
+  isMachineMissing,
   isMachineReply,
   isUnmetered,
   machineView,
@@ -121,6 +122,14 @@ test("neither meter can be told only when both are not available", () => {
   const lost = { state: "not_available", history: [] };
   assert.ok(isUnmetered({ ...measuring, cpu: lost, memory: lost }));
   assert.ok(!isUnmetered({ ...measuring, cpu: lost }));
+});
+
+test("the machine is missing without the route or with neither meter, but not before an answer", () => {
+  const lost = { state: "not_available", history: [] };
+  assert.ok(isMachineMissing({ kind: "absent" }));
+  assert.ok(isMachineMissing(answered({ cpu: lost, memory: lost })));
+  assert.ok(!isMachineMissing({ kind: "awaited" }));
+  assert.ok(!isMachineMissing(answered({ cpu: lost })));
 });
 
 test("a graph ends at its newest point and spans five minutes of any size", () => {

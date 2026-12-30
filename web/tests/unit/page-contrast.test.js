@@ -353,6 +353,7 @@ const ROW_GROUNDS = ["bg", "bg-hover", "tint-accent"];
 const WITHOUT_TEXT = {
   line: "a line that parts two things",
   edge: "the grip of a line that can be dragged",
+  "ink-2": "the amount of a usage bar",
   "ink-3": "the knob of a switch that is off",
   "accent-ink": "the knob of a switch that is on",
   "mark-good": "the amount of a bar",
@@ -542,6 +543,60 @@ test("the mark on a tab is plain on the page, also while the tab is hovered", ()
         const figure = contrast(theme, token, { token: ground });
         assert.ok(
           figure >= LEAST_FOR_MARKS,
+          `${name}: ${rule} on --${ground} is ${figure}`,
+        );
+      }
+  }
+});
+
+/* The strip and the line stand on a surface, and the dot may stand on any of the layers. */
+test("what the usage strip and the usage line draw is plain on its ground", () => {
+  for (const [rule, token, property, grounds] of [
+    [".usage-amount", "ink-2", "background", ["fill"]],
+    [".usage-graph", "accent", "stroke", ["bg", "bg-hover", "bg-selected"]],
+    [
+      ".usage-dot",
+      "accent",
+      "background",
+      ["page", "bg", "bg-hover", "bg-raised", "bg-selected"],
+    ],
+  ]) {
+    assertSets(rule, token, (found) => coloursSet(found, [property]));
+    for (const ground of grounds)
+      for (const [name, theme] of Object.entries(THEMES)) {
+        const figure = contrast(theme, token, { token: ground });
+        assert.ok(
+          figure >= LEAST_FOR_MARKS,
+          `${name}: ${rule} on --${ground} is ${figure}`,
+        );
+      }
+  }
+});
+
+test("the words and figures of the usage parts are plain on their grounds", () => {
+  for (const [rule, ink, grounds] of [
+    [".usage-label", "ink-3", ["bg", "bg-hover", "bg-selected"]],
+    [".usage-words", "ink-2", ["bg", "bg-hover", "bg-selected"]],
+    [".usage-more", "ink-2", ["fill"]],
+    [
+      ".session-figure",
+      "ink-3",
+      ["bg", "bg-hover", "bg-selected", "tint-accent"],
+    ],
+    [".head-figure", "ink-3", ["page", "bg"]],
+  ]) {
+    const rules = RULES.filter(({ selector }) =>
+      selector.split(", ").includes(rule),
+    );
+    assert.ok(
+      rules.some((found) => inksSet(found).includes(ink)),
+      `${rule} does not write in --${ink}`,
+    );
+    for (const ground of grounds)
+      for (const [name, theme] of Object.entries(THEMES)) {
+        const figure = contrast(theme, ink, { token: ground });
+        assert.ok(
+          figure >= LEAST_FOR_TEXT,
           `${name}: ${rule} on --${ground} is ${figure}`,
         );
       }

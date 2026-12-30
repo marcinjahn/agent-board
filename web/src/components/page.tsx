@@ -47,6 +47,8 @@ import { Sheet } from "./sheet.tsx";
 import { StartButton } from "./start-button.tsx";
 import { StartForm } from "./start-form.tsx";
 import { TerminalRail } from "./terminal-rail.tsx";
+import { UsageLine } from "./usage-line.tsx";
+import { UsageStrip } from "./usage-strip.tsx";
 
 const SETTINGS_WIDTH = 480;
 const SHORTCUTS_WIDTH = 480;
@@ -88,6 +90,10 @@ export type PageProps = {
   settingsOpen: boolean;
   shortcutsOpen: boolean;
   startFormShown: boolean;
+  /** The on-screen keyboard is open. */
+  keyboardOpen: boolean;
+  /** There is, or may be, something to show of the accounts' usage or of the machine. */
+  resourcesStand: boolean;
   timeLabels: number;
   moreBelow: MoreBelow;
   note: string;
@@ -113,6 +119,7 @@ export type PageProps = {
   /** Opens the shortcuts in place of the settings. */
   onShortcutsFromSettings: () => void;
   onOpenSettings: (opener: HTMLElement) => void;
+  onOpenUsage: (opener: HTMLElement) => void;
   onOpenTerminal: () => void;
   onOpenSessions: () => void;
   onCloseSessions: () => void;
@@ -124,6 +131,7 @@ export type PageProps = {
 export function Page(props: PageProps) {
   const { menu } = props;
   const onPhone = props.snapshot?.arrangement === "phone";
+  const onDesk = props.snapshot?.arrangement === "desk";
   const listInSight = !!props.snapshot?.listInSight;
   const places = onPhone ? props.snapshot?.places : null;
   const shortcuts = usableShortcuts(props);
@@ -148,12 +156,20 @@ export function Page(props: PageProps) {
         onName={props.onBarName}
         onWheel={props.onBarWheel}
       />
+      <UsageStrip
+        shown={onDesk && props.resourcesStand && !props.keyboardOpen}
+        timeLabels={props.timeLabels}
+        onOpen={props.onOpenUsage}
+      />
       <div
         ref={pane}
         class="page-pane"
         id="page-pane"
         onScroll={props.onOverviewScroll}
       >
+        {listInSight && props.resourcesStand && (
+          <UsageLine timeLabels={props.timeLabels} onOpen={props.onOpenUsage} />
+        )}
         <SessionsColumn {...props} />
         <Handle
           id="sessions-handle"

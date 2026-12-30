@@ -79,6 +79,14 @@ export function isUnmetered({ cpu, memory }: MachineReply): boolean {
   return cpu.state === "not_available" && memory.state === "not_available";
 }
 
+/* The server is known to tell nothing of its machine. */
+export function isMachineMissing(held: Answered<MachineReply>): boolean {
+  return (
+    held.kind === "absent" ||
+    (held.kind === "answered" && isUnmetered(held.reply))
+  );
+}
+
 export function machineView(
   held: Answered<MachineReply>,
 ): { cpu: Meter; memory: Meter } | null {

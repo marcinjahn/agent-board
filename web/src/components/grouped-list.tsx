@@ -166,11 +166,11 @@ export function GroupLabel({
 /* A row that is one target, with a second one beside it only where there is an `unfold`, and with
    what stands in `below` under it, which is no part of the target. `box`
    stands in place of the `mark`, `number` quietly in a column of its own before the text. `line`
-   takes the lines that it needs, and `lineMark` stands before it. `strong` is for what waits for the
-   user and `faint` for what is over. A `nested` row belongs to the one above and, where the window
-   has room, begins where the text of that one does. `tag` is drawn as the tag edge, and
-   `paused` and `silenced` as marks after the title. `tip` is the tooltip and `rowRef` gets the
-   button; the other attributes are those of the button. */
+   takes the lines that it needs, `lineMark` stands before it and `lineEnd` at the end of its first
+   line. `strong` is for what waits for the user and `faint` for what is over. A `nested` row belongs
+   to the one above and, where the window has room, begins where the text of that one does. `tag` is
+   drawn as the tag edge, and `paused` and `silenced` as marks after the title. `tip` is the tooltip
+   and `rowRef` gets the button; the other attributes are those of the button. */
 export function ListRow({
   class: name,
   rowRef,
@@ -187,7 +187,7 @@ export function ListRow({
   nested,
   lineMark,
   line,
-  figure,
+  lineEnd,
   count,
   chevron,
   unfold,
@@ -209,7 +209,7 @@ export function ListRow({
   nested?: boolean;
   lineMark?: RowMark;
   line?: ComponentChildren;
-  figure?: ComponentChildren;
+  lineEnd?: ComponentChildren;
   count?: ComponentChildren;
   chevron?: boolean;
   unfold?: Unfold;
@@ -222,7 +222,13 @@ export function ListRow({
     </>
   );
   const text = (
-    <RowText name={title} signs={signs} lineMark={lineMark} line={line} />
+    <RowText
+      name={title}
+      signs={signs}
+      lineMark={lineMark}
+      line={line}
+      lineEnd={lineEnd}
+    />
   );
   return (
     <li
@@ -264,7 +270,6 @@ export function ListRow({
         ) : (
           text
         )}
-        {figure && <span class="grouped-figure">{figure}</span>}
         {count}
         {chevron && <Icon name="chevron" />}
         {tag && <span class="visually-hidden">{taggedEnding(tag)}</span>}
@@ -400,11 +405,13 @@ function RowText({
   signs,
   lineMark,
   line,
+  lineEnd,
 }: {
   name: ComponentChildren;
   signs?: ComponentChildren;
   lineMark?: RowMark;
   line?: ComponentChildren;
+  lineEnd?: ComponentChildren;
 }) {
   const title = <span class="grouped-title">{name}</span>;
   return (
@@ -422,6 +429,7 @@ function RowText({
             {lineMark && <Mark mark={lineMark} />}
             {line}
           </span>
+          {lineEnd && <> {lineEnd}</>}
         </span>
       )}
     </span>

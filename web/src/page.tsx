@@ -1,5 +1,6 @@
 /* The page's frame: its root component in `.wrap`, and what other modules may ask of it. */
 
+import { effect, untracked } from "@preact/signals";
 import { render } from "preact";
 
 import {
@@ -40,6 +41,7 @@ import {
   focusRailButton,
   terminalRailHasFocus,
 } from "./components/terminal-rail.tsx";
+import { observeUsageStrip } from "./components/usage-strip.tsx";
 import { rescaleTerminalSoon } from "./control-view.ts";
 import { closeDeployForm } from "./deploy-form.ts";
 import { focusIfSeen } from "./focus.ts";
@@ -73,6 +75,7 @@ import type {
 import type { Overlay } from "./rules/page-history.ts";
 import { sessionsRail } from "./rules/sessions-rail.ts";
 import { takeOver } from "./rules/unchanged.ts";
+import { standingParts } from "./rules/usage-strip.ts";
 import { closeResumeSheet } from "./session-pausing.ts";
 import { placesOnScreen } from "./session-places.ts";
 import type { PlacesOnScreen } from "./session-places.ts";
@@ -81,8 +84,10 @@ import type { StartRequest } from "./start-form.ts";
 import * as AddressStore from "./stores/addresses.ts";
 import * as BoardStore from "./stores/board.ts";
 import * as LayoutStore from "./stores/layout.ts";
+import * as MachineStore from "./stores/machine.ts";
 import * as SelectionStore from "./stores/selection.ts";
 import * as StartFormStore from "./stores/start-form.ts";
+import * as UsageStore from "./stores/usage.ts";
 
 export { cutAdjustment, cutStrandedAdjustment } from "./components/handle.tsx";
 export { mainScroll, pagePane } from "./components/page.tsx";
@@ -138,6 +143,8 @@ let drawn: PageProps = {
   settingsOpen: false,
   shortcutsOpen: false,
   startFormShown: false,
+  keyboardOpen: false,
+  resourcesStand: true,
   timeLabels: 0,
   moreBelow: { overflows: false, below: null },
   note: "",
@@ -159,6 +166,7 @@ let drawn: PageProps = {
   onOpenedRowEscape: () => leaveOpenedRow(),
   onShortcutsFromSettings: openShortcutsFromSettings,
   onOpenSettings: openSettings,
+  onOpenUsage: () => {},
   onOpenTerminal: openTerminal,
   onOpenSessions: openSessions,
   onCloseSessions: closeSessionsPane,
@@ -175,8 +183,24 @@ export function mountPage(): void {
     rescaleTerminalSoon();
   });
   aboveTerminal.observe(PhoneBar.barElement());
+  observeUsageStrip(aboveTerminal);
   observeStartBar(aboveTerminal);
   observeControlBar(aboveTerminal);
+  followResources();
+}
+
+/* The strip and the line go only once the server is known to tell nothing of either part, and come
+   back when it does. */
+function followResources(): void {
+  effect(() => {
+    const { usage, machine } = standingParts(
+      UsageStore.usage.value,
+      MachineStore.machine.value,
+    );
+    const resourcesStand = usage || machine;
+    if (resourcesStand === drawn.resourcesStand) return;
+    untracked(() => keepPlace(() => draw({ resourcesStand })));
+  });
 }
 
 /* Brings the frame up to date before it returns. */
@@ -254,10 +278,15 @@ export function setNote(text: string): void {
   });
 }
 
-/* Shows the bar where the parts around the terminal include it, and gives those parts. */
+/* Shows the bar where the parts around the terminal include it, and the usage strip while no
+   on-screen keyboard takes its room, and gives those parts. */
 export function drawParts(): ControlParts {
   const parts = chooseParts();
-  draw({ barShown: parts.bar, compact: LayoutStore.compact.value });
+  draw({
+    barShown: parts.bar,
+    compact: LayoutStore.compact.value,
+    keyboardOpen: LayoutStore.keyboardUse.value !== null,
+  });
   return parts;
 }
 

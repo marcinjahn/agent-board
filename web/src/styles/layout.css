@@ -57,6 +57,16 @@
     grid-template-columns: var(--rail-width) minmax(0, 1fr);
   }
 
+  /* The usage strip heads the frame from edge to edge, and every pane stands in the row below it. */
+  .wrap[data-arrangement="desk"]:has(> .usage-strip:not([hidden])) {
+    --strip-height: 56px;
+    grid-template-rows: var(--strip-height) minmax(0, 1fr);
+  }
+
+  .usage-strip {
+    grid-column: 1 / -1;
+  }
+
   /* What the pane holds are the columns of the grid. */
   .wrap[data-arrangement="desk"] .page-pane {
     display: contents;
@@ -521,7 +531,16 @@
     isolation: isolate;
   }
 
-  /* What the page has to say stands above the sessions list, and the warnings below everything. */
+  /* The usage line heads the page that holds the sessions list. What the page has to say stands
+     between the two, and the warnings below everything. */
+  .usage-line {
+    order: -2;
+    flex-shrink: 0;
+    width: calc(100% - 2 * var(--space-3));
+    max-width: calc(var(--measure) - 2 * var(--space-3));
+    margin-inline: auto;
+  }
+
   .wrap[data-arrangement="phone"] .main-scroll > .note {
     order: -1;
   }
@@ -651,7 +670,7 @@
 
   /* Fixed to the window, it follows the frame by itself. */
   .wrap[data-arrangement="desk"] .start-panel.over {
-    top: calc(var(--frame-top, 0px) + env(safe-area-inset-top, 0px));
+    top: calc(var(--frame-top, 0px) + env(safe-area-inset-top, 0px) + var(--strip-height, 0px));
     bottom: calc(100% - var(--frame-top, 0px) - var(--frame-height, 100%));
   }
 

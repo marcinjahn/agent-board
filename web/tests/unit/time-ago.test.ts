@@ -3,6 +3,7 @@ import { afterEach, test, vi } from "vitest";
 
 import {
   ago,
+  agoSpoken,
   clockOrDay,
   duration,
   lasting,
@@ -126,6 +127,20 @@ test("a time is said in the unit it fills, rounded down", () => {
   for (const [seconds, text] of expected)
     assert.strictEqual(ago(after(-seconds)), text, `${seconds} s`);
   assert.strictEqual(ago("soon"), "");
+});
+
+test("a time that is heard has its unit in full, in the singular for one", () => {
+  const expected: [seconds: number, text: string][] = [
+    [59 * SECOND, "just now"],
+    [60 * SECOND, "1 minute ago"],
+    [4 * MINUTE + 59 * SECOND, "4 minutes ago"],
+    [60 * MINUTE, "1 hour ago"],
+    [23 * HOUR, "23 hours ago"],
+    [24 * HOUR, "1 day ago"],
+    [49 * HOUR, "2 days ago"],
+  ];
+  for (const [seconds, text] of expected)
+    assert.strictEqual(agoSpoken(seconds * 1000), text, `${seconds} s`);
 });
 
 test("what lasts is said from a minute on, in one unit, rounded down and without a place to break", () => {
