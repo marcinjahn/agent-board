@@ -11,6 +11,7 @@ export const PAGE = path.join(ROOT, "web", "index.html");
 export const BOARD_READING = path.join(SOURCES, "board-reading.ts");
 export const HISTORY_SCRIPT = path.join(SOURCES, "page-history.ts");
 export const OPEN_SESSION = path.join(SOURCES, "open-session.ts");
+export const OPENED_DEPLOY = path.join(SOURCES, "opened-deploy.ts");
 export const OPENED_ROW = path.join(SOURCES, "opened-row.ts");
 export const MOUNT_SCRIPT = path.join(SOURCES, "page.tsx");
 export const FRAME_SCRIPT = path.join(SOURCES, "frame.ts");

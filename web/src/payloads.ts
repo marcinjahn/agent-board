@@ -15,6 +15,8 @@ export type BoardReply = {
   starting: StartingSession[];
   images: { maxBytes: number; types: ImageMediaType[] };
   command: string;
+  /** Left out while there is no entry, no offer and no hub to accept, and by an older server. */
+  deploys?: DeploysSummary;
 };
 
 export type UnreadableBoard = { id: string; error: string; live: boolean };
@@ -28,6 +30,7 @@ export type StartingSession = {
   withoutWindow?: true;
 };
 
+/* "deployments" has no view module: a session declares it to say that it is the deploy hub. */
 export type ViewName = "initiative" | "deployments";
 
 export type Session = {
@@ -118,7 +121,7 @@ export type ResumedStartFailed = { reason: string; words: string };
 
 export type Item = {
   id: string;
-  /** Whether what the user gave back or requested is still to reach the session. */
+  /** Whether what the user gave back is still to reach the session. */
   pending?: true;
   typed?: "sending" | "delivered" | "failed" | "unconfirmed";
 
@@ -152,6 +155,8 @@ export type Item = {
 
   repo?: unknown;
   number?: unknown;
+
+  /** These four are of an item of the kind "deploy", which the page draws nowhere. */
   deployState?: unknown;
   runs?: unknown;
   requestSeq?: unknown;
@@ -632,6 +637,129 @@ export type ImageMediaType =
   "image/png" | "image/jpeg" | "image/gif" | "image/webp";
 
 export type ImageReply = { path: string; type: ImageMediaType; bytes: number };
+
+/* Of the deploys. */
+
+/** What `GET /api/board` says of them. */
+export type DeploysSummary = {
+  /** Another one whenever the answer of `GET /api/deploys` would be another. */
+  stamp: string;
+  /** How many of `calls` there are. */
+  waiting: number;
+  underWay: number;
+  offered: number;
+  calls: DeployCall[];
+};
+
+/** One thing of the deploys that waits for the user. */
+export type DeployCall = {
+  key: string;
+  kind: OrNewer<
+    "held" | "failed" | "asks" | "needs_hub" | "note_unread" | "accept"
+  >;
+  id?: string;
+  repo?: string;
+  number?: number;
+};
+
+/** `GET /api/deploys`. */
+export type DeploysReply = {
+  stamp: string;
+  hub: DeployHub;
+  entries: DeployEntry[];
+  /** Pull requests whose session offers them for a deploy. */
+  offers: DeployOffer[];
+};
+
+export type DeployHub = {
+  state: OrNewer<
+    | "none"
+    | "starting"
+    | "running"
+    | "paused"
+    | "declared"
+    | "failed"
+    | "keyless"
+  >;
+  sid?: string;
+  title?: string;
+  location?: SessionLocation;
+  since?: string;
+  /** How many entries wait for a hub. */
+  needing: number;
+  canStart: boolean;
+  problem?: string;
+};
+
+export type DeployEntry = {
+  id: string;
+  url: string;
+  owner: string;
+  repo: string;
+  number: number | null;
+  title: string | null;
+  order: number;
+  state: OrNewer<
+    | "requested"
+    | "queued"
+    | "merging"
+    | "deploying"
+    | "needs_you"
+    | "succeeded"
+    | "failed"
+    | "cancelled"
+  >;
+  requestedBy: OrNewer<"owner" | "hub">;
+  requestedAt: string;
+  finishedAt?: string;
+  /** The session that offered the pull request. */
+  offeredBy?: string;
+  note?: { text: string; at: string };
+  /** What the hub waits before, in its own words. */
+  hold?: { before: string; since: string };
+  signals: { at: string; before: string }[];
+  runs: DeployRun[];
+  hubNote?: string;
+  /** The item in which the hub asks about the entry. */
+  question?: { sid: string; item: string };
+  lines: DeployLine[];
+  section: OrNewer<"waiting" | "under_way" | "deployed">;
+  waits?: OrNewer<"held" | "failed" | "asks" | "needs_hub" | "note_unread">;
+  can: OrNewer<
+    "note" | "go_on" | "call_off" | "give_up" | "deploy_again" | "resend"
+  >[];
+};
+
+export type DeployRun = {
+  url?: string;
+  label?: string;
+  state?: string;
+  stage?: string;
+};
+
+/** A line that the board types to the hub. */
+export type DeployLine = {
+  kind: OrNewer<"requested" | "note_changed" | "go_on" | "called_off">;
+  state: OrNewer<"due" | "sent" | "confirmed" | "unconfirmed">;
+  at: string;
+  ref?: string;
+};
+
+export type DeployOffer = {
+  sid: string;
+  item: string;
+  url: string;
+  owner: string;
+  repo: string;
+  number: number;
+  title: string;
+};
+
+/** What each change of one entry answers: null for an entry that is gone. */
+export type DeployEntryReply = { entry: DeployEntry | null };
+
+/** `POST /api/deploys/hub/start` and `/accept`. */
+export type DeployHubReply = { hub: DeployHub };
 
 /* Of push notifications. */
 

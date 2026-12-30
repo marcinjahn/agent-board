@@ -229,8 +229,6 @@ test("a row's mark follows everything the row is drawn from", () => {
 test("fields that draw nothing leave the mark as it is", () => {
   for (const field of [
     "seq",
-    "requestSeq",
-    "requestedAt",
     "createdAt",
     "updatedAt",
     "order",

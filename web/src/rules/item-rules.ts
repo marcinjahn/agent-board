@@ -1,8 +1,7 @@
 /* The page's rules on items: which command blocks and answer options an item shows, what its copy
    controls copy and are called, what a search looks through, how the pull requests divide into those
-   still to merge and those finished, and what became of the answer the user gave on an item or of the
-   deployment requested of it. An item is whatever a stored board holds, so no field is taken to be
-   well formed. */
+   still to merge and those finished, and what became of the answer the user gave on an item. An item
+   is whatever a stored board holds, so no field is taken to be well formed. */
 
 import type { Item } from "../payloads.ts";
 
@@ -330,9 +329,6 @@ function searchText(item: unknown): string {
   commandBlocks(it).forEach(function (block) {
     parts.push(block.label, block.text);
   });
-  (Array.isArray(it.runs) ? it.runs : []).forEach(function (run: unknown) {
-    parts.push(record(run).label, record(run).stage);
-  });
   return parts.map(str).join(" ").toLowerCase();
 }
 
@@ -427,31 +423,9 @@ function answerDelivery(item: unknown, session: unknown): Delivery | null {
   if (!takesAnswer(it)) return null;
   var typed = typedState(it);
   if (isClosed(it) ? typed !== "delivered" : !handedBack(it)) return null;
-  return deliveryOf(it, session);
-}
-
-/* What became of the request to deploy the item, in the shape of answerDelivery(), or null when
-   the item is not one that waits for its hub to act on a request. */
-function requestDelivery(item: unknown, session: unknown): Delivery | null {
-  var it: StoredItem = record(item);
-  if (it.kind !== "deploy" || it.deployState !== "requested" || isClosed(it))
-    return null;
-  return deliveryOf(it, session);
-}
-
-/* Whether the item is a deployment whose state says that it needs the user. Such an item is not
-   among those of NotificationRules.needsYou(). */
-function deploymentNeedsUser(item: unknown): boolean {
-  var it: StoredItem = record(item);
-  return it.kind === "deploy" && it.deployState === "needs_you";
-}
-
-/* A closed item is given only with a typed state. */
-function deliveryOf(item: StoredItem, session: unknown): Delivery {
-  var typed = typedState(item);
-  var said = isClosed(item)
+  var said = isClosed(it)
     ? TYPED[typed as TypedState]
-    : waiting(item, record(session), typed);
+    : waiting(it, record(session), typed);
   return {
     typed: typed,
     tone: said.tone,
@@ -474,8 +448,6 @@ function offersClose(item: unknown, shown: Delivery | null): boolean {
 export {
   typedWords,
   answerDelivery,
-  requestDelivery,
-  deploymentNeedsUser,
   offersClose,
   reportVersion,
   commandBlocks,

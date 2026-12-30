@@ -33,8 +33,6 @@ type Correction = { distance: number; rest: number };
    than leaving it stale. */
 var UNDRAWN = [
   "seq",
-  "requestSeq",
-  "requestedAt",
   "createdAt",
   "updatedAt",
   "order",

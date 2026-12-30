@@ -7,7 +7,7 @@ import {
   openSessionMenu,
   sessionMenu,
 } from "./navigation";
-import { openedSheet, openItem, poll, rowOf, sessionName } from "./overview";
+import { openItem, poll, rowOf, sessionName } from "./overview";
 import { isAmber } from "./support/amber";
 import { rectangleOf, scrollOf } from "./support/geometry";
 import { expect, test } from "./support/test";
@@ -494,10 +494,6 @@ test("items stand in groups in their order, only what waits for the user is ambe
         body: "All letters went out.",
       },
     },
-    deployments: [
-      { number: 12, title: "Print shelf labels", state: "queued" },
-      { number: 11, title: "Send reminders", state: "succeeded" },
-    ],
     initiative: {
       name: "catalogue-migration",
       phases: [
@@ -525,7 +521,6 @@ test("items stand in groups in their order, only what waits for the user is ambe
   await page.goto(`/#${sid}`);
   await expect(page.locator(".window-notice")).toBeVisible();
   const items = page.locator("#main-items");
-  const deployments = items.locator('[data-view="deployments"]');
   const folds = items.locator(".folded-end");
 
   await expect(folds.locator("li")).toHaveCount(0);
@@ -536,16 +531,12 @@ test("items stand in groups in their order, only what waits for the user is ambe
     items.locator("#items-reports"),
     items.locator(".window-notice"),
     items.locator("#items-prs"),
-    deployments,
     items.locator("#items-waiting"),
     items.locator("#items-finished-items"),
     items.locator("#items-finished-prs"),
     items.locator("#items-finished-prs [data-item]").last(),
   ]);
   await expect(items.locator("#archive")).toHaveCount(0);
-  await expect(deployments).toContainText("Print shelf labels");
-  await deployments.getByText("Print shelf labels").click();
-  await expect(openedSheet(page)).toBeHidden();
   /* A header or a row under the pointer has a ground of its own. */
   await page.mouse.move(0, 0);
 

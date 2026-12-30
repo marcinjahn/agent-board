@@ -1,0 +1,356 @@
+import assert from "node:assert";
+import { describe, test } from "vitest";
+
+import type {
+  DeployEntry,
+  DeployHub,
+  DeployLine,
+  DeploysSummary,
+} from "../../src/payloads.ts";
+import {
+  deployChip,
+  deployedShown,
+  deployRef,
+  deploysRow,
+  deployTitle,
+  hubLine,
+  isDeployHub,
+  lineWords,
+  noteCount,
+  noteFits,
+  noteSent,
+  pressesOf,
+  resendable,
+  runChip,
+  runLabel,
+  sectionsOf,
+  waitWords,
+} from "../../src/rules/deploys.ts";
+import { clockText } from "../../src/rules/time-ago.ts";
+
+const NOW = Date.parse("2026-03-04T12:00:00Z");
+
+function entry(changes: Partial<DeployEntry> = {}): DeployEntry {
+  return {
+    id: "7",
+    url: "https://github.com/harbour/ferry-times/pull/12",
+    owner: "harbour",
+    repo: "ferry-times",
+    number: 12,
+    title: "Show the winter timetable",
+    order: 1,
+    state: "queued",
+    requestedBy: "owner",
+    requestedAt: "2026-03-04T10:00:00Z",
+    signals: [],
+    runs: [],
+    lines: [],
+    section: "under_way",
+    can: [],
+    ...changes,
+  };
+}
+
+function hub(changes: Partial<DeployHub>): DeployHub {
+  return { state: "none", needing: 0, canStart: false, ...changes };
+}
+
+function summary(changes: Partial<DeploysSummary>): DeploysSummary {
+  return {
+    stamp: "1",
+    waiting: 0,
+    underWay: 0,
+    offered: 0,
+    calls: [],
+    ...changes,
+  };
+}
+
+describe("the row of the deploys", () => {
+  test("is not there while the board says nothing of them", () => {
+    assert.strictEqual(deploysRow(null, false), null);
+  });
+
+  test.each<[Partial<DeploysSummary>, string]>([
+    [{}, ""],
+    [{ waiting: 1 }, "1 waits for you"],
+    [{ waiting: 2, underWay: 1 }, "2 wait for you · 1 under way"],
+    [{ underWay: 3, offered: 4 }, "3 under way · 4 offered"],
+  ])("counts what there is: %j", (counts, words) => {
+    assert.strictEqual(deploysRow(summary(counts), false)?.words, words);
+  });
+
+  test("calls for the user with what waits alone, not with what is offered", () => {
+    assert.strictEqual(deploysRow(summary({ offered: 4 }), true)?.waiting, 0);
+    assert.strictEqual(deploysRow(summary({ waiting: 2 }), true)?.waiting, 2);
+  });
+});
+
+test("a session is the hub if it declares the view of the hub", () => {
+  assert.strictEqual(isDeployHub({ declaredViews: ["deployments"] }), true);
+  assert.strictEqual(isDeployHub({ declaredViews: ["shelves"] }), false);
+  assert.strictEqual(isDeployHub({}), false);
+});
+
+describe("the line of the hub", () => {
+  test.each<[string, DeployHub, string]>([
+    ["none", hub({}), "No hub runs."],
+    [
+      "none, one needs it",
+      hub({ needing: 1 }),
+      "No hub runs. 1 deployment needs one.",
+    ],
+    [
+      "none, more need it",
+      hub({ needing: 3 }),
+      "No hub runs. 3 deployments need one.",
+    ],
+    ["starting", hub({ state: "starting" }), "Hub starting…"],
+    ["paused", hub({ state: "paused" }), "Hub: paused"],
+    [
+      "declared",
+      hub({ state: "declared", sid: "h", title: "Harbour deploys" }),
+      "Session Harbour deploys says it is the hub",
+    ],
+    [
+      "keyless",
+      hub({ state: "keyless" }),
+      "This hub has no key of its own; start a fresh one",
+    ],
+    ["failed", hub({ state: "failed" }), "The hub did not start."],
+    ["not known", hub({ state: "resting" }), "Hub: resting"],
+  ])("%s", (_name, state, words) => {
+    assert.strictEqual(hubLine(state, NOW).words, words);
+  });
+
+  test("says since when it runs and where", () => {
+    const since = "2026-03-04T09:15:00Z";
+    const words = "Hub: running since " + clockText(since, NOW);
+    const running = hub({ state: "running", since });
+    assert.strictEqual(
+      hubLine({ ...running, location: "cage" }, NOW).words,
+      words + ", in a cage",
+    );
+    assert.strictEqual(
+      hubLine({ ...running, location: "host" }, NOW).words,
+      words + ", on the host",
+    );
+  });
+
+  test("says why there is none, as trouble", () => {
+    const none = hubLine(hub({ problem: "claude is missing." }), NOW);
+    assert.strictEqual(none.words, "No hub can be started: claude is missing.");
+    assert.strictEqual(none.trouble, true);
+    const failed = hub({ state: "failed", problem: "It ended at once." });
+    assert.strictEqual(hubLine(failed, NOW).words, "It ended at once.");
+    assert.strictEqual(hubLine(failed, NOW).trouble, true);
+    assert.strictEqual(hubLine(hub({}), NOW).trouble, false);
+  });
+
+  test("offers a start only where the server allows one", () => {
+    for (const state of ["none", "paused", "failed", "keyless"]) {
+      assert.strictEqual(
+        hubLine(hub({ state, canStart: true }), NOW).press,
+        "start",
+      );
+      assert.strictEqual(hubLine(hub({ state }), NOW).press, null);
+    }
+  });
+
+  test("offers to accept the session that says it is the hub, and names it once", () => {
+    const line = hubLine(
+      hub({ state: "declared", sid: "h", title: "Harbour deploys" }),
+      NOW,
+    );
+    assert.strictEqual(line.press, "accept");
+    assert.deepStrictEqual(line.session, {
+      sid: "h",
+      name: "Open the hub's session",
+    });
+  });
+
+  test("leads to the hub's session by its title", () => {
+    assert.deepStrictEqual(
+      hubLine(hub({ state: "paused", sid: "h", title: "Deploys" }), NOW)
+        .session,
+      { sid: "h", name: "Deploys" },
+    );
+    assert.strictEqual(hubLine(hub({}), NOW).session, null);
+  });
+});
+
+describe("the sections", () => {
+  test("are the server's, in its order, and one that is not known is under way", () => {
+    const sections = sectionsOf({
+      entries: [
+        entry({ id: "1", section: "under_way" }),
+        entry({ id: "2", section: "waiting", state: "queued" }),
+        entry({ id: "3", section: "resting" }),
+        entry({ id: "4", section: "under_way", state: "failed" }),
+      ],
+    });
+    assert.deepStrictEqual(
+      sections.waiting.map(({ id }) => id),
+      ["2"],
+    );
+    assert.deepStrictEqual(
+      sections.underWay.map(({ id }) => id),
+      ["1", "3", "4"],
+    );
+  });
+
+  test("list the deployed ones from the last finished", () => {
+    const deployed = (id: string, finishedAt?: string) =>
+      entry({
+        id,
+        section: "deployed",
+        ...(finishedAt !== undefined && { finishedAt }),
+      });
+    const sections = sectionsOf({
+      entries: [
+        deployed("early", "2026-03-04T08:00:00Z"),
+        deployed("no end"),
+        deployed("late", "2026-03-04T11:00:00Z"),
+      ],
+    });
+    assert.deepStrictEqual(
+      sections.deployed.map(({ id }) => id),
+      ["late", "no end", "early"],
+    );
+  });
+
+  test("show five of the deployed ones until all are asked for", () => {
+    const deployed = Array.from({ length: 7 }, (_, at) =>
+      entry({ id: String(at) }),
+    );
+    const some = deployedShown(deployed, false);
+    assert.strictEqual(some.shown.length, 5);
+    assert.strictEqual(some.more, 2);
+    const all = deployedShown(deployed, true);
+    assert.strictEqual(all.shown.length, 7);
+    assert.strictEqual(all.more, 0);
+  });
+});
+
+test("an entry is known by its title, else by its repository and number", () => {
+  assert.strictEqual(deployTitle(entry()), "Show the winter timetable");
+  assert.strictEqual(deployTitle(entry({ title: null })), "ferry-times#12");
+  assert.strictEqual(deployRef(entry({ number: null })), "ferry-times");
+});
+
+test("a state that is not known is shown as it is written", () => {
+  assert.deepStrictEqual(deployChip("needs_you"), ["warn", "Needs you"]);
+  assert.deepStrictEqual(deployChip("resting"), ["", "resting"]);
+  assert.deepStrictEqual(deployChip("toString"), ["", "toString"]);
+  assert.deepStrictEqual(runChip({ state: "failed" }), ["bad", "Failed"]);
+  assert.strictEqual(runChip({}), null);
+});
+
+test("a run without a name is still one", () => {
+  assert.strictEqual(runLabel({ label: "Production" }), "Production");
+  assert.strictEqual(runLabel({}), "Workflow run");
+});
+
+describe("what an entry waits for", () => {
+  test("is a held one's step in the hub's own words", () => {
+    const held = entry({
+      waits: "held",
+      hold: { before: "the release", since: "2026-03-04T11:00:00Z" },
+    });
+    assert.strictEqual(
+      waitWords(held),
+      "Waiting for your signal before: the release",
+    );
+  });
+
+  test.each([
+    ["asks", "The hub asks about it."],
+    ["needs_hub", "It needs a hub."],
+    ["failed", ""],
+    ["resting", ""],
+  ])("%s", (waits, words) => {
+    assert.strictEqual(waitWords(entry({ waits })), words);
+  });
+
+  test("is not worked out where the server names nothing", () => {
+    assert.strictEqual(waitWords(entry({ state: "needs_you" })), "");
+  });
+});
+
+describe("the presses of an entry", () => {
+  const labels = (changes: Partial<DeployEntry>) =>
+    pressesOf(entry(changes)).map(({ label }) => label);
+
+  test("are those the server allows, whatever the state", () => {
+    assert.deepStrictEqual(labels({ state: "failed", can: [] }), []);
+    assert.deepStrictEqual(
+      labels({ can: ["call_off", "go_on", "note", "resend"] }),
+      ["Go on", "Call off"],
+    );
+    assert.deepStrictEqual(labels({ can: ["give_up", "deploy_again"] }), [
+      "Deploy again",
+      "Give up",
+    ]);
+  });
+
+  test("have one to go without the note that the hub does not read", () => {
+    assert.deepStrictEqual(labels({ waits: "note_unread", can: ["note"] }), [
+      "Deploy without the note",
+    ]);
+    assert.deepStrictEqual(labels({ waits: "note_unread", can: [] }), []);
+    assert.deepStrictEqual(labels({ can: ["note"] }), []);
+  });
+
+  test("ask first only where they end the entry", () => {
+    const presses = pressesOf(
+      entry({ can: ["go_on", "deploy_again", "call_off", "give_up"] }),
+    );
+    assert.deepStrictEqual(
+      presses.map(({ question }) => question),
+      [
+        undefined,
+        undefined,
+        "Call off ferry-times#12?",
+        "Give up ferry-times#12?",
+      ],
+    );
+  });
+
+  test("send a line again only where the server allows it", () => {
+    const lines: DeployLine[] = [
+      { kind: "go_on", state: "unconfirmed", at: "2026-03-04T11:00:00Z" },
+    ];
+    assert.strictEqual(resendable(entry({ lines })), false);
+    assert.strictEqual(resendable(entry({ lines, can: ["resend"] })), true);
+  });
+});
+
+test.each<[DeployLine["kind"], DeployLine["state"], string, string]>([
+  ["requested", "due", "Request", "not sent yet"],
+  ["note_changed", "sent", "Changed note", "sent, not confirmed yet"],
+  ["go_on", "confirmed", "Go on", "received"],
+  ["called_off", "unconfirmed", "Call off", "sent, but not confirmed"],
+  ["resting", "lost", "resting", "lost"],
+])("a line %s that is %s is worded", (kind, state, what, delivery) => {
+  const line = { kind, state, at: "2026-03-04T11:00:00Z" };
+  assert.deepStrictEqual(lineWords(line), { what, delivery });
+});
+
+describe("a note", () => {
+  test("fits up to 500 characters, of which an emoji is one", () => {
+    assert.strictEqual(noteFits("a".repeat(500)), true);
+    assert.strictEqual(noteFits("a".repeat(501)), false);
+    assert.strictEqual(noteFits("\u{1F6A2}".repeat(500)), true);
+  });
+
+  test("shows its count near the limit alone", () => {
+    assert.strictEqual(noteCount("a".repeat(449)), "");
+    assert.strictEqual(noteCount("a".repeat(450)), "450 of 500");
+    assert.strictEqual(noteCount("\u{1F6A2}".repeat(501)), "501 of 500");
+  });
+
+  test("is sent as typed, and a blank one is none", () => {
+    assert.strictEqual(noteSent(" after noon\n"), " after noon\n");
+    assert.strictEqual(noteSent(" \n"), null);
+  });
+});

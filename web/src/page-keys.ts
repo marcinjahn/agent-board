@@ -7,6 +7,7 @@ import { takeOverviewKey } from "./cursor.ts";
 import { isTypedIn } from "./focus.ts";
 import { closeControlView, closeSessions } from "./layout.ts";
 import { openSession } from "./open-session.ts";
+import { leaveEntry } from "./opened-deploy.ts";
 import { leaveOpenedRow } from "./opened-row.ts";
 import {
   closeSessionMenu,
@@ -25,6 +26,7 @@ import { placeFacts } from "./session-places.ts";
 import { hasBesideTerminal, listInSight, sessionRows } from "./sessions.ts";
 import * as AddressStore from "./stores/addresses.ts";
 import * as BoardStore from "./stores/board.ts";
+import * as DeploysStore from "./stores/deploys.ts";
 import * as LayoutStore from "./stores/layout.ts";
 import * as OpenedStore from "./stores/opened.ts";
 import * as SelectionStore from "./stores/selection.ts";
@@ -57,8 +59,9 @@ function offerKey(event: KeyboardEvent): void {
     if (escape) take(event, closeShortcuts);
     return;
   }
-  if (OpenedStore.opened.value) {
-    if (escape) take(event, leaveOpenedRow);
+  const entryOpen = DeploysStore.opened.value !== null;
+  if (OpenedStore.opened.value || entryOpen) {
+    if (escape) take(event, entryOpen ? leaveEntry : leaveOpenedRow);
     /* The Space that opened the sheet, held on, must not press what has the focus there. */
     if (event.key === " " && event.repeat && !isTypedIn(target))
       event.preventDefault();
@@ -89,9 +92,10 @@ function offerControlKey(event: KeyboardEvent, target: Element): void {
   if (BoardStore.phase.value === "ready") takePaneKey(event);
 }
 
-/* Offers a key to what is on screen of a session, and says whether it is done with. */
+/* Offers a key to what is on screen of a session, if one is, and to the way to the next one. Says
+   whether it is done with. */
 function takeBoardKey(event: KeyboardEvent): boolean {
-  if (takeOverviewKey(event)) return true;
+  if (!DeploysStore.chosen.value && takeOverviewKey(event)) return true;
   if (event.key === "h" || event.key === "ArrowLeft")
     take(event, () => stepSession(-1));
   else if (event.key === "l" || event.key === "ArrowRight")
@@ -144,13 +148,16 @@ function take(event: KeyboardEvent, act: () => void): void {
   act();
 }
 
-/* Goes round at either end of the list. */
+/* Goes round at either end of the list. The deploys stand before the first session. */
 function stepSession(delta: 1 | -1): void {
   const ids = sessionRows().map(({ session }) => session.id);
-  if (ids.length < 2) return;
+  const deploys = DeploysStore.chosen.value;
+  if (ids.length < (deploys ? 1 : 2)) return;
   const at =
     SelectionStore.sid.value === null
-      ? -1
+      ? deploys && delta < 0
+        ? 0
+        : -1
       : ids.indexOf(SelectionStore.sid.value);
   const next = ids[(at + delta + ids.length) % ids.length];
   if (next !== undefined) openSession(next);

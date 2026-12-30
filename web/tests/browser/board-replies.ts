@@ -1,9 +1,12 @@
 import type { Page } from "@playwright/test";
 
+import type { DeploysSummary } from "../../src/payloads";
+
 /** The parts of the board's reply these scenes change. */
 export type BoardReply = {
   sessions: { id: string; [field: string]: unknown }[];
   moved: Record<string, string>;
+  deploys?: DeploysSummary;
 };
 
 type Change = (reply: BoardReply) => void;

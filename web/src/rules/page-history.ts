@@ -24,9 +24,11 @@ export type Happening =
   /** What is shown has another address: the session goes on under another id, or the place or
       session is gone. */
   | { what: "corrected"; address: Address | null }
-  | { what: "opened"; over: Overlay }
-  /** Closed by the page itself, not by going back. */
-  | { what: "closed"; over: Overlay }
+  /** `address` is what names the opened thing, if it has an address of its own. */
+  | { what: "opened"; over: Overlay; address?: Address }
+  /** Closed by the page itself, not by going back. `address` is what is in sight without the closed
+      thing, if that had an address of its own. */
+  | { what: "closed"; over: Overlay; address?: Address }
   /** The start form is there again after a failed start. */
   | { what: "formReturned" }
   /** The start form has started a session. */
@@ -151,10 +153,19 @@ export function decide({ arrangement, entry, sight, happening }: Input): Step {
         : leave(entry, sight);
 
     case "opened":
-      return open(happening.over, entry, sight);
+      return open(
+        happening.over,
+        happening.address ?? sight.address,
+        entry,
+        sight,
+      );
 
     case "closed":
-      return entry.at(-1) === happening.over ? back(1, null) : NOTHING;
+      if (entry.at(-1) === happening.over) return back(1, null);
+      /* The page was opened at the address of what closed. */
+      return happening.address
+        ? replace(entry, happening.address, entry, sight)
+        : NOTHING;
 
     case "formReturned":
       return NOTHING;
@@ -242,15 +253,20 @@ function switchTo(
     : replace(entry, address, entry, sight);
 }
 
-function open(over: Overlay, entry: Entry, sight: Sight): Step {
+function open(
+  over: Overlay,
+  address: Address | null,
+  entry: Entry,
+  sight: Sight,
+): Step {
   if (sight.over.includes(over)) return NOTHING;
   const top = entry.at(-1);
   /* What the current entry was made for has made room for this. */
   const replaced =
     top !== undefined && top !== "session" && !sight.over.includes(top);
   return replaced
-    ? replace([...entry.slice(0, -1), over], sight.address, entry, sight)
-    : { do: "push", entry: [...entry, over], address: sight.address };
+    ? replace([...entry.slice(0, -1), over], address, entry, sight)
+    : { do: "push", entry: [...entry, over], address };
 }
 
 /* To the list, over which nothing is open then. */

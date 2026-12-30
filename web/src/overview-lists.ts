@@ -5,6 +5,7 @@
 import { agentControlOf, keyOf, rowKeyOf } from "./item-place.ts";
 import type { ItemRef } from "./item-place.ts";
 import type { Item } from "./payloads.ts";
+import { isDeployHub } from "./rules/deploys.ts";
 import * as InitiativeSection from "./rules/initiative-section.ts";
 import { stepOf } from "./rules/initiative-step.ts";
 import type { StepSheet } from "./rules/initiative-step.ts";
@@ -45,6 +46,7 @@ import {
 } from "./sessions.ts";
 import type { ListedSession } from "./sessions.ts";
 import * as BoardStore from "./stores/board.ts";
+import * as DeploysStore from "./stores/deploys.ts";
 import * as OpenedStore from "./stores/opened.ts";
 import type { OpenedRow } from "./stores/opened.ts";
 import * as RowStore from "./stores/rows.ts";
@@ -182,6 +184,8 @@ export type ListsSnapshot = {
   shownAs: number;
   /** Null where the session has none. */
   initiative: InitiativeView | null;
+  /** The row that opens the deploys heads the items: the session is their hub. */
+  deploys: boolean;
   parts: ItemsPart[];
   /** The sentence that says there is nothing, or nothing found; else null. */
   empty: string | null;
@@ -212,6 +216,10 @@ export function readLists(
     place,
     shownAs: same?.place === place ? same.shownAs : ++timesShown,
     initiative,
+    deploys:
+      isDeployHub(session) &&
+      DeploysStore.summary.value !== null &&
+      !searching(),
     parts,
     empty: emptySentence(session, parts),
     search: readSearch(session),
@@ -600,16 +608,9 @@ function readPart(
   return [{ kind: "finished", key, count, open, rows, more }];
 }
 
-/* Whether something in sight says that it needs the user: the group of such items, or a row of a
-   custom view. */
+/* Whether the group of what needs the user is in sight. */
 function showsNeed(parts: ItemsPart[]): boolean {
-  return parts.some((part) => {
-    if (part.kind !== "view") return part.key === "needs";
-    const { head, rows } = part.view;
-    return (
-      head.open && rows.some(({ item }) => ItemRules.deploymentNeedsUser(item))
-    );
-  });
+  return parts.some(({ kind, key }) => kind === "group" && key === "needs");
 }
 
 /* A search finds a read report by its title alone, which a reader who remembers its text should

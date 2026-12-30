@@ -51,6 +51,7 @@ import {
   leaveControlView,
 } from "./layout.ts";
 import { leaveSession } from "./open-session.ts";
+import { closeEntry } from "./opened-deploy.ts";
 import { closeOpenedRow, leaveOpenedRow } from "./opened-row.ts";
 import { readOverviewMessage } from "./overview-message.ts";
 import { tellHistory } from "./page-history.ts";
@@ -480,6 +481,7 @@ export function closeSheets(): void {
   closeSettings();
   closeShortcuts();
   closeOpenedRow();
+  closeEntry();
   closeResumeSheet();
 }
 
@@ -499,7 +501,10 @@ export function closeOverlays(overlays: readonly Overlay[]): void {
     closeShortcuts();
     closeResumeSheet();
   }
-  if (overlays.includes("opened")) closeOpenedRow();
+  if (overlays.includes("opened")) {
+    closeOpenedRow();
+    closeEntry();
+  }
   if (overlays.includes("form") && StartFormStore.start.value.form === "shown")
     closeStartForm();
 }

@@ -14,6 +14,7 @@ import {
   ITEM_PLACES,
   MOUNT_SCRIPT,
   OPEN_SESSION,
+  OPENED_DEPLOY,
   OPENED_ROW,
   PAGE,
   PLACE_SCRIPT,
@@ -112,7 +113,7 @@ test("only a tap, a key and the opening of the page add an entry", () => {
     "tellHistory",
     "openHistory",
   ]);
-  assertOnlyInPlaces(/\btellHistory\(\{ what: "opened"/g, [
+  assertOnlyInPlaces(/\btellHistory\(\{\s*what: "opened"/g, [
     [
       MOUNT_SCRIPT,
       [
@@ -124,12 +125,16 @@ test("only a tap, a key and the opening of the page add an entry", () => {
       ],
     ],
     [OPENED_ROW, ["openRow"]],
+    [OPENED_DEPLOY, ["openEntry"]],
   ]);
   assert.match(
     functionText(OPENED_ROW, "openRow"),
     /if \(by === "press"\) tellHistory\(\{ what: "opened"/,
   );
   assertOnlyInside(/^ +"entered",$/gm, OPEN_SESSION, ["openFromList"]);
+  assertOnlyInside(/\btellHistory\(\{\s*what: "entered"/g, OPEN_SESSION, [
+    "openDeploys",
+  ]);
 });
 
 test("no code takes the document for what scrolls a view", () => {

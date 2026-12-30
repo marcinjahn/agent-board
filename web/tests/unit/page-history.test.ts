@@ -323,6 +323,48 @@ describe("a row opened by itself", () => {
   });
 });
 
+describe("an entry of the deploys, which has an address of its own", () => {
+  const openEntry: Happening = {
+    what: "opened",
+    over: "opened",
+    address: address("deploys/7"),
+  };
+  const closeEntry: Happening = {
+    what: "closed",
+    over: "opened",
+    address: address("deploys"),
+  };
+
+  test.each<[Arrangement, string[]]>([
+    ["phone", ["deploys", ""]],
+    ["desk", ["deploys"]],
+  ])(
+    "is one entry over the deploys, which closing takes back: %s",
+    (arrangement, deploys) => {
+      const start = () =>
+        arrangement === "phone"
+          ? new Tab(arrangement).does(enter("deploys"))
+          : new Tab(arrangement, "a").does(enter("deploys"));
+      const tab = start().does(openEntry);
+      assert.deepStrictEqual(tab.way(), ["deploys/7 opened", ...deploys]);
+      assert.deepStrictEqual(tab.does(closeEntry).way(), deploys);
+      assert.deepStrictEqual(start().does(openEntry).go(-1).way(), deploys);
+    },
+  );
+
+  test("opened by its address alone, closes to the deploys without a new entry", () => {
+    const tab = new Tab("phone", "deploys/7");
+    tab.over = ["opened"];
+    assert.deepStrictEqual(tab.does(closeEntry).way(), ["deploys"]);
+    assert.strictEqual(tab.entries.length, 1);
+  });
+
+  test("gives its entry back when a session comes on screen", () => {
+    const tab = new Tab("phone").does(enter("deploys")).does(openEntry);
+    assert.deepStrictEqual(tab.does(change("a")).way(), ["a", ""]);
+  });
+});
+
 test("no way through the page shows the same thing twice or goes back past its start", () => {
   const happenings: Happening[] = [
     enter("a"),

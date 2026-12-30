@@ -15,6 +15,8 @@ import { BoardSettings } from "./board-settings.tsx";
 import { BoardWarnings } from "./board-warnings.tsx";
 import { ControlView } from "./control-view.tsx";
 import type { ControlSnapshot } from "./control-view.tsx";
+import { DeployEntrySheet } from "./deploy-entry.tsx";
+import { DeploysPlace } from "./deploys-place.tsx";
 import { Handle } from "./handle.tsx";
 import { KeyHints } from "./key-hints.tsx";
 import type { UsableShortcuts } from "./key-hints.tsx";
@@ -75,7 +77,7 @@ export type PageProps = {
   overview: OverviewSnapshot | null;
   rowValues: RowValues;
   control: ControlSnapshot;
-  /** Null without a session that the bar heads. */
+  /** Null without a session, or the deploys, that the bar heads. */
   barTitle: BarTitle | null;
   barShown: boolean;
   /** Null without a session on screen. */
@@ -205,6 +207,7 @@ export function Page(props: PageProps) {
         onClose={props.onCloseOpenedRow}
         onEscape={props.onOpenedRowEscape}
       />
+      <DeployEntrySheet timeLabels={props.timeLabels} />
       {onPhone && (
         <SessionMenuSheet
           menu={menu}
@@ -324,6 +327,7 @@ function SessionsColumn({
       {rail ? (
         <SessionsRail
           rail={rail}
+          deploys={snapshot.sessions.deploys}
           ready={!!snapshot?.ready}
           startFormShown={startFormShown}
           pauseAll={snapshot.pauseAll}
@@ -407,6 +411,7 @@ function Workspace({
           rowValues={rowValues}
           timeLabels={timeLabels}
         />
+        {snapshot?.ready && <DeploysPlace timeLabels={timeLabels} />}
       </div>
       {message && (
         <OverviewFoot

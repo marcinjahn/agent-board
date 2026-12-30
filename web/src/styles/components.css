@@ -332,6 +332,16 @@
     color: var(--mark-bad);
   }
 
+  /* What belongs to a row and is not part of its button. */
+  .grouped-below {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-2);
+    padding: 0 var(--space-3) var(--space-3) var(--grouped-start);
+    font-size: var(--text-line);
+    line-height: var(--leading-line);
+  }
+
   .grouped-mark {
     flex: none;
     display: flex;
@@ -2132,30 +2142,69 @@
     vertical-align: top;
   }
 
-  .runs {
+  /* A group without a label, which would bring the room above it. */
+  :is(#deploys-row, #hub-deploys) {
+    margin-top: var(--space-3);
+  }
+
+  .deploy-waits {
     margin: 0;
-    padding: 0;
-    list-style: none;
+    overflow-wrap: anywhere;
+  }
+
+  .deploy-question {
+    align-self: flex-start;
+  }
+
+  .deploy-session {
+    flex: 0 1 auto;
+    min-width: 0;
+    overflow-wrap: anywhere;
+  }
+
+  .deploy-presses > .entry-says {
+    flex: 1 1 100%;
+  }
+
+  .sheet-content > .pane-foot > .deploy-presses {
+    flex: 1 1 100%;
+  }
+
+  .deploy-note,
+  .deploy-note-form {
     display: flex;
-    flex-wrap: wrap;
-    gap: 0 var(--space-5);
+    flex-direction: column;
+    gap: var(--space-1);
+  }
+
+  .deploy-note-form {
+    gap: var(--space-2);
+  }
+
+  .deploy-note > label {
     color: var(--ink-2);
     font-size: var(--text-small);
     line-height: var(--leading-small);
   }
 
-  .runs > .row {
-    gap: 0 var(--space-2);
+  .deploy-note > textarea {
+    resize: vertical;
   }
 
-  .runs .chip {
-    flex: none;
-  }
-
-  .stage {
-    min-width: 0;
+  .deploy-part {
+    gap: var(--space-1);
     font-size: var(--text-small);
+    line-height: var(--leading-small);
+  }
+
+  .deploy-part > ul {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-1);
+    margin: 0;
+    padding: 0;
     color: var(--ink-2);
+    list-style: none;
     overflow-wrap: anywhere;
   }
 
@@ -2434,7 +2483,7 @@
     font-size: var(--text-note);
   }
 
-  #opened-row .pane-body {
+  :is(#opened-row, #deploy-entry) .pane-body {
     font-size: var(--text-row);
   }
 
@@ -4020,7 +4069,7 @@
     .sheet-content > .pane-foot > .btn {
       font-size: var(--text-body);
     }
-    #opened-row .pane-body {
+    :is(#opened-row, #deploy-entry) .pane-body {
       line-height: 23px;
     }
     button.fold {
@@ -4041,7 +4090,8 @@
     }
     .grouped-title a,
     .ref a,
-    .runs a,
+    .deploy-question,
+    #deploy-entry .row > a,
     .changes-origin > a,
     .body > a {
       display: inline-flex;

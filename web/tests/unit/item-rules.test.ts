@@ -31,7 +31,6 @@ const {
   closeName,
   givenNoun,
   answerDelivery,
-  requestDelivery,
   handedBack,
   tick,
   offersClose,
@@ -338,7 +337,7 @@ test("the agent prompt lists the shown blocks after the link", () => {
   );
 });
 
-test("the search looks through the item's texts, id, blocks, pull request and runs", () => {
+test("the search looks through the item's texts, id, blocks and pull request", () => {
   const text = searchText({
     id: "Host-Update",
     title: "Title",
@@ -350,7 +349,6 @@ test("the search looks through the item's texts, id, blocks, pull request and ru
     status: "done",
     commands: BLOCKS,
     url: "https://github.com/example-org/repo/pull/12",
-    runs: [null, { label: "Build", stage: "Prod" }],
   });
   for (const term of [
     "host-update",
@@ -364,7 +362,6 @@ test("the search looks through the item's texts, id, blocks, pull request and ru
     "jj new",
     "systemctl",
     "example-org/repo#12",
-    "build prod",
   ]) {
     assert.ok(text.includes(term), term);
   }
@@ -592,13 +589,9 @@ test("in a live session a pending answer says how far its message got", () => {
 });
 
 test("in an ended session pending input says when Claude gets it and is not sent again", () => {
-  for (const [delivery, item] of [
-    [answerDelivery, answered],
-    [answerDelivery, ticked],
-    [requestDelivery, requested],
-  ] satisfies [typeof answerDelivery, typeof answered][]) {
+  for (const item of [answered, ticked]) {
     for (const [typed, text] of ENDED_STATES) {
-      assert.deepStrictEqual(delivery(item({ typed }), ENDED), {
+      assert.deepStrictEqual(answerDelivery(item({ typed }), ENDED), {
         ...said(typed || null, "warn", text),
         sendAgain: false,
       });
@@ -763,49 +756,6 @@ test("an answered decision is closed only while its answer did not arrive", () =
       const ended = answerDelivery(item, ENDED);
       assert.strictEqual(offersClose(item, ended), true, typed);
     }
-  }
-});
-
-function requested(overrides?: StoredItem): StoredItem {
-  return {
-    id: "r",
-    kind: "deploy",
-    status: "open",
-    deployState: "requested",
-    pending: true,
-    ...overrides,
-  };
-}
-
-test("a request says what an answer says of its delivery", () => {
-  for (const [typed, tone, text] of TYPED_STATES) {
-    assert.deepStrictEqual(
-      requestDelivery(requested({ typed }), LIVE),
-      said(typed, tone, text),
-    );
-  }
-  assert.deepStrictEqual(
-    requestDelivery(requested(), LIVE),
-    said(null, "", "Sending."),
-  );
-  assert.deepStrictEqual(
-    requestDelivery(
-      requested({ pending: undefined, typed: "delivered" }),
-      LIVE,
-    ),
-    said("delivered", "", "Claude has seen it."),
-  );
-});
-
-test("there is no request to speak of once the row has moved on", () => {
-  for (const item of [
-    requested({ deployState: "queued", typed: "delivered" }),
-    requested({ status: "done", typed: "delivered" }),
-    requested({ status: "dropped" }),
-    requested({ kind: "action" }),
-    null,
-  ]) {
-    assert.strictEqual(requestDelivery(item, LIVE), null);
   }
 });
 

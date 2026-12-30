@@ -13,6 +13,7 @@ import {
   whileGoingBack,
 } from "./rules/page-history.ts";
 import type { Entry, Happening, Overlay } from "./rules/page-history.ts";
+import * as DeploysStore from "./stores/deploys.ts";
 import * as LayoutStore from "./stores/layout.ts";
 import * as OpenedStore from "./stores/opened.ts";
 import * as ControlsStore from "./stores/session-controls.ts";
@@ -159,7 +160,8 @@ export function takeOverlaysLeft(): Overlay[] {
 function overlaysOpen(): Overlay[] {
   const open: Overlay[] = [];
   if (StartFormStore.start.value.form === "shown") open.push("form");
-  if (OpenedStore.opened.value) open.push("opened");
+  if (OpenedStore.opened.value || DeploysStore.opened.value !== null)
+    open.push("opened");
   if (LayoutStore.settingsOpen.value) open.push("settings");
   /* The menu is a sheet on a phone only, else a small panel without an entry. */
   const menu =
@@ -170,7 +172,8 @@ function overlaysOpen(): Overlay[] {
 }
 
 function addressAfter(happening: Happening): Address | null {
-  if ("address" in happening) return happening.address;
+  if ("address" in happening && happening.address !== undefined)
+    return happening.address;
   return happening.what === "left" ? null : addressMeant();
 }
 

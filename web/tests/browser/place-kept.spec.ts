@@ -146,11 +146,6 @@ test("a fold's header keeps its place when the fold is opened or closed, also at
       }),
       ...actions("pull", { kind: "pr", status: "done" }),
     },
-    deployments: Array.from({ length: 5 }, (_, index) => ({
-      number: index + 1,
-      title: `Print shelf labels ${index + 1}`,
-      state: "succeeded",
-    })),
     initiative: {
       name: "catalogue-migration",
       phases: [
@@ -177,18 +172,6 @@ test("a fold's header keeps its place when the fold is opened or closed, also at
     await pressedStays(header, first, byKeyboard);
   }
 
-  /* A view's fold, with nothing in sight above its header and rows below what it folds. */
-  const deployed = page.locator(
-    '[data-view="deployments"] button[aria-expanded]',
-  );
-  const windowTop =
-    project.name === "desk"
-      ? (await rectangleOf(scroller)).top
-      : (await rectangleOf(page.locator("#phone-bar"))).bottom;
-  await scrollRowTo(scroller, deployed, windowTop);
-  await pressedStays(deployed, deployed);
-  await pressedStays(deployed, deployed);
-
   await openPlace(page, "initiative");
   const completed = page.locator("#initiative-completed-toggle");
   await pressedStays(completed, completed);
@@ -202,17 +185,18 @@ for (const anchoring of [true, false])
     project,
   }) => {
     const { sid } = await sessions.add({
-      deployments: Array.from({ length: 30 }, (_, index) => ({
-        number: index + 1,
-        title: `Print shelf labels ${index + 1}`,
-        state: "succeeded",
-      })),
+      items: Object.fromEntries(
+        Array.from({ length: 30 }, (_, index) => [
+          `label-${index + 1}`,
+          { kind: "waiting", title: `Print shelf labels ${index + 1}` },
+        ]),
+      ),
     });
     await page.clock.install();
     const replies = await BoardReplies.of(page);
     await page.goto(`/#${sid}`);
-    /* The latest finished stands first, so which one is in the middle depends on the clock. */
-    const read = page.locator('#main-items [data-item^="deploy-"]').nth(14);
+    /* What waits for the user stands above these. */
+    const read = rowOf(page, "label-15");
     await scrollRowTo(listsScroller(page, project.name), read, 300);
     const { top } = await rectangleOf(read);
     if (!anchoring)

@@ -1,0 +1,562 @@
+import type { Page } from "@playwright/test";
+
+import { changeSession } from "./board-replies";
+import { deployEntry, deployOffer, DeployQueue, pullUrl } from "./deploy-queue";
+import { backButton, backToList } from "./navigation";
+import { rowOf } from "./overview";
+import { isAmber } from "./support/amber";
+import { scrollOf } from "./support/geometry";
+import { expect, test as base, testOnKeptSession } from "./support/test";
+import type { DeployHub } from "../../src/payloads";
+
+/* The clock is installed for `queue.read()`. */
+const test = testOnKeptSession.extend<{ queue: DeployQueue }>({
+  queue: async ({ page, keptSession: _onTheBoard }, use) => {
+    await page.clock.install();
+    await use(await DeployQueue.of(page));
+  },
+});
+
+const place = (page: Page) => page.locator("#deploys");
+const entrySheet = (page: Page) => page.locator("#deploy-entry");
+const entryButton = (page: Page, number: number) =>
+  page.locator(`#deploy-row-ferry-${number}`);
+/** The whole row of an entry, with what stands under its button. */
+const entryRow = (page: Page, number: number) =>
+  place(page).locator("li", { has: entryButton(page, number) });
+
+const HELD = {
+  section: "waiting",
+  waits: "held",
+  state: "deploying",
+  hold: { before: "the production deploy", since: "2026-03-02T09:20:00Z" },
+} as const;
+
+test("the row says what there is, and only what waits for the user is amber", async ({
+  page,
+  queue,
+  keptSession: { sid },
+}) => {
+  queue.offers = [deployOffer(sid, 45)];
+  await page.goto("/");
+  const row = page.locator("#tab-deploys");
+  await expect(row).toContainText("1 offered");
+  await expect(page.locator("#tabs .tab").first()).toHaveId("tab-deploys");
+  expect(await isAmber(row), "offers call for nobody").toBe(false);
+
+  queue.entries = [
+    deployEntry(41, HELD),
+    deployEntry(42, { section: "waiting", waits: "failed", state: "failed" }),
+    deployEntry(43),
+  ];
+  await queue.read();
+  await expect(row).toContainText("2 wait for you · 1 under way · 1 offered");
+  await expect(row.locator(".count")).toHaveText("2");
+  expect(await isAmber(row.locator(".count"))).toBe(true);
+});
+
+test("a server that knows no queue has no row for it", async ({
+  page,
+  queue,
+  keptSession: { sid },
+}) => {
+  queue.known = false;
+  await page.goto("/");
+  await expect(page.locator(`#tab-${sid}`)).toBeAttached();
+  await expect(page.locator("#tab-deploys")).toHaveCount(0);
+});
+
+test("the closed list leads to the deploys too", async ({
+  page,
+  queue,
+  isMobile,
+}) => {
+  test.skip(isMobile, "a phone has no sessions column");
+  queue.entries = [deployEntry(41, HELD)];
+  await page.goto("/");
+  await page.locator("#sessions-close").click();
+  const entry = page.locator("#rail-tab-deploys");
+  await expect(entry).toHaveAccessibleName("Deploys, 1 waits for you");
+  await entry.click();
+  await expect(place(page)).toBeVisible();
+  await expect(entry).toHaveAttribute("aria-current", "true");
+});
+
+test("the place and an opened entry have addresses that Back and Forward follow", async ({
+  page,
+  queue,
+}) => {
+  queue.entries = [deployEntry(41)];
+  await page.goto("/");
+  await page.locator("#tab-deploys").click();
+  await expect(page).toHaveURL(/#deploys$/);
+  await expect(place(page)).toBeVisible();
+
+  await entryButton(page, 41).click();
+  await expect(page).toHaveURL(/#deploys\/ferry-41$/);
+  await expect(entrySheet(page)).toBeVisible();
+
+  await page.goBack();
+  await expect(entrySheet(page)).toBeHidden();
+  await expect(page).toHaveURL(/#deploys$/);
+  await expect(place(page)).toBeVisible();
+
+  await page.goForward();
+  await expect(entrySheet(page)).toBeVisible();
+  await page.reload();
+  await expect(entrySheet(page)).toBeVisible();
+
+  await entrySheet(page)
+    .getByRole("button", { name: "Close", exact: true })
+    .click();
+  await expect(entrySheet(page)).toBeHidden();
+  await expect(page).toHaveURL(/#deploys$/);
+});
+
+test("the deploys are no session: none is picked over them and nothing of one is drawn", async ({
+  page,
+  queue,
+  keptSession: { sid },
+}) => {
+  await page.goto("/#deploys");
+  await expect(place(page)).toContainText("Nothing is queued");
+  await queue.read();
+  await expect(page).toHaveURL(/#deploys$/);
+  await expect(place(page)).toBeVisible();
+  await expect(page.locator(`#tab-${sid}[aria-current="true"]`)).toHaveCount(0);
+  for (const part of ["#session", "#places-bar", "#control", "#main-items"])
+    await expect(page.locator(part), part).toBeHidden();
+});
+
+test("the queue stands in its sections, and the deployed end is folded", async ({
+  page,
+  queue,
+  keptSession: { sid, title },
+}) => {
+  queue.offers = [deployOffer(sid, 45)];
+  queue.entries = [
+    deployEntry(41, {
+      ...HELD,
+      note: { text: "stop before production", at: "2026-03-02T09:00:00Z" },
+    }),
+    deployEntry(42, {
+      section: "waiting",
+      waits: "asks",
+      state: "needs_you",
+      hubNote: "Two checks <b>fail</b>.",
+      question: { sid, item: "which-check" },
+    }),
+    deployEntry(43, { state: "merging", requestedBy: "hub" }),
+    deployEntry(44),
+    ...[51, 52, 53, 54, 55, 56, 57].map((number) =>
+      deployEntry(number, {
+        section: "deployed",
+        state: "succeeded",
+        finishedAt: `2026-03-01T10:${number}:00Z`,
+      }),
+    ),
+  ];
+  await page.goto("/#deploys");
+
+  const waiting = page.locator("#deploys-waiting");
+  await expect(waiting).toContainText("Waiting for you");
+  await expect(entryRow(page, 41)).toContainText(
+    "Waiting for your signal before: the production deploy",
+  );
+  await expect(entryRow(page, 41)).toContainText(
+    "Your note: stop before production",
+  );
+  await expect(entryRow(page, 42)).toContainText(
+    "The hub: Two checks <b>fail</b>.",
+  );
+  await expect(
+    waiting.getByRole("link", { name: "Open the hub's question" }),
+  ).toHaveAttribute("href", `#${sid}/item/which-check`);
+  await expect(waiting).toContainText(`offered by ${title}`);
+
+  const underWay = page.locator("#deploys-under-way button.grouped-row");
+  await expect(underWay).toHaveCount(2);
+  await expect(underWay.first()).toHaveId("deploy-row-ferry-43");
+  await expect(entryRow(page, 43)).toContainText("Added in the hub's terminal");
+
+  const deployed = page.locator('#deploys-deployed [id^="deploy-row-"]');
+  await expect(page.locator("#deploys-deployed")).toBeVisible();
+  await expect(deployed).toHaveCount(0);
+  await page.locator("#deploys-deployed-toggle").click();
+  await expect(deployed).toHaveCount(5);
+  await expect(deployed.first()).toHaveId("deploy-row-ferry-57");
+  await page.getByRole("button", { name: "Show 2 more" }).click();
+  await expect(deployed).toHaveCount(7);
+});
+
+test("the line of the hub says how it is, and offers a start only where the server does", async ({
+  page,
+  queue,
+  keptSession: { sid, title },
+}) => {
+  const states: { hub: DeployHub; says: string | RegExp }[] = [
+    {
+      hub: { state: "none", needing: 2, canStart: true },
+      says: "No hub runs. 2 deployments need one.",
+    },
+    {
+      hub: { state: "starting", needing: 1, canStart: false },
+      says: "Hub starting…",
+    },
+    {
+      hub: {
+        state: "running",
+        sid,
+        title,
+        location: "host",
+        since: "2026-03-02T08:00:00Z",
+        needing: 0,
+        canStart: false,
+      },
+      says: /Hub: running since .+, on the host/,
+    },
+    {
+      hub: { state: "paused", sid, title, needing: 0, canStart: false },
+      says: "Hub: paused",
+    },
+    {
+      hub: {
+        state: "failed",
+        needing: 1,
+        canStart: true,
+        problem: "The hub ended at once.",
+      },
+      says: "The hub ended at once.",
+    },
+    {
+      hub: { state: "keyless", sid, title, needing: 1, canStart: true },
+      says: "This hub has no key of its own; start a fresh one",
+    },
+  ];
+  await page.goto("/#deploys");
+  const line = page.locator("#deploys-hub");
+  for (const { hub, says } of states) {
+    queue.hub = hub;
+    await queue.read();
+    await expect(line).toContainText(says);
+    await expect(page.locator("#deploys-start-hub")).toHaveCount(
+      hub.canStart ? 1 : 0,
+    );
+    await expect(line.locator(".deploy-session")).toHaveCount(hub.sid ? 1 : 0);
+  }
+
+  await line.getByRole("button", { name: title, exact: true }).click();
+  await expect(page).toHaveURL(new RegExp(`#${sid}$`));
+  await expect(place(page)).toBeHidden();
+});
+
+test("a hub is started, and a session that says it is the hub is accepted", async ({
+  page,
+  queue,
+  keptSession: { sid, title },
+}) => {
+  await page.goto("/#deploys");
+  await page.locator("#deploys-start-hub").click();
+  await expect
+    .poll(() => queue.sent)
+    .toEqual([{ path: "/api/deploys/hub/start", body: {} }]);
+
+  queue.hub = { state: "declared", sid, title, needing: 0, canStart: false };
+  await queue.read();
+  await expect(page.locator("#deploys-hub")).toContainText(
+    `Session ${title} says it is the hub`,
+  );
+  await page.locator("#deploys-accept-hub").click();
+  await expect
+    .poll(() => queue.sent.at(-1))
+    .toEqual({ path: "/api/deploys/hub/accept", body: { sid } });
+});
+
+test("each press on an entry and on an offer sends its own request", async ({
+  page,
+  queue,
+  keptSession: { sid },
+}) => {
+  const note = { text: "wait for my signal", at: "2026-03-02T09:00:00Z" };
+  const failed = {
+    section: "waiting",
+    waits: "failed",
+    state: "failed",
+  } as const;
+  queue.entries = [
+    deployEntry(41, { ...HELD, can: ["go_on"] }),
+    deployEntry(42, {
+      section: "waiting",
+      waits: "note_unread",
+      state: "requested",
+      note,
+      can: ["note"],
+    }),
+    deployEntry(43, { ...failed, note, can: ["deploy_again"] }),
+    deployEntry(44, { ...failed, can: ["deploy_again"] }),
+  ];
+  queue.offers = [deployOffer(sid, 45)];
+  await page.goto("/#deploys");
+
+  const presses = [
+    {
+      number: 41,
+      name: "Go on",
+      sends: { path: "/api/deploys/ferry-41/go-on", body: {} },
+    },
+    {
+      number: 42,
+      name: "Deploy without the note",
+      sends: { path: "/api/deploys/ferry-42/note", body: { note: null } },
+    },
+    {
+      number: 43,
+      name: "Deploy again",
+      sends: {
+        path: "/api/deploy-requests",
+        body: { url: pullUrl(43), note: note.text },
+      },
+    },
+    {
+      number: 44,
+      name: "Deploy again",
+      sends: { path: "/api/deploy-requests", body: { url: pullUrl(44) } },
+    },
+  ];
+  for (const { number, name, sends } of presses) {
+    await entryRow(page, number)
+      .getByRole("button", { name, exact: true })
+      .click();
+    await expect.poll(() => queue.sent.at(-1), name).toEqual(sends);
+  }
+  await place(page)
+    .getByRole("button", { name: "Deploy ferry-times#45", exact: true })
+    .click();
+  await expect
+    .poll(() => queue.sent.at(-1))
+    .toEqual({ path: "/api/deploy-requests", body: { url: pullUrl(45) } });
+  expect(queue.sent).toHaveLength(presses.length + 1);
+});
+
+test("a press that ends an entry asks once and says what it does not stop", async ({
+  page,
+  queue,
+}) => {
+  queue.entries = [
+    deployEntry(41, {
+      section: "waiting",
+      waits: "failed",
+      state: "failed",
+      can: ["give_up"],
+    }),
+    deployEntry(42, { state: "requested", can: ["call_off"] }),
+  ];
+  await page.goto("/#deploys");
+  for (const [number, name] of [
+    [41, "Give up"],
+    [42, "Call off"],
+  ] as const) {
+    const row = entryRow(page, number);
+    const press = row.getByRole("button", { name, exact: true });
+    const question = row.getByRole("button", {
+      name: `${name} ferry-times#${number}?`,
+      exact: true,
+    });
+    const before = queue.sent.length;
+    await press.click();
+    await expect(question).toBeVisible();
+    await expect(row).toContainText("A pipeline that runs is not stopped.");
+    await row.getByRole("button", { name: "Cancel", exact: true }).click();
+    await expect(question).toHaveCount(0);
+    expect(queue.sent, "nothing is sent before the answer").toHaveLength(
+      before,
+    );
+
+    await press.click();
+    await question.click();
+    await expect
+      .poll(() => queue.sent.slice(before))
+      .toEqual([{ path: `/api/deploys/ferry-${number}/call-off`, body: {} }]);
+  }
+});
+
+test("a refusal stands by its entry, and a failed read keeps the queue in sight", async ({
+  page,
+  queue,
+}) => {
+  queue.entries = [deployEntry(41, { ...HELD, can: ["go_on"] })];
+  await page.goto("/#deploys");
+  queue.refusal = "The entry is not held any more.";
+  await entryRow(page, 41)
+    .getByRole("button", { name: "Go on", exact: true })
+    .click();
+  await expect(entryRow(page, 41)).toContainText(queue.refusal);
+
+  queue.unreadable = "the queue is damaged";
+  await queue.read();
+  const failure = page.locator("#deploys-failed");
+  await expect(failure).toHaveText(
+    "The deploys could not be read: the queue is damaged",
+  );
+  await expect(entryButton(page, 41)).toBeVisible();
+
+  queue.unreadable = "";
+  await queue.read();
+  await expect(failure).toHaveCount(0);
+});
+
+test("the sheet of an entry shows its runs and lines, and sends a line again", async ({
+  page,
+  queue,
+}) => {
+  queue.entries = [
+    deployEntry(41, {
+      state: "deploying",
+      runs: [
+        {
+          url: "https://github.com/harbour/ferry-times/actions/runs/7",
+          label: "Release",
+          state: "running",
+          stage: "staging",
+        },
+      ],
+      signals: [{ at: "2026-03-02T09:30:00Z", before: "the staging deploy" }],
+      lines: [
+        { kind: "requested", state: "confirmed", at: "2026-03-02T09:01:00Z" },
+        { kind: "go_on", state: "unconfirmed", at: "2026-03-02T09:31:00Z" },
+      ],
+      can: ["resend"],
+    }),
+  ];
+  await page.goto("/#deploys/ferry-41");
+  const sheet = entrySheet(page);
+  await expect(sheet.locator("h2")).toHaveText("Timetable 41");
+  await expect(
+    sheet.getByRole("link", { name: "Open ferry-times#41" }),
+  ).toHaveAttribute("href", pullUrl(41));
+  await expect(sheet.getByRole("link", { name: "Release" })).toBeVisible();
+  await expect(sheet).toContainText("Go on, before: the staging deploy");
+  await expect(sheet).toContainText("Request: received");
+  await expect(sheet).toContainText("Go on: sent, but not confirmed");
+
+  await sheet.getByRole("button", { name: "Send again", exact: true }).click();
+  await expect
+    .poll(() => queue.sent)
+    .toEqual([{ path: "/api/deploys/ferry-41/resend", body: {} }]);
+});
+
+test("a note is edited in the sheet, counted near its limit, and taken away when blank", async ({
+  page,
+  queue,
+}) => {
+  const path = "/api/deploys/ferry-41/note";
+  queue.entries = [
+    deployEntry(41, {
+      note: { text: "after lunch", at: "2026-03-02T09:00:00Z" },
+      can: ["note"],
+    }),
+  ];
+  await page.goto("/#deploys/ferry-41");
+  const sheet = entrySheet(page);
+  const edit = sheet.getByRole("button", { name: "Edit note", exact: true });
+  const field = sheet.getByLabel("Note for the hub");
+  const count = page.locator("#deploy-entry-note-count");
+  const save = sheet.getByRole("button", { name: "Save note", exact: true });
+
+  await edit.click();
+  await expect(field).toHaveValue("after lunch");
+  await expect(count).toHaveCount(0);
+  await field.fill("a".repeat(501));
+  await expect(count).toHaveText("501 of 500");
+  await expect(save).toBeDisabled();
+  await field.fill("a".repeat(500));
+  await expect(count).toHaveText("500 of 500");
+  await expect(save).toBeEnabled();
+
+  queue.refusal = "The hub has begun the deploy.";
+  await field.fill("before noon");
+  await save.click();
+  await expect(sheet).toContainText(queue.refusal);
+  await expect(field).toHaveValue("before noon");
+  expect(queue.sent).toEqual([{ path, body: { note: "before noon" } }]);
+
+  queue.refusal = "";
+  await expect(save).toBeEnabled();
+  await field.fill("  ");
+  await save.click();
+  await expect(field).toHaveCount(0);
+  expect(queue.sent.at(-1)).toEqual({ path, body: { note: null } });
+});
+
+test("on a phone the bar has the title and the way back, and long titles fit", async ({
+  page,
+  queue,
+  isMobile,
+  keptSession: { sid },
+}) => {
+  test.skip(!isMobile, "the desk has a head of its own there");
+  const title = `Timetable of ${"every-island-of-the-bay-".repeat(12)}`;
+  queue.hub = { state: "declared", sid, title, needing: 0, canStart: false };
+  queue.entries = [
+    deployEntry(41, {
+      ...HELD,
+      title,
+      note: { text: "x".repeat(500), at: "2026-03-02T09:00:00Z" },
+      can: ["go_on", "call_off", "note"],
+    }),
+    deployEntry(42, { title }),
+  ];
+  queue.offers = [{ ...deployOffer(sid, 45), title }];
+  await page.setViewportSize({ width: 375, height: 667 });
+  await page.goto("/");
+  await page.locator("#tab-deploys").click();
+  await expect(page.locator("#bar-name")).toHaveText("Deploys");
+  await expect(place(page).locator("h1")).toHaveCount(0);
+  await expect(entryButton(page, 41)).toBeVisible();
+
+  const expectNoSidewaysScroll = async (part: string) => {
+    const { width, visibleWidth } = await scrollOf(page.locator(part));
+    expect(width, part).toBeLessThanOrEqual(visibleWidth);
+  };
+  for (const part of ["html", "#page-pane", "#deploys"])
+    await expectNoSidewaysScroll(part);
+
+  await entryButton(page, 41).click();
+  await expect(entrySheet(page)).toBeVisible();
+  await expectNoSidewaysScroll("#deploy-entry");
+  await page.goBack();
+  await expect(entrySheet(page)).toBeHidden();
+
+  await expect(backButton(page)).toBeVisible();
+  await backToList(page);
+  await expect(place(page)).toBeHidden();
+});
+
+base(
+  "the hub's session has one row that leads to the deploys, and no deploy item",
+  async ({ page, sessions }) => {
+    const { sid } = await sessions.add({
+      items: { "berth-plan": { kind: "action", title: "Check the berths" } },
+    });
+    await DeployQueue.of(page, (reply) => {
+      const session = reply.sessions.find(({ id }) => id === sid);
+      const [item] = (session?.items ?? []) as Record<string, unknown>[];
+      changeSession(reply, sid, {
+        declaredViews: ["deployments"],
+        items: [
+          item,
+          { ...item, id: "ferry-41", kind: "deploy", title: "Timetable 41" },
+        ],
+      });
+    });
+    await page.goto(`/#${sid}`);
+    await expect(rowOf(page, "berth-plan")).toBeVisible();
+    await expect(page.getByText("Timetable 41")).toHaveCount(0);
+    await page
+      .locator("#hub-deploys")
+      .getByRole("button", { name: "Deploys", exact: true })
+      .click();
+    await expect(page).toHaveURL(/#deploys$/);
+    await expect(place(page)).toBeVisible();
+  },
+);

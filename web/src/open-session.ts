@@ -1,4 +1,5 @@
-/* Going to a session: from the list, a notice, a key, or right after it was started. */
+/* Going to a session, from the list, a notice, a key, or right after it was started, and to the
+   deploys. */
 
 import { refresh } from "./board-reading.ts";
 import { confirmEnd } from "./end-session.ts";
@@ -14,12 +15,14 @@ import {
 } from "./page.tsx";
 import { redraw } from "./redraw.ts";
 import { STARTING } from "./rules/fragment.ts";
+import type { DeploysAddress } from "./rules/fragment.ts";
 import { placeOnEntering } from "./rules/places.ts";
 import type { Place } from "./rules/places.ts";
 import {
   followStarting,
   rememberPlace,
   rememberedPlace,
+  selectDeploys,
   selectNone,
   selectSession,
 } from "./selected-session.ts";
@@ -29,6 +32,8 @@ import { put } from "./stores/keyed.ts";
 import * as SelectionStore from "./stores/selection.ts";
 import * as StartFormStore from "./stores/start-form.ts";
 import * as TapStore from "./stores/tap.ts";
+
+const DEPLOYS_ADDRESS: DeploysAddress = { sid: null, entry: null };
 
 /* Without a place the one remembered for the session applies. Going back does not return from it to
    what was on screen before. */
@@ -69,12 +74,23 @@ function goToSession(
   if (fromList) focusBackButton({ preventScroll: true });
 }
 
+/* From their row in the sessions list, or from the hub's own page. */
+export function openDeploys(): void {
+  const fromList = listInSight();
+  tellHistory({ what: "entered", address: DEPLOYS_ADDRESS });
+  goTo(DEPLOYS_ADDRESS);
+  if (fromList) focusBackButton({ preventScroll: true });
+}
+
 /* Null goes to the sessions list. */
-function goTo(target: { sid: string; place: Place } | null): void {
+function goTo(
+  target: { sid: string; place: Place } | DeploysAddress | null,
+): void {
   TapStore.awaited.value = null;
   hideStartForm();
-  if (target) selectSession(target.sid, target.place);
-  else selectNone();
+  if (!target) selectNone();
+  else if (target.sid === null) selectDeploys(target.entry);
+  else selectSession(target.sid, target.place);
   /* Another session or place leaves the session menu and a pending confirmation behind. */
   closeSessionMenu();
   confirmEnd(null);

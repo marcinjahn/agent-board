@@ -8,6 +8,7 @@ import { finePointer } from "./layout.ts";
 import { mainScroll, pagePane, placesBarRoom } from "./page.tsx";
 import { scrollerOf } from "./place.ts";
 import { frameFollows, framePlace, sheetPlace } from "./rules/page-layout.ts";
+import * as DeploysStore from "./stores/deploys.ts";
 import * as LayoutStore from "./stores/layout.ts";
 import * as OpenedStore from "./stores/opened.ts";
 import * as ControlsStore from "./stores/session-controls.ts";
@@ -16,8 +17,9 @@ import * as ControlsStore from "./stores/session-controls.ts";
    take away the bar of the places over it. */
 export function placeSheet(): void {
   const resume = ControlsStore.resumeSheet.value !== null;
-  if (!OpenedStore.opened.value && !LayoutStore.menuOpen.value && !resume)
-    return;
+  const opened =
+    OpenedStore.opened.value !== null || DeploysStore.opened.value !== null;
+  if (!opened && !LayoutStore.menuOpen.value && !resume) return;
   const arrangement = drawnAs("phone") ? "phone" : "desk";
   const follows = frameFollows({
     arrangement,
@@ -57,9 +59,10 @@ export function followPane(): void {
   observer.observe(mainScroll());
 }
 
-/* The menu and the sheet to resume a session open without a draw of the page. A subscriber runs as
-   the store changes, so the box is measured before they are drawn. */
+/* The menu, the sheet to resume a session and that of a deploy open without a draw of the page. A
+   subscriber runs as the store changes, so the box is measured before they are drawn. */
 export function followMenu(): void {
+  DeploysStore.opened.subscribe(placeSheet);
   LayoutStore.menuOpen.subscribe(placeSheet);
   ControlsStore.resumeSheet.subscribe(placeSheet);
 }

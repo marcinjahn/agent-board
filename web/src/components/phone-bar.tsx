@@ -1,6 +1,6 @@
 /* The bar that heads the page of a phone. Over the sessions list it names the list and has the
    Settings button; over a session it has the way back to the list, the session's name and state and
-   the button of its menu. */
+   the button of its menu. Over the deploys it has the way back and their name. */
 
 import { createRef } from "preact";
 import type { ComponentChildren } from "preact";
@@ -23,11 +23,12 @@ import {
 } from "../sessions.ts";
 import type { ListedSession } from "../sessions.ts";
 import * as BoardStore from "../stores/board.ts";
+import * as DeploysStore from "../stores/deploys.ts";
 import * as LayoutStore from "../stores/layout.ts";
 import * as TerminalStore from "../stores/terminal.ts";
 import { Icon, Mark, SilencedBell } from "./marks.tsx";
 
-/* What the bar says of the session on screen. */
+/* What the bar says of the session or the deploys on screen. */
 export type BarTitle = {
   name: string;
   tag: SessionTag | null;
@@ -44,11 +45,22 @@ export type BarTitle = {
 
 /* ---------- what is read from the stores ---------- */
 
-/* Null while the bar does not head the page or there is no session on screen. */
+const DEPLOYS_TITLE = {
+  name: "Deploys",
+  tag: null,
+  silenced: false,
+  label: null,
+  note: "",
+  mark: null,
+} as const;
+
+/* Null while the bar does not head the page or there is neither a session nor the deploys on
+   screen. */
 export function readBarTitle(): BarTitle | null {
-  if (!barStands()) return null;
-  const session =
-    BoardStore.phase.value === "ready" ? currentSession() : undefined;
+  if (!barStands() || BoardStore.phase.value !== "ready") return null;
+  if (DeploysStore.chosen.value)
+    return { ...DEPLOYS_TITLE, others: otherSessionsWaiting() };
+  const session = currentSession();
   if (!session) return null;
   /* Of a board that cannot be read only the end of its session is known. */
   const shown =

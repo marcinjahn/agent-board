@@ -74,6 +74,8 @@ const DRAWINGS = {
   items: ["M2 3h3v3H2zM2 10h3v3H2z", "M8 4.5h6M8 11.5h6"],
   /* A flag to reach */
   initiative: ["M3.5 14.5V2", "M3.5 2.5h9l-2.5 3 2.5 3h-9"],
+  /* What goes up and out */
+  deploys: ["M8 10.5v-8M4.5 6L8 2.5 11.5 6", "M2.5 9.5v4h11v-4"],
   "bell-off": [
     "M4.5 11V7a3.5 3.5 0 0 1 7 0v4l1 1h-9z",
     "M7 14h2",

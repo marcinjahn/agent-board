@@ -61,6 +61,7 @@ import type { ListedSession } from "./sessions.ts";
 import { placeSheet } from "./sheet-place.ts";
 import { followOpenedStep } from "./step-work.ts";
 import * as BoardStore from "./stores/board.ts";
+import * as DeploysStore from "./stores/deploys.ts";
 import * as DrawingStore from "./stores/drawing.ts";
 import * as LayoutStore from "./stores/layout.ts";
 import * as OpenedStore from "./stores/opened.ts";
@@ -100,7 +101,8 @@ function drawAll(): void {
   const followPanes = rememberPaneFocus();
   const session =
     (BoardStore.phase.value === "ready" && currentSession()) || null;
-  nameWindow(session && displayedTitle(session));
+  const deploys = DeploysStore.chosen.value;
+  nameWindow(deploys ? "Deploys" : session && displayedTitle(session));
   const shown = viewsShown(session);
   const controlled = shown.control ? session : null;
   LayoutStore.shown.value = shown;
@@ -168,10 +170,13 @@ function readOverview(
   const hidden = DrawingStore.hiddenLists.value;
   const last = before ?? hidden;
   const state = listed ? null : readPageState(session);
+  const inPlaceOfSession = listInSight() || DeploysStore.chosen.value;
   return {
-    /* The Control view alone keeps the header, and the sessions list as a page leaves room only for
-       what the board says in its place. */
-    hidden: shown.overview ? listInSight() && state === null : !header.content,
+    /* The Control view alone keeps the header. The deploys, and the sessions list as a page, leave
+       room only for what the board says in their place. */
+    hidden: shown.overview
+      ? inPlaceOfSession && state === null
+      : !header.content,
     header,
     state,
     lists: listed && readLists(listed, before, hidden),

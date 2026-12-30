@@ -11,10 +11,12 @@ import {
   pagePane,
   placesBarRoom,
 } from "./page.tsx";
+import { DEPLOYS } from "./rules/fragment.ts";
 import { openRowsOf, stepsBetween } from "./rules/list-outline.ts";
 import * as ListUpdate from "./rules/list-update.ts";
 import type { Area, PlacedRow } from "./rules/list-update.ts";
 import type { OverviewPlace } from "./rules/places.ts";
+import * as DeploysStore from "./stores/deploys.ts";
 import * as DrawingStore from "./stores/drawing.ts";
 import * as SelectionStore from "./stores/selection.ts";
 import * as TapStore from "./stores/tap.ts";
@@ -251,15 +253,18 @@ function goBack(place: OverviewPlace): boolean {
   return true;
 }
 
-/* The Overview starts at its top when another session comes on screen, and a place that is shown
-   again after it was not goes back to where it was. */
+/* The Overview starts at its top when another session or the deploys come on screen, and a place that
+   is shown again after it was not goes back to where it was. */
 function startAtTop(
   before: ListsSnapshot | null,
   now: ListsSnapshot | null,
 ): void {
-  const arrived = DrawingStore.drawnSid.value !== SelectionStore.sid.value;
+  const onScreen = DeploysStore.chosen.value
+    ? DEPLOYS
+    : SelectionStore.sid.value;
+  const arrived = DrawingStore.drawnSid.value !== onScreen;
   const shownAgain = !!now && now.shownAs !== before?.shownAs;
-  DrawingStore.drawnSid.value = SelectionStore.sid.value;
+  DrawingStore.drawnSid.value = onScreen;
   if (arrived) DrawingStore.placeLeft.value = {};
   if (arrived || (shownAgain && !goBack(now.place)))
     overviewScroller().scrollTo({ top: 0, behavior: "instant" });

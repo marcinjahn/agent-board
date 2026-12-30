@@ -22,7 +22,6 @@ var NAMES = [
   "terminal",
   "sessions",
   "split",
-  "deployments-folds",
   "initiative-folds",
 ];
 
@@ -53,7 +52,4 @@ function attempt<Rest extends string[], Answer>(
 
 export type { Read, Write };
 
-export {
-  NAMES,
-  carryOver,
-};
+export { NAMES, carryOver };

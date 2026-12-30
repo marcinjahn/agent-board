@@ -244,10 +244,7 @@ const HEADS: [
   kind: string | null,
   progress: Views.Progress | null,
   figures: number[] | null,
-][] = [
-  ["initiative", "Initiative", { done: 1, total: 5 }, [0, 2, 2]],
-  ["deployments", null, null, null],
-];
+][] = [["initiative", "Initiative", { done: 1, total: 5 }, [0, 2, 2]]];
 
 for (const [name, kind, progress, figures] of HEADS) {
   test(`the head of the view ${name} has the kind, the progress and the figures of its model`, async () => {

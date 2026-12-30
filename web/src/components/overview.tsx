@@ -5,6 +5,7 @@
 import type { ComponentChildren } from "preact";
 
 import { placePanelAttributes } from "../marks.ts";
+import { openDeploys } from "../open-session.ts";
 import type {
   InitiativeView,
   ItemsPart,
@@ -12,6 +13,7 @@ import type {
 } from "../overview-lists.ts";
 import { CustomViewGroup } from "./custom-view.tsx";
 import { DrawnOnChange } from "./drawn-on-change.ts";
+import { ListRow } from "./grouped-list.tsx";
 import { InitiativePart } from "./initiative-part.tsx";
 import { FinishedItems, ItemGroup, Search } from "./items-frame.tsx";
 import { PageStateText } from "./page-states.tsx";
@@ -92,8 +94,8 @@ type ItemsLists = Omit<
 
 /* What the items' place draws, which a change of anything else leaves alone. */
 function itemsOf(lists: ListsSnapshot): ItemsLists {
-  const { sid, parts, empty, search, query } = lists;
-  return { sid, parts, empty, search, query };
+  const { sid, deploys, parts, empty, search, query } = lists;
+  return { sid, deploys, parts, empty, search, query };
 }
 
 type ContentProps = {
@@ -121,6 +123,13 @@ class ItemsContent extends PlaceContent<ContentProps & ItemsLists> {
     return (
       <>
         {lists.search && <Search query={lists.query} />}
+        {lists.deploys && (
+          <div class="grouped" id="hub-deploys">
+            <ul class="grouped-rows" role="list">
+              <ListRow title="Deploys" chevron onClick={openDeploys} />
+            </ul>
+          </div>
+        )}
         {empty && <p class="empty items-empty">{empty}</p>}
         {parts.map((part) => (
           <PartOfItems

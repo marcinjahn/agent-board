@@ -4,8 +4,10 @@
 import { Component, createRef } from "preact";
 import type { RefObject } from "preact";
 
-import { openFromList } from "../open-session.ts";
+import { openDeploys, openFromList } from "../open-session.ts";
 import type { PauseAllSnapshot } from "../pause-all.ts";
+import type { DeploysRow } from "../rules/deploys.ts";
+import { DEPLOYS } from "../rules/fragment.ts";
 import type { RowMark } from "../rules/row-marks.ts";
 import { silencedEnding, taggedEnding } from "../rules/session-tag.ts";
 import { openSessionsName } from "../rules/sessions-rail.ts";
@@ -42,6 +44,8 @@ export function focusSessionsClose(): void {
 }
 
 type RailProps = {
+  /** Null while the board says nothing of the deploys. */
+  deploys: DeploysRow | null;
   rail: SessionsRailSnapshot;
   /** The board was read. */
   ready: boolean;
@@ -53,7 +57,11 @@ type RailProps = {
   onOpenSettings: (opener: HTMLElement) => void;
 };
 
-function currentId(rail: SessionsRailSnapshot): string | undefined {
+function currentId({
+  deploys,
+  rail,
+}: Pick<RailProps, "deploys" | "rail">): string | undefined {
+  if (deploys?.current) return DEPLOYS;
   return rail.sessions.find(({ current }) => current)?.id;
 }
 
@@ -76,7 +84,7 @@ export class SessionsRail extends Component<RailProps> {
     _state: unknown,
     keepsInSight: boolean,
   ): void {
-    if (keepsInSight || currentId(this.props.rail) !== currentId(before.rail))
+    if (keepsInSight || currentId(this.props) !== currentId(before))
       this.revealCurrent();
   }
 
@@ -96,12 +104,17 @@ export class SessionsRail extends Component<RailProps> {
     return (
       next.ready !== this.props.ready ||
       next.startFormShown !== this.props.startFormShown ||
-      JSON.stringify([next.rail, next.pauseAll]) !==
-        JSON.stringify([this.props.rail, this.props.pauseAll])
+      JSON.stringify([next.deploys, next.rail, next.pauseAll]) !==
+        JSON.stringify([
+          this.props.deploys,
+          this.props.rail,
+          this.props.pauseAll,
+        ])
     );
   }
 
   override render({
+    deploys,
     rail,
     ready,
     startFormShown,
@@ -130,6 +143,12 @@ export class SessionsRail extends Component<RailProps> {
           )}
         </button>
         <nav class="rail-sessions" aria-label="Sessions">
+          {deploys && (
+            <DeploysButton
+              deploys={deploys}
+              buttonRef={deploys.current ? this.currentButton : undefined}
+            />
+          )}
           {rail.sessions.map((session) => (
             <RailButton
               key={session.id}
@@ -151,10 +170,37 @@ export class SessionsRail extends Component<RailProps> {
   }
 }
 
-type RailButtonProps = {
-  session: RailSession;
-  buttonRef: RefObject<HTMLButtonElement | null> | undefined;
-};
+type ButtonRef = RefObject<HTMLButtonElement | null> | undefined;
+
+function DeploysButton({
+  deploys: { words, waiting, current },
+  buttonRef,
+}: {
+  deploys: DeploysRow;
+  buttonRef: ButtonRef;
+}) {
+  return (
+    <button
+      ref={buttonRef}
+      type="button"
+      class="rail-session"
+      id="rail-tab-deploys"
+      aria-label={"Deploys" + (words && ", " + words)}
+      aria-current={current ? "true" : undefined}
+      title={"Deploys" + (words && "\n" + words)}
+      onClick={openDeploys}
+    >
+      <Icon name="deploys" />
+      {waiting > 0 && (
+        <span class="count rail-count" aria-hidden="true">
+          {waiting}
+        </span>
+      )}
+    </button>
+  );
+}
+
+type RailButtonProps = { session: RailSession; buttonRef: ButtonRef };
 
 function RailButton({ session, buttonRef }: RailButtonProps) {
   const { id, title, state, mark, current, tag, paused, silenced } = session;

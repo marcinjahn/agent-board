@@ -4,8 +4,11 @@ import { Component, createRef } from "preact";
 import { useLayoutEffect } from "preact/hooks";
 
 import { barStands } from "../frame.ts";
-import { openFromList, toggleEnded } from "../open-session.ts";
+import { openDeploys, openFromList, toggleEnded } from "../open-session.ts";
 import { pagePane } from "../page.tsx";
+import { deploysRow } from "../rules/deploys.ts";
+import type { DeploysRow } from "../rules/deploys.ts";
+import { DEPLOYS } from "../rules/fragment.ts";
 import { lineWords } from "../rules/line-parts.ts";
 import * as PageLayout from "../rules/page-layout.ts";
 import type { Arrangement } from "../rules/page-layout.ts";
@@ -25,12 +28,16 @@ import {
   tabsWanted,
 } from "../sessions.ts";
 import type { RowOfSession } from "../sessions.ts";
+import * as DeploysStore from "../stores/deploys.ts";
 import * as DrawingStore from "../stores/drawing.ts";
 import * as LayoutStore from "../stores/layout.ts";
 import * as SelectionStore from "../stores/selection.ts";
 import { ListGroup, ListRow } from "./grouped-list.tsx";
 import { LineParts } from "./line-parts.tsx";
 import { Count } from "./marks.tsx";
+
+/* The row that opens the deploys, which on a phone leads to a page of its own. */
+type DeploysEntrance = DeploysRow & { leadsOn: boolean };
 
 /* What the row of a session or of a starting session shows. */
 type Tab = SessionRow &
@@ -47,6 +54,8 @@ type Tab = SessionRow &
 
 export type SessionsSnapshot = {
   hidden: boolean;
+  /** Null while the board says nothing of the deploys. */
+  deploys: DeploysEntrance | null;
   tabs: Tab[];
   /** How many have ended, with a row or without, and how many of them are silenced. */
   ended: number;
@@ -88,8 +97,15 @@ export function readSessions(arrangement: Arrangement): SessionsSnapshot {
     (tab) => tab.current && tab.group === "ended",
   );
   const endedElsewhere = endedSessions();
+  const deploys = deploysRow(
+    DeploysStore.summary.value,
+    DeploysStore.chosen.value,
+  );
   return {
-    hidden: !tabsWanted() || (arrangement === "phone" && !listInSight()),
+    hidden:
+      (!tabsWanted() && !deploys) ||
+      (arrangement === "phone" && !listInSight()),
+    deploys: deploys && { ...deploys, leadsOn: arrangement === "phone" },
     tabs,
     ended: endedElsewhere.length + endedOnScreen.length,
     endedSilenced:
@@ -152,8 +168,16 @@ function Groups({
   sessions: SessionsSnapshot;
   timeLabels: number;
 }) {
+  const { deploys } = sessions;
   return (
     <>
+      {deploys && (
+        <div class="grouped" id="deploys-row">
+          <ul class="grouped-rows" role="list">
+            <DeploysTab {...deploys} />
+          </ul>
+        </div>
+      )}
       {SESSION_GROUPS.map(({ name, label }) => {
         const tabs = sessions.tabs.filter((tab) => tab.group === name);
         const all = name === "ended" ? sessions.ended : tabs.length;
@@ -189,6 +213,23 @@ function Groups({
         );
       })}
     </>
+  );
+}
+
+/* The number alone says that something waits, so the row has no mark. */
+function DeploysTab({ words, waiting, current, leadsOn }: DeploysEntrance) {
+  return (
+    <ListRow
+      id="tab-deploys"
+      class="tab"
+      title="Deploys"
+      line={words || undefined}
+      count={waiting > 0 && <Count counted={{ count: waiting, toRead: 0 }} />}
+      chevron={leadsOn}
+      aria-current={current ? "true" : undefined}
+      data-waiting={waiting > 0 ? "" : undefined}
+      onClick={openDeploys}
+    />
   );
 }
 
@@ -334,11 +375,13 @@ export function scrollListTo(top: number): void {
 export function revealNewCurrentTab(): void {
   if (!inPage()) return;
   const { nav } = elements();
-  if (nav.hidden || DrawingStore.listSid.value === SelectionStore.sid.value)
-    return;
+  const current = DeploysStore.chosen.value
+    ? DEPLOYS
+    : SelectionStore.sid.value;
+  if (nav.hidden || DrawingStore.listSid.value === current) return;
   const tab = nav.querySelector('.tab[aria-current="true"]');
   if (!tab) return;
-  DrawingStore.listSid.value = SelectionStore.sid.value;
+  DrawingStore.listSid.value = current;
   const seen = nav.getBoundingClientRect();
   const box = tab.getBoundingClientRect();
   const bottom =

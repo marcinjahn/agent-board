@@ -1,7 +1,9 @@
-/* Which session is on screen and at which place: choosing it by the address, following it when it
-   goes on under another id, and what becomes of a starting one. */
+/* Which session is on screen and at which place, or whether the deploys are: choosing it by the
+   address, following a session when it goes on under another id, and what becomes of a starting
+   one. */
 
 import { hashTarget } from "./address.ts";
+import { readDeploys } from "./deploys-reading.ts";
 import { tellHistory } from "./page-history.ts";
 import { setNote } from "./page.tsx";
 import type { StartingSession, StartingSessionReply } from "./payloads.ts";
@@ -25,6 +27,7 @@ import {
 } from "./sessions.ts";
 import * as BoardStore from "./stores/board.ts";
 import type { ShownStartingSession } from "./stores/board.ts";
+import * as DeploysStore from "./stores/deploys.ts";
 import * as LayoutStore from "./stores/layout.ts";
 import * as Remembered from "./stores/remembered.ts";
 import * as SelectionStore from "./stores/selection.ts";
@@ -72,12 +75,16 @@ export function forgetViewsOfOtherSessions(): void {
 
 /* ---------- choosing ---------- */
 
-/* The address wins and its view is remembered. With one pane in sight an address without a session
-   is the sessions list; side by side the session on screen stays, else the first one opens at the place
-   remembered for it. A starting session in the address is shown even when the board does not list
-   it: followStarting() finds out what became of it. */
+/* The address wins and its view is remembered. With one pane in sight an empty address is the
+   sessions list; side by side the session or the deploys on screen stay, else the first session opens
+   at the place remembered for it. A starting session in the address is shown even when the board does
+   not list it: followStarting() finds out what became of it. */
 export function chooseSession(): void {
   const wanted = hashTarget();
+  if (wanted?.sid === null) {
+    selectDeploys(wanted.entry);
+    return;
+  }
   const phone = LayoutStore.arrangement.value === "phone";
   if (phone && !wanted) {
     selectNone();
@@ -94,6 +101,7 @@ export function chooseSession(): void {
   }
   const current = currentSession();
   if (current && !current.archived) return;
+  if (DeploysStore.chosen.value && !phone) return;
   if (phone) {
     tellHistory({ what: "corrected", address: null });
     selectNone();
@@ -129,13 +137,34 @@ export function leaveLostPlace(): void {
 }
 
 export function selectNone(): void {
+  leaveDeploys();
   SelectionStore.place.value = "items";
   select(null);
 }
 
 export function selectSession(sid: string, place: Place): void {
+  leaveDeploys();
   SelectionStore.place.value = place;
   select(sid);
+}
+
+/* The deploys are no session, so none is selected beside them. */
+export function selectDeploys(entry: string | null): void {
+  SelectionStore.place.value = "items";
+  select(null);
+  DeploysStore.opened.value = entry;
+  if (DeploysStore.chosen.value) return;
+  DeploysStore.chosen.value = true;
+  DeploysStore.deployedOpen.value = false;
+  DeploysStore.deployedWhole.value = false;
+  readDeploys();
+}
+
+function leaveDeploys(): void {
+  DeploysStore.chosen.value = false;
+  DeploysStore.opened.value = null;
+  DeploysStore.confirming.value = null;
+  DeploysStore.refusals.value = {};
 }
 
 function select(sid: string | null): void {
@@ -164,7 +193,7 @@ export function readItems(): void {
 /* Whether the board on the page has what the address names, if it names anything. */
 export function addressKnown(): boolean {
   const target = hashTarget();
-  if (!target) return true;
+  if (!target || target.sid === null) return true;
   const { sid } = target;
   return (
     startingName(sid) !== null ||
@@ -177,22 +206,30 @@ export function addressKnown(): boolean {
   );
 }
 
-/* Whether the session and the place on screen are those of the address. */
+/* Whether what is on screen is what the address names. */
 export function addressShown(): boolean {
   const target = hashTarget();
   const sid = SelectionStore.sid.value;
-  return target
-    ? target.sid === sid && target.place === SelectionStore.place.value
-    : sid === null;
+  const deploys = DeploysStore.chosen.value;
+  if (!target) return sid === null && !deploys;
+  if (target.sid === null)
+    return deploys && target.entry === DeploysStore.opened.value;
+  return target.sid === sid && target.place === SelectionStore.place.value;
 }
 
 export function showAddressed(): void {
   followSession(false);
   chooseSession();
-  /* Beside the list, an address without a session leaves the one on screen. */
+  /* Beside the list, an empty address leaves what is on screen. */
   const sid = SelectionStore.sid.value;
-  if (sid !== null && !hashTarget())
-    correctAddress(sid, SelectionStore.place.value);
+  if (!hashTarget()) {
+    if (sid !== null) correctAddress(sid, SelectionStore.place.value);
+    else if (DeploysStore.chosen.value)
+      tellHistory({
+        what: "corrected",
+        address: { sid: null, entry: DeploysStore.opened.value },
+      });
+  }
   redraw();
   followStarting(null);
 }
@@ -203,6 +240,10 @@ export function showAddressed(): void {
    while the session is between the old sid's end and the new one's start. */
 export function followSession(fromPoll: boolean): void {
   const address = hashTarget();
+  if (address?.sid === null) {
+    SelectionStore.held.value = null;
+    return;
+  }
   const sid = address?.sid ?? SelectionStore.sid.value;
   if (!sid) {
     SelectionStore.held.value = null;

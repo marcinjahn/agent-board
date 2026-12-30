@@ -1,0 +1,286 @@
+/* The sheet of the one deploy that is open by itself. It follows the queue on its own. */
+
+import { createRef } from "preact";
+import type { ComponentChildren } from "preact";
+import { useLayoutEffect, useRef } from "preact/hooks";
+
+import {
+  changeNoteDraft,
+  dropNoteDraft,
+  editNote,
+  pressEntry,
+  pressKey,
+  saveNote,
+} from "../deploys-presses.ts";
+import { closeEntry, leaveEntry } from "../opened-deploy.ts";
+import type { DeployEntry } from "../payloads.ts";
+import {
+  deployRef,
+  deployTitle,
+  lineWords,
+  noteFits,
+  resendable,
+  runLabel,
+} from "../rules/deploys.ts";
+import { displayedTitle, sessionOf } from "../sessions.ts";
+import * as DeploysStore from "../stores/deploys.ts";
+import { DeployNoteField } from "./deploy-note-field.tsx";
+import {
+  DeployState,
+  DeployWords,
+  EntryPresses,
+  hasPresses,
+  RunState,
+  SessionButton,
+} from "./deploy-parts.tsx";
+import { SafeLink, Since } from "./row-parts.tsx";
+import { Sheet } from "./sheet.tsx";
+
+const WIDTH = 640;
+
+const dialog = createRef<HTMLDialogElement>();
+const body = createRef<HTMLDivElement>();
+
+export function deployRowId(id: string): string {
+  return "deploy-row-" + id;
+}
+
+export function isTypedInEntry(element: Element | null): boolean {
+  return (
+    element instanceof HTMLTextAreaElement &&
+    !!dialog.current?.contains(element)
+  );
+}
+
+/* What scrolls gets the focus, so that the keys scroll it. */
+export function focusEntrySheet(): void {
+  body.current?.focus({ preventScroll: true });
+}
+
+/* `timeLabels` is another number when it is to say anew how long ago something was. */
+export function DeployEntrySheet(_: { timeLabels: number }) {
+  const opened = DeploysStore.opened.value;
+  const entry =
+    DeploysStore.answer.value?.entries.find(({ id }) => id === opened) ?? null;
+  useFocusOf(entry?.id ?? null);
+  return (
+    <Sheet
+      id="deploy-entry"
+      label={entry ? deployTitle(entry) : ""}
+      open={entry !== null}
+      over="pane"
+      width={WIDTH}
+      dialogRef={dialog}
+      bodyRef={body}
+      head={
+        <>
+          <span
+            class={
+              "sheet-kind" + (entry?.section === "waiting" ? " waits" : "")
+            }
+          >
+            Deploy
+          </span>
+          {entry && <span class="sheet-id">{deployRef(entry)}</span>}
+        </>
+      }
+      foot={entry && hasPresses(entry) && <EntryPresses entry={entry} />}
+      onClose={closeEntry}
+      onEscape={leaveEntry}
+    >
+      {entry && <EntryContent key={entry.id} entry={entry} />}
+    </Sheet>
+  );
+}
+
+/* An opened sheet takes the focus, and a closed one gives it to the row that it was opened from. */
+function useFocusOf(id: string | null): void {
+  const last = useRef<string | null>(null);
+  useLayoutEffect(() => {
+    const left = last.current;
+    last.current = id;
+    if (id !== null) focusEntrySheet();
+    else if (left !== null)
+      document
+        .getElementById(deployRowId(left))
+        ?.focus({ preventScroll: true });
+  }, [id]);
+}
+
+function EntryContent({ entry }: { entry: DeployEntry }) {
+  return (
+    <>
+      <h2 class="sheet-title">{deployTitle(entry)}</h2>
+      <div class="row">
+        <DeployState entry={entry} />
+        <SafeLink
+          url={entry.url}
+          label={"Open " + deployRef(entry)}
+          otherwise={deployRef(entry)}
+        />
+      </div>
+      <DeployWords entry={entry} />
+      <Note entry={entry} />
+      <Asked entry={entry} />
+      <Runs entry={entry} />
+      <Signals entry={entry} />
+      <Lines entry={entry} />
+    </>
+  );
+}
+
+function Note({ entry }: { entry: DeployEntry }) {
+  const { id, note, can } = entry;
+  const draft = DeploysStore.noteDrafts.value[id];
+  const saving = !!DeploysStore.pressing.value[pressKey(id, "note")];
+  /* What is typed stays in sight also when the note can no longer be changed. */
+  if (draft === undefined)
+    return can.includes("note") ? (
+      <div class="row">
+        <button type="button" class="btn quiet" onClick={() => editNote(entry)}>
+          {note ? "Edit note" : "Add a note"}
+        </button>
+      </div>
+    ) : null;
+  return (
+    <form
+      class="deploy-note-form"
+      onSubmit={(event) => {
+        event.preventDefault();
+        if (noteFits(draft)) void saveNote(id);
+      }}
+    >
+      <DeployNoteField
+        id="deploy-entry-note"
+        label="Note for the hub"
+        value={draft}
+        placeholder="stop before the production deploy and wait for my signal"
+        disabled={saving}
+        onInput={(text) => changeNoteDraft(id, text)}
+      />
+      <div class="row">
+        <button
+          type="submit"
+          class="btn primary"
+          disabled={saving || !noteFits(draft)}
+        >
+          Save note
+        </button>
+        <button
+          type="button"
+          class="btn quiet"
+          disabled={saving}
+          onClick={() => dropNoteDraft(id)}
+        >
+          Cancel
+        </button>
+      </div>
+    </form>
+  );
+}
+
+function Asked({
+  entry: { requestedBy, requestedAt, finishedAt, offeredBy },
+}: {
+  entry: DeployEntry;
+}) {
+  const offering = offeredBy ? sessionOf(offeredBy) : undefined;
+  return (
+    <>
+      <p class="hint">
+        {requestedBy === "hub"
+          ? "Added in the hub's terminal"
+          : "Requested by you"}{" "}
+        <Since iso={requestedAt} />
+        {finishedAt && (
+          <>
+            {" · Finished "}
+            <Since iso={finishedAt} />
+          </>
+        )}
+      </p>
+      {offering && (
+        <div class="row">
+          <span class="hint">Offered by</span>
+          <SessionButton sid={offering.id} name={displayedTitle(offering)} />
+        </div>
+      )}
+    </>
+  );
+}
+
+function Runs({ entry: { runs } }: { entry: DeployEntry }) {
+  if (!runs.length) return null;
+  return (
+    <Part title="Runs">
+      {runs.map((run, index) => (
+        <li key={index} class="row">
+          <SafeLink
+            url={run.url}
+            label={runLabel(run)}
+            otherwise={runLabel(run)}
+          />
+          <RunState run={run} />
+          {run.stage && <span class="hint">{run.stage}</span>}
+        </li>
+      ))}
+    </Part>
+  );
+}
+
+function Signals({ entry: { signals } }: { entry: DeployEntry }) {
+  if (!signals.length) return null;
+  return (
+    <Part title="Your signals">
+      {signals.map(({ at, before }) => (
+        <li key={at}>
+          Go on, before: {before} <Since iso={at} />
+        </li>
+      ))}
+    </Part>
+  );
+}
+
+function Lines({ entry }: { entry: DeployEntry }) {
+  const { id, lines } = entry;
+  if (!lines.length && !resendable(entry)) return null;
+  return (
+    <Part title="Typed to the hub">
+      {lines.map((line) => {
+        const { what, delivery } = lineWords(line);
+        return (
+          <li key={line.kind + line.at}>
+            {what}: {delivery} <Since iso={line.at} />
+          </li>
+        );
+      })}
+      {resendable(entry) && (
+        <li>
+          <button
+            type="button"
+            class="btn quiet"
+            disabled={!!DeploysStore.pressing.value[pressKey(id, "resend")]}
+            onClick={() => pressEntry(entry, "resend")}
+          >
+            Send again
+          </button>
+        </li>
+      )}
+    </Part>
+  );
+}
+
+function Part({
+  title,
+  children,
+}: {
+  title: string;
+  children: ComponentChildren;
+}) {
+  return (
+    <section class="deploy-part">
+      <h3>{title}</h3>
+      <ul role="list">{children}</ul>
+    </section>
+  );
+}

@@ -163,7 +163,8 @@ export function GroupLabel({
   );
 }
 
-/* A row that is one target, with a second one beside it only where there is an `unfold`. `box`
+/* A row that is one target, with a second one beside it only where there is an `unfold`, and with
+   what stands in `below` under it, which is no part of the target. `box`
    stands in place of the `mark`, `number` quietly in a column of its own before the text. `line`
    takes the lines that it needs, and `lineMark` stands before it. `strong` is for what waits for the
    user and `faint` for what is over. A `nested` row belongs to the one above and, where the window
@@ -190,6 +191,7 @@ export function ListRow({
   count,
   chevron,
   unfold,
+  below,
   ...attributes
 }: Omit<ButtonHTMLAttributes, "class" | "title"> & {
   class?: string;
@@ -211,6 +213,7 @@ export function ListRow({
   count?: ComponentChildren;
   chevron?: boolean;
   unfold?: Unfold;
+  below?: ComponentChildren;
 }) {
   const signs = (paused || silenced) && (
     <>
@@ -278,6 +281,7 @@ export function ListRow({
           <Icon name="chevron" />
         </button>
       )}
+      {below && <div class="grouped-below">{below}</div>}
     </li>
   );
 }

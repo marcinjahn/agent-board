@@ -1,9 +1,11 @@
 /* Reading the board from the server, again and again, and taking what it says into the stores. */
 
 import { hashTarget, takeAddressedItem } from "./address.ts";
+import { followDeploys, readDeploys } from "./deploys-reading.ts";
 import { showNeedsYouCount } from "./needs-you.ts";
 import { expectTap, landTap, notifyOfBoard } from "./notices.ts";
 import { leaveSession } from "./open-session.ts";
+import { dropEntry } from "./opened-deploy.ts";
 import {
   isReturning,
   settleReturn,
@@ -13,7 +15,11 @@ import {
   tellHistory,
 } from "./page-history.ts";
 import { closeOverlays, closeSheets, hideStartForm, setNote } from "./page.tsx";
-import type { BoardReply, UnreadableBoard } from "./payloads.ts";
+import type {
+  BoardReply,
+  DeploysSummary,
+  UnreadableBoard,
+} from "./payloads.ts";
 import { keepPlace } from "./place.ts";
 import { requestRedraw } from "./redraw.ts";
 import type { Address } from "./rules/fragment.ts";
@@ -49,6 +55,7 @@ import { readSessionControls } from "./session-controls.ts";
 import { needsYouCount, sessionOf, startingListed } from "./sessions.ts";
 import * as BoardStore from "./stores/board.ts";
 import type { UnreadableSession } from "./stores/board.ts";
+import * as DeploysStore from "./stores/deploys.ts";
 import * as EndingStore from "./stores/ending.ts";
 import { drop, put } from "./stores/keyed.ts";
 import * as LayoutStore from "./stores/layout.ts";
@@ -86,6 +93,7 @@ export function poll(): void {
       if (!BoardStore.offline.value) {
         askForDetails();
         readSessionControls();
+        followDeploys();
       }
       NotificationStore.readSwitchFacts();
     });
@@ -180,6 +188,7 @@ let sessionAsked: string | null = null;
 /* The system can open a notification's address in a page that was suspended before the session
    began. */
 function showNewAddress(): void {
+  dropEntry();
   closeSheets();
   hideStartForm();
   if (BoardStore.phase.value !== "ready") {
@@ -223,7 +232,7 @@ function showEntry(): void {
 
 /* Awaits the item of an address; an address without one ends the wait for any other. */
 function expectAddressed(target: Address | null): void {
-  if (target && target.item !== null)
+  if (target && target.sid !== null && target.item !== null)
     expectTap(
       { sid: target.sid, view: viewOf(target.place), item: target.item },
       true,
@@ -273,6 +282,7 @@ function applyBoard(
     !Array.isArray(board.moved)
       ? board.moved
       : {};
+  takeDeploysSummary(board.deploys ?? null);
   followSession(true);
   followMovedMessages(BoardStore.sessions.value, BoardStore.moved.value);
   forgetViewsOfOtherSessions();
@@ -287,6 +297,14 @@ function applyBoard(
   chooseSession();
   readItems();
   reviewDetails();
+}
+
+/* Another stamp than the last one says that the queue on screen is out of date. */
+function takeDeploysSummary(summary: DeploysSummary | null): void {
+  const stamp = DeploysStore.summary.value?.stamp;
+  DeploysStore.summary.value = summary;
+  if (DeploysStore.chosen.value && summary && summary.stamp !== stamp)
+    void readDeploys();
 }
 
 /* A board the server could not read stays in view as a session of its own, which says so. */

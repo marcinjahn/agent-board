@@ -29,12 +29,12 @@
   }
 
   /* The labels of the groups bring the room above them. */
-  :is(#main-items, #main-initiative) {
+  :is(#main-items, #main-initiative, .deploys-queue) {
     gap: 0;
   }
 
   /* The groups keep their own distance from the sides, so they end where the header does. */
-  .wrap[data-arrangement="desk"] :is(#main-items, #main-initiative) {
+  .wrap[data-arrangement="desk"] :is(#main-items, #main-initiative, .deploys-queue) {
     margin-inline: calc(-1 * var(--space-3));
   }
 

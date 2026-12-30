@@ -8,6 +8,7 @@ import { useLayoutEffect } from "preact/hooks";
 
 import { focusIfSeen } from "../focus.ts";
 import { barStands, drawnAs } from "../frame.ts";
+import { HUB_LABEL, isDeployHub } from "../rules/deploys.ts";
 import { overviewPlace } from "../rules/places.ts";
 import type { RowMark } from "../rules/row-marks.ts";
 import type { ShownState, Trouble } from "../rules/session-state.ts";
@@ -101,7 +102,10 @@ function readContent(session: ListedSession): HeaderContent {
     };
   const titled = {
     title: displayedTitle(session),
-    labels: Views.labels(session, Views.registered()),
+    labels: [
+      ...(isDeployHub(session) ? [HUB_LABEL] : []),
+      ...Views.labels(session, Views.registered()),
+    ],
     tag: tagShown(session),
     silenced: silenceShown(session),
   };

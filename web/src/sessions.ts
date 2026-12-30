@@ -20,6 +20,7 @@ import { sessionTag } from "./rules/session-tag.ts";
 import type { SessionTag } from "./rules/session-tag.ts";
 import { startingName } from "./server.ts";
 import * as BoardStore from "./stores/board.ts";
+import * as DeploysStore from "./stores/deploys.ts";
 import * as EndingStore from "./stores/ending.ts";
 import * as LayoutStore from "./stores/layout.ts";
 import * as RowStore from "./stores/rows.ts";
@@ -68,12 +69,13 @@ export function currentSession(): ListedSession | undefined {
   return sessionOf(SelectionStore.sid.value);
 }
 
-/* Whether the sessions list is the page on screen, a level above the sessions. In the side-by-side
-   layout it stands beside them. */
+/* Whether the sessions list is the page on screen, a level above the sessions and the deploys. In
+   the side-by-side layout it stands beside them. */
 export function listInSight(): boolean {
   return (
     LayoutStore.arrangement.value === "phone" &&
-    SelectionStore.sid.value === null
+    SelectionStore.sid.value === null &&
+    !DeploysStore.chosen.value
   );
 }
 
@@ -185,9 +187,13 @@ export function tabsWanted(): boolean {
 }
 
 /* The stored items of the session as the page shows them: those of the board, each as a pending
-   change of the user's leaves it. */
+   change of the user's leaves it. What a hub stores of a deployment is no item to show, because the
+   deploys have the queue. */
 export function itemsShown(sid: string): Item[] {
-  const items = BoardStore.itemsBy.value[sid] || [];
+  const stored = BoardStore.itemsBy.value[sid] || [];
+  const items = stored.some(isOfDeployment)
+    ? stored.filter((item) => !isOfDeployment(item))
+    : stored;
   const pending = RowStore.pending.value;
   const changeOf = ({ id }: Item) => pending[SessionFollow.itemKey(sid, id)];
   if (!items.some(changeOf)) return items;
@@ -195,6 +201,10 @@ export function itemsShown(sid: string): Item[] {
     const change = changeOf(item);
     return change ? changed(item, change) : item;
   });
+}
+
+function isOfDeployment({ kind }: Item): boolean {
+  return kind === "deploy";
 }
 
 /* The stored items that need the user. */
@@ -262,10 +272,9 @@ export function sessionShown(session: ListedSession): SessionState.ShownState {
   /* An end the board reports while the session is still listed as live is not over yet. */
   const underWay =
     endStage(session) === "ending" || (ending === "ended" && !ended);
-  const deliveries = itemsShown(session.id).flatMap((item) => [
+  const deliveries = itemsShown(session.id).map((item) =>
     ItemRules.answerDelivery(item, session),
-    ItemRules.requestDelivery(item, session),
-  ]);
+  );
   return SessionState.shown(session, {
     ended: ended,
     ending: underWay ? "ending" : ending === "failed" ? "failed" : null,

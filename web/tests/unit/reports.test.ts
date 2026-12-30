@@ -11,12 +11,9 @@ import { answered, heldReport, turned } from "../../src/rules/read-reports.ts";
 import { reportsToRead } from "../../src/sessions.ts";
 import type { ListedSession } from "../../src/sessions.ts";
 import * as BoardStore from "../../src/stores/board.ts";
+import * as DeploysStore from "../../src/stores/deploys.ts";
 import * as RowStore from "../../src/stores/rows.ts";
 import * as SelectionStore from "../../src/stores/selection.ts";
-import { register } from "../../src/views.ts";
-import deploymentsView from "../../src/views/deployments.ts";
-
-register(deploymentsView);
 
 const SESSION = {
   id: "s",
@@ -42,10 +39,10 @@ function report(id: string, fields: Partial<Item> = {}): Item {
 function lists(
   items: Item[],
   query = "",
-  views: ViewName[] = [],
+  declaredViews: ViewName[] = [],
   fields: Partial<ListedSession> = {},
 ): ListsSnapshot {
-  const session = { ...SESSION, views, ...fields };
+  const session = { ...SESSION, declaredViews, ...fields };
   BoardStore.sessions.value = [session];
   BoardStore.itemsBy.value = { s: items };
   SelectionStore.sid.value = "s";
@@ -123,24 +120,37 @@ test("with only unread reports nothing needs the user, and the page says what is
   );
 });
 
-test("the page does not say that nothing needs the user beside a deployment that does", () => {
-  const deployment = (deployState: string): Item => ({
-    id: "deployment",
+test("a deployment is no item of the session's page, open or over", () => {
+  const deployment = (id: string, fields: Partial<Item>): Item => ({
+    id,
     kind: "deploy",
-    status: "open",
     title: "Harbour lights",
-    deployState,
+    ...fields,
   });
-  const emptyWith = (items: Item[]) => lists(items, "", ["deployments"]).empty;
-  assert.strictEqual(emptyWith([deployment("needs_you")]), null);
-  assert.strictEqual(
-    emptyWith([deployment("needs_you"), report("open")]),
-    null,
-  );
-  assert.strictEqual(
-    emptyWith([deployment("queued")]),
-    "Nothing needs you right now.",
-  );
+  const { parts, empty } = lists([
+    deployment("asks", { status: "open", deployState: "needs_you" }),
+    deployment("over", { status: "done", deployState: "succeeded" }),
+  ]);
+  assert.deepStrictEqual(parts, []);
+  assert.strictEqual(empty, "Nothing needs you right now.");
+});
+
+test("the row that opens the deploys heads the items of their hub alone, and no search", () => {
+  const summary = {
+    stamp: "1",
+    waiting: 0,
+    underWay: 1,
+    offered: 0,
+    calls: [],
+  };
+  const hub: ViewName[] = ["deployments"];
+  DeploysStore.summary.value = summary;
+  assert.strictEqual(lists([], "", hub).deploys, true);
+  assert.strictEqual(lists([], "lights", hub).deploys, false);
+  assert.strictEqual(lists([]).deploys, false);
+
+  DeploysStore.summary.value = null;
+  assert.strictEqual(lists([], "", hub).deploys, false, "an older server");
 });
 
 const STOPPED = {
