@@ -682,6 +682,23 @@ test.describe("on a tablet", () => {
   });
 });
 
+test("a counted session, whose row has no amber square, has it in the rail with its name", async ({
+  page,
+  sessions,
+}) => {
+  const [open, counted] = await sessions.addAll([{}, { items: shelves(1) }]);
+  await page.goto(`/#${open.sid}`);
+  const row = page.locator(`[id="tab-${counted.sid}"]`);
+  await expect(row.locator(".grouped-mark")).toHaveClass(/\bidle\b/);
+
+  await page.locator("#sessions-close").click();
+  const button = page.locator(`#sessions-rail [id="rail-tab-${counted.sid}"]`);
+  await expect(button.locator(":scope > .grouped-mark")).toHaveClass(
+    /\bneeds\b/,
+  );
+  await expect(button).toHaveAccessibleName(/\b1 needs you\b/);
+});
+
 test("the sessions and Control close to rails by button and by key, and stay closed", async ({
   page,
   sessions,

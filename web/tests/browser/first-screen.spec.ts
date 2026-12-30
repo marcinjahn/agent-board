@@ -117,7 +117,7 @@ test("a session that works and waits says both, with its decision on the first s
       ? /^Claude is working for\s\d+\smin$/
       : "Claude is working",
   );
-  /* The mark beside the state is that of the state alone, unlike the one of the row below. */
+  /* The mark beside the state is that of the state alone. */
   const mark = page.locator(
     project.name === "desk" ? "#session-mark" : "#bar-mark",
   );
@@ -137,7 +137,7 @@ test("a session that works and waits says both, with its decision on the first s
     await backToList(page);
   }
   const listed = page.locator(`[id="tab-${sid}"]`);
-  await expect(listed.locator(".grouped-mark")).toHaveClass(/\bneeds\b/);
+  await expect(listed.locator(".grouped-mark")).toHaveClass(/\baccent\b/);
   await expect(listed.locator(".line-part")).toHaveText([
     "1 needs you",
     /^Working for\s\d+\smin$/,

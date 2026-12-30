@@ -57,15 +57,20 @@ const CHECK = { drawing: "check", tone: "good" } as const;
 const RING = { drawing: "small-ring", tone: "idle" } as const;
 const PALE_RING = { drawing: "small-ring", tone: "faint" } as const;
 
+/* `railMark` is given only where the rail's mark is not the row's. */
+type ExpectedRow = Omit<SessionRow, "railMark"> &
+  Partial<Pick<SessionRow, "railMark">>;
+
 const STATES: Record<
   StateName,
-  { given: [Fields, Partial<StateFacts>?]; row: SessionRow }
+  { given: [Fields, Partial<StateFacts>?]; row: ExpectedRow }
 > = {
   waiting: {
     given: [derived("your_turn"), { needsYou: 2, count: 2 }],
     row: {
       group: "waiting",
-      mark: SQUARE,
+      mark: RING,
+      railMark: SQUARE,
       parts: [{ text: "2 need you" }, { text: "waiting", since: SINCE }],
       words: ["2 need you", "waiting"],
     },
@@ -165,7 +170,10 @@ const STATES: Record<
 test.each(Object.entries(STATES))(
   "a session in the state %s has its group, mark, words and time",
   (_, { given: [fields, facts], row }) => {
-    assert.deepStrictEqual(rowOf(fields, facts), row);
+    assert.deepStrictEqual(rowOf(fields, facts), {
+      railMark: row.mark,
+      ...row,
+    });
   },
 );
 
@@ -175,12 +183,14 @@ test("a session whose board cannot be read waits for the user, unless it has end
   assert.deepStrictEqual(rowOf(unreadable), {
     group: "waiting",
     mark: SQUARE,
+    railMark: SQUARE,
     parts: [{ text }],
     words: [text],
   });
   assert.deepStrictEqual(rowOf(unreadable, { ended: true }), {
     group: "ended",
     mark: PALE_RING,
+    railMark: PALE_RING,
     parts: [{ text }],
     words: [text],
   });
@@ -266,6 +276,7 @@ test.each<[string, Fields, number, SessionRow["mark"], string[], string[]]>([
       [row.group, row.mark, row.words, textsOf(row)],
       ["running", mark, words, texts],
     );
+    assert.deepStrictEqual(row.railMark, mark);
   },
 );
 
@@ -274,8 +285,8 @@ test.each<[string, Fields]>([
   ["one stopped on an error", derived("your_turn", {}, "error")],
   ["one whose board cannot be read", { unreadable: "broken" }],
 ])("%s waits for the user also with reports alone", (_, fields) => {
-  const { group, mark } = rowOf(fields, { count: 1, toRead: 1 });
-  assert.deepStrictEqual([group, mark], ["waiting", SQUARE]);
+  const { group, mark, railMark } = rowOf(fields, { count: 1, toRead: 1 });
+  assert.deepStrictEqual([group, mark, railMark], ["waiting", SQUARE, SQUARE]);
 });
 
 test("an ended session stays among the ended ones with what it still has for the user", () => {
@@ -443,6 +454,7 @@ test.each<[string, Fields, SessionRow["parts"]]>([
     assert.deepStrictEqual(row, {
       group: "paused",
       mark: BARS,
+      railMark: BARS,
       parts,
       words: parts.map(({ text }) => text),
       paused: true,
@@ -456,6 +468,7 @@ test("a paused session that is not running stands in Paused, not in Ended, and h
     {
       group: "paused",
       mark: BARS,
+      railMark: BARS,
       parts: [{ text: "Paused, not running" }],
       words: ["Paused, not running"],
       paused: true,
@@ -469,15 +482,15 @@ test("a paused session that waits for the user stays there and says that it is p
     count: 1,
   });
   assert.deepStrictEqual(
-    [deciding.group, deciding.mark, deciding.paused],
-    ["waiting", SQUARE, true],
+    [deciding.group, deciding.mark, deciding.railMark, deciding.paused],
+    ["waiting", RING, SQUARE, true],
   );
   assert.deepStrictEqual(textsOf(deciding), ["1 needs you", "Paused"]);
 
   const blocked = rowOf(derived("blocked", IS_PAUSED));
   assert.deepStrictEqual(
-    [blocked.group, blocked.mark, blocked.paused],
-    ["waiting", SQUARE, true],
+    [blocked.group, blocked.mark, blocked.railMark, blocked.paused],
+    ["waiting", SQUARE, SQUARE, true],
   );
   assert.deepStrictEqual(textsOf(blocked), [
     ...textsOf(rowOf(derived("blocked"))),
@@ -512,15 +525,71 @@ test.each<[string, Fields, string]>([
   },
 );
 
-test("a silenced session keeps its group and number, and nothing of its mark is amber", () => {
+const BESIDE_COUNT: Record<StateName, SessionRow["mark"]> = {
+  waiting: RING,
+  blocked: RING,
+  error: RING,
+  working: DOT,
+  quiet: DOT,
+  starting: DOT,
+  ending: DOT,
+  finished: CHECK,
+  your_turn: RING,
+  none: RING,
+  ended: PALE_RING,
+};
+
+const COUNTED_CASES = Object.entries(BESIDE_COUNT) as [
+  StateName,
+  SessionRow["mark"],
+][];
+
+/* The row of a session in `state` whose count has more than reports. */
+function countedRow(state: StateName, fields: Fields = {}): SessionRow {
+  const [given, facts] = STATES[state].given;
+  return rowOf({ ...given, ...fields }, { ...facts, count: 3 });
+}
+
+test.each(COUNTED_CASES)(
+  "a session in the state %s with a count has the mark of what it does, and the rail's as before",
+  (state, mark) => {
+    const row = countedRow(state);
+    assert.deepStrictEqual(
+      [row.mark, row.railMark],
+      [mark, state === "ended" ? PALE_RING : SQUARE],
+    );
+  },
+);
+
+test.each(COUNTED_CASES.filter(([state]) => state !== "ended"))(
+  "a paused session in the state %s with a count has that mark too and says that it is paused",
+  (state, mark) => {
+    const row = countedRow(state, IS_PAUSED);
+    assert.deepStrictEqual(
+      [row.group, row.mark, row.railMark, row.paused],
+      ["waiting", mark, SQUARE, true],
+    );
+    assert.ok(textsOf(row).includes("Paused"));
+  },
+);
+
+test("a silenced session keeps its group and number, and nothing of its marks is amber", () => {
   const silenced = { silenced: { since: SINCE } };
+  const quietSquare = { ...SQUARE, tone: "idle" };
   const facts = { needsYou: 2, count: 2 };
   const plain = rowOf(derived("your_turn"), facts);
   assert.deepStrictEqual(rowOf(derived("your_turn", silenced), facts), {
     ...plain,
-    mark: { ...SQUARE, tone: "idle" },
+    mark: RING,
+    railMark: quietSquare,
     silenced: true,
   });
+
+  const uncounted = rowOf(derived("blocked", silenced));
+  assert.deepStrictEqual(
+    [uncounted.mark, uncounted.railMark],
+    [quietSquare, quietSquare],
+  );
 });
 
 test("a row reads as one line in the order of what matters", () => {

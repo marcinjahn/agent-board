@@ -15,7 +15,7 @@ import type {
   PausedAndSilencedFacts,
 } from "./paused-and-silenced.ts";
 import { backgroundWords } from "./pausing-words.ts";
-import { sessionMark } from "./row-marks.ts";
+import { markBesideCount, sessionMark } from "./row-marks.ts";
 import type { RowMark } from "./row-marks.ts";
 import { waitsForUser } from "./session-state.ts";
 import type { ShownState, StateName } from "./session-state.ts";
@@ -25,7 +25,10 @@ export type SessionGroup = "waiting" | "running" | "paused" | "ended";
 
 export type SessionRow = {
   group: SessionGroup;
+  /** The mark at the start of the row in the list. */
   mark: RowMark;
+  /** The mark of the session in the rail, which has no count beside it. */
+  railMark: RowMark;
   /** The second line: what waits, the state with its time, and how far the initiative is. */
   parts: LinePart[];
   /** What waits and the state, for where no time is kept up to date. */
@@ -171,9 +174,12 @@ export function sessionRow(facts: RowFacts): SessionRow {
   });
   const group = control.group ?? ordinary;
   const silenced = isSilenced(session);
+  const railMark = sessionMark(group, facts.state, silenced);
+  const countSaysItWaits = group === "waiting" && facts.count > facts.toRead;
   return {
     group,
-    mark: sessionMark(group, facts.state, silenced),
+    mark: countSaysItWaits ? markBesideCount(facts.state) : railMark,
+    railMark,
     ...lineOf(facts, control),
     ...(pauseOf(session) && { paused: true as const }),
     ...(silenced && { silenced }),

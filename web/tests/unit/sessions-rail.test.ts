@@ -12,7 +12,7 @@ function row(id: string, group: ListedRow["group"]): ListedRow {
     id,
     group,
     title: "Session " + id,
-    mark: { drawing: "ring", tone: "idle" },
+    railMark: { drawing: "ring", tone: "idle" },
     words: ["State of " + id],
     current: false,
     tag: null,

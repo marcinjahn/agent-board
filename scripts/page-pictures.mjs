@@ -1091,6 +1091,51 @@ const BOARD_TAGS = {
   rota: "purple",
 };
 
+/* ---------- rows with a count ---------- */
+
+/* In the order of the list: waiting, running, paused, ended. */
+const COUNTED_BOARD = {
+  renewals: {
+    title: LONG_SESSION_TITLE,
+    turn: working(2, "Writing the renewal form"),
+    items: {
+      "loan-period": decision,
+      "shelf-codes": action,
+      "renewal-notes": report,
+    },
+    initiative: { name: "card-index", phases: WORK_PHASES },
+  },
+  desk: {
+    title: "Lending desk",
+    turn: stopped(5),
+    items: { "loan-period": decision },
+  },
+  barcodes: { title: "Barcode import", events: BLOCKED_EVENTS },
+  labels: { title: "Shelf labels", events: BLOCKED_EVENTS },
+  imports: {
+    title: "Member import",
+    events: FAILED_EVENTS,
+    items: { "renewal-notes": report },
+  },
+  holds: {
+    title: "Holds queue",
+    turn: stopped(8),
+    items: { "shelf-codes": action },
+  },
+  kiosk: { title: "Self-service kiosk", events: BLOCKED_EVENTS },
+  donations: {
+    title: "Donated books",
+    turn: stopped(9),
+    items: { "shelf-codes": action },
+  },
+  catalogue: {
+    title: "Catalogue migration",
+    turn: working(4, "Reading the card index scans"),
+  },
+  rota: { title: "Volunteer rota", turn: stopped(12) },
+  inventory: { title: "Yearly inventory", ended: true },
+};
+
 /* ---------- read reports ---------- */
 
 const readReport = (title, body = "Checked against the lending rules.") => ({
@@ -1634,6 +1679,7 @@ const BOARDS = {
   many: MANY_BOARD,
   kinds: KINDS_BOARD,
   tags: TAGS_BOARD,
+  counted: COUNTED_BOARD,
   figures: {
     survey: {
       title: "Reading room",
@@ -2506,6 +2552,49 @@ const PAUSE_ALL_REPORT = {
 const LONGEST_NAME = `${"overdue-notices-".repeat(4).slice(0, 60)}-999`;
 const WINDOW_REFUSED =
   "the terminal's program alacritty is not on the desktop's PATH";
+
+/* What a browser is told of the sessions of COUNTED_BOARD besides what the board holds. A session
+   that is blocked without a mirrored item has no count. */
+const COUNTED_SESSIONS = {
+  renewals: { tag: "teal" },
+  labels: { mirroredItems: [] },
+  holds: { pause: madeUpPause("paused", "Paused", 20) },
+  kiosk: { mirroredItems: [], pause: madeUpPause("paused", "Paused", 30) },
+  donations: { silenced: SILENCED },
+  rota: { pause: madeUpPause("paused", "Paused", 10) },
+};
+
+function countedScene(name, more) {
+  return {
+    name,
+    board: "counted",
+    hash: "renewals",
+    ready: SESSION_SHOWN,
+    added: { sessions: COUNTED_SESSIONS },
+    window: true,
+    ...more,
+  };
+}
+
+const COUNTED_SCENES = [
+  countedScene("counted-rows", {
+    steps: [...TO_THE_SESSIONS, { show: "#tabs" }],
+  }),
+  // The same list from its other end, where it is longer than the window.
+  countedScene("counted-rows-end", {
+    steps: [
+      ...TO_THE_SESSIONS,
+      { click: "#ended-toggle" },
+      { scroll: "#ended-toggle", share: 1 },
+    ],
+    scrolled: 1,
+  }),
+  countedScene("counted-rows-rail", {
+    stored: { "agent-board.sessions-pane": "closed" },
+    arrangements: ["desk"],
+  }),
+  countedScene("counted-row-open"),
+];
 
 function menuScene(name, hash, shown) {
   return pauseScene(name, {
@@ -3433,6 +3522,7 @@ const SCENES = [
   ...READ_SCENES,
   ...FOLDS_SCENES,
   ...PLACE_TAB_SCENES,
+  ...COUNTED_SCENES,
 ];
 
 const isStartedAnew = (name) => typeof BOARDS[name] === "function";

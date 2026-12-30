@@ -1657,9 +1657,11 @@ and in the session's header as a state mark and text, with a time where there is
 narrower than 900 px the bar at the top of the page has the mark and text instead, with a time only
 in "Working, no word" (see
 [On a desk and on a phone](#on-a-desk-and-on-a-phone)). The header and that bar show the mark of the
-state alone. A session's row, and its mark in the rail of the closed list, also tell what waits: every
-session of the group "Waiting for you" has the amber square there, whatever its state. The first line
-that applies wins:
+state alone. A session's row, and its mark in the rail of the closed list, also take account of what
+waits. In the rail every session of the group "Waiting for you" has the amber square, whatever its
+state. A row of that group has it too, unless its amber number already says that something needs you:
+the mark then says what the session does, and is a grey ring where the state itself is a wait. The
+first line that applies wins:
 
 | State                   | Meaning                                                                                                                                                   | State mark       | Header, where it differs                     |
 | ----------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------- | -------------------------------------------- |
@@ -2190,14 +2192,15 @@ out.
 
 | Group           | Which sessions                                                                                                                                                                   | Mark                                                                                              |
 | --------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------- |
-| Waiting for you | With an open decision, action or question, blocked in the terminal, stopped on an error, waiting, or with a board not readable. Reports to read alone do not put a session here. | Amber square                                                                                      |
+| Waiting for you | With an open decision, action or question, blocked in the terminal, stopped on an error, waiting, or with a board not readable. Reports to read alone do not put a session here. | Amber square. Beside a count of more than reports: the state's mark, a grey ring for a wait.      |
 | Running         | Every other session that has not ended, starting ones among them.                                                                                                                | Green check mark when finished, grey ring in "Your turn" and without a state, else an accent dot. |
 | Paused          | With a [pause](#pausing-and-silencing-a-session), from the press on, unless it waits for you. One that does not run any more is here also when it would wait.                    | Grey pause bars                                                                                   |
 | Ended           | The session has ended and has no pause.                                                                                                                                          | Faint ring                                                                                        |
 
 A paused session that waits for you stays in "Waiting for you", with small grey pause bars after its
 title. A silenced session keeps its group, with a crossed-out bell after its title; its title is not
-bold, its square is grey, and the group's number leaves it out and says "· 1 silenced" beside it.
+bold, nothing of its mark is amber, and the group's number leaves it out and says "· 1 silenced"
+beside it.
 
 A row has its mark, the title in at most two lines, a second line that takes the lines it needs and,
 when there is any, the [count](#the-count-of-a-session). The second line says the trouble if there is one,

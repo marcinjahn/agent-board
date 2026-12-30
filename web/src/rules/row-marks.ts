@@ -20,6 +20,7 @@ export type ItemState = "needs" | "open" | "done" | "dropped";
 const DONE: RowMark = { drawing: "check", tone: "good" };
 const WAITS_FOR_USER: RowMark = { drawing: "block", tone: "needs" };
 const PAUSED: RowMark = { drawing: "pause", tone: "idle" };
+const QUIET: RowMark = { drawing: "small-ring", tone: "idle" };
 
 /* The board may send a kind that this page does not know. */
 const KINDS: Partial<Record<string, DrawingName>> = {
@@ -31,8 +32,8 @@ const KINDS: Partial<Record<string, DrawingName>> = {
   waiting: "clock",
 };
 
-/* The mark of a session's row, which also tells of what waits beside the state. A silenced session
-   does not call for the user, so nothing of its mark is amber. */
+/* The mark that says of a session as a whole that something of it waits, open items included. A
+   silenced session does not call for the user, so nothing of its mark is amber. */
 export function sessionMark(
   group: SessionGroup,
   state: StateName,
@@ -47,13 +48,18 @@ function groupMark(group: SessionGroup, state: StateName): RowMark {
   return group === "paused" ? PAUSED : stateMark(state);
 }
 
+/* For a row whose count already says that something needs the user: what the session does, and
+   nothing amber, also where the state is itself a wait. */
+export function markBesideCount(state: StateName): RowMark {
+  return waitsForUser(state) ? QUIET : stateMark(state);
+}
+
 /* The mark of the state alone, for where it stands beside the words of the state. */
 export function stateMark(state: StateName): RowMark {
   if (waitsForUser(state)) return WAITS_FOR_USER;
   if (state === "ended") return { drawing: "small-ring", tone: "faint" };
   if (state === "finished") return DONE;
-  if (state === "your_turn" || state === "none")
-    return { drawing: "small-ring", tone: "idle" };
+  if (state === "your_turn" || state === "none") return QUIET;
   return { drawing: "disc", tone: "accent" };
 }
 

@@ -381,7 +381,7 @@ test("a board of a server without pauses is listed, counted and told of as befor
       row.words.join(" · "),
     ]),
     [
-      ["waiting", "checkout", 4, "needs", "Could not deliver."],
+      ["waiting", "checkout", 4, "accent", "Could not deliver."],
       ["waiting", "search", 0, "needs", "Could not be ended"],
       ["running", "audit", 0, "accent", "Ending…"],
       ["running", "login", 0, "idle", "Your turn"],

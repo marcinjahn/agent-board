@@ -97,10 +97,10 @@ test("each session stands in the group of its state, with its mark and its words
       id: "sessions-waiting",
       label: "Waiting for you",
       rows: [
-        { sid: counted.sid, tone: "needs", parts: ["1 needs you"] },
+        { sid: counted.sid, tone: "idle", parts: ["1 needs you"] },
         {
           sid: blocked.sid,
-          tone: "needs",
+          tone: "idle",
           parts: ["1 needs you", /^Blocked in the terminal/],
         },
         {
@@ -160,6 +160,12 @@ test("each session stands in the group of its state, with its mark and its words
   await expect(rowOfSession(page, counted.sid).locator(".count")).toHaveText(
     "1",
   );
+  /* The count is all that is amber on a counted row, and the row still says what waits. */
+  for (const { sid } of [counted, blocked]) {
+    const row = rowOfSession(page, sid);
+    await expect(row.locator(".needs:not(.count)")).toHaveCount(0);
+    await expect(row).toHaveAccessibleName(/\b1 needs you\b/);
+  }
 
   const fold = page.locator("#ended-toggle");
   const over = rowOfSession(page, ended.sid);
@@ -181,6 +187,81 @@ test("each session stands in the group of its state, with its mark and its words
   await expect(rowOfSession(page, busy.sid).locator(".line-part")).toHaveText([
     /^No word for\s3\d\smin$/,
   ]);
+});
+
+test("the title of a counted row begins where that of a row without a count does", async ({
+  page,
+  board,
+  sessions,
+  isMobile,
+}) => {
+  const [counted, failed] = await sessions.addAll([
+    { items: { "loan-period": question } },
+    { turn: working },
+  ]);
+  await board.request(`api/sessions/${failed.sid}/events`, {
+    name: failed.sid,
+    event: "StopFailure",
+    at: new Date().toISOString(),
+  });
+  await openList(page, failed.sid, isMobile);
+  const row = rowOfSession(page, counted.sid);
+  const other = rowOfSession(page, failed.sid);
+  await expect(row.locator(".grouped-mark")).toHaveClass(/\bidle\b/);
+  await expect(other.locator(".grouped-mark")).toHaveClass(/\bneeds\b/);
+
+  const expectAligned = async (where: string) =>
+    expect(
+      (await rectangleOf(row.locator(".grouped-title"))).left,
+      `the start of the title, ${where}`,
+    ).toBeCloseTo((await rectangleOf(other.locator(".grouped-title"))).left, 1);
+  await expectAligned("in the page's own font");
+  if (isMobile) await page.setViewportSize({ width: 375, height: 667 });
+  await useWideFont(page);
+  await expectAligned("in a wide font");
+});
+
+test("a count that comes on a poll changes the mark and leaves the row where it was", async ({
+  page,
+  board,
+  sessions,
+  isMobile,
+}) => {
+  const [open, failed] = await sessions.addAll([{}, { turn: working }]);
+  await board.request(`api/sessions/${failed.sid}/events`, {
+    name: failed.sid,
+    event: "StopFailure",
+    at: new Date().toISOString(),
+  });
+  await page.clock.install();
+  await openList(page, open.sid, isMobile);
+  const row = rowOfSession(page, failed.sid);
+  const mark = row.locator(".grouped-mark");
+  await expect(mark).toHaveClass(/\bneeds\b/);
+  /* The row is as high as its words, which the count changes, and the mark is in its middle. */
+  const placed = async () => {
+    const { left, top, width } = await rectangleOf(row);
+    const title = await rectangleOf(row.locator(".grouped-title"));
+    const drawn = await rectangleOf(mark);
+    return {
+      row: { left, top, width },
+      mark: { left: drawn.left, width: drawn.width, height: drawn.height },
+      title: { left: title.left, top: title.top },
+    };
+  };
+  const before = await placed();
+
+  await board.cli(
+    "item",
+    "--session",
+    failed.sid,
+    "loan-period",
+    JSON.stringify(question),
+  );
+  await poll(page);
+  await expect(row.locator(".count")).toHaveText("1");
+  await expect(mark).toHaveClass(/\bidle\b/);
+  expect(await placed()).toEqual(before);
 });
 
 /** Expects all the parts under a row's title in sight to their last words, with every separator

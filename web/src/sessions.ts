@@ -145,9 +145,9 @@ export function callsForUser(session: ListedSession): boolean {
   return onBoard(session) && !silenceShown(session);
 }
 
-/* How `session`, of which `shown` is shown, stands in the sessions list. Its mark is for its row and
-   for the rail: it also tells of open items, so it may differ from the mark of the state, which
-   stands beside the state's words. */
+/* How `session`, of which `shown` is shown, stands in the sessions list. `mark` is its row's there
+   and `railMark` the rail's. Both take account of open items, so they may differ from the mark of
+   the state, which stands beside the state's words. */
 export function rowOfSession(
   session: ListedSession,
   shown: SessionState.ShownState,

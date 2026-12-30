@@ -486,11 +486,12 @@ What browsers do, as read on 2026-12-30:
   no time in them. `state-parts.ts` says which time belongs to a state and makes the parts of it for
   the row, the header and the phone's bar; a part holds its time as data, and `line-parts.ts` words
   it where it is drawn. When a session finished or stopped is a part of its own, such as "stopped
-  7 min ago". `row-marks.ts` has two marks of a session: the header and the phone's bar show that of
-  the state alone (`stateMark()`), beside the state's words, and a row of the list and of the rail
-  that of the row (`sessionMark()`), which is amber for every session in "Waiting for you" that is not
-  silenced and pause bars in "Paused". The
-  header and the phone's bar say a trouble in words. Reports alone do not put a session into "Waiting for you". `sessionRows()` of
+  7 min ago". `row-marks.ts` has three marks of a session. The header and the phone's bar show that
+  of the state alone (`stateMark()`), beside the state's words. The rail shows `sessionMark()`, which
+  is amber for every session in "Waiting for you" that is not silenced and pause bars in "Paused". A
+  row of the list shows the same, unless its count has more than reports: the count then says that it
+  waits, and the row takes `markBesideCount()`, which is never amber. The header and the phone's bar
+  say a trouble in words. Reports alone do not put a session into "Waiting for you". `sessionRows()` of
   `sessions.ts` puts the rows group by group, the order the list draws and the keys for the previous
   and next session follow, and `otherSessionsWaiting()` counts its rows that call for the user,
   without the selected session, for the phone's back arrow.
