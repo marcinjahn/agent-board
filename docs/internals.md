@@ -268,6 +268,21 @@ The rules are in `board-core/src/typed_delivery.rs`. Keep them:
   arbiter by, and are ignored on a connection that has sent `wantSize`.
 - Tests type only into stand-ins they started.
 
+A message of the user (`POST /api/sessions/<sid>/messages`) is typed delivery without an item:
+
+- The queue (`board-server/src/session_messages.rs`) is in memory only: no message text goes to disk
+  or into the event log. It holds 20 a session, and no more may wait to be typed. A message is marked
+  sent, and its text dropped, before its first byte is written.
+- Order: a due pause or resume message goes first, unless it is held. While a message waits, a due
+  input goes before it only if its reference is not later than the board's `seq` when the message
+  was accepted, so inputs and messages are typed as the user gave them. An open dialog holds no
+  message.
+- The mark is that of an input with the message's id, `m` and a random word, in the number's place.
+  Random, so that nobody can guess it and no other text holds it; it begins with a letter, so it
+  never equals an input's mark.
+- A prompt with the mark confirms the message in memory and records `confirmed`, with no write of the
+  board. A late mark turns a failed or unconfirmed message into a delivered one.
+
 ## Pause and silence
 
 A session's `pause` and `silenced` are members of the session in its board file, written only where

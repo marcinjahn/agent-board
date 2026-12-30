@@ -3163,6 +3163,64 @@ const ERROR_SCENES = [
   errorScene("error-stop-longest-kind", { hash: "renewals" }),
 ];
 
+const OVERVIEW_BOX = '.message-box[data-place="overview"]';
+/* A desk has the box of the Overview only while the Control view is closed. */
+const CONTROL_CLOSED = { "agent-board.terminal": "closed" };
+
+const messageBoxScene = (name, more) => ({
+  name,
+  board: "main",
+  hash: "loans",
+  ready: SESSION_SHOWN,
+  stored: CONTROL_CLOSED,
+  added: { sessions: { loans: { takesMessages: true } } },
+  window: true,
+  ...more,
+});
+
+const MESSAGE_BOX_SCENES = [
+  messageBoxScene("message-box"),
+  messageBoxScene("message-box-unconfirmed", {
+    added: {
+      sessions: {
+        loans: {
+          takesMessages: true,
+          messages: [{ id: "mshown", state: "unconfirmed" }],
+        },
+      },
+    },
+    answers: {
+      "api/sessions/loans/messages": { POST: { body: { id: "mshown" } } },
+    },
+    steps: [
+      {
+        fill: `${OVERVIEW_BOX} .message-text`,
+        text: "Count the returns of the week before you close the list",
+      },
+      { click: `${OVERVIEW_BOX} .message-send` },
+      { show: 'li.sent-message[data-state="unconfirmed"]' },
+    ],
+  }),
+  messageBoxScene("message-box-keyboard", {
+    arrangements: ["phone"],
+    steps: [{ click: `${OVERVIEW_BOX} .message-text` }, KEYBOARD_UP],
+    standIn: true,
+    focused: true,
+  }),
+  messageBoxScene("message-box-sheet", {
+    steps: [{ click: "#it-loan-period" }],
+  }),
+  messageBoxScene("message-box-terminal-open", {
+    stored: undefined,
+    terminal: DRAWN_TERMINAL,
+    arrangements: ["desk"],
+    steps: [{ show: '.message-box[data-place="control"] .message-text' }],
+  }),
+  messageBoxScene("message-box-none", {
+    added: { sessions: { loans: { takesMessages: false } } },
+  }),
+];
+
 const SCENES = [
   { name: "waiting", board: "main", hash: "loans", ready: SESSION_SHOWN },
   {
@@ -3723,6 +3781,7 @@ const SCENES = [
   ...PLACE_TAB_SCENES,
   ...COUNTED_SCENES,
   ...ERROR_SCENES,
+  ...MESSAGE_BOX_SCENES,
 ];
 
 const isStartedAnew = (name) => typeof BOARDS[name] === "function";

@@ -133,7 +133,8 @@ else.
   through `Harness::serve` in `crates/board-server/tests/it/common/mod.rs`. A test that opens a
   WebSocket sends an `Origin` the board accepts, because the handshake refuses any other.
 - Typed delivery is tested in `crates/board-server/tests/it/typed_delivery.rs` (in process, with sockets
-  that play session hosts) and `crates/board-cli/tests/it/typed_delivery.rs` (real session hosts).
+  that play session hosts) and `crates/board-cli/tests/it/typed_delivery.rs` (real session hosts);
+  the user's messages in `typed_delivery/messages.rs` of the former.
 - The hand-over of the session size is tested in `crates/board-cli/tests/it/viewers.rs` (session hosts
   and their viewers) and `crates/board-cli/tests/it/control_view.rs` (a page through a real board
   server). The 5-second wait before a gone page's size is handed over is real time in those tests.

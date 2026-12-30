@@ -960,8 +960,9 @@ A deploy request is typed into a deploy hub in the same way, and its row stays o
 takes it up.
 
 A reply to a [report](#reports) is typed the same way, and the report is read once the message
-reaches Claude Code. Unlike every other message of the board, which only answers its item and is
-data beyond that, a reply to a report is your next message to the session, which acts on it.
+reaches Claude Code. A message that answers an item is data beyond that answer. A reply to a report,
+and [a message from the Overview](#a-message-from-the-overview), are your next message to the
+session, which acts on it.
 
 The messages name their item by the id that `agent-board item <id>` takes. An item without a title
 shows its id as the title too:
@@ -1040,6 +1041,60 @@ its input as well: it is typed once the old connection is done, within the same 
 and until the session is joined again, the page's picture can stand still. Input typed while a page
 connects for the first time, or while the board has lost the session and looks for it, is still
 dropped.
+
+### A message from the Overview
+
+The message box of the Overview writes to a session without its terminal on the screen:
+
+- **On a phone or tablet** (below 900 px) it stands in Items and Initiative, directly above the bar
+  of the places: "Add images", the field and "Send". The list of sessions, the settings and the start
+  form have none.
+- **At a desk** it stands under the Overview while the Control view is
+  [closed](#both-views-side-by-side). While the Control view is open, its own message box is the one
+  to use.
+- It is one line, grows while you write in it, and covers no content. A sheet lies over it. While
+  the on-screen keyboard is open for it, it stands directly above the keyboard; while another field
+  has the keyboard, it is not shown.
+- Enter starts a new line, and "Send" or Ctrl+Enter (Cmd+Enter) sends. At a desk `m` moves the focus
+  into the message box in sight, and Escape leaves the box of the Overview and keeps its text.
+
+A live session that takes typed messages has the box, a paused one too. A live session that takes
+none has a line that says so instead. A session that is not running has no box.
+
+The text is yours until it is delivered: the page keeps what you write, and each message you sent,
+until the session has it or you decide what to do with it. **Reloading or closing the page loses
+it.** The board server keeps messages in memory only, so a restart loses those it has not typed yet.
+Input that begins with `/` or `!` is not sent from here: it goes to the terminal, and the box offers
+"Open Control". Pictures go to Control too, so "Add images" opens it.
+
+The board types the message into the session at once, asking for a [report](#reports) as the answer:
+
+```text
+Message from the user, sent from the board (answer with a report): <text> [[board:...]]
+```
+
+Control characters other than new lines and tabs are removed, and a `[[board:` in your text gets a
+space, so that it is no mark. **This wording has not been tried on a real session.** Answers and
+messages are typed in the order you gave them, after a pause or resume message that is due. A
+message ends a [pause](#pausing-and-silencing-a-session).
+
+Each message not yet delivered has a line by the box:
+
+| The line says                        | What it offers                        |
+| ------------------------------------ | ------------------------------------- |
+| "Sending."                           | Nothing to do.                        |
+| "Delivered."                         | Nothing; it goes when you write on.   |
+| "Could not deliver." with the reason | "Send again", "Copy", "Discard".      |
+| "Sent, not confirmed."               | The same, and "Open Control" to look. |
+| "Not known whether it arrived."      | "Send again", "Copy", "Discard".      |
+
+"Not known" is for a message the board no longer knows about, as after a restart of the server. The
+board never sends a message again by itself.
+
+**Where a message lands.** Nothing is checked before typing, so what is open in the terminal decides,
+as in the table under [Answers from the page](#answers-from-the-page). A message is typed also while
+a dialog is open, and the page warns that it would answer it. While the view of a subagent is open in
+the terminal, the message goes to that subagent and is never confirmed.
 
 ### Pull requests that list themselves
 
@@ -2179,7 +2234,8 @@ below it scrolls; the page as a whole does not move.
 With a keyboard, `?` opens the list of the page's shortcuts (not in a window narrower than 900 px).
 Among them, `1`, `2` and `3` open Items, Initiative and Control, `n` starts a new session, and side
 by side `[` and `]` close and open the sessions and the Control view. `]` is listed only for a
-session that has a Control view. `j`, `k` and the arrows walk the rows of items, phases and tasks,
+session that has a Control view. `m` moves the focus into the
+[message box](#a-message-from-the-overview). `j`, `k` and the arrows walk the rows of items, phases and tasks,
 Enter opens the row by itself, and Escape closes it. Space marks an action done, opens a decision at
 its answer, opens the Control view for a dialog that can be answered there, and shows or hides a
 phase's tasks. While a tab of [the row of tabs](#the-control-view) has the focus, the left and
@@ -2712,8 +2768,10 @@ dialog open in the terminal is not paused yet.
   pause turns a gentle pause that is still "Pausing…" into a forced one. Pause on a paused session
   changes nothing, and Pause while it is "Resuming…" begins a new pause.
 - **What ends a pause:** the resume message, once the session has it; a prompt of your own, typed in
-  the terminal or sent from the page; "End session"; and Resume where no pause message was ever
-  typed and no resume message is on its way.
+  the terminal or sent from the page; a [message from the Overview](#a-message-from-the-overview),
+  from the moment the board accepts it; "End session"; and Resume where no pause message was ever
+  typed and no resume message is on its way. A pause pressed after the board accepted a message
+  stays, and its pause message is typed first.
 - **A pause whose Claude Code is gone** is resumed by [starting the session
   again](#starting-an-ended-session-again), which makes the resume message due.
 - **What leaves it:** the end of the program, a restart of the board server, an answer from the board
@@ -3984,8 +4042,8 @@ Playwright.
 The board has no authentication yet: [pairing a device](#pairing-and-callers) is built, and optional
 until the board requires a credential. It speaks plain HTTP with no TLS, though [`tailscale
 serve`](#over-tailscale-serve) can put https in front of it. Whoever can reach the board can read
-every session's board (titles, items and answers), answer decisions, tick actions as done,
-archive sessions, and request deployments through the deploy hub. An answer or a tick is also typed
+every session's board (titles, items and answers), answer decisions, tick actions as done, send
+[messages](#a-message-from-the-overview) into sessions, archive sessions, and request deployments through the deploy hub. An answer or a tick is also typed
 into a session with the hook set as a message (see
 [Answers from the page](#answers-from-the-page)), which allows no more than the Control view already
 does; they can also close an open decision. Titles from Claude Code (the names you give with
@@ -4000,15 +4058,17 @@ terminate and then killed, and for a cage session the container is removed, with
 asked anything and without any unsaved work being saved. Like every endpoint that writes, it takes
 only JSON and goes through the `Host` header check, which keep web pages out and nothing else.
 
-The routes that start, resume, pause, silence and tag sessions refuse a caller that shows a session
+The routes that start, resume, pause, silence and tag sessions, and the one that sends a message
+(`POST /api/sessions/<sid>/messages`), refuse a caller that shows a session
 key, with 403 "this is not for a session". Until every request needs a credential, they serve a caller
 that shows none, like everywhere on the port: any program on the PC, a session in a cage, a device
 on a network the board listens on. So a program in a session that leaves its key out is served too.
 What the routes that [pause and silence sessions](#pausing-and-silencing-a-session) add: a fixed
 message can be typed into any session that can be paused, though ending one is open today already;
 and, new in kind, a session can silence itself or another session, which shows in the events log and
-stops that session's push notifications until you end the silence. No route takes a word of a
-message.
+stops that session's push notifications until you end the silence. Neither takes a word of the
+message. The message route does: whatever text it is given, up to 100,000 bytes, is typed into a
+session that takes typed messages, which the Control view allows already.
 
 `POST /api/cleanup` (see [Cleaning up](#cleaning-up)) lists and removes what the board keeps for dead
 sessions and its leftovers, and nothing else. It is answered over the owner's channel only; on the
@@ -4165,8 +4225,9 @@ The limits of the kinds of caller, as they are now:
   above it, gets the list of paired devices. That is your choice to make.
 - The owner's `push` commands and `POST /api/shutdown` still answer on the port.
 - A registration without a session key is not checked.
-- The routes that start, resume, pause, silence and tag sessions refuse a session key, but serve a caller
-  that shows no credential, so a program in a session that leaves its key out is served.
+- The routes that start, resume, pause, silence and tag sessions, and the one that sends a message,
+  refuse a session key, but serve a caller that shows no credential, so a program in a session that
+  leaves its key out is served.
 
 By default the board listens on `127.0.0.1` only; listening on a LAN is off until you configure it.
 Never put secrets, tokens or passwords on the board, and listen only on networks you trust.
@@ -4211,6 +4272,11 @@ Typed delivery is recorded in the event log too, as `typed_sent`, `typed_failed`
 to `typed`, or to `null` when a write ended an input that was never typed), each with the session,
 the item and the number of the input, never the message. For a pause or resume message, `typed_sent`
 and `typed_failed` hold the session and `input` (`pause` or `resume`) instead.
+
+A [message from the Overview](#a-message-from-the-overview) is recorded as `message_requested`, with
+`session`, `from` (`a page`) and `outcome`: `accepted`, with `message`, its id, or `refused`, with
+`error` and `status`, for 409 only. Its `typed_sent`, `typed_failed` and `confirmed` hold the session
+and `message`. None of these holds the text.
 
 A [pause and a silence](#pausing-and-silencing-a-session) are recorded as four events of the
 requests, each with `from` (`a page`) and `outcome`:

@@ -287,8 +287,9 @@
   `#page-pane`. The document does not scroll, except where a browser scrolls it for a focused field,
   which is undone for a field in a sheet (see "A sheet and the on-screen keyboard").
   `scrollerOf()` of `place.ts` is the only code that names what scrolls a view: take
-  `overviewScroller()` and `areaSeen()` (that element's box, on a phone less the room of the bar
-  of places over its lower end, `placesBarRoom()`), never the window's scroll. `#page-pane` stands around the sessions column, the handle and the workspace and
+  `overviewScroller()` and `areaSeen()` (that element's box, less what stands over its lower end:
+  on a phone the bar of places and the Overview's message box with what stands by it, which one
+  source measures for every user of that room), never the window's scroll. `#page-pane` stands around the sessions column, the handle and the workspace and
   has a box only in `phone` (`display: contents` otherwise). There `.wrap` is the page frame, fixed
   in the window with the top bar at its head and the pane below; at the lower edge the bar of places
   floats over the pane, or the foot of the sessions list stands; the start form that opens over the page is placed inside the
@@ -342,8 +343,8 @@
   opening them there stores the terminal as closed. A session without a terminal has no Control
   pane and no rail of it. A session started from the page opens the Control pane
   (`openControlPane()`). Closing it goes through `showControl(null)`, like leaving the view, and
-  `messageLeft` of `stores/terminal.ts` keeps the text and the pending images. In `phone` nothing
-  closes, and what is stored is left as it is.
+  the draft stays in `stores/messages.ts` and `imagesLeft` of `stores/terminal.ts` keeps the pending
+  images. In `phone` nothing closes, and what is stored is left as it is.
   It also holds the rule of the split, the Overview's share of the width it has with the Control
   pane, which the divider sets (`halves()`, `readSplit()`, `splitText()`, `overviewWidth()`): the
   Overview is at least 380 px wide and leaves the Control pane its least (`leastControlWidth()`:
@@ -432,6 +433,18 @@ What browsers do, as read on 2026-12-30:
   (<https://bugs.webkit.org/show_bug.cgi?id=240860>).
 - The VirtualKeyboard API and `env(keyboard-inset-*)` are not in all browsers, and no source was
   found for WebKit, so the page does not use them.
+
+## The message box
+
+- `components/message-box.tsx` is the one message box, of the Control view and of the Overview. It
+  takes a `MessageSender`: that of the Control view (`message-box.ts`) types into the terminal and
+  takes images, that of the Overview (`components/delivery-box.tsx`) posts to the server and opens
+  Control for images.
+- The draft of each session is in `stores/messages.ts`, shared by every box and moved when the
+  session goes on under a new id. It and the messages sent are in memory only.
+- `message-delivery.ts` sends, `sent-messages.ts` keeps each message until it is delivered or the
+  user decides, and follows the board's `messages`; `rules/sent-messages.ts` says what each line
+  reads and offers.
 
 ## Sessions on the page
 
