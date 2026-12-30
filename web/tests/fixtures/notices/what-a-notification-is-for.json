@@ -1,0 +1,249 @@
+{
+  "name": "a notification says what it is for, and of one thing what that thing is",
+  "sessions": [
+    {
+      "id": "s1",
+      "displayedTitle": "One decision",
+      "live": true,
+      "items": [{ "id": "a", "kind": "decision", "status": "open", "title": "Stain or paint" }]
+    },
+    {
+      "id": "s2",
+      "displayedTitle": "One action",
+      "live": true,
+      "items": [{ "id": "a", "kind": "action", "status": "open", "title": "Buy compost" }]
+    },
+    {
+      "id": "s3",
+      "displayedTitle": "Decisions",
+      "live": true,
+      "items": [
+        { "id": "a", "kind": "decision", "status": "open", "title": "Gravel or bark" },
+        { "id": "b", "kind": "decision", "status": "open" }
+      ]
+    },
+    {
+      "id": "s4",
+      "displayedTitle": "Actions",
+      "live": true,
+      "items": [
+        { "id": "a", "kind": "action", "status": "open", "title": "Sharpen the shears" },
+        { "id": "b", "kind": "action", "status": "open", "title": "Empty the water butt" }
+      ]
+    },
+    {
+      "id": "s5",
+      "displayedTitle": "A mix",
+      "live": true,
+      "items": [
+        { "id": "a", "kind": "decision", "status": "open", "title": "Keep the hedge" },
+        { "id": "b", "kind": "action", "status": "open", "title": "Order the seeds" }
+      ]
+    },
+    {
+      "id": "s6",
+      "displayedTitle": "A question",
+      "live": true,
+      "items": [],
+      "derivedState": { "state": "blocked", "since": "2026-03-01T10:00:00.000Z" },
+      "mirroredItems": [
+        {
+          "id": "dialog:6-1",
+          "kind": "question",
+          "questions": [{ "question": "Which bed first?" }]
+        }
+      ]
+    },
+    {
+      "id": "s7",
+      "displayedTitle": "A question the board does not know",
+      "live": true,
+      "items": [],
+      "derivedState": { "state": "blocked", "since": "2026-03-01T10:00:00.000Z" },
+      "mirroredItems": [{ "id": "dialog:7-1", "kind": "question", "questions": [] }]
+    },
+    {
+      "id": "s8",
+      "displayedTitle": "A plan",
+      "live": true,
+      "items": [],
+      "derivedState": { "state": "blocked", "since": "2026-03-01T10:00:00.000Z" },
+      "mirroredItems": [{ "id": "dialog:8-1", "kind": "plan" }]
+    },
+    {
+      "id": "s9",
+      "displayedTitle": "A permission",
+      "live": true,
+      "items": [],
+      "derivedState": { "state": "blocked", "since": "2026-03-01T10:00:00.000Z" },
+      "mirroredItems": [
+        {
+          "id": "dialog:9-1",
+          "kind": "permission",
+          "tool": "Bash",
+          "description": "Water the beds"
+        }
+      ]
+    },
+    {
+      "id": "s10",
+      "displayedTitle": "A permission without a description",
+      "live": true,
+      "items": [],
+      "derivedState": { "state": "blocked", "since": "2026-03-01T10:00:00.000Z" },
+      "mirroredItems": [{ "id": "dialog:10-1", "kind": "permission", "tool": "Bash" }]
+    }
+  ],
+  "notices": [
+    {
+      "sid": "s1",
+      "title": "One decision",
+      "kind": "items",
+      "keys": ["s1/a"],
+      "entries": [{ "key": "s1/a", "id": "a", "of": "decision", "detail": "Stain or paint" }],
+      "heading": "Decision to make",
+      "body": "One decision: Stain or paint",
+      "tag": "agent-board s1 a",
+      "view": null,
+      "item": "a"
+    },
+    {
+      "sid": "s2",
+      "title": "One action",
+      "kind": "items",
+      "keys": ["s2/a"],
+      "entries": [{ "key": "s2/a", "id": "a", "of": "action", "detail": "Buy compost" }],
+      "heading": "Action to take",
+      "body": "One action: Buy compost",
+      "tag": "agent-board s2 a",
+      "view": null,
+      "item": "a"
+    },
+    {
+      "sid": "s3",
+      "title": "Decisions",
+      "kind": "items",
+      "keys": ["s3/a", "s3/b"],
+      "entries": [
+        { "key": "s3/a", "id": "a", "of": "decision", "detail": "Gravel or bark" },
+        { "key": "s3/b", "id": "b", "of": "decision", "detail": "Untitled item" }
+      ],
+      "heading": "2 decisions to make",
+      "body": "Decisions",
+      "tag": "agent-board s3 a,b",
+      "view": null,
+      "item": "a"
+    },
+    {
+      "sid": "s4",
+      "title": "Actions",
+      "kind": "items",
+      "keys": ["s4/a", "s4/b"],
+      "entries": [
+        { "key": "s4/a", "id": "a", "of": "action", "detail": "Sharpen the shears" },
+        { "key": "s4/b", "id": "b", "of": "action", "detail": "Empty the water butt" }
+      ],
+      "heading": "2 actions to take",
+      "body": "Actions",
+      "tag": "agent-board s4 a,b",
+      "view": null,
+      "item": "a"
+    },
+    {
+      "sid": "s5",
+      "title": "A mix",
+      "kind": "items",
+      "keys": ["s5/a", "s5/b"],
+      "entries": [
+        { "key": "s5/a", "id": "a", "of": "decision", "detail": "Keep the hedge" },
+        { "key": "s5/b", "id": "b", "of": "action", "detail": "Order the seeds" }
+      ],
+      "heading": "2 items need you",
+      "body": "A mix",
+      "tag": "agent-board s5 a,b",
+      "view": null,
+      "item": "a"
+    },
+    {
+      "sid": "s6",
+      "title": "A question",
+      "kind": "blocked",
+      "keys": ["s6/blocked/2026-03-01T10:00:00.000Z", "s6/dialog:6-1"],
+      "entries": [
+        {
+          "key": "s6/dialog:6-1",
+          "id": "dialog:6-1",
+          "of": "question",
+          "detail": "Which bed first?"
+        }
+      ],
+      "heading": "Question to answer",
+      "body": "A question: Which bed first?",
+      "tag": "agent-board s6 blocked dialog:6-1",
+      "view": "control",
+      "item": null
+    },
+    {
+      "sid": "s7",
+      "title": "A question the board does not know",
+      "kind": "blocked",
+      "keys": ["s7/blocked/2026-03-01T10:00:00.000Z", "s7/dialog:7-1"],
+      "entries": [{ "key": "s7/dialog:7-1", "id": "dialog:7-1", "of": "question" }],
+      "heading": "Question to answer",
+      "body": "A question the board does not know",
+      "tag": "agent-board s7 blocked dialog:7-1",
+      "view": "control",
+      "item": null
+    },
+    {
+      "sid": "s8",
+      "title": "A plan",
+      "kind": "blocked",
+      "keys": ["s8/blocked/2026-03-01T10:00:00.000Z", "s8/dialog:8-1"],
+      "entries": [{ "key": "s8/dialog:8-1", "id": "dialog:8-1", "of": "plan" }],
+      "heading": "Plan to approve",
+      "body": "A plan",
+      "tag": "agent-board s8 blocked dialog:8-1",
+      "view": "control",
+      "item": null
+    },
+    {
+      "sid": "s9",
+      "title": "A permission",
+      "kind": "blocked",
+      "keys": ["s9/blocked/2026-03-01T10:00:00.000Z", "s9/dialog:9-1"],
+      "entries": [
+        {
+          "key": "s9/dialog:9-1",
+          "id": "dialog:9-1",
+          "of": "permission",
+          "detail": "Bash wants to run: Water the beds"
+        }
+      ],
+      "heading": "Permission to give",
+      "body": "A permission: Bash wants to run: Water the beds",
+      "tag": "agent-board s9 blocked dialog:9-1",
+      "view": "control",
+      "item": null
+    },
+    {
+      "sid": "s10",
+      "title": "A permission without a description",
+      "kind": "blocked",
+      "keys": ["s10/blocked/2026-03-01T10:00:00.000Z", "s10/dialog:10-1"],
+      "entries": [
+        {
+          "key": "s10/dialog:10-1",
+          "id": "dialog:10-1",
+          "of": "permission",
+          "detail": "Bash wants to run"
+        }
+      ],
+      "heading": "Permission to give",
+      "body": "A permission without a description: Bash wants to run",
+      "tag": "agent-board s10 blocked dialog:10-1",
+      "view": "control",
+      "item": null
+    }
+  ]
+}

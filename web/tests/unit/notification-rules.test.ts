@@ -52,7 +52,15 @@ function session(overrides?: Partial<NoticeSession>): NoticeSession {
 }
 
 function item(id: string, title?: string) {
-  return { id, title: title === undefined ? "Item " + id : title };
+  return {
+    id,
+    of: "decision" as const,
+    detail: title === undefined ? "Item " + id : title,
+  };
+}
+
+function report(id: string) {
+  return { ...item(id), of: "report" as const };
 }
 
 function blocked(
@@ -63,7 +71,7 @@ function blocked(
   return session({
     derivedState: { state: "blocked", reason: "permission", since },
     mirrored: MirroredItems.open({ mirroredItems: mirrored }, false).map(
-      (one) => ({ id: one.id, text: MirroredItems.summary(one) }),
+      (one) => ({ id: one.id, ...MirroredItems.asked(one) }),
     ),
     ...overrides,
   });
@@ -166,8 +174,21 @@ function hiddenTab(switches: Partial<Switches>, record?: NoticeRecord) {
   return new Tab(browser(switches, record), true);
 }
 
-function bodies(raised: ShownNotice[]) {
-  return raised.map((one) => one.body);
+/* The heading and body of every notification raised. */
+function words(raised: ShownNotice[]) {
+  return raised.map((one) => [one.heading, one.body]);
+}
+
+const BLOCKED = ["Blocked in the terminal", "One"];
+const TURN_OVER = ["Turn ended", "One"];
+const WORKING_AGAIN = ["Paused, but working again", "One"];
+
+function decision(detail: string) {
+  return ["Decision to make", "One: " + detail];
+}
+
+function permission(description: string) {
+  return ["Permission to give", "One: Bash wants to run: " + description];
 }
 
 test("an item that newly needs the user notifies once", () => {
@@ -175,8 +196,8 @@ test("an item that newly needs the user notifies once", () => {
   assert.deepStrictEqual(tab.see(session()), []);
   assert.deepStrictEqual(tab.see(session({ items: [item("a")] })), [
     {
-      title: "One",
-      body: "Item a",
+      heading: "Decision to make",
+      body: "One: Item a",
       tag: "agent-board s1 a",
       sid: "s1",
       view: null,
@@ -202,7 +223,7 @@ test("several items of a session give one notification with their number", () =>
   tab.see(session());
   const [one, ...rest] = tab.see(session({ items: [item("b"), item("a")] }));
   assert.deepStrictEqual(rest, []);
-  assert.strictEqual(one.body, "2 items need you");
+  assert.deepStrictEqual(words([one]), [["2 decisions to make", "One"]]);
   assert.strictEqual(one.tag, "agent-board s1 a,b");
 });
 
@@ -210,8 +231,8 @@ test("only the new item of a session counts", () => {
   const tab = hiddenTab(NEEDS_YOU);
   tab.see(session({ items: [item("a")] }));
   assert.deepStrictEqual(
-    bodies(tab.see(session({ items: [item("a"), item("b")] }))),
-    ["Item b"],
+    words(tab.see(session({ items: [item("a"), item("b")] }))),
+    [decision("Item b")],
   );
   assert.deepStrictEqual(Object.keys(tab.shared.record), ["s1/b"]);
 });
@@ -224,10 +245,10 @@ test("each session has its own notification, in the board's order", () => {
     session({ items: [item("a")] }),
   );
   assert.deepStrictEqual(
-    raised.map((one) => [one.sid, one.title]),
+    raised.map((one) => [one.sid, one.body]),
     [
-      ["s2", "Two"],
-      ["s1", "One"],
+      ["s2", "Two: Item a"],
+      ["s1", "One: Item a"],
     ],
   );
 });
@@ -235,8 +256,8 @@ test("each session has its own notification, in the board's order", () => {
 test("an item without a title says so", () => {
   const tab = hiddenTab(NEEDS_YOU);
   tab.see(session());
-  assert.deepStrictEqual(bodies(tab.see(session({ items: [item("a", "")] }))), [
-    "Untitled item",
+  assert.deepStrictEqual(words(tab.see(session({ items: [item("a", "")] }))), [
+    decision("Untitled item"),
   ]);
 });
 
@@ -334,7 +355,7 @@ test("of several new items only those that still need the user count", () => {
   const waiting = tab.waiting;
   tab.poll(session({ items: [item("b")] }));
   tab.waiting = waiting;
-  assert.deepStrictEqual(bodies(tab.settle()), ["Item b"]);
+  assert.deepStrictEqual(words(tab.settle()), [decision("Item b")]);
 });
 
 test("a board drops only the entries recorded before it was fetched", () => {
@@ -369,8 +390,8 @@ test("a session that becomes blocked with a mirrored item gives one notice, of t
     tab.see(blocked(T2, [prompt("dialog:1-1", "List files")])),
     [
       {
-        title: "One",
-        body: "Bash wants to run: List files",
+        heading: "Permission to give",
+        body: "One: Bash wants to run: List files",
         tag: "agent-board s1 blocked dialog:1-1",
         sid: "s1",
         view: "control",
@@ -384,7 +405,7 @@ test("a session that becomes blocked with a mirrored item gives one notice, of t
   ]);
 });
 
-test("the body of a question is its first question", () => {
+test("a question is told with its first question", () => {
   const tab = hiddenTab(BOTH);
   tab.see(working());
   const question = {
@@ -392,8 +413,8 @@ test("the body of a question is its first question", () => {
     kind: "question",
     questions: [{ question: "Which\ncolour?" }, { question: "Which size?" }],
   };
-  assert.deepStrictEqual(bodies(tab.see(blocked(T2, [question]))), [
-    "Which colour?",
+  assert.deepStrictEqual(words(tab.see(blocked(T2, [question]))), [
+    ["Question to answer", "One: Which colour?"],
   ]);
 });
 
@@ -405,7 +426,7 @@ test("a second prompt of the same block gives another notice", () => {
     blocked(T2, [prompt("dialog:2-2", "Show the date")]),
   );
   assert.deepStrictEqual(rest, []);
-  assert.strictEqual(second.body, "Bash wants to run: Show the date");
+  assert.deepStrictEqual(words([second]), [permission("Show the date")]);
   assert.notStrictEqual(second.tag, first.tag);
 });
 
@@ -413,8 +434,8 @@ test("of several new mirrored items the newest is named", () => {
   const tab = hiddenTab(BOTH);
   tab.see(working());
   const both = [prompt("dialog:1-1", "First"), prompt("dialog:2-2", "Second")];
-  assert.deepStrictEqual(bodies(tab.see(blocked(T2, both))), [
-    "Bash wants to run: Second",
+  assert.deepStrictEqual(words(tab.see(blocked(T2, both))), [
+    permission("Second"),
   ]);
   assert.deepStrictEqual(tab.see(blocked(T2, both.slice(0, 1))), []);
 });
@@ -424,8 +445,8 @@ test("a block without a mirrored item gives one notice", () => {
   tab.see(working());
   assert.deepStrictEqual(tab.see(blocked(T2, [])), [
     {
-      title: "One",
-      body: "Blocked in the terminal",
+      heading: "Blocked in the terminal",
+      body: "One",
       tag: "agent-board s1 blocked " + T2,
       sid: "s1",
       view: "control",
@@ -445,9 +466,7 @@ test("a mirrored item that comes within the settle time takes the block's place"
   tab.waiting = early;
   assert.deepStrictEqual(tab.settle(), []);
   tab.waiting = late;
-  assert.deepStrictEqual(bodies(tab.settle()), [
-    "Bash wants to run: List files",
-  ]);
+  assert.deepStrictEqual(words(tab.settle()), [permission("List files")]);
 });
 
 test("a server restart that loses the mirrored items raises nothing again", () => {
@@ -474,26 +493,26 @@ test("a new item and a block at once give one notice of each kind", () => {
     blocked(T2, [prompt("dialog:1-1", "List files")], { items: [item("a")] }),
   );
   assert.deepStrictEqual(
-    raised.map((one) => [one.body, one.view]),
+    raised.map((one) => [one.heading, one.body, one.view]),
     [
-      ["Item a", null],
-      ["Bash wants to run: List files", "control"],
+      [...decision("Item a"), null],
+      [...permission("List files"), "control"],
     ],
   );
   assert.notStrictEqual(raised[0].tag, raised[1].tag);
 });
 
 for (const [reason, expected] of [
-  ["finished", ["Its turn ended"]],
+  ["finished", [TURN_OVER]],
   ["error", []],
   ["interrupted", []],
   ["started", []],
   ["toString", []],
-] satisfies [string, string[]][]) {
+] satisfies [string, string[][]][]) {
   test(`a turn that is over by "${reason}" gives ${expected.length} notices of an ended turn`, () => {
     const tab = hiddenTab(TURN_ENDED);
     tab.see(working());
-    assert.deepStrictEqual(bodies(tab.see(turn(reason, T2))), expected);
+    assert.deepStrictEqual(words(tab.see(turn(reason, T2))), expected);
   });
 }
 
@@ -514,8 +533,8 @@ test("a stop on an error is told under what needs the user", () => {
   tab.see(working());
   assert.deepStrictEqual(tab.see(stopped("rate_limit")), [
     {
-      title: "One",
-      body: "Stopped on an error: the rate limit was reached",
+      heading: "Stopped on an error",
+      body: "One: the rate limit was reached",
       tag: "agent-board s1 error " + T2,
       sid: "s1",
       view: null,
@@ -529,8 +548,8 @@ test("a stop on an error of no known kind is told without one", () => {
   for (const errorKind of [undefined, "unknown", "constructor"]) {
     const tab = hiddenTab(NEEDS_YOU);
     tab.see(working());
-    assert.deepStrictEqual(bodies(tab.see(stopped(errorKind))), [
-      "Stopped on an error",
+    assert.deepStrictEqual(words(tab.see(stopped(errorKind))), [
+      ["Stopped on an error", "One"],
     ]);
   }
 });
@@ -548,8 +567,8 @@ test("an ended turn opens the session in the view remembered for it", () => {
   tab.see(working());
   assert.deepStrictEqual(tab.see(turn("finished", T2)), [
     {
-      title: "One",
-      body: "Its turn ended",
+      heading: "Turn ended",
+      body: "One",
       tag: "agent-board s1 turn " + T2,
       sid: "s1",
       view: null,
@@ -566,18 +585,20 @@ test("a report never needs the user", () => {
 test("several reports of a session give one notification with their number", () => {
   const tab = hiddenTab(REPORTS);
   tab.see(session());
-  const [one, ...rest] = tab.see(session({ reports: [item("b"), item("a")] }));
+  const [one, ...rest] = tab.see(
+    session({ reports: [report("b"), report("a")] }),
+  );
   assert.deepStrictEqual(rest, []);
-  assert.strictEqual(one.body, "2 reports to read");
+  assert.deepStrictEqual(words([one]), [["2 reports to read", "One"]]);
   assert.strictEqual(one.tag, "agent-board s1 reports a,b");
 });
 
 test("only the reports notified of are recorded", () => {
   const tab = hiddenTab(REPORTS);
-  tab.see(session({ reports: [item("a")] }));
+  tab.see(session({ reports: [report("a")] }));
   assert.deepStrictEqual(
-    bodies(tab.see(session({ reports: [item("a"), item("b")] }))),
-    ["Item b"],
+    words(tab.see(session({ reports: [report("a"), report("b")] }))),
+    [["Report to read", "One: Item b"]],
   );
   assert.deepStrictEqual(Object.keys(tab.shared.record), ["s1/b"]);
 });
@@ -585,19 +606,19 @@ test("only the reports notified of are recorded", () => {
 test("each switch turns on its own kinds only", () => {
   const before = [working(), working({ id: "s2" })];
   const after = [
-    blocked(T2, [], { items: [item("a")], reports: [item("r")] }),
+    blocked(T2, [], { items: [item("a")], reports: [report("r")] }),
     turn("finished", T2, { id: "s2" }),
   ];
   for (const [switches, expected] of [
     [{}, []],
-    [NEEDS_YOU, ["Item a", "Blocked in the terminal"]],
-    [TURN_ENDED, ["Its turn ended"]],
-    [BOTH, ["Item a", "Blocked in the terminal", "Its turn ended"]],
-    [REPORTS, ["Item r"]],
-  ] satisfies [Partial<Switches>, string[]][]) {
+    [NEEDS_YOU, [decision("Item a"), BLOCKED]],
+    [TURN_ENDED, [TURN_OVER]],
+    [BOTH, [decision("Item a"), BLOCKED, TURN_OVER]],
+    [REPORTS, [["Report to read", "One: Item r"]]],
+  ] satisfies [Partial<Switches>, string[][]][]) {
     const tab = hiddenTab(switches);
     tab.see(...before);
-    assert.deepStrictEqual(bodies(tab.see(...after)), expected);
+    assert.deepStrictEqual(words(tab.see(...after)), expected);
   }
 });
 
@@ -626,8 +647,8 @@ test("switching a kind on notifies of nothing old", () => {
     [],
   );
   assert.deepStrictEqual(
-    bodies(tab.see(turn("finished", T2, { items: [item("a")] }))),
-    ["Its turn ended"],
+    words(tab.see(turn("finished", T2, { items: [item("a")] }))),
+    [TURN_OVER],
   );
 });
 
@@ -636,7 +657,7 @@ test("a kind switched off within the settle time is not raised", () => {
   tab.poll(working());
   tab.poll(turn("finished", T2, { items: [item("a")] }));
   tab.shared.switches = NEEDS_YOU;
-  assert.deepStrictEqual(bodies(tab.settle()), ["Item a"]);
+  assert.deepStrictEqual(words(tab.settle()), [decision("Item a")]);
 });
 
 test("two turns that end between polls give one notice, a later one another", () => {
@@ -650,8 +671,8 @@ test("two turns that end between polls give one notice, a later one another", ()
 test("a session without a derived state notifies of its items only", () => {
   const tab = hiddenTab(BOTH);
   tab.see(session());
-  assert.deepStrictEqual(bodies(tab.see(session({ items: [item("a")] }))), [
-    "Item a",
+  assert.deepStrictEqual(words(tab.see(session({ items: [item("a")] }))), [
+    decision("Item a"),
   ]);
   for (const derivedState of [
     null,
@@ -695,14 +716,14 @@ test("a paused session that works again is told of once, under the switch of wha
   const again = (askedAt: string) =>
     working({ paused: true, workingAgain: askedAt });
   for (const [switches, expected] of [
-    [NEEDS_YOU, ["Paused, but working again"]],
+    [NEEDS_YOU, [WORKING_AGAIN]],
     [{ turnEnded: true, reports: true }, []],
-  ] satisfies [Partial<Switches>, string[]][]) {
+  ] satisfies [Partial<Switches>, string[][]][]) {
     const tab = hiddenTab(switches);
     tab.see(working({ paused: true }));
-    assert.deepStrictEqual(bodies(tab.see(again(T1))), expected);
+    assert.deepStrictEqual(words(tab.see(again(T1))), expected);
     assert.deepStrictEqual(tab.see(again(T1)), []);
-    assert.deepStrictEqual(bodies(tab.see(again(T2))), expected);
+    assert.deepStrictEqual(words(tab.see(again(T2))), expected);
   }
 });
 
@@ -736,6 +757,116 @@ test("a silenced session has no notices of any kind", () => {
   );
 });
 
+test("a notification says what it is for in its heading and whose it is in its body", () => {
+  const item = (id: string, kind: string, title?: string) => ({
+    id,
+    kind,
+    title,
+    status: "open",
+  });
+  const items = (...all: unknown[]) => ({ items: all });
+  const yourTurn = (reason: string, errorKind?: string) => ({
+    derivedState: { state: "your_turn", reason, errorKind, since: T1 },
+  });
+  const blockedOn = (...mirroredItems: unknown[]) => ({
+    derivedState: { state: "blocked", since: T1 },
+    mirroredItems,
+  });
+  const question = (first: string) =>
+    blockedOn({
+      id: "asked",
+      kind: "question",
+      questions: [{ question: first }, { question: "And which after it?" }],
+    });
+  const run = (description: string) => blockedOn(prompt("run", description));
+  const workingAgain = {
+    pause: {
+      state: "paused",
+      forced: false,
+      words: "Paused, working again",
+      askedAt: T1,
+      pausedAt: T1,
+      workingAgain: { since: T2, noticeDue: true },
+    },
+  };
+
+  const fence = item("fence", "decision", "Paint the fence or stain it");
+  const path = item("path", "decision", "Gravel or bark for the path");
+  const hedge = item("hedge", "decision", "Keep the hedge");
+  const compost = item("compost", "action", "Buy compost");
+  const shears = item("shears", "action", "Sharpen the shears");
+  const butt = item("butt", "action", "Empty the water butt");
+  const soil = item("soil", "report", "What the soil test found");
+  const frost = item("frost", "report", "When the last frost was");
+  const seeds = item("seeds", "report", "Which seeds came up");
+
+  const rows: [object, string, string][] = [
+    [
+      items(fence),
+      "Decision to make",
+      "Tidy the garden: Paint the fence or stain it",
+    ],
+    [items(compost), "Action to take", "Tidy the garden: Buy compost"],
+    [items(fence, path, hedge), "3 decisions to make", "Tidy the garden"],
+    [items(compost, shears, butt), "3 actions to take", "Tidy the garden"],
+    [items(fence, path, compost), "3 items need you", "Tidy the garden"],
+    [
+      items(item("bare", "decision")),
+      "Decision to make",
+      "Tidy the garden: Untitled item",
+    ],
+    [
+      items(soil),
+      "Report to read",
+      "Tidy the garden: What the soil test found",
+    ],
+    [items(soil, frost, seeds), "3 reports to read", "Tidy the garden"],
+    [
+      question("Which bed first?"),
+      "Question to answer",
+      "Tidy the garden: Which bed first?",
+    ],
+    [question(" \n "), "Question to answer", "Tidy the garden"],
+    [
+      blockedOn({ id: "plan", kind: "plan" }),
+      "Plan to approve",
+      "Tidy the garden",
+    ],
+    [
+      run("Water the beds"),
+      "Permission to give",
+      "Tidy the garden: Bash wants to run: Water the beds",
+    ],
+    [run(""), "Permission to give", "Tidy the garden: Bash wants to run"],
+    [blockedOn(), "Blocked in the terminal", "Tidy the garden"],
+    [
+      yourTurn("error", "rate_limit"),
+      "Stopped on an error",
+      "Tidy the garden: the rate limit was reached",
+    ],
+    [yourTurn("error", "unknown"), "Stopped on an error", "Tidy the garden"],
+    [yourTurn("finished"), "Turn ended", "Tidy the garden"],
+    [workingAgain, "Paused, but working again", "Tidy the garden"],
+  ];
+
+  for (const [members, heading, body] of rows) {
+    const one = {
+      id: "s1",
+      live: true,
+      displayedTitle: "Tidy the garden",
+      ...members,
+    } as unknown as Session;
+    const made = NotificationRules.notices([
+      NotificationRules.input(one, one.items),
+    ]);
+    assert.deepStrictEqual(
+      words(made.map(NotificationRules.shown)),
+      [[heading, body]],
+      JSON.stringify(members),
+    );
+  }
+});
+
 test("the sessions of a board's payload give the notices of every case", () => {
   const files = fs.readdirSync(CASES);
   assert.ok(files.length > 0);
@@ -751,7 +882,12 @@ test("the sessions of a board's payload give the notices of every case", () => {
       sessions.map((one) => NotificationRules.input(one, one.items)),
     ).map((one) => ({
       ...one,
-      entries: one.entries.map(({ key, id, text }) => ({ key, id, text })),
+      entries: one.entries.map(({ key, id, of, detail }) => ({
+        key,
+        id,
+        of,
+        ...(detail !== undefined && { detail }),
+      })),
       ...NotificationRules.shown(one),
     }));
     assert.deepStrictEqual(made, notices, `${file}: ${name}`);

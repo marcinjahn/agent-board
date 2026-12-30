@@ -22,17 +22,17 @@
       "sid": "s1",
       "title": "Paint the fence",
       "kind": "reports",
-      "keys": [
-        "s1/rain"
-      ],
+      "keys": ["s1/rain"],
       "entries": [
         {
           "key": "s1/rain",
           "id": "rain",
-          "text": "Rain is coming"
+          "of": "report",
+          "detail": "Rain is coming"
         }
       ],
-      "body": "Rain is coming",
+      "heading": "Report to read",
+      "body": "Paint the fence: Rain is coming",
       "tag": "agent-board s1 reports rain",
       "view": null,
       "item": "rain"

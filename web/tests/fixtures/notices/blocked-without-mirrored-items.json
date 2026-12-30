@@ -59,17 +59,16 @@
       "sid": "s1",
       "title": "Fold the maps",
       "kind": "blocked",
-      "keys": [
-        "s1/blocked/2026-03-01T10:00:00.000Z"
-      ],
+      "keys": ["s1/blocked/2026-03-01T10:00:00.000Z"],
       "entries": [
         {
           "key": "s1/blocked/2026-03-01T10:00:00.000Z",
           "id": "2026-03-01T10:00:00.000Z",
-          "text": "Blocked in the terminal"
+          "of": "block"
         }
       ],
-      "body": "Blocked in the terminal",
+      "heading": "Blocked in the terminal",
+      "body": "Fold the maps",
       "tag": "agent-board s1 blocked 2026-03-01T10:00:00.000Z",
       "view": "control",
       "item": null
@@ -78,17 +77,16 @@
       "sid": "s2",
       "title": "Stack the crates",
       "kind": "blocked",
-      "keys": [
-        "s2/blocked/2026-03-01T10:05:00.000Z"
-      ],
+      "keys": ["s2/blocked/2026-03-01T10:05:00.000Z"],
       "entries": [
         {
           "key": "s2/blocked/2026-03-01T10:05:00.000Z",
           "id": "2026-03-01T10:05:00.000Z",
-          "text": "Blocked in the terminal"
+          "of": "block"
         }
       ],
-      "body": "Blocked in the terminal",
+      "heading": "Blocked in the terminal",
+      "body": "Stack the crates",
       "tag": "agent-board s2 blocked 2026-03-01T10:05:00.000Z",
       "view": "control",
       "item": null

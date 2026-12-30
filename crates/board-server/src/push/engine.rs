@@ -40,7 +40,7 @@ const RETRY_DELAYS: [Duration; 3] = [
 ];
 /// A wait a push service names is cut to this, which no message outlives.
 const LONGEST_WAIT: Duration = Duration::from_hours(24);
-const TEST_TEXT: &str = "Test notification from the board";
+const TEST_TEXT: &str = "From the board";
 
 type MakeSender = Box<dyn FnOnce() -> Result<Arc<dyn PushSender>, TlsUnavailable> + Send + Sync>;
 type StartPresence = Box<dyn Fn(Duration) -> PresenceMonitor + Send + Sync>;

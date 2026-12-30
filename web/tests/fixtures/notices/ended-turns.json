@@ -119,10 +119,11 @@
         {
           "key": "s1/turn/2026-03-01T10:00:00.000Z",
           "id": "2026-03-01T10:00:00.000Z",
-          "text": "Its turn ended"
+          "of": "turn"
         }
       ],
-      "body": "Its turn ended",
+      "heading": "Turn ended",
+      "body": "Finished",
       "tag": "agent-board s1 turn 2026-03-01T10:00:00.000Z",
       "view": null,
       "item": null
@@ -136,10 +137,11 @@
         {
           "key": "s2/error/2026-03-01T10:05:00.000Z",
           "id": "2026-03-01T10:05:00.000Z",
-          "text": "Stopped on an error"
+          "of": "error"
         }
       ],
-      "body": "Stopped on an error",
+      "heading": "Stopped on an error",
+      "body": "Failed",
       "tag": "agent-board s2 error 2026-03-01T10:05:00.000Z",
       "view": null,
       "item": null
@@ -153,10 +155,12 @@
         {
           "key": "s8/error/2026-03-01T10:06:00.000Z",
           "id": "2026-03-01T10:06:00.000Z",
-          "text": "Stopped on an error: the rate limit was reached"
+          "of": "error",
+          "detail": "the rate limit was reached"
         }
       ],
-      "body": "Stopped on an error: the rate limit was reached",
+      "heading": "Stopped on an error",
+      "body": "Failed on a known kind: the rate limit was reached",
       "tag": "agent-board s8 error 2026-03-01T10:06:00.000Z",
       "view": null,
       "item": null
@@ -170,10 +174,11 @@
         {
           "key": "s9/error/2026-03-01T10:07:00.000Z",
           "id": "2026-03-01T10:07:00.000Z",
-          "text": "Stopped on an error"
+          "of": "error"
         }
       ],
-      "body": "Stopped on an error",
+      "heading": "Stopped on an error",
+      "body": "Failed on an unknown kind",
       "tag": "agent-board s9 error 2026-03-01T10:07:00.000Z",
       "view": null,
       "item": null

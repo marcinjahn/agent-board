@@ -794,9 +794,11 @@ type Raised = {
   onclick: () => void;
 };
 
-const raisedBodies = (page: Page) =>
+const raisedWords = (page: Page) =>
   page.evaluate(() =>
-    (window as unknown as { raised: Raised[] }).raised.map(({ body }) => body),
+    (window as unknown as { raised: Raised[] }).raised.map(
+      ({ title, body }) => [title, body],
+    ),
   );
 
 /* Only a hidden page raises a notification. */
@@ -809,21 +811,9 @@ const hide = (page: Page) =>
     document.dispatchEvent(new Event("visibilitychange"));
   });
 
-const STOP_BODY = "Stopped on an error: the rate limit was reached";
-
-for (const { name, needsYou, turnEnded, body } of [
-  {
-    name: "what needs you",
-    needsYou: true,
-    turnEnded: false,
-    body: STOP_BODY,
-  },
-  {
-    name: "ended turns",
-    needsYou: false,
-    turnEnded: true,
-    body: "Its turn ended",
-  },
+for (const { name, needsYou, turnEnded } of [
+  { name: "what needs you", needsYou: true, turnEnded: false },
+  { name: "ended turns", needsYou: false, turnEnded: true },
 ])
   test(
     `with only the switch for ${name} on, a stop on an error and an ended turn give one notification`,
@@ -864,9 +854,16 @@ for (const { name, needsYou, turnEnded, body } of [
       await expect
         .poll(async () => {
           await poll(page);
-          return raisedBodies(page);
+          return raisedWords(page);
         })
-        .toEqual([body]);
+        .toEqual([
+          needsYou
+            ? [
+                "Stopped on an error",
+                `${stopped.title}: the rate limit was reached`,
+              ]
+            : ["Turn ended", ended.title],
+        ]);
 
       if (!needsYou) return;
       await page.evaluate(() =>

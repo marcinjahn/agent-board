@@ -19,7 +19,6 @@ use crate::session_event::ErrorKind;
 use crate::time;
 
 pub(crate) const BLOCKED_TEXT: &str = "Blocked in the terminal";
-const TURN_ENDED_TEXT: &str = "Its turn ended";
 const STOPPED_TEXT: &str = "Stopped on an error";
 const WORKING_AGAIN_TEXT: &str = "Paused, but working again";
 /// What the board calls a session it shows no title for.
@@ -58,12 +57,65 @@ impl Kind {
     }
 }
 
+/// What an entry of a notice is of, which the heading of its notification says.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Subject {
+    Decision,
+    Action,
+    Report,
+    Question,
+    Plan,
+    Permission,
+    /// A block that the board knows no dialog of.
+    Block,
+    Error,
+    Turn,
+    WorkingAgain,
+}
+
+impl Subject {
+    fn of_item(item: &Item<&Fields>) -> Self {
+        match item.kind() {
+            Some("decision") => Self::Decision,
+            Some("action") => Self::Action,
+            _ => Self::Report,
+        }
+    }
+
+    const fn of_dialog(kind: DialogKind) -> Self {
+        match kind {
+            DialogKind::Question => Self::Question,
+            DialogKind::Plan => Self::Plan,
+            DialogKind::Permission => Self::Permission,
+        }
+    }
+
+    const fn heading(self) -> &'static str {
+        match self {
+            Self::Decision => "Decision to make",
+            Self::Action => "Action to take",
+            Self::Report => "Report to read",
+            Self::Question => "Question to answer",
+            Self::Plan => "Plan to approve",
+            Self::Permission => "Permission to give",
+            Self::Block => BLOCKED_TEXT,
+            Self::Error => STOPPED_TEXT,
+            Self::Turn => "Turn ended",
+            Self::WorkingAgain => WORKING_AGAIN_TEXT,
+        }
+    }
+}
+
 /// One thing that can make a notice new.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Entry {
     pub key: String,
     pub id: String,
-    pub text: String,
+    pub of: Subject,
+    /// What a notification says of it after the session's title, `None` when the title says enough.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub detail: Option<String>,
     /// How long the item waits, `None` for an entry that is of no item.
     #[serde(skip)]
     pub waiting: Option<Waiting>,
@@ -109,7 +161,9 @@ pub struct Notice {
 /// What a notification of a notice shows.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Shown {
-    pub title: String,
+    /// What the notification is for.
+    pub heading: String,
+    /// The session's title, with the detail where there is one.
     pub body: String,
     /// Lets a notification replace an earlier one of the same things.
     pub tag: String,
@@ -168,22 +222,51 @@ impl Notice {
                 format!("agent-board {} {} {ids}", self.sid, self.kind.as_str())
             }
         };
-        let body = match (self.kind, self.entries.len()) {
-            (Kind::Items, count @ 2..) => format!("{count} items need you"),
-            (Kind::Reports, count @ 2..) => format!("{count} reports to read"),
-            _ => self
-                .entries
-                .last()
-                .map_or_default(|entry| entry.text.clone()),
-        };
         Shown {
-            title: self.title.clone(),
-            body,
+            heading: self.heading(),
+            body: self.body(),
             tag,
             sid: self.sid.clone(),
             view: (self.kind == Kind::Blocked).then_some("control"),
             item: self.longest_waiting().map(str::to_owned),
         }
+    }
+
+    /// Whether the notification counts the entries instead of saying one of them. Several dialogs
+    /// are not counted: of those the last is said.
+    fn counts_entries(&self) -> bool {
+        matches!(self.kind, Kind::Items | Kind::Reports) && self.entries.len() > 1
+    }
+
+    fn heading(&self) -> String {
+        if !self.counts_entries() {
+            return self
+                .entries
+                .last()
+                .map_or_default(|entry| entry.of.heading().to_owned());
+        }
+        let count = self.entries.len();
+        let all_are = |subject| self.entries.iter().all(|entry| entry.of == subject);
+        if self.kind == Kind::Reports {
+            format!("{count} reports to read")
+        } else if all_are(Subject::Decision) {
+            format!("{count} decisions to make")
+        } else if all_are(Subject::Action) {
+            format!("{count} actions to take")
+        } else {
+            format!("{count} items need you")
+        }
+    }
+
+    fn body(&self) -> String {
+        self.entries
+            .last()
+            .filter(|_| !self.counts_entries())
+            .and_then(|entry| entry.detail.as_deref())
+            .map_or_else(
+                || self.title.clone(),
+                |detail| format!("{}: {detail}", self.title),
+            )
     }
 
     fn longest_waiting(&self) -> Option<&str> {
@@ -236,8 +319,12 @@ pub(crate) struct StopOnError {
 }
 
 impl StopOnError {
+    fn clause(self) -> Option<&'static str> {
+        self.kind.and_then(ErrorKind::clause)
+    }
+
     pub(crate) fn text(self) -> String {
-        self.kind.and_then(ErrorKind::clause).map_or_else(
+        self.clause().map_or_else(
             || STOPPED_TEXT.to_owned(),
             |clause| format!("{STOPPED_TEXT}: {clause}"),
         )
@@ -312,7 +399,8 @@ impl Session<'_> {
             .map(|(id, item, waiting)| Entry {
                 key: self.key(id),
                 id: id.to_owned(),
-                text: non_empty_or(written(item.get("title")), UNTITLED_ITEM),
+                of: Subject::of_item(&item),
+                detail: Some(non_empty_or(written(item.get("title")), UNTITLED_ITEM)),
                 waiting: Some(waiting),
             })
             .collect();
@@ -335,7 +423,8 @@ impl Session<'_> {
             let block = Entry {
                 key,
                 id: since.to_owned(),
-                text: BLOCKED_TEXT.to_owned(),
+                of: Subject::Block,
+                detail: None,
                 waiting: None,
             };
             return Some(Notice::new(self, Kind::Blocked, vec![block]));
@@ -355,25 +444,29 @@ impl Session<'_> {
         Some(Entry {
             key: self.key(id),
             id: id.to_owned(),
-            text: non_empty_or(one_line(&waits_for(item, kind)), BLOCKED_TEXT),
+            of: Subject::of_dialog(kind),
+            detail: asked(item, kind)
+                .map(|asked| one_line(&asked))
+                .filter(|line| !line.is_empty()),
             waiting: None,
         })
     }
 
     fn error_notice(&self) -> Option<Notice> {
-        self.notice_of_state(Kind::Error, self.stop_on_error()?.text())
+        let clause = self.stop_on_error()?.clause().map(str::to_owned);
+        self.notice_of_state(Kind::Error, Subject::Error, clause)
     }
 
     fn turn_notice(&self) -> Option<Notice> {
         if self.derived("state") != "your_turn" || self.derived("reason") != "finished" {
             return None;
         }
-        self.notice_of_state(Kind::Turn, TURN_ENDED_TEXT.to_owned())
+        self.notice_of_state(Kind::Turn, Subject::Turn, None)
     }
 
     /// The notice that the session came into its derived state, known by the time it did. `None`
     /// when that time is not given.
-    fn notice_of_state(&self, kind: Kind, text: String) -> Option<Notice> {
+    fn notice_of_state(&self, kind: Kind, of: Subject, detail: Option<String>) -> Option<Notice> {
         let since = self.derived("since");
         if since.is_empty() {
             return None;
@@ -381,7 +474,8 @@ impl Session<'_> {
         let entry = Entry {
             key: self.key(&format!("{}/{since}", kind.as_str())),
             id: since.to_owned(),
-            text,
+            of,
+            detail,
             waiting: None,
         };
         Some(Notice::new(self, kind, vec![entry]))
@@ -394,16 +488,17 @@ impl Session<'_> {
         let work = Entry {
             key: self.key(&format!("workingAgain/{asked_at}")),
             id: asked_at,
-            text: WORKING_AGAIN_TEXT.to_owned(),
+            of: Subject::WorkingAgain,
+            detail: None,
             waiting: None,
         };
         Some(Notice::new(self, Kind::WorkingAgain, vec![work]))
     }
 }
 
-/// What the open mirrored item of `kind` says it waits for: of a question dialog, its first
-/// question.
-fn waits_for(item: &Fields, kind: DialogKind) -> String {
+/// What a notification says is asked for by the open mirrored item of `kind`: of a question
+/// dialog its first question, of a permission dialog the tool and what it would run.
+fn asked(item: &Fields, kind: DialogKind) -> Option<String> {
     match kind {
         DialogKind::Question => item
             .get("questions")
@@ -412,15 +507,14 @@ fn waits_for(item: &Fields, kind: DialogKind) -> String {
             .flatten()
             .map(|asked| str_of(asked.get("question")))
             .find(|question| !question.is_empty())
-            .unwrap_or("A question waits in the terminal")
-            .to_owned(),
-        DialogKind::Plan => "A plan waits for approval".to_owned(),
+            .map(str::to_owned),
+        DialogKind::Plan => None,
         DialogKind::Permission => {
             let tool = non_empty_or(str_of(item.get("tool")).to_owned(), "A tool");
-            match str_of(item.get("description")) {
+            Some(match str_of(item.get("description")) {
                 "" => format!("{tool} wants to run"),
                 description => format!("{tool} wants to run: {description}"),
-            }
+            })
         }
     }
 }

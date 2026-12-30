@@ -86,10 +86,11 @@
         {
           "key": "s3/turn/2026-03-01T10:00:00.000Z",
           "id": "2026-03-01T10:00:00.000Z",
-          "text": "Its turn ended"
+          "of": "turn"
         }
       ],
-      "body": "Its turn ended",
+      "heading": "Turn ended",
+      "body": "Not silenced",
       "tag": "agent-board s3 turn 2026-03-01T10:00:00.000Z",
       "view": null,
       "item": null

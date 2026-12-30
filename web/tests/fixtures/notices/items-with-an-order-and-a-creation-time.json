@@ -41,29 +41,29 @@
       "sid": "s1",
       "title": "Bake the bread",
       "kind": "items",
-      "keys": [
-        "s1/c",
-        "s1/b",
-        "s1/a"
-      ],
+      "keys": ["s1/c", "s1/b", "s1/a"],
       "entries": [
         {
           "key": "s1/c",
           "id": "c",
-          "text": "Item c"
+          "of": "decision",
+          "detail": "Item c"
         },
         {
           "key": "s1/b",
           "id": "b",
-          "text": "Item b"
+          "of": "action",
+          "detail": "Item b"
         },
         {
           "key": "s1/a",
           "id": "a",
-          "text": "Item a"
+          "of": "action",
+          "detail": "Item a"
         }
       ],
-      "body": "3 items need you",
+      "heading": "3 items need you",
+      "body": "Bake the bread",
       "tag": "agent-board s1 a,b,c",
       "view": null,
       "item": "a"

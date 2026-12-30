@@ -43,17 +43,17 @@
       "sid": "s2",
       "title": "Second in name",
       "kind": "items",
-      "keys": [
-        "s2/a"
-      ],
+      "keys": ["s2/a"],
       "entries": [
         {
           "key": "s2/a",
           "id": "a",
-          "text": "Oil the hinge"
+          "of": "action",
+          "detail": "Oil the hinge"
         }
       ],
-      "body": "Oil the hinge",
+      "heading": "Action to take",
+      "body": "Second in name: Oil the hinge",
       "tag": "agent-board s2 a",
       "view": null,
       "item": "a"
@@ -62,17 +62,16 @@
       "sid": "s2",
       "title": "Second in name",
       "kind": "turn",
-      "keys": [
-        "s2/turn/2026-03-01T10:00:00.000Z"
-      ],
+      "keys": ["s2/turn/2026-03-01T10:00:00.000Z"],
       "entries": [
         {
           "key": "s2/turn/2026-03-01T10:00:00.000Z",
           "id": "2026-03-01T10:00:00.000Z",
-          "text": "Its turn ended"
+          "of": "turn"
         }
       ],
-      "body": "Its turn ended",
+      "heading": "Turn ended",
+      "body": "Second in name",
       "tag": "agent-board s2 turn 2026-03-01T10:00:00.000Z",
       "view": null,
       "item": null
@@ -81,17 +80,17 @@
       "sid": "s1",
       "title": "First in name",
       "kind": "items",
-      "keys": [
-        "s1/a"
-      ],
+      "keys": ["s1/a"],
       "entries": [
         {
           "key": "s1/a",
           "id": "a",
-          "text": "Pick a hinge"
+          "of": "decision",
+          "detail": "Pick a hinge"
         }
       ],
-      "body": "Pick a hinge",
+      "heading": "Decision to make",
+      "body": "First in name: Pick a hinge",
       "tag": "agent-board s1 a",
       "view": null,
       "item": "a"
@@ -100,17 +99,16 @@
       "sid": "s1",
       "title": "First in name",
       "kind": "blocked",
-      "keys": [
-        "s1/blocked/2026-03-01T10:05:00.000Z"
-      ],
+      "keys": ["s1/blocked/2026-03-01T10:05:00.000Z"],
       "entries": [
         {
           "key": "s1/blocked/2026-03-01T10:05:00.000Z",
           "id": "2026-03-01T10:05:00.000Z",
-          "text": "Blocked in the terminal"
+          "of": "block"
         }
       ],
-      "body": "Blocked in the terminal",
+      "heading": "Blocked in the terminal",
+      "body": "First in name",
       "tag": "agent-board s1 blocked 2026-03-01T10:05:00.000Z",
       "view": "control",
       "item": null

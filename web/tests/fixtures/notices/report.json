@@ -21,17 +21,17 @@
       "sid": "s1",
       "title": "Paint the fence",
       "kind": "reports",
-      "keys": [
-        "s1/paint"
-      ],
+      "keys": ["s1/paint"],
       "entries": [
         {
           "key": "s1/paint",
           "id": "paint",
-          "text": "The paint is dry"
+          "of": "report",
+          "detail": "The paint is dry"
         }
       ],
-      "body": "The paint is dry",
+      "heading": "Report to read",
+      "body": "Paint the fence: The paint is dry",
       "tag": "agent-board s1 reports paint",
       "view": null,
       "item": "paint"

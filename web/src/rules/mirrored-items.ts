@@ -66,9 +66,11 @@ function isOpen(item: StoredItem): boolean {
 /* The items the list shows, open and just ended, in the payload's order. `ended`: the page takes
    the session for ended, so none of its dialogs can still be open. */
 function listed(session: unknown, ended: boolean): ListedItem[] {
-  return list(record(session).mirroredItems).filter(function (item): item is ListedItem {
-    return isItem(item) && !(ended && isOpen(item));
-  });
+  return list(record(session).mirroredItems).filter(
+    function (item): item is ListedItem {
+      return isItem(item) && !(ended && isOpen(item));
+    },
+  );
 }
 
 /* The items that need the user. */
@@ -139,9 +141,7 @@ function endingLines(item: StoredItem, asked: Question[]): string[] {
   var how = text(ending.how);
   if (how === "answered") return answered(ending, asked);
   return [
-    Object.prototype.hasOwnProperty.call(ENDINGS, how)
-      ? ENDINGS[how]
-      : CLOSED,
+    Object.prototype.hasOwnProperty.call(ENDINGS, how) ? ENDINGS[how] : CLOSED,
   ];
 }
 
@@ -166,6 +166,18 @@ function summary(item: unknown): string {
   return oneLine(shown.title || shown.questions[0].question);
 }
 
+/* What a notification says of an open item: what it is, and of a question dialog its first
+   question, of a permission dialog what would run. Unlike summary() it has no words for what is
+   not known. */
+function asked(item: ListedItem): { of: ListedItem["kind"]; detail?: string } {
+  var shown = lines(item);
+  var said = "";
+  if (item.kind === "permission") said = shown.title;
+  else if (shown.questions.length) said = shown.questions[0].question;
+  var detail = oneLine(said);
+  return detail ? { of: item.kind, detail: detail } : { of: item.kind };
+}
+
 function searchText(item: unknown): string {
   var shown = lines(item);
   var parts = [shown.title, shown.subagent];
@@ -178,10 +190,4 @@ function searchText(item: unknown): string {
   return parts.concat(shown.ending).join(" ").toLowerCase();
 }
 
-export {
-  open,
-  listed,
-  lines,
-  summary,
-  searchText,
-};
+export { open, listed, lines, summary, asked, searchText };

@@ -46,35 +46,35 @@
       "sid": "s1",
       "title": "Plan the trip",
       "kind": "items",
-      "keys": [
-        "s1/b",
-        "s1/c",
-        "s1/d",
-        "s1/a"
-      ],
+      "keys": ["s1/b", "s1/c", "s1/d", "s1/a"],
       "entries": [
         {
           "key": "s1/b",
           "id": "b",
-          "text": "Item b"
+          "of": "action",
+          "detail": "Item b"
         },
         {
           "key": "s1/c",
           "id": "c",
-          "text": "Item c"
+          "of": "action",
+          "detail": "Item c"
         },
         {
           "key": "s1/d",
           "id": "d",
-          "text": "Item d"
+          "of": "decision",
+          "detail": "Item d"
         },
         {
           "key": "s1/a",
           "id": "a",
-          "text": "Item a"
+          "of": "action",
+          "detail": "Item a"
         }
       ],
-      "body": "4 items need you",
+      "heading": "4 items need you",
+      "body": "Plan the trip",
       "tag": "agent-board s1 a,b,c,d",
       "view": null,
       "item": "b"

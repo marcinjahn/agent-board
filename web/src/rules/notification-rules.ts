@@ -5,7 +5,7 @@
    hold both to them.
 
    A notice is what one session may notify of in one kind: `{sid, title, kind, keys, entries}`.
-   `entries` are what can make it new, `{key, id, text}` each, one of an item also with its
+   `entries` are what can make it new, `{key, id, of, detail}` each, one of an item also with its
    `createdAt` and `seq`, and `keys` are all the keys it is known by. The record holds, for every
    tab of the origin, each key a tab has shown or notified of and when. A key is known when the tab
    saw it at its previous poll or the record holds it. */
@@ -17,7 +17,7 @@ import {
   pausedAndSilenced,
   pauseOf,
 } from "./paused-and-silenced.ts";
-import { errorLook, isStoppedOnError } from "./session-state.ts";
+import { errorClause, errorLook, isStoppedOnError } from "./session-state.ts";
 import type { Item, Session } from "../payloads.ts";
 import type { StoredItem } from "./item-rules.ts";
 import type { Switches } from "./push-rules.ts";
@@ -28,9 +28,27 @@ export type NoticeKind =
 /* What tells how long an item waits. */
 type WaitingFacts = Pick<StoredItem, "createdAt" | "seq">;
 
-type Entry = { key: string; id: string; text: string } & WaitingFacts;
+/* What an entry is of, which the heading of its notification says. `block` is a block that the
+   board knows no dialog of. */
+type Subject =
+  | "decision"
+  | "action"
+  | "report"
+  | "question"
+  | "plan"
+  | "permission"
+  | "block"
+  | "error"
+  | "turn"
+  | "workingAgain";
 
-type NoticeItem = { id: string; title: string } & WaitingFacts;
+/* `detail` is what the notification says after the session's title, left out when the title says
+   enough. */
+type Said = { of: Subject; detail?: string };
+
+type Entry = { key: string; id: string } & Said & WaitingFacts;
+
+type NoticeItem = { id: string } & Said & WaitingFacts;
 
 export type Notice = {
   sid: string;
@@ -47,7 +65,7 @@ export type NoticeSession = {
   items: NoticeItem[];
   reports: NoticeItem[];
   derivedState?: unknown;
-  mirrored: { id: string; text: string }[];
+  mirrored: ({ id: string } & Said)[];
   silenced?: true;
   paused?: true;
   /** When the pause was asked for under which it works again, once that is to be told. */
@@ -80,7 +98,7 @@ export type SettleInput = {
 };
 
 export type ShownNotice = {
-  title: string;
+  heading: string;
   body: string;
   tag: string;
   sid: string;
@@ -95,9 +113,18 @@ var ERROR: NoticeKind = "error";
 var TURN: NoticeKind = "turn";
 var WORKING_AGAIN: NoticeKind = "workingAgain";
 
-var BLOCKED_TEXT = "Blocked in the terminal";
-var WORKING_AGAIN_TEXT = "Paused, but working again";
-var TURN_ENDED_TEXT = "Its turn ended";
+var HEADINGS: Record<Subject, string> = {
+  decision: "Decision to make",
+  action: "Action to take",
+  report: "Report to read",
+  question: "Question to answer",
+  plan: "Plan to approve",
+  permission: "Permission to give",
+  block: "Blocked in the terminal",
+  error: errorLook(null).label,
+  turn: "Turn ended",
+  workingAgain: "Paused, but working again",
+};
 
 function text(value: unknown): string {
   return typeof value === "string" ? value : "";
@@ -159,7 +186,9 @@ function reportsToRead<One extends StoredItem>(items: One[]): One[] {
 function noticeItem(item: Item): NoticeItem {
   return {
     id: item.id,
-    title: str(item.title),
+    of:
+      item.kind === "decision" || item.kind === "action" ? item.kind : "report",
+    detail: str(item.title),
     createdAt: item.createdAt,
     seq: item.seq,
   };
@@ -182,7 +211,7 @@ function noticeInput(
     reports: reportsToRead(items || []).map(noticeItem),
     derivedState: session.derivedState,
     mirrored: MirroredItems.open(session, ended).map(function (item) {
-      return { id: item.id, text: MirroredItems.summary(item) };
+      return { id: item.id, ...MirroredItems.asked(item) };
     }),
     ...(isSilenced(session) && { silenced: true }),
     ...(pause && { paused: true }),
@@ -219,7 +248,8 @@ function itemNotice(
     return {
       key: session.id + "/" + item.id,
       id: item.id,
-      text: item.title || "Untitled item",
+      of: item.of,
+      detail: item.detail || "Untitled item",
       createdAt: item.createdAt,
       seq: item.seq,
     };
@@ -237,18 +267,9 @@ function blockedNotice(
   if (derived.state !== "blocked" || !since) return null;
   var key = session.id + "/blocked/" + since;
   if (!session.mirrored.length)
-    return notice(
-      session,
-      BLOCKED,
-      [{ key: key, id: since, text: BLOCKED_TEXT }],
-      [],
-    );
+    return notice(session, BLOCKED, [{ key: key, id: since, of: "block" }], []);
   var entries = session.mirrored.map(function (item) {
-    return {
-      key: session.id + "/" + item.id,
-      id: item.id,
-      text: item.text || BLOCKED_TEXT,
-    };
+    return { key: session.id + "/" + item.id, ...item };
   });
   return notice(session, BLOCKED, entries, [key]);
 }
@@ -258,10 +279,10 @@ function overNotice(
   session: NoticeSession,
   kind: NoticeKind,
   since: string,
-  said: string,
+  said: Said,
 ): Notice {
   var key = session.id + "/" + kind + "/" + since;
-  return notice(session, kind, [{ key: key, id: since, text: said }], []);
+  return notice(session, kind, [{ key: key, id: since, ...said }], []);
 }
 
 function errorNotice(
@@ -270,7 +291,11 @@ function errorNotice(
 ): Notice | null {
   var since = text(derived.since);
   if (!isStoppedOnError(derived) || !since) return null;
-  return overNotice(session, ERROR, since, errorLook(derived).label);
+  var clause = errorClause(derived);
+  return overNotice(session, ERROR, since, {
+    of: "error",
+    ...(clause && { detail: clause }),
+  });
 }
 
 function turnNotice(
@@ -280,26 +305,26 @@ function turnNotice(
   var since = text(derived.since);
   if (derived.state !== "your_turn" || derived.reason !== "finished" || !since)
     return null;
-  return overNotice(session, TURN, since, TURN_ENDED_TEXT);
+  return overNotice(session, TURN, since, { of: "turn" });
 }
 
 /* Known by the time of the pause, so that one pause is told of once however often it works again. */
 function workingAgainNotice(session: NoticeSession): Notice | null {
   var askedAt = session.workingAgain;
   if (!askedAt) return null;
-  var entry = {
+  var entry: Entry = {
     key: session.id + "/workingAgain/" + askedAt,
     id: askedAt,
-    text: WORKING_AGAIN_TEXT,
+    of: "workingAgain",
   };
   return notice(session, WORKING_AGAIN, [entry], []);
 }
 
 /* The notices of a board, in the order of its sessions. A session is what input() makes of one:
    `{id, title, ended, items, reports, derivedState, mirrored}`: `items` are the stored items that
-   need the user and `reports` those the user has to read, `{id, title, createdAt, seq}` each;
-   `derivedState` is the payload's, if any; `mirrored` are the open mirrored items, oldest first,
-   `{id, text}` with the one line that says what waits. A silenced session gives none. A paused one
+   need the user and `reports` those the user has to read, `{id, of, detail, createdAt, seq}` each,
+   `detail` being the item's title; `derivedState` is the payload's, if any; `mirrored` are the open
+   mirrored items, oldest first, `{id, of, detail}`. A silenced session gives none. A paused one
    tells nothing of a turn that is over, whether it ended, as the user asked for that, or stopped
    on an error. */
 function notices(sessions: NoticeSession[]): Notice[] {
@@ -438,13 +463,31 @@ function isOfItems(one: Notice): boolean {
   return one.kind === ITEMS || one.kind === REPORTS;
 }
 
+/* Whether the notification counts the entries instead of saying one of them. Several dialogs are
+   not counted: of those the last is said. */
+function countsEntries(one: Notice): boolean {
+  return isOfItems(one) && one.entries.length > 1;
+}
+
+function heading(one: Notice): string {
+  var count = one.entries.length;
+  if (!countsEntries(one)) return HEADINGS[one.entries[count - 1].of];
+  if (one.kind === REPORTS) return count + " reports to read";
+  var allAre = function (of: Subject) {
+    return one.entries.every(function (entry) {
+      return entry.of === of;
+    });
+  };
+  if (allAre("decision")) return count + " decisions to make";
+  if (allAre("action")) return count + " actions to take";
+  return count + " items need you";
+}
+
 function body(one: Notice): string {
-  if (isOfItems(one) && one.entries.length > 1)
-    return (
-      one.entries.length +
-      (one.kind === ITEMS ? " items need you" : " reports to read")
-    );
-  return one.entries[one.entries.length - 1].text;
+  var last = one.entries[one.entries.length - 1];
+  return !countsEntries(one) && last.detail
+    ? one.title + ": " + last.detail
+    : one.title;
 }
 
 /* The item a notice is about: of several, the one that has waited longest. */
@@ -453,9 +496,10 @@ function longestWaiting(one: Notice): string | null {
   return one.entries.slice().sort(ItemRules.byWaitingTime)[0].id;
 }
 
-/* What the browser is given for a notice to raise: `{title, body, tag, sid, view, item}`. The tag
-   lets a second tab that raises the same notification replace the first one. `view` is the view a
-   click opens, null for the one remembered for the session, and `item` the item it is about, null
+/* What the browser is given for a notice to raise: `{heading, body, tag, sid, view, item}`.
+   `heading` says what the notification is for, `body` names the session, with the detail where
+   there is one. The tag lets a second tab that raises the same notification replace the first one.
+   `view` is the view a click opens, null for the one remembered for the session, and `item` the item it is about, null
    for a notice that is of none. */
 function shown(one: Notice): ShownNotice {
   var ids = one.entries
@@ -465,7 +509,7 @@ function shown(one: Notice): ShownNotice {
     .sort()
     .join(",");
   return {
-    title: one.title,
+    heading: heading(one),
     body: body(one),
     tag:
       "agent-board " +

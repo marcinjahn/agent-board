@@ -27,17 +27,17 @@
       "sid": "s1",
       "title": "Paint the fence",
       "kind": "items",
-      "keys": [
-        "s1/colour"
-      ],
+      "keys": ["s1/colour"],
       "entries": [
         {
           "key": "s1/colour",
           "id": "colour",
-          "text": "Pick a colour"
+          "of": "decision",
+          "detail": "Pick a colour"
         }
       ],
-      "body": "Pick a colour",
+      "heading": "Decision to make",
+      "body": "Paint the fence: Pick a colour",
       "tag": "agent-board s1 colour",
       "view": null,
       "item": "colour"
@@ -46,17 +46,17 @@
       "sid": "s1",
       "title": "Paint the fence",
       "kind": "reports",
-      "keys": [
-        "s1/paint"
-      ],
+      "keys": ["s1/paint"],
       "entries": [
         {
           "key": "s1/paint",
           "id": "paint",
-          "text": "The paint is dry"
+          "of": "report",
+          "detail": "The paint is dry"
         }
       ],
-      "body": "The paint is dry",
+      "heading": "Report to read",
+      "body": "Paint the fence: The paint is dry",
       "tag": "agent-board s1 reports paint",
       "view": null,
       "item": "paint"

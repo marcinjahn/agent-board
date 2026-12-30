@@ -106,30 +106,34 @@
         {
           "key": "s1/dialog:1-1",
           "id": "dialog:1-1",
-          "text": "Which shelf should it go on?"
+          "of": "question",
+          "detail": "Which shelf should it go on?"
         },
         {
           "key": "s1/dialog:1-2",
           "id": "dialog:1-2",
-          "text": "A plan waits for approval"
+          "of": "plan"
         },
         {
           "key": "s1/dialog:1-3",
           "id": "dialog:1-3",
-          "text": "Bash wants to run: List files"
+          "of": "permission",
+          "detail": "Bash wants to run: List files"
         },
         {
           "key": "s1/dialog:1-4",
           "id": "dialog:1-4",
-          "text": "A tool wants to run"
+          "of": "permission",
+          "detail": "A tool wants to run"
         },
         {
           "key": "s1/dialog:1-7",
           "id": "dialog:1-7",
-          "text": "A question waits in the terminal"
+          "of": "question"
         }
       ],
-      "body": "A question waits in the terminal",
+      "heading": "Question to answer",
+      "body": "Tidy the shed",
       "tag": "agent-board s1 blocked dialog:1-1,dialog:1-2,dialog:1-3,dialog:1-4,dialog:1-7",
       "view": "control",
       "item": null
@@ -138,18 +142,16 @@
       "sid": "s2",
       "title": "Blank question",
       "kind": "blocked",
-      "keys": [
-        "s2/blocked/2026-03-01T10:00:00.000Z",
-        "s2/dialog:2-1"
-      ],
+      "keys": ["s2/blocked/2026-03-01T10:00:00.000Z", "s2/dialog:2-1"],
       "entries": [
         {
           "key": "s2/dialog:2-1",
           "id": "dialog:2-1",
-          "text": "Blocked in the terminal"
+          "of": "question"
         }
       ],
-      "body": "Blocked in the terminal",
+      "heading": "Question to answer",
+      "body": "Blank question",
       "tag": "agent-board s2 blocked dialog:2-1",
       "view": "control",
       "item": null

@@ -57,53 +57,53 @@
       "sid": "s1",
       "title": "Sort the shelf",
       "kind": "items",
-      "keys": [
-        "s1/z",
-        "s1/a",
-        "s1/A",
-        "s1/a_1",
-        "s1/a-1",
-        "s1/a1",
-        "s1/b"
-      ],
+      "keys": ["s1/z", "s1/a", "s1/A", "s1/a_1", "s1/a-1", "s1/a1", "s1/b"],
       "entries": [
         {
           "key": "s1/z",
           "id": "z",
-          "text": "Box z"
+          "of": "action",
+          "detail": "Box z"
         },
         {
           "key": "s1/a",
           "id": "a",
-          "text": "Box a"
+          "of": "action",
+          "detail": "Box a"
         },
         {
           "key": "s1/A",
           "id": "A",
-          "text": "Box A"
+          "of": "action",
+          "detail": "Box A"
         },
         {
           "key": "s1/a_1",
           "id": "a_1",
-          "text": "Box a_1"
+          "of": "action",
+          "detail": "Box a_1"
         },
         {
           "key": "s1/a-1",
           "id": "a-1",
-          "text": "Box a-1"
+          "of": "action",
+          "detail": "Box a-1"
         },
         {
           "key": "s1/a1",
           "id": "a1",
-          "text": "Box a1"
+          "of": "action",
+          "detail": "Box a1"
         },
         {
           "key": "s1/b",
           "id": "b",
-          "text": "Box b"
+          "of": "action",
+          "detail": "Box b"
         }
       ],
-      "body": "7 items need you",
+      "heading": "7 actions to take",
+      "body": "Sort the shelf",
       "tag": "agent-board s1 A,a,a-1,a1,a_1,b,z",
       "view": null,
       "item": "a"

@@ -172,7 +172,9 @@ test("a session's notice is shown as it was sent", async () => {
 test("a block's notice keeps the view a tap opens and names no item", async () => {
   const navigate = ORIGIN + "/#s%201/control";
 
-  const shown = await shownFor(message({ ...ITEM, view: "control", item: undefined, navigate }));
+  const shown = await shownFor(
+    message({ ...ITEM, view: "control", item: undefined, navigate }),
+  );
 
   assert.deepStrictEqual(shown.data, {
     sid: "s 1",
@@ -185,8 +187,8 @@ test("a block's notice keeps the view a tap opens and names no item", async () =
 test("the test message says that the app showed it", async () => {
   const shown = await shownFor(
     message({
-      title: "agent-board",
-      body: "A test.",
+      title: "Test notification",
+      body: "From the board",
       tag: "agent-board test",
       sid: null,
       view: null,
@@ -194,7 +196,8 @@ test("the test message says that the app showed it", async () => {
     }),
   );
 
-  assert.strictEqual(shown.body, "A test. (shown by the app)");
+  assert.strictEqual(shown.title, "Test notification");
+  assert.strictEqual(shown.body, "From the board (shown by the app)");
 });
 
 for (const [name, text] of [
@@ -206,8 +209,8 @@ for (const [name, text] of [
 ]) {
   test(`${name} still shows a notification`, async () => {
     assert.deepStrictEqual(await shownFor(text), {
-      title: "agent-board",
-      body: "Something on the board may need you.",
+      title: "Something may need you",
+      body: "Open the board to see what.",
       tag: "agent-board",
       renotify: true,
       data: { sid: null, view: null, item: null, navigate: null },

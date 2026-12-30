@@ -76,7 +76,7 @@ function settleNotices(waiting: Notice[]): void {
 /* Some browsers only allow notifications from a service worker and throw here. */
 function raiseNotification(notice: ShownNotice): void {
   try {
-    const notification = new Notification(notice.title, {
+    const notification = new Notification(notice.heading, {
       body: notice.body,
       tag: notice.tag,
       silent: true,

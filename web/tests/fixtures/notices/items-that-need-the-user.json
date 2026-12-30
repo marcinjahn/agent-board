@@ -90,35 +90,35 @@
       "sid": "s1",
       "title": "Paint the fence",
       "kind": "items",
-      "keys": [
-        "s1/brush",
-        "s1/colour",
-        "s1/sand",
-        "s1/day"
-      ],
+      "keys": ["s1/brush", "s1/colour", "s1/sand", "s1/day"],
       "entries": [
         {
           "key": "s1/brush",
           "id": "brush",
-          "text": "Buy a brush"
+          "of": "action",
+          "detail": "Buy a brush"
         },
         {
           "key": "s1/colour",
           "id": "colour",
-          "text": "Pick a colour"
+          "of": "decision",
+          "detail": "Pick a colour"
         },
         {
           "key": "s1/sand",
           "id": "sand",
-          "text": "Sand the boards"
+          "of": "action",
+          "detail": "Sand the boards"
         },
         {
           "key": "s1/day",
           "id": "day",
-          "text": "Pick a day"
+          "of": "decision",
+          "detail": "Pick a day"
         }
       ],
-      "body": "4 items need you",
+      "heading": "4 items need you",
+      "body": "Paint the fence",
       "tag": "agent-board s1 brush,colour,day,sand",
       "view": null,
       "item": "brush"

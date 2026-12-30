@@ -90,10 +90,11 @@
         {
           "key": "s2/workingAgain/2026-03-01T10:00:00.000Z",
           "id": "2026-03-01T10:00:00.000Z",
-          "text": "Paused, but working again"
+          "of": "workingAgain"
         }
       ],
-      "body": "Paused, but working again",
+      "heading": "Paused, but working again",
+      "body": "Works again",
       "tag": "agent-board s2 workingAgain 2026-03-01T10:00:00.000Z",
       "view": null,
       "item": null

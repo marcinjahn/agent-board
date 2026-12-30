@@ -36,6 +36,12 @@ pub(crate) enum Announcement {
 }
 
 impl Announcement {
+    const fn heading(self) -> &'static str {
+        match self {
+            Self::Test => "Test notification",
+        }
+    }
+
     const fn tag(self) -> &'static str {
         match self {
             Self::Test => "agent-board test",
@@ -51,8 +57,8 @@ impl Announcement {
 
 #[derive(Clone, PartialEq, Eq)]
 pub(super) struct Notification {
-    title: String,
-    text: String,
+    heading: String,
+    body: String,
     tag: String,
     /// The session a click opens, `None` for the board's first page.
     sid: Option<String>,
@@ -79,8 +85,8 @@ impl Notification {
             shown.tag
         };
         Self {
-            title: shown.title,
-            text: shown.body,
+            heading: shown.heading,
+            body: shown.body,
             tag,
             sid: Some(shown.sid),
             view: shown.view,
@@ -92,8 +98,8 @@ impl Notification {
 
     pub fn of_announcement(kind: Announcement, text: &str) -> Self {
         Self {
-            title: BOARD_NAME.to_owned(),
-            text: text.to_owned(),
+            heading: kind.heading().to_owned(),
+            body: text.to_owned(),
             tag: kind.tag().to_owned(),
             sid: None,
             view: None,
@@ -108,22 +114,19 @@ impl Notification {
         Topic::new(&digest(&self.tag))
     }
 
-    /// The message for a device that has the board at `origin`, its texts cut so that it fits.
+    /// The message for a device that has the board at `origin`, its body cut so that it fits.
     pub fn message(&self, origin: &str) -> Vec<u8> {
-        let around = self.json(origin, "", "").len();
-        let room = MAX_BODY_BYTES.saturating_sub(around);
-        let title_room = (room / 2).max(room.saturating_sub(written_length(&self.text)));
-        let title = cut(&self.title, title_room);
-        let text = cut(&self.text, room.saturating_sub(written_length(&title)));
-        self.json(origin, &title, &text).into_bytes()
+        let around = self.json(origin, "").len();
+        let body = cut(&self.body, MAX_BODY_BYTES.saturating_sub(around));
+        self.json(origin, &body).into_bytes()
     }
 
-    fn json(&self, origin: &str, title: &str, text: &str) -> String {
+    fn json(&self, origin: &str, body: &str) -> String {
         let mut message = json!({
             "web_push": DECLARATIVE,
             "notification": {
-                "title": title,
-                "body": text,
+                "title": self.heading,
+                "body": body,
                 "navigate": self.address(origin),
                 "tag": self.tag,
             },
@@ -193,7 +196,7 @@ const fn written_char_length(character: char) -> usize {
 
 #[cfg(test)]
 mod tests {
-    use board_core::notices::{Entry, Waiting, notices};
+    use board_core::notices::{Entry, Subject, Waiting, notices};
     use serde_json::Value;
 
     use super::*;
@@ -206,7 +209,15 @@ mod tests {
             .map(|id| Entry {
                 key: format!("s 1/{id}"),
                 id: (*id).to_owned(),
-                text: format!("About {id}"),
+                of: match kind {
+                    Kind::Items => Subject::Decision,
+                    Kind::Reports => Subject::Report,
+                    Kind::Blocked => Subject::Question,
+                    Kind::Error => Subject::Error,
+                    Kind::Turn => Subject::Turn,
+                    Kind::WorkingAgain => Subject::WorkingAgain,
+                },
+                detail: Some(format!("About {id}")),
                 waiting: matches!(kind, Kind::Items | Kind::Reports).then(Waiting::default),
             })
             .collect();
@@ -232,8 +243,8 @@ mod tests {
             json!({
                 "web_push": 8030,
                 "notification": {
-                    "title": "Fix the build",
-                    "body": "About a",
+                    "title": "Decision to make",
+                    "body": "Fix the build: About a",
                     "navigate": "https://mypc.tail1234.ts.net/#s%201/item/a",
                     "tag": "agent-board s 1 a",
                 },
@@ -252,8 +263,8 @@ mod tests {
             json!({
                 "web_push": 8030,
                 "notification": {
-                    "title": "Fix the build",
-                    "body": "About a",
+                    "title": "Report to read",
+                    "body": "Fix the build: About a",
                     "navigate": "https://mypc.tail1234.ts.net/#s%201/item/a",
                     "tag": "agent-board s 1 reports a",
                 },
@@ -288,7 +299,8 @@ mod tests {
 
         let message = message(notice);
 
-        assert_eq!(message["notification"]["body"], "2 items need you");
+        assert_eq!(message["notification"]["title"], "2 decisions to make");
+        assert_eq!(message["notification"]["body"], "Untitled session");
         assert_eq!(
             message["notification"]["navigate"],
             "https://mypc.tail1234.ts.net/#s/item/older"
@@ -328,8 +340,8 @@ mod tests {
             json!({
                 "web_push": 8030,
                 "notification": {
-                    "title": "Fix the build",
-                    "body": "Stopped on an error: the rate limit was reached",
+                    "title": "Stopped on an error",
+                    "body": "Fix the build: the rate limit was reached",
                     "navigate": "https://mypc.tail1234.ts.net/#s",
                     "tag": "agent-board s error 2026-03-01T10:05:00.000Z",
                 },
@@ -365,20 +377,20 @@ mod tests {
     }
 
     #[test]
-    fn a_text_of_any_length_and_script_fits() {
+    fn a_body_of_any_length_and_script_is_cut_at_its_end_and_the_heading_is_whole() {
         for filler in ["a", "ż", "\u{1f600}", "\"", "\n", "\u{1}"] {
-            let mut long = notice(Kind::Items, &filler.repeat(5000), &["a"]);
-            long.entries[0].text = "Short".to_owned();
-            let cut = message(&long);
-            assert_eq!(cut["notification"]["body"], "Short");
-            let title = cut["notification"]["title"].as_str().expect("a title");
-            assert!(title.starts_with(&filler.repeat(300)) && title.ends_with('…'));
+            let long = filler.repeat(5000);
+            for (title, detail) in [(long.as_str(), "Short"), ("Short", long.as_str())] {
+                let mut notice = notice(Kind::Items, title, &["a"]);
+                notice.entries[0].detail = Some(detail.to_owned());
 
-            long.entries[0].text = filler.repeat(5000);
-            let cut = message(&long);
-            for text in ["title", "body"] {
-                let text = cut["notification"][text].as_str().expect("a text");
-                assert!(text.starts_with(&filler.repeat(150)) && text.ends_with('…'));
+                let message = message(&notice);
+
+                assert_eq!(message["notification"]["title"], "Decision to make");
+                let body = message["notification"]["body"].as_str().expect("a body");
+                let kept = body.strip_suffix('…').expect("a cut body");
+                assert!(format!("{title}: {detail}").starts_with(kept));
+                assert!(kept.chars().count() > 300, "{}", kept.len());
             }
         }
     }
@@ -390,8 +402,8 @@ mod tests {
 
         let message = message(&notice(Kind::Items, "Fix the build", &ids));
 
-        assert_eq!(message["notification"]["title"], "Fix the build");
-        assert_eq!(message["notification"]["body"], "60 items need you");
+        assert_eq!(message["notification"]["title"], "60 decisions to make");
+        assert_eq!(message["notification"]["body"], "Fix the build");
     }
 
     #[test]
@@ -412,12 +424,14 @@ mod tests {
             named["notification"]["navigate"],
             format!("{session}/item/{longest}")
         );
-        assert_eq!(named["notification"]["title"], "Fix the build");
+        assert_eq!(named["notification"]["title"], "Decision to make");
 
         let unnamed = of_item(&"x".repeat(5000));
         assert_eq!(unnamed.get("item"), None);
         assert_eq!(unnamed["notification"]["navigate"], session);
-        assert_eq!(unnamed["notification"]["title"], "Fix the build");
+        assert_eq!(unnamed["notification"]["title"], "Decision to make");
+        let body = unnamed["notification"]["body"].as_str().expect("a body");
+        assert!(body.starts_with("Fix the build: About x"), "{body}");
     }
 
     #[test]

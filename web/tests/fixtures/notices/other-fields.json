@@ -42,10 +42,12 @@
         {
           "key": "s1/a",
           "id": "a",
-          "text": "Print labels"
+          "of": "action",
+          "detail": "Print labels"
         }
       ],
-      "body": "Print labels",
+      "heading": "Action to take",
+      "body": "Label the jars: Print labels",
       "tag": "agent-board s1 a",
       "view": null,
       "item": "a"
@@ -59,10 +61,11 @@
         {
           "key": "s1/turn/2026-03-01T10:00:00.000Z",
           "id": "2026-03-01T10:00:00.000Z",
-          "text": "Its turn ended"
+          "of": "turn"
         }
       ],
-      "body": "Its turn ended",
+      "heading": "Turn ended",
+      "body": "Label the jars",
       "tag": "agent-board s1 turn 2026-03-01T10:00:00.000Z",
       "view": null,
       "item": null

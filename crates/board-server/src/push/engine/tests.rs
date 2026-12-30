@@ -239,13 +239,16 @@ impl Stage {
         self.service.sent.lock().expect("lock").clone()
     }
 
-    /// The texts sent so far, in order.
+    /// The heading and body of what was sent so far, in order.
     fn texts(&self) -> Vec<String> {
         self.sent()
             .iter()
             .map(|sent| {
-                let text = &sent.body["notification"]["body"];
-                text.as_str().expect("a text").to_owned()
+                let text = |member: &str| {
+                    let text = &sent.body["notification"][member];
+                    text.as_str().expect("a text").to_owned()
+                };
+                format!("{} | {}", text("title"), text("body"))
             })
             .collect()
     }
@@ -264,6 +267,11 @@ impl Stage {
 
 fn epoch() -> Timestamp {
     Timestamp::from_second(1_800_000_000).expect("time")
+}
+
+/// What is sent of the decision of this id.
+fn decision(id: &str) -> String {
+    format!("Decision to make | {TITLE}: Decide {id}")
 }
 
 fn address(number: usize) -> String {
@@ -341,7 +349,10 @@ async fn a_paused_session_that_works_again_is_told_of_once() {
     stage.write(&session, &json!({}));
     seconds(600).await;
 
-    assert_eq!(stage.texts(), ["Paused, but working again"]);
+    assert_eq!(
+        stage.texts(),
+        [format!("Paused, but working again | {TITLE}")]
+    );
 }
 
 #[tokio::test(start_paused = true)]
@@ -372,9 +383,8 @@ async fn what_begins_while_the_user_is_away_is_sent_after_it_held_ten_seconds() 
         assert_eq!(stage.texts(), [""; 0], "{presence:?}");
         seconds(60).await;
 
-        assert_eq!(stage.texts(), ["Decide a"], "{presence:?}");
+        assert_eq!(stage.texts(), [decision("a")], "{presence:?}");
         let sent = &stage.sent()[0];
-        assert_eq!(sent.body["notification"]["title"], TITLE);
         assert_eq!(
             sent.body["notification"]["navigate"],
             format!("{ORIGIN}/#{SID}/item/a")
@@ -478,7 +488,7 @@ async fn what_waits_when_the_server_starts_or_a_device_subscribes_is_not_sent_to
     stage.subscribe(2);
     seconds(60).await;
 
-    assert_eq!(stage.texts(), ["Decide b"]);
+    assert_eq!(stage.texts(), [decision("b")]);
     assert_eq!(stage.sent()[0].address, address(1));
 }
 
@@ -494,7 +504,7 @@ async fn an_item_that_is_opened_again_is_sent() {
     stage.decisions(&["a"]);
     seconds(60).await;
 
-    assert_eq!(stage.texts(), ["Decide a"]);
+    assert_eq!(stage.texts(), [decision("a")]);
 }
 
 #[tokio::test(start_paused = true)]
@@ -507,11 +517,12 @@ async fn items_that_begin_together_are_one_push_and_a_later_one_is_its_own() {
     seconds(6).await;
     stage.decisions(&["a", "b", "c"]);
     seconds(60).await;
-    assert_eq!(stage.texts(), ["3 items need you"]);
+    let three = format!("3 decisions to make | {TITLE}");
+    assert_eq!(stage.texts(), [three.as_str()]);
 
     stage.decisions(&["a", "b", "c", "d"]);
     seconds(60).await;
-    assert_eq!(stage.texts(), ["3 items need you", "Decide d"]);
+    assert_eq!(stage.texts(), [three, decision("d")]);
 }
 
 #[tokio::test(start_paused = true)]
@@ -527,7 +538,7 @@ async fn what_was_sent_is_not_sent_again_after_the_user_came_and_went() {
     stage.presence.set(Presence::Away);
     seconds(60).await;
 
-    assert_eq!(stage.texts(), ["Decide a"]);
+    assert_eq!(stage.texts(), [decision("a")]);
 }
 
 #[tokio::test(start_paused = true)]
@@ -548,7 +559,10 @@ async fn each_device_is_sent_the_kinds_it_has_on() {
     seconds(60).await;
 
     let sent = stage.sent();
-    assert_eq!(stage.texts(), ["Decide a", "Its turn ended"]);
+    assert_eq!(
+        stage.texts(),
+        [decision("a"), format!("Turn ended | {TITLE}")]
+    );
     assert_eq!(sent[0].address, address(1));
     assert_eq!(sent[1].address, address(2));
     assert_eq!(
@@ -569,7 +583,7 @@ fn stopped(since: &str) -> Value {
 
 #[tokio::test(start_paused = true)]
 async fn a_stop_on_an_error_is_sent_once_as_something_that_needs_the_user() {
-    const STOPPED: &str = "Stopped on an error: the rate limit was reached";
+    let stop = format!("Stopped on an error | {TITLE}: the rate limit was reached");
     let stage = Stage::new(Presence::Away);
     let without_turns = SwitchChange {
         needs_you: Some(true),
@@ -591,7 +605,7 @@ async fn a_stop_on_an_error_is_sent_once_as_something_that_needs_the_user() {
     seconds(60).await;
 
     let sent = stage.sent();
-    assert_eq!(stage.texts(), [STOPPED]);
+    assert_eq!(stage.texts(), [stop.as_str()]);
     assert_eq!(sent[0].address, address(1));
     assert_eq!(
         (sent[0].time_to_live, sent[0].urgency.as_str()),
@@ -600,7 +614,7 @@ async fn a_stop_on_an_error_is_sent_once_as_something_that_needs_the_user() {
 
     stage.derived(&stopped("2026-03-01T11:00:00.000Z"));
     seconds(60).await;
-    assert_eq!(stage.texts(), [STOPPED, STOPPED]);
+    assert_eq!(stage.texts(), [stop.as_str(), stop.as_str()]);
     assert_eq!(stage.sent()[1].address, address(1));
 }
 
@@ -643,7 +657,10 @@ async fn a_report_is_sent_by_its_title_to_the_devices_that_have_reports_on() {
     let sent = stage.sent();
     assert_eq!(sent.len(), 1);
     assert_eq!(sent[0].address, address(1));
-    assert_eq!(sent[0].body["notification"]["body"], "Why the build broke");
+    assert_eq!(
+        stage.texts(),
+        [format!("Report to read | {TITLE}: Why the build broke")]
+    );
     assert_eq!(sent[0].body["item"], "why");
     assert!(!sent[0].body.to_string().contains("The cache was stale."));
     assert_eq!(
@@ -819,12 +836,12 @@ async fn nothing_is_sent_to_a_device_before_the_time_its_push_service_names() {
         tested[..],
         [(_, SendResult::Answered(Outcome::Wait { .. }))]
     ));
-    assert_eq!(stage.texts(), ["Decide a"]);
+    assert_eq!(stage.texts(), [decision("a")]);
 
     seconds(60).await;
     let mut texts = stage.texts();
     texts.sort();
-    assert_eq!(texts, ["Decide a", "Decide a", "Decide b"]);
+    assert_eq!(texts, [decision("a"), decision("a"), decision("b")]);
     let waited = stage.sent()[1].at - stage.sent()[0].at;
     assert!(waited >= Duration::from_secs(80), "{waited:?}");
 }
@@ -917,7 +934,7 @@ async fn the_test_notification_is_sent_at_once_wherever_the_user_is() {
     let all = stage.engine().send_test(None).await;
     assert_eq!(all.len(), 2);
 
-    assert_eq!(stage.texts(), ["Test notification from the board"; 3]);
+    assert_eq!(stage.texts(), ["Test notification | From the board"; 3]);
     let sent = stage.sent();
     assert_eq!(sent[0].address, address(1));
     assert_eq!(
@@ -942,7 +959,7 @@ async fn an_announcement_leaves_out_the_devices_named_and_is_tried_once() {
     seconds(600).await;
 
     assert_eq!(results, [(device, SendResult::Answered(BROKEN))]);
-    assert_eq!(stage.texts(), ["Hello"]);
+    assert_eq!(stage.texts(), ["Test notification | Hello"]);
     assert_eq!(stage.sent()[0].address, address(2));
 }
 

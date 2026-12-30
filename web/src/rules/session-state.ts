@@ -158,9 +158,15 @@ function isStoppedOnError(derivedState: unknown): boolean {
   return derived.state === "your_turn" && derived.reason === "error";
 }
 
+/* What the derived state of such a stop says of the kind of error, undefined where it has nothing
+   to add. */
+function errorClause(derivedState: unknown): string | undefined {
+  return ERROR_CLAUSES.get(object(derivedState).errorKind);
+}
+
 /* The words of such a stop, with what kind of error it was where that is known. */
 function errorLook(derivedState: unknown): Required<Look> {
-  var clause = ERROR_CLAUSES.get(object(derivedState).errorKind);
+  var clause = errorClause(derivedState);
   var said = clause ? ": " + clause : "";
   var look = STATES.error;
   return {
@@ -260,4 +266,11 @@ function waitsForUser(state: StateName): boolean {
   return state === "waiting" || state === "blocked" || state === "error";
 }
 
-export { errorLook, isStoppedOnError, shown, stateWords, waitsForUser };
+export {
+  errorClause,
+  errorLook,
+  isStoppedOnError,
+  shown,
+  stateWords,
+  waitsForUser,
+};

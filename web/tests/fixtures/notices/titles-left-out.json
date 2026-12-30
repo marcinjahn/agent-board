@@ -44,17 +44,17 @@
       "sid": "s1",
       "title": "Untitled session",
       "kind": "items",
-      "keys": [
-        "s1/a"
-      ],
+      "keys": ["s1/a"],
       "entries": [
         {
           "key": "s1/a",
           "id": "a",
-          "text": "Untitled item"
+          "of": "action",
+          "detail": "Untitled item"
         }
       ],
-      "body": "Untitled item",
+      "heading": "Action to take",
+      "body": "Untitled session: Untitled item",
       "tag": "agent-board s1 a",
       "view": null,
       "item": "a"
@@ -63,17 +63,17 @@
       "sid": "s2",
       "title": "Untitled session",
       "kind": "items",
-      "keys": [
-        "s2/b"
-      ],
+      "keys": ["s2/b"],
       "entries": [
         {
           "key": "s2/b",
           "id": "b",
-          "text": "Untitled item"
+          "of": "decision",
+          "detail": "Untitled item"
         }
       ],
-      "body": "Untitled item",
+      "heading": "Decision to make",
+      "body": "Untitled session: Untitled item",
       "tag": "agent-board s2 b",
       "view": null,
       "item": "b"
@@ -82,17 +82,17 @@
       "sid": "s3",
       "title": "Count the chairs",
       "kind": "items",
-      "keys": [
-        "s3/c"
-      ],
+      "keys": ["s3/c"],
       "entries": [
         {
           "key": "s3/c",
           "id": "c",
-          "text": "12"
+          "of": "action",
+          "detail": "12"
         }
       ],
-      "body": "12",
+      "heading": "Action to take",
+      "body": "Count the chairs: 12",
       "tag": "agent-board s3 c",
       "view": null,
       "item": "c"

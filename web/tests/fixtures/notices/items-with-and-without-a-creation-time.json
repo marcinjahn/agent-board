@@ -45,35 +45,35 @@
       "sid": "s1",
       "title": "Clear the attic",
       "kind": "items",
-      "keys": [
-        "s1/y",
-        "s1/z",
-        "s1/b",
-        "s1/a"
-      ],
+      "keys": ["s1/y", "s1/z", "s1/b", "s1/a"],
       "entries": [
         {
           "key": "s1/y",
           "id": "y",
-          "text": "Item y"
+          "of": "decision",
+          "detail": "Item y"
         },
         {
           "key": "s1/z",
           "id": "z",
-          "text": "Item z"
+          "of": "action",
+          "detail": "Item z"
         },
         {
           "key": "s1/b",
           "id": "b",
-          "text": "Item b"
+          "of": "action",
+          "detail": "Item b"
         },
         {
           "key": "s1/a",
           "id": "a",
-          "text": "Item a"
+          "of": "action",
+          "detail": "Item a"
         }
       ],
-      "body": "4 items need you",
+      "heading": "4 items need you",
+      "body": "Clear the attic",
       "tag": "agent-board s1 a,b,y,z",
       "view": null,
       "item": "y"

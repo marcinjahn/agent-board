@@ -546,7 +546,8 @@ What browsers do, as read on 2026-12-30:
   `rules/row-marks.ts` chooses.
 - `mirrored-items.ts` holds the page's rules on the `mirroredItems` of a
   session: which are open or just ended (`open()`, `listed()`), what a row shows of one (`lines()`),
-  its one line for a notification (`summary()`) and what the search looks through (`searchText()`).
+  the one line that says what waits (`summary()`), what a notification says of one (`asked()`) and
+  what the search looks through (`searchText()`).
   No field is taken to be well formed, and every text is inserted as text. No other code reads
   `session.mirroredItems`. Open ones count with what waits for the user in what the page shows, never
   in what is handed back or delivered (`needsYou()`). `listedCount()` of `sessions.ts` is that count
@@ -568,8 +569,10 @@ What browsers do, as read on 2026-12-30:
 - `notification-rules.ts` holds the rules of which browser notifications
   are due, in six kinds: items that need the user, reports to read, a blocked session, a stop on an
   error, an ended turn and a paused session that works again. A silenced session has none, and a
-  paused one neither an ended turn nor a stop on an error. A notification of reports has titles only,
-  never a body. `input()` makes what `notices()` takes from a session of `GET /api/board` and its
+  paused one neither an ended turn nor a stop on an error. A notification's heading says what it is
+  for, and its body names the session, followed by what an entry adds (`detail`), except where the
+  heading counts several. A notification of reports has titles only, never a report's text.
+  `input()` makes what `notices()` takes from a session of `GET /api/board` and its
   stored items. The server makes the same notices in Rust (`crates/board-core/src/notices.rs`), and
   the cases in `web/tests/fixtures/notices/` hold both together: change one side with the other and
   the cases.
@@ -577,8 +580,8 @@ What browsers do, as read on 2026-12-30:
   board sets), and give a notification about items the `item` a click opens at, the one that has
   waited longest.
   It gives the `notices` of a board with the keys the shared record knows them by (`notices()`), what
-  one poll leads to (`poll()`), what is left to raise after the settle time (`settle()`), and the title, body,
-  tag and view of one (`shown()`). It touches no storage, timer or clock: the record and the times
+  one poll leads to (`poll()`), what is left to raise after the settle time (`settle()`), and the heading,
+  body, tag and view of one (`shown()`). It touches no storage, timer or clock: the record and the times
   come in and a new record goes out. The page keeps the record (`agent-board.notified`) and the
   three switches (`SWITCH_KEYS` of `stores/notifications.ts`), of which the one for reports is on
   until switched off, and forgets the record only when all three are off.

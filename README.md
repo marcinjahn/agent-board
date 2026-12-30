@@ -598,22 +598,27 @@ name.
 The board page can raise a browser notification about a live session that is not archived, for six
 things:
 
-- an item starts needing you: an open action or decision that is not handed back;
+- an item starts needing you: an open action or decision that is not handed back. "Decision to
+  make" or "Action to take", with the item's title. Of several, "3 decisions to make", "3 actions to
+  take", or "3 items need you" when they are of both kinds;
 - a session is blocked in the terminal: a dialog is open there (see [Dialogs on the
-  board](#dialogs-on-the-board)). One notification for one dialog, with the question, the plan or the
-  tool it is about, or "Blocked in the terminal" when the board does not know what it asks. A click
-  opens the session's Control view when it has one;
+  board](#dialogs-on-the-board)). One notification for one dialog: "Question to answer" with the
+  first question, "Plan to approve", or "Permission to give" with the tool and what it wants to run,
+  or "Blocked in the terminal" when the board does not know what it asks. A click opens the session's
+  Control view when it has one;
 - a turn stops on an error of the API: "Stopped on an error", with [the kind of
   error](#the-states) where it is known;
-- a turn ends: "Its turn ended". Not for a turn you interrupted, one that stopped on an error or a
+- a turn ends: "Turn ended". Not for a turn you interrupted, one that stopped on an error or a
   session that has just started;
-- a session writes a [report](#reports): the session and the report's title, or how many reports
-  there are to read, never a report's text;
+- a session writes a [report](#reports): "Report to read" with the report's title, or "3 reports to
+  read", never a report's text;
 - a [paused](#pausing-and-silencing-a-session) session works again for two unbroken minutes: "Paused,
   but working again", once in a pause.
 
-A silenced session raises none of these, and neither an ended turn nor a stop on an error is told
-of while a session has a pause.
+The heading of a notification is what it is for, one of the quoted words above. Its text names the
+session, followed where there is more to say by a colon and the item's title, the question, what
+would run or the kind of error. A silenced session raises none of these, and neither an ended turn
+nor a stop on an error is told of while a session has a pause.
 
 Blocked sessions, ended turns and stops on an error need the [hook
 set](#what-a-launched-session-reports). There are three switches under "Notifications on this device"
@@ -684,9 +689,10 @@ Any of the three switches subscribes the device, and each chooses [what it is to
 of](#when-one-is-sent). A switch that already reads on, as "A report to read" does from the start, has
 not subscribed it: turn it off and on.
 
-To try it, run `agent-board push test` on the PC. The text of the test notification ends with "(shown
-by the app)" when the board's service worker showed it, and has no such words when the phone's system
-did. An old notification stays until you clear it, and there is no number on the icon.
+To try it, run `agent-board push test` on the PC. The test notification reads "Test notification",
+"From the board". Its text ends with "(shown by the app)" when the board's service worker showed it,
+and has no such words when the phone's system did. An old notification stays until you clear it, and
+there is no number on the icon.
 
 To switch it off, switch all three switches off, or run `agent-board push remove <id>` on the PC.
 A device with a switch still on undoes `remove` when it next opens the board, by subscribing again.
@@ -732,7 +738,8 @@ A click on a [browser notification](#browser-notifications) does the same.
   that are not archived: items that need you, blocked sessions and stops on an error, unless that
   switch of its subscription is off, ended turns, only when that switch is on, and reports, unless
   that switch is off. Blocked sessions, ended turns and stops on an error need the hook set. A
-  report's notification has the session and the report's title, never its text.
+  report's notification reads "Report to read", with the session and the report's title, never its
+  text.
 - A [silenced](#pausing-and-silencing-a-session) session gets none. While a session has a pause, no
   ended turn and no stop on an error of it is told of. A paused session that works again for two
   unbroken minutes is told of once in a pause, as "Paused, but working again", under "Something needs

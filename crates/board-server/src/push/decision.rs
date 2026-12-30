@@ -249,7 +249,7 @@ const fn is_on(switches: Switches, kind: Kind) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use board_core::notices::Entry;
+    use board_core::notices::{Entry, Subject};
     use board_core::private_directory::PrivateDirectory;
 
     use super::super::message::tests::browser;
@@ -282,7 +282,8 @@ mod tests {
             .map(|id| Entry {
                 key: format!("work/{id}"),
                 id: (*id).to_owned(),
-                text: (*id).to_owned(),
+                of: Subject::Decision,
+                detail: Some((*id).to_owned()),
                 waiting: None,
             })
             .collect();

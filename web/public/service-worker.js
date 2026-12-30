@@ -25,9 +25,9 @@ function shownFor(message) {
   var notification = message && message.notification;
   if (!notification || !filled(notification.title))
     return {
-      title: BOARD_NAME,
+      title: "Something may need you",
       options: {
-        body: "Something on the board may need you.",
+        body: "Open the board to see what.",
         tag: BOARD_NAME,
         renotify: true,
         data: { sid: null, view: null, item: null, navigate: null },
