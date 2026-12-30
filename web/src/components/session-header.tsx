@@ -2,10 +2,12 @@
    bar, the switch between its places and the session's menu. Where the bar heads the page it names
    the session and its state, so the header holds only what the bar does not say. */
 
+import { createRef } from "preact";
 import type { ComponentChildren } from "preact";
-import { useState } from "preact/hooks";
+import { useLayoutEffect, useState } from "preact/hooks";
 
 import { COPIED_MS, copyText } from "../clipboard.ts";
+import { focusIfSeen } from "../focus.ts";
 import { barStands, drawnAs } from "../frame.ts";
 import { overviewPlace } from "../rules/places.ts";
 import type { RowMark } from "../rules/row-marks.ts";
@@ -147,13 +149,49 @@ function switchedPlaces(session: ListedSession): PlacesOnScreen | null {
     : null;
 }
 
+const head = createRef<HTMLElement>();
+const resumeButton = createRef<HTMLButtonElement>();
+const copyButton = createRef<HTMLButtonElement>();
+
+/* Under a bar the header can be left with nothing to say and off the page. The button of the session's
+   menu then stands in the bar. */
+function focusAfterResume(): void {
+  const options = { preventScroll: true };
+  if (focusIfSeen(resumeButton.current ?? copyButton.current, options)) return;
+  head.current?.setAttribute("tabindex", "-1");
+  if (focusIfSeen(head.current, options)) return;
+  leaveHead();
+  focusIfSeen(document.getElementById("control-menu"), options);
+}
+
+/* The header can have the focus only while it does: otherwise each click on it would take the focus,
+   and with it the keys that scroll the page. A window that is left keeps its focus for later. */
+function leaveHead(): void {
+  if (document.activeElement !== head.current)
+    head.current?.removeAttribute("tabindex");
+}
+
 export function SessionHeader({
   header,
   menu,
 }: { header: HeaderSnapshot | null } & WithMenu) {
   const content = header && header.content;
+  /* Read before the draw, which may take the button away. */
+  const resumeHadFocus =
+    resumeButton.current !== null &&
+    resumeButton.current === document.activeElement;
+  useLayoutEffect(() => {
+    if (resumeHadFocus && document.activeElement === document.body)
+      focusAfterResume();
+  });
   return (
-    <header class="head" id="session" hidden={!!header && !content}>
+    <header
+      ref={head}
+      class="head"
+      id="session"
+      hidden={!!header && !content}
+      onBlur={leaveHead}
+    >
       {content && <Content content={content} menu={menu} />}
     </header>
   );
@@ -251,6 +289,7 @@ function ResumeButton({ sid, underWay }: { sid: string; underWay: boolean }) {
   return (
     <button
       key={sid}
+      ref={resumeButton}
       type="button"
       class="btn small"
       id="head-resume"
@@ -278,6 +317,7 @@ function IdToCopy({ id }: { id: string }) {
     <div class="session-id">
       <code>{id}</code>
       <button
+        ref={copyButton}
         type="button"
         class="btn small"
         id="session-id-copy"

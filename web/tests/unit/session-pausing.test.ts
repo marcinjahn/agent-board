@@ -138,6 +138,7 @@ async function loaded(...sessions: object[]) {
     poll,
     needsYouCount,
     silenced: () => silenceShown(sessionOf(SID)!),
+    silenceFailed: (sid = SID) => store.silencesFailed.value[sid]?.words,
     outcome: () => store.pressOutcomes.value[SID],
     underWay: () => store.pressesUnderWay.value[SID],
     posts: () =>
@@ -329,11 +330,74 @@ test("a silence that was not saved is taken back with a sentence, until the next
     await fail(page.last());
     assert.strictEqual(page.silenced(), false);
     assert.strictEqual(page.counts.at(-1), 1);
-    assert.deepStrictEqual(page.store.silencesFailed.value, {
-      [SID]: "That change was not saved. Try again.",
-    });
+    assert.strictEqual(page.silenceFailed(), NOT_SAVED);
     await page.last().answer({ sessions: [session({ items: [DECISION] })] });
   }
+});
+
+const NOT_SAVED = "That change was not saved. Try again.";
+
+type OnThePage = Awaited<ReturnType<typeof loaded>>;
+
+/* The board that is read after the failure has these sessions. */
+async function failToSilence(page: OnThePage, sid: string, read: object[]) {
+  page.setSilenced(sid, true);
+  await page.last().fail();
+  await page.last().answer({ sessions: read });
+  assert.strictEqual(page.silenceFailed(sid), NOT_SAVED);
+}
+
+test("a failed silence is forgotten when the pause, the liveness or the silence of its session changes", async () => {
+  const other = session({}, "b");
+  const changes = [
+    session({ pause: PAUSING }),
+    session({ live: false }),
+    session(SILENCED),
+    undefined,
+  ];
+  for (const changed of changes) {
+    vi.resetModules();
+    const page = await loaded(session(), other);
+    await failToSilence(page, SID, [session(), other]);
+    await failToSilence(page, "b", [session(), other]);
+    await page.poll(session({ updatedAt: ASKED }), other);
+    assert.strictEqual(page.silenceFailed(), NOT_SAVED);
+
+    await page.poll(...(changed ? [changed] : []), other);
+    assert.strictEqual(page.silenceFailed(), undefined);
+    assert.strictEqual(page.silenceFailed("b"), NOT_SAVED);
+  }
+});
+
+test("a change that the board brings with the failure of a silence does not take its words", async () => {
+  const page = await loaded(session());
+  await failToSilence(page, SID, [session({ pause: PAUSING })]);
+  await page.poll(session({ pause: PAUSING }));
+  assert.strictEqual(page.silenceFailed(), NOT_SAVED);
+  await page.poll(session());
+  assert.strictEqual(page.silenceFailed(), undefined);
+});
+
+test("a failed silence is forgotten with the next press that is made, not with a failed one", async () => {
+  const both = [session(), session({}, "b")];
+  const page = await loaded(...both);
+  await failToSilence(page, SID, both);
+
+  void page.pauseSession(SID, false);
+  await page.last().fail();
+  await page.last().answer({ sessions: both });
+  assert.strictEqual(page.silenceFailed(), NOT_SAVED);
+
+  void page.pauseSession("b", false);
+  await page.last().answer({});
+  await page.last().answer({ sessions: both });
+  assert.strictEqual(page.silenceFailed(), NOT_SAVED);
+
+  /* The board that is read has no trace of the pause yet, so the press alone takes the words. */
+  void page.pauseSession(SID, false);
+  await page.last().answer({});
+  await page.last().answer({ sessions: both });
+  assert.strictEqual(page.silenceFailed(), undefined);
 });
 
 test("Pause all would ask the live sessions at work that can be paused, silenced ones as well", async () => {

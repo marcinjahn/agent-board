@@ -625,18 +625,14 @@ test("a pause that is given up leaves nothing to end, and one that is not says w
 
 /* The page at the session a, drawn nowhere, with its menu open. */
 async function menuOnThePage() {
-  let archived = false;
+  let ofA: Partial<Session> = {};
   let refused = false;
-  const board = () => ({
-    sessions: ["a", "b"].map((id) =>
-      session(id, { archived: id === "a" && archived }),
-    ),
-  });
+  const board = () => ({ sessions: [session("a", ofA), session("b")] });
   vi.stubGlobal("fetch", async (path: string) => {
     if (path.startsWith("api/board"))
       return new Response(JSON.stringify(board()));
     if (refused) return new Response("{}", { status: 500 });
-    archived = true;
+    ofA = { archived: true };
     return new Response("{}");
   });
   const browser = new BrowserHistory("#a");
@@ -726,6 +722,11 @@ async function menuOnThePage() {
     refuse: () => {
       refused = true;
     },
+    /* Reads a board that has the session a with these fields. */
+    readWith: (fields: Partial<Session>) => {
+      ofA = fields;
+      return Reading.refresh();
+    },
   };
 }
 
@@ -808,5 +809,25 @@ describe("the menu on the page", { timeout: 30_000 }, () => {
       failed: true,
     });
     assert.strictEqual(page.Board.note.value, "");
+  });
+
+  test("it says why a pause was not given up, and no longer once the session was resumed", async () => {
+    const page = await menuOnThePage();
+    const paused = { live: false, pause: pauseIn("paused") };
+    await page.readWith(paused);
+    page.askToEnd("a");
+    page.refuse();
+    await page.endSession("a");
+    page.draw();
+    assert.match(page.menu().end?.reason ?? "", /^Could not give up the pause/);
+
+    await page.readWith({ ...paused, updatedAt: "2026-01-01T11:00:00.000Z" });
+    page.draw();
+    assert.match(page.menu().end?.reason ?? "", /^Could not give up the pause/);
+
+    await page.readWith({});
+    page.draw();
+    assert.strictEqual(page.menu().end?.pause, "none");
+    assert.strictEqual(page.menu().end?.reason, "");
   });
 });

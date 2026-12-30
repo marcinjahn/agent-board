@@ -124,6 +124,6 @@ function briefPart(session: ListedSession): LinePart | null {
 /* A failed start that the board tells of itself is not said twice. */
 function notesOf(sid: string, said: string | null): string[] {
   const outcome = ControlsStore.pressOutcomes.value[sid]?.words ?? "";
-  const silence = ControlsStore.silencesFailed.value[sid] ?? "";
+  const silence = ControlsStore.silencesFailed.value[sid]?.words ?? "";
   return [outcome === said ? "" : outcome, silence].filter(Boolean);
 }

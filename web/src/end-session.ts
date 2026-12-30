@@ -164,7 +164,7 @@ function awaitStartingEnd(sid: string): void {
 function setEndError(sid: string, reason: string): void {
   const session = sessionOf(sid);
   if (session?.live || (session && pauseOf(session)))
-    put(EndingStore.endErrors, sid, reason);
+    put(EndingStore.endErrors, sid, { reason, live: !!session.live });
 }
 
 function forgetEndError(sid: string): void {
@@ -173,7 +173,7 @@ function forgetEndError(sid: string): void {
 
 function endReason(session: ListedSession): string {
   const error = EndingStore.endErrors.value[session.id];
-  if (error) return error;
+  if (error) return error.reason;
   return session.ending?.state === "failed"
     ? COULD_NOT_END + str(session.ending.reason)
     : "";
@@ -242,7 +242,7 @@ function readPause(session: ListedSession): PauseSnapshot | null {
     ? null
     : {
         silenced: silenceShown(session),
-        failed: ControlsStore.silencesFailed.value[sid] ?? "",
+        failed: ControlsStore.silencesFailed.value[sid]?.words ?? "",
       };
   if (!entries.length && !why && !failed && !silence) return null;
   return {

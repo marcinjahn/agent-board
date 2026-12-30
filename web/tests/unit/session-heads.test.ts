@@ -270,7 +270,9 @@ test("the header notes a refused press and a silence that was not saved", async 
   Controls.pressOutcomes.value = {
     a: { press: "pause", ok: false, words: "Try again.", standing: "" },
   };
-  Controls.silencesFailed.value = { a: "Not saved." };
+  Controls.silencesFailed.value = {
+    a: { words: "Not saved.", noted: null },
+  };
   const { readHeader } =
     await import("../../src/components/session-header.tsx");
   const { content } = readHeader(live);

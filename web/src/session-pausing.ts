@@ -14,7 +14,11 @@ import type {
 import { keepPlace } from "./place.ts";
 import { redraw, requestRedraw } from "./redraw.ts";
 import { str } from "./rules/notification-rules.ts";
-import { pauseOf, pauseStanding } from "./rules/paused-and-silenced.ts";
+import {
+  isSilenced,
+  pauseOf,
+  pauseStanding,
+} from "./rules/paused-and-silenced.ts";
 import * as PausingWords from "./rules/pausing-words.ts";
 import type { RefusedPress } from "./rules/pausing-words.ts";
 import { sendForReply, sessionPath } from "./server.ts";
@@ -31,7 +35,7 @@ import * as BoardStore from "./stores/board.ts";
 import { drop, put } from "./stores/keyed.ts";
 import * as RowStore from "./stores/rows.ts";
 import * as ControlsStore from "./stores/session-controls.ts";
-import type { Press } from "./stores/session-controls.ts";
+import type { Press, SilenceFailure } from "./stores/session-controls.ts";
 
 /* Where to start a session again, and with what permissions in a cage. */
 export type StartChoice = { location: SessionLocation; mode?: CageMode };
@@ -75,13 +79,15 @@ async function press(
   await refresh().catch(() => {});
   drop(ControlsStore.pressesUnderWay, sid);
   const session = sessionOf(sid);
+  const outcome = outcomeOf(reply, wordsOf);
   /* Noted after the read, as the change it brings may be what the refusal is about. */
   if (session)
     put(ControlsStore.pressOutcomes, sid, {
       press: pressed,
       standing: pauseStanding(session),
-      ...outcomeOf(reply, wordsOf),
+      ...outcome,
     });
+  if (outcome.ok) drop(ControlsStore.silencesFailed, sid);
   requestRedraw();
   readSessionControlsAnew();
 }
@@ -136,7 +142,10 @@ async function writeSilence(sid: string): Promise<void> {
   const last = RowStore.pendingSilences.value[sid] ?? chosen;
   if (last !== chosen && !(saved && last.silenced === silenced))
     return writeSilence(sid);
-  if (saved)
+  const failure = saved
+    ? null
+    : { words: PausingWords.silenceNotSaved(), noted: null };
+  if (!failure)
     put(RowStore.pendingSilences, sid, {
       ...last,
       answeredAt: BoardStore.reads.value,
@@ -144,13 +153,27 @@ async function writeSilence(sid: string): Promise<void> {
   else
     keepPlace(() => {
       drop(RowStore.pendingSilences, sid);
-      put(ControlsStore.silencesFailed, sid, PausingWords.silenceNotSaved());
+      put(ControlsStore.silencesFailed, sid, failure);
       requestRedraw();
       countAnew();
     });
   /* After a failure as well: a change written just before it is not on the page yet. */
   await refresh().catch(() => {});
+  if (failure) noteStanding(sid, failure);
   readSessionControlsAnew();
+}
+
+/* A later press may have taken the failure away or put its own in the place of this one. */
+function noteStanding(sid: string, failure: SilenceFailure): void {
+  const session = sessionOf(sid);
+  if (!session || ControlsStore.silencesFailed.value[sid] !== failure) return;
+  put(ControlsStore.silencesFailed, sid, {
+    ...failure,
+    noted: {
+      standing: pauseStanding(session),
+      silenced: isSilenced(session),
+    },
+  });
 }
 
 /* Offline the title counts nothing. */

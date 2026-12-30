@@ -335,6 +335,44 @@ for (const { name, fields, controls, words, resumes, why } of HEADS)
     expect(sent[0].route).toBe("live" in fields ? "resumed-start" : "resume");
   });
 
+test("the focus of the head's Resume stays beside it once the session goes on", async ({
+  page,
+  isMobile,
+  sessions,
+}) => {
+  const replies = await BoardReplies.of(page);
+  const { sid } = await sessions.add();
+  const reads = (fields: Fields) =>
+    replies.change((reply) => changeSession(reply, sid, fields));
+  reads({ pause: pause("paused") });
+  await answerControls(page, sid, PAUSABLE);
+  const sent = await pressesSent(page);
+  await page.goto(`/#${sid}`);
+  const resume = page.locator("#head-resume");
+
+  await resume.focus();
+  await page.keyboard.press("Enter");
+  await expect.poll(() => sent.length).toBe(1);
+  await expect(resume).toBeFocused();
+  reads({ pause: undefined });
+  await expect(resume).toHaveCount(0);
+  /* Under the bar a session at work leaves its header nothing to say. */
+  await expect(
+    isMobile ? menuButton(page) : page.locator("#session"),
+  ).toBeFocused();
+  await expect(sessionMenu(page)).toBeHidden();
+  expect(sent).toEqual([{ route: "resume", body: {} }]);
+
+  /* A button that no longer has the focus when it goes brings it nowhere. */
+  reads({ pause: pause("paused") });
+  await expect(resume).toBeVisible();
+  await resume.focus();
+  await resume.blur();
+  reads({ pause: undefined });
+  await expect(resume).toHaveCount(0);
+  await expect(page.locator("body")).toBeFocused();
+});
+
 test("the words and the button of a paused session fit a narrow phone and a wide font", async ({
   page,
   isMobile,

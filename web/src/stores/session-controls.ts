@@ -27,8 +27,15 @@ export type PressOutcome = {
 /* By sid, what became of the last press of a session. */
 export const pressOutcomes = signal<Record<string, PressOutcome>>({});
 
+export type SilenceFailure = {
+  words: string;
+  /** How the session stood, from pauseStanding(), and whether the board had it silenced. Null until
+      the board is read after the failure. */
+  noted: { standing: string; silenced: boolean } | null;
+};
+
 /* By sid, why a session was not silenced, or not taken out of silence. */
-export const silencesFailed = signal<Record<string, string>>({});
+export const silencesFailed = signal<Record<string, SilenceFailure>>({});
 
 export const pausingAll = signal<boolean>(false);
 

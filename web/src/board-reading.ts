@@ -20,7 +20,11 @@ import type { Address } from "./rules/fragment.ts";
 import { askedAgain } from "./rules/item-groups.ts";
 import { handedBack } from "./rules/item-rules.ts";
 import { isOpen, str } from "./rules/notification-rules.ts";
-import { pauseOf, pauseStanding } from "./rules/paused-and-silenced.ts";
+import {
+  isSilenced,
+  pauseOf,
+  pauseStanding,
+} from "./rules/paused-and-silenced.ts";
 import { endedBy } from "./rules/pending-change.ts";
 import { viewOf } from "./rules/places.ts";
 import { itemKey } from "./rules/session-follow.ts";
@@ -272,6 +276,7 @@ function applyBoard(
   forgetStartingEnds();
   forgetEndErrors();
   forgetPressOutcomes();
+  forgetSilenceFailures();
   forgetStartsMade();
   forgetDismissals();
   noteAskedAgain(itemsBefore);
@@ -305,13 +310,16 @@ function forgetStartingEnds(): void {
 }
 
 /* Also for a session that ended and stays listed: resumed later, it must not show an old failure. A
-   pause that is left of it can still be given up, which may fail as well. */
+   pause that is left of it can still be given up, and a failure of that is of no use either once the
+   session is live again. */
 function forgetEndErrors(): void {
-  Object.keys(EndingStore.endErrors.value).forEach((sid) => {
+  const errors = Object.entries(EndingStore.endErrors.value);
+  for (const [sid, { live }] of errors) {
     const session = sessionOf(sid);
-    if (!session?.live && !(session && pauseOf(session)))
+    const canBeEnded = session && (session.live || pauseOf(session));
+    if (!canBeEnded || !!session.live !== live)
       drop(EndingStore.endErrors, sid);
-  });
+  }
 }
 
 /* What became of a press is of no use once the session stands otherwise than it did then. */
@@ -321,6 +329,20 @@ function forgetPressOutcomes(): void {
     const session = sessionOf(sid);
     if (!session || pauseStanding(session) !== standing)
       drop(ControlsStore.pressOutcomes, sid);
+  }
+}
+
+/* The same for a silence that was not saved, which a change of the silence itself outdates as well. */
+function forgetSilenceFailures(): void {
+  const failures = Object.entries(ControlsStore.silencesFailed.value);
+  for (const [sid, { noted }] of failures) {
+    const session = sessionOf(sid);
+    const holds =
+      session &&
+      (!noted ||
+        (pauseStanding(session) === noted.standing &&
+          isSilenced(session) === noted.silenced));
+    if (!holds) drop(ControlsStore.silencesFailed, sid);
   }
 }
 

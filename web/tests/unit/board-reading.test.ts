@@ -191,7 +191,9 @@ test("a board is taken in: sessions, the move, what is forgotten, the choice, it
   page.ending.endRequests.value = {
     "starting:gone": { stage: "asking" },
   } as never;
-  page.ending.endErrors.value = { gone: "Could not end this session" };
+  page.ending.endErrors.value = {
+    gone: { reason: "Could not end this session", live: true },
+  };
   page.starts.startsMade.value = {
     "starting:gone": { asked: "/work" },
   } as never;
@@ -254,10 +256,10 @@ test("a board is taken in: sessions, the move, what is forgotten, the choice, it
 test("why an end failed is kept only while the board lists its session as live", async () => {
   const page = await loaded();
   page.ending.endErrors.value = {
-    gone: "it left the board",
-    over: "it ended",
-    on: "it runs",
-    "starting:new": "it starts",
+    gone: { reason: "it left the board", live: true },
+    over: { reason: "it ended", live: true },
+    on: { reason: "it runs", live: true },
+    "starting:new": { reason: "it starts", live: true },
   };
   const board = {
     sessions: [session("on"), session("over", { live: false })],
@@ -269,14 +271,56 @@ test("why an end failed is kept only while the board lists its session as live",
   await first;
   const kept = page.ending.endErrors.value;
   assert.deepStrictEqual(kept, {
-    on: "it runs",
-    "starting:new": "it starts",
+    on: { reason: "it runs", live: true },
+    "starting:new": { reason: "it starts", live: true },
   });
 
   const next = page.reading.refresh();
   await page.requests[1]?.answer({ ...board, command: "agent-board" });
   await next;
   assert.strictEqual(page.ending.endErrors.value, kept);
+});
+
+test("why an end failed is forgotten once the session is live again or no longer live", async () => {
+  const page = await loaded();
+  const pause = {
+    state: "paused",
+    forced: false,
+    words: "Paused",
+    askedAt: "2026-01-01T00:00:00Z",
+  };
+  const errors = {
+    resumed: { reason: "its pause was not given up", live: false },
+    over: { reason: "it did not end", live: true },
+    on: { reason: "it did not end", live: true },
+    paused: { reason: "its pause was not given up", live: false },
+  };
+  page.ending.endErrors.value = errors;
+  async function read(...sessions: object[]) {
+    const reads = page.reading.refresh();
+    await page.requests.at(-1)?.answer({ sessions });
+    await reads;
+  }
+  const paused = session("paused", { live: false, pause });
+
+  await read(
+    session("resumed", { live: false, pause }),
+    session("over", { pause }),
+    session("on"),
+    paused,
+  );
+  assert.deepStrictEqual(page.ending.endErrors.value, errors);
+
+  await read(
+    session("resumed"),
+    session("over", { live: false, pause }),
+    session("on"),
+    paused,
+  );
+  assert.deepStrictEqual(page.ending.endErrors.value, {
+    on: errors.on,
+    paused: errors.paused,
+  });
 });
 
 test("sessions come newest first, and boards that could not be read after them", async () => {

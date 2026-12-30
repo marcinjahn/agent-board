@@ -12,5 +12,11 @@ export const endConfirmTimer = signal<number>(0);
    request is an empty object known by its identity. */
 export const endRequests = signal<Record<string, object>>({});
 
+export type EndError = {
+  reason: string;
+  /** Whether the session was live when this was noted. */
+  live: boolean;
+};
+
 /* By id, why the last end request of a session failed. */
-export const endErrors = signal<Record<string, string>>({});
+export const endErrors = signal<Record<string, EndError>>({});
