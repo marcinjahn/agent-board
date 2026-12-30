@@ -15,6 +15,8 @@ export type UsableShortcuts = {
   besideTerminal: boolean;
   /** Side by side the session has a Control view, open or as its rail. */
   controlPane: boolean;
+  /** Side by side a message box is in sight. */
+  messageBox: boolean;
   /** A key shows this list. */
   list: boolean;
 };
@@ -24,6 +26,7 @@ export function KeyHints({
   places,
   besideTerminal,
   controlPane,
+  messageBox,
   list,
 }: UsableShortcuts) {
   return (
@@ -45,6 +48,7 @@ export function KeyHints({
       />
       <KeyHint keys={["esc"]} label="close what is open" />
       {besideTerminal && <KeyHint keys={["i"]} label="type in the terminal" />}
+      {messageBox && <KeyHint keys={["m"]} label="write a message" />}
       <KeyHint keys={["n"]} label="start a session" />
       {list && <KeyHint keys={["["]} label="close or open the sessions" />}
       {controlPane && (

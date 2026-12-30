@@ -182,7 +182,9 @@
     gap: var(--space-3);
     min-width: 0;
     min-height: 0;
-    padding: var(--space-3);
+    grid-area: 1 / 1;
+    padding: var(--space-3) var(--space-3) calc(var(--space-3) + var(--foot-height, 0px));
+    scroll-padding-bottom: var(--foot-height, 0px);
     overflow-y: auto;
     overscroll-behavior: contain;
     overflow-wrap: anywhere;
@@ -190,6 +192,24 @@
 
   .wrap[data-arrangement="desk"] .main-scroll > * {
     flex: none;
+  }
+
+  /* The foot of the Overview stands over the end of what scrolls, which keeps --foot-height clear
+     for it, so that nothing moves when it grows. */
+  .overview-foot {
+    z-index: 4;
+    box-sizing: border-box;
+    margin-inline: auto;
+    background: var(--page);
+  }
+
+  /* Its padding is that of the column, for the box to end where the header does. */
+  .wrap[data-arrangement="desk"] .overview-foot {
+    grid-area: 1 / 1;
+    align-self: end;
+    width: 100%;
+    max-width: calc(var(--measure-alone) + 2 * var(--space-3));
+    padding: var(--space-2) var(--space-3) max(var(--space-2), env(safe-area-inset-bottom, 0px));
   }
 
   /* The start panel has columns of its own. */
@@ -401,16 +421,34 @@
     display: flex;
     flex-direction: column;
     gap: var(--space-2);
-    padding: var(--space-2) var(--pad-right) calc(var(--space-6) + var(--safe-below))
-      var(--pad-left);
-    scroll-padding-bottom: var(--places-height);
+    padding: var(--space-2) var(--pad-right)
+      calc(var(--space-6) + var(--safe-below) + var(--foot-height, 0px)) var(--pad-left);
+    scroll-padding-bottom: calc(var(--places-height) + var(--foot-height, 0px));
     overflow-y: auto;
     overscroll-behavior: contain;
   }
 
   /* What it holds scrolls under the bar of the places, and its end comes clear of the bar. */
   .wrap[data-arrangement="phone"]:not([data-keyboard]) .page-pane:has(+ .places-bar) {
-    padding-bottom: calc(var(--places-height) + var(--space-4));
+    padding-bottom: calc(var(--places-height) + var(--foot-height, 0px) + var(--space-4));
+  }
+
+  /* On the bar of the places, or on the frame's lower edge without it. The pane holds it in the
+     document and does not scroll it, as it takes no position. */
+  .wrap[data-arrangement="phone"] .overview-foot {
+    --control: 44px;
+    position: absolute;
+    right: var(--pad-right);
+    bottom: var(--places-height);
+    left: var(--pad-left);
+    max-width: var(--measure);
+    padding: var(--space-2) var(--space-2)
+      calc(var(--inputs-below, var(--space-1)) + var(--safe-below));
+  }
+
+  /* An on-screen keyboard leaves no room for it beside another field. */
+  .wrap[data-keyboard] .overview-foot:not(:focus-within) {
+    display: none;
   }
 
   /* Without room to spare the blocks run from edge to edge. */

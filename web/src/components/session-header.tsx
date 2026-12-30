@@ -131,7 +131,10 @@ function readContent(session: ListedSession): HeaderContent {
 }
 
 /* Whether what stands of the resuming tells already that the session has ended. */
-function saysEnd(session: ListedSession, standing: SessionStanding): boolean {
+export function saysEnd(
+  session: ListedSession,
+  standing: SessionStanding,
+): boolean {
   return (
     !session.live &&
     controlState(session) === "ended" &&

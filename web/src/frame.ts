@@ -24,6 +24,7 @@ export const FRAME_ATTRIBUTES = [
   "--sessions-width",
   "--main-width",
   "--bar-height",
+  "--foot-height",
 ] as const;
 
 function wrap(): HTMLElement {
@@ -88,6 +89,15 @@ export function writeCompactView(): void {
 /* The compact view and what covers the pane begin below the bar. */
 export function writeBarHeight(height: number): void {
   writeProperty("--bar-height", `${height}px`);
+}
+
+/* The room that the Overview's end keeps for what stands over it. */
+export function writeFootHeight(height: number): void {
+  writeProperty("--foot-height", `${height}px`);
+}
+
+export function writtenFootHeight(): number {
+  return parseFloat(wrap().style.getPropertyValue("--foot-height")) || 0;
 }
 
 /* Null where a column has no width of its own. */

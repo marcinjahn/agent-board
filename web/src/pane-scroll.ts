@@ -2,7 +2,8 @@
    pointer, and the pane holds neither the body nor the bar. */
 
 import { barStands } from "./frame.ts";
-import { barHasFocus, pagePane, placesBarRoom } from "./page.tsx";
+import { barHasFocus, pagePane } from "./page.tsx";
+import { lowerEdgeRoom } from "./place.ts";
 import { keyScroll, pressesButton, wheelScroll } from "./rules/page-layout.ts";
 import * as LayoutStore from "./stores/layout.ts";
 import * as StartFormStore from "./stores/start-form.ts";
@@ -12,7 +13,7 @@ export function scrollPaneByKey(event: KeyboardEvent): void {
   if (event.defaultPrevented || !focusLeavesKey(event)) return;
   if (!paneIsOpen()) return;
   const pane = pagePane();
-  const distance = keyScroll(pane, event, pane.clientHeight - placesBarRoom());
+  const distance = keyScroll(pane, event, pane.clientHeight - lowerEdgeRoom());
   if (distance === null) return;
   event.preventDefault();
   scrollPane(distance);

@@ -6,6 +6,10 @@ import {
 } from "./components/control-view.tsx";
 import { searchInput } from "./components/items-frame.tsx";
 import {
+  overviewMessageBox,
+  refitOverviewField,
+} from "./components/overview-foot.tsx";
+import {
   isMarkedForRoom,
   markSheetRoom,
   sheetAround,
@@ -22,7 +26,7 @@ import {
   measureBar,
   revealNewCurrentTab,
 } from "./page.tsx";
-import { keepPlace } from "./place.ts";
+import { keepPlace, measureFoot } from "./place.ts";
 import * as PageLayout from "./rules/page-layout.ts";
 import type { KeyboardUse } from "./rules/page-layout.ts";
 import { placeSheet } from "./sheet-place.ts";
@@ -55,11 +59,18 @@ function isSessionField(element: Element): boolean {
   );
 }
 
+/* The message box at the foot of the Overview. The keyboard is open for the page there, and no
+   terminal is resized for it. */
+function isFootField(element: Element): boolean {
+  return element === overviewMessageBox()?.field;
+}
+
 /* The hidden field that a copy goes through does not count. */
 function isTextEntry(element: Element): boolean {
   return (
     element === searchInput() ||
     isSessionField(element) ||
+    isFootField(element) ||
     (isTextField(element) &&
       (isInOverview(element) || isInStartForm(element))) ||
     (opensKeyboard(element) && sheetAround(element) !== null)
@@ -108,12 +119,14 @@ let typedSheet: TypedSheet | null = null;
 let nextFollowing: number | null = null;
 let followsUntil = 0;
 
-/* Only on a touch screen, where a keyboard takes half the view. */
+/* Only on a touch screen, where a keyboard takes half the view. The foot of the Overview stands on
+   the frame's lower edge, so its field is in sight without being scrolled to. */
 function isFollowed(field: Element | null): field is Element {
   return (
     !!field &&
     isTextEntry(field) &&
     !isSessionField(field) &&
+    !isFootField(field) &&
     matchMedia("(pointer: coarse)").matches
   );
 }
@@ -431,6 +444,9 @@ function updateKeyboard(
   LayoutStore.keyboard.value = keyboard;
   LayoutStore.keyboardUse.value = use;
   writeKeyboardUse(use);
+  /* The frame's height and what has the focus say how high the foot of the Overview is. */
+  refitOverviewField();
+  measureFoot();
   LayoutStore.low.value = low;
   LayoutStore.squeezed.value = squeezed;
   LayoutStore.messageFocused.value = inMessage;

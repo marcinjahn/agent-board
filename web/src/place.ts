@@ -1,10 +1,16 @@
 /* What of the Overview is on screen, and where: it is kept through every change of heights. */
 
 import { rowElement } from "./components/tracked-row.ts";
-import { drawnAs } from "./frame.ts";
+import { drawnAs, writeFootHeight, writtenFootHeight } from "./frame.ts";
 import { outlineOf } from "./overview-lists.ts";
 import type { ListsSnapshot } from "./overview-lists.ts";
-import { mainScroll, pagePane, placesBarRoom } from "./page.tsx";
+import {
+  mainScroll,
+  overviewFootHeight,
+  overviewFootRoom,
+  pagePane,
+  placesBarRoom,
+} from "./page.tsx";
 import { openRowsOf, stepsBetween } from "./rules/list-outline.ts";
 import * as ListUpdate from "./rules/list-update.ts";
 import type { Area, PlacedRow } from "./rules/list-update.ts";
@@ -91,11 +97,29 @@ function overviewScroller(): Element {
   return scrollerOf(mainScroll());
 }
 
-/* The part of the window the lists are seen in: the box of what scrolls them, down to the bar of the
-   places that floats over its lower end on a phone. */
+/* What stands over the lower end of what scrolls the lists: the bar of the places on a phone, and the
+   foot of the Overview, which reaches down to that bar or to the frame's edge. */
+export function lowerEdgeRoom(): number {
+  return Math.max(placesBarRoom(), overviewFootRoom());
+}
+
+/* Has the end of the lists keep clear of the foot of the Overview. To be called when that may have
+   another height, before anything is scrolled. A page scrolled to its end would move with the room
+   taken from it, so there the room is given back only as far as nothing in sight moves. */
+export function measureFoot(): void {
+  const { scrollTop, scrollHeight, clientHeight } = overviewScroller();
+  const kept =
+    scrollTop > 0
+      ? writtenFootHeight() - (scrollHeight - clientHeight - scrollTop)
+      : 0;
+  writeFootHeight(Math.max(overviewFootHeight(), kept));
+}
+
+/* The part of the window the lists are seen in: the box of what scrolls them, down to what stands
+   over its lower end. */
 export function areaSeen(): Area {
   const { top, bottom } = overviewScroller().getBoundingClientRect();
-  return { top, bottom: bottom - placesBarRoom() };
+  return { top, bottom: bottom - lowerEdgeRoom() };
 }
 
 function whatIsSeen(header: Element | null): Seen {

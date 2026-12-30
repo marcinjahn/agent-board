@@ -5,24 +5,27 @@ import { openControlOf } from "../control-opening.ts";
 import { sendDraft } from "../message-delivery.ts";
 import { fitMessageField } from "../message-field.ts";
 import type { GrowingBounds } from "../message-field.ts";
-import type { Session } from "../payloads.ts";
 import * as MirroredItems from "../rules/mirrored-items.ts";
 import { isEnded } from "../rules/notification-rules.ts";
 import { isForTerminal } from "../rules/sent-messages.ts";
 import { forgetDelivered } from "../sent-messages.ts";
+import type { ListedSession } from "../sessions.ts";
 import * as BoardStore from "../stores/board.ts";
 import * as MessageStore from "../stores/messages.ts";
 import { MessageBox } from "./message-box.tsx";
-import type { MessageSender } from "./message-box.tsx";
+import type { MessageBoxProps, MessageSender } from "./message-box.tsx";
 import { OpenControl, SentMessages } from "./sent-messages.tsx";
 
 export function DeliveryBox({
   session,
   bounds,
+  elements,
 }: {
-  session: Session;
+  session: ListedSession;
   /** How far the field may grow where the box stands. */
   bounds: () => GrowingBounds;
+  /** Holds the elements of the message box while it is on the page. */
+  elements?: MessageBoxProps["elements"];
 }) {
   const sid = session.id;
   const takesMessages = session.takesMessages === true;
@@ -41,7 +44,8 @@ export function DeliveryBox({
             place="overview"
             sid={sid}
             sender={sender}
-            grow={(elements) => fitMessageField(elements, bounds())}
+            grow={(grown) => fitMessageField(grown, bounds())}
+            elements={elements}
             takesImages={!!BoardStore.images.value && session.images === true}
             ending={session.ending?.state === "ending"}
             sends={!forTerminal}

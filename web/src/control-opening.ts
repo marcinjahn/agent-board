@@ -1,5 +1,8 @@
-/* The ways from the Overview to the terminal of its session. */
+/* The ways from the Overview to its session: the terminal, and the message box in sight. */
 
+import { controlMessageBox } from "./components/control-view.tsx";
+import { overviewMessageBox } from "./components/overview-foot.tsx";
+import { focusIfSeen } from "./focus.ts";
 import { closeControlView } from "./layout.ts";
 import { SESSION_GONE } from "./notices.ts";
 import { openSession } from "./open-session.ts";
@@ -16,6 +19,14 @@ export function focusBesideTerminal(): boolean {
   if (!TerminalStore.terminal.value) return false;
   TerminalStore.terminal.value.term.focus();
   return true;
+}
+
+/* Gives the keyboard to the message box, of which one at most is in sight: at the foot of the
+   Overview, or in the Control view beside it. False when there is none, and on a phone. */
+export function focusMessageBox(): boolean {
+  if (LayoutStore.arrangement.value !== "desk") return false;
+  const box = overviewMessageBox() ?? controlMessageBox();
+  return focusIfSeen(box && box.field);
 }
 
 /* The Control view of the session that a mirrored item's row was drawn from. Beside the

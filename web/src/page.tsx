@@ -52,11 +52,12 @@ import {
 } from "./layout.ts";
 import { leaveSession } from "./open-session.ts";
 import { closeOpenedRow, leaveOpenedRow } from "./opened-row.ts";
+import { readOverviewMessage } from "./overview-message.ts";
 import { tellHistory } from "./page-history.ts";
 import { leaveSettings } from "./page-keys.ts";
 import { scrollPaneByWheel, scrollPaneToTop } from "./pane-scroll.ts";
 import { readPauseAll } from "./pause-all.ts";
-import { keepPlace } from "./place.ts";
+import { keepPlace, measureFoot } from "./place.ts";
 import { currentSession, hasBesideTerminal, listInSight } from "./sessions.ts";
 import type {
   Arrangement,
@@ -84,6 +85,10 @@ export {
   barHeight,
   focusBackButton,
 } from "./components/phone-bar.tsx";
+export {
+  overviewFootHeight,
+  overviewFootRoom,
+} from "./components/overview-foot.tsx";
 export { placesBarRoom } from "./components/places-bar.tsx";
 export {
   listScroll,
@@ -133,6 +138,7 @@ let drawn: PageProps = {
   handleValues: {},
   onListScroll: showRowsBelow,
   onListResize: showRowsBelow,
+  onFootResize: () => measureFoot(),
   onBack: () => leaveSession(),
   onBarName: () => scrollPaneToTop(),
   onBarWheel: (event) => scrollPaneByWheel(event),
@@ -187,6 +193,7 @@ export function drawPage(chosen: {
         : null,
       pauseAll: readPauseAll(),
       places: readPlaces(),
+      message: readOverviewMessage(chosen.shown),
     },
   });
 }

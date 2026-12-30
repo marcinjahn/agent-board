@@ -11,7 +11,10 @@ import { usableShortcuts } from "../../src/components/page.tsx";
 import type { PageSnapshot } from "../../src/components/page.tsx";
 
 /* The keys listed for a session side by side with the given parts of the Control view on screen. */
-function keysListed(shown: Partial<PageSnapshot["shown"]>): string[] {
+function keysListed(
+  shown: Partial<PageSnapshot["shown"]>,
+  more: { besideTerminal?: boolean; message?: { form: "box" | "line" } } = {},
+): string[] {
   const snapshot = {
     arrangement: "desk",
     ready: true,
@@ -24,6 +27,8 @@ function keysListed(shown: Partial<PageSnapshot["shown"]>): string[] {
     },
     besideTerminal: false,
     places: null,
+    message: null,
+    ...more,
   } as unknown as PageSnapshot;
   const list = KeyHints(usableShortcuts({ snapshot, overview: null })!);
   return toChildArray(list.props.children).flatMap(
@@ -37,4 +42,14 @@ test("the shortcuts list names ] only for a session with a Control view, open or
   const without = keysListed({});
   assert.ok(!without.includes("]"));
   assert.ok(without.includes("["));
+});
+
+test("the shortcuts list names m only where a message box is in sight", () => {
+  const rail = { controlRail: true };
+  assert.ok(keysListed(rail, { message: { form: "box" } }).includes("m"));
+  assert.ok(
+    keysListed({ control: true }, { besideTerminal: true }).includes("m"),
+  );
+  assert.ok(!keysListed(rail, { message: { form: "line" } }).includes("m"));
+  assert.ok(!keysListed(rail, { besideTerminal: true }).includes("m"));
 });

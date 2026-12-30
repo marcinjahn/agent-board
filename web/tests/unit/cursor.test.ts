@@ -22,8 +22,13 @@ afterEach(() => {
 
 const SID = "a";
 
-/* The keys on the rows of a session with these items, which are drawn nowhere. */
-async function loaded(items: Item[], mirroredItems: object[] = []) {
+/* The keys on the rows of a session with these items, which are drawn nowhere. `messageBox` is
+   whether a message box is in sight. */
+async function loaded(
+  items: Item[],
+  mirroredItems: object[] = [],
+  { messageBox = false } = {},
+) {
   const log: string[] = [];
   class Element {
     dataset: { item: string } | { step: string };
@@ -47,9 +52,25 @@ async function loaded(items: Item[], mirroredItems: object[] = []) {
     }
   }
   class HTMLButtonElement extends Element {}
+  /* A field that stands in no row. */
+  class Field extends Element {
+    constructor() {
+      super("", false);
+    }
+    override closest() {
+      return null as never;
+    }
+    blur() {
+      log.push("blurred");
+    }
+  }
+  class HTMLTextAreaElement extends Field {}
+  class HTMLSelectElement extends Field {}
   vi.stubGlobal("Element", Element);
   vi.stubGlobal("HTMLButtonElement", HTMLButtonElement);
   vi.stubGlobal("HTMLInputElement", class {});
+  vi.stubGlobal("HTMLTextAreaElement", HTMLTextAreaElement);
+  vi.stubGlobal("HTMLSelectElement", HTMLSelectElement);
   vi.stubGlobal("window", {
     localStorage: { getItem: () => null, setItem() {}, removeItem() {} },
     addEventListener: () => {},
@@ -63,6 +84,10 @@ async function loaded(items: Item[], mirroredItems: object[] = []) {
   }));
   vi.doMock("../../src/control-opening.ts", () => ({
     focusBesideTerminal: () => false,
+    focusMessageBox: () => {
+      if (messageBox) log.push("message box");
+      return messageBox;
+    },
     openControlOf: (sid: string) => void log.push(`control of ${sid}`),
   }));
   vi.doMock("../../src/folds.ts", () => ({
@@ -108,7 +133,21 @@ async function loaded(items: Item[], mirroredItems: object[] = []) {
     } as never);
     return { did: [...log], pressed: !taken && !prevented };
   }
-  return { press };
+
+  /* The same in a field, and whether the field still gets the key. */
+  function type(key: string, field: "text" | "choice") {
+    log.length = 0;
+    let prevented = false;
+    const taken = takeOverviewKey({
+      key,
+      repeat: false,
+      target:
+        field === "text" ? new HTMLTextAreaElement() : new HTMLSelectElement(),
+      preventDefault: () => (prevented = true),
+    } as never);
+    return { did: [...log], taken, typed: !prevented };
+  }
+  return { press, type };
 }
 
 const item = (kind: string, more: Partial<Item> = {}): Item => ({
@@ -215,6 +254,30 @@ test("Enter presses the row of a phase", async () => {
     did: [],
     pressed: true,
   });
+});
+
+test("a text area and a select keep every key, and Escape leaves them", async () => {
+  const { type } = await loaded([item("action")], [], { messageBox: true });
+  for (const field of ["text", "choice"] as const) {
+    for (const key of ["j", "k", "m", "i", "/", " ", "ArrowDown", "Enter"])
+      assert.deepStrictEqual(
+        type(key, field),
+        { did: [], taken: true, typed: true },
+        `"${key}" in the ${field}`,
+      );
+    assert.deepStrictEqual(type("Escape", field).did, ["blurred"]);
+  }
+});
+
+test("m goes to the message box where one is in sight", async () => {
+  const boxed = await loaded([item("action")], [], { messageBox: true });
+  assert.deepStrictEqual(boxed.press("m", "one"), {
+    did: ["message box"],
+    pressed: false,
+  });
+  vi.resetModules();
+  const without = await loaded([item("action")]);
+  assert.deepStrictEqual(without.press("m", "one"), { did: [], pressed: true });
 });
 
 test("Space on a row of a custom view is left to the browser", async () => {

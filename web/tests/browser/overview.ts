@@ -102,8 +102,18 @@ export function listsScroller(page: Page, project: string): Locator {
   return page.locator(project === "desk" ? "#main-scroll" : "#page-pane");
 }
 
-/** The lower edge of what the lists are seen in: a phone's bar of the places lies over their end. */
+/** What stands at the foot of the Overview: the message box, or the line in its place. */
+export function overviewFoot(page: Page): Locator {
+  return page.locator(".overview-foot");
+}
+
+/**
+ * The lower edge of what the lists are seen in: the foot of the Overview and a phone's bar of the
+ * places lie over their end.
+ */
 export async function endOfLists(page: Page, project: string): Promise<number> {
+  const foot = overviewFoot(page);
+  if (await foot.isVisible()) return (await rectangleOf(foot)).top;
   return project === "desk"
     ? page.viewportSize()!.height
     : (await rectangleOf(page.locator("#places-bar"))).top;

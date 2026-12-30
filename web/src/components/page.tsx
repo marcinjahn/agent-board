@@ -1,5 +1,6 @@
 import { createRef } from "preact";
 
+import type { OverviewMessage } from "../overview-message.ts";
 import type { PauseAllSnapshot } from "../pause-all.ts";
 import type {
   Arrangement,
@@ -19,6 +20,7 @@ import { KeyHints } from "./key-hints.tsx";
 import type { UsableShortcuts } from "./key-hints.tsx";
 import { EndNote, Note } from "./note.tsx";
 import { OpenedRow } from "./opened-row.tsx";
+import { OverviewFoot } from "./overview-foot.tsx";
 import { Overview } from "./overview.tsx";
 import type { OverviewSnapshot } from "./overview.tsx";
 import { PauseAll } from "./pause-all.tsx";
@@ -63,6 +65,8 @@ export type PageSnapshot = {
   pauseAll: PauseAllSnapshot | null;
   /** Null without a session on screen. */
   places: PlacesOnScreen | null;
+  /** Null where the Overview is out of sight, or has nothing at its foot. */
+  message: OverviewMessage | null;
 };
 
 /* `snapshot` is null until the first redraw. The others change between redraws as well. */
@@ -88,6 +92,8 @@ export type PageProps = {
   handleValues: Partial<Record<HandleId, DividerValues>>;
   onListScroll: () => void;
   onListResize: () => void;
+  /** The foot of the Overview has another height. */
+  onFootResize: () => void;
   onBack: () => void;
   onBarName: () => void;
   onBarWheel: (event: WheelEvent) => void;
@@ -214,6 +220,10 @@ export function usableShortcuts({
     places: snapshot.places?.places ?? [],
     besideTerminal: snapshot.besideTerminal,
     controlPane: arrangement === "desk" && (shown.control || shown.controlRail),
+    messageBox:
+      arrangement === "desk" &&
+      (snapshot.message?.form === "box" ||
+        (snapshot.besideTerminal && shown.control)),
     list: arrangement !== "phone",
   };
 }
@@ -324,7 +334,10 @@ function Workspace({
   onCloseStartForm,
   onStart,
   onOpenSettings,
+  onFootResize,
+  onBarWheel,
 }: PageProps) {
+  const message = snapshot?.message;
   const inHeader = snapshot && snapshot.arrangement !== "phone";
   const endReason = menu?.end?.reason ?? "";
   return (
@@ -352,6 +365,14 @@ function Workspace({
           timeLabels={timeLabels}
         />
       </div>
+      {message && (
+        <OverviewFoot
+          key={message.form === "box" ? message.session.id : message.sid}
+          message={message}
+          onResize={onFootResize}
+          onWheel={onBarWheel}
+        />
+      )}
       <Handle
         id="divider"
         class="divider"

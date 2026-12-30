@@ -41,7 +41,7 @@ import {
   sessionListHasFocus,
   settleSessionList,
 } from "./page.tsx";
-import { keepPlace, noteRedraw, settleAfter } from "./place.ts";
+import { keepPlace, measureFoot, noteRedraw, settleAfter } from "./place.ts";
 import type { Keep } from "./place.ts";
 import { followOpenedReport } from "./report-bodies.ts";
 import * as PageLayout from "./rules/page-layout.ts";
@@ -130,6 +130,7 @@ function drawAll(): void {
   followOpenedReport(DrawingStore.lists.value);
   dropCopyAdvice();
   measureBar();
+  measureFoot();
   /* The bar of the places may have come or gone, which resizes no pane. */
   placeSheet();
   if (layoutChanged || resized) rescaleTerminalSoon();

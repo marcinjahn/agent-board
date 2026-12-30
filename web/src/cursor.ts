@@ -3,7 +3,12 @@
 
 import { tickAction } from "./board-changes.ts";
 import { searchInput } from "./components/items-frame.tsx";
-import { focusBesideTerminal, openControlOf } from "./control-opening.ts";
+import {
+  focusBesideTerminal,
+  focusMessageBox,
+  openControlOf,
+} from "./control-opening.ts";
+import { isTypedIn } from "./focus.ts";
 import { changeFold } from "./folds.ts";
 import { keyOf, refOf, rowOf } from "./item-place.ts";
 import { openRow } from "./opened-row.ts";
@@ -193,9 +198,12 @@ export function takeOverviewKey(event: KeyboardEvent): boolean {
   const target = event.target instanceof Element ? event.target : null;
   const row = target && cursorRowOf(target);
 
-  if (target instanceof HTMLInputElement && target.type !== "checkbox") {
+  if (isTypedIn(target)) {
     if (target === searchInput()) takeSearchKey(event);
-    else if (event.key === "Escape" && row) row.focus();
+    else if (event.key === "Escape") {
+      if (row) row.focus();
+      else target.blur();
+    }
     return true;
   }
 
@@ -223,6 +231,10 @@ export function takeOverviewKey(event: KeyboardEvent): boolean {
       return true;
     case "i":
       if (!focusBesideTerminal()) return false;
+      event.preventDefault();
+      return true;
+    case "m":
+      if (!focusMessageBox()) return false;
       event.preventDefault();
       return true;
     case "Enter": {

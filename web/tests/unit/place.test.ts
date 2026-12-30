@@ -44,6 +44,7 @@ async function underHeader({
     mainScroll: () => column,
     pagePane: () => null,
     placesBarRoom: () => 0,
+    overviewFootRoom: () => 0,
   }));
   vi.doMock("../../src/frame.ts", () => ({
     drawnAs: (arrangement: string) => arrangement === "desk",
@@ -70,8 +71,12 @@ async function underHeader({
 }
 
 /* What scrolls the Overview in `arrangement` and where its lists are seen, with a bar of the places
-   that takes `placesRoom`. */
-async function overviewIn(arrangement: string, placesRoom: number) {
+   that takes `placesRoom` and a foot of the Overview that takes `footRoom` with what is below it. */
+async function overviewIn(
+  arrangement: string,
+  placesRoom: number,
+  footRoom = 0,
+) {
   const box = (name: string, top: number, bottom: number) => ({
     name,
     getBoundingClientRect: () => ({ top, bottom }),
@@ -81,6 +86,7 @@ async function overviewIn(arrangement: string, placesRoom: number) {
     mainScroll: () => column,
     pagePane: () => box("pane", 48, 500),
     placesBarRoom: () => placesRoom,
+    overviewFootRoom: () => footRoom,
   }));
   vi.doMock("../../src/frame.ts", () => ({
     drawnAs: (name: string) => name === arrangement,
@@ -113,6 +119,7 @@ async function scrolledPlaces() {
     mainScroll: () => column,
     pagePane: () => null,
     placesBarRoom: () => 0,
+    overviewFootRoom: () => 0,
   }));
   vi.doMock("../../src/frame.ts", () => ({
     drawnAs: (arrangement: string) => arrangement === "desk",
@@ -194,6 +201,72 @@ test("at the desk each column scrolls, and the lists are seen in the box of thei
     area: { top: 0, bottom: 880 },
   });
 });
+
+test.each([
+  { arrangement: "phone", placesRoom: 76, footRoom: 128, bottom: 372 },
+  { arrangement: "desk", placesRoom: 0, footRoom: 60, bottom: 820 },
+])(
+  "the lists are seen down to the foot of the Overview, in the $arrangement arrangement",
+  async ({ arrangement, placesRoom, footRoom, bottom }) => {
+    const { area } = await overviewIn(arrangement, placesRoom, footRoom);
+    assert.strictEqual(area.bottom, bottom);
+  },
+);
+
+/* The room the end of the lists keeps once the foot is `foot` high, where it kept `written` and
+   there is `left` to scroll. */
+async function roomKept(state: {
+  scrollTop: number;
+  left: number;
+  written: number;
+  foot: number;
+}): Promise<number> {
+  let written = state.written;
+  vi.doMock("../../src/page.tsx", () => ({
+    mainScroll: () => ({
+      scrollTop: state.scrollTop,
+      scrollHeight: state.scrollTop + 800 + state.left,
+      clientHeight: 800,
+    }),
+    overviewFootHeight: () => state.foot,
+  }));
+  vi.doMock("../../src/frame.ts", () => ({
+    drawnAs: (arrangement: string) => arrangement === "desk",
+    writtenFootHeight: () => written,
+    writeFootHeight: (height: number) => (written = height),
+  }));
+  vi.doMock("../../src/components/tracked-row.ts", () => ({
+    rowElement: () => null,
+  }));
+  const { measureFoot } = await import("../../src/place.ts");
+  measureFoot();
+  return written;
+}
+
+test.each([
+  ["grows", { scrollTop: 300, left: 0, written: 44, foot: 120 }, 120],
+  [
+    "shrinks far from the end",
+    { scrollTop: 300, left: 500, written: 120, foot: 44 },
+    44,
+  ],
+  [
+    "shrinks close to the end",
+    { scrollTop: 300, left: 30, written: 120, foot: 44 },
+    90,
+  ],
+  ["goes at the end", { scrollTop: 300, left: 0, written: 44, foot: 0 }, 44],
+  [
+    "shrinks under a page at its top",
+    { scrollTop: 0, left: 0, written: 120, foot: 44 },
+    44,
+  ],
+] as const)(
+  "the end of the lists keeps the room that nothing in sight moves for when the foot %s",
+  async (_, state, kept) => {
+    assert.strictEqual(await roomKept(state), kept);
+  },
+);
 
 test("a pressed header is scrolled back to where it was", async () => {
   assert.deepStrictEqual(

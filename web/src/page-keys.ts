@@ -4,6 +4,7 @@
 import { closePhonePanel } from "./components/open-on-phone.tsx";
 import { focusBesideTerminal } from "./control-opening.ts";
 import { takeOverviewKey } from "./cursor.ts";
+import { isTypedIn } from "./focus.ts";
 import { closeControlView, closeSessions } from "./layout.ts";
 import { openSession } from "./open-session.ts";
 import { leaveOpenedRow } from "./opened-row.ts";
@@ -86,14 +87,6 @@ function offerControlKey(event: KeyboardEvent, target: Element): void {
   if (event.ctrlKey || event.metaKey || event.altKey) return;
   if (isTypedIn(target)) return;
   if (BoardStore.phase.value === "ready") takePaneKey(event);
-}
-
-function isTypedIn(target: Element | null): boolean {
-  return (
-    (target instanceof HTMLInputElement && target.type !== "checkbox") ||
-    target instanceof HTMLTextAreaElement ||
-    target instanceof HTMLSelectElement
-  );
 }
 
 /* Offers a key to what is on screen of a session, and says whether it is done with. */
