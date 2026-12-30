@@ -371,6 +371,40 @@ test("a host with no desktop resumes with the switch off, and says why not with 
     .toEqual([{ location: "host", window: false }]);
 });
 
+for (const size of [
+  { width: 320, height: 568 },
+  { width: 1400, height: 900 },
+])
+  test(`at ${size.width}x${size.height} the sheet's hint does not break inside the command`, async ({
+    page,
+    sessions,
+  }) => {
+    await page.setViewportSize(size);
+    await endedSession(page, sessions, {
+      offer: { ...NO_DESKTOP, openWindow: false },
+    });
+    await openSheet(page);
+
+    const command = sheet(page).locator(".start-window code");
+    await expect(command).toHaveText("agent-board attach");
+    // The hint is narrowed step by step, so that the end of a line passes through every place in it,
+    // whatever the font.
+    expect(
+      await command.evaluate((code) => {
+        const hint = code.parentElement as HTMLElement;
+        const narrowest = code.getBoundingClientRect().width;
+        const lines = new Set<number>();
+        for (let width = hint.clientWidth; width >= narrowest; width -= 4) {
+          hint.style.width = `${width}px`;
+          lines.add(code.getClientRects().length);
+        }
+        hint.style.width = "";
+        return [...lines];
+      }),
+      "the lines of the command",
+    ).toEqual([1]);
+  });
+
 test("the switch opens off under that setting, and a resumed start left so says nothing of a window", async ({
   page,
   sessions,

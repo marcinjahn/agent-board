@@ -2757,6 +2757,19 @@ const SCENES = [
   startFormScene("start-form-no-window", {
     steps: [SWITCH_THE_WINDOW_OFF, { show: "#start-window" }],
   }),
+  startFormScene("start-form-starting-no-window", {
+    answers: {
+      ...START_ANSWERS,
+      "api/start": { ...START_ANSWERS["api/start"], POST: { never: true } },
+    },
+    steps: [
+      { fill: "#start-directory", text: "/srv/reading-room" },
+      { fill: "#start-prompt", text: "Draft the summer opening hours" },
+      SWITCH_THE_WINDOW_OFF,
+      { click: "#start-submit" },
+      { show: "text=Starting without a window…" },
+    ],
+  }),
   startFormScene("start-form-no-desktop", {
     answers: NO_DESKTOP_ANSWERS,
     steps: [{ show: `text=${NO_DESKTOP}` }],

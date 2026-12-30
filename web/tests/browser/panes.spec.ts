@@ -103,12 +103,13 @@ async function dragByTouch(
 /** Has the board list a session that is starting, whose program runs and has not registered. */
 async function standInStarting(
   page: Page,
-  { name, directory }: { name: string; directory: string },
+  session: { name: string; directory: string; withoutWindow?: boolean },
 ): Promise<void> {
+  const { name, directory } = session;
   await page.route(/\/api\/board(\?|$)/, async (route) => {
     const response = await route.fetch();
     const board = await response.json();
-    board.starting = [{ name, directory }];
+    board.starting = [session];
     await route.fulfill({ response, json: board });
   });
   await page.route(`**/api/start/${name}`, (route) =>
@@ -199,9 +200,27 @@ async function expectHeadInTwoRows(
     expectInside(button, pane, what);
 }
 
-/** Opens a starting session beside its terminal and expects the bar over the terminal to be one row,
- * whatever it has to say. Returns the element that says it. */
-async function expectControlBarInOneRow(
+/** Expects the Control view to hold all it shows, the terminal under the bar over it. */
+async function expectTerminalInPane(page: Page): Promise<void> {
+  const pane = page.locator("#control");
+  await expect
+    .poll(
+      () => pane.evaluate((view) => view.scrollHeight - view.clientHeight),
+      { message: "what the pane would have to scroll" },
+    )
+    .toBeLessThanOrEqual(0);
+  const bar = await rectangleOf(page.locator("#control-bar"));
+  const frame = await rectangleOf(page.locator("#terminal-frame"));
+  expect(frame.top).toBeGreaterThanOrEqual(bar.bottom - 0.5);
+  const inputs = await rectangleOf(page.locator(".control-input"));
+  expect(inputs.bottom).toBeLessThanOrEqual(
+    (await rectangleOf(pane)).bottom + 0.5,
+  );
+}
+
+/** Opens a starting session beside its terminal and expects the keys and "Close" to stand beside
+ * what the bar over the terminal says, all of it whole. Returns the element that says it. */
+async function expectControlBarWhole(
   page: Page,
   terminal: { connected(): Promise<void> },
 ): Promise<Locator> {
@@ -216,7 +235,6 @@ async function expectControlBarInOneRow(
   const state = bar.locator("#control-state");
   const sentence = `${name} has not registered yet; if it asks something, answer it here`;
   await expect(state).toHaveText(sentence);
-  await expect(state).toHaveAttribute("title", sentence);
   await expect(bar.locator("#terminal-close")).toBeVisible();
 
   const outer = await rectangleOf(bar);
@@ -237,6 +255,9 @@ async function expectControlBarInOneRow(
     ).toBeLessThanOrEqual(1);
   }
   expect(await widthOf(state)).toBeGreaterThanOrEqual(50);
+  const { width, visibleWidth, height, visibleHeight } = await scrollOf(state);
+  expect(width).toBeLessThanOrEqual(visibleWidth);
+  expect(height).toBeLessThanOrEqual(visibleHeight);
   return state;
 }
 
@@ -852,13 +873,20 @@ test.describe("at 900 px", () => {
     },
   );
 
-  test("the bar over a starting session's terminal is one row, which cuts a long sentence", async ({
+  test("the bar over a starting session's terminal wraps a long sentence", async ({
     page,
     terminal,
   }) => {
-    const state = await expectControlBarInOneRow(page, terminal);
-    const { width, visibleWidth } = await scrollOf(state);
-    expect(width).toBeGreaterThan(visibleWidth);
+    const state = await expectControlBarWhole(page, terminal);
+    expect(
+      await state.evaluate((said) => {
+        const range = document.createRange();
+        range.selectNodeContents(said);
+        return range.getClientRects().length;
+      }),
+      "the lines of the sentence",
+    ).toBeGreaterThan(1);
+    await expectTerminalInPane(page);
   });
 
   test("one of the outer panes is a rail at a time, and nothing in the Overview is cut", async ({
@@ -993,12 +1021,51 @@ testOnKeptSession(
   },
 );
 
-test("at the desk the bar over a starting session's terminal is one row", async ({
+test("at the desk the bar over a starting session's terminal keeps its sentence whole", async ({
   page,
   terminal,
 }) => {
   await page.setViewportSize({ width: 1400, height: 900 });
-  await expectControlBarInOneRow(page, terminal);
+  await expectControlBarWhole(page, terminal);
+});
+
+test("the terminal takes its room again when the bar over it grows and shrinks", async ({
+  page,
+  terminal,
+}) => {
+  await page.setViewportSize({ width: 1400, height: 900 });
+  const session = {
+    name: "opening-hours-of-the-reading-room-1",
+    directory: "/home/reader/opening-hours",
+    withoutWindow: false,
+  };
+  await standInStarting(page, session);
+  await page.goto(`/#starting:${session.name}`);
+  await terminal.connected();
+
+  const bar = page.locator("#control-bar");
+  const line = page.locator("#starting-attach");
+  const rows = () => terminal.frames("fit").at(-1)?.rows as number | undefined;
+  await expect(page.locator("#control-state")).toContainText(
+    "has not registered yet",
+  );
+  await expect.poll(rows).toBeDefined();
+  await expectTerminalInPane(page);
+  const before = rows()!;
+  const { height } = await rectangleOf(bar);
+
+  /* Longer than the pause between two reads of the board. */
+  const read = { timeout: 15_000 };
+  session.withoutWindow = true;
+  await expect(line).toBeVisible(read);
+  expect((await rectangleOf(bar)).height).toBeGreaterThan(height);
+  await expect.poll(rows).toBeLessThan(before);
+  await expectTerminalInPane(page);
+
+  session.withoutWindow = false;
+  await expect(line).toHaveCount(0, read);
+  await expect.poll(rows).toBe(before);
+  await expectTerminalInPane(page);
 });
 
 test("a starting session stands beside its terminal, and can be ended from its header", async ({

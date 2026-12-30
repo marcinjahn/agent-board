@@ -2884,6 +2884,7 @@
 
   .start-window code {
     font-family: var(--font-mono);
+    white-space: nowrap;
   }
 
   .start-directory {
@@ -3241,12 +3242,6 @@
     box-shadow: var(--shadow-1);
   }
 
-  /* Off the edges also where the terminal takes the column's whole width. */
-  #starting-attach {
-    padding: var(--space-1) var(--space-3);
-    overflow-wrap: anywhere;
-  }
-
   .control,
   .control-live,
   .control-input {
@@ -3290,9 +3285,7 @@
 
   .control-state {
     min-width: 0;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
+    overflow-wrap: anywhere;
   }
 
   .control-said:has(> .control-state:empty) > .grouped-mark {
@@ -3302,6 +3295,18 @@
   .control-keys {
     font-size: var(--text-small);
     color: var(--ink-2);
+  }
+
+  /* A row of the bar's own, under what it says. */
+  .control-join {
+    display: flex;
+    flex-direction: column;
+    flex-basis: 100%;
+    gap: var(--space-1);
+    min-width: 0;
+    -webkit-touch-callout: default;
+    -webkit-user-select: text;
+    user-select: text;
   }
 
   .session-menu {
@@ -3352,22 +3357,29 @@
     margin-top: 8px;
   }
 
-  .session-attach {
+  .command-to-copy {
     display: flex;
+    flex-wrap: wrap;
     align-items: center;
     gap: var(--space-2);
   }
 
-  /* A long name breaks inside the menu and does not widen it. */
-  .session-attach code {
-    flex: 1;
+  .command-said {
+    flex: 1 1 auto;
     min-width: 0;
+  }
+
+  /* The command moves to a line of its own as a whole, and breaks only where that line is still too
+     short for it: at its spaces first, and inside the name only where that is wider than the line. */
+  .command-to-copy code {
+    display: inline-block;
+    max-width: 100%;
     font-family: var(--font-mono);
     font-size: var(--text-small);
     overflow-wrap: anywhere;
   }
 
-  .session-attach .btn {
+  .command-to-copy .btn {
     flex: none;
   }
 
@@ -4150,9 +4162,15 @@
     left: calc(100% - var(--space-2));
   }
 
-  /* The bar's state line and the session's menu say what it would. */
-  .wrap[data-arrangement="phone"] .control-bar {
+  /* The bar's state line and the session's menu say what it would, but for how to join a session
+     that no window shows. */
+  .wrap[data-arrangement="phone"] .control-bar:not(:has(> .control-join)),
+  .wrap[data-arrangement="phone"] .control-bar > :not(.control-join) {
     display: none;
+  }
+
+  .wrap[data-arrangement="phone"] .control-join {
+    padding: var(--space-1) var(--space-3);
   }
 
   /* What scrolls begins below the bar, so none of these keeps clear of the bar itself. */

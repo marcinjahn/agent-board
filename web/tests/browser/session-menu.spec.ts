@@ -399,26 +399,35 @@ test("under the longest title every button of a phone's menu can be reached and 
   await expect(menu).toBeHidden();
 });
 
-for (const { name, wide } of [
-  { name: "the default font", wide: false },
-  { name: "a wide font", wide: true },
-])
-  test(`in ${name} every entry of a narrow phone's menu has whole words and can be pressed`, async ({
+for (const { name, wide, size } of [
+  { width: 375, height: 667 },
+  { width: 320, height: 568 },
+].flatMap((size) => [
+  { name: "the default font", wide: false, size },
+  { name: "a wide font", wide: true, size },
+]))
+  test(`in ${name} every entry of a ${size.width}x${size.height} phone's menu has whole words and can be pressed`, async ({
     page,
     isMobile,
     sessions,
   }) => {
     test.skip(!isMobile, "only a phone's menu is this narrow");
+    let windows = 0;
+    await page.route(WINDOW_ROUTE, (route) => {
+      windows += 1;
+      return route.fulfill({ json: {} });
+    });
     const replies = await BoardReplies.of(page);
     const { sid } = await sessions.add({ title: titleOf(150) });
     replies.change((reply) =>
       changeSession(reply, sid, {
+        name: "opening-hours-of-every-branch-".repeat(5),
         tag: "teal",
         silenced: { since: new Date().toISOString() },
       }),
     );
     await answerControls(page, sid, { pausable: true });
-    await page.setViewportSize({ width: 320, height: 568 });
+    await page.setViewportSize(size);
     await page.goto(`/#${sid}`);
     if (wide) await useWideFont(page);
     await openSessionMenu(page);
@@ -460,6 +469,13 @@ for (const { name, wide } of [
     await expect(menu.locator("#end-confirm")).toBeVisible();
     await pressInMenu(page, "#end-cancel");
     await expect(menu.locator("#end-session")).toBeVisible();
+    await pressInMenu(page, "#archive");
+    await expect(menu.locator("#archive-confirm")).toBeVisible();
+    await pressInMenu(page, "#archive-keep");
+    await expect(menu.locator("#archive")).toBeVisible();
+    await pressInMenu(page, "#session-window");
+    await expect(menu).toBeHidden();
+    expect(windows).toBe(1);
   });
 
 test("in a wide font the bar of a narrow phone has room around its lines, and the menu begins under it", async ({
@@ -794,6 +810,15 @@ test("over plain HTTP the command is copied from within a phone's menu", async (
   await expect(copy).toHaveText("Copy");
 });
 
+/** A box for each line that the words before the name stand on. */
+const linesOfWords = (command: Locator) =>
+  command.evaluate((code) => {
+    const range = document.createRange();
+    range.setStart(code.firstChild!, 0);
+    range.setEnd(code.firstChild!, "agent-board attach".length);
+    return Array.from(range.getClientRects(), ({ height }) => ({ height }));
+  });
+
 for (const { name, wide } of [
   { name: "the default font", wide: false },
   { name: "a wide font", wide: true },
@@ -819,5 +844,32 @@ for (const { name, wide } of [
       const { width, visibleWidth } = await scrollOf(part);
       expect(width, `the width of ${part}`).toBeLessThanOrEqual(visibleWidth);
     }
+    const box = await rectangleOf(sessionMenu(page).locator("#session-attach"));
+    expect((await rectangleOf(command)).width).toBeCloseTo(box.width, 0);
+    expect(
+      await linesOfWords(command),
+      "the lines of the words before the name",
+    ).toHaveLength(1);
     await pressForTrial(page, "#session-attach-copy");
   });
+
+test("a command that fits its place is on one line in a narrow phone's menu", async ({
+  page,
+  isMobile,
+  sessions,
+}) => {
+  test.skip(!isMobile, "only a phone's menu is this narrow");
+  const replies = await BoardReplies.of(page);
+  const { sid } = await sessions.add();
+  replies.change((reply) =>
+    changeSession(reply, sid, { name: "opening-hours" }),
+  );
+  await page.setViewportSize({ width: 320, height: 568 });
+  await page.goto(`/#${sid}`);
+  await openSessionMenu(page);
+
+  const command = sessionMenu(page).locator("#session-attach code");
+  await expect(command).toHaveText("agent-board attach opening-hours");
+  const [words] = await linesOfWords(command);
+  expect((await rectangleOf(command)).height).toBeLessThan(1.5 * words.height);
+});

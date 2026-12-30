@@ -587,7 +587,9 @@ What browsers do, as read on 2026-12-30:
   does not read.
 - A starting session has the Control view, with no place switch or message box: alone in `phone`, and
   in `desk` beside the Overview pane, which holds the session's head over one sentence that says it
-  is starting. The page never sends anything to the terminal by itself (no Enter, message, start-form text
+  is starting. Where no window shows the session, the line that says how to join it, with "Copy",
+  stands under the status in the bar over the terminal; a phone shows nothing else of that bar, so
+  there the line stands above the terminal. The page never sends anything to the terminal by itself (no Enter, message, start-form text
   or page shortcut) and never moves the focus into it: what the program asks there may be a
   folder-trust question. Only what the user types or presses on the key row reaches it.
 - The start form and the sheet to resume have the switch "Open a terminal window" (`#start-window`,

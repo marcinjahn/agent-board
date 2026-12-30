@@ -400,14 +400,120 @@ test("a host with no desktop starts a session with the switch off, and says why 
   const words = `agent-board attach ${NAME} joins it from a terminal`;
   await expect(panel).toBeHidden();
   await expect(line).toBeVisible();
-  await expect(line).toHaveText(words);
+  await expect(line.locator(".command-said")).toHaveText(words);
   expect(posted).toEqual([expect.objectContaining({ window: false })]);
 
   await page.reload();
   await terminal.connected();
   await expect(line).toBeVisible();
-  await expect(line).toHaveText(words);
+  await expect(line.locator(".command-said")).toHaveText(words);
 });
+
+for (const size of [
+  { width: 1400, height: 900 },
+  { width: 1133, height: 744 },
+  { width: 390, height: 844 },
+]) {
+  const onPhone = size.width < 900;
+  const place = onPhone ? "above the terminal" : "in the terminal's header";
+  test(`at ${size.width}x${size.height} how to join a session without a window stands ${place}, with Copy`, async ({
+    page,
+    isMobile,
+    terminal,
+  }) => {
+    test.skip(isMobile !== onPhone, "each size runs where it belongs");
+    /* What the browser itself copies: the selection of the field that the copy starts in. */
+    await page.addInitScript(() => {
+      Object.defineProperty(navigator, "clipboard", { value: undefined });
+      document.addEventListener("copy", ({ target }) => {
+        if (target instanceof HTMLTextAreaElement)
+          document.documentElement.dataset.copied = target.value;
+      });
+    });
+    await scriptStarts(page, { ...BOTH_WAYS, openWindow: false });
+    await page.route(/\/api\/board(\?|$)/, async (route) => {
+      const response = await route.fetch();
+      const board = await response.json();
+      board.starting = [
+        {
+          name: NAME,
+          directory: `${HOME}/opening-hours`,
+          withoutWindow: true,
+        },
+      ];
+      await route.fulfill({ response, json: board });
+    });
+    await page.route(`**/api/start/${NAME}`, (route) =>
+      route.fulfill({
+        json: { sid: null, running: true, directory: `${HOME}/opening-hours` },
+      }),
+    );
+    await page.setViewportSize(size);
+    await page.goto(`/#starting:${NAME}`);
+    await terminal.connected();
+
+    const line = page.locator("#starting-attach");
+    await expect(line).toBeVisible();
+    await expect(line).toHaveCount(1);
+    const shown = await rectangleOf(line);
+    const frame = await rectangleOf(page.locator("#terminal-frame"));
+    expect(shown.bottom).toBeLessThanOrEqual(frame.top);
+    const state = page.locator("#control-state");
+    if (onPhone) await expect(state).toBeHidden();
+    else {
+      const bar = await rectangleOf(page.locator("#control-bar"));
+      expect(shown.top).toBeGreaterThanOrEqual(
+        (await rectangleOf(state)).bottom,
+      );
+      expect(shown.left).toBeGreaterThanOrEqual(bar.left);
+      expect(shown.right).toBeLessThanOrEqual(bar.right);
+      expect(shown.bottom).toBeLessThanOrEqual(bar.bottom);
+    }
+
+    const copy = line.locator("#starting-attach-copy");
+    await expect(copy).toHaveText("Copy");
+    await copy.click();
+    await expect(page.locator("html")).toHaveAttribute(
+      "data-copied",
+      `agent-board attach ${NAME}`,
+    );
+    await expect(copy).toHaveText("Copied");
+  });
+}
+
+for (const size of [
+  { width: 320, height: 568 },
+  { width: 1400, height: 900 },
+])
+  test(`at ${size.width}x${size.height} the form's hint does not break inside the command`, async ({
+    page,
+    sessions,
+  }) => {
+    await scriptStarts(page, { ...BOTH_WAYS, openWindow: false });
+    const { sid } = await sessions.add();
+    await page.setViewportSize(size);
+    await page.goto(`/#${sid}`);
+    await openForm(page, size.width < 900 ? "phone" : "desk");
+
+    const command = page.locator("#start-panel .start-window code");
+    await expect(command).toHaveText("agent-board attach");
+    // The hint is narrowed step by step, so that the end of a line passes through every place in it,
+    // whatever the font.
+    expect(
+      await command.evaluate((code) => {
+        const hint = code.parentElement as HTMLElement;
+        const narrowest = code.getBoundingClientRect().width;
+        const lines = new Set<number>();
+        for (let width = hint.clientWidth; width >= narrowest; width -= 4) {
+          hint.style.width = `${width}px`;
+          lines.add(code.getClientRects().length);
+        }
+        hint.style.width = "";
+        return [...lines];
+      }),
+      "the lines of the command",
+    ).toEqual([1]);
+  });
 
 test("the notice of a start stands only with the switch on", async ({
   page,

@@ -2,7 +2,10 @@
 
 import { render } from "preact";
 
-import { focusTerminalClose } from "./components/control-bar.tsx";
+import {
+  focusTerminalClose,
+  observeControlBar,
+} from "./components/control-bar.tsx";
 import { controlHasFocus } from "./components/control-view.tsx";
 import type { ControlSnapshot } from "./components/control-view.tsx";
 import type { OverviewSnapshot } from "./components/overview.tsx";
@@ -158,6 +161,7 @@ export function mountPage(): void {
   });
   aboveTerminal.observe(PhoneBar.barElement());
   observeStartBar(aboveTerminal);
+  observeControlBar(aboveTerminal);
 }
 
 /* Brings the frame up to date before it returns. */

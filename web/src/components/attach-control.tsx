@@ -2,10 +2,9 @@
    terminal, and the one that opens a terminal window for it. */
 
 import { createRef } from "preact";
-import { useState } from "preact/hooks";
 
-import { COPIED_MS, copyText } from "../clipboard.ts";
 import { openSessionWindow } from "../session-window.ts";
+import { CommandToCopy } from "./command-to-copy.tsx";
 
 export type AttachSnapshot = {
   sid: string;
@@ -34,7 +33,9 @@ export function AttachControl({ attach }: { attach: AttachSnapshot | null }) {
         <>
           <CommandToCopy
             key={attach.sid}
-            command={"agent-board attach " + attach.name}
+            id="session-attach"
+            buttonId="session-attach-copy"
+            name={attach.name}
           />
           <button
             type="button"
@@ -55,37 +56,5 @@ export function AttachControl({ attach }: { attach: AttachSnapshot | null }) {
         </>
       )}
     </div>
-  );
-}
-
-function CommandToCopy({ command }: { command: string }) {
-  const [said, setSaid] = useState<"" | "copied" | "failed">("");
-  const copy = () =>
-    copyText(command).then(
-      () => {
-        setSaid("copied");
-        setTimeout(() => setSaid(""), COPIED_MS);
-      },
-      () => setSaid("failed"),
-    );
-  return (
-    <>
-      <div class="session-attach" id="session-attach">
-        <code>{command}</code>
-        <button
-          type="button"
-          class="btn"
-          id="session-attach-copy"
-          onClick={() => void copy()}
-        >
-          {said === "copied" ? "Copied" : "Copy"}
-        </button>
-      </div>
-      {said === "failed" && (
-        <span class="pause-reason" role="alert">
-          The command could not be copied to the clipboard.
-        </span>
-      )}
-    </>
   );
 }

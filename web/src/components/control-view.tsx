@@ -19,8 +19,6 @@ export type ControlSnapshot = ControlBarProps & {
   shown: boolean;
   /** What stands in place of the terminal, or "". */
   hint: string;
-  /** What `agent-board attach` takes for a starting session that no window shows, else "". */
-  attachName: string;
   /** The bar and all below it. */
   live: boolean;
   /** The session is ending, so nothing more is sent to it. */
@@ -92,12 +90,6 @@ export function ControlView({
       <p class="goal" id="control-hint" role="status" hidden={!control.hint}>
         {control.hint}
       </p>
-      {control.attachName && (
-        <p class="hint" id="starting-attach">
-          <code>agent-board attach {control.attachName}</code> joins it from a
-          terminal
-        </p>
-      )}
       <div
         class="control-live"
         id="control-live"
@@ -110,6 +102,7 @@ export function ControlView({
           state={control.state}
           keys={control.keys}
           beside={control.beside}
+          attachName={control.attachName}
         />
         <TerminalFrame />
         <div class="control-input" ref={input}>
