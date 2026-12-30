@@ -20,7 +20,9 @@ use tokio::sync::Semaphore;
 
 use self::call::Call;
 pub use self::call::{Repository, WorkflowId};
-pub use self::deployments::{Containment, Job, Listed, Merge, Pull, Review, Run, WaitingGate};
+pub use self::deployments::{
+    Containment, Job, Listed, Merge, Pull, Review, Run, Step, WaitingGate,
+};
 use self::program::Finished;
 pub use self::response::{Answered, Budget, Cause, Reply, Tag};
 

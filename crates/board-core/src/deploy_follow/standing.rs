@@ -166,8 +166,8 @@ fn progress(runs: &[&RunReading]) -> Option<DerivedStanding> {
     Some(DerivedStanding::at_job(StandingKind::Deploying, job, at))
 }
 
-/// Which standing contradicts which state of the hub. Nothing is read of an entry the hub finished,
-/// so what was still on its way then says nothing against it.
+/// Which standing contradicts which state of the hub. An entry the hub finished is soon not read any
+/// more, so what was still on its way at the last reading says nothing against it.
 const fn contradicts(standing: StandingKind, hub: EntryState) -> bool {
     use StandingKind::{Deploying, Done, Failed, Gate, NotMerged};
     match hub {

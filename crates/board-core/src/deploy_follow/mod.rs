@@ -99,6 +99,31 @@ impl DeployReadings {
         self.forget(queue, now);
     }
 
+    /// Whether both say the same, apart from when it was read last and how many reads are left. Then
+    /// a caller that has saved one need not save the other: what it loses with a restart, the next
+    /// reads tell again.
+    #[must_use]
+    pub fn says_the_same_as(&self, other: &Self) -> bool {
+        self.without_read_times() == other.without_read_times()
+    }
+
+    fn without_read_times(&self) -> Self {
+        let mut told = self.clone();
+        for reading in told.entries.values_mut() {
+            reading.read_at = reading.read_at.map(|_| Timestamp::MIN);
+            reading.looked_at = reading.looked_at.map(|_| Timestamp::MIN);
+        }
+        told.marks.retain(|mark| mark.failure.is_some());
+        for mark in &mut told.marks {
+            mark.at = Timestamp::MIN;
+        }
+        for count in &mut told.counts {
+            count.remaining = schedule::floor_under(count.remaining);
+        }
+        told.starts.clear();
+        told
+    }
+
     /// Begins to follow what is new in the queue or requested anew, and drops what left it.
     fn keep_up_with(&mut self, queue: &DeployQueue) {
         let is_same_round = |reading: &EntryReading, entry: &Entry| {
@@ -336,6 +361,40 @@ mod tests {
     fn kind(readings: &DeployReadings, id: &str) -> Option<StandingKind> {
         let standing = readings.standing_of(readings.entries.get(id)?, false)?;
         Some(standing.kind)
+    }
+
+    #[test]
+    fn a_read_that_tells_nothing_new_leaves_the_readings_the_same() {
+        let queue = queue_of(PULL);
+        let read = |readings: &mut DeployReadings, second, outcome, remaining| {
+            let round = readings.begin_round(&queue, at(second));
+            let reset = at(3600);
+            let count = Some(Count { remaining, reset });
+            readings.record(&round.reads[0].request, outcome, count, at(second));
+            readings.settle(&queue, at(second));
+        };
+        let open = PullFacts {
+            is_open: true,
+            merged_at: None,
+            ..pull(MERGE, 1)
+        };
+        let mut first = DeployReadings::default();
+        let answered = Outcome::Answered(Answer::Pull(open));
+        read(&mut first, 1, answered, 4000);
+        assert!(!first.says_the_same_as(&DeployReadings::default()));
+
+        for (outcome, remaining, is_same) in [
+            (Outcome::Unchanged, 3999, true),
+            (Outcome::Unchanged, 1999, false),
+            (Outcome::Failed(Failure::Timeout), 4000, false),
+            (Outcome::Answered(Answer::Pull(pull(MERGE, 1))), 3999, false),
+        ] {
+            let mut second = first.clone();
+            read(&mut second, 61, outcome.clone(), remaining);
+            assert_ne!(first, second);
+            let told = second.says_the_same_as(&first);
+            assert_eq!(told, is_same, "{outcome:?} {remaining}");
+        }
     }
 
     #[test]

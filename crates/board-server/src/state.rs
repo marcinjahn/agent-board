@@ -30,6 +30,7 @@ use crate::activity::Activities;
 use crate::addresses::ListenStates;
 use crate::callers_record::CallersRecord;
 use crate::controllable::Refusal;
+use crate::deploy_follow::DeployFollowing;
 use crate::deploy_queue::KeptQueue;
 use crate::directory_checks::DirectoryChecks;
 use crate::ending::Endings;
@@ -67,6 +68,16 @@ use crate::task_changes::TaskChanges;
 use crate::terminal::SizeArbiters;
 use crate::titles::Titles;
 use crate::usage::collector::KeptUsage;
+
+/// The time of day by which the requests and the deploy queue go.
+#[derive(Clone)]
+pub(crate) struct WallClock(pub Arc<dyn Fn() -> Timestamp + Send + Sync>);
+
+impl Default for WallClock {
+    fn default() -> Self {
+        Self(Arc::new(Timestamp::now))
+    }
+}
 
 pub(crate) struct AppState {
     pub config: Config,
@@ -115,6 +126,8 @@ pub(crate) struct AppState {
     pub callers: CallersRecord,
     /// Shared, as writing its list blocks and so runs on other threads; it has locks of its own.
     pub paired_devices: Arc<PairedDevices>,
+    pub deploy_follow: DeployFollowing,
+    clock: WallClock,
     events: EventLog,
     boards: Mutex<Boards>,
     endings: Endings,
@@ -200,6 +213,8 @@ impl AppState {
             session_keys: SessionKeys::default(),
             callers: CallersRecord::default(),
             paired_devices: Arc::new(PairedDevices::nowhere(shutdown.clone())),
+            deploy_follow: DeployFollowing::open(&config),
+            clock: WallClock::default(),
             shutdown,
             config,
         }
@@ -237,6 +252,17 @@ impl AppState {
             self.shutdown.clone(),
         ));
         self
+    }
+
+    /// Goes by `clock` for the requests and the deploy queue.
+    #[must_use]
+    pub fn going_by(mut self, clock: WallClock) -> Self {
+        self.clock = clock;
+        self
+    }
+
+    pub fn now(&self) -> Timestamp {
+        (self.clock.0)()
     }
 
     /// Reads the repositories behind the changes of a task as `settings` say, apart from their
@@ -295,7 +321,7 @@ impl AppState {
             // The authoritative state is on disk, and every change to it is a whole file
             // replaced at once, so a request that panicked leaves nothing half-done behind.
             boards: self.boards.lock().unwrap_or_else(PoisonError::into_inner),
-            at: Timestamp::now(),
+            at: self.now(),
         }
     }
 
@@ -728,6 +754,7 @@ impl<'a> Locked<'a> {
         let applied = change(&mut queue)?;
         if applied.changed {
             self.boards.queue.put(queue)?;
+            self.app.deploy_follow.wake();
             self.record(applied.events);
         }
         Ok(applied.value)
@@ -742,7 +769,10 @@ impl<'a> Locked<'a> {
             return;
         }
         match self.boards.queue.put(queue) {
-            Ok(()) => self.record(applied.events),
+            Ok(()) => {
+                self.app.deploy_follow.wake();
+                self.record(applied.events);
+            }
             Err(error) => tracing::error!("cannot update the deploy queue:\n{}", chain(&error)),
         }
     }
@@ -813,6 +843,7 @@ mod tests {
             task_activity: TaskActivitySetting::default(),
             changes_deny: board_core::task_changes::DenyList::default(),
             tag_edge: true,
+            deploy_follow: false,
         };
         AppState::new(
             config,

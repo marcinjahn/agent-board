@@ -76,8 +76,16 @@ pub struct Job {
     /// Only of a job that has started: GitHub gives a queued one a start time as well.
     pub started_at: Option<Timestamp>,
     pub finished_at: Option<Timestamp>,
-    /// The name of the step it is at.
-    pub step: Option<String>,
+    /// In the order they run in; none before it has started.
+    pub steps: Vec<Step>,
+}
+
+/// A step of a job. `status` and `conclusion` are GitHub's words, which can be new ones.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Step {
+    pub name: String,
+    pub status: String,
+    pub conclusion: Option<String>,
 }
 
 /// A gate a run waits at.
@@ -361,16 +369,12 @@ struct JobAnswer {
 struct StepAnswer {
     name: String,
     status: String,
+    conclusion: Option<String>,
 }
 
 impl JobAnswer {
     fn read(self, run: &WorkflowRun) -> Job {
         let has_started = matches!(self.status.as_str(), IN_PROGRESS | COMPLETED);
-        let step = self
-            .steps
-            .into_iter()
-            .flatten()
-            .find(|step| step.status == IN_PROGRESS);
         Job {
             id: self.id,
             url: format!("{}/job/{}", run.url(), self.id),
@@ -379,8 +383,23 @@ impl JobAnswer {
             attempt: self.run_attempt.unwrap_or(1),
             started_at: time(self.started_at.as_ref()).filter(|_| has_started),
             finished_at: time(self.completed_at.as_ref()),
-            step: step.map(|step| cut(step.name)),
+            steps: self
+                .steps
+                .into_iter()
+                .flatten()
+                .map(StepAnswer::read)
+                .collect(),
             status: cut(self.status),
+        }
+    }
+}
+
+impl StepAnswer {
+    fn read(self) -> Step {
+        Step {
+            name: cut(self.name),
+            status: cut(self.status),
+            conclusion: self.conclusion.map(cut),
         }
     }
 }

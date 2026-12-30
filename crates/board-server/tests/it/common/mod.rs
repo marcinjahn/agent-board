@@ -21,7 +21,7 @@ use board_core::config::{
 use board_core::json::to_file_text;
 use board_core::listen::ListenAddresses;
 use board_core::task_changes::DenyList;
-use board_server::test_support::{PairingClockByHand, PushStandIn};
+use board_server::test_support::{PairingClockByHand, PushStandIn, WallClockByHand};
 use board_server::{
     App, GithubSettings, MachineSettings, NameCheckSettings, OwnersChannel,
     PullRequestRefreshSettings, ReadSettings, SessionHostTimings, StartTimings, UsageRunSettings,
@@ -36,6 +36,7 @@ use tracing_subscriber::fmt::MakeWriter;
 
 pub mod deploy_hub;
 pub mod desktop;
+pub mod followed_desk;
 pub mod github;
 
 pub const PORT: u16 = 47433;
@@ -160,12 +161,23 @@ impl Harness {
         )
     }
 
+    /// A board that goes by `clock`.
+    ///
+    /// As with [`Harness::with_start`], the configuration must have no local name.
+    pub fn with_wall_clock(adjust: impl FnOnce(&mut Config), clock: &WallClockByHand) -> Self {
+        Self::build(adjust, |config| app_by(clock, config))
+    }
+
     /// A board that refreshes its pull requests as `settings` say. Every other one is given a `gh`
     /// that does not exist.
     pub fn with_pull_request_refresh(settings: PullRequestRefreshSettings) -> Self {
-        let mut harness = Self::new();
-        harness.app = harness.app.refreshing_pull_requests(settings);
-        harness
+        Self::new().asking_github(settings)
+    }
+
+    /// The same board, which asks GitHub as `settings` say.
+    pub fn asking_github(mut self, settings: PullRequestRefreshSettings) -> Self {
+        self.app = self.app.refreshing_pull_requests(settings);
+        self
     }
 
     /// A board that reads the usage as `settings` say, if `adjust` switches that on. Every other
@@ -219,6 +231,17 @@ impl Harness {
         })
     }
 
+    /// As [`Harness::restarted`], for a board as [`Harness::with_wall_clock`] makes it.
+    pub fn restarted_with_wall_clock(
+        self,
+        adjust: impl FnOnce(&mut Config),
+        clock: &WallClockByHand,
+    ) -> Self {
+        let Self { dir, app, .. } = self;
+        drop(app);
+        Self::build_in(dir, adjust, |config| app_by(clock, config))
+    }
+
     fn build(adjust: impl FnOnce(&mut Config), app: impl FnOnce(Config) -> App) -> Self {
         let dir = tempfile::tempdir().expect("a temporary state directory");
         Self::build_in(dir, adjust, app)
@@ -243,6 +266,7 @@ impl Harness {
             task_activity: TaskActivitySetting::default(),
             changes_deny: DenyList::default(),
             tag_edge: true,
+            deploy_follow: true,
         };
         adjust(&mut config);
         let no_user_of_git = ReadSettings {
@@ -422,6 +446,14 @@ fn starting_app(config: Config, launcher: impl Into<PathBuf>, timings: StartTimi
         "a board that starts sessions must not run the name check"
     );
     App::with_start_timings(config, launcher, timings)
+}
+
+fn app_by(clock: &WallClockByHand, config: Config) -> App {
+    assert!(
+        config.listen.local_name().is_none(),
+        "a board with a clock of its own must not run the name check"
+    );
+    clock.app(config)
 }
 
 /// Settings that read the CPU and memory of nothing: `directory` has none of their files, and

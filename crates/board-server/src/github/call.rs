@@ -57,9 +57,17 @@ impl Repository {
     }
 
     /// The address of the run `id` of this repository.
-    pub(super) fn run(&self, id: u64) -> Option<WorkflowRun> {
+    pub(crate) fn run(&self, id: u64) -> Option<WorkflowRun> {
         WorkflowRun::from_url(&format!(
             "https://{HOST}/{}/{}/actions/runs/{id}",
+            self.owner, self.name
+        ))
+    }
+
+    /// The address of the pull request `number` of this repository.
+    pub(crate) fn pull_request(&self, number: u64) -> Option<PullRequest> {
+        PullRequest::from_url(&format!(
+            "https://{HOST}/{}/{}/pull/{number}",
             self.owner, self.name
         ))
     }

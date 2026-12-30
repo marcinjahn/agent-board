@@ -12,7 +12,8 @@ use axum::body::Body;
 use axum::http::{Method, StatusCode, header};
 use board_core::config::{Config, DeployHubSettings};
 use board_core::json::to_file_text;
-use board_server::StartTimings;
+use board_server::test_support::WallClockByHand;
+use board_server::{GithubSettings, PullRequestRefreshSettings, StartTimings};
 use board_session_host::Size;
 use board_session_host::protocol::{
     self, Hello, Message, Role, SessionInfo, SessionKind, SessionLocation,
@@ -160,11 +161,28 @@ impl Launch {
     }
 }
 
+/// How a board follows its queue on GitHub.
+struct Following {
+    github: GithubSettings,
+    clock: WallClockByHand,
+    is_on: bool,
+}
+
+impl Following {
+    fn settings(&self) -> PullRequestRefreshSettings {
+        PullRequestRefreshSettings {
+            github: self.github.clone(),
+            ..PullRequestRefreshSettings::default()
+        }
+    }
+}
+
 /// A board that takes deploy requests, with the desktop it starts its hubs on.
 pub struct HubDesk {
     pub board: Harness,
     pub desktop: Desktop,
     starts: Option<HubStarts>,
+    following: Option<Following>,
 }
 
 impl HubDesk {
@@ -185,7 +203,33 @@ impl HubDesk {
             board,
             desktop,
             starts: None,
+            following: None,
         }
+    }
+
+    /// A desk that starts no hub, goes by `clock` and asks GitHub as `github` says. It follows its
+    /// queue there once its background tasks run.
+    pub fn following(github: GithubSettings, clock: &WallClockByHand) -> Self {
+        let desktop = Self::desktop();
+        let following = Following {
+            github,
+            clock: clock.clone(),
+            is_on: true,
+        };
+        let board = Harness::with_wall_clock(Self::configuration(&desktop, None), clock)
+            .asking_github(following.settings());
+        Self {
+            board,
+            desktop,
+            starts: None,
+            following: Some(following),
+        }
+    }
+
+    /// The same desk, which follows its queue or not from its next start on.
+    pub fn switch_following(&mut self, is_on: bool) {
+        let following = self.following.as_mut().expect("a desk that follows");
+        following.is_on = is_on;
     }
 
     /// A desk that starts its hubs in a cage, without a window.
@@ -216,6 +260,7 @@ impl HubDesk {
             board,
             desktop,
             starts: Some(starts),
+            following: None,
         }
     }
 
@@ -225,16 +270,27 @@ impl HubDesk {
             board,
             desktop,
             starts,
+            following,
         } = self;
         let adjust = Self::configuration(&desktop, starts.as_ref());
-        let board = match &starts {
-            Some(starts) => board.restarted_with_start(adjust, LAUNCHER, starts.timings),
-            None => board.restarted(adjust),
+        let board = match (&starts, &following) {
+            (Some(starts), _) => board.restarted_with_start(adjust, LAUNCHER, starts.timings),
+            (None, Some(following)) => {
+                let adjust = |config: &mut Config| {
+                    adjust(config);
+                    config.deploy_follow = following.is_on;
+                };
+                board
+                    .restarted_with_wall_clock(adjust, &following.clock)
+                    .asking_github(following.settings())
+            }
+            (None, None) => board.restarted(adjust),
         };
         Self {
             board,
             desktop,
             starts,
+            following,
         }
     }
 

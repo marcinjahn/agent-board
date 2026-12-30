@@ -15,6 +15,7 @@ use crate::paired_devices::Clock;
 use crate::push::engine::PushParts;
 use crate::push::message::PushRequest;
 use crate::push::sender::{Failure, Outcome, PushSender};
+use crate::state::WallClock;
 pub use crate::usage::collector::UsageSnapshot;
 use crate::{App, Options};
 
@@ -106,6 +107,44 @@ impl PushStandIn {
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .clone()
+    }
+}
+
+/// Takes the place of the clock by which the requests and the deploy queue go. It runs on as that
+/// does, ahead of it by what a test advanced it.
+#[derive(Clone, Default)]
+pub struct WallClockByHand {
+    ahead: Arc<Mutex<Duration>>,
+}
+
+impl WallClockByHand {
+    #[must_use]
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// As [`App::new`], with this clock.
+    #[must_use]
+    pub fn app(&self, config: Config) -> App {
+        let clock = self.clone();
+        App::build(
+            config,
+            Options {
+                clock: WallClock(Arc::new(move || clock.now())),
+                ..Options::default()
+            },
+        )
+    }
+
+    /// Advances the clock, and has `app` look at once whether something is due by it.
+    pub fn advance(&self, app: &App, time: Duration) {
+        *self.ahead.lock().unwrap_or_else(PoisonError::into_inner) += time;
+        app.state.deploy_follow.wake();
+    }
+
+    #[must_use]
+    pub fn now(&self) -> Timestamp {
+        Timestamp::now() + *self.ahead.lock().unwrap_or_else(PoisonError::into_inner)
     }
 }
 

@@ -244,7 +244,8 @@ impl DeployReadings {
 
     fn followed(&self, reading: &EntryReading, entry: &EntryView, now: Timestamp) -> Followed {
         let is_finished = entry.state.is_finished();
-        // Nothing is read of a finished entry, so what was under way then is not any more.
+        // A finished entry is soon not read any more, so what was under way at its last reading
+        // would seem to be so for ever.
         let standing = self.standing_of(reading, is_finished).filter(|standing| {
             !is_finished || matches!(standing.kind, StandingKind::Failed | StandingKind::Done)
         });

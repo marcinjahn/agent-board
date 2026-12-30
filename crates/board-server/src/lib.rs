@@ -9,6 +9,7 @@ mod callers_record;
 pub mod cleanup;
 mod controllable;
 mod deploy_facts;
+mod deploy_follow;
 mod deploy_queue;
 mod directory_checks;
 mod ending;
@@ -84,7 +85,7 @@ pub use crate::push::subscriptions::MAX_SUBSCRIPTIONS as MAX_PUSH_SUBSCRIPTIONS;
 pub use crate::repository_reads::{ReadSettings, UserConfiguration};
 pub use crate::session_hosts::SessionHostTimings;
 pub use crate::start::{RegistrationWaits, StartTimings};
-use crate::state::AppState;
+use crate::state::{AppState, WallClock};
 pub use crate::typed_delivery::DeliveryTimings;
 pub use crate::usage::UsageRunSettings;
 
@@ -97,6 +98,7 @@ struct Options {
     session_host_timings: SessionHostTimings,
     push: PushParts,
     pairing_clock: Clock,
+    clock: WallClock,
 }
 
 /// The board server minus its socket: the service that answers every request, and the handle
@@ -177,7 +179,8 @@ impl App {
                 .starting_with(options.launcher, options.start_timings)
                 .waiting_for_session_hosts(options.session_host_timings)
                 .pushing_with(options.push)
-                .pairing_by(options.pairing_clock),
+                .pairing_by(options.pairing_clock)
+                .going_by(options.clock),
         );
         let router = Router::new()
             .fallback(pipeline::handle)
@@ -200,7 +203,7 @@ impl App {
     }
 
     /// The application with its pull requests refreshed as `settings` say, in place of every
-    /// minute with the `gh` found on `PATH`.
+    /// minute with the `gh` found on `PATH`. The deployments are followed with the same `gh`.
     #[must_use]
     pub fn refreshing_pull_requests(mut self, settings: PullRequestRefreshSettings) -> Self {
         self.pull_request_refresh = settings;
@@ -282,7 +285,8 @@ impl App {
 
     /// Starts what the server does on its own, apart from answering requests: keeping the titles
     /// that Claude Code gives the sessions, keeping the state and checks of open pull requests
-    /// and of what the plans of initiatives name, keeping the images directory within its limits,
+    /// and of what the plans of initiatives name, following the deploy queue on GitHub, unless that
+    /// is switched off, keeping the images directory within its limits,
     /// typing the input that is due into its sessions, telling the session hosts the session tags
     /// once, sending the push notifications that are due, when they are on, reading the usage of
     /// the Claude subscriptions, when that is on, sampling the CPU and memory of the machine and
@@ -303,6 +307,13 @@ impl App {
             self.pull_request_refresh.clone(),
             self.shutdown.clone(),
         ));
+        if self.state.config.deploy_follow {
+            tasks.spawn(deploy_follow::follow_forever(
+                Arc::clone(&self.state),
+                self.pull_request_refresh.github.clone(),
+                self.shutdown.clone(),
+            ));
+        }
         tasks.spawn(images::keep_bounded(
             Arc::clone(&self.state),
             self.shutdown.clone(),
@@ -378,6 +389,7 @@ mod tests {
             task_activity: TaskActivitySetting::default(),
             changes_deny: board_core::task_changes::DenyList::default(),
             tag_edge: true,
+            deploy_follow: false,
         })
     }
 

@@ -4,7 +4,9 @@ use super::board::show_title;
 use super::{check, replace};
 use crate::common::Harness;
 use crate::common::deploy_hub::{DeployHub, HubDesk, PULL, done, mark_of};
+use crate::common::followed_desk::{FollowedDesk, comparison_address, pull_address, run_url};
 use serde_json::{Value, json};
+use std::time::Duration;
 
 const DEPOT: &str = "https://github.com/example-org/depot/pull/7";
 const HARBOR: &str = "https://github.com/example-org/harbor/pull/3";
@@ -12,15 +14,24 @@ const OFFERED: &str = "https://github.com/example-org/harbor/pull/4";
 const RUN: &str = "https://github.com/example-org/shop/actions/runs/9001";
 /// The time that stands for every one the server takes from its clock.
 const NOW: &str = "2026-03-02T10:00:00.000Z";
+const TIMES: [&str; 9] = [
+    "at",
+    "since",
+    "requestedAt",
+    "startedAt",
+    "finishedAt",
+    "mergedAt",
+    "readAt",
+    "eta",
+    "until",
+];
 
 /// Puts [`NOW`] in place of every time in the answer.
 fn fix_times(value: &mut Value) {
     match value {
         Value::Object(fields) => {
             for (name, value) in fields.iter_mut() {
-                let is_time =
-                    matches!(name.as_str(), "at" | "since" | "requestedAt" | "finishedAt");
-                if is_time && value.is_string() {
+                if TIMES.contains(&name.as_str()) && value.is_string() {
                     *value = NOW.into();
                 } else {
                     fix_times(value);
@@ -100,6 +111,132 @@ async fn full_deploys() {
     fix_times(&mut sample);
     replace(&mut sample, "/stamp", "stamp-1");
     check("deploys.ts", "DeploysReply", &sample);
+}
+
+fn check_followed(name: &str, mut sample: Value) {
+    fix_times(&mut sample);
+    replace(&mut sample, "/stamp", "stamp-1");
+    check(name, "DeploysReply", &sample);
+}
+
+/// Requests 43 to 47: one that is open, one merged without a run yet, one at a gate, one that
+/// failed while the hub says that it deploys, and one that cannot be read.
+async fn follow_each_standing(site: &FollowedDesk, hub: &DeployHub) {
+    site.serve_pull(43, None);
+    site.serve_pull(44, Some(100));
+    site.serve_runs(44, &[]);
+    site.serve_next_runs(8, 100, &[]);
+    site.serve_pull(45, Some(0));
+    site.serve_runs(45, &[site.run(45, 8, 45, "waiting")]);
+    let jobs = [
+        site.job(1, "Build", "success"),
+        site.job(2, "Ship", "waiting"),
+    ];
+    site.serve_jobs(45, &jobs);
+    site.serve_gate(45, "production");
+    site.serve_pull(46, Some(0));
+    site.serve_runs(46, &[site.run(46, 8, 46, "failure")]);
+    site.serve_jobs(46, &[site.job(1, "Build", "failure")]);
+    site.gh
+        .responds(&pull_address(47), "502 Bad Gateway", &[], "");
+    for number in 43..=47 {
+        site.request_from(hub, number).await;
+    }
+    let failed = "/deploy-example-org-shop-46";
+    let state = json!({"state": "deploying"});
+    done(
+        &site
+            .desk
+            .hub_post(hub, &format!("{failed}/state"), &state)
+            .await,
+    );
+    let run =
+        json!({"url": run_url(46), "label": "Deploy", "state": "running", "stage": "production"});
+    done(
+        &site
+            .desk
+            .hub_post(hub, &format!("{failed}/run"), &run)
+            .await,
+    );
+
+    site.until_stands(43, "not_merged").await;
+    site.until_stands(44, "merged").await;
+    site.until_entry(45, "at a named gate", |entry| {
+        entry["standing"]["environment"].is_string()
+    })
+    .await;
+    site.until_entry(46, "failed at its job", |entry| {
+        entry["standing"]["job"] == "Build"
+    })
+    .await;
+    site.until_entry(47, "failing", |entry| entry["notRead"].is_object())
+        .await;
+}
+
+/// Requests 48 and 49, to both of which the one run that an earlier deployment tells of may belong.
+async fn follow_a_shared_guess(site: &FollowedDesk, hub: &DeployHub) {
+    let mut guess = site.run(50, 8, 48, "in_progress");
+    guess["event"] = "workflow_run".into();
+    site.serve_next_runs(8, 0, std::slice::from_ref(&guess));
+    site.serve_run(&guess);
+    site.serve_jobs(50, &[site.job(1, "Build", "in_progress")]);
+    site.gh
+        .serves(&comparison_address(49, 48), &json!({"status": "ahead"}));
+    for number in [48, 49] {
+        site.serve_pull(number, Some(0));
+        site.serve_runs(number, &[site.run(number, 1, number, "success")]);
+        site.serve_jobs(number, &[site.job(1, "Test", "success")]);
+        site.request_from(hub, number).await;
+    }
+    for number in [48, 49] {
+        site.until_entry(number, "with a shared guess", |entry| {
+            entry["ambiguous"] == true
+                && (0..2).all(|index| entry["runs"][index]["jobs"].is_array())
+        })
+        .await;
+    }
+}
+
+#[tokio::test]
+async fn followed_deploys() {
+    let mut site = FollowedDesk::new();
+    site.start();
+    site.learn().await;
+    let hub = site.desk.accepted("hub").await;
+    // It is told of the queue it takes over.
+    hub.until_typed_count(1).await;
+    follow_each_standing(&site, &hub).await;
+    site.advance(Duration::from_mins(1)).await;
+    follow_a_shared_guess(&site, &hub).await;
+    site.advance(Duration::from_mins(2)).await;
+
+    let mut build = site.job(1, "Build", "in_progress");
+    // About now, so that its end is still to come.
+    build["started_at"] = site.time(300).into();
+    build["steps"] = json!([{"name": "Compile", "status": "in_progress", "number": 1}]);
+    site.serve_pull(42, Some(0));
+    site.serve_runs(42, &[site.run(9, 8, 42, "in_progress")]);
+    site.serve_jobs(9, &[build]);
+    site.request_from(&hub, 42).await;
+    site.until_entry(42, "with an end", |entry| entry["eta"].is_string())
+        .await;
+    site.until_entry(46, "in disagreement", |entry| entry["disagrees"] == true)
+        .await;
+    site.until_taken_in().await;
+    check_followed("deploys-followed.ts", site.desk.deploys().await);
+}
+
+#[tokio::test]
+async fn deploys_not_read_for_now() {
+    let mut site = FollowedDesk::new();
+    site.serve_pull(42, Some(0));
+    site.gh.resets_at(site.second(3600));
+    site.gh.leaves(400);
+    site.start();
+    site.request(42).await;
+    site.until_entry(42, "stopped", |entry| entry["notRead"]["until"].is_string())
+        .await;
+    check_followed("deploys-not-read.ts", site.desk.deploys().await);
 }
 
 /// A queue without an entry, an offer or a hub, so that every field shown is one the server always

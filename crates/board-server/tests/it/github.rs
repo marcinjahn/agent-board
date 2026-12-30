@@ -11,7 +11,7 @@ use board_core::workflow_run::WorkflowRun;
 use board_server::GithubSettings;
 use board_server::github::{
     Answered, Budget, Cause, Containment, Github, Job, Listed, Merge, Pull, Reply, Repository,
-    Review, Run, Tag, WaitingGate, WorkflowId,
+    Review, Run, Step, Tag, WaitingGate, WorkflowId,
 };
 use jiff::Timestamp;
 use serde_json::{Value, json};
@@ -192,9 +192,12 @@ async fn words_that_are_new_and_members_that_are_missing_do_not_fail_a_run() {
 }
 
 #[tokio::test]
-async fn a_job_has_its_link_its_times_and_the_step_it_is_at() {
+async fn a_job_has_its_link_its_times_and_its_steps() {
     let gh = Gh::new();
-    let step = |name, status| json!({"name": name, "status": status, "number": 1});
+    let step = |name, status| {
+        let conclusion = (status == "completed").then_some("success");
+        json!({"name": name, "status": status, "conclusion": conclusion, "number": 1})
+    };
     let jobs = json!({"total_count": 3, "jobs": [
         {
             "id": 1, "name": "Build", "status": "completed", "conclusion": "success",
@@ -220,7 +223,12 @@ async fn a_job_has_its_link_its_times_and_the_step_it_is_at() {
         attempt: 2,
         started_at: None,
         finished_at: None,
-        step: None,
+        steps: Vec::new(),
+    };
+    let told = |name: &str, status: &str, conclusion: Option<&str>| Step {
+        name: name.to_owned(),
+        status: status.to_owned(),
+        conclusion: conclusion.map(str::to_owned),
     };
 
     let (read, _) = fresh(reader(&gh).jobs(&run_address(), None).await);
@@ -233,11 +241,16 @@ async fn a_job_has_its_link_its_times_and_the_step_it_is_at() {
                 conclusion: Some("success".to_owned()),
                 started_at: Some(time(CREATED)),
                 finished_at: Some(time(STARTED)),
+                steps: vec![told("Compile", "completed", Some("success"))],
                 ..job(1, "Build", "completed")
             },
             Job {
                 started_at: Some(time(STARTED)),
-                step: Some("Roll out".to_owned()),
+                steps: vec![
+                    told("Prepare", "completed", Some("success")),
+                    told("Roll out", "in_progress", None),
+                    told("Clean up", "queued", None),
+                ],
                 ..job(2, "Deploy", "in_progress")
             },
             Job {
@@ -503,7 +516,7 @@ async fn text_from_github_is_kept_as_text_and_reaches_no_argument() {
     assert_eq!(run.address.url(), RUN_URL);
     assert_eq!(run.head, None);
     assert_eq!(jobs.items[0].name, EVIL);
-    assert_eq!(jobs.items[0].step.as_deref(), Some(EVIL));
+    assert_eq!(jobs.items[0].steps[0].name, EVIL);
     assert_eq!(jobs.items[0].url, format!("{RUN_URL}/job/1"));
     assert_eq!(gates[0].environment, EVIL);
     assert_eq!(tag, None);

@@ -213,6 +213,11 @@ exit "$code"
         self.rest.shared.lock().remaining = remaining;
     }
 
+    /// Has the hourly limit start anew at `second` instead of at [`RESETS_AT`].
+    pub fn resets_at(&self, second: i64) {
+        self.rest.shared.lock().resets_at = second;
+    }
+
     /// The arguments of every read of the REST interface.
     pub fn reads(&self) -> Vec<Vec<String>> {
         self.rest.shared.lock().reads.clone()
@@ -240,6 +245,7 @@ struct RestState {
     held: HashSet<String>,
     reads: Vec<Vec<String>>,
     remaining: u64,
+    resets_at: i64,
     has_ended: bool,
 }
 
@@ -259,6 +265,7 @@ impl Rest {
                 held: HashSet::new(),
                 reads: Vec::new(),
                 remaining: LIMIT,
+                resets_at: RESETS_AT,
                 has_ended: false,
             }),
             changed: Condvar::new(),
@@ -349,8 +356,8 @@ impl RestState {
     fn response(&self, status: &str, headers: &str, body: &str) -> (u8, String) {
         let output = format!(
             "HTTP/2.0 {status}\r\n{headers}X-Ratelimit-Limit: {LIMIT}\r\n\
-             X-Ratelimit-Remaining: {}\r\nX-Ratelimit-Reset: {RESETS_AT}\r\n\r\n{body}",
-            self.remaining
+             X-Ratelimit-Remaining: {}\r\nX-Ratelimit-Reset: {}\r\n\r\n{body}",
+            self.remaining, self.resets_at
         );
         (exit_code(status), output)
     }

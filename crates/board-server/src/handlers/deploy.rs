@@ -44,7 +44,8 @@ pub(crate) fn list(locked: &Locked<'_>) -> Result<Value, Error> {
     let facts = DeployFacts::gather(locked)?;
     let answer = locked
         .deploy_queue()
-        .answer(&facts.all(&locked.app().config.deploy_owners));
+        .answer(&facts.all(&locked.app().config.deploy_owners))
+        .with_readings(&locked.app().deploy_follow.readings(), locked.at());
     Ok(serde_json::to_value(answer)?)
 }
 
@@ -264,7 +265,8 @@ fn entry_answer(locked: &Locked<'_>, entry: &Id, facts: &DeployFacts) -> Value {
             entry.as_str(),
             &facts.all(&locked.app().config.deploy_owners),
         )
-        .ok();
+        .ok()
+        .map(|entry| entry.with_readings(&locked.app().deploy_follow.readings(), locked.at()));
     json!({"entry": entry})
 }
 

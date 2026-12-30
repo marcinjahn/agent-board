@@ -488,6 +488,7 @@ mod tests {
             task_activity: TaskActivitySetting::default(),
             changes_deny: board_core::task_changes::DenyList::default(),
             tag_edge: true,
+            deploy_follow: false,
         });
         let (held, is_held) = mpsc::channel();
         let (release, released) = mpsc::channel();

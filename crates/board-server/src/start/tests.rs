@@ -80,6 +80,7 @@ impl World {
             task_activity: TaskActivitySetting::default(),
             changes_deny: board_core::task_changes::DenyList::default(),
             tag_edge: true,
+            deploy_follow: false,
         }
     }
 

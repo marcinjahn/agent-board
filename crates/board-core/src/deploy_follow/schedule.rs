@@ -32,6 +32,10 @@ const SLOW_UNDER: u64 = 2000;
 /// With fewer reads left than this, none is made until the reset.
 const STOP_UNDER: u64 = 500;
 
+/// How long the runs of an entry the hub finished are still read. The hub can be faster than the
+/// reads of their last jobs.
+const CLOSING_FOR: SignedDuration = SignedDuration::from_mins(5);
+
 /// How long the time of a read is kept that is not wanted any more, in case it is wanted again.
 const MARK_KEPT_FOR: SignedDuration = SignedDuration::from_mins(10);
 
@@ -40,8 +44,8 @@ const MARK_KEPT_FOR: SignedDuration = SignedDuration::from_mins(10);
 pub struct Round {
     /// The reads to start, in this order. They count as started.
     pub reads: Vec<DueRead>,
-    /// When the next round is due, unless the queue changes before. `None` when nothing is
-    /// followed.
+    /// When the next round is due, unless the queue changes before. `None` when nothing is left to
+    /// read.
     pub next: Option<Timestamp>,
 }
 
@@ -78,6 +82,14 @@ impl Wishes {
     }
 }
 
+/// The highest of the limits that `remaining` reads still reach, which is all their number decides.
+pub(super) fn floor_under(remaining: u64) -> u64 {
+    [SLOW_UNDER, STOP_UNDER]
+        .into_iter()
+        .find(|limit| remaining >= *limit)
+        .unwrap_or(0)
+}
+
 pub(super) fn later(at: Timestamp, by: SignedDuration) -> Timestamp {
     at.checked_add(by).unwrap_or(Timestamp::MAX)
 }
@@ -87,15 +99,15 @@ impl DeployReadings {
     #[must_use = "the reads count as started"]
     pub fn begin_round(&mut self, queue: &DeployQueue, now: Timestamp) -> Round {
         self.settle(queue, now);
+        let mut wanted = self.wanted(queue, now);
         if let Some((_, until)) = self.stopped(now) {
             return Round {
                 reads: Vec::new(),
-                next: self.is_following(queue).then_some(until),
+                next: (!wanted.is_empty()).then_some(until),
             };
         }
         self.starts
             .retain(|start| *start <= now && now.duration_since(*start) < MINUTE);
-        let mut wanted = self.wanted(queue, now);
         wanted.sort_by_key(|wanted| self.due(wanted));
         let reads: Vec<DueRead> = wanted
             .iter()
@@ -115,10 +127,6 @@ impl DeployReadings {
             reads,
             next: next.map(|next| self.when_there_is_room(next)),
         }
-    }
-
-    fn is_following(&self, queue: &DeployQueue) -> bool {
-        !self.open_readings(queue).is_empty()
     }
 
     fn due(&self, wanted: &Wanted) -> Timestamp {
@@ -173,10 +181,28 @@ impl DeployReadings {
         });
     }
 
+    /// The readings of the entries that were finished a moment ago.
+    fn closing_readings(&self, queue: &DeployQueue, now: Timestamp) -> Vec<&EntryReading> {
+        queue
+            .entries()
+            .iter()
+            .filter(|entry| {
+                entry
+                    .finished_at
+                    .is_some_and(|at| now.duration_since(at) < CLOSING_FOR)
+            })
+            .filter_map(|entry| self.entries.get(&entry.id))
+            .collect()
+    }
+
     fn wanted(&self, queue: &DeployQueue, now: Timestamp) -> Vec<Wanted> {
         let open = self.open_readings(queue);
-        let jobs_pace = self.jobs_pace(&open);
+        let closing = self.closing_readings(queue, now);
+        let jobs_pace = self.jobs_pace(&[open.as_slice(), closing.as_slice()].concat());
         let mut wishes = Wishes::default();
+        for found in closing.iter().flat_map(|reading| &reading.runs) {
+            want_the_end(&found.key, self.run(&found.key), jobs_pace, &mut wishes);
+        }
         for reading in open {
             let is_done = self
                 .standing_of(reading, false)
@@ -205,12 +231,12 @@ impl DeployReadings {
     }
 
     /// How often the jobs of a run are read, by how many runs are under way.
-    fn jobs_pace(&self, open: &[&EntryReading]) -> SignedDuration {
+    fn jobs_pace(&self, followed: &[&EntryReading]) -> SignedDuration {
         let under_way = self
             .runs
             .iter()
             .filter(|run| !run.state.has_ended())
-            .filter(|run| open.iter().any(|reading| reading.has_run(&run.key)))
+            .filter(|run| followed.iter().any(|reading| reading.has_run(&run.key)))
             .count();
         let apart = SECONDS_PER_RUN.saturating_mul(i64::try_from(under_way).unwrap_or(i64::MAX));
         FASTEST.max(SignedDuration::from_secs(apart))
@@ -258,16 +284,36 @@ fn want_for_entry(reading: &EntryReading, now: Timestamp, wishes: &mut Wishes) {
 /// What is read of a run beside its state.
 fn want_for_run(run: &RunReading, jobs_pace: SignedDuration, wishes: &mut Wishes) {
     let id = run.key.id;
-    if !run.jobs_are_final {
-        let is_moving = !run.state.has_ended() && run.shown_state() == RunState::Running;
-        let every = if is_moving { jobs_pace } else { MINUTE };
-        wishes.add_run(&run.key, Read::Jobs { run: id }, every);
-    }
+    want_jobs(run, jobs_pace, wishes);
     if run.waits() {
         wishes.add_run(&run.key, Read::Gates { run: id }, MINUTE);
     }
     if run.lacks_past_gates() {
         wishes.add_run(&run.key, Read::PastGates { run: id }, MINUTE);
+    }
+}
+
+fn want_jobs(run: &RunReading, jobs_pace: SignedDuration, wishes: &mut Wishes) {
+    if !run.jobs_are_final {
+        let is_moving = !run.state.has_ended() && run.shown_state() == RunState::Running;
+        let every = if is_moving { jobs_pace } else { MINUTE };
+        wishes.add_run(&run.key, Read::Jobs { run: run.key.id }, every);
+    }
+}
+
+/// What is read of a run whose entry the hub finished: how it ended, until its jobs were read once
+/// after that.
+fn want_the_end(
+    key: &RunKey,
+    run: Option<&RunReading>,
+    jobs_pace: SignedDuration,
+    wishes: &mut Wishes,
+) {
+    if run.is_none_or(|run| !run.state.has_ended()) {
+        wishes.add_run(key, Read::Run { run: key.id }, MINUTE);
+    }
+    if let Some(run) = run {
+        want_jobs(run, jobs_pace, wishes);
     }
 }
 
@@ -371,14 +417,55 @@ mod tests {
         }
     }
 
-    #[test]
-    fn nothing_is_read_for_a_finished_entry() {
+    /// A build under way that the hub calls finished at second 31, and its last job.
+    fn finished_early(state: RowState) -> (DeployQueue, DeployReadings, GitHub) {
         let mut queue = queue_of(PULL);
         let mut readings = DeployReadings::default();
-        follow(&mut readings, &queue, &github("in_progress", None), 5..=30);
-        set(&mut queue, ID, RowState::Succeeded, 31);
-        let round = readings.begin_round(&queue, at(500));
-        assert_eq!((round.reads, round.next), (vec![], None));
+        let under_way = GitHub {
+            jobs: vec![(3, vec![job(1, "Ship", "in_progress", None, Some(9), None)])],
+            ..github("in_progress", None)
+        };
+        follow(&mut readings, &queue, &under_way, 5..=30);
+        set(&mut queue, ID, state, 31);
+        (queue, readings, under_way)
+    }
+
+    #[test]
+    fn the_runs_of_a_finished_entry_are_read_to_their_end_and_teach() {
+        let (queue, mut readings, under_way) = finished_early(RowState::Succeeded);
+        let expected = [(Read::Run { run: 3 }, 60), (Read::Jobs { run: 3 }, 20)];
+        assert_eq!(paces(&readings, &queue, 31), expected);
+        follow(&mut readings, &queue, &under_way, 31..=40);
+        assert_eq!(readings.templates, []);
+
+        let done = job(1, "Ship", "completed", Some("success"), Some(9), Some(70));
+        let mut ended = github("completed", Some("success"));
+        ended.jobs = vec![(3, vec![done])];
+        ended
+            .runs
+            .push(run(50, BUILD + 1, "push", MERGE, "in_progress", None));
+        let asked = follow(&mut readings, &queue, &ended, 41..=330);
+        assert!(
+            asked.iter().all(|request| matches!(
+                request.read,
+                Read::Run { run: 3 } | Read::Jobs { run: 3 }
+            )),
+            "no new run is looked for: {asked:?}"
+        );
+        assert!(readings.runs[0].jobs_are_final);
+        assert_eq!(readings.templates.len(), 1);
+        assert_eq!(paces(&readings, &queue, 200), [], "each was read once more");
+    }
+
+    #[test]
+    fn nothing_is_read_five_minutes_after_an_entry_was_finished() {
+        for state in [RowState::Succeeded, RowState::Cancelled] {
+            let (queue, mut readings, under_way) = finished_early(state);
+            let asked = follow(&mut readings, &queue, &under_way, 31..=330);
+            assert_ne!(asked, []);
+            let round = readings.begin_round(&queue, at(331));
+            assert_eq!((round.reads, round.next), (vec![], None), "{state}");
+        }
     }
 
     #[test]

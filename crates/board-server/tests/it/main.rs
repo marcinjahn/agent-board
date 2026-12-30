@@ -5,6 +5,7 @@ mod callers_record;
 mod cleanup;
 mod common;
 mod deploy;
+mod deploy_follow;
 mod deployments;
 mod deploys;
 mod github;

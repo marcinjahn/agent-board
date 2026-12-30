@@ -58,6 +58,7 @@ const DEPLOY_HUB_LOCATION: &str = "AGENT_BOARD_DEPLOY_HUB_LOCATION";
 const DEPLOY_HUB_MODE: &str = "AGENT_BOARD_DEPLOY_HUB_MODE";
 const DEPLOY_HUB_PROMPT: &str = "AGENT_BOARD_DEPLOY_HUB_PROMPT";
 const DEPLOY_HUB_WINDOW: &str = "AGENT_BOARD_DEPLOY_HUB_WINDOW";
+const DEPLOY_FOLLOW: &str = "AGENT_BOARD_DEPLOY_FOLLOW";
 
 const DEFAULT_PORT: u16 = 7433;
 const DEFAULT_DEPLOY_OWNERS: &str = "acmegroup";
@@ -207,6 +208,8 @@ pub struct Config {
     /// Whether the session hosts are told the session tags, which they draw as the tag edge. When
     /// it is off, each is told that its session has none.
     pub tag_edge: bool,
+    /// Whether the entries of the deploy queue are followed on GitHub.
+    pub deploy_follow: bool,
 }
 
 /// Why push notifications are off.
@@ -591,6 +594,7 @@ impl Config {
                 .get(CHANGES_DENY)
                 .map_or_else(|| Ok(DenyList::default()), parse_changes_deny)?,
             tag_edge: settings.get(TAG_EDGE).map_or(Ok(true), parse_switch)?,
+            deploy_follow: settings.get(DEPLOY_FOLLOW).map_or(Ok(true), parse_switch)?,
         })
     }
 }
@@ -905,6 +909,7 @@ mod tests {
                 task_activity: TaskActivitySetting::Full,
                 changes_deny: DenyList::default(),
                 tag_edge: true,
+                deploy_follow: true,
             }
         );
     }
@@ -1007,6 +1012,7 @@ mod tests {
             (TASK_ACTIVITY, ""),
             (CHANGES_DENY, ""),
             (TAG_EDGE, ""),
+            (DEPLOY_FOLLOW, ""),
         ])
         .expect("empty values fall back to the defaults");
         assert_eq!(config, load(&[]).expect("defaults are valid"));
@@ -1828,6 +1834,24 @@ mod tests {
     }
 
     #[test]
+    fn deployments_are_followed_unless_it_is_switched_off() {
+        assert!(load(&[]).expect("valid").deploy_follow);
+        for (word, on) in [("1", true), (" Yes ", true), ("0", false), ("No", false)] {
+            let config = load(&[(DEPLOY_FOLLOW, word)]).expect("valid");
+            assert_eq!(config.deploy_follow, on, "{word:?}");
+        }
+        let error = load(&[(DEPLOY_FOLLOW, "off")]).expect_err("not a switch");
+        assert!(
+            matches!(
+                &error,
+                ConfigError::InvalidSwitch { variable, value }
+                    if variable == DEPLOY_FOLLOW && value == "off"
+            ),
+            "{error}"
+        );
+    }
+
+    #[test]
     fn the_usage_command_is_cswap_unless_one_is_named() {
         assert_eq!(usage(&[]).command, "cswap");
         for empty in ["", "  "] {
@@ -1977,6 +2001,7 @@ mod tests {
                 task_activity: TaskActivitySetting::Off,
                 changes_deny: DenyList::default(),
                 tag_edge: true,
+                deploy_follow: true,
             }
         );
     }

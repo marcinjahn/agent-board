@@ -60,6 +60,9 @@ const DEFAULT_ENV_FILE: &str = "\
 # Whether it opens in a terminal window on this desktop, whatever AGENT_BOARD_START_WINDOW says: on
 # or off.
 #AGENT_BOARD_DEPLOY_HUB_WINDOW=off
+# Whether the deployments of the deploy queue are followed on GitHub, read with this machine's `gh`;
+# they are by default. 0 reads nothing.
+#AGENT_BOARD_DEPLOY_FOLLOW=1
 # Push notifications to subscribed devices while nobody uses this computer. 1 turns them on: the
 # board then sends encrypted messages to Apple's and Google's push services (see the README).
 #AGENT_BOARD_PUSH_NOTIFICATIONS=1
@@ -392,6 +395,15 @@ WantedBy=default.target
             DEFAULT_ENV_FILE
                 .lines()
                 .any(|line| line == "#AGENT_BOARD_START_WINDOW=1")
+        );
+    }
+
+    #[test]
+    fn the_default_environment_file_lists_the_following_of_deployments() {
+        assert!(
+            DEFAULT_ENV_FILE
+                .lines()
+                .any(|line| line == "#AGENT_BOARD_DEPLOY_FOLLOW=1")
         );
     }
 
