@@ -10,6 +10,10 @@
 //! the session host itself answers the one query a shell waits for while no viewer does. A shell
 //! that is unused for long is ended, and every shell leaves a record of who attached to it and how
 //! it ended.
+//!
+//! A Claude session may be started without a launching terminal as well. It starts like a shell, and
+//! the session host answers that same query for it while no viewer is attached. In everything else
+//! it is a Claude session like any other.
 
 mod connection;
 mod control_socket;
@@ -63,6 +67,11 @@ const SIZE_WITHOUT_TERMINAL: Size = Size {
     rows: 30,
 };
 
+/// What tells a Claude session that no terminal launched which terminal it is on, in place of what
+/// the launcher inherited: every viewer that may join later understands these sequences and colours.
+const TERMINAL_VARIABLES: [(&str, &str); 2] =
+    [("TERM", "xterm-256color"), ("COLORTERM", "truecolor")];
+
 /// Requests from connections waiting for the session's event loop.
 const QUEUED_REQUESTS: usize = 64;
 
@@ -75,7 +84,7 @@ pub struct ProgramSetup {
     pub takes_deliveries: bool,
 }
 
-/// Prepares what the program is given, once the session's name is claimed and so final. The
+/// Prepares what the program is given, once the session's name is claimed and so final. A
 /// launching terminal belongs to the session host by then, so nothing may be printed.
 pub type PrepareProgram = Box<dyn FnOnce(&SessionName) -> ProgramSetup>;
 
@@ -99,6 +108,9 @@ pub struct LaunchOptions {
     /// The id of the resumed start this launcher belongs to. The session host tells it; the
     /// program is not given it.
     pub resumed_start: Option<String>,
+    /// Whether the session starts without a launching terminal. The launcher's standard input and
+    /// output are left alone then, whatever they are.
+    pub without_terminal: bool,
 }
 
 /// What a shell is started with. It is no session of the board: it gets no session key, no process
@@ -149,8 +161,8 @@ struct LaunchingStreams<'fd> {
 
 /// Runs a Claude session to its end and returns the exit code the launcher must exit with.
 ///
-/// The process stays in the foreground of the launching terminal. Nothing is printed: a failure
-/// is returned, because standard error may be a terminal that hung up.
+/// The process stays in the foreground, of the launching terminal when there is one. Nothing is
+/// printed: a failure is returned, because standard error may be a terminal that hung up.
 ///
 /// # Errors
 ///
@@ -158,6 +170,9 @@ struct LaunchingStreams<'fd> {
 /// [`LaunchError::Internal`] when the session host fails after it started, once the session has
 /// been shut down.
 pub fn launch(options: LaunchOptions) -> Result<u8, LaunchError> {
+    if options.without_terminal {
+        return run_to_the_end(options, SessionKind::Claude, None);
+    }
     let stdin = io::stdin();
     let stdout = io::stdout();
     if !stdin.is_terminal() || !stdout.is_terminal() {
@@ -192,6 +207,7 @@ pub fn launch_shell(options: ShellOptions) -> Result<u8, LaunchError> {
         directory: options.directory,
         session_host_pids: options.session_host_pids,
         resumed_start: None,
+        without_terminal: true,
     };
     run_to_the_end(options, SessionKind::Shell, None)
 }
@@ -244,6 +260,7 @@ async fn run(
     let setup = (options.prepare)(&name);
     let (command, session_key) = program_command(
         kind,
+        terminal.is_some(),
         &pty,
         &options.trampoline,
         &options.program,
@@ -323,9 +340,11 @@ async fn run(
 }
 
 /// The command that starts the program, and the digest of the session key it is given. A shell is
-/// given none, also when the session host itself inherited one.
+/// given none, also when the session host itself inherited one. A Claude session is told which
+/// terminal it is on when it was not `launched_in_a_terminal`, whose variables it would inherit.
 fn program_command(
     kind: SessionKind,
+    launched_in_a_terminal: bool,
     pty: &Pty,
     trampoline: &Path,
     program: &OsStr,
@@ -339,6 +358,9 @@ fn program_command(
     let session_key = SessionKey::random().map_err(|error| LaunchError::Start(error.into()))?;
     let mut command = pty.program_command(trampoline, program, args);
     command.env(SESSION_KEY_VARIABLE, session_key.expose());
+    if !launched_in_a_terminal {
+        command.envs(TERMINAL_VARIABLES);
+    }
     Ok((command, Some(session_key.digest())))
 }
 
@@ -350,4 +372,46 @@ fn take_over(terminal: LaunchingStreams<'_>) -> io::Result<LaunchingTerminal<'_>
         raw_mode: RawMode::enter(input)?,
         link: TerminalLink::new(input, output)?,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// What the program's command sets of `TERM` and `COLORTERM`, in this order.
+    fn terminal_variables(kind: SessionKind, launched_in_a_terminal: bool) -> [Option<String>; 2] {
+        let pty = Pty::open_with_default_settings(SIZE_WITHOUT_TERMINAL).unwrap();
+        let (command, _) = program_command(
+            kind,
+            launched_in_a_terminal,
+            &pty,
+            Path::new("/opt/agent-board"),
+            OsStr::new("claude"),
+            &[],
+        )
+        .unwrap();
+        ["TERM", "COLORTERM"].map(|name| {
+            command
+                .get_envs()
+                .find(|(variable, _)| *variable == name)
+                .map(|(_, value)| value.unwrap().to_str().unwrap().to_owned())
+        })
+    }
+
+    #[test]
+    fn a_claude_session_without_a_launching_terminal_is_told_which_terminal_it_is_on() {
+        assert_eq!(
+            terminal_variables(SessionKind::Claude, false),
+            [
+                Some("xterm-256color".to_owned()),
+                Some("truecolor".to_owned())
+            ]
+        );
+    }
+
+    #[test]
+    fn a_shell_and_a_session_launched_in_a_terminal_keep_the_terminal_variables_they_inherit() {
+        assert_eq!(terminal_variables(SessionKind::Claude, true), [None, None]);
+        assert_eq!(terminal_variables(SessionKind::Shell, false), [None, None]);
+    }
 }

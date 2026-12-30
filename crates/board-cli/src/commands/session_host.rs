@@ -51,11 +51,24 @@ const NO_SESSIONS: &str = "no controllable sessions are running";
 /// Separates the columns of the listing.
 const COLUMN_GAP: &str = "  ";
 
-/// Runs the program of `location`, given `args`, as a controllable session, in the directory
-/// `cwd` or else the one the launcher runs in. The session is named `name`, or after that
-/// directory when it is not given. `resumed_start` is the id of the resumed start this launcher
-/// belongs to, which its session host tells and the program is not given. Returns the program's exit
-/// status.
+/// What `launch` was asked for, besides the session's name.
+pub struct LaunchArguments {
+    /// The directory the session runs in, or else the one the launcher runs in.
+    pub cwd: Option<PathBuf>,
+    /// Whether the session starts with no terminal in front of it, instead of in the launcher's.
+    pub without_terminal: bool,
+    pub record: Option<PathBuf>,
+    /// The id of the resumed start this launcher belongs to, which its session host tells and the
+    /// program is not given.
+    pub resumed_start: Option<String>,
+    /// Decides the program.
+    pub location: SessionLocation,
+    /// The arguments of the program.
+    pub args: Vec<OsString>,
+}
+
+/// Runs a program as a controllable session, as `arguments` say. The session is named `name`, or
+/// after its directory when it is not given. Returns the program's exit status.
 ///
 /// A launcher given a name leaves its error in the error file of that name when it fails, and
 /// removes the one an earlier launcher of the name left.
@@ -65,14 +78,7 @@ const COLUMN_GAP: &str = "  ";
 /// Fails inside a cage, without a runtime directory, for a name that is not valid, when the
 /// directory cannot be entered, when the program cannot be given the hook set, and when the session
 /// cannot be hosted.
-pub fn run_launch(
-    name: Option<&str>,
-    cwd: Option<&Path>,
-    record: Option<PathBuf>,
-    resumed_start: Option<String>,
-    location: SessionLocation,
-    args: &[OsString],
-) -> Result<ExitCode, Failure> {
+pub fn run_launch(name: Option<&str>, arguments: LaunchArguments) -> Result<ExitCode, Failure> {
     refuse_in_cage("launch", CAGE_SESSION_UNREACHABLE)?;
     let socket_dir = socket_directory("launch")?;
     let name = name.map(|name| session_name("launch", name)).transpose()?;
@@ -80,15 +86,7 @@ pub fn run_launch(
         let _ = error_file::remove(&socket_dir, name);
     }
 
-    let hosted = host_session(
-        &socket_dir,
-        name.clone(),
-        cwd,
-        record,
-        resumed_start,
-        location,
-        args,
-    );
+    let hosted = host_session(&socket_dir, name.clone(), arguments);
     hosted.map(ExitCode::from).map_err(|error| {
         if let Some(name) = &name {
             leave_error(&socket_dir, &ErrorReport::failed(name, error.to_string()));
@@ -163,12 +161,16 @@ fn leave_error(socket_dir: &SocketDirectory, report: &ErrorReport) {
 fn host_session(
     socket_dir: &SocketDirectory,
     name: Option<SessionName>,
-    cwd: Option<&Path>,
-    record: Option<PathBuf>,
-    resumed_start: Option<String>,
-    location: SessionLocation,
-    args: &[OsString],
+    arguments: LaunchArguments,
 ) -> Result<u8, LaunchFailure> {
+    let LaunchArguments {
+        cwd,
+        without_terminal,
+        record,
+        resumed_start,
+        location,
+        args,
+    } = arguments;
     // A relative recording directory is relative to where the launcher was run.
     let record = record
         .map(|directory| {
@@ -176,7 +178,7 @@ fn host_session(
                 .map_err(|source| LaunchFailure::RecordingDirectory { directory, source })
         })
         .transpose()?;
-    change_directory(cwd)?;
+    change_directory(cwd.as_deref())?;
     let trampoline = own_executable()?;
     let directory = env::current_dir().map_err(LaunchFailure::CurrentDirectory)?;
     let naming = match name {
@@ -185,7 +187,7 @@ fn host_session(
     };
 
     let agent_board = Checkout::of_binary(&trampoline).agent_board();
-    let prepare = program::prepare(location, args, &directory, socket_dir, agent_board)?;
+    let prepare = program::prepare(location, &args, &directory, socket_dir, agent_board)?;
 
     Ok(host::launch(LaunchOptions {
         naming,
@@ -198,6 +200,7 @@ fn host_session(
         directory,
         session_host_pids: procfs::self_and_ancestors(std::process::id(), procfs::parent),
         resumed_start,
+        without_terminal,
     })?)
 }
 

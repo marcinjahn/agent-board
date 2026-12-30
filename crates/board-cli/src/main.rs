@@ -48,6 +48,7 @@ fn main() -> ExitCode {
             host,
             name,
             cwd,
+            no_terminal,
             record,
             resumed_start,
             args,
@@ -60,11 +61,14 @@ fn main() -> ExitCode {
             };
             finish(session_host::run_launch(
                 name.as_deref(),
-                cwd.as_deref(),
-                record,
-                resumed_start,
-                location,
-                &args,
+                session_host::LaunchArguments {
+                    cwd,
+                    without_terminal: no_terminal,
+                    record,
+                    resumed_start,
+                    location,
+                    args,
+                },
             ))
         }
         Command::LaunchShell {

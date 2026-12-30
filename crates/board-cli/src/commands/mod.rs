@@ -167,6 +167,8 @@ pub enum Command {
         /// Start in DIR instead of the current directory
         #[arg(long, value_name = "DIR")]
         cwd: Option<PathBuf>,
+        #[arg(long, help = help::LAUNCH_NO_TERMINAL_HELP)]
+        no_terminal: bool,
         #[arg(long, hide = true)]
         record: Option<PathBuf>,
         #[arg(long, hide = true)]
@@ -1212,6 +1214,7 @@ The board:
             cage,
             name: name.map(str::to_owned),
             cwd: None,
+            no_terminal: false,
             record: None,
             resumed_start: None,
             args: os_strings(args),
@@ -1242,6 +1245,7 @@ The board:
                 cage: true,
                 name: None,
                 cwd: None,
+                no_terminal: false,
                 record: Some(PathBuf::from("/tmp/rec")),
                 resumed_start: None,
                 args: vec![],
@@ -1254,6 +1258,7 @@ The board:
                 cage: false,
                 name: None,
                 cwd: None,
+                no_terminal: false,
                 record: Some(PathBuf::from("/tmp/rec")),
                 resumed_start: None,
                 args: vec![],
@@ -1278,6 +1283,7 @@ The board:
                 cage: false,
                 name: Some("x".to_owned()),
                 cwd: Some(PathBuf::from("rel/dir with 'quotes'")),
+                no_terminal: false,
                 record: None,
                 resumed_start: None,
                 args: os_strings(&["-c"]),
@@ -1299,6 +1305,57 @@ The board:
 
         assert_eq!(resumed_start.as_deref(), Some("5eed"));
         assert_eq!(args, os_strings(&["--resume", "x"]));
+    }
+
+    #[test]
+    fn launch_without_a_terminal_goes_with_every_other_option() {
+        let all = [
+            "--no-terminal",
+            "--host",
+            "--name",
+            "work",
+            "--cwd",
+            "/work/api",
+            "--record",
+            "/tmp/rec",
+            "--resumed-start",
+            "5eed",
+            "--",
+            "-c",
+        ];
+        assert_eq!(
+            launch(&all),
+            Command::Launch {
+                host: true,
+                cage: false,
+                name: Some("work".to_owned()),
+                cwd: Some(PathBuf::from("/work/api")),
+                no_terminal: true,
+                record: Some(PathBuf::from("/tmp/rec")),
+                resumed_start: Some("5eed".to_owned()),
+                args: os_strings(&["-c"]),
+            }
+        );
+        assert!(matches!(
+            launch(&["--cage", "--no-terminal"]),
+            Command::Launch {
+                cage: true,
+                no_terminal: true,
+                ..
+            }
+        ));
+    }
+
+    #[test]
+    fn launch_leaves_no_terminal_behind_a_double_hyphen_or_a_word_to_the_program() {
+        assert_eq!(
+            launch(&["--", "--no-terminal"]),
+            launching(false, false, None, &["--no-terminal"])
+        );
+        assert_eq!(
+            launch(&["foo", "--no-terminal"]),
+            launching(false, false, None, &["foo", "--no-terminal"])
+        );
     }
 
     #[test]

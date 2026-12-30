@@ -30,6 +30,7 @@ mod kill_outcomes;
 mod late_join;
 mod launch;
 mod launch_hook_set;
+mod launch_no_terminal;
 mod launch_options;
 mod launch_shell;
 mod lifeline;

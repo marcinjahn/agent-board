@@ -383,8 +383,8 @@ impl<'fd> Session<'fd> {
     /// terminal through `room`: the responder gets all of it, every other viewer the output
     /// without terminal queries.
     ///
-    /// A shell may wait seconds for its device attributes query at every prompt, so the session
-    /// host answers it when no viewer does.
+    /// The session host answers the program's device attributes queries itself where
+    /// [`Self::answers_device_attributes`] says so.
     fn deliver(&mut self, output: &Filtered, room: Option<OutputPermit>) {
         if let Some(room) = room {
             let responder = self.viewers.responder() == Some(LAUNCHING);
@@ -399,11 +399,25 @@ impl<'fd> Session<'fd> {
         for id in overflowed {
             self.resynchronise(id);
         }
-        if self.identity.kind == SessionKind::Shell && !answered {
+        if self.answers_device_attributes(answered) {
             for _ in 0..output.device_attributes {
                 // Fails only once the program's terminal is gone, and then nothing waits for it.
                 let _ = self.input.send(DEVICE_ATTRIBUTES.to_vec());
             }
+        }
+    }
+
+    /// Whether the session host answers device attributes queries that a viewer was sent if
+    /// `answered`.
+    ///
+    /// A shell may wait seconds for the answer at every prompt, so it gets one whenever no viewer
+    /// answers. A Claude session started without a terminal gets one only while no viewer is
+    /// attached at all; one that a terminal launched never does, also after its viewers left.
+    fn answers_device_attributes(&self, answered: bool) -> bool {
+        match self.identity.kind {
+            SessionKind::Shell => !answered,
+            SessionKind::Claude => self.terminal.is_none() && !self.viewers.is_any_attached(),
+            SessionKind::Unknown => false,
         }
     }
 
@@ -1124,6 +1138,11 @@ mod tests {
         stage_of(SessionKind::Shell, None, false)
     }
 
+    /// A Claude session that was started without a terminal.
+    fn stage_without_terminal() -> Stage<'static> {
+        stage_of(SessionKind::Claude, None, true)
+    }
+
     fn stage_of(
         kind: SessionKind,
         launching: Option<&Terminal>,
@@ -1389,15 +1408,104 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_claude_session_is_never_answered_by_its_session_host() {
+    async fn a_claude_session_launched_in_a_terminal_is_never_answered_by_its_session_host() {
         let launching = Terminal::open();
         let mut stage = stage(&launching, true);
 
         stage.session.relay_output(b"\x1b[c", None);
         stage.session.hang_up().await;
+        assert!(stage.info().viewers.is_empty());
         stage.session.relay_output(b"\x1b[c", None);
+        let id = stage.join_browser().await;
+        stage.request(Request::Closed { id }).await;
+        stage.session.relay_output(b"\x1b[0c", None);
 
         assert_eq!(stage.written(), b"");
+    }
+
+    #[tokio::test]
+    async fn a_claude_session_without_a_terminal_is_answered_once_a_query_while_it_has_no_viewer() {
+        let mut stage = stage_without_terminal();
+
+        stage.session.relay_output(b"\x1b[", None);
+        assert_eq!(stage.written(), b"");
+        stage.session.relay_output(b"c", None);
+        assert_eq!(stage.written(), DEVICE_ATTRIBUTES);
+        stage.session.relay_output(b"\x1b[c text \x1b[0c", None);
+        assert_eq!(stage.written(), DEVICE_ATTRIBUTES.repeat(2));
+
+        // A connection that has not joined is no viewer.
+        stage.connect_server().await;
+        stage.session.relay_output(b"\x1b[c", None);
+        assert_eq!(stage.written(), DEVICE_ATTRIBUTES);
+    }
+
+    #[tokio::test]
+    async fn an_answer_keeps_its_place_among_what_else_is_written_to_the_program() {
+        let mut stage = stage_without_terminal();
+
+        stage.session.relay_output(b"\x1b[c", None);
+        stage.deliver("yes").await;
+        stage.session.relay_output(b"\x1b[0c", None);
+
+        let expected = [DEVICE_ATTRIBUTES, b"yes\r", DEVICE_ATTRIBUTES].concat();
+        assert_eq!(stage.written(), expected);
+    }
+
+    #[tokio::test]
+    async fn a_claude_session_without_a_terminal_is_not_answered_while_a_viewer_is_attached() {
+        for desktop in [false, true] {
+            let mut stage = stage_without_terminal();
+            let (id, takes_the_size) = if desktop {
+                let id = stage.connect_as(Served::DesktopViewer).await;
+                (id, Request::ViewerSize { id, size: SIZE })
+            } else {
+                let id = stage.join_browser().await;
+                (id, Request::TakeSize { id, size: SIZE })
+            };
+
+            stage.session.relay_output(b"\x1b[c", None);
+            assert_eq!(stage.written(), b"");
+            stage.request(takes_the_size).await;
+            assert_eq!(stage.info().size_owner, Some(id.0));
+            stage.session.relay_output(b"\x1b[0c", None);
+            assert_eq!(stage.written(), b"");
+
+            stage.request(Request::Closed { id }).await;
+            stage.session.relay_output(b"\x1b[c", None);
+            assert_eq!(stage.written(), DEVICE_ATTRIBUTES);
+        }
+    }
+
+    #[tokio::test]
+    async fn a_viewer_that_joins_in_the_middle_of_a_query_leaves_no_answer_to_the_session_host() {
+        let mut stage = stage_without_terminal();
+
+        stage.session.relay_output(b"\x1b[", None);
+        stage.join_browser().await;
+        stage.session.relay_output(b"c", None);
+
+        assert_eq!(stage.written(), b"");
+    }
+
+    #[tokio::test]
+    async fn a_claude_session_without_a_terminal_is_answered_no_other_query() {
+        let mut stage = stage_without_terminal();
+
+        stage
+            .session
+            .relay_output(b"\x1b[>0q\x1b[?u\x1b]7501;?\x07\x1b[6n\x1b[>c", None);
+
+        assert_eq!(stage.written(), b"");
+    }
+
+    #[tokio::test]
+    async fn a_claude_session_without_a_terminal_has_nothing_that_only_a_shell_has() {
+        let stage = stage_without_terminal();
+
+        assert!(stage.session.shell.is_none());
+        assert!(stage.session.output_tail.is_some());
+        assert_eq!(stage.info().kind, SessionKind::Claude);
     }
 
     #[tokio::test]

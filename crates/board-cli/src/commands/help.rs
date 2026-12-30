@@ -195,6 +195,10 @@ word this command does not know (its own options first)";
 pub const LAUNCH_NAME_HELP: &str = "Name the session (letters, digits, . _ -); it must not be
 in use [default: the directory's name, made unique]";
 
+pub const LAUNCH_NO_TERMINAL_HELP: &str = "Run the session with no terminal of its own; join it
+with agent-board attach <NAME>. The board uses this to
+start a session without a window";
+
 pub const SESSION_NAME_HELP: &str = "The session's name, as agent-board list shows it";
 
 pub const KILL_NAMES_HELP: &str = "The sessions' names, as agent-board list shows them";

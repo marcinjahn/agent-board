@@ -16,6 +16,9 @@ Options:
       --name <NAME>  Name the session (letters, digits, . _ -); it must not be
                      in use [default: the directory's name, made unique]
       --cwd <DIR>    Start in DIR instead of the current directory
+      --no-terminal  Run the session with no terminal of its own; join it
+                     with agent-board attach <NAME>. The board uses this to
+                     start a session without a window
   -h, --help         Print this help
 
 Examples:
