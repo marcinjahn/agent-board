@@ -390,7 +390,7 @@ function Workspace({
       <Handle
         id="divider"
         class="divider"
-        label="Width of the Overview half"
+        label="Width of the reading view"
         controls="app"
         values={handleValues.divider}
       />

@@ -355,13 +355,13 @@ test("the divider's values are percentages of the width the halves share", funct
     now: 42,
     min: 34,
     max: 66,
-    text: "Overview 42%, terminal 97 columns",
+    text: "Reading view 42%, terminal 97 columns",
   });
   assert.deepStrictEqual(separatorValues(470, ROOM, null), {
     now: 42,
     min: 34,
     max: 66,
-    text: "Overview 42%",
+    text: "Reading view 42%",
   });
 });
 

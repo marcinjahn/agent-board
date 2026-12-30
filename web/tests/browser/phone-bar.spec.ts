@@ -110,7 +110,7 @@ async function expectBars(
   const items = placeButton(page, "items");
   const control = placeButton(page, "control");
 
-  await expect(places.locator("button")).toHaveText([/Items$/, "Control"]);
+  await expect(places.locator("button")).toHaveText([/Overview$/, "Control"]);
   await expect(items.locator(".count")).toHaveText(/^\d+$/);
   await expect(others).toHaveText("1");
 
@@ -372,11 +372,17 @@ const linesOf = (button: Locator) =>
     });
   });
 
-test("three places share the width of a narrow phone", async ({
+test("three places share the width of a narrow phone, their words whole also in a wide font", async ({
   page,
   sessions,
 }) => {
   const { sid } = await sessions.add({
+    items: Object.fromEntries(
+      Array.from({ length: 120 }, (_, index) => [
+        `loan-${index}`,
+        { kind: "decision" as const, title: "How long?" },
+      ]),
+    ),
     initiative: {
       name: "catalogue-migration",
       phases: [{ title: "Export the records", status: "in_progress" }],
@@ -388,37 +394,57 @@ test("three places share the width of a narrow phone", async ({
     placeButton(page, place),
   );
 
-  for (const size of [
-    { width: 320, height: 568 },
-    { width: 360, height: 640 },
-    { width: 375, height: 667 },
-  ])
-    await test.step(`${size.width}x${size.height}`, async () => {
-      await page.setViewportSize(size);
-      await expect(places.locator("button")).toHaveCount(3);
-      const bar = await rectangleOf(places);
-      expect(bar.left, "clear of the left edge").toBeGreaterThanOrEqual(12);
-      expect(bar.right, "clear of the right edge").toBeLessThanOrEqual(
-        size.width - 12,
-      );
-      await expectWhole(places, buttons);
+  await expect(places.locator("button")).toHaveText([
+    /Overview$/,
+    "Initiative",
+    "Control",
+  ]);
+  await expect(buttons[0].locator(".count")).toHaveText("120");
 
-      const widths: number[] = [];
-      for (const button of buttons) {
-        const { left, right, width } = await rectangleOf(button);
-        widths.push(width);
-        const lines = await linesOf(button);
-        expect(lines, `the lines of ${button}`).toHaveLength(1);
-        expect(lines[0].left).toBeGreaterThanOrEqual(left);
-        expect(lines[0].right).toBeLessThanOrEqual(right);
-      }
-      expect(Math.min(...widths), "the least width").toBeGreaterThanOrEqual(64);
-      expect(
-        Math.max(...widths) - Math.min(...widths),
-        "how far the widths differ",
-      ).toBeLessThanOrEqual(0.5);
-      await expectNoSidewaysScrolling(page);
-    });
+  for (const font of ["the page's font", "a wide font"]) {
+    if (font === "a wide font") await useWideFont(page);
+    for (const size of [
+      { width: 320, height: 568 },
+      { width: 360, height: 640 },
+      { width: 375, height: 667 },
+    ])
+      await test.step(`${size.width}x${size.height} in ${font}`, async () => {
+        await page.setViewportSize(size);
+        await expect(places.locator("button")).toHaveCount(3);
+        const bar = await rectangleOf(places);
+        expect(bar.left, "clear of the left edge").toBeGreaterThanOrEqual(12);
+        expect(bar.right, "clear of the right edge").toBeLessThanOrEqual(
+          size.width - 12,
+        );
+        await expectWhole(places, buttons);
+        await expectWhole(buttons[0], [buttons[0].locator(".count")]);
+
+        const widths: number[] = [];
+        let end = bar.left;
+        for (const button of buttons) {
+          const { left, right, width } = await rectangleOf(button);
+          widths.push(width);
+          expect(
+            left,
+            `${button} beside the one before`,
+          ).toBeGreaterThanOrEqual(end - 0.5);
+          end = right;
+          expect(await overflows(button), `${button} is cut off`).toBe(false);
+          const lines = await linesOf(button);
+          expect(lines, `the lines of ${button}`).toHaveLength(1);
+          expect(lines[0].left).toBeGreaterThanOrEqual(left);
+          expect(lines[0].right).toBeLessThanOrEqual(right);
+        }
+        expect(Math.min(...widths), "the least width").toBeGreaterThanOrEqual(
+          64,
+        );
+        expect(
+          Math.max(...widths) - Math.min(...widths),
+          "how far the widths differ",
+        ).toBeLessThanOrEqual(0.5);
+        await expectNoSidewaysScrolling(page);
+      });
+  }
 });
 
 test("the bar of the places is blurred glass, and solid where more contrast is asked for", async ({

@@ -206,7 +206,7 @@ test("each handle between the columns is a named separator that Tab reaches and 
   assert.strictEqual(separator["aria-controls"], "controls");
   const names = {
     "sessions-handle": "Width of the sessions list",
-    divider: "Width of the Overview half",
+    divider: "Width of the reading view",
   };
   for (const [id, name] of Object.entries(names)) {
     const handle = attributesOf(

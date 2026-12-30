@@ -207,9 +207,9 @@ export function reportsToRead(session: ListedSession): Item[] {
   return toRead(itemsShown(session.id));
 }
 
-/* The part of waitingCount() that the Items view lists: the stored items of needsYou(), which alone
-   are handed back and delivered, the open mirrored items and the reports to read. Nothing waits in
-   a paused session that is not running. */
+/* The part of waitingCount() that the place Overview lists: the stored items of needsYou(), which
+   alone are handed back and delivered, the open mirrored items and the reports to read. Nothing
+   waits in a paused session that is not running. */
 export function listedCount(session: ListedSession): SessionState.WaitingCount {
   if (pauseOf(session)?.notRunning) return { count: 0, toRead: 0 };
   const toRead = reportsToRead(session).length;

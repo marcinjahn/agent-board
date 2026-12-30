@@ -84,10 +84,11 @@
   whose blocks are `step-activity.tsx`, `step-timeline.tsx`, `phase-agents.tsx` and
   `step-changes.tsx`),
   `#control` (`control-view.tsx`), its bar `#control-bar` (`control-bar.tsx`), and the rail of a
-  closed terminal (`terminal-rail.tsx`), all in `components/`. `components/marks.tsx` has
+  closed terminal (`terminal-rail.tsx`), all in `components/`. In the code, the reading view (the
+  places Overview and Initiative together) is `Overview`. `components/marks.tsx` has
   the marks, counts and notices they share, and `components/grouped-list.tsx` the building stones of
   a list drawn as groups of rows (groups, rows, switches and choices), which the sessions list, the
-  settings and the Overview's lists use. `web/src/appearance.ts` alone writes `data-theme` and
+  settings and the reading view's lists use. `web/src/appearance.ts` alone writes `data-theme` and
   `data-corners` of `<html>` and the colour of the browser's bars (the `theme-color` metas, which
   `index.html` writes). Beside them, `web/src/frame.ts` alone writes the
   attributes, classes and style properties of `.wrap` and says how the page is drawn,
@@ -105,7 +106,7 @@
 - The page is drawn in two ways:
   - A redraw is drawn before the call returns, from values passed as props: `redraw()` of `redraw.ts`
     reads one snapshot from the stores and draws the frame, the sessions list or its rail, the top
-    bar, the bar of places, the Overview, the Control view, the Control bar and the rail of a closed
+    bar, the bar of places, the reading view, the Control view, the Control bar and the rail of a closed
     terminal through `page.tsx`, which also
     draws a single change (such as `setNote()`). These components do not subscribe to signals: a
     redraw waits while the user types or holds the mouse on a control, or the page is hidden
@@ -177,14 +178,14 @@
   `web/src/notices.ts` raises the notifications of a hidden page and opens what one was about, or
   what a tap on a push notification was.
   `web/src/page-keys.ts` has the page's one `keydown` listener on the document: it offers a key to the
-  open menus, panels and forms in turn, then to the Overview (`takeOverviewKey()` of
+  open menus, panels and forms in turn, then to the reading view (`takeOverviewKey()` of
   `cursor.ts`), and last to `pane-scroll.ts`. Escape closes one thing: the session menu, the "Open
   on phone" panel, the settings, the shortcuts, the opened row, then the start form; the sheet to
   resume comes right after the menu, and the question of Pause all takes Escape itself. While the menu,
   the sheet to resume, the settings, the shortcuts or a row is open no other key is taken. `n` starts a session or moves
-  the focus into an open form, `?` opens the shortcuts (not on a phone), and `1`, `2` and `3` go to the places Items,
-  Initiative and Control, where the session has them; beside the Overview `3` moves the focus to the
-  terminal. While a tab of the row of tabs has the focus, the row takes the left and right arrows,
+  the focus into an open form, `?` opens the shortcuts (not on a phone), and `1`, `2` and `3` go to
+  the places Overview, Initiative and Control, where the session has them; beside the reading view `3` moves the focus to
+  the terminal. While a tab of the row of tabs has the focus, the row takes the left and right arrows,
   Home and End itself, and only from there do `1` and `2` take the focus along to the chosen tab.
   Side by side, `[` closes and opens the sessions and `]` the Control view, also while the
   focus is in the Control view, except in a field and the terminal.
@@ -257,7 +258,7 @@
 - `page-layout.ts` holds the page's layout rules: how the window is
   arranged (`arrangement()`: `desk`, the side-by-side layout, from 900 px of width, by touch as
   with a mouse, and `phone` below or where the safe areas at the sides leave no room for the rail of
-  the sessions, the narrowest Overview and the narrowest Control view), which panes are shown and
+  the sessions, the narrowest reading view and the narrowest Control view), which panes are shown and
   which are rails (`views()`), whether
   the window has room for all three (`allPanesFit()`), what a press that closes or opens a pane
   leaves closed (`paneChange()`, read back by `readClosed()`), which parts of the page
@@ -288,7 +289,7 @@
   which is undone for a field in a sheet (see "A sheet and the on-screen keyboard").
   `scrollerOf()` of `place.ts` is the only code that names what scrolls a view: take
   `overviewScroller()` and `areaSeen()` (that element's box, less what stands over its lower end:
-  the Overview's foot, which holds its message box, and on a phone the bar of places; only
+  the reading view's foot, which holds its message box, and on a phone the bar of places; only
   `lowerEdgeRoom()` measures that room), never the window's scroll. `#page-pane` stands around the sessions column, the handle and the workspace and
   has a box only in `phone` (`display: contents` otherwise). There `.wrap` is the page frame, fixed
   in the window with the top bar at its head and the pane below; at the lower edge the bar of places
@@ -315,7 +316,7 @@
   away. On a touch screen with panes either use does, as the keyboard takes from the height of all
   of them: the class `low-panes` of `.wrap` takes the bars of all panes away together where little
   is left, the key row shows only while the Control pane has the focus
-  (`LayoutStore.controlFocused`), and what is read in the Overview keeps its place (`keepPlace()`).
+  (`LayoutStore.controlFocused`), and what is read in the reading view keeps its place (`keepPlace()`).
   On a touch screen a focused field of the page is
   scrolled to the centre, of its own pane where there are panes, at every step of the keyboard
   until the reader scrolls, and no input sticks to the pane's edge over it; a field in a sheet is
@@ -338,16 +339,16 @@
   `agent-board.terminal`). `#sessions-rail` (`components/sessions-rail.tsx`, by the rules of
   `sessions-rail.ts`) then stands in the place of the list, or `#terminal-rail`
   (`components/terminal-rail.tsx`) in the place of `#control`, with `data-view` `overview` and the
-  Overview centred in its pane, at most `--measure-alone` wide. Where the window lacks the room for
+  reading view centred in its pane, at most `--measure-alone` wide. Where the window lacks the room for
   all three panes and neither is closed, the sessions show as their rail and nothing is stored;
   opening them there stores the terminal as closed. A session without a terminal has no Control
   pane and no rail of it. A session started from the page opens the Control pane
   (`openControlPane()`). Closing it goes through `showControl(null)`, like leaving the view, and
   the draft stays in `stores/messages.ts` and `imagesLeft` of `stores/terminal.ts` keeps the pending
   images. In `phone` nothing closes, and what is stored is left as it is.
-  It also holds the rule of the split, the Overview's share of the width it has with the Control
+  It also holds the rule of the split, the reading view's share of the width it has with the Control
   pane, which the divider sets (`halves()`, `readSplit()`, `splitText()`, `overviewWidth()`): the
-  Overview is at least 380 px wide and leaves the Control pane its least (`leastControlWidth()`:
+  reading view is at least 380 px wide and leaves the Control pane its least (`leastControlWidth()`:
   375 px, or what 80 columns take where that is less), which is its only greatest width. Without a
   split it is as wide as it gets while the terminal keeps 80 columns at its own text size, up to
   500 px, from a window of 1300 px to 560 px, and a limit never rewrites the stored split. It holds the divider's
@@ -364,7 +365,7 @@
   both. Whether all three panes fit (`allPanesFit()`) goes by the default sessions width, so no
   drag closes a pane; the terminal frame's side margins (`--term-inset`) are part of what 80
   columns take. `sizeColumns()` sets `--sessions-width` and `--main-width` on `.wrap` only where
-  the width in use differs from the style sheet's own. The content of the Overview must hold at
+  the width in use differs from the style sheet's own. The content of the reading view must hold at
   380 px in a wide window; in a pane wider than its column (`--measure`) it stands in the middle.
 
 ### A sheet and the on-screen keyboard
@@ -436,16 +437,16 @@ What browsers do, as read on 2026-12-30:
 
 ## The message box
 
-- `components/message-box.tsx` is the one message box, of the Control view and of the Overview. It
-  takes a `MessageSender`: that of the Control view (`message-box.ts`) types into the terminal and
-  takes images, that of the Overview (`components/delivery-box.tsx`) posts to the server and opens
+- `components/message-box.tsx` is the one message box, of the Control view and of the reading view.
+  It takes a `MessageSender`: that of the Control view (`message-box.ts`) types into the terminal and
+  takes images, that of the reading view (`components/delivery-box.tsx`) posts to the server and opens
   Control for images.
 - The draft of each session is in `stores/messages.ts`, shared by every box and moved when the
   session goes on under a new id. It and the messages sent are in memory only.
 - `message-delivery.ts` sends, `sent-messages.ts` keeps each message until it is delivered or the
   user decides, and follows the board's `messages`; `rules/sent-messages.ts` says what each line
   reads and offers.
-- `components/overview-foot.tsx` holds the Overview's box, or the line in its place
+- `components/overview-foot.tsx` holds the reading view's box, or the line in its place
   (`overview-message.ts`), and the messages sent. Those that did not arrive show without a box too.
   The foot stands over what scrolls, which keeps `--foot-height` clear at its end. `measureFoot()` of
   `place.ts` writes it: when the foot shrinks while the lists are at their end, the room is given
@@ -551,7 +552,7 @@ What browsers do, as read on 2026-12-30:
   No field is taken to be well formed, and every text is inserted as text. No other code reads
   `session.mirroredItems`. Open ones count with what waits for the user in what the page shows, never
   in what is handed back or delivered (`needsYou()`). `listedCount()` of `sessions.ts` is that count
-  of what the Items view lists, which the number on the "Items" button shows, and `waitingCount()`
+  of what the place Overview lists, which the number on the "Overview" button shows, and `waitingCount()`
   adds one for a turn stopped on an error, for the counts of a whole session.
 - `rules/session-tag.ts` holds the tag's words and names. A tag is drawn in two forms: the tag edge,
   a bar along the left edge of a session's row in the sessions list and of its button in the rail
@@ -618,11 +619,11 @@ What browsers do, as read on 2026-12-30:
 - What a start has to tell about its window (`window_notice()` in `start.rs`) is kept with the start,
   in memory only, and is `windowNotice` of the session linked to it in `GET /api/board`.
   `POST /api/sessions/<sid>/window-notice` with `{"dismissed": true}` dismisses it, for a paired
-  device or the owner. The page shows it in that session's place Items, after "To read"; a
+  device or the owner. The page shows it in that session's place Overview, after "To read"; a
   starting session shows none. The reply of `POST /api/start` still has `warning`, which the page
   does not read.
 - A starting session has the Control view, with no row of tabs or message box: alone in `phone`, and
-  in `desk` beside the Overview pane, which holds the session's head over one sentence that says it
+  in `desk` beside the pane of the reading view, which holds the session's head over one sentence that says it
   is starting. Where no window shows the session, the line that says how to join it, with "Copy",
   stands under the status in the bar over the terminal; a phone shows nothing else of that bar, so
   there the line stands above the terminal. The page never sends anything to the terminal by itself (no Enter, message, start-form text
@@ -651,7 +652,7 @@ What browsers do, as read on 2026-12-30:
 - `tapped-notice.ts` says where a tap on a notification takes the reader (`landingOf()`): to its item
   if that still waits, or is a report still to be read, and is on the page, which then opens, else
   to the top of the lists, and nowhere once the reader has scrolled or typed.
-- `places.ts` says which places a session has (Items, Initiative, Control), where the reader lands
+- `places.ts` says which places a session has (Overview, Initiative, Control), where the reader lands
   and which key goes to each.
 - `fragment.ts` reads and writes what the page's hash names: nothing for the sessions list, else
   `<sid>`, `<sid>/item/<id>`, `<sid>/initiative`, `<sid>/control` or `starting:<name>`.
@@ -670,7 +671,7 @@ What browsers do, as read on 2026-12-30:
   fields. `tick()` says what marking an action done or not done asks of the server, and
   `askedAgain()` of `item-groups.ts` whether the session has taken that back. A stored item is not
   taken to be well formed. Which `commands` the server accepts is `board_core::commands`.
-- `list-update.ts` holds the rules by which the Overview's lists change while they are on
+- `list-update.ts` holds the rules by which the reading view's lists change while they are on
   screen: the `steps` that turn one keyed list into another (`steps()`), the `mark`,
   a string of all a row is drawn from (`rowMark()`), the rows in sight, found by measuring as few as
   can be (`rowsInArea()`), the row whose place says how far the page
@@ -694,12 +695,12 @@ What browsers do, as read on 2026-12-30:
   day, with the day where it is another one (`clockText()`), one of those two alone
   (`clockOrDay()`: the time of day for today, else the day, without a year), and how long something
   took (`duration()`, rounded down too and finer on purpose).
-- `web/src/views.ts` holds the page's rules for custom views, the blocks of the Overview that
+- `web/src/views.ts` holds the page's rules for custom views, the blocks of the reading view that
   only some sessions have: the registry of view modules, which of them a session draws (`compose()`),
   the words they add to its title (`labels()`), the rows of a view with its head first, as they are
   now or in a search (`framed()`), the mark of a view's row (`rowMark()`) and the memory of folds,
   also as several tabs share it (`mergedFolds()`).
-- The Overview's lists are groups of rows (`ListGroup` of `components/grouped-list.tsx`), and a
+- The reading view's lists are groups of rows (`ListGroup` of `components/grouped-list.tsx`), and a
   list can close with folded ends of groups (`FoldedEnd`), as the initiative's does with
   "Completed". A view module makes a group with `tools.group`, never with `tools.row`. The number
   beside a group's name is plain; only a number of what needs the user, which in a session's count
@@ -713,8 +714,8 @@ What browsers do, as read on 2026-12-30:
   A `nested` row, such as a task's under its phase, begins where the text of the row above it does,
   but in a window under 368 px where that row itself does, so that its title keeps its room.
 - A press on a row of an item, a phase or a task opens it by itself in a sheet, which
-  `web/src/sheet-place.ts` keeps, in a window wider than 700 px, in the part of the Overview's pane
-  above the bar of places. There it is a box that never overlaps the bar and ends at least 8 px above
+  `web/src/sheet-place.ts` keeps, in a window wider than 700 px, in the part of the reading view's
+  pane above the bar of places. There it is a box that never overlaps the bar and ends at least 8 px above
   it. The session's menu, a sheet where the bar stands, takes its box from the same measurement
   (`placeSheet()`), which `followMenu()` makes as the menu opens, before it shows. At 700 px and
   under, a sheet reaches the lower edge of the screen and covers the bar.

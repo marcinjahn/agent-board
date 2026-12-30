@@ -590,7 +590,7 @@ function separatorValues(
     return Math.round((pixels / halves.span) * 100);
   }
   var now = percent(width);
-  var text = "Overview " + now + "%";
+  var text = "Reading view " + now + "%";
   if (columns !== null) text += ", terminal " + columns + " columns";
   return {
     now: now,

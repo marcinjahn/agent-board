@@ -19,6 +19,7 @@ import { answerAddresses } from "./settings";
 import { rectangleOf, scrollOf } from "./support/geometry";
 import { columnsThatFit } from "./support/terminal-columns";
 import { expect, test, testOnKeptSession } from "./support/test";
+import { useWideFont } from "./support/wide-font";
 import { colourOf, edgeOf } from "./tagged-sessions";
 
 test.skip(({ isMobile }) => isMobile, "a phone shows one view at every size");
@@ -1092,6 +1093,42 @@ test("at the desk the bar over a starting session's terminal keeps its sentence 
   await page.setViewportSize({ width: 1400, height: 900 });
   await expectControlBarWhole(page, terminal);
 });
+
+/** Expects the bar over a focused terminal to say its state, the way back and "Close", all whole and
+ * inside the pane. */
+async function expectWayBackWhole(page: Page): Promise<void> {
+  const bar = page.locator("#control-bar");
+  const state = bar.locator("#control-state");
+  await expect(bar.locator("#control-keys")).toHaveText(
+    "Alt ` back to Overview",
+  );
+  await expect(state).toHaveText("Connected");
+  const pane = await rectangleOf(page.locator("#control"));
+  for (const id of ["control-state", "control-keys", "terminal-close"])
+    expectInside(await rectangleOf(bar.locator(`#${id}`)), pane, id);
+  const { width, visibleWidth, height, visibleHeight } = await scrollOf(state);
+  expect(width).toBeLessThanOrEqual(visibleWidth);
+  expect(height).toBeLessThanOrEqual(visibleHeight);
+}
+
+testOnKeptSession(
+  "over a terminal of 375 px the way back to the Overview takes one row with the state, and a wide font keeps all of it whole",
+  async ({ page, keptSession: { sid }, terminal }) => {
+    await page.setViewportSize({ width: 1400, height: 900 });
+    await page.goto(`/#${sid}`);
+    await terminal.connected();
+    await page.locator("#divider").press("End");
+    await expect.poll(() => widthOf(page.locator("#control"))).toBeCloseTo(375);
+    await page.locator("#terminal-frame").click();
+
+    await expectWayBackWhole(page);
+    expect((await rectangleOf(page.locator("#control-bar"))).height).toBe(51);
+
+    await useWideFont(page);
+    await expectWayBackWhole(page);
+    await expectTerminalInPane(page);
+  },
+);
 
 test("the terminal takes its room again when the bar over it grows and shrinks", async ({
   page,

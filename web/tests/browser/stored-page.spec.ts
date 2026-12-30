@@ -62,7 +62,7 @@ test("the view, the folds and the widths that a browser has stored are what the 
     .toBeCloseTo(300, 0);
   await expect(page.locator("#divider")).toHaveAttribute(
     "aria-valuetext",
-    /^Overview 33%/,
+    /^Reading view 33%/,
   );
   await openPlace(page, "initiative");
   const section = page.locator('[data-view="initiative"]');

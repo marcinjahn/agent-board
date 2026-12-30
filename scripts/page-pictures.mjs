@@ -1583,8 +1583,8 @@ const BOARDS = {
       },
     },
   },
-  /* A session with both places of the Overview, each with something that waits, and one with
-     Items alone. */
+  /* A session with both places of the reading view, each with something that waits, and one with
+     Overview alone. */
   places: {
     bookings: {
       title: "Reading room bookings",

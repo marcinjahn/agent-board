@@ -19,6 +19,10 @@ test("?, n and the places' numbers open what they name", async ({
 
   await page.keyboard.press("?");
   await expect(page.locator("#shortcuts")).toBeVisible();
+  const hints = page.locator("#key-list > span");
+  await expect(hints.nth(0)).toHaveText("1 Overview");
+  await expect(hints.nth(1)).toHaveText("2 Initiative");
+  await expect(hints.nth(2)).toHaveText("3 Control");
   const beyondTheList = await page.locator("#key-list").evaluate((list) => {
     const { right } = list.getBoundingClientRect();
     return [...list.children]

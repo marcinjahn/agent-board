@@ -78,7 +78,7 @@ export function countAttributes(counted: Counted, alone?: boolean) {
 }
 
 export const PLACE_LABELS: Record<Place, string> = {
-  items: "Items",
+  items: "Overview",
   initiative: "Initiative",
   control: "Control",
 };

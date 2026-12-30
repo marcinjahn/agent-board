@@ -33,13 +33,13 @@ This repository holds the server and the tools that build and install it.
       terminal has to a size, and when the page takes the size and gives it up).
     - `storage-carry-over.ts`: copies once the values the browser remembers for the page from the
       keys of the board's earlier name to the present ones.
-    - `page-layout.ts`: the layout rules (the window width from which the sessions, the Overview
+    - `page-layout.ts`: the layout rules (the window width from which the sessions, the reading view
       and the Control view stand side by side, what to show for a session, which panes are open and
       how wide they are, which parts of the page surround
       the terminal, how high the terminal's frame, the message box and the status line are, when the
       on-screen keyboard counts as open, and the recognition of the Alt+` chord).
-    - `places.ts`: a session's places, Items, Initiative and Control (which it has, where one opens
-      and the key of each).
+    - `places.ts`: a session's places, Overview, Initiative and Control (which it has, where one
+      opens and the key of each).
     - `fragment.ts`: what the page's address names, and how it is written.
     - `page-history.ts`: what the page does with the browser's history, so that going back goes up a
       level or closes what lies over the page.
@@ -94,7 +94,7 @@ This repository holds the server and the tools that build and install it.
     - `task-changes.ts`: the changed files of a task or phase, and why there are none or no diff.
     - `unified-diff.ts`: the lines of a diff.
     - `phase-work.ts`: what only the sheet of a phase says.
-  - `web/src/views.ts`: the page's rules for custom views, the blocks of the Overview that only
+  - `web/src/views.ts`: the page's rules for custom views, the blocks of the reading view that only
     some sessions have (which are drawn, their rows and their folds).
   - `web/src/registered-views.ts`: registers every view module.
   - `web/src/views/`: one file for each custom view, which says what the view shows and draws its
@@ -720,14 +720,14 @@ a phone, on the list of sessions), and the button "Open Settings" with that line
 
 #### What a tap on a notification opens
 
-- One about items opens the session's Items, scrolls once to the item, marks its row for a moment
+- One about items opens the session's Overview, scrolls once to the item, marks its row for a moment
   and opens its sheet. Of several items it goes to the one that has waited longest. An item that no
   longer waits for you leaves you at the top of the lists instead, with no sheet, as does one that
   your search hides. If you have scrolled, touched, clicked or typed since the tap, the page is not
   scrolled and opens nothing.
 - One about reports goes to its report as one about items goes to its item.
 - One about a blocked session opens its Control view, where it has one.
-- One about an ended turn opens the session in Items or the Control view, whichever you used last
+- One about an ended turn opens the session in Overview or the Control view, whichever you used last
   there.
 
 A click on a [browser notification](#browser-notifications) does the same.
@@ -837,7 +837,7 @@ renames and nothing else changes.
 
 ### Items on the page
 
-The place Items is a list of short rows in groups, in this order:
+The place Overview is a list of short rows in groups, in this order:
 
 1. "Needs you": the dialogs open in the terminal, then the open decisions and actions;
 2. "To read": the unread [reports](#reports);
@@ -872,7 +872,7 @@ until the page is loaded again.
 The search field is there when the session has an item, or a block that can be searched, and `/`
 moves the focus to it.
 
-The Overview has three copy controls, which work over plain HTTP too:
+The reading view has three copy controls, which work over plain HTTP too:
 
 - An item's id, shown with a copy glyph in the head of its sheet, copies the bare id, to name the
   item to its session.
@@ -883,7 +883,7 @@ The Overview has three copy controls, which work over plain HTTP too:
 
 The items that stand for [dialogs open in a session's terminal](#dialogs-on-the-board) come first
 under "Needs you", with a mark of the terminal. While open they count like the items that need
-you: on the session's tab, on the "Items" button, in the count of the session, on the badge and
+you: on the session's tab, on the "Overview" button, in the count of the session, on the badge and
 in the title. The session does not write them and they are not stored, so they are not in
 `agent-board show`. They have none of the controls of the session's own items, and nothing is
 delivered for them: the sheet of one shows what it asks, with "Open Control view".
@@ -917,7 +917,7 @@ back, its open [dialogs](#dialogs-on-the-board), one while its turn is [stopped 
 error](#the-states) and its unread reports, except those with a reply already sent. The one for a
 stop is never among what is "to read". Where it holds reports alone it is grey, as nothing waits for
 you. It stands on the session's tab, and the number on the icon and in the browser tab's title adds
-up the sessions on the board. The "Items" button, which a phone has in its bottom bar, has this
+up the sessions on the board. The "Overview" button, which a phone has in its bottom bar, has this
 number without the one for a stop, as the view it leads to lists no such thing. A
 [silenced](#pausing-and-silencing-a-session) session's number is grey and is not added there, and a
 paused session that does not run any more has no number. The number of the "Needs you" group holds no
@@ -930,7 +930,7 @@ line, such as "2 need you, 1 to read". The number's tooltip says it so:
 | No report                  | Needs you, or Waiting for you in a session that is waiting |
 | Reports and something else | Needs you · 2 to read, or Waiting for you · 2 to read      |
 
-The session's header has no count. The "Items" button shows its number without words, the whole
+The session's header has no count. The "Overview" button shows its number without words, the whole
 number but for the one for a stop; its tooltip and name say the parts.
 
 The text is drawn from a subset of Markdown: headings, bold, italic, inline and fenced code, bulleted
@@ -968,7 +968,7 @@ takes it up.
 
 A reply to a [report](#reports) is typed the same way, and the report is read once the message
 reaches Claude Code. A message that answers an item is data beyond that answer. A reply to a report,
-and [a message from the Overview](#a-message-from-the-overview), are your next message to the
+and [a message from the reading view](#a-message-from-the-reading-view), are your next message to the
 session, which acts on it.
 
 The messages name their item by the id that `agent-board item <id>` takes. An item without a title
@@ -1049,21 +1049,21 @@ and until the session is joined again, the page's picture can stand still. Input
 connects for the first time, or while the board has lost the session and looks for it, is still
 dropped.
 
-### A message from the Overview
+### A message from the reading view
 
-The message box of the Overview writes to a session without its terminal on the screen:
+The message box of the reading view writes to a session without its terminal on the screen:
 
-- **On a phone or tablet** (below 900 px) it stands in Items and Initiative, directly above the bar
+- **On a phone or tablet** (below 900 px) it stands in Overview and Initiative, directly above the bar
   of the places: "Add images", the field and "Send". The list of sessions, the settings and the start
   form have none.
-- **At a desk** it stands under the Overview while the Control view is
+- **At a desk** it stands under the reading view while the Control view is
   [closed](#both-views-side-by-side). While the Control view is open, its own message box is the one
   to use.
 - It is one line, grows while you write in it, and covers no content. A sheet lies over it. While
   the on-screen keyboard is open for it, it stands directly above the keyboard; while another field
   has the keyboard, it is not shown.
 - Enter starts a new line, and "Send" or Ctrl+Enter (Cmd+Enter) sends. At a desk `m` moves the focus
-  into the message box in sight, and Escape leaves the box of the Overview and keeps its text.
+  into the message box in sight, and Escape leaves the box of the reading view and keeps its text.
 - While there is nothing to send, "Send" looks quiet and does nothing, here and in the Control view.
 
 A live session that takes typed messages has the box, a paused one too. A live session that takes
@@ -1190,7 +1190,7 @@ agent-board initiative --none
 ```
 
 The first form names the directory, which must hold a readable `PHASES.json`; the second takes it
-back. The section is one of the board's custom views, the blocks of the Overview that only some
+back. The section is one of the board's custom views, the blocks of the reading view that only some
 sessions have; [docs/custom-views.md](docs/custom-views.md) describes them and how to add one.
 
 Both forms are silent on success. A refusal prints the server's reason and exits with status 1. A
@@ -1206,7 +1206,7 @@ under another id), it runs the command again.
 
 #### What the section shows
 
-It is the session's place Initiative, beside Items. Its head has the initiative's name, a meter with
+It is the session's place Initiative, beside Overview. Its head has the initiative's name, a meter with
 how many phases are done, such as `40 of 52 completed`, and the number of phases "Waiting for you",
 "In work" and "To come". Under them stands at most one warning: what kept the files from being read
 whole, with the times of day, or else which phase, or how many phases, have a warning.
@@ -1541,7 +1541,7 @@ objects sorted by name, `location` being `host` or `cage` and `directory` the on
 answered, the page opens the session's terminal by its name. When a starting session registers, the page on its terminal opens the Control view of the new `sid` in its place, rewrites
 the address to `#<sid>/control` and hands the terminal over as it does when it follows a move, so
 the session size does not go back to the window's in between. It changes once, to fit the Control
-view, which has the message box and, in a wide window, the Overview beside it. If the focus was
+view, which has the message box and, in a wide window, the reading view beside it. If the focus was
 in the terminal, it goes into the new one; a focus anywhere else is left where it is.
 
 An open page follows the move. At every board poll, on load and when the address changes, a page
@@ -1549,7 +1549,7 @@ whose wanted `sid` (the one in the address, or else the one on screen) is gone f
 the `sid` that `moved` leads to. A page whose wanted board was kept without the link (shown as ended)
 follows only if its terminal was on screen (the Control view, alone or in its pane of the
 side-by-side layout) or the address has the Control form (`#<sid>/control`); a page showing only the
-Overview of a kept board stays there, and that board stays reachable under its own address and
+reading view of a kept board stays there, and that board stays reachable under its own address and
 among the ended sessions. The page follows a chain of moves and stops at a circle, at a `sid` that is
 not on the board and after 10 steps. It rewrites the address in the same form, carries the remembered
 view over to the new `sid` and leaves tabs that are not on screen alone. If the focus was in the
@@ -2031,27 +2031,27 @@ and screen together take at most 500,000 bytes, unless the screen alone takes mo
 The board page can show a controllable session's terminal, live, and type into it. A session has up
 to three places:
 
-- **Items:** the board's items.
+- **Overview:** the board's items.
 - **Initiative:** the [initiative section](#the-initiative-section), for a session that has one.
 - **Control:** the terminal, the Control view, for a live controllable session.
 
-In a window 900 px wide or more, by touch as with a mouse or trackpad, Items or Initiative and the
+In a window 900 px wide or more, by touch as with a mouse or trackpad, Overview or Initiative and the
 Control view are shown side by side (see [Both views side by side](#both-views-side-by-side)), and
-a row of tabs under the session's header chooses between Items and Initiative: Items with its
+a row of tabs under the session's header chooses between Overview and Initiative: Overview with its
 number, Initiative with a round mark while a phase waits for you. In a narrower window the bar at
-the bottom of the page chooses among all three places. The number on Items is the [count of the
+the bottom of the page chooses among all three places. The number on Overview is the [count of the
 session](#the-count-of-a-session) without the one for a stop on an error, and it stays in sight in
 the Control view. The Control view has no search, and the page's keyboard shortcuts are off while
 the focus is in it, except `[` and `]`, which are off only in the terminal and the message box.
-Items and Initiative together are called the Overview below.
+Overview and Initiative together are called the reading view below.
 
-The address says which place is open: `#<sid>` is Items, `#<sid>/initiative` Initiative and
+The address says which place is open: `#<sid>` is Overview, `#<sid>/initiative` Initiative and
 `#<sid>/control` the Control view, so a link to any of them can be shared or bookmarked. An empty
 address is the list of sessions on a phone. The browser tab's title names the session on screen, as
 "(2) <title> - agent-board", with the number of what waits for you on all sessions that are not silenced. The page
 remembers per session in the browser whether you last used the Control view, so a session you switch
 to with `h` and `l`, or beside the list, comes up there again; an address with a fragment always
-wins. A session you choose from the list on a phone always opens at Items. A session started from the page that has not registered yet has no `sid`; its address is
+wins. A session you choose from the list on a phone always opens at Overview. A session started from the page that has not registered yet has no `sid`; its address is
 `#starting:<name>` (see [When the session asks something
 first](#when-the-session-asks-something-first)). When a session's link moves to a new `sid` (after
 `/clear` or a resume), the page follows it and rewrites the address to the new `sid` in the same
@@ -2059,10 +2059,10 @@ form, `#<new sid>/control` included (see [Linking to the board](#linking-to-the-
 side-by-side layout the Control view, unless it is closed, stands beside whatever the address names.
 
 - **A session that has not reported its terminal yet** cannot be reached and has no Control place;
-  side by side it has no Control pane and no rail, and the Overview says why under the session's
+  side by side it has no Control pane and no rail, and the reading view says why under the session's
   header. This passes with the session's next report.
 - **A session that has ended** has no Control place either, and no Control pane or rail; side by
-  side the Overview shows "This session has ended." under its header. To start a new one, see
+  side the reading view shows "This session has ended." under its header. To start a new one, see
   [Starting a session from the page](#starting-a-session-from-the-page).
 - **A live session** shows its terminal and the message box, and by touch the key row too (side by
   side only while the focus is in the Control view). In a window narrower than 900 px they stand
@@ -2089,9 +2089,9 @@ the session never gets fewer than 5 rows. In a window narrower than 900 px it ne
 60 columns, and in the Control view of the side-by-side layout never fewer than 40: there it gets the
 columns that fit the pane at the terminal's own text size. Where the room is narrower than those
 fewest columns, the page shows them scaled down. In a narrower window the Control view uses the
-window's full width; the Overview keeps its reading column. In the side-by-side layout the room of
-the Control pane counts, also while you only read the Overview, and scrolling the Overview does not
-change it.
+window's full width; the reading view keeps its reading column. In the side-by-side layout the room
+of the Control pane counts, also while you only read the reading view, and scrolling the reading
+view does not change it.
 
 Opening the Control view, and every reconnection, asks for the size once, after the room has
 settled (about a quarter of a second), so a page whose layout is still moving does not resize the
@@ -2100,7 +2100,7 @@ view, take the size at once. A window that gets the focus back after it had lost
 more takes the size only when the focus is held for about 300 ms, so a window you pass through on the
 way to another does not take the size from the desktop terminal.
 
-A page gives the size up when you show another session, show Items or Initiative in the place of the
+A page gives the size up when you show another session, show Overview or Initiative in the place of the
 Control view, close the Control view of the side-by-side layout, hide the browser tab, move to
 another window (after a second), or close the page. The session then takes the size of a
 desktop terminal: the one that had it last, else the one it was launched in, else another attached
@@ -2186,11 +2186,11 @@ What the page sends and the session shows is recorded as described under [Securi
 ### On a desk and on a phone
 
 The page has two arrangements, chosen by the room the window has, for touch and for a mouse alike.
-From 900 px of width the sessions, the Overview and the Control view stand
+From 900 px of width the sessions, the reading view and the Control view stand
 [side by side](#both-views-side-by-side), on a tablet or a large phone on its side as well. Below
 900 px the page shows one view at a time. It does so in a wider window too where the safe areas at
 the window's sides, such as those of a phone's cut-outs, leave the Control view less than its least
-width beside the rail of the sessions and the narrowest Overview: with 59 px at each side, below
+width beside the rail of the sessions and the narrowest reading view: with 59 px at each side, below
 930 px. What this page says of a window narrower than 900 px holds there as well. The pointer (a
 finger or a mouse) decides only how touch behaves: the size of what is pressed, the key row, the
 on-screen keyboard, dragging over the terminal and the area of the handles.
@@ -2223,7 +2223,7 @@ below it scrolls; the page as a whole does not move.
   button `⋯`. Beside the title stands the square of the [session tag](#the-session-tag), if the
   session has one. While the terminal of the open Control view is not connected, the state of the
   connection stands in place of the state. A press on the title scrolls to the top.
-- **A bar at the bottom** switches between the session's [places](#the-control-view): Items, with
+- **A bar at the bottom** switches between the session's [places](#the-control-view): Overview, with
   the number of what waits for you, Initiative and Control. It floats in the middle, clear of the
   window's edges, and what you scroll shows through it, blurred; the end of a list scrolls clear of
   it. A press on the bar beside its buttons, or just under it, does nothing. Where the system asks
@@ -2243,10 +2243,10 @@ below it scrolls; the page as a whole does not move.
   and have a "Sessions" back button; in a wider one "Close" closes them. Escape closes them too.
 
 With a keyboard, `?` opens the list of the page's shortcuts (not in a window narrower than 900 px).
-Among them, `1`, `2` and `3` open Items, Initiative and Control, `n` starts a new session, and side
+Among them, `1`, `2` and `3` open Overview, Initiative and Control, `n` starts a new session, and side
 by side `[` and `]` close and open the sessions and the Control view. `]` is listed only for a
 session that has a Control view. `m` moves the focus into the
-[message box](#a-message-from-the-overview). `j`, `k` and the arrows walk the rows of items, phases and tasks,
+[message box](#a-message-from-the-reading-view). `j`, `k` and the arrows walk the rows of items, phases and tasks,
 Enter opens the row by itself, and Escape closes it. Space marks an action done, opens a decision at
 its answer, opens the Control view for a dialog that can be answered there, and shows or hides a
 phase's tasks. While a tab of [the row of tabs](#the-control-view) has the focus, the left and
@@ -2265,7 +2265,7 @@ scrolls with the sheet's text, so scroll down to it. Closing the keyboard puts t
 
 By touch side by side, the on-screen keyboard leaves the panes where they are, fitted into the part
 of the window it does not cover. Their widths stay, so the terminal loses rows only, and a field of a
-pane that is typed in is brought to the middle of it, while what you read in the Overview keeps
+pane that is typed in is brought to the middle of it, while what you read in the reading view keeps
 its place. With less than 220 px above the keyboard the bars at the top of the panes go. Moving the
 focus into or out of the Control view while the keyboard stays open also changes the terminal's
 rows, because the key row shows only while the focus is there.
@@ -2376,7 +2376,7 @@ the visible viewport, the part of the window the on-screen keyboard does not cov
   before and with the field keeping the focus, still counts as open until the focus
   leaves the field or you have opened and closed the keyboard again.
 
-A session that has ended, or cannot be reached yet, has no Control place: the page shows its Items.
+A session that has ended, or cannot be reached yet, has no Control place: the page shows its Overview.
 
 #### Not tried on a device
 
@@ -2402,18 +2402,18 @@ silencing](#pausing-resuming-and-silencing-on-the-page). What you might see:
 ### Both views side by side
 
 In a window 900 px wide or more, by touch as with a mouse or trackpad, the page stands in three
-panes: the sessions list, the Overview and the Control view, each scrolling by itself. This is the
-side-by-side layout. The session's header is in the Overview, and there is no Control tab: a
-session with an initiative has the tabs Items and Initiative under its header. A session without a
+panes: the sessions list, the reading view and the Control view, each scrolling by itself. This is
+the side-by-side layout. The session's header is in the reading view, and there is no Control tab: a
+session with an initiative has the tabs Overview and Initiative under its header. A session without a
 terminal to reach (not reported yet, ended or with a board not readable) has no Control pane, and a
-starting session has its header with the `⋯` menu in the Overview, over "This session is starting.
+starting session has its header with the `⋯` menu in the reading view, over "This session is starting.
 What it reports will appear here.", beside its terminal.
 
 - **The sessions** are 236 px wide, 264 px in a window of 1300 px or more, or what you give them
   with their handle, from 184 to 360 px.
-- **The Overview** is at least 380 px wide, and as wide as you make it with the divider below while
-  the Control view keeps its least. Its content is at most 680 px wide and stands in the middle of a
-  wider Overview.
+- **The reading view** is at least 380 px wide, and as wide as you make it with the divider below
+  while the Control view keeps its least. Its content is at most 680 px wide and stands in the middle
+  of a wider reading view.
 - **The Control view** takes the rest, and at least 375 px (less where 80 columns of the terminal
   take less). Its terminal has the columns that fit the pane at its own text size, at least 40; a
   pane too narrow for 40, as with a larger text, shows them scaled down.
@@ -2422,12 +2422,12 @@ The sessions and the Control view each close to a rail 48 px wide, which has no 
 
 - **The sessions** close with the button at their head or with `[`. Their rail has the button that
   opens them, with the number of sessions that wait for you, a mark for each session that has not
-  ended, "New session" and Settings. The warnings are then one line at the head of the Overview,
+  ended, "New session" and Settings. The warnings are then one line at the head of the reading view,
   which unfolds when pressed.
 - **The Control view** closes with "Close the terminal", the last control of its bar, or with `]`.
   Its rail has the button that opens it and the mark "Not connected"; `3`, `i` and the control of a
   mirrored item open it too, and so does a session started from the page. Closed, it has no message
-  box, and the Overview stands in the middle of the room, its content at most 760 px wide. Closing it
+  box, and the reading view stands in the middle of the room, its content at most 760 px wide. Closing it
   gives the session's size back to its own window or to another page, on a tablet too.
 
 Where the window has no room for all three panes (below about 1009 px with the usual font) the
@@ -2437,11 +2437,11 @@ session, under `agent-board.sessions-pane` and `agent-board.terminal`, and other
 A rail shown only for lack of room is not kept. In a narrower window than 900 px nothing closes, and
 what is kept has no effect.
 
-A divider stands between the Overview and the Control view while both are panes, and dragging it
+A divider stands between the reading view and the Control view while both are panes, and dragging it
 changes the width of both together. By touch the area that takes hold of a handle is below the bars
 of the panes and reaches 12 px into the pane at its left and 23 px into the one at its right.
 
-- **Limits:** those of the Overview and the Control view above.
+- **Limits:** those of the reading view and the Control view above.
 - **With the keyboard:** the divider is a stop of the Tab key. While it has the focus, the left and
   right arrows move it by 16 px, with Shift by 80 px, Home and End take it to the two limits, and
   Enter resets it. A double click resets it too.
@@ -2449,26 +2449,26 @@ of the panes and reaches 12 px into the pane at its left and 23 px into the one 
   resetting the divider counts as using the page, a click alone does not, and the session takes the
   size at most once, when you let the divider go (with the keys, a quarter of a second after you
   release the last one). It then has the columns that fit the pane.
-- **The split,** the Overview's share of the width of those two panes, is one for every session.
+- **The split,** the reading view's share of the width of those two panes, is one for every session.
   A window of another width keeps the proportion, within the limits, and a limit does not change what
-  is kept. So a much wider window, or a closed sessions list, can give a wider Overview than the one
-  you set. Until you first move the divider, and after a reset, the Overview is as wide as it gets
-  while the terminal keeps 80 columns at its own text size, from 380 px to 500 px, or to 560 px in a
-  window of 1300 px or more.
+  is kept. So a much wider window, or a closed sessions list, can give a wider reading view than the
+  one you set. Until you first move the divider, and after a reset, the reading view is as wide as it
+  gets while the terminal keeps 80 columns at its own text size, from 380 px to 500 px, or to 560 px
+  in a window of 1300 px or more.
 - **Where it is kept:** in the browser, for the address the page was opened at. `localhost`, the
   `.local` name, a LAN address and a Tailscale name each have their own, and a split set at one is not
   known at another or in another browser. Other open tabs at the same address follow. A browser that
   refuses storage keeps the split until the page is closed.
 
-- **The address:** `#<sid>` and `#<sid>/control` both show the Overview and the Control view unless
-  it is closed, and `#<sid>/initiative` has Initiative in the Overview. Closing or opening a pane
+- **The address:** `#<sid>` and `#<sid>/control` both show the reading view and the Control view
+  unless it is closed, and `#<sid>/initiative` has Initiative in the reading view. Closing or opening a pane
   adds nothing to the browser's history, and moving the focus into the terminal does not change the
   address. When the window becomes narrower than 900 px, the page goes on at the view that has the
-  focus (the Overview where the Control view is closed), else at the place that the address names.
+  focus (the reading view where the Control view is closed), else at the place that the address names.
 - **Keys:** the page's shortcuts work while the focus is outside the Control view, and what you type
   reaches the session only while the terminal has the focus. In this layout `i` moves the focus into
   the terminal (a click does too) and opens a closed one, and Alt+` moves it back to the
-  Overview; the program does not receive Alt+` there. The terminal is not a stop of the Tab key. The
+  reading view; the program does not receive Alt+` there. The terminal is not a stop of the Tab key. The
   pane that has the focus is marked: an accent frame around the terminal, and a hint line in the
   control bar. The page opens with the focus outside the terminal. When it follows a session to a
   new `sid`, the focus stays in the terminal only if it was there. `[` and `]` close and open the
@@ -2478,7 +2478,7 @@ of the panes and reaches 12 px into the pane at its left and 23 px into the one 
   "Archive session" is there for an ended session too, and asks before it does anything.
 - **Copy session ID** in the same menu copies the session's whole id, the one `claude --resume`
   takes. The id stands under the entry, where it can also be selected. A starting session has none.
-- **The header** stays full in the Overview: the title, whole, the state with its time and, under
+- **The header** stays full in the reading view: the title, whole, the state with its time and, under
   "Result", [the closing note](#the-closing-note). Its menu does not repeat the title.
 
 ### Images
@@ -2710,7 +2710,7 @@ manager's `PATH`.
   same, because the board server holds the ending, not the page that asked. The session's tab and
   header say "Ending" meanwhile.
 - When the session has ended, it has no Control place any more: a page that shows its terminal goes
-  to Items. Side by side the Control view goes and the Overview shows "This session has ended."
+  to Overview. Side by side the Control view goes and the reading view shows "This session has ended."
   under the session's header.
 - When it could not be ended, the page says "Could not end this session:" with the reason, in the
   menu and above the lists (by touch in a window narrower than 900 px, over the terminal), the
@@ -2779,7 +2779,7 @@ dialog open in the terminal is not paused yet.
   pause turns a gentle pause that is still "Pausing…" into a forced one. Pause on a paused session
   changes nothing, and Pause while it is "Resuming…" begins a new pause.
 - **What ends a pause:** the resume message, once the session has it; a prompt of your own, typed in
-  the terminal or sent from the page; a [message from the Overview](#a-message-from-the-overview),
+  the terminal or sent from the page; a [message from the reading view](#a-message-from-the-reading-view),
   from the moment the board accepts it; "End session"; and Resume where no pause message was ever
   typed and no resume message is on its way. A pause pressed after the board accepted a message
   stays, and its pause message is typed first.
@@ -4062,7 +4062,7 @@ The board has no authentication yet: [pairing a device](#pairing-and-callers) is
 until the board requires a credential. It speaks plain HTTP with no TLS, though [`tailscale
 serve`](#over-tailscale-serve) can put https in front of it. Whoever can reach the board can read
 every session's board (titles, items and answers), answer decisions, tick actions as done, send
-[messages](#a-message-from-the-overview) into sessions, archive sessions, and request deployments through the deploy hub. An answer or a tick is also typed
+[messages](#a-message-from-the-reading-view) into sessions, archive sessions, and request deployments through the deploy hub. An answer or a tick is also typed
 into a session with the hook set as a message (see
 [Answers from the page](#answers-from-the-page)), which allows no more than the Control view already
 does; they can also close an open decision. Titles from Claude Code (the names you give with
@@ -4292,7 +4292,7 @@ to `typed`, or to `null` when a write ended an input that was never typed), each
 the item and the number of the input, never the message. For a pause or resume message, `typed_sent`
 and `typed_failed` hold the session and `input` (`pause` or `resume`) instead.
 
-A [message from the Overview](#a-message-from-the-overview) is recorded as `message_requested`, with
+A [message from the reading view](#a-message-from-the-reading-view) is recorded as `message_requested`, with
 `session`, `from` (`a page`) and `outcome`: `accepted`, with `message`, its id, or `refused`, with
 `error` and `status`, for 409 only. Its `typed_sent`, `typed_failed` and `confirmed` hold the session
 and `message`. None of these holds the text.

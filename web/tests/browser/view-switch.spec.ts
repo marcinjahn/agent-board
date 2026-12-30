@@ -1,10 +1,11 @@
-import type { Page } from "@playwright/test";
+import type { Locator, Page } from "@playwright/test";
 
 import { BoardReplies, changeSession } from "./board-replies";
 import { expectPlaceChosen, openPlace, placeButton } from "./navigation";
 import { openedSheet, rowOf, scrollRowTo, shelves } from "./overview";
 import { inkOf, rectangleOf } from "./support/geometry";
 import { expect, test } from "./support/test";
+import { useWideFont } from "./support/wide-font";
 
 const INITIATIVE = {
   name: "catalogue-migration",
@@ -14,6 +15,32 @@ const ONE_WAITS = { waiting: 1, work: 0, next: 0, completed: 0 };
 
 const rowOfTabs = (page: Page) =>
   page.getByRole("tablist", { name: "Places of the session" });
+
+/** On how many lines the word of a tab stands: the first text in it, before any count. */
+const linesOfWord = (tab: Locator) =>
+  tab.evaluate((node) => {
+    const word = document
+      .createTreeWalker(node, NodeFilter.SHOW_TEXT)
+      .nextNode();
+    if (!word) return 0;
+    const range = document.createRange();
+    range.selectNodeContents(word);
+    return range.getClientRects().length;
+  });
+
+/** All that a part of the page says: its text and the names it gives to assistive technology and to
+    a pointer, hidden parts included. */
+const saidBy = (part: Locator) =>
+  part.evaluate((root) =>
+    [root, ...root.querySelectorAll("*")]
+      .flatMap((element) => [
+        element.textContent,
+        element.getAttribute("aria-label"),
+        element.getAttribute("aria-valuetext"),
+        element.getAttribute("title"),
+      ])
+      .join("\n"),
+  );
 
 /** Changes fields of the summary that every reply gives of the session's initiative. */
 function changeSummary(
@@ -80,6 +107,42 @@ test("a desk's tabs show the initiative beside the terminal, and an address open
   await expectPlace("items");
   await expect(rowOf(page, "shelf-10")).toHaveAttribute("data-landed", "");
   await expect(openedSheet(page)).toContainText("Label shelf 10");
+});
+
+test("the first place is named Overview, and no control names it Items", async ({
+  page,
+  sessions,
+  terminal,
+  isMobile,
+}) => {
+  if (!isMobile) await page.setViewportSize({ width: 1400, height: 900 });
+  const { sid } = await sessions.add({
+    items: shelves(),
+    initiative: INITIATIVE,
+  });
+  await page.goto(`/#${sid}`);
+  await expect(placeButton(page, "items")).toContainText("Overview");
+
+  let parts = [page.locator("#places-bar")];
+  if (!isMobile) {
+    await terminal.connected();
+    await page.keyboard.press("?");
+    const shortcuts = page.locator("#shortcuts");
+    await expect(shortcuts).toContainText("Overview");
+    expect(await saidBy(shortcuts)).not.toContain("Items");
+    await page.keyboard.press("Escape");
+    await page.locator("#terminal-frame").click();
+    await expect(page.locator("#control-keys")).toContainText("Overview");
+    parts = [
+      rowOfTabs(page),
+      page.locator("#control-bar"),
+      page.locator("#divider"),
+    ];
+  }
+  for (const part of parts) {
+    await expect(part).toBeVisible();
+    expect(await saidBy(part)).not.toContain("Items");
+  }
 });
 
 test("the row being read stands where it stood after a visit to the Control view, which leaves no focus in the lists", async ({
@@ -280,6 +343,10 @@ test.describe("the row of tabs", () => {
       { items: shelves() },
     ]);
     await page.goto(`/#${sid}`);
+    await expect(rowOfTabs(page).getByRole("tab")).toHaveText([
+      /^Overview/,
+      "Initiative",
+    ]);
     for (const place of ["items", "initiative"] as const) {
       await openPlace(page, place);
       const block = page.locator(`#main-${place}`);
@@ -372,7 +439,7 @@ test.describe("the row of tabs", () => {
   test.describe("by touch, with the Overview at its least width", () => {
     test.use({ viewport: { width: 1133, height: 744 }, hasTouch: true });
 
-    test("the tabs are higher, and no word is cut, even of three in 356 px", async ({
+    test("the tabs are higher, each word on one line and whole, also in a wide font", async ({
       page,
       sessions,
     }) => {
@@ -389,28 +456,20 @@ test.describe("the row of tabs", () => {
       await expect(tabs.first()).toContainText("20");
       expect((await rectangleOf(page.locator("#main-scroll"))).width).toBe(380);
 
-      const expectWhole = async (count: number) => {
-        await expect(tabs).toHaveCount(count);
+      const expectWhole = async () => {
+        await expect(tabs).toHaveCount(2);
         const { right } = await rectangleOf(row);
         for (const tab of await tabs.all()) {
           const box = await rectangleOf(tab);
           expect(box.height).toBe(48);
           expect(box.right).toBeLessThanOrEqual(right + 0.5);
           expect((await inkOf(tab, tab)).cutOff).toBeLessThanOrEqual(0.5);
+          expect(await linesOfWord(tab), "lines of the word").toBe(1);
         }
       };
-      await expectWhole(2);
-
-      /* No session has a third tab, so a copy of one stands in for that of the Control view. */
-      await row.evaluate((element) => {
-        const third = element.lastElementChild!.cloneNode(true) as Element;
-        third.removeAttribute("id");
-        const drawing = third.querySelector(".icon")!;
-        drawing.parentElement!.replaceChildren(drawing, "Control");
-        element.append(third);
-        (element as HTMLElement).style.width = "356px";
-      });
-      await expectWhole(3);
+      await expectWhole();
+      await useWideFont(page);
+      await expectWhole();
     });
   });
 });

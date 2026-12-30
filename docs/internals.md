@@ -498,10 +498,10 @@ for each task. A phase's row says `now` while nothing in the phase's tasks is ne
 
 `docs/custom-views.md` says how to add one and is the only definition of the view contract.
 
-A custom view is a named block of a session's Overview that only some sessions have:
+A custom view is a named block of a session's reading view that only some sessions have:
 `initiative`, which the server reads, and `deployments`, which sessions write. On the page
-`initiative` alone is the session's place Initiative; the other views stand in the place Items, and
-only they take part in a search. Views are registered in
+`initiative` alone is the session's place Initiative; the other views stand in the place Overview,
+and only they take part in a search. Views are registered in
 `board_core::views`, in the order they are shown in, with the rules for which ones a session declared
 and which are drawn. `Locked::view` sends those as `declaredViews` and `views`, each left out when
 empty; what a board file stores as `views` is only the declared written views. `link()` carries them
@@ -511,7 +511,7 @@ The rows of a written view are items: a row of `deployments` is an item of kind 
 deploy request and the routes in `handlers/deployments.rs` (over `board_core::deployments`) write
 them; the route for items refuses them. All share the step after a write, `board_core::item_write`.
 
-On the page `components/custom-view.tsx` draws a view of the place Items as a group
+On the page `components/custom-view.tsx` draws a view of the place Overview as a group
 (`ViewGroup` of `components/view-frame.tsx`). Neither knows a view by name. The rows of a read view
 are no items: they have no `item`, number or `data-item`, and only the initiative's have
 `data-step`, so code that walks the lists' rows must not take each for an item. The page's own
