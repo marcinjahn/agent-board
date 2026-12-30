@@ -2,6 +2,12 @@
 //! starts no program, and records what the entries ask for. It refuses what the real shell would only
 //! log: an undeclared setting, a missing translation, an unknown control or an unknown prop of one.
 
+#![allow(
+    clippy::expect_used,
+    clippy::unwrap_used,
+    reason = "a helper that fails fails its test"
+)]
+
 use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::rc::Rc;
@@ -191,6 +197,7 @@ impl Node {
 }
 
 #[derive(Default)]
+#[expect(clippy::struct_excessive_bools, reason = "each is a fact of its own")]
 struct Recorded {
     config: BTreeMap<String, Json>,
     words: BTreeMap<String, String>,
@@ -359,9 +366,23 @@ impl Shell {
         self.recorded.borrow_mut().vertical = true;
     }
 
-    /// Lets the run that is going end with this result.
+    /// Lets the oldest run that has not ended end with this result.
     pub fn ends_with(&self, exit_code: i32, stdout: &str, timed_out: bool) {
-        let (lua, callback) = self.recorded.borrow_mut().waiting_for_a_result.remove(0);
+        self.end_run(0, exit_code, stdout, timed_out);
+    }
+
+    /// Lets the run started last end with this document; older ones stay without an end.
+    pub fn latest_prints(&self, document: &Json) {
+        let latest = self.recorded.borrow().waiting_for_a_result.len() - 1;
+        self.end_run(latest, 0, &document.to_string(), false);
+    }
+
+    fn end_run(&self, index: usize, exit_code: i32, stdout: &str, timed_out: bool) {
+        let (lua, callback) = self
+            .recorded
+            .borrow_mut()
+            .waiting_for_a_result
+            .remove(index);
         let result = lua.create_table().unwrap();
         result.set("exitCode", exit_code).unwrap();
         result.set("stdout", stdout).unwrap();
@@ -424,6 +445,7 @@ impl Shell {
         self.provide_noctalia(&lua).unwrap();
         self.provide_surfaces(&lua).unwrap();
         provide_controls(&lua).unwrap();
+        provide_require(&lua).unwrap();
         lua.load(plugin_file(entry)).set_name(entry).exec().unwrap();
         Entry { lua }
     }
@@ -523,38 +545,9 @@ impl Shell {
             )?,
         )?;
 
-        let string = lua.create_table()?;
-        string.set(
-            "trim",
-            lua.create_function(|_, text: String| Ok(text.trim().to_owned()))?,
-        )?;
-        noctalia.set("string", string)?;
-
-        let decoder = lua.create_table()?;
-        decoder.set(
-            "decode",
-            lua.create_function(|lua, text: String| match serde_json::from_str(&text) {
-                Ok(value) => Ok((to_lua(lua, &value)?, None)),
-                Err(error) => Ok((Value::Nil, Some(error.to_string()))),
-            })?,
-        )?;
-        noctalia.set("json", decoder)?;
+        provide_text_functions(lua, &noctalia)?;
         noctalia.set("state", self.shared_state(lua)?)?;
-        lua.globals().set("noctalia", noctalia)?;
-
-        lua.globals().set(
-            "require",
-            lua.create_function(|lua, path: String| {
-                let path = path
-                    .strip_prefix("./")
-                    .expect("a module's path is relative");
-                assert_eq!(
-                    std::path::Path::new(path).extension(),
-                    Some("luau".as_ref())
-                );
-                lua.load(plugin_file(path)).set_name(path).eval::<Value>()
-            })?,
-        )
+        lua.globals().set("noctalia", noctalia)
     }
 
     fn shared_state(&self, lua: &Lua) -> mlua::Result<Table> {
@@ -642,6 +635,41 @@ impl Shell {
         )?;
         lua.globals().set("panel", panel)
     }
+}
+
+fn provide_text_functions(lua: &Lua, noctalia: &Table) -> mlua::Result<()> {
+    let string = lua.create_table()?;
+    string.set(
+        "trim",
+        lua.create_function(|_, text: String| Ok(text.trim().to_owned()))?,
+    )?;
+    noctalia.set("string", string)?;
+
+    let decoder = lua.create_table()?;
+    decoder.set(
+        "decode",
+        lua.create_function(|lua, text: String| match serde_json::from_str(&text) {
+            Ok(value) => Ok((to_lua(lua, &value)?, None)),
+            Err(error) => Ok((Value::Nil, Some(error.to_string()))),
+        })?,
+    )?;
+    noctalia.set("json", decoder)
+}
+
+fn provide_require(lua: &Lua) -> mlua::Result<()> {
+    lua.globals().set(
+        "require",
+        lua.create_function(|lua, path: String| {
+            let path = path
+                .strip_prefix("./")
+                .expect("a module's path is relative");
+            assert_eq!(
+                std::path::Path::new(path).extension(),
+                Some("luau".as_ref())
+            );
+            lua.load(plugin_file(path)).set_name(path).eval::<Value>()
+        })?,
+    )
 }
 
 fn provide_controls(lua: &Lua) -> mlua::Result<()> {

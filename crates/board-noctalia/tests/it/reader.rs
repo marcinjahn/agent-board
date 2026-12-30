@@ -1,6 +1,8 @@
+#![allow(clippy::expect_used, reason = "a helper that fails fails its test")]
+
 use serde_json::json;
 
-use crate::shell::{Shell, answer, trouble};
+use crate::shell::{Entry, Shell, answer, trouble};
 
 #[test]
 fn the_command_is_run_as_a_list_of_arguments_on_the_interval_that_is_set() {
@@ -26,6 +28,78 @@ fn no_second_run_starts_while_one_is_going() {
     shell.prints(&answer(0, &[]));
     reader.call("update");
     assert_eq!(shell.runs().len(), 2);
+}
+
+/// Lets update after update pass until another run starts, and tells how many it took.
+fn updates_until_the_next_run(shell: &Shell, reader: &Entry) -> usize {
+    let runs = shell.runs().len();
+    (1..=20)
+        .find(|_| {
+            reader.call("update");
+            shell.runs().len() > runs
+        })
+        .expect("a run that never ends is given up")
+}
+
+#[test]
+fn a_run_that_never_ends_is_given_up_as_a_failed_reading() {
+    // The first update may come at any moment after the start, so whole intervals count from there.
+    for (interval, updates) in [(2, 6), (5, 3), (60, 2)] {
+        let shell = Shell::new();
+        shell.set("interval", json!(interval));
+        let reader = shell.start("reader.luau");
+        let _mark = shell.start("mark.luau");
+
+        assert_eq!(updates_until_the_next_run(&shell, &reader), updates);
+        assert_eq!(shell.tooltip(), "Reading agent-board");
+        assert_eq!(updates_until_the_next_run(&shell, &reader), updates);
+        assert_eq!(shell.tooltip(), "agent-board cannot be reached");
+    }
+}
+
+#[test]
+fn a_changed_interval_gives_a_run_that_is_going_its_whole_time() {
+    let shell = Shell::new();
+    let reader = shell.start("reader.luau");
+    reader.call("update");
+    shell.set("interval", json!(60));
+    reader.call("onConfigChanged");
+
+    reader.call("update");
+    assert_eq!(shell.runs().len(), 1);
+    reader.call("update");
+    assert_eq!(shell.runs().len(), 2);
+}
+
+#[test]
+fn the_reading_recovers_after_a_run_that_was_given_up() {
+    let shell = Shell::new();
+    let reader = shell.start("reader.luau");
+    let _mark = shell.start("mark.luau");
+    updates_until_the_next_run(&shell, &reader);
+    updates_until_the_next_run(&shell, &reader);
+    assert_eq!(shell.tooltip(), "agent-board cannot be reached");
+
+    shell.latest_prints(&answer(3, &[]));
+    assert_eq!(shell.tooltip(), "3 waiting for you");
+    reader.call("update");
+    assert_eq!(shell.runs().len(), 4);
+}
+
+#[test]
+fn a_late_answer_of_a_run_that_was_given_up_changes_nothing() {
+    let shell = Shell::new();
+    let reader = shell.start("reader.luau");
+    let _mark = shell.start("mark.luau");
+    updates_until_the_next_run(&shell, &reader);
+
+    shell.prints(&answer(7, &[]));
+    assert_eq!(shell.tooltip(), "Reading agent-board");
+    reader.call("update");
+    assert_eq!(shell.runs().len(), 2, "the newer run is still going");
+
+    shell.prints(&answer(3, &[]));
+    assert_eq!(shell.tooltip(), "3 waiting for you");
 }
 
 #[test]
@@ -106,5 +180,5 @@ fn a_program_that_is_not_there_is_not_run() {
     shell.has_programs(&[]);
     let _reader = shell.start("reader.luau");
 
-    assert!(shell.runs().is_empty());
+    assert_eq!(shell.runs(), Vec::<Vec<String>>::new());
 }

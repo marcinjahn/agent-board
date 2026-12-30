@@ -1,3 +1,5 @@
+#![allow(clippy::expect_used, reason = "a helper that fails fails its test")]
+
 use serde_json::{Value as Json, json};
 
 use crate::shell::{Entry, Node, Shell, answer, trouble};
@@ -40,7 +42,9 @@ impl Bar {
     }
 
     fn opacity(&self) -> f64 {
-        self.image().props["opacity"].as_f64().unwrap()
+        self.image().props["opacity"]
+            .as_f64()
+            .expect("the opacity is a number")
     }
 }
 
@@ -50,7 +54,7 @@ fn the_mark_is_dimmed_until_the_first_reading() {
 
     assert!(bar.opacity() < 0.5);
     assert!(!bar.is_struck_out());
-    assert!(bar.shell.bar().texts().is_empty());
+    assert_eq!(bar.shell.bar().texts(), Vec::<&str>::new());
     assert_eq!(bar.shell.tooltip(), "Reading agent-board");
 }
 
@@ -61,7 +65,7 @@ fn the_mark_is_quiet_without_a_number_when_nothing_waits() {
     assert!(bar.shell.is_visible());
     assert!(bar.opacity() > 0.5);
     assert!(!bar.is_struck_out());
-    assert!(bar.shell.bar().texts().is_empty());
+    assert_eq!(bar.shell.bar().texts(), Vec::<&str>::new());
     assert_eq!(bar.shell.tooltip(), "Nothing waits for you");
 }
 
@@ -99,7 +103,7 @@ fn one_failed_reading_changes_nothing_and_two_in_a_row_are_trouble() {
     bar.fails_once();
     assert!(bar.is_struck_out());
     assert!(bar.opacity() < 0.5);
-    assert!(bar.shell.bar().texts().is_empty());
+    assert_eq!(bar.shell.bar().texts(), Vec::<&str>::new());
     assert_eq!(bar.shell.tooltip(), "agent-board cannot be reached");
 
     bar.reader.call("update");
@@ -121,7 +125,7 @@ fn a_board_in_trouble_strikes_the_mark_out() {
 
         assert!(bar.is_struck_out());
         assert!(bar.opacity() < 0.5);
-        assert!(bar.shell.bar().texts().is_empty());
+        assert_eq!(bar.shell.bar().texts(), Vec::<&str>::new());
         assert_eq!(bar.shell.tooltip(), tooltip);
     }
 }

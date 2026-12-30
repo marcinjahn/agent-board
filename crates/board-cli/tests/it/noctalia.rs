@@ -172,9 +172,7 @@ fn a_fresh_install_writes_every_file_and_the_record_and_nothing_else() {
     let outside: Vec<PathBuf> = world
         .tree()
         .into_iter()
-        .filter(|(path, entry)| {
-            *entry != Entry::Directory && !path.starts_with(world.plugin())
-        })
+        .filter(|(path, entry)| *entry != Entry::Directory && !path.starts_with(world.plugin()))
         .map(|(path, _)| path)
         .collect();
     assert_eq!(outside, [neighbour]);
@@ -233,7 +231,10 @@ fn a_file_that_is_no_longer_carried_is_removed() {
 
     assert_eq!(
         output,
-        Output::of(0, &installation(&plugin, &removed(&plugin, "old/gone.luau")))
+        Output::of(
+            0,
+            &installation(&plugin, &removed(&plugin, "old/gone.luau"))
+        )
     );
     assert!(!plugin.join("old").exists());
     assert_installed(&world);
@@ -329,10 +330,7 @@ fn a_recorded_path_that_leads_outside_is_left_alone() {
     world.record_also(&recorded);
     let output = world.noctalia("install");
 
-    assert_eq!(
-        output,
-        Output::of(0, &installation(&world.plugin(), &said))
-    );
+    assert_eq!(output, Output::of(0, &installation(&world.plugin(), &said)));
     world.record_also(&recorded);
     let output = world.noctalia("uninstall");
 
@@ -362,10 +360,7 @@ fn status_has_its_three_answers_and_writes_nothing() {
 
     let mut record = world.record();
     record["version"] = json!("0.0.1");
-    write(
-        &world.plugin().join("installed.json"),
-        &record.to_string(),
-    );
+    write(&world.plugin().join("installed.json"), &record.to_string());
     let before = world.tree();
     assert_eq!(
         world.noctalia("status"),
@@ -419,15 +414,15 @@ fn uninstall_keeps_a_file_it_does_not_know() {
 
     let output = world.noctalia("uninstall");
 
-    let left = format!("Left {} alone: it is not a file of this plugin.\n", own.display());
+    let left = format!(
+        "Left {} alone: it is not a file of this plugin.\n",
+        own.display()
+    );
     assert_eq!(
         output,
         Output::of(
             0,
-            &format!(
-                "{}{left}{STEPS_AFTER_UNINSTALL}",
-                removal(&world.plugin())
-            )
+            &format!("{}{left}{STEPS_AFTER_UNINSTALL}", removal(&world.plugin()))
         )
     );
     let remaining: Vec<PathBuf> = fs::read_dir(world.plugin())

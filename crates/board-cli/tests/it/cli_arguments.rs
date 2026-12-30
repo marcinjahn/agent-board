@@ -38,6 +38,12 @@ Callers of the board server:
       who called which route with which credential since it started; see
       'agent-board callers --help'
 
+The widget on the Noctalia bar:
+  waiting [--json]
+      what waits for you on the board; see 'agent-board waiting --help'
+  noctalia install | status | uninstall
+      its files for Noctalia; see 'agent-board noctalia --help'
+
 The board:
   item <id> [json]        show                      done <id> [note]
   finished [<one line>]

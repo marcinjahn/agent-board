@@ -32,7 +32,6 @@ struct Group {
 
 #[derive(Deserialize)]
 struct Session {
-    id: String,
     title: String,
     state: String,
     count: u64,
@@ -101,9 +100,10 @@ pub fn run(json: bool) -> Result<ExitCode, Failure> {
     let ctx = Context::from_env().map_err(|error| Failure::new(error.to_string()))?;
     let board_url = format!("http://127.0.0.1:{}/", ctx.endpoint.port);
     let read = read(&Client::of_owner(&ctx));
-    let code = read
-        .as_ref()
-        .map_or_else(|missing| ExitCode::from(missing.code()), |_| ExitCode::SUCCESS);
+    let code = read.as_ref().map_or_else(
+        |missing| ExitCode::from(missing.code()),
+        |_| ExitCode::SUCCESS,
+    );
     if json {
         println!("{}", Value::Object(document(&board_url, read)));
         return Ok(code);

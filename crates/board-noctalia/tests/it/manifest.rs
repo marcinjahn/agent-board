@@ -1,3 +1,5 @@
+#![allow(clippy::expect_used, reason = "a helper that fails fails its test")]
+
 use board_noctalia::{FILES, PLUGIN_ID, VERSION, id_of};
 
 const NEWEST_PLUGIN_API: i64 = 43;

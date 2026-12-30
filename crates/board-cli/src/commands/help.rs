@@ -476,10 +476,9 @@ This command waits 2 seconds at most and never starts the board server.";
 
 pub const NOCTALIA_ABOUT: &str = "The files of the board's widget for the Noctalia bar.";
 
-pub const NOCTALIA_USAGE: &str = \"agent-board noctalia <VERB> [--data-dir <directory>]\";
+pub const NOCTALIA_USAGE: &str = "agent-board noctalia <VERB> [--data-dir <directory>]";
 
-pub const NOCTALIA_AFTER_HELP: &str =
-    \"  install    write them, or bring them up to date
+pub const NOCTALIA_AFTER_HELP: &str = "  install    write them, or bring them up to date
   status     say whether they are installed, and in which version
   uninstall  remove them
   --data-dir <directory>
@@ -487,23 +486,25 @@ pub const NOCTALIA_AFTER_HELP: &str =
 
 The files go to noctalia/plugins/agent-board/ in the data directory. install
 also writes installed.json there, which names this program, the version and the
-files. A directory that holds another plugin is left as it is. Turning the plugin
-on and putting it on a bar are left to you: install says how.
+files. A directory that holds another plugin is left as it is. Turning the
+plugin on and putting it on a bar are left to you: install says how.
 
 Exit status: 0 done, 1 refused or failed.
-install and uninstall are refused inside a cage. No verb runs another program.\";
+install and uninstall are refused inside a cage. No verb runs another program.";
+
+pub const NOCTALIA_DATA_DIR_HELP: &str = "Instead of $XDG_DATA_HOME or ~/.local/share";
 
 /// What stays with the user once the files are there.
-pub const NOCTALIA_STEPS_AFTER_INSTALL: &str = r#\"Two steps are left, both in Noctalia:
+pub const NOCTALIA_STEPS_AFTER_INSTALL: &str = r#"Two steps are left, both in Noctalia:
   1. noctalia msg plugins enable marcinjahn/agent-board
-  2. Settings, the bar, \"Add widget\", \"agent-board\"; or, in the configuration, a widget with
-     type = \"marcinjahn/agent-board:mark\" named in a bar's start, center or end
-\"#;
+  2. Settings, the bar, "Add widget", "agent-board"; or, in the configuration, a widget with
+     type = "marcinjahn/agent-board:mark" named in a bar's start, center or end
+"#;
 
-pub const NOCTALIA_STEPS_AFTER_UNINSTALL: &str = \"Two steps are left, both in Noctalia:
+pub const NOCTALIA_STEPS_AFTER_UNINSTALL: &str = "Two steps are left, both in Noctalia:
   1. take the widget off the bar
   2. noctalia msg plugins disable marcinjahn/agent-board
-\";
+";
 
 pub const PUSH_ABOUT: &str = "The devices subscribed to the board's push notifications.";
 

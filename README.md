@@ -3374,7 +3374,8 @@ The **bar widget** is the board's mark:
 - With nothing waiting it stays as a quiet mark without a number, "Nothing waits for you".
 - Before the first reading it is dimmed, "Reading agent-board".
 - When the board cannot be reached it is dimmed and crossed off, "agent-board cannot be reached". One
-  reading that fails to run changes nothing; the second in a row does this.
+  reading that fails to run changes nothing; the second in a row does this. A reading without an end
+  is given up, at the earliest after ten seconds, and counts as one that failed.
 - With a board older than the command it looks the same, "The board is older than this widget:
   restart it".
 

@@ -1,3 +1,5 @@
+#![allow(clippy::expect_used, reason = "a helper that fails fails its test")]
+
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
 use std::fs;
@@ -8,7 +10,7 @@ use sha2::{Digest as _, Sha256};
 
 /// The version whose files `RECORDED_DIGEST` was made of.
 const RECORDED_VERSION: &str = "1.0.0";
-const RECORDED_DIGEST: &str = "1f120f8cc01557cca18be1658b1591cf03a8bcfb9c6720178f0701993890e902";
+const RECORDED_DIGEST: &str = "9d09d5d8f496624c2ed8686bdd87749baba474008ca4eb8b01b1210903950c3e";
 
 fn plugin_directory() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))

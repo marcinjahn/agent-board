@@ -22,9 +22,6 @@ mod tests {
 
     #[test]
     fn a_text_is_written_as_the_page_writes_it() {
-        assert_eq!(
-            encode("aZ09-_.!~*'()/ #ż"),
-            "aZ09-_.!~*'()%2F%20%23%C5%BC"
-        );
+        assert_eq!(encode("aZ09-_.!~*'()/ #ż"), "aZ09-_.!~*'()%2F%20%23%C5%BC");
     }
 }

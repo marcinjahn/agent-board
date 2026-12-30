@@ -39,8 +39,7 @@ pub enum Verb {
 
 #[derive(Debug, PartialEq, Eq, Args)]
 pub struct Location {
-    /// Instead of $XDG_DATA_HOME or ~/.local/share
-    #[arg(long, value_name = "directory")]
+    #[arg(long, value_name = "directory", help = help::NOCTALIA_DATA_DIR_HELP)]
     data_dir: Option<PathBuf>,
 }
 
@@ -111,7 +110,10 @@ fn install(directory: &Path) -> Result<ExitCode, Failure> {
     }
     // A link among the plugin's own directories would take the writes somewhere else.
     if let Some(link) = linked_directory(directory).map_err(failed)? {
-        eprintln!("{} is a symbolic link; nothing was changed.", link.display());
+        eprintln!(
+            "{} is a symbolic link; nothing was changed.",
+            link.display()
+        );
         return Ok(ExitCode::FAILURE);
     }
     let binary = env::current_exe()
@@ -217,8 +219,7 @@ fn refuse(directory: &Path) -> ExitCode {
 
 fn find(directory: &Path) -> Result<Found, InstallError> {
     let inspect = InstallError::io("inspect", directory);
-    let Some(metadata) =
-        text_file::if_there(fs::symlink_metadata(directory)).map_err(inspect)?
+    let Some(metadata) = text_file::if_there(fs::symlink_metadata(directory)).map_err(inspect)?
     else {
         return Ok(Found::Nothing);
     };

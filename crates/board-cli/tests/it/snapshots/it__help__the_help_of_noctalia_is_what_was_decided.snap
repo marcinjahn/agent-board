@@ -14,8 +14,8 @@ Usage: agent-board noctalia <VERB> [--data-dir <directory>]
 
 The files go to noctalia/plugins/agent-board/ in the data directory. install
 also writes installed.json there, which names this program, the version and the
-files. A directory that holds another plugin is left as it is. Turning the plugin
-on and putting it on a bar are left to you: install says how.
+files. A directory that holds another plugin is left as it is. Turning the
+plugin on and putting it on a bar are left to you: install says how.
 
 Exit status: 0 done, 1 refused or failed.
 install and uninstall are refused inside a cage. No verb runs another program.
