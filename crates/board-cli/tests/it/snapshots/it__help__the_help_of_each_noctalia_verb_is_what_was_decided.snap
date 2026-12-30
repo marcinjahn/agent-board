@@ -1,0 +1,27 @@
+---
+source: crates/board-cli/tests/it/help.rs
+expression: "texts.join(\"----\\n\")"
+---
+Write the files of the bar widget, or bring them up to date
+
+Usage: agent-board noctalia install [OPTIONS]
+
+Options:
+      --data-dir <directory>  Instead of $XDG_DATA_HOME or ~/.local/share
+  -h, --help                  Print this help
+----
+Say whether they are installed, and in which version
+
+Usage: agent-board noctalia status [OPTIONS]
+
+Options:
+      --data-dir <directory>  Instead of $XDG_DATA_HOME or ~/.local/share
+  -h, --help                  Print this help
+----
+Remove the files of the bar widget
+
+Usage: agent-board noctalia uninstall [OPTIONS]
+
+Options:
+      --data-dir <directory>  Instead of $XDG_DATA_HOME or ~/.local/share
+  -h, --help                  Print this help

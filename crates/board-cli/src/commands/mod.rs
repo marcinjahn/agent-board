@@ -17,6 +17,7 @@ mod help;
 pub mod initiative;
 pub mod item;
 pub mod lifeline;
+pub mod noctalia;
 pub mod pair;
 pub mod push;
 mod running_server;
@@ -25,6 +26,7 @@ pub mod session_host;
 pub mod show;
 pub mod start_note;
 pub mod usage;
+pub mod waiting;
 
 use std::ffi::OsString;
 use std::path::PathBuf;
@@ -39,7 +41,7 @@ use current_session::{SessionOption, ignored_argument};
 use help::USAGE;
 
 /// The commands that have a `--help` and usage errors of their own.
-const COMMANDS_WITH_HELP: [&str; 17] = [
+const COMMANDS_WITH_HELP: [&str; 19] = [
     "launch",
     "list",
     "attach",
@@ -57,6 +59,8 @@ const COMMANDS_WITH_HELP: [&str; 17] = [
     "devices",
     "usage",
     "callers",
+    "waiting",
+    "noctalia",
 ];
 
 const OLDER_SERVER: &str = "the board server is older than this command and has to be restarted";
@@ -296,6 +300,31 @@ pub enum Command {
         term_width = 80
     )]
     Callers,
+    #[command(
+        about = help::WAITING_ABOUT,
+        override_usage = help::WAITING_USAGE,
+        help_template = help::BOARD_TEMPLATE,
+        after_help = help::WAITING_AFTER_HELP,
+        color = ColorChoice::Never,
+        term_width = 80
+    )]
+    Waiting {
+        #[arg(long)]
+        json: bool,
+    },
+    #[command(
+        about = help::NOCTALIA_ABOUT,
+        override_usage = help::NOCTALIA_USAGE,
+        help_template = help::BOARD_TEMPLATE,
+        after_help = help::NOCTALIA_AFTER_HELP,
+        arg_required_else_help = false,
+        color = ColorChoice::Never,
+        term_width = 80
+    )]
+    Noctalia {
+        #[command(subcommand)]
+        verb: noctalia::Verb,
+    },
     /// Host a shell in the foreground, without a terminal
     #[command(hide = true)]
     LaunchShell {
@@ -762,6 +791,12 @@ Callers of the board server:
   callers
       who called which route with which credential since it started; see
       'agent-board callers --help'
+
+The widget on the Noctalia bar:
+  waiting [--json]
+      what waits for you on the board; see 'agent-board waiting --help'
+  noctalia install | status | uninstall
+      its files for Noctalia; see 'agent-board noctalia --help'
 
 The board:
   item <id> [json]        show                      done <id> [note]

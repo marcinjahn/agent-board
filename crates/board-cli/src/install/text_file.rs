@@ -1,5 +1,5 @@
-//! Reading, atomically replacing and atomically creating the small files `install` manages. What
-//! is written is on the disk, under its name, when the function returns.
+//! Reading, atomically replacing and atomically creating the small files the install commands
+//! manage. What is written is on the disk, under its name, when the function returns.
 
 use std::fs::{self, File, Permissions};
 use std::io::{self, Write as _};
@@ -11,7 +11,7 @@ use tempfile::NamedTempFile;
 use super::InstallError;
 
 /// Reads a file, or returns `None` if it does not exist.
-pub(super) fn read(path: &Path) -> Result<Option<String>, InstallError> {
+pub(crate) fn read(path: &Path) -> Result<Option<String>, InstallError> {
     if_there(fs::read_to_string(path)).map_err(InstallError::io("read", path))
 }
 
@@ -25,7 +25,7 @@ pub(super) fn read_bytes(path: &Path) -> Result<Option<(Vec<u8>, Permissions)>, 
 }
 
 /// The result of an operation on something that may not exist.
-pub(super) fn if_there<T>(result: io::Result<T>) -> io::Result<Option<T>> {
+pub(crate) fn if_there<T>(result: io::Result<T>) -> io::Result<Option<T>> {
     match result {
         Ok(value) => Ok(Some(value)),
         Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
@@ -35,7 +35,7 @@ pub(super) fn if_there<T>(result: io::Result<T>) -> io::Result<Option<T>> {
 
 /// The permissions of a file this module creates: readable by everyone, as unit and
 /// configuration files usually are.
-const NEW_FILE_MODE: u32 = 0o644;
+pub(crate) const NEW_FILE_MODE: u32 = 0o644;
 
 /// Replaces an existing file's content by renaming a finished temporary file over it,
 /// so a reader sees either the old or the new content and the permissions are kept.
@@ -63,7 +63,7 @@ pub(super) fn write(path: &Path, content: &str) -> Result<(), InstallError> {
 
 /// Puts a file with `content` and `permissions` at `path`, in place of any file or link there, and
 /// creates its directory when needed.
-pub(super) fn put(
+pub(crate) fn put(
     path: &Path,
     content: &[u8],
     permissions: Permissions,
@@ -87,7 +87,7 @@ pub(super) fn create_new(path: &Path, content: &str) -> Result<bool, InstallErro
 }
 
 /// Makes the creation, renaming or removal of the entry `path` of its directory last.
-pub(super) fn sync_entry(path: &Path) -> Result<(), InstallError> {
+pub(crate) fn sync_entry(path: &Path) -> Result<(), InstallError> {
     let dir = directory_of(path)?;
     File::open(dir)
         .and_then(|dir| dir.sync_all())

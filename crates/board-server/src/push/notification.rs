@@ -2,13 +2,13 @@
 //! the page's service worker reads as well.
 
 use std::borrow::Cow;
-use std::fmt::Write as _;
 use std::time::Duration;
 
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use board_core::config::BOARD_NAME;
 use board_core::notices::{Kind, Notice};
+use board_core::uri_component;
 use serde_json::json;
 use sha2::{Digest, Sha256};
 
@@ -140,30 +140,17 @@ impl Notification {
             return format!("{origin}/");
         };
         let within = match (&self.item, self.view) {
-            (Some(item), _) => format!("/item/{}", encode_uri_component(item)),
+            (Some(item), _) => format!("/item/{}", uri_component::encode(item)),
             (None, Some(view)) => format!("/{view}"),
             (None, None) => String::new(),
         };
-        format!("{origin}/#{}{within}", encode_uri_component(sid))
+        format!("{origin}/#{}{within}", uri_component::encode(sid))
     }
 }
 
 fn digest(tag: &str) -> String {
     let mut encoded = URL_SAFE_NO_PAD.encode(Sha256::digest(tag.as_bytes()));
     encoded.truncate(TOPIC_CHARS);
-    encoded
-}
-
-/// As the JavaScript function of that name, with which the page writes its own addresses.
-fn encode_uri_component(text: &str) -> String {
-    let mut encoded = String::with_capacity(text.len());
-    for byte in text.bytes() {
-        if byte.is_ascii_alphanumeric() || b"-_.!~*'()".contains(&byte) {
-            encoded.push(char::from(byte));
-        } else {
-            let _ = write!(encoded, "%{byte:02X}");
-        }
-    }
     encoded
 }
 
@@ -396,14 +383,6 @@ mod tests {
         assert_eq!(unnamed.get("item"), None);
         assert_eq!(unnamed["notification"]["navigate"], session);
         assert_eq!(unnamed["notification"]["title"], "Fix the build");
-    }
-
-    #[test]
-    fn a_session_id_is_written_in_an_address_as_the_page_writes_it() {
-        assert_eq!(
-            encode_uri_component("aZ09-_.!~*'()/ #ż"),
-            "aZ09-_.!~*'()%2F%20%23%C5%BC"
-        );
     }
 
     #[test]

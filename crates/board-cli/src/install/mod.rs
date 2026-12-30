@@ -13,7 +13,7 @@ pub mod settings;
 pub mod skill_link;
 #[cfg(test)]
 mod test_support;
-mod text_file;
+pub(crate) mod text_file;
 
 use std::fmt;
 use std::fs;

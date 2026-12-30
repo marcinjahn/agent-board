@@ -1,0 +1,21 @@
+---
+source: crates/board-cli/tests/it/help.rs
+expression: "help_of(&[\"noctalia\", \"--help\"], false)"
+---
+The files of the board's widget for the Noctalia bar.
+
+Usage: agent-board noctalia <VERB> [--data-dir <directory>]
+
+  install    write them, or bring them up to date
+  status     say whether they are installed, and in which version
+  uninstall  remove them
+  --data-dir <directory>
+             the data directory, instead of $XDG_DATA_HOME or ~/.local/share
+
+The files go to noctalia/plugins/agent-board/ in the data directory. install
+also writes installed.json there, which names this program, the version and the
+files. A directory that holds another plugin is left as it is. Turning the plugin
+on and putting it on a bar are left to you: install says how.
+
+Exit status: 0 done, 1 refused or failed.
+install and uninstall are refused inside a cage. No verb runs another program.

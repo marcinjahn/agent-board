@@ -38,6 +38,12 @@ Callers of the board server:
       who called which route with which credential since it started; see
       'agent-board callers --help'
 
+The widget on the Noctalia bar:
+  waiting [--json]
+      what waits for you on the board; see 'agent-board waiting --help'
+  noctalia install | status | uninstall
+      its files for Noctalia; see 'agent-board noctalia --help'
+
 The board:
   item <id> [json]        show                      done <id> [note]
   finished [<one line>]
@@ -451,6 +457,53 @@ for its kinds of caller alone. Nothing is refused because of this record.
 
 A session key on a tab that is not its session's own is marked \"another's tab\".
 This command never starts the board server.";
+
+pub const WAITING_ABOUT: &str = "What waits for you on the board, session by session.";
+
+pub const WAITING_USAGE: &str = "agent-board waiting [--json]";
+
+pub const WAITING_AFTER_HELP: &str =
+    "  --json  one JSON document instead of the words, whatever happened
+
+Prints how many items wait for you, then a line for each session that has any.
+The document of --json holds state (ok, unreachable or older board), boardUrl
+and widgetVersion. With ok it also holds version, total and groups, each session
+with the address of its tab; with unreachable, the reason.
+
+Exit status: 0 printed, 3 the board cannot be reached, 4 the board is older
+than this command.
+This command waits 2 seconds at most and never starts the board server.";
+
+pub const NOCTALIA_ABOUT: &str = "The files of the board's widget for the Noctalia bar.";
+
+pub const NOCTALIA_USAGE: &str = \"agent-board noctalia <VERB> [--data-dir <directory>]\";
+
+pub const NOCTALIA_AFTER_HELP: &str =
+    \"  install    write them, or bring them up to date
+  status     say whether they are installed, and in which version
+  uninstall  remove them
+  --data-dir <directory>
+             the data directory, instead of $XDG_DATA_HOME or ~/.local/share
+
+The files go to noctalia/plugins/agent-board/ in the data directory. install
+also writes installed.json there, which names this program, the version and the
+files. A directory that holds another plugin is left as it is. Turning the plugin
+on and putting it on a bar are left to you: install says how.
+
+Exit status: 0 done, 1 refused or failed.
+install and uninstall are refused inside a cage. No verb runs another program.\";
+
+/// What stays with the user once the files are there.
+pub const NOCTALIA_STEPS_AFTER_INSTALL: &str = r#\"Two steps are left, both in Noctalia:
+  1. noctalia msg plugins enable marcinjahn/agent-board
+  2. Settings, the bar, \"Add widget\", \"agent-board\"; or, in the configuration, a widget with
+     type = \"marcinjahn/agent-board:mark\" named in a bar's start, center or end
+\"#;
+
+pub const NOCTALIA_STEPS_AFTER_UNINSTALL: &str = \"Two steps are left, both in Noctalia:
+  1. take the widget off the bar
+  2. noctalia msg plugins disable marcinjahn/agent-board
+\";
 
 pub const PUSH_ABOUT: &str = "The devices subscribed to the board's push notifications.";
 

@@ -41,6 +41,18 @@ pub struct NoAnswer {
 }
 
 impl NoAnswer {
+    /// Whether nothing took the connection.
+    #[must_use]
+    pub fn nothing_listened(&self) -> bool {
+        self.curl_exit == CURL_COULDNT_CONNECT
+    }
+
+    /// Whether the time for the request ran out.
+    #[must_use]
+    pub fn timed_out(&self) -> bool {
+        self.curl_exit == CURL_TIMED_OUT
+    }
+
     fn of(error: &TransportError) -> Self {
         let curl_exit = match error {
             TransportError::Timeout(_) => CURL_TIMED_OUT,

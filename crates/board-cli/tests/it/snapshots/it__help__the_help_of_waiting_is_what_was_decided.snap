@@ -1,0 +1,18 @@
+---
+source: crates/board-cli/tests/it/help.rs
+expression: "help_of(&[\"waiting\", \"--help\"], false)"
+---
+What waits for you on the board, session by session.
+
+Usage: agent-board waiting [--json]
+
+  --json  one JSON document instead of the words, whatever happened
+
+Prints how many items wait for you, then a line for each session that has any.
+The document of --json holds state (ok, unreachable or older board), boardUrl
+and widgetVersion. With ok it also holds version, total and groups, each session
+with the address of its tab; with unreachable, the reason.
+
+Exit status: 0 printed, 3 the board cannot be reached, 4 the board is older
+than this command.
+This command waits 2 seconds at most and never starts the board server.

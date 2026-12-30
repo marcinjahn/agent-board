@@ -7,7 +7,7 @@ use std::process::{Command, Output, Stdio};
 
 use tempfile::TempDir;
 
-const COMMANDS_WITH_HELP: [&str; 17] = [
+const COMMANDS_WITH_HELP: [&str; 19] = [
     "launch",
     "list",
     "attach",
@@ -25,7 +25,10 @@ const COMMANDS_WITH_HELP: [&str; 17] = [
     "devices",
     "usage",
     "callers",
+    "waiting",
+    "noctalia",
 ];
+const NOCTALIA_VERBS: [&str; 3] = ["install", "status", "uninstall"];
 const VERBS: [&str; 7] = ["hub", "add", "state", "run", "note", "list", "find"];
 const PUSH_VERBS: [&str; 4] = ["list", "remove", "test", "status"];
 
@@ -183,6 +186,25 @@ fn the_help_of_callers_is_what_was_decided_callers_record() {
 }
 
 #[test]
+fn the_help_of_waiting_is_what_was_decided() {
+    insta::assert_snapshot!(help_of(&["waiting", "--help"], false));
+}
+
+#[test]
+fn the_help_of_noctalia_is_what_was_decided() {
+    insta::assert_snapshot!(help_of(&["noctalia", "--help"], false));
+}
+
+#[test]
+fn the_help_of_each_noctalia_verb_is_what_was_decided() {
+    let texts: Vec<String> = NOCTALIA_VERBS
+        .iter()
+        .map(|verb| help_of(&["noctalia", verb, "--help"], false))
+        .collect();
+    insta::assert_snapshot!(texts.join("----\n"));
+}
+
+#[test]
 fn the_top_level_help_is_what_was_decided() {
     insta::assert_snapshot!(help_of(&["--help"], false));
 }
@@ -210,6 +232,9 @@ fn the_short_flag_is_the_same_help() {
         &["devices", "revoke"],
         &["usage"],
         &["callers"],
+        &["waiting"],
+        &["noctalia"],
+        &["noctalia", "install"],
         &[],
     ] {
         let mut long = args.to_vec();
@@ -244,6 +269,9 @@ fn help_needs_no_terminal_no_server_and_works_inside_a_cage() {
         &["devices", "revoke", "--help"],
         &["usage", "--help"],
         &["callers", "--help"],
+        &["waiting", "--help"],
+        &["noctalia", "--help"],
+        &["noctalia", "install", "--help"],
     ] {
         let outside = help_of(args, false);
         assert!(!outside.is_empty(), "{args:?}");
@@ -284,6 +312,11 @@ fn no_line_of_any_help_is_longer_than_80_columns() {
         PUSH_VERBS
             .iter()
             .map(|verb| help_of(&["push", verb, "--help"], false)),
+    );
+    texts.extend(
+        NOCTALIA_VERBS
+            .iter()
+            .map(|verb| help_of(&["noctalia", verb, "--help"], false)),
     );
     texts.push(help_of(&["devices", "revoke", "--help"], false));
     for text in texts {

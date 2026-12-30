@@ -11,9 +11,11 @@ use board_cli::commands::cleanup;
 use board_cli::commands::current_session::ENVIRONMENT_ID;
 use board_cli::commands::devices;
 use board_cli::commands::event::Stamp;
+use board_cli::commands::noctalia;
 use board_cli::commands::pair;
 use board_cli::commands::push;
 use board_cli::commands::usage;
+use board_cli::commands::waiting;
 use board_cli::commands::{self, ClientCommand, Command, Failure, Parsed, session_host};
 use board_cli::context::Context;
 use board_cli::install::{self, InstallContext};
@@ -92,6 +94,8 @@ fn main() -> ExitCode {
         Command::Devices { verb } => finish(devices::run(verb)),
         Command::Usage => finish(usage::run()),
         Command::Callers => finish(callers::run()),
+        Command::Waiting { json } => finish(waiting::run(json)),
+        Command::Noctalia { verb } => finish(noctalia::run(verb)),
         Command::PtyTrampoline {
             without_program_pid,
             slave,
