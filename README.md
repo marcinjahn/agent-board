@@ -2927,7 +2927,7 @@ from a terminal. Use the session from the board, join it with that command, or o
 from its menu.
 
 The menu of a live controllable session, however it was started, has the line `agent-board attach
-<name>` with a "Copy" button, and "Open a terminal window on the desktop". The latter opens a window
+<name>` with a "Copy" button, and "Open a window on the desktop". The latter opens a terminal window
 that runs `attach`, where a start's window would open; closing it leaves the session running. It
 needs what a start with a window needs, and when no window opens the menu says why and the session is
 untouched. It works also with `AGENT_BOARD_START_WINDOW=0`.

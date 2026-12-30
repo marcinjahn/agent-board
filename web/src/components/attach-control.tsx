@@ -2,8 +2,9 @@
    terminal, and the one that opens a terminal window for it. */
 
 import { createRef } from "preact";
+import { useLayoutEffect, useRef } from "preact/hooks";
 
-import { openSessionWindow } from "../session-window.ts";
+import { openSessionWindow, splitAtNames } from "../session-window.ts";
 import type { WindowSaid } from "../stores/selection.ts";
 import { CommandToCopy } from "./command-to-copy.tsx";
 
@@ -31,21 +32,36 @@ function WindowLine({
   underWay,
   said,
 }: Pick<AttachSnapshot, "underWay" | "said">) {
+  const words = underWay ? "Opening a window on the desktop…" : said?.words;
+  const line = useRef<HTMLParagraphElement>(null);
+  /* The entry can stand at the lower edge of what scrolls, with the line below it. */
+  useLayoutEffect(() => {
+    line.current?.scrollIntoView({ block: "nearest" });
+  }, [words]);
+  if (!words) return null;
   if (!underWay && said?.look === "failure")
     return (
-      <span key="failure" class="pause-reason" role="alert">
-        {said.words}
+      <span
+        key="failure"
+        ref={line}
+        class="pause-reason window-line"
+        role="alert"
+      >
+        {words}
       </span>
     );
-  const words = underWay ? "Opening a window on the desktop…" : said?.words;
-  if (!words) return null;
   return (
     <p
       key="says"
-      class={"entry-says" + (said?.look === "notice" ? " notice" : "")}
+      ref={line}
+      class={
+        "entry-says window-line" + (said?.look === "notice" ? " notice" : "")
+      }
       role="status"
     >
-      {words}
+      {splitAtNames(words, said?.names ?? []).map((part, index) =>
+        index % 2 ? <span class="output-name">{part}</span> : part,
+      )}
     </p>
   );
 }
@@ -72,7 +88,7 @@ export function AttachControl({ attach }: { attach: AttachSnapshot | null }) {
               if (!attach.underWay) void openSessionWindow(attach.sid);
             }}
           >
-            Open a terminal window on the desktop
+            Open a window on the desktop
           </button>
           <WindowLine underWay={attach.underWay} said={attach.said} />
         </>

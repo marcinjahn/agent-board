@@ -606,11 +606,12 @@ What browsers do, as read on 2026-12-30:
   it off, `available` and `reason` of `withoutWindow`, and no notice. `window` is sent only where the
   switch differs from `openWindow`, and a server without `openWindow` gets no switch.
 - The session menu of a live session with a `name` has two entries: the line `agent-board attach
-  <name>` (`#session-attach`) with "Copy", and "Open a terminal window on the desktop"
+  <name>` (`#session-attach`) with "Copy", and "Open a window on the desktop"
   (`#session-window`), which posts `{}` to `/api/sessions/<sid>/window`. The menu stays open, and one
   line under the entry says what the press did: that the window is being opened, then `says` of the
   answer's `window`, or the server's words when it is refused. The line goes when the menu closes or
-  the entry is pressed again.
+  the entry is pressed again. As its words change, the line is brought into sight, and the names of
+  outputs that the answer's `window` gives stay whole in it.
 - On a phone the session menu is a modal dialog, and everything outside one is inert, so the hidden
   field that `copyText()` selects without `navigator.clipboard` has to stand in the topmost open
   dialog rather than in the body.

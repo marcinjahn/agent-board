@@ -13,6 +13,7 @@ import {
 import { hold, listsScroller, rowOf, shelves } from "./overview";
 import { standInForClipboard } from "./support/clipboard";
 import { rectangleOf, scrollOf } from "./support/geometry";
+import { suiteFont } from "./support/suite-font";
 import { expect, test, TestSessions } from "./support/test";
 import { useWideFont } from "./support/wide-font";
 import { colourOf, edgeOf, TAG_ROUTE } from "./tagged-sessions";
@@ -708,6 +709,172 @@ const windowEntry = (page: Page) =>
 const windowLine = (page: Page) =>
   sessionMenu(page).locator("#attach-actions").getByRole("status");
 
+/** On how many lines each place in `element` that reads `name` stands. */
+const linesOfName = (element: Locator, name: string) =>
+  element.evaluate((element, name) => {
+    const walker = document.createTreeWalker(element, NodeFilter.SHOW_TEXT);
+    const texts: Text[] = [];
+    while (walker.nextNode()) texts.push(walker.currentNode as Text);
+    /* The text node and the offset in it of a character of the element's text. */
+    const characterAt = (offset: number): [Text, number] => {
+      for (const text of texts) {
+        if (offset < text.length) return [text, offset];
+        offset -= text.length;
+      }
+      throw new Error("past the end of the text");
+    };
+    const all = element.textContent!;
+    const lines: number[] = [];
+    for (
+      let at = all.indexOf(name);
+      at >= 0;
+      at = all.indexOf(name, at + name.length)
+    ) {
+      const range = document.createRange();
+      range.setStart(...characterAt(at));
+      const [last, offset] = characterAt(at + name.length - 1);
+      range.setEnd(last, offset + 1);
+      const tops = Array.from(range.getClientRects())
+        .filter(({ width }) => width > 0)
+        .map(({ top }) => Math.round(top));
+      lines.push(new Set(tops).size);
+    }
+    return lines;
+  }, name);
+
+/** How far the line ends above the lower edge of what scrolls it. */
+const roomBelow = (line: Locator) =>
+  line.evaluate((element) => {
+    let box = element.parentElement!;
+    while (!/auto|scroll/.test(getComputedStyle(box).overflowY))
+      box = box.parentElement!;
+    return (
+      box.getBoundingClientRect().bottom -
+      element.getBoundingClientRect().bottom
+    );
+  });
+
+/** How far everything around an element is scrolled. */
+const scrollsAround = (element: Locator) =>
+  element.evaluate((element) => {
+    const tops: number[] = [];
+    for (let box = element.parentElement; box; box = box.parentElement)
+      tops.push(box.scrollTop);
+    return tops;
+  });
+
+const POWERED_OFF =
+  "A window opened, but the monitors are powered off, so it has no workspace of its own; it will appear on the workspace a monitor shows when the monitors come on";
+
+for (const { what, phone, size, status, reply } of [
+  {
+    what: "the sentence on a window",
+    phone: true,
+    size: { width: 375, height: 667 },
+    status: 200,
+    reply: { window: { outcome: "waiting", says: POWERED_OFF } },
+  },
+  {
+    what: "the sentence on a window",
+    phone: false,
+    size: { width: 1400, height: 420 },
+    status: 200,
+    reply: { window: { outcome: "waiting", says: POWERED_OFF } },
+  },
+  {
+    what: "why there is no window",
+    phone: true,
+    size: { width: 375, height: 667 },
+    status: 409,
+    reply: { error: "No window can be opened: there is no desktop" },
+  },
+])
+  test(`a press at the lower edge of a ${size.width}x${size.height} window brings ${what} into sight`, async ({
+    page,
+    isMobile,
+    sessions,
+  }) => {
+    test.skip(isMobile !== phone, "the size is the other device's");
+    await page.route(WINDOW_ROUTE, (route) =>
+      route.fulfill({ status, json: reply }),
+    );
+    const { sid } = await sessions.add();
+    if (phone) await answerControls(page, sid, { pausable: true });
+    await page.setViewportSize(size);
+    await page.goto(`/#${sid}`);
+    await openSessionMenu(page);
+    if (phone)
+      await expect(sessionMenu(page).locator("#session-pause")).toBeVisible();
+
+    await windowEntry(page).evaluate((entry) =>
+      entry.scrollIntoView({ block: "end" }),
+    );
+    await windowEntry(page).click();
+
+    const line = sessionMenu(page).locator(".window-line");
+    await expect(line).toHaveText(reply.error ?? POWERED_OFF);
+    await expect(line).toBeInViewport({ ratio: 1 });
+    expect(await roomBelow(line), "the room below").toBeGreaterThanOrEqual(8);
+    await expect(windowEntry(page)).toBeFocused();
+  });
+
+test("nothing scrolls for a line on a window that is in sight already", async ({
+  page,
+  isMobile,
+  sessions,
+}) => {
+  await page.route(WINDOW_ROUTE, (route) => route.fulfill({ json: {} }));
+  const { sid } = await sessions.add();
+  if (isMobile) await page.setViewportSize({ width: 375, height: 667 });
+  await page.goto(`/#${sid}`);
+  await openSessionMenu(page);
+  await expect(windowEntry(page)).toBeInViewport({ ratio: 1 });
+  const before = await scrollsAround(windowEntry(page));
+
+  await windowEntry(page).click();
+  await expect(windowLine(page)).toHaveText("A window opened on the desktop");
+  await expect(windowLine(page)).toBeInViewport({ ratio: 1 });
+  expect(await scrollsAround(windowEntry(page))).toEqual(before);
+});
+
+test("the name of an output is not broken in the line on a window", async ({
+  page,
+  isMobile,
+  sessions,
+}) => {
+  test.skip(isMobile, "a name falls at the end of a line in the desk's panel");
+  const says = "A window opened on workspace 7 of DP-3";
+  await page.route(WINDOW_ROUTE, (route) =>
+    route.fulfill({
+      json: { window: { outcome: "opened", output: "DP-3", says } },
+    }),
+  );
+  const { sid } = await sessions.add();
+  await page.goto(`/#${sid}`);
+  await openSessionMenu(page);
+
+  await windowEntry(page).click();
+  await expect(windowLine(page)).toHaveText(says);
+  expect(await linesOfName(windowLine(page), "DP-3")).toEqual([1]);
+  expect(await windowLine(page).textContent()).toBe(says);
+});
+
+test("on a desk the entry for a window is one line", async ({
+  page,
+  isMobile,
+  sessions,
+}) => {
+  test.skip(isMobile, "the desk's panel has the width in question");
+  test.skip(suiteFont() !== undefined, "a wide font may wrap the words");
+  const { sid } = await sessions.add();
+  await page.goto(`/#${sid}`);
+  await openSessionMenu(page);
+
+  const entry = windowEntry(page);
+  const words = (await entry.textContent())!;
+  expect(await linesOfName(entry, words), words).toEqual([1]);
+});
+
 test(
   "the menu of a live session with a name says how to join it and offers a window, above Archive",
   { tag: "@any-size" },
@@ -722,9 +889,7 @@ test(
       `agent-board attach ${sid}`,
     );
     await expect(menu.locator("#session-attach-copy")).toHaveText("Copy");
-    await expect(windowEntry(page)).toHaveText(
-      "Open a terminal window on the desktop",
-    );
+    await expect(windowEntry(page)).toHaveText("Open a window on the desktop");
     const below = async (id: string) =>
       (await rectangleOf(menu.locator(id))).top;
     expect(await below("#session-attach")).toBeLessThan(
@@ -872,9 +1037,12 @@ test(
   "markup in what the server says of a window is shown as it is written",
   { tag: "@any-size" },
   async ({ page, sessions }) => {
-    const says = 'A window opened on workspace <b id="bold">7</b> of DP-3';
+    const output = '<b id="bold">7</b>';
+    const says = `A window opened on workspace ${output} of DP-3`;
     await page.route(WINDOW_ROUTE, (route) =>
-      route.fulfill({ json: { window: { outcome: "opened", says } } }),
+      route.fulfill({
+        json: { window: { outcome: "opened", output, says } },
+      }),
     );
     const { sid } = await sessions.add();
     await page.goto(`/#${sid}`);
@@ -882,6 +1050,7 @@ test(
 
     await windowEntry(page).click();
     await expect(windowLine(page)).toHaveText(says);
+    expect(await windowLine(page).textContent()).toBe(says);
     await expect(page.locator("#bold")).toHaveCount(0);
   },
 );
@@ -894,8 +1063,14 @@ test("in a wide font the longest sentence on a window stays inside a phone's men
   test.skip(!isMobile, "only a phone's menu is this narrow");
   const says =
     "The window opened on DP-3 (Maker Model 0001), because the session output DP-9 is not connected; A window opened on workspace 7 of DP-3, not on a new workspace; it was left there";
+  const window = {
+    outcome: "opened",
+    output: "DP-3",
+    fallback: { configured: "DP-9", reason: "notConnected", used: "DP-3" },
+    says,
+  };
   await page.route(WINDOW_ROUTE, (route) =>
-    route.fulfill({ json: { window: { outcome: "opened", says } } }),
+    route.fulfill({ json: { window } }),
   );
   const { sid } = await sessions.add();
   await page.setViewportSize({ width: 375, height: 667 });
@@ -915,8 +1090,15 @@ test("in a wide font the longest sentence on a window stays inside a phone's men
   const { left, right } = await rectangleOf(line);
   expect(left).toBeGreaterThanOrEqual(sheet.left);
   expect(right).toBeLessThanOrEqual(sheet.right);
+  expect(await line.textContent()).toBe(says);
   await pressForTrial(page, "#archive");
   await pressForTrial(page, "#end-session");
+  /* Where a line ends depends on the width, so at some of these one ends at a name. */
+  for (let width = 320; width <= 430; width += 5) {
+    await page.setViewportSize({ width, height: 667 });
+    expect(await linesOfName(line, "DP-3"), `DP-3 at ${width}`).toEqual([1, 1]);
+    expect(await linesOfName(line, "DP-9"), `DP-9 at ${width}`).toEqual([1]);
+  }
 });
 
 test(

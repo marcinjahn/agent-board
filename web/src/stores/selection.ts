@@ -69,6 +69,8 @@ export type WindowSaid = {
   sid: string;
   look: "plain" | "notice" | "failure";
   words: string;
+  /* The outputs that the words name. */
+  names: string[];
 };
 
 /* Of the last press, until the next one or until the menu is closed. */

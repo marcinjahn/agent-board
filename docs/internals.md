@@ -356,7 +356,7 @@ back when the tag goes, at a detach and at the session's end (`host/viewers.rs`)
 - `TransientUnits` (`board-desktop/src/transient_unit.rs`) is the one piece that runs a line as a
   unit, for the `plain` placement and for a start without a window.
 - A placement looks for the window of the process that the opening spawned, by the ancestry its
-  watch gives: for a start, the session host's, and for "Open a terminal window on the desktop"
+  watch gives: for a start, the session host's, and for "Open a window on the desktop"
   (`POST /api/sessions/<sid>/window`), that of the `agent-board attach` it spawned, since a session
   that already runs is no ancestor of its new window. The board knows its own `attach` by a random
   word of that opening, which it gives by the hidden option `attach --opening <word> <name>`. No

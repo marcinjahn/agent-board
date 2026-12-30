@@ -3464,6 +3464,17 @@
     color: var(--mark-warn);
   }
 
+  /* Brought into sight as its words change, with a little room left below it. */
+  .window-line {
+    scroll-margin-bottom: var(--space-3);
+  }
+
+  /* A name moves to the next line as a whole, and breaks only where it is wider than a line. */
+  .window-line .output-name {
+    display: inline-block;
+    max-width: 100%;
+  }
+
   .pause-reason {
     margin: 0;
     color: var(--mark-bad);

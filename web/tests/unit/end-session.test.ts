@@ -661,7 +661,12 @@ test("the menu joins and opens a live session that has a name", async () => {
   Selection.windowsOpening.value = { a: true };
   assert.strictEqual(menuOf("a")?.attach?.underWay, true);
 
-  const ofA = { sid: "a", look: "failure", words: "no desktop" } as const;
+  const ofA = {
+    sid: "a",
+    look: "failure" as const,
+    words: "no desktop",
+    names: [],
+  };
   Selection.windowSaid.value = ofA;
   assert.deepStrictEqual(menuOf("a")?.attach?.said, ofA);
   Selection.windowSaid.value = { ...ofA, sid: "b" };
@@ -672,13 +677,14 @@ test("the menu joins and opens a live session that has a name", async () => {
 async function menuOnThePage() {
   let ofA: Partial<Session> = {};
   let refused = false;
+  let answer: object = {};
   const board = () => ({ sessions: [session("a", ofA), session("b")] });
   vi.stubGlobal("fetch", async (path: string) => {
     if (path.startsWith("api/board"))
       return new Response(JSON.stringify(board()));
     if (refused) return new Response("{}", { status: 500 });
     ofA = { archived: true };
-    return new Response("{}");
+    return new Response(JSON.stringify(answer));
   });
   const browser = new BrowserHistory("#a");
   let arrangement = "desk";
@@ -767,6 +773,9 @@ async function menuOnThePage() {
     refuse: () => {
       refused = true;
     },
+    answerWith: (body: object) => {
+      answer = body;
+    },
     /* Reads a board that has the session a with these fields. */
     readWith: (fields: Partial<Session>) => {
       ofA = fields;
@@ -837,6 +846,51 @@ describe("the menu on the page", { timeout: 30_000 }, () => {
       sid: "a",
       look: "plain",
       words: "A window opened on the desktop",
+      names: [],
+    });
+  });
+
+  test("it cuts a sentence at whole names, the longest first", async () => {
+    /* The module needs the page that this sets up. */
+    await menuOnThePage();
+    const { splitAtNames } = await import("../../src/session-window.ts");
+    assert.deepStrictEqual(
+      splitAtNames("DP-3, not eDP-3 or DP-30: DP-3", ["DP-3"]),
+      ["", "DP-3", ", not eDP-3 or DP-30: ", "DP-3", ""],
+    );
+    assert.deepStrictEqual(
+      splitAtNames("on Maker Model and Maker", ["Maker", "Maker Model"]),
+      ["on ", "Maker Model", " and ", "Maker", ""],
+    );
+    assert.deepStrictEqual(splitAtNames("on (1.0), not 110", ["(1.0)", "1."]), [
+      "on ",
+      "(1.0)",
+      ", not 110",
+    ]);
+    assert.deepStrictEqual(splitAtNames("no names", []), ["no names"]);
+    assert.deepStrictEqual(splitAtNames("no names", [""]), ["no names"]);
+  });
+
+  test("of the answer it keeps the sentence and the outputs that are named", async () => {
+    const page = await menuOnThePage();
+    const { openSessionWindow } = await import("../../src/session-window.ts");
+    await page.readWith({ name: "made-up" });
+    page.draw();
+    const says = "A window opened on DP-3, because DP-9 is not connected";
+    page.answerWith({
+      window: {
+        outcome: "opened",
+        output: "DP-3",
+        fallback: { configured: "DP-9", reason: "notConnected", used: "" },
+        says,
+      },
+    });
+    await openSessionWindow("a");
+    assert.deepStrictEqual(page.menu().attach?.said, {
+      sid: "a",
+      look: "plain",
+      words: says,
+      names: ["DP-3", "DP-9"],
     });
   });
 
@@ -864,6 +918,7 @@ describe("the menu on the page", { timeout: 30_000 }, () => {
       sid: "a",
       look: "failure",
       words: "HTTP 500",
+      names: [],
     });
 
     page.Page.closeSessionMenu();
