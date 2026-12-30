@@ -8,6 +8,7 @@ use std::time::Duration;
 use super::{answered, check, relocate, serve_session_host, session_info, sessions};
 use crate::common::{Harness, Reply};
 use axum::http::StatusCode;
+use board_core::config::Config;
 use board_desktop::placement::Timings;
 use board_desktop::terminal::shell_quote;
 use board_server::StartTimings;
@@ -33,6 +34,11 @@ pub(super) struct StartDesk {
 
 impl StartDesk {
     pub(super) fn new() -> Self {
+        Self::configured(|_| {})
+    }
+
+    /// As [`StartDesk::new`], with the server's configuration changed by `adjust`.
+    fn configured(adjust: impl FnOnce(&mut Config)) -> Self {
         let directory = || tempfile::tempdir().expect("a temporary directory");
         let (runtime, server_bin, desktop_bin, work) =
             (directory(), directory(), directory(), directory());
@@ -52,6 +58,7 @@ impl StartDesk {
                 config.search_path = Some(server_bin.path().as_os_str().to_owned());
                 config.start.session_output = Some("DP-1".to_owned());
                 config.start.home = Some(PathBuf::from(super::HOME));
+                adjust(config);
             },
             LAUNCHER,
             timings,
@@ -89,6 +96,24 @@ impl StartDesk {
 
     /// Starts a session in the new directory `name`, with a stand-in for its session host.
     pub(super) async fn start(&self, name: &str, location: SessionLocation) -> Reply {
+        self.start_opening(name, location, None).await
+    }
+
+    /// As [`StartDesk::start`], where the request says that the session gets no window.
+    pub(super) async fn start_without_window(
+        &self,
+        name: &str,
+        location: SessionLocation,
+    ) -> Reply {
+        self.start_opening(name, location, Some(false)).await
+    }
+
+    async fn start_opening(
+        &self,
+        name: &str,
+        location: SessionLocation,
+        window: Option<bool>,
+    ) -> Reply {
         let session = self.session_in(name);
         let _host = serve_session_host(
             &self.sockets,
@@ -98,7 +123,7 @@ impl StartDesk {
             },
         );
         let _ = fs::remove_file(self.desktop_bin.path().join("spawned"));
-        self.request(name, location).await
+        self.request(name, location, window).await
     }
 
     /// Makes the directory `name` and returns the name of a session that starts there.
@@ -109,11 +134,12 @@ impl StartDesk {
         naming.candidates().next().expect("a name").to_string()
     }
 
-    async fn request(&self, name: &str, location: SessionLocation) -> Reply {
+    async fn request(&self, name: &str, location: SessionLocation, window: Option<bool>) -> Reply {
         let body = json!({
             "directory": self.work().join(name),
             "location": location,
             "prompt": "hello",
+            "window": window,
         });
         self.board.post("/api/start", &body).await
     }
@@ -157,6 +183,13 @@ async fn start() {
     let mut sample = answered(&desk.board.get("/api/start").await);
     relocate(&mut sample, "/recentDirectories/0", &desk.work());
     check("start.ts", "StartReply", &sample);
+}
+
+#[tokio::test]
+async fn start_with_the_window_switched_off() {
+    let desk = StartDesk::configured(|config| config.start.open_window = false);
+    let sample = answered(&desk.board.get("/api/start").await);
+    check("start-without-window.ts", "StartReply", &sample);
 }
 
 #[tokio::test]
@@ -209,7 +242,7 @@ async fn refusals() {
         umbriel(desk.desktop_bin.path())
     );
     executable(desk.desktop_bin.path(), "umbriel", &umbriel);
-    let ended = desk.request("app", SessionLocation::Cage).await;
+    let ended = desk.request("app", SessionLocation::Cage, None).await;
     assert_eq!(
         ended.status,
         StatusCode::SERVICE_UNAVAILABLE,

@@ -3,6 +3,7 @@
 use std::time::Duration;
 
 use board_desktop::placement::{PlacementError, SpawnFailure, WindowManagerFailure};
+use board_desktop::transient_unit::UnitError;
 use board_session_host::error_file::{ErrorReport, Outcome};
 
 /// A start that failed after its request was found valid. Every one is answered with 503.
@@ -34,6 +35,12 @@ pub(crate) enum StartFailure {
     WindowTimeout(Duration),
     #[error("the session's control socket did not appear within {} seconds", .0.as_secs_f64())]
     SessionTimeout(Duration),
+    /// The unit of a session without a window was not started.
+    #[error("the session could not be started: {0}")]
+    Unit(String),
+    /// A session without a window did not come up.
+    #[error("the session did not come up within {} seconds", .0.as_secs_f64())]
+    UnitTimeout(Duration),
     #[error("the launcher failed: {0}")]
     Launcher(String),
     #[error("the session ended at once with exit status {exit_code}")]
@@ -62,6 +69,17 @@ impl StartFailure {
             // The watch stops only with the launcher's report, which explains the failure in
             // its place.
             error @ PlacementError::Stopped => Self::Launcher(error.to_string()),
+        }
+    }
+
+    /// The unit of a session without a window that failed, where `appear` is how long the session
+    /// had to come up.
+    pub fn of_unit(error: UnitError, appear: Duration) -> Self {
+        match error {
+            UnitError::NotStarted(detail) => Self::Unit(detail),
+            UnitError::TimedOut => Self::UnitTimeout(appear),
+            // As for a placement, the launcher's report explains the failure in its place.
+            UnitError::Stopped => Self::Launcher("it stopped without a reason".to_owned()),
         }
     }
 }
@@ -236,6 +254,32 @@ mod tests {
             message(PlacementError::SessionTimeout),
             "the session's control socket did not appear within 15 seconds"
         );
+    }
+
+    #[test]
+    fn no_failure_of_a_start_without_a_window_names_a_window() {
+        let table = [
+            (
+                UnitError::NotStarted("Failed to connect to bus".to_owned()),
+                "the session could not be started: Failed to connect to bus",
+            ),
+            (
+                UnitError::TimedOut,
+                "the session did not come up within 15 seconds",
+            ),
+            (
+                UnitError::Stopped,
+                "the launcher failed: it stopped without a reason",
+            ),
+        ];
+
+        for (error, words) in table {
+            let failure = StartFailure::of_unit(error, APPEAR).to_string();
+            assert_eq!(failure, words);
+            for word in ["window", "monitor", "terminal"] {
+                assert!(!failure.contains(word), "{failure}");
+            }
+        }
     }
 
     #[test]

@@ -23,6 +23,7 @@ export default {
       "items": [],
       "live": false,
       "location": "host",
+      "name": "earlier",
       "needsYou": 0,
       "pause": {
         "askedAt": "2026-03-02T10:00:00.000Z",
@@ -50,6 +51,7 @@ export default {
       "items": [],
       "live": true,
       "location": "host",
+      "name": "paused",
       "needsYou": 0,
       "pause": {
         "askedAt": "2026-03-02T10:00:00.000Z",
@@ -74,6 +76,7 @@ export default {
       "items": [],
       "live": true,
       "location": "host",
+      "name": "silenced",
       "needsYou": 0,
       "silenced": {
         "since": "2026-03-02T10:00:00.000Z"

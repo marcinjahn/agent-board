@@ -19,10 +19,12 @@ pub(crate) struct StartRequest {
     pub directory: String,
     pub location: StartLocation,
     pub given: Given,
+    /// Whether the session opens in a window, `None` to leave it to the setting.
+    pub window: Option<bool>,
 }
 
 impl StartRequest {
-    /// Reads `{directory, location, mode, prompt}`. A directory may start with `~`, which stands
+    /// Reads `{directory, location, mode, prompt, window}`. A directory may start with `~`, which stands
     /// for `home`. It reads the file system to find the directory.
     pub fn from_request(body: &Fields, home: Option<&Path>) -> Result<Self, Error> {
         let directory = directory(body, home)?;
@@ -37,29 +39,33 @@ impl StartRequest {
             directory,
             location,
             given,
+            window: window(body)?,
         })
     }
 }
 
-/// A valid request to start an ended session again: where, and nothing else, as all the rest comes
-/// from the board's record of the session.
+/// A valid request to start an ended session again: where and whether in a window, and nothing
+/// else, as all the rest comes from the board's record of the session.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct ResumedStartRequest {
     body: Fields,
     asked: Option<SessionLocation>,
+    /// Whether the session opens in a window, `None` to leave it to the setting.
+    pub window: Option<bool>,
 }
 
 impl ResumedStartRequest {
-    /// Reads `{location, mode}`, both optional. A body with anything else is refused.
+    /// Reads `{location, mode, window}`, all optional. A body with anything else is refused.
     pub fn from_request(body: Fields) -> Result<Self, Error> {
         if let Some(other) = body
             .keys()
-            .find(|member| !matches!(member.as_str(), "location" | "mode"))
+            .find(|member| !matches!(member.as_str(), "location" | "mode" | "window"))
         {
             return Err(Error::bad_request(format!(
-                "a resumed start takes a location and a mode, not {other}"
+                "a resumed start takes a location, a mode and a window, not {other}"
             )));
         }
+        let window = window(&body)?;
         // Read for either location, so that a body that is wrong whatever the session's own
         // location is refused before the session is looked at.
         let asked = asked_location(&body)?;
@@ -67,7 +73,11 @@ impl ResumedStartRequest {
         if let Some(asked) = asked {
             start_location(&body, asked)?;
         }
-        Ok(Self { body, asked })
+        Ok(Self {
+            body,
+            asked,
+            window,
+        })
     }
 
     /// Where to start a session that ran in `ran_in`: there, unless the request names a location.
@@ -97,6 +107,15 @@ fn start_location(body: &Fields, location: SessionLocation) -> Result<StartLocat
             Err(Error::bad_request("mode is only for a cage"))
         }
         SessionLocation::Host => Ok(StartLocation::Host),
+    }
+}
+
+/// Whether the body asks for a window, `None` when it does not say.
+fn window(body: &Fields) -> Result<Option<bool>, Error> {
+    match body.get("window") {
+        None | Some(Value::Null) => Ok(None),
+        Some(Value::Bool(window)) => Ok(Some(*window)),
+        Some(_) => Err(Error::bad_request("window must be true or false")),
     }
 }
 
@@ -177,8 +196,44 @@ mod tests {
                 directory: canonical(directory.path()),
                 location: StartLocation::Cage(CageMode::Auto),
                 given: Given::Nothing,
+                window: None,
             }
         );
+    }
+
+    #[test]
+    fn a_request_may_say_whether_the_session_opens_in_a_window() {
+        let directory = tempfile::tempdir().unwrap();
+        for (given, window) in [
+            (json!(true), Some(true)),
+            (json!(false), Some(false)),
+            (Value::Null, None),
+        ] {
+            let start = fields(json!({
+                "directory": directory.path(), "location": "host", "window": given,
+            }));
+            let resumed = fields(json!({"window": given}));
+
+            assert_eq!(
+                StartRequest::from_request(&start, None).unwrap().window,
+                window
+            );
+            assert_eq!(
+                ResumedStartRequest::from_request(resumed).unwrap().window,
+                window
+            );
+        }
+        for given in [json!("false"), json!(0), json!([])] {
+            let body = fields(json!({
+                "directory": directory.path(), "location": "host", "window": given,
+            }));
+
+            assert_eq!(
+                message(StartRequest::from_request(&body, None)),
+                "window must be true or false",
+                "{given}"
+            );
+        }
     }
 
     #[test]

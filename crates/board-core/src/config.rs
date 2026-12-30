@@ -43,6 +43,7 @@ const LISTEN_ADDRESSES: &str = "AGENT_BOARD_LISTEN_ADDRESSES";
 /// The variable that lists the host names the board is served under.
 pub const HOST_NAMES_VARIABLE: &str = "AGENT_BOARD_HOST_NAMES";
 const ALLOW_PUBLIC_ADDRESSES: &str = "AGENT_BOARD_ALLOW_PUBLIC_ADDRESSES";
+const START_WINDOW: &str = "AGENT_BOARD_START_WINDOW";
 const TERMINAL: &str = "AGENT_BOARD_TERMINAL";
 const WINDOW_MANAGER: &str = "AGENT_BOARD_WINDOW_MANAGER";
 const SESSION_OUTPUT: &str = "AGENT_BOARD_SESSION_OUTPUT";
@@ -370,6 +371,8 @@ impl WindowManager {
 /// The settings for starting sessions from the page.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct StartSettings {
+    /// Whether a session opens in a terminal window when the request to start it does not say.
+    pub open_window: bool,
     /// The terminal command: a command line to which the launcher's words are appended, each
     /// quoted for the shell.
     pub terminal: String,
@@ -390,6 +393,7 @@ impl StartSettings {
     #[must_use]
     pub fn defaults(home: Option<&Path>) -> Self {
         Self {
+            open_window: true,
             terminal: DEFAULT_TERMINAL.to_owned(),
             window_manager: None,
             session_output: None,
@@ -409,6 +413,10 @@ impl StartSettings {
     ) -> Result<Self, ConfigError> {
         let defaults = Self::defaults(home);
         Ok(Self {
+            open_window: settings
+                .get(START_WINDOW)
+                .filter(|switch| !switch.value.trim().is_empty())
+                .map_or(Ok(defaults.open_window), parse_switch)?,
             terminal: read_trimmed(settings, TERMINAL).unwrap_or(defaults.terminal),
             window_manager: settings
                 .get(WINDOW_MANAGER)
@@ -1249,6 +1257,7 @@ mod tests {
     fn the_start_settings_default_to_alacritty_and_the_cages_work_roots() {
         let start = load(&[]).expect("defaults are valid").start;
 
+        assert!(start.open_window);
         assert_eq!(start.terminal, "alacritty -e");
         assert_eq!(start.window_manager, None);
         assert_eq!(start.session_output, None);
@@ -1296,6 +1305,29 @@ mod tests {
         assert_eq!(start.window_manager, Some(WindowManager::Plain));
         assert_eq!(start.session_output.as_deref(), Some("DP-3"));
         assert_eq!(start.cage_work_roots, roots(&["/work", "/srv/projects"]));
+    }
+
+    #[test]
+    fn a_started_session_opens_a_window_unless_that_is_switched_off() {
+        for (value, open_window) in [
+            ("1", true),
+            ("true", true),
+            ("yes", true),
+            ("", true),
+            (" \t", true),
+            ("0", false),
+            ("false", false),
+            ("no", false),
+        ] {
+            let start = load(&[(START_WINDOW, value)]).expect("a switch").start;
+            assert_eq!(start.open_window, open_window, "{value:?}");
+        }
+        assert_eq!(
+            load(&[(START_WINDOW, "maybe")])
+                .expect_err("not a switch")
+                .to_string(),
+            "AGENT_BOARD_START_WINDOW must be 1, true or yes to switch it on, or 0, false or no, got \"maybe\""
+        );
     }
 
     #[test]
@@ -1713,6 +1745,7 @@ mod tests {
             ("SESSION_BOARD_LISTEN_ADDRESSES", "10.0.0.2"),
             ("SESSION_BOARD_HOST_NAMES", "board.lan"),
             ("SESSION_BOARD_ALLOW_PUBLIC_ADDRESSES", "yes"),
+            ("SESSION_BOARD_START_WINDOW", "0"),
             ("SESSION_BOARD_TERMINAL", "foot"),
             ("SESSION_BOARD_WINDOW_MANAGER", "plain"),
             ("SESSION_BOARD_SESSION_OUTPUT", "DP-3"),
@@ -1734,6 +1767,7 @@ mod tests {
                 control_sockets: Some(PathBuf::from("/tmp/board/session-board")),
                 search_path: None,
                 start: StartSettings {
+                    open_window: false,
                     terminal: "foot".to_owned(),
                     window_manager: Some(WindowManager::Plain),
                     session_output: Some("DP-3".to_owned()),

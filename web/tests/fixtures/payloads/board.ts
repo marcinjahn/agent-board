@@ -33,6 +33,7 @@ export default {
       "items": [],
       "live": true,
       "location": "host",
+      "name": "audit",
       "needsYou": 0,
       "updatedAt": "2026-03-02T10:00:00.000Z"
     },
@@ -264,6 +265,7 @@ export default {
           "tool": "Bash"
         }
       ],
+      "name": "checkout",
       "needsYou": 1,
       "updatedAt": "2026-03-02T10:00:00.000Z",
       "views": [
@@ -410,6 +412,7 @@ export default {
           "tool": "Bash"
         }
       ],
+      "name": "login",
       "needsYou": 0,
       "updatedAt": "2026-03-02T10:00:00.000Z"
     },
@@ -421,6 +424,7 @@ export default {
       "items": [],
       "live": true,
       "location": "host",
+      "name": "payments",
       "needsYou": 0,
       "tag": "teal",
       "windowNotice": "This session's window has no workspace of its own, because the monitors are powered off; it will appear on the workspace a monitor shows when the monitors come on"
@@ -441,6 +445,7 @@ export default {
       "items": [],
       "live": true,
       "location": "host",
+      "name": "reports",
       "needsYou": 0,
       "updatedAt": "2026-03-02T10:00:00.000Z"
     },
@@ -495,6 +500,7 @@ export default {
           "tool": "WebFetch"
         }
       ],
+      "name": "search",
       "needsYou": 0,
       "updatedAt": "2026-03-02T10:00:00.000Z",
       "views": [
@@ -514,6 +520,12 @@ export default {
       "location": "host",
       "name": "harbor-host",
       "windowNotice": "This session's window has no workspace of its own, because the monitors are powered off; it will appear on the workspace a monitor shows when the monitors come on"
+    },
+    {
+      "directory": "/home/user/harbor-quiet",
+      "location": "host",
+      "name": "harbor-quiet",
+      "withoutWindow": true
     }
   ],
   "unreadable": [

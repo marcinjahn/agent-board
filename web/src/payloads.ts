@@ -24,6 +24,8 @@ export type StartingSession = {
   location: SessionLocation;
   directory: string;
   windowNotice?: string;
+  /** Only of a session that was started without a window. */
+  withoutWindow?: true;
 };
 
 export type ViewName = "initiative" | "deployments";
@@ -36,7 +38,9 @@ export type Session = {
   controllable: boolean;
   items: Item[];
 
-  /** Only while the session is controllable, as `cwd`. */
+  /** What `agent-board attach` takes. Only while the session is controllable, as `location` and
+      `cwd`. */
+  name?: string;
   location?: SessionLocation;
   cwd?: string;
   displayedTitle?: string;
@@ -482,11 +486,15 @@ export type CageMode =
 
 /** `GET /api/start`: what may be started. */
 export type StartReply = {
+  /** Whether a start with a window is. */
   available: boolean;
   /** `null` when a start is available. */
   reason: string | null;
   windowManager: "umbriel" | "plain" | null;
   startNotice: string | null;
+  /** Whether a start that does not say opens a window. */
+  openWindow?: boolean;
+  withoutWindow?: { available: boolean; reason: string | null };
   sessionOutput: string | null;
   cageModes: CageMode[];
   defaultCageMode: CageMode;

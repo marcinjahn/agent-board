@@ -380,7 +380,7 @@ async fn a_session_that_cannot_be_started_again_is_refused_with_the_first_reason
 }
 
 #[tokio::test]
-async fn a_body_with_more_than_a_location_and_a_mode_is_refused() {
+async fn a_body_with_more_than_a_location_a_mode_and_a_window_is_refused() {
     let bench = Bench::with_ended("host");
 
     for body in [
@@ -390,11 +390,51 @@ async fn a_body_with_more_than_a_location_and_a_mode_is_refused() {
         json!({"mode": "auto"}),
         json!({"location": "host", "mode": "auto"}),
         json!({"location": "elsewhere"}),
+        json!({"window": "no"}),
     ] {
         let reply = bench.resume(SID, &body).await;
 
         assert_eq!(reply.status, StatusCode::BAD_REQUEST, "{body}");
         bench.assert_nothing_started(&body.to_string());
+    }
+    assert_eq!(
+        bench.resume(SID, &json!({"prompt": "hello"})).await.error(),
+        "a resumed start takes a location, a mode and a window, not prompt"
+    );
+}
+
+#[tokio::test]
+async fn a_resumed_start_opens_a_window_as_the_request_or_else_the_setting_says() {
+    for (open_window, body, opens) in [
+        (false, json!({}), false),
+        (true, json!({"window": false}), false),
+        (true, json!({"location": "cage", "window": false}), false),
+        (false, json!({"window": true}), true),
+    ] {
+        let bench = Bench::configured(Duration::from_millis(50), |config| {
+            config.start.open_window = open_window;
+        });
+        bench.write_ended(SID, "host");
+        bench.write_conversation(SID);
+        let host = bench.serve_identified_host();
+
+        let reply = bench.resume(SID, &body).await;
+        host.serving.abort();
+
+        assert_eq!(reply.status, StatusCode::OK, "{}", reply.text());
+        let starts = bench.starts();
+        assert_eq!(starts.len(), 1, "{starts:?}");
+        let id = resumed_start_in(&starts[0]).expect("the id of the resumed start");
+        assert_eq!(
+            starts[0].starts_with(&shell_quote(LAUNCHER)),
+            !opens,
+            "{starts:?}"
+        );
+        assert_eq!(
+            starts[0].contains(&format!("'--resumed-start' '{id}' '--no-terminal' '--'")),
+            !opens,
+            "{starts:?}"
+        );
     }
 }
 

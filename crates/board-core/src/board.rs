@@ -872,6 +872,7 @@ impl Board {
         let link = self.link();
         view.insert("controllable".to_owned(), link.is_some().into());
         if let Some(link) = link {
+            view.insert("name".to_owned(), link.name.into());
             view.insert("location".to_owned(), link.location.into());
             view.insert("cwd".to_owned(), link.cwd.into());
         }
@@ -1715,6 +1716,7 @@ mod tests {
             .view("sid", true, 2000.0)
             .expect("well-formed items");
         assert_eq!(view["controllable"], false);
+        assert!(!view.contains_key("name"));
         assert!(!view.contains_key("location"));
         assert!(!view.contains_key("cwd"));
     }
@@ -1733,12 +1735,14 @@ mod tests {
                 "needsYou",
                 "live",
                 "controllable",
+                "name",
                 "location",
                 "cwd",
                 "items",
             ]
         );
         assert_eq!(view["controllable"], true);
+        assert_eq!(view["name"], "api");
         assert_eq!(view["location"], "cage");
         assert_eq!(view["cwd"], "/home/user/code/api");
     }

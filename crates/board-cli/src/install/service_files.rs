@@ -33,6 +33,9 @@ const DEFAULT_ENV_FILE: &str = "\
 # authentication, on the internet. Leave it unset unless you mean to do that.
 #AGENT_BOARD_ALLOW_PUBLIC_ADDRESSES=
 # Starting sessions from the page (\"new session\").
+# Whether a started session opens in a terminal window on this desktop; it does by default. 0 starts
+# it without a window; it is then used from the page or with `agent-board attach`.
+#AGENT_BOARD_START_WINDOW=1
 # The terminal command: a command line to which the launcher's words are appended, each quoted for
 # the shell. The default runs Alacritty.
 #AGENT_BOARD_TERMINAL=alacritty -e
@@ -356,6 +359,15 @@ WantedBy=default.target
         ] {
             assert!(DEFAULT_ENV_FILE.lines().any(|set| set == line), "{line}");
         }
+    }
+
+    #[test]
+    fn the_default_environment_file_lists_the_setting_of_the_window() {
+        assert!(
+            DEFAULT_ENV_FILE
+                .lines()
+                .any(|line| line == "#AGENT_BOARD_START_WINDOW=1")
+        );
     }
 
     #[test]

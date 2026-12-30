@@ -1,5 +1,5 @@
 //! Starting a session from the page: what a start needs, checked before anything is spawned, and
-//! the start itself, from the session's name to its window and its first seconds.
+//! the start itself, from the session's name to its window, if it gets one, and its first seconds.
 
 pub(crate) mod command;
 mod failure;
@@ -13,14 +13,15 @@ use std::path::{Path, PathBuf};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use board_core::config::WindowManager;
+use board_core::config::{StartSettings, WindowManager};
 use board_desktop::placement::plain::PlainPlacement;
 use board_desktop::placement::umbriel::UmbrielPlacement;
 use board_desktop::placement::{
-    FallbackReason, Opened, Opening, OutputFallback, Placed, Placement, PlacementError,
-    SpawnFailure, StartKind, Timings, WindowManagerFailure,
+    FallbackReason, Opened, Opening, OutputFallback, Placed, Placement, SpawnFailure, StartKind,
+    Timings, WindowManagerFailure,
 };
-use board_desktop::terminal::TerminalCommand;
+use board_desktop::terminal::{TerminalCommand, shell_quote};
+use board_desktop::transient_unit::TransientUnits;
 use board_desktop::user_manager::{UserEnvironment, UserManagerError, find_program_in};
 use board_session_host::error_file;
 use board_session_host::socket_dir::{ClaimError, SessionName, SessionNaming, SocketDirectory};
@@ -33,6 +34,11 @@ use crate::starting::HostIdentity;
 use crate::state::AppState;
 
 const UMBRIEL_SOCKET: &str = "UMBRIEL_SOCKET";
+
+/// What the user manager calls the unit of a session without a window.
+const UNIT_DESCRIPTION: &str = "Agent board: session without a window";
+
+const NO_SYSTEMD_RUN: &str = "systemd-run is not on the board server's PATH";
 
 /// What the start information tells the user about a screens-off start.
 pub(crate) const START_NOTICE: &str = "the monitors are powered off, so the session's window will \
@@ -80,7 +86,29 @@ impl Default for RegistrationWaits {
 }
 
 /// What a start needs, found before anything is spawned.
-pub(crate) struct Prepared {
+pub(crate) enum Prepared {
+    WithWindow(WithWindow),
+    WithoutWindow(WithoutWindow),
+}
+
+impl Prepared {
+    fn launcher(&self) -> &Path {
+        match self {
+            Self::WithWindow(prepared) => &prepared.launcher,
+            Self::WithoutWindow(prepared) => &prepared.launcher,
+        }
+    }
+
+    const fn sockets(&self) -> &SocketDirectory {
+        match self {
+            Self::WithWindow(prepared) => &prepared.sockets,
+            Self::WithoutWindow(prepared) => &prepared.sockets,
+        }
+    }
+}
+
+/// What a start in a terminal window needs.
+pub(crate) struct WithWindow {
     window_manager: WindowManager,
     launcher: PathBuf,
     sockets: SocketDirectory,
@@ -89,7 +117,14 @@ pub(crate) struct Prepared {
     placement: Box<dyn Placement>,
 }
 
-impl Prepared {
+/// What a start without a window needs, which is nothing of a desktop.
+pub(crate) struct WithoutWindow {
+    launcher: PathBuf,
+    sockets: SocketDirectory,
+    units: TransientUnits,
+}
+
+impl WithWindow {
     /// The window-manager integration that opens the session's window.
     pub const fn window_manager(&self) -> WindowManager {
         self.window_manager
@@ -107,9 +142,8 @@ impl Prepared {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Started {
     pub name: SessionName,
-    pub placed: Placed,
-    /// The session output that could not be used, and the output used instead.
-    pub fallback: Option<OutputFallback>,
+    /// Its window, `None` for a session that was started without one.
+    pub window: Option<Opened>,
     /// The identity of its session host, `None` when that did not report its own process id or, for
     /// a resumed start, did not tell the id of the start.
     pub identity: Option<HostIdentity>,
@@ -119,7 +153,8 @@ impl Started {
     /// What the user is told of the session, which the board shows as `title`, when its window
     /// did not open where it should.
     pub fn warning(&self, title: &str) -> Option<String> {
-        let fallback = self.fallback.as_ref().map(|fallback| {
+        let window = self.window.as_ref()?;
+        let fallback = window.fallback.as_ref().map(|fallback| {
             format!(
                 "the session output {} is {}, so the window opened on {}",
                 fallback.configured,
@@ -127,7 +162,7 @@ impl Started {
                 used_output(fallback)
             )
         });
-        let placed = match &self.placed {
+        let placed = match &window.placed {
             Placed::Elsewhere { output, workspace } => Some(format!(
                 "the session {title} runs, but its window opened on workspace {workspace} of \
                  {output}, not on a new workspace; it was left there"
@@ -144,7 +179,8 @@ impl Started {
 
     /// What [`Self::warning`] tells, for the session's own page, where it needs no name.
     pub fn window_notice(&self) -> Option<String> {
-        let fallback = self.fallback.as_ref().map(|fallback| {
+        let window = self.window.as_ref()?;
+        let fallback = window.fallback.as_ref().map(|fallback| {
             format!(
                 "This session's window opened on {}, because the session output {} is {}",
                 used_output(fallback),
@@ -152,7 +188,7 @@ impl Started {
                 state_of(fallback)
             )
         });
-        let placed = match &self.placed {
+        let placed = match &window.placed {
             Placed::Elsewhere { output, workspace } => Some(format!(
                 "This session's window opened on workspace {workspace} of {output}, not on a new \
                  workspace; it was left there"
@@ -190,11 +226,49 @@ fn joined(fallback: Option<String>, placed: Option<String>) -> Option<String> {
     (!sentences.is_empty()).then(|| sentences.join("; "))
 }
 
+/// Whether the session `request` asks for opens in a window: as the request says, and as the
+/// setting says when it does not. This is the one place that decides it, for every start.
+fn opens_window(request: &StartRequest, settings: &StartSettings) -> bool {
+    request.window.unwrap_or(settings.open_window)
+}
+
+/// Checks what the start `request` asks for needs, with a window or without one. Nothing is started
+/// or changed.
+pub(crate) fn prepare(app: &AppState, request: &StartRequest) -> Result<Prepared, StartFailure> {
+    if opens_window(request, &app.config.start) {
+        prepare_with_window(app).map(Prepared::WithWindow)
+    } else {
+        prepare_without_window(app).map(Prepared::WithoutWindow)
+    }
+}
+
+/// Checks, in this order, that the server knows its launcher, that `systemd-run` can be found, and
+/// that there is a control-socket directory. No desktop is needed or asked for. Nothing is started
+/// or changed.
+pub(crate) fn prepare_without_window(app: &AppState) -> Result<WithoutWindow, StartFailure> {
+    let launcher = app.launcher.clone().ok_or(StartFailure::NoLauncher)?;
+    let systemd_run = find_on_server_path(app, "systemd-run")
+        .ok_or_else(|| StartFailure::Unit(NO_SYSTEMD_RUN.to_owned()))?;
+    Ok(WithoutWindow {
+        launcher,
+        sockets: control_sockets(app)?,
+        units: TransientUnits::new(systemd_run, app.start_timings.placement),
+    })
+}
+
+fn control_sockets(app: &AppState) -> Result<SocketDirectory, StartFailure> {
+    app.config
+        .control_sockets
+        .clone()
+        .map(SocketDirectory::new)
+        .ok_or(StartFailure::NoControlSockets)
+}
+
 /// Checks, in this order, that the server knows its launcher, that the user manager can be asked
 /// for its environment and has a desktop session, that the window-manager integration and the
 /// terminal's program can be found, and that there is a control-socket directory. Nothing is
 /// started or changed.
-pub(crate) fn prepare(app: &AppState) -> Result<Prepared, StartFailure> {
+pub(crate) fn prepare_with_window(app: &AppState) -> Result<WithWindow, StartFailure> {
     let settings = &app.config.start;
     let timings = app.start_timings.placement;
     let launcher = app.launcher.clone().ok_or(StartFailure::NoLauncher)?;
@@ -213,16 +287,10 @@ pub(crate) fn prepare(app: &AppState) -> Result<Prepared, StartFailure> {
     if environment.find_program(program).is_none() {
         return Err(StartFailure::NoTerminal(program.to_owned()));
     }
-    let sockets = app
-        .config
-        .control_sockets
-        .clone()
-        .map(SocketDirectory::new)
-        .ok_or(StartFailure::NoControlSockets)?;
-    Ok(Prepared {
+    Ok(WithWindow {
         window_manager,
         launcher,
-        sockets,
+        sockets: control_sockets(app)?,
         environment,
         terminal,
         placement,
@@ -266,9 +334,7 @@ fn placement(
         }
         WindowManager::Plain => {
             let systemd_run = find_on_server_path(app, "systemd-run").ok_or_else(|| {
-                StartFailure::Spawn(SpawnFailure::Program(
-                    "systemd-run is not on the board server's PATH".to_owned(),
-                ))
+                StartFailure::Spawn(SpawnFailure::Program(NO_SYSTEMD_RUN.to_owned()))
             })?;
             Box::new(PlainPlacement::new(systemd_run, timings))
         }
@@ -280,9 +346,9 @@ fn find_on_server_path(app: &AppState, program: &str) -> Option<PathBuf> {
     find_program_in(app.config.search_path.as_deref()?, program)
 }
 
-/// Starts the session `request` asks for: names it, has the placement open the launcher in a
-/// terminal window, and watches the session for its first seconds. A report the launcher left
-/// explains a failure better than the placement can, so it wins.
+/// Starts the session `request` asks for, the way it was `prepared`: names it, starts the launcher,
+/// and watches the session for its first seconds. A report the launcher left explains a failure
+/// better than whatever started it can, so it wins.
 ///
 /// `named` is told the name before the launcher is started, as the session may register under it
 /// while this still watches.
@@ -294,48 +360,63 @@ pub(crate) fn run(
 ) -> Result<Started, StartFailure> {
     let settings = &app.config.start;
     let timings = app.start_timings;
-    let name = claim_name(&prepared.sockets, Path::new(&request.directory))?;
-    error_file::remove(&prepared.sockets, &name)
+    let sockets = prepared.sockets();
+    let name = claim_name(sockets, Path::new(&request.directory))?;
+    error_file::remove(sockets, &name)
         .map_err(|error| StartFailure::ControlSockets(error.to_string()))?;
     named(&name);
     let words = launcher_words(
-        &prepared.launcher,
+        prepared.launcher(),
         &name,
         &request.directory,
         request.location,
         &request.given,
+        matches!(prepared, Prepared::WithWindow(_)),
         settings,
     );
-    let command = prepared.terminal.line(&words);
-    let opening = Opening {
-        command: &command,
-        session_output: settings.session_output.as_deref(),
-        environment: &prepared.environment,
-    };
-    let mut watch = LauncherWatch::new(&prepared.sockets, &name, request.given.resumed_start());
-    let opened = open(prepared, &opening, &mut watch).map_err(|error| {
-        watch
-            .take_failure()
-            .unwrap_or_else(|| StartFailure::of_placement(error, timings.placement.appear))
-    })?;
+    let mut watch = LauncherWatch::new(sockets, &name, request.given.resumed_start());
+    let window = open(prepared, &words, app, &mut watch)
+        .map_err(|failure| watch.take_failure().unwrap_or(failure))?;
     settle(&watch, timings)?;
     let identity = watch.identity();
     Ok(Started {
         name,
-        placed: opened.placed,
-        fallback: opened.fallback,
+        window,
         identity,
     })
 }
 
-/// Starts the launcher, and is the one place that decides whether it gets a window: every start
-/// does.
+/// Starts the launcher the way the start was prepared, which [`opens_window`] decided: in a
+/// terminal window, which is returned, or in a unit of its own, whatever placement is configured.
 fn open(
     prepared: &Prepared,
-    opening: &Opening<'_>,
+    words: &[String],
+    app: &AppState,
     watch: &mut LauncherWatch<'_>,
-) -> Result<Opened, PlacementError> {
-    prepared.placement.open(opening, watch)
+) -> Result<Option<Opened>, StartFailure> {
+    let appear = app.start_timings.placement.appear;
+    match prepared {
+        Prepared::WithWindow(prepared) => {
+            let opening = Opening {
+                command: &prepared.terminal.line(words),
+                session_output: app.config.start.session_output.as_deref(),
+                environment: &prepared.environment,
+            };
+            prepared
+                .placement
+                .open(&opening, watch)
+                .map(Some)
+                .map_err(|error| StartFailure::of_placement(error, appear))
+        }
+        Prepared::WithoutWindow(prepared) => {
+            let quoted: Vec<String> = words.iter().map(|word| shell_quote(word)).collect();
+            prepared
+                .units
+                .start_session(UNIT_DESCRIPTION, &quoted.join(" "), watch)
+                .map(|()| None)
+                .map_err(|error| StartFailure::of_unit(error, appear))
+        }
+    }
 }
 
 /// The first name for `directory` that no session holds.

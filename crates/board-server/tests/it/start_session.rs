@@ -12,7 +12,7 @@ use std::time::{Duration, Instant};
 
 use crate::common::{self, Harness};
 use axum::http::StatusCode;
-use board_core::config::Config;
+use board_core::config::{Config, WindowManager};
 use board_desktop::placement::Timings;
 use board_desktop::terminal::shell_quote;
 use board_server::StartTimings;
@@ -47,7 +47,7 @@ pub(crate) struct Desk {
     pub(crate) board: Harness,
     pub(crate) runtime: TempDir,
     server_bin: TempDir,
-    _desktop_bin: TempDir,
+    desktop_bin: TempDir,
     pub(crate) work: TempDir,
 }
 
@@ -101,7 +101,7 @@ impl Desk {
             board,
             runtime,
             server_bin,
-            _desktop_bin: desktop_bin,
+            desktop_bin,
             work,
         }
     }
@@ -124,6 +124,42 @@ impl Desk {
     /// A `systemd-run` that runs `body` in place of the terminal command.
     pub(crate) fn systemd_run(&self, body: &str) {
         executable(self.server_bin.path(), "systemd-run", body);
+    }
+
+    /// Has every stand-in program, with one for umbriel, write down its calls before it does what
+    /// it did.
+    fn record_calls(&self) {
+        executable(self.desktop_bin.path(), "umbriel", "exit 99");
+        let calls = shell_quote(&self.calls_file().to_string_lossy());
+        for (directory, name) in [
+            (&self.server_bin, "systemctl"),
+            (&self.server_bin, "systemd-run"),
+            (&self.desktop_bin, "alacritty"),
+            (&self.desktop_bin, "umbriel"),
+        ] {
+            let script = fs::read_to_string(directory.path().join(name)).expect("a script");
+            let body = script.trim_start_matches("#!/bin/sh\n");
+            executable(
+                directory.path(),
+                name,
+                &format!(
+                    "{{ printf '{name}'; printf '\\t%s' \"$@\"; echo; }} >> {calls}\n{body}"
+                ),
+            );
+        }
+    }
+
+    fn calls_file(&self) -> PathBuf {
+        self.runtime.path().join("calls")
+    }
+
+    /// The program and the arguments of each call since [`Self::record_calls`].
+    fn calls(&self) -> Vec<Vec<String>> {
+        fs::read_to_string(self.calls_file())
+            .unwrap_or_default()
+            .lines()
+            .map(|call| call.split('\t').map(str::to_owned).collect())
+            .collect()
     }
 
     async fn start(&self, body: &Value) -> common::Reply {
@@ -284,7 +320,130 @@ async fn an_invalid_request_is_refused_before_anything_is_started() {
 
     assert_eq!(reply.status, StatusCode::BAD_REQUEST);
     assert_eq!(reply.json(), json!({"error": "mode is only for a cage"}));
+
+    let reply = desk
+        .start(&json!({"directory": desk.directory(), "location": "host", "window": "no"}))
+        .await;
+
+    assert_eq!(reply.status, StatusCode::BAD_REQUEST);
+    assert_eq!(
+        reply.json(),
+        json!({"error": "window must be true or false"})
+    );
     assert!(!marker.exists());
+}
+
+/// A desk whose setting for the window is `open_window`, with `window_manager` configured.
+fn desk_opening(open_window: bool, window_manager: Option<WindowManager>) -> Desk {
+    Desk::configured(
+        timings(Duration::from_secs(5)),
+        Some(LAUNCHER),
+        |config| {
+            config.start.open_window = open_window;
+            config.start.window_manager = window_manager;
+        },
+    )
+}
+
+#[tokio::test]
+async fn a_start_without_a_window_is_one_unit_and_asks_nothing_of_a_desktop() {
+    for (open_window, window, window_manager) in [
+        (true, json!(false), None),
+        (false, Value::Null, None),
+        (false, Value::Null, Some(WindowManager::Umbriel)),
+    ] {
+        for (location, program_words) in [
+            ("host", "'--'"),
+            ("cage", "'--' '--mode' 'auto' '--mount-cwd'"),
+        ] {
+            let desk = desk_opening(open_window, window_manager);
+            desk.record_calls();
+            let host = serve_session_host(&desk.sockets(), &desk.name());
+            let (name, directory) = (desk.name(), desk.directory());
+
+            let reply = desk
+                .start(&json!({"directory": directory, "location": location, "window": window}))
+                .await;
+            let board = desk.board.get("/api/board").await.json();
+            host.abort();
+
+            assert_eq!(reply.status, StatusCode::OK, "{}", reply.text());
+            assert_eq!(reply.json(), json!({"name": name.as_str()}));
+            let calls = desk.calls();
+            assert_eq!(calls.len(), 1, "{calls:?}");
+            let (command, arguments) = calls[0].split_last().expect("a call");
+            assert_eq!(
+                arguments,
+                [
+                    "systemd-run",
+                    "--user",
+                    "--collect",
+                    "--quiet",
+                    "--expand-environment=no",
+                    "--description=Agent board: session without a window",
+                    "--",
+                    "/bin/sh",
+                    "-c",
+                ]
+            );
+            let expected = format!(
+                "'{LAUNCHER}' 'launch' '--{location}' '--name' '{name}' '--cwd' '{}' \
+                 '--no-terminal' {program_words}",
+                directory.display()
+            );
+            assert_eq!(*command, expected);
+            assert_eq!(board["starting"][0]["withoutWindow"], json!(true));
+            assert_eq!(board["starting"][0].get("windowNotice"), None);
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_request_for_a_window_opens_one_with_the_setting_off() {
+    let desk = desk_opening(false, None);
+    desk.record_calls();
+    let host = serve_session_host(&desk.sockets(), &desk.name());
+
+    let reply = desk
+        .start(&json!({"directory": desk.directory(), "location": "host", "window": true}))
+        .await;
+    let board = desk.board.get("/api/board").await.json();
+    host.abort();
+
+    assert_eq!(reply.status, StatusCode::OK, "{}", reply.text());
+    let calls = desk.calls();
+    let programs: Vec<&str> = calls.iter().map(|call| call[0].as_str()).collect();
+    assert_eq!(programs, ["systemctl", "systemd-run"]);
+    let command = calls[1].last().expect("a command");
+    assert!(command.starts_with("alacritty "), "{command}");
+    assert!(!command.contains("--no-terminal"), "{command}");
+    assert_eq!(board["starting"][0].get("withoutWindow"), None);
+}
+
+#[tokio::test]
+async fn without_a_desktop_only_a_start_without_a_window_is_available() {
+    let desk = desk_opening(false, None);
+    executable(desk.server_bin.path(), "systemctl", "echo PATH=/nowhere");
+    let host = serve_session_host(&desk.sockets(), &desk.name());
+
+    let signal = desk.board.get("/api/start").await.json();
+    let reply = desk.start(&desk.cage()).await;
+    host.abort();
+
+    assert_eq!(signal["available"], json!(false));
+    assert_eq!(
+        signal["reason"],
+        json!(
+            "no desktop session is reachable: the user manager's environment has neither \
+             WAYLAND_DISPLAY nor DISPLAY"
+        )
+    );
+    assert_eq!(signal["openWindow"], json!(false));
+    assert_eq!(
+        signal["withoutWindow"],
+        json!({"available": true, "reason": null})
+    );
+    assert_eq!(reply.status, StatusCode::OK, "{}", reply.text());
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -334,6 +493,8 @@ async fn the_start_signal_says_what_the_page_may_offer() {
             "reason": null,
             "windowManager": "plain",
             "startNotice": null,
+            "openWindow": true,
+            "withoutWindow": {"available": true, "reason": null},
             "sessionOutput": null,
             "cageModes": CAGE_MODES,
             "defaultCageMode": "auto",
@@ -358,6 +519,13 @@ async fn the_start_signal_gives_the_reason_a_start_is_not_available() {
     );
     assert_eq!(signal["windowManager"], Value::Null);
     assert_eq!(signal["startNotice"], Value::Null);
+    assert_eq!(
+        signal["withoutWindow"],
+        json!({
+            "available": false,
+            "reason": "the board server does not know where its launcher is",
+        })
+    );
     assert_eq!(signal["cageModes"], json!(CAGE_MODES));
 }
 

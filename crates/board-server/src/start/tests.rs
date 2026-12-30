@@ -6,7 +6,7 @@ use std::thread;
 
 use board_core::config::{Config, PushSettings, StartSettings, TaskActivitySetting, UsageSettings};
 use board_core::listen::ListenAddresses;
-use board_desktop::placement::{SessionWatch, Stopped};
+use board_desktop::placement::{PlacementError, SessionWatch, Stopped};
 use board_desktop::terminal::shell_quote;
 use board_session_host::error_file::ErrorReport;
 use tempfile::TempDir;
@@ -124,6 +124,14 @@ impl World {
             directory: self.directory(),
             location,
             given: prompt.map_or(Given::Nothing, |prompt| Given::Prompt(prompt.to_owned())),
+            window: None,
+        }
+    }
+
+    fn request_opening(&self, window: Option<bool>) -> StartRequest {
+        StartRequest {
+            window,
+            ..self.request(StartLocation::Host, None)
         }
     }
 }
@@ -188,7 +196,8 @@ impl World {
         &self,
         open: impl Fn(&mut dyn SessionWatch) -> Result<Opened, PlacementError> + Send + Sync + 'static,
     ) -> (Prepared, Arc<Mutex<Vec<Asked>>>) {
-        self.prepared_answering(Ok(StartKind::Ordinary), open)
+        let (prepared, asked) = self.prepared_answering(Ok(StartKind::Ordinary), open);
+        (Prepared::WithWindow(prepared), asked)
     }
 
     /// Like [`Self::prepared`], with the placement answering `start_kind` to the question of what
@@ -197,7 +206,7 @@ impl World {
         &self,
         start_kind: Result<StartKind, WindowManagerFailure>,
         open: impl Fn(&mut dyn SessionWatch) -> Result<Opened, PlacementError> + Send + Sync + 'static,
-    ) -> (Prepared, Arc<Mutex<Vec<Asked>>>) {
+    ) -> (WithWindow, Arc<Mutex<Vec<Asked>>>) {
         let sockets = self.sockets();
         sockets.ensure().unwrap();
         let asked = Arc::new(Mutex::new(Vec::new()));
@@ -207,7 +216,7 @@ impl World {
             open: Box::new(open),
             start_kind,
         };
-        let prepared = Prepared {
+        let prepared = WithWindow {
             window_manager: WindowManager::Plain,
             launcher: PathBuf::from(LAUNCHER),
             sockets,
@@ -275,7 +284,7 @@ fn a_start_opens_the_launcher_named_after_the_directory() {
     .unwrap();
 
     assert_eq!(started.name, world.name());
-    assert_eq!(started.placed, on_new_workspace());
+    assert_eq!(started.window, Some(on_new_workspace().into()));
     assert_eq!(started.warning(TITLE), None);
     assert_eq!(started.window_notice(), None);
     assert_eq!(
@@ -320,7 +329,7 @@ fn a_cage_start_gives_its_mode() {
 fn a_name_another_session_holds_is_passed_over() {
     let world = World::new();
     let (prepared, _) = world.prepared(|_| Ok(Placed::Unplaced.into()));
-    let _held = prepared.sockets.claim(&world.name()).unwrap();
+    let _held = world.sockets().claim(&world.name()).unwrap();
 
     let started = run(
         &world.app(|_| {}),
@@ -454,7 +463,7 @@ fn a_waiting_window_is_a_warning() {
 
     let started = world.start(|_| Ok(Placed::Waiting.into())).unwrap();
 
-    assert_eq!(started.placed, Placed::Waiting);
+    assert_eq!(started.window, Some(Placed::Waiting.into()));
     assert_eq!(
         started.warning(TITLE).as_deref(),
         Some(
@@ -476,12 +485,14 @@ fn a_waiting_window_is_a_warning() {
 fn a_fallback_to_an_output_without_an_identity_names_its_connector_only() {
     let started = Started {
         name: "app".parse().unwrap(),
-        placed: Placed::Unplaced,
-        fallback: Some(OutputFallback {
-            configured: "LG Electronics LG ULTRAGEAR 000000000000".to_owned(),
-            reason: FallbackReason::NotConnected,
-            used: "eDP-1".to_owned(),
-            used_identity: None,
+        window: Some(Opened {
+            placed: Placed::Unplaced,
+            fallback: Some(OutputFallback {
+                configured: "LG Electronics LG ULTRAGEAR 000000000000".to_owned(),
+                reason: FallbackReason::NotConnected,
+                used: "eDP-1".to_owned(),
+                used_identity: None,
+            }),
         }),
         identity: None,
     };
@@ -499,15 +510,17 @@ fn a_fallback_to_an_output_without_an_identity_names_its_connector_only() {
 fn a_fallback_and_a_window_elsewhere_are_one_warning_fallback_first() {
     let started = Started {
         name: "app".parse().unwrap(),
-        placed: Placed::Elsewhere {
-            output: "eDP-1".to_owned(),
-            workspace: "2".to_owned(),
-        },
-        fallback: Some(OutputFallback {
-            configured: "DP-4".to_owned(),
-            reason: FallbackReason::NotConnected,
-            used: "eDP-1".to_owned(),
-            used_identity: None,
+        window: Some(Opened {
+            placed: Placed::Elsewhere {
+                output: "eDP-1".to_owned(),
+                workspace: "2".to_owned(),
+            },
+            fallback: Some(OutputFallback {
+                configured: "DP-4".to_owned(),
+                reason: FallbackReason::NotConnected,
+                used: "eDP-1".to_owned(),
+                used_identity: None,
+            }),
         }),
         identity: None,
     };
@@ -644,6 +657,137 @@ fn a_session_that_ends_at_once_fails_the_start() {
     );
 }
 
+// without a window
+
+/// A server on a machine without a desktop: `systemd-run` does `body`, and nothing else is found.
+fn headless_world(body: &str) -> World {
+    let world = World::new();
+    world.server_program("systemd-run", body);
+    world
+}
+
+/// Starts a session without a window, with the launcher leaving `report` if there is one.
+fn start_without_window(world: &World, report: Option<&ErrorReport>) -> StartFailure {
+    let app = world.app(|_| {});
+    let request = world.request_opening(Some(false));
+    let prepared = prepare(&app, &request).unwrap();
+
+    run(&app, &prepared, &request, |_| {
+        if let Some(report) = report {
+            world.report(report);
+        }
+    })
+    .unwrap_err()
+}
+
+#[test]
+fn the_request_decides_about_the_window_and_otherwise_the_setting() {
+    let world = World::new();
+    for (asked, setting, opens) in [
+        (None, true, true),
+        (None, false, false),
+        (Some(true), true, true),
+        (Some(true), false, true),
+        (Some(false), true, false),
+        (Some(false), false, false),
+    ] {
+        let settings = StartSettings {
+            open_window: setting,
+            ..StartSettings::defaults(None)
+        };
+
+        assert_eq!(
+            opens_window(&world.request_opening(asked), &settings),
+            opens,
+            "{asked:?} with the setting {setting}"
+        );
+    }
+}
+
+#[test]
+fn a_start_without_a_window_is_prepared_without_a_desktop() {
+    let world = headless_world("exit 0");
+    let off = world.app(|config| config.start.open_window = false);
+
+    assert!(matches!(
+        prepare(&off, &world.request_opening(None)),
+        Ok(Prepared::WithoutWindow(_))
+    ));
+    assert_eq!(
+        prepare(&off, &world.request_opening(Some(true)))
+            .err()
+            .map(|failure| failure.to_string())
+            .as_deref(),
+        Some("no desktop session is reachable: systemctl is not on the board server's PATH")
+    );
+    assert!(!world.sockets().path().exists());
+}
+
+#[test]
+fn a_start_without_a_window_needs_the_launcher_systemd_run_and_the_sockets() {
+    let world = headless_world("exit 0");
+    let failure = |app: &AppState| {
+        prepare_without_window(app)
+            .err()
+            .map(|failure| failure.to_string())
+    };
+
+    assert_eq!(failure(&world.app(|_| {})), None);
+    assert_eq!(
+        failure(&world.app(|_| {}).starting_with(None, short_timings())).as_deref(),
+        Some("the board server does not know where its launcher is")
+    );
+    assert_eq!(
+        failure(&world.app(|config| config.search_path = None)).as_deref(),
+        Some("the session could not be started: systemd-run is not on the board server's PATH")
+    );
+    assert_eq!(
+        failure(&world.app(|config| config.control_sockets = None)).as_deref(),
+        Some("the board server has no control-socket directory")
+    );
+}
+
+#[test]
+fn a_session_without_a_window_that_does_not_come_up_is_told_without_naming_one() {
+    assert_eq!(
+        start_without_window(&headless_world("exit 0"), None).to_string(),
+        "the session did not come up within 0.3 seconds"
+    );
+    assert_eq!(
+        start_without_window(
+            &headless_world("echo 'Failed to connect to bus' >&2\nexit 1"),
+            None
+        )
+        .to_string(),
+        "the session could not be started: Failed to connect to bus"
+    );
+}
+
+#[test]
+fn the_launcher_s_report_explains_a_failed_start_without_a_window() {
+    for body in ["exit 0", "exit 1"] {
+        let world = headless_world(body);
+        let report = ErrorReport::failed(&world.name(), "podman is missing");
+
+        assert_eq!(
+            start_without_window(&world, Some(&report)).to_string(),
+            "the launcher failed: podman is missing"
+        );
+    }
+}
+
+#[test]
+fn a_session_without_a_window_has_no_warning_and_no_notice() {
+    let started = Started {
+        name: "app".parse().unwrap(),
+        window: None,
+        identity: None,
+    };
+
+    assert_eq!(started.warning(TITLE), None);
+    assert_eq!(started.window_notice(), None);
+}
+
 // start kind
 
 #[test]
@@ -673,7 +817,7 @@ fn a_start_kind_the_window_manager_could_not_give_is_a_window_manager_failure() 
 // prepare
 
 fn prepare_failure(world: &World, adjust: impl FnOnce(&mut Config)) -> String {
-    match prepare(&world.app(adjust)) {
+    match prepare_with_window(&world.app(adjust)) {
         Ok(_) => panic!("prepare succeeded"),
         Err(failure) => failure.to_string(),
     }
@@ -697,7 +841,10 @@ fn prepare_finds_everything_through_either_integration() {
     ] {
         let world = ready_world(variables);
 
-        assert!(prepare(&world.app(|_| {})).is_ok(), "{variables:?}");
+        assert!(
+            prepare_with_window(&world.app(|_| {})).is_ok(),
+            "{variables:?}"
+        );
     }
 }
 
@@ -707,11 +854,15 @@ fn prepare_knows_the_integration_it_found() {
     let umbriel = ready_world(&["DISPLAY=:0", "UMBRIEL_SOCKET=/run/umbriel.sock"]);
 
     assert_eq!(
-        prepare(&plain.app(|_| {})).unwrap().window_manager(),
+        prepare_with_window(&plain.app(|_| {}))
+            .unwrap()
+            .window_manager(),
         WindowManager::Plain
     );
     assert_eq!(
-        prepare(&umbriel.app(|_| {})).unwrap().window_manager(),
+        prepare_with_window(&umbriel.app(|_| {}))
+            .unwrap()
+            .window_manager(),
         WindowManager::Umbriel
     );
 }
@@ -726,7 +877,7 @@ fn prepare_needs_the_launcher() {
     );
 
     assert_eq!(
-        prepare(&app)
+        prepare_with_window(&app)
             .err()
             .map(|failure| failure.to_string())
             .as_deref(),
@@ -854,7 +1005,7 @@ fn prepare_needs_a_control_socket_directory() {
 fn prepare_changes_nothing() {
     let world = ready_world(&["WAYLAND_DISPLAY=wayland-0"]);
 
-    prepare(&world.app(|_| {})).unwrap();
+    prepare_with_window(&world.app(|_| {})).unwrap();
 
     assert!(!world.sockets().path().exists());
 }

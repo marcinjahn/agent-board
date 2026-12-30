@@ -111,6 +111,8 @@ mod start_signal {
                 "reason": null,
                 "windowManager": "umbriel",
                 "startNotice": null,
+                "openWindow": true,
+                "withoutWindow": {"available": true, "reason": null},
                 "sessionOutput": SECOND_OUTPUT,
                 "cageModes": CAGE_MODES,
                 "defaultCageMode": "auto",

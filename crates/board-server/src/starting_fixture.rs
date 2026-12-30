@@ -114,6 +114,7 @@ impl Fixture {
                 location: SessionLocation::Cage,
                 directory: "/work/app".to_owned(),
                 window_notice: window_notice.map(str::to_owned),
+                without_window: false,
             },
         );
     }

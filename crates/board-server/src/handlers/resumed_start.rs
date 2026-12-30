@@ -131,6 +131,7 @@ async fn check_and_run(
             sid: sid.as_str().to_owned(),
             resumed_start,
         },
+        window: request.window,
     };
     match start::run_and_record(Arc::clone(&app), request, remote, attempt.naming()).await {
         Ok(started) => {

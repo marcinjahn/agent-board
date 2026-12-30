@@ -14,9 +14,14 @@ export default {
   ],
   "defaultCageMode": "auto",
   "home": null,
+  "openWindow": true,
   "reason": "the board server does not know where its launcher is",
   "recentDirectories": [],
   "sessionOutput": null,
   "startNotice": null,
-  "windowManager": null
+  "windowManager": null,
+  "withoutWindow": {
+    "available": false,
+    "reason": "the board server does not know where its launcher is"
+  }
 } satisfies StartReply;

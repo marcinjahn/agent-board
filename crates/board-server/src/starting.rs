@@ -45,6 +45,7 @@ pub(crate) struct RememberedStart {
     pub directory: String,
     /// What the session's own page says of its window, until the user dismisses it.
     pub window_notice: Option<String>,
+    pub without_window: bool,
 }
 
 /// A starting session as `GET /api/board` lists it.
@@ -56,6 +57,8 @@ pub(crate) struct ListedStart {
     pub directory: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub window_notice: Option<String>,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub without_window: bool,
 }
 
 /// The remembered starts whose session hosts answered with the identity remembered for them, by
@@ -226,6 +229,7 @@ impl StartingSessions {
                         location: start.location,
                         directory: start.directory.clone(),
                         window_notice: start.window_notice.clone(),
+                        without_window: start.without_window,
                     })
                 })
                 .collect()
@@ -325,6 +329,7 @@ mod tests {
             location,
             directory: directory.to_owned(),
             window_notice: None,
+            without_window: false,
         }
     }
 
@@ -376,6 +381,7 @@ mod tests {
                 location: SessionLocation::Cage,
                 directory: "/work/app".to_owned(),
                 window_notice: None,
+                without_window: false,
             }]
         );
         assert!(is_remembered(&starting, "app"));
@@ -558,9 +564,7 @@ mod tests {
                     name.clone(),
                     RememberedStart {
                         identity: newer,
-                        location: SessionLocation::Host,
-                        directory: "/work/app".to_owned(),
-                        window_notice: None,
+                        ..started(SessionLocation::Host, "/work/app")
                     },
                 );
                 std::future::ready(Err(ClientError::NoSuchSession(name)))
@@ -586,6 +590,29 @@ mod tests {
         assert_eq!(
             serde_json::to_value(listed(&starting, &answering)).unwrap(),
             json!([{"name": "app", "location": "cage", "directory": "/work/app"}])
+        );
+    }
+
+    #[tokio::test]
+    async fn a_listed_start_without_a_window_says_so() {
+        let starting = StartingSessions::default();
+        starting.remember(
+            name("app"),
+            RememberedStart {
+                without_window: true,
+                ..started(SessionLocation::Host, "/work/app")
+            },
+        );
+        let answering = starting.ask_with(answering_as(STARTED)).await;
+
+        assert_eq!(
+            serde_json::to_value(listed(&starting, &answering)).unwrap(),
+            json!([{
+                "name": "app",
+                "location": "host",
+                "directory": "/work/app",
+                "withoutWindow": true,
+            }])
         );
     }
 

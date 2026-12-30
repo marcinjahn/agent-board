@@ -124,8 +124,9 @@ impl Given {
     }
 }
 
-/// The words that follow the terminal command: the launcher, its options and the program's
-/// arguments.
+/// The words that start a session, behind the terminal command if it opens in a window: the
+/// launcher, its options and the program's arguments. Without a window the launcher is told that it
+/// has no terminal.
 ///
 /// A prompt follows `--`, so that one starting with `-` is never read as an option. In a cage the
 /// launcher drops the first `--` and `claude-cage` the second, which leaves `claude` the prompt
@@ -136,6 +137,7 @@ pub(crate) fn launcher_words(
     directory: &str,
     location: StartLocation,
     given: &Given,
+    in_window: bool,
     settings: &StartSettings,
 ) -> Vec<String> {
     let mut words = vec![
@@ -154,6 +156,9 @@ pub(crate) fn launcher_words(
     if let Some(resumed_start) = given.resumed_start() {
         words.push("--resumed-start".to_owned());
         words.push(resumed_start.as_str().to_owned());
+    }
+    if !in_window {
+        words.push("--no-terminal".to_owned());
     }
     words.push("--".to_owned());
     match location {
@@ -199,12 +204,22 @@ mod tests {
     }
 
     fn words_given(directory: &str, location: StartLocation, given: &Given) -> Vec<String> {
+        words_opening(true, directory, location, given)
+    }
+
+    fn words_opening(
+        in_window: bool,
+        directory: &str,
+        location: StartLocation,
+        given: &Given,
+    ) -> Vec<String> {
         launcher_words(
             Path::new(LAUNCHER),
             &name(),
             directory,
             location,
             given,
+            in_window,
             &settings(),
         )
     }
@@ -364,6 +379,23 @@ mod tests {
     }
 
     #[test]
+    fn without_a_window_only_the_launcher_is_told_that_it_has_no_terminal() {
+        let resumed = Given::Conversation {
+            sid: "s-1".to_owned(),
+            resumed_start: ResumedStartId::random().unwrap(),
+        };
+        for given in [Given::Nothing, Given::Prompt("go".to_owned()), resumed] {
+            for location in [StartLocation::Host, StartLocation::Cage(CageMode::Plan)] {
+                let mut words = words_opening(false, "/srv/project", location, &given);
+
+                let first_separator = words.iter().position(|word| word == "--").unwrap();
+                assert_eq!(words.remove(first_separator - 1), "--no-terminal");
+                assert_eq!(words, words_given("/srv/project", location, &given));
+            }
+        }
+    }
+
+    #[test]
     fn a_cage_in_the_home_directory_does_not_mount_it() {
         let words = words(
             "/home/user",
@@ -382,6 +414,7 @@ mod tests {
             "/tmp/it's a \"dir\"",
             StartLocation::Host,
             &Given::Nothing,
+            true,
             &settings(),
         );
 

@@ -2,24 +2,22 @@
 //! the window manager is left alone.
 
 use std::path::PathBuf;
-use std::process::Command;
-use std::thread;
-use std::time::Instant;
 
-use crate::process::{self, RunError};
+use crate::transient_unit::{TransientUnits, UnitError};
 use crate::user_manager::UserEnvironment;
 
 use super::{
     Opened, Opening, Placed, Placement, PlacementError, SessionWatch, SpawnFailure, StartKind,
-    Stopped, Timings, WindowManagerFailure,
+    Timings, WindowManagerFailure,
 };
 
-/// Starts the terminal command with `systemd-run`, which has the user manager run it with the
-/// environment the manager has now, and then waits for the session host.
+const DESCRIPTION: &str = "Agent board: session terminal";
+
+/// Starts the terminal command in a [transient unit](TransientUnits) and waits for the session
+/// host.
 #[derive(Debug, Clone)]
 pub struct PlainPlacement {
-    systemd_run: PathBuf,
-    timings: Timings,
+    units: TransientUnits,
 }
 
 impl PlainPlacement {
@@ -27,47 +25,9 @@ impl PlainPlacement {
     #[must_use]
     pub fn new(systemd_run: impl Into<PathBuf>, timings: Timings) -> Self {
         Self {
-            systemd_run: systemd_run.into(),
-            timings,
+            units: TransientUnits::new(systemd_run, timings),
         }
     }
-
-    fn start_unit(&self, command: &str) -> Result<(), PlacementError> {
-        let mut systemd_run = Command::new(&self.systemd_run);
-        systemd_run
-            .args(["--user", "--collect", "--quiet"])
-            // The user manager otherwise expands environment variables in the arguments of a
-            // unit's command, whatever their quoting for the shell.
-            .arg("--expand-environment=no")
-            // Without one the unit is described by its command line, which the user manager
-            // writes into the journal.
-            .arg("--description=Agent board: session terminal")
-            .args(["--", "/bin/sh", "-c"])
-            .arg(command);
-        let finished = process::run(systemd_run, self.timings.request).map_err(|error| {
-            program_failure(match error {
-                RunError::TimedOut => format!(
-                    "systemd-run did not answer within {} seconds",
-                    self.timings.request.as_secs_f64()
-                ),
-                RunError::Spawn(_) | RunError::Io(_) => format!("systemd-run {error}"),
-            })
-        })?;
-        if finished.status.success() {
-            return Ok(());
-        }
-        let stderr = String::from_utf8_lossy(&finished.stderr);
-        let stderr = stderr.trim();
-        Err(program_failure(if stderr.is_empty() {
-            format!("systemd-run failed: {}", finished.status)
-        } else {
-            stderr.to_owned()
-        }))
-    }
-}
-
-fn program_failure(detail: String) -> PlacementError {
-    PlacementError::Spawn(SpawnFailure::Program(detail))
 }
 
 impl Placement for PlainPlacement {
@@ -76,19 +36,16 @@ impl Placement for PlainPlacement {
         opening: &Opening<'_>,
         watch: &mut dyn SessionWatch,
     ) -> Result<Opened, PlacementError> {
-        self.start_unit(opening.command)?;
-        let spawned = Instant::now();
-        loop {
-            match watch.session_host() {
-                Ok(Some(_)) => return Ok(Placed::Unplaced.into()),
-                Ok(None) => {}
-                Err(Stopped) => return Err(PlacementError::Stopped),
+        match self
+            .units
+            .start_session(DESCRIPTION, opening.command, watch)
+        {
+            Ok(()) => Ok(Placed::Unplaced.into()),
+            Err(UnitError::NotStarted(detail)) => {
+                Err(PlacementError::Spawn(SpawnFailure::Program(detail)))
             }
-            let remaining = self.timings.appear.saturating_sub(spawned.elapsed());
-            if remaining.is_zero() {
-                return Err(PlacementError::SessionTimeout);
-            }
-            thread::sleep(self.timings.poll.min(remaining));
+            Err(UnitError::Stopped) => Err(PlacementError::Stopped),
+            Err(UnitError::TimedOut) => Err(PlacementError::SessionTimeout),
         }
     }
 
@@ -104,10 +61,11 @@ mod tests {
     use std::collections::VecDeque;
     use std::fs;
     use std::os::unix::fs::PermissionsExt;
-    use std::time::Duration;
+    use std::time::{Duration, Instant};
 
     use tempfile::TempDir;
 
+    use super::super::Stopped;
     use super::*;
 
     /// A `systemd-run` stand-in that records its arguments, each followed by a NUL, in `args`

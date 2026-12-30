@@ -331,6 +331,8 @@ async fn full_board() {
         let name = format!("harbor-{location}");
         answered(&desk.start(&name, location).await);
     }
+    let quiet = desk.start_without_window("harbor-quiet", SessionLocation::Host);
+    answered(&quiet.await);
     answered(&desk.start("payments", SessionLocation::Host).await);
 
     let sids = [
@@ -385,7 +387,7 @@ async fn full_board() {
             replace(session, "/initiative/problem/readAt", NOW);
         }
     }
-    for started in 0..2 {
+    for started in 0..3 {
         let directory = format!("/starting/{started}/directory");
         relocate(&mut sample, &directory, &desk.work());
     }

@@ -28,8 +28,8 @@ const RESUMED: &str = "session_resumed";
 
 type EventFields = Vec<(&'static str, Value)>;
 
-/// Starts the session the request asks for and answers with its name, once its window is open
-/// and it is up. The session's link to a board is not waited for.
+/// Starts the session the request asks for and answers with its name, once its window is open, if
+/// it gets one, and it is up. The session's link to a board is not waited for.
 pub(crate) async fn start(
     app: Arc<AppState>,
     body: Fields,
@@ -80,7 +80,7 @@ pub(super) async fn run_and_record(
     let _start = app.starts.lock().await;
     let (worker, requested) = (Arc::clone(&app), request.clone());
     let started = tokio::task::spawn_blocking(move || {
-        let prepared = start::prepare(&worker)?;
+        let prepared = start::prepare(&worker, &requested)?;
         let started = start::run(&worker, &prepared, &requested, named)?;
         if !matches!(requested.given, Given::Conversation { .. }) {
             remember_recent(&worker.config.state_dir, &requested.directory);
@@ -115,6 +115,7 @@ fn remember_start(app: &AppState, started: &Started, request: &StartRequest) {
             location: request.location.session_location(),
             directory: request.directory.clone(),
             window_notice: started.window_notice(),
+            without_window: started.window.is_none(),
         },
     );
 }
@@ -127,23 +128,32 @@ fn remember_recent(state_dir: &Path, directory: &str) {
     }
 }
 
-/// Whether sessions can be started from here and what the page needs to offer it. It checks what
-/// a start would and takes no start lock, so it answers while one is under way.
+/// Whether sessions can be started from here, with a window and without one, and what the page needs
+/// to offer it. It checks what a start of either way would and takes no start lock, so it answers
+/// while one is under way.
 pub(crate) async fn signal(app: Arc<AppState>) -> Result<Value, Error> {
     Ok(tokio::task::spawn_blocking(move || signal_of(&app)).await?)
 }
 
 fn signal_of(app: &AppState) -> Value {
     let settings = &app.config.start;
-    let outlook = match start::prepare(app) {
+    let outlook = match start::prepare_with_window(app) {
         Ok(prepared) => Outlook::of(prepared.window_manager(), prepared.start_kind()),
         Err(failure) => Outlook::unavailable(&failure),
     };
+    let why_not_without_window = start::prepare_without_window(app)
+        .err()
+        .map(|failure| failure.to_string());
     json!({
         "available": outlook.reason.is_none(),
         "reason": outlook.reason,
         "windowManager": outlook.window_manager.map(WindowManager::as_str),
         "startNotice": outlook.notice,
+        "openWindow": settings.open_window,
+        "withoutWindow": {
+            "available": why_not_without_window.is_none(),
+            "reason": why_not_without_window,
+        },
         "sessionOutput": settings.session_output,
         "cageModes": CageMode::ALL.map(CageMode::as_str),
         "defaultCageMode": CageMode::default().as_str(),
@@ -152,7 +162,7 @@ fn signal_of(app: &AppState) -> Value {
     })
 }
 
-/// What the start information says about starting now.
+/// What the start information says about starting now with a window.
 #[derive(Debug, PartialEq, Eq)]
 struct Outlook {
     /// Why a start is not available, `None` when it is.
@@ -280,8 +290,7 @@ mod tests {
     fn started() -> Started {
         Started {
             name: "app".parse().unwrap(),
-            placed: Placed::Unplaced,
-            fallback: None,
+            window: Some(Placed::Unplaced.into()),
             identity: None,
         }
     }
@@ -296,6 +305,7 @@ mod tests {
             directory: "/work/app".to_owned(),
             location: StartLocation::Host,
             given: Given::Nothing,
+            window: None,
         };
 
         let (event, fields) = event(&started(), &request, None);
@@ -311,6 +321,7 @@ mod tests {
             directory: "/work/app".to_owned(),
             location: StartLocation::Cage(CageMode::DontAsk),
             given: Given::Prompt("go".to_owned()),
+            window: None,
         };
         let remote = Some(IpAddr::V6(Ipv6Addr::LOCALHOST));
 
