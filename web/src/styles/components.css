@@ -2618,6 +2618,34 @@
     font-size: var(--text-small);
   }
 
+  /* The cell of a reference's short form, which holds that form a second time, unseen: so the control
+     is never narrower while it says how the copying went than at rest. */
+  .idc-room {
+    display: grid;
+    grid-template-columns: minmax(0, auto);
+    min-width: 0;
+    font-family: var(--font-mono);
+    text-align: end;
+  }
+
+  .idc-room > .idc-text,
+  .idc-room::after {
+    grid-area: 1 / 1;
+  }
+
+  .idc-room::after {
+    content: attr(data-short);
+    overflow: hidden;
+    white-space: nowrap;
+    visibility: hidden;
+  }
+
+  /* A third of a character between the phase's part and the task's, so that the two read as one. */
+  .idc-short,
+  .idc-room::after {
+    word-spacing: calc(-2ch / 3);
+  }
+
   /* It has no button that copies it, so it can be selected in the head too. */
   .sheet-id {
     min-width: 0;

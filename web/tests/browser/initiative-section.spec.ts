@@ -1147,22 +1147,28 @@ const referenceName = (step: "task" | "phase") =>
 const referenceControl = (page: Page) =>
   openedSheet(page).locator(".sheet-head > .idc");
 
-/** A session whose plan has a phase 86 in progress with a task 21, and `others` further phases. */
+/** A session whose plan has a phase `phase` in progress with a task `task`, and `others` further
+ * phases. */
 async function addNumberedPlan(
   sessions: TestSessions,
-  { description = "", others = 0 } = {},
+  {
+    phase = 86 as number | string,
+    task = 21 as number | string,
+    description = "",
+    others = 0,
+  } = {},
 ): Promise<string> {
   const { sid } = await sessions.add({
     initiative: {
       name: NAME,
       phases: [
         {
-          id: 86,
+          id: phase,
           title: "Card index",
           status: "in_progress",
           tasks: [
             {
-              id: 21,
+              id: task,
               title: "Scan the drawers",
               status: "in_progress",
               description,
@@ -1181,6 +1187,7 @@ async function addNumberedPlan(
 
 test("the head of a task and of a phase has one control, which copies a reference to it", async ({
   page,
+  isMobile,
   sessions,
 }) => {
   const copied = await standInForClipboard(page);
@@ -1208,7 +1215,12 @@ test("the head of a task and of a phase has one control, which copies a referenc
       await expect(close).toBeFocused();
       await page.keyboard.press("Shift+Tab");
       await expect(control).toBeFocused();
+      await expect(control).toHaveCSS("outline-style", "solid");
+      await expect(control).toHaveCSS("outline-width", "2px");
+      if (isMobile)
+        expect((await rectangleOf(control)).height).toBeGreaterThanOrEqual(44);
       await sheet.locator(".pane-body").focus();
+      await expect(control).toHaveCSS("outline-style", "none");
 
       await control.click();
       await expect(control).toHaveText("Copied");
@@ -1288,7 +1300,10 @@ for (const [way, standIn] of [
     isMobile,
     sessions,
   }, { project }) => {
-    test.skip(!isMobile, "a phone's sheet and lists are what a copy could move");
+    test.skip(
+      !isMobile,
+      "a phone's sheet and lists are what a copy could move",
+    );
     await standIn(page);
     const sid = await addNumberedPlan(sessions, {
       description: "Every card is scanned.\n\n".repeat(60),
@@ -1342,27 +1357,19 @@ async function atEachPhoneSize(
   }
 }
 
+const LONG_IDS = {
+  phase: "card-index-of-the-reading-room-and-of-the-cellar",
+  task: "scan-every-drawer-of-the-east-wing-before-the-winter",
+};
+
 test("on a phone the head of a task and of a phase with long ids is one row, in which the short form is cut", async ({
   page,
   isMobile,
   sessions,
 }) => {
   test.skip(!isMobile, "the head is narrow on a phone");
-  const phase = "card-index-of-the-reading-room-and-of-the-cellar";
-  const task = "scan-every-drawer-of-the-east-wing-before-the-winter";
-  const { sid } = await sessions.add({
-    initiative: {
-      name: NAME,
-      phases: [
-        {
-          id: phase,
-          title: "Card index",
-          status: "in_progress",
-          tasks: [{ id: task, title: "Scan", status: "pending" }],
-        },
-      ],
-    },
-  });
+  const { phase, task } = LONG_IDS;
+  const sid = await addNumberedPlan(sessions, LONG_IDS);
   await openPlan(page, sid);
 
   await atEachPhoneSize(page, async () => {
@@ -1413,4 +1420,159 @@ test("on a phone the short form and what the control says after a press are whol
     await expectWhole("Copied");
     await closeSheet(page);
   });
+});
+
+/** How wide the first space of a control's words is drawn, and one character of the word before. */
+const spaceOf = (control: Locator) =>
+  control.locator(".idc-text").evaluate((element) => {
+    const words = element.firstChild as Text;
+    const space = words.data.indexOf(" ");
+    const boxOf = (start: number, end: number) => {
+      const range = document.createRange();
+      range.setStart(words, start);
+      range.setEnd(words, end);
+      return range.getBoundingClientRect();
+    };
+    const before = boxOf(0, space);
+    return {
+      gap: boxOf(space + 1, words.length).left - before.right,
+      character: before.width / space,
+    };
+  });
+
+for (const { phase, task } of [
+  { phase: 86, task: 21 },
+  { phase: 153, task: 12 },
+])
+  test(`on a phone "P${phase} T${task}" is drawn as one word, with a narrow space between its parts`, async ({
+    page,
+    isMobile,
+    sessions,
+  }) => {
+    test.skip(!isMobile, "the head is narrow on a phone");
+    const command = await standInForCopyCommand(page);
+    const sid = await addNumberedPlan(sessions, { phase, task });
+    await openPlan(page, sid);
+    const short = `P${phase} T${task}`;
+
+    await atEachPhoneSize(page, async () => {
+      await openStep(page, stepRow(page, phase, task));
+      const head = openedSheet(page).locator(".pane-head");
+      const control = referenceControl(page);
+      const close = head.getByRole("button", { name: "Close", exact: true });
+      expect(await control.textContent()).toBe(short);
+      await expect(control).toHaveAccessibleName(referenceName("task"));
+
+      const { gap, character } = await spaceOf(control);
+      expect(gap, "the parts are apart").toBeGreaterThan(1);
+      expect(gap, "the parts read as one").toBeLessThan(character / 2);
+      const text = await scrollOf(control.locator(".idc-text"));
+      expect(text.width, `${short} is whole`).toBeLessThanOrEqual(
+        text.visibleWidth,
+      );
+
+      const kindBox = await rectangleOf(head.locator(".sheet-kind"));
+      const controlBox = await rectangleOf(control);
+      const closeBox = await rectangleOf(close);
+      expect(kindBox.right).toBeLessThanOrEqual(controlBox.left + 0.5);
+      expect(controlBox.right).toBeLessThanOrEqual(closeBox.left + 0.5);
+      for (const box of [kindBox, controlBox]) {
+        expect(box.top).toBeLessThan(closeBox.bottom);
+        expect(box.bottom).toBeGreaterThan(closeBox.top);
+      }
+
+      await command.refuse(true);
+      await control.click();
+      await expect(control).toHaveText("Not copied");
+      const refused = await spaceOf(control);
+      expect(refused.gap, "two words").toBeGreaterThanOrEqual(
+        refused.character - 0.5,
+      );
+      await closeSheet(page);
+    });
+  });
+
+/** Presses the control in the sheet of each of `rows`, with a refused copy and with one that
+ * succeeds, and holds that it is never narrower than at rest and that nothing beside it moves. */
+async function expectControlKeepsItsPlace(
+  page: Page,
+  command: Awaited<ReturnType<typeof standInForCopyCommand>>,
+  rows: Locator[],
+): Promise<void> {
+  for (const row of rows) {
+    await openStep(page, row);
+    const head = openedSheet(page).locator(".pane-head");
+    const control = referenceControl(page);
+    const close = head.getByRole("button", { name: "Close", exact: true });
+    const places = async () => ({
+      control: await rectangleOf(control),
+      close: await rectangleOf(close),
+      headHeight: (await rectangleOf(head)).height,
+    });
+    const short = (await control.textContent())!;
+    const rest = await places();
+
+    for (const { refused, words } of [
+      { refused: true, words: "Not copied" },
+      { refused: false, words: "Copied" },
+    ]) {
+      await command.refuse(refused);
+      await control.click();
+      await expect(control).toHaveText(words);
+      const now = await places();
+      expect(
+        now.control.width,
+        `"${words}" is as wide as "${short}" or wider`,
+      ).toBeGreaterThanOrEqual(rest.control.width - 0.5);
+      for (const [what, moved] of [
+        ["the control's right edge", now.control.right - rest.control.right],
+        [`"Close" sideways`, now.close.left - rest.close.left],
+        [`"Close" up or down`, now.close.top - rest.close.top],
+        ["the head's height", now.headHeight - rest.headHeight],
+      ] as const)
+        expect(Math.abs(moved), `${what}, with "${words}"`).toBeLessThanOrEqual(
+          0.5,
+        );
+    }
+
+    await page.clock.runFor(COPIED_MS);
+    await expect(control).toHaveText(short);
+    expect(await places()).toEqual(rest);
+    await closeSheet(page);
+  }
+}
+
+test("the control is never narrower after a press than before it, and stays in its place", async ({
+  page,
+  sessions,
+}) => {
+  const command = await standInForCopyCommand(page);
+  const sid = await addNumberedPlan(sessions);
+  await page.clock.install();
+  await openPlan(page, sid);
+
+  await expectControlKeepsItsPlace(page, command, [
+    stepRow(page, 86, 21),
+    stepRow(page, 86),
+  ]);
+});
+
+test("on a phone a control whose short form is cut is never narrower after a press, and stays in its place", async ({
+  page,
+  isMobile,
+  sessions,
+}) => {
+  test.skip(!isMobile, "the head is narrow on a phone");
+  const { phase, task } = LONG_IDS;
+  const command = await standInForCopyCommand(page);
+  const sid = await addNumberedPlan(sessions, LONG_IDS);
+  await page.clock.install();
+  await openPlan(page, sid);
+
+  await atEachPhoneSize(page, () =>
+    expectControlKeepsItsPlace(page, command, [
+      stepRow(page, phase, task),
+      stepRow(page, phase),
+    ]),
+  );
 });

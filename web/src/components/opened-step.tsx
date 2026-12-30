@@ -55,7 +55,11 @@ function ReferenceControl({ reference }: { reference: StepReference }) {
           copy();
         }}
       >
-        <span class="idc-text">{answer ?? reference.short}</span>
+        <span class="idc-room" data-short={reference.short}>
+          <span class={answer === null ? "idc-text idc-short" : "idc-text"}>
+            {answer ?? reference.short}
+          </span>
+        </span>
         <Icon name="copy" />
       </button>
       {/* The note above the lists is behind the sheet. */}
