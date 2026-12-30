@@ -55,7 +55,9 @@ export function DeploysPlace(_: { timeLabels: number }) {
   const queue = queueShown();
   const failed = DeploysStore.readFailed.value;
   return (
-    <main class="deploys" id="deploys">
+    /* Not the id "deploys": the address of the place would name the element, and a browser that goes
+       back to that address takes the focus away. */
+    <main class="deploys" id="deploys-place">
       <header class="head">
         {/* The bar of a phone has the title. */}
         {LayoutStore.arrangement.value !== "phone" && <h1>Deploys</h1>}
@@ -118,7 +120,11 @@ function Hub({ hub }: { hub: DeployHub }) {
 function Queue({ entries, offers, requested }: QueueShown) {
   const { waiting, underWay, deployed } = sectionsOf({ entries });
   if (!entries.length && !offers.length && !requested.length)
-    return <p class="empty">Nothing is queued</p>;
+    return (
+      <div class="deploys-queue">
+        <p class="empty items-empty">Nothing is queued</p>
+      </div>
+    );
   return (
     <div class="deploys-queue">
       {waiting.length + offers.length > 0 && (

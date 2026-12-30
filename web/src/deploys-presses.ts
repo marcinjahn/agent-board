@@ -11,6 +11,8 @@ import { sendForReply } from "./server.ts";
 import * as DeploysStore from "./stores/deploys.ts";
 import { drop, put } from "./stores/keyed.ts";
 
+export const REQUEST_PATH = "deploy-requests";
+
 /* Under which a press on an entry is known to `confirming` and `pressing`. */
 export function pressKey(id: string, press: EntryPress | "note"): string {
   return id + "/" + press;
@@ -36,11 +38,14 @@ export async function send(
   return !refusal;
 }
 
+/* The server keeps a request also when no hub can be started for it, and answers with what is missing.
+   The line of the hub says that. A server in between that is out of service gives no such words. */
 async function refusalOf(path: string, body: object): Promise<string> {
   try {
     const { ok, status, body: reply } = await sendForReply(path, body);
     if (ok) return "";
     const error = str((reply as { error?: unknown } | null)?.error);
+    if (path === REQUEST_PATH && status === 503 && error) return "";
     return error || "The board server refused it: HTTP " + status;
   } catch {
     return "The board server did not answer.";

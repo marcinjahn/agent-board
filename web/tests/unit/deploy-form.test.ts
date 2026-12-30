@@ -126,6 +126,30 @@ test("a refusal takes the entry back and leaves the form with its text", async (
   assert.strictEqual(store.refusals.value[URL], "The pull request is closed.");
 });
 
+test("a request that no hub can take yet is queued all the same", async () => {
+  const { form, store, answer } = await loaded();
+  form.askDeploy(TARGET);
+  form.changeRequestNote("after noon");
+  const request = form.sendDeploy();
+  answer({ error: "no deploy hub runs and the board cannot start one" }, 503);
+  await request;
+  assert.strictEqual(store.asking.value, null);
+  assert.deepStrictEqual(store.requestDrafts.value, {});
+  assert.deepStrictEqual(store.refusals.value, {});
+});
+
+test("a server in between that is out of service has queued nothing", async () => {
+  const { form, store, answer } = await loaded();
+  form.askDeploy(TARGET);
+  form.changeRequestNote("after noon");
+  const request = form.sendDeploy();
+  answer({}, 503);
+  await request;
+  assert.strictEqual(store.asking.value?.target.url, URL);
+  assert.strictEqual(store.requestDrafts.value[URL], "after noon");
+  assert.ok(store.refusals.value[URL]);
+});
+
 test("a refused request that was left keeps its text for the next time", async () => {
   const { form, store, answer } = await loaded();
   form.askDeploy(TARGET);

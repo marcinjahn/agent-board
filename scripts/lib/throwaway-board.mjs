@@ -9,6 +9,9 @@ import os from "node:os";
 import path from "node:path";
 
 const LIVE_PORT = 7433;
+/* Read once: `openBrowser` moves this program's temporary directory into the run's own, and a run in
+   there would have paths too long for the server's sockets. */
+const TEMPORARY = os.tmpdir();
 export const DEPLOY_OWNER = "example-org";
 /* What the server would otherwise ask this computer about. */
 const FAILING_PROGRAMS = [
@@ -58,7 +61,7 @@ export class ThrowawayRun {
 
   /** @param {string} name the start of the temporary directory's name */
   constructor(name) {
-    this.directory = fs.mkdtempSync(path.join(os.tmpdir(), `${name}-`));
+    this.directory = fs.mkdtempSync(path.join(TEMPORARY, `${name}-`));
   }
 
   /**

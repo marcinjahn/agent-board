@@ -431,8 +431,8 @@ Run states: {run_states}
 
 <URL> is a GitHub pull request or workflow run, <RUN_URL> a workflow run
 (https://github.com/<owner>/<repo>/actions/runs/<run id>).
-A hub works on the queue once the user has pressed Accept for it on the Deploys
-place. Any session may use hub and find; the rest is for the accepted hub.
+The accepted hub alone works on the queue. The user accepts one on the Deploys
+place, unless the board started it. Any other session may use only hub and find.
 succeeded and cancelled finish a row, and a cancelled one is not shown.
 add of a finished row starts it anew; of a requested one (asked for by the user,
 set by the server only) takes it over; of any other leaves it as it is and says

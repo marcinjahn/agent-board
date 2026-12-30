@@ -655,14 +655,19 @@ async fn a_deployment_that_waits_is_sent_once_and_not_to_the_device_that_shows_i
     // Lets the engine see the devices before the deployment waits.
     tokio::time::sleep(Duration::from_secs(1)).await;
 
-    // With no hub to take it, a deployment waits for one from its start.
+    // Nobody can take it here, so it is queued, waits for a hub, and the answer says what is missing.
     let asked = harness
         .post(
             "/api/deploy-requests",
             &json!({"url": "https://github.com/example-org/shop/pull/42"}),
         )
         .await;
-    assert!(asked.status.is_success(), "{}", asked.text());
+    assert_eq!(
+        asked.status,
+        StatusCode::SERVICE_UNAVAILABLE,
+        "{}",
+        asked.text()
+    );
     let path = format!("/api/board?visibleTo={visible}");
     let reply = harness.get(&path).await;
     assert_eq!(reply.json()["deploys"]["waiting"], 1);

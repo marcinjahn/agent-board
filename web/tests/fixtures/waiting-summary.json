@@ -1069,7 +1069,7 @@
       }
     },
     {
-      "name": "a requested deploy whose delivery failed",
+      "name": "a deploy item holds no input whose delivery could fail",
       "session": {
         "id": "deploy-failed",
         "displayedTitle": "Publish the almanac",
@@ -1098,7 +1098,7 @@
         "place": 13,
         "title": "Publish the almanac",
         "count": 0,
-        "state": "Could not deliver."
+        "state": "Your turn"
       }
     },
     {

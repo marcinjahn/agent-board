@@ -1,7 +1,7 @@
 /* The form that asks for the deploy of a pull request: opened from an offer, an entry of the queue or
    an item, with the note for the hub. */
 
-import { send } from "./deploys-presses.ts";
+import { REQUEST_PATH, send } from "./deploys-presses.ts";
 import { tellHistory } from "./page-history.ts";
 import { makeRoomForSheet } from "./page.tsx";
 import type { DeployEntry } from "./payloads.ts";
@@ -76,7 +76,7 @@ export async function sendDeploy(): Promise<void> {
     at: new Date().toISOString(),
   });
   const body = { url, ...(note !== null && { note }) };
-  await send(url, about, "deploy-requests", body, (done) => {
+  await send(url, about, REQUEST_PATH, body, (done) => {
     if (!done) {
       drop(DeploysStore.requests, url);
       return;

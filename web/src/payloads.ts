@@ -747,7 +747,7 @@ export type DeployLine = {
   kind: OrNewer<"requested" | "note_changed" | "go_on" | "called_off">;
   state: OrNewer<"due" | "sent" | "confirmed" | "unconfirmed">;
   at: string;
-  ref?: string;
+  ref?: number;
 };
 
 export type DeployOffer = {

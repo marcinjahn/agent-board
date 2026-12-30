@@ -19,7 +19,7 @@ const PATH = "/api/deploy-requests";
 const NOTE = "stop before the production deploy and wait for my signal";
 const FRAME_MS = 17;
 
-const place = (page: Page) => page.locator("#deploys");
+const place = (page: Page) => page.locator("#deploys-place");
 const underWay = (page: Page) => page.locator("#deploys-under-way");
 const formSheet = (page: Page) => page.locator("#deploy-form");
 const field = (page: Page) =>
@@ -142,6 +142,43 @@ test("a refusal takes the entry back and leaves the form with its text", async (
   await expect(formSheet(page)).toBeHidden();
   expect(queue.sent).toHaveLength(2);
   expect(queue.sent[1]).toEqual(queue.sent[0]);
+});
+
+test("a request is queued also where no hub can be started, and the line of the hub says why", async ({
+  page,
+  queue,
+  keptSession: { sid },
+}) => {
+  queue.missing = "no deploy hub runs and the board cannot start one";
+  queue.offers = [deployOffer(sid, 41)];
+  await page.goto("/#deploys");
+  const release = await holdRequests(page);
+  await offerButton(page, 41).click();
+  await field(page).fill(NOTE);
+  await button(page, "Deploy").click();
+  await expect(underWay(page)).toContainText("Timetable 41");
+
+  queue.offers = [];
+  queue.entries = [
+    deployEntry(41, {
+      state: "requested",
+      section: "waiting",
+      waits: "needs_hub",
+    }),
+  ];
+  queue.hub = {
+    state: "none",
+    needing: 1,
+    canStart: false,
+    problem: "no directory is set",
+  };
+  release();
+  await expect(formSheet(page)).toBeHidden();
+  await expect(page.locator("#deploys-waiting")).toContainText("Timetable 41");
+  await expect(page.locator("#deploys-hub")).toContainText(
+    "No hub can be started: no directory is set",
+  );
+  await expect(place(page)).not.toContainText(queue.missing);
 });
 
 test("a note that is too long cannot be sent", async ({

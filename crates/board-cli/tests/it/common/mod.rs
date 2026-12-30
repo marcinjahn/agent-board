@@ -42,7 +42,7 @@ use ureq::Agent;
 
 pub use failing_programs::write_failing_programs;
 pub use fake_server::FakeServer;
-pub use fixtures::{pull_url, wait_until};
+pub use fixtures::{entry_id, pull_url, wait_until};
 pub use http::{Asked, agent};
 pub use listening::Listening;
 pub use relay::Relay;

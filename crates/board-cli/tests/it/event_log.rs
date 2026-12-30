@@ -167,11 +167,13 @@ mod deploy_request_events {
         pull_url("acme-garden-search", 412)
     }
 
+    fn default_entry() -> String {
+        entry_id(&default_pull_url())
+    }
+
     fn foreign_pull_url() -> String {
         default_pull_url().replace(DEPLOY_OWNER, "someone-else")
     }
-
-    const ENTRY: &str = "deploy-acmegroup-acme-garden-search-412";
 
     #[test]
     fn a_deploy_request_is_recorded_once_and_a_refused_one_with_its_status() {
@@ -190,7 +192,7 @@ mod deploy_request_events {
             json!({
                 "at": null,
                 "event": "deploy_queued",
-                "item": ENTRY,
+                "item": default_entry(),
                 "url": default_pull_url(),
             })
         );
@@ -212,8 +214,8 @@ mod deploy_request_events {
                 "at": null,
                 "event": "typed_sent",
                 "session": "hub",
-                "item": ENTRY,
-                "ref": board.board_item("hub", ENTRY)["requestSeq"],
+                "item": default_entry(),
+                "ref": board.board_item("hub", &default_entry())["requestSeq"],
             })
         );
     }
@@ -225,10 +227,10 @@ mod deploy_request_events {
         board.request_deploy(&default_pull_url());
         let sent = board.wait_for_events("typed_sent", 1, REPORT_TIMEOUT);
 
-        board.deployment_state("hub", ENTRY, "merging");
+        board.deployment_state("hub", &default_entry(), "merging");
 
         let [confirmed] = board.events(Some("confirmed")).try_into().expect("one");
-        assert_eq!(confirmed["item"], ENTRY);
+        assert_eq!(confirmed["item"], default_entry());
         assert_eq!(confirmed["ref"], sent[0]["ref"]);
     }
 

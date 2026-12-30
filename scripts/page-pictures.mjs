@@ -3617,10 +3617,10 @@ const DEPLOYS_SCENES = [
       answers: {
         "api/deploy-requests": {
           POST: {
-            status: 503,
+            status: 409,
             body: {
               error:
-                "no deploy hub runs and the board cannot start one: AGENT_BOARD_DEPLOY_HUB_DIRECTORY is not set; start one with /deploy-hub in a launched session",
+                "deploy-queue.json in the private directory cannot be used, so nothing can be deployed from the board; the board leaves it as it is and its log says why; mend it or move it away, then restart the board server",
             },
           },
         },
@@ -3645,7 +3645,7 @@ const DEPLOYS_SCENES = [
     name: "deploys-empty",
     board: "deploys-empty",
     hash: "deploys",
-    ready: "#deploys .empty:text-is('Nothing is queued')",
+    ready: "#deploys-place .empty:text-is('Nothing is queued')",
   },
   {
     name: "deploys-unchanged",

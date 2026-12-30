@@ -12,6 +12,11 @@ Usage: agent-board item <ID> [JSON]
   --session <SID>  another session than the one this runs in
   --phase <ID>     the phase of the session's initiative it belongs to
   --task <ID>      the task of that phase it stands for
+  --deploy-ready   offer your open pull request (kind pr) for deploying, when
+                   it is ready to be merged; the user decides
+  --no-deploy-ready
+                   take the offer back
+                   With either and no JSON, stdin is not read.
 
 Kinds (kind):
   decision     the user chooses
@@ -50,7 +55,7 @@ Rules:
   finished piece of work. A question is a decision, never a report.
 
 Silent on success. A refusal prints the reason and exits with status 1.
-Deployments are rows of their own: agent-board deployment --help.
+Deployments are in a queue of their own: agent-board deployment --help.
 
 Example:
   agent-board item merge-pr-412 <<'JSON'

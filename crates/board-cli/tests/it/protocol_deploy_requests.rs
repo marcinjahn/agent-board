@@ -6,11 +6,15 @@ use crate::common::*;
 use serde_json::{Value, json};
 
 const REPO: &str = "acme-garden-search";
-const ITEM: &str = "deploy-acmegroup-acme-garden-search-412";
 
 /// The pull request that most tests ask to be deployed.
 fn pull() -> String {
     pull_url(REPO, 412)
+}
+
+/// The id of its entry.
+fn entry() -> String {
+    entry_id(&pull())
 }
 
 fn deploy_status(board: &Board, url: &str) -> (u16, Value) {
@@ -36,7 +40,7 @@ mod deploy_requests {
         assert_eq!(status, 200);
         assert_eq!(reply["session"], "hub");
         assert_eq!(reply["hubListening"], true);
-        let item = board.board_item("hub", ITEM);
+        let item = board.board_item("hub", &entry());
         for (key, value) in [
             ("kind", json!("deploy")),
             ("repo", json!("acme-garden-search")),
@@ -113,7 +117,7 @@ mod deploy_requests {
         for (hub, state) in [("hub-b", "failed"), ("hub-a", "deploying")] {
             board.make_hub(hub);
             board.sb_ok_as(hub, &["deployment", "add", "--session", hub, &pull()]);
-            board.deployment_state(hub, ITEM, state);
+            board.deployment_state(hub, &entry(), state);
         }
 
         let (_, reply) = deploy_status(&board, &pull());
@@ -202,14 +206,14 @@ mod deploy_requests {
         board.make_hub("hub");
         requested(&board, &pull());
         board.wait_for_events("typed_sent", 1, REPORT_TIMEOUT);
-        board.deployment_state("hub", ITEM, "deploying");
-        let before = board.board_item("hub", ITEM);
+        board.deployment_state("hub", &entry(), "deploying");
+        let before = board.board_item("hub", &entry());
 
         let (status, reply) = requested(&board, &pull());
 
         assert_eq!(status, 200);
         assert_eq!(reply["item"]["deployState"], "deploying");
-        assert_eq!(board.board_item("hub", ITEM), before);
+        assert_eq!(board.board_item("hub", &entry()), before);
     }
 
     #[test]
@@ -217,7 +221,7 @@ mod deploy_requests {
         let board = Board::serving();
         board.make_hub("hub");
         requested(&board, &pull());
-        board.deployment_state("hub", ITEM, "failed");
+        board.deployment_state("hub", &entry(), "failed");
 
         let (_, reply) = requested(&board, &pull());
 
@@ -253,7 +257,7 @@ mod a_request_left_on_a_hub_that_no_longer_takes_requests {
                     .as_array()
                     .into_iter()
                     .flatten()
-                    .filter(|item| item["id"] == ITEM)
+                    .filter(|item| item["id"] == entry())
                     .map(|item| {
                         let text = |value: &Value| value.as_str().expect("a string").to_owned();
                         (

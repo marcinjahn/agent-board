@@ -4,6 +4,13 @@ import type { BoardReply } from "../../../src/payloads.ts";
 // prettier-ignore
 export default {
   "command": "/checkout/bin/agent-board",
+  "deploys": {
+    "calls": [],
+    "offered": 1,
+    "stamp": "stamp-1",
+    "underWay": 1,
+    "waiting": 0
+  },
   "images": {
     "maxBytes": 5242880,
     "types": [
@@ -178,6 +185,10 @@ export default {
         {
           "automatic": true,
           "checks": "passing",
+          "deploy": {
+            "can": true
+          },
+          "deployReady": true,
           "id": "pull-request",
           "kind": "pr",
           "prState": "open",
@@ -186,7 +197,20 @@ export default {
           "status": "open",
           "title": "Checkout page",
           "updatedAt": "2026-03-02T10:00:00.000Z",
-          "url": "https://git.example/shop/pull/42"
+          "url": "https://github.com/example-org/shop/pull/42"
+        },
+        {
+          "deploy": {
+            "id": "deploy-shop-41",
+            "state": "deploying"
+          },
+          "id": "basket",
+          "kind": "pr",
+          "seq": 1,
+          "status": "open",
+          "title": "Basket",
+          "updatedAt": "2026-03-02T10:00:00.000Z",
+          "url": "https://github.com/example-org/shop/pull/41"
         },
         {
           "id": "review",
@@ -285,26 +309,27 @@ export default {
       "id": "deployments",
       "items": [
         {
+          "createdAt": "2026-03-02T10:00:00Z",
           "deployState": "deploying",
           "id": "deploy-shop-41",
           "kind": "deploy",
           "number": 41,
+          "order": 1,
           "repo": "shop",
-          "requestSeq": 5,
-          "requestedAt": "2026-03-02T10:00:00.000Z",
+          "requestedAt": "2026-03-02T10:00:00Z",
           "runs": [
             {
               "label": "Deploy",
               "stage": "production",
               "state": "running",
-              "url": "https://git.example/shop/runs/7"
+              "url": "https://github.com/example-org/shop/actions/runs/7"
             }
           ],
           "seq": 5,
           "status": "open",
           "title": "Basket",
-          "updatedAt": "2026-03-02T10:00:00.000Z",
-          "url": "https://git.example/shop/pull/41"
+          "updatedAt": "2026-03-02T10:00:00Z",
+          "url": "https://github.com/example-org/shop/pull/41"
         }
       ],
       "live": false,

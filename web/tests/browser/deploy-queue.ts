@@ -68,6 +68,8 @@ export class DeployQueue {
   unreadable = "";
   /** Why the server refuses what is sent, or "". */
   refusal = "";
+  /** What keeps the server from starting a hub, or "". It queues a request all the same. */
+  missing = "";
   readonly sent: Sent[] = [];
   readonly #replies: BoardReplies;
 
@@ -108,13 +110,16 @@ export class DeployQueue {
     }
     const { pathname } = new URL(request.url());
     this.sent.push({ path: pathname, body: request.postDataJSON() });
-    await (this.refusal
-      ? route.fulfill({ status: 409, json: { error: this.refusal } })
-      : route.fulfill({
-          json: pathname.startsWith("/api/deploys/hub/")
-            ? { hub: this.hub }
-            : { entry: null },
-        }));
+    if (this.refusal)
+      await route.fulfill({ status: 409, json: { error: this.refusal } });
+    else if (this.missing && pathname === "/api/deploy-requests")
+      await route.fulfill({ status: 503, json: { error: this.missing } });
+    else
+      await route.fulfill({
+        json: pathname.startsWith("/api/deploys/hub/")
+          ? { hub: this.hub }
+          : { entry: null },
+      });
   }
 
   #reply(): DeploysReply {

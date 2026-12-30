@@ -7,7 +7,7 @@ use std::io::{BufRead, BufReader, Write};
 use std::net::{Ipv4Addr, TcpListener};
 use std::thread;
 
-use crate::common::{AT_ONCE, Board, Output, pull_url, wait_until};
+use crate::common::{AT_ONCE, Board, Output, entry_id, pull_url, wait_until};
 use crate::pty::{HookedSession, Location, hooked_world};
 use board_core::config::SESSION_KEY_VARIABLE;
 use board_core::deployments::{RowState, RunState};
@@ -122,7 +122,7 @@ fn a_hub_reads_the_deploy_note_and_the_signals_of_the_owner() {
     let board = Board::serving();
     board.make_hub_that_reads_notes("s");
     let url = pull_url("shop", 12);
-    let entry = "deploy-acmegroup-shop-12";
+    let entry = &entry_id(&url);
     board.api(
         "POST",
         "deploy-requests",

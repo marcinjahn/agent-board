@@ -25,6 +25,12 @@ pub fn pull_url(repo: &str, number: u32) -> String {
     format!("https://github.com/{DEPLOY_OWNER}/{repo}/pull/{number}")
 }
 
+/// The id that the deploy queue gives the entry of a pull request of [`pull_url`].
+pub fn entry_id(pull_url: &str) -> String {
+    let path = pull_url.trim_start_matches("https://github.com/");
+    format!("deploy-{}", path.replace("/pull/", "-").replace('/', "-"))
+}
+
 impl Board {
     pub fn board_file(&self, sid: &str) -> PathBuf {
         self.state().join("boards").join(format!("{sid}.json"))

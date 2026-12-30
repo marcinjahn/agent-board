@@ -468,16 +468,19 @@ fn an_answer_to_an_ended_session_fails() {
 
 mod a_deploy_request {
     use super::*;
-    use crate::common::pull_url;
+    use crate::common::{entry_id, pull_url};
     use board_core::config::SESSION_KEY_VARIABLE;
     use board_core::time;
 
-    const ROW: &str = "deploy-acmegroup-shop.api_x-1-42";
     /// How long before now an unconfirmed message was sent.
     const LONG_AGO: Duration = Duration::from_secs(60);
 
     fn pull() -> String {
         pull_url("shop.api_x-1", 42)
+    }
+
+    fn row_id() -> String {
+        entry_id(&pull())
     }
 
     fn launched_hub(world: &LinkedWorld) -> HookedSession<'_> {
@@ -510,13 +513,14 @@ mod a_deploy_request {
     /// Takes the next prompt of the session, which must tell it of the request.
     fn next_request(world: &LinkedWorld, session: &HookedSession<'_>) -> String {
         let prompt = session.next_prompt();
-        let row = world.board.page_item(&session.sid, ROW);
+        let row = world.board.page_item(&session.sid, &row_id());
         let mark = mark(&session.sid, &row["requestSeq"]);
         assert_eq!(
             prompt,
             format!(
-                "Board: deploy requested: {} (deployment {ROW}) {mark}",
-                pull()
+                "Board: deploy requested: {} (deployment {}) {mark}",
+                pull(),
+                row_id()
             )
         );
         prompt
@@ -542,12 +546,13 @@ mod a_deploy_request {
 
         let message = next_request(&world, &session);
         session.submit(&message);
-        let shown = world.board.page_item(&session.sid, ROW);
+        let row = &row_id();
+        let shown = world.board.page_item(&session.sid, row);
         assert_eq!(shown["typed"], "delivered", "{shown}");
         assert_eq!(shown["deployState"], "requested", "{shown}");
-        assert_open(&world, &session.sid, ROW);
+        assert_open(&world, &session.sid, row);
 
-        deployment(&world, &session, "state", &[ROW, "deploying"]);
+        deployment(&world, &session, "state", &[row, "deploying"]);
         request(&world, &session.sid);
         thread::sleep(QUIET);
         session.assert_nothing_more_typed();
@@ -564,11 +569,11 @@ mod a_deploy_request {
         world.board.stop_serving();
         let_the_confirmation_time_pass(&world);
         world.board.start_serving();
-        until_shown_as(&world, &session.sid, ROW, "unconfirmed");
+        until_shown_as(&world, &session.sid, &row_id(), "unconfirmed");
         thread::sleep(QUIET);
         session.assert_nothing_more_typed();
 
-        let path = format!("deploys/{ROW}/resend");
+        let path = format!("deploys/{}/resend", row_id());
         world.board.api("POST", &path, Some(&json!({})));
         assert_eq!(session.next_prompt(), message);
         session.quit();

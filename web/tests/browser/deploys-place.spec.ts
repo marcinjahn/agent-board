@@ -1,4 +1,4 @@
-import type { Page } from "@playwright/test";
+import type { Locator, Page } from "@playwright/test";
 
 import { changeSession } from "./board-replies";
 import { deployEntry, deployOffer, DeployQueue, pullUrl } from "./deploy-queue";
@@ -17,7 +17,7 @@ const test = testOnKeptSession.extend<{ queue: DeployQueue }>({
   },
 });
 
-const place = (page: Page) => page.locator("#deploys");
+const place = (page: Page) => page.locator("#deploys-place");
 const entrySheet = (page: Page) => page.locator("#deploy-entry");
 const entryButton = (page: Page, number: number) =>
   page.locator(`#deploy-row-ferry-${number}`);
@@ -126,6 +126,25 @@ test("the deploys are no session: none is picked over them and nothing of one is
   await expect(page.locator(`#tab-${sid}[aria-current="true"]`)).toHaveCount(0);
   for (const part of ["#session", "#places-bar", "#control", "#main-items"])
     await expect(page.locator(part), part).toBeHidden();
+});
+
+test("the words of an empty queue begin where the labels of its sections do", async ({
+  page,
+  queue,
+}) => {
+  const leftOfWords = (words: Locator) =>
+    words.evaluate((element) => {
+      const range = document.createRange();
+      range.selectNodeContents(element);
+      return range.getBoundingClientRect().left;
+    });
+  await page.goto("/#deploys");
+  const empty = await leftOfWords(place(page).getByText("Nothing is queued"));
+
+  queue.entries = [deployEntry(41)];
+  await queue.read();
+  const label = page.locator("#deploys-under-way .grouped-label");
+  expect(empty).toBeCloseTo(await leftOfWords(label), 0);
 });
 
 test("the queue stands in its sections, and the deployed end is folded", async ({
@@ -496,6 +515,54 @@ test("a note is edited in the sheet, counted near its limit, and taken away when
   expect(queue.sent.at(-1)).toEqual({ path, body: { note: null } });
 });
 
+test("Escape in the note leaves the field, and only the next one closes the sheet", async ({
+  page,
+  queue,
+}) => {
+  queue.entries = [deployEntry(41, { can: ["note"] })];
+  await page.goto("/#deploys");
+  await entryButton(page, 41).click();
+  const sheet = entrySheet(page);
+  await sheet.getByRole("button", { name: "Add a note", exact: true }).click();
+  const field = sheet.getByLabel("Note for the hub");
+  await field.click();
+  await page.keyboard.type("before noon");
+
+  await page.keyboard.press("Escape");
+  await expect(field).not.toBeFocused();
+  await expect(sheet).toBeVisible();
+  await expect(field).toHaveValue("before noon");
+
+  await page.keyboard.press("Escape");
+  await expect(sheet).toBeHidden();
+  await expect(entryButton(page, 41)).toBeFocused();
+  expect(queue.sent).toEqual([]);
+});
+
+base(
+  "the session keys go from the deploys to the first session and to the last",
+  async ({ page, sessions }) => {
+    const added = [await sessions.add(), await sessions.add()];
+    await DeployQueue.of(page);
+    await page.goto("/");
+    const tabs = page.locator('#tabs .tab:not([id="tab-deploys"])');
+    await expect(tabs).toHaveCount(added.length);
+    const shown = await tabs.evaluateAll((all) =>
+      all.map(({ id }) => id.replace("tab-", "")),
+    );
+    for (const [key, sid] of [
+      ["l", shown[0]],
+      ["h", shown[1]],
+    ]) {
+      await page.goto("/#deploys");
+      await expect(place(page)).toBeVisible();
+      await page.keyboard.press(key);
+      await expect(page, key).toHaveURL(new RegExp(`#${sid}$`));
+      await expect(place(page)).toBeHidden();
+    }
+  },
+);
+
 test("on a phone the bar has the title and the way back, and long titles fit", async ({
   page,
   queue,
@@ -526,7 +593,7 @@ test("on a phone the bar has the title and the way back, and long titles fit", a
     const { width, visibleWidth } = await scrollOf(page.locator(part));
     expect(width, part).toBeLessThanOrEqual(visibleWidth);
   };
-  for (const part of ["html", "#page-pane", "#deploys"])
+  for (const part of ["html", "#page-pane", "#deploys-place"])
     await expectNoSidewaysScroll(part);
 
   await entryButton(page, 41).click();

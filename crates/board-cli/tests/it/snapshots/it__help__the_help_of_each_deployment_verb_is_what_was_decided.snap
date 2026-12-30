@@ -2,16 +2,17 @@
 source: crates/board-cli/tests/it/help.rs
 expression: "texts.join(\"----\\n\")"
 ---
-Declare the session a deploy hub, which takes deploy requests
+Declare the session a deploy hub, which works once the user accepts it
 
 Usage: agent-board deployment hub [OPTIONS]
 
 Options:
       --session <SID>  Another session than the one this runs in
+      --notes          You read deploy notes, so requests with one may come
       --none           Take the declaration back
   -h, --help           Print this help
 ----
-Add the row of a pull request or workflow run and print its id
+Add a pull request or workflow run to the queue and print its id
 
 Usage: agent-board deployment add [OPTIONS] <URL>
 
@@ -23,6 +24,17 @@ Options:
       --title <TEXT>   The title; else <repo>#<number> or <repo> run <run id>
   -h, --help           Print this help
 ----
+Print a deployment with the user's note and the signals given
+
+Usage: agent-board deployment show [OPTIONS] <ID>
+
+Arguments:
+  <ID>  The row's id, as add printed it
+
+Options:
+      --session <SID>  Another session than the one this runs in
+  -h, --help           Print this help
+----
 Set the state of a row
 
 Usage: agent-board deployment state [OPTIONS] <ID> <STATE>
@@ -32,8 +44,21 @@ Arguments:
   <STATE>  One of the states that 'agent-board deployment --help' lists
 
 Options:
+      --session <SID>    Another session than the one this runs in
+      --note <TEXT>      The note; "" removes it, without --note it stays
+      --question <ITEM>  With needs_you: your board's item that asks the user
+  -h, --help             Print this help
+----
+Hold a deployment until the user lets you go on
+
+Usage: agent-board deployment hold [OPTIONS] --before <TEXT> <ID>
+
+Arguments:
+  <ID>  The row's id, as add printed it
+
+Options:
       --session <SID>  Another session than the one this runs in
-      --note <TEXT>    The note; "" removes it, without --note it stays
+      --before <TEXT>  What you hold before, in a few words
   -h, --help           Print this help
 ----
 Add a workflow run to a row, or update the one with this address
@@ -72,7 +97,7 @@ Options:
       --all            List the finished rows too
   -h, --help           Print this help
 ----
-Print as JSON what any deploy hub's row says of each pull request
+Print as JSON what the deploy queue says of each pull request
 
 Usage: agent-board deployment find [OPTIONS] <URL>...
 
