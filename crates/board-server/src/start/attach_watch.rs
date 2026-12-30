@@ -165,12 +165,16 @@ fn viewer_of_an_opening<'a>(command_line: &'a [u8], name: &SessionName) -> Optio
 pub(super) mod tests {
     use std::os::unix::process::CommandExt;
     use std::process::{Child, Command, Stdio};
+    use std::time::{Duration, Instant};
+    use std::{iter, thread};
 
     use super::*;
 
     const LAUNCHER: &str = "/checkout/bin/agent-board";
     const BINARY: &str = "/checkout/.bin/agent-board";
     const WORD: &str = "0badc0de";
+    /// Before the process id, the name of the file a [`Viewer`]'s script creates.
+    const STARTED: &str = "started-";
 
     type Environment<'a> = &'a [(&'a str, &'a Path)];
 
@@ -192,7 +196,8 @@ pub(super) mod tests {
             environment: Environment,
             directory: &tempfile::TempDir,
         ) -> Self {
-            fs::write(directory.path().join(ATTACH), "read -r line\n").unwrap();
+            let script = format!(": >{STARTED}$$\nread -r line\n");
+            fs::write(directory.path().join(ATTACH), script).unwrap();
             let child = Command::new("/bin/sh")
                 .arg0(binary)
                 .args(words)
@@ -202,7 +207,37 @@ pub(super) mod tests {
                 .stdin(Stdio::piped())
                 .spawn()
                 .unwrap();
-            Self(child)
+            let viewer = Self(child);
+            viewer.wait_until_shown(binary, words, directory.path());
+            viewer
+        }
+
+        /// Waits until `/proc` shows the process as it was started. `spawn` can return before
+        /// that: a look-up then finds no words, part of them or those of this process, and no
+        /// variables. The shell then still cuts each variable at its `=` for a moment as it takes
+        /// them in, so its script, which runs after that, has to have started too.
+        fn wait_until_shown(&self, binary: &str, words: &[&str], directory: &Path) {
+            const LIMIT: Duration = Duration::from_secs(10);
+
+            let command_line: Vec<u8> = iter::once(&binary)
+                .chain(words)
+                .flat_map(|word| word.bytes().chain([0]))
+                .collect();
+            let script_started = directory.join(format!("{STARTED}{}", self.pid()));
+            let is_shown = || {
+                script_started.exists()
+                    && fs::read(format!("/proc/{}/cmdline", self.pid()))
+                        .is_ok_and(|shown| shown == command_line)
+            };
+
+            let waiting_since = Instant::now();
+            while !is_shown() {
+                assert!(
+                    waiting_since.elapsed() < LIMIT,
+                    "the process started as {binary:?} with {words:?} is not ready after {LIMIT:?}"
+                );
+                thread::sleep(Duration::from_millis(1));
+            }
         }
 
         /// The one the board's opening with the word `opening` starts.
