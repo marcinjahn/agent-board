@@ -85,7 +85,7 @@ fn start_service(
 mod tests {
     use std::fs;
     use std::io::{BufRead, BufReader, Write};
-    use std::net::{Ipv4Addr, TcpListener};
+    use std::net::{Ipv4Addr, SocketAddr, TcpListener};
     use std::os::unix::fs::PermissionsExt;
     use std::path::Path;
     use std::sync::Arc;
@@ -93,6 +93,7 @@ mod tests {
     use std::thread::{self, JoinHandle};
 
     use board_core::config::Endpoint;
+    use socket2::{Domain, Socket, Type};
 
     use super::*;
     use crate::checkout::Checkout;
@@ -152,12 +153,25 @@ mod tests {
         }
     }
 
-    fn unused_port() -> u16 {
-        TcpListener::bind((Ipv4Addr::LOCALHOST, 0))
-            .unwrap()
-            .local_addr()
-            .unwrap()
-            .port()
+    /// A port on which every connection is refused until it is dropped. The socket is bound but
+    /// never listens, and without `SO_REUSEADDR`, which `TcpListener::bind` sets, nothing else can
+    /// bind the port meanwhile.
+    struct RefusingPort {
+        number: u16,
+        _socket: Socket,
+    }
+
+    impl RefusingPort {
+        fn hold() -> Self {
+            let socket = Socket::new(Domain::IPV4, Type::STREAM, None).unwrap();
+            let any_port = SocketAddr::from((Ipv4Addr::LOCALHOST, 0));
+            socket.bind(&any_port.into()).unwrap();
+            let address = socket.local_addr().unwrap().as_socket().unwrap();
+            Self {
+                number: address.port(),
+                _socket: socket,
+            }
+        }
     }
 
     /// A `systemctl` that appends its arguments to `calls.log`, writes `stderr` and exits with
@@ -213,7 +227,8 @@ mod tests {
     #[test]
     fn a_manual_endpoint_without_a_server_fails_at_once() {
         let stand_in = StandIn::new(0, "");
-        let port = unused_port();
+        let held = RefusingPort::hold();
+        let port = held.number;
         let ctx = stand_in.context(port, ServerControl::Manual);
         let begun = Instant::now();
 
@@ -235,7 +250,8 @@ mod tests {
     #[test]
     fn a_cage_without_a_server_fails_at_once_and_starts_nothing() {
         let stand_in = StandIn::new(0, "");
-        let port = unused_port();
+        let held = RefusingPort::hold();
+        let port = held.number;
         let ctx = stand_in.context(port, ServerControl::Cage(unit()));
         let begun = Instant::now();
 
@@ -272,7 +288,8 @@ mod tests {
     #[test]
     fn a_service_that_fails_to_start_is_reported_with_systemctls_words() {
         let stand_in = StandIn::new(1, "Failed to start x.service: Unit x.service not found.\n");
-        let ctx = stand_in.context(unused_port(), ServerControl::Unit(unit()));
+        let held = RefusingPort::hold();
+        let ctx = stand_in.context(held.number, ServerControl::Unit(unit()));
         let begun = Instant::now();
 
         let error = ensure(&ctx).unwrap_err();
@@ -288,7 +305,8 @@ mod tests {
     #[test]
     fn a_service_that_starts_but_never_answers_is_reported_after_five_seconds() {
         let stand_in = StandIn::new(0, "");
-        let port = unused_port();
+        let held = RefusingPort::hold();
+        let port = held.number;
         let ctx = stand_in.context(port, ServerControl::Unit(unit()));
         let begun = Instant::now();
 
