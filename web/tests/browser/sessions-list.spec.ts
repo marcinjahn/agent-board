@@ -16,7 +16,9 @@ const question = { kind: "decision", title: "How long is a loan?" };
 const working = { state: "working", minutes: 1 } as const;
 const stopped = { state: "stopped", minutes: 2 } as const;
 
+/* The stop is itself one thing that waits for the user. */
 const STOPPED_ON_ERROR = [
+  "1 needs you",
   "Stopped on an error",
   /^stopped (just\snow|\d+\smin\sago)$/,
 ];
@@ -105,7 +107,7 @@ test("each session stands in the group of its state, with its mark and its words
         },
         {
           sid: failed.sid,
-          tone: "needs",
+          tone: "idle",
           parts: STOPPED_ON_ERROR,
         },
         {
@@ -238,6 +240,13 @@ test("a stop on an error says its kind in the row and the header, and the longes
   expect(title.right).toBeLessThanOrEqual(box.right);
 
   await row.click();
+  /* A phone's bar says the state in place of the header, in its short words. */
+  if (isMobile) {
+    const bar = page.locator("#bar-label");
+    await expect(bar).toHaveText(`Stopped on an error: ${clause}`);
+    expect((await rectangleOf(bar)).right).toBeLessThanOrEqual(375);
+    return;
+  }
   const head = page.locator("#session");
   const label = head.locator(".state-label");
   await expect(label.locator(".visually-hidden")).toContainText(
@@ -258,18 +267,14 @@ test("the title of a counted row begins where that of a row without a count does
   sessions,
   isMobile,
 }) => {
-  const [counted, failed] = await sessions.addAll([
+  const [counted, damaged] = await sessions.addAll([
     { items: { "loan-period": question } },
-    { turn: working },
+    {},
   ]);
-  await board.request(`api/sessions/${failed.sid}/events`, {
-    name: failed.sid,
-    event: "StopFailure",
-    at: new Date().toISOString(),
-  });
-  await openList(page, failed.sid, isMobile);
+  board.addDamagedSession(damaged.sid);
+  await openList(page, counted.sid, isMobile);
   const row = rowOfSession(page, counted.sid);
-  const other = rowOfSession(page, failed.sid);
+  const other = rowOfSession(page, damaged.sid);
   await expect(row.locator(".grouped-mark")).toHaveClass(/\bidle\b/);
   await expect(other.locator(".grouped-mark")).toHaveClass(/\bneeds\b/);
 
@@ -290,15 +295,23 @@ test("a count that comes on a poll changes the mark and leaves the row where it 
   sessions,
   isMobile,
 }) => {
-  const [open, failed] = await sessions.addAll([{}, { turn: working }]);
-  await board.request(`api/sessions/${failed.sid}/events`, {
-    name: failed.sid,
-    event: "StopFailure",
+  const [open, blocked] = await sessions.addAll([{}, { turn: working }]);
+  await board.request(`api/sessions/${blocked.sid}/events`, {
+    name: blocked.sid,
+    event: "PermissionRequest",
     at: new Date().toISOString(),
+    tool: "Bash",
+    description: "Count the returned books",
+    callId: "call-1",
   });
+  const replies = await BoardReplies.of(page);
+  /* Waiting by its state alone, until the dialog that counts is read. */
+  replies.change((reply) =>
+    changeSession(reply, blocked.sid, { mirroredItems: [] }),
+  );
   await page.clock.install();
   await openList(page, open.sid, isMobile);
-  const row = rowOfSession(page, failed.sid);
+  const row = rowOfSession(page, blocked.sid);
   const mark = row.locator(".grouped-mark");
   await expect(mark).toHaveClass(/\bneeds\b/);
   /* The row is as high as its words, which the count changes, and the mark is in its middle. */
@@ -314,13 +327,7 @@ test("a count that comes on a poll changes the mark and leaves the row where it 
   };
   const before = await placed();
 
-  await board.cli(
-    "item",
-    "--session",
-    failed.sid,
-    "loan-period",
-    JSON.stringify(question),
-  );
+  replies.change(() => {});
   await poll(page);
   await expect(row.locator(".count")).toHaveText("1");
   await expect(mark).toHaveClass(/\bidle\b/);

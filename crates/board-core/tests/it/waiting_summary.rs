@@ -253,7 +253,7 @@ fn a_paused_session_names_its_stop_whatever_else_waits_while_it_runs() {
             "place": 1,
             "title": "Sort the photos",
             "count": 0,
-            "state": "Paused",
+            "state": "Paused, its Claude Code is not running",
         })
     );
 }

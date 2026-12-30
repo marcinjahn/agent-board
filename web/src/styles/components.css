@@ -4149,7 +4149,8 @@
   }
 
   .bar-label {
-    flex: none;
+    min-width: 0;
+    white-space: normal;
   }
 
   .bar-note {

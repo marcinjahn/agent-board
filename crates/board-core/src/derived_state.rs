@@ -23,7 +23,9 @@ use self::opening::Opening;
 use self::stored::RestoredDialogs;
 pub use self::stored::{StoredState, remove_open_dialogs};
 use crate::mirrored_item::MirroredItem;
-use crate::session_event::{ErrorKind, HookEvent, Line, Passage, SessionEvent, optional_error_kind};
+use crate::session_event::{
+    ErrorKind, HookEvent, Line, Passage, SessionEvent, optional_error_kind,
+};
 use crate::time;
 
 mod opening;
