@@ -805,13 +805,76 @@ export type DeployEntry = {
   can: OrNewer<
     "note" | "go_on" | "call_off" | "give_up" | "deploy_again" | "resend"
   >[];
+  /* What was read of it on GitHub. */
+  pull?: {
+    state: OrNewer<"open" | "merged" | "closed">;
+    mergeCommit?: string;
+    mergedAt?: string;
+  };
+  standing?: DeployStanding;
+  /** Whether `standing` contradicts `state` for more than a moment. */
+  disagrees?: true;
+  /** When it should end. */
+  eta?: string;
+  /** Whether no deployment of the repository was known when it began. */
+  firstDeployment?: true;
+  /** Whether one of its runs may be another entry's. */
+  ambiguous?: true;
+  readAt?: string;
+  /** Why there is no newer reading. */
+  notRead?: {
+    why: OrNewer<
+      "limit" | "slowed" | "refused" | "timeout" | "no_login" | "failed"
+    >;
+    until?: string;
+  };
+};
+
+/** Where a deployment stands on GitHub. */
+export type DeployStanding = {
+  kind: OrNewer<
+    "not_merged" | "merged" | "deploying" | "gate" | "failed" | "done"
+  >;
+  job?: string;
+  environment?: string;
+  at?: string;
 };
 
 export type DeployRun = {
   url?: string;
+  /** `label` and `stage` are the hub's words. */
   label?: string;
   state?: string;
   stage?: string;
+  /** The one of its workflow. Only a run that was read on GitHub has it and what follows. */
+  name?: string;
+  /** Not there for the run that an entry is itself. */
+  attachedBy?: OrNewer<"commit" | "replacement" | "hub" | "guess">;
+  startedAt?: string;
+  finishedAt?: string;
+  /** Those that are only expected come last. */
+  jobs?: DeployJob[];
+};
+
+export type DeployJob = {
+  name: string;
+  state: OrNewer<
+    | "expected"
+    | "queued"
+    | "running"
+    | "waiting_approval"
+    | "succeeded"
+    | "failed"
+    | "skipped"
+    | "cancelled"
+  >;
+  url?: string;
+  startedAt?: string;
+  finishedAt?: string;
+  /** The step of the job that it is at, or that failed. */
+  step?: string;
+  /** Whose approval it waits for. */
+  environment?: string;
 };
 
 /** A line that the board types to the hub. */

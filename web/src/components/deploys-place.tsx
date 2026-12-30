@@ -15,10 +15,13 @@ import {
   deployedShown,
   deployRef,
   deployTitle,
+  disagreement,
   hubLine,
   lastRun,
+  notReadWords,
   rowPressesOf,
   sectionsOf,
+  stepsLine,
 } from "../rules/deploys.ts";
 import type { DeployRequest, QueueShown } from "../rules/deploys.ts";
 import { isPullStateKnown } from "../rules/row-lines.ts";
@@ -35,7 +38,9 @@ import {
   EntryPresses,
   hasPresses,
   SessionButton,
+  TimeLeft,
 } from "./deploy-parts.tsx";
+import { DeploySteps } from "./deploy-steps.tsx";
 import {
   FoldedEnd,
   ListGroup,
@@ -194,7 +199,11 @@ function EntryRow({
   strong?: boolean;
 }) {
   const { hold, note, hubNote, question, requestedBy, waits } = entry;
-  const run = lastRun(entry);
+  const now = Date.now();
+  const steps = stepsLine(entry, now);
+  const run = steps ? null : lastRun(entry);
+  const contradicted = disagreement(entry, now);
+  const notRead = notReadWords(entry, now);
   const presses = rowPressesOf(entry);
   const pressable = hasPresses(entry, presses);
   const said = !!(hold || note || hubNote || question || waits);
@@ -211,21 +220,27 @@ function EntryRow({
       strong={strong}
       title={deployTitle(entry)}
       line={
-        <span class="row">
-          <DeployState entry={entry} />
-          <span class="grouped-ref">{deployRef(entry)}</span>
-          {run && (run.stage || run.chip) && (
-            <span class="deploy-run">
-              {run.stage && <span>{run.stage}</span>}
-              {run.chip && <ChipOf chip={run.chip} />}
-            </span>
-          )}
-        </span>
+        <>
+          <span class="row">
+            <DeployState entry={entry} />
+            <TimeLeft entry={entry} />
+            <span class="grouped-ref">{deployRef(entry)}</span>
+            {run && (run.stage || run.chip) && (
+              <span class="deploy-run">
+                {run.stage && <span>{run.stage}</span>}
+                {run.chip && <ChipOf chip={run.chip} />}
+              </span>
+            )}
+          </span>
+          {steps && <DeploySteps line={steps} />}
+        </>
       }
       chevron
       below={
-        (said || byHub || pressable) && (
+        (contradicted || notRead || said || byHub || pressable) && (
           <>
+            {contradicted && <p class="deploy-github">{contradicted}</p>}
+            {notRead && <p class="hint">{notRead}</p>}
             <DeployWords entry={entry} />
             {byHub && <p class="hint">Added in the hub's terminal</p>}
             {pressable && <EntryPresses entry={entry} presses={presses} />}
@@ -328,6 +343,7 @@ function Deployed({ deployed }: { deployed: DeployEntry[] }) {
 function DeployedRow({ entry }: { entry: DeployEntry }) {
   const ref = useRef<HTMLButtonElement>(null);
   useTrackedRow(ref, deployRowId(entry.id));
+  const contradicted = disagreement(entry, Date.now());
   return (
     <ListRow
       rowRef={ref}
@@ -341,6 +357,7 @@ function DeployedRow({ entry }: { entry: DeployEntry }) {
           <Since iso={entry.finishedAt ?? null} />
         </span>
       }
+      below={contradicted && <p class="deploy-github">{contradicted}</p>}
       onClick={() => openEntry(entry.id)}
     />
   );

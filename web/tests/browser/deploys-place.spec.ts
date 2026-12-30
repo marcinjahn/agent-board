@@ -5,7 +5,7 @@ import { deployEntry, deployOffer, DeployQueue, pullUrl } from "./deploy-queue";
 import { backButton, backToList } from "./navigation";
 import { rowOf } from "./overview";
 import { isAmber } from "./support/amber";
-import { scrollOf } from "./support/geometry";
+import { rectangleOf, scrollOf } from "./support/geometry";
 import { expect, test as base, testOnKeptSession } from "./support/test";
 import type { DeployHub } from "../../src/payloads";
 
@@ -582,6 +582,201 @@ test("the sheet of an entry shows its runs and lines, and sends a line again", a
   await expect
     .poll(() => queue.sent)
     .toEqual([{ path: "/api/deploys/ferry-41/resend", body: {} }]);
+});
+
+const minutesFromNow = (minutes: number) =>
+  new Date(Date.now() + minutes * 60000).toISOString();
+
+const runUrl = (id: number) =>
+  `https://github.com/harbour/ferry-times/actions/runs/${id}`;
+
+test("the steps of a deployment stand in one line that keeps the running one in sight", async ({
+  page,
+  queue,
+  isMobile,
+}) => {
+  const long = "Ship-to-every-island-of-the-bay-".repeat(8);
+  const ended = (name: string) => ({
+    name,
+    state: "succeeded",
+    startedAt: minutesFromNow(-20),
+    finishedAt: minutesFromNow(-17),
+  });
+  const running = { state: "running", startedAt: minutesFromNow(-2.5) };
+  const expected = { name: "Smoke", state: "expected" };
+  queue.entries = [
+    deployEntry(41, {
+      state: "deploying",
+      eta: minutesFromNow(29.5),
+      runs: [
+        {
+          name: "Release",
+          jobs: [ended("Build"), { name: "Ship", ...running }, expected],
+        },
+      ],
+    }),
+    deployEntry(42, {
+      state: "deploying",
+      runs: [
+        {
+          name: "Release",
+          jobs: [
+            ...["Build", "Test", "Package", "Upload"].map((name) =>
+              ended(`${name} the timetable of the bay`),
+            ),
+            { name: long, ...running },
+            expected,
+          ],
+        },
+        { name: "Docs", jobs: [ended("Docs")] },
+      ],
+    }),
+    deployEntry(43, {
+      state: "deploying",
+      runs: [
+        {
+          name: "Release",
+          jobs: [
+            { name: "Ship", state: "waiting_approval", environment: "bay" },
+          ],
+        },
+      ],
+    }),
+  ];
+  await page.goto("/#deploys");
+
+  const short = entryRow(page, 41);
+  await expect(short).toContainText("about 30 min left");
+  await expect(short.locator(".deploy-steps > .visually-hidden")).toHaveText(
+    /^Steps: Build, succeeded, 3 min; Ship, running, 2 min.*; Smoke, expected\.$/,
+  );
+  const current = short.locator(".deploy-step.current");
+  await expect(current.getByText("Ship", { exact: true })).toBeVisible();
+  for (const words of ["Build", "Smoke", "(expected)"]) {
+    const other = short
+      .locator(".deploy-step:not(.current)")
+      .getByText(words, { exact: true });
+    await expect(other, words).toBeVisible({ visible: !isMobile });
+  }
+  await expect(short.locator(".deploy-step .grouped-mark:visible")).toHaveCount(
+    3,
+  );
+  await expect(
+    entryRow(page, 43).locator(".deploy-step.current"),
+  ).toContainText("(awaiting approval: bay)");
+
+  const crowded = entryRow(page, 42);
+  const line = await rectangleOf(crowded.locator(".deploy-steps-line"));
+  const shown = await rectangleOf(crowded.locator(".deploy-step.current"));
+  expect(line.height).toBeLessThan(30);
+  expect(shown.width).toBeGreaterThan(100);
+  expect(shown.left).toBeGreaterThanOrEqual(line.left - 1);
+  expect(shown.right).toBeLessThanOrEqual(line.right + 1);
+  await expect(crowded.getByText("+1 run", { exact: true })).toBeVisible();
+  for (const part of ["html", "#deploys-place"]) {
+    const { width, visibleWidth } = await scrollOf(page.locator(part));
+    expect(width, part).toBeLessThanOrEqual(visibleWidth);
+  }
+});
+
+test("where GitHub contradicts the hub or is not read, the row says so and keeps its steps", async ({
+  page,
+  queue,
+}) => {
+  queue.entries = [
+    deployEntry(41, {
+      state: "deploying",
+      standing: { kind: "done", at: minutesFromNow(-5) },
+      disagrees: true,
+      runs: [{ name: "Release", jobs: [{ name: "Ship", state: "succeeded" }] }],
+    }),
+    deployEntry(42, {
+      state: "deploying",
+      notRead: { why: "limit", until: minutesFromNow(20) },
+      runs: [{ name: "Release", jobs: [{ name: "Ship", state: "running" }] }],
+    }),
+  ];
+  await page.goto("/#deploys");
+  await expect(entryRow(page, 41)).toContainText(
+    /The hub says deploying · GitHub: all runs succeeded .*\d\d:\d\d/,
+  );
+  await expect(entryRow(page, 42)).toContainText(
+    /GitHub is not read until .*\d\d:\d\d: the hourly limit is nearly used\./,
+  );
+  await expect(
+    entryRow(page, 42).locator(".deploy-step.current"),
+  ).toContainText("Ship");
+});
+
+test("the sheet shows the jobs of each run, with the texts of a repository as they are", async ({
+  page,
+  queue,
+}) => {
+  const long = "every-island-of-the-bay-".repeat(12);
+  const marked = "Ship <img src=x> <b>now</b>";
+  queue.entries = [
+    deployEntry(41, {
+      state: "deploying",
+      readAt: minutesFromNow(-3.5),
+      ambiguous: true,
+      runs: [
+        {
+          url: runUrl(7),
+          name: "Release",
+          attachedBy: "commit",
+          state: "running",
+          stage: "staging",
+          jobs: [
+            { name: long, state: "succeeded", url: `${runUrl(7)}/job/1` },
+            {
+              name: marked,
+              state: "failed",
+              step: "Upload",
+              url: `${runUrl(7)}/job/2`,
+            },
+            { name: "Smoke", state: "expected" },
+          ],
+        },
+        {
+          url: "https://github.com.example/harbour",
+          name: "Docs",
+          attachedBy: "guess",
+          jobs: [{ name: "Print", state: "queued" }],
+        },
+      ],
+    }),
+  ];
+  await page.goto("/#deploys/ferry-41");
+  const sheet = entrySheet(page);
+  const runs = sheet.locator(".deploy-read-run");
+  await expect(runs).toHaveCount(2);
+  await expect(
+    runs.first().getByRole("link", { name: "Release", exact: true }),
+  ).toHaveAttribute("href", runUrl(7));
+  await expect(runs.first()).toContainText("matched by the merge commit");
+  await expect(runs.first()).not.toContainText("staging");
+  await expect(runs.first().getByText(long, { exact: true })).toBeVisible();
+  await expect(runs.first().getByText(marked, { exact: true })).toBeVisible();
+  await expect(sheet.locator("img")).toHaveCount(0);
+  await expect(runs.first()).toContainText("failed at step Upload");
+  await expect(
+    sheet.getByRole("link", { name: "Open the failed job", exact: true }),
+  ).toHaveAttribute("href", `${runUrl(7)}/job/2`);
+  await expect(runs.first().locator(".chip")).toHaveText([
+    "Succeeded",
+    "Failed",
+    "Expected",
+  ]);
+
+  await expect(runs.nth(1)).toContainText("Docs");
+  await expect(runs.nth(1).getByRole("link")).toHaveCount(0);
+  await expect(sheet).toContainText("Runs matched by guess:");
+  await expect(sheet).toContainText(
+    "One of these runs may belong to another deployment.",
+  );
+  await expect(sheet).toContainText(/Read from GitHub 3\smin\sago\./);
+  const { width, visibleWidth } = await scrollOf(sheet.locator(".pane-body"));
+  expect(width).toBeLessThanOrEqual(visibleWidth);
 });
 
 test("a note is edited in the sheet, counted near its limit, and taken away when blank", async ({

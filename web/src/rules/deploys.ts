@@ -4,18 +4,27 @@
 import type {
   DeployEntry,
   DeployHub,
+  DeployJob,
   DeployLine,
   DeployOffer,
   DeployRun,
   DeploysReply,
   DeploysSummary,
+  DeployStanding,
   Item,
   Session,
 } from "../payloads.ts";
 import { pullRef } from "./item-rules.ts";
 import type { LinePart } from "./line-parts.ts";
 import { str } from "./notification-rules.ts";
-import { clockText } from "./time-ago.ts";
+import type { RowMark } from "./row-marks.ts";
+import {
+  agoInSeconds,
+  clockText,
+  instant,
+  tookFor,
+  tookShort,
+} from "./time-ago.ts";
 
 export type Chip = [tone: string, text: string];
 
@@ -245,6 +254,347 @@ export function waitWords({ waits, hold }: DeployEntry): string {
     default:
       return "";
   }
+}
+
+/* ---------- the steps of a deployment ---------- */
+
+const JOB_STATE: Record<string, Chip> = {
+  ...RUN_STATE,
+  skipped: ["", "Skipped"],
+  expected: ["", "Expected"],
+};
+
+const PASSED_OVER: RowMark = { drawing: "minus", tone: "idle" };
+
+const JOB_MARK: Record<string, RowMark> = {
+  expected: { drawing: "dotted", tone: "faint" },
+  queued: { drawing: "small-ring", tone: "idle" },
+  running: { drawing: "disc", tone: "accent" },
+  waiting_approval: { drawing: "pause", tone: "accent" },
+  succeeded: { drawing: "check", tone: "good" },
+  failed: { drawing: "cross", tone: "bad" },
+};
+
+export function jobChip({ state }: DeployJob): Chip {
+  return chipOf(JOB_STATE, state);
+}
+
+function jobMark({ state }: DeployJob): RowMark {
+  return Object.hasOwn(JOB_MARK, state) ? JOB_MARK[state] : PASSED_OVER;
+}
+
+/* The length to which a row cuts a text from a repository, which its sheet has whole. */
+const ROW_TEXT = 40;
+
+/* Counted in characters, so that no emoji is cut in two. */
+export function cutTo(text: string, longest: number): string {
+  const characters = [...text];
+  return characters.length <= longest
+    ? text
+    : characters
+        .slice(0, longest - 1)
+        .join("")
+        .trimEnd() + "…";
+}
+
+export type Step = {
+  name: string;
+  mark: RowMark;
+  /** How long it took, or has taken; "" where that says nothing. */
+  time: string;
+  /** What is said behind it in brackets, or "". */
+  note: string;
+  isExpected: boolean;
+};
+
+export type StepsLine = {
+  before: Step[];
+  /** The step that is never cut away. */
+  current: Step;
+  after: Step[];
+  /** How many runs are not in the line, or "". */
+  more: string;
+  /** All of it for a screen reader. */
+  sentence: string;
+};
+
+/* The states that tell where a deployment is, the most telling first. */
+const TELLING = [["running", "waiting_approval"], ["queued"], ["failed"]];
+
+/* The jobs of the one run that tells most, of which a row has room for one line; null where none was
+   read. */
+export function stepsLine(entry: DeployEntry, now: number): StepsLine | null {
+  const jobs = leadingJobs(entry.runs);
+  if (!jobs) return null;
+  const until = countedTo(entry, now);
+  const at = currentOf(jobs);
+  const steps = jobs.map((job) => stepOf(job, until));
+  const others = entry.runs.length - 1;
+  const more = others ? "+" + runCount(others) : "";
+  return {
+    before: steps.slice(0, at),
+    current: steps[at],
+    after: steps.slice(at + 1),
+    more,
+    sentence:
+      "Steps: " +
+      jobs.map((job) => spokenStep(job, until)).join("; ") +
+      "." +
+      (others ? " And " + runCount(others) + " more." : ""),
+  };
+}
+
+function runCount(count: number): string {
+  return count === 1 ? "1 run" : count + " runs";
+}
+
+function leadingJobs(runs: readonly DeployRun[]): DeployJob[] | null {
+  const read = runs.flatMap(({ jobs }) => (jobs?.length ? [jobs] : []));
+  for (const states of TELLING) {
+    const telling = read.findLast((jobs) =>
+      jobs.some(({ state }) => states.includes(state)),
+    );
+    if (telling) return telling;
+  }
+  return read.at(-1) ?? null;
+}
+
+function currentOf(jobs: readonly DeployJob[]): number {
+  for (const states of TELLING) {
+    const at = jobs.findIndex(({ state }) => states.includes(state));
+    if (at >= 0) return at;
+  }
+  return Math.max(
+    0,
+    jobs.findLastIndex(({ state }) => state !== "expected"),
+  );
+}
+
+function stepOf(job: DeployJob, until: number): Step {
+  return {
+    name: cutTo(job.name, ROW_TEXT),
+    mark: jobMark(job),
+    time: tookShort(lasted(timesOf(job), until)),
+    note: noteOf(job),
+    isExpected: job.state === "expected",
+  };
+}
+
+function noteOf({ state, environment }: DeployJob): string {
+  if (state === "expected") return "(expected)";
+  if (state !== "waiting_approval") return "";
+  return environment
+    ? "(awaiting approval: " + cutTo(environment, ROW_TEXT) + ")"
+    : "(awaiting approval)";
+}
+
+function spokenStep(job: DeployJob, until: number): string {
+  const { name, environment } = job;
+  const state =
+    jobChip(job)[1].toLowerCase() +
+    (environment ? " of " + cutTo(environment, ROW_TEXT) : "");
+  const took = tookFor(lasted(timesOf(job), until));
+  return [cutTo(name, ROW_TEXT), state, took].filter(Boolean).join(", ");
+}
+
+type Times = Pick<DeployRun, "startedAt" | "finishedAt">;
+
+/* Nothing for a job whose times do not say how long it worked. */
+function timesOf({ state, startedAt, finishedAt }: DeployJob): Times {
+  const ended = finishedAt && state !== "skipped";
+  return state === "running" || ended ? { startedAt, finishedAt } : {};
+}
+
+/* GitHub is no longer read for a finished entry, so nothing in it goes on. */
+function countedTo({ finishedAt }: DeployEntry, now: number): number {
+  return instant(finishedAt) ?? now;
+}
+
+function lasted({ startedAt, finishedAt }: Times, until: number): number {
+  const start = instant(startedAt);
+  const end = finishedAt ? instant(finishedAt) : until;
+  return start === null || end === null ? 0 : Math.max(0, end - start);
+}
+
+/* When it began and ended and how long that was; "" where it has no start. */
+function timesWords(times: Times, entry: DeployEntry, now: number): string {
+  const { startedAt, finishedAt } = times;
+  const start = startedAt && clockText(startedAt, now);
+  if (!start) return "";
+  const end = finishedAt && clockText(finishedAt, now);
+  const took = tookFor(lasted(times, countedTo(entry, now)));
+  return (
+    (end ? start + " to " + end : "since " + start) + (took ? ", " + took : "")
+  );
+}
+
+/* What the sheet says of a job beside its name and its state. */
+export function jobWords(
+  job: DeployJob,
+  entry: DeployEntry,
+  now: number,
+): string {
+  const { state, step, environment } = job;
+  return [
+    timesWords(timesOf(job), entry, now),
+    step && (state === "failed" ? "failed at step " : "at step ") + step,
+    environment && "waits for approval of " + environment,
+  ]
+    .filter(Boolean)
+    .join(" · ");
+}
+
+const ATTACHED_BY: Record<string, string> = {
+  commit: "matched by the merge commit",
+  replacement: "took the place of a cancelled run",
+  hub: "attached by the hub",
+  guess: "matched by guess",
+};
+
+/* What the sheet says of a run that was read, beside its name. */
+export function runWords(
+  run: DeployRun,
+  entry: DeployEntry,
+  now: number,
+): string {
+  const { attachedBy: by } = run;
+  const matched = by && (Object.hasOwn(ATTACHED_BY, by) ? ATTACHED_BY[by] : by);
+  return [matched, timesWords(run, entry, now)].filter(Boolean).join(" · ");
+}
+
+/* An address that a run or a job may be linked to, or null. */
+export function githubUrl(url: string | undefined): string | null {
+  return url?.startsWith("https://github.com/") ? url : null;
+}
+
+/* ---------- where it stands on GitHub ---------- */
+
+/* How long it still takes, rounded up; "" once it should have ended. */
+export function leftWords({ eta }: DeployEntry, now: number): string {
+  const end = instant(eta);
+  if (end === null || end <= now) return "";
+  const minutes = Math.ceil((end - now) / 60000);
+  return "about " + tookFor(minutes * 60000) + " left";
+}
+
+/* What a row says where GitHub contradicts the hub. */
+export function disagreement(entry: DeployEntry, now: number): string | null {
+  return entry.disagrees ? standingLine(entry, now, ROW_TEXT) : null;
+}
+
+function standingLine(
+  entry: DeployEntry,
+  now: number,
+  longest: number,
+): string | null {
+  const { standing, state, disagrees } = entry;
+  if (!standing) return null;
+  const words = "GitHub: " + standingWords(entry, standing, now, longest);
+  return disagrees
+    ? `The hub says ${deployChip(state)[1].toLowerCase()} · ${words}`
+    : words;
+}
+
+/* `longest` is the length to which a name from the repository is cut. */
+function standingWords(
+  { pull, firstDeployment }: DeployEntry,
+  { kind, job, environment, at }: DeployStanding,
+  now: number,
+  longest: number,
+): string {
+  const clock = at ? clockText(at, now) : "";
+  const time = clock && " " + clock;
+  const name = job && cutTo(job, longest);
+  switch (kind) {
+    case "not_merged":
+      return pull?.state === "closed"
+        ? "the pull request is closed, not merged"
+        : "the pull request is not merged";
+    case "merged":
+      return "merged" + time + ", no run under way yet";
+    case "deploying":
+      if (!name) return "the runs are not finished";
+      return name + " is running" + (clock && " since " + clock);
+    case "gate":
+      return (
+        (name || "a run") +
+        " waits for approval" +
+        (environment ? " of " + cutTo(environment, longest) : "")
+      );
+    case "failed":
+      return (name || "a run") + " did not succeed" + time;
+    case "done":
+      return (
+        (firstDeployment ? "all runs found succeeded" : "all runs succeeded") +
+        time
+      );
+    default:
+      return kind;
+  }
+}
+
+/* Why what is shown of GitHub is not renewed; null while it is. */
+export function notReadWords(
+  { notRead }: DeployEntry,
+  now: number,
+): string | null {
+  if (!notRead) return null;
+  const { why, until } = notRead;
+  const clock = until && clockText(until, now);
+  const notUntil =
+    "GitHub is not read " + (clock ? "until " + clock : "for now") + ": ";
+  switch (why) {
+    case "limit":
+      return notUntil + "the hourly limit is nearly used.";
+    /* GitHub asked for a pause, or refused a read although calls were left. */
+    case "slowed":
+      return notUntil + "it turned the last read away.";
+    case "refused":
+      return "GitHub refused the last read.";
+    case "timeout":
+      return "GitHub did not answer the last read in time.";
+    case "no_login":
+      return "GitHub is not read: the board has no login for it.";
+    case "failed":
+      return "The last read of GitHub failed.";
+    default:
+      return "GitHub could not be read.";
+  }
+}
+
+/* What the sheet says of the entry on GitHub, each in a line of its own. */
+export function githubLines(entry: DeployEntry, now: number): string[] {
+  const { readAt, firstDeployment, ambiguous, runs } = entry;
+  const read = readAt && agoInSeconds(readAt);
+  const lines = [
+    standingLine(entry, now, Infinity),
+    mergeWords(entry, now),
+    notReadWords(entry, now),
+    read && "Read from GitHub " + read + ".",
+    firstDeployment &&
+      "First deployment: no expected steps. Runs started by other runs may be missing until the " +
+        "hub attaches them.",
+    runs.some(({ attachedBy }) => attachedBy === "guess") &&
+      "Runs matched by guess: their workflow was part of the last deployment and their commit " +
+        "contains this merge.",
+    ambiguous && "One of these runs may belong to another deployment.",
+  ];
+  return lines.flatMap((line) => (line ? [line] : []));
+}
+
+const SHORT_COMMIT = 7;
+
+function mergeWords({ pull }: DeployEntry, now: number): string | null {
+  if (pull?.state !== "merged") return null;
+  const { mergedAt, mergeCommit } = pull;
+  const clock = mergedAt && clockText(mergedAt, now);
+  if (!clock && !mergeCommit) return null;
+  return (
+    "Merged" +
+    (clock ? " " + clock : "") +
+    (mergeCommit ? " as " + mergeCommit.slice(0, SHORT_COMMIT) : "") +
+    "."
+  );
 }
 
 /* ---------- what the user can do with an entry ---------- */

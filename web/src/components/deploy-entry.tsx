@@ -15,28 +15,35 @@ import {
 } from "../deploys-presses.ts";
 import { focusIfSeen } from "../focus.ts";
 import { closeEntry } from "../opened-deploy.ts";
-import type { DeployEntry } from "../payloads.ts";
+import type { DeployEntry, DeployJob, DeployRun } from "../payloads.ts";
 import {
   deployRef,
   deployTitle,
+  githubLines,
+  githubUrl,
+  jobChip,
+  jobWords,
   lineWords,
   noteFits,
   pressesOf,
   resendable,
   runLabel,
+  runWords,
 } from "../rules/deploys.ts";
 import { displayedTitle, sessionOf } from "../sessions.ts";
 import * as DeploysStore from "../stores/deploys.ts";
 import { DeployNoteField } from "./deploy-note-field.tsx";
 import {
+  ChipOf,
   DeployState,
   DeployWords,
   EntryPresses,
   hasPresses,
   RunState,
   SessionButton,
+  TimeLeft,
 } from "./deploy-parts.tsx";
-import { SafeLink, Since } from "./row-parts.tsx";
+import { OutsideLink, SafeLink, Since } from "./row-parts.tsx";
 import { Sheet } from "./sheet.tsx";
 import { rowElement } from "./tracked-row.ts";
 
@@ -126,6 +133,7 @@ function EntryContent({ entry }: { entry: DeployEntry }) {
       <h2 class="sheet-title">{deployTitle(entry)}</h2>
       <div class="row">
         <DeployState entry={entry} />
+        <TimeLeft entry={entry} />
         <SafeLink
           url={entry.url}
           label={"Open " + deployRef(entry)}
@@ -135,6 +143,7 @@ function EntryContent({ entry }: { entry: DeployEntry }) {
       <DeployWords entry={entry} />
       <Note entry={entry} />
       <Asked entry={entry} />
+      <OnGithub entry={entry} />
       <Runs entry={entry} />
       <Signals entry={entry} />
       <Lines entry={entry} />
@@ -221,20 +230,95 @@ function Asked({
   );
 }
 
-function Runs({ entry: { runs } }: { entry: DeployEntry }) {
+function Runs({ entry }: { entry: DeployEntry }) {
+  const { runs } = entry;
   if (!runs.length) return null;
   return (
     <Part title="Runs">
-      {runs.map((run, index) => (
-        <li key={index} class="row">
-          <SafeLink
-            url={run.url}
-            label={runLabel(run)}
-            otherwise={runLabel(run)}
-          />
-          <RunState run={run} />
-          {run.stage && <span class="hint">{run.stage}</span>}
-        </li>
+      {runs.map((run, index) =>
+        run.name ? (
+          <ReadRun key={index} run={run} name={run.name} entry={entry} />
+        ) : (
+          <li key={index} class="row">
+            <SafeLink
+              url={run.url}
+              label={runLabel(run)}
+              otherwise={runLabel(run)}
+            />
+            <RunState run={run} />
+            {run.stage && <span class="hint">{run.stage}</span>}
+          </li>
+        ),
+      )}
+    </Part>
+  );
+}
+
+/* A run that was read on GitHub. Its jobs say how it stands, and what the hub wrote of it may be
+   older than they are. */
+function ReadRun({
+  run,
+  name,
+  entry,
+}: {
+  run: DeployRun;
+  name: string;
+  entry: DeployEntry;
+}) {
+  const { url, stage, jobs } = run;
+  const words = runWords(run, entry, Date.now());
+  return (
+    <li class="deploy-read-run">
+      <div class="row">
+        <GithubLink url={url} label={name} />
+        {!jobs && <RunState run={run} />}
+        {!jobs && stage && <span class="hint">{stage}</span>}
+      </div>
+      {words && <p class="hint">{words}</p>}
+      {jobs && (
+        <ul role="list">
+          {jobs.map((job, index) => (
+            <Job key={index} job={job} entry={entry} />
+          ))}
+        </ul>
+      )}
+    </li>
+  );
+}
+
+function Job({ job, entry }: { job: DeployJob; entry: DeployEntry }) {
+  const { name, state, url } = job;
+  const words = jobWords(job, entry, Date.now());
+  const isFailed = state === "failed";
+  return (
+    <li class="row">
+      {isFailed ? <span>{name}</span> : <GithubLink url={url} label={name} />}
+      <ChipOf chip={jobChip(job)} />
+      {words && <span class="hint">{words}</span>}
+      {isFailed && githubUrl(url) && (
+        <GithubLink url={url} label="Open the failed job" />
+      )}
+    </li>
+  );
+}
+
+/* The label alone where the address is none of GitHub. */
+function GithubLink({ url, label }: { url?: string; label: string }) {
+  const href = githubUrl(url);
+  return href ? (
+    <OutsideLink href={href} label={label} />
+  ) : (
+    <span>{label}</span>
+  );
+}
+
+function OnGithub({ entry }: { entry: DeployEntry }) {
+  const lines = githubLines(entry, Date.now());
+  if (!lines.length) return null;
+  return (
+    <Part title="On GitHub">
+      {lines.map((line) => (
+        <li key={line}>{line}</li>
       ))}
     </Part>
   );

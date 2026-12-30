@@ -9,7 +9,7 @@ import type { StateName } from "./session-state.ts";
 
 export type RowMark = {
   drawing: DrawingName;
-  tone: "needs" | "accent" | "good" | "warn" | "idle" | "faint";
+  tone: "needs" | "accent" | "good" | "warn" | "bad" | "idle" | "faint";
   /** The drawing stands on a square of its own. */
   square?: boolean;
 };

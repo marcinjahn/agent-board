@@ -4,33 +4,45 @@ import { describe, test } from "vitest";
 import type {
   DeployEntry,
   DeployHub,
+  DeployJob,
   DeployLine,
   DeploysSummary,
+  DeployStanding,
 } from "../../src/payloads.ts";
 import {
+  cutTo,
   deployChip,
   deployedShown,
   deployRef,
   deploysRow,
   deployTargetOf,
   deployTitle,
+  disagreement,
+  githubLines,
+  githubUrl,
   hubLine,
   isDeployHub,
   itemDeploy,
+  jobWords,
   lastRun,
+  leftWords,
   lineWords,
   noteCount,
   noteFits,
   noteSent,
+  notReadWords,
   pressesOf,
   resendable,
   rowPressesOf,
   runChip,
   runLabel,
+  runWords,
   sectionsOf,
+  stepsLine,
   waitWords,
   withRequests,
 } from "../../src/rules/deploys.ts";
+import type { Step } from "../../src/rules/deploys.ts";
 import { clockText } from "../../src/rules/time-ago.ts";
 
 const NOW = Date.parse("2026-03-04T12:00:00Z");
@@ -286,6 +298,262 @@ describe("what an entry waits for", () => {
 
   test("is not worked out where the server names nothing", () => {
     assert.strictEqual(waitWords(entry({ state: "needs_you" })), "");
+  });
+});
+
+describe("the steps of a deployment", () => {
+  const BUILD: DeployJob = {
+    name: "Build",
+    state: "succeeded",
+    startedAt: "2026-03-04T11:50:00Z",
+    finishedAt: "2026-03-04T11:53:05Z",
+  };
+  const SHIP: DeployJob = {
+    name: "Ship",
+    state: "running",
+    startedAt: "2026-03-04T11:59:20Z",
+  };
+  const CHECK: DeployJob = { name: "Check", state: "expected" };
+  const lineOf = (...runs: DeployJob[][]) =>
+    stepsLine(entry({ runs: runs.map((jobs) => ({ jobs })) }), NOW);
+
+  test("stand around the one under way, in the order of the server", () => {
+    const line = lineOf([BUILD, SHIP, CHECK]);
+    const drawn = (steps: Step[]) =>
+      steps.map(({ name, mark, time, note }) => [
+        name,
+        mark.drawing,
+        time,
+        note,
+      ]);
+    assert.ok(line);
+    assert.deepStrictEqual(drawn(line.before), [["Build", "check", "3m", ""]]);
+    assert.deepStrictEqual(drawn([line.current]), [
+      ["Ship", "disc", "40s", ""],
+    ]);
+    assert.deepStrictEqual(drawn(line.after), [
+      ["Check", "dotted", "", "(expected)"],
+    ]);
+    assert.strictEqual(
+      line.sentence,
+      "Steps: Build, succeeded, 3 min 5 s; Ship, running, 40 s; Check, expected.",
+    );
+  });
+
+  test("are not there where no jobs were read", () => {
+    assert.strictEqual(lineOf(), null);
+    const runs = [{ name: "Release", state: "running", stage: "staging" }];
+    assert.strictEqual(stepsLine(entry({ runs }), NOW), null);
+  });
+
+  test("name the environment of a gate", () => {
+    const gate = { ...SHIP, state: "waiting_approval" };
+    const line = lineOf([{ ...gate, environment: "production" }]);
+    assert.ok(line);
+    assert.strictEqual(line.current.note, "(awaiting approval: production)");
+    assert.strictEqual(line.current.time, "");
+    assert.strictEqual(
+      line.sentence,
+      "Steps: Ship, awaiting approval of production.",
+    );
+    assert.strictEqual(lineOf([gate])?.current.note, "(awaiting approval)");
+  });
+
+  test("are those of the run that tells most, and the others are counted", () => {
+    const failed = { ...BUILD, name: "Test", state: "failed" };
+    const queued = { name: "Wait", state: "queued" };
+    const leads = (...runs: DeployJob[][]) => lineOf(...runs)?.current.name;
+    assert.strictEqual(leads([SHIP], [BUILD]), "Ship");
+    assert.strictEqual(leads([SHIP], [queued]), "Ship");
+    assert.strictEqual(leads([failed], [BUILD]), "Test");
+    assert.strictEqual(leads([failed], [queued]), "Wait");
+    assert.strictEqual(leads([SHIP], [BUILD, CHECK], [BUILD]), "Ship");
+    assert.strictEqual(leads([BUILD], [{ ...BUILD, name: "Last" }]), "Last");
+    assert.strictEqual(lineOf([SHIP])?.more, "");
+    assert.strictEqual(lineOf([SHIP], [BUILD])?.more, "+1 run");
+    const line = lineOf([SHIP], [BUILD], [BUILD]);
+    assert.ok(line);
+    assert.strictEqual(line.more, "+2 runs");
+    assert.match(line.sentence, / And 2 runs more\.$/);
+  });
+
+  test("before an expected one, the last that ended is the current one", () => {
+    assert.strictEqual(lineOf([BUILD, CHECK])?.current.name, "Build");
+  });
+
+  test("do not go on in an entry that is finished", () => {
+    const finished = entry({
+      finishedAt: "2026-03-04T11:59:30Z",
+      runs: [{ jobs: [SHIP] }],
+    });
+    assert.strictEqual(stepsLine(finished, NOW)?.current.time, "10s");
+  });
+
+  test("have no time where the job did not work", () => {
+    const skipped = { ...BUILD, state: "skipped" };
+    assert.strictEqual(lineOf([skipped])?.current.time, "");
+    const early = { ...SHIP, startedAt: "2026-03-04T12:00:09Z" };
+    assert.strictEqual(lineOf([early])?.current.time, "");
+  });
+
+  test("a state that is not known is said as it is written", () => {
+    const line = lineOf([{ name: "Ship", state: "resting" }]);
+    assert.ok(line);
+    assert.strictEqual(line.sentence, "Steps: Ship, resting.");
+    assert.strictEqual(line.current.mark.drawing, "minus");
+  });
+
+  test("have their names cut by characters", () => {
+    assert.strictEqual(cutTo("harbour", 7), "harbour");
+    assert.strictEqual(cutTo("harbours", 7), "harbou…");
+    const ships = "\u{1F6A2}".repeat(4);
+    assert.strictEqual(cutTo(ships, 4), ships);
+    assert.strictEqual(cutTo(ships, 3), "\u{1F6A2}\u{1F6A2}…");
+    const long = lineOf([{ ...SHIP, name: "x".repeat(300) }]);
+    assert.strictEqual(long?.current.name.length, 40);
+  });
+
+  test("are told in the sheet with their times, their step and their gate", () => {
+    const clock = (at?: string) => clockText(at ?? "", NOW);
+    assert.strictEqual(
+      jobWords({ ...SHIP, step: "Upload" }, entry(), NOW),
+      `since ${clock(SHIP.startedAt)}, 40 s · at step Upload`,
+    );
+    assert.strictEqual(
+      jobWords({ ...BUILD, state: "failed", step: "Test" }, entry(), NOW),
+      `${clock(BUILD.startedAt)} to ${clock(BUILD.finishedAt)}, 3 min 5 s · ` +
+        "failed at step Test",
+    );
+    const gate = { state: "waiting_approval", environment: "production" };
+    assert.strictEqual(
+      jobWords({ name: "Ship", ...gate }, entry(), NOW),
+      "waits for approval of production",
+    );
+    assert.strictEqual(jobWords(CHECK, entry(), NOW), "");
+  });
+});
+
+test.each([
+  ["commit", "matched by the merge commit"],
+  ["replacement", "took the place of a cancelled run"],
+  ["hub", "attached by the hub"],
+  ["guess", "matched by guess"],
+  ["tide", "tide"],
+  [undefined, ""],
+])("a run attached by %s says how it was matched", (attachedBy, words) => {
+  const run = { name: "Release", ...(attachedBy && { attachedBy }) };
+  assert.strictEqual(runWords(run, entry(), NOW), words);
+});
+
+test("a link goes to GitHub alone", () => {
+  const url = "https://github.com/harbour/ferry-times/actions/runs/7";
+  assert.strictEqual(githubUrl(url), url);
+  for (const other of [
+    undefined,
+    "https://github.com.example/harbour",
+    "http://github.com/harbour",
+    "javascript:alert(1)",
+  ])
+    assert.strictEqual(githubUrl(other), null, other);
+});
+
+describe("where an entry stands on GitHub", () => {
+  const at = "2026-03-04T10:42:00Z";
+  const clock = clockText(at, NOW);
+
+  test.each<[string, DeployEntry["eta"], string]>([
+    ["is rounded up", "2026-03-04T12:03:10Z", "about 4 min left"],
+    ["has hours", "2026-03-04T13:05:00Z", "about 1 h 5 min left"],
+    ["is gone once passed", "2026-03-04T12:00:00Z", ""],
+    ["is not known", undefined, ""],
+  ])("the time left %s", (_name, eta, words) => {
+    assert.strictEqual(leftWords(entry({ eta }), NOW), words);
+  });
+
+  test.each<[DeployStanding, string]>([
+    [{ kind: "not_merged" }, "the pull request is not merged"],
+    [{ kind: "merged", at }, `merged ${clock}, no run under way yet`],
+    [{ kind: "deploying", job: "Ship", at }, `Ship is running since ${clock}`],
+    [{ kind: "deploying" }, "the runs are not finished"],
+    [
+      { kind: "gate", job: "Ship", environment: "production" },
+      "Ship waits for approval of production",
+    ],
+    [{ kind: "gate" }, "a run waits for approval"],
+    [{ kind: "failed", job: "Ship", at }, `Ship did not succeed ${clock}`],
+    [{ kind: "failed" }, "a run did not succeed"],
+    [{ kind: "done", at }, `all runs succeeded ${clock}`],
+    [{ kind: "resting" }, "resting"],
+  ])("is worded for %j", (standing, words) => {
+    assert.deepStrictEqual(githubLines(entry({ standing }), NOW), [
+      "GitHub: " + words,
+    ]);
+  });
+
+  test("is said beside the state of the hub only where the server says they disagree", () => {
+    const standing = { kind: "done", at };
+    const told = entry({ state: "deploying", standing });
+    assert.strictEqual(disagreement(told, NOW), null);
+    assert.strictEqual(
+      disagreement({ ...told, disagrees: true }, NOW),
+      `The hub says deploying · GitHub: all runs succeeded ${clock}`,
+    );
+  });
+
+  test("a first deployment does not claim to know all runs", () => {
+    const first = entry({
+      standing: { kind: "done", at },
+      firstDeployment: true,
+    });
+    assert.deepStrictEqual(githubLines(first, NOW), [
+      `GitHub: all runs found succeeded ${clock}`,
+      "First deployment: no expected steps. Runs started by other runs may be missing until the " +
+        "hub attaches them.",
+    ]);
+  });
+
+  test("says what was merged, what was guessed and what may be another's", () => {
+    const words = githubLines(
+      entry({
+        pull: { state: "merged", mergedAt: at, mergeCommit: "0123456789ab" },
+        ambiguous: true,
+        runs: [{ name: "Release", attachedBy: "guess" }],
+      }),
+      NOW,
+    );
+    assert.deepStrictEqual(words, [
+      `Merged ${clock} as 0123456.`,
+      "Runs matched by guess: their workflow was part of the last deployment and their commit " +
+        "contains this merge.",
+      "One of these runs may belong to another deployment.",
+    ]);
+  });
+
+  test("has nothing to say without a reading", () => {
+    assert.deepStrictEqual(githubLines(entry(), NOW), []);
+    assert.strictEqual(notReadWords(entry(), NOW), null);
+  });
+
+  test.each<[NonNullable<DeployEntry["notRead"]>, string]>([
+    [
+      { why: "limit", until: at },
+      `GitHub is not read until ${clock}: the hourly limit is nearly used.`,
+    ],
+    [
+      { why: "limit" },
+      "GitHub is not read for now: the hourly limit is nearly used.",
+    ],
+    [
+      { why: "slowed", until: at },
+      `GitHub is not read until ${clock}: it turned the last read away.`,
+    ],
+    [{ why: "refused" }, "GitHub refused the last read."],
+    [{ why: "timeout" }, "GitHub did not answer the last read in time."],
+    [{ why: "no_login" }, "GitHub is not read: the board has no login for it."],
+    [{ why: "failed" }, "The last read of GitHub failed."],
+    [{ why: "resting" }, "GitHub could not be read."],
+  ])("says why it is not read: %j", (notRead, words) => {
+    assert.strictEqual(notReadWords(entry({ notRead }), NOW), words);
   });
 });
 

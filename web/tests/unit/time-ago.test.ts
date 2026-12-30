@@ -3,12 +3,14 @@ import { afterEach, test, vi } from "vitest";
 
 import {
   ago,
+  agoInSeconds,
   agoSpoken,
   clockOrDay,
   duration,
   lasting,
   timeLeft,
   tookFor,
+  tookShort,
 } from "../../src/rules/time-ago.ts";
 
 afterEach(() => vi.useRealTimers());
@@ -77,6 +79,17 @@ test("the time that is left is rounded down, in two units at most, without a pla
     assert.strictEqual(timeLeft(seconds * 1000), text, `${seconds} s`);
 });
 
+test("what a call took has a short form in the same units, without the seconds of a minute", () => {
+  const expected: [ms: number, text: string][] = [
+    [999, ""],
+    [59_999, "59s"],
+    [125_000, "2m"],
+    [3_600_000, "1h"],
+    [3_905_000, "1h 5m"],
+  ];
+  for (const [ms, text] of expected) assert.strictEqual(tookShort(ms), text);
+});
+
 test("a time of the same day is its time of day, of another its day alone, which does not break", () => {
   const noon = new Date(2026, 0, 2, 12, 0).getTime();
   const at = (year: number, month: number, day: number, hour: number) =>
@@ -141,6 +154,20 @@ test("a time that is heard has its unit in full, in the singular for one", () =>
   ];
   for (const [seconds, text] of expected)
     assert.strictEqual(agoSpoken(seconds * 1000), text, `${seconds} s`);
+});
+
+test("a reading is told in seconds under a minute, then as any other time", () => {
+  vi.useFakeTimers({ now: Date.parse(START) });
+  const expected: [seconds: number, text: string][] = [
+    [-HOUR, "just\u00a0now"],
+    [0, "just\u00a0now"],
+    [20 * SECOND, "20\u00a0s\u00a0ago"],
+    [59 * SECOND, "59\u00a0s\u00a0ago"],
+    [60 * SECOND, "1\u00a0min\u00a0ago"],
+  ];
+  for (const [seconds, text] of expected)
+    assert.strictEqual(agoInSeconds(after(-seconds)), text, `${seconds} s`);
+  assert.strictEqual(agoInSeconds("soon"), "");
 });
 
 test("what lasts is said from a minute on, in one unit, rounded down and without a place to break", () => {

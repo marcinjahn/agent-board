@@ -468,6 +468,10 @@
     color: var(--mark-warn);
   }
 
+  .grouped-mark.bad {
+    color: var(--mark-bad);
+  }
+
   .grouped-mark.idle {
     color: var(--mark-idle);
   }
@@ -2263,9 +2267,97 @@
     margin-top: var(--space-3);
   }
 
-  .deploy-waits {
+  .deploy-waits,
+  .deploy-github {
     margin: 0;
     overflow-wrap: anywhere;
+  }
+
+  .deploy-left {
+    white-space: nowrap;
+  }
+
+  /* Holds the sentence for a screen reader, which would else widen what scrolls. */
+  .deploy-steps {
+    position: relative;
+    display: block;
+    margin-top: var(--space-1);
+  }
+
+  /* One line at any width. The current step gives way only once the others have no room left. */
+  .deploy-steps-line {
+    display: flex;
+    gap: var(--space-1);
+    overflow: hidden;
+    white-space: nowrap;
+  }
+
+  .deploy-steps-before,
+  .deploy-steps-after {
+    display: flex;
+    flex: 0 9999 auto;
+    gap: var(--space-1);
+    min-width: 0;
+    overflow: hidden;
+  }
+
+  /* Cut at its start, which is the farthest from the current step. */
+  .deploy-steps-before {
+    justify-content: flex-end;
+  }
+
+  /* A step without room goes to a second line, which is out of sight. */
+  .deploy-steps-after {
+    flex-wrap: wrap;
+    height: 1lh;
+  }
+
+  .deploy-steps-more {
+    flex: none;
+    color: var(--ink-3);
+  }
+
+  .deploy-step {
+    display: flex;
+    flex: none;
+    align-items: center;
+    gap: var(--space-1);
+    height: 1lh;
+  }
+
+  .deploy-step.expected {
+    color: var(--ink-3);
+  }
+
+  .deploy-step.current {
+    flex: 0 1 auto;
+    min-width: 0;
+    color: var(--ink);
+  }
+
+  .deploy-step.current > .deploy-step-name {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .deploy-read-run {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-1);
+  }
+
+  .deploy-read-run > ul {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-1);
+    margin: 0;
+    padding: 0 0 0 var(--space-3);
+    list-style: none;
+  }
+
+  .deploy-read-run .row > * {
+    min-width: 0;
   }
 
   /* The environment of a run and its chip stay on one line. */
@@ -4408,6 +4500,10 @@
     .segment {
       flex: 1 1 0;
       min-width: min-content;
+    }
+
+    .deploy-step:not(.current) > :not(.grouped-mark) {
+      display: none;
     }
   }
 

@@ -52,6 +52,14 @@ export function unbroken(words: string): string {
   return words.replaceAll(" ", NO_BREAK);
 }
 
+/* As `ago()`, with the seconds under a minute: for what is read again within one. */
+export function agoInSeconds(iso: string): string {
+  const seconds = Math.floor((Date.now() - Date.parse(iso)) / 1000);
+  return seconds >= 1 && seconds < 60
+    ? seconds + NO_BREAK + "s" + NO_BREAK + "ago"
+    : ago(iso);
+}
+
 /* For how long something has lasted that began at `iso`, rounded down, so that it never says more
    than has passed; "" under a minute and where `iso` is no time. */
 export function lasting(iso: string): string {
@@ -129,6 +137,17 @@ export function tookFor(ms: number): string {
   const minutes = Math.floor(seconds / 60);
   if (minutes < 60) return inUnits(minutes, "min", seconds % 60, "s");
   return inUnits(Math.floor(minutes / 60), "h", minutes % 60, "min");
+}
+
+/* As `tookFor()`, for a line with little room: "20s", "3m", "1h 5m". */
+export function tookShort(ms: number): string {
+  const seconds = Math.floor(ms / 1000);
+  if (seconds < 1) return "";
+  if (seconds < 60) return seconds + "s";
+  const minutes = Math.floor(seconds / 60);
+  if (minutes < 60) return minutes + "m";
+  const rest = minutes % 60;
+  return Math.floor(minutes / 60) + "h" + (rest ? " " + rest + "m" : "");
 }
 
 function inUnits(

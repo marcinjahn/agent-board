@@ -9,6 +9,7 @@ import { openSession } from "../open-session.ts";
 import type { DeployEntry, DeployRun } from "../payloads.ts";
 import {
   deployChip,
+  leftWords,
   NOT_STOPPED,
   pressesOf,
   runChip,
@@ -31,6 +32,11 @@ export function ChipOf({ chip: [tone, text] }: { chip: Chip }) {
 
 export function DeployState({ entry }: { entry: DeployEntry }) {
   return <ChipOf chip={deployChip(entry.state)} />;
+}
+
+export function TimeLeft({ entry }: { entry: DeployEntry }) {
+  const words = leftWords(entry, Date.now());
+  return words ? <span class="deploy-left">{words}</span> : null;
 }
 
 export function RunState({ run }: { run: DeployRun }) {
