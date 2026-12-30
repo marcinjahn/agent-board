@@ -4,6 +4,11 @@ import { openControl, resizeWindow, runUntil } from "./control-view";
 import { rectangleOf } from "./support/geometry";
 import type { ScriptedTerminal } from "./support/scripted-terminal";
 import { type SharedPage, SharedSession } from "./support/shared-session";
+import {
+  columnsThatFit,
+  drawnTerminal,
+  terminalMeasures,
+} from "./support/terminal-columns";
 import { expect, test, testOnKeptSession } from "./support/test";
 
 /* Past every settle time of the page. */
@@ -249,6 +254,34 @@ async function expectTapsToAgree(
   await tap(other);
   await expectOwner(session, other);
 }
+
+testOnKeptSession(
+  "a page that does not own the size shows the columns of a narrow pane, within its own room and not scaled up",
+  async ({ isMobile, openPage, keptSession: { sid } }) => {
+    test.skip(isMobile, "runs in the desk project only");
+    const session = new SharedSession();
+    const wide = await session.open(await openPage(DESK), sid);
+    const narrowPage = await openPage(DESK);
+    /* A split past every limit: the pane has its least width. */
+    await narrowPage.addInitScript(() =>
+      localStorage.setItem("agent-board.split", "0.9999"),
+    );
+    const narrow = await session.open(narrowPage, sid);
+    await expectOwner(session, narrow);
+
+    const { cols, rows } = session.size;
+    expect(cols).toBe(await columnsThatFit(narrow.page));
+    expect(cols).toBeLessThan(80);
+    await expect(
+      wide.page.locator("#terminal-frame .xterm-rows > div"),
+    ).toHaveCount(rows);
+    const { cell } = await terminalMeasures(wide.page);
+    const { own, shown, past } = await drawnTerminal(wide.page);
+    expect(Math.round(own / cell)).toBe(cols);
+    expect(shown).toBeLessThanOrEqual(own + 0.5);
+    expect(past).toBeLessThanOrEqual(0.5);
+  },
+);
 
 for (const { pair, small } of PAIRS) {
   test.describe(`${pair} on one session`, () => {

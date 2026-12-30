@@ -1,7 +1,14 @@
 import type { Locator, Page } from "@playwright/test";
 
+import { openControl, runUntil } from "./control-view";
 import { storedValue } from "./overview";
 import { rectangleOf, scrollOf } from "./support/geometry";
+import type { ScriptedTerminal } from "./support/scripted-terminal";
+import {
+  columnsThatFit,
+  drawnTerminal,
+  terminalMeasures,
+} from "./support/terminal-columns";
 import { expect, test, testOnKeptSession } from "./support/test";
 
 test.skip(({ isMobile }) => isMobile, "a phone has no columns");
@@ -11,6 +18,9 @@ test.use({ viewport: { width: 1800, height: 900 } });
 
 /* How long after the last key is let go the width counts as chosen. */
 const KEYS_END_MS = 250;
+
+/* Past every settle time of the page. */
+const SETTLED_MS = 1500;
 
 const HANDLES = [
   {
@@ -133,6 +143,159 @@ for (const { name, handle: id, column: of, key, stored, widens } of HANDLES) {
   );
 }
 
+/* The terminal draws `columns` at its own text size, and within its frame. */
+async function expectUnscaled(page: Page, columns: number): Promise<void> {
+  const { cell } = await terminalMeasures(page);
+  await expect
+    .poll(async () => {
+      const { shown } = await drawnTerminal(page);
+      return Math.abs(shown - columns * cell);
+    })
+    .toBeLessThanOrEqual(1);
+  expect((await drawnTerminal(page)).past).toBeLessThanOrEqual(0.5);
+}
+
+/* Takes hold of the divider and moves it by `distance`, without letting go. */
+async function hold(page: Page, distance: number) {
+  const { left, top, width, height } = await rectangleOf(
+    page.locator("#divider"),
+  );
+  const x = left + width / 2;
+  const y = top + height / 2;
+  await page.mouse.move(x, y);
+  await page.mouse.down();
+  await page.mouse.move(x + distance / 2, y);
+  await page.mouse.move(x + distance, y);
+}
+
+/* The size asked for next, after `count` of them, and none after it. */
+async function nextAsked(
+  page: Page,
+  terminal: ScriptedTerminal,
+  count: number,
+): Promise<number> {
+  await runUntil(
+    page,
+    "the page asks for the terminal's size",
+    () => terminal.frames("fit").length > count,
+  );
+  await page.clock.runFor(SETTLED_MS);
+  expect(terminal.frames("fit")).toHaveLength(count + 1);
+  return Number(terminal.frames("fit").at(-1)!.cols);
+}
+
+testOnKeptSession(
+  "dragged to 375 px and back, the session is asked for a size once on each letting go, for the columns that fit, and not while the divider is held",
+  async ({ page, keptSession: { sid }, terminal }) => {
+    await page.setViewportSize({ width: 1400, height: 900 });
+    await openControl(page, terminal, sid);
+
+    await hold(page, 1400);
+    await page.clock.runFor(SETTLED_MS);
+    expect(terminal.frames("fit")).toHaveLength(1);
+    await page.mouse.up();
+
+    const narrow = await nextAsked(page, terminal, 1);
+    expect(await widthOf(page.locator("#control"))).toBeCloseTo(375, 0);
+    expect(narrow).toBe(await columnsThatFit(page));
+    expect(narrow).toBeLessThan(80);
+
+    await hold(page, -1400);
+    await page.clock.runFor(SETTLED_MS);
+    expect(terminal.frames("fit")).toHaveLength(2);
+    await page.mouse.up();
+
+    const wide = await nextAsked(page, terminal, 2);
+    expect(wide).toBe(await columnsThatFit(page));
+    expect(wide).toBeGreaterThanOrEqual(80);
+  },
+);
+
+testOnKeptSession(
+  "held at the narrow end the divider scales the session's columns into the pane, as before, and letting go draws the columns that fit at their own size",
+  async ({ page, keptSession: { sid }, terminal }) => {
+    await page.setViewportSize({ width: 1400, height: 900 });
+    await openControl(page, terminal, sid);
+    const before = Number(terminal.frames("fit")[0].cols);
+    const { cell } = await terminalMeasures(page);
+
+    await hold(page, 1400);
+    await runUntil(page, "the terminal is scaled", async () => {
+      const { own, shown } = await drawnTerminal(page);
+      return shown < own - 1;
+    });
+    await page.clock.runFor(SETTLED_MS);
+    const held = await drawnTerminal(page);
+    expect(Math.round(held.own / cell)).toBe(before);
+    expect(held.past).toBeLessThanOrEqual(0.5);
+    expect(terminal.frames("fit")).toHaveLength(1);
+    await page.mouse.up();
+
+    const columns = await nextAsked(page, terminal, 1);
+    expect(columns).toBeLessThan(before);
+    await expectUnscaled(page, columns);
+  },
+);
+
+testOnKeptSession(
+  "moved to the narrow end with End, the session is asked for the columns of 375 px a quarter of a second after the key",
+  async ({ page, keptSession: { sid }, terminal }) => {
+    await page.setViewportSize({ width: 1400, height: 900 });
+    await openControl(page, terminal, sid);
+
+    await page.locator("#divider").press("End");
+    await page.clock.runFor(KEYS_END_MS - 1);
+    expect(terminal.frames("fit")).toHaveLength(1);
+    await page.clock.runFor(1);
+    await expect.poll(() => terminal.frames("fit")).toHaveLength(2);
+    await page.clock.runFor(SETTLED_MS);
+    expect(terminal.frames("fit")).toHaveLength(2);
+
+    expect(await widthOf(page.locator("#control"))).toBeCloseTo(375, 0);
+    const columns = await columnsThatFit(page);
+    expect(columns).toBeLessThan(80);
+    expect(terminal.frames("fit")[1].cols).toBe(columns);
+  },
+);
+
+testOnKeptSession(
+  "with a larger terminal text, a pane of 375 px has 40 columns, scaled down and whole",
+  async ({ page, keptSession: { sid }, terminal }) => {
+    await page.addInitScript(() => {
+      document.addEventListener("DOMContentLoaded", () => {
+        document.documentElement.style.setProperty("--term-size", "16px");
+      });
+    });
+    await page.setViewportSize({ width: 1400, height: 900 });
+    await openControl(page, terminal, sid);
+    const divider = page.locator("#divider");
+
+    await drag(page, divider, 1400);
+
+    expect(await nextAsked(page, terminal, 1)).toBe(40);
+    expect(await widthOf(page.locator("#control"))).toBeCloseTo(375, 0);
+    expect(await columnsThatFit(page)).toBeLessThan(40);
+    await expect(divider).toHaveAttribute(
+      "aria-valuetext",
+      /, terminal 40 columns$/,
+    );
+    const { cell, room } = await terminalMeasures(page);
+    const { own, shown, past } = await drawnTerminal(page);
+    expect(Math.round(own / cell)).toBe(40);
+    expect(shown).toBeLessThan(own);
+    expect(shown).toBeCloseTo(room, 0);
+    expect(past).toBeLessThanOrEqual(0.5);
+    /* The frame's own scroll width counts the terminal's layout before it is scaled. The frame
+       clips that, so what matters is that it has not been scrolled to it. */
+    const frame = page.locator("#terminal-frame");
+    expect(await frame.evaluate((element) => element.scrollLeft)).toBe(0);
+    for (const part of ["#control", "html"]) {
+      const { width, visibleWidth } = await scrollOf(page.locator(part));
+      expect(width, part).toBeLessThanOrEqual(visibleWidth);
+    }
+  },
+);
+
 /* Windows with the Overview's width where the Control view has its least, 375 px. */
 for (const { window, widest } of [
   { window: 1133, widest: 504 },
@@ -140,7 +303,7 @@ for (const { window, widest } of [
   { window: 2000, widest: 1343 },
 ])
   testOnKeptSession(
-    `in a window of ${window} px the Overview is as wide as leaves the terminal 375 px and 80 columns, and no narrower than 380`,
+    `in a window of ${window} px the Overview is as wide as leaves the terminal 375 px, in the columns that fit them at its own text size, and no narrower than 380`,
     async ({ page, keptSession: { sid }, terminal }) => {
       await page.setViewportSize({ width: window, height: 900 });
       await page.goto(`/#${sid}`);
@@ -156,15 +319,19 @@ for (const { window, widest } of [
 
       await drag(page, divider, window);
       await expectWidest();
+      const columns = await columnsThatFit(page);
+      expect(columns).toBeGreaterThanOrEqual(40);
+      expect(columns).toBeLessThan(80);
       await expect(divider).toHaveAttribute(
         "aria-valuetext",
-        /, terminal 80 columns$/,
+        new RegExp(`, terminal ${columns} columns$`),
       );
       await expect
         .poll(() => terminal.frames("fit").at(-1)?.cols, {
           message: "the columns the session is asked to take",
         })
-        .toBe(80);
+        .toBe(columns);
+      await expectUnscaled(page, columns);
       await page.reload();
       await terminal.connected();
       await expectWidest();

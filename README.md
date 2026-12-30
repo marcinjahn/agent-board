@@ -1999,11 +1999,12 @@ one, side by side too. The room is what the terminal has between its top and the
 window (the visible viewport by touch), less the message box and the key row under it, and in a
 window narrower than 900 px less the bar of the places and the gaps around it; there is no minimum height in pixels, but
 the session never gets fewer than 5 rows. In a window narrower than 900 px it never gets fewer than
-60 columns, and in the Control view of the side-by-side layout never fewer than 80: where the room
-is narrower than that, it shows those columns scaled down. In a narrower window the Control view
-uses the window's full width; the Overview keeps its reading column. In the side-by-side layout the
-room of the Control pane counts, also while you only read the Overview, and scrolling the Overview
-does not change it.
+60 columns, and in the Control view of the side-by-side layout never fewer than 40: there it gets the
+columns that fit the pane at the terminal's own text size. Where the room is narrower than those
+fewest columns, the page shows them scaled down. In a narrower window the Control view uses the
+window's full width; the Overview keeps its reading column. In the side-by-side layout the room of
+the Control pane counts, also while you only read the Overview, and scrolling the Overview does not
+change it.
 
 Opening the Control view, and every reconnection, asks for the size once, after the room has
 settled (about a quarter of a second), so a page whose layout is still moving does not resize the
@@ -2030,8 +2031,9 @@ into its window while the program has focus reporting on.
 
 - **Two pages on one session**, such as a phone and a desktop browser: the one you used last
   (opened, focused, tapped or typed into) owns the size, and the other shows the session scaled
-  until you use it. When the owning page leaves, the size goes to the desktop terminal even if the
-  other page is still open.
+  until you use it. A narrow Control pane that owns the size can leave the session with fewer than 80
+  columns, until you use another viewer. When the owning page leaves, the size goes to the desktop
+  terminal even if the other page is still open.
 - **A desktop terminal and a page showing the same session on one screen** cannot both fit: one of
   them shows the session at the other's size, with a notice in a smaller desktop terminal and a
   scaled picture in the page.
@@ -2325,7 +2327,8 @@ What it reports will appear here.", beside its terminal.
   the Control view keeps its least. Its content is at most 680 px wide and stands in the middle of a
   wider Overview.
 - **The Control view** takes the rest, and at least 375 px (less where 80 columns of the terminal
-  take less). Its terminal has at least 80 columns and is scaled down to fit a narrower pane.
+  take less). Its terminal has the columns that fit the pane at its own text size, at least 40; a
+  pane too narrow for 40, as with a larger text, shows them scaled down.
 
 The sessions and the Control view each close to a rail 48 px wide, which has no handle beside it:
 
@@ -2357,13 +2360,13 @@ of the panes and reaches 12 px into the pane at its left and 23 px into the one 
 - **The session** is not resized while you move the divider: the terminal is only scaled. Moving or
   resetting the divider counts as using the page, a click alone does not, and the session takes the
   size at most once, when you let the divider go (with the keys, a quarter of a second after you
-  release the last one).
+  release the last one). It then has the columns that fit the pane.
 - **The split,** the Overview's share of the width of those two panes, is one for every session.
   A window of another width keeps the proportion, within the limits, and a limit does not change what
   is kept. So a much wider window, or a closed sessions list, can give a wider Overview than the one
   you set. Until you first move the divider, and after a reset, the Overview is as wide as it gets
-  without the terminal being scaled down for it, from 380 px to 500 px, or to 560 px in a window of
-  1300 px or more.
+  while the terminal keeps 80 columns at its own text size, from 380 px to 500 px, or to 560 px in a
+  window of 1300 px or more.
 - **Where it is kept:** in the browser, for the address the page was opened at. `localhost`, the
   `.local` name, a LAN address and a Tailscale name each have their own, and a split set at one is not
   known at another or in another browser. Other open tabs at the same address follow. A browser that

@@ -2,7 +2,7 @@ import assert from "node:assert";
 import { test } from "vitest";
 
 import {
-  SIDE_BY_SIDE_COLUMNS,
+  PANE_MIN_COLUMNS,
   terminalPlace,
 } from "../../src/rules/page-layout.ts";
 import * as TerminalSize from "../../src/rules/terminal-size.ts";
@@ -373,6 +373,24 @@ test("with a minimum of 80 columns a narrower room gets 80, and its rows and lea
   );
 });
 
+test("a floor of 40, taken as 60 and 80 were before, leaves a room's columns unscaled down to 40 and scales only under them, as before", function () {
+  assert.deepStrictEqual(
+    fit({ width: 351, height: 400 }, { width: 7.8, height: 20 }, 40),
+    { cols: 45, rows: 20 },
+  );
+  // 40 columns are shown at three quarters, so a cell is 15 pixels tall.
+  assert.deepStrictEqual(
+    fit({ width: 300, height: 400 }, { width: 10, height: 20 }, 40),
+    { cols: 40, rows: 26 },
+  );
+  for (const floor of [40, 60, 80]) {
+    assert.deepStrictEqual(
+      fit({ width: 650, height: 400 }, { width: 7.8, height: 20 }, floor),
+      { cols: 83, rows: 20 },
+    );
+  }
+});
+
 test("the least height is null for a room or a cell that fit refuses", function () {
   const room = { width: 1000, height: 500 };
   const cell = { width: 10, height: 20 };
@@ -459,7 +477,7 @@ test("room keeps the last row of the terminal above the key row as the keyboard 
   assert.strictEqual(rowsWith(288, 120, 164), open);
 });
 
-test("the size in a pane goes by the pane's own box: a lower pane costs rows and no columns, and neither the window nor the pane's scrolling counts", function () {
+test("the size in a pane goes by the pane's own box: a lower pane costs rows and no columns, and neither the window nor the pane's scrolling counts, as before", function () {
   const sizeIn = (paneHeight: number, visibleHeight: number, scrolled = 0) => {
     const view = { top: 24, height: paneHeight };
     const inputsHeight = 60;
@@ -481,7 +499,7 @@ test("the size in a pane goes by the pane's own box: a lower pane costs rows and
       frameBorders: 2,
       framePadding: 4,
     });
-    return fit(extent, { width: 7.8, height: 18 }, SIDE_BY_SIDE_COLUMNS)!;
+    return fit(extent, { width: 7.8, height: 18 }, PANE_MIN_COLUMNS)!;
   };
   const whole = sizeIn(796, 820);
   const lower = sizeIn(376, 400);

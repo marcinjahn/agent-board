@@ -6,6 +6,8 @@
    where the wheel goes over the start form, how far a key or the wheel scrolls a box, and which key
    chord leaves the terminal. */
 
+import * as TerminalSize from "./terminal-size.ts";
+
 /* The page's own measures, in CSS pixels. `handle` is the width of a divider and `rail` that of a
    closed pane. `frameSides` is what the borders and paddings of the terminal's frame take at the
    left and the right together. `cellWidth` is the unrounded width of one terminal cell, and the
@@ -251,11 +253,14 @@ var DESK_MIN_WIDTH = 900;
    stored width. */
 var ROOMY_WIDTH = 1300;
 
-/* The least columns of a terminal in a pane, which is scaled to show them. */
+/* The columns the Overview's width without a split leaves the terminal at its own text size. */
 var SIDE_BY_SIDE_COLUMNS = 80;
 
-/* The widest, in CSS pixels, that the Control pane's least width gets. A terminal that needs more
-   for SIDE_BY_SIDE_COLUMNS is scaled down. */
+/* The fewest columns of a terminal in a pane. */
+var PANE_MIN_COLUMNS = 40;
+
+/* The widest, in CSS pixels, that the Control pane's least width gets. A pane that narrow gives the
+   terminal fewer than SIDE_BY_SIDE_COLUMNS. */
 var CONTROL_MIN_WIDTH = 375;
 
 /* The Overview pane's least width, and the greatest it takes without a split, in CSS pixels. */
@@ -359,6 +364,12 @@ function arrangement(windowWidth: number, measures: ReadMeasures): Arrangement {
     OVERVIEW_MIN_WIDTH +
     leastControlWidth(measures);
   return widthOfPanes(windowWidth, measures) >= least ? "desk" : "phone";
+}
+
+/* The fewest columns the page asks a session for. A terminal in a pane gives up columns as soon as
+   they do not fit at its own text size, and is scaled down only under the fewest. */
+function leastTerminalColumns(arrangement: Arrangement): number {
+  return arrangement === "desk" ? PANE_MIN_COLUMNS : TerminalSize.MIN_COLUMNS;
 }
 
 function defaultSessionsWidth(windowWidth: number): number {
@@ -476,8 +487,8 @@ function sessionsValues(width: number, room: Limits): DividerValues {
    width the sessions list is shown at, null where it is a rail, which has no handle. `span` is the
    width of the two halves together, without the divider, `min` and `max` are the limits of the
    Overview half, `max` leaving the Control view its least width, and `standard` is its width without
-   a split: as wide as it gets without the terminal being scaled down for it, up to a greatest of its
-   own. */
+   a split: as wide as it gets while the terminal keeps SIDE_BY_SIDE_COLUMNS columns, up to a
+   greatest of its own. */
 function halves(
   measures: ReadMeasures,
   windowWidth: number,
@@ -1257,7 +1268,9 @@ export type {
 
 export {
   SIDE_BY_SIDE_COLUMNS,
+  PANE_MIN_COLUMNS,
   arrangement,
+  leastTerminalColumns,
   leastControlWidth,
   allPanesFit,
   SESSIONS_MIN_WIDTH,

@@ -17,6 +17,7 @@ import {
 import { PhoneKeyboard } from "./phone-keyboard";
 import { answerAddresses } from "./settings";
 import { rectangleOf, scrollOf } from "./support/geometry";
+import { columnsThatFit } from "./support/terminal-columns";
 import { expect, test, testOnKeptSession } from "./support/test";
 import { colourOf, edgeOf } from "./tagged-sessions";
 
@@ -477,11 +478,13 @@ test.describe("on a tablet", () => {
     await expect(page.locator("#places-bar")).toHaveCount(0);
     await expect(page.locator("#list-foot")).toHaveCount(0);
 
+    const fitting = await columnsThatFit(page);
+    expect(fitting).toBeLessThan(80);
     await expect
       .poll(() => terminal.frames("fit").at(-1)?.cols, {
         message: "the columns the session is asked to take",
       })
-      .toBe(80);
+      .toBe(fitting);
     const control = await rectangleOf(page.locator("#control"));
     const screen = await rectangleOf(
       page.locator("#terminal-frame .xterm-screen"),
@@ -612,6 +615,38 @@ test.describe("on a tablet", () => {
     expect(typed.top).toBeGreaterThanOrEqual(0);
     expect(typed.bottom).toBeLessThanOrEqual(200);
   });
+
+  testOnKeptSession(
+    "the session is asked for the columns that fit the pane at the terminal's own text size, and an open keyboard takes rows only",
+    async ({ page, keptSession: { sid }, terminal }) => {
+      const keyboard = await PhoneKeyboard.of(page);
+      await openControl(page, terminal, sid);
+      const [whole] = terminal.frames("fit");
+      expect(whole.cols).toBe(await columnsThatFit(page));
+      expect(whole.cols).toBeLessThan(80);
+      await page.clock.runFor(SETTLED_MS);
+
+      await page.locator("#message-text").tap();
+      await keyboard.leaves({ height: 480, top: 0 });
+      await runUntil(
+        page,
+        "the page asks for the size above the keyboard",
+        () => terminal.frames("fit").length > 1,
+      );
+      await page.clock.runFor(SETTLED_MS);
+
+      const fits = terminal.frames("fit");
+      expect(fits).toHaveLength(2);
+      expect(fits[1].cols).toBe(whole.cols);
+      expect(fits[1].rows).toBeLessThan(whole.rows as number);
+      for (const part of ["#message-box", "#key-row"]) {
+        await expect(page.locator(part)).toBeVisible();
+        const shown = await rectangleOf(page.locator(part));
+        expect(shown.top, part).toBeGreaterThanOrEqual(0);
+        expect(shown.bottom, part).toBeLessThanOrEqual(480);
+      }
+    },
+  );
 
   test("turning the tablet shows the place chosen beside the terminal, and turning back the three panes", async ({
     page,

@@ -67,9 +67,12 @@ export async function openBrowser(run, { args = [], env } = {}) {
 
 /**
  * Answers every terminal the page of `tab` opens with a session that has written `output`. A session
- * of a `fixedSize` keeps that size; any other follows the size the page has room for.
+ * of a `fixedSize` keeps that size; any other follows the size the page has room for. `output` is
+ * the bytes, or what draws them for a number of columns, which such a session then does again at
+ * every size it takes, as a program does.
  */
 export async function routeTerminals(tab, output, fixedSize) {
+  const draws = typeof output === "function";
   await tab.routeWebSocket(
     /\/api\/(sessions|start)\/[^/]+\/terminal$/,
     (socket) => {
@@ -79,13 +82,17 @@ export async function routeTerminals(tab, output, fixedSize) {
       size(fixedSize?.cols ?? 80, fixedSize?.rows ?? 24);
       socket.send(JSON.stringify({ type: "responder", responder: true }));
       // Terminal output goes in binary frames.
-      socket.send(Buffer.from(output, "utf8"));
+      const write = (text) => socket.send(Buffer.from(text, "utf8"));
+      write(draws ? output(fixedSize?.cols ?? 80) : output);
       if (fixedSize) return;
       // The session takes the size the page has room for.
       socket.onMessage((message) => {
         if (typeof message !== "string") return;
         const { type, cols, rows } = JSON.parse(message);
-        if (type === "fit") size(cols, rows);
+        if (type !== "fit") return;
+        size(cols, rows);
+        // Over an erased screen and scrollback, so that nothing of the width before stays.
+        if (draws) write("\x1b[2J\x1b[3J\x1b[H" + output(cols));
       });
     },
   );

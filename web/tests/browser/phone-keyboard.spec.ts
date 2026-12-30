@@ -62,6 +62,17 @@ const wholeOf = (page: Page) => ({
 });
 
 testOnKeptSession(
+  "in a window of 390 px the session is asked for 60 columns, as before",
+  async ({ page, keptSession: { sid }, terminal }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await openControl(page, terminal, sid);
+    await page.clock.runFor(SETTLED_MS);
+
+    expect(terminal.frames("fit").map(({ cols }) => cols)).toEqual([60]);
+  },
+);
+
+testOnKeptSession(
   "the on-screen keyboard leaves the message box in sight and resizes the session once",
   async ({ page, keptSession: { sid }, terminal }) => {
     const keyboard = await PhoneKeyboard.of(page);

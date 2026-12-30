@@ -1808,6 +1808,59 @@ const TERMINAL = {
   ].join("\r\n"),
 };
 
+/* `text` in lines of at most `width` characters, broken between words. */
+function wrapped(text, width) {
+  const lines = [""];
+  for (const word of text.split(" ")) {
+    const line = lines.at(-1);
+    if (!line) lines[lines.length - 1] = word;
+    else if (line.length + 1 + word.length <= width)
+      lines[lines.length - 1] = `${line} ${word}`;
+    else lines.push(word);
+  }
+  return lines;
+}
+
+/* What an agent's program shows in a terminal of `cols` columns: every paragraph wrapped under its
+   mark and a rule as wide as the terminal, so that a picture shows the columns it has and no line
+   that the page wrapped or cut. */
+function drawnScreen(cols) {
+  const paragraph = (mark, indent, text) =>
+    wrapped(text, cols - indent).map(
+      (line, index) => (index ? " ".repeat(indent) : mark) + line,
+    );
+  const said = (text) => paragraph("\x1b[32m●\x1b[0m ", 2, text);
+  const answered = (text) => paragraph("  \x1b[2m⎿\x1b[0m  ", 5, text);
+  return [
+    ...paragraph(
+      "\x1b[1;36m>\x1b[0m ",
+      2,
+      "Add online renewals to the lending desk, for every member whose book nobody else has asked for",
+    ),
+    "",
+    ...said(
+      "I will look at how loans are stored first, and at what the desk does today when a member asks for one more week.",
+    ),
+    "",
+    ...said("\x1b[1mRead\x1b[0m(loans/record.py)"),
+    ...answered("Read 84 lines"),
+    "",
+    ...said("\x1b[1mBash\x1b[0m(python -m pytest loans)"),
+    ...answered("12 passed, 1 skipped"),
+    "",
+    ...paragraph(
+      "\x1b[33m✻\x1b[0m ",
+      2,
+      "Waiting for your answer about the loan period.",
+    ),
+    "",
+    `\x1b[2m${"─".repeat(cols)}\x1b[0m`,
+    "> ",
+  ].join("\r\n");
+}
+
+const DRAWN_TERMINAL = { output: drawnScreen };
+
 /* ---------- the states of a task's and a phase's sheet ---------- */
 
 const WORKING_CHANGES = {
@@ -1983,9 +2036,13 @@ const WORK_PHASES_MOVED = [
    A scene with `standIn` is pictured as its steps left it: nothing is scrolled back and the page is
    not told of the window's size again, either of which would move what the keyboard left behind.
    Where the visible viewport, the sheet and its field are is printed with each of its pictures.
-   `stored` is what the browser has stored before the page loads, `permission` what it says of
+   `stored` is what the browser has stored before the page loads, or what gives it for the window's
+   size, `properties` the custom properties set on the page's root, `permission` what it says of
    notifications, and `contrast` how much contrast it asks for. `hover` names what the pointer
-   rests on in the picture; without it the pointer is over nothing that was pressed. */
+   rests on in the picture; without it the pointer is over nothing that was pressed.
+   The step `hold` presses what it names and moves it `by` pixels to the side without letting go;
+   the picture is then taken with the pointer still down.
+   A scene's `terminal` has the `output` of routeTerminals() and, where it keeps one, its `size`. */
 const TO_THE_LIST = { click: "#sessions-back", in: ["phone"] };
 /* A desk too narrow for three panes starts with the sessions as a rail. */
 const OPEN_THE_SESSIONS = { click: "#sessions-open", ifShown: true };
@@ -2013,13 +2070,28 @@ const NARROW_PANE = { "agent-board.split": "0.3399" };
 /* A share that no window gives whole, so the divider stands as far as it goes. */
 const NARROW_TERMINAL = { "agent-board.split": "0.95" };
 
+/* The split that leaves the Control pane about `control` pixels, in a window where the sessions
+   list is open at its width without a stored one. */
+const splitFor =
+  (control) =>
+  ({ width }) => {
+    const sessions = width >= 1300 ? 264 : 236;
+    const halves = width - sessions - 2 * 9;
+    return { "agent-board.split": ((halves - control) / halves).toFixed(4) };
+  };
+
 /* A live session with items, an initiative and its terminal beside them, at a desk. */
-const terminalPaneScene = (name, { stored, place = "", steps = [] }) => ({
+const terminalPaneScene = (
+  name,
+  { stored, properties, place = "", steps = [] },
+) => ({
   name,
   board: "kinds",
   hash: `loans${place}`,
   ready: SESSION_SHOWN,
   stored,
+  properties,
+  terminal: DRAWN_TERMINAL,
   arrangements: ["desk"],
   steps: [
     { show: "#terminal-frame .xterm-rows" },
@@ -2048,6 +2120,18 @@ const TERMINAL_PANE_SCENES = [
     stored: { ...NARROW_TERMINAL, "agent-board.sessions-pane": "closed" },
   }),
   terminalPaneScene("default-terminal", {}),
+  terminalPaneScene("default-terminal-no-sessions", {
+    stored: { "agent-board.sessions-pane": "closed" },
+  }),
+  terminalPaneScene("terminal-500", { stored: splitFor(500) }),
+  terminalPaneScene("terminal-650", { stored: splitFor(650) }),
+  terminalPaneScene("narrow-terminal-large-text", {
+    stored: NARROW_TERMINAL,
+    properties: { "--term-size": "16px" },
+  }),
+  terminalPaneScene("narrow-terminal-held", {
+    steps: [{ hold: "#divider", by: 160 }],
+  }),
 ];
 
 const answered = (body) => ({ GET: { body } });
@@ -3431,6 +3515,7 @@ const SCENES = [
     board: "main",
     hash: "loans/control",
     ready: "#terminal-frame .xterm-rows",
+    terminal: DRAWN_TERMINAL,
     window: true,
   },
   {
@@ -3592,12 +3677,22 @@ async function takePicture(browser, job) {
     const isAt = (address) => (url) => url.pathname === `/${address}`;
     tab.on("pageerror", (error) => errors.push(error.message));
     await tab.clock.setFixedTime(job.now);
-    const stored = { ...job.scene.stored };
+    const { stored: kept = {} } = job.scene;
+    const stored = {
+      ...(typeof kept === "function" ? kept(job.viewport) : kept),
+    };
     if (job.corners === "square") stored["agent-board.corners"] = job.corners;
     await tab.addInitScript((entries) => {
       for (const [key, value] of Object.entries(entries))
         localStorage.setItem(key, value);
     }, stored);
+    if (job.scene.properties)
+      await tab.addInitScript((properties) => {
+        document.addEventListener("DOMContentLoaded", () => {
+          for (const [name, value] of Object.entries(properties))
+            document.documentElement.style.setProperty(name, value);
+        });
+      }, job.scene.properties);
     if (job.scene.permission) {
       if (job.scene.permission === "granted")
         await context.grantPermissions(["notifications"]);
@@ -3680,12 +3775,21 @@ async function takePicture(browser, job) {
       const drawn = await arrangement();
       if (!arrangements.includes(drawn)) return { notTaken: drawn };
     }
+    let held = false;
     for (const step of steps) {
       if (step.in && !step.in.includes(await arrangement())) continue;
       if (step.ifShown && !(await tab.locator(step.click).isVisible()))
         continue;
       if (step.click) {
         await (await find(step.click)).click();
+      } else if (step.hold) {
+        const box = await (await find(step.hold)).boundingBox();
+        const x = box.x + box.width / 2;
+        const y = box.y + box.height / 2;
+        await tab.mouse.move(x, y);
+        await tab.mouse.down();
+        await tab.mouse.move(x + step.by, y, { steps: 2 });
+        held = true;
       } else if (step.show) {
         await find(step.show);
       } else if (step.reveal) {
@@ -3742,8 +3846,8 @@ async function takePicture(browser, job) {
       }
       await settle();
     }
-    // What was pressed last is not drawn as hovered or focused.
-    await tab.mouse.move(0, 0);
+    // What was pressed last is not drawn as hovered or focused. A held pointer stays where it is.
+    if (!held) await tab.mouse.move(0, 0);
     // A full-page picture is taken from the document's top, so that what sticks to the window stays
     // in its place. What scrolls by itself is not shown in full, so another part of it can be asked
     // for: of the column of the desk or the pane of a phone. Where an element does not scroll,

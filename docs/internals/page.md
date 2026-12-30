@@ -243,7 +243,8 @@
 - `terminal-size.ts` holds the page's side of the terminal size: the arithmetic that turns the
   room the terminal has into a size (`room()` from the page's measures, `fit()` from the room; the
   room has no minimum height in pixels, only the floors of `fit()`: 5 rows, and 60 columns unless
-  the caller asks for more, as `terminal-room.ts` does side by side, for 80 (`leastColumns()`);
+  the caller asks for another, as `terminal-room.ts` does with `leastTerminalColumns()` of
+  `page-layout.ts`: 40 side by side, 60 on a phone;
   `leastHeight()` is the height on screen of those fewest rows), and the
   rules of when the page takes the size and gives it up, with their timings. It decides nothing about
   other pages: it says what it wants (`wantSize`) and believes the latest `sizeFact`. Until the first
@@ -345,8 +346,8 @@
   pane, which the divider sets (`halves()`, `readSplit()`, `splitText()`, `overviewWidth()`): the
   Overview is at least 380 px wide and leaves the Control pane its least (`leastControlWidth()`:
   375 px, or what 80 columns take where that is less), which is its only greatest width. Without a
-  split it is as wide as it gets without the terminal being scaled down for it, up to 500 px, from a
-  window of 1300 px to 560 px, and a limit never rewrites the stored split. It holds the divider's
+  split it is as wide as it gets while the terminal keeps 80 columns at its own text size, up to
+  500 px, from a window of 1300 px to 560 px, and a limit never rewrites the stored split. It holds the divider's
   keys
   too (`dividerKey()`: Left and Right move it by 16 px, with Shift by 80 px, Home and End go to the
   limits, Enter resets; a double click resets as well). The page keeps the split in `localStorage`

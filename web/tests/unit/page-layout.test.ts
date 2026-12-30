@@ -21,6 +21,8 @@ import type {
 
 const {
   SIDE_BY_SIDE_COLUMNS,
+  PANE_MIN_COLUMNS,
+  leastTerminalColumns,
   KEYBOARD_MIN_HEIGHT,
   KEYBOARD_SETTLE_MS,
   allPanesFit,
@@ -99,8 +101,14 @@ function without(name: keyof Measures) {
   return copy;
 }
 
-test("a terminal in a pane has at least 80 columns", function () {
+test("a terminal in a pane has at least 40 columns, and the Overview's width without a split leaves it 80", function () {
+  assert.strictEqual(PANE_MIN_COLUMNS, 40);
   assert.strictEqual(SIDE_BY_SIDE_COLUMNS, 80);
+});
+
+test("the fewest columns asked for are the pane's least side by side and the phone's 60 on a phone", function () {
+  assert.strictEqual(leastTerminalColumns("desk"), PANE_MIN_COLUMNS);
+  assert.strictEqual(leastTerminalColumns("phone"), 60);
 });
 
 /* The widths of the sessions list, null for its rail, of the Overview and of the Control view, with
@@ -140,7 +148,7 @@ test("the panes share the window, the Overview giving way for a terminal of 80 c
   }
 });
 
-test("no stored width scales a terminal of 80 columns down further than to 375 pixels", function () {
+test("no stored width makes the Control view narrower than 375 pixels, or than 80 unscaled columns where those are narrower, as before", function () {
   for (const cellWidth of [4, USUAL_CELL, 9.6]) {
     const measured = measures({ cellWidth });
     const unscaled = measured.frameSides + Math.round(80 * cellWidth);

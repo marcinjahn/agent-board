@@ -67,9 +67,7 @@ function terminalCell(
 
 /* The fewest columns the page asks for, scaled down where its room is narrower. */
 function leastColumns(): number {
-  return LayoutStore.arrangement.value === "desk"
-    ? PageLayout.SIDE_BY_SIDE_COLUMNS
-    : TerminalSize.MIN_COLUMNS;
+  return PageLayout.leastTerminalColumns(LayoutStore.arrangement.value);
 }
 
 /* The terminal size the page's room holds, or null. */
