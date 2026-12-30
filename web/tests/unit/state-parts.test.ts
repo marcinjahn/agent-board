@@ -12,6 +12,7 @@ import type {
 import {
   barPart,
   headerParts,
+  partsWithoutRunningTimes,
   rowStateParts,
 } from "../../src/rules/state-parts.ts";
 
@@ -157,6 +158,41 @@ test.each(Object.entries(CASES))(
     assert.deepStrictEqual(said([barPart(given)]), [bar]);
   },
 );
+
+test("without its running times a state is said in its words alone", () => {
+  const words: Record<StateName, string> = {
+    working: "Claude is working",
+    quiet: "Working, no word",
+    blocked: "Blocked in the terminal",
+    waiting: "Waiting for you",
+    finished: "Finished",
+    error: "Your turn: the last turn stopped on an error",
+    your_turn: "Your turn",
+    none: "Idle",
+    ended: "Session ended",
+    starting: "Starting",
+    ending: "Ending…",
+  };
+  for (const [state, { given }] of Object.entries(CASES))
+    assert.deepStrictEqual(
+      partsWithoutRunningTimes(headerParts(given)),
+      [{ text: words[state as StateName] }],
+      state,
+    );
+});
+
+test("a time of day among the words is no running time", () => {
+  assert.deepStrictEqual(
+    partsWithoutRunningTimes([
+      { text: "Paused since 14:03" },
+      { text: "2 background tasks still run", tone: "warn" },
+    ]),
+    [
+      { text: "Paused since 14:03" },
+      { text: "2 background tasks still run", tone: "warn" },
+    ],
+  );
+});
 
 test("a stop on an error of a known kind says it in the row, the header and the bar", () => {
   const given = stateOf(

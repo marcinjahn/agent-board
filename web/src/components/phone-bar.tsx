@@ -7,6 +7,7 @@ import type { ComponentChildren } from "preact";
 
 import { barStands } from "../frame.ts";
 import { awayLine } from "../rules/host-away.ts";
+import type { AwayLine } from "../rules/host-away.ts";
 import { partWords } from "../rules/line-parts.ts";
 import type { LinePart } from "../rules/line-parts.ts";
 import type { RowMark } from "../rules/row-marks.ts";
@@ -141,7 +142,7 @@ export function PhoneBar({
           <h2 class="bar-heading">Sessions</h2>
           {away && (
             <span class="bar-away" id="bar-away">
-              {away}
+              <AwayWords {...away} />
             </span>
           )}
           {settingsButton}
@@ -157,6 +158,15 @@ export function PhoneBar({
         </>
       )}
     </div>
+  );
+}
+
+function AwayWords({ words, age }: AwayLine) {
+  return (
+    <span class="away-line">
+      {words && <span class="away-words">{words}</span>}
+      {age && <span class="away-age">{age}</span>}
+    </span>
   );
 }
 
@@ -197,9 +207,9 @@ function TitleContent({
   away,
 }: {
   title: BarTitle;
-  away: string;
+  away: AwayLine | null;
 }) {
-  const said = away || note;
+  const said = away ? <AwayWords {...away} /> : note;
   const nameText = (
     <span class="bar-name" id="bar-name">
       {name}

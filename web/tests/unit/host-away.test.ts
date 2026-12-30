@@ -62,13 +62,15 @@ test("a board that was read has no age", () => {
 
 test("the line says what does not answer and how old the page is, and nothing while all is well", () => {
   vi.setSystemTime(READ_AT + 5 * MINUTE);
-  const line = (offline: boolean, keptFrom: number | null) =>
-    plain(awayLine({ offline, keptFrom }));
-  assert.strictEqual(line(false, null), "");
-  assert.strictEqual(line(true, null), "Reconnecting…");
-  assert.strictEqual(line(false, READ_AT), "Last read 5 min ago");
-  assert.strictEqual(
-    line(true, READ_AT),
-    "Reconnecting… · Last read 5 min ago",
-  );
+  const line = (offline: boolean, keptFrom: number | null) => {
+    const said = awayLine({ offline, keptFrom });
+    return said && [said.words, plain(said.age)];
+  };
+  assert.strictEqual(line(false, null), null);
+  assert.deepStrictEqual(line(true, null), ["Reconnecting…", ""]);
+  assert.deepStrictEqual(line(false, READ_AT), ["", "Last read 5 min ago"]);
+  assert.deepStrictEqual(line(true, READ_AT), [
+    "Reconnecting…",
+    " · Last read 5 min ago",
+  ]);
 });

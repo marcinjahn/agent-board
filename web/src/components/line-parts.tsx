@@ -20,6 +20,16 @@ function PartWords({ part }: { part: LinePart }) {
   );
 }
 
+/* The parts as one text, which ends in dots where it is longer than its line. */
+export function CutParts({ parts }: { parts: readonly LinePart[] }) {
+  const words = parts.map(partWords).filter(Boolean).join(" · ");
+  return (
+    <span class="cut-parts" title={words}>
+      {words}
+    </span>
+  );
+}
+
 /* The separators are drawn by the style sheet and a part may have no room, so a screen reader gets
    all the parts in one text of its own. */
 export function LineParts({ parts }: { parts: readonly DrawnPart[] }) {

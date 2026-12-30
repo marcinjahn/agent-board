@@ -1244,7 +1244,7 @@
     margin-top: calc((1lh - 10px) / 2);
   }
 
-  .state-label {
+  :is(.state-label, .state-room) {
     font-weight: 600;
     overflow-wrap: anywhere;
   }
@@ -1288,18 +1288,75 @@
     content: "CPU 100% · 99.9 GiB";
   }
 
-  /* Without a width of its own to the wrapping of the line, whose gap it takes back, so that it never
-     opens a line: it has what the words leave of theirs. */
-  .state-age {
+  /* What is said over the kept board lies on the state's words as they are after the first read, which
+     are not seen and keep the room. */
+  .state-held {
+    display: grid;
+  }
+
+  .state-held > * {
+    grid-area: 1 / 1;
+  }
+
+  .state-room {
+    visibility: hidden;
+  }
+
+  /* The line wraps by the width of the unseen words alone, as it does after the first read. What it
+     then has left goes to the words in sight and the age, as far as they need it. */
+  .state-line:has(> .state-held) {
+    container-type: inline-size;
+  }
+
+  .state-line > .state-held {
     flex: 1 1 0;
-    min-width: 0;
+    min-width: min-content;
     max-width: max-content;
-    margin-inline-start: calc(-1 * var(--space-2));
-    text-indent: var(--space-2);
+  }
+
+  .state-line > .state-held > .state-room {
+    box-sizing: border-box;
+    width: max-content;
+    max-width: 100cqi;
+    /* The mark with its gap. */
+    padding-inline-start: calc(10px + var(--space-2));
+  }
+
+  /* On its ground, because beside a trouble the age can be wider than the unseen words. */
+  .state-kept {
+    position: relative;
+    display: flex;
+    align-self: start;
+    min-width: 0;
+    background: var(--page);
+  }
+
+  .state-kept > .state-said {
+    flex: 0 1 auto;
     overflow: hidden;
+  }
+
+  /* The gap to the age, which goes before the age is cut. */
+  .state-kept > .state-said::after {
+    content: "";
+  }
+
+  .state-kept .state-label {
+    min-width: 0;
+  }
+
+  .cut-parts {
+    display: -webkit-box;
+    overflow: hidden;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 1;
+    line-clamp: 1;
+  }
+
+  .state-age {
+    flex: none;
     color: var(--ink-2);
-    text-overflow: ellipsis;
-    white-space: nowrap;
+    overflow-wrap: anywhere;
   }
 
   .head-trouble {
@@ -4868,6 +4925,22 @@
     line-height: 16px;
     text-overflow: ellipsis;
     white-space: nowrap;
+  }
+
+  .away-line {
+    display: flex;
+  }
+
+  .away-words {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  /* Keeps the space on both sides of its separator. */
+  .away-age {
+    flex: none;
+    white-space: pre;
   }
 
   .bar-text {

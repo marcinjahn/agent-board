@@ -214,6 +214,11 @@
   reached." only once the host is away. Pause all stands there from the start, held and without a
   number until the server has said what can be done with the sessions; only a server without session
   controls takes it away.
+- Over the kept board the session's header says the state without its running times
+  (`partsWithoutRunningTimes()` of `rules/state-parts.ts`), and the age of that board is always whole:
+  what shortens is the state's words, and "Reconnecting…" in the phone's bar. The words with their
+  times stand unseen in the same place (`.state-room`), so the header is as high as after the first
+  read.
 - The host is away (`BoardStore.offline`) from the first read of the board that fails or stays
   unanswered for 10 s until the next one that succeeds. `rules/host-away.ts` has the words. A control
   that writes asks `hostReached()` of `web/src/host-reached.ts`, which is false while the host is
@@ -539,7 +544,7 @@ What browsers do, as read on 2026-12-30:
 - While the host is away nothing is sent and nothing is kept to be sent later: without
   `hostReached()` neither sender sends, the text stays in its field and a failed message stays as it
   is. "Send", "Send again" and the picture button of the Control view are held as every control that
-  writes is. What only opens something stays pressable, the Overview's picture button and "Open
+  writes is. What only opens something stays pressable, the reading view's picture button and "Open
   Control" among them, as do "Copy" and "Discard".
 - `message-delivery.ts` sends, `sent-messages.ts` keeps each message until it is delivered or the
   user decides, and follows the board's `messages`; `rules/sent-messages.ts` says what each line

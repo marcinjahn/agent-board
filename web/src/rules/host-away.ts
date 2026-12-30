@@ -30,9 +30,18 @@ export function keptAge(keptFrom: HostStanding["keptFrom"]): string {
     : "Last read " + ago(new Date(keptFrom).toISOString());
 }
 
-/* The one line of a phone, or "" where there is nothing to say. */
-export function awayLine({ offline, keptFrom }: HostStanding): string {
-  return [offline ? RECONNECTING : "", keptAge(keptFrom)]
-    .filter(Boolean)
-    .join(" · ");
+/** The one line of a phone in its two parts, each "" where it is not said. */
+export type AwayLine = {
+  /** What gives way where the line is short of room. */
+  words: string;
+  /** Never cut. Begins with the separator where it follows words. */
+  age: string;
+};
+
+/* Null where there is nothing to say. */
+export function awayLine({ offline, keptFrom }: HostStanding): AwayLine | null {
+  const words = offline ? RECONNECTING : "";
+  const age = keptAge(keptFrom);
+  if (!words && !age) return null;
+  return { words, age: words && age ? " · " + age : age };
 }

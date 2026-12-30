@@ -67,6 +67,224 @@ test("an open without the host shows the board last read, and how old it is, unt
   expect(loads()).toBe(1);
 });
 
+for (const { howLong, age } of [
+  { howLong: "05:00", age: "Last read 5 min ago" },
+  { howLong: "59:00", age: "Last read 59 min ago" },
+])
+  test(`a phone that is 375 wide says whole that the board was "${age}", in both of its bars`, async ({
+    context,
+    host,
+    sessions,
+    isMobile,
+  }) => {
+    test.skip(!isMobile, "a phone's bars");
+    const { sid } = await sessions.add({ items: ITEMS });
+    await (await openFirst(context)).page.close();
+    await context.clock.fastForward(howLong);
+    host.stop();
+
+    const { page } = await openAgain(context, `/#${sid}`);
+    await page.setViewportSize({ width: 375, height: 667 });
+    const words = `Reconnecting… · ${age}`;
+    await expect(page.locator("#bar-note")).toHaveText(words);
+    await expectWholeAge(page.locator("#bar-note"));
+
+    await page.locator("#sessions-back").click();
+    await expect(page.locator("#bar-away")).toHaveText(words);
+    await expectWholeAge(page.locator("#bar-away"));
+  });
+
+/** Narrows a line of the phone's bar until its age alone has no room. */
+async function expectWholeAge(line: Locator): Promise<void> {
+  const { asItIs, narrowed } = await line.evaluate((line) => {
+    const words = line.querySelector<HTMLElement>(".away-words")!;
+    const age = line.querySelector<HTMLElement>(".away-age")!;
+    const standing = () => {
+      const [outer, inner] = [line, age].map((element) =>
+        element.getBoundingClientRect(),
+      );
+      return {
+        ageIsWhole:
+          age.scrollWidth <= age.clientWidth &&
+          inner.left >= outer.left - 0.5 &&
+          inner.right <= outer.right + 0.5,
+        wordsAreCut: words.scrollWidth > words.clientWidth,
+        height: outer.height,
+      };
+    };
+    const asItIs = standing();
+    const narrowed = [];
+    line.style.flex = "none";
+    const least = Math.ceil(age.getBoundingClientRect().width);
+    for (let width = least + 100; width >= least; width -= 4) {
+      line.style.width = `${width}px`;
+      narrowed.push(standing());
+    }
+    line.removeAttribute("style");
+    return { asItIs, narrowed };
+  });
+  expect(asItIs.ageIsWhole).toBe(true);
+  expect(narrowed.filter(({ ageIsWhole }) => !ageIsWhole)).toEqual([]);
+  expect(narrowed.at(-1)!.wordsAreCut).toBe(true);
+  expect(new Set(narrowed.map(({ height }) => height))).toEqual(
+    new Set([asItIs.height]),
+  );
+}
+
+const minutesAgo = (minutes: number) =>
+  new Date(Date.now() - minutes * 60_000).toISOString();
+
+const LONG_STOP =
+  "Your turn: the last turn stopped on an error: the API had an error or was overloaded";
+
+/** Sessions on a desk: what their header says over the kept board and after the first read. */
+const STATES = [
+  {
+    what: "a working session",
+    fields: () => ({
+      derivedState: { state: "working", since: minutesAgo(1) },
+    }),
+    kept: "Claude is working",
+    read: "Claude is working for 6 min",
+    isLong: false,
+  },
+  {
+    what: "a stop on an error with its reason",
+    fields: () => ({
+      derivedState: {
+        state: "your_turn",
+        since: minutesAgo(1),
+        reason: "error",
+        errorKind: "server_error",
+      },
+    }),
+    kept: LONG_STOP,
+    read: `${LONG_STOP}, stopped 6 min ago`,
+    isLong: true,
+  },
+  {
+    what: "a paused session with its button",
+    fields: () => ({
+      pause: {
+        state: "paused",
+        forced: false,
+        words: "Paused",
+        askedAt: minutesAgo(1),
+        pausedAt: minutesAgo(1),
+      },
+    }),
+    kept: /^Paused since \d+:\d\d$/,
+    read: /^Paused since \d+:\d\d$/,
+    isLong: false,
+  },
+  {
+    what: "a working session that an answer was not delivered to",
+    fields: () => ({
+      derivedState: { state: "working", since: minutesAgo(1) },
+      items: [
+        {
+          id: "loan-period",
+          ...ITEMS["loan-period"],
+          user: { answer: "Four weeks" },
+          pending: true,
+          typed: "failed",
+        },
+      ],
+    }),
+    kept: "Claude is working",
+    read: "Claude is working for 6 min",
+    isLong: false,
+  },
+];
+
+/** Changes one session in every answer of the server about the board. */
+async function answerWith(
+  context: BrowserContext,
+  sid: string,
+  fields: Record<string, unknown>,
+): Promise<void> {
+  await context.route(/\/api\/board(?:\?|$)/, async (route) => {
+    const response = await route.fetch().catch(() => null);
+    if (!response) return route.abort();
+    const reply = (await response.json()) as BoardReply;
+    changeSession(reply, sid, fields);
+    await route.fulfill({ response, json: reply });
+  });
+}
+
+test("a phone says a pause under its bar without a running time until the first read, which moves nothing", async ({
+  context,
+  host,
+  sessions,
+  isMobile,
+}) => {
+  test.skip(!isMobile, "a phone's header");
+  const { sid } = await sessions.add({ items: ITEMS });
+  await answerWith(context, sid, {
+    pause: {
+      state: "pausing",
+      forced: false,
+      words: "Pausing after this turn",
+      askedAt: minutesAgo(1),
+    },
+  });
+  await (await openFirst(context, `/#${sid}`)).page.close();
+  await context.clock.fastForward("05:00");
+  const release = host.hold(BOARD_READS);
+
+  const { page } = await openAgain(context, `/#${sid}`);
+  const said = page.locator("#session .state-label .visually-hidden");
+  await expect(said).toHaveText("Pausing after this turn");
+  const below = () => rectangleOf(rowOf(page, "loan-period"));
+  const before = await below();
+
+  release();
+  await expect(said).toHaveText("Pausing after this turn for 6 min");
+  expect(await below()).toEqual(before);
+});
+
+/** From wider than any state of these cases down to less than the age. */
+const WIDTHS = Array.from({ length: 241 }, (_, step) => 1000 - 4 * step);
+
+/**
+ * How the header's line of the state stands as it is, and then at each of the widths, of which the
+ * first has room for the whole age.
+ */
+const standingsOver = (page: Page, widths: number[]) =>
+  page.locator("#session .state-line").evaluate((line, widths) => {
+    const age = line.querySelector<HTMLElement>(".state-age");
+    const words = line.querySelector<HTMLElement>(".cut-parts");
+    line.style.width = `${widths[0]}px`;
+    const whole = age?.getBoundingClientRect();
+    line.style.width = "";
+    const standing = () => {
+      const outer = line.getBoundingClientRect();
+      const inner = age?.getBoundingClientRect();
+      return {
+        width: outer.width,
+        height: outer.height,
+        ageFits: !!whole && whole.width <= outer.width,
+        ageIsWhole:
+          !!age &&
+          !!inner &&
+          !!whole &&
+          age.scrollWidth <= age.clientWidth &&
+          Math.abs(inner.width - whole.width) < 0.5 &&
+          Math.abs(inner.height - whole.height) < 0.5 &&
+          inner.left >= outer.left - 0.5 &&
+          inner.right <= outer.right + 0.5,
+        wordsAreCut: !!words && words.scrollHeight > words.clientHeight,
+      };
+    };
+    const standings = [standing()];
+    for (const width of widths) {
+      line.style.width = `${width}px`;
+      standings.push(standing());
+    }
+    line.style.width = "";
+    return standings;
+  }, widths);
+
 for (const size of [
   { width: 1133, height: 744 },
   { width: 1400, height: 900 },
@@ -179,57 +397,46 @@ for (const size of [
       release();
     });
 
-    test("has the age of the kept board on the line of the state, however narrow that is", async ({
-      context,
-      host,
-      sessions,
-    }) => {
-      const { sid } = await sessions.add({
-        turn: { state: "working", minutes: 1 },
-      });
-      await (await openFirst(context, `/#${sid}`)).page.close();
-      await context.clock.fastForward("05:00");
-      host.stop();
+    for (const { what, fields, kept, read, isLong } of STATES)
+      test(`has the whole age of the kept board beside ${what}, which has no running time until the first read`, async ({
+        context,
+        host,
+        sessions,
+      }) => {
+        const { sid } = await sessions.add({ items: ITEMS });
+        await answerWith(context, sid, fields());
+        await (await openFirst(context, `/#${sid}`)).page.close();
+        await context.clock.fastForward("05:00");
+        const release = host.hold(BOARD_READS);
 
-      const { page } = await openAgain(context, `/#${sid}`);
-      const age = page.locator(".state-age");
-      await expect(age).toHaveText("Last read 5 min ago");
-      await expect(age).toHaveAttribute("title", /^Last read 5\smin\sago$/);
+        const { page } = await openAgain(context, `/#${sid}`);
+        const age = page.locator(".state-age");
+        const words = page.locator("#session .cut-parts");
+        await expect(age).toHaveText("Last read 5 min ago");
+        await expect(words).toHaveText(kept);
+        await expect(words).toHaveAttribute("title", kept);
+        const below = () => rectangleOf(rowOf(page, "loan-period"));
+        const before = await below();
+        const over = await standingsOver(page, WIDTHS);
+        expect(over[0].ageIsWhole).toBe(true);
+        if (isLong) expect(over[0].wordsAreCut).toBe(true);
 
-      const measured = await page.locator(".state-line").evaluate((line) => {
-        const age = line.querySelector<HTMLElement>(".state-age")!;
-        const heightsAdded = new Set<number>();
-        let whole = 0;
-        let cut = 0;
-        let cutWithRoomLeft = 0;
-        for (let width = 600; width >= 40; width -= 4) {
-          line.style.width = `${width}px`;
-          const { height, right } = line.getBoundingClientRect();
-          if (age.scrollWidth <= age.clientWidth) whole++;
-          else {
-            cut++;
-            if (right - age.getBoundingClientRect().right > 1)
-              cutWithRoomLeft++;
-          }
-          age.style.display = "none";
-          heightsAdded.add(height - line.getBoundingClientRect().height);
-          age.style.display = "";
-        }
-        return {
-          whole: whole > 0,
-          cut: cut > 0,
-          cutWithRoomLeft,
-          heightsAdded: [...heightsAdded],
-        };
+        release();
+        await expect(age).toHaveCount(0);
+        await expect(
+          page.locator("#session .state-label .visually-hidden"),
+        ).toHaveText(read);
+        expect(await below()).toEqual(before);
+
+        const after = await standingsOver(page, WIDTHS);
+        expect(over.map(({ height }) => height)).toEqual(
+          after.map(({ height }) => height),
+        );
+        const withRoom = over.filter(({ ageFits }) => ageFits);
+        expect(withRoom.filter(({ ageIsWhole }) => !ageIsWhole)).toEqual([]);
+        expect(withRoom.some(({ wordsAreCut }) => wordsAreCut)).toBe(true);
+        expect(over.some(({ ageFits }) => !ageFits)).toBe(true);
       });
-      expect(measured).toEqual({
-        whole: true,
-        cut: true,
-        cutWithRoomLeft: 0,
-        heightsAdded: [0],
-      });
-      await expect(age).toHaveCSS("text-overflow", "ellipsis");
-    });
 
     test("breaks the command that starts the server at most between its arguments, and gives it whole to a copy", async ({
       context,

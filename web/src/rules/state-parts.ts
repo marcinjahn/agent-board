@@ -71,6 +71,16 @@ export function headerParts(state: TimedState): LinePart[] {
     : timed(state.headerText, state);
 }
 
+/* The parts without the times that run on, for a state read from the kept board: how long it has lasted
+   is not known there. A time of day is one of the words, and stays. */
+export function partsWithoutRunningTimes(
+  parts: readonly LinePart[],
+): LinePart[] {
+  return parts
+    .filter(({ text, at }) => text && !at)
+    .map(({ since: _, ...part }) => part);
+}
+
 /* The bar has no room for a time, except for the one without which its words say nothing. */
 export function barPart(state: TimedState): LinePart {
   const text = stateWords(state);

@@ -10,11 +10,13 @@ import { focusIfSeen } from "../focus.ts";
 import { barStands, drawnAs } from "../frame.ts";
 import { HUB_LABEL, isDeployHub } from "../rules/deploys.ts";
 import { keptAge } from "../rules/host-away.ts";
+import type { LinePart } from "../rules/line-parts.ts";
 import { overviewPlace } from "../rules/places.ts";
 import type { RowMark } from "../rules/row-marks.ts";
 import type { ShownState, Trouble } from "../rules/session-state.ts";
 import { taggedWords } from "../rules/session-tag.ts";
 import type { SessionTag } from "../rules/session-tag.ts";
+import { partsWithoutRunningTimes } from "../rules/state-parts.ts";
 import { resumeSession } from "../session-pausing.ts";
 import { placesOnScreen } from "../session-places.ts";
 import type { PlacesOnScreen } from "../session-places.ts";
@@ -35,7 +37,7 @@ import * as LayoutStore from "../stores/layout.ts";
 import * as Views from "../views.ts";
 import { useCopy } from "./copy-state.ts";
 import { hostHeld } from "./host-held.ts";
-import { LineParts } from "./line-parts.tsx";
+import { CutParts, LineParts } from "./line-parts.tsx";
 import { Mark, NoticeContent, SignBeside, SilencedBell } from "./marks.tsx";
 import { PlaceTabs } from "./place-tabs.tsx";
 import { HeadFigure } from "./session-figure.tsx";
@@ -293,6 +295,33 @@ function QuietLine({
   );
 }
 
+function StateLabel({ parts }: { parts: LinePart[] }) {
+  return (
+    <span class="state-label">
+      <LineParts parts={parts} />
+    </span>
+  );
+}
+
+/* What is said over the kept board, in the room that the state takes with its times after the first
+   read, so that nothing moves then. */
+function InRoomOfState({
+  parts,
+  children,
+}: {
+  parts: LinePart[];
+  children: ComponentChildren;
+}) {
+  return (
+    <span class="state-held">
+      <span class="state-room">
+        <LineParts parts={parts} />
+      </span>
+      {children}
+    </span>
+  );
+}
+
 /* What went wrong with the session. */
 function TroubleWords({ text, tone }: Trouble) {
   return (
@@ -381,13 +410,10 @@ function Full({
   const { parts, controlled, resumable, underWay, why, idToCopy, notes } =
     standing;
   const trouble = state.trouble && <TroubleWords {...state.trouble} />;
-  const words = (
-    <span class="state-label">
-      <LineParts parts={parts} />
-    </span>
-  );
   const resume = resumable && <ResumeButton sid={sid} underWay={underWay} />;
   const age = keptAge(KeptBoardStore.drawnFrom.value);
+  const keptParts = age ? partsWithoutRunningTimes(parts) : null;
+  const stateMark = <Mark id="session-mark" mark={mark} />;
   return (
     <>
       {underBar ? (
@@ -395,7 +421,13 @@ function Full({
           {/* The bar says the state itself, and has no room for more. */}
           {controlled || resumable || why ? (
             <>
-              {words}
+              {keptParts ? (
+                <InRoomOfState parts={parts}>
+                  <StateLabel parts={keptParts} />
+                </InRoomOfState>
+              ) : (
+                <StateLabel parts={parts} />
+              )}
               {trouble}
               {resume}
             </>
@@ -416,17 +448,30 @@ function Full({
             </div>
           </HeadTop>
           <div class="state-line">
-            <span class="state-said">
-              <Mark id="session-mark" mark={mark} />
-              {words}
-            </span>
-            <HeadFigure sid={sid} ended={ended} />
-            {trouble}
-            {age && (
-              <span class="state-age" title={age}>
-                {age}
-              </span>
+            {keptParts ? (
+              <InRoomOfState parts={parts}>
+                <span class="state-kept">
+                  <span class="state-said">
+                    {stateMark}
+                    <span class="state-label">
+                      <CutParts parts={keptParts} />
+                    </span>
+                  </span>
+                  <span class="state-age" title={age}>
+                    {age}
+                  </span>
+                </span>
+              </InRoomOfState>
+            ) : (
+              <>
+                <span class="state-said">
+                  {stateMark}
+                  <StateLabel parts={parts} />
+                </span>
+                <HeadFigure sid={sid} ended={ended} />
+              </>
             )}
+            {trouble}
             {resume}
           </div>
         </>

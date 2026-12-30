@@ -561,9 +561,11 @@ when the page takes up a new version.
 its storage for the board's address, under `agent-board.kept-board.` and the page's path. It is the
 text of the board's reply (`GET /api/board`) and holds no more than the page received: the sessions
 with their titles and items, but no terminal, no report's text and no initiative's plan. Opening the
-page shows it until the board answers, with its age ("Last read … ago"). It is written at the first
-read, every 30 seconds and when you leave the page. Anyone who can open the browser on that device can
-read it, also without the board. Nothing else that the board answers is kept.
+page shows it until the board answers, with its age ("Last read … ago"). Until then the session's
+header says the state without how long it has lasted, and where the line is short of room the words
+beside the age are shortened, never the age. The kept board is written at the first read, every 30
+seconds and when you leave the page. Anyone who can open the browser on that device can read it, also
+without the board. Nothing else that the board answers is kept.
 
 **While the board is not reached,** from the first read that fails or that has no answer for 10
 seconds, a phone says "Reconnecting…", and a desk shows a note with the command that starts the board
