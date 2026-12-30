@@ -63,7 +63,7 @@ fn wait_until_linked(starting: &Starting, name: &str) {
     wait_until(
         || {
             shown(starting)
-                .is_some_and(|session| session["live"] == true && session["link"]["name"] == name)
+                .is_some_and(|session| session["live"] == true && session["name"] == name)
         },
         PATIENCE,
         "the session to register and link",
@@ -163,7 +163,7 @@ fn a_start_without_a_window_registers_and_links_and_uses_no_desktop() {
 
         wait_until_linked(&starting, &name);
         let session = starting.board.page_session(ASKED_SESSION_ID);
-        assert_eq!(session["link"]["location"], "host");
+        assert_eq!(session["location"], "host");
         assert_only_a_unit_ran(&starting);
     }
 }

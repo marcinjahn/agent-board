@@ -12,7 +12,8 @@ pub mod umbriel;
 pub trait SessionWatch {
     /// The process ancestry by which the window is known, `None` while what runs in it is not up
     /// yet. Its first pid is that of the process the caller waits for: the session host of a
-    /// session that starts, or the viewer that attaches to one that runs.
+    /// session that starts, or the viewer that attaches to one that runs. Several viewers may
+    /// attach at a time, so theirs may follow each other and grow while the window is looked for.
     ///
     /// # Errors
     ///

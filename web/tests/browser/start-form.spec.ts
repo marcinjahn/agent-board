@@ -76,6 +76,10 @@ async function scriptStarts(
 /** A phone's button for a new session stands under its sessions list. */
 async function openForm(page: Page, project: string) {
   if (project === "phone") await backToList(page);
+  await pressNewSession(page);
+}
+
+async function pressNewSession(page: Page) {
   await page.locator("#start-open").click();
   await expect(page.locator("#start-directory")).toBeVisible();
 }
@@ -345,7 +349,7 @@ for (const openWindow of [true, false])
       if (openWindow) await expect(words).toHaveText(WITHOUT_WINDOW);
       await page.keyboard.press("Escape");
       await expect(form).toBeHidden();
-      await openForm(page, project.name);
+      await pressNewSession(page);
     }
   });
 

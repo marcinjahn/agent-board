@@ -13,15 +13,20 @@ use board_session_host::socket_dir::SessionName;
 /// The launcher's command that attaches the terminal it runs in to a session.
 pub(super) const ATTACH: &str = "attach";
 
-/// Watches for the viewer that attaches to the session `name` after this was made. One that was
+/// Watches for the viewers that attach to the session `name` after this was made. One that was
 /// attached before belongs to another window and is passed over.
+///
+/// A terminal the user attaches meanwhile, or one of another board with a session of the same name,
+/// looks the same. So every viewer found is taken in, and the window that is new tells which one is
+/// meant.
 #[derive(Debug)]
 pub(super) struct AttachWatch {
     launcher: PathBuf,
     name: SessionName,
-    /// The viewers that ran before.
-    before: HashSet<u32>,
-    ancestry: Option<Vec<u32>>,
+    /// The viewers that ran before and those taken in since.
+    known: HashSet<u32>,
+    /// The ancestries of the viewers taken in, one after the other.
+    ancestry: Vec<u32>,
 }
 
 impl AttachWatch {
@@ -32,27 +37,30 @@ impl AttachWatch {
         Ok(Self {
             launcher: launcher.to_owned(),
             name: name.clone(),
-            before: viewers(launcher, name)?.into_iter().collect(),
-            ancestry: None,
+            known: viewers(launcher, name)?.into_iter().collect(),
+            ancestry: Vec::new(),
         })
     }
 
-    fn find(&self) -> Option<Vec<u32>> {
-        let viewers = viewers(&self.launcher, &self.name)
-            .inspect_err(|error| tracing::debug!("cannot list the processes: {error}"))
-            .ok()?;
-        let viewer = viewers.into_iter().find(|pid| !self.before.contains(pid))?;
-        Some(procfs::self_and_ancestors(viewer, procfs::parent))
+    fn take_in_new_viewers(&mut self) {
+        let viewers = viewers(&self.launcher, &self.name).unwrap_or_else(|error| {
+            tracing::debug!("cannot list the processes: {error}");
+            Vec::new()
+        });
+        for viewer in viewers {
+            if self.known.insert(viewer) {
+                self.ancestry
+                    .extend(procfs::self_and_ancestors(viewer, procfs::parent));
+            }
+        }
     }
 }
 
 impl SessionWatch for AttachWatch {
-    /// The viewer's, as the session host is not in the window that attaches to it.
+    /// That of the viewers, as the session host is not in the window that attaches to it.
     fn window_ancestry(&mut self) -> Result<Option<Vec<u32>>, Stopped> {
-        if self.ancestry.is_none() {
-            self.ancestry = self.find();
-        }
-        Ok(self.ancestry.clone())
+        self.take_in_new_viewers();
+        Ok((!self.ancestry.is_empty()).then(|| self.ancestry.clone()))
     }
 }
 
@@ -182,6 +190,25 @@ mod tests {
         let ancestry = watch.window_ancestry().unwrap().unwrap();
 
         assert_eq!(ancestry[..2], [viewer.pid(), std::process::id()]);
+    }
+
+    #[test]
+    fn a_viewer_of_another_window_does_not_hide_the_one_that_attaches_after_it() {
+        let directory = tempfile::tempdir().unwrap();
+        let name = unique_name("both");
+        let mut watch = watch(&name);
+        let another = Viewer::attached_to(name.as_str(), &directory);
+        let first = watch.window_ancestry().unwrap().unwrap();
+        assert_eq!(first[0], another.pid());
+
+        let viewer = Viewer::attached_to(name.as_str(), &directory);
+        let ancestry = watch.window_ancestry().unwrap().unwrap();
+
+        assert!(ancestry.starts_with(&first), "{ancestry:?}");
+        assert_eq!(
+            ancestry[first.len()..][..2],
+            [viewer.pid(), std::process::id()]
+        );
     }
 
     #[test]

@@ -358,7 +358,9 @@ back when the tag goes, at a detach and at the session's end (`host/viewers.rs`)
 - A placement looks for the window of the process that the opening spawned, by the ancestry its
   watch gives: for a start, the session host's, and for "Open a terminal window"
   (`POST /api/sessions/<sid>/window`), that of the `agent-board attach` it spawned, since a session
-  that already runs is no ancestor of its new window.
+  that already runs is no ancestor of its new window. An `attach` to a session of that name from
+  another terminal at the same moment looks the same, so the watch takes in each one that appears,
+  and the one with a new window counts.
 - Such a unit has a fixed description, and no word of the start is in it: without one the user
   manager writes the command line into the journal. By the manual pages only, not tried: a line
   printed outside the session's terminal (by the terminal, its shell, the launcher or something they

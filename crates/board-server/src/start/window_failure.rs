@@ -92,7 +92,10 @@ mod tests {
         ];
 
         for (error, words) in table {
-            assert_eq!(WindowFailure::of_placement(error, APPEAR).to_string(), words);
+            assert_eq!(
+                WindowFailure::of_placement(error, APPEAR).to_string(),
+                words
+            );
         }
     }
 

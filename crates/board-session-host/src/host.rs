@@ -37,6 +37,7 @@ use std::process::Command;
 use std::sync::Arc;
 
 use board_core::config::SESSION_KEY_VARIABLE;
+use rustix::termios::Termios;
 use tokio::sync::mpsc;
 
 use crate::Size;
@@ -235,13 +236,7 @@ async fn run(
     kind: SessionKind,
     terminal: Option<LaunchingStreams<'_>>,
 ) -> Result<u8, LaunchError> {
-    let (size, settings) = match terminal {
-        Some(LaunchingStreams { input, .. }) => (
-            terminal::window_size(input).map_err(LaunchError::Terminal)?,
-            Some(terminal::settings(input).map_err(LaunchError::Terminal)?),
-        ),
-        None => (SIZE_WITHOUT_TERMINAL, None),
-    };
+    let (size, settings) = size_and_settings(terminal).map_err(LaunchError::Terminal)?;
     let control_socket::Bound {
         file: socket_file,
         listener,
@@ -337,6 +332,20 @@ async fn run(
         guard.release().await;
     }
     result
+}
+
+/// The size the session starts with, and the settings its pseudo-terminal takes over from the
+/// launching terminal, if there is one.
+fn size_and_settings(
+    terminal: Option<LaunchingStreams<'_>>,
+) -> io::Result<(Size, Option<Termios>)> {
+    match terminal {
+        Some(LaunchingStreams { input, .. }) => Ok((
+            terminal::window_size(input)?,
+            Some(terminal::settings(input)?),
+        )),
+        None => Ok((SIZE_WITHOUT_TERMINAL, None)),
+    }
 }
 
 /// The command that starts the program, and the digest of the session key it is given. A shell is

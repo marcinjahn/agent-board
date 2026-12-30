@@ -142,9 +142,7 @@ impl Desk {
             executable(
                 directory.path(),
                 name,
-                &format!(
-                    "{{ printf '{name}'; printf '\\t%s' \"$@\"; echo; }} >> {calls}\n{body}"
-                ),
+                &format!("{{ printf '{name}'; printf '\\t%s' \"$@\"; echo; }} >> {calls}\n{body}"),
             );
         }
     }
@@ -335,14 +333,10 @@ async fn an_invalid_request_is_refused_before_anything_is_started() {
 
 /// A desk whose setting for the window is `open_window`, with `window_manager` configured.
 fn desk_opening(open_window: bool, window_manager: Option<WindowManager>) -> Desk {
-    Desk::configured(
-        timings(Duration::from_secs(5)),
-        Some(LAUNCHER),
-        |config| {
-            config.start.open_window = open_window;
-            config.start.window_manager = window_manager;
-        },
-    )
+    Desk::configured(timings(Duration::from_secs(5)), Some(LAUNCHER), |config| {
+        config.start.open_window = open_window;
+        config.start.window_manager = window_manager;
+    })
 }
 
 #[tokio::test]

@@ -41,6 +41,9 @@ async function pressesSent(
 const entriesOf = (menu: Locator) =>
   menu.locator(".control-actions .btn:not(.tag-choice)");
 
+/** A live session with a name can be joined from a terminal and given a window. */
+const JOINS = ["Copy", "Open a terminal window"];
+
 /** What a press left in the head, whose menu can say the same. */
 const headReason = (page: Page) => page.locator("#session > .pause-reason");
 
@@ -185,9 +188,7 @@ for (const {
       await openSessionMenu(page);
 
       const menu = sessionMenu(page);
-      /* A live session with a name can be joined from a terminal and given a window. */
-      const joins =
-        fields.live === false ? [] : ["Copy", "Open a terminal window"];
+      const joins = fields.live === false ? [] : JOINS;
       await expect(entriesOf(menu)).toHaveText([
         ...presses.map(({ label }) => label),
         ...others,
@@ -606,7 +607,10 @@ test("over a server without session controls the menu and the head are as they w
   const [live, ended] = await sessions.addAll([{}, { ended: true }]);
   await answerControls(page, live.sid, null);
   for (const { sid, entries } of [
-    { sid: live.sid, entries: ["Archive session", "End session"] },
+    {
+      sid: live.sid,
+      entries: [...JOINS, "Archive session", "End session"],
+    },
     { sid: ended.sid, entries: ["Archive session"] },
   ]) {
     const told = page.waitForResponse("**/api/session-controls");

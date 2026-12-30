@@ -1414,7 +1414,7 @@ mod tests {
 
         stage.session.relay_output(b"\x1b[c", None);
         stage.session.hang_up().await;
-        assert!(stage.info().viewers.is_empty());
+        assert_eq!(stage.info().viewers, vec![]);
         stage.session.relay_output(b"\x1b[c", None);
         let id = stage.join_browser().await;
         stage.request(Request::Closed { id }).await;
