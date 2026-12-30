@@ -914,9 +914,8 @@ up the sessions on the board. The "Items" button, which a phone has in its botto
 number without the one for a stop, as the view it leads to lists no such thing. A
 [silenced](#pausing-and-silencing-a-session) session's number is grey and is not added there, and a
 paused session that does not run any more has no number. The number of the "Needs you" group holds no
-report. A row of [the sessions
-list](#the-sessions-list) says what the number holds in its second line, such as "2 need you, 1 to
-read". The number's tooltip says it so:
+report. A row of [the sessions list](#the-sessions-list) says what the number holds in its second
+line, such as "2 need you, 1 to read". The number's tooltip says it so:
 
 | What it holds              | Words                                                      |
 | -------------------------- | ---------------------------------------------------------- |
@@ -1972,13 +1971,13 @@ to three places:
 
 In a window 900 px wide or more, by touch as with a mouse or trackpad, Items or Initiative and the
 Control view are shown side by side (see [Both views side by side](#both-views-side-by-side)), and
-a row of tabs under the session's header chooses between Items and Initiative: Items with the
-count of the session, Initiative with a round mark while a phase waits for you. In a narrower
-window the bar at the bottom of the page chooses among all three places. The "Items" button shows
-the [count of the session](#the-count-of-a-session), so the count stays in sight in the Control
-view. The Control view has no search, and the page's keyboard shortcuts are off while the focus is
-in it, except `[` and `]`, which are off only in the terminal and the message box. Items and
-Initiative together are called the Overview below.
+a row of tabs under the session's header chooses between Items and Initiative: Items with its
+number, Initiative with a round mark while a phase waits for you. In a narrower window the bar at
+the bottom of the page chooses among all three places. The number on Items is the [count of the
+session](#the-count-of-a-session) without the one for a stop on an error, and it stays in sight in
+the Control view. The Control view has no search, and the page's keyboard shortcuts are off while
+the focus is in it, except `[` and `]`, which are off only in the terminal and the message box.
+Items and Initiative together are called the Overview below.
 
 The address says which place is open: `#<sid>` is Items, `#<sid>/initiative` Initiative and
 `#<sid>/control` the Control view, so a link to any of them can be shared or bookmarked. An empty
