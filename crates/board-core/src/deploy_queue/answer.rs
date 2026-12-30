@@ -13,6 +13,7 @@ use super::facts::{Facts, HubFacts, Offer, ShownSession, Standing};
 use super::lines::{Line, LineKind};
 use super::refusal::{KEYLESS, QueueRefusal};
 use crate::deploy::{DEPLOY_OVER, taken_pull};
+use crate::deploy_follow::Followed;
 use crate::deployments::{Address, RowState, RunState, run_state};
 use crate::pull_request::PullRequest;
 use crate::time;
@@ -165,6 +166,9 @@ pub struct EntryView {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub waits: Option<Waits>,
     pub can: Vec<Action>,
+    /// What was read of it from GitHub. The queue itself knows nothing of that.
+    #[serde(flatten)]
+    pub followed: Option<Followed>,
 }
 
 /// What the board's own answer tells of the deployments.
@@ -233,24 +237,31 @@ impl DeployQueue {
             .cloned()
             .collect();
         DeploysAnswer {
-            stamp: stamp(&(&hub, &entries, &offers)),
+            stamp: String::new(),
             hub,
             entries,
             offers,
         }
+        .stamped()
     }
 
     /// What the board's own answer tells, or `None` while there is no entry, no offer and no
     /// session to accept.
     #[must_use]
     pub fn summary(&self, facts: &Facts<'_>) -> Option<DeploysSummary> {
-        let answer = self.answer(facts);
+        self.summary_of(&self.answer(facts), facts)
+    }
+
+    /// The [`summary`](Self::summary) with the stamp of `answer`, which is this queue's own with
+    /// what was read from GitHub.
+    #[must_use]
+    pub fn summary_of(&self, answer: &DeploysAnswer, facts: &Facts<'_>) -> Option<DeploysSummary> {
         if answer.entries.is_empty() && answer.offers.is_empty() && facts.hub.declared.is_none() {
             return None;
         }
         let calls = self.calls(facts);
         Some(DeploysSummary {
-            stamp: answer.stamp,
+            stamp: answer.stamp.clone(),
             waiting: calls.len(),
             under_way: answer
                 .entries
@@ -380,6 +391,7 @@ impl DeployQueue {
             section,
             waits,
             can: self.can(entry, facts),
+            followed: None,
         }
     }
 
@@ -567,6 +579,16 @@ impl Line {
             },
             at: self.at,
             reference: self.reference,
+        }
+    }
+}
+
+impl DeploysAnswer {
+    /// The answer with the stamp of what it holds now.
+    pub(crate) fn stamped(self) -> Self {
+        Self {
+            stamp: stamp(&(&self.hub, &self.entries, &self.offers)),
+            ..self
         }
     }
 }

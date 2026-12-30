@@ -1,0 +1,613 @@
+//! What may be read next, and when.
+//!
+//! Every read that is wanted has a pace. Whatever is wanted, no more than a fixed number of reads
+//! start in any minute, all of them slow down when GitHub's hourly limit runs low, and none starts
+//! when it is nearly used up or GitHub asked for a pause.
+
+use jiff::{SignedDuration, Timestamp};
+
+use super::facts::{Read, Request};
+use super::reading::{EntryReading, RunKey, RunReading};
+use super::record::Why;
+use super::{DeployReadings, StandingKind};
+use crate::deploy_queue::DeployQueue;
+use crate::deployments::RunState;
+
+pub(super) const MINUTE: SignedDuration = SignedDuration::from_mins(1);
+
+/// The fastest pace there is.
+const FASTEST: SignedDuration = SignedDuration::from_secs(20);
+
+/// With many runs under way their jobs are read this much apart for each of them.
+const SECONDS_PER_RUN: i64 = 4;
+
+/// How long after a merge its first run is looked for at the fastest pace.
+const FIRST_RUN_WITHIN: SignedDuration = SignedDuration::from_mins(2);
+
+const STARTS_PER_MINUTE: usize = 20;
+
+/// With fewer reads left than this, none is made more than once a minute.
+const SLOW_UNDER: u64 = 2000;
+
+/// With fewer reads left than this, none is made until the reset.
+const STOP_UNDER: u64 = 500;
+
+/// How long the time of a read is kept that is not wanted any more, in case it is wanted again.
+const MARK_KEPT_FOR: SignedDuration = SignedDuration::from_mins(10);
+
+/// What to do now.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Round {
+    /// The reads to start, in this order. They count as started.
+    pub reads: Vec<DueRead>,
+    /// When the next round is due, unless the queue changes before. `None` when nothing is
+    /// followed.
+    pub next: Option<Timestamp>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DueRead {
+    pub request: Request,
+    /// Whether what the last answer said is still known, so that GitHub may be asked for changes
+    /// only.
+    pub is_known: bool,
+}
+
+/// A read and the least time between two of it.
+#[derive(Debug, PartialEq, Eq)]
+struct Wanted {
+    request: Request,
+    every: SignedDuration,
+}
+
+#[derive(Default)]
+struct Wishes(Vec<Wanted>);
+
+impl Wishes {
+    /// Two entries can want the same read. It is made at the faster pace of the two.
+    fn add(&mut self, request: Request, every: SignedDuration) {
+        match self.0.iter_mut().find(|known| known.request == request) {
+            Some(known) => known.every = known.every.min(every),
+            None => self.0.push(Wanted { request, every }),
+        }
+    }
+
+    fn add_run(&mut self, key: &RunKey, read: Read, every: SignedDuration) {
+        let repository = key.repository.clone();
+        self.add(Request { repository, read }, every);
+    }
+}
+
+pub(super) fn later(at: Timestamp, by: SignedDuration) -> Timestamp {
+    at.checked_add(by).unwrap_or(Timestamp::MAX)
+}
+
+impl DeployReadings {
+    /// Settles, and tells what to read now. The one that is longest overdue comes first.
+    #[must_use = "the reads count as started"]
+    pub fn begin_round(&mut self, queue: &DeployQueue, now: Timestamp) -> Round {
+        self.settle(queue, now);
+        if let Some((_, until)) = self.stopped(now) {
+            return Round {
+                reads: Vec::new(),
+                next: self.is_following(queue).then_some(until),
+            };
+        }
+        self.starts
+            .retain(|start| *start <= now && now.duration_since(*start) < MINUTE);
+        let mut wanted = self.wanted(queue, now);
+        wanted.sort_by_key(|wanted| self.due(wanted));
+        let reads: Vec<DueRead> = wanted
+            .iter()
+            .take_while(|wanted| self.due(wanted) <= now)
+            .take(STARTS_PER_MINUTE.saturating_sub(self.starts.len()))
+            .map(|wanted| DueRead {
+                request: wanted.request.clone(),
+                is_known: self.has_answer(&wanted.request),
+            })
+            .collect();
+        for read in &reads {
+            self.mark(&read.request, now);
+            self.starts.push(now);
+        }
+        let next = wanted.iter().map(|wanted| self.due(wanted)).min();
+        Round {
+            reads,
+            next: next.map(|next| self.when_there_is_room(next)),
+        }
+    }
+
+    fn is_following(&self, queue: &DeployQueue) -> bool {
+        !self.open_readings(queue).is_empty()
+    }
+
+    fn due(&self, wanted: &Wanted) -> Timestamp {
+        self.marks
+            .iter()
+            .find(|mark| mark.request == wanted.request)
+            .map_or(Timestamp::MIN, |mark| later(mark.at, wanted.every))
+    }
+
+    fn when_there_is_room(&self, at: Timestamp) -> Timestamp {
+        match self.starts.first() {
+            Some(oldest) if self.starts.len() >= STARTS_PER_MINUTE => {
+                at.max(later(*oldest, MINUTE))
+            }
+            _ => at,
+        }
+    }
+
+    /// Why nothing at all may be read, and until when.
+    pub(super) fn stopped(&self, now: Timestamp) -> Option<(Why, Timestamp)> {
+        let used_up = self
+            .counts
+            .iter()
+            .filter(|count| count.remaining < STOP_UNDER)
+            .map(|count| (Why::Limit, count.reset));
+        let paused = self.pause.map(|pause| (Why::Slowed, pause.until));
+        used_up
+            .chain(paused)
+            .filter(|(_, until)| *until > now)
+            .max_by_key(|(_, until)| *until)
+    }
+
+    fn is_low(&self, now: Timestamp) -> bool {
+        self.counts
+            .iter()
+            .any(|count| count.reset > now && count.remaining < SLOW_UNDER)
+    }
+
+    /// Drops the times of reads nobody wants any more, their failures at once, and the counts whose
+    /// reset has passed.
+    pub(super) fn forget_marks(&mut self, queue: &DeployQueue, now: Timestamp) {
+        self.counts.retain(|count| count.reset > now);
+        let wanted = self.wanted(queue, now);
+        self.marks.retain_mut(|mark| {
+            // A clock that was set back does not stop the reads.
+            mark.at = mark.at.min(now);
+            let is_wanted = wanted.iter().any(|wanted| wanted.request == mark.request);
+            if !is_wanted {
+                mark.failure = None;
+            }
+            is_wanted || now.duration_since(mark.at) < MARK_KEPT_FOR
+        });
+    }
+
+    fn wanted(&self, queue: &DeployQueue, now: Timestamp) -> Vec<Wanted> {
+        let open = self.open_readings(queue);
+        let jobs_pace = self.jobs_pace(&open);
+        let mut wishes = Wishes::default();
+        for reading in open {
+            let is_done = self
+                .standing_of(reading, false)
+                .is_some_and(|standing| standing.kind == StandingKind::Done);
+            if !is_done {
+                want_for_entry(reading, now, &mut wishes);
+            }
+            for found in &reading.runs {
+                let run = self.run(&found.key);
+                let is_listed = run.is_some_and(|run| is_listed(reading, run));
+                if !is_done && !is_listed {
+                    let read = Read::Run { run: found.key.id };
+                    wishes.add_run(&found.key, read, MINUTE);
+                }
+                if let Some(run) = run {
+                    want_for_run(run, jobs_pace, &mut wishes);
+                }
+            }
+        }
+        if self.is_low(now) {
+            for wanted in &mut wishes.0 {
+                wanted.every = wanted.every.max(MINUTE);
+            }
+        }
+        wishes.0
+    }
+
+    /// How often the jobs of a run are read, by how many runs are under way.
+    fn jobs_pace(&self, open: &[&EntryReading]) -> SignedDuration {
+        let under_way = self
+            .runs
+            .iter()
+            .filter(|run| !run.state.has_ended())
+            .filter(|run| open.iter().any(|reading| reading.has_run(&run.key)))
+            .count();
+        let apart = SECONDS_PER_RUN.saturating_mul(i64::try_from(under_way).unwrap_or(i64::MAX));
+        FASTEST.max(SignedDuration::from_secs(apart))
+    }
+}
+
+/// What is read to know the merge and the runs that belong. Nothing of it is needed once the
+/// deployment is done.
+fn want_for_entry(reading: &EntryReading, now: Timestamp, wishes: &mut Wishes) {
+    let mut add = |read, every| {
+        let repository = reading.repository.clone();
+        wishes.add(Request { repository, read }, every);
+    };
+    let Some(merge) = reading.merge() else {
+        if let Some(number) = reading.number {
+            add(Read::Pull { number }, MINUTE);
+        }
+        return;
+    };
+    let is_fresh = now.duration_since(merge.at) < FIRST_RUN_WITHIN;
+    let runs = Read::Runs {
+        commit: merge.commit.clone(),
+    };
+    add(
+        runs,
+        if reading.runs.is_empty() && is_fresh {
+            FASTEST
+        } else {
+            MINUTE
+        },
+    );
+    for &workflow in &reading.questions.next_runs {
+        let since = merge.at;
+        add(Read::NextRuns { workflow, since }, MINUTE);
+    }
+    for head in &reading.questions.contains {
+        let contains = Read::Contains {
+            base: merge.commit.clone(),
+            head: head.clone(),
+        };
+        add(contains, MINUTE);
+    }
+}
+
+/// What is read of a run beside its state.
+fn want_for_run(run: &RunReading, jobs_pace: SignedDuration, wishes: &mut Wishes) {
+    let id = run.key.id;
+    if !run.jobs_are_final {
+        let is_moving = !run.state.has_ended() && run.shown_state() == RunState::Running;
+        let every = if is_moving { jobs_pace } else { MINUTE };
+        wishes.add_run(&run.key, Read::Jobs { run: id }, every);
+    }
+    if run.waits() {
+        wishes.add_run(&run.key, Read::Gates { run: id }, MINUTE);
+    }
+    if run.lacks_past_gates() {
+        wishes.add_run(&run.key, Read::PastGates { run: id }, MINUTE);
+    }
+}
+
+/// Whether the runs of the merge commit tell the state of this one.
+fn is_listed(reading: &EntryReading, run: &RunReading) -> bool {
+    run.key.repository == reading.repository
+        && reading
+            .merge()
+            .is_some_and(|merge| merge.commit == run.commit)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::facts::{Answer, Count, Failure, Outcome};
+    use super::super::test_support::{
+        BUILD, GitHub, ID, MERGE, OTHER_PULL, PULL, RUN, add, at, follow, hub_run, job, pull,
+        queue_of, run, set,
+    };
+    use super::*;
+    use crate::deployments::RowState;
+
+    fn github(status: &str, conclusion: Option<&str>) -> GitHub {
+        GitHub {
+            pulls: vec![(42, pull(MERGE, 1))],
+            runs: vec![run(3, BUILD, "push", MERGE, status, conclusion)],
+            ..GitHub::default()
+        }
+    }
+
+    /// The reads that are wanted at the second, with their paces.
+    fn paces(readings: &DeployReadings, queue: &DeployQueue, second: i64) -> Vec<(Read, i64)> {
+        readings
+            .wanted(queue, at(second))
+            .into_iter()
+            .map(|wanted| (wanted.request.read, wanted.every.as_secs()))
+            .collect()
+    }
+
+    fn runs_of_merge() -> Read {
+        Read::Runs {
+            commit: MERGE.to_owned(),
+        }
+    }
+
+    #[test]
+    fn each_state_of_an_entry_has_its_reads_and_paces() {
+        let jobs = Read::Jobs { run: 3 };
+        let unmerged = GitHub {
+            pulls: vec![(
+                42,
+                super::super::PullFacts {
+                    merged_at: None,
+                    is_open: true,
+                    ..pull(MERGE, 1)
+                },
+            )],
+            ..GitHub::default()
+        };
+        let no_run = GitHub {
+            runs: vec![],
+            ..github("queued", None)
+        };
+        let waiting = GitHub {
+            jobs: vec![(3, vec![job(1, "Ship", "waiting", None, None, None)])],
+            ..github("in_progress", None)
+        };
+        for (github, second, expected) in [
+            (unmerged, 90, vec![(Read::Pull { number: 42 }, 60)]),
+            (no_run.clone(), 90, vec![(runs_of_merge(), 20)]),
+            (no_run, 121, vec![(runs_of_merge(), 60)]),
+            (
+                github("queued", None),
+                90,
+                vec![(runs_of_merge(), 60), (jobs.clone(), 60)],
+            ),
+            (
+                github("in_progress", None),
+                90,
+                vec![(runs_of_merge(), 60), (jobs.clone(), 20)],
+            ),
+            (
+                waiting,
+                90,
+                vec![
+                    (runs_of_merge(), 60),
+                    (jobs, 60),
+                    (Read::Gates { run: 3 }, 60),
+                ],
+            ),
+            (
+                github("completed", Some("success")),
+                90,
+                vec![(runs_of_merge(), 60)],
+            ),
+            (github("completed", Some("success")), 200, vec![]),
+        ] {
+            let queue = queue_of(PULL);
+            let mut readings = DeployReadings::default();
+            follow(&mut readings, &queue, &github, 5..=second);
+            assert_eq!(paces(&readings, &queue, second), expected, "{second}");
+        }
+    }
+
+    #[test]
+    fn nothing_is_read_for_a_finished_entry() {
+        let mut queue = queue_of(PULL);
+        let mut readings = DeployReadings::default();
+        follow(&mut readings, &queue, &github("in_progress", None), 5..=30);
+        set(&mut queue, ID, RowState::Succeeded, 31);
+        let round = readings.begin_round(&queue, at(500));
+        assert_eq!((round.reads, round.next), (vec![], None));
+    }
+
+    #[test]
+    fn the_jobs_of_a_run_that_ended_are_read_until_they_have_ended_too() {
+        let queue = queue_of(PULL);
+        let mut readings = DeployReadings::default();
+        let ended = |status, conclusion| GitHub {
+            jobs: vec![(3, vec![job(1, "Ship", status, conclusion, Some(9), None)])],
+            ..github("completed", Some("success"))
+        };
+        let jobs = (Read::Jobs { run: 3 }, 60);
+        follow(&mut readings, &queue, &ended("in_progress", None), 5..=66);
+        assert!(paces(&readings, &queue, 66).contains(&jobs));
+        let whole = ended("completed", Some("success"));
+        follow(&mut readings, &queue, &whole, 67..=140);
+        assert_eq!(paces(&readings, &queue, 140), []);
+    }
+
+    #[test]
+    fn past_gates_are_read_once() {
+        let queue = queue_of(PULL);
+        let mut readings = DeployReadings::default();
+        let waiting = GitHub {
+            jobs: vec![(3, vec![job(1, "Ship", "waiting", None, None, None)])],
+            gates: vec!["production".to_owned()],
+            ..github("in_progress", None)
+        };
+        follow(&mut readings, &queue, &waiting, 5..=30);
+        let done = job(1, "Ship", "completed", Some("success"), Some(40), Some(50));
+        let ended = GitHub {
+            jobs: vec![(3, vec![done])],
+            ..github("completed", Some("success"))
+        };
+        let asked = follow(&mut readings, &queue, &ended, 31..=400);
+        let past = asked
+            .iter()
+            .filter(|request| request.read == Read::PastGates { run: 3 })
+            .count();
+        assert_eq!(past, 1);
+        let job = &readings.templates[0].jobs[0];
+        assert!(job.has_gate);
+        assert_eq!(job.environment.as_deref(), Some("production"));
+    }
+
+    #[test]
+    fn runs_the_merge_commit_does_not_list_are_read_by_themselves() {
+        let mut queue = queue_of(PULL);
+        hub_run(&mut queue, ID, 9);
+        let mut readings = DeployReadings::default();
+        readings.settle(&queue, at(1));
+        assert_eq!(
+            paces(&readings, &queue, 1),
+            [(Read::Pull { number: 42 }, 60), (Read::Run { run: 9 }, 60)]
+        );
+
+        let own = queue_of(RUN);
+        let mut readings = DeployReadings::default();
+        readings.settle(&own, at(1));
+        assert_eq!(paces(&readings, &own, 1), [(Read::Run { run: 9001 }, 60)]);
+    }
+
+    #[test]
+    fn the_jobs_of_many_runs_are_read_less_often() {
+        let queue = queue_of(PULL);
+        for (runs, pace) in [(1, 20), (5, 20), (6, 24), (10, 40)] {
+            let github = GitHub {
+                pulls: vec![(42, pull(MERGE, 1))],
+                runs: (3..3 + runs)
+                    .map(|id| run(id, BUILD + id, "push", MERGE, "in_progress", None))
+                    .collect(),
+                ..GitHub::default()
+            };
+            let mut readings = DeployReadings::default();
+            follow(&mut readings, &queue, &github, 5..=6);
+            let paces = paces(&readings, &queue, 6);
+            assert!(paces.contains(&(Read::Jobs { run: 3 }, pace)), "{runs}");
+        }
+    }
+
+    #[test]
+    fn no_read_is_made_before_its_time_also_after_a_failure() {
+        let queue = queue_of(PULL);
+        for failure in [
+            Failure::Refused,
+            Failure::Timeout,
+            Failure::Failed,
+            Failure::NoLogin,
+        ] {
+            let mut readings = DeployReadings::default();
+            let round = readings.begin_round(&queue, at(0));
+            assert_eq!((round.reads.len(), round.next), (1, Some(at(60))));
+            assert!(!round.reads[0].is_known);
+            let again = readings.begin_round(&queue, at(1));
+            assert_eq!(again.reads, [], "it is under way");
+            let request = &round.reads[0].request;
+            readings.record(request, Outcome::Failed(failure), None, at(2));
+            for (second, reads) in [(3, 0), (61, 0), (62, 1)] {
+                let round = readings.begin_round(&queue, at(second));
+                assert_eq!(round.reads.len(), reads, "{failure:?} {second}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_read_somebody_else_made_is_not_made_again() {
+        let queue = queue_of(PULL);
+        let mut readings = DeployReadings::default();
+        readings.settle(&queue, at(0));
+        let unmerged = Outcome::Answered(Answer::Pull(super::super::PullFacts {
+            merged_at: None,
+            ..pull(MERGE, 1)
+        }));
+        let request = readings.wanted(&queue, at(0)).remove(0).request;
+        readings.record(&request, unmerged, None, at(10));
+        assert_eq!(readings.begin_round(&queue, at(69)).reads, []);
+        let round = readings.begin_round(&queue, at(70));
+        assert_eq!(round.reads.len(), 1);
+        assert!(round.reads[0].is_known);
+    }
+
+    #[test]
+    fn at_most_twenty_reads_start_in_any_minute_and_the_longest_overdue_goes_first() {
+        let mut queue = queue_of(PULL);
+        for number in 100..130 {
+            let url = format!("https://github.com/example-org/shop/pull/{number}");
+            add(&mut queue, &url, 0);
+        }
+        let mut readings = DeployReadings::default();
+        let first = readings.begin_round(&queue, at(0));
+        assert_eq!((first.reads.len(), first.next), (20, Some(at(60))));
+        assert_eq!(readings.begin_round(&queue, at(59)).reads, []);
+        let second = readings.begin_round(&queue, at(60));
+        assert_eq!(second.reads.len(), 20);
+        let is_new = |read: &DueRead| !first.reads.contains(read);
+        assert!(second.reads[..11].iter().all(is_new), "11 were left over");
+        assert!(!second.reads[11..].iter().any(is_new));
+    }
+
+    #[test]
+    fn the_lowest_count_slows_and_stops_the_reads_until_its_reset() {
+        for (counts, slow, stopped) in [
+            (&[(2000, 900)][..], false, None),
+            (&[(1999, 900)], true, None),
+            (&[(500, 900)], true, None),
+            (&[(499, 900)], true, Some(900)),
+            (&[(4000, 950), (499, 900)], true, Some(900)),
+            (&[(400, 700), (499, 900)], true, Some(900)),
+            (&[(499, 900), (4000, 900)], true, Some(900)),
+        ] {
+            let queue = queue_of(PULL);
+            let mut readings = DeployReadings::default();
+            follow(&mut readings, &queue, &github("in_progress", None), 5..=30);
+            for &(remaining, reset) in counts {
+                readings.note_count(Count {
+                    remaining,
+                    reset: at(reset),
+                });
+            }
+            let pace = if slow { 60 } else { 20 };
+            assert!(
+                paces(&readings, &queue, 30).contains(&(Read::Jobs { run: 3 }, pace)),
+                "{counts:?}"
+            );
+            let round = readings.begin_round(&queue, at(200));
+            assert_eq!(round.reads.is_empty(), stopped.is_some(), "{counts:?}");
+            if let Some(second) = stopped {
+                assert_eq!(round.next, Some(at(second)));
+                assert_eq!(readings.stopped(at(200)).unwrap().0, Why::Limit);
+                assert_ne!(readings.begin_round(&queue, at(second)).reads, []);
+            }
+        }
+    }
+
+    #[test]
+    fn a_used_up_limit_stops_the_reads_until_the_reset() {
+        let mut queue = queue_of(PULL);
+        add(&mut queue, OTHER_PULL, 0);
+        for (until, second) in [(Some(at(900)), 900), (None, 62)] {
+            let mut readings = DeployReadings::default();
+            let round = readings.begin_round(&queue, at(0));
+            let limit = Outcome::Failed(Failure::Limit { until });
+            readings.record(&round.reads[0].request, limit, None, at(2));
+            assert_eq!(readings.begin_round(&queue, at(61)).next, Some(at(second)));
+            assert_ne!(readings.begin_round(&queue, at(second)).reads, []);
+        }
+    }
+
+    #[test]
+    fn a_pause_gets_longer_until_a_read_succeeds() {
+        let queue = queue_of(PULL);
+        let mut readings = DeployReadings::default();
+        let request = readings.begin_round(&queue, at(0)).reads.remove(0).request;
+        let slowed = |until| Outcome::Failed(Failure::Slowed { until });
+        let mut now = 0;
+        for wait in [60, 120, 240, 480, 960, 1920, 1920] {
+            readings.record(&request, slowed(None), None, at(now));
+            let another = readings.pause;
+            readings.record(&request, slowed(None), None, at(now));
+            assert_eq!(readings.pause, another, "it was under way");
+            assert_eq!(
+                readings.stopped(at(now)),
+                Some((Why::Slowed, at(now + wait)))
+            );
+            now += wait;
+            assert_eq!(readings.stopped(at(now)), None);
+        }
+        let unmerged = || {
+            Outcome::Answered(Answer::Pull(super::super::PullFacts {
+                merged_at: None,
+                ..pull(MERGE, 1)
+            }))
+        };
+        readings.record(&request, unmerged(), None, at(now));
+        assert_eq!(readings.pause, None);
+        readings.record(&request, slowed(Some(at(now + 7))), None, at(now));
+        readings.record(&request, unmerged(), None, at(now + 1));
+        assert_eq!(
+            readings.stopped(at(now + 1)),
+            Some((Why::Slowed, at(now + 7))),
+            "a read that was under way does not end it"
+        );
+    }
+
+    #[test]
+    fn a_clock_that_was_set_back_does_not_stop_the_reads() {
+        let queue = queue_of(PULL);
+        let mut readings = DeployReadings::default();
+        assert_eq!(readings.begin_round(&queue, at(9000)).reads.len(), 1);
+        assert_eq!(readings.begin_round(&queue, at(100)).reads, []);
+        assert_eq!(readings.begin_round(&queue, at(160)).reads.len(), 1);
+    }
+}

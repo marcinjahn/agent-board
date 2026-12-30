@@ -10,7 +10,7 @@ use std::borrow::Borrow;
 use std::fmt;
 use std::str::FromStr;
 
-use serde::{Serialize, Serializer};
+use serde::{Deserialize, Deserializer, Serialize, Serializer, de};
 use serde_json::Value;
 
 use crate::board::{Board, Fields, Item};
@@ -85,6 +85,14 @@ macro_rules! state {
         impl Serialize for $name {
             fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
                 serializer.serialize_str(self.as_str())
+            }
+        }
+
+        impl<'de> Deserialize<'de> for $name {
+            fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+                String::deserialize(deserializer)?
+                    .parse()
+                    .map_err(de::Error::custom)
             }
         }
     };
@@ -431,6 +439,10 @@ mod tests {
         for word in runs {
             assert_eq!(word.parse::<RunState>().map(RunState::as_str), Ok(word));
         }
+
+        let read: Vec<RunState> = serde_json::from_value(json!(runs)).expect("known words");
+        assert_eq!(read, RunState::ALL);
+        assert!(serde_json::from_value::<RunState>(json!("waiting-approval")).is_err());
     }
 
     #[test]
