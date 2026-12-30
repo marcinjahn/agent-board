@@ -6,7 +6,6 @@ import * as InitiativeSection from "./initiative-section.ts";
 import type { Mark, Phase, Plan, Task } from "./initiative-section.ts";
 import * as ItemRules from "./item-rules.ts";
 import type { StoredItem } from "./item-rules.ts";
-import { duration } from "./time-ago.ts";
 
 export type TextFact = {
   kind: "text";
@@ -143,8 +142,7 @@ function time(
 
 function finished(step: Phase | Task, isFinished: boolean): TimeFact | null {
   if (!isFinished) return null;
-  const ran = duration(step.startedAt, step.completedAt);
-  return time("Finished", step.completedAt, ran && "ran " + ran);
+  return time("Finished", step.completedAt, InitiativeSection.ranText(step));
 }
 
 /* "Phase 4", or "Phases 4, 5 and 6". */

@@ -23,7 +23,7 @@ import type { Figure, Folds, Progress } from "../views.ts";
 import { saysTime } from "./line-parts.ts";
 import type { LinePart } from "./line-parts.ts";
 import { isUnderWay, waitsForUser } from "./step-sentences.ts";
-import { instant } from "./time-ago.ts";
+import { duration, instant } from "./time-ago.ts";
 
 type Fields = Record<string, unknown>;
 
@@ -618,6 +618,13 @@ function finishedPart(step: Step): LinePart | null {
   return ended ? { text: "finished", at: ended } : null;
 }
 
+/* How long a step ran, the same words wherever they are said. Whether it has finished is for the
+   caller to decide. */
+export function ranText(step: Step): string | null {
+  var ran = duration(step.startedAt, step.completedAt);
+  return ran && "ran " + ran;
+}
+
 /* An earlier server says no short words, and then the whole sentence stands in their place. */
 function phaseSays(phase: Phase): LinePart[] {
   var mark = stepMark(phase);
@@ -662,9 +669,11 @@ function taskParts(task: Task): LinePart[] {
   var finished = finishedPart(task);
   var says = finished && stepMark(task).text === "done" ? [] : taskSays(task);
   var time = finished || startedPart(task);
+  var ran = finished && ranText(task);
   return said([
     ...says,
     ...(time ? [time] : []),
+    ...(ran ? [{ text: ran, look: "whole" } as const] : []),
     { text: type || "" },
     { text: task.model || "" },
     { text: (task.outcome || "").replace(/_/g, " ") },

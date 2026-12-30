@@ -434,6 +434,57 @@ const LONG_CALL_EVENTS = [
   ),
 ];
 
+/* A phase with a task for each thing its row can say of its time: the finished ones ran minutes,
+   hours, or for a time that was not recorded. The sixth is the one `DURATION_EVENTS` tell of. */
+const durationPhases = () => [
+  {
+    title: "Card index",
+    status: "in_progress",
+    startedAt: ago({ hours: 8 }),
+    tasks: [
+      task(1, "Scan the drawers", "completed", {
+        startedAt: ago({ hours: 2, minutes: 14 }),
+        completedAt: ago({ hours: 2 }),
+        model: "sonnet",
+      }),
+      task(2, "Match the card numbers", "completed", {
+        startedAt: ago({ hours: 4, minutes: 5 }),
+        completedAt: ago({ hours: 3 }),
+      }),
+      task(
+        3,
+        "Read the margin notes of every drawer again and add them to their records",
+        "completed",
+        {
+          startedAt: ago({ hours: 6, minutes: 35 }),
+          completedAt: ago({ hours: 5, minutes: 30 }),
+          type: "verification",
+          model: "sonnet",
+          review: { outcome: "approved", decision: "accepted" },
+        },
+      ),
+      task(4, "List the unreadable cards", "completed", {
+        completedAt: ago({ hours: 1 }),
+      }),
+      task(5, "Sort the loose cards", "completed"),
+      task(6, "Move the records", "in_progress", {
+        startedAt: ago({ minutes: 42 }),
+      }),
+      task(7, "Check the totals", "pending", { blockedBy: [6] }),
+    ],
+  },
+];
+
+const DURATION_EVENTS = [
+  ...agentInWorkspace(
+    MOVER,
+    "/srv/.jj-workspaces/lending-library/card-index-phase-1-task-6",
+    41,
+    "Move the records",
+  ),
+  stillRunning("tests", 3, "Run the tests", "python -m pytest"),
+];
+
 function line(minutes, kind, text, more = {}) {
   return { kind, at: ago({ minutes }), text, marks: [], ...more };
 }
@@ -1291,6 +1342,14 @@ const BOARDS = {
       initiative: { name: "card-index", phases: workPhases() },
     },
   }),
+  durations: () => ({
+    shelving: {
+      title: "Card index migration",
+      events: DURATION_EVENTS,
+      turn: working(2, "Moving the records"),
+      initiative: { name: "card-index", phases: durationPhases() },
+    },
+  }),
   called: {
     shelving: {
       title: "Card index migration",
@@ -1347,6 +1406,7 @@ const BOARDS = {
             },
             tasks: [
               task(1, "Sort the loose cards", "completed", {
+                startedAt: ago({ hours: 2 }),
                 completedAt: ago({ minutes: 40 }),
               }),
               task(2, "Return the cards to drawer 7", "pending", {
@@ -1359,6 +1419,7 @@ const BOARDS = {
             ...inProgressSince(4, "Drawer labels"),
             tasks: [
               task(1, "Write the label texts", "completed", {
+                startedAt: ago({ hours: 1 }),
                 completedAt: ago({ minutes: 30 }),
               }),
               task(2, "Print the labels", "pending", { blockedBy: [1] }),
@@ -1371,6 +1432,7 @@ const BOARDS = {
             ...inProgressSince(3, "Shelf list"),
             tasks: [
               task(1, "Walk the shelves", "completed", {
+                startedAt: ago({ hours: 2, minutes: 10 }),
                 completedAt: ago({ minutes: 59 }),
               }),
               task(2, "Type the shelf list", "pending", { blockedBy: [1] }),
@@ -1389,6 +1451,7 @@ const BOARDS = {
             ...inProgressSince(2, "Flat drawers"),
             tasks: [
               task(1, "Measure the atlases", "completed", {
+                startedAt: ago({ hours: 1, minutes: 30 }),
                 completedAt: ago({ minutes: 50 }),
               }),
               task(2, "Plan the drawers", "pending", { blockedBy: [1] }),
@@ -2611,6 +2674,19 @@ const SCENES = [
     ready: SESSION_SHOWN,
     steps: [{ unfold: true }],
   },
+  /* The phase's rows are longer than a phone's window, so its end is pictured too. */
+  ...[
+    ["task-durations", false],
+    ["task-durations-end", true],
+  ].map(([name, atEnd]) => ({
+    name,
+    board: "durations",
+    hash: "shelving/initiative",
+    ready: SESSION_SHOWN,
+    steps: [OPEN_THE_TASKS],
+    window: true,
+    atEnd,
+  })),
   ...[
     ["initiative-narrow-pane", NARROW_PANE],
     ["initiative-alone", { "agent-board.terminal": "closed" }],

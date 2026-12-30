@@ -437,7 +437,9 @@ test("the head and the groups say where the plan stands, and the sheet of a phas
   await expect(stepRow(page, 5)).toContainText(
     "not started · being split into tasks",
   );
-  await expect(stepRow(page, 2, 1)).toContainText("finished 3 h ago");
+  await expect(stepRow(page, 2, 1)).toContainText(
+    "finished 3 h ago, ran 1 h 20 min",
+  );
   await expect(stepRow(page, 2, 1)).toContainText("opus");
   expect(await isAmber(asking)).toBe(true);
   expect(await isAmber(stepRow(page, 2, 2))).toBe(true);
@@ -449,6 +451,7 @@ test("the head and the groups say where the plan stands, and the sheet of a phas
   await expect(stepRow(page, 1)).toHaveCount(0);
   await page.locator("#initiative-completed-toggle").click();
   await expect(stepRow(page, 1)).toContainText("finished 3 d ago");
+  await expect(stepRow(page, 1)).not.toContainText("ran ");
   await expectNoSidewaysScrolling(page);
 
   await openStep(page, asking);
@@ -571,6 +574,7 @@ const SENT_PHASES = [
         type: "verification",
         model: "opus",
         outcome: "as_planned",
+        startedAt: minutesAgo(300.4),
         completedAt: minutesAgo(220.2),
         says: { text: TASK_SENTENCE, mark: "done" },
       },
@@ -581,6 +585,15 @@ const SENT_PHASES = [
         type: "implementation",
         model: "opus",
         says: { text: LONG_WAIT, mark: "waiting" },
+      },
+      {
+        id: "3",
+        title: "Scan",
+        status: "completed",
+        type: "implementation",
+        model: "opus",
+        completedAt: minutesAgo(220.2),
+        says: { text: "done", mark: "done" },
       },
     ],
   },
@@ -697,6 +710,30 @@ test("a row of the plan is read whole in a narrow list, but for a free text, whi
     expect
       .soft(cutOff, "how much of a task's sentence is cut off")
       .toBeLessThanOrEqual(0.5);
+    await expect(held.locator(".line-part")).toHaveText([LONG_WAIT, "opus"]);
+
+    const finished = stepRow(page, 9, 1);
+    const ran = finished.locator(".line-part").nth(2);
+    await expect(ran).toHaveText("ran 1 h 20 min");
+    const box = await rectangleOf(ran);
+    const row = await rectangleOf(finished);
+    const oneLine = await ran.evaluate((words) =>
+      parseFloat(getComputedStyle(words).lineHeight),
+    );
+    expect
+      .soft(box.height, "the duration's lines")
+      .toBeLessThan(2 * oneLine - 1);
+    expect
+      .soft(box.left, "the duration's start")
+      .toBeGreaterThanOrEqual(row.left);
+    expect
+      .soft(box.left + box.width, "the duration's end")
+      .toBeLessThanOrEqual(row.left + row.width);
+
+    await expect(stepRow(page, 9, 3).locator(".line-part")).toHaveText([
+      "finished 3 h ago",
+      "opus",
+    ]);
   };
 
   if (project.name === "desk") {

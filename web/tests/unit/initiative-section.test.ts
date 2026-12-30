@@ -726,6 +726,8 @@ test("the line of a task has its time after its sentence, by status", () => {
   const finished = { text: "finished", at: end };
   const other = { text: "as given" };
   const done = { text: "done" };
+  const ran = { text: "ran 1 h 20 min", look: "whole" };
+  const atOnce = { text: "ran under 1 min", look: "whole" };
   const expected: [
     status: string | null,
     sentence: string,
@@ -736,12 +738,21 @@ test("the line of a task has its time after its sentence, by status", () => {
     ["in_progress", "as given", both, [other, started]],
     ["in_progress", "as given", { completedAt: end }, [other]],
     ["in_progress", "as given", { startedAt: "soon" }, [other]],
-    ["completed", "done", both, [finished]],
+    ["completed", "done", both, [finished, ran]],
+    ["completed", "done", { ...both, startedAt: end }, [finished, atOnce]],
     ["completed", "done", { completedAt: end }, [finished]],
-    ["completed", "as given", both, [other, finished]],
+    ["completed", "done", { ...both, startedAt: "soon" }, [finished]],
+    [
+      "completed",
+      "done",
+      { ...both, startedAt: "2026-01-01T11:20:01Z" },
+      [finished],
+    ],
+    ["completed", "as given", both, [other, finished, ran]],
     ["completed", "done", { startedAt: start }, [done]],
     ["completed", "done", { ...both, completedAt: "soon" }, [done]],
     ["pending", "as given", both, [other]],
+    ["pending", "waiting for Task 2", both, [{ text: "waiting for Task 2" }]],
     ["on_hold", "as given", both, [other]],
     [null, "as given", both, [other]],
   ];

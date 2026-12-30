@@ -1180,9 +1180,10 @@ only.
 The line of a phase says first how many of its tasks are done, then, while it is worked on, for how
 long (`9 of 16 tasks · working for 2 h`), and in short what it is doing. A completed phase with
 nothing else to say says how long ago it finished. The line of a task says when it started or
-finished, such as `started 42 min ago` or `finished 2 h ago`. A sheet also says how long it ran (`ran 1 h 20 min`): the time from start to
-finish on the clock, waits included, rounded down to the minute. Only recorded times are shown, and a
-completed phase whose row warns shows no finish.
+finished, such as `started 42 min ago` or `finished 2 h ago`, and that of a finished task also how
+long it ran (`ran 1 h 20 min`), as a sheet does: the time from start to finish on the clock, waits
+included, rounded down to the minute. Only recorded times are shown: a task without both a start and
+a finish says nothing of how long it ran, and a completed phase whose row warns shows no finish.
 
 A phase or a task with the status `reverted` or `dropped` is not shown at all, in no list and no
 count. Only `completed` counts as done.

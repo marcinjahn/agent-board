@@ -578,8 +578,11 @@ What the place Initiative shows:
 - A phase's row has nothing at its right but the arrow or the button of its tasks, and a task's row
   has nothing there. A task's line is its sentence, then "started" or "finished" with that time, then
   its type (unless it is `implementation`), model and outcome. A task that is done and has its finish
-  time says no sentence. Where the task's `says` has `short` and `since`, the sentence is `short` and
-  the time since `since` is a part of its own, "for 6 min", which the limit leaves in sight.
+  time says no sentence. A completed task with both `startedAt` and `completedAt` also says how long
+  it ran, "ran 14 min", right after "finished", in a part that never breaks; where either time is
+  absent or unreadable, or the end is before the start, it says nothing of that. Where the task's
+  `says` has `short` and `since`, the sentence is `short` and the time since `since` is a part of its
+  own, "for 6 min", which the limit leaves in sight.
 - The sheet of a task also has "Result" (its `result`, above the facts) and, under the facts,
   "Activity", "Timeline" and "Changes". The sheet of a phase has the fact "Agents" and "Changes".
   "Changes" is there for a task that is in progress, completed or blocked, and for a phase that is in
