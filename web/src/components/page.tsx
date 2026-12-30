@@ -240,6 +240,7 @@ const startBar = createRef<HTMLDivElement>();
 const pane = createRef<HTMLDivElement>();
 const scroller = createRef<HTMLDivElement>();
 const column = createRef<HTMLDivElement>();
+const sessionsFoot = createRef<HTMLDivElement>();
 
 export function sessionsColumnHasFocus(): boolean {
   return !!column.current?.contains(document.activeElement);
@@ -261,16 +262,25 @@ export function observeStartBar(observer: ResizeObserver): void {
   if (startBar.current) observer.observe(startBar.current);
 }
 
-/* Scrolls the column alone, just far enough: an element's own scrollIntoView would move the frame and
-   the document as well. A part higher than the column shows its beginning. */
+/* Shows a part of the sessions foot by scrolling the column alone: an element's own scrollIntoView
+   would move the frame and the document as well. Where the part and the foot's buttons below it fit
+   in the column together, it scrolls to the foot's end. Else it scrolls just far enough for the part,
+   and a part higher than the column shows its beginning. What is in sight already stays put. */
 function showInColumn(part: HTMLElement): void {
   const box = column.current;
-  if (!box) return;
+  const foot = sessionsFoot.current;
+  if (!box || !foot) return;
   const { top, bottom } = part.getBoundingClientRect();
   const seen = box.getBoundingClientRect();
-  if (top < seen.top) box.scrollTop += Math.floor(top - seen.top);
-  else if (bottom > seen.bottom)
-    box.scrollTop += Math.ceil(Math.min(bottom - seen.bottom, top - seen.top));
+  const end = foot.getBoundingClientRect().bottom;
+  const buttonsEnd = end - parseFloat(getComputedStyle(foot).paddingBottom);
+  const withButtons = buttonsEnd - top <= seen.height;
+  const above = top - seen.top;
+  const below = (withButtons ? end : bottom) - seen.bottom;
+  if (above >= 0 && below <= 0) return;
+  /* Never past the part's beginning. */
+  const by = above >= 0 || withButtons ? Math.min(below, above) : above;
+  box.scrollTop += by < 0 ? Math.floor(by) : Math.ceil(by);
 }
 
 /* On a phone the list is a page of its own, and the frame around it holds the buttons that start a
@@ -334,7 +344,7 @@ function SessionsColumn({
         <BoardWarnings onOpenSettings={onOpenSettings} />
       )}
       {!paged && !rail && (
-        <div class="sessions-foot" id="sessions-foot">
+        <div ref={sessionsFoot} class="sessions-foot" id="sessions-foot">
           {snapshot?.pauseAll && (
             <PauseAll pauseAll={snapshot.pauseAll} onSaid={showInColumn} />
           )}

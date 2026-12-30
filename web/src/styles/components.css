@@ -806,14 +806,11 @@
   .sessions-foot .pause-all > :not(.btn) {
     order: -1;
     flex: 1 0 100%;
+    margin-bottom: var(--space-1);
   }
 
   /* With less room, a wide font's words would push the settings button to a line of its own. */
-  @container (width < 200px) {
-    .sessions-foot .pause-all > .btn {
-      flex: none;
-    }
-
+  @container (width < 208px) {
     .sessions-foot .pause-all-words {
       display: none;
     }

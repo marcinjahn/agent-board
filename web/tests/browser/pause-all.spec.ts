@@ -401,6 +401,106 @@ test.describe("at the foot of the sessions", () => {
     await expectWhole(report(page));
   });
 
+  for (const { input, hasTouch } of [
+    { input: "a mouse", hasTouch: false },
+    { input: "a finger", hasTouch: true },
+  ])
+    test.describe(`with ${input}`, () => {
+      test.use({ hasTouch });
+
+      test("in a low window the question and the report come into sight with the buttons below them, where both fit", async ({
+        page,
+        sessions,
+      }) => {
+        const added = await sessions.addAll([
+          { turn: working },
+          ...Array.from({ length: 5 }, () => ({})),
+        ]);
+        await allowPausing(page, [added[0].sid]);
+        await takePauses(page, () => ({ json: EVERY_SENTENCE }));
+        await openList(page, added[0].sid, false);
+        await useWideFont(page);
+        await expect(button(page)).toHaveAccessibleName("Pause all (1)");
+
+        const ask = async () => {
+          await button(page).click();
+          await expect(question(page)).toBeFocused();
+        };
+        const pause = () =>
+          question(page)
+            .getByRole("button", { name: "Pause", exact: true })
+            .click();
+        /* From the upper edge of `part` down to the lower edge of the buttons. */
+        const withButtons = async (part: Locator) =>
+          (await rectangleOf(button(page))).bottom -
+          (await rectangleOf(part)).top;
+
+        await ask();
+        const asked = (await rectangleOf(question(page))).height;
+        const askedWithButtons = await withButtons(question(page));
+        await pause();
+        await expect(report(page)).toBeVisible();
+        const reportedWithButtons = await withButtons(report(page));
+        await report(page).getByRole("button", { name: "Dismiss" }).click();
+
+        const around =
+          page.viewportSize()!.height -
+          (await rectangleOf(column(page))).height;
+        /* The column, not the window, gets `height` px, and starts at its head. */
+        const lower = async (height: number) => {
+          await page.setViewportSize({
+            width: 1133,
+            height: Math.ceil(height + around),
+          });
+          await column(page).evaluate((element) => (element.scrollTop = 0));
+        };
+        const expectInSight = async (...parts: Locator[]) => {
+          const seen = await rectangleOf(column(page));
+          for (const part of parts) {
+            const box = await rectangleOf(part);
+            expect(box.top).toBeGreaterThanOrEqual(seen.top - 0.5);
+            expect(box.bottom).toBeLessThanOrEqual(seen.bottom + 0.5);
+          }
+          await expectFrameStill();
+        };
+        const expectFrameStill = async () => {
+          for (const frame of [".wrap", "html"])
+            expect(
+              await scrollOf(page.locator(frame)),
+              `the scroll of ${frame}`,
+            ).toMatchObject({ left: 0, top: 0 });
+        };
+        const settings = page.locator("#settings-open");
+
+        let release = () => {};
+        const released = new Promise<void>((resolve) => (release = resolve));
+        await takePauses(page, () => ({ json: EVERY_SENTENCE }), released);
+
+        await lower(askedWithButtons + 12);
+        await ask();
+        await expectInSight(question(page), button(page), settings);
+        await pause();
+        await lower(reportedWithButtons + 12);
+        release();
+        await expect(report(page)).toBeVisible();
+        await expectInSight(report(page), button(page), settings);
+        await report(page).getByRole("button", { name: "Dismiss" }).click();
+
+        await lower(asked + 12);
+        await ask();
+        await expectInSight(question(page));
+        await page.keyboard.press("Escape");
+
+        await lower(asked - 40);
+        await ask();
+        expect((await rectangleOf(question(page))).top).toBeCloseTo(
+          (await rectangleOf(column(page))).top,
+          0,
+        );
+        await expectFrameStill();
+      });
+    });
+
   for (const { length, count } of [
     { length: "short", count: 2 },
     { length: "long", count: 20 },

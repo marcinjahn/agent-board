@@ -1,6 +1,6 @@
 /* The foot of the open sessions list on the desk, which holds "Pause all" and the settings button. */
 
-import type { Page } from "@playwright/test";
+import type { Locator, Page } from "@playwright/test";
 
 import { answerControls } from "./board-replies";
 import { backToList } from "./navigation";
@@ -25,7 +25,38 @@ const pauseAll = (page: Page) => foot(page).locator("#pause-all-open");
 const settings = (page: Page) => foot(page).locator("#settings-open");
 const warnings = (page: Page) => column(page).locator("#board-warnings");
 
-/** Expects the foot to end the column, with its buttons on one line of one height. */
+/** Opens a session beside a sessions list of `width` px. */
+async function openListOf(
+  page: Page,
+  sid: string,
+  width: number,
+): Promise<void> {
+  /* With the terminal closed the list is never a rail. */
+  await page.addInitScript((stored) => {
+    /* An empty page has no storage. */
+    if (location.protocol === "about:") return;
+    localStorage.setItem("agent-board.sessions", stored);
+    localStorage.setItem("agent-board.terminal", "closed");
+  }, String(width));
+  /* The address of the session alone would not load the page anew. */
+  await page.goto("about:blank");
+  await page.goto(`/#${sid}`);
+  await expect
+    .poll(async () => (await rectangleOf(column(page))).width)
+    .toBe(width);
+}
+
+/** Expects what Pause all shows to stand whole on its button and on the settings button. */
+async function expectNothingCutOff(page: Page): Promise<void> {
+  for (const button of [pauseAll(page), settings(page)])
+    expect(
+      (await inkOf(button, button)).cutOff,
+      "what is cut off a button",
+    ).toBeLessThanOrEqual(0.5);
+}
+
+/** Expects the foot to end the column, with its buttons on one line of one height, Pause all taking
+    the room beside the settings button. */
 async function expectFootTidy(page: Page): Promise<void> {
   const around = await rectangleOf(foot(page));
   const pause = await rectangleOf(pauseAll(page));
@@ -38,8 +69,8 @@ async function expectFootTidy(page: Page): Promise<void> {
   expect(pause.top, message).toBeCloseTo(gear.top, 1);
   expect(pause.height, message).toBeCloseTo(gear.height, 1);
   expect(gear.width, message).toBeCloseTo(gear.height, 1);
-  expect(pause.left, message).toBeGreaterThanOrEqual(around.left + 15.5);
-  expect(gear.left, message).toBeGreaterThanOrEqual(pause.right + 3.5);
+  expect(pause.left - around.left, message).toBeCloseTo(16, 0);
+  expect(gear.left - pause.right, message).toBeCloseTo(8, 0);
   expect(around.right - gear.right, message).toBeCloseTo(8, 0);
   expect(gear.top - around.top, message).toBeGreaterThanOrEqual(7.5);
   expect(around.bottom - gear.bottom, message).toBeGreaterThanOrEqual(7.5);
@@ -255,15 +286,7 @@ test.describe("on the desk", () => {
         }) => {
           const { sid } = await sessions.add({ turn: working });
           await answerControls(page, sid, { pausable: true });
-          /* With the terminal closed the list is never a rail. */
-          await page.addInitScript((stored) => {
-            localStorage.setItem("agent-board.sessions", stored);
-            localStorage.setItem("agent-board.terminal", "closed");
-          }, String(width));
-          await page.goto(`/#${sid}`);
-          await expect
-            .poll(async () => (await rectangleOf(column(page))).width)
-            .toBe(width);
+          await openListOf(page, sid, width);
 
           for (const font of ["the page's own font", "a wide font"]) {
             if (font === "a wide font") await useWideFont(page);
@@ -276,15 +299,96 @@ test.describe("on the desk", () => {
                 pauseAll(page).locator(".pause-all-words"),
               ).toBeVisible({ visible: words });
               await expectFootTidy(page);
-              for (const button of [pauseAll(page), settings(page)])
-                expect(
-                  (await inkOf(button, button)).cutOff,
-                  "what is cut off a button",
-                ).toBeLessThanOrEqual(0.5);
+              await expectNothingCutOff(page);
+              if (words) return;
+              const around = await rectangleOf(pauseAll(page));
+              const bars = await rectangleOf(pauseAll(page).locator(".icon"));
+              const number = await rectangleOf(pauseAll(page).getByText("(1)"));
+              expect(
+                (bars.left + number.right) / 2,
+                "the middle of the bars and the number",
+              ).toBeCloseTo((around.left + around.right) / 2, 0);
             });
           }
         });
+
+      test("the question and the report end 12 px above the buttons", async ({
+        page,
+        sessions,
+      }) => {
+        const { sid, title } = await sessions.add({ turn: working });
+        await answerControls(page, sid, { pausable: true });
+        await page.route("**/api/pauses", (route) =>
+          route.fulfill({
+            json: {
+              asked: [{ sid, title }],
+              held: [],
+              notReached: [],
+              leftAlone: {
+                idle: 0,
+                alreadyPaused: 0,
+                cannotBePaused: 0,
+                starting: 0,
+              },
+            },
+          }),
+        );
+        await page.goto(`/#${sid}`);
+        const expectAbove = async (last: Locator) => {
+          await expect(last).toBeVisible();
+          const { bottom } = await rectangleOf(last);
+          expect((await rectangleOf(pauseAll(page))).top - bottom).toBeCloseTo(
+            12,
+            0,
+          );
+        };
+
+        await pauseAll(page).click();
+        const question = foot(page).locator("#pause-all-question");
+        await expectAbove(question.locator("p").last());
+        await question
+          .getByRole("button", { name: "Pause", exact: true })
+          .click();
+        await expectAbove(foot(page).getByRole("button", { name: "Dismiss" }));
+      });
     });
+
+  test.describe("with a finger", () => {
+    test.use({ viewport: TABLET, hasTouch: true });
+
+    test("Pause all has its words from a list of 232 px on, also in a wide font with a number of three digits", async ({
+      page,
+      sessions,
+    }) => {
+      const added = await sessions.addAll(
+        Array.from({ length: 100 }, () => ({ turn: working })),
+      );
+      await page.route(CONTROLS, (route) =>
+        route.fulfill({
+          json: {
+            sessions: Object.fromEntries(
+              added.map(({ sid }) => [sid, { pausable: true }]),
+            ),
+          },
+        }),
+      );
+
+      for (const { width, words } of [
+        { width: 232, words: true },
+        { width: 231, words: false },
+      ])
+        await test.step(`in a list of ${width} px`, async () => {
+          await openListOf(page, added[0].sid, width);
+          await useWideFont(page);
+          await expect(pauseAll(page)).toHaveAccessibleName("Pause all (100)");
+          await expect(pauseAll(page).locator(".pause-all-words")).toBeVisible({
+            visible: words,
+          });
+          await expectFootTidy(page);
+          await expectNothingCutOff(page);
+        });
+    });
+  });
 });
 
 testOnKeptSession(

@@ -360,11 +360,13 @@
   (`sessionsRoom()`, `sessionsWidth()`, `sessionsKey()`), in `desk` while it is no rail; it is
   236 px by default, 264 px from a window of 1300 px, and from 184 to 360 px, and its width is kept
   in whole px under `agent-board.sessions`. Two container rules hold in any font: with a mouse the
-  head is one line from 268 px on, and below 224 px Pause all in the sessions foot is its icon and
-  its number alone. The foot has one height with and without Pause all, so nothing moves when the
-  session controls are read. A question or a report that opens in it is brought into sight by
-  scrolling the column (`showInColumn()` of `components/page.tsx`), which scrolls as a whole in a low
-  window.
+  head is one line from 268 px on, and below 232 px Pause all in the sessions foot shows its icon
+  and its number alone, still filling the room beside the settings button. The foot has one height
+  with and without Pause all, so nothing moves when the session controls are read. The column scrolls as a whole in a low window, and a question or a
+  report that opens in the foot is brought into sight by scrolling it (`showInColumn()` of
+  `components/page.tsx`): to the foot's end where it and the two buttons below it fit in the column
+  together, and else just far enough for the question or the report, to its beginning where it is
+  higher than the column.
   `SESSIONS_HANDLE` and `DIVIDER` in `layout.ts` hold what
   differs between the two, and the pointer, key and adjustment code of `components/handle.tsx` serves
   both. Whether all three panes fit (`allPanesFit()`) goes by the default sessions width, so no
