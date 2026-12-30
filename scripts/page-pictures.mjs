@@ -1038,6 +1038,103 @@ const BOARD_TAGS = {
   rota: "purple",
 };
 
+/* ---------- read reports ---------- */
+
+const readReport = (title, body = "Checked against the lending rules.") => ({
+  kind: "report",
+  title,
+  body,
+  status: "done",
+});
+
+const RENEWAL_REPORT_TEXT = [
+  report.body,
+  "",
+  "## What the form leaves out",
+  "",
+  ...[
+    "The form does not ask for a branch, as a loan can be renewed from any of them.",
+    "A member with an unpaid fine can still renew; the desk asks for the fine at the next visit.",
+    "The reminder goes out two days before the due date and links to the form.",
+    "Where a renewal is refused, the form says which book and why, so that nobody has to ring up.",
+  ].flatMap((paragraph) => [paragraph, ""]),
+  "## Still to decide",
+  "",
+  "1. Whether a film can be renewed on its due date.",
+  "2. Whether the form also lists the loans of a member's children.",
+].join("\n");
+
+const READ_BOARD = {
+  renewals: {
+    title: "Online renewals",
+    turn: stopped(4),
+    items: {
+      "renewal-notes": readReport(report.title, RENEWAL_REPORT_TEXT),
+      "card-index": readReport(LONG_TITLE),
+      "reminder-wording": readReport("The wording of the reminder"),
+      "reserved-books": readReport("How reserved books are told apart"),
+      "fine-rules": readReport("What the fine rules say of renewals"),
+      "desk-hours": readReport("When the desk is busiest"),
+      "old-form": readReport("What the paper form asked"),
+      "shelf-codes": { ...action, status: "done" },
+      "fine-table": LOAN_ITEMS["fine-table"],
+      "paper-slips": LOAN_ITEMS["paper-slips"],
+      "renewal-pr": { ...LOAN_ITEMS["renewal-pr"], status: "done" },
+      "reminder-pr": {
+        kind: "pr",
+        title: "Send the reminder two days before the due date",
+        url: `https://github.com/${DEPLOY_OWNER}/lending-library/pull/42`,
+        status: "done",
+      },
+    },
+  },
+  receipts: {
+    title: "Receipts",
+    turn: stopped(9),
+    items: {
+      "printer-check": readReport("What the receipt printer can do"),
+      "paper-use": readReport("How much paper a month of loans takes"),
+      "mail-receipts": readReport("Who asks for a receipt by e-mail"),
+    },
+  },
+  holds: {
+    title: "Holds queue",
+    ended: true,
+    items: {
+      "queue-order": readReport("In which order holds are served"),
+      "pickup-shelf": readReport("How long a held book waits on the shelf"),
+      "count-sheets": { ...action, status: "done" },
+    },
+  },
+};
+
+/* A throwaway board closes its items as it starts, so when each report of READ_BOARD was read, and
+   the one reply, are told to the page alone. */
+const READ_AT = {
+  renewals: {
+    "renewal-notes": {
+      resolvedAt: ago({ minutes: 5 }),
+      user: { answer: "Two renewals is fine.", at: ago({ minutes: 6 }) },
+      typed: "delivered",
+    },
+    "card-index": { resolvedAt: ago({ minutes: 20 }) },
+    "reminder-wording": { resolvedAt: ago({ minutes: 45 }) },
+    "reserved-books": { resolvedAt: ago({ days: 1 }) },
+    "fine-rules": { resolvedAt: ago({ days: 3 }) },
+    "desk-hours": { resolvedAt: ago({ days: 12 }) },
+    "old-form": { resolvedAt: ago({ days: 40 }) },
+  },
+  receipts: {
+    "printer-check": { resolvedAt: ago({ minutes: 30 }) },
+    "paper-use": { resolvedAt: ago({ days: 2 }) },
+    "mail-receipts": { resolvedAt: ago({ days: 9 }) },
+  },
+  holds: {
+    "queue-order": { resolvedAt: ago({ days: 4 }) },
+    "pickup-shelf": { resolvedAt: ago({ days: 5 }) },
+  },
+};
+
 /* A board defined as a function is started anew for each picture: its times and the page's fixed
    clock are then both the moment of that start. */
 const BOARDS = {
@@ -1382,6 +1479,7 @@ const BOARDS = {
       },
     },
   },
+  read: READ_BOARD,
 };
 
 /* By board, the sessions whose board file is not JSON. */
@@ -2304,6 +2402,78 @@ const STAND_IN_KEYBOARD_SCENES = [
   keyboardScene("action", [{ click: "#it-shelf-codes" }, KEYBOARD_UP]),
 ];
 
+/* A scene of READ_BOARD. */
+function readScene(name, { hash = "renewals", steps = [], ...more } = {}) {
+  const sessions = Object.fromEntries(
+    Object.entries(READ_AT).map(([sid, items]) => [sid, { items }]),
+  );
+  return {
+    name,
+    board: "read",
+    hash,
+    ready: SESSION_SHOWN,
+    added: { sessions },
+    steps,
+    ...more,
+  };
+}
+
+const OPEN_THE_FINISHED = { click: "#finished-toggle" };
+const SHOW_THE_OLDER_REPORTS = {
+  click: '#items-read-reports button:has-text("Show 2 more")',
+};
+
+/* The sheet of the report that was replied to, `shows` being what is waited for in it. */
+function readSheetScene(name, shows, answers) {
+  return readScene(name, {
+    answers,
+    steps: [
+      OPEN_THE_FINISHED,
+      { click: "#it-renewal-notes" },
+      { show: `#opened-row ${shows}` },
+    ],
+    window: true,
+  });
+}
+
+const READ_TEXT_ADDRESS = "api/sessions/renewals/items/renewal-notes";
+
+const READ_SCENES = [
+  readScene("read-reports-closed"),
+  readScene("read-reports-open", { steps: [OPEN_THE_FINISHED] }),
+  readScene("read-reports-all", {
+    steps: [OPEN_THE_FINISHED, SHOW_THE_OLDER_REPORTS],
+  }),
+  readSheetScene("read-report-opened", ".report-text"),
+  readSheetScene("read-report-loading", '[role="status"]:has-text("Loading")', {
+    [READ_TEXT_ADDRESS]: { GET: { never: true } },
+  }),
+  readSheetScene("read-report-failed", 'button:has-text("Try again")', {
+    [READ_TEXT_ADDRESS]: { GET: OUT_OF_ORDER },
+  }),
+  readScene("read-reports-ended", {
+    hash: "holds",
+    steps: [OPEN_THE_FINISHED],
+  }),
+  readScene("read-reports-only", {
+    hash: "receipts",
+    steps: [OPEN_THE_FINISHED],
+  }),
+  readScene("read-reports-only-list", {
+    hash: "receipts",
+    // Only a phone keeps the sessions on a page of their own.
+    arrangements: ["phone"],
+    steps: [TO_THE_LIST, OPEN_THE_SESSIONS, { show: "#tabs" }],
+    window: true,
+  }),
+  readScene("read-reports-search", {
+    steps: [
+      { fill: "#q", text: "beekeeping" },
+      { show: "text=The texts of read reports are not searched." },
+    ],
+  }),
+];
+
 const SCENES = [
   { name: "waiting", board: "main", hash: "loans", ready: SESSION_SHOWN },
   {
@@ -2816,6 +2986,7 @@ const SCENES = [
   ...SHEET_SCENES,
   ROW_SENTENCES,
   ...TAG_SCENES,
+  ...READ_SCENES,
 ];
 
 const isStartedAnew = (name) => typeof BOARDS[name] === "function";

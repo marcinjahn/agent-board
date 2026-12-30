@@ -401,6 +401,9 @@ of one must hold is checked in `board_core::reports`. Keep these rules:
 - An unread report is in the count the page shows for its session and on the icon
   (`waitingCount()`), but never in what is handed back or delivered (`needsYou()`), and it changes no
   session's state.
+- A report that is not open, and one the user replied to whose delivery is not in trouble, is in
+  "Read reports" of the folded "Finished" and counts nowhere: no count, dot, mark, number in the
+  title, notification, push or place on the floating bar comes from it.
 - Its body is Markdown that becomes elements and text, never HTML, and nothing in it runs or loads.
   `web/src/rules/report-text.ts` reads the subset and `components/report-body.tsx` draws it; there is
   no Markdown library.
