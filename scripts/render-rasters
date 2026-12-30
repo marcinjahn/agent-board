@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Regenerates the favicon.ico and apple-touch-icon.png rasters of web/public from its favicon.svg.
+# Regenerates the rasters of web/public from its favicon.svg: favicon.ico, apple-touch-icon.png and
+# the icons of the web app manifest.
 # Needs ImageMagick 7 with SVG support. Re-run after any change to favicon.svg and commit the results.
 set -euo pipefail
 
@@ -7,10 +8,24 @@ cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../web/public"
 
 # The mark is rendered at a high density and scaled down: rendering small and scaling up blurs it.
 magick -background none -density 1152 favicon.svg \
-    -define icon:auto-resize=48,32,16 -strip favicon.ico
+  -define icon:auto-resize=48,32,16 -strip favicon.ico
 
-# The phone rounds the corners itself, so the touch icon is a full-bleed opaque square.
+# A full-bleed opaque square, for a device that cuts the icon's shape itself.
 # color-type=2 keeps ImageMagick from quantising the flat-colour image to a palette PNG.
-magick -background '#2b55c8' -density 1152 favicon.svg \
-    -flatten -resize 180x180 -alpha off -depth 8 -strip \
-    -define png:exclude-chunks=date,time -define png:color-type=2 apple-touch-icon.png
+full_bleed() {
+  local density=$1 size=$2 file=$3
+  magick -background '#2b55c8' -density "$density" favicon.svg \
+    -flatten -resize "${size}x${size}" -alpha off -depth 8 -strip \
+    -define png:exclude-chunks=date,time -define png:color-type=2 "$file"
+}
+
+full_bleed 1152 180 apple-touch-icon.png
+# The bars of the mark lie within the safe zone of a maskable icon, the centred circle of 80 per cent.
+full_bleed 2304 512 icon-maskable-512.png
+
+# color-type=6 keeps the transparency around the rounded corners.
+for size in 192 512; do
+  magick -background none -density 2304 favicon.svg \
+    -resize "${size}x${size}" -depth 8 -strip \
+    -define png:exclude-chunks=date,time -define png:color-type=6 "icon-$size.png"
+done

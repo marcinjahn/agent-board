@@ -350,7 +350,6 @@ async fn a_reply_that_is_no_kept_file_says_not_to_cache_it() {
     board.write_board("s", &json!({"version": 1, "session": {}, "items": {}}));
     let fetched = [
         "/health",
-        "/",
         "/index.html",
         "/service-worker.js",
         "/assets/",

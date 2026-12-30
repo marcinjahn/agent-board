@@ -30,6 +30,23 @@
         );
       })();
     </script>
+    <style>
+      /* The ground of the page, there before the stylesheet is. Its layer is declared before those
+         of the stylesheet, which therefore wins over it. */
+      @layer ground {
+        :root {
+          background-color: #eef0f4;
+        }
+        @media (prefers-color-scheme: dark) {
+          :root:not([data-theme="light"]) {
+            background-color: #111318;
+          }
+        }
+        :root[data-theme="dark"] {
+          background-color: #111318;
+        }
+      }
+    </style>
     <title>agent-board</title>
     <meta
       name="viewport"
@@ -38,6 +55,9 @@
     <link rel="icon" type="image/svg+xml" href="favicon.svg" />
     <link rel="apple-touch-icon" href="apple-touch-icon.png" />
     <link rel="manifest" href="manifest.webmanifest" />
+    <meta name="apple-mobile-web-app-title" content="agent-board" />
+    <!-- The translucent style has white text whatever lies under it. -->
+    <meta name="apple-mobile-web-app-status-bar-style" content="default" />
   </head>
   <body>
     <div class="wrap" data-arrangement="phone" data-view="overview"></div>

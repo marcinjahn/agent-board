@@ -33,6 +33,8 @@
     text-size-adjust: 100%;
     /* Inherited: what is pressed has a look of its own. */
     -webkit-tap-highlight-color: transparent;
+    /* The canvas, in place of the ground that index.html paints it before this sheet is there. */
+    background: var(--bg);
   }
 
   body {

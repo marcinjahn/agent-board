@@ -56,6 +56,21 @@ test("the page has one script and one stylesheet, with a hash in their names", (
   );
 });
 
+/* The page's service worker reads the files of the page from these attributes. */
+test("the page names its one module script and its stylesheets by their addresses", () => {
+  const modules = tags("script").filter(
+    (tag) => attribute(tag, "type") === "module",
+  );
+  const stylesheets = tags("link").filter(
+    (tag) => attribute(tag, "rel") === "stylesheet",
+  );
+
+  assert.strictEqual(modules.length, 1);
+  assert.ok(attribute(modules[0], "src"));
+  assert.ok(stylesheets.length >= 1);
+  for (const tag of stylesheets) assert.ok(attribute(tag, "href"), tag);
+});
+
 test("the colour schemes are told before the stylesheet is asked for", () => {
   const schemes = tags("meta").find(
     (tag) => attribute(tag, "name") === "color-scheme",

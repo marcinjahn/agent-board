@@ -33,6 +33,7 @@ export const VIEW_READERS = [
 ].map((file) => path.join(SOURCES, file));
 export const VIEW_MODULES = path.join(SOURCES, "views");
 export const STYLES = path.join(SOURCES, "styles");
+export const MANIFEST = path.join(PUBLIC, "manifest.webmanifest");
 export const SERVICE_WORKER = path.join(PUBLIC, "service-worker.js");
 export const USERSCRIPT = path.join(PUBLIC, "deploy-hub.user.js");
 export const VIEWS_DOCUMENT = path.join(ROOT, "docs", "custom-views.md");

@@ -42,7 +42,7 @@ fn addresses_in(html: &str) -> Vec<&str> {
 async fn the_addresses_that_never_change_are_served_with_their_types_and_caching() {
     let board = Harness::new();
     for (path, name, content_type, caching) in [
-        ("/", "index.html", HTML, NO_STORE),
+        ("/", "index.html", HTML, NO_CACHE),
         ("/favicon.svg", "favicon.svg", "image/svg+xml", NO_STORE),
         (
             "/favicon-badge.svg",
@@ -54,6 +54,14 @@ async fn the_addresses_that_never_change_are_served_with_their_types_and_caching
         (
             "/apple-touch-icon.png",
             "apple-touch-icon.png",
+            "image/png",
+            NO_STORE,
+        ),
+        ("/icon-192.png", "icon-192.png", "image/png", NO_STORE),
+        ("/icon-512.png", "icon-512.png", "image/png", NO_STORE),
+        (
+            "/icon-maskable-512.png",
+            "icon-maskable-512.png",
             "image/png",
             NO_STORE,
         ),
@@ -177,10 +185,10 @@ async fn a_path_that_names_no_file_of_the_page_build_is_not_found() {
     }
 }
 
-#[tokio::test]
-async fn the_symbols_font_is_revalidated_through_a_content_etag() {
+/// The file `name` at `path` comes with a strong `ETag` of its content, and a request that names it
+/// gets an empty 304.
+async fn assert_revalidated(path: &str, name: &str, content_type: &str) {
     let board = Harness::new();
-    let path = "/symbols.ttf";
     let etag = board.get(path).await.headers[header::ETAG]
         .to_str()
         .expect("a readable ETag")
@@ -215,10 +223,36 @@ async fn the_symbols_font_is_revalidated_through_a_content_etag() {
     }
     for stale in [r#""not-the-content""#, "", "garbage"] {
         let reply = asking_with(stale).await;
-        assert_served(&reply, path, "font/ttf", NO_CACHE);
-        assert_eq!(reply.body, page_build_file("symbols.ttf"), "{stale}");
+        assert_served(&reply, path, content_type, NO_CACHE);
+        assert_eq!(reply.body, page_build_file(name), "{stale}");
         assert_eq!(reply.headers[header::ETAG], etag, "{stale}");
     }
+}
+
+#[tokio::test]
+async fn the_symbols_font_is_revalidated_through_a_content_etag() {
+    assert_revalidated("/symbols.ttf", "symbols.ttf", "font/ttf").await;
+}
+
+#[tokio::test]
+async fn the_page_is_revalidated_through_a_content_etag() {
+    assert_revalidated("/", "index.html", HTML).await;
+}
+
+#[tokio::test]
+async fn the_service_workers_file_is_never_kept() {
+    let board = Harness::new();
+    let path = "/service-worker.js";
+    let request = board
+        .request(Method::GET, path)
+        .header(header::IF_NONE_MATCH, "*")
+        .body(Body::empty())
+        .expect("request");
+
+    let reply = board.send(request).await;
+
+    assert_served(&reply, path, JAVASCRIPT, NO_STORE);
+    assert!(!reply.headers.contains_key(header::ETAG));
 }
 
 #[tokio::test]
@@ -226,6 +260,11 @@ async fn the_web_app_manifest_names_icons_that_are_served_as_it_names_them() {
     let board = Harness::new();
     let members = board.get("/manifest.webmanifest").await.json();
     assert_eq!(members["display"], "standalone");
+    assert_eq!(
+        members.get("id"),
+        None,
+        "an id resolves against the origin, so boards below different paths would share it"
+    );
     let icons = members["icons"].as_array().expect("a list of icons");
     assert_ne!(icons.as_slice(), &[] as &[Value]);
     for icon in icons {
@@ -265,9 +304,10 @@ async fn the_page_loads_nothing_from_another_site() {
         html.starts_with("<!doctype html>"),
         "a standards-mode document starts with a doctype"
     );
-    assert!(
-        !html.contains("<style"),
-        "the page's styles are its stylesheets"
+    assert_eq!(
+        html.matches("<style").count(),
+        1,
+        "besides the ground it is first painted on, the page's styles are its stylesheets"
     );
     let mut served = vec![("/".to_owned(), html.to_owned())];
     for name in hashed_names() {

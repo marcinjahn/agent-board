@@ -102,7 +102,7 @@ fn content_type(name: &str) -> Option<&'static str> {
 fn caching(name: &str) -> Caching {
     if name.starts_with(HASHED) {
         Caching::Forever
-    } else if SYMBOLS_FONTS.contains(&name) {
+    } else if name == PAGE || SYMBOLS_FONTS.contains(&name) {
         Caching::Revalidated
     } else {
         Caching::Never
