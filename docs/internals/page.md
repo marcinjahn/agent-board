@@ -62,7 +62,8 @@
   do before anything looks up or wires an element, and has what other modules ask of it. Its parts
   are the top bar of a phone
   (`phone-bar.tsx`), its bar of places (`places-bar.tsx`), the foot of its sessions list, the session
-  menu (`session-menu.tsx` with `pause-control.tsx`, `archive-control.tsx` and `end-control.tsx`: a panel in the
+  menu (`session-menu.tsx`, whose entries under the tag's are `pause-control.tsx`, `attach-control.tsx`,
+  `session-id-control.tsx`, `archive-control.tsx` and `end-control.tsx`, in that order: a panel in the
   session's header, a sheet on a phone, which begins with the session's whole title as a heading
   where the header's panel has none, since the header above it shows the title), the sheet of
   keyboard shortcuts, the sessions column (the start button, `start-button.tsx`; the settings button,
@@ -92,7 +93,8 @@
   attributes, classes and style properties of `.wrap` and says how the page is drawn,
   `web/src/layout.ts` chooses the arrangement, the parts around the terminal and the
   column widths and remembers which panes are closed, `web/src/addresses.ts` reads the board's addresses, `web/src/clipboard.ts` copies
-  (`copyText()`) and `web/src/css-values.ts` reads the style sheets' values.
+  (`copyText()`, with `components/copy-state.ts` for what a control says of it) and
+  `web/src/css-values.ts` reads the style sheets' values.
 - Every element of the page has one owner, the component that renders it. A module outside
   `components/` looks such an element up only to read, focus or move it, or to set what no component
   renders, as `markCursor()` does with a row's tab index; only `frame.ts` writes the attributes,

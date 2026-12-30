@@ -194,6 +194,7 @@ for (const {
         ...others,
         "Silence",
         ...joins,
+        "Copy session ID",
         "Archive session",
         ...(end ? [end] : []),
       ]);
@@ -609,9 +610,9 @@ test("over a server without session controls the menu and the head are as they w
   for (const { sid, entries } of [
     {
       sid: live.sid,
-      entries: [...JOINS, "Archive session", "End session"],
+      entries: [...JOINS, "Copy session ID", "Archive session", "End session"],
     },
-    { sid: ended.sid, entries: ["Archive session"] },
+    { sid: ended.sid, entries: ["Copy session ID", "Archive session"] },
   ]) {
     const told = page.waitForResponse("**/api/session-controls");
     await page.goto(`/#${sid}`);

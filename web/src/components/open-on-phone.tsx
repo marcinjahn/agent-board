@@ -5,10 +5,10 @@ import { createRef, Fragment } from "preact";
 import { useLayoutEffect, useState } from "preact/hooks";
 
 import { phoneEntries, phoneLinkEntry } from "../addresses.ts";
-import { COPIED_MS, copyText } from "../clipboard.ts";
 import type { Address } from "../payloads.ts";
 import { serverAddress } from "../server.ts";
 import * as AddressStore from "../stores/addresses.ts";
+import { useCopy } from "./copy-state.ts";
 
 const openButton = createRef<HTMLButtonElement>();
 const chosenButton = createRef<HTMLButtonElement>();
@@ -154,19 +154,10 @@ function PhonePanel({
 }
 
 function CopyButton({ text }: { text: string }) {
-  const [copied, setCopied] = useState(false);
-  function copy(): void {
-    copyText(text).then(
-      () => {
-        setCopied(true);
-        setTimeout(() => setCopied(false), COPIED_MS);
-      },
-      () => {},
-    );
-  }
+  const [said, copy] = useCopy(text);
   return (
     <button type="button" class="btn quiet" onClick={copy}>
-      {copied ? "Copied" : "Copy"}
+      {said === "copied" ? "Copied" : "Copy"}
     </button>
   );
 }

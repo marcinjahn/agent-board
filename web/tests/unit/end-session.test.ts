@@ -16,6 +16,7 @@ const MOCKED = [
   "../../src/components/archive-control.tsx",
   "../../src/components/pause-control.tsx",
   "../../src/components/tag-control.tsx",
+  "../../src/components/session-id-control.tsx",
   "../../src/sheet-place.ts",
   "../../src/terminal.ts",
   "../../src/view-details.ts",
@@ -105,6 +106,10 @@ async function loaded(refreshed: () => void = () => {}) {
     tagControlHasFocus: () => false,
     focusTagControl: () => false,
   }));
+  vi.doMock("../../src/components/session-id-control.tsx", () => ({
+    sessionIdControlHasFocus: () => false,
+    focusSessionIdControl: () => false,
+  }));
   const End = await import("../../src/end-session.ts");
   const Board = await import("../../src/stores/board.ts");
   const Layout = await import("../../src/stores/layout.ts");
@@ -193,8 +198,19 @@ test("the menu of a session without a terminal holds its tag and its archiving, 
       tag: untagged(sid),
       pause: null,
       attach: null,
+      sessionId: sid,
     });
   assert.strictEqual(menuOf(null), null);
+});
+
+test("the menu has the id of a live and of an ended session, and none of a starting one", async () => {
+  const { menuOf } = await loaded();
+  for (const [sid, id] of [
+    ["a", "a"],
+    ["over", "over"],
+    ["starting:new", null],
+  ])
+    assert.strictEqual(menuOf(sid)?.sessionId, id, `${sid}`);
 });
 
 test("the menu marks the tag of its session, or the one the user just chose, and none for an unknown word", async () => {
@@ -218,7 +234,7 @@ test("the menu marks the tag of its session, or the one the user just chose, and
   assert.strictEqual(menuOf("over")?.tag?.failed, true);
 });
 
-test("a starting session is neither tagged nor archived, and the menu of an unreadable one holds nothing", async () => {
+test("a starting session is neither tagged nor archived, and the menu of an unreadable one holds its id alone", async () => {
   const { menuOf, Board } = await loaded();
   assert.strictEqual(menuOf("starting:new")?.tag, null);
   assert.strictEqual(menuOf("starting:new")?.archive, null);
@@ -229,13 +245,14 @@ test("a starting session is neither tagged nor archived, and the menu of an unre
   assert.deepStrictEqual(menuOf("broken"), {
     sid: "broken",
     title: "Untitled session",
-    usable: false,
+    usable: true,
     live: false,
     end: null,
     archive: null,
     tag: null,
     pause: null,
     attach: null,
+    sessionId: "broken",
   });
 });
 

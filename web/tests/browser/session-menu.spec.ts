@@ -10,9 +10,10 @@ import {
   openSessionMenu,
   sessionMenu,
 } from "./navigation";
-import { hold, shelves } from "./overview";
+import { hold, listsScroller, rowOf, shelves } from "./overview";
+import { standInForClipboard } from "./support/clipboard";
 import { rectangleOf, scrollOf } from "./support/geometry";
-import { expect, test } from "./support/test";
+import { expect, test, TestSessions } from "./support/test";
 import { useWideFont } from "./support/wide-font";
 import { colourOf, edgeOf, TAG_ROUTE } from "./tagged-sessions";
 
@@ -20,6 +21,10 @@ const STARTING = "opening-hours-1";
 
 const anyEnd = (page: Page) =>
   page.locator("button", { hasText: "End session" });
+
+const idEntry = (page: Page) => sessionMenu(page).locator("#copy-session-id");
+
+const idText = (page: Page) => sessionMenu(page).locator(".menu-session-id");
 
 const tagChoices = (page: Page) => sessionMenu(page).getByRole("radio");
 
@@ -93,6 +98,8 @@ test("for a session that is starting, End session is in the menu alone", async (
   await openSessionMenu(page);
   await expect(sessionMenu(page).locator("#end-session")).toBeVisible();
   await expect(tagChoices(page)).toHaveCount(0);
+  await expect(idEntry(page)).toHaveCount(0);
+  await expect(idText(page)).toHaveCount(0);
 });
 
 test(
@@ -388,6 +395,7 @@ test("under the longest title every button of a phone's menu can be reached and 
   await expect(titleInMenu(page, title)).toHaveText(title);
 
   const menu = sessionMenu(page);
+  await pressForTrial(page, "#copy-session-id");
   await pressInMenu(page, "#archive");
   await pressForTrial(page, "#archive-confirm");
   await pressInMenu(page, "#archive-keep");
@@ -439,6 +447,7 @@ for (const { name, wide, size } of [
       "#session-silence",
       "#session-attach-copy",
       "#session-window",
+      "#copy-session-id",
       "#archive",
       "#end-session",
     ]) {
@@ -657,6 +666,7 @@ test("the keyboard goes through the buttons of a phone's menu and passes over it
     "#session-silence",
     "#session-attach-copy",
     "#session-window",
+    "#copy-session-id",
     "#archive",
     "#end-session",
   ];
@@ -715,6 +725,9 @@ test(
       await below("#session-window"),
     );
     expect(await below("#session-window")).toBeLessThan(
+      await below("#copy-session-id"),
+    );
+    expect(await below("#copy-session-id")).toBeLessThan(
       await below("#archive"),
     );
 
@@ -777,14 +790,10 @@ test(
   },
 );
 
-test("over plain HTTP the command is copied from within a phone's menu", async ({
-  page,
-  isMobile,
-  sessions,
-}) => {
-  test.skip(!isMobile, "a phone reaches the board without the clipboard API");
-  /* What the browser itself copies: the selection of the field that the copy starts in. */
-  await page.addInitScript(() => {
+/** Takes the clipboard API away, and keeps on the document what the browser itself copies: the
+    selection of the field that the copy starts in. */
+const withoutClipboardApi = (page: Page) =>
+  page.addInitScript(() => {
     Object.defineProperty(navigator, "clipboard", { value: undefined });
     document.addEventListener("copy", ({ target }) => {
       if (target instanceof HTMLTextAreaElement)
@@ -794,6 +803,14 @@ test("over plain HTTP the command is copied from within a phone's menu", async (
         );
     });
   });
+
+test("over plain HTTP the command is copied from within a phone's menu", async ({
+  page,
+  isMobile,
+  sessions,
+}) => {
+  test.skip(!isMobile, "a phone reaches the board without the clipboard API");
+  await withoutClipboardApi(page);
   const { sid } = await sessions.add();
   await page.goto(`/#${sid}`);
   await openSessionMenu(page);
@@ -808,6 +825,144 @@ test("over plain HTTP the command is copied from within a phone's menu", async (
   await expect(copy).toBeFocused();
   await expect(page.locator("textarea.clipboard-buffer")).toHaveCount(0);
   await expect(copy).toHaveText("Copy");
+});
+
+test("Copy session ID copies the whole id, says so for a moment and leaves the menu and the page where they were", async ({
+  page,
+  sessions,
+}, { project }) => {
+  const copied = await standInForClipboard(page);
+  const { sid } = await sessions.add({ items: shelves(40) });
+  await page.goto(`/#${sid}`);
+  await expect(rowOf(page, "shelf-40")).toHaveCount(1);
+  await openSessionMenu(page);
+  /* A desk's menu scrolls with the lists, so they are scrolled no further than leaves the entry in
+     sight, and only now: the press that opens the menu brings the header into sight. */
+  const scroller = listsScroller(page, project.name);
+  await scroller.evaluate((element) =>
+    element.scrollBy({ top: 100, behavior: "instant" }),
+  );
+  const place = await scrollOf(scroller);
+  expect(place.top, "the lists are scrolled").toBeGreaterThan(0);
+  await expect(idEntry(page)).toBeInViewport({ ratio: 1 });
+
+  await expect(idText(page)).toHaveText(sid);
+  await expect(idEntry(page)).toHaveText("Copy session ID");
+  await idEntry(page).click();
+  await expect(idEntry(page)).toHaveText("Copied");
+  expect(await copied()).toEqual([sid]);
+  await expect(sessionMenu(page)).toBeVisible();
+  await expect(idEntry(page)).toBeFocused();
+  expect((await scrollOf(scroller)).top).toBe(place.top);
+  await expect(idEntry(page)).toHaveText("Copy session ID");
+  expect((await scrollOf(scroller)).top).toBe(place.top);
+});
+
+test("over plain HTTP the session's id is copied from within the menu", async ({
+  page,
+  sessions,
+}) => {
+  await withoutClipboardApi(page);
+  const { sid } = await sessions.add();
+  await page.goto(`/#${sid}`);
+  await openSessionMenu(page);
+
+  await idEntry(page).click();
+  await expect(page.locator("html")).toHaveAttribute("data-copied", sid);
+  await expect(idEntry(page)).toHaveText("Copied");
+  await expect(idEntry(page)).toBeFocused();
+  await expect(page.locator("textarea.clipboard-buffer")).toHaveCount(0);
+});
+
+test("an id that could not be copied is left to be selected, until a copy succeeds or the menu closes", async ({
+  page,
+  sessions,
+}) => {
+  await page.addInitScript(() => {
+    Object.defineProperty(navigator, "clipboard", { value: undefined });
+    document.execCommand = () => false;
+  });
+  const { sid } = await sessions.add();
+  await page.goto(`/#${sid}`);
+  await openSessionMenu(page);
+  const refusal = sessionMenu(page).getByRole("alert");
+  const failure = "Could not be copied. Select the id above.";
+
+  await idEntry(page).click();
+  await expect(refusal).toHaveText(failure);
+  await expect(idEntry(page)).toHaveText("Copy session ID");
+  await expect(idText(page)).toHaveText(sid);
+  await expect(idText(page)).toHaveCSS("user-select", "text");
+  const selected = await idText(page).evaluate((id) => {
+    getSelection()!.selectAllChildren(id);
+    return getSelection()!.toString();
+  });
+  expect(selected).toBe(sid);
+
+  await page.evaluate(() => (document.execCommand = () => true));
+  await idEntry(page).click();
+  await expect(idEntry(page)).toHaveText("Copied");
+  await expect(refusal).toHaveCount(0);
+
+  await page.evaluate(() => (document.execCommand = () => false));
+  await idEntry(page).click();
+  await expect(refusal).toHaveText(failure);
+  await closeSessionMenu(page);
+  await openSessionMenu(page);
+  await expect(idEntry(page)).toBeVisible();
+  await expect(refusal).toHaveCount(0);
+});
+
+test(
+  "the menu of an ended session copies the session's own id",
+  { tag: "@any-size" },
+  async ({ page, sessions }) => {
+    const copied = await standInForClipboard(page);
+    const [, ended] = await sessions.addAll([{}, { ended: true }]);
+    await page.goto(`/#${ended.sid}`);
+    await openSessionMenu(page);
+
+    await expect(idText(page)).toHaveText(ended.sid);
+    await idEntry(page).click();
+    await expect(idEntry(page)).toHaveText("Copied");
+    expect(await copied()).toEqual([ended.sid]);
+    await expect(anyEnd(page)).toHaveCount(0);
+  },
+);
+
+test("a long session id wraps whole inside a narrow phone's menu", async ({
+  page,
+  isMobile,
+  board,
+}) => {
+  test.skip(!isMobile, "only a phone's menu is this narrow");
+  /* The made-up ids of the other tests fit on a line, and this one has no place to break at. */
+  const sessions = new TestSessions(board, "7e41c9a2".repeat(12));
+  try {
+    const { sid } = await sessions.add();
+    await page.setViewportSize({ width: 320, height: 568 });
+    await page.goto(`/#${sid}`);
+    await openSessionMenu(page);
+
+    await expect(idText(page)).toHaveText(sid);
+    for (const part of [
+      idText(page),
+      sessionMenu(page).locator(".pane-body"),
+      page.locator("html"),
+    ]) {
+      const { width, visibleWidth } = await scrollOf(part);
+      expect(width, `the width of ${part}`).toBeLessThanOrEqual(visibleWidth);
+    }
+    const { height, lineHeight } = await idText(page).evaluate((id) => ({
+      height: id.getBoundingClientRect().height,
+      lineHeight: parseFloat(getComputedStyle(id).lineHeight),
+    }));
+    expect(height, "more than one line").toBeGreaterThan(1.5 * lineHeight);
+  } finally {
+    /* The page would go on asking for a session that is gone. */
+    await page.goto("about:blank");
+    await sessions.removeAll();
+  }
 });
 
 /** A box for each line that the words before the name stand on. */

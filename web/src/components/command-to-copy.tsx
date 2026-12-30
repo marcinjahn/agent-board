@@ -1,9 +1,8 @@
 /* The command that joins a session from another terminal, with the button that copies it. */
 
 import type { ComponentChildren } from "preact";
-import { useState } from "preact/hooks";
 
-import { COPIED_MS, copyText } from "../clipboard.ts";
+import { useCopy } from "./copy-state.ts";
 
 export function CommandToCopy({
   id,
@@ -18,16 +17,8 @@ export function CommandToCopy({
   /** The words that follow the command, if any. */
   children?: ComponentChildren;
 }) {
-  const [said, setSaid] = useState<"" | "copied" | "failed">("");
   const command = `agent-board attach ${name}`;
-  const copy = () =>
-    copyText(command).then(
-      () => {
-        setSaid("copied");
-        setTimeout(() => setSaid(""), COPIED_MS);
-      },
-      () => setSaid("failed"),
-    );
+  const [said, copy] = useCopy(command);
   return (
     <>
       <div class="command-to-copy" id={id}>
@@ -35,12 +26,7 @@ export function CommandToCopy({
           <code>{command}</code>
           {children}
         </span>
-        <button
-          type="button"
-          class="btn"
-          id={buttonId}
-          onClick={() => void copy()}
-        >
+        <button type="button" class="btn" id={buttonId} onClick={copy}>
           {said === "copied" ? "Copied" : "Copy"}
         </button>
       </div>

@@ -4,9 +4,8 @@
 
 import { createRef } from "preact";
 import type { ComponentChildren } from "preact";
-import { useLayoutEffect, useState } from "preact/hooks";
+import { useLayoutEffect } from "preact/hooks";
 
-import { COPIED_MS, copyText } from "../clipboard.ts";
 import { focusIfSeen } from "../focus.ts";
 import { barStands, drawnAs } from "../frame.ts";
 import { overviewPlace } from "../rules/places.ts";
@@ -31,6 +30,7 @@ import {
 import type { ListedSession } from "../sessions.ts";
 import * as LayoutStore from "../stores/layout.ts";
 import * as Views from "../views.ts";
+import { useCopy } from "./copy-state.ts";
 import { LineParts } from "./line-parts.tsx";
 import { Mark, NoticeContent, SignBeside, SilencedBell } from "./marks.tsx";
 import { PlaceTabs } from "./place-tabs.tsx";
@@ -309,15 +309,7 @@ function ResumeButton({ sid, underWay }: { sid: string; underWay: boolean }) {
 }
 
 function IdToCopy({ id }: { id: string }) {
-  const [said, setSaid] = useState<"" | "copied" | "failed">("");
-  const copy = () =>
-    copyText(id).then(
-      () => {
-        setSaid("copied");
-        setTimeout(() => setSaid(""), COPIED_MS);
-      },
-      () => setSaid("failed"),
-    );
+  const [said, copy] = useCopy(id);
   return (
     <div class="session-id">
       <code>{id}</code>
@@ -327,7 +319,7 @@ function IdToCopy({ id }: { id: string }) {
         class="btn small"
         id="session-id-copy"
         aria-label={said === "copied" ? "Copied" : "Copy the session's id"}
-        onClick={() => void copy()}
+        onClick={copy}
       >
         {said === "copied" ? "Copied" : "Copy"}
       </button>

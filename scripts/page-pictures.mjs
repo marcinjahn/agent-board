@@ -2636,6 +2636,7 @@ const PAUSE_ALL_REPORT = {
 const LONGEST_NAME = `${"overdue-notices-".repeat(4).slice(0, 60)}-999`;
 const WINDOW_REFUSED =
   "the terminal's program alacritty is not on the desktop's PATH";
+const LONG_SESSION_ID = "0b6f4a2e-93c1-4d57-8a0e-5f21c7d9b384";
 
 /* What a browser is told of the sessions of COUNTED_BOARD besides what the board holds. A session
    that is blocked without a mirrored item has no count. */
@@ -2768,6 +2769,18 @@ const PAUSE_SCENES = [
       OPEN_THE_MENU,
       { click: "#session-window" },
       { show: `text=${WINDOW_REFUSED}` },
+    ],
+  }),
+  // An id as long as Claude's own, which the made-up ids of the boards are not.
+  pauseScene("menu-session-id", {
+    hash: LONG_SESSION_ID,
+    sessions: { catalogue: { id: LONG_SESSION_ID } },
+    controls: { [LONG_SESSION_ID]: PAUSABLE },
+    steps: [
+      OPEN_THE_MENU,
+      { show: "#session-id-actions" },
+      // A phone's sheet is taller than its screen, and scrolls by itself.
+      { reveal: "#session-id-actions", in: ["phone"] },
     ],
   }),
   headScene("head-paused", "holds", "#head-resume"),

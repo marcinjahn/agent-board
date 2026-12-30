@@ -3442,6 +3442,15 @@
     flex: none;
   }
 
+  .menu-session-id {
+    font-family: var(--font-mono);
+    font-size: var(--text-small);
+    line-height: var(--leading-small);
+    overflow-wrap: anywhere;
+    -webkit-user-select: text;
+    user-select: text;
+  }
+
   /* What an entry of the session's menu does, or why there is none. */
   .entry-says {
     margin: 0;

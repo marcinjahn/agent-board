@@ -19,6 +19,10 @@ import {
 import type { PauseEntry, PauseSnapshot } from "./components/pause-control.tsx";
 import type { MenuSnapshot } from "./components/session-menu.tsx";
 import {
+  focusSessionIdControl,
+  sessionIdControlHasFocus,
+} from "./components/session-id-control.tsx";
+import {
   focusTagControl,
   tagControlHasFocus,
 } from "./components/tag-control.tsx";
@@ -208,6 +212,7 @@ function keptMenuFocus(): () => void {
   if (archiveControlHasFocus()) return focusArchiveControl;
   if (tagControlHasFocus()) return focusTagControl;
   if (pauseControlHasFocus()) return focusPauseControl;
+  if (sessionIdControlHasFocus()) return focusSessionIdControl;
   return () => {};
 }
 
@@ -215,17 +220,19 @@ function readMenu(end: EndSnapshot | null): MenuSnapshot | null {
   const session = shownSession();
   if (!session) return null;
   const live = controlLive();
-  const archive = readArchive(session);
+  /* A starting session has only an id of the page's own. */
+  const sessionId = session.starting ? null : session.id;
   return {
     sid: session.id,
     title: displayedTitle(session),
-    usable: live || !!archive,
+    usable: live || !!sessionId,
     live,
     end,
-    archive,
+    archive: readArchive(session),
     tag: readTag(session),
     pause: readPause(session),
     attach: live ? readAttach(session) : null,
+    sessionId,
   };
 }
 

@@ -1,7 +1,7 @@
 /* The menu of the session on screen with its button: the tag, the pause and the silence, the ways to
-   its terminal, the archiving and the end of the session and, on a phone, before them the session's
-   whole title and what the terminal says. Both follow `LayoutStore.menuOpen` by themselves, so that
-   opening the menu draws nothing else of the page. */
+   its terminal, its id, the archiving and the end of the session and, on a phone, before them the
+   session's whole title and what the terminal says. Both follow `LayoutStore.menuOpen` by
+   themselves, so that opening the menu draws nothing else of the page. */
 
 import { createRef } from "preact";
 import { useLayoutEffect, useRef } from "preact/hooks";
@@ -17,6 +17,10 @@ import type { EndSnapshot } from "./end-control.tsx";
 import { Icon } from "./marks.tsx";
 import { focusPauseControl, PauseControl } from "./pause-control.tsx";
 import type { PauseSnapshot } from "./pause-control.tsx";
+import {
+  focusSessionIdControl,
+  SessionIdControl,
+} from "./session-id-control.tsx";
 import { Sheet } from "./sheet.tsx";
 import { focusTagControl, TagControl } from "./tag-control.tsx";
 import type { TagSnapshot } from "./tag-control.tsx";
@@ -38,6 +42,8 @@ export type MenuSnapshot = {
   pause: PauseSnapshot | null;
   /** Null where no terminal can join the session. */
   attach: AttachSnapshot | null;
+  /** Null for a starting session, which has no id of its own yet. */
+  sessionId: string | null;
 };
 
 /* The menu with nothing asked and no failure said; the same object where that is so already. */
@@ -172,6 +178,7 @@ function MenuEntries({
       <TagControl tag={menu && menu.tag} />
       <PauseControl pause={menu && menu.pause} onPressed={onClose} />
       <AttachControl attach={menu && menu.attach} />
+      <SessionIdControl sessionId={menu && menu.sessionId} />
       <ArchiveControl archive={menu && menu.archive} />
       <EndControl end={menu && menu.end} />
     </>
@@ -183,6 +190,7 @@ function focusFirstEntry(): void {
     !focusTagControl() &&
     !focusPauseControl() &&
     !focusAttachControl() &&
+    !focusSessionIdControl() &&
     !focusArchiveControl()
   )
     focusEndControl();

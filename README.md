@@ -2148,10 +2148,10 @@ below it scrolls; the page as a whole does not move.
   reloading opens none of them again. If you tap a notification while the open page shows the list,
   the system's back from the session it opens leaves the page instead. The arrow goes to the list.
 - **The menu** begins with the session's whole title, which the bar may cut. It holds the [session
-  tag](#the-session-tag), "Archive session" and, while the session is live, the state of the
-  connection and "End session" (see [Ending a session from the page](#ending-a-session-from-the-page)). It is
-  off for a session whose board cannot be read. A starting session has no tag and no "Archive
-  session".
+  tag](#the-session-tag), "Copy session ID", "Archive session" and, while the session is live, the
+  state of the connection and "End session" (see [Ending a session from the
+  page](#ending-a-session-from-the-page)). For a session whose board cannot be read it holds "Copy
+  session ID" alone. A starting session has no tag, no "Copy session ID" and no "Archive session".
 - **The settings** open from the Settings button. In a window of 700 px or less they fill the screen
   and have a "Sessions" back button; in a wider one "Close" closes them. Escape closes them too.
 
@@ -2388,6 +2388,8 @@ of the panes and reaches 12 px into the pane at its left and 23 px into the one 
   in the terminal, nor while a sheet or the session menu is open.
 - **Archive session** and **End session** are in the session's menu, the `⋯` button of its header.
   "Archive session" is there for an ended session too, and asks before it does anything.
+- **Copy session ID** in the same menu copies the session's whole id, the one `claude --resume`
+  takes. The id stands under the entry, where it can also be selected. A starting session has none.
 - **The header** stays full in the Overview: the title, whole, the state with its time and, under
   "Result", [the closing note](#the-closing-note). Its menu does not repeat the title.
 
@@ -2604,7 +2606,7 @@ state directory holds a quote, a backslash or a control character: the board ref
 "End session" is in the session's menu, the `⋯` button of the session's header (in a window narrower
 than 900 px, of the bar at the top), in every place and at every window size. It is offered for a live controllable
 session and for a starting session (see [When the session asks something
-first](#when-the-session-asks-something-first)); for any other the button is off. The session list,
+first](#when-the-session-asks-something-first)); for any other the menu has none. The session list,
 the places and the Control view have no such control of their own. It
 does exactly what `agent-board kill` does (see [Ending a session](#ending-a-session)): the
 polite stage, a grace period of 10 seconds, then the forced stage. For a cage session the container
