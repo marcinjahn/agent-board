@@ -19,7 +19,7 @@ export type Sight = { address: Address | null; over: readonly Overlay[] };
 export type Happening =
   /** The user chose a session in the list. */
   | { what: "entered"; address: Address }
-  /** Another session or place without the list: a key, a tapped notice, the switch of places. */
+  /** Another session or place without the list: a key, a tapped notice, the row of tabs. */
   | { what: "switched"; address: Address }
   /** What is shown has another address: the session goes on under another id, or the place or
       session is gone. */
