@@ -27,4 +27,5 @@ Of the widget on a bar:
 
 - **Hide at zero**: hides the mark while nothing waits for you; off by default. The mark still shows
   when agent-board cannot be reached.
-- **Color of the count**: the board's amber, or the theme's accent.
+- **Color of the count**: the theme's color, which is the `primary` role of its palette, or the bar's
+  color, the same as the mark's; the theme's by default.

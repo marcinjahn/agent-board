@@ -6,8 +6,11 @@ local view = {}
 local AMBER = "#f0a020"
 local AMBER_INK = "#1a1205"
 
+local MARK = "layout-list"
+local MARK_OFF = "layout-off"
+local COUNT_COLOR = "primary"
+
 local DIMMED = 0.45
-local QUIET = 0.8
 
 local FAILURES_UNTIL_TROUBLE = 2
 local QUIET_ROWS_SHOWN = 5
@@ -96,12 +99,12 @@ end
 function view.mark(reading, hideAtZero, countColor)
   local now = condition(reading)
   if now == "unread" then
-    return { visible = true, image = "mark.svg", opacity = DIMMED, tooltip = noctalia.tr("reading") }
+    return { visible = true, glyph = MARK, opacity = DIMMED, tooltip = noctalia.tr("reading") }
   end
   if now ~= "ok" then
     return {
       visible = true,
-      image = "mark-off.svg",
+      glyph = MARK_OFF,
       opacity = DIMMED,
       tooltip = noctalia.tr(now == "older board" and "older_board" or "unreachable"),
     }
@@ -109,22 +112,15 @@ function view.mark(reading, hideAtZero, countColor)
 
   local total = reading.document.total
   if total <= 0 then
-    return {
-      visible = not hideAtZero,
-      image = "mark.svg",
-      opacity = QUIET,
-      tooltip = noctalia.tr("nothing"),
-    }
+    return { visible = not hideAtZero, glyph = MARK, opacity = 1, tooltip = noctalia.tr("nothing") }
   end
-  local accent = countColor == "accent"
   return {
     visible = true,
-    image = "mark.svg",
+    glyph = MARK,
     opacity = 1,
     tooltip = noctalia.tr("waiting", { count = tostring(total) }),
     count = total > LARGEST_COUNT_ON_BAR and `{LARGEST_COUNT_ON_BAR}+` or tostring(total),
-    fill = accent and "primary" or AMBER,
-    ink = accent and "on_primary" or AMBER_INK,
+    countColor = countColor ~= "plain" and COUNT_COLOR or nil,
   }
 end
 
@@ -134,12 +130,11 @@ local function badge(count, fill, ink)
   })
 end
 
+-- A size or a color that is not named here is the bar's own.
 function view.markTree(mark, vertical)
-  local children = {
-    ui.image({ key = "mark", path = mark.image, width = 16, height = 16, fit = "contain", opacity = mark.opacity }),
-  }
+  local children = { ui.glyph({ key = "mark", name = mark.glyph, opacity = mark.opacity }) }
   if mark.count then
-    table.insert(children, badge(mark.count, mark.fill, mark.ink))
+    table.insert(children, ui.label({ key = "count", text = mark.count, color = mark.countColor, fontWeight = "bold" }))
   end
   local container = vertical and ui.column or ui.row
   return container({ gap = 5, align = "center", justify = "center" }, children)

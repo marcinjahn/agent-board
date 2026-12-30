@@ -1,6 +1,6 @@
 id = "marcinjahn/agent-board"
 name = "agent-board"
-version = "1.0.0"
+version = "1.1.0"
 plugin_api = 42
 license = "MIT"
 icon = "layout-list"
@@ -43,10 +43,10 @@ entry = "mark.luau"
   key = "count_color"
   type = "select"
   label_key = "settings.count_color.label"
-  default = "amber"
+  default = "theme"
   options = [
-    { value = "amber", label_key = "settings.count_color.amber" },
-    { value = "accent", label_key = "settings.count_color.accent" },
+    { value = "theme", label_key = "settings.count_color.theme" },
+    { value = "plain", label_key = "settings.count_color.plain" },
   ]
 
 [[panel]]

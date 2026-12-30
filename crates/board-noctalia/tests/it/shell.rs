@@ -65,6 +65,7 @@ const CONTROLS: &[(&str, &[&str])] = &[
             "textAlign",
         ],
     ),
+    ("glyph", &["name", "size", "color"]),
     (
         "image",
         &[
@@ -135,7 +136,8 @@ impl Node {
         })
     }
 
-    fn all(&self) -> Vec<&Node> {
+    /// This node and every one below it, from the top.
+    pub fn all(&self) -> Vec<&Node> {
         let mut nodes = vec![self];
         nodes.extend(self.children.iter().flat_map(Node::all));
         nodes
@@ -233,7 +235,7 @@ impl Entry {
     }
 }
 
-fn plugin_file(path: &str) -> &'static str {
+pub fn plugin_file(path: &str) -> &'static str {
     let file = FILES
         .iter()
         .find(|file| file.path == path)

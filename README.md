@@ -3439,13 +3439,15 @@ names a session by its session id alone.
 
 A plugin for Noctalia, a desktop shell, shows on its bar how many
 things on the board wait for you. It needs Noctalia 5.4 or newer, and `xdg-open` to open the
-browser. It has not been tried on a real bar.
+browser. Its first version ran on a real bar, a horizontal one with a dark theme. The tests run it
+without a bar; a light theme, a vertical bar and a second screen have not been tried.
 
-The **bar widget** is the board's mark:
+The **bar widget** is the board's mark, a glyph in the bar's own color:
 
-- With things waiting, their number stands beside it, `99+` above 99, and the tooltip says "{count}
-  waiting for you".
-- With nothing waiting it stays as a quiet mark without a number, "Nothing waits for you".
+- With things waiting, their number stands beside it, below it on a vertical bar, as text in the
+  theme's color, `99+` above 99, and the tooltip says "{count} waiting for you".
+- With nothing waiting it is the same glyph at full strength without a number, "Nothing waits for
+  you".
 - Before the first reading it is dimmed, "Reading agent-board".
 - When the board cannot be reached it is dimmed and crossed off, "agent-board cannot be reached". One
   reading that fails to run changes nothing; the second in a row does this. A reading without an end
@@ -3492,8 +3494,8 @@ The widget on a bar has two more:
 
 - "Hide at zero": hides the mark while nothing waits for you; off by default. The mark still shows
   when the board cannot be reached.
-- "Color of the count": "The board's amber" or "The theme's accent". The number in the panel stays
-  amber.
+- "Color of the count": "The theme's color", by default, which is the `primary` role of the theme's
+  palette, or "The bar's color", the same as the mark's. The number in the panel stays amber.
 
 After an update of the board, run `agent-board noctalia install` again. It also removes a file of its
 own that the new version no longer has, and prints `Removed <path>`. `agent-board noctalia status`
@@ -3501,8 +3503,8 @@ says which of these holds:
 
 ```text
 Not installed.
-Installed, version 1.0.0, the one this agent-board carries.
-Installed, version 1.0.0; this agent-board carries 1.1.0. Run: agent-board noctalia install
+Installed, version 1.1.0, the one this agent-board carries.
+Installed, version 1.1.0; this agent-board carries 1.2.0. Run: agent-board noctalia install
 ```
 
 `agent-board noctalia uninstall` removes the files, prints each, and leaves you the two steps: take
@@ -3529,7 +3531,7 @@ one document, also when the board cannot be read:
 {
   "state": "ok",
   "boardUrl": "http://127.0.0.1:7433/",
-  "widgetVersion": "1.0.0",
+  "widgetVersion": "1.1.0",
   "version": 1,
   "total": 2,
   "groups": [

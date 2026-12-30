@@ -6,7 +6,7 @@ pub const PLUGIN_ID: &str = "marcinjahn/agent-board";
 pub const DIRECTORY: &str = "agent-board";
 
 /// The `version` of the plugin's manifest.
-pub const VERSION: &str = "1.0.0";
+pub const VERSION: &str = "1.1.0";
 
 pub struct PluginFile {
     /// Relative to the plugin's directory.
@@ -25,9 +25,7 @@ macro_rules! plugin_files {
 
 pub const FILES: &[PluginFile] = plugin_files![
     "README.md",
-    "mark-off.svg",
     "mark.luau",
-    "mark.svg",
     "plugin.toml",
     "reader.luau",
     "sessions.luau",
