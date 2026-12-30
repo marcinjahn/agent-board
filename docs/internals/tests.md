@@ -51,7 +51,8 @@ throwaway board of made-up sessions. It runs a built board (`target/debug/agent-
 `--binary` names another) and takes Playwright and its browser from `web/` (`npm ci --ignore-scripts`
 and `npx playwright install --only-shell chromium` there). `--help` lists the options; `--serve` only
 keeps such a board running and needs no Playwright. Its scenes are taken in the arrangements
-`phone` and `desk`, the rails, a starting session and a session without a terminal among them.
+`phone` and `desk`, the rails, a starting session and a session without a terminal among them. The
+key row is in a picture only with `--phone`, which gives the browser a touch screen.
 
 `node scripts/press-speed.mjs`, not part of CI either and with the same needs, measures how soon the
 page shows a press: on a phone's size with a slowed processor and a delayed network, from the

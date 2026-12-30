@@ -212,19 +212,22 @@
   `agent-board.corners`. It writes nothing. `web/tests/unit/page-sources.test.js` and
   `page-styles.test.js` hold these rules.
 - `tokens.css` follows the system's scheme, and `data-theme` on `<html>` wins over it; a
-  `color-scheme` meta before the stylesheet in `index.html` names both. Every corner is one of four
+  `color-scheme` meta before the stylesheet in `index.html` names both. Every corner is one of five
   tokens, `--r` (a surface), `--r-s` (a control or a box inside one), `--r-x` (a small label or a
-  bar) and `--r-pill` (the message field, its send button and a switch), which
-  `data-corners="square"` makes zero; `--radius-round` is for what is round either way, such as a
+  bar), `--r-key` (a key of the key row) and `--r-pill` (the message field, its two buttons and a
+  switch), which `data-corners="square"` makes zero; `--radius-round` is for what is round either way, such as a
   count and the box of a phase's number. The bar of places has two of its own, `--places-radius`
   (the bar) and `--places-mark-radius` (the mark of the selected place), which square corners make
   6 and 2 px, not zero. Sizes for a finger go by
   `pointer: coarse` alone, at any window size; only the terminal's text size goes by the window.
   `--needs`, the amber, fills only what waits for the user. `web/tests/unit/page-contrast.test.js`
   holds the pairs of text and ground in use at a contrast of at least 4.5:1, and the marks that carry
-  a state and the edges of controls at 3:1. The lowest text pair has 4.94:1 in light and 4.62:1 in
+  a state and the edges of controls at 3:1, the message box's field apart, which has no edge at rest. The lowest text pair has 4.94:1 in light and 4.62:1 in
   dark. The amber is too pale for 3:1 in light, so the square of a session that waits has an edge in
   `--needs-edge`, which holds it.
+- `--key-*` are the colours of the key row: the faces of its two kinds of keys, their lower edge and
+  their labels. `--keyboard-*` are those of a phone's own keyboard. `--key-inset` is how far a face
+  stands inside its key at each side, and `--text-arrow` the size of an arrow's label.
 - `--tag-sky` to `--tag-purple` are the colours of the session tags. They stand for no state.
   `web/tests/unit/tag-colours.test.js` holds each at a contrast of at least 3:1 to every ground it
   stands on, and apart from the other tags and from the colours of the states, the tags from each
@@ -459,6 +462,20 @@ What browsers do, as read on 2026-12-30:
   `place.ts` writes it: when the foot shrinks while the lists are at their end, the room is given
   back only as they are scrolled away from it, so that no row moves. The wheel over the foot scrolls
   the lists (`pane-scroll.ts`).
+- The box's three controls are told by their fills. The field's border is transparent, not gone:
+  forced colours draw it, and with `prefers-contrast: more` it takes `--edge`. In
+  `.overview-foot` the box is on another ground, so its field and picture button are filled with
+  `--bg`.
+- `components/key-row.tsx` draws the keys under the Control view's box. A key is a `button.key` with
+  a `span.key-face` in it. The button is what is pressed, and the buttons stand edge to edge, so that
+  no press falls between two keys. The face is what is seen, narrower by `--key-inset` at each side,
+  which leaves a gap to the next one. `.key` is no `.btn`, whose border, fill and shadow would be
+  drawn around the face: it has rules of its own, its pressed look among them, and `base.css` leaves
+  it out of the general one.
+- The keys and the box have two looks, and only `data-keyboard` on `.wrap` chooses, whether it says
+  `session` or `page`, never the device's name. With it, `.control-input` sets the `--key-*` colours
+  to the `--keyboard-*` ones and paints its ground, field and picture button to match. In the `desk`
+  arrangement a second shadow paints the pane's padding under the inputs, so that no height changes.
 
 ## Sessions on the page
 

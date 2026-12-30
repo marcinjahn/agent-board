@@ -2272,11 +2272,16 @@ Two inputs help on a phone:
   has switched bracketed paste on, and as plain text followed by Enter otherwise. It is also where you
   paste on a phone: hold a finger in the message box, choose Paste, then "Send". A long press on the
   terminal offers no Paste, because the terminal is not a text field you can edit, and a page opened
-  over plain HTTP cannot read the clipboard, so the board has no Paste key either.
+  over plain HTTP cannot read the clipboard, so the board has no Paste key either. The field is a
+  filled pill, as high as "Send" and as the filled "Add images" button beside it.
 - **The key row** has eight keys a phone keyboard lacks: Esc, Shift-Tab, the four arrows, Enter and
   Ctrl-C, all in one row on a screen 360 px wide too. A key does not move the focus, so it does not
   open or close the on-screen keyboard. Side by side the row shows only while the focus is in the
-  Control view. With a mouse or trackpad there is no key row: a desk keyboard has those keys.
+  Control view. With a mouse or trackpad there is no key row: a desk keyboard has those keys. The
+  keys stand apart, the arrows in the shade of a keyboard's letter keys and the others in that of its
+  function keys, and a pressed key takes the other shade. While the on-screen keyboard is open the
+  keys, the message box and the ground under them take the colours of a phone's keyboard, and
+  otherwise those of the page.
 
 A session can also be given images (see [Images](#images)).
 
@@ -2502,6 +2507,7 @@ silencing](#pausing-resuming-and-silencing-on-the-page). What you might see:
 - On a session you opened from a notification or an address, the system's back may leave the app
   instead of showing the list. The back arrow still works.
 - A sheet may stay open after you go back. A press closes it.
+- The keys and the message box over an open keyboard may not match your keyboard's colours.
 - The bar at the bottom may come back a moment late after the keyboard closes, or show above the
   keyboard for a moment.
 - It may sit close to the line that the phone draws for going home.
@@ -4096,10 +4102,10 @@ updated.
 The page's colours, spaces, type sizes and fixed sizes are custom properties in
 `web/src/styles/tokens.css`, the dark theme's colours among them; the other stylesheets take them
 from there.
-Nearly every corner comes from one of four properties: `--r` (12 px) rounds a surface, `--r-s` (10 px) a
-control or a box inside one, `--r-x` (6 px) a small label or a bar, and `--r-pill` (22 px) the
-message field, its send button and a switch. With "Corners" set to Square, `data-corners="square"` on
-`<html>` makes all four zero. The floating bar of the places has two of its own, `--places-radius`
+Nearly every corner comes from one of five properties: `--r` (12 px) rounds a surface, `--r-s` (10 px) a
+control or a box inside one, `--r-x` (6 px) a small label or a bar, `--r-key` (6 px) a key of the key
+row, and `--r-pill` (22 px) the message field, its two buttons and a switch. With "Corners" set to
+Square, `data-corners="square"` on `<html>` makes all five zero. The floating bar of the places has two of its own, `--places-radius`
 (28 px) and `--places-mark-radius` (24 px, the button of the current place), which "Square" makes 6
 and 2 px. `--radius-round` gives its round ends to what is round in both: a count
 and a phase's number in its box. The state dots are drawn round.

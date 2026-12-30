@@ -2364,7 +2364,8 @@ const WORK_PHASES_MOVED = [
    notifications, and `contrast` how much contrast it asks for. `hover` names what the pointer
    rests on in the picture; without it the pointer is over nothing that was pressed.
    The step `hold` presses what it names and moves it `by` pixels to the side without letting go;
-   the picture is then taken with the pointer still down.
+   the picture is then taken with the pointer still down. With `ifShown`, a `click` or `hold` is left
+   out where what it names is not shown.
    A scene's `terminal` has the `output` of routeTerminals() and, where it keeps one, its `size`. */
 const TO_THE_LIST = { click: "#sessions-back", in: ["phone"] };
 /* A desk too narrow for three panes starts with the sessions as a rail. */
@@ -3662,6 +3663,47 @@ const DEPLOYS_SCENES = [
   },
 ];
 
+const CONTROL_FIELD = '.message-box[data-place="control"] .message-text';
+/* By touch a desk shows the key row only while the focus is in the Control view. */
+const FOCUS_CONTROL_ON_A_DESK = { click: CONTROL_FIELD, in: ["desk"] };
+
+/* The key row in the states that need more than the Control view opened. With a mouse there is no
+   row. */
+const keyRowScene = (name, more) => ({
+  name,
+  board: "main",
+  hash: "loans/control",
+  ready: "#terminal-frame .xterm-rows",
+  focused: true,
+  window: true,
+  ...more,
+});
+
+const KEY_ROW_SCENES = [
+  keyRowScene("keys-keyboard", {
+    steps: [{ click: CONTROL_FIELD }, KEYBOARD_UP],
+    standIn: true,
+  }),
+  keyRowScene("keys-held", {
+    steps: [
+      FOCUS_CONTROL_ON_A_DESK,
+      { hold: '#key-row button[aria-label="Enter"]', by: 0, ifShown: true },
+    ],
+  }),
+  // No key can be pressed while the session is ending, which the unanswered request keeps it at.
+  keyRowScene("keys-off", {
+    answers: { "api/sessions/loans/ending": { POST: { never: true } } },
+    steps: [
+      { click: "#control-menu" },
+      { click: "#end-session" },
+      { click: "#end-confirm" },
+      { press: "Escape" },
+      // Off the menu's button and into the view. The message box is off too, so by the terminal.
+      { click: "#terminal-frame" },
+    ],
+  }),
+];
+
 const SCENES = [
   { name: "waiting", board: "main", hash: "loans", ready: SESSION_SHOWN },
   {
@@ -4218,6 +4260,7 @@ const SCENES = [
   ...ERROR_SCENES,
   ...MESSAGE_BOX_SCENES,
   ...DEPLOYS_SCENES,
+  ...KEY_ROW_SCENES,
 ];
 
 const isStartedAnew = (name) => typeof BOARDS[name] === "function";
@@ -4394,7 +4437,10 @@ async function takePicture(browser, job) {
     let held = false;
     for (const step of steps) {
       if (step.in && !step.in.includes(await arrangement())) continue;
-      if (step.ifShown && !(await tab.locator(step.click).isVisible()))
+      if (
+        step.ifShown &&
+        !(await tab.locator(step.click ?? step.hold).isVisible())
+      )
         continue;
       if (step.click) {
         await (await find(step.click)).click();
