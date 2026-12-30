@@ -1,5 +1,5 @@
 import assert from "node:assert";
-import { afterEach, beforeEach, test, vi } from "vitest";
+import { afterEach, beforeAll, beforeEach, test, vi } from "vitest";
 
 beforeEach(() => vi.resetModules());
 afterEach(() => {
@@ -133,6 +133,13 @@ async function loaded({ taken = [] as string[] } = {}) {
     Form,
   };
 }
+
+/* The first load of the modules is many times slower than the later ones, and on a loaded machine
+   can outlast the limit of a case. A case ended while it loads still runs on, and writes into the
+   stores that the next case reads. */
+beforeAll(async () => {
+  await loaded();
+}, 30_000);
 
 const OPENED = {
   sid: "b",
