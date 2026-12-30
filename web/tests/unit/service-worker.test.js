@@ -216,8 +216,9 @@ function worker(
       const replies = [];
       const port = { postMessage: (reply) => replies.push(copy(reply)) };
       await dispatch("message", { data: { type: KEEP_PAGE }, ports: [port] });
-      assert.strictEqual(replies.length, 1);
-      return replies[0].result;
+      const results = replies.filter((reply) => "result" in reply);
+      assert.strictEqual(results.length, 1);
+      return results[0].result;
     },
     push(text) {
       const data = text === null ? null : { json: () => JSON.parse(text) };
@@ -866,6 +867,32 @@ test("the kept page outlives the worker that kept it", async () => {
   const { device } = await holdingOld();
 
   assert.strictEqual(await shownWithoutHost(worker([], { device })), OLD.html);
+});
+
+test("a keep is acknowledged before the host is asked, and its result follows", async () => {
+  let arrive;
+  const document = new Promise((resolve) => (arrive = resolve));
+  const run = worker([], {
+    host: madeUpHost({ ...NEW.files, [SCOPE]: document }),
+  });
+  const replies = [];
+  const port = {
+    postMessage: (reply) =>
+      replies.push({ ...reply, hostAsked: run.host.asked.length > 0 }),
+  };
+
+  const kept = run.dispatch("message", {
+    data: { type: KEEP_PAGE },
+    ports: [port],
+  });
+  await settled();
+  assert.deepStrictEqual(replies, [{ acknowledged: true, hostAsked: false }]);
+
+  arrive(NEW.files[SCOPE]);
+  await kept;
+  assert.deepStrictEqual(replies.slice(1), [
+    { result: "kept", hostAsked: true },
+  ]);
 });
 
 test("a message that asks for no keep is ignored", async () => {

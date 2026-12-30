@@ -369,6 +369,43 @@ test(
 );
 
 test(
+  "a window left open follows a host that goes back to a worker without the kept page, after one reload",
+  ANY_SIZE,
+  async ({ context, host }) => {
+    const { page, loads } = await openFirst(context);
+    const { page: other } = await openAgain(context);
+    await expectBuild(other, "first");
+    await page.evaluate(() => {
+      navigator.serviceWorker.addEventListener("controllerchange", () => {
+        document.documentElement.dataset.workerChanged = "";
+      });
+    });
+    host.serve("older");
+    host.serveWorker(fs.readFileSync(OLDER_WORKER, "utf8"));
+
+    await other.reload();
+    await expectBuild(other, "older");
+    await expect(page.locator("html")).toHaveAttribute("data-worker-changed");
+    await expectBuild(page, "first");
+    expect(loads()).toBe(1);
+
+    await returnAndCompare(page);
+    /* The page's wait for the worker begins some time after the comparison. */
+    await expect
+      .poll(async () => {
+        await page.clock.runFor(5000);
+        return loads();
+      })
+      .toBe(2);
+    await expectBuild(page, "older");
+
+    for (let round = 0; round < 3; round++) await returnAndCompare(page);
+    await expectBuild(page, "older");
+    expect(loads()).toBe(2);
+  },
+);
+
+test(
   "nothing below api/ is kept or answered by the device, and the kept board is the board's own text",
   ANY_SIZE,
   async ({ context, host, sessions }) => {

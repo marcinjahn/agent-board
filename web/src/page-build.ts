@@ -145,9 +145,14 @@ async function hostBuild(): Promise<PageBuild | null> {
   }
 }
 
-/* What became of the host's page build at the worker. A worker that does not answer in time counts as
-   a host that does not: it may still be fetching. */
+/* What became of the host's page build at the worker. One that acknowledged the message and gives no
+   result in time counts as a host that does not answer: it may still be fetching. One that did not
+   even acknowledge it counts as no worker: it is an older one, which knows nothing of the kept page
+   and would never answer. */
 type Kept = "kept" | "refused" | "unanswered" | "no worker";
+
+/* The worker sends the first at once and the second when the keep is over. */
+type KeepReply = { acknowledged: true } | { result: Kept };
 
 async function keepOnDevice(): Promise<Kept> {
   if (!("serviceWorker" in navigator)) return "no worker";
@@ -158,14 +163,20 @@ async function keepOnDevice(): Promise<Kept> {
   if (!worker) return "no worker";
   return new Promise((resolve) => {
     const { port1, port2 } = new MessageChannel();
+    let acknowledged = false;
     const settle = (kept: Kept) => {
       clearTimeout(timer);
       port1.close();
       resolve(kept);
     };
-    const timer = setTimeout(() => settle("unanswered"), WORKER_WAIT_MS);
-    port1.onmessage = ({ data }: MessageEvent<{ result: Kept }>) =>
-      settle(data.result);
+    const timer = setTimeout(
+      () => settle(acknowledged ? "unanswered" : "no worker"),
+      WORKER_WAIT_MS,
+    );
+    port1.onmessage = ({ data }: MessageEvent<KeepReply>) => {
+      if ("result" in data) settle(data.result);
+      else acknowledged = true;
+    };
     worker.postMessage({ type: PageBuildRules.KEEP_PAGE }, [port2]);
   });
 }

@@ -68,7 +68,8 @@ type Answer = {
 
 /* A page that runs the page build "old" in a window whose session storage is `session`, before
    anything follows the host. The host serves `state.host`, a page build by name or another answer,
-   and is away with null; the worker answers a keep with `state.kept`, or not at all with null. */
+   and is away with null; the worker acknowledges a keep and gives `state.kept` as its result, or none
+   with null, while one that is `state.older` says nothing at all. */
 async function opened({
   running = "old",
   session = new Map<string, string>(),
@@ -87,6 +88,7 @@ async function opened({
     /* What the host's answer waits for. */
     held: null as Promise<void> | null,
     kept: "kept" as string | null,
+    older: false,
     writing: false,
     field: { value: "" },
     asked: 0,
@@ -159,6 +161,8 @@ async function opened({
     postMessage(message: unknown, [port]: Channel["port2"][]) {
       assert.deepStrictEqual(message, { type: KEEP_PAGE });
       state.keeps++;
+      if (state.older) return;
+      port?.postMessage({ acknowledged: true });
       if (state.kept !== null) port?.postMessage({ result: state.kept });
     },
   };
@@ -338,7 +342,7 @@ test("a keep that the host left unanswered is tried again at the next return", a
   assert.strictEqual(run.state.reloads, 1);
 });
 
-test("a worker that says nothing for ten seconds is asked again at the next return", async () => {
+test("a worker that acknowledges a keep and then says nothing for ten seconds is asked again at the next return", async () => {
   const run = await opened();
   run.state.kept = null;
   run.Page.followPageBuild();
@@ -353,6 +357,40 @@ test("a worker that says nothing for ten seconds is asked again at the next retu
   await settled();
 
   assert.strictEqual(run.state.keeps, 2);
+  assert.strictEqual(run.state.reloads, 1);
+});
+
+test("a worker that acknowledges no keep for ten seconds is passed over, with one reload", async () => {
+  const run = await opened();
+  run.state.older = true;
+  run.Page.followPageBuild();
+  await vi.advanceTimersByTimeAsync(9999);
+  await readBoard(run);
+  assert.strictEqual(run.state.reloads, 0);
+
+  await vi.advanceTimersByTimeAsync(1);
+  assert.strictEqual(run.state.reloads, 1);
+
+  for (let round = 0; round < 3; round++) {
+    run.page.fire("visibilitychange");
+    await vi.advanceTimersByTimeAsync(10000);
+    await readBoard(run);
+  }
+  assert.strictEqual(run.state.keeps, 1);
+  assert.strictEqual(run.state.reloads, 1);
+});
+
+test("a reload past a worker that acknowledges no keep is held back like any other", async () => {
+  const run = await opened();
+  run.state.older = true;
+  run.state.writing = true;
+  run.Page.followPageBuild();
+  await vi.advanceTimersByTimeAsync(10000);
+  assert.strictEqual(run.state.reloads, 0);
+
+  run.state.writing = false;
+  await readBoard(run);
+
   assert.strictEqual(run.state.reloads, 1);
 });
 

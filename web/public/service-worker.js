@@ -449,6 +449,8 @@ self.addEventListener("fetch", function (event) {
 self.addEventListener("message", function (event) {
   const port = event.ports[0];
   if (!port || !event.data || event.data.type !== KEEP_PAGE) return;
+  /* Tells the page that this worker knows the message, however long the keep takes. */
+  port.postMessage({ acknowledged: true });
   event.waitUntil(
     keepHostPage().then((result) => port.postMessage({ result })),
   );
