@@ -557,6 +557,30 @@ for (const width of [375, 320]) {
   });
 }
 
+test.describe("over a keyboard that leaves very little and closes late", () => {
+  test.use({ viewport: { width: 375, height: PHONE_HEIGHT } });
+
+  test("everything is back where it was once the field loses the focus before the height grows", async ({
+    page,
+    sessions,
+  }) => {
+    const opened = await openDecision({ page, sessions });
+    const { keyboard, sheet, field, settle, standing } = opened;
+    const before = await standing();
+    await field.tap();
+    await keyboard.leaves({ height: 300, top: PHONE_HEIGHT - 300 });
+    await page.clock.runFor(FRAME_MS);
+    await keyboard.leaves({ height: 200, top: PHONE_HEIGHT - 200 });
+    await settle();
+    await expect(sheet).toHaveAttribute("data-room", "scrolling-foot");
+    await field.blur();
+    await settle();
+    await keyboard.closes();
+    await settle();
+    expect(await standing()).toEqual(before);
+  });
+});
+
 test.describe("in a window that the keyboard itself shrinks, as on Android", () => {
   test.use({ viewport: { width: 375, height: PHONE_HEIGHT } });
 

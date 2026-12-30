@@ -373,11 +373,12 @@ function readViewport({ again = false, waited = false } = {}): void {
      presses its button. */
   const dismissed =
     hadKeyboard && fieldFocused && LayoutStore.keyboardUse.value === null;
-  if (typedSheet && (dismissed || !inUse)) putBack(typedSheet);
-  if (!inUse && typedSheet) {
+  if (typedSheet && !inUse) {
+    /* The mark goes first: under it the pane may be no scroll box, and would ignore its place. */
     markSheetRoom(typedSheet.sheet, null);
+    putBack(typedSheet);
     typedSheet = null;
-  }
+  } else if (typedSheet && dismissed) putBack(typedSheet);
   /* Coming to rest, or into use again, moves the page only where the visible viewport is not the
      whole window. */
   const moved =
