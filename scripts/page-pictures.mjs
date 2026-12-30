@@ -2365,7 +2365,8 @@ const WORK_PHASES_MOVED = [
    rests on in the picture; without it the pointer is over nothing that was pressed.
    The step `hold` presses what it names and moves it `by` pixels to the side without letting go;
    the picture is then taken with the pointer still down. With `ifShown`, a `click` or `hold` is left
-   out where what it names is not shown.
+   out where what it names is not shown. The step `hangUp` loses the terminal's connection, refuses
+   every further one and waits until the page holds what it names, shown or not.
    A scene's `terminal` has the `output` of routeTerminals() and, where it keeps one, its `size`. */
 const TO_THE_LIST = { click: "#sessions-back", in: ["phone"] };
 /* A desk too narrow for three panes starts with the sessions as a rail. */
@@ -3702,6 +3703,23 @@ const KEY_ROW_SCENES = [
       { click: "#terminal-frame" },
     ],
   }),
+  keyRowScene("keys-keyboard-held", {
+    steps: [
+      { click: CONTROL_FIELD },
+      KEYBOARD_UP,
+      { hold: '#key-row button[aria-label="Enter"]', by: 0, ifShown: true },
+    ],
+    standIn: true,
+  }),
+  // A lost connection leaves the message field usable, so the keyboard stays open.
+  keyRowScene("keys-keyboard-off", {
+    steps: [
+      { click: CONTROL_FIELD },
+      KEYBOARD_UP,
+      { hangUp: "#key-row button:disabled" },
+    ],
+    standIn: true,
+  }),
 ];
 
 const SCENES = [
@@ -4372,7 +4390,7 @@ async function takePicture(browser, job) {
           }),
       );
     const terminal = job.scene.terminal ?? TERMINAL;
-    await routeTerminals(tab, terminal.output, terminal.size);
+    const hangUp = await routeTerminals(tab, terminal.output, terminal.size);
     const { added, answers = {}, silent = [] } = job.scene;
     if (added)
       await tab.route(isAt("api/board"), async (route) => {
@@ -4496,6 +4514,12 @@ async function takePicture(browser, job) {
       } else if (step.lose) {
         await tab.route(isAt("api/board"), (route) => route.abort());
         await find("#note:not(:empty)");
+      } else if (step.hangUp) {
+        await hangUp();
+        await tab
+          .locator(step.hangUp)
+          .first()
+          .waitFor({ state: "attached", timeout: 5000 });
       } else if (step.unfold) {
         const folds = "#app button:is(.fold, .grouped-unfold, .grouped-label)";
         const folded = tab.locator(`${folds}[aria-expanded="false"]:visible`);

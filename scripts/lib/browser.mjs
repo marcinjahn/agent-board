@@ -70,12 +70,19 @@ export async function openBrowser(run, { args = [], env } = {}) {
  * of a `fixedSize` keeps that size; any other follows the size the page has room for. `output` is
  * the bytes, or what draws them for a number of columns, which such a session then does again at
  * every size it takes, as a program does.
+ *
+ * Returns what loses the connection for good: it closes the open one, and every further one is
+ * closed before it opens.
  */
 export async function routeTerminals(tab, output, fixedSize) {
   const draws = typeof output === "function";
+  let connection = null;
+  let refuses = false;
   await tab.routeWebSocket(
     /\/api\/(sessions|start)\/[^/]+\/terminal$/,
     (socket) => {
+      if (refuses) return socket.close();
+      connection = socket;
       const size = (cols, rows) =>
         socket.send(JSON.stringify({ type: "size", cols, rows }));
       socket.send(JSON.stringify({ type: "reset" }));
@@ -96,4 +103,8 @@ export async function routeTerminals(tab, output, fixedSize) {
       });
     },
   );
+  return async () => {
+    refuses = true;
+    await connection?.close();
+  };
 }
