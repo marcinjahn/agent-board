@@ -423,8 +423,8 @@ of one must hold is checked in `board_core::reports`. Keep these rules:
   (`waitingCount()`), but never in what is handed back or delivered (`needsYou()`), and it changes no
   session's state.
 - A report that is not open, and one the user replied to whose delivery is not in trouble, is in
-  "Read reports" of the folded "Finished" and counts nowhere: no count, dot, mark, number in the
-  title, notification, push or place on the floating bar comes from it.
+  the fold "Read reports" and counts nowhere: no count, dot, mark, number in the title,
+  notification, push or place on the floating bar comes from it.
 - Its body is Markdown that becomes elements and text, never HTML, and nothing in it runs or loads.
   `web/src/rules/report-text.ts` reads the subset and `components/report-body.tsx` draws it; there is
   no Markdown library.
@@ -480,8 +480,9 @@ On the page `components/custom-view.tsx` draws a view of the place Items as a gr
 (`ViewGroup` of `components/view-frame.tsx`). Neither knows a view by name. The rows of a read view
 are no items: they have no `item`, number or `data-item`, and only the initiative's have
 `data-step`, so code that walks the lists' rows must not take each for an item. The page's own
-groups of items (`components/items-frame.tsx`) are no registered view. The fold of "Finished" is
-kept in memory only; "Completed" is a fold of the view `initiative`, stored like its others.
+groups of items (`components/items-frame.tsx`) are no registered view. The state of each of their
+folds, "Read reports", "Finished items" and "Closed pull requests", is kept in memory only, until
+another session is selected; "Completed" is a fold of the view `initiative`, stored like its others.
 
 ## The live board
 

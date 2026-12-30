@@ -828,12 +828,10 @@ The place Items is a list of short rows in groups, in this order:
 5. a group for each block that only some sessions have, such as the rows of a deploy hub. The
    [initiative](#the-initiative-section) is instead the place Initiative;
 6. "Waiting on others": also an answer of yours that could not be delivered or was not confirmed;
-7. "Finished" with its number, folded: under "Read reports" the reports you have read or replied
-   to, under "Finished items" the other finished items and, under "Closed pull requests", the pull
-   requests that are merged, closed, done or dropped. Each of the three shows its newest 5, and
-   "Show N more" the rest. Its label also says how many read reports it holds, such as
-   "Finished 12 · 7 read reports". It stays open until you select another session, and a search
-   opens it.
+7. Three folds with their numbers: "Read reports", those you have read or replied to; "Finished
+   items", the other finished ones; and "Closed pull requests", those merged, closed, done or
+   dropped. Each opens on its own and is closed at first. It shows its newest 5, and "Show N more"
+   the rest, and stays open until you select another session. A search opens those with a match.
 
 A group with nothing in it is left out. The order is the same whatever waits and at every window
 size. Within "Needs you", the dialogs come first, then the items in the order the session gave them,
@@ -848,8 +846,8 @@ sheet has the whole text, the commands, the answers to choose from and the butto
 beside the sheet, Escape or going back closes it. In a field with text in it, the first Escape only
 leaves the field.
 
-An item you have answered or ticked moves to "Finished", or to "Waiting on others" while its delivery
-is in trouble. One that the session opens again is back under "Needs you", marked "asked again"
+An item you have answered or ticked moves to "Finished items", or to "Waiting on others" while its
+delivery is in trouble. One that the session opens again is back under "Needs you", marked "asked again"
 until the page is loaded again.
 
 The search field is there when the session has an item, or a block that can be searched, and `/`
@@ -887,7 +885,7 @@ text and two buttons:
 - "Reply…" opens a field. "Send reply" types what you wrote into the session, see [Answers from the
   page](#answers-from-the-page), and the session takes it as your next message and acts on it.
 
-A read report is found again under "Read reports" in "Finished", and its sheet shows its text. Its
+A read report is found again in the fold "Read reports", and its sheet shows its text. Its
 row tells when you read it or replied to it, such as "read 14:02", or "read 28 Dec" for another day,
 and it stays there as long as the session's board, also after the session has ended. A session that
 writes a report open again makes it unread: a reply that was already sent is dropped, and one that

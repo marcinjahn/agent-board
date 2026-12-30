@@ -659,14 +659,15 @@ What browsers do, as read on 2026-12-30:
   the words they add to its title (`labels()`), the rows of a view with its head first, as they are
   now or in a search (`framed()`), the mark of a view's row (`rowMark()`) and the memory of folds,
   also as several tabs share it (`mergedFolds()`).
-- The Overview's lists are groups of rows (`ListGroup` of `components/grouped-list.tsx`), and
-  "Finished" and "Completed" are each a folded end of groups (`FoldedEnd`). A view module makes a
-  group with `tools.group`, never with `tools.row`. The number beside a group's name is plain; only a
-  number of what needs the user, which in a session's count takes in its unread reports, is a
-  `Count`: amber, and quiet where reports alone make it up (`countClass()` of `marks.ts`).
-  "Finished" has up to three groups, "Read reports" (key `read-reports`), "Finished items" and
-  "Closed pull requests"; an empty one is left out. The label of a folded end can carry words
-  beside its number, as "Finished" says how many read reports it holds.
+- The Overview's lists are groups of rows (`ListGroup` of `components/grouped-list.tsx`), and a
+  list can close with folded ends of groups (`FoldedEnd`), as the initiative's does with
+  "Completed". A view module makes a group with `tools.group`, never with `tools.row`. The number
+  beside a group's name is plain; only a number of what needs the user, which in a session's count
+  takes in its unread reports, is a `Count`: amber, and quiet where reports alone make it up
+  (`countClass()` of `marks.ts`). The items end in up to three folded ends that follow each other,
+  "Read reports" (key `read-reports`), "Finished items" (`finished-items`) and "Closed pull
+  requests" (`finished-prs`), each with its own label and number and one group without a label
+  inside; an empty one is left out.
   `rules/item-groups.ts` decides the groups of items, `rules/view-head.ts` the head of a
   view, and `rules/row-lines.ts` and `rules/row-marks.ts` a row's second line and mark.
   A `nested` row, such as a task's under its phase, begins where the text of the row above it does,
@@ -702,7 +703,7 @@ What browsers do, as read on 2026-12-30:
   initiative alone, and the place that is out of sight stays as it was drawn last (`PlaceContent`
   of `components/overview.tsx`). `main-items` has, in this order whatever waits: "Needs you",
   "To read", the notice of the start, "Pull requests, in merge order", the custom views, "Waiting on
-  others" and the folded "Finished".
+  others" and the folds "Read reports", "Finished items" and "Closed pull requests".
   While the Control view stands alone they stay in their containers, hidden and as they were drawn last
   (`hiddenLists` of `stores/drawing.ts`), until another session comes on screen; `lists` is `null`
   then, and whatever acts on rows goes by that.
@@ -738,9 +739,9 @@ What browsers do, as read on 2026-12-30:
   the row of pending images comes, goes or moves. What is corrected by is the row being looked at, or,
   where the user folds or unfolds something, the button they pressed: `redraw()` and `keepPlace()`
   take it, and then only it and the first row in sight, which serves when the button is gone
-  afterwards, are measured before the change. A press on "Finished" goes to
-  `changeFinishedFold()` of `folds.ts` and one on "Completed" to its `changeFold()`, whose redraw
-  opens or closes it, so that the button is seen before. Which rows are not folded away follows from
+  afterwards, are measured before the change. A press on a fold of the items goes to
+  `changeFinishedFold()` of `folds.ts` with the fold's key, and one on "Completed" to its
+  `changeFold()`, whose redraw opens or closes it, so that the button is seen before. Which rows are not folded away follows from
   the lists that are drawn (`openRows()`), for `markCursor()` too. The user's own opening of the
   start form does not go through it.
   At its very top and end the page does what every web page does, on purpose:

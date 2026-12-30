@@ -1188,6 +1188,136 @@ const READ_AT = {
   },
 };
 
+/* ---------- folded ends of a session's items ---------- */
+
+const openAction = (title) => ({ kind: "action", title });
+const doneAction = (title) => ({ ...openAction(title), status: "done" });
+const closedPr = (number, title) => ({
+  kind: "pr",
+  title,
+  url: `https://github.com/${DEPLOY_OWNER}/lending-library/pull/${number}`,
+  status: "done",
+});
+
+/* The open items of `overdue` are many, so that the folds are reached only by scrolling. */
+const FOLDS_BOARD = {
+  overdue: {
+    title: "Overdue loans",
+    turn: stopped(5),
+    items: {
+      "fine-cap": {
+        kind: "decision",
+        title: "Is there a highest fine per loan?",
+        options: [{ label: "Yes" }, { label: "No" }],
+      },
+      "grace-days": {
+        kind: "decision",
+        title: "How many days pass before the first fine?",
+        options: [{ label: "Two" }, { label: "Five" }],
+      },
+      "desk-sign": openAction("Put up the new sign at the desk"),
+      "letter-paper": openAction("Order paper for the letters"),
+      "address-check": openAction("Check the addresses that came back"),
+      "volunteer-rota": openAction("Name who makes the calls on Friday"),
+      "fine-table": openAction("Sign the fine table"),
+      "film-shelf": openAction("Count the films that are out"),
+      "branch-hours": openAction("Confirm the opening hours of each branch"),
+      "returns-box": openAction("Empty the returns box before the count"),
+      "lost-books": openAction("Mark the books that are given up as lost"),
+      "member-notes": openAction("Read the notes on blocked members"),
+      "due-slips": {
+        kind: "pr",
+        title: "Print the due date on the loan slip",
+        url: `https://github.com/${DEPLOY_OWNER}/lending-library/pull/51`,
+      },
+      "letter-printer": {
+        kind: "waiting",
+        title: "The repair of the letter printer",
+      },
+      "bank-answer": {
+        kind: "waiting",
+        title: "The bank's answer about card payments",
+      },
+      "long-overdue": readReport("Which loans are more than a month late"),
+      "card-notes": readReport(LONG_TITLE),
+      "reminder-times": readReport("When a reminder is read soonest"),
+      "reminder-replies": readReport("What members answer to a reminder"),
+      "fine-history": readReport("How the fines have changed"),
+      "other-libraries": readReport("What other libraries charge"),
+      "old-letters": readReport("What the old letters said"),
+      "reminder-draft": doneAction("Write the first reminder"),
+      "export-loans": doneAction("Export the list of late loans"),
+      "call-list": doneAction("Draw up the list of members to call"),
+      "old-stamps": {
+        ...openAction("Order new date stamps"),
+        status: "dropped",
+      },
+      "letter-language": {
+        kind: "decision",
+        title: "Which language are the letters in?",
+        status: "done",
+        options: [{ label: "One" }, { label: "Both" }],
+      },
+      "count-days": closedPr(48, "Count only the days the library is open"),
+      "block-renewals": closedPr(49, "Refuse a renewal while a fine is unpaid"),
+    },
+  },
+  donations: {
+    title: "Book donations",
+    turn: stopped(12),
+    items: {
+      "what-arrives": readReport("What arrives in the donation boxes"),
+      "shelf-space": readReport("How much shelf space is left"),
+    },
+  },
+  stocktake: {
+    title: "Stocktake of the reading room",
+    turn: stopped(18),
+    items: {
+      "label-shelves": doneAction("Label the shelves"),
+      "borrow-scanner": doneAction("Borrow a second scanner"),
+    },
+  },
+};
+
+/* When each closed item of FOLDS_BOARD was closed, which is told to the page alone as in READ_AT. */
+const FOLDS_CLOSED_AT = Object.fromEntries(
+  Object.entries({
+    overdue: {
+      "long-overdue": { minutes: 10 },
+      "card-notes": { minutes: 40 },
+      "reminder-times": { hours: 3 },
+      "reminder-replies": { days: 1 },
+      "fine-history": { days: 4 },
+      "other-libraries": { days: 11 },
+      "old-letters": { days: 35 },
+      "reminder-draft": { minutes: 25 },
+      "export-loans": { hours: 2 },
+      "call-list": { days: 1 },
+      "old-stamps": { days: 6 },
+      "letter-language": { days: 14 },
+      "count-days": { hours: 1 },
+      "block-renewals": { days: 3 },
+    },
+    donations: {
+      "what-arrives": { minutes: 50 },
+      "shelf-space": { days: 2 },
+    },
+    stocktake: {
+      "label-shelves": { hours: 4 },
+      "borrow-scanner": { days: 5 },
+    },
+  }).map(([sid, items]) => [
+    sid,
+    Object.fromEntries(
+      Object.entries(items).map(([id, before]) => [
+        id,
+        { resolvedAt: ago(before) },
+      ]),
+    ),
+  ]),
+);
+
 /* A board defined as a function is started anew for each picture: its times and the page's fixed
    clock are then both the moment of that start. */
 const BOARDS = {
@@ -1545,6 +1675,7 @@ const BOARDS = {
     },
   },
   read: READ_BOARD,
+  folds: FOLDS_BOARD,
 };
 
 /* By board, the sessions whose board file is not JSON. */
@@ -2536,23 +2667,29 @@ const STAND_IN_KEYBOARD_SCENES = [
   keyboardScene("action", [{ click: "#it-shelf-codes" }, KEYBOARD_UP]),
 ];
 
+/* What `added` tells the page of items, given by session and item. */
+const addedItems = (bySession) => ({
+  sessions: Object.fromEntries(
+    Object.entries(bySession).map(([sid, items]) => [sid, { items }]),
+  ),
+});
+
 /* A scene of READ_BOARD. */
 function readScene(name, { hash = "renewals", steps = [], ...more } = {}) {
-  const sessions = Object.fromEntries(
-    Object.entries(READ_AT).map(([sid, items]) => [sid, { items }]),
-  );
   return {
     name,
     board: "read",
     hash,
     ready: SESSION_SHOWN,
-    added: { sessions },
+    added: addedItems(READ_AT),
     steps,
     ...more,
   };
 }
 
-const OPEN_THE_FINISHED = { click: "#finished-toggle" };
+const OPEN_THE_READ_REPORTS = { click: "#read-reports-toggle" };
+const OPEN_THE_FINISHED_ITEMS = { click: "#finished-items-toggle" };
+const OPEN_THE_CLOSED_PRS = { click: "#finished-prs-toggle" };
 const SHOW_THE_OLDER_REPORTS = {
   click: '#items-read-reports button:has-text("Show 2 more")',
 };
@@ -2562,7 +2699,7 @@ function readSheetScene(name, shows, answers) {
   return readScene(name, {
     answers,
     steps: [
-      OPEN_THE_FINISHED,
+      OPEN_THE_READ_REPORTS,
       { click: "#it-renewal-notes" },
       { show: `#opened-row ${shows}` },
     ],
@@ -2574,9 +2711,9 @@ const READ_TEXT_ADDRESS = "api/sessions/renewals/items/renewal-notes";
 
 const READ_SCENES = [
   readScene("read-reports-closed"),
-  readScene("read-reports-open", { steps: [OPEN_THE_FINISHED] }),
+  readScene("read-reports-open", { steps: [OPEN_THE_READ_REPORTS] }),
   readScene("read-reports-all", {
-    steps: [OPEN_THE_FINISHED, SHOW_THE_OLDER_REPORTS],
+    steps: [OPEN_THE_READ_REPORTS, SHOW_THE_OLDER_REPORTS],
   }),
   readSheetScene("read-report-opened", ".report-text"),
   readSheetScene("read-report-loading", '[role="status"]:has-text("Loading")', {
@@ -2587,11 +2724,11 @@ const READ_SCENES = [
   }),
   readScene("read-reports-ended", {
     hash: "holds",
-    steps: [OPEN_THE_FINISHED],
+    steps: [OPEN_THE_READ_REPORTS],
   }),
   readScene("read-reports-only", {
     hash: "receipts",
-    steps: [OPEN_THE_FINISHED],
+    steps: [OPEN_THE_READ_REPORTS],
   }),
   readScene("read-reports-only-list", {
     hash: "receipts",
@@ -2632,6 +2769,54 @@ function startFormScene(name, { answers = START_ANSWERS, steps = [] } = {}) {
   };
 }
 
+/* A scene of FOLDS_BOARD, by default the end of the session that has all three folds. */
+function foldsScene(name, { hash = "overdue", steps = [], ...more } = {}) {
+  return {
+    name,
+    board: "folds",
+    hash,
+    ready: SESSION_SHOWN,
+    added: addedItems(FOLDS_CLOSED_AT),
+    steps,
+    atEnd: true,
+    ...more,
+  };
+}
+
+const OPEN_ALL_THE_FOLDS = [
+  OPEN_THE_READ_REPORTS,
+  OPEN_THE_FINISHED_ITEMS,
+  OPEN_THE_CLOSED_PRS,
+];
+
+const FOLDS_SCENES = [
+  foldsScene("finished-folds-closed"),
+  foldsScene("finished-folds-reports", { steps: [OPEN_THE_READ_REPORTS] }),
+  foldsScene("finished-folds-items", { steps: [OPEN_THE_FINISHED_ITEMS] }),
+  foldsScene("finished-folds-prs", { steps: [OPEN_THE_CLOSED_PRS] }),
+  foldsScene("finished-folds-two", {
+    steps: [OPEN_THE_READ_REPORTS, OPEN_THE_FINISHED_ITEMS],
+  }),
+  foldsScene("finished-folds-all", { steps: OPEN_ALL_THE_FOLDS }),
+  foldsScene("finished-folds-all-middle", {
+    steps: OPEN_ALL_THE_FOLDS,
+    atEnd: false,
+    scrolled: 0.7,
+  }),
+  foldsScene("finished-folds-only-reports", {
+    hash: "donations",
+    atEnd: false,
+  }),
+  foldsScene("finished-folds-only-items", {
+    hash: "stocktake",
+    atEnd: false,
+  }),
+  foldsScene("finished-folds-search", {
+    steps: [{ fill: "#q", text: "reminder" }],
+    atEnd: false,
+  }),
+];
+
 const SCENES = [
   { name: "waiting", board: "main", hash: "loans", ready: SESSION_SHOWN },
   {
@@ -2639,7 +2824,7 @@ const SCENES = [
     board: "main",
     hash: "loans",
     ready: SESSION_SHOWN,
-    steps: [{ click: "#finished-toggle" }],
+    steps: [OPEN_THE_FINISHED_ITEMS],
     atEnd: true,
   },
   {
@@ -3184,6 +3369,7 @@ const SCENES = [
   ROW_SENTENCES,
   ...TAG_SCENES,
   ...READ_SCENES,
+  ...FOLDS_SCENES,
 ];
 
 const isStartedAnew = (name) => typeof BOARDS[name] === "function";
