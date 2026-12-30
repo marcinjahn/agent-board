@@ -638,6 +638,43 @@ async fn a_device_whose_visible_page_was_given_a_notice_is_not_sent_it() {
     background.await.expect("the background tasks ended");
 }
 
+#[tokio::test(start_paused = true)]
+async fn a_deployment_that_waits_is_sent_once_and_not_to_the_device_that_shows_it() {
+    let stand_in = PushStandIn::new();
+    stand_in.presence.set(Presence::Away);
+    let harness = Harness::with_push(
+        |config| {
+            listen(config);
+            config.deploy_owners = ["example-org".to_owned()].into();
+        },
+        &stand_in,
+    );
+    let visible = subscribe(&harness, 1).await;
+    subscribe(&harness, 2).await;
+    let background = harness.app.spawn_background().expect("background tasks");
+    // Lets the engine see the devices before the deployment waits.
+    tokio::time::sleep(Duration::from_secs(1)).await;
+
+    // With no hub to take it, a deployment waits for one from its start.
+    let asked = harness
+        .post(
+            "/api/deploy-requests",
+            &json!({"url": "https://github.com/example-org/shop/pull/42"}),
+        )
+        .await;
+    assert!(asked.status.is_success(), "{}", asked.text());
+    let path = format!("/api/board?visibleTo={visible}");
+    let reply = harness.get(&path).await;
+    assert_eq!(reply.json()["deploys"]["waiting"], 1);
+    tokio::time::sleep(Duration::from_secs(60)).await;
+    assert_eq!(stand_in.sent_to(), [endpoint(2)]);
+
+    tokio::time::sleep(Duration::from_secs(600)).await;
+    assert_eq!(stand_in.sent_to(), [endpoint(2)]);
+    harness.app.shutdown().cancel();
+    background.await.expect("the background tasks ended");
+}
+
 #[tokio::test]
 async fn the_board_is_answered_the_same_whatever_device_it_is_visible_to() {
     let on = board(&PushStandIn::new());

@@ -5,7 +5,11 @@ import { test } from "vitest";
 
 import * as MirroredItems from "../../src/rules/mirrored-items.ts";
 import * as NotificationRules from "../../src/rules/notification-rules.ts";
-import type { Session } from "../../src/payloads.ts";
+import type {
+  DeployCall,
+  DeploysSummary,
+  Session,
+} from "../../src/payloads.ts";
 import type {
   Notice,
   NoticeRecord,
@@ -127,7 +131,10 @@ class Tab {
   }
 
   poll(...sessions: NoticeSession[]) {
-    const current = NotificationRules.notices(sessions);
+    return this.pollNotices(NotificationRules.notices(sessions));
+  }
+
+  pollNotices(current: Notice[]) {
     const step = NotificationRules.poll({
       previous: this.previous,
       current,
@@ -161,9 +168,17 @@ class Tab {
 
   /* Polls the same board twice, the second time standing for the poll within the settle time. */
   see(...sessions: NoticeSession[]) {
-    this.poll(...sessions);
+    return this.seeNotices(NotificationRules.notices(sessions));
+  }
+
+  seeCalls(...calls: DeployCall[]) {
+    return this.seeNotices(NotificationRules.noticesOfDeploys(calls));
+  }
+
+  seeNotices(current: Notice[]) {
+    this.pollNotices(current);
     const waiting = this.waiting;
-    this.poll(...sessions);
+    this.pollNotices(current);
     assert.deepStrictEqual(this.waiting, []);
     this.waiting = waiting;
     return this.settle();
@@ -867,20 +882,77 @@ test("a notification says what it is for in its heading and whose it is in its b
   }
 });
 
-test("the sessions of a board's payload give the notices of every case", () => {
+const HELD: DeployCall = {
+  key: "held:shop-42:1",
+  kind: "held",
+  id: "shop-42",
+  repo: "shop",
+  number: 42,
+};
+
+test("a deploy that waits notifies once, and again when it waits anew", () => {
+  const tab = hiddenTab(NEEDS_YOU);
+  assert.deepStrictEqual(tab.seeCalls(), []);
+  assert.deepStrictEqual(tab.seeCalls(HELD), [
+    {
+      heading: "Deploy waits for your signal",
+      body: "shop #42",
+      tag: "agent-board deploys held:shop-42:1",
+      sid: "deploys",
+      view: null,
+      item: "shop-42",
+    },
+  ]);
+  assert.deepStrictEqual(tab.seeCalls(HELD), []);
+  assert.deepStrictEqual(
+    words(tab.seeCalls({ ...HELD, key: "held:shop-42:2" })),
+    [["Deploy waits for your signal", "shop #42"]],
+  );
+});
+
+test("a deploy that no longer waits is forgotten", () => {
+  const tab = hiddenTab(NEEDS_YOU);
+  tab.seeCalls();
+  tab.seeCalls(HELD);
+  assert.deepStrictEqual(Object.keys(tab.shared.record), [HELD.key]);
+  tab.seeCalls();
+  assert.deepStrictEqual(Object.keys(tab.shared.record), []);
+  assert.strictEqual(tab.seeCalls(HELD).length, 1);
+});
+
+test("a deploy that waited at the first poll does not notify", () => {
+  const tab = hiddenTab(NEEDS_YOU);
+  assert.deepStrictEqual(tab.seeCalls(HELD), []);
+  assert.deepStrictEqual(tab.seeCalls(HELD), []);
+});
+
+test("a deploy that waits is under the switch of what needs the user", () => {
+  const tab = hiddenTab({ turnEnded: true, reports: true });
+  tab.seeCalls();
+  assert.deepStrictEqual(tab.seeCalls(HELD), []);
+});
+
+test("a board's payload gives the notices of every case", () => {
   const files = fs.readdirSync(CASES);
   assert.ok(files.length > 0);
   for (const file of files) {
     const {
       name,
       sessions,
+      deploys,
       notices,
-    }: { name: string; sessions: Session[]; notices: unknown } = JSON.parse(
-      fs.readFileSync(path.join(CASES, file), "utf8"),
-    );
-    const made = NotificationRules.notices(
-      sessions.map((one) => NotificationRules.input(one, one.items)),
-    ).map((one) => ({
+    }: {
+      name: string;
+      sessions: Session[];
+      deploys?: DeploysSummary;
+      notices: unknown;
+    } = JSON.parse(fs.readFileSync(path.join(CASES, file), "utf8"));
+    const made = [
+      ...NotificationRules.notices(
+        sessions.map((one) => NotificationRules.input(one, one.items)),
+      ),
+      ...NotificationRules.noticesOfDeploys(deploys?.calls ?? []),
+    ].map((one) => ({
       ...one,
       entries: one.entries.map(({ key, id, of, detail }) => ({
         key,

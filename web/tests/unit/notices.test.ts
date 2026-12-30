@@ -1,7 +1,7 @@
 import assert from "node:assert";
 import { afterEach, beforeEach, test, vi } from "vitest";
 
-import type { Item } from "../../src/payloads.ts";
+import type { DeployCall, Item } from "../../src/payloads.ts";
 import { itemKey } from "../../src/rules/session-follow.ts";
 
 const NOTIFIED = "agent-board.notified";
@@ -66,6 +66,7 @@ async function loaded({ refusing = false } = {}) {
       log.push(`open ${sid} ${place}`);
       landings.push(TapStore.landing.value);
     },
+    openNoticedDeploy: (entry: string | null) => log.push(`deploys ${entry}`),
   }));
   vi.doMock("../../src/opened-row.ts", () => ({
     openRow: ({ key }: { key: string }, { by }: { by: string }) =>
@@ -75,6 +76,7 @@ async function loaded({ refusing = false } = {}) {
   const landings: unknown[] = [];
   const Notices = await import("../../src/notices.ts");
   const BoardStore = await import("../../src/stores/board.ts");
+  const DeploysStore = await import("../../src/stores/deploys.ts");
   const { lastNotices } = await import("../../src/stores/notifications.ts");
 
   /* Takes in a board whose session `a` has these items. */
@@ -96,12 +98,24 @@ async function loaded({ refusing = false } = {}) {
       })),
     );
   }
+  /* Takes in a board without items on which the owner is called for these deploys. */
+  function readCalls(...calls: DeployCall[]) {
+    DeploysStore.summary.value = {
+      stamp: "1",
+      waiting: calls.length,
+      underWay: 0,
+      offered: 0,
+      calls,
+    };
+    readItems([]);
+  }
   return {
     raised,
     log,
     values,
     read,
     readItems,
+    readCalls,
     Notices,
     BoardStore,
     TapStore,
@@ -131,6 +145,58 @@ test("a new item is notified of after the settle time, and a click goes to it", 
   assert.deepStrictEqual(landings, [
     { sid: "a", key: itemKey("a", "Which one?") },
   ]);
+});
+
+const HELD: DeployCall = {
+  key: "held:deploy-example-org-shop-42:5",
+  kind: "held",
+  id: "deploy-example-org-shop-42",
+  repo: "shop",
+  number: 42,
+};
+
+test("a deploy that waits is notified of once, and a click goes to its entry", async () => {
+  const { raised, log, readCalls } = await loaded();
+  readCalls();
+  readCalls(HELD);
+  await vi.advanceTimersByTimeAsync(SETTLED_MS);
+  assert.deepStrictEqual(
+    raised.map(({ title }) => title),
+    ["Deploy waits for your signal"],
+  );
+  readCalls(HELD);
+  await vi.advanceTimersByTimeAsync(SETTLED_MS);
+  assert.strictEqual(raised.length, 1);
+
+  raised[0]?.onclick?.();
+  assert.deepStrictEqual(log, [
+    "window",
+    "sheets closed",
+    "deploys deploy-example-org-shop-42",
+    "closed",
+  ]);
+});
+
+test("a click on the notice of a hub to accept goes to the place of the deploys", async () => {
+  const { raised, log, readCalls } = await loaded();
+  readCalls();
+  readCalls({ key: "accept:other", kind: "accept" });
+  await vi.advanceTimersByTimeAsync(SETTLED_MS);
+  raised[0]?.onclick?.();
+  assert.deepStrictEqual(log, [
+    "window",
+    "sheets closed",
+    "deploys null",
+    "closed",
+  ]);
+});
+
+test("a deploy that waited before the page was opened is not notified of", async () => {
+  const { raised, readCalls } = await loaded();
+  readCalls(HELD);
+  readCalls(HELD);
+  await vi.advanceTimersByTimeAsync(SETTLED_MS);
+  assert.strictEqual(raised.length, 0);
 });
 
 test("nothing is raised for an item that was closed or shown elsewhere before it settled", async () => {

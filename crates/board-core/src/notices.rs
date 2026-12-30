@@ -1,4 +1,4 @@
-//! Which notices a session of the board may notify of, and what each says.
+//! Which notices a session of the board, and its deployments, may notify of, and what each says.
 //!
 //! The page raises browser notifications by the same rules, in `notification-rules.ts`; the cases
 //! in `web/tests/fixtures/notices/` hold both to them. A session is taken as the JSON the board's
@@ -24,6 +24,10 @@ const WORKING_AGAIN_TEXT: &str = "Paused, but working again";
 /// What the board calls a session it shows no title for.
 pub const UNTITLED_SESSION: &str = "Untitled session";
 const UNTITLED_ITEM: &str = "Untitled item";
+/// What stands for a session id in a notice of the deployments: the word their place has in the
+/// page's address, which no session id is.
+pub const DEPLOYS: &str = "deploys";
+const DEPLOYS_TITLE: &str = "Deploys";
 
 /// What a notice is of.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -42,6 +46,8 @@ pub enum Kind {
     /// A paused session that works again.
     #[serde(rename = "workingAgain")]
     WorkingAgain,
+    /// Something among the deployments that waits for the owner.
+    Deploy,
 }
 
 impl Kind {
@@ -53,6 +59,7 @@ impl Kind {
             Self::Error => "error",
             Self::Turn => "turn",
             Self::WorkingAgain => "workingAgain",
+            Self::Deploy => "deploy",
         }
     }
 }
@@ -72,6 +79,12 @@ pub enum Subject {
     Error,
     Turn,
     WorkingAgain,
+    DeployHeld,
+    DeployFailed,
+    DeployAsks,
+    DeployNeedsHub,
+    DeployNoteUnread,
+    HubToAccept,
 }
 
 impl Subject {
@@ -91,6 +104,19 @@ impl Subject {
         }
     }
 
+    /// What a call of the deployments is of, `None` for a kind that is not known here.
+    fn of_call(kind: &str) -> Option<Self> {
+        Some(match kind {
+            "held" => Self::DeployHeld,
+            "failed" => Self::DeployFailed,
+            "asks" => Self::DeployAsks,
+            "needs_hub" => Self::DeployNeedsHub,
+            "note_unread" => Self::DeployNoteUnread,
+            "accept" => Self::HubToAccept,
+            _ => return None,
+        })
+    }
+
     const fn heading(self) -> &'static str {
         match self {
             Self::Decision => "Decision to make",
@@ -103,6 +129,12 @@ impl Subject {
             Self::Error => STOPPED_TEXT,
             Self::Turn => "Turn ended",
             Self::WorkingAgain => WORKING_AGAIN_TEXT,
+            Self::DeployHeld => "Deploy waits for your signal",
+            Self::DeployFailed => "Deploy failed",
+            Self::DeployAsks => "Deploy needs you",
+            Self::DeployNeedsHub => "Deploy needs a hub",
+            Self::DeployNoteUnread => "This hub does not read notes",
+            Self::HubToAccept => "A session says it is the deploy hub",
         }
     }
 }
@@ -147,10 +179,12 @@ impl Waiting {
     }
 }
 
-/// What one session may notify of in one kind.
+/// What one session may notify of in one kind, or one call of the deployments.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Notice {
+    /// The session's, or [`DEPLOYS`].
     pub sid: String,
+    /// The session's, or what names the deployment.
     pub title: String,
     pub kind: Kind,
     /// All the keys the notice is known by: those of its entries, and before them any other.
@@ -163,14 +197,15 @@ pub struct Notice {
 pub struct Shown {
     /// What the notification is for.
     pub heading: String,
-    /// The session's title, with the detail where there is one.
+    /// The notice's title, with the detail where there is one.
     pub body: String,
     /// Lets a notification replace an earlier one of the same things.
     pub tag: String,
     pub sid: String,
     /// The view a click opens, `None` for the one remembered for the session.
     pub view: Option<&'static str>,
-    /// The item a click opens: of several, the one that has waited longest.
+    /// The item a click opens: of several, the one that has waited longest. For a notice of the
+    /// deployments it is the queue entry, `None` for the place itself.
     pub item: Option<String>,
 }
 
@@ -221,6 +256,9 @@ impl Notice {
             Kind::Reports | Kind::Blocked | Kind::Error | Kind::Turn | Kind::WorkingAgain => {
                 format!("agent-board {} {} {ids}", self.sid, self.kind.as_str())
             }
+            // By its key, so that a deployment that is held anew does not replace the notification
+            // of its last hold without a sound.
+            Kind::Deploy => format!("agent-board {} {}", self.sid, self.keys.join(",")),
         };
         Shown {
             heading: self.heading(),
@@ -228,8 +266,19 @@ impl Notice {
             tag,
             sid: self.sid.clone(),
             view: (self.kind == Kind::Blocked).then_some("control"),
-            item: self.longest_waiting().map(str::to_owned),
+            item: self.opened_item().map(str::to_owned),
         }
+    }
+
+    fn opened_item(&self) -> Option<&str> {
+        if self.kind == Kind::Deploy {
+            return self
+                .entries
+                .first()
+                .map(|entry| entry.id.as_str())
+                .filter(|id| !id.is_empty());
+        }
+        self.longest_waiting()
     }
 
     /// Whether the notification counts the entries instead of saying one of them. Several dialogs
@@ -328,6 +377,50 @@ impl StopOnError {
             || STOPPED_TEXT.to_owned(),
             |clause| format!("{STOPPED_TEXT}: {clause}"),
         )
+    }
+}
+
+/// The notices of what the owner is called for among the deployments, one for each call of the
+/// payload's `deploys`. They are of no session, so none that is silenced takes them away. A call of
+/// a kind that is not known here has none.
+#[must_use]
+pub fn notices_of_deploys(deploys: &Value) -> Vec<Notice> {
+    deploys
+        .get("calls")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(notice_of_call)
+        .collect()
+}
+
+fn notice_of_call(call: &Value) -> Option<Notice> {
+    let key = str_of(call.get("key"));
+    if key.is_empty() {
+        return None;
+    }
+    let of = Subject::of_call(str_of(call.get("kind")))?;
+    Some(Notice {
+        sid: DEPLOYS.to_owned(),
+        title: non_empty_or(deployment_of(call), DEPLOYS_TITLE),
+        kind: Kind::Deploy,
+        keys: vec![key.to_owned()],
+        entries: vec![Entry {
+            key: key.to_owned(),
+            id: str_of(call.get("id")).to_owned(),
+            of,
+            detail: None,
+            waiting: None,
+        }],
+    })
+}
+
+/// The repository and number of the deployment a call is about, empty for a call about none.
+fn deployment_of(call: &Value) -> String {
+    let repo = str_of(call.get("repo"));
+    match call.get("number").and_then(Value::as_u64) {
+        Some(number) => format!("{repo} #{number}"),
+        None => repo.to_owned(),
     }
 }
 

@@ -7,7 +7,7 @@ use board_core::board::{Board, Fields, Item};
 use board_core::config::BOARD_NAME;
 use board_core::deploy_queue::DeploysSummary;
 use board_core::derived_state::ShownActivity;
-use board_core::notices::{Notice, notices};
+use board_core::notices::{Notice, notices, notices_of_deploys};
 use board_core::store::ListedBoard;
 use board_session_host::socket_dir::SocketDirectory;
 use serde_json::{Value, json};
@@ -60,6 +60,7 @@ async fn mark_shown(app: &AppState, input: &Fields, reply: &Value) {
         .into_iter()
         .flatten()
         .flat_map(notices)
+        .chain(notices_of_deploys(&reply["deploys"]))
         .collect();
     engine.mark_shown(&device, &shown).await;
 }
@@ -111,7 +112,7 @@ fn payload(locked: &mut Locked<'_>, answering: &Answering) -> Result<Value, Erro
 }
 
 /// The deploy queue in short, `None` when there is nothing to tell.
-fn deploys(locked: &Locked<'_>, boards: &[ListedBoard]) -> Option<DeploysSummary> {
+pub(crate) fn deploys(locked: &Locked<'_>, boards: &[ListedBoard]) -> Option<DeploysSummary> {
     let readable = boards
         .iter()
         .filter_map(|(sid, board)| Some((sid.as_str(), board.as_ref().ok()?)));

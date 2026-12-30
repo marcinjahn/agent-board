@@ -7,7 +7,7 @@ use std::time::Duration;
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use board_core::config::BOARD_NAME;
-use board_core::notices::{Kind, Notice};
+use board_core::notices::{DEPLOYS, Kind, Notice};
 use board_core::uri_component;
 use serde_json::json;
 use sha2::{Digest, Sha256};
@@ -60,10 +60,11 @@ pub(super) struct Notification {
     heading: String,
     body: String,
     tag: String,
-    /// The session a click opens, `None` for the board's first page.
+    /// The session a click opens, or [`DEPLOYS`] for their place, `None` for the board's first
+    /// page.
     sid: Option<String>,
     view: Option<&'static str>,
-    /// The item of the session a click opens.
+    /// The item of the session, or the queue entry, a click opens.
     item: Option<String>,
     pub urgency: Urgency,
     pub lifetime: Duration,
@@ -73,7 +74,7 @@ impl Notification {
     pub fn of_notice(notice: &Notice) -> Self {
         let shown = notice.shown();
         let (urgency, lifetime) = match notice.kind {
-            Kind::Items | Kind::Blocked | Kind::Error | Kind::WorkingAgain => {
+            Kind::Items | Kind::Blocked | Kind::Error | Kind::WorkingAgain | Kind::Deploy => {
                 (Urgency::High, NEEDS_YOU_LIFETIME)
             }
             Kind::Reports => (Urgency::Normal, REPORT_LIFETIME),
@@ -145,6 +146,7 @@ impl Notification {
             return format!("{origin}/");
         };
         let within = match (&self.item, self.view) {
+            (Some(entry), _) if sid == DEPLOYS => format!("/{}", uri_component::encode(entry)),
             (Some(item), _) => format!("/item/{}", uri_component::encode(item)),
             (None, Some(view)) => format!("/{view}"),
             (None, None) => String::new(),
@@ -196,7 +198,7 @@ const fn written_char_length(character: char) -> usize {
 
 #[cfg(test)]
 mod tests {
-    use board_core::notices::{Entry, Subject, Waiting, notices};
+    use board_core::notices::{Entry, Subject, Waiting, notices, notices_of_deploys};
     use serde_json::Value;
 
     use super::*;
@@ -216,6 +218,7 @@ mod tests {
                     Kind::Error => Subject::Error,
                     Kind::Turn => Subject::Turn,
                     Kind::WorkingAgain => Subject::WorkingAgain,
+                    Kind::Deploy => Subject::DeployHeld,
                 },
                 detail: Some(format!("About {id}")),
                 waiting: matches!(kind, Kind::Items | Kind::Reports).then(Waiting::default),
@@ -315,6 +318,54 @@ mod tests {
         assert_eq!(
             message["notification"]["navigate"],
             "https://mypc.tail1234.ts.net/#s%201"
+        );
+        assert_eq!(message.get("item"), None);
+    }
+
+    fn message_of_call(call: &Value) -> Value {
+        let notices = notices_of_deploys(&json!({"calls": [call]}));
+        let [notice] = notices.as_slice() else {
+            panic!("one notice: {notices:?}");
+        };
+        message(notice)
+    }
+
+    #[test]
+    fn the_message_of_a_held_deployment_opens_it() {
+        let call = json!({
+            "key": "held:deploy-example-org-shop-42:5",
+            "kind": "held",
+            "id": "deploy-example-org-shop-42",
+            "repo": "shop",
+            "number": 42,
+        });
+
+        assert_eq!(
+            message_of_call(&call),
+            json!({
+                "web_push": 8030,
+                "notification": {
+                    "title": "Deploy waits for your signal",
+                    "body": "shop #42",
+                    "navigate":
+                        "https://mypc.tail1234.ts.net/#deploys/deploy-example-org-shop-42",
+                    "tag": "agent-board deploys held:deploy-example-org-shop-42:5",
+                },
+                "sid": "deploys",
+                "view": null,
+                "tag": "agent-board deploys held:deploy-example-org-shop-42:5",
+                "item": "deploy-example-org-shop-42",
+            })
+        );
+    }
+
+    #[test]
+    fn the_message_of_a_hub_to_accept_opens_the_place_of_the_deployments() {
+        let message = message_of_call(&json!({"key": "accept:s-1", "kind": "accept"}));
+
+        assert_eq!(
+            message["notification"]["navigate"],
+            "https://mypc.tail1234.ts.net/#deploys"
         );
         assert_eq!(message.get("item"), None);
     }

@@ -243,12 +243,15 @@ export function waitingCount(
   return { count: count + stops, toRead };
 }
 
-/* How much waits in all sessions that call for the user. */
+/* How much waits in all sessions that call for the user, and among the deploys. */
 export function needsYouCount(): number {
   const all: ListedSession[] = BoardStore.sessions.value;
   return all
     .filter(callsForUser)
-    .reduce((sum, s) => sum + waitingCount(s).count, 0);
+    .reduce(
+      (sum, s) => sum + waitingCount(s).count,
+      DeploysStore.summary.value?.waiting ?? 0,
+    );
 }
 
 export type EndStage = "ending" | "confirming" | "idle";

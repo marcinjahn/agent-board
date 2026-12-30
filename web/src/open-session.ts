@@ -82,6 +82,15 @@ export function openDeploys(): void {
   if (fromList) focusBackButton({ preventScroll: true });
 }
 
+/* From a notice of the deploys: with the sheet of the entry it was about, if it was about one. */
+export function openNoticedDeploy(entry: string | null): void {
+  const fromList = listInSight();
+  const address: DeploysAddress = { sid: null, entry };
+  tellHistory({ what: "switched", address });
+  goTo(address);
+  if (fromList) focusBackButton({ preventScroll: true });
+}
+
 /* Null goes to the sessions list. */
 function goTo(
   target: { sid: string; place: Place } | DeploysAddress | null,

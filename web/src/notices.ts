@@ -2,9 +2,10 @@
    `rules/notification-rules.ts` decides which are due, `rules/tapped-notice.ts` where a tap
    leads. */
 
-import { openSession } from "./open-session.ts";
+import { openNoticedDeploy, openSession } from "./open-session.ts";
 import { openRow } from "./opened-row.ts";
 import { closeSheets, drawRowValues, setNote } from "./page.tsx";
+import { DEPLOYS } from "./rules/fragment.ts";
 import * as MirroredItems from "./rules/mirrored-items.ts";
 import * as NotificationRules from "./rules/notification-rules.ts";
 import type { Notice, ShownNotice } from "./rules/notification-rules.ts";
@@ -25,6 +26,7 @@ import {
 } from "./sessions.ts";
 import type { ListedSession } from "./sessions.ts";
 import * as BoardStore from "./stores/board.ts";
+import * as DeploysStore from "./stores/deploys.ts";
 import * as NotificationStore from "./stores/notifications.ts";
 import * as Remembered from "./stores/remembered.ts";
 import * as TapStore from "./stores/tap.ts";
@@ -37,14 +39,19 @@ const POINTED_MS = 2000;
 
 /* `startedAt` is when the fetch of the board on screen began. */
 export function notifyOfBoard(startedAt: number): void {
-  const current = NotificationRules.notices(
-    BoardStore.sessions.value.map((session) =>
-      NotificationRules.input(
-        withSilenceShown(session),
-        BoardStore.itemsBy.value[session.id],
+  const current = [
+    ...NotificationRules.notices(
+      BoardStore.sessions.value.map((session) =>
+        NotificationRules.input(
+          withSilenceShown(session),
+          BoardStore.itemsBy.value[session.id],
+        ),
       ),
     ),
-  );
+    ...NotificationRules.noticesOfDeploys(
+      DeploysStore.summary.value?.calls ?? [],
+    ),
+  ];
   const step = NotificationRules.poll({
     previous: NotificationStore.lastNotices.value,
     current,
@@ -117,6 +124,11 @@ export function landTap(notice: TappedNotice): void {
   const tap = TapStore.awaited.value;
   if (tap?.notice !== notice) return;
   TapStore.awaited.value = null;
+  if (notice.sid === DEPLOYS) {
+    closeSheets();
+    openNoticedDeploy(notice.item);
+    return;
+  }
   const landing = landingOf({
     notice,
     readerMoved: tap.readerMoved,

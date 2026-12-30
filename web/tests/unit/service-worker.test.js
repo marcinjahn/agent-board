@@ -294,6 +294,35 @@ test("with no window a tap opens the notice's address", async () => {
   assert.deepStrictEqual(run.calls.opened, [TAPPED.navigate]);
 });
 
+for (const [name, item, navigate] of [
+  ["a deploy that waits", "shop-42", ORIGIN + "/#deploys/shop-42"],
+  ["a hub to accept", undefined, ORIGIN + "/#deploys"],
+]) {
+  test(`the notice of ${name} opens it in the open window or in a new one`, async () => {
+    const { data } = await shownFor(
+      message({
+        title: "Deploys",
+        body: "It waits.",
+        tag: "agent-board deploys key",
+        sid: "deploys",
+        view: null,
+        item,
+        navigate,
+      }),
+    );
+
+    const board = windowClient(SCOPE, { focused: true });
+    await worker([board]).tap(data);
+    assert.deepStrictEqual(board.messages, [
+      { ...POSTED, sid: "deploys", item: item ?? null },
+    ]);
+
+    const closed = worker();
+    await closed.tap(data);
+    assert.deepStrictEqual(closed.calls.opened, [navigate]);
+  });
+}
+
 test("a window of another path is not the board", async () => {
   const other = windowClient(SCOPE + "docs", { focused: true });
   const run = worker([other]);

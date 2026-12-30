@@ -6,6 +6,7 @@ import { input, notices } from "../../src/rules/notification-rules.ts";
 import { placesOnScreen } from "../../src/session-places.ts";
 import * as Sessions from "../../src/sessions.ts";
 import * as BoardStore from "../../src/stores/board.ts";
+import * as DeploysStore from "../../src/stores/deploys.ts";
 import * as RowStore from "../../src/stores/rows.ts";
 import * as SelectionStore from "../../src/stores/selection.ts";
 import * as ControlsStore from "../../src/stores/session-controls.ts";
@@ -41,6 +42,7 @@ beforeEach(() => {
   ];
   BoardStore.starting.value = [starting];
   BoardStore.itemsBy.value = {};
+  DeploysStore.summary.value = null;
   RowStore.pendingTags.value = {};
   RowStore.pendingSilences.value = {};
   SelectionStore.sid.value = null;
@@ -371,6 +373,31 @@ test("a silenced session keeps its count and calls for the user in no total", ()
   );
   assert.strictEqual(Sessions.needsYouCount(), 2);
   assert.strictEqual(Sessions.otherSessionsWaiting(), 2);
+});
+
+test("the deploys that wait are in the one total, also while the hub is silenced, and in no count of a session", () => {
+  BoardStore.starting.value = [];
+  BoardStore.sessions.value = [
+    session("hub", { silenced: { since: SINCE } }),
+    session("deciding"),
+  ];
+  BoardStore.itemsBy.value = { hub: [DECISION], deciding: [DECISION] };
+  DeploysStore.summary.value = {
+    stamp: "1",
+    waiting: 2,
+    underWay: 5,
+    offered: 7,
+    calls: [
+      { key: "accept:other", kind: "accept" },
+      { key: "held:a:1", kind: "held", id: "a", repo: "shop", number: 42 },
+    ],
+  };
+  assert.strictEqual(Sessions.needsYouCount(), 3);
+  assert.deepStrictEqual(
+    Sessions.sessionRows().map(({ count }) => count),
+    [1, 1],
+  );
+  assert.strictEqual(Sessions.otherSessionsWaiting(), 1);
 });
 
 test("what calls for the user is live, on the board and not silenced", () => {

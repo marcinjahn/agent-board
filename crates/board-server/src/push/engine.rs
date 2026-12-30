@@ -8,7 +8,7 @@ use std::time::Duration;
 
 use board_core::config::{Config, PushNotifications, PushOff};
 use board_core::listen::ListenAddresses;
-use board_core::notices::{Notice, notices};
+use board_core::notices::{Notice, notices, notices_of_deploys};
 use board_core::private_directory::PrivateDirectory;
 use board_desktop::presence::compositor::{CompositorIdle, SocketSearch};
 use board_desktop::presence::{Presence, PresenceMonitor, PresenceReading};
@@ -558,10 +558,12 @@ fn request(
         .map_err(|_| SendResult::NoMessage)
 }
 
-/// What waits on every board, taken from the sessions as the page is given them.
+/// What waits on every board and among the deployments, taken as the page is given them.
 fn waiting(locked: &mut Locked<'_>) -> Result<Waiting, Error> {
     let mut waiting = Waiting::default();
-    for (sid, board) in locked.all_boards()? {
+    let boards = locked.all_boards()?;
+    let deploys = serde_json::to_value(handlers::board::deploys(locked, &boards))?;
+    for (sid, board) in boards {
         let Ok(board) = board else {
             waiting.unknown.insert(sid);
             continue;
@@ -577,6 +579,7 @@ fn waiting(locked: &mut Locked<'_>) -> Result<Waiting, Error> {
             }
         }
     }
+    waiting.notices.extend(notices_of_deploys(&deploys));
     Ok(waiting)
 }
 

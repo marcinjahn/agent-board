@@ -1,12 +1,14 @@
-/* Where a tap on a notification takes the reader. */
+/* Where a tap on a notification of a session takes the reader. */
 
 import type { View } from "./page-layout.ts";
 import * as SessionFollow from "./session-follow.ts";
 
 /* What a notification says it is about. */
 export type TappedNotice = {
+  /** A session, or the word that stands for the deploys in the address. */
   sid: string;
   view: View | null;
+  /** An item of the session, or an entry of the deploys. */
   item: string | null;
 };
 

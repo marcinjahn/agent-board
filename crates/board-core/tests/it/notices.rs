@@ -1,11 +1,11 @@
-//! The notices of the sessions of a board's payload, by the cases the page's tests read too.
+//! The notices of the sessions and the deployments of a board's payload, by the cases the page's tests read too.
 
 #![allow(clippy::expect_used, reason = "a helper that fails fails its test")]
 
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use board_core::notices::{Notice, notices};
+use board_core::notices::{Notice, notices, notices_of_deploys};
 use serde_json::{Value, json};
 
 /// A notice with what its notification shows, as a case writes it.
@@ -300,7 +300,7 @@ fn a_notification_says_what_it_is_for_in_its_heading_and_whose_it_is_in_its_body
 }
 
 #[test]
-fn the_sessions_of_a_boards_payload_give_the_notices_of_every_case() {
+fn a_boards_payload_gives_the_notices_of_every_case() {
     let cases = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../web/tests/fixtures/notices");
     let files: Vec<_> = fs::read_dir(cases)
         .expect("the directory of the cases")
@@ -316,6 +316,7 @@ fn the_sessions_of_a_boards_payload_give_the_notices_of_every_case() {
             .expect("sessions")
             .iter()
             .flat_map(notices)
+            .chain(notices_of_deploys(&case["deploys"]))
             .map(|notice| told(&notice))
             .collect();
         assert_eq!(

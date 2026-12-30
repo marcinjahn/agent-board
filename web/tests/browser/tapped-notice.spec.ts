@@ -1,4 +1,5 @@
 import { BoardReplies, changeSession } from "./board-replies";
+import { deployEntry, DeployQueue } from "./deploy-queue";
 import {
   closeSheet,
   endOfLists,
@@ -151,6 +152,95 @@ test("an address with an item, followed in the open page, leads to the item whil
   await follow(addressOf(tapped, ITEM).slice(1));
 
   await expectLanded(page, testInfo.project.name);
+});
+
+type Raised = { title: string; body?: string; onclick: (() => void) | null };
+
+type WithRaised = Window & { raisedNotifications: Raised[] };
+
+/** A browser that allows notifications and keeps those the page raises instead of showing them. */
+async function keepNotifications(page: Page): Promise<void> {
+  await page.addInitScript(() => {
+    const raised: Raised[] = [];
+    (window as unknown as WithRaised).raisedNotifications = raised;
+    function keep(title: string, options?: NotificationOptions) {
+      const kept = {
+        title,
+        body: options?.body,
+        onclick: null,
+        close: () => {},
+      };
+      raised.push(kept);
+      return kept;
+    }
+    Object.assign(window, {
+      Notification: Object.assign(keep, {
+        permission: "granted",
+        requestPermission: () => Promise.resolve("granted"),
+      }),
+    });
+    localStorage.setItem("agent-board.browser-notifications", "on");
+  });
+  /* The page then asks no push service for anything. */
+  await page.route("**/api/push", (route) =>
+    route.fulfill({ json: { on: false, maySubscribe: false } }),
+  );
+}
+
+const raisedBodies = (page: Page) =>
+  page.evaluate(() =>
+    (window as unknown as WithRaised).raisedNotifications.map(
+      ({ title, body }) => [title, body],
+    ),
+  );
+
+async function setHidden(page: Page, hidden: boolean): Promise<void> {
+  await page.evaluate((isHidden) => {
+    Object.defineProperties(document, {
+      hidden: { configurable: true, get: () => isHidden },
+      visibilityState: {
+        configurable: true,
+        get: () => (isHidden ? "hidden" : "visible"),
+      },
+    });
+    document.dispatchEvent(new Event("visibilitychange"));
+  }, hidden);
+}
+
+test("a held deploy notifies once, and a click on the notification opens it", async ({
+  page,
+  sessions,
+}) => {
+  await twoSessions(sessions);
+  await keepNotifications(page);
+  await page.clock.install();
+  const queue = await DeployQueue.of(page);
+  await page.goto("/");
+  await expect(page.locator("#tab-deploys")).toBeAttached();
+
+  await setHidden(page, true);
+  queue.entries = [
+    deployEntry(41, {
+      section: "waiting",
+      waits: "held",
+      state: "deploying",
+      hold: { before: "the production deploy", since: "2026-03-02T09:20:00Z" },
+    }),
+  ];
+  const once = [["Deploy waits for your signal", "ferry-times #41"]];
+  await expect(async () => {
+    await queue.read();
+    expect(await raisedBodies(page)).toEqual(once);
+  }).toPass();
+  for (let reading = 0; reading < 3; reading += 1) await queue.read();
+  expect(await raisedBodies(page)).toEqual(once);
+
+  await setHidden(page, false);
+  await page.evaluate(() =>
+    (window as unknown as WithRaised).raisedNotifications[0].onclick?.(),
+  );
+  await expect(page).toHaveURL(/#deploys\/ferry-41$/);
+  await expect(page.locator("#deploy-entry")).toBeVisible();
 });
 
 test("a tap the service worker tells of leads to the item", async ({

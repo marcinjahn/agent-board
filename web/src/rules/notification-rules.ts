@@ -4,7 +4,9 @@
    server makes the same notices from the same payload (`crates/board-core/src/notices.rs`); the cases in `web/tests/fixtures/notices/`
    hold both to them.
 
-   A notice is what one session may notify of in one kind: `{sid, title, kind, keys, entries}`.
+   A notice is what one session may notify of in one kind, or one call of the deployments, whose
+   `sid` is the word their place has in the address and whose `title` names the deployment:
+   `{sid, title, kind, keys, entries}`.
    `entries` are what can make it new, `{key, id, of, detail}` each, one of an item also with its
    `createdAt` and `seq`, and `keys` are all the keys it is known by. The record holds, for every
    tab of the origin, each key a tab has shown or notified of and when. A key is known when the tab
@@ -17,13 +19,20 @@ import {
   pausedAndSilenced,
   pauseOf,
 } from "./paused-and-silenced.ts";
+import { DEPLOYS } from "./fragment.ts";
 import { errorClause, errorLook, isStoppedOnError } from "./session-state.ts";
-import type { Item, Session } from "../payloads.ts";
+import type { DeployCall, Item, Session } from "../payloads.ts";
 import type { StoredItem } from "./item-rules.ts";
 import type { Switches } from "./push-rules.ts";
 
 export type NoticeKind =
-  "items" | "reports" | "blocked" | "error" | "turn" | "workingAgain";
+  | "items"
+  | "reports"
+  | "blocked"
+  | "error"
+  | "turn"
+  | "workingAgain"
+  | "deploy";
 
 /* What tells how long an item waits. */
 type WaitingFacts = Pick<StoredItem, "createdAt" | "seq">;
@@ -40,7 +49,13 @@ type Subject =
   | "block"
   | "error"
   | "turn"
-  | "workingAgain";
+  | "workingAgain"
+  | "deployHeld"
+  | "deployFailed"
+  | "deployAsks"
+  | "deployNeedsHub"
+  | "deployNoteUnread"
+  | "hubToAccept";
 
 /* `detail` is what the notification says after the session's title, left out when the title says
    enough. */
@@ -112,6 +127,7 @@ var BLOCKED: NoticeKind = "blocked";
 var ERROR: NoticeKind = "error";
 var TURN: NoticeKind = "turn";
 var WORKING_AGAIN: NoticeKind = "workingAgain";
+var DEPLOY: NoticeKind = "deploy";
 
 var HEADINGS: Record<Subject, string> = {
   decision: "Decision to make",
@@ -124,7 +140,22 @@ var HEADINGS: Record<Subject, string> = {
   error: errorLook(null).label,
   turn: "Turn ended",
   workingAgain: "Paused, but working again",
+  deployHeld: "Deploy waits for your signal",
+  deployFailed: "Deploy failed",
+  deployAsks: "Deploy needs you",
+  deployNeedsHub: "Deploy needs a hub",
+  deployNoteUnread: "This hub does not read notes",
+  hubToAccept: "A session says it is the deploy hub",
 };
+/* What each kind of call of the deployments is of. */
+var CALL_SUBJECTS = new Map<string, Subject>([
+  ["held", "deployHeld"],
+  ["failed", "deployFailed"],
+  ["asks", "deployAsks"],
+  ["needs_hub", "deployNeedsHub"],
+  ["note_unread", "deployNoteUnread"],
+  ["accept", "hubToAccept"],
+]);
 
 function text(value: unknown): string {
   return typeof value === "string" ? value : "";
@@ -344,11 +375,36 @@ function notices(sessions: NoticeSession[]): Notice[] {
   return all.filter(Boolean) as Notice[];
 }
 
-/* The kinds that are on. `switches`: `needsYou` for items, blocks, stops on an error and paused
-   sessions that work again, `turnEnded` for ended turns, `reports` for reports. */
+/* The notices of what the owner is called for among the deployments, one for each call. They are of
+   no session, so none that is silenced takes them away. A call of a kind that is not known here
+   has none. */
+function noticesOfDeploys(calls: DeployCall[]): Notice[] {
+  return calls.flatMap(function (call) {
+    var of = CALL_SUBJECTS.get(call.kind);
+    if (!call.key || !of) return [];
+    return [
+      {
+        sid: DEPLOYS,
+        title: deploymentOf(call) || "Deploys",
+        kind: DEPLOY,
+        keys: [call.key],
+        entries: [{ key: call.key, id: call.id || "", of: of }],
+      },
+    ];
+  });
+}
+
+/* The repository and number of the deployment a call is about, empty for a call about none. */
+function deploymentOf(call: DeployCall): string {
+  return str(call.repo) + (call.number == null ? "" : " #" + call.number);
+}
+
+/* The kinds that are on. `switches`: `needsYou` for items, blocks, stops on an error, paused
+   sessions that work again and deployments that wait, `turnEnded` for ended turns, `reports` for
+   reports. */
 function kindsOn(switches: Partial<Switches>): NoticeKind[] {
   return (
-    switches.needsYou ? [ITEMS, BLOCKED, ERROR, WORKING_AGAIN] : []
+    switches.needsYou ? [ITEMS, BLOCKED, ERROR, WORKING_AGAIN, DEPLOY] : []
   ).concat(switches.turnEnded ? [TURN] : [], switches.reports ? [REPORTS] : []);
 }
 
@@ -490,35 +546,40 @@ function body(one: Notice): string {
     : one.title;
 }
 
-/* The item a notice is about: of several, the one that has waited longest. */
-function longestWaiting(one: Notice): string | null {
+/* The item a notice is about: of several, the one that has waited longest. For a notice of the
+   deployments it is the queue entry. */
+function itemOf(one: Notice): string | null {
+  if (one.kind === DEPLOY) return one.entries[0].id || null;
   if (!isOfItems(one)) return null;
   return one.entries.slice().sort(ItemRules.byWaitingTime)[0].id;
 }
 
-/* What the browser is given for a notice to raise: `{heading, body, tag, sid, view, item}`.
-   `heading` says what the notification is for, `body` names the session, with the detail where
-   there is one. The tag lets a second tab that raises the same notification replace the first one.
-   `view` is the view a click opens, null for the one remembered for the session, and `item` the item it is about, null
-   for a notice that is of none. */
-function shown(one: Notice): ShownNotice {
+/* What a notice's tag has after the session. A deployment goes by the key of its call, so that one
+   that is held anew does not replace the notification of its last hold. */
+function tagRest(one: Notice): string {
+  if (one.kind === DEPLOY) return one.keys.join(",");
   var ids = one.entries
     .map(function (entry) {
       return String(entry.id);
     })
     .sort()
     .join(",");
+  return one.kind === ITEMS ? ids : one.kind + " " + ids;
+}
+
+/* What the browser is given for a notice to raise: `{heading, body, tag, sid, view, item}`.
+   `heading` says what the notification is for, `body` names the session or the deployment, with the
+   detail where there is one. The tag lets a second tab that raises the same notification replace the first one.
+   `view` is the view a click opens, null for the one remembered for the session, and `item` the item it is about, null
+   for a notice that is of none. */
+function shown(one: Notice): ShownNotice {
   return {
     heading: heading(one),
     body: body(one),
-    tag:
-      "agent-board " +
-      one.sid +
-      " " +
-      (one.kind === ITEMS ? ids : one.kind + " " + ids),
+    tag: "agent-board " + one.sid + " " + tagRest(one),
     sid: one.sid,
     view: one.kind === BLOCKED ? "control" : null,
-    item: longestWaiting(one),
+    item: itemOf(one),
   };
 }
 
@@ -533,6 +594,7 @@ export {
   reportsToRead,
   noticeInput as input,
   notices,
+  noticesOfDeploys,
   kindsOn,
   poll,
   settle,

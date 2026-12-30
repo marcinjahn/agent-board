@@ -1,0 +1,206 @@
+{
+  "name": "each call of the deployments gives its own notice, also while the hub's session is silenced and beside an item of a deployment",
+  "sessions": [
+    {
+      "id": "hub-1",
+      "live": true,
+      "displayedTitle": "Deploy hub",
+      "silenced": { "since": "2026-12-29T09:00:00.000Z" },
+      "items": [{ "id": "choose", "kind": "decision", "title": "Choose one", "status": "open" }]
+    },
+    {
+      "id": "s-1",
+      "live": true,
+      "displayedTitle": "Fix the search",
+      "items": [
+        {
+          "id": "deploy-example-org-shop-42",
+          "kind": "deploy",
+          "title": "Show the price",
+          "status": "open"
+        }
+      ]
+    }
+  ],
+  "deploys": {
+    "stamp": "1",
+    "waiting": 8,
+    "underWay": 0,
+    "offered": 3,
+    "calls": [
+      { "key": "accept:hub-2", "kind": "accept" },
+      {
+        "key": "held:deploy-example-org-shop-42:1798538400000",
+        "kind": "held",
+        "id": "deploy-example-org-shop-42",
+        "repo": "shop",
+        "number": 42
+      },
+      {
+        "key": "failed:deploy-example-org-shop-43:1798538400000",
+        "kind": "failed",
+        "id": "deploy-example-org-shop-43",
+        "repo": "shop",
+        "number": 43
+      },
+      {
+        "key": "asks:deploy-example-org-shop-44:1798538400000",
+        "kind": "asks",
+        "id": "deploy-example-org-shop-44",
+        "repo": "shop",
+        "number": 44
+      },
+      {
+        "key": "needs_hub:deploy-example-org-shop-45:1798538400000:",
+        "kind": "needs_hub",
+        "id": "deploy-example-org-shop-45",
+        "repo": "shop",
+        "number": 45
+      },
+      {
+        "key": "note_unread:deploy-example-org-shop-46:1798538400000:hub-1",
+        "kind": "note_unread",
+        "id": "deploy-example-org-shop-46",
+        "repo": "shop",
+        "number": 46
+      },
+      {
+        "key": "held:deploy-old-row:1798538400000",
+        "kind": "held",
+        "id": "deploy-old-row",
+        "repo": "shop"
+      },
+      {
+        "key": "of_a_newer_board:deploy-example-org-shop-47:1798538400000",
+        "kind": "of_a_newer_board",
+        "id": "deploy-example-org-shop-47",
+        "repo": "shop",
+        "number": 47
+      }
+    ]
+  },
+  "notices": [
+    {
+      "sid": "deploys",
+      "title": "Deploys",
+      "kind": "deploy",
+      "keys": ["accept:hub-2"],
+      "entries": [
+        { "key": "accept:hub-2", "id": "", "of": "hubToAccept" }
+      ],
+      "heading": "A session says it is the deploy hub",
+      "body": "Deploys",
+      "tag": "agent-board deploys accept:hub-2",
+      "view": null,
+      "item": null
+    },
+    {
+      "sid": "deploys",
+      "title": "shop #42",
+      "kind": "deploy",
+      "keys": ["held:deploy-example-org-shop-42:1798538400000"],
+      "entries": [
+        {
+          "key": "held:deploy-example-org-shop-42:1798538400000",
+          "id": "deploy-example-org-shop-42",
+          "of": "deployHeld"
+        }
+      ],
+      "heading": "Deploy waits for your signal",
+      "body": "shop #42",
+      "tag": "agent-board deploys held:deploy-example-org-shop-42:1798538400000",
+      "view": null,
+      "item": "deploy-example-org-shop-42"
+    },
+    {
+      "sid": "deploys",
+      "title": "shop #43",
+      "kind": "deploy",
+      "keys": ["failed:deploy-example-org-shop-43:1798538400000"],
+      "entries": [
+        {
+          "key": "failed:deploy-example-org-shop-43:1798538400000",
+          "id": "deploy-example-org-shop-43",
+          "of": "deployFailed"
+        }
+      ],
+      "heading": "Deploy failed",
+      "body": "shop #43",
+      "tag": "agent-board deploys failed:deploy-example-org-shop-43:1798538400000",
+      "view": null,
+      "item": "deploy-example-org-shop-43"
+    },
+    {
+      "sid": "deploys",
+      "title": "shop #44",
+      "kind": "deploy",
+      "keys": ["asks:deploy-example-org-shop-44:1798538400000"],
+      "entries": [
+        {
+          "key": "asks:deploy-example-org-shop-44:1798538400000",
+          "id": "deploy-example-org-shop-44",
+          "of": "deployAsks"
+        }
+      ],
+      "heading": "Deploy needs you",
+      "body": "shop #44",
+      "tag": "agent-board deploys asks:deploy-example-org-shop-44:1798538400000",
+      "view": null,
+      "item": "deploy-example-org-shop-44"
+    },
+    {
+      "sid": "deploys",
+      "title": "shop #45",
+      "kind": "deploy",
+      "keys": ["needs_hub:deploy-example-org-shop-45:1798538400000:"],
+      "entries": [
+        {
+          "key": "needs_hub:deploy-example-org-shop-45:1798538400000:",
+          "id": "deploy-example-org-shop-45",
+          "of": "deployNeedsHub"
+        }
+      ],
+      "heading": "Deploy needs a hub",
+      "body": "shop #45",
+      "tag": "agent-board deploys needs_hub:deploy-example-org-shop-45:1798538400000:",
+      "view": null,
+      "item": "deploy-example-org-shop-45"
+    },
+    {
+      "sid": "deploys",
+      "title": "shop #46",
+      "kind": "deploy",
+      "keys": ["note_unread:deploy-example-org-shop-46:1798538400000:hub-1"],
+      "entries": [
+        {
+          "key": "note_unread:deploy-example-org-shop-46:1798538400000:hub-1",
+          "id": "deploy-example-org-shop-46",
+          "of": "deployNoteUnread"
+        }
+      ],
+      "heading": "This hub does not read notes",
+      "body": "shop #46",
+      "tag": "agent-board deploys note_unread:deploy-example-org-shop-46:1798538400000:hub-1",
+      "view": null,
+      "item": "deploy-example-org-shop-46"
+    },
+    {
+      "sid": "deploys",
+      "title": "shop",
+      "kind": "deploy",
+      "keys": ["held:deploy-old-row:1798538400000"],
+      "entries": [
+        {
+          "key": "held:deploy-old-row:1798538400000",
+          "id": "deploy-old-row",
+          "of": "deployHeld"
+        }
+      ],
+      "heading": "Deploy waits for your signal",
+      "body": "shop",
+      "tag": "agent-board deploys held:deploy-old-row:1798538400000",
+      "view": null,
+      "item": "deploy-old-row"
+    }
+  ]
+}
