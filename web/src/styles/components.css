@@ -3319,11 +3319,12 @@
     font-size: var(--text-small);
   }
 
+  /* What is said takes its room first, and the hint has what is left. */
   .control-bar {
-    display: flex;
-    flex-wrap: wrap;
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr) auto;
     align-items: center;
-    gap: var(--space-2);
+    gap: 8px 12px;
   }
 
   /* The bars of all panes go together where a keyboard leaves little height. */
@@ -3331,13 +3332,11 @@
     display: none;
   }
 
-  /* The basis decides whether the bar wraps, so it is not the length of what is said. */
   .control-said {
-    flex: 1 1 80px;
     display: flex;
     align-items: center;
-    gap: var(--space-1);
-    min-width: 80px;
+    gap: var(--space-2);
+    min-width: 0;
     font-size: var(--text-small);
     color: var(--ink-2);
   }
@@ -3352,15 +3351,35 @@
   }
 
   .control-keys {
+    container-type: inline-size;
+    overflow: hidden;
     font-size: var(--text-small);
     color: var(--ink-2);
+    text-align: end;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  /* A scrap of the hint says nothing. Its words stay for a screen reader. */
+  @container (width < 80px) {
+    .control-keys > span {
+      position: absolute;
+      width: 1px;
+      height: 1px;
+      overflow: hidden;
+      clip-path: inset(50%);
+    }
+  }
+
+  #terminal-close {
+    grid-column: 3;
   }
 
   /* A row of the bar's own, under what it says. */
   .control-join {
     display: flex;
     flex-direction: column;
-    flex-basis: 100%;
+    grid-column: 1 / -1;
     gap: var(--space-1);
     min-width: 0;
     -webkit-touch-callout: default;

@@ -220,8 +220,9 @@ async function expectTerminalInPane(page: Page): Promise<void> {
   );
 }
 
-/** Opens a starting session beside its terminal and expects the keys and "Close" to stand beside
- * what the bar over the terminal says, all of it whole. Returns the element that says it. */
+/** Opens a starting session beside its terminal and expects "Close", and the keys unless their hint
+ * gave way, to stand beside what the bar over the terminal says, all of it whole. Returns the element
+ * that says it. */
 async function expectControlBarWhole(
   page: Page,
   terminal: { connected(): Promise<void> },
@@ -1092,40 +1093,57 @@ test("at the desk the bar over a starting session's terminal keeps its sentence 
 }) => {
   await page.setViewportSize({ width: 1400, height: 900 });
   await expectControlBarWhole(page, terminal);
+
+  const keys = page.locator("#control-keys");
+  await expect(keys).toHaveText(/back to Overview|or click to type here/);
+  expect(await widthOf(keys.locator("> span"))).toBeLessThanOrEqual(1);
 });
 
-/** Expects the bar over a focused terminal to say its state, the way back and "Close", all whole and
- * inside the pane. */
-async function expectWayBackWhole(page: Page): Promise<void> {
+/** Expects the bar over a connected terminal to be one row: the state and "Close" whole, and the
+ * hint, however much of it fits, with all its words and inside the pane. */
+async function expectBarInOneRow(page: Page, hint: string): Promise<void> {
   const bar = page.locator("#control-bar");
   const state = bar.locator("#control-state");
-  await expect(bar.locator("#control-keys")).toHaveText(
-    "Alt ` back to Overview",
-  );
+  const close = bar.locator("#terminal-close");
+  const keys = bar.locator("#control-keys");
+  await expect(keys).toHaveText(hint);
   await expect(state).toHaveText("Connected");
+  expect((await rectangleOf(bar)).height).toBe(51);
+
+  for (const part of [state, close]) {
+    const { width, visibleWidth, height, visibleHeight } = await scrollOf(part);
+    expect(width).toBeLessThanOrEqual(visibleWidth);
+    expect(height).toBeLessThanOrEqual(visibleHeight);
+  }
+
   const pane = await rectangleOf(page.locator("#control"));
-  for (const id of ["control-state", "control-keys", "terminal-close"])
-    expectInside(await rectangleOf(bar.locator(`#${id}`)), pane, id);
-  const { width, visibleWidth, height, visibleHeight } = await scrollOf(state);
-  expect(width).toBeLessThanOrEqual(visibleWidth);
-  expect(height).toBeLessThanOrEqual(visibleHeight);
+  expectInside(await rectangleOf(close), pane, "terminal-close");
+  const hintBox = await rectangleOf(keys);
+  expectInside(hintBox, pane, "control-keys");
+  expect(hintBox.width).toBeGreaterThan(0);
+}
+
+/** `expectBarInOneRow` with the hint of a focused terminal and with that of one left by its chord. */
+async function expectOneRowWithEitherHint(page: Page): Promise<void> {
+  await page.locator("#terminal-frame").click();
+  await expectBarInOneRow(page, "Alt ` back to Overview");
+  await page.keyboard.press("Alt+Backquote");
+  await expectBarInOneRow(page, "i or click to type here");
 }
 
 testOnKeptSession(
-  "over a terminal of 375 px the way back to the Overview takes one row with the state, and a wide font keeps all of it whole",
+  "over a terminal of 375 px the bar stays one row in any font, and the hint is what gives way",
   async ({ page, keptSession: { sid }, terminal }) => {
     await page.setViewportSize({ width: 1400, height: 900 });
     await page.goto(`/#${sid}`);
     await terminal.connected();
     await page.locator("#divider").press("End");
     await expect.poll(() => widthOf(page.locator("#control"))).toBeCloseTo(375);
-    await page.locator("#terminal-frame").click();
 
-    await expectWayBackWhole(page);
-    expect((await rectangleOf(page.locator("#control-bar"))).height).toBe(51);
+    await expectOneRowWithEitherHint(page);
 
     await useWideFont(page);
-    await expectWayBackWhole(page);
+    await expectOneRowWithEitherHint(page);
     await expectTerminalInPane(page);
   },
 );
