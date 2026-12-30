@@ -2508,6 +2508,18 @@ const sheetScene = (name, answers, steps) => ({
   window: true,
 });
 
+/* A scene that presses a copy control gets a made-up clipboard, put into the page before it loads,
+   so that a run writes nothing to the clipboard of the machine it runs on. The two seconds in which
+   the control says "Copied" run in real time, so the scene fails where the picture came too late. */
+const copyingScene = (scene, control) => ({
+  ...scene,
+  steps: [...scene.steps, { click: control }],
+  standInClipboard: true,
+  stillShown: `${control}:has-text("Copied")`,
+});
+
+const REFERENCE_CONTROL = "#opened-row .sheet-head > .idc";
+
 /* A task's sheet with its activity, its timeline at its foot, and the sheets of the other states. */
 const SHEET_SCENES = [
   sheetScene("task-in-work", taskAnswers(2, TIMELINE_IN_WORK), [
@@ -2540,6 +2552,15 @@ const SHEET_SCENES = [
     { reveal: CHANGES_HEAD },
   ]),
   sheetScene("task-finished", taskAnswers(1, TIMELINE_FINISHED), openTask(1)),
+  sheetScene("task-reference", taskAnswers(1, TIMELINE_FINISHED), openTask(1)),
+  copyingScene(
+    sheetScene(
+      "task-reference-copied",
+      taskAnswers(1, TIMELINE_FINISHED),
+      openTask(1),
+    ),
+    REFERENCE_CONTROL,
+  ),
   sheetScene(
     "task-untied",
     taskAnswers(2, timeline({ tied: false, lastEventAt: undefined })),
@@ -4514,6 +4535,13 @@ async function takePicture(browser, job) {
         });
       }, job.scene.permission);
     }
+    if (job.scene.standInClipboard)
+      await tab.addInitScript(() => {
+        Object.defineProperty(navigator, "clipboard", {
+          configurable: true,
+          value: { writeText: async () => {} },
+        });
+      });
     if (job.page !== null)
       await tab.route(
         (url) => url.pathname === "/",
@@ -4765,6 +4793,9 @@ async function takePicture(browser, job) {
       fullPage: !job.scene.window,
       animations: "disabled",
     });
+    const { stillShown } = job.scene;
+    if (stillShown && !(await tab.locator(stillShown).isVisible()))
+      throw new Error(`${stillShown} was gone once the picture was taken`);
     if (errors.length) throw new Error(`the page failed: ${errors.join("; ")}`);
     return { styles, measured };
   } finally {

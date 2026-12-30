@@ -284,6 +284,71 @@ test("a pr item belongs to the phase with its address", () => {
   );
 });
 
+/* The reference of the task `task` of the phase `phase`, or of the phase alone. */
+const referenceOf = (phase: Phase, task?: Task, slug = "card-index") => {
+  const value = {
+    ...plan({ ...phase, tasks: task ? [task] : [] }),
+    slug,
+  };
+  const key = `phase/${phase.id}` + (task ? `/task/${task.id}` : "");
+  return stepOf(value, key, [])!.reference;
+};
+
+test("a task is named by its plan's initiative, its phase, its own id and its title", () => {
+  assert.deepStrictEqual(
+    referenceOf({ id: "86" }, { id: "21", title: "Mends After The Look" }),
+    {
+      short: "P86 T21",
+      line: "Phase 86, Task 21: Mends After The Look (initiative card-index)",
+      name: "Copy a reference to this task, to name it to its session",
+    },
+  );
+});
+
+test("a phase is named by its plan's initiative, its id and its title", () => {
+  assert.deepStrictEqual(
+    referenceOf({ id: "86", title: "Usage on the Page" }),
+    {
+      short: "P86",
+      line: "Phase 86: Usage on the Page (initiative card-index)",
+      name: "Copy a reference to this phase, to name it to its session",
+    },
+  );
+});
+
+test("a reference is one line, whatever the plan's texts hold", () => {
+  const title = "  Sort\r\nthe \t  drawers\n";
+  assert.strictEqual(
+    referenceOf({ id: "8\n6 " }, { id: " 2\n1", title }, "card\nindex ").line,
+    "Phase 8 6, Task 2 1: Sort the drawers (initiative card index)",
+  );
+  assert.strictEqual(
+    referenceOf({ id: "86", title }).line,
+    "Phase 86: Sort the drawers (initiative card-index)",
+  );
+});
+
+test("a reference to a step without a title has no colon", () => {
+  for (const title of [undefined, "", " \n\t "]) {
+    assert.strictEqual(
+      referenceOf({ id: "86" }, { id: "21", title }).line,
+      "Phase 86, Task 21 (initiative card-index)",
+    );
+    assert.strictEqual(
+      referenceOf({ id: "86", title }).line,
+      "Phase 86 (initiative card-index)",
+    );
+  }
+});
+
+test("an id that does not begin with a digit stands without a letter in the short form", () => {
+  const task = referenceOf({ id: "api" }, { id: "scan" });
+  assert.strictEqual(task.short, "api scan");
+  assert.strictEqual(task.line, "Phase api, Task scan (initiative card-index)");
+  assert.strictEqual(referenceOf({ id: "86" }, { id: "scan" }).short, "P86 scan");
+  assert.strictEqual(referenceOf({ id: "api" }, { id: "2b" }).short, "api T2b");
+});
+
 test("a step that is not in the plan has no sheet", () => {
   const value = plan({ id: "1", tasks: [{ id: "2" }] });
   assert.ok(stepOf(value, "phase/1", []));

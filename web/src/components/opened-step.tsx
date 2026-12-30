@@ -3,10 +3,15 @@
 
 import type { ComponentChildren, RefObject } from "preact";
 
-import type { Fact, StepSheet } from "../rules/initiative-step.ts";
+import type {
+  Fact,
+  StepReference,
+  StepSheet,
+} from "../rules/initiative-step.ts";
 import { stepMark } from "../rules/row-marks.ts";
 import { ago } from "../rules/time-ago.ts";
-import { Mark } from "./marks.tsx";
+import { useCopy } from "./copy-state.ts";
+import { Icon, Mark } from "./marks.tsx";
 import { PhaseAgentsFact } from "./phase-agents.tsx";
 import {
   FreeParagraph,
@@ -24,7 +29,41 @@ export function StepHead({ step }: { step: StepSheet }) {
       <span class={step.mark.forUser ? "sheet-kind waits" : "sheet-kind"}>
         {step.word}
       </span>
-      <span class="sheet-id">{step.id}</span>
+      {/* The key keeps what the control says from passing to another step. */}
+      <ReferenceControl
+        key={JSON.stringify(step.address)}
+        reference={step.reference}
+      />
+    </>
+  );
+}
+
+function ReferenceControl({ reference }: { reference: StepReference }) {
+  const [said, copy] = useCopy(reference.line);
+  const answer =
+    said === "copied" ? "Copied" : said === "failed" ? "Not copied" : null;
+  return (
+    <>
+      <button
+        type="button"
+        class="idc"
+        title={reference.name}
+        aria-label={answer ?? reference.name}
+        onClick={(event) => {
+          /* A press on iOS does not focus a button. */
+          event.currentTarget.focus({ preventScroll: true });
+          copy();
+        }}
+      >
+        <span class="idc-text">{answer ?? reference.short}</span>
+        <Icon name="copy" />
+      </button>
+      {/* The note above the lists is behind the sheet. */}
+      {said === "failed" && (
+        <span class="visually-hidden" role="alert">
+          The reference could not be copied to the clipboard.
+        </span>
+      )}
     </>
   );
 }

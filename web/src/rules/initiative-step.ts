@@ -42,12 +42,17 @@ export type PullRequestFact = {
 
 export type Fact = TextFact | TimeFact | LinkFact | PullRequestFact;
 
+/* The one line that names a phase or a task to a session, and the control that copies it: `short` is
+   what the control reads, `line` what it copies and `name` what it is called. */
+export type StepReference = { short: string; line: string; name: string };
+
 export type StepSheet = {
   word: "Phase" | "Task";
   id: string;
   /** What the server's routes know the step by: a task has both, a phase its own id alone. */
   address: { phase: string; task: string | null };
   title: string;
+  reference: StepReference;
   mark: Mark;
   inProgress: boolean;
   /** Whether it has a block for what it changed: a task that has begun, a phase that is in progress
@@ -195,6 +200,34 @@ function sheetOf(step: Phase | Task, facts: (Fact | null)[]) {
   };
 }
 
+/* The texts of a plan's files may hold line breaks; what is copied is one line. */
+function oneLine(words: string): string {
+  return words.replace(/\s+/g, " ").trim();
+}
+
+/* The letter would run into an id that is a word. */
+function shortId(letter: "P" | "T", id: string): string {
+  return /^\d/.test(id) ? letter + id : id;
+}
+
+function reference(slug: string, phase: Phase, task?: Task): StepReference {
+  const phaseId = oneLine(phase.id);
+  const taskId = task && oneLine(task.id);
+  const title = oneLine((task ?? phase).title || "");
+  const short = [shortId("P", phaseId)];
+  let line = "Phase " + phaseId;
+  if (taskId !== undefined) {
+    short.push(shortId("T", taskId));
+    line += ", Task " + taskId;
+  }
+  if (title) line += ": " + title;
+  return {
+    short: short.join(" "),
+    line: line + " (initiative " + oneLine(slug) + ")",
+    name: `Copy a reference to this ${task ? "task" : "phase"}, to name it to its session`,
+  };
+}
+
 /* What a phase asks of the user is whole only in the short words: the full sentence cuts the title
    of an item that is very long. */
 function phaseMark(phase: Phase): Mark {
@@ -203,12 +236,13 @@ function phaseMark(phase: Phase): Mark {
   return mark.forUser && short ? { ...mark, text: short } : mark;
 }
 
-function phaseSheet(phase: Phase, items: unknown): StepSheet {
+function phaseSheet(slug: string, phase: Phase, items: unknown): StepSheet {
   return {
     ...sheetOf(phase, phaseFacts(phase, items)),
     mark: phaseMark(phase),
     word: "Phase",
     address: { phase: phase.id, task: null },
+    reference: reference(slug, phase),
     showsChanges:
       InitiativeSection.isInProgress(phase) ||
       InitiativeSection.isCompleted(phase),
@@ -216,11 +250,12 @@ function phaseSheet(phase: Phase, items: unknown): StepSheet {
   };
 }
 
-function taskSheet(phase: Phase, task: Task): StepSheet {
+function taskSheet(slug: string, phase: Phase, task: Task): StepSheet {
   return {
     ...sheetOf(task, taskFacts(task)),
     word: "Task",
     address: { phase: phase.id, task: task.id },
+    reference: reference(slug, phase, task),
     showsChanges: InitiativeSection.hasBegun(task),
     result: textOrNull(task.result)?.trim() || null,
   };
@@ -234,9 +269,9 @@ export function stepOf(
   items: unknown,
 ): StepSheet | null {
   for (const one of InitiativeSection.keyedPhases(plan)) {
-    if (one.key === key) return phaseSheet(one.phase, items);
+    if (one.key === key) return phaseSheet(plan.slug, one.phase, items);
     const found = one.tasks.find((task) => task.key === key);
-    if (found) return taskSheet(one.phase, found.task);
+    if (found) return taskSheet(plan.slug, one.phase, found.task);
   }
   return null;
 }

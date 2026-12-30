@@ -18,9 +18,14 @@ import {
   poll,
   scrollRowTo,
 } from "./overview";
+import {
+  standInForClipboard,
+  standInForCopyCommand,
+} from "./support/clipboard";
 import { isAmber } from "./support/amber";
 import { inkOf, rectangleOf, scrollOf } from "./support/geometry";
-import { expect, test } from "./support/test";
+import { expectHeadInOneRow } from "./support/sheet-head";
+import { expect, test, type TestSessions } from "./support/test";
 import { useWideFont } from "./support/wide-font";
 import type { Session } from "../../../scripts/lib/throwaway-board.mjs";
 
@@ -1129,4 +1134,283 @@ test("rows stay in place while a phase's tasks are unfolded and folded and while
         }
       }
     });
+});
+
+/** How long a control says that it has copied. */
+const COPIED_MS = 2000;
+const TASK_LINE = `Phase 86, Task 21: Scan the drawers (initiative ${NAME})`;
+const PHASE_LINE = `Phase 86: Card index (initiative ${NAME})`;
+
+const referenceName = (step: "task" | "phase") =>
+  `Copy a reference to this ${step}, to name it to its session`;
+
+const referenceControl = (page: Page) =>
+  openedSheet(page).locator(".sheet-head > .idc");
+
+/** A session whose plan has a phase 86 in progress with a task 21, and `others` further phases. */
+async function addNumberedPlan(
+  sessions: TestSessions,
+  { description = "", others = 0 } = {},
+): Promise<string> {
+  const { sid } = await sessions.add({
+    initiative: {
+      name: NAME,
+      phases: [
+        {
+          id: 86,
+          title: "Card index",
+          status: "in_progress",
+          tasks: [
+            {
+              id: 21,
+              title: "Scan the drawers",
+              status: "in_progress",
+              description,
+            },
+          ],
+        },
+        ...Array.from({ length: others }, (_, index) => ({
+          title: `Shelf ${index + 1}`,
+          status: "pending",
+        })),
+      ],
+    },
+  });
+  return sid;
+}
+
+test("the head of a task and of a phase has one control, which copies a reference to it", async ({
+  page,
+  sessions,
+}) => {
+  const copied = await standInForClipboard(page);
+  const sid = await addNumberedPlan(sessions);
+  await page.clock.install();
+  await openPlan(page, sid);
+  const steps = [
+    { of: "task", task: 21, short: "P86 T21", line: TASK_LINE },
+    { of: "phase", task: undefined, short: "P86", line: PHASE_LINE },
+  ] as const;
+  const lines: string[] = [];
+
+  for (const { of, task, short, line } of steps)
+    await test.step(`of a ${of}`, async () => {
+      await openStep(page, stepRow(page, 86, task));
+      const sheet = openedSheet(page);
+      const control = referenceControl(page);
+      const close = sheet.getByRole("button", { name: "Close", exact: true });
+      await expect(sheet.locator(".pane-body")).toBeFocused();
+      await expect(control).toHaveText(short);
+      await expect(control).toHaveAccessibleName(referenceName(of));
+      await expect(control).toHaveAttribute("title", referenceName(of));
+      await expect(sheet.locator(".sheet-id")).toHaveCount(0);
+      await page.keyboard.press("Shift+Tab");
+      await expect(close).toBeFocused();
+      await page.keyboard.press("Shift+Tab");
+      await expect(control).toBeFocused();
+      await sheet.locator(".pane-body").focus();
+
+      await control.click();
+      await expect(control).toHaveText("Copied");
+      await expect(control).toHaveAccessibleName("Copied");
+      await expect(control).toHaveAttribute("title", referenceName(of));
+      lines.push(line);
+      expect(await copied()).toEqual(lines);
+      await expect(sheet).toBeVisible();
+      await expect(control).toBeFocused();
+
+      await page.clock.runFor(COPIED_MS);
+      await expect(control).toHaveText(short);
+      await expect(control).toHaveAccessibleName(referenceName(of));
+
+      await page.keyboard.press("Enter");
+      await expect(control).toHaveText("Copied");
+      lines.push(line);
+      expect(await copied()).toEqual(lines);
+
+      /* What one step's control says is gone with its sheet. */
+      await closeSheet(page);
+      await openStep(page, stepRow(page, 86, task));
+      await expect(control).toHaveText(short);
+      await closeSheet(page);
+    });
+});
+
+test("over plain HTTP the reference is copied, and a refused copy is said until one succeeds", async ({
+  page,
+  sessions,
+}) => {
+  const command = await standInForCopyCommand(page);
+  const sid = await addNumberedPlan(sessions);
+  await page.clock.install();
+  await openPlan(page, sid);
+  await openStep(page, stepRow(page, 86, 21));
+  const sheet = openedSheet(page);
+  const control = referenceControl(page);
+
+  await control.click();
+  await expect(control).toHaveText("Copied");
+  expect(await command.copied()).toEqual([TASK_LINE]);
+  await expect(control).toBeFocused();
+  await expect(page.locator("textarea.clipboard-buffer")).toHaveCount(0);
+
+  await command.refuse(true);
+  await control.click();
+  await expect(control).toHaveText("Not copied");
+  await expect(control).toHaveAccessibleName("Not copied");
+  await expect(control).toHaveAttribute("title", referenceName("task"));
+  await expect(sheet.getByRole("alert")).toHaveText(
+    "The reference could not be copied to the clipboard.",
+  );
+  await expect(control).toBeFocused();
+  await page.clock.runFor(COPIED_MS);
+  await expect(control).toHaveText("Not copied");
+
+  await command.refuse(false);
+  await control.click();
+  await expect(control).toHaveText("Copied");
+  await expect(sheet.getByRole("alert")).toHaveCount(0);
+  expect(await command.copied()).toEqual([TASK_LINE, TASK_LINE]);
+});
+
+for (const [way, standIn] of [
+  [
+    "with the clipboard API",
+    async (page: Page) => void (await standInForClipboard(page)),
+  ],
+  [
+    "over plain HTTP",
+    async (page: Page) => void (await standInForCopyCommand(page)),
+  ],
+] as const)
+  test(`copying a reference ${way} scrolls neither the sheet nor the page behind it`, async ({
+    page,
+    isMobile,
+    sessions,
+  }, { project }) => {
+    test.skip(!isMobile, "a phone's sheet and lists are what a copy could move");
+    await standIn(page);
+    const sid = await addNumberedPlan(sessions, {
+      description: "Every card is scanned.\n\n".repeat(60),
+      others: 30,
+    });
+    await page.setViewportSize({ width: 375, height: 667 });
+    await openPlan(page, sid);
+    const lists = listsScroller(page, project.name);
+    await lists.evaluate((element) =>
+      element.scrollBy({ top: 60, behavior: "instant" }),
+    );
+    await openStep(page, stepRow(page, 4));
+    await closeSheet(page);
+    await openStep(page, stepRow(page, 86, 21));
+    const body = openedSheet(page).locator(".pane-body");
+    await body.evaluate((element) =>
+      element.scrollTo({ top: 200, behavior: "instant" }),
+    );
+    const places = async () => [
+      (await scrollOf(lists)).top,
+      (await scrollOf(body)).top,
+    ];
+    const before = await places();
+    for (const top of before) expect(top).toBeGreaterThan(0);
+
+    const control = referenceControl(page);
+    await control.click();
+    await expect(control).toHaveText("Copied");
+    await expect(openedSheet(page)).toBeVisible();
+    await expect(control).toBeFocused();
+    expect(await places()).toEqual(before);
+  });
+
+const PHONE_SIZES = [
+  { width: 375, height: 667 },
+  { width: 320, height: 568 },
+];
+
+/** Runs `check` at each size of a phone, in the page's own font and then in a wide one. */
+async function atEachPhoneSize(
+  page: Page,
+  check: () => Promise<void>,
+): Promise<void> {
+  for (const font of ["the page's", "a wide"]) {
+    if (font === "a wide") await useWideFont(page);
+    for (const size of PHONE_SIZES)
+      await test.step(`at ${size.width} px in ${font} font`, async () => {
+        await page.setViewportSize(size);
+        await check();
+      });
+  }
+}
+
+test("on a phone the head of a task and of a phase with long ids is one row, in which the short form is cut", async ({
+  page,
+  isMobile,
+  sessions,
+}) => {
+  test.skip(!isMobile, "the head is narrow on a phone");
+  const phase = "card-index-of-the-reading-room-and-of-the-cellar";
+  const task = "scan-every-drawer-of-the-east-wing-before-the-winter";
+  const { sid } = await sessions.add({
+    initiative: {
+      name: NAME,
+      phases: [
+        {
+          id: phase,
+          title: "Card index",
+          status: "in_progress",
+          tasks: [{ id: task, title: "Scan", status: "pending" }],
+        },
+      ],
+    },
+  });
+  await openPlan(page, sid);
+
+  await atEachPhoneSize(page, async () => {
+    for (const row of [stepRow(page, phase, task), stepRow(page, phase)]) {
+      await openStep(page, row);
+      await expectHeadInOneRow(openedSheet(page));
+      await closeSheet(page);
+    }
+  });
+});
+
+test("on a phone the short form and what the control says after a press are whole, in a head that keeps its height", async ({
+  page,
+  isMobile,
+  sessions,
+}) => {
+  test.skip(!isMobile, "the head is narrow on a phone");
+  const command = await standInForCopyCommand(page);
+  const sid = await addNumberedPlan(sessions);
+  await openPlan(page, sid);
+
+  await atEachPhoneSize(page, async () => {
+    await openStep(page, stepRow(page, 86, 21));
+    const head = openedSheet(page).locator(".pane-head");
+    const control = referenceControl(page);
+    const { height } = await rectangleOf(head);
+    const expectWhole = async (words: string) => {
+      await expect(control).toHaveText(words);
+      for (const part of [
+        head.locator(".sheet-kind"),
+        control.locator(".icon"),
+        head.getByRole("button", { name: "Close", exact: true }),
+      ])
+        await expect(part).toBeInViewport({ ratio: 1 });
+      const text = await scrollOf(control.locator(".idc-text"));
+      expect(text.width, `${words} is whole`).toBeLessThanOrEqual(
+        text.visibleWidth,
+      );
+      expect((await rectangleOf(head)).height, `with ${words}`).toBe(height);
+    };
+
+    await expectWhole("P86 T21");
+    await command.refuse(true);
+    await control.click();
+    await expectWhole("Not copied");
+    await command.refuse(false);
+    await control.click();
+    await expectWhole("Copied");
+    await closeSheet(page);
+  });
 });

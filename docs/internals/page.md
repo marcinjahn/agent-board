@@ -791,7 +791,10 @@ What browsers do, as read on 2026-12-30:
 - `initiative-section.ts` holds the rules of the initiative: which shapes of a session's
   `initiative` and of its plan the page knows, the four groups and their order (from the server's
   `ended` and `waitsFor` and from `step-sentences.ts`; the rows' keys keep the file's order), the
-  head (its count, figures and warning) and the rows. `initiative-step.ts` says what is told of one phase or task opened by itself. `ended` may be
+  head (its count, figures and warning) and the rows. `initiative-step.ts` says what is told of one
+  phase or task opened by itself, and makes its `reference`: the one line that names it to a session
+  and the short form of it that the sheet's head shows (`StepHead` of `components/opened-step.tsx`,
+  whose control copies through `useCopy()` and not through the rows' store). `ended` may be
   an estimate and is never shown. `web/src/views/initiative.ts` draws from these rules. The plan's
   texts come from files, so they are inserted as text. A plan's pull request address may be `http`,
   which `safeUrl` refuses, so what shows it carries its own `href`.

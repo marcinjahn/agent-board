@@ -6,7 +6,11 @@ import { scrollOf } from "./support/geometry";
 export const section = (page: Page) => page.locator('[data-view="initiative"]');
 
 /** The row of a phase, or of one of its tasks. */
-export const stepRow = (page: Page, phase: number, task?: number) =>
+export const stepRow = (
+  page: Page,
+  phase: number | string,
+  task?: number | string,
+) =>
   section(page).locator(
     `[data-step$="/phase/${phase}${task === undefined ? "" : `/task/${task}`}"]`,
   );

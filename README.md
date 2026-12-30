@@ -881,7 +881,7 @@ until the page is loaded again.
 The search field is there when the session has an item, or a block that can be searched, and `/`
 moves the focus to it.
 
-The reading view has three copy controls, which work over plain HTTP too:
+The reading view has four copy controls, which work over plain HTTP too:
 
 - An item's id, shown with a copy glyph in the head of its sheet, copies the bare id, to name the
   item to its session.
@@ -889,6 +889,11 @@ The reading view has three copy controls, which work over plain HTTP too:
   block's text exactly.
 - "Copy for agent" on an action copies the task, with its commands, as a prompt for any agent, which
   then marks the action done on the board.
+- In the head of the sheet of a task or a phase of an [initiative](#what-the-section-shows), a
+  short form such as `P86 T21` or `P86` with a copy glyph copies one line that names the step to any
+  session: `Phase 86, Task 21: Mends After The Look (initiative board-remote-control)`, or for a
+  phase `Phase 86: Usage on the Page (initiative board-remote-control)`. It reads "Copied" for a
+  moment, or "Not copied" after a copy that failed.
 
 The items that stand for [dialogs open in a session's terminal](#dialogs-on-the-board) come first
 under "Needs you", with a mark of the terminal. While open they count like the items that need
@@ -1240,9 +1245,10 @@ texts are limited, and the sheet has them whole: what a phase in progress asks o
 lines, and what the agents of a task in progress call their running work, to two. A button shows the
 tasks of a phase under it; those of the first phase in progress are shown at first, and the
 browser remembers what you showed and hid, for the 50 initiatives used last. A press on the row, or
-Enter, opens the phase or the task by itself in a sheet, as an [item](#items-on-the-page) opens. It
-has the whole sentence, the description as text, a task's directly under the sentence and a phase's at
-the end, and the facts: of a phase what it waits for, its
+Enter, opens the phase or the task by itself in a sheet, as an [item](#items-on-the-page) opens. Its
+head has the control that [copies a reference](#items-on-the-page) to it. The sheet has the whole
+sentence, the description as text, a task's directly under the sentence and a phase's at the end,
+and the facts: of a phase what it waits for, its
 tasks, its times, its pull request or else its branch and a link to its commit, how much of its files
 could not be read, since when a file has been unreadable and of when the reading shown in its place
 is, and when its files last changed; of a task its type, model, review result, decision and times.

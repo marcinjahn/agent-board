@@ -18,6 +18,11 @@ const TASK: StepSheet = {
   id: "2",
   address: { phase: "1", task: "2" },
   title: "Move the records",
+  reference: {
+    short: "P1 T2",
+    line: "Phase 1, Task 2: Move the records (initiative card-index)",
+    name: "Copy a reference to this task, to name it to its session",
+  },
   mark: { kind: "done", text: "done", forUser: false },
   inProgress: false,
   showsChanges: true,
