@@ -64,10 +64,28 @@ export class SessionsRail extends Component<RailProps> {
     this.revealCurrent();
   }
 
-  /* Only for another session: a refresh must not pull a rail that the user has scrolled. */
-  override componentDidUpdate(before: RailProps): void {
-    if (currentId(this.props.rail) !== currentId(before.rail))
+  /* "Pause all" comes after the sessions and takes its room from them. Gives whether it comes now while
+     the current session is in sight. */
+  override getSnapshotBeforeUpdate(before: RailProps): boolean {
+    return !before.pauseAll && !!this.props.pauseAll && this.currentInSight();
+  }
+
+  /* Otherwise only for another session: a refresh must not pull a rail that the user has scrolled. */
+  override componentDidUpdate(
+    before: RailProps,
+    _state: unknown,
+    keepsInSight: boolean,
+  ): void {
+    if (keepsInSight || currentId(this.props.rail) !== currentId(before.rail))
       this.revealCurrent();
+  }
+
+  private currentInSight(): boolean {
+    const button = this.currentButton.current;
+    if (!button) return false;
+    const mark = button.getBoundingClientRect();
+    const rail = button.parentElement!.getBoundingClientRect();
+    return mark.bottom > rail.top && mark.top < rail.bottom;
   }
 
   private revealCurrent(): void {

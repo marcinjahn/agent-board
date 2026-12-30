@@ -304,6 +304,9 @@ test.describe("on a tablet", () => {
     await page.goto(`/#${last}`);
     await page.reload();
     await expectSelectedInSight(last);
+    /* It comes after the marks and takes its room from them. */
+    await expect(page.locator("#sessions-rail #pause-all-open")).toBeVisible();
+    await expectSelectedInSight(last);
 
     const opener = page.locator("#sessions-open");
     await opener.focus();

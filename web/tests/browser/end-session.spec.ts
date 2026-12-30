@@ -167,9 +167,9 @@ test(
       .click();
     await expect.poll(() => asked).toEqual([`/api/sessions/${sid}/ending`]);
     await expect(giveUp).toHaveCount(0);
-    await expect(page.locator("#session .state-label")).toHaveText(
-      "Session ended",
-    );
+    await expect(
+      page.locator("#session .state-label .visually-hidden"),
+    ).toHaveText(/^Session ended, last active /);
   },
 );
 

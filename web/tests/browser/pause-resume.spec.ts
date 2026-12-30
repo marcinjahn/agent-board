@@ -1,4 +1,4 @@
-import type { Page } from "@playwright/test";
+import type { Locator, Page } from "@playwright/test";
 
 import { answerControls, BoardReplies, changeSession } from "./board-replies";
 import { expectNoSidewaysScrolling } from "./initiative";
@@ -35,6 +35,13 @@ async function pressesSent(
   });
   return sent;
 }
+
+/** The entries of the menu under the choice of a tag. */
+const entriesOf = (menu: Locator) =>
+  menu.locator(".control-actions .btn:not(.tag-choice)");
+
+/** What a press left in the head, whose menu can say the same. */
+const headReason = (page: Page) => page.locator("#session > .pause-reason");
 
 const pause = (state: string, fields: Fields = {}): Fields => ({
   state,
@@ -177,7 +184,7 @@ for (const {
       await openSessionMenu(page);
 
       const menu = sessionMenu(page);
-      await expect(menu.locator(".control-actions .btn")).toHaveText([
+      await expect(entriesOf(menu)).toHaveText([
         ...presses.map(({ label }) => label),
         ...others,
         "Silence",
@@ -218,6 +225,8 @@ test(
     ).toHaveAccessibleDescription(line);
   },
 );
+
+const ENDED_WORDS = /^Session ended, last active /;
 
 const HEADS: {
   name: string;
@@ -265,7 +274,7 @@ const HEADS: {
     name: "an ended session",
     fields: OVER,
     controls: RESUMABLE,
-    words: "Session ended",
+    words: ENDED_WORDS,
     resumes: true,
   },
   ...(
@@ -284,7 +293,7 @@ const HEADS: {
       whyNotResumable: kind,
       directory: "/work/atlas",
     },
-    words: "Session ended",
+    words: ENDED_WORDS,
     resumes: false,
     why,
   })),
@@ -309,7 +318,10 @@ for (const { name, fields, controls, words, resumes, why } of HEADS)
     await expect(resume).toHaveCount(resumes ? 1 : 0);
     if (why) await expect(head.locator(".no-terminal")).toHaveText(why);
     else await expect(head.locator(".no-terminal")).toHaveCount(0);
-    await expect(head.locator(".state-label")).toHaveText(words);
+    /* The parts of the line stand once more beside the whole of it. */
+    await expect(head.locator(".state-label .visually-hidden")).toHaveText(
+      words,
+    );
     if (!resumes) return;
 
     await expect(resume).toBeInViewport({ ratio: 1 });
@@ -401,7 +413,7 @@ test("a refused press says why in the head, and in the menu while that is open",
   await expect(sessionMenu(page)).toBeHidden();
 
   const why = "The session did not answer, so nothing was sent. Try again.";
-  const inHead = page.locator("#session .pause-reason");
+  const inHead = headReason(page);
   await expect(inHead).toHaveText(why);
   await expect(inHead).toHaveRole("alert");
 
@@ -422,7 +434,14 @@ test("a silenced session has a bell beside its name, and its counts are quiet", 
   sessions,
 }) => {
   const replies = await BoardReplies.of(page);
-  const { sid } = await sessions.add({ items: DECISION });
+  /* With an initiative the places stand on a wide window as well. */
+  const { sid } = await sessions.add({
+    items: DECISION,
+    initiative: {
+      name: "catalogue-migration",
+      phases: [{ title: "Card index", status: "in_progress" }],
+    },
+  });
   await answerControls(page, sid, PAUSABLE);
   let release!: () => void;
   const answered = new Promise<void>((resolve) => (release = resolve));
@@ -486,7 +505,7 @@ test("a silence that is not saved is taken back, and the menu and the head say s
   await expect(silence).toHaveText("Silence");
   await expect(silence).toBeFocused();
   await closeSessionMenu(page);
-  await expect(page.locator("#session .pause-reason")).toHaveText(why);
+  await expect(headReason(page)).toHaveText(why);
 });
 
 test("over a server without session controls the menu and the head are as they were", async ({
@@ -505,9 +524,7 @@ test("over a server without session controls the menu and the head are as they w
     await page.reload();
     await told;
     await openSessionMenu(page);
-    await expect(sessionMenu(page).locator(".control-actions .btn")).toHaveText(
-      entries,
-    );
+    await expect(entriesOf(sessionMenu(page))).toHaveText(entries);
     await closeSessionMenu(page);
     await expect(page.locator("#head-resume")).toHaveCount(0);
   }
