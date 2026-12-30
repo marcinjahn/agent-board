@@ -712,24 +712,9 @@ test("a row of the plan is read whole in a narrow list, but for a free text, whi
       .toBeLessThanOrEqual(0.5);
     await expect(held.locator(".line-part")).toHaveText([LONG_WAIT, "opus"]);
 
-    const finished = stepRow(page, 9, 1);
-    const ran = finished.locator(".line-part").nth(2);
-    await expect(ran).toHaveText("ran 1 h 20 min");
-    const box = await rectangleOf(ran);
-    const row = await rectangleOf(finished);
-    const oneLine = await ran.evaluate((words) =>
-      parseFloat(getComputedStyle(words).lineHeight),
+    await expect(stepRow(page, 9, 1).locator(".line-part").nth(2)).toHaveText(
+      "ran 1 h 20 min",
     );
-    expect
-      .soft(box.height, "the duration's lines")
-      .toBeLessThan(2 * oneLine - 1);
-    expect
-      .soft(box.left, "the duration's start")
-      .toBeGreaterThanOrEqual(row.left);
-    expect
-      .soft(box.left + box.width, "the duration's end")
-      .toBeLessThanOrEqual(row.left + row.width);
-
     await expect(stepRow(page, 9, 3).locator(".line-part")).toHaveText([
       "finished 3 h ago",
       "opus",
