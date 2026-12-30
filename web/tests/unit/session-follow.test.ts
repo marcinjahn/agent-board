@@ -269,18 +269,17 @@ function switched(overrides: Partial<SwitchInput>) {
   });
 }
 
-test("following a moved session keeps the size, the message, and the focus that was in the terminal", () => {
+test("following a moved session keeps the message, and the focus that was in the terminal", () => {
   assert.deepStrictEqual(switched({}), {
-    keepSize: true,
     focus: true,
     keepMessage: true,
   });
 });
 
-test("a starting session that registered keeps the size, and the focus that was in the terminal", () => {
+test("a starting session that registered keeps the message, and the focus that was in the terminal", () => {
   assert.deepStrictEqual(
     switched({ from: "starting:board-1", shown: "starting:board-1" }),
-    { keepSize: true, focus: true, keepMessage: true },
+    { focus: true, keepMessage: true },
   );
 });
 
@@ -288,7 +287,7 @@ test("a focus outside the terminal is left alone when the page follows a session
   for (const sid of ["A", "starting:board-1"]) {
     assert.deepStrictEqual(
       switched({ from: sid, shown: sid, focusInTerminal: false }),
-      { keepSize: true, focus: false, keepMessage: true },
+      { focus: false, keepMessage: true },
     );
   }
 });
@@ -302,9 +301,8 @@ for (const [name, overrides] of [
   ["a Control view without a terminal", { state: "unlinked" }],
   ["a follow from a session that was not on screen", { shown: "C" }],
 ] satisfies [string, Partial<SwitchInput>][]) {
-  test(`${name} takes over neither size, focus nor message`, () => {
+  test(`${name} takes over neither focus nor message`, () => {
     assert.deepStrictEqual(switched(overrides), {
-      keepSize: false,
       focus: false,
       keepMessage: false,
     });

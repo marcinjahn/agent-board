@@ -63,7 +63,7 @@ type Connection = {
  */
 export class SharedSession implements RelayWorld {
   readonly clock = new Clock();
-  readonly host = new Host(LAUNCHING_TERMINAL, this.clock, {
+  readonly host = new Host(LAUNCHING_TERMINAL, {
     name: "pages of a browser",
     pages: 2,
     start: "desktop",

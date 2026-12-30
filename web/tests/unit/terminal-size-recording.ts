@@ -46,7 +46,7 @@ type Settling = { name: string; setup: SessionSetup; rooms: number[]; steps: Ses
 /* Each step is through before the next one. */
 const SETTLING: Settling[] = [
   {
-    name: "a page takes the size, gets another room and gives the size up",
+    name: "a page takes the size, gets another room and is hidden",
     setup: ONE_PAGE,
     rooms: [LARGE],
     steps: [{ do: "room", page: 0, size: MIDDLE }, hide],
@@ -87,6 +87,17 @@ const SETTLING: Settling[] = [
     steps: [tap, tapOther, tap, hide],
   },
   {
+    name: "a page that was loaded earlier takes the size, releases it and takes it again",
+    setup: { ...TWO_PAGES, oldPage: true },
+    rooms: [LARGE, MIDDLE],
+    steps: [
+      tapOther,
+      { do: "visible", page: 1, on: false },
+      { do: "visible", page: 1, on: true },
+      tapOther,
+    ],
+  },
+  {
     name: "a page goes",
     setup: TWO_PAGES,
     rooms: [LARGE, MIDDLE],
@@ -117,10 +128,11 @@ const CROSSING: [setup: string, seeds: number][] = [
 
 /* Single seeds, with the sizes they were found with. */
 const SEEDS: [setup: string, seed: number][] = [
-  ["alone", 12269370],
+  ["alone", 14601],
   ["allshell", 47705],
   ["oldpage", 1085996],
   ["oldpage", 2339081],
+  ["oldframes", 343],
 ];
 
 function flat<T extends object>(message: T): Entry {
@@ -157,8 +169,7 @@ class Recorder {
       const { number: _, ...request } = flat(handles);
       if (request.type === "open") request.kind = kind;
       this.host.push({ event: "handles", viewer, request, tells: [] });
-    } else if ("waited" in entry) this.host.push({ event: "waited", tells: [] });
-    else {
+    } else {
       const event = "lost" in entry ? "lost" : "resent";
       this.host.push({ event, viewer: entry.viewer, tells: [] });
     }
@@ -205,6 +216,10 @@ class Recorder {
       received: (frame) => {
         happens("read", { frame: flat(frame) });
         rule.received(frame);
+      },
+      written: (number) => {
+        happens("written", { number });
+        rule.written(number);
       },
       left: () => {
         happens("left");

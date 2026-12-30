@@ -169,21 +169,17 @@ function followOutput(
   });
 }
 
-export function closeTerminal(keepSize: boolean): void {
+export function closeTerminal(): void {
   cutAdjustment();
   const open = TerminalStore.terminal.value;
   if (!open) return;
   TerminalStore.terminal.value = null;
   open.pasteKey?.cancel();
   closeImageLine(open);
-  /* The same session host is behind the new sid, and its new connection takes the size within
-     the host's wait for a new owner: dropped first, the socket gives nothing back. */
-  if (keepSize) dropSocket(open);
-  /* While the socket is still open, so the session size goes back before the connection closes. */
+  dropSocket(open);
   open.size.close();
   open.queue.close();
   clearTimeout(open.retryTimer);
-  if (!keepSize) dropSocket(open);
   open.term.dispose();
   TerminalStore.terminalFocused.value = false;
   fillFrame(null);

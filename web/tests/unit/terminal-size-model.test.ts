@@ -1,7 +1,12 @@
 import assert from "node:assert";
 import { describe, test } from "vitest";
 
-import { ANSWER_LIMIT_MS, ARBITER, TELLS_NOTHING } from "./terminal-size-arbiter.ts";
+import {
+  ANSWER_LIMIT_MS,
+  ARBITER,
+  PAGES_GIVE_UP,
+  TELLS_NOTHING,
+} from "./terminal-size-arbiter.ts";
 import { PAGES_SETUPS, pagesScript } from "./terminal-size-model.ts";
 import {
   explain,
@@ -29,6 +34,7 @@ const LARGE = 2;
 const ONE_PAGE: SessionSetup = { name: "one page", pages: 1, start: "nobody", alone: true };
 const TWO_PAGES: SessionSetup = { name: "two pages", pages: 2, start: "nobody" };
 const WITH_DESKTOP: SessionSetup = { name: "one page and a desktop", pages: 1, start: "desktop" };
+const WITH_OLD_FRAMES: SessionSetup = { ...WITH_DESKTOP, oldFrames: true };
 const BOTH_WITH_DESKTOP: SessionSetup = { ...TWO_PAGES, start: "desktop" };
 
 const settle: SessionStep = { do: "settle", timePasses: true };
@@ -39,6 +45,7 @@ const room = (page: number, size: number): SessionStep => ({ do: "room", page, s
 const tap = (page: number): SessionStep => ({ do: "used", page, input: false });
 const type = (page: number): SessionStep => ({ do: "used", page, input: true });
 const show = (page: number): SessionStep => ({ do: "visible", page, on: true });
+const leave = (page: number): SessionStep => ({ do: "focus", page, on: false });
 const hide = (page: number): SessionStep => ({ do: "visible", page, on: false });
 const stall = (on: boolean): SessionStep => ({ do: "stall", on });
 const up = (page: number): SessionStep => ({ do: "pass", page, way: "up" });
@@ -88,13 +95,14 @@ const requestsWhileTheRoomGoesBackAndForth = [
 
 const CASES: Case[] = [
   {
-    name: "a page that is hidden and shown again before its release is written",
+    name: "a page whose room changes while it is hidden is shown again",
     setup: ONE_PAGE,
     script: script(SMALL, [LARGE], [
       settle,
       hide(A),
+      room(A, MIDDLE),
       show(A),
-      ...move(A, "up", "up"),
+      up(A),
       settle,
       tap(A),
       settle,
@@ -175,11 +183,11 @@ const CASES: Case[] = [
     ...fromPages("two1", 18144),
   },
   {
-    name: "a key typed on a page whose release was replaced crosses the other page's request",
+    name: "a key typed on a page that was hidden crosses the other page's request",
     ...fromPages("two4", 131672),
   },
   {
-    name: "a connection still owns the size after its page went",
+    name: "a connection owns the size until it is closed after its page went",
     setup: BOTH_WITH_DESKTOP,
     script: script(SMALL, [LARGE, MIDDLE], [
       settle,
@@ -188,10 +196,11 @@ const CASES: Case[] = [
       stall(true),
       type(A),
       { do: "drop", page: A, noticed: false, back: false },
-      wait(5200),
+      wait(3100),
       stall(false),
     ]),
-    shows: /drop A[^]*wait ms 5200[^]*owner and size: A#1 120x40 -> nobody[^]*\(5000 ms pass\)/,
+    shows:
+      /drop A[^]*wait ms 3100[^]*handles A#1's close\n +owner and size: A#1 120x40 -> nobody 120x40\n(?![^]*owner and size[^]*-- B is shown)/,
   },
   {
     name: "a waiting request is carried over to a new connection",
@@ -474,6 +483,36 @@ const TOLD: Told[] = [
     shows: /A gets fact \d+: owner none, 80x24, answered 1 refused/,
   },
   {
+    name: "a page that has the size by its older request is not told so of one that was not written",
+    setup: WITH_OLD_FRAMES,
+    script: script(SMALL, [LARGE], [
+      joined,
+      wait(260),
+      ...move(A, "up", "write"),
+      { do: "rejoin", page: A },
+      leave(A),
+      ...move(A, "up"),
+    ]),
+    shows:
+      /takes take 120x40 \(1\)\n(?:(?!answered 1 applied)[^])*owner you, 120x40, answered 0 applied\n(?:(?!answered 1 applied)[^])*writes take 120x40\n[^]*answered 1 applied\n[^]*-- A is shown/,
+  },
+  ...(["lose", "rejoin"] as const).map((fault) => ({
+    name: `a page that was left does not take the size back from the other when it comes back: ${fault}`,
+    setup: TWO_PAGES,
+    script: script(SMALL, [LARGE, MIDDLE], [
+      settle,
+      tap(A),
+      settle,
+      leave(A),
+      tap(B),
+      settle,
+      { do: fault, page: A },
+      settle,
+    ]),
+    shows:
+      /owner and size: A#1 120x40 -> B#2 100x30\n(?:(?!owner and size)[^])*(?:lose|rejoin) A\n(?:(?!owner and size)[^])*gets reset\n(?:(?!owner and size)[^])*-- A is shown/,
+  })),
+  {
     name: "a server that starts again counts its facts from the beginning",
     setup: ONE_PAGE,
     script: script(SMALL, [LARGE], [
@@ -491,21 +530,23 @@ const TOLD: Told[] = [
 
 /* Rare orders that no short script shows, each found among many seeds. */
 const RARE: [string, number, string][] = [
-  ["return", 3691, "the connection that read the size last is gone"],
-  ["mute", 81252, "typing makes the owner before a host that confirms nothing does the request"],
+  ["allshell", 864037, "the connection that read the size last is gone"],
+  ["mute", 66760, "typing makes the owner before a host that confirms nothing does the request"],
   ["alone", 255, "a request is granted on a connection that is replaced"],
   ["alone", 2448, "the screen is sent again twice within one round trip"],
   ["all", 936, "a request is confirmed before the screen that is sent again is read"],
   ["allshell", 5771, "the screen is sent again with a request on its way"],
   ["mute", 4, "a page that has the size asks for it again and loses it later"],
   ["mute", 483454, "a page that has the size loses it before the limit of its next request"],
-  ["page", 111, "a session host does a request only after the limit"],
-  ["alone", 12269370, "a request follows one whose outcome is left unknown"],
+  ["page", 2080, "a session host does a request only after the limit"],
+  ["alone", 14601, "a request follows one whose outcome is left unknown"],
   ["oldpage", 2339081, "a request is so already while the outcome of the one before is unknown"],
   ["oldpage", 1085996, "a request follows one whose outcome is left unknown, beside an old page"],
   ["allshell", 47705, "a request follows one whose outcome is left unknown, between two pages"],
-  ["mute", 1526500, "a page loses a size that it had when it asked, long after its request"],
-  ["claims", 1526500, "a page loses a size that it had when it asked, long after its request"],
+  ["mute", 2716, "a page loses a size that it had when it asked, long after its request"],
+  ["claims", 2716, "a page loses a size that it had when it asked, long after its request"],
+  ["oldframes", 343, "a page has the size by an older request while its next is not written"],
+  ["oldframes", 393, "the same, and its connection ends with that request"],
 ];
 
 describe("a page that is told what became of its requests", () => {
@@ -548,6 +589,54 @@ describe("a page that is told what became of its requests", () => {
     const setup = SESSION_SETUPS.get(key)!;
     if (failureOf(runSession(ARBITER, setup, sessionScript(seed, setup))))
       assert.fail(explainSession(ARBITER, key, seed));
+  });
+});
+
+describe("a page that was loaded before pages kept the size", () => {
+  const between = (log: string, from: string, to: string) =>
+    log.slice(log.indexOf(from), log.indexOf(to));
+
+  test.each([ONE_PAGE, WITH_DESKTOP, TWO_PAGES])(
+    "changes neither owner nor size with a numbered release: $name",
+    (setup) => {
+      const steps = [settle, tap(A), settle, hide(A), settle, show(A), settle];
+      const { log, ...result } = play(PAGES_GIVE_UP, setup, script(SMALL, [LARGE, MIDDLE], steps));
+      assert.equal(failureOf(result), null, log);
+      const hidden = between(log, "visible A on false", "visible A on true");
+      assert.match(
+        hidden,
+        /A sends release 120x40 \((\d+)\)[^]*owner you, 120x40, answered \1 refused/,
+      );
+      assert.doesNotMatch(hidden, /owner and size|host handles/);
+      assert.match(log, /A is shown and tapped/);
+    },
+  );
+
+  test("is told that its release is applied when it does not own the size", () => {
+    const steps = [settle, tap(A), settle, tap(B), settle, hide(A), settle];
+    const { log, ...result } = play(
+      PAGES_GIVE_UP,
+      TWO_PAGES,
+      script(SMALL, [LARGE, MIDDLE], steps),
+    );
+    assert.equal(failureOf(result), null, log);
+    const hidden = between(log, "visible A on false", "-- A is shown");
+    assert.match(
+      hidden,
+      /A sends release 120x40 \((\d+)\)[^]*owner page, 100x30, answered \1 applied/,
+    );
+    assert.doesNotMatch(hidden, /owner and size|host handles/);
+  });
+
+  test("gives the size up with a release without a number, and its next fit is answered", () => {
+    const setup = { ...TWO_PAGES, oldPage: true };
+    const steps = [settle, tap(B), settle, hide(B), settle, show(B), tap(B), settle];
+    const { log, ...result } = play(ARBITER, setup, script(SMALL, [LARGE, MIDDLE], steps));
+    assert.equal(failureOf(result), null, log);
+    assert.match(
+      log,
+      /B sends release\n[^]*handles B#2's release\n +owner and size: B#2 100x30 -> nobody 100x30\n[^]*B gets responder false\n[^]*B sends fit 100x30\n[^]*owner and size: nobody 100x30 -> B#2 100x30\n[^]*B gets responder true\n/,
+    );
   });
 });
 

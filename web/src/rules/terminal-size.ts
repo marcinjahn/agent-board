@@ -1,6 +1,7 @@
 /* The page's side of the session size: how much terminal fits in the room the page has, and when
-   an active page takes the size or gives the size up. An active page shows a session's Control
-   view, its document is visible and its window has the focus. */
+   the page asks for a size. An active page shows a session's Control view, its document is visible
+   and its window has the focus. A page takes the size by becoming active or by being used, and never
+   gives it up: it owns the size until another viewer takes it or its connection ends. */
 
 import type { TerminalMessage } from "../payloads.ts";
 
@@ -19,12 +20,11 @@ export type Measures = {
 
 export type Size = { cols: number; rows: number };
 
-export type Want = "take" | "keep" | "release";
+export type Want = "take" | "keep";
 
 export type SizeFrame =
   | { type: "wantSize"; want: Want; seq: number; cols: number; rows: number }
-  | { type: "fit"; cols: number; rows: number }
-  | { type: "release" };
+  | { type: "fit"; cols: number; rows: number };
 
 export type SizeFact = Omit<
   Extract<TerminalMessage, { type: "sizeFact" }>,
@@ -44,7 +44,6 @@ export type FollowerOptions = {
   visible?: boolean;
   focused?: boolean;
   settleMs?: number;
-  blurMs?: number;
   focusHoldMs?: number;
   setTimeout?: (callback: () => void, ms: number) => Timer;
   clearTimeout?: (timer: Timer) => void;
@@ -167,13 +166,12 @@ function sameSize(a: Size | null, b: Size | null): boolean {
    adjustment or a wait that kept isSettled() from being true has ended.
 
    The page says what it wants and believes what the server tells it in a fact. A server that knows
-   no facts is asked with `fit` and `release` instead: the first fact of a connection comes before
+   no facts is asked with `fit` instead: the first fact of a connection comes before
    its first catch-up ends, and the page asks for nothing before that. */
 class Follower {
   /* Null only once the follower is closed. */
   page: FollowerPage | null;
   settleMs: number;
-  blurMs: number;
   focusHoldMs: number;
   setTimer: (callback: () => void, ms: number) => Timer;
   clearTimer: (timer: Timer) => void;
@@ -190,7 +188,6 @@ class Follower {
   fitUnanswered: boolean;
   adjusting: boolean;
   heldBack: "take" | "keep" | null;
-  blurTimer: Timer | null;
   holdTimer: Timer | null;
   shownTimer: Timer | null;
   settleTimer: Timer | null;
@@ -200,7 +197,6 @@ class Follower {
     options = options || {};
     this.page = page;
     this.settleMs = options.settleMs === undefined ? 250 : options.settleMs;
-    this.blurMs = options.blurMs === undefined ? 1000 : options.blurMs;
     this.focusHoldMs =
       options.focusHoldMs === undefined ? 300 : options.focusHoldMs;
     this.setTimer =
@@ -236,7 +232,6 @@ class Follower {
     /* Whether the user is moving the divider now, and what the page would have asked meanwhile. */
     this.adjusting = false;
     this.heldBack = null;
-    this.blurTimer = null;
     this.holdTimer = null;
     /* Pending for focusHoldMs after the page's tab is shown again; a focus arriving meanwhile is
        the user choosing the page. */
@@ -250,22 +245,18 @@ class Follower {
   }
 
   /* Whether the terminal has the size it is going to keep unless the user or another page does
-     something: nothing is pending that may ask for a size or give it up, the latest request is
-     answered, and the terminal shows the size the page was told. Without facts nothing names the
-     request an answer is for, so there the owner and the size alone decide. */
+     something: nothing is pending that may ask for a size, the latest request is answered, and the
+     terminal shows the size the page was told. Without facts nothing names the request an answer is
+     for, so there the owner and the size alone decide. The room of a hidden owner does not count: it
+     is asked for only once the page is shown. */
   isSettled() {
     if (this.closed || !this.isConnected || this.catchingUp) return false;
-    if (
-      this.settleTimer !== null ||
-      this.holdTimer !== null ||
-      this.blurTimer !== null
-    )
-      return false;
+    if (this.settleTimer !== null || this.holdTimer !== null) return false;
     if (this.adjusting) return false;
     var current = this.page!.current();
     if (this.fact && !(this.isAnswered() && sameSize(this.fact, current)))
       return false;
-    if (!this.isOwner()) return true;
+    if (!this.isOwner() || !this.isVisible) return true;
     var size = this.page!.measure();
     return !size || sameSize(size, current);
   }
@@ -342,13 +333,15 @@ class Follower {
     );
     this.fitUnderWay = null;
     this.fitUnanswered = false;
-    if (wantsAnother && this.active() && this.settleTimer === null) this.keep();
+    if (!this.active()) this.followRoom();
+    else if (wantsAnother && this.settleTimer === null) this.keep();
   }
 
   factApplied(fact: SizeFact) {
     if (this.closed) return;
     if (this.fact && fact.generation < this.fact.generation) return;
     this.fact = fact;
+    this.followRoom();
     this.mayHaveSettled();
   }
 
@@ -360,21 +353,19 @@ class Follower {
     if (wasShown) this.startShown();
     else if (!isVisible) this.cancelShown();
     this.changed(wasActive);
+    if (wasShown) this.followRoom();
     this.mayHaveSettled();
   }
 
-  /* A loss of focus is waited out for blurMs: a short one (a menu, a dialog, a click into another
-     window and back) should not hand the size to another viewer and take it back. A focus that
-     comes back after a counted loss takes the size only once held for focusHoldMs, so a window
-     passed through on the way to another does not take the size from another viewer. A focus
-     arriving right after the page's tab is shown again is the user choosing the page, and takes the
-     size at once. */
+  /* A focus that comes back takes the size only once held for focusHoldMs, so a window passed
+     through on the way to another does not take the size from another viewer. A focus arriving right
+     after the page's tab is shown again is the user choosing the page, and takes the size at once. */
   focused(hasFocus: boolean) {
     if (this.closed) return;
     var self = this;
     if (hasFocus) {
-      this.cancelBlur();
-      if (!this.hasFocus && this.shownTimer !== null) {
+      if (this.hasFocus) return;
+      if (this.shownTimer !== null) {
         this.cancelShown();
         this.cancelHold();
         var wasActive = this.active();
@@ -383,8 +374,7 @@ class Follower {
         this.mayHaveSettled();
         return;
       }
-      if (this.hasFocus) this.mayHaveSettled();
-      if (this.hasFocus || this.holdTimer !== null) return;
+      if (this.holdTimer !== null) return;
       this.holdTimer = this.setTimer(function () {
         self.holdTimer = null;
         var wasActive = self.active();
@@ -396,15 +386,8 @@ class Follower {
     }
     this.cancelHold();
     this.cancelShown();
-    if (!this.hasFocus) this.mayHaveSettled();
-    if (!this.hasFocus || this.blurTimer !== null) return;
-    this.blurTimer = this.setTimer(function () {
-      self.blurTimer = null;
-      var wasActive = self.active();
-      self.hasFocus = false;
-      self.changed(wasActive);
-      self.mayHaveSettled();
-    }, this.blurMs);
+    this.hasFocus = false;
+    this.mayHaveSettled();
   }
 
   roomChanged() {
@@ -412,11 +395,9 @@ class Follower {
     this.startSettle();
   }
 
-  /* A click or a key proves the window has the focus, so it takes the size at once and ends a
-     pending wait for a lost focus. */
+  /* A click or a key proves the window has the focus, so it takes the size at once. */
   used() {
     if (this.closed) return;
-    this.cancelBlur();
     this.cancelHold();
     this.hasFocus = true;
     if (this.active()) this.take();
@@ -438,7 +419,7 @@ class Follower {
     if (this.active()) {
       if (due === "take") this.take();
       else if (due === "keep") this.keep();
-    }
+    } else if (due) this.keepAsOwner();
     this.mayHaveSettled();
   }
 
@@ -463,8 +444,6 @@ class Follower {
 
   close() {
     if (this.closed) return;
-    this.release();
-    this.cancelBlur();
     this.cancelHold();
     this.cancelShown();
     this.cancelSettle();
@@ -474,10 +453,7 @@ class Follower {
   }
 
   changed(wasActive: boolean) {
-    var isActive = this.active();
-    if (isActive === wasActive || (this.firstRequestDue && !this.asked)) return;
-    if (!isActive) this.release();
-    else if (!this.firstRequestDue) this.take();
+    if (!wasActive && this.active() && !this.firstRequestDue) this.take();
   }
 
   /* A changed room is not a reason to take the size: another page holding it keeps it until this
@@ -493,7 +469,7 @@ class Follower {
       if (self.active()) {
         if (first) self.take();
         else self.keep();
-      } else if (!self.asked) self.release();
+      } else self.keepAsOwner();
       self.mayHaveSettled();
     }, this.settleMs);
   }
@@ -529,10 +505,21 @@ class Follower {
     this.ask("keep", size);
   }
 
-  release() {
-    if (!this.isConnected || this.catchingUp) return;
-    var size = this.page!.measure() || this.page!.current();
-    if (size) this.ask("release", size);
+  /* The owner's room counts while the page can be seen, also without the focus. After a catch-up
+     the owner asks for nothing when it has the size already. */
+  keepAsOwner() {
+    if (!this.isVisible || !this.isOwner()) return;
+    if (!this.asked && sameSize(this.page!.measure(), this.ownedSize())) return;
+    this.keep();
+  }
+
+  /* Of an owner without the focus: its room may have changed while the page was hidden, or before it
+     was told that it owns the size, or the size may be that of an earlier request. */
+  followRoom() {
+    if (this.active() || !this.isVisible || !this.isOwner()) return;
+    if (this.settleTimer !== null) return;
+    var size = this.page!.measure();
+    if (size && !sameSize(size, this.ownedSize())) this.startSettle();
   }
 
   ask(want: Want, size: Size) {
@@ -557,14 +544,6 @@ class Follower {
   /* The same request for a server that knows no facts. True also when such a server need not be
      told. */
   sendOld(want: Want, size: Size): boolean {
-    if (want === "release") {
-      var hasClaim = this.isResponder || this.fitUnanswered;
-      if (hasClaim && !this.page!.send({ type: "release" })) return false;
-      this.isResponder = false;
-      this.fitUnderWay = null;
-      this.fitUnanswered = false;
-      return true;
-    }
     if (want === "keep" && !this.isResponder) return true;
     if (this.isResponder && sameSize(size, this.page!.current())) return true;
     if (this.fitUnanswered && sameSize(size, this.fitUnderWay)) return true;
@@ -585,12 +564,6 @@ class Follower {
 
   ownedSize(): Size | null {
     return this.fact || this.page!.current();
-  }
-
-  cancelBlur() {
-    if (this.blurTimer === null) return;
-    this.clearTimer(this.blurTimer);
-    this.blurTimer = null;
   }
 
   cancelHold() {

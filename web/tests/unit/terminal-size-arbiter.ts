@@ -2,9 +2,15 @@
    page says what it wants and shows what it is told; each relay sends the session host one size
    request at a time and goes by what the session host sends back. */
 
-import { Follower, type Size } from "../../src/rules/terminal-size.ts";
+import {
+  Follower,
+  type FollowerOptions,
+  type FollowerPage,
+  type Size,
+  type SizeFrame,
+} from "../../src/rules/terminal-size.ts";
 import { sameSize } from "./terminal-size-model.ts";
-import { OldFollower } from "./terminal-size-old-page.ts";
+import { OldFollower, type OldSizeFrame } from "./terminal-size-old-page.ts";
 import type {
   Fact,
   FactOwner,
@@ -18,14 +24,38 @@ import type {
 
 export const ANSWER_LIMIT_MS = 3000;
 
-type PageSizeRule = Follower | OldFollower;
+type NumberedRelease = Omit<Extract<SizeFrame, { type: "wantSize" }>, "want"> & { want: "release" };
+
+type SentFrame = SizeFrame | OldSizeFrame | NumberedRelease;
+
+/* What the page's own rule and that of a page loaded earlier have in common. */
+type PageSizeRule = Pick<
+  Follower,
+  | "connected"
+  | "disconnected"
+  | "visible"
+  | "focused"
+  | "used"
+  | "roomChanged"
+  | "isSettled"
+  | "isResponder"
+  | "resetApplied"
+  | "sizeApplied"
+  | "responderApplied"
+>;
+
+type ModelPagePort = Omit<FollowerPage, "send" | "measure" | "current"> & {
+  measure(): Size;
+  current(): Size;
+  send(frame: SentFrame): boolean;
+};
 
 /* A page of the model that goes by `Rule`, the page's own or that of a page loaded earlier. */
 class ModelPage<T extends PageSizeRule> implements PageRule {
   protected readonly follower: T;
 
   constructor(
-    Rule: new (...args: ConstructorParameters<typeof Follower>) => T,
+    Rule: new (page: ModelPagePort, options: FollowerOptions) => T,
     port: PagePort,
   ) {
     this.follower = new Rule(
@@ -58,7 +88,6 @@ class ModelPage<T extends PageSizeRule> implements PageRule {
   used = () => this.follower.used();
   roomChanged = () => this.follower.roomChanged();
   isSettled = () => this.follower.isSettled();
-  active = () => this.follower.active();
 
   owner(): FactOwner | "not you" {
     return this.follower.isResponder ? "you" : "not you";
@@ -71,10 +100,44 @@ class ModelPage<T extends PageSizeRule> implements PageRule {
   }
 }
 
-class ToldPage extends ModelPage<Follower> {
-  constructor(port: PagePort) {
-    super(Follower, port);
+/* The rule of a page loaded before pages kept the size: it numbers its requests as they do, gives
+   the size up when it is left, and follows its room only while it is used. */
+class GivingUpFollower extends Follower {
+  private readonly port: ModelPagePort;
+
+  constructor(page: ModelPagePort, options: FollowerOptions) {
+    super(page, options);
+    this.port = page;
   }
+
+  visible(isVisible: boolean) {
+    const wasActive = this.active();
+    super.visible(isVisible);
+    if (wasActive && !this.active()) this.giveUp();
+  }
+
+  focused(hasFocus: boolean) {
+    const wasActive = this.active();
+    super.focused(hasFocus);
+    if (wasActive && !this.active()) this.giveUp();
+  }
+
+  keepAsOwner() {
+    if (!this.asked) this.giveUp();
+  }
+
+  followRoom() {}
+
+  private giveUp() {
+    if (!this.fact || this.catchingUp || this.firstRequestDue) return;
+    const size = this.port.measure();
+    this.seq += 1;
+    this.port.send({ type: "wantSize", want: "release", seq: this.seq, ...size });
+    this.asked = { want: "keep", size };
+  }
+}
+
+class ToldPage extends ModelPage<Follower> {
 
   owner(): FactOwner | "not you" {
     return this.follower.fact?.owner ?? super.owner();
@@ -97,12 +160,13 @@ class ToldPage extends ModelPage<Follower> {
 const passesOn: RelayRule = {
   asked: () => false,
   received() {},
+  written() {},
   left() {},
   pageGone() {},
   closed() {},
 };
 
-const page: Rules["page"] = (port) => new ToldPage(port);
+const page: Rules["page"] = (port) => new ToldPage(Follower, port);
 const oldPage: Rules["page"] = (port) => new ModelPage(OldFollower, port);
 
 /* A server without the arbiter: it passes `fit` and `release` on and tells no facts. */
@@ -195,10 +259,14 @@ type Wish = {
 };
 
 type InFlight = {
-  take: Size | null;
+  take: Size;
   confirmation: number;
+  /* Whether it was written: until then, what is read comes from something else. */
+  written: boolean;
   /* Whether the session host was seen to do it. */
   seen: boolean;
+  /* Whether anything read since it was made showed it to be so. */
+  shown: boolean;
   /* Whether it was so already when it was sent, by frames that say nothing for sure because the
      outcome of the request before is unknown. */
   soBefore: boolean;
@@ -281,7 +349,7 @@ class RelayArbiter implements RelayRule {
           frame.is &&
           this.confirms &&
           !this.catchingUp &&
-          !!this.inFlight?.take &&
+          !!this.inFlight &&
           !sameSize(this.inFlight.take, this.size);
         if (!this.gaining) this.register.owns(this, frame.is);
         if (this.catchingUp) this.caughtUp();
@@ -303,11 +371,24 @@ class RelayArbiter implements RelayRule {
     if (this.catchingUp) return;
     if (this.inFlight && this.isDone(this.inFlight)) {
       this.inFlight.seen = true;
-      if (!this.confirms || this.inFlight.confirmed) {
+      this.inFlight.shown = true;
+      if (this.confirms ? this.inFlight.confirmed : this.inFlight.written) {
         this.done = true;
         this.inFlight = null;
       }
     }
+    this.pump();
+  }
+
+  written(number: number): void {
+    const { inFlight } = this;
+    if (inFlight?.confirmation !== number) return;
+    inFlight.written = true;
+    /* Nothing more may come that says it was done. */
+    if (this.confirms || this.catchingUp || !this.isDone(inFlight)) return;
+    if (!inFlight.shown && !inFlight.overdue) return;
+    this.done = true;
+    this.inFlight = null;
     this.pump();
   }
 
@@ -317,7 +398,7 @@ class RelayArbiter implements RelayRule {
     this.inFlight = null;
     this.done = false;
     this.port.withdraw();
-    /* The page asks again once it is caught up. */
+    /* A page in use asks again once it is caught up. */
     this.late = true;
     this.confirms = false;
     this.probed = false;
@@ -329,12 +410,8 @@ class RelayArbiter implements RelayRule {
   }
 
   pageGone(): void {
-    const gives = this.wish !== null && !this.wish.active;
-    const takes = this.inFlight ? this.inFlight.take !== null : this.responder;
     this.wish = null;
     this.stopLimit();
-    /* The outcome of the request before it is of no interest any more. */
-    if (gives && takes) this.port.request({ type: "release" });
   }
 
   closed(): void {
@@ -368,19 +445,19 @@ class RelayArbiter implements RelayRule {
   private pump(): void {
     const { wish } = this;
     if (!wish || this.catchingUp || this.isWaiting()) return;
-    if (wish.active) {
-      if (wish.take || (this.responder && !sameSize(this.size, wish.room))) {
-        wish.take = false;
-        return this.request(wish.room);
-      }
-    } else if (this.responder) return this.request(null);
+    const follows = wish.active && this.responder && !sameSize(this.size, wish.room);
+    if (wish.take || follows) {
+      wish.take = false;
+      return this.request(wish.room);
+    }
+    /* The session host is asked for nothing on a release, so its outcome is always known. */
     if (this.answered === wish.seq) {
       /* The answer at the limit is followed by one with the outcome. */
-      if (this.late && this.done) this.answer(wish.seq, false);
+      if (this.late && (this.done || !wish.active)) this.answer(wish.seq, false);
       return;
     }
     this.stopLimit();
-    this.answer(wish.seq, this.unsure);
+    this.answer(wish.seq, wish.active && this.unsure);
   }
 
   private answer(seq: number, late: boolean): void {
@@ -390,7 +467,7 @@ class RelayArbiter implements RelayRule {
     this.tell();
   }
 
-  private request(take: Size | null): void {
+  private request(take: Size): void {
     /* Answered before anything the request does is read. */
     if (!this.confirms && !this.probed) {
       this.port.request({ type: "confirm", number: this.nextNumber() });
@@ -400,7 +477,9 @@ class RelayArbiter implements RelayRule {
     this.inFlight = {
       take,
       confirmation: number,
+      written: false,
       seen: false,
+      shown: false,
       soBefore: false,
       resent: false,
       confirmed: false,
@@ -412,7 +491,7 @@ class RelayArbiter implements RelayRule {
     this.inFlight.soBefore = isSo && this.unsure;
     this.unsure = false;
     this.done = false;
-    this.port.request(take ? { type: "take", size: take, number } : { type: "release", number });
+    this.port.request({ type: "take", size: take, number });
     this.port.request({ type: "confirm", number });
     if (this.limit === null && !this.confirms) this.startLimit();
   }
@@ -429,11 +508,13 @@ class RelayArbiter implements RelayRule {
   /* Whether what was asked for is so while nothing may ever come that says it was done: there is
      nothing to read when it was so before. */
   private isSoUnconfirmed(): boolean {
-    return !this.confirms && !this.catchingUp && !!this.inFlight && this.isDone(this.inFlight);
+    const { inFlight } = this;
+    if (this.confirms || this.catchingUp || !inFlight?.written) return false;
+    return this.isDone(inFlight);
   }
 
   private isDone({ take }: InFlight): boolean {
-    return take ? this.responder && sameSize(this.size, take) : !this.responder;
+    return this.responder && sameSize(this.size, take);
   }
 
   private isGranted({ active, room }: { active: boolean; room: Size }): boolean {
@@ -472,4 +553,10 @@ export const ARBITER: Rules = {
     const register = new SizeRegister();
     return (port) => new RelayArbiter(port, register);
   },
+};
+
+/* The same server, with pages that were loaded before pages kept the size. */
+export const PAGES_GIVE_UP: Rules = {
+  ...ARBITER,
+  page: (port) => new ToldPage(GivingUpFollower, port),
 };

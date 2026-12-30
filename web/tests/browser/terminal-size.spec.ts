@@ -62,27 +62,21 @@ testOnKeptSession(
 );
 
 testOnKeptSession(
-  "a window left for a moment keeps the size, and one left for longer gives it up",
+  "a window keeps the size however long it is left, and asks for nothing when it is used again",
   async ({ page, keptSession: { sid }, terminal }) => {
     await openControl(page, terminal, sid);
     const window = (type: "blur" | "focus") =>
       page.evaluate((name) => self.dispatchEvent(new Event(name)), type);
 
-    await window("blur");
-    await page.clock.runFor(999);
-    await window("focus");
-    await page.clock.runFor(SETTLED_MS);
-    expect(terminal.frames("release")).toHaveLength(0);
-    expect(terminal.frames("fit")).toHaveLength(1);
-
-    await window("blur");
-    await page.clock.runFor(1000);
-    await expect.poll(() => terminal.frames("release")).toHaveLength(1);
-
-    await window("focus");
-    await fitsReach(page, terminal, 2);
-    await page.clock.runFor(SETTLED_MS);
-    expect(terminal.frames("fit")).toHaveLength(2);
+    terminal.tell({ type: "responder", responder: true });
+    for (const leftForMs of [999, 60_000]) {
+      await window("blur");
+      await page.clock.runFor(leftForMs);
+      await window("focus");
+      await page.clock.runFor(SETTLED_MS);
+      expect(terminal.frames("release")).toHaveLength(0);
+      expect(terminal.frames("fit")).toHaveLength(1);
+    }
   },
 );
 

@@ -100,7 +100,7 @@ export function showControl(session: ListedSession | null): void {
   const images = TerminalStore.imagesLeft.value;
   TerminalStore.controlSid.value = sid;
   TerminalStore.controlState.value = state;
-  closeTerminal(takeOver.keepSize);
+  closeTerminal();
   if (!takeOver.keepMessage) {
     TerminalStore.imagesLeft.value = sid ? null : imagesLeftBehind(shownBefore);
     dropPendingImages();

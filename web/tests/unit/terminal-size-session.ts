@@ -17,7 +17,6 @@ import {
 } from "./terminal-size-model.ts";
 
 const ANSWER_LIMIT_MS = 3000;
-const GONE_OWNER_WAIT_MS = 5000;
 const PAGE_SILENCE_MS = 6000;
 const FINISH_LIMIT_MS = 60_000;
 const STALL_LIMIT_MS = 10_000;
@@ -61,7 +60,7 @@ export type HostRequest =
   | { type: "join" }
   /* `number` is that of the confirmation asked for right behind it. */
   | { type: "take"; size: Size; number?: number }
-  | { type: "release"; number?: number }
+  | { type: "release" }
   | { type: "input" }
   | { type: "confirm"; number: number }
   | { type: "viewerSize"; size: Size }
@@ -101,7 +100,6 @@ export type PageRule = {
   used(): void;
   roomChanged(): void;
   isSettled(): boolean;
-  active(): boolean;
   /* The owner as far as the page knows; a page that only knows about itself says so. */
   owner(): FactOwner | "not you";
 };
@@ -113,6 +111,8 @@ export type RelayRule = {
   /* What the session host sent, after it was queued for the page. Only `responder` is queued
      afterwards: it ends a catch-up for the page, which then has to know the fact already. */
   received(frame: RelayFrame): void;
+  /* The take with this number was written to the session host. */
+  written(number: number): void;
   /* The connection to the session host is replaced. */
   left(): void;
   /* The page went; the connection may stay for a while. */
@@ -320,7 +320,7 @@ function sessionStep(rand: Random, setup: SessionSetup, faults: Fault[]): Sessio
   if (what < 28) return { do: "used", page, input: flag };
   if (what < 33) return { do: "focus", page, on: flag };
   if (what < 37) return { do: "visible", page, on: flag };
-  if (what < 50) return { do: "wait", ms: [50, 260, 260, 320, 1100, 3100, 5200][rand(7)] };
+  if (what < 50) return { do: "wait", ms: [50, 260, 260, 320, 1100, 3100, 3100][rand(7)] };
   if (what < 58) {
     if (!setup.desktops) return null;
     const desktop = rand(2);
@@ -350,9 +350,7 @@ export type HostEntry =
   | { viewer: number; told: HostFrame }
   /* The queue of the viewer overflowed, or its connection broke. */
   | { viewer: number; resent: true }
-  | { viewer: number; lost: true }
-  /* The owner that left did not come back in time. */
-  | { waited: true };
+  | { viewer: number; lost: true };
 
 export type Viewer = {
   id: number;
@@ -371,21 +369,12 @@ export class Host {
   stalled = false;
   readonly viewers: Viewer[] = [];
   private nextId = 0;
-  private lastDesktop: Viewer | null = null;
   private launching: Viewer | null = null;
-  private gone: unknown = null;
-  private readonly clock: Clock;
   private readonly setup: SessionSetup;
   private readonly observe?: (entry: HostEntry) => void;
 
-  constructor(
-    size: Size,
-    clock: Clock,
-    setup: SessionSetup,
-    observe?: (entry: HostEntry) => void,
-  ) {
+  constructor(size: Size, setup: SessionSetup, observe?: (entry: HostEntry) => void) {
     this.size = size;
-    this.clock = clock;
     this.setup = setup;
     this.observe = observe;
   }
@@ -412,7 +401,6 @@ export class Host {
     viewer.size = size;
     this.size = size;
     this.launching = viewer;
-    this.lastDesktop = viewer;
     this.owner = viewer;
     return viewer;
   }
@@ -431,9 +419,8 @@ export class Host {
       case "take":
         return this.take(viewer, request.size);
       case "release":
-        if (this.owner !== viewer) return;
-        this.handOver(null);
-        return this.handToDesktop();
+        if (this.owner === viewer) this.handOver(null);
+        return;
       case "input":
         if (viewer.kind === "desktop") return this.take(viewer, viewer.size);
         if (!this.desktops().length) this.take(viewer, null);
@@ -471,14 +458,7 @@ export class Host {
     viewer.joined = false;
     viewer.up = [];
     this.viewers.splice(this.viewers.indexOf(viewer), 1);
-    if (this.owner !== viewer) return;
-    this.owner = null;
-    if (viewer.kind === "browser") {
-      this.gone = this.clock.setTimeout(() => {
-        this.observe?.({ waited: true });
-        this.handToDesktop();
-      }, GONE_OWNER_WAIT_MS);
-    }
+    if (this.owner === viewer) this.owner = null;
   }
 
   private send(viewer: Viewer, ...frames: HostFrame[]): void {
@@ -503,7 +483,7 @@ export class Host {
 
   private join(viewer: Viewer): void {
     viewer.joined = true;
-    if (viewer.kind === "desktop" && !this.owner) this.becomesOwner(viewer);
+    if (viewer.kind === "desktop" && !this.owner) this.owner = viewer;
     this.catchUp(viewer);
   }
 
@@ -523,31 +503,15 @@ export class Host {
 
   private handOver(to: Viewer | null): void {
     const from = this.owner;
-    this.becomesOwner(to);
+    this.owner = to;
     if (from === to) return;
     this.tellOwner(from, false);
     this.tellOwner(to, true);
   }
 
-  private becomesOwner(viewer: Viewer | null): void {
-    if (this.gone !== null) this.clock.clearTimeout(this.gone);
-    this.gone = null;
-    if (viewer?.kind === "desktop") this.lastDesktop = viewer;
-    this.owner = viewer;
-  }
-
   /* The launching terminal runs in the session host itself. */
   private tellOwner(viewer: Viewer | null, is: boolean): void {
     if (viewer && viewer !== this.launching) this.send(viewer, { type: "responder", is });
-  }
-
-  private handToDesktop(): void {
-    this.gone = null;
-    const attached = this.desktops();
-    const to =
-      [this.lastDesktop, this.launching].find((viewer) => viewer && attached.includes(viewer)) ??
-      attached[0];
-    if (to) this.take(to, to.size);
   }
 
   private resize(size: Size): void {
@@ -653,8 +617,11 @@ export class Relay {
   write(): void {
     const request = this.outbox.shift()!;
     if (request.type === "confirm") this.unconfirmed.push(request.number);
-    if (request.type === "take" && request.number) this.holdsTake = false;
     this.viewer.up.push(request);
+    if (request.type === "take" && request.number) {
+      this.holdsTake = false;
+      this.rule.written(request.number);
+    }
     this.progressed = this.world.clock.now;
     this.endWriting();
   }
@@ -823,7 +790,6 @@ function both(rule: PageRule, other: PageRule, ruleFirst: boolean): PageRule {
     used: () => each((one) => one.used()),
     roomChanged: () => each((one) => one.roomChanged()),
     isSettled: () => rule.isSettled(),
-    active: () => rule.active(),
     owner: () => rule.owner(),
   };
 }
@@ -841,18 +807,22 @@ type Page = {
   /* The last fact of this connection, and the last request it was told an outcome of. */
   fact: Fact | null;
   outcomeOf: number;
+  focused: boolean;
+  hasAskedSinceCatchUp: boolean;
 };
 
 /* What is wrong once nothing moves any more. `settled` is what the page itself reports, and that
    none of its requests is held back: those of a session host that hangs are, for as long as it does
-   and no connection ends, but here it goes on in the end. `whole`
-   is the property: every viewer knows the owner and shows the terminal's size, and the owner's
-   size is its room's. `outcome` is that no page is left with a "not yet".
+   and no connection ends, but here it goes on in the end. `whole` is the property: every viewer
+   knows the owner and shows the terminal's size, and the size is that of the owner's room, unless
+   the owner is a hidden page, whose room is not measured. `outcome` is that no page is left with a
+   "not yet".
 
-   Two kinds of "not yet" have no outcome of their own, and last until the page asks again, which it
-   does after every catch-up: of a request confirmed after the screen was sent again without a trace
-   of it, and of one whose connection to the session host was away when its limit passed. So neither
-   is left at the end.
+   Two kinds of "not yet" have no outcome of their own, and last until the page asks again: of a
+   request confirmed after the screen was sent again without a trace of it, and of one whose
+   connection to the session host was away when its limit passed. A page in use asks after every
+   catch-up, so neither is left there. One that is not in use asks for nothing, and is left with
+   its "not yet" until it is used.
 
    A session host that never confirms may leave one, of a request that was never told an outcome, or
    that the page had granted when it asked and lost before the limit of that request passed, or that
@@ -894,7 +864,7 @@ class SessionWorld implements RelayWorld {
     this.alone = !!setup.alone;
     this.confirms = hostConfirms(setup);
     this.relayRule = rules.server();
-    this.host = new Host(SIZES[script.size], this.clock, setup, observe);
+    this.host = new Host(SIZES[script.size], setup, observe);
     this.desktopSizes = script.desktops.map((size) => SIZES[size]);
     if (setup.start === "desktop") this.desktops[0] = this.host.launch(this.desktopSizes[0]);
     this.pages = script.rooms.map((room, index) => this.page(index, SIZES[room], setup));
@@ -944,6 +914,8 @@ class SessionWorld implements RelayWorld {
       asked: null,
       fact: null,
       outcomeOf: 0,
+      focused: true,
+      hasAskedSinceCatchUp: false,
     } as unknown as Page;
     const port: PagePort = {
       measure: () => page.room,
@@ -951,7 +923,9 @@ class SessionWorld implements RelayWorld {
       send: (message) => {
         this.log?.push(`    ${NAMES[index]} sends ${describeMessage(message)}`);
         page.socket?.up.push(message);
-        if (message.type === "want") page.asked = message;
+        if (message.type !== "want") return;
+        page.asked = message;
+        page.hasAskedSinceCatchUp = true;
       },
       setTimeout: this.clock.setTimeout,
       clearTimeout: this.clock.clearTimeout,
@@ -969,6 +943,7 @@ class SessionWorld implements RelayWorld {
     page.socket = socket;
     page.fact = null;
     page.outcomeOf = 0;
+    page.hasAskedSinceCatchUp = false;
     page.relay = new Relay(this, this.relayNumber, page.index, socket);
     this.relays.push(page.relay);
     page.rule.connected();
@@ -1013,10 +988,12 @@ class SessionWorld implements RelayWorld {
         return page.rule.roomChanged();
       case "used":
         if (!page.visible) return;
+        page.focused = true;
         page.rule.used();
         if (step.input) page.socket?.up.push({ type: "input" });
         return;
       case "focus":
+        page.focused = step.on;
         return page.rule.focused(step.on);
       case "visible":
         page.visible = step.on;
@@ -1113,6 +1090,7 @@ class SessionWorld implements RelayWorld {
       this.log?.push(`  ${NAMES[page.index]} gets ${describeMessage(frame)}`);
       if (frame.type === "size") page.terminal = frame.size;
       if (frame.type === "fact") this.checkAnswer(page, frame);
+      if (frame.type === "reset") page.hasAskedSinceCatchUp = false;
       page.rule.received(frame);
     } else {
       const relay = subject as Relay;
@@ -1160,8 +1138,15 @@ class SessionWorld implements RelayWorld {
     return page ? "a page does not settle" : null;
   }
 
+  /* Whether the page is not in use and has asked for nothing since its latest catch-up. */
+  private isLeftAlone({ visible, focused, hasAskedSinceCatchUp }: Page): boolean {
+    return !(visible && focused) && !hasAskedSinceCatchUp;
+  }
+
   private withoutOutcome(): string | null {
-    for (const { gone, fact, outcomeOf, relay } of this.judged) {
+    for (const page of this.judged) {
+      const { gone, fact, outcomeOf, relay } = page;
+      if (this.isLeftAlone(page)) continue;
       if (gone || !fact || fact.applied || !fact.late) continue;
       const wasTold = outcomeOf === fact.answered;
       if (!this.confirms && (!wasTold || relay?.lostWhileOpen === fact.answered)) continue;
@@ -1189,8 +1174,8 @@ class SessionWorld implements RelayWorld {
       }
     }
     if (!owning || !this.judged.includes(owning)) return null;
-    if (!sameSize(owning.room, size)) return "the size is not that of its owner's room";
-    return owning.rule.active() ? null : "a page nobody uses owns the size";
+    if (!owning.visible || sameSize(owning.room, size)) return null;
+    return "the size is not that of its owner's room";
   }
 
   /* A rule that refused everything would settle too: each page is used once more. */
@@ -1200,6 +1185,7 @@ class SessionWorld implements RelayWorld {
       this.log?.push(`-- ${NAMES[page.index]} is shown and tapped --`);
       if (!page.visible) page.rule.visible(true);
       page.visible = true;
+      page.focused = true;
       page.rule.used();
       if (!this.drain(rand, true)) return "endless";
       const wrong = this.unsettled() ?? this.wrong();

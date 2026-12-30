@@ -1,13 +1,15 @@
 /* The rule of a page that was loaded before the server was updated and stays open: it knows only
    `fit` and `release`, and works out from `size` and `responder` frames what became of them. */
 
-import type { FollowerOptions, Size, SizeFrame, Timer } from "../../src/rules/terminal-size.ts";
+import type { FollowerOptions, Size, Timer } from "../../src/rules/terminal-size.ts";
 import { sameSize } from "./terminal-size-model.ts";
+
+export type OldSizeFrame = { type: "fit"; cols: number; rows: number } | { type: "release" };
 
 type OldPagePort = {
   measure(): Size | null;
   current(): Size | null;
-  send(frame: Extract<SizeFrame, { type: "fit" | "release" }>): boolean;
+  send(frame: OldSizeFrame): boolean;
   mayHaveSettled?(): void;
 };
 
@@ -43,7 +45,7 @@ export class OldFollower {
   settleTimer: Timer | null;
   closed: boolean;
 
-  constructor(page: OldPagePort, options?: FollowerOptions) {
+  constructor(page: OldPagePort, options?: FollowerOptions & { blurMs?: number }) {
     options = options || {};
     this.page = page;
     this.settleMs = options.settleMs === undefined ? 250 : options.settleMs;

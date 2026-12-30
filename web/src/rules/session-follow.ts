@@ -33,7 +33,6 @@ export type SwitchInput = {
 };
 
 export type TakeOver = {
-  keepSize: boolean;
   focus: boolean;
   keepMessage: boolean;
 };
@@ -147,15 +146,13 @@ function decide(input: FollowInput): FollowDecision {
 /* What the terminal that replaces the one on screen takes over from it. `state` is the control
    state of the session now shown, `from` the sid the page has just followed it from (null if it
    followed none), `shown` the sid whose terminal is on screen, and `focusInTerminal` whether that
-   terminal has the focus. `keepSize`: the same session host is behind both, so the size is not
-   given back in between. `focus`: the focus goes into the new terminal; it is never taken from
+   terminal has the focus. `focus`: the focus goes into the new terminal; it is never taken from
    anywhere else. `keepMessage`: the message box keeps its pending images, since it is still the same
    session; otherwise it gives them up, so that they never reach another one. */
 function terminalSwitch(input: SwitchInput): TakeOver {
   var followed =
     input.state === "live" && input.from !== null && input.from === input.shown;
   return {
-    keepSize: followed,
     focus: followed && input.focusInTerminal,
     keepMessage: followed,
   };
