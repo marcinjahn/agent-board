@@ -1,6 +1,7 @@
 /* The deploys in place of a session: the hub, then the queue in its sections. They follow the queue on
    their own. */
 
+import type { ComponentChildren } from "preact";
 import { useRef } from "preact/hooks";
 
 import { queueShown } from "../deploy-form.ts";
@@ -9,14 +10,18 @@ import { openEntry } from "../opened-deploy.ts";
 import type { DeployEntry, DeployHub, DeployOffer } from "../payloads.ts";
 import { keepPlace } from "../place.ts";
 import {
+  claimWords,
   deployChip,
   deployedShown,
   deployRef,
   deployTitle,
   hubLine,
+  lastRun,
+  rowPressesOf,
   sectionsOf,
 } from "../rules/deploys.ts";
 import type { DeployRequest, QueueShown } from "../rules/deploys.ts";
+import { isPullStateKnown } from "../rules/row-lines.ts";
 import { displayedTitle, sessionOf } from "../sessions.ts";
 import * as BoardStore from "../stores/board.ts";
 import * as DeploysStore from "../stores/deploys.ts";
@@ -29,7 +34,6 @@ import {
   DeployWords,
   EntryPresses,
   hasPresses,
-  RunState,
   SessionButton,
 } from "./deploy-parts.tsx";
 import {
@@ -69,44 +73,41 @@ export function DeploysPlace(_: { timeLabels: number }) {
           The deploys could not be read: {failed}
         </NoticeBox>
       )}
-      {queue ? (
-        <Queue {...queue} />
+      {answer && queue ? (
+        <Queue {...queue} toAccept={answer.hub.toAccept} />
       ) : (
-        !failed && <p class="empty">Reading the deploys…</p>
+        !failed && <NoQueue>Reading the deploys…</NoQueue>
       )}
     </main>
   );
 }
 
+/* What stands in place of the queue. */
+function NoQueue({ children }: { children: ComponentChildren }) {
+  return (
+    <div class="deploys-queue">
+      <p class="empty items-empty">{children}</p>
+    </div>
+  );
+}
+
 function Hub({ hub }: { hub: DeployHub }) {
-  const { words, session, press, trouble } = hubLine(hub, Date.now());
-  const busy = !!DeploysStore.pressing.value[DeploysStore.HUB];
+  const { words, start, trouble } = hubLine(hub, Date.now());
   const { sid } = hub;
   return (
     <>
       <div class="state-line" id="deploys-hub">
         <span class={trouble ? "head-trouble bad" : undefined}>{words}</span>
-        {session && <SessionButton {...session} />}
-        {press === "start" && (
+        {sid && <SessionButton sid={sid} name="Open the hub's session" />}
+        {start && (
           <button
             type="button"
             class="btn small"
             id="deploys-start-hub"
-            disabled={busy}
+            disabled={isHubPressed()}
             onClick={startHub}
           >
             Start a hub
-          </button>
-        )}
-        {press === "accept" && sid && (
-          <button
-            type="button"
-            class="btn primary small"
-            id="deploys-accept-hub"
-            disabled={busy}
-            onClick={() => acceptHub(sid)}
-          >
-            Accept
           </button>
         )}
       </div>
@@ -117,21 +118,33 @@ function Hub({ hub }: { hub: DeployHub }) {
   );
 }
 
-function Queue({ entries, offers, requested }: QueueShown) {
+function isHubPressed(): boolean {
+  return !!DeploysStore.pressing.value[DeploysStore.HUB];
+}
+
+type HubToAccept = NonNullable<DeployHub["toAccept"]>;
+
+function Queue({
+  entries,
+  offers,
+  requested,
+  toAccept,
+}: QueueShown & { toAccept: HubToAccept | undefined }) {
   const { waiting, underWay, deployed } = sectionsOf({ entries });
-  if (!entries.length && !offers.length && !requested.length)
-    return (
-      <div class="deploys-queue">
-        <p class="empty items-empty">Nothing is queued</p>
-      </div>
-    );
+  if (!entries.length && !offers.length && !requested.length && !toAccept)
+    return <NoQueue>Nothing is queued</NoQueue>;
   return (
     <div class="deploys-queue">
-      {waiting.length + offers.length > 0 && (
+      {(waiting.length > 0 || toAccept) && (
         <ListGroup id="deploys-waiting" label="Waiting for you">
+          {toAccept && <AcceptRow session={toAccept} />}
           {waiting.map((entry) => (
             <EntryRow key={entry.id} entry={entry} strong />
           ))}
+        </ListGroup>
+      )}
+      {offers.length > 0 && (
+        <ListGroup id="deploys-offered" label="Offered">
           {offers.map((offer) => (
             <OfferRow key={offer.url} offer={offer} />
           ))}
@@ -152,6 +165,25 @@ function Queue({ entries, offers, requested }: QueueShown) {
   );
 }
 
+function AcceptRow({ session }: { session: HubToAccept }) {
+  return (
+    <PlainRow
+      name={claimWords(session)}
+      end={
+        <button
+          type="button"
+          class="btn primary"
+          id="deploys-accept-hub"
+          disabled={isHubPressed()}
+          onClick={() => acceptHub(session.sid)}
+        >
+          Accept
+        </button>
+      }
+    />
+  );
+}
+
 function EntryRow({
   entry,
   number,
@@ -162,7 +194,9 @@ function EntryRow({
   strong?: boolean;
 }) {
   const { hold, note, hubNote, question, requestedBy, waits } = entry;
-  const run = entry.runs.at(-1);
+  const run = lastRun(entry);
+  const presses = rowPressesOf(entry);
+  const pressable = hasPresses(entry, presses);
   const said = !!(hold || note || hubNote || question || waits);
   const byHub = requestedBy === "hub";
   const ref = useRef<HTMLButtonElement>(null);
@@ -180,17 +214,21 @@ function EntryRow({
         <span class="row">
           <DeployState entry={entry} />
           <span class="grouped-ref">{deployRef(entry)}</span>
-          {run?.stage && <span>{run.stage}</span>}
-          {run && <RunState run={run} />}
+          {run && (run.stage || run.chip) && (
+            <span class="deploy-run">
+              {run.stage && <span>{run.stage}</span>}
+              {run.chip && <ChipOf chip={run.chip} />}
+            </span>
+          )}
         </span>
       }
       chevron
       below={
-        (said || byHub || hasPresses(entry)) && (
+        (said || byHub || pressable) && (
           <>
             <DeployWords entry={entry} />
             {byHub && <p class="hint">Added in the hub's terminal</p>}
-            {hasPresses(entry) && <EntryPresses entry={entry} />}
+            {pressable && <EntryPresses entry={entry} presses={presses} />}
           </>
         )
       }
@@ -211,7 +249,7 @@ function OfferRow({ offer }: { offer: DeployOffer }) {
         <>
           <span class="row">
             <span class="grouped-ref">{deployRef(offer)}</span>
-            {item && (
+            {item && isPullStateKnown(item.prState) && (
               <PullRequestChips
                 prState={item.prState}
                 checks={item.checks}

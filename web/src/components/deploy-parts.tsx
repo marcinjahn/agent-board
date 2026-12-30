@@ -130,24 +130,32 @@ export function DeployWords({ entry }: { entry: DeployEntry }) {
 }
 
 /* Whether there is anything for `EntryPresses` to draw. */
-export function hasPresses(entry: DeployEntry): boolean {
-  return pressesOf(entry).length > 0 || !!DeploysStore.refusals.value[entry.id];
+export function hasPresses(
+  entry: DeployEntry,
+  presses: readonly PressWords[],
+): boolean {
+  return presses.length > 0 || !!DeploysStore.refusals.value[entry.id];
 }
 
-/* The key gives the question new buttons, so that a second tap meant for the press before cannot
+/* `presses` are those of the entry that are offered here. The key gives the question new buttons, so that a second tap meant for the press before cannot
    confirm it. */
-export function EntryPresses({ entry }: { entry: DeployEntry }) {
+export function EntryPresses({
+  entry,
+  presses,
+}: {
+  entry: DeployEntry;
+  presses: readonly PressWords[];
+}) {
   const box = useRef<HTMLDivElement>(null);
   /* Whether the press that is asked about, or was, had been pressed here. */
   const pressedHere = useRef(false);
-  const presses = pressesOf(entry);
   const confirming = DeploysStore.confirming.value;
   const asked = presses.find(
     ({ press }) => pressKey(entry.id, press) === confirming,
   );
   const busy =
     isAsked(entry.url) ||
-    presses.some(
+    pressesOf(entry).some(
       ({ press }) => DeploysStore.pressing.value[pressKey(entry.id, press)],
     );
   const ask = (press: EntryPress | null) => {

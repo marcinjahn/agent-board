@@ -217,13 +217,13 @@ function Groups({
 }
 
 /* The number alone says that something waits, so the row has no mark. */
-function DeploysTab({ words, waiting, current, leadsOn }: DeploysEntrance) {
+function DeploysTab({ parts, waiting, current, leadsOn }: DeploysEntrance) {
   return (
     <ListRow
       id="tab-deploys"
       class="tab"
       title="Deploys"
-      line={words || undefined}
+      line={parts.length > 0 && <LineParts parts={parts} />}
       count={waiting > 0 && <Count counted={{ count: waiting, toRead: 0 }} />}
       chevron={leadsOn}
       aria-current={current ? "true" : undefined}

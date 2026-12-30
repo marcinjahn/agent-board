@@ -1457,15 +1457,21 @@ itself.
 #### The place Deploys
 
 The first row of the list of sessions, "Deploys", opens it, once there is a queue or an offer. The
-row says such as "1 waits for you · 2 under way", with an amber number of what waits for you. Its
+row says such as "1 waits for you" and "2 under way", with an amber number of what waits for you. Its
 address is `#deploys`, and `#deploys/<id>` for one deployment. The page of the hub's session has a
-row "Deploys" that leads there too.
+row "Deploys" that leads there too, and says when a deployment waits for you.
 
-The place starts with a line on the hub, followed by "Waiting for you", "Under way" (numbered, in
-the order of the queue) and "Deployed", which holds the finished ones, the cancelled among them. It
-is folded, shows the newest five and has "Show more". A deployment opens in a sheet with your note,
-what the hub says, the workflow runs, your signals and what was typed to the hub. What calls for you
-there (a deployment that waits for you, or a hub to accept) also counts in the number on the icon
+The place starts with a line on the hub, followed by:
+
+- "Waiting for you": a session to accept as the hub, then the deployments that need you. The amber
+  number counts these, except a deployment whose question already counts on its session.
+- "Offered": pull requests that sessions offer. They are not in the number.
+- "Under way", numbered in the order of the queue.
+- "Deployed": the finished ones, the cancelled among them. It is folded, shows the newest five and
+  has "Show more".
+
+A deployment opens in a sheet with your note, what the hub says, the workflow runs, your signals and
+what was typed to the hub. What calls for you there (a deployment that waits for you, or a hub to accept) also counts in the number on the icon
 and in the browser tab's title, and notifies under "Something needs you", even while the hub's
 session is silenced.
 
@@ -1490,7 +1496,7 @@ deployment it has taken is refused, and one already there makes the deployment w
 - **Calling off.** "Call off" serves a deployment that is requested, held or failed, or one not
   finished while no accepted hub lives. A living hub that took it is told, and ends it. Otherwise it
   ends at once as cancelled, and a request that no hub took is removed. A pipeline that runs is not
-  stopped. Calling off never starts a hub.
+  stopped. Calling off never starts a hub. For a deployment under way, the button is in its sheet.
 - **Giving up and deploying again.** A failed deployment waits for you: "Give up" ends it as
   cancelled, and "Deploy again" queues it anew, at the end. A second request for a failed or
   cancelled one, such as the userscript's, does the same. A succeeded one is not queued again.
@@ -1504,8 +1510,8 @@ the queue. A paused hub gets nothing typed: the messages wait, and no second hub
 #### The hub
 
 A session says that it is the hub with `agent-board deployment hub --notes` (without `--notes` it
-reads no notes; `hub --none` takes it back). It works on the queue only once you press "Accept" on
-the place. A hub that the board started needs no "Accept". The hub you accept takes over from the one
+reads no notes; `hub --none` takes it back). It works on the queue only once you press "Accept" under
+"Waiting for you" on the place. A hub that the board started needs no "Accept". The hub you accept takes over from the one
 before.
 
 "Deploy", "Deploy again", "Go on" and "Start a hub" start a hub when no accepted hub lives, none is

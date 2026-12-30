@@ -342,6 +342,17 @@
     line-height: var(--leading-line);
   }
 
+  /* In the font by which the column of the numbers is measured, which its contents do not take over. */
+  .grouped-item.after-number > .grouped-below {
+    font-size: var(--text-row);
+    font-weight: 600;
+  }
+
+  :where(.grouped-item.after-number > .grouped-below) > :where(*) {
+    font-size: var(--text-line);
+    font-weight: 400;
+  }
+
   .grouped-mark {
     flex: none;
     display: flex;
@@ -2150,6 +2161,19 @@
   .deploy-waits {
     margin: 0;
     overflow-wrap: anywhere;
+  }
+
+  /* The environment of a run and its chip stay on one line. */
+  .deploy-run {
+    display: flex;
+    align-items: center;
+    gap: var(--space-2);
+    min-width: 0;
+    overflow-wrap: anywhere;
+  }
+
+  .deploy-run > .chip {
+    flex: none;
   }
 
   .deploy-question {

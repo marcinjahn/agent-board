@@ -17,12 +17,14 @@ import {
   hubLine,
   isDeployHub,
   itemDeploy,
+  lastRun,
   lineWords,
   noteCount,
   noteFits,
   noteSent,
   pressesOf,
   resendable,
+  rowPressesOf,
   runChip,
   runLabel,
   sectionsOf,
@@ -74,13 +76,16 @@ describe("the row of the deploys", () => {
     assert.strictEqual(deploysRow(null, false), null);
   });
 
-  test.each<[Partial<DeploysSummary>, string]>([
-    [{}, ""],
-    [{ waiting: 1 }, "1 waits for you"],
-    [{ waiting: 2, underWay: 1 }, "2 wait for you · 1 under way"],
-    [{ underWay: 3, offered: 4 }, "3 under way · 4 offered"],
-  ])("counts what there is: %j", (counts, words) => {
-    assert.strictEqual(deploysRow(summary(counts), false)?.words, words);
+  test.each<[Partial<DeploysSummary>, string[]]>([
+    [{}, []],
+    [{ waiting: 1 }, ["1 waits for you"]],
+    [{ waiting: 2, underWay: 1 }, ["2 wait for you", "1 under way"]],
+    [{ underWay: 3, offered: 4 }, ["3 under way", "4 offered"]],
+  ])("counts what there is, each in a part of the line: %j", (counts, texts) => {
+    assert.deepStrictEqual(
+      deploysRow(summary(counts), false)?.parts,
+      texts.map((text) => ({ text })),
+    );
   });
 
   test("calls for the user with what waits alone, not with what is offered", () => {
@@ -152,33 +157,10 @@ describe("the line of the hub", () => {
 
   test("offers a start only where the server allows one", () => {
     for (const state of ["none", "paused", "failed", "keyless"]) {
-      assert.strictEqual(
-        hubLine(hub({ state, canStart: true }), NOW).press,
-        "start",
-      );
-      assert.strictEqual(hubLine(hub({ state }), NOW).press, null);
+      const allowed = hub({ state, canStart: true });
+      assert.strictEqual(hubLine(allowed, NOW).start, true, state);
+      assert.strictEqual(hubLine(hub({ state }), NOW).start, false, state);
     }
-  });
-
-  test("offers to accept the session that says it is the hub, and names it once", () => {
-    const line = hubLine(
-      hub({ state: "declared", sid: "h", title: "Harbour deploys" }),
-      NOW,
-    );
-    assert.strictEqual(line.press, "accept");
-    assert.deepStrictEqual(line.session, {
-      sid: "h",
-      name: "Open the hub's session",
-    });
-  });
-
-  test("leads to the hub's session by its title", () => {
-    assert.deepStrictEqual(
-      hubLine(hub({ state: "paused", sid: "h", title: "Deploys" }), NOW)
-        .session,
-      { sid: "h", name: "Deploys" },
-    );
-    assert.strictEqual(hubLine(hub({}), NOW).session, null);
   });
 });
 
@@ -249,6 +231,30 @@ test("a state that is not known is shown as it is written", () => {
   assert.strictEqual(runChip({}), null);
 });
 
+describe("the last run in the row of an entry", () => {
+  test("has a chip only where it says more than the one of the entry", () => {
+    const runOf = (state: string, runState: string) =>
+      lastRun({ state, runs: [{ state: runState, stage: "staging" }] });
+    assert.deepStrictEqual(runOf("failed", "failed"), {
+      stage: "staging",
+      chip: null,
+    });
+    assert.deepStrictEqual(runOf("deploying", "running"), {
+      stage: "staging",
+      chip: ["accent", "Running"],
+    });
+  });
+
+  test("is the last of them, or none", () => {
+    const runs = [{ stage: "staging" }, { stage: "production" }];
+    assert.deepStrictEqual(lastRun({ state: "deploying", runs }), {
+      stage: "production",
+      chip: null,
+    });
+    assert.strictEqual(lastRun({ state: "queued", runs: [] }), null);
+  });
+});
+
 test("a run without a name is still one", () => {
   assert.strictEqual(runLabel({ label: "Production" }), "Production");
   assert.strictEqual(runLabel({}), "Workflow run");
@@ -316,6 +322,22 @@ describe("the presses of an entry", () => {
         "Call off ferry-times#12?",
         "Give up ferry-times#12?",
       ],
+    );
+  });
+
+  test("leave calling off to the sheet for a row that is under way", () => {
+    const inRow = (changes: Partial<DeployEntry>) =>
+      rowPressesOf(entry(changes)).map(({ label }) => label);
+    const can = ["call_off"];
+    assert.deepStrictEqual(inRow({ section: "under_way", can }), []);
+    assert.deepStrictEqual(labels({ section: "under_way", can }), ["Call off"]);
+    assert.deepStrictEqual(
+      inRow({ section: "waiting", can: ["go_on", "call_off"] }),
+      ["Go on", "Call off"],
+    );
+    assert.deepStrictEqual(
+      inRow({ section: "waiting", can: ["deploy_again", "give_up"] }),
+      ["Deploy again", "Give up"],
     );
   });
 

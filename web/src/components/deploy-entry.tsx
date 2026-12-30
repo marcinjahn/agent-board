@@ -21,6 +21,7 @@ import {
   deployTitle,
   lineWords,
   noteFits,
+  pressesOf,
   resendable,
   runLabel,
 } from "../rules/deploys.ts";
@@ -70,6 +71,7 @@ export function leaveEntry(): void {
 export function DeployEntrySheet(_: { timeLabels: number }) {
   const opened = DeploysStore.opened.value;
   const entry = queueShown()?.entries.find(({ id }) => id === opened) ?? null;
+  const presses = entry ? pressesOf(entry) : [];
   useFocusOf(entry?.id ?? null);
   return (
     <Sheet
@@ -92,7 +94,12 @@ export function DeployEntrySheet(_: { timeLabels: number }) {
           {entry && <span class="sheet-id">{deployRef(entry)}</span>}
         </>
       }
-      foot={entry && hasPresses(entry) && <EntryPresses entry={entry} />}
+      foot={
+        entry &&
+        hasPresses(entry, presses) && (
+          <EntryPresses entry={entry} presses={presses} />
+        )
+      }
       onClose={closeEntry}
       onEscape={leaveEntry}
     >

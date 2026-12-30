@@ -3648,6 +3648,13 @@ const DEPLOYS_SCENES = [
     ready: "#deploys-place .empty:text-is('Nothing is queued')",
   },
   {
+    name: "deploys-reading",
+    board: "deploys-empty",
+    hash: "deploys",
+    ready: "#deploys-place .empty:text-is('Reading the deploys…')",
+    silent: ["api/deploys"],
+  },
+  {
     name: "deploys-unchanged",
     board: "deploys-unchanged",
     hash: "loans",

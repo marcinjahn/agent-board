@@ -50,7 +50,11 @@ test("the row says what there is, and only what waits for the user is amber", as
     deployEntry(43),
   ];
   await queue.read();
-  await expect(row).toContainText("2 wait for you · 1 under way · 1 offered");
+  await expect(row.locator(".line-part")).toHaveText([
+    "2 wait for you",
+    "1 under way",
+    "1 offered",
+  ]);
   await expect(row.locator(".count")).toHaveText("2");
   expect(await isAmber(row.locator(".count"))).toBe(true);
 });
@@ -147,6 +151,74 @@ test("the words of an empty queue begin where the labels of its sections do", as
   expect(empty).toBeCloseTo(await leftOfWords(label), 0);
 });
 
+test("the words while the queue is read stand where those of an empty queue do", async ({
+  page,
+}) => {
+  let answer = () => {};
+  const asked = new Promise<void>((resolve) => {
+    answer = resolve;
+  });
+  await page.route("**/api/deploys", async (route) => {
+    await asked;
+    await route.fallback();
+  });
+  await page.goto("/#deploys");
+  const words = place(page).locator(".deploys-queue > .empty.items-empty");
+  await expect(words).toHaveText("Reading the deploys…");
+  const reading = await words.boundingBox();
+
+  answer();
+  await expect(words).toHaveText("Nothing is queued");
+  expect(reading?.x).toBe((await words.boundingBox())?.x);
+});
+
+test("what stands under a numbered row begins where its title does", async ({
+  page,
+  queue,
+}) => {
+  queue.entries = [
+    deployEntry(41, {
+      note: { text: "after lunch", at: "2026-03-02T09:00:00Z" },
+      hubNote: "It waits for the tests.",
+    }),
+  ];
+  await page.goto("/#deploys");
+  const row = entryRow(page, 41);
+  const title = await row.locator(".grouped-title").boundingBox();
+  const below = row.locator(".grouped-below > p");
+  await expect(below).toHaveCount(2);
+  for (const words of await below.all())
+    expect((await words.boundingBox())?.x).toBeCloseTo(title?.x ?? 0, 1);
+});
+
+test("the environment of a run stays beside its chip, and no state is said twice", async ({
+  page,
+  queue,
+}) => {
+  queue.entries = [
+    deployEntry(41, {
+      ...HELD,
+      runs: [{ state: "waiting_approval", stage: "staging" }],
+    }),
+    deployEntry(42, {
+      section: "waiting",
+      waits: "failed",
+      state: "failed",
+      runs: [{ state: "failed", stage: "staging" }],
+    }),
+  ];
+  await page.setViewportSize({ width: 375, height: 667 });
+  await page.goto("/#deploys");
+  const run = entryRow(page, 41).locator(".deploy-run");
+  const stage = await run.getByText("staging").boundingBox();
+  const chip = await run.getByText("Awaiting approval").boundingBox();
+  const middle = (box: typeof stage) => (box ? box.y + box.height / 2 : NaN);
+  expect(Math.abs(middle(stage) - middle(chip))).toBeLessThan(4);
+
+  await expect(entryRow(page, 42).locator(".chip")).toHaveText(["Failed"]);
+  await expect(entryRow(page, 42)).toContainText("staging");
+});
+
 test("the queue stands in its sections, and the deployed end is folded", async ({
   page,
   queue,
@@ -191,7 +263,14 @@ test("the queue stands in its sections, and the deployed end is folded", async (
   await expect(
     waiting.getByRole("link", { name: "Open the hub's question" }),
   ).toHaveAttribute("href", `#${sid}/item/which-check`);
-  await expect(waiting).toContainText(`offered by ${title}`);
+  await expect(waiting).not.toContainText("offered by");
+  const offered = page.locator("#deploys-offered");
+  await expect(offered.locator(".grouped-label")).toHaveText("Offered");
+  await expect(offered).toContainText(`offered by ${title}`);
+  const sections = place(page).locator(".deploys-queue .grouped[id]");
+  expect(
+    (await sections.evaluateAll((all) => all.map(({ id }) => id))).slice(0, 3),
+  ).toEqual(["deploys-waiting", "deploys-offered", "deploys-under-way"]);
 
   const underWay = page.locator("#deploys-under-way button.grouped-row");
   await expect(underWay).toHaveCount(2);
@@ -264,7 +343,9 @@ test("the line of the hub says how it is, and offers a start only where the serv
     await expect(line.locator(".deploy-session")).toHaveCount(hub.sid ? 1 : 0);
   }
 
-  await line.getByRole("button", { name: title, exact: true }).click();
+  await line
+    .getByRole("button", { name: "Open the hub's session", exact: true })
+    .click();
   await expect(page).toHaveURL(new RegExp(`#${sid}$`));
   await expect(place(page)).toBeHidden();
 });
@@ -280,12 +361,28 @@ test("a hub is started, and a session that says it is the hub is accepted", asyn
     .poll(() => queue.sent)
     .toEqual([{ path: "/api/deploys/hub/start", body: {} }]);
 
-  queue.hub = { state: "declared", sid, title, needing: 0, canStart: false };
+  const toAccept = { sid, title };
+  queue.hub = {
+    state: "declared",
+    sid,
+    title,
+    needing: 0,
+    canStart: false,
+    toAccept,
+  };
   await queue.read();
-  await expect(page.locator("#deploys-hub")).toContainText(
-    `Session ${title} says it is the hub`,
-  );
-  await page.locator("#deploys-accept-hub").click();
+  const says = `Session ${title} says it is the hub`;
+  await expect(page.locator("#deploys-hub")).toContainText(says);
+  await expect(page.locator("#deploys-waiting")).toContainText(says);
+
+  queue.hub = { state: "running", needing: 0, canStart: false, toAccept };
+  await queue.read();
+  await expect(page.locator("#deploys-hub")).toContainText("Hub: running");
+  await expect(page.locator("#tab-deploys .count")).toHaveText("1");
+  await page
+    .locator("#deploys-waiting")
+    .getByRole("button", { name: "Accept", exact: true })
+    .click();
   await expect
     .poll(() => queue.sent.at(-1))
     .toEqual({ path: "/api/deploys/hub/accept", body: { sid } });
@@ -379,21 +476,28 @@ test("a press that ends an entry asks once and says what it does not stop", asyn
     deployEntry(42, { state: "requested", can: ["call_off"] }),
   ];
   await page.goto("/#deploys");
-  for (const [number, name] of [
-    [41, "Give up"],
-    [42, "Call off"],
+  await expect(
+    entryRow(page, 41).getByRole("button", { name: "Give up", exact: true }),
+  ).toBeVisible();
+  await expect(
+    entryRow(page, 42).getByRole("button", { name: "Call off", exact: true }),
+  ).toHaveCount(0);
+  for (const [number, name, inSheet] of [
+    [41, "Give up", false],
+    [42, "Call off", true],
   ] as const) {
-    const row = entryRow(page, number);
-    const press = row.getByRole("button", { name, exact: true });
-    const question = row.getByRole("button", {
+    if (inSheet) await entryButton(page, number).click();
+    const shown = inSheet ? entrySheet(page) : entryRow(page, number);
+    const press = shown.getByRole("button", { name, exact: true });
+    const question = shown.getByRole("button", {
       name: `${name} ferry-times#${number}?`,
       exact: true,
     });
     const before = queue.sent.length;
     await press.click();
     await expect(question).toBeVisible();
-    await expect(row).toContainText("A pipeline that runs is not stopped.");
-    await row.getByRole("button", { name: "Cancel", exact: true }).click();
+    await expect(shown).toContainText("A pipeline that runs is not stopped.");
+    await shown.getByRole("button", { name: "Cancel", exact: true }).click();
     await expect(question).toHaveCount(0);
     expect(queue.sent, "nothing is sent before the answer").toHaveLength(
       before,
@@ -571,7 +675,14 @@ test("on a phone the bar has the title and the way back, and long titles fit", a
 }) => {
   test.skip(!isMobile, "the desk has a head of its own there");
   const title = `Timetable of ${"every-island-of-the-bay-".repeat(12)}`;
-  queue.hub = { state: "declared", sid, title, needing: 0, canStart: false };
+  queue.hub = {
+    state: "declared",
+    sid,
+    title,
+    needing: 0,
+    canStart: false,
+    toAccept: { sid, title },
+  };
   queue.entries = [
     deployEntry(41, {
       ...HELD,
@@ -633,5 +744,31 @@ base(
       .click();
     await expect(page).toHaveURL(/#deploys$/);
     await expect(place(page)).toBeVisible();
+  },
+);
+
+base(
+  "an offer has a chip only where the state of its pull request is known",
+  async ({ page, sessions }) => {
+    const { sid } = await sessions.add({
+      items: { "berth-plan": { kind: "action", title: "Check the berths" } },
+    });
+    const queue = await DeployQueue.of(page, (reply) => {
+      const session = reply.sessions.find(({ id }) => id === sid);
+      const [item] = (session?.items ?? []) as Record<string, unknown>[];
+      const pull = { ...item, kind: "pr", status: "open" };
+      changeSession(reply, sid, {
+        items: [
+          { ...pull, id: "pr-45", url: pullUrl(45) },
+          { ...pull, id: "pr-46", url: pullUrl(46), prState: "approved" },
+        ],
+      });
+    });
+    queue.offers = [deployOffer(sid, 45), deployOffer(sid, 46)];
+    await page.goto("/#deploys");
+    const rows = page.locator("#deploys-offered li");
+    await expect(rows).toHaveCount(2);
+    await expect(rows.nth(1).locator(".chip")).toHaveText(["Approved"]);
+    await expect(rows.nth(0).locator(".chip")).toHaveCount(0);
   },
 );

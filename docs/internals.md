@@ -216,7 +216,8 @@ The rules are in `board-core/src/typed_delivery.rs`. Keep them:
 - The lines of the [deploy queue](#deploy-queue) are typed into the accepted hub by the same rules,
   but they are not inputs of a board: the queue records how far each got, and a line's mark confirms
   that line and leaves its queue entry as it is. A line holds fixed words, the parsed address of the
-  pull request and the entry's id, never its deploy note or other text of the entry.
+  pull request and the entry's id, never its deploy note or other text of the entry. The lines are
+  typed last: after the session's pause message, its inputs and its messages from the message box.
 - A dialog or an ended turn neither starts a delivery nor holds one up, except that a pause message
   waits while a question is open and a resume message while any dialog is (see
   [Pause and silence](#pause-and-silence)). A submitted prompt with marks changes the derived state
@@ -553,10 +554,34 @@ that is a valid one. The boards are only read, never written, so an older board 
 they were. A declared hub session that can be typed into becomes the accepted hub, one that has not
 said that it reads deploy notes.
 
+### What the owner is shown
+
+`deploy_queue/answer.rs` decides it, for the page and the notices alike:
+
+- An unfinished entry waits for the owner when it failed, is held, has a note that the living hub
+  does not read, asks something, or needs a hub while none lives or comes up. An entry that was
+  called off waits no more while a hub lives. Waiting entries are in the section `waiting`, the other
+  unfinished ones in `under_way`, the finished ones in `deployed`.
+- `calls` in the summary is the number the owner sees: every waiting entry and a session to accept as
+  the hub. An entry whose question is an open item of a session is left out, since it already counts
+  there. Offers never call.
+- A session that declared itself and is not accepted calls also while a hub lives or comes up, when
+  the hub's `state` is about that other one. So the answer's `hub` names it apart, in `toAccept`.
+- `can` lists what the owner may do with an entry. The page has no rule of its own for it.
+
 ### The lines and the order of writes
 
 A press of the owner that the hub has to know of makes a line due on the entry
-(`deploy_queue/lines.rs`); `due` gives the lines in the order in which they are typed. Nothing is due
+(`deploy_queue/lines.rs`). Each ends with its delivery mark:
+
+- `Board: deploy requested: <address> (deployment <id>)`, with `, with a note` after `requested`
+  when the entry has one
+- `Board: note changed: <address> (deployment <id>)`
+- `Board: go on: <address> (deployment <id>)`
+- `Board: called off: <address> (deployment <id>)`
+- `Board: deployments left unfinished: <n>`, for a hub that takes over entries of the one before
+
+`due` gives the lines in the order in which they are typed. Nothing is due
 while the hub is paused, does not run or has not declared itself, and nothing of an entry whose note
 the hub does not read. The send of a line is written to the queue before its first byte is typed, so
 no stop in between types it twice. A line is typed again only when the owner asks for it or another

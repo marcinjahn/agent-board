@@ -8,6 +8,7 @@ import { openDeploys, openFromList } from "../open-session.ts";
 import type { PauseAllSnapshot } from "../pause-all.ts";
 import type { DeploysRow } from "../rules/deploys.ts";
 import { DEPLOYS } from "../rules/fragment.ts";
+import { lineWords } from "../rules/line-parts.ts";
 import type { RowMark } from "../rules/row-marks.ts";
 import { silencedEnding, taggedEnding } from "../rules/session-tag.ts";
 import { openSessionsName } from "../rules/sessions-rail.ts";
@@ -173,12 +174,13 @@ export class SessionsRail extends Component<RailProps> {
 type ButtonRef = RefObject<HTMLButtonElement | null> | undefined;
 
 function DeploysButton({
-  deploys: { words, waiting, current },
+  deploys: { parts, waiting, current },
   buttonRef,
 }: {
   deploys: DeploysRow;
   buttonRef: ButtonRef;
 }) {
+  const words = lineWords(parts);
   return (
     <button
       ref={buttonRef}

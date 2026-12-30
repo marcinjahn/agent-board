@@ -65,6 +65,17 @@ pub struct HubView {
     /// Why the last start failed, or what is missing, in one sentence.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub problem: Option<String>,
+    /// There is one also beside a hub that lives, as the owner may let another take over.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub to_accept: Option<HubToAccept>,
+}
+
+/// A session that says it is the hub and waits to be accepted.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct HubToAccept {
+    pub sid: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -302,6 +313,10 @@ impl DeployQueue {
             },
             can_start: hub.may_start(),
             problem: problem.map(str::to_owned),
+            to_accept: hub.declared.map(|session| HubToAccept {
+                sid: session.sid.to_owned(),
+                title: session.shown.title.map(str::to_owned),
+            }),
         }
     }
 
@@ -1000,6 +1015,30 @@ mod tests {
         assert_eq!(view.sid.as_deref(), Some("by-hand"));
         assert_eq!(view.title.as_deref(), Some("Hub by hand"));
         assert_eq!(view.since, Some(at(3)));
+    }
+
+    #[test]
+    fn a_session_to_accept_is_told_whenever_it_calls_also_beside_a_hub_that_lives() {
+        let queue = queue_with_hub(Hub::ReadsNotes);
+        assert_eq!(hub_of(&queue, RUNNING).to_accept, None);
+        for hub in [ENDED, RUNNING, PAUSED] {
+            let with_another = HubFacts {
+                declared: DECLARED.declared,
+                ..hub
+            };
+            assert_eq!(calls(&queue, with_another)[0].kind, CallKind::Accept);
+            assert_eq!(
+                json!(hub_of(&queue, with_another).to_accept),
+                json!({"sid": "by-hand", "title": "Hub by hand"})
+            );
+        }
+        let beside = HubFacts {
+            declared: DECLARED.declared,
+            ..RUNNING
+        };
+        let view = hub_of(&queue, beside);
+        assert_eq!(view.state, HubState::Running);
+        assert_eq!(view.sid.as_deref(), Some(HUB));
     }
 
     #[test]

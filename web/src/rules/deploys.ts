@@ -13,6 +13,7 @@ import type {
   Session,
 } from "../payloads.ts";
 import { pullRef } from "./item-rules.ts";
+import type { LinePart } from "./line-parts.ts";
 import { str } from "./notification-rules.ts";
 import { clockText } from "./time-ago.ts";
 
@@ -51,14 +52,31 @@ function chipOf(states: Record<string, Chip>, state: string): Chip {
   return Object.hasOwn(states, state) ? states[state] : ["", state];
 }
 
+/* What the row of an entry says of its last run. The chip is left out where it says no more than the
+   one of the entry. */
+export function lastRun({ runs, state }: Pick<DeployEntry, "runs" | "state">): {
+  stage: string | null;
+  chip: Chip | null;
+} | null {
+  const run = runs.at(-1);
+  if (!run) return null;
+  const chip = runChip(run);
+  const same = chip?.[1] === deployChip(state)[1];
+  return { stage: run.stage || null, chip: same ? null : chip };
+}
+
 export function runLabel({ label }: DeployRun): string {
   return label || "Workflow run";
 }
 
 /* ---------- the row in the sessions list ---------- */
 
-/* `waiting` alone is what calls for the user; the words say it as well. */
-export type DeploysRow = { words: string; waiting: number; current: boolean };
+/* `waiting` alone is what calls for the user; the parts of the line say it as well. */
+export type DeploysRow = {
+  parts: LinePart[];
+  waiting: number;
+  current: boolean;
+};
 
 /* Null while the board says nothing of the deploys. */
 export function deploysRow(
@@ -67,12 +85,23 @@ export function deploysRow(
 ): DeploysRow | null {
   if (!summary) return null;
   const { waiting, underWay, offered } = summary;
-  const words = [
+  const parts = [
     waiting && (waiting === 1 ? "1 waits" : waiting + " wait") + " for you",
     underWay && underWay + " under way",
     offered && offered + " offered",
-  ];
-  return { words: words.filter(Boolean).join(" · "), waiting, current };
+  ].flatMap((text) => (text ? [{ text }] : []));
+  return { parts, waiting, current };
+}
+
+/* The sentence for the page of the hub's session, which does not list them; null where none waits for
+   the user. A hub to accept is no deployment. */
+export function deploymentsWait(summary: DeploysSummary | null): string | null {
+  const count =
+    summary?.calls.filter(({ kind }) => kind !== "accept").length ?? 0;
+  if (!count) return null;
+  return count === 1
+    ? "A deployment waits for you in Deploys."
+    : count + " deployments wait for you in Deploys.";
 }
 
 /* ---------- the hub ---------- */
@@ -87,62 +116,50 @@ export function isDeployHub({
   return !!declaredViews?.includes("deployments");
 }
 
-export type HubSession = { sid: string; name: string };
-
 export type HubLine = {
   words: string;
-  /** The hub's session, where the line leads to one. */
-  session: HubSession | null;
-  press: "start" | "accept" | null;
+  /** Whether a hub can be started beside it. */
+  start: boolean;
   /** Whether the line says what went wrong. */
   trouble: boolean;
 };
 
 export function hubLine(hub: DeployHub, now: number): HubLine {
-  const session = hub.sid
-    ? {
-        sid: hub.sid,
-        name:
-          (hub.state !== "declared" && hub.title) || "Open the hub's session",
-      }
-    : null;
-  const start = hub.canStart ? "start" : null;
-  const line = (
-    words: string,
-    press: HubLine["press"] = start,
-    trouble = false,
-  ): HubLine => ({ words, session, press, trouble });
+  const line = (words: string, trouble = false): HubLine => ({
+    words,
+    start: hub.canStart && hub.state !== "starting" && hub.state !== "declared",
+    trouble,
+  });
 
   switch (hub.state) {
     case "none":
       if (hub.problem)
-        return line("No hub can be started: " + hub.problem, start, true);
+        return line("No hub can be started: " + hub.problem, true);
       return line(
         "No hub runs." + (hub.needing ? " " + needing(hub.needing) : ""),
       );
     case "starting":
-      return line("Hub starting…", null);
+      return line("Hub starting…");
     case "running":
       return line("Hub: running" + sinceWords(hub, now) + locationWords(hub));
     case "paused":
       return line("Hub: paused");
     case "declared":
-      return line(
-        (hub.title ? "Session " + hub.title : "A session") +
-          " says it is the hub",
-        hub.sid ? "accept" : null,
-      );
+      return line(claimWords(hub));
     case "failed":
-      return line(hub.problem || "The hub did not start.", start, true);
+      return line(hub.problem || "The hub did not start.", true);
     case "keyless":
       return line(
         hub.problem || "This hub has no key of its own; start a fresh one",
-        start,
         true,
       );
     default:
       return line("Hub: " + hub.state);
   }
+}
+
+export function claimWords({ title }: { title?: string }): string {
+  return (title ? "Session " + title : "A session") + " says it is the hub";
 }
 
 function needing(count: number): string {
@@ -268,6 +285,13 @@ export function pressesOf(entry: DeployEntry): PressWords[] {
       question: `Give up ${ref}?`,
     });
   return presses;
+}
+
+/* The presses that the row of an entry has. One that is under way is called off in its sheet. */
+export function rowPressesOf(entry: DeployEntry): PressWords[] {
+  return pressesOf(entry).filter(
+    ({ press }) => press !== "call_off" || entry.section === "waiting",
+  );
 }
 
 export function resendable({ can }: DeployEntry): boolean {

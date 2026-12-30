@@ -139,8 +139,8 @@ export class DeployQueue {
         repo,
         number: number ?? undefined,
       }));
-    if (hub.state === "declared")
-      calls.push({ key: `accept/${hub.sid}`, kind: "accept" });
+    if (hub.toAccept)
+      calls.push({ key: `accept/${hub.toAccept.sid}`, kind: "accept" });
     return {
       stamp,
       waiting: calls.length,

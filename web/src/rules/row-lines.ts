@@ -52,6 +52,10 @@ export function pullStateWords(prState: unknown): Words {
   return PR_STATE[str(prState)] ?? ["", str(prState) || "Unknown"];
 }
 
+export function isPullStateKnown(prState: unknown): boolean {
+  return str(prState) !== "";
+}
+
 /* Null where nothing is known of the checks. */
 export function checksWords(checks: unknown): Words | null {
   return CHECKS[str(checks)] ?? null;

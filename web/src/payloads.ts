@@ -694,6 +694,8 @@ export type DeployHub = {
   needing: number;
   canStart: boolean;
   problem?: string;
+  /** The session that says it is the hub and waits to be accepted. */
+  toAccept?: { sid: string; title?: string };
 };
 
 export type DeployEntry = {

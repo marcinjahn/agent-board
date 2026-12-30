@@ -33,8 +33,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 pub use self::answer::{
-    Action, Call, CallKind, DeploysAnswer, DeploysSummary, EntryView, HubState, HubView, LineState,
-    LineView, PullDeploy, Section, Waits,
+    Action, Call, CallKind, DeploysAnswer, DeploysSummary, EntryView, HubState, HubToAccept,
+    HubView, LineState, LineView, PullDeploy, Section, Waits,
 };
 pub use self::entry::{DeployNote, Entry, EntryState, Hold, Question, Requester, Signal};
 pub use self::facts::{DeclaredSession, Facts, HubFacts, Offer, ShownSession, Standing};

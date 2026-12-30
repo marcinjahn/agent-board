@@ -252,6 +252,7 @@ async fn nothing_is_started_while_a_hub_started_by_hand_waits_to_be_accepted() {
     let shown = start_hub(&desk).await;
     assert_eq!(shown["state"], "declared");
     assert_eq!(shown["sid"], "by-hand");
+    assert_eq!(shown["toAccept"]["sid"], "by-hand");
     assert_eq!(shown["canStart"], false);
     assert_eq!(desk.launches(), 0);
     assert_eq!(by_hand.typed(), [""; 0]);
@@ -276,6 +277,9 @@ async fn a_hub_by_hand_during_a_start_does_not_keep_the_started_one_from_being_a
     hub.until_typed_count(1).await;
     assert_eq!(by_hand.typed(), [""; 0]);
     assert_eq!(calls(&desk).await, ["accept:by-hand"]);
+    let shown = desk.deploys().await["hub"].clone();
+    assert_eq!(shown["state"], "running");
+    assert_eq!(shown["toAccept"]["sid"], "by-hand");
 
     assert_eq!(desk.accept(&by_hand).await["sid"], "by-hand");
     assert_eq!(desk.launches(), 1);

@@ -5,7 +5,7 @@
 import { agentControlOf, keyOf, rowKeyOf } from "./item-place.ts";
 import type { ItemRef } from "./item-place.ts";
 import type { Item } from "./payloads.ts";
-import { isDeployHub } from "./rules/deploys.ts";
+import { deploymentsWait, isDeployHub } from "./rules/deploys.ts";
 import * as InitiativeSection from "./rules/initiative-section.ts";
 import { stepOf } from "./rules/initiative-step.ts";
 import type { StepSheet } from "./rules/initiative-step.ts";
@@ -632,24 +632,37 @@ function emptySentence(
       : noMatchSentence(session);
   if (showsNeed(parts)) return null;
   const toRead = reportsToRead(session).length > 0;
+  const waits = isDeployHub(session)
+    ? deploymentsWait(DeploysStore.summary.value)
+    : null;
   const shown = sessionShown(session);
-  if (shown.state === "error") return stopSentence(session, shown, toRead);
+  if (shown.state === "error")
+    return stopSentence(session, shown, waits, toRead);
+  if (waits)
+    return ["Nothing here needs you.", waits, toRead && TO_READ]
+      .filter(Boolean)
+      .join(" ");
   return toRead
     ? "Nothing needs you, but there is something to read below."
     : "Nothing needs you right now.";
 }
 
-/* A stop on an error waits for the user although no item says so. */
+const TO_READ = "There is something to read below.";
+
+/* A stop on an error waits for the user although no item says so. `waits` says it of the
+   deployments that do. */
 function stopSentence(
   session: ListedSession,
   shown: SessionState.ShownState,
+  waits: string | null,
   toRead: boolean,
 ): string {
   return [
     SessionState.stateWords(shown) + ".",
     controlState(session) === "live" &&
       "A message in Control lets it try again.",
-    toRead && "There is something to read below.",
+    waits,
+    toRead && TO_READ,
   ]
     .filter(Boolean)
     .join(" ");

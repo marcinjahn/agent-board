@@ -668,7 +668,14 @@ What browsers do, as read on 2026-12-30:
   nothing, and the last queue that was read stays on screen when a read fails.
 - `stores/deploys.ts` has what the page knows of the deploys and what the user has open or typed
   there. `rules/deploys.ts` words and orders the queue; which entries wait for the user and what can
-  be pressed on one are the server's to say.
+  be pressed on one are the server's to say. The page only chooses where a press is drawn: "Call off"
+  of an entry under way stands in its sheet and not on its row (`rowPressesOf`).
+- "Waiting for you" starts with the session to accept as the hub, the `toAccept` of the answer's
+  `hub`, also while another hub runs. The offers have a list of their own, "Offered", because the
+  number on the row does not count them.
+- The page of a session that says it is a deploy hub never says that nothing needs the user while
+  the summary has a deployment that calls (`deploymentsWait`, `overview-lists.ts`): it names the
+  place Deploys instead.
 - `web/src/deploys-presses.ts` sends the presses, each of which stays under way until a read shows
   its outcome, and `web/src/deploy-form.ts` has the form that asks for a deploy, from an offer, an
   entry or a pull request's item. `components/deploys-place.tsx`, `deploy-entry.tsx`,

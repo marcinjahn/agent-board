@@ -4,7 +4,7 @@ import { beforeEach, test } from "vitest";
 import { outlineOf, readLists } from "../../src/overview-lists.ts";
 import type { ItemEntry, ListsSnapshot } from "../../src/overview-lists.ts";
 import { toReadWords } from "../../src/marks.ts";
-import type { Item, ViewName } from "../../src/payloads.ts";
+import type { DeployCall, Item, ViewName } from "../../src/payloads.ts";
 import { answerDelivery, offersClose } from "../../src/rules/item-rules.ts";
 import { rowsOf } from "../../src/rules/list-outline.ts";
 import { answered, heldReport, turned } from "../../src/rules/read-reports.ts";
@@ -70,6 +70,7 @@ function readIn(shown: ListsSnapshot): string[] {
 }
 
 beforeEach(() => {
+  DeploysStore.summary.value = null;
   SelectionStore.query.value = "";
   RowStore.editing.value = {};
 });
@@ -153,6 +154,38 @@ test("the row that opens the deploys heads the items of their hub alone, and no 
   assert.strictEqual(lists([], "", hub).deploys, false, "an older server");
 });
 
+function callsForUser(...kinds: DeployCall["kind"][]): void {
+  DeploysStore.summary.value = {
+    stamp: "1",
+    waiting: kinds.length,
+    underWay: 0,
+    offered: 0,
+    calls: kinds.map((kind, at) => ({ key: String(at), kind })),
+  };
+}
+
+test("the hub's page says that a deployment waits, and no other page does", () => {
+  const hub: ViewName[] = ["deployments"];
+  const nothing = "Nothing needs you right now.";
+  const one = "Nothing here needs you. A deployment waits for you in Deploys.";
+  callsForUser("held");
+  assert.strictEqual(lists([], "", hub).empty, one);
+  assert.strictEqual(lists([]).empty, nothing);
+  assert.strictEqual(
+    lists([report("open")], "", hub).empty,
+    one + " There is something to read below.",
+  );
+
+  callsForUser("failed", "accept", "needs_hub");
+  assert.strictEqual(
+    lists([], "", hub).empty,
+    "Nothing here needs you. 2 deployments wait for you in Deploys.",
+  );
+
+  callsForUser("accept");
+  assert.strictEqual(lists([], "", hub).empty, nothing);
+});
+
 const STOPPED = {
   state: "your_turn",
   since: "2026-01-01T10:00:00Z",
@@ -193,6 +226,14 @@ test("a session stopped on an error still points to the reports below", () => {
   assert.strictEqual(
     emptyAfterStop({ controllable: false }, [report("open")]),
     STOP + below,
+  );
+});
+
+test("a hub stopped on an error says too that a deployment waits", () => {
+  callsForUser("held");
+  assert.strictEqual(
+    emptyAfterStop({ declaredViews: ["deployments"] }),
+    STOP + RETRY + " A deployment waits for you in Deploys.",
   );
 });
 
