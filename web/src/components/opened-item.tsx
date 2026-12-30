@@ -2,6 +2,7 @@
    itself: what heads it, its content by its kind and the buttons at its foot. */
 
 import type { ComponentChildren, TargetedEvent } from "preact";
+import { useLayoutEffect, useRef } from "preact/hooks";
 
 import {
   closeDecision,
@@ -21,7 +22,7 @@ import type {
   StoredEntry,
 } from "../overview-lists.ts";
 import type { Item } from "../payloads.ts";
-import { turnReport } from "../report-bodies.ts";
+import { loadReport } from "../report-bodies.ts";
 import * as ItemRules from "../rules/item-rules.ts";
 import type { AnswerOption } from "../rules/item-rules.ts";
 import * as MirroredItems from "../rules/mirrored-items.ts";
@@ -35,8 +36,8 @@ import {
   kindWords,
 } from "../rules/opened-item.ts";
 import type { ItemButton } from "../rules/opened-item.ts";
-import { heldReport } from "../rules/read-reports.ts";
-import type { ReadReport } from "../rules/read-reports.ts";
+import { heldReport, shownReport } from "../rules/read-reports.ts";
+import type { ShownReport } from "../rules/read-reports.ts";
 import { ago } from "../rules/time-ago.ts";
 import { put } from "../stores/keyed.ts";
 import * as RowStore from "../stores/rows.ts";
@@ -370,7 +371,13 @@ function ReportDetail(part: PartOf) {
   const { of, entry, values } = part;
   const { item, delivery } = entry;
   const open = isOpen(item);
-  const held = open ? null : heldReport(item, values.readReport);
+  const onScreen = useRef<string | null>(null);
+  const shown: ShownReport = open
+    ? { state: "text", text: str(item.body) }
+    : shownReport(heldReport(item, values.readReport), onScreen.current);
+  useLayoutEffect(() => {
+    onScreen.current = shown.state === "text" ? shown.text : null;
+  });
   return (
     <>
       <div class="row">
@@ -379,8 +386,7 @@ function ReportDetail(part: PartOf) {
         )}
         <Since iso={str(item.createdAt) || str(item.updatedAt)} />
       </div>
-      {open && <ReportText of={of} text={str(item.body)} />}
-      {held && <FetchedText of={of} held={held} />}
+      <ReportText of={of} item={item} shown={shown} />
       {open ? (
         <Answering {...part} />
       ) : (
@@ -394,18 +400,22 @@ function ReportDetail(part: PartOf) {
   );
 }
 
-function ReportText({ of, text }: { of: ItemRef; text: string }) {
-  return (
-    <div class="report-text">
-      <ReportBody id={"text-" + of.id} text={text} />
-    </div>
-  );
-}
-
-/* The text of a report that was read is there only once turnReport() has asked for it. */
-function FetchedText({ of, held }: { of: ItemRef; held: ReadReport }) {
-  if (held.body !== null) return <ReportText of={of} text={held.body} />;
-  if (held.asked)
+function ReportText({
+  of,
+  item,
+  shown,
+}: {
+  of: ItemRef;
+  item: Item;
+  shown: ShownReport;
+}) {
+  if (shown.state === "text")
+    return (
+      <div class="report-text">
+        <ReportBody id={"text-" + of.id} text={shown.text} />
+      </div>
+    );
+  if (shown.state === "loading")
     return (
       <p class="hint" role="status">
         Loading…
@@ -418,7 +428,7 @@ function FetchedText({ of, held }: { of: ItemRef; held: ReadReport }) {
         class="btn quiet"
         type="button"
         id={"load-" + of.id}
-        onClick={() => turnReport(of, true)}
+        onClick={() => loadReport(of, item)}
       >
         Try again
       </button>

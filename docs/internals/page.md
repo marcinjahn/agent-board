@@ -641,7 +641,8 @@ What browsers do, as read on 2026-12-30:
   outlines (`stepsBetween()`).
 - `read-reports.ts` holds what the page keeps of a read report whose body it fetched, until the
   session writes the report again; `web/src/report-bodies.ts` does the fetching and
-  `components/report-body.tsx` draws the body.
+  `components/report-body.tsx` draws the body. An open sheet asks again by itself when its report has
+  a new version, and shows the text it has until that one's comes.
 - `initiative-section.ts` holds the rules of the initiative: which shapes of a session's
   `initiative` and of its plan the page knows, the four groups and their order (from the server's
   `ended` and `waitsFor` and from `step-sentences.ts`; the rows' keys keep the file's order), the

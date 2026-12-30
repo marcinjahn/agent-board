@@ -43,6 +43,7 @@ import {
 } from "./page.tsx";
 import { keepPlace, noteRedraw, settleAfter } from "./place.ts";
 import type { Keep } from "./place.ts";
+import { followOpenedReport } from "./report-bodies.ts";
 import * as PageLayout from "./rules/page-layout.ts";
 import type { ShownViews } from "./rules/page-layout.ts";
 import { viewOf } from "./rules/places.ts";
@@ -126,6 +127,7 @@ function drawAll(): void {
     askForDetails();
   }
   followOpenedStep(DrawingStore.lists.value);
+  followOpenedReport(DrawingStore.lists.value);
   dropCopyAdvice();
   measureBar();
   /* The bar of the places may have come or gone, which resizes no pane. */
@@ -223,6 +225,7 @@ export function redrawItem(of: ItemRef): void {
       drawPage({ arrangement: LayoutStore.arrangement.value, shown });
       drawBar();
     });
+    followOpenedReport(anew);
     markCursor();
     restoreFocus(focus);
     settleOpenedRow();
@@ -249,6 +252,7 @@ function drawTakenBack(): void {
       changeOverview({ header: readHeader(session), lists });
       drawBar();
     });
+    followOpenedReport(lists);
     markCursor();
     restoreFocus(focus);
     settleOpenedRow();

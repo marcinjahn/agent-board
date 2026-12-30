@@ -3,6 +3,7 @@ import type { Locator, Page } from "@playwright/test";
 import { BoardReplies, changeSession } from "./board-replies";
 import { backToList, openPlace } from "./navigation";
 import {
+  boardRead,
   closeSheet,
   holdSaves,
   listsScroller,
@@ -390,6 +391,145 @@ for (const ended of [false, true])
       await expectReadAgain(page);
     }
   });
+
+/** Holds every request for the text of the report but the first `passed`, and counts them all. */
+async function holdTexts(
+  page: Page,
+  item: string,
+  { passed }: { passed: number },
+): Promise<{ asked: () => number; release: () => void }> {
+  let asked = 0;
+  let release!: () => void;
+  const released = new Promise<void>((resolve) => (release = resolve));
+  await page.route(new RegExp(`/items/${item}$`), async (route) => {
+    asked += 1;
+    if (asked > passed) await released;
+    await route.continue();
+  });
+  return { asked: () => asked, release };
+}
+
+/** Presses Got it, whose save the caller holds, and opens the report again among the read ones. */
+async function readAndOpenAgain(page: Page, item: string): Promise<Locator> {
+  const sheet = await openItem(page, item);
+  await sheet.getByRole("button", { name: "Got it" }).click();
+  await expect(sheet).toBeHidden();
+  await page.locator("#read-reports-toggle").click();
+  await openItem(page, item);
+  await expect(sheet.locator(".report-body")).toHaveText(READ_TEXT);
+  return sheet;
+}
+
+test("a report opened again before its Got it is saved keeps its text once it is", async ({
+  page,
+  sessions,
+}) => {
+  const { sid } = await sessions.add({
+    items: { "returns-desk": report(READ_TITLE, READ_TEXT) },
+  });
+  const texts = await holdTexts(page, "returns-desk", { passed: 1 });
+  await page.goto(`/#${sid}`);
+  const letSave = await holdSaves(page);
+  const sheet = await readAndOpenAgain(page, "returns-desk");
+  const text = sheet.locator(".report-body");
+  expect(texts.asked()).toBe(1);
+
+  /* The saved change gives the report a new version, whose text the open sheet asks for. */
+  await letSave();
+  await expect.poll(texts.asked).toBe(2);
+  await expect(text).toHaveText(READ_TEXT);
+  const answered = page.waitForResponse(/\/items\/returns-desk$/);
+  texts.release();
+  await answered;
+  await expect(text).toHaveText(READ_TEXT);
+  await expect(sheet.getByRole("status")).toHaveCount(0);
+  expect(texts.asked()).toBe(2);
+});
+
+test("a report whose Got it is refused after it was read elsewhere keeps its text, also while a press holds the redraw back", async ({
+  page,
+  board,
+  sessions,
+}) => {
+  const { sid } = await sessions.add({
+    items: { "returns-desk": report(READ_TITLE, READ_TEXT) },
+  });
+  const texts = await holdTexts(page, "returns-desk", { passed: 1 });
+  let refuse!: () => void;
+  const refused = new Promise<void>((resolve) => (refuse = resolve));
+  await page.route(/\/items\/returns-desk\/user$/, async (route) => {
+    await refused;
+    await route.fulfill({ status: 500, json: { error: "out of order" } });
+  });
+  await page.clock.install();
+  await page.goto(`/#${sid}`);
+  const sheet = await readAndOpenAgain(page, "returns-desk");
+
+  await sheet.getByRole("button", { name: "Close", exact: true }).hover();
+  await page.mouse.down();
+  await board.cli(
+    "item",
+    "--session",
+    sid,
+    "returns-desk",
+    JSON.stringify({ status: "done" }),
+  );
+  const read = boardRead(page);
+  await poll(page);
+  await (await read).finished();
+  expect(texts.asked()).toBe(1);
+
+  refuse();
+  await expect.poll(texts.asked).toBe(2);
+  await expect(sheet.locator(".report-body")).toHaveText(READ_TEXT);
+  texts.release();
+});
+
+test("a report that is read elsewhere while its sheet is open keeps its text, its scroll and the focus", async ({
+  page,
+  board,
+  sessions,
+}) => {
+  const { sid } = await sessions.add({
+    items: { renewals: report("Two reminders per member", EVERY_BLOCK) },
+  });
+  const texts = await holdTexts(page, "renewals", { passed: 0 });
+  await page.clock.install();
+  await page.goto(`/#${sid}`);
+  const sheet = await openItem(page, "renewals");
+  const content = sheet.locator(".pane-body");
+  const code = sheet.locator(".report-text pre");
+  await code.focus();
+  await content.evaluate((element) =>
+    element.scrollTo({ top: 300, behavior: "instant" }),
+  );
+  const { top } = await scrollOf(content);
+  expect(top).toBeGreaterThan(0);
+
+  const expectUnmoved = async () => {
+    await expect(sheet.getByText("Letter batch 30")).toHaveCount(1);
+    await expect(sheet.getByRole("status")).toHaveCount(0);
+    await expect(code).toBeFocused();
+    expect((await scrollOf(content)).top).toBeCloseTo(top, 0);
+  };
+  await board.cli(
+    "item",
+    "--session",
+    sid,
+    "renewals",
+    JSON.stringify({ status: "done" }),
+  );
+  await poll(page);
+  await expect(sheet.getByRole("button", { name: "Got it" })).toHaveCount(0);
+  await expect.poll(texts.asked).toBe(1);
+  await expectUnmoved();
+
+  const answered = page.waitForResponse(/\/items\/renewals$/);
+  texts.release();
+  await answered;
+  await expectUnmoved();
+  expect(texts.asked()).toBe(1);
+});
 
 test("read reports make no count anywhere, and their closed fold says how many there are", async ({
   page,

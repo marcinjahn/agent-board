@@ -3,13 +3,12 @@
 import { focusOpenedRow, isInOpenedRow } from "./components/opened-row.tsx";
 import { focusRow } from "./components/tracked-row.ts";
 import { barStands } from "./frame.ts";
-import { isStored, withOpened } from "./overview-lists.ts";
+import { withOpened } from "./overview-lists.ts";
 import type { ListsSnapshot, OpenedEntry } from "./overview-lists.ts";
 import { tellHistory } from "./page-history.ts";
 import { changeOverview, focusBackButton, focusSessionList } from "./page.tsx";
 import { openRows } from "./place.ts";
-import { turnReport } from "./report-bodies.ts";
-import { isOpen } from "./rules/notification-rules.ts";
+import { followOpenedReport } from "./report-bodies.ts";
 import { rowsAround } from "./rules/session-follow.ts";
 import { currentSession, listInSight } from "./sessions.ts";
 import { placeSheet } from "./sheet-place.ts";
@@ -53,16 +52,8 @@ export function openRow(row: OpenedRow, { by, focus, last }: Opening): boolean {
   placeSheet();
   show(lists);
   focusOpenedRow(focus);
-  fetchText(session.id, lists.opened);
+  followOpenedReport(lists, { again: true });
   return true;
-}
-
-/* The board leaves out the text of a report that was read. */
-function fetchText(sid: string, opened: OpenedEntry): void {
-  if (opened.kind !== "item" || !isStored(opened.entry)) return;
-  const { item } = opened.entry;
-  if (item.kind === "report" && !isOpen(item))
-    turnReport({ sid, id: item.id }, true);
 }
 
 export function closeOpenedRow(): void {
