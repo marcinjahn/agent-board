@@ -1,5 +1,6 @@
 //! The answer that tells the deploy queue.
 
+use super::board::show_title;
 use super::{check, replace};
 use crate::common::Harness;
 use crate::common::deploy_hub::{DeployHub, HubDesk, PULL, done, mark_of};
@@ -59,6 +60,8 @@ async fn deploy_shop(desk: &HubDesk, hub: &DeployHub) {
 #[tokio::test]
 async fn full_deploys() {
     let desk = HubDesk::new();
+    let by_hand = desk.session("by-hand");
+    show_title(&desk.board, "by-hand", "Deploys by hand").await;
     let pull = |title: &str, url: &str| {
         json!({
             "kind": "pr", "status": "open", "title": title, "url": url, "deployReady": true,
@@ -91,6 +94,7 @@ async fn full_deploys() {
     let finished = format!("/{}/state", added["id"].as_str().expect("an id"));
     let state = json!({"state": "succeeded"});
     done(&desk.hub_post(&hub, &finished, &state).await);
+    desk.declare(&by_hand, true).await;
 
     let mut sample = desk.deploys().await;
     fix_times(&mut sample);

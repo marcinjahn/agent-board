@@ -143,7 +143,11 @@ export default {
     "needing": 0,
     "sid": "hub",
     "since": "2026-03-02T10:00:00.000Z",
-    "state": "running"
+    "state": "running",
+    "toAccept": {
+      "sid": "by-hand",
+      "title": "Deploys by hand"
+    }
   },
   "offers": [
     {

@@ -81,12 +81,15 @@ describe("the row of the deploys", () => {
     [{ waiting: 1 }, ["1 waits for you"]],
     [{ waiting: 2, underWay: 1 }, ["2 wait for you", "1 under way"]],
     [{ underWay: 3, offered: 4 }, ["3 under way", "4 offered"]],
-  ])("counts what there is, each in a part of the line: %j", (counts, texts) => {
-    assert.deepStrictEqual(
-      deploysRow(summary(counts), false)?.parts,
-      texts.map((text) => ({ text })),
-    );
-  });
+  ])(
+    "counts what there is, each in a part of the line: %j",
+    (counts, texts) => {
+      assert.deepStrictEqual(
+        deploysRow(summary(counts), false)?.parts,
+        texts.map((text) => ({ text })),
+      );
+    },
+  );
 
   test("calls for the user with what waits alone, not with what is offered", () => {
     assert.strictEqual(deploysRow(summary({ offered: 4 }), true)?.waiting, 0);
@@ -118,7 +121,7 @@ describe("the line of the hub", () => {
     [
       "declared",
       hub({ state: "declared", sid: "h", title: "Harbour deploys" }),
-      "Session Harbour deploys says it is the hub",
+      "No hub is accepted yet.",
     ],
     [
       "keyless",

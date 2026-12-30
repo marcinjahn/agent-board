@@ -371,9 +371,17 @@ test("a hub is started, and a session that says it is the hub is accepted", asyn
     toAccept,
   };
   await queue.read();
-  const says = `Session ${title} says it is the hub`;
-  await expect(page.locator("#deploys-hub")).toContainText(says);
-  await expect(page.locator("#deploys-waiting")).toContainText(says);
+  const line = page.locator("#deploys-hub");
+  await expect(line).toContainText("No hub is accepted yet.");
+  await expect(
+    line.getByRole("button", { name: "Open the hub's session", exact: true }),
+  ).toBeVisible();
+  await expect(
+    page.getByText(`Session ${title} says it is the hub`),
+  ).toHaveCount(1);
+  await expect(page.locator("#deploys-waiting")).toContainText(
+    `Session ${title} says it is the hub`,
+  );
 
   queue.hub = { state: "running", needing: 0, canStart: false, toAccept };
   await queue.read();

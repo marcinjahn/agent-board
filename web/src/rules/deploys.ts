@@ -145,7 +145,7 @@ export function hubLine(hub: DeployHub, now: number): HubLine {
     case "paused":
       return line("Hub: paused");
     case "declared":
-      return line(claimWords(hub));
+      return line("No hub is accepted yet.");
     case "failed":
       return line(hub.problem || "The hub did not start.", true);
     case "keyless":

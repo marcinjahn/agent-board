@@ -275,10 +275,10 @@ async fn move_link(desk: &StartDesk) {
     assert_eq!(reply["controllable"], true, "{reply}");
 }
 
-async fn show_title(board: &Harness, sid: &str) {
+pub async fn show_title(board: &Harness, sid: &str, title: &str) {
     let project = board.path("projects/-home-user-shop");
     fs::create_dir_all(&project).expect("a projects directory");
-    let title = json!({"type": "custom-title", "customTitle": "Checkout page", "sessionId": sid});
+    let title = json!({"type": "custom-title", "customTitle": title, "sessionId": sid});
     let transcript = project.join(format!("{sid}.jsonl"));
     fs::write(transcript, format!("{title}\n")).expect("a transcript");
     let background = board.app.spawn_background();
@@ -378,7 +378,7 @@ async fn full_board() {
     for sid in ["checkout", "search", "reports", "audit", "payments"] {
         board.write_board(sid, &linked(sid, "host", 4242, &json!({}), &json!({})));
     }
-    show_title(board, "checkout").await;
+    show_title(board, "checkout", "Checkout page").await;
     open_dialogs(&mut Events::new(board, "checkout", "checkout")).await;
     ended_dialogs(&mut Events::new(board, "login", "login")).await;
     closed_dialog(&mut Events::new(board, "search", "search")).await;
