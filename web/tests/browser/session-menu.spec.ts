@@ -399,39 +399,66 @@ test("under the longest title every button of a phone's menu can be reached and 
   await expect(menu).toBeHidden();
 });
 
-test("in a wide font every entry of a narrow phone's menu has whole words and can be pressed", async ({
-  page,
-  isMobile,
-  sessions,
-}) => {
-  test.skip(!isMobile, "only a phone's menu is this narrow");
-  const { sid } = await sessions.add();
-  await answerControls(page, sid, { pausable: true });
-  await page.setViewportSize({ width: 320, height: 568 });
-  await page.goto(`/#${sid}`);
-  await useWideFont(page);
-  await openSessionMenu(page);
+for (const { name, wide } of [
+  { name: "the default font", wide: false },
+  { name: "a wide font", wide: true },
+])
+  test(`in ${name} every entry of a narrow phone's menu has whole words and can be pressed`, async ({
+    page,
+    isMobile,
+    sessions,
+  }) => {
+    test.skip(!isMobile, "only a phone's menu is this narrow");
+    const replies = await BoardReplies.of(page);
+    const { sid } = await sessions.add({ title: titleOf(150) });
+    replies.change((reply) =>
+      changeSession(reply, sid, {
+        tag: "teal",
+        silenced: { since: new Date().toISOString() },
+      }),
+    );
+    await answerControls(page, sid, { pausable: true });
+    await page.setViewportSize({ width: 320, height: 568 });
+    await page.goto(`/#${sid}`);
+    if (wide) await useWideFont(page);
+    await openSessionMenu(page);
 
-  const menu = sessionMenu(page);
-  for (const id of [
-    "#session-pause",
-    "#session-force-pause",
-    "#session-silence",
-    "#archive",
-    "#end-session",
-  ]) {
-    await pressForTrial(page, id);
-    const { height } = await rectangleOf(menu.locator(id));
-    expect(height, `the height of ${id}`).toBeGreaterThanOrEqual(44);
-  }
-  for (const part of await menu
-    .locator(".control-actions :is(.btn, .entry-says)")
-    .all()) {
-    const { width, height, visibleWidth, visibleHeight } = await scrollOf(part);
-    expect(width, `the width of ${part}`).toBeLessThanOrEqual(visibleWidth);
-    expect(height, `the height of ${part}`).toBeLessThanOrEqual(visibleHeight);
-  }
-});
+    const menu = sessionMenu(page);
+    for (const id of [
+      "#session-pause",
+      "#session-force-pause",
+      "#session-silence",
+      "#archive",
+      "#end-session",
+    ]) {
+      await pressForTrial(page, id);
+      const { height } = await rectangleOf(menu.locator(id));
+      expect(height, `the height of ${id}`).toBeGreaterThanOrEqual(44);
+    }
+    for (const part of await menu
+      .locator(".control-actions :is(.btn, .entry-says)")
+      .all()) {
+      const { width, height, visibleWidth, visibleHeight } =
+        await scrollOf(part);
+      expect(width, `the width of ${part}`).toBeLessThanOrEqual(visibleWidth);
+      expect(height, `the height of ${part}`).toBeLessThanOrEqual(
+        visibleHeight,
+      );
+    }
+
+    const body = menu.locator(".pane-body");
+    const { height, visibleHeight } = await scrollOf(body);
+    expect(height, "the height of what the sheet holds").toBeGreaterThan(
+      visibleHeight,
+    );
+    /* A press in a test also scrolls what the reader of the page cannot. */
+    await expect(body).toHaveCSS("overflow-y", "auto");
+
+    await pressInMenu(page, "#end-session");
+    await expect(menu.locator("#end-confirm")).toBeVisible();
+    await pressInMenu(page, "#end-cancel");
+    await expect(menu.locator("#end-session")).toBeVisible();
+  });
 
 test("in a wide font the bar of a narrow phone has room around its lines, and the menu begins under it", async ({
   page,

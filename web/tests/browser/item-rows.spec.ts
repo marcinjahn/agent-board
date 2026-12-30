@@ -1,28 +1,7 @@
-import type { Page } from "@playwright/test";
-
 import { leaveControl, terminalFocused } from "./control-view";
 import { itemRows, openedSheet, openItem, poll } from "./overview";
+import { standInForClipboard } from "./support/clipboard";
 import { expect, test } from "./support/test";
-
-/** Keeps what the page copies inside the page, away from the machine's clipboard. */
-async function standInForClipboard(
-  page: Page,
-): Promise<() => Promise<string[]>> {
-  await page.addInitScript(() => {
-    const copied: string[] = [];
-    Object.assign(window, { copied });
-    Object.defineProperty(navigator, "clipboard", {
-      configurable: true,
-      value: {
-        writeText: async (text: string) => {
-          copied.push(text);
-        },
-      },
-    });
-  });
-  return () =>
-    page.evaluate(() => (window as unknown as { copied: string[] }).copied);
-}
 
 test(
   "an item's id is copied from the head of its sheet, and its control says so for a moment",

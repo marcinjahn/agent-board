@@ -1607,6 +1607,8 @@ const TO_THE_LIST = { click: "#sessions-back", in: ["phone"] };
 const OPEN_THE_SESSIONS = { click: "#sessions-open", ifShown: true };
 /* The bar names the session where it stands, the header elsewhere. */
 const SESSION_SHOWN = "#bar-name:visible, #session h1:visible";
+const SILENCED_SHOWN =
+  '#phone-bar [aria-label="silenced"]:visible, #session h1 [aria-label="silenced"]:visible';
 
 const WORK_ADDRESS = "api/sessions/shelving/initiative/phases/1";
 const ACTIVITY_BLOCK = '#opened-row .step-work:has(h3:text-is("Activity"))';
@@ -2194,8 +2196,8 @@ const PAUSE_SCENES = [
   menuScene("menu-ended", "inventory", "#session-resume-in"),
   menuScene("menu-give-up", "receipts", "#end-session"),
   headScene("head-paused", "holds", "#head-resume"),
-  headScene("head-resuming", "overdue", "#session .state-line"),
-  headScene("head-resume-failed", "interlibrary", "#session .state-line"),
+  headScene("head-resuming", "overdue", "#session .state-label"),
+  headScene("head-resume-failed", "interlibrary", "#session .state-label"),
   headScene("head-ended", "inventory", "#head-resume"),
   headScene("head-no-record", "inventory", "#session-id-copy", {
     controls: {
@@ -2207,11 +2209,7 @@ const PAUSE_SCENES = [
       inventory: notLive({ resumable: false, whyNotResumable: "running" }),
     },
   }),
-  headScene(
-    "head-silenced",
-    "donations",
-    '#session h1 [aria-label="silenced"]',
-  ),
+  headScene("head-silenced", "donations", SILENCED_SHOWN),
   resumeSheetScene("resume-sheet", {
     locations: ["host", "cage"],
     location: "host",

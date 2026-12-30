@@ -8,6 +8,7 @@ import {
   openSessionMenu,
   sessionMenu,
 } from "./navigation";
+import { standInForClipboard } from "./support/clipboard";
 import { rectangleOf, scrollOf } from "./support/geometry";
 import { expect, test } from "./support/test";
 import { useWideFont } from "./support/wide-font";
@@ -468,15 +469,7 @@ test(
   "the id of a session without a record is copied from its head",
   { tag: "@any-size" },
   async ({ page, sessions }) => {
-    /* Keeps what the page copies away from the machine's clipboard. */
-    await page.addInitScript(() => {
-      const copied: string[] = [];
-      Object.assign(window, { copied });
-      Object.defineProperty(navigator, "clipboard", {
-        configurable: true,
-        value: { writeText: async (text: string) => void copied.push(text) },
-      });
-    });
+    const copied = await standInForClipboard(page);
     const replies = await BoardReplies.of(page);
     const { sid } = await sessions.add();
     replies.change((reply) => changeSession(reply, sid, OVER));
@@ -490,11 +483,7 @@ test(
     const copy = page.locator("#session-id-copy");
     await copy.click();
     await expect(copy).toHaveText("Copied");
-    expect(
-      await page.evaluate(
-        () => (window as unknown as { copied: string[] }).copied,
-      ),
-    ).toEqual([sid]);
+    expect(await copied()).toEqual([sid]);
   },
 );
 
