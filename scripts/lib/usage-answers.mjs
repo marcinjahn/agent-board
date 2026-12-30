@@ -48,6 +48,16 @@ export const TWO_ACTIVE = usageOf([
   account("harbour", 8, 12),
 ]);
 
+/** `count` accounts with the longest figures, the first three of them active. */
+export const fullAccounts = (count) =>
+  usageOf(
+    ["north", "pier-two", "harbour", "south", "lighthouse"]
+      .slice(0, count)
+      .map((label, index) =>
+        account(label, 100, 100, index < 3 ? inUse(30) : {}),
+      ),
+  );
+
 export const OLD_READING = usageOf([
   account("north", 62, 38, { status: "stale", ageSeconds: 3600 }),
   account("south", 41, 57, { status: "stale", ageSeconds: 3600 }),
@@ -64,11 +74,11 @@ export const NO_READING = {
   intervalMinutes: 5,
 };
 
-/* The five minutes of a graph, with half a minute of which nothing is known. */
+/* The five minutes of a graph. */
 const HISTORY = Array.from({ length: 60 }, (_, index) => ({
   at: fromNow((index - 59) * SAMPLE_MS),
   percent: Math.round(38 + 22 * Math.sin(index / 6) + (index % 5) * 3),
-})).filter((_, index) => index < 24 || index >= 30);
+}));
 
 /** A machine's figures, `sessions` given as CPU percentage and GiB by session id. */
 export function machineOf(sessions = {}) {

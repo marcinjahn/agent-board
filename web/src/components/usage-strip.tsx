@@ -35,6 +35,10 @@ export function observeUsageStrip(observer: ResizeObserver): void {
   if (strip.current) observer.observe(strip.current);
 }
 
+export function usageStripHasFocus(): boolean {
+  return !!strip.current && strip.current === document.activeElement;
+}
+
 export function UsageStrip({
   shown,
   timeLabels,

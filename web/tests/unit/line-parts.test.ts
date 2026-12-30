@@ -3,6 +3,7 @@ import { afterEach, beforeEach, test, vi } from "vitest";
 
 import {
   lineWords,
+  partPieces,
   partWords,
   sameParts,
   saysTime,
@@ -62,6 +63,25 @@ test("a part without a time that can be read keeps its text", () => {
     assert.strictEqual(partWords({ text: "Working", since: time }), "Working");
     assert.strictEqual(partWords({ text: "Finished", at: time }), "Finished");
   }
+});
+
+test("a part holds its time together with the word before it", () => {
+  const time = "for\u00a06\u00a0min";
+  const pieces = (text: string, since = SIX_MINUTES_AGO) =>
+    partPieces({ text, since });
+  assert.deepStrictEqual(pieces("waiting for you"), {
+    before: "waiting for ",
+    held: `you ${time}`,
+  });
+  assert.deepStrictEqual(pieces("Paused"), {
+    before: "",
+    held: `Paused ${time}`,
+  });
+  assert.deepStrictEqual(pieces(""), { before: "", held: time });
+  assert.deepStrictEqual(pieces("waiting for you", "soon"), {
+    before: "waiting for you",
+    held: "",
+  });
 });
 
 test("a line in one text has all its parts that say something", () => {

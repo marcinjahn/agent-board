@@ -24,17 +24,32 @@ export async function runUntil(
     .toBe(true);
 }
 
-/** Resizes the window and waits until the page, whose clock stands still, has heard of it. */
+/**
+ * Gives the window a size and waits until the page has heard of it. The frames of a page with a
+ * clock of its own do not tell that: they may pass before the event.
+ */
+export async function resizeWindowTo(
+  page: Page,
+  size: { width: number; height: number },
+) {
+  const before = page.viewportSize()!;
+  /* The same size again sends no event. */
+  if (size.width === before.width && size.height === before.height) return;
+  /* The page listens before the size changes; a bare promise would be waited for here. */
+  const listener = await page.evaluateHandle(() => ({
+    heard: new Promise<void>((resolve) => {
+      window.addEventListener("resize", () => resolve(), { once: true });
+    }),
+  }));
+  await page.setViewportSize(size);
+  await listener.evaluate(({ heard }) => heard);
+  await listener.dispose();
+}
+
+/** Makes the window higher, or lower, as resizeWindowTo() does. */
 export async function resizeWindow(page: Page, by: number) {
   const { width, height } = page.viewportSize()!;
-  const heard = page.evaluate(
-    () =>
-      new Promise<void>((resolve) => {
-        window.addEventListener("resize", () => resolve(), { once: true });
-      }),
-  );
-  await page.setViewportSize({ width, height: height + by });
-  await heard;
+  await resizeWindowTo(page, { width, height: height + by });
 }
 
 /**

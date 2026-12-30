@@ -359,12 +359,12 @@ async function expectWholeParts(line: Locator, message: string): Promise<void> {
           const lastLine = [...words.getClientRects()].at(-1)!;
           const lastWords = (lastLine.top + lastLine.bottom) / 2;
           /* The words of a time are joined by no-break spaces. */
-          const time = /[^ ]*\u00a0[^ ]*/.exec(text);
           const tops = new Set<number>();
-          if (time) {
-            const node = document
-              .createTreeWalker(part, NodeFilter.SHOW_TEXT)
-              .nextNode()!;
+          const texts = document.createTreeWalker(part, NodeFilter.SHOW_TEXT);
+          while (texts.nextNode()) {
+            const node = texts.currentNode as Text;
+            const time = /[^ ]*\u00a0[^ ]*/.exec(node.data);
+            if (!time) continue;
             words.setStart(node, time.index);
             words.setEnd(node, time.index + time[0].length);
             for (const { top } of words.getClientRects())

@@ -1,6 +1,8 @@
 /* The usage of the first account and the load of the server's machine, at the head of the page that
    holds the sessions list. Each row follows only the store it shows. */
 
+import { createRef } from "preact";
+
 import {
   cpuGraph,
   isMachineMissing,
@@ -24,6 +26,12 @@ import { AccountName, GraphLine, Said, WindowParts } from "./usage-parts.tsx";
 
 const GRAPH = { width: 44, height: 16 };
 
+const line = createRef<HTMLButtonElement>();
+
+export function usageLineHasFocus(): boolean {
+  return !!line.current && line.current === document.activeElement;
+}
+
 export function UsageLine({
   timeLabels,
   onOpen,
@@ -33,6 +41,7 @@ export function UsageLine({
 }) {
   return (
     <button
+      ref={line}
       type="button"
       class="usage-line"
       id="usage-line"

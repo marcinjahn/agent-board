@@ -412,13 +412,20 @@ test("the words and the button of a paused session fit a narrow phone and a wide
 });
 
 /** The room between the words of a paused session and its button, and whether that is below them. */
+/** Beside the words the room is that to what stands before the button on the line, which may be the
+ * room of the session's figure. */
 async function roomToResume(page: Page) {
   const words = await rectangleOf(page.locator("#session .state-label"));
-  const resume = await rectangleOf(page.locator("#head-resume"));
+  const { resume, before } = await page
+    .locator("#head-resume")
+    .evaluate((button) => ({
+      resume: button.getBoundingClientRect().toJSON() as DOMRect,
+      before: button.previousElementSibling!.getBoundingClientRect().right,
+    }));
   const below = resume.top >= words.bottom;
   return {
     below,
-    room: below ? resume.top - words.bottom : resume.left - words.right,
+    room: below ? resume.top - words.bottom : resume.left - before,
   };
 }
 
@@ -456,7 +463,9 @@ test("the button of a paused session keeps the same room beside its words and be
   await expect(page.locator("#head-resume")).toBeVisible();
   const below = await roomToResume(page);
   expect(below.below).toBe(true);
-  expect(below.room).toBeCloseTo(beside.room, 0);
+  /* On a desk the button shares its line with the figure, whose words are 2 px higher than what the
+     button takes, and stands in the middle of it. */
+  expect(below.room - beside.room).toBeCloseTo(isMobile ? 0 : 1, 0);
 
   if (isMobile) return;
   const glyph = await rectangleOf(page.locator("#session-mark"));

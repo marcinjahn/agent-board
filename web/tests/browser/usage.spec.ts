@@ -9,7 +9,8 @@ import type {
   UsageReply,
 } from "../../src/payloads";
 import { BoardReplies, changeSession } from "./board-replies";
-import { openControl, runUntil } from "./control-view";
+import { openControl, resizeWindowTo, runUntil } from "./control-view";
+import { deployEntry, deployOffer, DeployQueue } from "./deploy-queue";
 import { backButton, backToList } from "./navigation";
 import { rowOf, scrollRowTo, shelves } from "./overview";
 import { PhoneKeyboard } from "./phone-keyboard";
@@ -29,6 +30,7 @@ import {
   usageReply,
   windowOf,
 } from "./support/resources";
+import { suiteFont } from "./support/suite-font";
 import { expect, test, type TestSessions } from "./support/test";
 import { useWideFont } from "./support/wide-font";
 
@@ -58,6 +60,17 @@ async function open(
   const resources = await Resources.answer(page, answers);
   await page.goto(path);
   return resources;
+}
+
+/* Sets the window's size and lets the page lay itself out for it. */
+async function resizeTo(page: Page, size: { width: number; height: number }) {
+  await resizeWindowTo(page, size);
+  await page.evaluate(
+    () =>
+      new Promise<void>((resolve) =>
+        requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
+      ),
+  );
 }
 
 /* What is wrong with how a part's figures stand in it: cut, over one another, or out of it. */
@@ -108,6 +121,111 @@ function crowding(part: Locator): Promise<string[]> {
   });
 }
 
+/* Which names are cut and which bars are narrower than `fullBar` in a row that has room left: at its
+   end, before what is pushed to its end, or behind the dot of an active account. */
+function shrunkBesideRoom(part: Locator, fullBar = 0): Promise<string[]> {
+  return part.evaluate((element, fullBar) => {
+    /* A part of a pixel is enough for an ellipsis, and the whole numbers of a scroll hide it. */
+    const isCut = (name: Element) => {
+      const words = document.createRange();
+      words.selectNodeContents(name);
+      return (
+        words.getBoundingClientRect().width >
+        name.getBoundingClientRect().width + 0.02
+      );
+    };
+    const rows = [...element.querySelectorAll(".usage-row")];
+    return (rows.length ? rows : [element]).flatMap((row) => {
+      const blank = [...row.querySelectorAll(".usage-active")].map(
+        (active) =>
+          active.getBoundingClientRect().right -
+          active.querySelector(".usage-dot")!.getBoundingClientRect().right,
+      );
+      const pushed = row.querySelector(".usage-rest, .usage-meter");
+      if (pushed) blank.push(parseFloat(getComputedStyle(pushed).marginLeft));
+      else
+        blank.push(
+          row.getBoundingClientRect().right -
+            row.lastElementChild!.getBoundingClientRect().right,
+        );
+      if (Math.max(...blank) < 1) return [];
+      return [
+        ...[...row.querySelectorAll(".usage-name")]
+          .filter(isCut)
+          .map((name) => `cut: ${name.textContent}`),
+        ...[...row.querySelectorAll(".usage-bar")]
+          .map((bar) => bar.getBoundingClientRect().width)
+          .filter((width) => width < fullBar - 0.5)
+          .map((width) => `a bar of ${width} px`),
+      ];
+    });
+  }, fullBar);
+}
+
+/* Which names of accounts are cut though a bar beside them is wider than `leastBar`, and which bars
+   are narrower than that. */
+function cutBesideBars(part: Locator, leastBar: number): Promise<string[]> {
+  return part.evaluate((element, leastBar) => {
+    const bars = [...element.querySelectorAll(".usage-bar")].map(
+      (bar) => bar.getBoundingClientRect().width,
+    );
+    const names = element.querySelectorAll(".usage-name:not(.usage-host)");
+    const cut = [...names].filter((name) => {
+      const words = document.createRange();
+      words.selectNodeContents(name);
+      return (
+        words.getBoundingClientRect().width >
+        name.getBoundingClientRect().width + 0.02
+      );
+    });
+    return [
+      ...(bars.some((width) => width > leastBar + 0.5)
+        ? cut.map((name) => `cut: ${name.textContent}`)
+        : []),
+      ...bars
+        .filter((width) => width < leastBar - 0.5)
+        .map((width) => `a bar of ${width} px`),
+    ];
+  }, leastBar);
+}
+
+/* Which times in the lines of a row are broken, or are not on one line with the word before them
+   though the row's line has the width for both. */
+function brokenTimes(row: Locator): Promise<string[]> {
+  return row.evaluate((element) =>
+    [...element.querySelectorAll(".grouped-line .line-part")].flatMap(
+      (part) => {
+        const broken = (words: RegExp) => {
+          const said = words.exec(part.textContent);
+          if (!said) return [];
+          const range = document.createRange();
+          const texts = document.createTreeWalker(part, NodeFilter.SHOW_TEXT);
+          let before = 0;
+          while (texts.nextNode()) {
+            const text = texts.currentNode as Text;
+            const start = said.index - before;
+            if (start >= 0 && start < text.length) range.setStart(text, start);
+            range.setEnd(text, text.length);
+            before += text.length;
+          }
+          const boxes = [...range.getClientRects()];
+          const lines = new Set(boxes.map(({ top }) => Math.round(top)));
+          if (lines.size === 1) return [];
+          const width = boxes.reduce((sum, box) => sum + box.width, 0);
+          return [{ words: said[0], width }];
+        };
+        /* The words of a time hold together by spaces that do not break. */
+        const time = broken(/[^ ]+\u00a0[^ ]+$/);
+        const room = part.closest(".grouped-line")!.clientWidth;
+        const withWord = broken(/[^ ]+ [^ ]+\u00a0[^ ]+$/).filter(
+          ({ width }) => width <= room,
+        );
+        return [...time, ...withWord].map(({ words }) => words);
+      },
+    ),
+  );
+}
+
 /* Which of the account names stand, and the words of "+N". */
 async function named(part: Locator): Promise<string[]> {
   return part.locator(".usage-name, .usage-more").allTextContents();
@@ -126,10 +244,14 @@ test.describe("the usage strip", () => {
     page,
   }) => {
     const active = { active: true, roseSecondsAgo: 30 };
+    /* The longer names among the first, which are the ones shown. */
+    const names = ["north", "pier-two", "harbour", "south"];
     const listed = (count: number) =>
-      accounts(count).map((one, index) =>
-        index < 2 ? { ...one, ...active } : one,
-      );
+      accounts(count).map((one, index) => ({
+        ...one,
+        label: names[index] ?? one.label,
+        ...(index < 3 ? active : {}),
+      }));
     /* The widest figures a machine of this size is likely to have. */
     const busy = machineReply({
       history: [100, 100],
@@ -170,9 +292,8 @@ test.describe("the usage strip", () => {
         .toBe(width - 2 * inset);
       await holds(`${width} px cut into by ${inset} px at each side`);
       await style.evaluate((element) => (element as Element).remove());
-      await page.setViewportSize(DESK);
+      await resizeTo(page, DESK);
     }
-    await page.setViewportSize(DESK);
 
     for (const font of ["the usual font", "the wide font"]) {
       if (font === "the wide font") await useWideFont(page);
@@ -183,7 +304,7 @@ test.describe("the usage strip", () => {
           count > 3 ? `${count - 3} more` : listed(count).at(-1)!.label,
         );
         for (const size of [DESK, THREE_PLACES, TABLET, NARROWEST]) {
-          await page.setViewportSize(size);
+          await resizeTo(page, size);
           const where = `${count} accounts at ${size.width} px in ${font}`;
           const places = size.width >= THREE_PLACES.width ? 3 : 2;
           const shown = listed(count)
@@ -192,6 +313,7 @@ test.describe("the usage strip", () => {
           if (count > places) shown.push(`+${count - places}`);
           await expect.poll(() => named(strip), where).toEqual(shown);
           await holds(where);
+          expect.soft(await shrunkBesideRoom(strip), where).toEqual([]);
           /* The small lines and the bars stand wherever no side of the screen is cut into. */
           await expect(
             strip.locator(".usage-graph").first(),
@@ -202,7 +324,7 @@ test.describe("the usage strip", () => {
             where,
           ).toBeGreaterThanOrEqual(12);
         }
-        await page.setViewportSize(DESK);
+        await resizeTo(page, DESK);
       }
     }
   });
@@ -223,7 +345,9 @@ test.describe("the usage strip on a tablet", () => {
     await openControl(page, terminal, sid);
     const strip = page.locator("#usage-strip");
     const overview = page.locator("#main-scroll");
-    const message = page.locator("#message-text");
+    const message = page.locator(
+      '.message-box[data-place="control"] .message-text',
+    );
     const row = rowOf(page, "shelf-10");
     const size = () => {
       const { cols, rows } = terminal.frames("fit").at(-1)!;
@@ -336,6 +460,7 @@ test.describe("the usage line", () => {
     sessions,
   }) => {
     const old = { status: "stale", ageSeconds: 3600 };
+    const active = { active: true, roseSecondsAgo: 30 };
     const { resources, part, sid } = await openResources(page, sessions, true, {
       usage: usageReply(accounts(1)),
     });
@@ -351,9 +476,11 @@ test.describe("the usage line", () => {
       if (font === "the wide font") await useWideFont(page);
       for (const count of [0, 1, 2, 8]) {
         for (const age of ["current", "old"]) {
-          const listed = accounts(count).map((one) =>
-            age === "old" ? { ...one, ...old } : one,
-          );
+          const listed = accounts(count).map((one) => ({
+            ...one,
+            ...(age === "old" ? old : {}),
+            ...(count === 2 ? active : {}),
+          }));
           resources.usage = usageReply(listed, {
             state: count ? "ok" : "no_accounts",
           });
@@ -363,7 +490,7 @@ test.describe("the usage line", () => {
           if (count > 1) rest = [`+${count - 1} more`];
           if (count && age === "old") rest = ["1 h ago"];
           for (const size of [PHONE, SMALL_PHONE, NARROW_PHONE]) {
-            await page.setViewportSize(size);
+            await resizeTo(page, size);
             const where = `${count} ${age} accounts at ${size.width} px in ${font}`;
             await expect
               .poll(async () =>
@@ -377,6 +504,8 @@ test.describe("the usage line", () => {
             );
             expect((await rectangleOf(part)).height, where).toBe(height);
             expect(await crowding(part), where).toEqual([]);
+            expect.soft(await shrunkBesideRoom(part, 30), where).toEqual([]);
+            expect.soft(await cutBesideBars(part, 12), where).toEqual([]);
             const host = await scrollOf(part.getByText("This PC"));
             expect(host.width, where).toBeLessThanOrEqual(host.visibleWidth);
             const { width, visibleWidth } = await scrollOf(
@@ -392,6 +521,81 @@ test.describe("the usage line", () => {
     await expect(backButton(page)).toBeVisible();
     await expect(part).toBeHidden();
   });
+
+  test("stands above the row of the deploys, whose own page has no session's figure", async ({
+    page,
+    sessions,
+  }) => {
+    const { sid } = await sessions.add();
+    const queue = await DeployQueue.of(page);
+    queue.entries = [deployEntry(41)];
+    await open(page, "/", {
+      machine: machineReply({ sessions: [measured(sid, 24)] }),
+    });
+    const parts = [
+      "#usage-line",
+      "#deploys-row",
+      `#tab-list > :has([id="tab-${sid}"])`,
+    ].map((selector) => page.locator(selector));
+    for (const part of parts) await expect(part).toBeVisible();
+    const [line, deploys, group] = await Promise.all(parts.map(rectangleOf));
+    expect(line!.bottom).toBeLessThanOrEqual(deploys!.top);
+    expect(deploys!.bottom).toBeLessThanOrEqual(group!.top);
+
+    const figure = page.locator("#phone-bar .head-figure");
+    await rowOfSession(page, sid).click();
+    await expect(figure).toHaveCount(1);
+    await backToList(page);
+    await page.locator("#tab-deploys").click();
+    await expect(page.locator("#bar-name")).toHaveText("Deploys");
+    await expect(figure).toHaveCount(0);
+  });
+});
+
+test("is the only thing open over the deploys, and leaves them where they were", async ({
+  page,
+  sessions,
+  isMobile,
+}) => {
+  test.skip(isMobile, "a phone's deploys have no usage beside them");
+  const { sid } = await sessions.add();
+  const queue = await DeployQueue.of(page);
+  queue.entries = [deployEntry(41)];
+  queue.offers = [deployOffer(sid, 42)];
+  await open(page, "/#deploys");
+  const strip = page.locator("#usage-strip");
+  const details = page.locator("#usage-details");
+  const entry = page.locator("#deploy-entry");
+  const form = page.locator("#deploy-form");
+
+  await page.locator("#deploy-row-ferry-41").click();
+  await expect(entry).toBeVisible();
+  const { left, top } = await rectangleOf(strip);
+  const pressAtStrip = () => page.mouse.click(left + 20, top + 20);
+  /* The first press only closes what lies over the page. */
+  await pressAtStrip();
+  await expect(entry).toBeHidden();
+  await expect(page).toHaveURL(/#deploys$/);
+  await expect(details).toBeHidden();
+  await pressAtStrip();
+  await expect(details).toBeVisible();
+  await page.goBack();
+  await expect(details).toBeHidden();
+  await expect(entry).toBeHidden();
+  await expect(page).toHaveURL(/#deploys$/);
+
+  await pressAtStrip();
+  await expect(details).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(details).toBeHidden();
+  await expect(strip).toBeFocused();
+  await page.getByRole("button", { name: "Deploy ferry-times#42" }).click();
+  await expect(form).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(form).toBeHidden();
+  await expect(details).toBeHidden();
+  await expect(page.locator("#deploys-place")).toBeVisible();
+  await expect(page).toHaveURL(/#deploys$/);
 });
 
 /* Holds the answers of a route back until the case lets them go. */
@@ -550,46 +754,65 @@ test("gives a row its figure without taking from the title, and keeps the row st
     "Restocking the travelling shelf of the branch on the hill before spring";
   /* The first is the row with the least room: a long title, a count, a colour tag, a paused
      session and a silenced one. */
-  const [tightest, plain, over] = await sessions.addAll([
+  const [tightest, stopped, plain, over] = await sessions.addAll([
     {
       title: long,
       items: {
         "loan-period": { kind: "decision", title: "How long is a loan?" },
       },
     },
+    { title: "Counting the late returns" },
     { title: "Mending the reading lamp" },
     { title: "Closing the lending desk", ended: true },
   ]);
   await giveTag(board, tightest.sid, "teal");
   /* A tag keeps the ended one in the list. */
   await giveTag(board, over.sid, "sky");
-  const since = NOW.toISOString();
   const replies = await BoardReplies.of(page);
-  replies.change((reply) =>
-    changeSession(reply, tightest.sid, {
-      silenced: { since },
-      pause: {
-        state: "paused",
-        forced: false,
-        words: "Paused",
-        askedAt: since,
-        pausedAt: since,
-      },
-    }),
+  /* So long ago that no time in a row's words becomes another within the next half minute. */
+  const setBack = (now: number) => {
+    const since = new Date(now - 20 * MINUTE - 10_000).toISOString();
+    replies.change((reply) => {
+      changeSession(reply, tightest.sid, {
+        silenced: { since },
+        pause: {
+          state: "paused",
+          forced: false,
+          words: "Paused",
+          askedAt: since,
+          pausedAt: since,
+        },
+      });
+      changeSession(reply, stopped.sid, {
+        derivedState: {
+          state: "your_turn",
+          reason: "error",
+          errorKind: "rate_limit",
+          since,
+        },
+      });
+    });
+  };
+  setBack(NOW.getTime());
+  /* With the terminal closed the list is never a rail, which has no rows. */
+  await page.addInitScript(() =>
+    localStorage.setItem("agent-board.terminal", "closed"),
   );
   await page.clock.install({ time: NOW });
   const resources = await Resources.answer(page, { machine: MISSING });
   await page.goto(`/#${plain.sid}`);
   if (isMobile) await backToList(page);
 
-  const running = [tightest, plain];
+  const running = [tightest, stopped, plain];
   const rows = running.map(({ sid }) => rowOfSession(page, sid));
   const figures = rows.map((row) => row.locator(".session-figure"));
   const paused = rows[0]!.getByRole("img", { name: "paused", exact: true });
   const shapes = () => Promise.all(rows.map(rowShape));
-  const show = async (machine: MachineReply | typeof MISSING) => {
+  const show = async (font: string, machine: MachineReply | typeof MISSING) => {
     resources.machine = machine;
+    setBack(await page.evaluate(() => Date.now()));
     await page.reload();
+    if (font === "the wide font") await useWideFont(page);
     for (const row of rows) await expect(row).toBeVisible();
     await expect(paused).toBeVisible();
   };
@@ -601,37 +824,57 @@ test("gives a row its figure without taking from the title, and keeps the row st
     });
 
   for (const font of ["the usual font", "the wide font"]) {
-    if (font === "the wide font") await useWideFont(page);
-    await show(MISSING);
+    await show(font, MISSING);
     await expect(figures[0]!).toHaveCount(0);
     const bare = await Promise.all(rows.map(titleRoom));
 
-    await show(reading(6, 1.4));
+    await show(font, reading(6, 1.4));
     for (const figure of figures) await expect(figure).toContainText("6%");
     const small = await shapes();
     const held = await Promise.all(rows.map(titleRoom));
     for (const [index, row] of rows.entries()) {
       const about = `row ${index} in ${font}`;
       expect(held[index]!.title, about).toBe(bare[index]!.title);
-      /* At the end of the first line of words. */
       const line = row.locator(".grouped-line").filter({
         has: page.locator(".session-figure"),
       });
       const lineBox = await rectangleOf(line);
       const figureBox = await rectangleOf(figures[index]!);
       expect(figureBox.right, about).toBeCloseTo(lineBox.right, 0);
-      expect(figureBox.top, about).toBeCloseTo(lineBox.top, 0);
+      /* At the end of the first line of words, or below them where a time with the word before it
+         leaves the figure no room. */
+      const times = await line
+        .locator(".line-part-held")
+        .evaluateAll((held) =>
+          held.map((part) => part.getBoundingClientRect().width),
+        );
+      const isBeside =
+        Math.max(...times) + figureBox.width <= lineBox.width - 8;
+      if (isBeside) expect(figureBox.top, about).toBeCloseTo(lineBox.top, 0);
+      else expect(figureBox.bottom, about).toBeCloseTo(lineBox.bottom, 0);
     }
-    /* A phone's row has room for these words beside the figure in any font, and is no taller for
-       it. In the desk's column some fonts wrap them. */
-    if (isMobile) expect(held[1]!.row, font).toBe(bare[1]!.row);
+    /* The wide font leaves no phone the room for these words and the figure on one line. */
+    if (isMobile && font === "the usual font")
+      expect(held[2]!.row, font).toBe(bare[2]!.row);
 
-    /* Less than a minute, so that no time in a row's words changes with the figure. */
     resources.machine = reading(100, 99.9);
     await page.clock.runFor(10_000);
     for (const figure of figures) await expect(figure).toContainText("100%");
     expect(await shapes(), font).toEqual(small);
-    for (const row of rows) expect(await crowding(row), font).toEqual([]);
+
+    const usual = page.viewportSize()!;
+    const sizes = isMobile
+      ? [usual, SMALL_PHONE, NARROW_PHONE]
+      : [DESK, TABLET, NARROWEST];
+    for (const size of sizes) {
+      await resizeTo(page, size);
+      const where = `${size.width} px in ${font}`;
+      for (const row of rows) {
+        expect.soft(await brokenTimes(row), where).toEqual([]);
+        expect(await crowding(row), where).toEqual([]);
+      }
+    }
+    await resizeTo(page, usual);
   }
 
   await page.locator("#ended-toggle").click();
@@ -641,7 +884,26 @@ test("gives a row its figure without taking from the title, and keeps the row st
   ).toHaveCount(0);
 });
 
-test("gives the head's figure the room that is left, before it takes any from the state", async ({
+/* How much of a head's figure is seen in the room that the head has for it. */
+function sightOf(figure: Locator): Promise<"whole" | "none" | "cut"> {
+  return figure.evaluate((element) => {
+    const text = document
+      .createTreeWalker(element, NodeFilter.SHOW_TEXT)
+      .nextNode()!;
+    const range = document.createRange();
+    range.selectNodeContents(text);
+    const drawn = range.getBoundingClientRect();
+    /* The box of the letters is a little taller than their line. */
+    const line = element.firstElementChild!.getBoundingClientRect();
+    const room = element.getBoundingClientRect();
+    if (line.top >= room.bottom - 0.5 || room.width < 0.5) return "none";
+    return drawn.right <= room.right + 0.5 && line.bottom <= room.bottom + 0.5
+      ? "whole"
+      : "cut";
+  });
+}
+
+test("shows the head's figure whole or not at all, and no figure moves what stands about it", async ({
   page,
   sessions,
   isMobile,
@@ -649,65 +911,117 @@ test("gives the head's figure the room that is left, before it takes any from th
   const { sid } = await sessions.add({
     title: "Restocking the travelling shelf of the branch on the hill",
   });
-  /* A paused session has a button after its state. */
-  const since = NOW.toISOString();
-  const replies = await BoardReplies.of(page);
-  replies.change((reply) =>
-    changeSession(reply, sid, {
-      pause: {
-        state: "paused",
-        forced: false,
-        words: "Paused",
-        askedAt: since,
-        pausedAt: since,
+  const pauseOf = (state: string, words: string) => (since: string) => ({
+    pause: {
+      state,
+      forced: false,
+      words,
+      askedAt: since,
+      pausedAt: state === "paused" ? since : null,
+    },
+  });
+  /* A button stands after the state of the first two. */
+  const states = {
+    paused: pauseOf("paused", "Paused"),
+    pausing: pauseOf("pausing", "Pausing…"),
+    working: (since: string) => ({ derivedState: { state: "working", since } }),
+    stopped: (since: string) => ({
+      derivedState: {
+        state: "your_turn",
+        reason: "error",
+        errorKind: "rate_limit",
+        since,
       },
     }),
-  );
+  };
+  const replies = await BoardReplies.of(page);
   const resources = await open(page, `/#${sid}`, { machine: MISSING });
   const state = page.locator(
     isMobile ? "#bar-state .bar-label" : "#session .state-said",
   );
-  /* What stands about the state: none of it may move for a figure. */
-  const others = isMobile
-    ? [state, page.locator("#bar-state")]
-    : [state, page.locator("#session .state-line .btn")];
+  const resume = page.locator("#session .state-line .btn");
   const figure = page.locator(
     isMobile ? "#bar-state .head-figure" : "#session .head-figure",
   );
+  const sizes = isMobile
+    ? [PHONE, SMALL_PHONE, NARROW_PHONE, NARROWER_THAN_ANY]
+    : [DESK, THREE_PLACES, TABLET, NARROWEST];
+  const atEachSize = async <T>(read: () => Promise<T>): Promise<T[]> => {
+    const seen: T[] = [];
+    for (const size of sizes) {
+      await resizeTo(page, size);
+      seen.push(await read());
+    }
+    return seen;
+  };
+  const reading = (percent: number, gib: number) =>
+    machineReply({ sessions: [measured(sid, percent, gib)] });
 
   for (const font of ["the usual font", "the wide font"]) {
-    if (font === "the wide font") await useWideFont(page);
-    for (const size of isMobile
-      ? [PHONE, SMALL_PHONE, NARROW_PHONE, NARROWER_THAN_ANY]
-      : [DESK, TABLET, NARROWEST]) {
-      const where = `${size.width} px in ${font}`;
-      await page.setViewportSize(size);
-      resources.machine = MISSING;
-      await page.reload();
-      await expect(others.at(-1)!, where).toBeVisible();
-      await expect(figure, where).toHaveCount(0);
-      const places = () => Promise.all(others.map(rectangleOf));
-      const bare = await places();
-
-      resources.machine = machineReply({
-        sessions: [measured(sid, 100, 99.9)],
+    for (const [name, fieldsOf] of Object.entries(states)) {
+      const hasButton = !isMobile && name.startsWith("paus");
+      const load = async (machine: MachineReply | typeof MISSING) => {
+        const now = await page.evaluate(() => Date.now());
+        /* No time in the state becomes another within the next half minute. */
+        const since = new Date(now - 4 * MINUTE - 10_000).toISOString();
+        replies.change((reply) => changeSession(reply, sid, fieldsOf(since)));
+        resources.machine = machine;
+        await page.reload();
+        if (font === "the wide font") await useWideFont(page);
+        await expect(state).toContainText(name, { ignoreCase: true });
+        if (hasButton) await expect(resume).toBeVisible();
+      };
+      const placesOf = async () => ({
+        state: await rectangleOf(state),
+        resume: hasButton ? await rectangleOf(resume) : undefined,
       });
-      await page.reload();
-      await expect(figure, where).toContainText("100%");
-      const held = await places();
-      expect(held[0], where).toEqual(bare[0]);
-      /* What follows the figure stands after it, on the line where it stood before. */
-      expect(held[1]!.top, where).toBe(bare[1]!.top);
-      const said = await scrollOf(state);
-      expect(said.width, where).toBeLessThanOrEqual(said.visibleWidth);
-      /* Where the bar has not the room for both, the figure is what is cut. */
-      if (size === NARROWER_THAN_ANY) {
-        const cut = await scrollOf(figure);
-        expect(cut.width, where).toBeGreaterThan(cut.visibleWidth);
+      const about = `${name} in ${font}`;
+
+      await load(MISSING);
+      await expect(figure, about).toHaveCount(0);
+      const bare = await atEachSize(placesOf);
+
+      const withFigure = () =>
+        atEachSize(async () => ({
+          places: await placesOf(),
+          sight: await sightOf(figure),
+          said: await scrollOf(state),
+        }));
+      await load(reading(1, 0.1));
+      await expect(figure, about).toContainText("1%");
+      const small = await withFigure();
+      resources.machine = reading(100, 99.9);
+      await page.clock.runFor(10_000);
+      await expect(figure, about).toContainText("100%");
+      const long = await withFigure();
+
+      for (const [index, size] of sizes.entries()) {
+        const where = `${about} at ${size.width} px`;
+        const { places, sight, said } = long[index]!;
+        expect.soft(places, where).toEqual(small[index]!.places);
+        expect.soft(sight, where).not.toBe("cut");
+        expect.soft(sight, where).toBe(small[index]!.sight);
+        expect.soft(places.state, where).toEqual(bare[index]!.state);
+        /* What follows the figure stays on the line where it stood without one. */
+        expect.soft(places.resume?.top, where).toBe(bare[index]!.resume?.top);
+        expect.soft(said.width, where).toBeLessThanOrEqual(said.visibleWidth);
       }
+      /* A wide font leaves the longest figure no room here. */
+      if (font === "the usual font" && !suiteFont() && name === "working")
+        expect(long[0]!.sight, about).toBe("whole");
     }
   }
 });
+
+/* Where the words of an element stand, whatever its own box is. */
+function wordsBox(part: Locator) {
+  return part.evaluate((element) => {
+    const range = document.createRange();
+    range.selectNodeContents(element);
+    const { right, bottom } = range.getBoundingClientRect();
+    return { right, bottom };
+  });
+}
 
 /* Each row of a limit in the details keeps its parts beside one another, inside the view. */
 function crowdedLimits(body: Locator) {
@@ -817,7 +1131,7 @@ test("tells everything in a view of its own, and keeps the reader's place in it"
 
   const sizes = isMobile ? [PHONE, NARROW_PHONE] : [DESK, NARROWEST];
   for (const size of sizes) {
-    await page.setViewportSize(size);
+    await resizeTo(page, size);
     expect(await crowdedLimits(body)).toEqual([]);
     for (const scrolled of [body, page.locator("html")]) {
       const { width, visibleWidth } = await scrollOf(scrolled);
@@ -827,7 +1141,22 @@ test("tells everything in a view of its own, and keeps the reader's place in it"
     expect(box.height).toBeLessThanOrEqual(size.height - (isMobile ? 0 : 88));
     if (!isMobile) expect(box.top).toBe(64);
   }
-  await page.setViewportSize(sizes[0]!);
+  await resizeTo(page, sizes[0]!);
+  /* Readable over the curve and what fills it. */
+  await expect
+    .soft(details.locator(".usage-scale.at-half").first())
+    .not.toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
+  const memoryHead = details
+    .locator(".usage-use-head")
+    .getByText("Memory", { exact: true });
+  const memory = details
+    .locator(".usage-use")
+    .nth(1)
+    .locator(":scope > *")
+    .last();
+  expect
+    .soft((await wordsBox(memoryHead)).right)
+    .toBeCloseTo((await wordsBox(memory)).right, 0);
 
   /* The keys reach what does not fit. */
   await page.keyboard.press("Tab");
@@ -864,6 +1193,11 @@ test("tells everything in a view of its own, and keeps the reader's place in it"
   await expect(details.locator(".usage-plot-words").first()).toContainText(
     "measuring",
   );
+  /* Clear of the line at half of the plot. */
+  const plotBox = await rectangleOf(plots.first());
+  expect
+    .soft((await wordsBox(details.locator(".usage-plot-words").first())).bottom)
+    .toBeLessThan((plotBox.top + plotBox.bottom) / 2);
 
   await details.getByRole("button", { name: "Close" }).click();
   await isClosed();
@@ -888,6 +1222,16 @@ test("tells everything in a view of its own, and keeps the reader's place in it"
   await expect(details).toBeHidden();
   /* A phone's session page has no settings button; the way back takes its place. */
   const fallback = isMobile ? page.locator("#settings-open") : backButton(page);
+  await expect(fallback).toBeFocused();
+
+  /* Nor when it goes after the view has closed and given the focus back to it. */
+  await page.setViewportSize(sizes[0]!);
+  if (isMobile) await backToList(page);
+  await openDetails();
+  await page.keyboard.press("Escape");
+  await isClosed();
+  await page.setViewportSize(isMobile ? DESK : PHONE);
+  await expect(part).toBeHidden();
   await expect(fallback).toBeFocused();
 
   /* The other views stand where they did, in the middle of a wide window. */

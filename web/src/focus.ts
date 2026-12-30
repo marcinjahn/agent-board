@@ -19,3 +19,14 @@ export function focusIfSeen(
   element.focus(options);
   return true;
 }
+
+/* Whether what had the focus has left the page or is hidden. A hidden element keeps the focus until
+   the page is next painted. */
+export function isFocusLost(): boolean {
+  const focused = document.activeElement;
+  return (
+    !focused ||
+    focused === document.body ||
+    focused.getClientRects().length === 0
+  );
+}

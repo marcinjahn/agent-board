@@ -23,6 +23,7 @@ import {
   writeFile,
 } from "./lib/throwaway-board.mjs";
 import {
+  fullAccounts,
   machineOf,
   MEASURING_MACHINE,
   NO_READING,
@@ -3461,32 +3462,6 @@ const PLACE_TAB_SCENES = [
   placeScene("place-tabs-none", "periodicals"),
 ];
 
-/* What a browser is told of the sessions of the board `errors` besides what the board holds. */
-const ERROR_SESSIONS = {
-  holds: { pause: madeUpPause("paused", "Paused", 10) },
-  donations: { silenced: SILENCED },
-};
-
-function errorScene(name, more) {
-  return {
-    name,
-    board: "errors",
-    hash: "fines",
-    ready: SESSION_SHOWN,
-    added: { sessions: ERROR_SESSIONS },
-    window: true,
-    ...more,
-  };
-}
-
-const ERROR_SCENES = [
-  errorScene("error-stops", {
-    steps: [...TO_THE_SESSIONS, { show: "#sessions-waiting" }],
-  }),
-  errorScene("error-stop-open"),
-  errorScene("error-stop-longest-kind", { hash: "renewals" }),
-];
-
 const OVERVIEW_BOX = '.message-box[data-place="overview"]';
 /* A desk has the box of the Overview only while the Control view is closed. */
 const CONTROL_CLOSED = { "agent-board.terminal": "closed" };
@@ -3560,14 +3535,15 @@ const LONG_NOTE =
   "Merge after the catalogue one. ".repeat(15) + "Then wait for me.";
 
 /* The sessions list with the row of the deploys. */
-function deploysRowScene(name, board, { hash = "loans", ready } = {}) {
+function deploysRowScene(name, board, more) {
   return {
     name,
     board,
-    hash,
-    ready: ready ?? SESSION_SHOWN,
+    hash: "loans",
+    ready: SESSION_SHOWN,
     steps: [TO_THE_LIST, OPEN_THE_SESSIONS, { show: "#deploys-row" }],
     window: true,
+    ...more,
   };
 }
 
@@ -3733,7 +3709,7 @@ const KEY_ROW_SCENES = [
 
 /* ---------- the usage and the machine ---------- */
 
-/* What the sessions of the boards `main` and `groups` use: CPU percentage and GiB. */
+/* What the sessions of a board use: CPU percentage and GiB. */
 const USE_OF_MAIN = {
   catalogue: [64, 3.2],
   loans: [3, 0.9],
@@ -3750,11 +3726,46 @@ const USE_OF_GROUPS = {
   binding: [100, 14],
   donations: [0, 0.5],
 };
+const USE_OF_ERRORS = {
+  fines: [2, 1.1],
+  renewals: [100, 12.4],
+  imports: [1, 0.7],
+  holds: [0, 0.6],
+  donations: [14, 1.9],
+  rota: [3, 0.8],
+};
 
 const usageAnswers = (usage, machine = machineOf(USE_OF_MAIN)) => ({
   "api/usage": answered(usage),
   "api/machine": answered(machine),
 });
+
+/* What a browser is told of the sessions of the board `errors` besides what the board holds. */
+const ERROR_SESSIONS = {
+  holds: { pause: madeUpPause("paused", "Paused", 10) },
+  donations: { silenced: SILENCED },
+};
+
+function errorScene(name, more) {
+  return {
+    name,
+    board: "errors",
+    hash: "fines",
+    ready: SESSION_SHOWN,
+    added: { sessions: ERROR_SESSIONS },
+    answers: usageAnswers(ONE_ACTIVE, machineOf(USE_OF_ERRORS)),
+    window: true,
+    ...more,
+  };
+}
+
+const ERROR_SCENES = [
+  errorScene("error-stops", {
+    steps: [...TO_THE_SESSIONS, { show: "#sessions-waiting" }],
+  }),
+  errorScene("error-stop-open"),
+  errorScene("error-stop-longest-kind", { hash: "renewals" }),
+];
 
 /* The strip is on every page of a desk, the line on a phone's sessions page only. */
 function usageScene(name, usage, { machine, steps = [], ...more } = {}) {
@@ -3783,7 +3794,40 @@ const usageDetailsScene = (name, usage, { steps = [], ...more } = {}) =>
 
 const groupsUsage = () => usageAnswers(TWO_ACTIVE, machineOf(USE_OF_GROUPS));
 
+/* The longest figures, of a session that takes the most room for the rest of its row and head. */
+function tightestScene(name, more) {
+  const longest = Object.keys(USE_OF_GROUPS).map((sid) => [sid, [100, 99.9]]);
+  return pauseScene(name, {
+    answers: usageAnswers(TWO_ACTIVE, machineOf(Object.fromEntries(longest))),
+    sessions: {
+      asking: {
+        pause: madeUpPause("paused", "Paused", 20),
+        silenced: SILENCED,
+        tag: "teal",
+      },
+    },
+    ...more,
+  });
+}
+
 const USAGE_SCENES = [
+  ...[3, 5].map((count) =>
+    usageScene(`usage-strip-${count}-active`, fullAccounts(count), {
+      arrangements: ["desk"],
+    }),
+  ),
+  ...[2, 5].map((count) =>
+    usageScene(`usage-line-${count}-accounts`, fullAccounts(count), {
+      arrangements: ["phone"],
+      steps: [TO_THE_LIST],
+    }),
+  ),
+  /* With the terminal closed the list of a narrow desk is no rail, which has no rows. */
+  tightestScene("usage-rows-tightest", {
+    stored: { "agent-board.terminal": "closed" },
+    steps: TO_THE_SESSIONS,
+  }),
+  tightestScene("usage-head-tight"),
   usageScene("usage-strip-one-active", ONE_ACTIVE, { arrangements: ["desk"] }),
   usageScene("usage-strip-two-active", TWO_ACTIVE, { arrangements: ["desk"] }),
   usageScene("usage-line", TWO_ACTIVE, {
@@ -3799,6 +3843,9 @@ const USAGE_SCENES = [
     steps: TO_THE_SESSIONS,
   }),
   pauseScene("usage-head", { hash: "purchases", answers: groupsUsage() }),
+  deploysRowScene("usage-and-deploys", "deploys-full", {
+    answers: usageAnswers(TWO_ACTIVE),
+  }),
   usageDetailsScene("usage-details", SIGN_IN_NEEDED),
   usageDetailsScene("usage-details-sessions", SIGN_IN_NEEDED, {
     steps: [{ reveal: "#usage-details .usage-use >> nth=-1" }],

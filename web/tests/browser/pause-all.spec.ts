@@ -377,7 +377,8 @@ test.describe("at the foot of the sessions", () => {
       (await rectangleOf(page.locator("#tabs"))).bottom - 0.5,
     );
     const { top, height } = await scrollOf(column(page));
-    expect(last.bottom + top).toBeCloseTo(height, 0);
+    const upperEdge = (await rectangleOf(column(page))).top;
+    expect(last.bottom - upperEdge + top).toBeCloseTo(height, 0);
 
     const expectWhole = async (part: Locator) => {
       await expect(part).toBeInViewport({ ratio: 1 });

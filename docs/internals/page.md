@@ -65,8 +65,8 @@
   are the top bar of a phone
   (`phone-bar.tsx`), the usage strip above the panes that stand side by side (`usage-strip.tsx`), in
   its place on a phone the usage line at the head of the page that holds the sessions list
-  (`usage-line.tsx`), the phone's bar of places (`places-bar.tsx`), the foot of its sessions list, the session
-  menu (`session-menu.tsx`, whose entries under the tag's are `pause-control.tsx`, `attach-control.tsx`,
+  (`usage-line.tsx`), the phone's bar of places (`places-bar.tsx`), the foot of its sessions list,
+  the session menu (`session-menu.tsx`, whose entries under the tag's are `pause-control.tsx`, `attach-control.tsx`,
   `session-id-control.tsx`, `archive-control.tsx` and `end-control.tsx`, in that order: a panel in the
   session's header, a sheet on a phone, which begins with the session's whole title as a heading
   where the header's panel has none, since the header above it shows the title), the sheet of
@@ -129,28 +129,36 @@
     `stores/usage.ts` and `stores/machine.ts` in the same way. A figure (`session-figure.tsx`) follows
     a value worked out for its one session, so an answer that leaves it as it was draws nothing, and
     an answer of `/api/machine` that says all that the last one said is not taken at all
-    (`resource-reading.ts`). The times left and the ages are said anew with `timeLabels`. What these parts say is worked out in
-    `rules/usage-accounts.ts`, `rules/machine-meters.ts` and `rules/usage-strip.ts`. Where the
-    account on the usage line has an old reading, its age stands in the place of "+N more".
+    (`resource-reading.ts`). The times left and the ages are said anew with `timeLabels`. What these
+    parts say is worked out in `rules/usage-accounts.ts`, `rules/machine-meters.ts` and
+    `rules/usage-strip.ts`. Where the account on the usage line has an old reading, its age stands in
+    the place of "+N more". The place Deploys is no session, so a phone's bar has no figure over it.
 
   A press on the strip or on the line opens the view of all usage and of this PC: every account,
   the last five minutes of CPU and memory, and the sessions by use. It follows the same signals
   while it is open, draws nothing while closed and asks the server for nothing of its own. It is
   closed as the settings are, which gives the focus back to what opened it, and it closes by itself
   when the server is known to tell neither part, with the focus on the settings button where its
-  opener is gone.
+  opener is gone. The strip or the line that has the focus can also go in a redraw, as when a tablet
+  is turned; the settings button takes the focus then as well (`rememberPaneFocus()` of `page.tsx`).
 
   No answer moves anything on the page. The room of the strip and of the line is there from the
   first draw, whatever they hold, and goes only when the server is known to tell neither the usage
   nor the machine's load (`standingParts()`, followed by `page.tsx`, which keeps the reader's place).
   The figure of a row lies in a slot as wide as the widest figure, at the end of the first line of
-  the row's words, so the title keeps its width and no other figure wraps the words anew; in a list
-  too narrow for words and figure side by side, the slot takes a line of its own under them. A live
-  session has the slot, empty at first, unless the server is known to tell nothing of the machine.
-  Where
-  the strip has less room than the three arrangements give it, as between the side insets of a phone
-  held sideways, its gaps close first and then its graphs and bars go (container queries of
-  `.usage-strip`), so that no percentage and no time is cut.
+  the row's words, so the title keeps its width and no other figure wraps the words anew. A time in
+  the words stands on one line with the word before it (`partPieces()` of `rules/line-parts.ts`);
+  where that leaves the slot no room beside the words, the slot takes a line of its own under them.
+  In the head of a session the slot is as wide as the widest figure too, so no figure moves the
+  button after it, and where the slot does not fit after the state's words the figure is out of
+  sight, never cut. A live session has the slot, empty at first, unless the server is known to tell
+  nothing of the machine.
+
+  Where the accounts of the strip have less room than they ask for, the word "active" goes first and
+  leaves its dot, then the graphs narrow, then the names, and the bars last. On the usage line, which
+  has one account, the bars narrow before the name. Where the strip has less room than the three
+  arrangements give it, as between the side insets of a phone held sideways, its gaps close first and
+  then its graphs and bars go (container queries of `.usage-strip`). No percentage and no time is cut.
 
   A redraw renders the page once. `drawAll()` of `redraw.ts` gathers all snapshots within
   `drawTogether()` of `page.tsx`, which renders when it ends; what is gathered there neither measures
@@ -212,13 +220,13 @@
   `web/src/page-keys.ts` has the page's one `keydown` listener on the document: it offers a key to the
   open menus, panels and forms in turn, then to the reading view (`takeOverviewKey()` of
   `cursor.ts`), and last to `pane-scroll.ts`. Escape closes one thing: the session menu, the "Open
-  on phone" panel, the settings, the view of usage, the shortcuts, the opened row, then the start
-  form; the sheet to resume comes right after the menu, and the question of Pause all takes Escape
-  itself. While the menu, the sheet to resume, the settings, the view of usage, the shortcuts or a
-  row is open no other key is taken. `n` starts a session or moves
-  the focus into an open form, `?` opens the shortcuts (not on a phone), and `1`, `2` and `3` go to
-  the places Overview, Initiative and Control, where the session has them; beside the reading view `3` moves the focus to
-  the terminal. While a tab of the row of tabs has the focus, the row takes the left and right arrows,
+  on phone" panel, the settings, the view of usage, the shortcuts, the opened row or deploy, then the
+  start form; the sheet to resume and the form for a deploy come right after the menu, and the
+  question of Pause all takes Escape itself. While the menu, the sheet to resume, the form for a
+  deploy, the settings, the view of usage, the shortcuts, a row or a deploy is open no other key is
+  taken. `n` starts a session or moves the focus into an open form, `?` opens the shortcuts (not on a
+  phone), and `1`, `2` and `3` go to the places Overview, Initiative and Control, where the session
+  has them; beside the reading view `3` moves the focus to the terminal. While a tab of the row of tabs has the focus, the row takes the left and right arrows,
   Home and End itself, and only from there do `1` and `2` take the focus along to the chosen tab.
   Side by side, `[` closes and opens the sessions and `]` the Control view, also while the
   focus is in the Control view, except in a field and the terminal.

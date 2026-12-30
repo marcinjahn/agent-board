@@ -17,20 +17,25 @@ function useFigure(sid: string, ended: boolean, form: FigureForm) {
   ).value;
 }
 
-/* The end of a row's line. A live session has its room, wide enough for the widest figure, until the
-   server is known to tell nothing of the machine, so that neither a first answer nor another figure
-   moves the words beside it. */
+/* A live session has the room of its figure, wide enough for the widest one, until the server is known
+   to tell nothing of the machine, so that neither a first answer nor another figure moves what stands
+   beside it. */
+function useRoom(ended: boolean): boolean {
+  const isMissing = useMemo(
+    () => computed(() => isMachineMissing(machine.value)),
+    [],
+  ).value;
+  return !ended && !isMissing;
+}
+
+/* The end of a row's line. */
 export function RowFigure({
   sid,
   ended,
   form,
 }: FigureOf & { form: "full" | "short" }) {
   const figure = useFigure(sid, ended, form);
-  const isMissing = useMemo(
-    () => computed(() => isMachineMissing(machine.value)),
-    [],
-  ).value;
-  if (ended || isMissing) return null;
+  if (!useRoom(ended)) return null;
   return (
     <span class={"session-figure " + form}>
       <span>{figure}</span>
@@ -41,5 +46,10 @@ export function RowFigure({
 /* Beside the state of the session on screen. */
 export function HeadFigure({ sid, ended }: FigureOf) {
   const figure = useFigure(sid, ended, "head");
-  return figure === null ? null : <span class="head-figure">{figure}</span>;
+  if (!useRoom(ended)) return null;
+  return (
+    <span class="head-figure">
+      <span>{figure}</span>
+    </span>
+  );
 }

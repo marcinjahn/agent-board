@@ -335,11 +335,12 @@
     column-gap: var(--space-2);
   }
 
-  /* Where less than this would be left beside the figure, as in a list drawn narrow, the figure
-     takes a line of its own below, so that no time in the words breaks. */
+  /* Where less than this, or than a time with the word before it, would be left beside the figure, as
+     in a list drawn narrow, the figure takes a line of its own below. */
   .grouped-line:has(> .session-figure) > .grouped-line-words {
     flex: 1 1 7em;
-    min-width: 0;
+    min-width: auto;
+    max-width: 100%;
   }
 
   /* As wide as the widest figure, which lies unseen under the one shown, so that another figure
@@ -539,6 +540,14 @@
     left: calc(-1 * var(--part-gap));
     width: var(--part-gap);
     text-align: center;
+  }
+
+  /* A time and the word before it: they go to the next line together, and break only in a line
+     narrower than both. */
+  .line-part-held {
+    display: inline-block;
+    width: max-content;
+    max-width: 100%;
   }
 
   .line-part.warn {
@@ -1189,16 +1198,43 @@
     overflow-wrap: anywhere;
   }
 
-  /* Asks for no room of its own, so that what stands after it is not sent to another line. */
+  /* Takes only the room that the other parts of its line leave, not even a gap, so that it neither
+     narrows them nor sends one to another line. In less room than the widest figure needs, the figure
+     goes to a second line, which is out of sight: it is there whole or not at all, and no other
+     figure moves what stands after it. */
   .head-figure {
+    --gap-before: var(--space-2);
     flex: 1 1 0;
+    display: flex;
+    flex-wrap: wrap;
+    box-sizing: border-box;
     min-width: 0;
     max-width: max-content;
+    height: 1lh;
+    margin-inline-start: calc(-1 * var(--gap-before));
     overflow: hidden;
     color: var(--ink-3);
     font-variant-numeric: tabular-nums;
-    text-overflow: ellipsis;
     white-space: nowrap;
+  }
+
+  /* Holds the first line, also where the figure is not on it. */
+  .head-figure::before {
+    height: 1lh;
+    content: "";
+  }
+
+  .head-figure > * {
+    flex: none;
+    display: grid;
+    margin-inline-start: var(--space-2);
+  }
+
+  /* As wide as the widest figure, which lies unseen under the one shown. */
+  .head-figure > *::before {
+    visibility: hidden;
+    height: 0;
+    content: "CPU 100% · 99.9 GiB";
   }
 
   .head-trouble {
@@ -4502,10 +4538,8 @@
     text-overflow: ellipsis;
   }
 
-  /* Gives way before the terminal's note does. */
   .bar-state > .head-figure {
-    flex: 0 1000 auto;
-    margin-left: var(--space-1);
+    --gap-before: var(--space-1);
   }
 
   /* ---------- the usage strip and the usage line ---------- */
@@ -4537,7 +4571,7 @@
   }
 
   /* Where the room runs out its parts give way one after the other, by how strongly they shrink: the
-     graph lines, the word "active", the names, and the bars last. No figure is ever cut. */
+     word "active", the graph lines, the names, and the bars last. No figure is ever cut. */
   .usage-strip {
     container: usage-strip / inline-size;
     gap: 6px;
@@ -4624,8 +4658,11 @@
     color: var(--ink-3);
   }
 
+  /* The word asks for no room and takes what the other parts leave, so that none of them gives way to
+     it. */
   :is(.usage-strip, .usage-row) > .usage-active {
-    flex-shrink: 10000;
+    flex: 1 0 6px;
+    max-width: max-content;
   }
 
   .usage-dot {
@@ -4857,9 +4894,13 @@
     flex: none;
   }
 
-  .usage-window > .usage-bar {
-    flex: 0 1 30px;
-    min-width: 8px;
+  /* A bar only draws its percentage, so it narrows before the name of the account does. The grid tells
+     the row both widths of the bar, which is an empty box. */
+  .usage-row > .usage-window:has(> .usage-bar) {
+    display: grid;
+    grid-template-columns: max-content minmax(12px, 30px) max-content;
+    flex-shrink: 1000000;
+    min-width: auto;
   }
 
   .usage-window > .usage-percent {
@@ -4877,7 +4918,7 @@
     text-overflow: ellipsis;
   }
 
-  /* Gives way as a bar does, so that words as long as "measuring" stay whole beside it. */
+  /* Gives way, so that words as long as "measuring" stay whole beside it. */
   .usage-window > .usage-graph {
     flex: 0 1 44px;
     min-width: 8px;
@@ -5052,6 +5093,9 @@
     position: absolute;
     top: 0;
     left: 0;
+    padding-inline-end: var(--space-1);
+    /* The colour of the view, so that it is read over the curve and what fills it. */
+    background: var(--bg-raised);
     color: var(--ink-2);
     font-size: var(--text-place);
     line-height: 16px;
@@ -5061,9 +5105,10 @@
     top: 50%;
   }
 
+  /* In the upper half, clear of the line at half of the plot. */
   .usage-plot-words {
     position: absolute;
-    inset: 0;
+    inset: 0 0 50%;
     display: grid;
     place-items: center;
     color: var(--ink-3);

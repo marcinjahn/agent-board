@@ -41,10 +41,14 @@ import {
   focusRailButton,
   terminalRailHasFocus,
 } from "./components/terminal-rail.tsx";
-import { observeUsageStrip } from "./components/usage-strip.tsx";
+import { usageLineHasFocus } from "./components/usage-line.tsx";
+import {
+  observeUsageStrip,
+  usageStripHasFocus,
+} from "./components/usage-strip.tsx";
 import { rescaleTerminalSoon } from "./control-view.ts";
 import { closeDeployForm } from "./deploy-form.ts";
-import { focusIfSeen } from "./focus.ts";
+import { focusIfSeen, isFocusLost } from "./focus.ts";
 import { barStands, writeArrangement, writeBarHeight } from "./frame.ts";
 import {
   chooseParts,
@@ -428,12 +432,16 @@ function closeSessionsPane(): void {
 
 /* To be called before a redraw; what it returns, after. A pane that closes or opens with the focus
    in it takes the focused element off the page, so the focus goes to the button that brings the
-   pane back, or closes it again. */
+   pane back, or closes it again. The usage goes with the layout too, and closing its view may just
+   have given the focus back to it. */
 export function rememberPaneFocus(): () => void {
   const before = drawn.snapshot?.shown;
   const inSessions = sessionsColumnHasFocus();
   const inControl = controlHasFocus() || terminalRailHasFocus();
+  const inUsage = usageStripHasFocus() || usageLineHasFocus();
   return () => {
+    if (inUsage && isFocusLost())
+      focusOwnSettingsButton({ preventScroll: true });
     const now = drawn.snapshot?.shown;
     if (!before || !now) return;
     if (inSessions && now.sessionsRail !== before.sessionsRail)

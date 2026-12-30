@@ -2438,19 +2438,20 @@ are not silenced.
 
 #### Usage and this PC
 
-From 900 px a strip under the head of the page shows the
+From 900 px a strip across the top of the page shows the
 [usage of your subscriptions](#usage-of-claude-subscriptions), two accounts and "+N" for the others
 and three from 1300 px, each with its 5-hour and weekly limit, and then the
 [CPU and memory of this PC](#cpu-and-memory-of-this-pc) with lines of the last 5 minutes. From
-1400 px it also names the two sessions that use most CPU. Below 900 px the list of sessions has in
-its place a line with the first account and this PC. The accounts with a current reading come first,
-the one with the highest share of a limit before the others; an old reading says its age. A dot marks
-an **active** account, one whose use [rose lately](#what-the-board-tells), which need not be the
-account that takes the next request. A running session's row ends with what the session uses, CPU
-alone from 900 px and CPU and memory below it, and the head of the session on screen says both. A
-press on the strip or the line opens "Usage and this PC": every account, the graphs of the PC, the
-sessions by use and when the usage was read. With usage off only this PC is shown, and the strip is
-away while an on-screen keyboard is open.
+1400 px it also names the two sessions that use most CPU. Below 900 px a line above the list of
+sessions and its row "Deploys" stands in the strip's place, with the first account and this PC. The
+accounts with a current reading come first, the one with the highest share of a limit before the
+others; an old reading says its age. A dot marks an **active** account, one whose use
+[rose lately](#what-the-board-tells), which need not be the account that takes the next request. A
+running session's row ends with what the session uses, CPU alone from 900 px and CPU and memory below
+it, and the head of the session on screen says both where it has room for them. A press on the strip
+or the line opens "Usage and this PC": every account, the graphs of the PC, the sessions by use and
+when the usage was read. With usage off only this PC is shown, and the strip is away while an
+on-screen keyboard is open.
 
 #### The session tag
 

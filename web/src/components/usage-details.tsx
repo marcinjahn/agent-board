@@ -177,7 +177,7 @@ function Sessions() {
           <li class="usage-use usage-use-head">
             <span>Session</span>
             <span>CPU</span>
-            <span>Memory</span>
+            <span class="usage-use-memory">Memory</span>
           </li>
           {use.rows.map((row) => (
             <SessionRow key={row.sessionId} row={row} />

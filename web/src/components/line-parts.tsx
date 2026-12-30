@@ -2,13 +2,23 @@
 
 import type { ComponentChildren } from "preact";
 
-import { lineWords, partWords } from "../rules/line-parts.ts";
+import { lineWords, partPieces, partWords } from "../rules/line-parts.ts";
 import type { LinePart } from "../rules/line-parts.ts";
 
 type DrawnPart = LinePart & {
   /** What is seen in place of the words, where they are not of one colour. */
   drawn?: ComponentChildren;
 };
+
+function PartWords({ part }: { part: LinePart }) {
+  const { before, held } = partPieces(part);
+  return (
+    <>
+      {before}
+      {held && <span class="line-part-held">{held}</span>}
+    </>
+  );
+}
 
 /* The separators are drawn by the style sheet and a part may have no room, so a screen reader gets
    all the parts in one text of its own. */
@@ -18,8 +28,8 @@ export function LineParts({ parts }: { parts: readonly DrawnPart[] }) {
       <span class="visually-hidden">{lineWords(parts)}</span>
       <span class="line-parts" aria-hidden="true">
         {parts.map((part, index) => {
-          const words = partWords(part);
-          return words ? (
+          const words = <PartWords part={part} />;
+          return partWords(part) ? (
             <span
               key={index}
               class={

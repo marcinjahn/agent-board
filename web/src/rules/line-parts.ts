@@ -22,16 +22,27 @@ export type LinePart = {
   look?: "whole" | "limited" | "capped";
 };
 
+/* Empty where the part has no time, or one that cannot be read. */
+function partTime({ since, at, clockAt }: LinePart): string {
+  if (since) return lasting(since);
+  if (at) return ago(at);
+  return clockAt ? clockOrDay(clockAt, Date.now()) : "";
+}
+
 /* A time that is empty or cannot be read is left out, and the text stays. */
-export function partWords({ text, since, at, clockAt }: LinePart): string {
-  const time = since
-    ? lasting(since)
-    : at
-      ? ago(at)
-      : clockAt
-        ? clockOrDay(clockAt, Date.now())
-        : "";
-  return [text, time].filter(Boolean).join(" ");
+export function partWords(part: LinePart): string {
+  return [part.text, partTime(part)].filter(Boolean).join(" ");
+}
+
+/* The words of a part in two pieces: `held` is its time with the word before it, which stay on one
+   line, and `before` is what stands before them. */
+export function partPieces(part: LinePart): { before: string; held: string } {
+  if (!partTime(part)) return { before: part.text, held: "" };
+  const start = part.text.lastIndexOf(" ") + 1;
+  return {
+    before: part.text.slice(0, start),
+    held: partWords(part).slice(start),
+  };
 }
 
 /* All the parts in one text, for where they are not drawn as parts. */
