@@ -22,9 +22,10 @@
    states. --tag-* are the session tags the user gives, which stand for no state: they are kept apart
    from each other, also for eyes that see fewer colours, and from the colours of the states.
 
-   --key-* are the colours of the key row: the faces of its two kinds of keys, their lower edge, and
-   their labels, --key-ink-off while no key can be pressed. --keyboard-* are those of a phone's own
-   keyboard, which the terminal's inputs take while it is open. */
+   --key-* are the colours of the key row: the faces of its two kinds of keys and of a pressed one,
+   their lower edge, and their labels, --key-ink-off while no key can be pressed. --keyboard-* are
+   those of a phone's own keyboard, which the terminal's inputs take while it is open. A key pressed
+   there takes the face of the other kind, not --key-pressed. */
 @layer tokens {
   :root {
     color-scheme: light;
@@ -45,7 +46,6 @@
     --text-opened: 18px;
     --text-choice: 16px;
     --text-setting: 13px;
-    --text-arrow: 18px;
     --leading: 22px;
     --leading-small: 18px;
     --leading-title: 28px;
@@ -162,16 +162,18 @@
     --dim: rgb(23 26 31 / 0.4);
     --places-body: rgb(255 255 255 / 0.78);
     --key-letter: var(--fill);
-    --key-function: #cbd0d9;
-    --key-shade: #aab0bb;
+    --key-function: #c1c7d2;
+    --key-shade: #9da4b1;
+    --key-pressed: #969eae;
     --key-ink: var(--ink);
-    --key-ink-off: var(--ink-2);
+    --key-ink-off: #626873;
     --keyboard-ground: #d1d3d9;
     --keyboard-letter: #ffffff;
     --keyboard-function: #abb0ba;
     --keyboard-shade: #898a8d;
     --keyboard-ink: #000000;
     --keyboard-ink-off: #3c4047;
+    --keyboard-label-off: #565a62;
     --keyboard-field: #ffffff;
     --qr-bg: #ffffff;
     --term-bg: #1b1f26;
@@ -250,15 +252,18 @@
       --shine: rgb(255 255 255 / 0.04);
       --dim: rgb(0 0 0 / 0.6);
       --places-body: rgb(35 40 49 / 0.86);
-      --key-letter: var(--bg-track-selected);
+      --key-letter: #424a58;
       --key-function: var(--fill);
       --key-shade: #0e1014;
+      --key-pressed: #5f6a7c;
+      --key-ink-off: #959ca7;
       --keyboard-ground: #2b2b2b;
       --keyboard-letter: #606060;
       --keyboard-function: #474747;
       --keyboard-shade: #1a1a1a;
       --keyboard-ink: #ffffff;
       --keyboard-ink-off: #dcdcdc;
+      --keyboard-label-off: #b6b6b6;
       --keyboard-field: #14171c;
       --qr-bg: #ffffff;
       --term-bg: #0b0d10;
@@ -336,15 +341,18 @@
     --shine: rgb(255 255 255 / 0.04);
     --dim: rgb(0 0 0 / 0.6);
     --places-body: rgb(35 40 49 / 0.86);
-    --key-letter: var(--bg-track-selected);
+    --key-letter: #424a58;
     --key-function: var(--fill);
     --key-shade: #0e1014;
+    --key-pressed: #5f6a7c;
+    --key-ink-off: #959ca7;
     --keyboard-ground: #2b2b2b;
     --keyboard-letter: #606060;
     --keyboard-function: #474747;
     --keyboard-shade: #1a1a1a;
     --keyboard-ink: #ffffff;
     --keyboard-ink-off: #dcdcdc;
+    --keyboard-label-off: #b6b6b6;
     --keyboard-field: #14171c;
     --qr-bg: #ffffff;
     --term-bg: #0b0d10;

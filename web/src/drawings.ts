@@ -3,6 +3,9 @@
 /* The data of a stroked path, or that and the class that draws it otherwise. */
 type Part = string | readonly [path: string, className: string];
 
+/* The other arrows are this one turned about the middle of the grid. */
+const ARROW_LEFT = "M13.5 8h-11M7 3.5L2.5 8 7 12.5";
+
 /* On a 16 by 16 grid. */
 const DRAWINGS = {
   /* The marks of states. */
@@ -45,7 +48,11 @@ const DRAWINGS = {
   /* The icons of controls. */
   plus: ["M8 3v10M3 8h10"],
   fold: ["M6 4l4 4-4 4"],
-  back: ["M13.5 8h-11M7 3.5L2.5 8 7 12.5"],
+  back: [ARROW_LEFT],
+  "arrow-left": [ARROW_LEFT],
+  "arrow-up": ["M8 13.5v-11M3.5 7L8 2.5 12.5 7"],
+  "arrow-down": ["M8 2.5v11M12.5 9L8 13.5 3.5 9"],
+  "arrow-right": ["M2.5 8h11M9 12.5L13.5 8 9 3.5"],
   copy: ["M5.5 5.5h8v8h-8z", "M3.5 10.5h-1v-8h8v1"],
   close: ["M4 4l8 8M12 4l-8 8"],
   folder: ["M2 4h4l1.5 1.5H14V12.5H2z"],

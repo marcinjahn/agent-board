@@ -222,12 +222,14 @@
   `pointer: coarse` alone, at any window size; only the terminal's text size goes by the window.
   `--needs`, the amber, fills only what waits for the user. `web/tests/unit/page-contrast.test.js`
   holds the pairs of text and ground in use at a contrast of at least 4.5:1, and the marks that carry
-  a state and the edges of controls at 3:1, the message box's field apart, which has no edge at rest. The lowest text pair has 4.94:1 in light and 4.62:1 in
-  dark. The amber is too pale for 3:1 in light, so the square of a session that waits has an edge in
+  a state and the edges of controls at 3:1, the message box's field apart, which has no edge at
+  rest. The label of a key that cannot be pressed is held at 3:1 only, and at no more than half
+  of a live one's contrast. The lowest text pair has 4.73:1 in light and 4.57:1 in dark.
+  The amber is too pale for 3:1 in light, so the square of a session that waits has an edge in
   `--needs-edge`, which holds it.
-- `--key-*` are the colours of the key row: the faces of its two kinds of keys, their lower edge and
-  their labels. `--keyboard-*` are those of a phone's own keyboard. `--key-inset` is how far a face
-  stands inside its key at each side, and `--text-arrow` the size of an arrow's label.
+- `--key-*` are the colours of the key row: the faces of its two kinds of keys and of a pressed one,
+  their lower edge and their labels. `--keyboard-*` are those of a phone's own keyboard.
+  `--key-inset` is how far a face stands inside its key at each side.
 - `--tag-sky` to `--tag-purple` are the colours of the session tags. They stand for no state.
   `web/tests/unit/tag-colours.test.js` holds each at a contrast of at least 3:1 to every ground it
   stands on, and apart from the other tags and from the colours of the states, the tags from each
@@ -474,8 +476,10 @@ What browsers do, as read on 2026-12-30:
   it out of the general one.
 - The keys and the box have two looks, and only `data-keyboard` on `.wrap` chooses, whether it says
   `session` or `page`, never the device's name. With it, `.control-input` sets the `--key-*` colours
-  to the `--keyboard-*` ones and paints its ground, field and picture button to match. In the `desk`
-  arrangement a second shadow paints the pane's padding under the inputs, so that no height changes.
+  to the `--keyboard-*` ones and paints its ground, field and picture button to match, and a pressed
+  key takes the face of the other kind, not `--key-pressed`. In the `desk` arrangement a second
+  shadow paints the pane's padding under the inputs, so that no height changes. The arrow keys show
+  drawings of `drawings.ts` in place of words.
 
 ## Sessions on the page
 

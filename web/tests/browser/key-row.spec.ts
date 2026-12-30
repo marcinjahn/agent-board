@@ -140,6 +140,16 @@ function lookOf(key: Locator) {
 
 const lowerEdge = (colour: string) => `${colour} 0px -1px 0px 0px inset`;
 
+/** Opens the on-screen keyboard under the message field, which has the focus. */
+async function openKeyboard(page: Page, keyboard: PhoneKeyboard) {
+  await keyboard.leaves({ height: 440, top: 0 });
+  await page.clock.runFor(SETTLED_MS);
+  await expect(page.locator(".wrap")).toHaveAttribute(
+    "data-keyboard",
+    "session",
+  );
+}
+
 async function holdPointerOn(page: Page, key: Locator) {
   const { left, top, width, height } = await rectangleOf(key);
   await page.mouse.move(left + width / 2, top + height / 2);
@@ -319,57 +329,123 @@ testOnKeptSession.describe("the look of the keys", () => {
   );
 
   testOnKeptSession(
-    "a pressed key takes the colour of the other kind at once",
+    "a pressed key takes a shade of its own at once, and that of the other kind while the keyboard is open",
     async ({ page, keptSession: { sid }, terminal }) => {
+      const keyboard = await PhoneKeyboard.of(page);
       await openKeys(page, terminal, sid);
-      for (const kind of ["letter", "function"] as const) {
-        const key = keysOf(page, kind).first();
-        const rest = await lookOf(key);
-        expect(rest.face.transition).toBe("0s");
 
-        await holdPointerOn(page, key);
-        const pressed = await lookOf(key);
-        await page.mouse.up();
+      const expectPressed = async (pressedColour: (kind: Kind) => string) => {
+        for (const kind of ["letter", "function"] as const) {
+          const key = keysOf(page, kind).first();
+          const rest = await lookOf(key);
+          expect(rest.face.transition).toBe("0s");
 
-        expect(pressed.face.background).not.toBe(rest.face.background);
-        expect(pressed.face).toEqual({
-          ...rest.face,
-          background: await computedColour(
-            page,
-            `var(--key-${OTHER_KIND[kind]})`,
-          ),
+          await holdPointerOn(page, key);
+          const pressed = await lookOf(key);
+          await page.mouse.up();
+
+          expect(pressed.face.background).not.toBe(rest.face.background);
+          expect(pressed.face).toEqual({
+            ...rest.face,
+            background: await computedColour(page, pressedColour(kind)),
+          });
+          expect(pressed.button).toEqual(rest.button);
+        }
+      };
+
+      for (const colorScheme of SCHEMES)
+        await testOnKeptSession.step(colorScheme, async () => {
+          await page.emulateMedia({ colorScheme });
+          await expectPressed(() => "var(--key-pressed)");
+
+          await openKeyboard(page, keyboard);
+          await expectPressed((kind) => `var(--keyboard-${OTHER_KIND[kind]})`);
+
+          await keyboard.closes();
+          await page.clock.runFor(SETTLED_MS);
+          await expect(page.locator(".wrap")).not.toHaveAttribute(
+            "data-keyboard",
+          );
         });
-        expect(pressed.button).toEqual(rest.button);
-      }
     },
   );
 
+  for (const { where, keyboardOpen, inkOff } of [
+    { where: "", keyboardOpen: false, inkOff: "var(--key-ink-off)" },
+    {
+      where: " while the keyboard is open",
+      keyboardOpen: true,
+      inkOff: "var(--keyboard-label-off)",
+    },
+  ])
+    testOnKeptSession(
+      `a key that cannot be pressed keeps its face and has a dimmed label${where}`,
+      async ({ page, keptSession: { sid }, terminal }) => {
+        const keyboard = await PhoneKeyboard.of(page);
+        await openKeys(page, terminal, sid);
+        if (keyboardOpen) await openKeyboard(page, keyboard);
+        const placeholderColour = () =>
+          page
+            .locator(MESSAGE_FIELD)
+            .evaluate(
+              (field) => getComputedStyle(field, "::placeholder").color,
+            );
+        const kinds = ["letter", "function"] as const;
+        const atRest = await Promise.all(
+          kinds.map((kind) => lookOf(keysOf(page, kind).first())),
+        );
+        await terminal.close();
+        await runUntil(page, "the keys are switched off", () =>
+          keysOf(page).first().isDisabled(),
+        );
+
+        for (const [index, kind] of kinds.entries()) {
+          const key = keysOf(page, kind).first();
+          const off = await lookOf(key);
+          expect(off.face.background).toBe(atRest[index].face.background);
+          expect(off.face.corners).toEqual(atRest[index].face.corners);
+          expect(off.face.shadow).toBe(atRest[index].face.shadow);
+          expect(off.ink).toBe(await computedColour(page, inkOff));
+          expect(off.ink).not.toBe(atRest[index].ink);
+
+          await holdPointerOn(page, key);
+          expect(await lookOf(key)).toEqual(off);
+          await page.mouse.up();
+        }
+        if (keyboardOpen)
+          expect(await placeholderColour()).toBe(
+            await computedColour(page, "var(--keyboard-ink-off)"),
+          );
+      },
+    );
+
   testOnKeptSession(
-    "a key that cannot be pressed keeps its face and has a dimmed label",
+    "the arrow on each arrow key is in the middle of its face, also in a wide font",
     async ({ page, keptSession: { sid }, terminal }) => {
       await openKeys(page, terminal, sid);
-      const kinds = ["letter", "function"] as const;
-      const atRest = await Promise.all(
-        kinds.map((kind) => lookOf(keysOf(page, kind).first())),
-      );
-      await terminal.close();
-      await runUntil(page, "the keys are switched off", () =>
-        keysOf(page).first().isDisabled(),
-      );
 
-      for (const [index, kind] of kinds.entries()) {
-        const key = keysOf(page, kind).first();
-        const off = await lookOf(key);
-        expect(off.face.background).toBe(atRest[index].face.background);
-        expect(off.face.corners).toEqual(atRest[index].face.corners);
-        expect(off.face.shadow).toBe(atRest[index].face.shadow);
-        expect(off.ink).toBe(await computedColour(page, "var(--key-ink-off)"));
-        expect(off.ink).not.toBe(atRest[index].ink);
+      const expectCentred = async () => {
+        const arrows = keysOf(page, "letter");
+        await expect(arrows).toHaveCount(4);
+        for (const key of await arrows.all()) {
+          await expect(key).toHaveText("");
+          const face = await rectangleOf(key.locator(".key-face"));
+          const drawn = await rectangleOf(key.locator(".key-face path"));
+          expect(
+            Math.abs(drawn.left + drawn.right - face.left - face.right) / 2,
+            `how far the arrow of ${key} is off the middle across`,
+          ).toBeLessThanOrEqual(SLACK);
+          expect(
+            Math.abs(drawn.top + drawn.bottom - face.top - face.bottom) / 2,
+            `how far the arrow of ${key} is off the middle down`,
+          ).toBeLessThanOrEqual(SLACK);
+        }
+      };
 
-        await holdPointerOn(page, key);
-        expect(await lookOf(key)).toEqual(off);
-        await page.mouse.up();
-      }
+      await expectCentred();
+      await useWideFont(page);
+      await page.clock.runFor(SETTLED_MS);
+      await expectCentred();
     },
   );
 

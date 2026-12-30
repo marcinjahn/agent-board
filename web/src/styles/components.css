@@ -3882,7 +3882,7 @@
     --key-function: var(--keyboard-function);
     --key-shade: var(--keyboard-shade);
     --key-ink: var(--keyboard-ink);
-    --key-ink-off: var(--keyboard-ink-off);
+    --key-ink-off: var(--keyboard-label-off);
     background: var(--keyboard-ground);
   }
 
@@ -3915,6 +3915,15 @@
 
   .wrap[data-keyboard] .control-input .image-add:disabled {
     color: var(--key-ink-off);
+  }
+
+  /* A phone's keyboard shows a pressed key in the colour of the other kind. */
+  .wrap[data-keyboard] .control-input .key[data-kind="letter"]:active:not(:disabled) > .key-face {
+    background: var(--key-function);
+  }
+
+  .wrap[data-keyboard] .control-input .key[data-kind="function"]:active:not(:disabled) > .key-face {
+    background: var(--key-letter);
   }
 
   /* Eight keys in one row, each 44 px wide on a screen of 360 px. */
@@ -3954,20 +3963,16 @@
     text-align: center;
   }
 
-  .key[data-kind="letter"] {
-    font-size: var(--text-arrow);
-    letter-spacing: normal;
-  }
-
-  /* A pressed key takes the colour of the other kind. */
-  .key[data-kind="letter"] > .key-face,
-  .key[data-kind="function"]:active:not(:disabled) > .key-face {
+  .key[data-kind="letter"] > .key-face {
     background: var(--key-letter);
   }
 
-  .key[data-kind="function"] > .key-face,
-  .key[data-kind="letter"]:active:not(:disabled) > .key-face {
+  .key[data-kind="function"] > .key-face {
     background: var(--key-function);
+  }
+
+  .key:active:not(:disabled) > .key-face {
+    background: var(--key-pressed);
   }
 
   .key:disabled {

@@ -80,32 +80,59 @@ const STATE_MARKS = [
   "mark-turn",
 ];
 
-/* The faces of the key row, each that of one kind of key at rest and of the other while pressed, and
-   the picture button, which is a function key while the keyboard is open. */
-const KEY_FACES = [
-  {
-    token: "key-letter",
-    rule: '.key[data-kind="letter"] > .key-face, .key[data-kind="function"]:active:not(:disabled) > .key-face',
-    text: ["key-ink", "key-ink-off"],
-  },
-  {
-    token: "key-function",
-    rule: '.key[data-kind="function"] > .key-face, .key[data-kind="letter"]:active:not(:disabled) > .key-face',
-    text: ["key-ink", "key-ink-off"],
-  },
-  {
-    token: "key-function",
-    rule: ".wrap[data-keyboard] .control-input .image-add",
-    text: ["key-ink", "key-ink-off"],
-  },
-  {
-    token: "key-letter",
-    rule: ".wrap[data-keyboard] .control-input .image-add:active:not(:disabled)",
-    text: ["key-ink"],
-  },
-];
-
 const KEYBOARD_LOOK = ".wrap[data-keyboard] .control-input";
+
+/* A face of the key row, with the label of a live key on it. `off` is that of a key that cannot be
+   pressed, which only a face at rest has. */
+const keyFace = (token, rule, off) => ({
+  token,
+  rule,
+  text: ["key-ink"],
+  ...(off && { off: ["key-ink-off"] }),
+});
+
+const LETTER_AT_REST = keyFace(
+  "key-letter",
+  '.key[data-kind="letter"] > .key-face',
+  true,
+);
+const FUNCTION_AT_REST = keyFace(
+  "key-function",
+  '.key[data-kind="function"] > .key-face',
+  true,
+);
+
+/* The faces of each look of the keys. While the keyboard is open the picture button is a function key,
+   and a pressed key takes the face of the other kind. */
+const KEY_LOOKS = {
+  page: {
+    atRest: [LETTER_AT_REST, FUNCTION_AT_REST],
+    pressed: [keyFace("key-pressed", ".key:active:not(:disabled) > .key-face")],
+  },
+  keyboard: {
+    atRest: [
+      LETTER_AT_REST,
+      FUNCTION_AT_REST,
+      keyFace("key-function", `${KEYBOARD_LOOK} .image-add`, true),
+    ],
+    pressed: [
+      keyFace(
+        "key-function",
+        `${KEYBOARD_LOOK} .key[data-kind="letter"]:active:not(:disabled) > .key-face`,
+      ),
+      keyFace(
+        "key-letter",
+        `${KEYBOARD_LOOK} .key[data-kind="function"]:active:not(:disabled) > .key-face`,
+      ),
+      keyFace(
+        "key-letter",
+        `${KEYBOARD_LOOK} .image-add:active:not(:disabled)`,
+      ),
+    ],
+  },
+};
+
+const facesOf = ({ atRest, pressed }) => [...atRest, ...pressed];
 
 /* Every ground with a rule that sets it, the inks of the text on it, and those of the marks on it
    that are no ink of a text there. A translucent ground names what it lies `over`. */
@@ -266,7 +293,7 @@ const GROUNDS = [
   /* Anything of the page scrolls under this one: a text is the worst of it, and a count. */
   { token: "places-body", over: "ink", rule: ".places-bar", text: ["ink-2"] },
   { token: "places-body", over: "needs", rule: ".places-bar", text: ["ink-2"] },
-  ...KEY_FACES,
+  ...new Set(Object.values(KEY_LOOKS).flatMap(facesOf)),
   { token: "keyboard-ground", rule: KEYBOARD_LOOK, text: ["ink", "ink-2"] },
   /* The message box, whose placeholder and whose icon while it is off are in --ink-3. */
   {
@@ -398,26 +425,70 @@ test("every text of the page has a contrast of at least 4.5 to its ground", () =
   );
 });
 
-test("every label of a key has a contrast of at least 4.5 to its face while the keyboard is open", () => {
-  const look = Object.fromEntries(
+/* The tokens that the keyboard's look sets for the keys. */
+function keyboardTokens() {
+  const set = Object.fromEntries(
     RULES.filter(({ selector }) => selector === KEYBOARD_LOOK)
       .flatMap(({ declared }) => declared)
       .filter(({ property }) => property.startsWith("--key-"))
       .map(({ property, value }) => [property.replace(/^--/, ""), value]),
   );
-  for (const { token, text } of KEY_FACES)
-    for (const own of [token, ...text])
-      assert.ok(own in look, `${KEYBOARD_LOOK} does not set --${own}`);
+  for (const { token, text, off = [] } of facesOf(KEY_LOOKS.keyboard))
+    for (const own of [token, ...text, ...off])
+      assert.ok(own in set, `${KEYBOARD_LOOK} does not set --${own}`);
+  return set;
+}
 
+/* Each look of the keys in each theme. */
+function keyLooks() {
+  const keyboard = keyboardTokens();
+  return Object.entries(THEMES).flatMap(([name, theme]) => [
+    { name: `${name}, the page's look`, theme, ...KEY_LOOKS.page },
+    {
+      name: `${name}, the keyboard's look`,
+      theme: { ...theme, ...keyboard },
+      ...KEY_LOOKS.keyboard,
+    },
+  ]);
+}
+
+test("every label of a key has a contrast of at least 4.5 to its face while the keyboard is open", () => {
+  const keyboard = keyboardTokens();
   for (const [name, theme] of Object.entries(THEMES))
-    for (const face of KEY_FACES)
-      for (const ink of face.text) {
-        const figure = contrast({ ...theme, ...look }, ink, face);
-        assert.ok(
-          figure >= LEAST_FOR_TEXT,
-          `${name}: --${ink} on --${face.token} is ${figure}`,
-        );
-      }
+    for (const face of facesOf(KEY_LOOKS.keyboard)) {
+      const figure = contrast({ ...theme, ...keyboard }, "key-ink", face);
+      assert.ok(
+        figure >= LEAST_FOR_TEXT,
+        `${name}: --key-ink on --${face.token} is ${figure}`,
+      );
+    }
+});
+
+test("the label of a key that cannot be pressed is plainly weaker than a live one and can still be read", () => {
+  for (const { name, theme, atRest } of keyLooks())
+    for (const face of atRest) {
+      const live = contrast(theme, "key-ink", face);
+      const off = contrast(theme, "key-ink-off", face);
+      assert.ok(
+        off >= LEAST_FOR_MARKS && off <= 0.5 * live,
+        `${name}: on --${face.token} the label that is off is ${off}, the live one ${live}`,
+      );
+    }
+});
+
+test("a pressed key of the page stands apart from both faces at rest, and those from each other", () => {
+  const [pressed] = KEY_LOOKS.page.pressed;
+  for (const [name, theme] of Object.entries(THEMES)) {
+    for (const face of KEY_LOOKS.page.atRest) {
+      const figure = contrast(theme, pressed.token, face);
+      assert.ok(
+        figure >= 1.5,
+        `${name}: --${pressed.token} to --${face.token} is ${figure}`,
+      );
+    }
+    const kinds = contrast(theme, LETTER_AT_REST.token, FUNCTION_AT_REST);
+    assert.ok(kinds >= 1.3, `${name}: the two faces at rest are ${kinds}`);
+  }
 });
 
 test("every mark of the page has a contrast of at least 3 to its ground", () => {
@@ -507,8 +578,9 @@ test("every colour of the table is set by the rule it names", () => {
       coloursSet(rule, ["border", "box-shadow", "background", "stroke"]),
     );
   for (const { token, rule } of GROUNDS) assertSets(rule, token, groundsSet);
-  for (const { text, marks = [] } of GROUNDS) {
-    for (const ink of text) assert.ok(ink in INKS, `--${ink} has no rule`);
+  for (const { text, off = [], marks = [] } of GROUNDS) {
+    for (const ink of [...text, ...off])
+      assert.ok(ink in INKS, `--${ink} has no rule`);
     for (const ink of marks)
       assert.ok(ink in INKS || ink in SHAPES, `--${ink} has no rule`);
   }
@@ -516,7 +588,11 @@ test("every colour of the table is set by the rule it names", () => {
 
 test("every ink and every ground of the page is in the table", () => {
   const inks = new Set(
-    GROUNDS.flatMap(({ text, marks = [] }) => [...text, ...marks]),
+    GROUNDS.flatMap(({ text, off = [], marks = [] }) => [
+      ...text,
+      ...off,
+      ...marks,
+    ]),
   );
   const grounds = new Set([
     ...GROUNDS.map(({ token }) => token),

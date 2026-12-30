@@ -2279,9 +2279,10 @@ Two inputs help on a phone:
   open or close the on-screen keyboard. Side by side the row shows only while the focus is in the
   Control view. With a mouse or trackpad there is no key row: a desk keyboard has those keys. The
   keys stand apart, the arrows in the shade of a keyboard's letter keys and the others in that of its
-  function keys, and a pressed key takes the other shade. While the on-screen keyboard is open the
-  keys, the message box and the ground under them take the colours of a phone's keyboard, and
-  otherwise those of the page.
+  function keys, and a pressed key takes a shade of its own, plainly apart from both. While the
+  on-screen keyboard is open the keys, the message box and the ground under them take the colours of
+  a phone's keyboard, where a pressed key takes the other kind's shade, and otherwise those of the
+  page.
 
 A session can also be given images (see [Images](#images)).
 
