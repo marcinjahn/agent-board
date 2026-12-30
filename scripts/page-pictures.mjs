@@ -45,7 +45,8 @@ const USAGE = `usage: node scripts/page-pictures.mjs --out <directory> [options]
   --out <directory>     where the pictures go
   --scene <name>        a scene to take, repeatable (default all); among them are the places and
                         the sessions list with every kind of row, the menus, the states of the
-                        sheets, the bar of places when solid, and a phone's keyboard
+                        sheets, the bar of places when solid, a phone's keyboard, and the message
+                        button and its box, with stills of the box's motion (a file for each time)
   --size <W>x<H>        a window size, repeatable (default 1400x900, with --phone 390x844)
   --theme light|dark    one theme (default both)
   --corners soft|square how corners are (default soft)
@@ -3628,34 +3629,101 @@ const messageBoxScene = (name, more) => ({
   ...more,
 });
 
+/* A scene of what only a phone has: the message button, and the box that it opens. */
+const messageRowScene = (name, more) =>
+  messageBoxScene(name, { arrangements: ["phone"], ...more });
+
+/* A desk's box stands without being asked for. */
+const OPEN_MESSAGE_BOX = { click: "#message-button", in: ["phone"] };
+const CLOSE_MESSAGE_BOX = { click: ".message-close", in: ["phone"] };
+
+const typeMessage = (text) => ({
+  fill: `${OVERVIEW_BOX} .message-text`,
+  text,
+});
+const SEND_MESSAGE = [
+  typeMessage("Count the returns of the week before you close the list"),
+  { click: `${OVERVIEW_BOX} .message-send` },
+];
+
+/* The sent message is then told to be in `state`. */
+const sentAs = (state) => ({
+  added: {
+    sessions: {
+      loans: { takesMessages: true, messages: [{ id: "mshown", state }] },
+    },
+  },
+  answers: {
+    "api/sessions/loans/messages": { POST: { body: { id: "mshown" } } },
+  },
+});
+const SHOWN_AS = (state) => ({
+  show: `li.sent-message[data-state="${state}"]`,
+});
+
+/* The row under a list long enough to scroll behind it. */
+const longListScene = (name, more) =>
+  messageRowScene(name, {
+    board: "many",
+    hash: MANY_SHOWN,
+    added: { sessions: { [MANY_SHOWN]: { takesMessages: true } } },
+    ...more,
+  });
+
+/* Stills of the motion that a press of `press` starts, at the times `at` in milliseconds. */
+const motionScene = (name, press, at, steps = []) =>
+  messageRowScene(name, { steps, focused: true, frames: { press, at } });
+
 const MESSAGE_BOX_SCENES = [
   messageBoxScene("message-box"),
-  messageBoxScene("message-box-unconfirmed", {
-    added: {
-      sessions: {
-        loans: {
-          takesMessages: true,
-          messages: [{ id: "mshown", state: "unconfirmed" }],
-        },
-      },
-    },
-    answers: {
-      "api/sessions/loans/messages": { POST: { body: { id: "mshown" } } },
-    },
+  longListScene("message-row-middle", { scrolled: 0.5 }),
+  longListScene("message-row-end", { atEnd: true }),
+  messageRowScene("message-box-open", {
+    steps: [OPEN_MESSAGE_BOX],
+    focused: true,
+  }),
+  // The field has the height of its lines only while the focus is in it.
+  messageRowScene("message-box-lines", {
+    ...sentAs("sending"),
     steps: [
-      {
-        fill: `${OVERVIEW_BOX} .message-text`,
-        text: "Count the returns of the week before you close the list",
-      },
-      { click: `${OVERVIEW_BOX} .message-send` },
-      { show: 'li.sent-message[data-state="unconfirmed"]' },
+      OPEN_MESSAGE_BOX,
+      ...SEND_MESSAGE,
+      SHOWN_AS("sending"),
+      typeMessage(
+        "Then list what is overdue,\nwho has been reminded twice,\nand what the desk should ask for",
+      ),
     ],
+    focused: true,
+  }),
+  messageBoxScene("message-box-unconfirmed", {
+    ...sentAs("unconfirmed"),
+    steps: [OPEN_MESSAGE_BOX, ...SEND_MESSAGE, SHOWN_AS("unconfirmed")],
   }),
   messageBoxScene("message-box-keyboard", {
     arrangements: ["phone"],
-    steps: [{ click: `${OVERVIEW_BOX} .message-text` }, KEYBOARD_UP],
+    steps: [OPEN_MESSAGE_BOX, KEYBOARD_UP],
     standIn: true,
     focused: true,
+  }),
+  messageRowScene("message-mark-draft", {
+    steps: [
+      OPEN_MESSAGE_BOX,
+      typeMessage("Ask the branches for their counts"),
+      CLOSE_MESSAGE_BOX,
+    ],
+  }),
+  messageRowScene("message-mark-failed", {
+    answers: {
+      "api/sessions/loans/messages": {
+        POST: { status: 409, body: { error: "The session did not take it." } },
+      },
+    },
+    steps: [
+      OPEN_MESSAGE_BOX,
+      ...SEND_MESSAGE,
+      SHOWN_AS("failed"),
+      CLOSE_MESSAGE_BOX,
+    ],
   }),
   messageBoxScene("message-box-sheet", {
     steps: [{ click: "#it-loan-period" }],
@@ -3668,15 +3736,21 @@ const MESSAGE_BOX_SCENES = [
     steps: [{ click: '.message-box[data-place="control"] .message-text' }],
     focused: true,
   }),
-  messageBoxScene("message-box-end", {
-    arrangements: ["phone"],
-    steps: [{ show: `${OVERVIEW_BOX} .message-text` }],
-    atEnd: true,
-  }),
   messageBoxScene("message-box-none", {
     added: { sessions: { loans: { takesMessages: false } } },
-    steps: [{ show: ".overview-foot-line" }],
+    steps: [{ show: ".overview-foot-line", in: ["desk"] }],
   }),
+  messageRowScene("message-box-none-open", {
+    added: { sessions: { loans: { takesMessages: false } } },
+    steps: [OPEN_MESSAGE_BOX],
+  }),
+  motionScene("message-motion-open", "#message-button", [0, 60, 120, 180, 240]),
+  motionScene(
+    "message-motion-close",
+    ".message-close",
+    [0, 60, 120, 180],
+    [OPEN_MESSAGE_BOX],
+  ),
 ];
 
 const PLACE_SHOWN = "#deploys-hub";
@@ -4656,8 +4730,37 @@ function measure(tab) {
   });
 }
 
-/* Takes the picture `job` describes and returns the computed styles it asks for. A scene that
-   changes its board's plan has it written back, for the scenes after it. */
+/* Presses `target`, holds the transitions that the press starts, and takes a still at each time of
+   `at`, in a file of its own beside `picture`. */
+async function takeFrames(tab, target, at, picture) {
+  // In one task, so that no frame passes between the press and the hold.
+  const held = await target.evaluate((element) => {
+    element.click();
+    const transitions = document
+      .getAnimations()
+      .filter((animation) => animation instanceof CSSTransition);
+    for (const transition of transitions) transition.pause();
+    window.heldTransitions = transitions;
+    return transitions.length;
+  });
+  if (!held) throw new Error("the press started no transition");
+  for (const time of at) {
+    await tab.evaluate((time) => {
+      for (const transition of window.heldTransitions)
+        transition.currentTime = time;
+    }, time);
+    await tab.screenshot({
+      path: picture.replace(
+        /\.png$/,
+        `-${String(time).padStart(3, "0")}ms.png`,
+      ),
+      animations: "allow",
+    });
+  }
+}
+
+/* Takes the picture, or the frames, that `job` describes and returns the computed styles it asks
+   for. A scene that changes its board's plan has it written back, for the scenes after it. */
 async function takePicture(browser, job) {
   const context = await browser.newContext({
     viewport: job.viewport,
@@ -4665,7 +4768,7 @@ async function takePicture(browser, job) {
     hasTouch: job.phone,
     isMobile: job.phone,
     colorScheme: job.theme,
-    reducedMotion: "reduce",
+    reducedMotion: job.scene.frames ? "no-preference" : "reduce",
     contrast: job.scene.contrast,
     locale: "en-GB",
     timezoneId: "UTC",
@@ -4956,12 +5059,15 @@ async function takePicture(browser, job) {
           };
         })
       : null;
-    await tab.screenshot({
-      path: job.picture,
-      fullPage: !job.scene.window,
-      animations: "disabled",
-    });
-    const { stillShown } = job.scene;
+    const { frames, stillShown } = job.scene;
+    if (frames)
+      await takeFrames(tab, await find(frames.press), frames.at, job.picture);
+    else
+      await tab.screenshot({
+        path: job.picture,
+        fullPage: !job.scene.window,
+        animations: "disabled",
+      });
     if (stillShown && !(await tab.locator(stillShown).isVisible()))
       throw new Error(`${stillShown} was gone once the picture was taken`);
     if (errors.length) throw new Error(`the page failed: ${errors.join("; ")}`);

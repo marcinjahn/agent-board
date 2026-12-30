@@ -65,7 +65,8 @@
   are the top bar of a phone
   (`phone-bar.tsx`), the usage strip above the panes that stand side by side (`usage-strip.tsx`), in
   its place on a phone the usage line at the head of the page that holds the sessions list
-  (`usage-line.tsx`), the phone's bar of places (`places-bar.tsx`), the foot of its sessions list,
+  (`usage-line.tsx`), the phone's bar of places with the message button beside it (`places-bar.tsx`,
+  `message-button.tsx`), the foot of its sessions list,
   the session menu (`session-menu.tsx`, whose entries under the tag's are `pause-control.tsx`, `attach-control.tsx`,
   `session-id-control.tsx`, `archive-control.tsx` and `end-control.tsx`, in that order: a panel in the
   session's header, a sheet on a phone, which begins with the session's whole title as a heading
@@ -116,7 +117,10 @@
     terminal through `page.tsx`, which also
     draws a single change (such as `setNote()`). These components do not subscribe to signals: a
     redraw waits while the user types or holds the mouse on a control, or the page is hidden
-    (`requestRedraw()`). So one of them reads no `signal.value` while rendering.
+    (`requestRedraw()`). So one of them reads no `signal.value` while rendering, except what
+    `stores/messages.ts` holds: the row of the places, its message button and the reading view's foot
+    draw themselves again when the message box opens or closes and when a draft or a sent message
+    changes.
   - The parts of the board's settings (the appearance, the notifications control and this board's
     addresses, with the panel that brings one to a phone), the warnings, the start form and the sheet
     to resume stand outside the lists, subscribe to the signals they read and redraw themselves. So does the session
@@ -258,8 +262,9 @@
   bar), `--r-key` (a key of the key row) and `--r-pill` (the message field, its two buttons and a
   switch), which `data-corners="square"` makes zero; `--radius-round` is for what is round either way, such as a
   count and the box of a phase's number. The bar of places has two of its own, `--places-radius`
-  (the bar) and `--places-mark-radius` (the mark of the selected place), which square corners make
-  6 and 2 px, not zero. Sizes for a finger go by
+  (the bar, and with it the message button and the box opened in its place) and
+  `--places-mark-radius` (the mark of the selected place), which square corners make 6 and 2 px, not
+  zero. Sizes for a finger go by
   `pointer: coarse` alone, at any window size; only the terminal's text size goes by the window.
   `--needs`, the amber, fills only what waits for the user. `web/tests/unit/page-contrast.test.js`
   holds the pairs of text and ground in use at a contrast of at least 4.5:1, and the marks that carry
@@ -337,7 +342,8 @@
   which is undone for a field in a sheet (see "A sheet and the on-screen keyboard").
   `scrollerOf()` of `place.ts` is the only code that names what scrolls a view: take
   `overviewScroller()` and `areaSeen()` (that element's box, less what stands over its lower end:
-  the reading view's foot, which holds its message box, and on a phone the bar of places; only
+  the reading view's foot, which holds its message box, and on a phone the bar of places or the
+  message box opened in its place; only
   `lowerEdgeRoom()` measures that room), never the window's scroll. `#page-pane` stands around the sessions column, the handle and the workspace and
   has a box only in `phone` (`display: contents` otherwise). There `.wrap` is the page frame, fixed
   in the window with the top bar at its head and the pane below; at the lower edge the bar of places
@@ -512,11 +518,28 @@ What browsers do, as read on 2026-12-30:
   The foot stands over what scrolls, which keeps `--foot-height` clear at its end. `measureFoot()` of
   `place.ts` writes it: when the foot shrinks while the lists are at their end, the room is given
   back only as they are scrolled away from it, so that no row moves. The wheel over the foot scrolls
-  the lists (`pane-scroll.ts`).
-- The box's three controls are told by their fills. The field's border is transparent, not gone:
-  forced colours draw it, and with `prefers-contrast: more` it takes `--edge`. In
+  the lists (`pane-scroll.ts`). On a phone the foot has a height there only on an on-screen keyboard:
+  closed, or open over the row of the places, it takes none, as the row's room is kept already.
+  `areaSeen()` still counts what an open box covers (`overviewFootRoom()`).
+- On a phone that foot is a box that the message button opens. `rules/message-button.ts` says what
+  the button does, whether it is dimmed, its name and its mark. `message-opening.ts` opens and closes
+  the box, and `openBox` of `stores/messages.ts` says where it is open. A press draws it at once
+  (`drawMessageBox()`) and gives it the focus in the same task, as a phone opens its keyboard for no
+  other. A draw closes a box that has no place any more, as after a change of session or place or
+  under a sheet (`closeUnfitBox()`). `outside-tap.ts` closes it on a tap beside it and keeps that tap
+  from the page. It goes by the pointer going up without a move or a `pointercancel`, since iOS sends
+  no click on plain parts of a page. Where the keyboard hides the button as the box closes, the button
+  gets the focus once the keyboard has gone (`giveOwedFocus()`).
+- The closed box stays on the page, transparent and with its controls inert, so that a screen reader
+  still tells what becomes of the messages. It grows out of the button and goes back into it
+  (`--reveal-x`, `--reveal-y`), with `--motion-reveal-in`, `--motion-reveal-out` and
+  `--motion-reveal-ease` of `tokens.css`. The bar and the button fade each by itself in half that
+  time: an opacity on their row would take their blur away. Only `opacity` and `transform` move, so
+  the state is there at once. Nothing moves with reduced motion or on the keyboard.
+- The box's controls are told by their fills. The field's border is transparent, not gone: forced
+  colours draw it, and with `prefers-contrast: more` it takes `--edge`. In the `desk` arrangement's
   `.overview-foot` the box is on another ground, so its field and picture button are filled with
-  `--bg`.
+  `--bg`; in the phone's, which has the ground of the bar, they and the close button keep `--fill`.
 - `components/key-row.tsx` draws the keys under the Control view's box. A key is a `button.key` with
   a `span.key-face` in it. The button is what is pressed, and the buttons stand edge to edge, so that
   no press falls between two keys. The face is what is seen, narrower by `--key-inset` at each side,
@@ -526,9 +549,10 @@ What browsers do, as read on 2026-12-30:
 - The keys and the box have two looks, and only `data-keyboard` on `.wrap` chooses, whether it says
   `session` or `page`, never the device's name. With it, `.control-input` sets the `--key-*` colours
   to the `--keyboard-*` ones and paints its ground, field and picture button to match, and a pressed
-  key takes the face of the other kind, not `--key-pressed`. In the `desk` arrangement a second
-  shadow paints the pane's padding under the inputs, so that no height changes. The arrow keys show
-  drawings of `drawings.ts` in place of words.
+  key takes the face of the other kind, not `--key-pressed`. The message button's box takes the same
+  ground, field and buttons there. In the `desk` arrangement a second shadow paints the pane's
+  padding under the inputs, so that no height changes. The arrow keys show drawings of `drawings.ts`
+  in place of words.
 
 ## Sessions on the page
 

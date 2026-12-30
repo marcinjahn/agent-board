@@ -1,8 +1,10 @@
 #!/usr/bin/env node
 // Measures how soon the page shows a press, on a throwaway board with a large made-up session, at a
-// phone's size with a slowed processor and a delayed network. It ends with 1 when the median of a
-// press is over its limit. The times depend on the computer and on what else it does, so the load is
-// printed with them. It can also count the slow frames of a scroll under the bar of places.
+// phone's size with a slowed processor and a delayed network. It times presses in the session's
+// places and sheets, a helper key and Send in Control, and the message button, the first character
+// typed into the box it opens and Send there. It ends with 1 when the median of a press is over its
+// limit. The times depend on the computer and on what else it does, so the load is printed with them.
+// It can also count the slow frames of a scroll under the bar of places.
 
 import fs from "node:fs";
 import os from "node:os";
@@ -40,8 +42,9 @@ const RUNS = 5;
 /* Long enough for a press's request, the reading of the board after it and their drawing. */
 const SETTLE_MS = 700;
 /* In milliseconds, higher for the presses that draw more rows. The opening of a phase's sheet, a
-   switch to another place, to the sessions list or to a session, a helper key, Send, and what is
-   timed in the sheet of a task with much work have none. */
+   switch to another place, to the sessions list or to a session, a helper key, what is timed in the
+   sheet of a task with much work, the message button, the first character typed and Send have
+   none. */
 const LIMITS = { tick: 70, open: 80, phase: 70, group: 130 };
 const TIMELINE_LINES = 500;
 const DIFF_LINES = 2000;
@@ -248,35 +251,42 @@ function requestDelay() {
 
 /* ---------- the presses ---------- */
 
-/* Taps `target` and returns how long it was from the browser's time stamp of the tap to after the
-   next paint, in milliseconds. That includes the wait until the page gets the click. `shows` is a
-   selector that the page has to match by then, so that a press that did nothing, or drew later, is
-   not taken for a fast one. */
-async function timePress(tab, target, shows) {
-  await target.scrollIntoViewIfNeeded();
+/* Returns how long it was from the browser's time stamp of the first event of `type` that `act`
+   brings about to after the next paint, in milliseconds. `shows` is a selector that the page has to
+   match by then, so that a press that did nothing, or drew later, is not taken for a fast one. */
+async function timeToPaint(tab, type, act, shows) {
   await tab.waitForTimeout(SETTLE_MS);
-  await tab.evaluate((shows) => {
-    window.pressed = new Promise((resolve) => {
-      addEventListener(
-        "click",
-        (click) => {
-          // A frame's callback runs before the frame is painted, the task it queues after that.
-          requestAnimationFrame(() =>
-            setTimeout(() => {
-              const time = performance.now() - click.timeStamp;
-              resolve({ time, shown: !!document.querySelector(shows) });
-            }),
-          );
-        },
-        { capture: true, once: true },
-      );
-    });
-  }, shows);
-  await target.tap();
+  await tab.evaluate(
+    ([type, shows]) => {
+      window.pressed = new Promise((resolve) => {
+        addEventListener(
+          type,
+          (event) => {
+            // A frame's callback runs before the frame is painted, the task it queues after that.
+            requestAnimationFrame(() =>
+              setTimeout(() => {
+                const time = performance.now() - event.timeStamp;
+                resolve({ time, shown: !!document.querySelector(shows) });
+              }),
+            );
+          },
+          { capture: true, once: true },
+        );
+      });
+    },
+    [type, shows],
+  );
+  await act();
   const { time, shown } = await tab.evaluate(() => window.pressed);
   if (!shown) throw new Error(`the page did not show ${shows} after the press`);
   await tab.waitForTimeout(SETTLE_MS);
   return time;
+}
+
+/* Taps `target` and times it, which includes the wait until the page gets the click. */
+async function timePress(tab, target, shows) {
+  await target.scrollIntoViewIfNeeded();
+  return timeToPaint(tab, "click", () => target.tap(), shows);
 }
 
 /* Times `RUNS` openings of the part that `button` folds, which is closed between them and left
@@ -590,7 +600,81 @@ async function reportScrolling(browser, address) {
   }
 }
 
-function measure(browser, address) {
+/* Has the measured session take messages, the server's delivery of them stood in for. */
+async function standInDelivery(tab) {
+  const messages = [];
+  await tab.route(
+    (url) => url.pathname === "/api/board",
+    async (route) => {
+      await requestDelay();
+      try {
+        const response = await route.fetch();
+        const board = await response.json();
+        const session = board.sessions.find(({ id }) => id === MEASURED);
+        Object.assign(session, { takesMessages: true, messages });
+        await route.fulfill({ response, json: board });
+      } catch {
+        // The context closed while the request waited.
+      }
+    },
+  );
+  await tab.route(`**/api/sessions/${MEASURED}/messages`, async (route) => {
+    await requestDelay();
+    const id = `message-${messages.length + 1}`;
+    // Delivered, so that the next character typed takes its line away again.
+    messages.push({ id, state: "delivered" });
+    await route.fulfill({ json: { id } });
+  });
+}
+
+/* Times the message button until the box it opens is drawn, the first character typed into its field
+   until that is drawn, and Send. */
+async function timeMessage(tab, address) {
+  await standInDelivery(tab);
+  await tab.goto(`${address}#${MEASURED}`);
+  const button = tab.locator(
+    "#message-button[aria-expanded]:not([data-dimmed])",
+  );
+  const box = '#message-foot[data-floating="open"]';
+  const field = tab.locator("#message-foot .message-text");
+  const results = { "message box": [], "first letter": [], "box's send": [] };
+
+  await button.waitFor();
+  for (let run = 0; run < RUNS; run += 1) {
+    results["message box"].push(await timePress(tab, button, box));
+    await tab.locator(".message-close").tap();
+  }
+
+  await tab.waitForTimeout(SETTLE_MS);
+  await button.tap();
+  for (let run = 0; run < RUNS; run += 1) {
+    results["first letter"].push(
+      await timeToPaint(
+        tab,
+        "keydown",
+        () => tab.keyboard.press("a"),
+        // Only an empty field shows its placeholder.
+        "#message-foot .message-text:not(:placeholder-shown)",
+      ),
+    );
+    await field.fill("");
+  }
+
+  for (let run = 0; run < RUNS; run += 1) {
+    await field.fill("Count the returns of the week before you close the list");
+    results["box's send"].push(
+      await timePress(
+        tab,
+        tab.locator("#message-foot .message-send"),
+        "#message-foot li.sent-message",
+      ),
+    );
+  }
+  return results;
+}
+
+/* Like `onSlowPhone`, with each request delayed and the terminals stood in for. */
+function onDelayedPhone(browser, act) {
   return onSlowPhone(browser, {}, async (tab) => {
     await tab.route("**/*", async (route) => {
       await requestDelay();
@@ -598,6 +682,12 @@ function measure(browser, address) {
       await route.continue().catch(() => {});
     });
     await routeTerminals(tab, TERMINAL_OUTPUT);
+    return act(tab);
+  });
+}
+
+async function measure(browser, address) {
+  const presses = await onDelayedPhone(browser, async (tab) => {
     await tab.goto(`${address}#${MEASURED}`);
     await tab.locator("#it-action-1").waitFor();
     return {
@@ -606,6 +696,11 @@ function measure(browser, address) {
       ...(await timeTaskSheet(tab, address)),
     };
   });
+  // On a page of its own, as the other presses are of a session that takes no messages.
+  const message = await onDelayedPhone(browser, (tab) =>
+    timeMessage(tab, address),
+  );
+  return { ...presses, ...message };
 }
 
 /* ---------- the run ---------- */

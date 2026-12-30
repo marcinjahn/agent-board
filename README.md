@@ -1073,15 +1073,20 @@ dropped.
 
 The message box of the reading view writes to a session without its terminal on the screen:
 
-- **On a phone or tablet** (below 900 px) it stands in the Inbox and Initiative, directly above the bar
-  of the places: "Add images", the field and "Send". The list of sessions, the settings and the start
-  form have none.
+- **On a phone or tablet** (below 900 px) a round button beside
+  [the bar of the places](#on-a-desk-and-on-a-phone) opens it in the Inbox and Initiative. The box grows
+  out of the button and stands in the place of the bar and the button: "Close the message box", "Add
+  images", the field and "Send", with the focus in the field. "Close the message box", Escape or a tap
+  beside the box closes it and keeps its text. Such a tap does nothing else, and scrolling leaves the
+  box open. Going to another session or place closes it too, as does opening a sheet, the menu or the
+  settings. Where the system asks for reduced motion, it comes and goes at once. The list of sessions,
+  the settings and the start form have no button.
 - **At a desk** it stands under the reading view while the Control view is
   [closed](#both-views-side-by-side). While the Control view is open, its own message box is the one
-  to use.
-- It is one line, grows while you write in it, and covers no content. A sheet lies over it. While
-  the on-screen keyboard is open for it, it stands directly above the keyboard; while another field
-  has the keyboard, it is not shown.
+  to use. It covers no content, a sheet lies over it, and while another field has the on-screen
+  keyboard, it is not shown.
+- It is one line and grows while you write in it. While the on-screen keyboard is open for it, it
+  stands directly above the keyboard.
 - Enter starts a new line, and "Send" or Ctrl+Enter (Cmd+Enter) sends. At a desk `m` moves the focus
   into the message box in sight, and Escape leaves the box of the reading view and keeps its text.
 - While there is nothing to send, "Send" looks quiet and does nothing, here and in the Control view.
@@ -1096,6 +1101,12 @@ until the session has it or you decide what to do with it. **Reloading or closin
 it.** The board server keeps messages in memory only, so a restart loses those it has not typed yet.
 Input that begins with `/` or `!` is not sent from here: it goes to the terminal, and the box offers
 "Open Control". Pictures go to Control too, so "Add images" opens it.
+
+On a phone or tablet the button also tells what waits there. A dot says that the box holds a draft,
+and a mark with "!" that a message was not delivered or not confirmed; the button's name says which.
+Where no message can be written, the button is dimmed: a press opens the line in the box's place and
+the messages that did not arrive, and does nothing where there are neither or while the session is
+ending. In Control the button puts the focus into Control's own message box and shows no draft.
 
 The board types the message into the session at once, asking for a [report](#reports) as the answer:
 
@@ -2363,9 +2374,11 @@ below it scrolls; the page as a whole does not move.
 - **A bar at the bottom** switches between the session's [places](#the-control-view): Inbox, with
   the number of what waits for you, Initiative and Control. It floats in the middle, clear of the
   window's edges, and what you scroll shows through it, blurred; the end of a list scrolls clear of
-  it. A press on the bar beside its buttons, or just under it, does nothing. Where the system asks
-  for less transparency, more contrast or its own colours, the bar is solid. Should a device stutter
-  under the blur, `--places-blur: none` in `web/src/styles/tokens.css` takes it away.
+  it. A press on the bar beside its buttons, or just under it, does nothing. Beside the bar floats
+  the [message button](#a-message-from-the-reading-view), and the message box it opens stands in the
+  place of both. Where the system asks for less transparency, more contrast or its own colours, the
+  three are solid. Should a device stutter under the blur, `--places-blur: none` in
+  `web/src/styles/tokens.css` takes it away.
 - **Back**, by the arrow, goes from any place to the list. So does the browser's or the system's
   back, which also closes the settings, the menu or the form of a new session first. After a reload
   with one of them open, the first press of back changes nothing you see, and going forward or
@@ -4146,7 +4159,7 @@ control or a box inside one, `--r-x` (6 px) a small label or a bar, `--r-key` (6
 row, and `--r-pill` (22 px) the message field, its two buttons and a switch. With "Corners" set to
 Square, `data-corners="square"` on `<html>` makes all five zero. The floating bar of the places has two of its own, `--places-radius`
 (28 px) and `--places-mark-radius` (24 px, the button of the current place), which "Square" makes 6
-and 2 px. `--radius-round` gives its round ends to what is round in both: a count
+and 2 px; the message button and the box it opens are rounded as the bar is. `--radius-round` gives its round ends to what is round in both: a count
 and a phase's number in its box. The state dots are drawn round.
 
 The colours follow the system's scheme until "Theme" is set to Dark or Light, which `data-theme` on
