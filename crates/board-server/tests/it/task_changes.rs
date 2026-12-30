@@ -68,6 +68,9 @@ impl Project {
             .env("GIT_AUTHOR_EMAIL", "example@example.com")
             .env("GIT_COMMITTER_NAME", "Example")
             .env("GIT_COMMITTER_EMAIL", "example@example.com")
+            // The maintenance a commit leaves running can prune the worktree that the next
+            // command is adding.
+            .args(["-c", "maintenance.auto=false"])
             .arg("-C")
             .arg(self.path(directory))
             .args(arguments)

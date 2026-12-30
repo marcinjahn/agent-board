@@ -1,5 +1,6 @@
 import type { Locator, Page } from "@playwright/test";
 
+import { resizeWindow } from "./control-view";
 import { backToList } from "./navigation";
 import { openedSheet, rowOf } from "./overview";
 import { PhoneKeyboard } from "./phone-keyboard";
@@ -607,7 +608,7 @@ test.describe("in a window that the keyboard itself shrinks, as on Android", () 
 
     await field.tap();
     await settle();
-    await page.setViewportSize({ width: 375, height });
+    await resizeWindow(page, height - PHONE_HEIGHT);
     const tops: number[] = [];
     for (let frame = 0; frame < 30; frame++) {
       await page.clock.runFor(FRAME_MS);

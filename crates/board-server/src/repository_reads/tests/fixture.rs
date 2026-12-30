@@ -169,6 +169,9 @@ impl Fixture {
             .env("GIT_COMMITTER_NAME", "Example")
             .env("GIT_COMMITTER_EMAIL", "example@example.com")
             .env("GIT_COMMITTER_DATE", format!("@{committed_at} +0000"))
+            // The maintenance a commit leaves running can prune the worktree that the next
+            // command is adding.
+            .args(["-c", "maintenance.auto=false"])
             .arg("-C")
             .arg(self.path(name))
             .args(arguments)
