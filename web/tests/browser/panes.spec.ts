@@ -166,8 +166,8 @@ async function expectSheetInMiddleBesideTerminal(page: Page) {
   );
 }
 
-/** The heading with the button that closes the pane at the right edge, and below them the other two
- * buttons side by side with `spare` px of room beside them. */
+/** The heading with the button that closes the pane at the right edge, and below them the buttons that
+ * start a session and open the settings, side by side with `spare` px of room beside them. */
 async function expectHeadInTwoRows(
   page: Page,
   { spare }: { spare: number },
@@ -245,7 +245,7 @@ for (const { width, spare } of [
   { width: 236, spare: 16 },
 ])
   testOnKeptSession(
-    `with a mouse the sessions' head has two rows in a list of ${width} px, the close button beside the heading`,
+    `with a mouse the sessions' head has its close button beside the heading in a list of ${width} px, and the others below`,
     async ({ page, keptSession: { sid } }) => {
       await page.addInitScript(
         (stored) => localStorage.setItem("agent-board.sessions", stored),
@@ -345,6 +345,40 @@ test.describe("on a tablet", () => {
     const untagged = await rectangleOf(markOf(last));
     expect(tagged.width).toBeCloseTo(untagged.width, 1);
     expect(tagged.height).toBeCloseTo(untagged.height, 1);
+
+    const since = new Date().toISOString();
+    replies.change((reply) =>
+      changeSession(reply, first, {
+        displayedTitle: "Count the atlases",
+        items: [
+          {
+            id: "loan-period",
+            kind: "decision",
+            title: "How long is a loan?",
+            status: "open",
+          },
+        ],
+        pause: {
+          state: "paused",
+          forced: false,
+          words: "Paused",
+          askedAt: since,
+          pausedAt: since,
+        },
+        silenced: { since },
+      }),
+    );
+    await expect(markOf(first)).toHaveAccessibleName(/, paused, silenced$/);
+    await expect(markOf(first)).toHaveAttribute("title", /, paused, silenced$/);
+    const button = await rectangleOf(markOf(first));
+    const bell = await rectangleOf(markOf(first).locator(".rail-sign.upper"));
+    const bars = await rectangleOf(markOf(first).locator(".rail-sign.lower"));
+    expect(bell.bottom).toBeLessThanOrEqual(bars.top);
+    for (const sign of [bell, bars]) {
+      expect(sign.left).toBeGreaterThan((button.left + button.right) / 2);
+      expect(sign.right).toBeLessThanOrEqual((await rectangleOf(rail)).right);
+    }
+    await expect(markOf(last).locator(".rail-sign")).toHaveCount(0);
   });
 
   test("three panes fill the window, and a finger beside a handle drags it but on a row opens the row", async ({

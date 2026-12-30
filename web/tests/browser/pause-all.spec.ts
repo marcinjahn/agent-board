@@ -1,0 +1,354 @@
+import type { Locator, Page } from "@playwright/test";
+
+import { backToList } from "./navigation";
+import { rectangleOf } from "./support/geometry";
+import { expect, test } from "./support/test";
+import { useWideFont } from "./support/wide-font";
+
+const working = { state: "working", minutes: 1 } as const;
+
+const RAIL_VIEWPORT = { width: 932, height: 430 };
+
+const NOBODY = {
+  asked: [],
+  held: [],
+  notReached: [],
+  leftAlone: { idle: 0, alreadyPaused: 0, cannotBePaused: 0, starting: 0 },
+};
+
+const EVERY_SENTENCE = {
+  asked: [
+    { sid: "shop", title: "Shop" },
+    { sid: "mill", title: "Mill" },
+  ],
+  held: [{ sid: "harbor", title: "Harbor" }],
+  notReached: [
+    { sid: "bakery", title: "Bakery", reason: "", kind: "not_answering" },
+    { sid: "orchard", title: "Orchard", reason: "", kind: "not_saved" },
+    { sid: "library", title: "Library", reason: "", kind: "something_newer" },
+  ],
+  leftAlone: { idle: 3, alreadyPaused: 1, cannotBePaused: 1, starting: 1 },
+};
+
+const SENTENCES = [
+  "2 asked to pause.",
+  "1 waits for a question: Harbor.",
+  "1 did not answer: Bakery.",
+  "1 could not be saved, so it was not asked: Orchard.",
+  "1 could not be reached: Library.",
+  "1 cannot be paused from the board.",
+  "3 idle sessions were left alone.",
+];
+
+const button = (page: Page) => page.locator("#pause-all-open");
+const question = (page: Page) => page.locator("#pause-all-question");
+const report = (page: Page) => page.locator("#pause-all-report");
+
+/** Answers that each session in `sids` can be paused. */
+async function allowPausing(page: Page, sids: string[]): Promise<void> {
+  const sessions = Object.fromEntries(
+    sids.map((sid) => [sid, { pausable: true }]),
+  );
+  await page.route("**/api/session-controls", (route) =>
+    route.fulfill({ json: { sessions } }),
+  );
+}
+
+/** Answers each Pause all with `answer`, and gives back the bodies that were sent. */
+async function takePauses(
+  page: Page,
+  answer: () => { status?: number; json: object },
+  until: Promise<void> = Promise.resolve(),
+): Promise<unknown[]> {
+  const sent: unknown[] = [];
+  await page.route("**/api/pauses", async (route) => {
+    sent.push(route.request().postDataJSON());
+    await until;
+    await route.fulfill(answer());
+  });
+  return sent;
+}
+
+async function openList(
+  page: Page,
+  sid: string,
+  isMobile: boolean,
+): Promise<void> {
+  await page.goto(`/#${sid}`);
+  if (isMobile) await backToList(page);
+  await expect(page.locator("#tabs")).toBeVisible();
+}
+
+/** Expects `part` whole inside `outer`, with nothing of it wider than its own box. */
+async function expectFits(
+  part: Locator,
+  outer: Locator,
+  about: string,
+): Promise<void> {
+  const box = await rectangleOf(part);
+  const around = await rectangleOf(outer);
+  const where = `${about}: ${JSON.stringify({ box, around })}`;
+  expect(box.left, where).toBeGreaterThanOrEqual(around.left - 0.5);
+  expect(box.right, where).toBeLessThanOrEqual(around.right + 0.5);
+  const tooWide = await part.evaluate((element) =>
+    [element, ...element.querySelectorAll("p, button, div")]
+      .filter((one) => one.scrollWidth > one.clientWidth + 1)
+      .map((one) => one.textContent),
+  );
+  expect(tooWide, about).toEqual([]);
+}
+
+test("Pause all asks first, and is taken back by Escape, by Cancel and by time", async ({
+  page,
+  sessions,
+  isMobile,
+}) => {
+  const added = await sessions.addAll([
+    { turn: working },
+    { turn: working },
+    {},
+  ]);
+  await allowPausing(
+    page,
+    added.map(({ sid }) => sid),
+  );
+  const sent = await takePauses(page, () => ({ json: NOBODY }));
+  await page.clock.install();
+  await openList(page, added[0].sid, isMobile);
+
+  await expect(button(page)).toHaveAccessibleName("Pause all (2)");
+  await expect(button(page)).toHaveText("Pause all (2)");
+  const place = isMobile ? ".list-foot" : ".start-bar";
+  await expect(page.locator(place).locator("#pause-all-open")).toBeVisible();
+
+  const ask = async () => {
+    await button(page).click();
+    await expect(question(page)).toBeFocused();
+    await expect(question(page)).toHaveAccessibleName(
+      "Pause 2 working sessions?",
+    );
+  };
+  await ask();
+  await expect(question(page)).toContainText(
+    "Force pause tells them to wrap up now instead of finishing what they have in hand.",
+  );
+  await page.keyboard.press("Escape");
+  await expect(question(page)).toHaveCount(0);
+  await expect(button(page)).toBeFocused();
+
+  await ask();
+  await question(page).getByRole("button", { name: "Cancel" }).click();
+  await expect(question(page)).toHaveCount(0);
+  await expect(button(page)).toBeFocused();
+
+  await ask();
+  await page.clock.runFor(5000);
+  await expect(question(page)).toHaveCount(0);
+  await expect(button(page)).toBeFocused();
+  expect(sent).toEqual([]);
+});
+
+for (const { answer, force } of [
+  { answer: "Pause", force: false },
+  { answer: "Force pause", force: true },
+])
+  test(`${answer} is sent once, and its report stays until it is dismissed`, async ({
+    page,
+    sessions,
+    isMobile,
+  }) => {
+    const { sid } = await sessions.add({ turn: working });
+    await allowPausing(page, [sid]);
+    let release = () => {};
+    const released = new Promise<void>((resolve) => (release = resolve));
+    const sent = await takePauses(
+      page,
+      () => ({ json: EVERY_SENTENCE }),
+      released,
+    );
+    await openList(page, sid, isMobile);
+
+    await button(page).click();
+    await expect(question(page)).toHaveAccessibleName(
+      "Pause 1 working session?",
+    );
+    await question(page)
+      .getByRole("button", { name: answer, exact: true })
+      .click();
+    await expect.poll(() => sent.length).toBe(1);
+    await expect(button(page)).toHaveAttribute("aria-disabled", "true");
+    await button(page).click({ force: true });
+    await expect(question(page)).toHaveCount(0);
+    release();
+
+    const said = report(page).getByRole("status");
+    await expect(said.locator("p")).toHaveText(SENTENCES);
+    expect(sent).toEqual([{ force }]);
+
+    const box = await rectangleOf(report(page));
+    const list = await rectangleOf(page.locator("#tabs"));
+    const opener = await rectangleOf(button(page));
+    if (isMobile) expect(box.bottom).toBeLessThanOrEqual(opener.top);
+    else {
+      expect(box.top).toBeGreaterThanOrEqual(opener.bottom);
+      expect(box.bottom).toBeLessThanOrEqual(list.top);
+    }
+
+    await report(page).getByRole("button", { name: "Dismiss" }).click();
+    await expect(report(page)).toHaveCount(0);
+    await expect(button(page)).toBeFocused();
+  });
+
+test("a Pause all that failed says so", async ({
+  page,
+  sessions,
+  isMobile,
+}) => {
+  const { sid } = await sessions.add({ turn: working });
+  await allowPausing(page, [sid]);
+  await takePauses(page, () => ({
+    status: 500,
+    json: { error: "out of order" },
+  }));
+  await openList(page, sid, isMobile);
+  await button(page).click();
+  await question(page)
+    .getByRole("button", { name: "Pause", exact: true })
+    .click();
+  await expect(report(page).getByRole("status")).toHaveText(
+    "That did not work. Try again.",
+  );
+});
+
+test("with no session at work Pause all is disabled and says why", async ({
+  page,
+  sessions,
+  isMobile,
+}) => {
+  const { sid } = await sessions.add();
+  await allowPausing(page, [sid]);
+  await openList(page, sid, isMobile);
+  await expect(button(page)).toHaveAccessibleName("Pause all (0)");
+  await expect(button(page)).toBeDisabled();
+  await expect(button(page)).toHaveAttribute("title", "No session is working");
+  await button(page).click({ force: true });
+  await expect(question(page)).toHaveCount(0);
+});
+
+test("a board without session controls has no Pause all, and the groups it had", async ({
+  page,
+  sessions,
+  isMobile,
+}) => {
+  const { sid } = await sessions.add({ turn: working });
+  await page.route("**/api/session-controls", (route) =>
+    route.fulfill({ status: 404, json: { error: "not found" } }),
+  );
+  const answered = page.waitForResponse("**/api/session-controls");
+  await openList(page, sid, isMobile);
+  await (await answered).finished();
+  await expect(page.locator("#sessions-running")).toBeVisible();
+  await expect(page.locator("#sessions-paused")).toHaveCount(0);
+  await expect(button(page)).toHaveCount(0);
+});
+
+for (const { width, font } of [
+  { width: 184, font: "the page's own font" },
+  { width: 184, font: "a wide font" },
+  { width: 236, font: "a wide font" },
+])
+  test(`Pause all, its question and its report fit a phone or a list of ${width} px in ${font}`, async ({
+    page,
+    sessions,
+    isMobile,
+  }) => {
+    test.skip(isMobile && width !== 184, "a phone's list has one width");
+    const { sid } = await sessions.add({ turn: working });
+    await allowPausing(page, [sid]);
+    await takePauses(page, () => ({ json: EVERY_SENTENCE }));
+    if (isMobile) await page.setViewportSize({ width: 320, height: 667 });
+    else
+      await page.addInitScript((stored) => {
+        localStorage.setItem("agent-board.sessions", stored);
+        localStorage.setItem("agent-board.terminal", "closed");
+      }, String(width));
+    await openList(page, sid, isMobile);
+    if (font === "a wide font") await useWideFont(page);
+
+    const holder = page.locator(isMobile ? ".list-foot" : ".start-bar");
+    const expectTargets = async (part: Locator) => {
+      for (const target of await part.getByRole("button").all()) {
+        await expectFits(target, holder, "a button");
+        if (isMobile)
+          expect((await rectangleOf(target)).height).toBeGreaterThanOrEqual(44);
+      }
+    };
+    await expect(button(page)).toHaveAccessibleName("Pause all (1)");
+    await expect(button(page)).toContainText("(1)");
+    const words = button(page).locator(".pause-all-words");
+    if (!isMobile && width === 184) await expect(words).toBeHidden();
+    else await expect(words).toBeVisible();
+    await expectTargets(holder);
+
+    await button(page).click();
+    await expectFits(question(page), holder, "the question");
+    await expectTargets(question(page));
+    await question(page)
+      .getByRole("button", { name: "Pause", exact: true })
+      .click();
+    await expect(report(page)).toBeVisible();
+    await expectFits(report(page), holder, "the report");
+    await expectTargets(report(page));
+    expect(
+      await page.evaluate(
+        () =>
+          document.documentElement.scrollWidth -
+          document.documentElement.clientWidth,
+      ),
+    ).toBe(0);
+  });
+
+test.describe("on the rail", () => {
+  test.skip(({ isMobile }) => isMobile, "a phone has no rail");
+  test.use({ viewport: RAIL_VIEWPORT, hasTouch: true });
+
+  test("Pause all is the bars alone, and asks and reports in a panel beside them", async ({
+    page,
+    sessions,
+  }) => {
+    const { sid } = await sessions.add({ turn: working });
+    await allowPausing(page, [sid]);
+    const sent = await takePauses(page, () => ({ json: EVERY_SENTENCE }));
+    await page.goto(`/#${sid}`);
+
+    const rail = page.locator("#sessions-rail");
+    const opener = rail.locator("#pause-all-open");
+    await expect(opener).toHaveAccessibleName("Pause all (1)");
+    await expect(opener).toHaveText("");
+    await useWideFont(page);
+
+    const panel = rail.locator(".pause-all-panel");
+    const expectBeside = async () => {
+      await expect(panel).toBeInViewport({ ratio: 1 });
+      expect((await rectangleOf(panel)).left).toBeGreaterThanOrEqual(
+        (await rectangleOf(opener)).right,
+      );
+      for (const target of await panel.getByRole("button").all()) {
+        await expectFits(target, panel, "a button");
+        expect((await rectangleOf(target)).height).toBeGreaterThanOrEqual(44);
+      }
+    };
+    await opener.click();
+    await expect(question(page)).toBeFocused();
+    await expectBeside();
+    await question(page)
+      .getByRole("button", { name: "Pause", exact: true })
+      .click();
+    await expect(report(page).locator("p")).toHaveText(SENTENCES);
+    await expectBeside();
+    expect(sent).toEqual([{ force: false }]);
+    await report(page).getByRole("button", { name: "Dismiss" }).click();
+    await expect(panel).toHaveCount(0);
+    await expect(opener).toBeFocused();
+  });
+});

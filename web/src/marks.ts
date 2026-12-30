@@ -62,12 +62,17 @@ function countClass({ count, toRead }: WaitingCount): string {
 }
 
 /* The count of what waits for the user. `alone` says that no words beside it say the state, so its
-   label has to where the state is that the session waits. */
-export function countAttributes(counted: Counted, alone?: boolean) {
+   label has to where the state is that the session waits. `quiet` is for a session that does not
+   call for the user, whatever it counts. */
+export function countAttributes(
+  counted: Counted,
+  alone?: boolean,
+  quiet?: boolean,
+) {
   const state = alone ? waitingLabel(counted) : "";
   const label = countLabel(counted);
   return {
-    class: countClass(counted) + " count-mark",
+    class: (quiet ? "count quiet" : countClass(counted)) + " count-mark",
     role: "img" as const,
     title: countTitle(counted),
     "aria-label": state ? state + ", " + label : label,

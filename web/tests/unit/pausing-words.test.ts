@@ -4,6 +4,8 @@ import { test } from "vitest";
 import type { PauseAllReply, SessionControls } from "../../src/payloads.ts";
 import {
   backgroundWords,
+  pauseAllName,
+  pauseAllQuestion,
   pauseAllRefused,
   pauseAllReport,
   pressRefused,
@@ -126,6 +128,12 @@ test("a silence or a Pause all that failed can be tried again", () => {
     "That change was not saved. Try again.",
   );
   assert.strictEqual(pauseAllRefused(), TRY_AGAIN);
+});
+
+test("Pause all names and asks for the number of sessions at work", () => {
+  assert.strictEqual(pauseAllName(4), "Pause all (4)");
+  assert.strictEqual(pauseAllQuestion(1), "Pause 1 working session?");
+  assert.strictEqual(pauseAllQuestion(4), "Pause 4 working sessions?");
 });
 
 test("background tasks are counted", () => {

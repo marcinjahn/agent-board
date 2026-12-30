@@ -94,6 +94,14 @@ test("a count is quiet only where all it counts is there to be read", () => {
   }
 });
 
+test("a silenced session's count is quiet and says the same", () => {
+  const counted = { count: 2, toRead: 0 };
+  assert.deepStrictEqual(countAttributes(counted, false, true), {
+    ...countAttributes(counted),
+    class: "count quiet count-mark",
+  });
+});
+
 test("only a bad notice has a class of its own", () => {
   assert.strictEqual(noticeClass("bad"), "note bad");
   assert.strictEqual(noticeClass("warn"), "note");

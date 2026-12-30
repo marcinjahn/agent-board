@@ -45,6 +45,11 @@
     color: var(--ink-2);
   }
 
+  .grouped-aside {
+    color: var(--ink-3);
+    font-weight: 400;
+  }
+
   /* The label of a folded end is a control of its own height, with the room above it outside. */
   .folded-end {
     margin-top: var(--space-3);
@@ -259,6 +264,31 @@
     font-weight: 400;
     line-height: var(--leading-row);
     overflow-wrap: anywhere;
+  }
+
+  /* The signs take their room from the title alone, and stand on its first line. */
+  .grouped-heading {
+    display: flex;
+    align-items: flex-start;
+    gap: var(--space-1);
+    min-width: 0;
+  }
+
+  .grouped-heading > .grouped-title {
+    min-width: 0;
+  }
+
+  .grouped-signs {
+    display: flex;
+    flex: none;
+    align-items: center;
+    gap: var(--space-1);
+    height: var(--leading-row);
+  }
+
+  .grouped-signs > .grouped-mark {
+    width: var(--space-4);
+    height: var(--space-4);
   }
 
   /* The name of a session takes two lines at most, in its row and in the bar of a phone. */
@@ -766,6 +796,94 @@
     }
   }
 
+  /* Its button, its question and its report are items of the head or the foot of the list. */
+  .pause-all:not(.on-rail) {
+    display: contents;
+  }
+
+  /* On a line below the other buttons, which leave no room for its words beside them. */
+  .start-bar .pause-all > * {
+    order: 2;
+    flex: 1 0 100%;
+  }
+
+  @container (width < 200px) {
+    .start-bar .pause-all > .btn {
+      flex: none;
+    }
+
+    .start-bar .pause-all-words {
+      display: none;
+    }
+  }
+
+  .list-foot .pause-all > .btn {
+    flex: 1 1 auto;
+    min-height: 44px;
+  }
+
+  .list-foot .pause-all > :not(.btn) {
+    order: -1;
+    flex: 1 0 100%;
+  }
+
+  .pause-all.on-rail {
+    display: flex;
+    align-items: flex-end;
+  }
+
+  /* Fixed, because the rail cuts off what stands out of it. Without a top or a bottom it keeps the
+     height of its button. */
+  .pause-all-panel {
+    position: fixed;
+    left: calc(var(--inset-left) + var(--rail-width) + var(--space-2));
+    z-index: 7;
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-3);
+    box-sizing: border-box;
+    width: max-content;
+    max-width: 380px;
+    max-height: calc(100dvh - 3 * var(--control));
+    padding: var(--space-3);
+    overflow-y: auto;
+    border-radius: var(--r);
+    background: var(--bg-raised);
+    box-shadow: var(--shadow-2);
+  }
+
+  .pause-all-question,
+  .pause-all-report {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: var(--space-2);
+    box-sizing: border-box;
+    min-width: 0;
+    font-size: var(--text-small);
+    line-height: var(--leading-small);
+    overflow-wrap: anywhere;
+  }
+
+  .pause-all :is(.pause-all-question, .pause-all-report) p {
+    margin: 0;
+  }
+
+  .pause-all-answers {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--space-2);
+  }
+
+  /* Many sentences leave the list its room. */
+  .pause-all-report > [role="status"] {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-1);
+    max-height: 40dvh;
+    overflow-y: auto;
+  }
+
   /* Every drawing is one of these; what holds it may size it. */
   .icon {
     display: block;
@@ -852,7 +970,8 @@
     border-radius: var(--radius-round);
   }
 
-  /* Reports alone are there to be read, and nothing waits for the user. */
+  /* Nothing waits for the user: reports alone are there to be read, and a silenced session calls
+     nobody. */
   .count.quiet {
     background: var(--fill);
     box-shadow: none;
@@ -3192,6 +3311,30 @@
     .rail-session:not([aria-current="true"]):hover {
       background: var(--page-hover);
     }
+  }
+
+  /* The ground of its own parts it from the mark that it overlaps. */
+  .rail-sign {
+    position: absolute;
+    right: -2px;
+    padding: 1px;
+    border-radius: var(--r-x);
+    background: var(--bg);
+    pointer-events: none;
+  }
+
+  .rail-sign.upper {
+    top: -2px;
+  }
+
+  .rail-sign.lower {
+    bottom: -2px;
+  }
+
+  .rail-sign > .grouped-mark,
+  .rail-sign > .grouped-mark > .icon {
+    width: var(--space-3);
+    height: var(--space-3);
   }
 
   #sessions-open {

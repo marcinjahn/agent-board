@@ -14,8 +14,8 @@ import { standInPermission } from "./support/notification-permission";
 import { expect, test, testOnKeptSession } from "./support/test";
 import { useWideFont } from "./support/wide-font";
 
-/** Expects the head of the sessions column in one line, or with the heading and the button that
- * closes the column over the other two buttons, and room around each line. */
+/** Expects the head of the sessions column with all but Pause all in one line, or with the heading and
+ * the button that closes the column over the others, and room around each line. */
 async function expectHeadTidy(
   page: Page,
   form: "one line" | "wrapped",
@@ -47,9 +47,13 @@ async function expectHeadTidy(
   expect(offCentre(heading, close), message).toBeLessThanOrEqual(1);
   expect(close.left, message).toBeGreaterThanOrEqual(heading.right);
   if (form === "one line") {
-    expect(outer.height, message).toBe(48);
     for (const button of [start, settings])
       expect(offCentre(heading, button), message).toBeLessThanOrEqual(1);
+    const pauseAll = await rectangleOf(head.locator("#pause-all-open"));
+    const about = `${JSON.stringify(pauseAll)}, ${message}`;
+    expect(start.top - outer.top, about).toBeGreaterThanOrEqual(7.5);
+    expect(pauseAll.top - start.bottom, about).toBeGreaterThanOrEqual(7.5);
+    expect(outer.bottom - pauseAll.bottom, about).toBeGreaterThanOrEqual(7.5);
     return;
   }
   expect(offCentre(start, settings), message).toBeLessThanOrEqual(1);

@@ -7,7 +7,7 @@ import type { SessionTag } from "./session-tag.ts";
 /* What the rail takes of a row of the sessions list. */
 export type ListedRow = Pick<
   SessionRow,
-  "group" | "mark" | "words" | "silenced"
+  "group" | "mark" | "words" | "paused" | "silenced"
 > & {
   id: string;
   title: string;
@@ -21,6 +21,8 @@ export type RailSession = Pick<
   ListedRow,
   "id" | "title" | "mark" | "current" | "tag" | "silenced"
 > & {
+  /** It has a pause that its mark does not show. */
+  paused?: true;
   /** Without a time, which the rail does not keep up to date. */
   state: string;
 };
@@ -36,15 +38,28 @@ export function sessionsRail(rows: readonly ListedRow[]): SessionsRailSnapshot {
     waiting: rows.filter((row) => row.calls).length,
     sessions: rows
       .filter((row) => row.group !== "ended")
-      .map(({ id, title, mark, current, tag, silenced, words }) => ({
-        id,
-        title,
-        mark,
-        current,
-        tag,
-        ...(silenced && { silenced }),
-        state: words.join(SEPARATOR),
-      })),
+      .map(
+        ({
+          id,
+          title,
+          group,
+          mark,
+          current,
+          tag,
+          paused,
+          silenced,
+          words,
+        }) => ({
+          id,
+          title,
+          mark,
+          current,
+          tag,
+          ...(paused && group === "waiting" && { paused }),
+          ...(silenced && { silenced }),
+          state: words.join(SEPARATOR),
+        }),
+      ),
   };
 }
 

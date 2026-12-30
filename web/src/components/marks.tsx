@@ -42,16 +42,24 @@ export function Mark({
   );
 }
 
-/* `alone` as for countAttributes(). */
+/* What a session has besides the mark of its state. */
+export const PAUSED_SIGN: RowMark = { drawing: "pause", tone: "idle" };
+export const SILENCED_SIGN: RowMark = { drawing: "bell-off", tone: "idle" };
+
+/* `alone` and `quiet` as for countAttributes(). */
 export function Count({
   counted,
   alone,
+  quiet,
 }: {
   counted: Marks.Counted;
   alone?: boolean;
+  quiet?: boolean;
 }) {
   return (
-    <span {...Marks.countAttributes(counted, alone)}>{counted.count}</span>
+    <span {...Marks.countAttributes(counted, alone, quiet)}>
+      {counted.count}
+    </span>
   );
 }
 

@@ -5,13 +5,16 @@ import { Component, createRef } from "preact";
 import type { RefObject } from "preact";
 
 import { openFromList } from "../open-session.ts";
+import type { PauseAllSnapshot } from "../pause-all.ts";
+import type { RowMark } from "../rules/row-marks.ts";
 import { silencedEnding, taggedEnding } from "../rules/session-tag.ts";
 import { openSessionsName } from "../rules/sessions-rail.ts";
 import type {
   RailSession,
   SessionsRailSnapshot,
 } from "../rules/sessions-rail.ts";
-import { Icon, Mark } from "./marks.tsx";
+import { Icon, Mark, PAUSED_SIGN, SILENCED_SIGN } from "./marks.tsx";
+import { PauseAll } from "./pause-all.tsx";
 import { SettingsButton } from "./settings-button.tsx";
 import { StartButton } from "./start-button.tsx";
 
@@ -43,6 +46,8 @@ type RailProps = {
   /** The board was read. */
   ready: boolean;
   startFormShown: boolean;
+  /** Null where nothing can be paused from the board. */
+  pauseAll: PauseAllSnapshot | null;
   onOpen: () => void;
   onStartButton: () => void;
   onOpenSettings: (opener: HTMLElement) => void;
@@ -73,7 +78,8 @@ export class SessionsRail extends Component<RailProps> {
     return (
       next.ready !== this.props.ready ||
       next.startFormShown !== this.props.startFormShown ||
-      JSON.stringify(next.rail) !== JSON.stringify(this.props.rail)
+      JSON.stringify([next.rail, next.pauseAll]) !==
+        JSON.stringify([this.props.rail, this.props.pauseAll])
     );
   }
 
@@ -81,6 +87,7 @@ export class SessionsRail extends Component<RailProps> {
     rail,
     ready,
     startFormShown,
+    pauseAll,
     onOpen,
     onStartButton,
     onOpenSettings,
@@ -119,6 +126,7 @@ export class SessionsRail extends Component<RailProps> {
           expanded={startFormShown}
           onPress={onStartButton}
         />
+        {pauseAll && <PauseAll iconOnly pauseAll={pauseAll} />}
         <SettingsButton iconOnly onPress={onOpenSettings} />
       </div>
     );
@@ -131,8 +139,12 @@ type RailButtonProps = {
 };
 
 function RailButton({ session, buttonRef }: RailButtonProps) {
-  const { id, title, state, mark, current, tag, silenced } = session;
-  const words = state + taggedEnding(tag) + silencedEnding(silenced);
+  const { id, title, state, mark, current, tag, paused, silenced } = session;
+  const words =
+    state +
+    (paused ? ", paused" : "") +
+    taggedEnding(tag) +
+    silencedEnding(silenced);
   return (
     <button
       ref={buttonRef}
@@ -145,7 +157,23 @@ function RailButton({ session, buttonRef }: RailButtonProps) {
       onClick={() => openFromList(id)}
     >
       <Mark mark={mark} />
+      {silenced && <CornerSign mark={SILENCED_SIGN} corner="upper" />}
+      {paused && <CornerSign mark={PAUSED_SIGN} corner="lower" />}
     </button>
+  );
+}
+
+function CornerSign({
+  mark,
+  corner,
+}: {
+  mark: RowMark;
+  corner: "upper" | "lower";
+}) {
+  return (
+    <span class={"rail-sign " + corner}>
+      <Mark mark={mark} />
+    </span>
   );
 }
 

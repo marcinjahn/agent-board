@@ -230,6 +230,34 @@ const GROUNDS = [
   { token: "places-body", over: "needs", rule: ".places-bar", text: ["ink-2"] },
 ];
 
+/* What a paused or a silenced session adds to its row, each with the rule that sets its ink. The
+   count is written on its own ground, and the shape of that one is told by its figure. */
+const PAUSED_AND_SILENCED_MARKS = {
+  "the grey count": {
+    ink: "ink-2",
+    rule: ".count.quiet",
+    least: LEAST_FOR_TEXT,
+  },
+  "the grey square": {
+    ink: "mark-idle",
+    rule: ".grouped-mark.idle",
+    least: LEAST_FOR_MARKS,
+  },
+  "the crossed bell": {
+    ink: "mark-idle",
+    rule: ".grouped-mark.idle",
+    least: LEAST_FOR_MARKS,
+  },
+  "the bars": {
+    ink: "mark-idle",
+    rule: ".grouped-mark.idle",
+    least: LEAST_FOR_MARKS,
+  },
+};
+
+/* The grounds of a row: plain, hovered and chosen. */
+const ROW_GROUNDS = ["bg", "bg-hover", "tint-accent"];
+
 /* What is filled and never written on. */
 const WITHOUT_TEXT = {
   line: "a line that parts two things",
@@ -310,6 +338,22 @@ test("every mark of the page has a contrast of at least 3 to its ground", () => 
     tooFaint(({ marks = [] }) => marks, LEAST_FOR_MARKS),
     [],
   );
+});
+
+test("what tells a paused or a silenced row is plain on each ground of a row", () => {
+  for (const [mark, { ink, rule, least }] of Object.entries(
+    PAUSED_AND_SILENCED_MARKS,
+  )) {
+    assertSets(rule, ink, inksSet);
+    for (const token of ROW_GROUNDS)
+      for (const [name, theme] of Object.entries(THEMES)) {
+        const figure = contrast(theme, ink, { token });
+        assert.ok(
+          figure >= least,
+          `${name}: ${mark} on --${token} is ${figure}`,
+        );
+      }
+  }
 });
 
 test("a warning is not in a colour of what waits for the user", () => {

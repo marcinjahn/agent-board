@@ -167,8 +167,8 @@ function Groups({
             key={name}
             id={"sessions-" + name}
             label={label}
-            /* None in place of 0, which would stand above a row. */
-            number={all - silenced || undefined}
+            number={all - silenced}
+            aside={silenced > 0 ? "· " + silenced + " silenced" : undefined}
             fold={
               name === "ended"
                 ? {
@@ -216,11 +216,13 @@ class Row extends Component<RowProps> {
         title={tab.title}
         tip={tab.title + "\n" + lineWords(tab.parts) + ending}
         tag={tab.tag}
+        /* In its own group a paused session has the bars as its mark. */
+        paused={tab.paused && tab.group === "waiting"}
         silenced={tab.silenced}
         strong={tab.calls}
         faint={tab.group === "ended"}
         line={<LineParts parts={tab.parts} />}
-        count={tab.count > 0 && <Count counted={tab} />}
+        count={tab.count > 0 && <Count counted={tab} quiet={tab.silenced} />}
         chevron={tab.leadsOn}
         aria-current={tab.current ? "true" : undefined}
         data-waiting={tab.calls ? "" : undefined}

@@ -89,6 +89,16 @@ export function silenceNotSaved(): string {
   return NOT_SAVED;
 }
 
+export function pauseAllName(atWork: number): string {
+  return `Pause all (${atWork})`;
+}
+
+export function pauseAllQuestion(atWork: number): string {
+  return atWork === 1
+    ? "Pause 1 working session?"
+    : `Pause ${atWork} working sessions?`;
+}
+
 export function pauseAllRefused(): string {
   return DID_NOT_WORK;
 }

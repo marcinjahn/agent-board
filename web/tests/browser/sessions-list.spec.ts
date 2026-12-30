@@ -1,9 +1,11 @@
 import type { Locator, Page } from "@playwright/test";
 
+import { BoardReplies, changeSession } from "./board-replies";
 import { backToList } from "./navigation";
 import { poll } from "./overview";
 import { rectangleOf } from "./support/geometry";
 import { expect, test } from "./support/test";
+import { useWideFont } from "./support/wide-font";
 import { addTaggedSessions, colourOf, edgeOf } from "./tagged-sessions";
 import type { Tag } from "./tagged-sessions";
 
@@ -495,6 +497,153 @@ test("a long title is whole in the header beside the list, and has two lines in 
   expect(Math.round(lines), "lines of the title in its row").toBe(2);
 });
 
+const askedAt = () => new Date(Date.now() - 3 * 60_000).toISOString();
+
+const pauseIn = (state: string, words: string, fields: object = {}) => ({
+  pause: { state, forced: false, words, askedAt: askedAt(), ...fields },
+});
+
+const paused = () => pauseIn("paused", "Paused", { pausedAt: askedAt() });
+
+test("paused sessions stand between the running and the ended, and one that waits says so with the bars", async ({
+  page,
+  sessions,
+  isMobile,
+}) => {
+  const [busy, pausing, resting, resuming, failed, deciding] =
+    await sessions.addAll([
+      { turn: working },
+      { title: "Count the atlases on the upper floor", turn: working },
+      {},
+      {},
+      {},
+      { items: { "loan-period": question } },
+      { ended: true },
+    ]);
+  const refused =
+    "Could not be resumed: the directory of the reading room is on a disk that is not there";
+  const replies = await BoardReplies.of(page);
+  await page.clock.install();
+  await openList(page, busy.sid, isMobile);
+  await expect(page.locator("#sessions-running")).toBeVisible();
+  await expect(page.locator("#sessions-paused")).toHaveCount(0);
+
+  replies.change((reply) => {
+    changeSession(
+      reply,
+      pausing.sid,
+      pauseIn("pausing", "Pausing… waits for the question in the terminal", {
+        held: true,
+        heldBy: "dialog",
+      }),
+    );
+    changeSession(reply, resting.sid, paused());
+    changeSession(reply, resuming.sid, pauseIn("resuming", "Resuming…"));
+    changeSession(reply, failed.sid, {
+      ...paused(),
+      resumeFailed: { reason: "no directory", words: refused },
+    });
+    changeSession(reply, deciding.sid, paused());
+  });
+  await poll(page);
+
+  const group = page.locator("#sessions-paused");
+  await expect(page.locator("#sessions-paused-label")).toHaveText("Paused");
+  await expect(group.locator(".grouped-number")).toHaveText("4");
+  const tops: number[] = [];
+  for (const id of ["waiting", "running", "paused", "ended"])
+    tops.push((await rectangleOf(page.locator("#sessions-" + id))).top);
+  expect(tops).toEqual(tops.toSorted((one, other) => one - other));
+
+  for (const [{ sid }, words] of [
+    [pausing, /^Pausing… waits for the question in the terminal/],
+    [resting, /^Paused/],
+    [resuming, "Resuming…"],
+    [failed, refused],
+  ] as const) {
+    const row = group.locator(`[id="tab-${sid}"]`);
+    await expect(row.locator(".line-part").first()).toHaveText(words);
+    await expect(row.locator(".grouped-signs")).toHaveCount(0);
+  }
+
+  const waits = page.locator(`#sessions-waiting [id="tab-${deciding.sid}"]`);
+  const bars = waits.getByRole("img", { name: "paused", exact: true });
+  await expect(bars).toBeVisible();
+  await expect(waits).toHaveAccessibleName(/\bpaused\b/);
+  const sign = await rectangleOf(bars);
+  expect(sign.left).toBeGreaterThanOrEqual(
+    (await rectangleOf(waits.locator(".grouped-title"))).right,
+  );
+  expect(sign.right).toBeLessThanOrEqual(
+    (await rectangleOf(waits.locator(".count"))).left,
+  );
+  await expect(waits.locator(".line-part").nth(1)).toHaveText(/^Paused/);
+
+  const expectWordsWhole = async (where: string) => {
+    for (const { sid, title } of [pausing, resting, failed, deciding])
+      await expectWholeParts(
+        rowOfSession(page, sid).locator(".line-parts"),
+        `${title}, ${where}`,
+      );
+  };
+  if (isMobile) await page.setViewportSize({ width: 320, height: 667 });
+  else await setListWidth(page, 184);
+  await expect(group).toBeVisible();
+  await expectWordsWhole("in the page's own font");
+  await useWideFont(page);
+  await expectWordsWhole("in a wide font");
+
+  replies.change(() => {});
+  await poll(page);
+  await expect(group).toHaveCount(0);
+});
+
+test("a silenced session has a grey count and the crossed bell, and is counted beside the others", async ({
+  page,
+  sessions,
+  isMobile,
+}) => {
+  const items = { "loan-period": question };
+  const [open, calling, quiet] = await sessions.addAll([
+    {},
+    { items },
+    { title: "Sort the returned books by shelf and by room", items },
+  ]);
+  const silenced = { silenced: { since: askedAt() } };
+  const replies = await BoardReplies.of(page);
+  replies.change((reply) => changeSession(reply, quiet.sid, silenced));
+  await page.clock.install();
+  await openList(page, open.sid, isMobile);
+
+  const group = page.locator("#sessions-waiting");
+  const row = rowOfSession(page, quiet.sid);
+  const other = rowOfSession(page, calling.sid);
+  await expect(group.locator(".grouped-number")).toHaveText("1");
+  await expect(group.locator(".grouped-aside")).toHaveText("· 1 silenced");
+  await expect(page).toHaveTitle(/^\(1\)/);
+
+  const bell = row.getByRole("img", { name: "silenced", exact: true });
+  await expect(bell).toBeVisible();
+  await expect(row).toHaveAccessibleName(/\bsilenced\b/);
+  await expect(row.locator(".count")).toHaveText("1");
+  await expect(row.locator(".count")).toHaveClass(/\bquiet\b/);
+  await expect(other.locator(".count")).not.toHaveClass(/\bquiet\b/);
+  await expect(row.locator(".grouped-mark").first()).toHaveClass(/\bidle\b/);
+  await expect(row.locator(".grouped-title")).toHaveCSS("font-weight", "400");
+  await expect(other.locator(".grouped-title")).toHaveCSS("font-weight", "600");
+  expect((await rectangleOf(bell)).left).toBeGreaterThanOrEqual(
+    (await rectangleOf(row.locator(".grouped-title"))).right,
+  );
+
+  replies.change((reply) => {
+    for (const { sid } of [calling, quiet]) changeSession(reply, sid, silenced);
+  });
+  await poll(page);
+  await expect(group.locator(".grouped-number")).toHaveText("0");
+  await expect(group.locator(".grouped-aside")).toHaveText("· 2 silenced");
+  await expect(page).not.toHaveTitle(/^\(/);
+});
+
 test("a row that moves to another group keeps the focus, and a group without rows is absent", async ({
   page,
   board,
@@ -529,6 +678,8 @@ test("the line under an overflowing list counts the rows below it, and those tha
   isMobile,
 }) => {
   test.skip(isMobile, "a phone's list scrolls with the page, with no line");
+  const replies = await BoardReplies.of(page);
+  await page.clock.install();
   await page.setViewportSize({ width: 1400, height: 400 });
   const running = 2;
   const added = await sessions.addAll([
@@ -548,4 +699,18 @@ test("the line under an overflowing list counts the rows below it, and those tha
   expect(below).toBeGreaterThan(running);
   await expect(line).toContainText(`${below} more below`);
   await expect(line.locator(".count")).toHaveText(String(below - running));
+
+  /* A silenced session is still a row below the line, and calls nobody. */
+  const last = await page
+    .locator("#sessions-waiting .tab")
+    .last()
+    .getAttribute("id");
+  replies.change((reply) =>
+    changeSession(reply, last!.replace("tab-", ""), {
+      silenced: { since: askedAt() },
+    }),
+  );
+  await poll(page);
+  await expect(line.locator(".count")).toHaveText(String(below - running - 1));
+  await expect(line).toContainText(`${below} more below`);
 });

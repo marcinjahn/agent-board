@@ -1,5 +1,6 @@
 import { createRef } from "preact";
 
+import type { PauseAllSnapshot } from "../pause-all.ts";
 import type {
   Arrangement,
   DividerValues,
@@ -20,6 +21,7 @@ import { EndNote, Note } from "./note.tsx";
 import { OpenedRow } from "./opened-row.tsx";
 import { Overview } from "./overview.tsx";
 import type { OverviewSnapshot } from "./overview.tsx";
+import { PauseAll } from "./pause-all.tsx";
 import { PhoneBar } from "./phone-bar.tsx";
 import type { BarTitle } from "./phone-bar.tsx";
 import { PlacesBar } from "./places-bar.tsx";
@@ -56,6 +58,8 @@ export type PageSnapshot = {
   listInSight: boolean;
   /** Null while the sessions are not a rail. */
   sessionsRail: SessionsRailSnapshot | null;
+  /** Null where nothing can be paused from the board. */
+  pauseAll: PauseAllSnapshot | null;
   /** Null without a session on screen. */
   places: PlacesOnScreen | null;
 };
@@ -149,6 +153,9 @@ export function Page(props: PageProps) {
             expanded={props.startFormShown}
             onPress={props.onStartButton}
           />
+          {props.snapshot.pauseAll && (
+            <PauseAll pauseAll={props.snapshot.pauseAll} />
+          )}
         </div>
       )}
       <Sheet
@@ -268,6 +275,7 @@ function SessionsColumn({
               onPress={onStartButton}
             />
             <SettingsButton onPress={onOpenSettings} />
+            {snapshot?.pauseAll && <PauseAll pauseAll={snapshot.pauseAll} />}
             <SessionsCloseButton onPress={onCloseSessions} />
           </div>
         )}
@@ -277,6 +285,7 @@ function SessionsColumn({
           rail={rail}
           ready={!!snapshot?.ready}
           startFormShown={startFormShown}
+          pauseAll={snapshot.pauseAll}
           onOpen={onOpenSessions}
           onStartButton={onStartButton}
           onOpenSettings={onOpenSettings}

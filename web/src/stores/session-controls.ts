@@ -35,5 +35,11 @@ export const pausingAll = signal<boolean>(false);
 /* The report of the last Pause all, a sentence each, or null before the first. */
 export const pauseAllReport = signal<string[] | null>(null);
 
+/* Pause all asks to be confirmed. */
+export const pauseAllConfirm = signal<boolean>(false);
+
+/* The timer that takes that question back. */
+export const pauseAllConfirmTimer = signal<number>(0);
+
 /* The sid of the session whose sheet to resume it is open. */
 export const resumeSheet = signal<string | null>(null);

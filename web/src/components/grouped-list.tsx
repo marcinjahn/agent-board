@@ -5,9 +5,9 @@ import { toChildArray } from "preact";
 import type { ButtonHTMLAttributes, ComponentChildren, Ref } from "preact";
 
 import type { RowMark } from "../rules/row-marks.ts";
-import { silencedEnding, taggedEnding } from "../rules/session-tag.ts";
+import { taggedEnding } from "../rules/session-tag.ts";
 import type { SessionTag } from "../rules/session-tag.ts";
-import { Icon, Mark } from "./marks.tsx";
+import { Icon, Mark, PAUSED_SIGN, SILENCED_SIGN } from "./marks.tsx";
 import { Switch } from "./switch.tsx";
 
 /* Opens and closes a group by its label. */
@@ -40,14 +40,16 @@ export type Unfold = {
   onToggle: (button: HTMLElement) => void;
 };
 
-/* `id` is unique on the page, `number` stands beside the label and `end` at the end of its line.
-   `children` are rows; without any there is only the label. A group that is all of a `FoldedEnd` has
-   the `id` of that one as `allOf`: its label names the rows, and no second one stands below it. */
+/* `id` is unique on the page, `number` stands beside the label, `aside` quietly after it, and `end` at
+   the end of its line. `children` are rows; without any there is only the label. A group that is all
+   of a `FoldedEnd` has the `id` of that one as `allOf`: its label names the rows, and no second one
+   stands below it. */
 export function ListGroup({
   id,
   label,
   allOf,
   number,
+  aside,
   end,
   fold,
   children,
@@ -56,6 +58,7 @@ export function ListGroup({
   label: string;
   allOf?: string;
   number?: number;
+  aside?: string;
   end?: ComponentChildren;
   fold?: Fold;
   children?: ComponentChildren;
@@ -65,7 +68,13 @@ export function ListGroup({
     <div class="grouped" id={id}>
       {!allOf && (
         <div class="grouped-head">
-          <GroupLabel id={labelId} label={label} number={number} fold={fold} />
+          <GroupLabel
+            id={labelId}
+            label={label}
+            number={number}
+            aside={aside}
+            fold={fold}
+          />
           {end && <div class="grouped-head-end">{end}</div>}
         </div>
       )}
@@ -115,17 +124,25 @@ export function GroupLabel({
   id,
   label,
   number,
+  aside,
   fold,
 }: {
   id: string;
   label: string;
   number?: number;
+  aside?: string;
   fold?: Fold;
 }) {
   const words = (
     <>
       <span id={id}>{label}</span>{" "}
       {number !== undefined && <span class="grouped-number">{number}</span>}
+      {aside && (
+        <>
+          {" "}
+          <span class="grouped-aside">{aside}</span>
+        </>
+      )}
     </>
   );
   if (!fold) return <div class="grouped-label">{words}</div>;
@@ -149,7 +166,8 @@ export function GroupLabel({
    takes the lines that it needs, and `lineMark` stands before it. `strong` is for what waits for the
    user and `faint` for what is over. A `nested` row belongs to the one above and, where the window
    has room, begins where the text of that one does. `tag` is drawn as the tag edge, and
-   `silenced` is said at the end of the name. `tip` is the tooltip and `rowRef` gets the button; the other attributes are those of the button. */
+   `paused` and `silenced` as marks after the title. `tip` is the tooltip and `rowRef` gets the
+   button; the other attributes are those of the button. */
 export function ListRow({
   class: name,
   rowRef,
@@ -159,6 +177,7 @@ export function ListRow({
   title,
   tip,
   tag,
+  paused,
   silenced,
   strong,
   faint,
@@ -179,6 +198,7 @@ export function ListRow({
   title: string;
   tip?: string;
   tag?: SessionTag | null;
+  paused?: boolean;
   silenced?: boolean;
   strong?: boolean;
   faint?: boolean;
@@ -190,7 +210,15 @@ export function ListRow({
   chevron?: boolean;
   unfold?: Unfold;
 }) {
-  const text = <RowText name={title} lineMark={lineMark} line={line} />;
+  const signs = (paused || silenced) && (
+    <>
+      {paused && <Mark mark={PAUSED_SIGN} label="paused" />}
+      {silenced && <Mark mark={SILENCED_SIGN} label="silenced" />}
+    </>
+  );
+  const text = (
+    <RowText name={title} signs={signs} lineMark={lineMark} line={line} />
+  );
   return (
     <li
       class={
@@ -234,11 +262,7 @@ export function ListRow({
         {figure && <span class="grouped-figure">{figure}</span>}
         {count}
         {chevron && <Icon name="chevron" />}
-        {(tag || silenced) && (
-          <span class="visually-hidden">
-            {taggedEnding(tag) + silencedEnding(silenced)}
-          </span>
-        )}
+        {tag && <span class="visually-hidden">{taggedEnding(tag)}</span>}
       </button>
       {unfold && (
         <button
@@ -364,18 +388,28 @@ function NumberText({ number: { word, value } }: { number: RowNumber }) {
   );
 }
 
+/* `signs` keep their room beside the name, which is cut before them. */
 function RowText({
   name,
+  signs,
   lineMark,
   line,
 }: {
   name: ComponentChildren;
+  signs?: ComponentChildren;
   lineMark?: RowMark;
   line?: ComponentChildren;
 }) {
+  const title = <span class="grouped-title">{name}</span>;
   return (
     <span class="grouped-text">
-      <span class="grouped-title">{name}</span>{" "}
+      {signs ? (
+        <span class="grouped-heading">
+          {title} <span class="grouped-signs">{signs}</span>
+        </span>
+      ) : (
+        title
+      )}{" "}
       {line && (
         <span class="grouped-line">
           <span class="grouped-line-words">

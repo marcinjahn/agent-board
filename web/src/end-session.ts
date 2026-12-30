@@ -40,7 +40,8 @@ import { drop, put } from "./stores/keyed.ts";
 import * as SelectionStore from "./stores/selection.ts";
 import * as TerminalStore from "./stores/terminal.ts";
 
-const CONFIRM_MS = 5000;
+/* How long a question about a session, or about all of them, stands without an answer. */
+export const CONFIRM_MS = 5000;
 /* Longer than the board server's grace period and forced stage together. */
 const STARTING_END_MS = 20000;
 

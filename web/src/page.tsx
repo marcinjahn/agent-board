@@ -12,6 +12,7 @@ import {
   sessionsColumnHasFocus,
 } from "./components/page.tsx";
 import type { PageProps } from "./components/page.tsx";
+import { pauseAllHasFocus } from "./components/pause-all.tsx";
 import * as PhoneBar from "./components/phone-bar.tsx";
 import { placesBarHasFocus } from "./components/places-bar.tsx";
 import { readRowValues } from "./components/row-values.ts";
@@ -51,6 +52,7 @@ import { closeOpenedRow, leaveOpenedRow } from "./opened-row.ts";
 import { tellHistory } from "./page-history.ts";
 import { leaveSettings } from "./page-keys.ts";
 import { scrollPaneByWheel, scrollPaneToTop } from "./pane-scroll.ts";
+import { readPauseAll } from "./pause-all.ts";
 import { keepPlace } from "./place.ts";
 import { currentSession, hasBesideTerminal, listInSight } from "./sessions.ts";
 import type {
@@ -176,6 +178,7 @@ export function drawPage(chosen: {
       sessionsRail: chosen.shown.sessionsRail
         ? sessionsRail(sessions.tabs)
         : null,
+      pauseAll: readPauseAll(),
       places: readPlaces(),
     },
   });
@@ -555,16 +558,17 @@ export function barHasFocus(): boolean {
   return (
     PhoneBar.barHasFocus() ||
     placesBarHasFocus() ||
-    (barStands() && startButtonHasFocus())
+    (barStands() && (startButtonHasFocus() || pauseAllHasFocus()))
   );
 }
 
-/* Whether the sessions pane, as a list or as a rail, or a button that starts a session or opens the
-   settings has the focus. */
+/* Whether the sessions pane, as a list or as a rail, or a button that starts a session, pauses all of
+   them or opens the settings has the focus. */
 export function sessionListHasFocus(): boolean {
   return (
     sessionsColumnHasFocus() ||
     startButtonHasFocus() ||
+    pauseAllHasFocus() ||
     settingsButtonHasFocus()
   );
 }

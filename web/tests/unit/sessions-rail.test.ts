@@ -51,6 +51,22 @@ test("a silenced session stands in the rail as one and is not counted", () => {
   assert.strictEqual(rail.waiting, 1);
 });
 
+test("a session of the rail has a pause of its own to show only where its mark shows none", () => {
+  const rail = sessionsRail([
+    { ...row("a", "waiting"), paused: true },
+    { ...row("b", "paused"), paused: true },
+    row("c", "waiting"),
+  ]);
+  assert.deepStrictEqual(
+    rail.sessions.map(({ id, paused }) => [id, paused]),
+    [
+      ["a", true],
+      ["b", undefined],
+      ["c", undefined],
+    ],
+  );
+});
+
 test("a session of the rail says what waits and its state, as its row does", () => {
   const rail = sessionsRail([
     { ...row("a", "running"), words: ["2 to read", "Working"] },
