@@ -197,6 +197,31 @@ fn without_a_running_server_nothing_is_started() {
 }
 
 #[test]
+fn an_unknown_address_is_still_one_document() {
+    let board = Board::new();
+    let no_port = [("AGENT_BOARD_PORT", "http")];
+
+    let output = board.sb_with(&["waiting", "--json"], "", &no_port);
+
+    assert_eq!(
+        document(&output, 3),
+        json!({
+            "state": "unreachable",
+            "widgetVersion": VERSION,
+            "reason": "the board's address is not known",
+        })
+    );
+    let plain = board.sb_with(&["waiting"], "", &no_port);
+    assert_eq!(
+        (plain.code, plain.stdout.as_str()),
+        (Some(1), ""),
+        "{plain:?}"
+    );
+    assert!(plain.stderr.contains("AGENT_BOARD_PORT"), "{plain:?}");
+    assert_eq!(board.systemctl_calls(), Vec::<String>::new());
+}
+
+#[test]
 fn a_server_that_never_answers_is_given_up_on() {
     let board = Board::without_service();
     // The system accepts the connections; nothing ever reads or answers them.

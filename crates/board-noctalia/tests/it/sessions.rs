@@ -193,6 +193,19 @@ fn a_line_stands_in_place_of_the_list_where_there_is_none() {
 }
 
 #[test]
+fn trouble_without_an_address_offers_no_board_to_open() {
+    let mut document = trouble("unreachable");
+    document
+        .as_object_mut()
+        .expect("the document is an object")
+        .remove("boardUrl");
+    let panel = Panel::showing(&document);
+
+    assert!(panel.shows("agent-board cannot be reached"));
+    assert!(!panel.shows("Open the board"));
+}
+
+#[test]
 fn a_command_that_is_not_there_is_named() {
     let shell = Shell::new();
     shell.has_programs(&[]);

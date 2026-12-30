@@ -11,8 +11,10 @@ Usage: agent-board waiting [--json]
 Prints how many items wait for you, then a line for each session that has any.
 The document of --json holds state (ok, unreachable or older board), boardUrl
 and widgetVersion. With ok it also holds version, total and groups, each session
-with the address of its tab; with unreachable, the reason.
+with the address of its tab; with unreachable, the reason. Where the board's
+address is not known, boardUrl is missing.
 
 Exit status: 0 printed, 3 the board cannot be reached, 4 the board is older
-than this command.
+than this command. Where the board's address is not known, --json ends with 3,
+and the form in words with an error and 1.
 This command waits 2 seconds at most and never starts the board server.

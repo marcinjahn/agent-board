@@ -186,6 +186,24 @@ fn a_right_press_opens_the_board_where_its_address_is_known() {
 }
 
 #[test]
+fn trouble_without_an_address_is_drawn_as_any_other_and_opens_nothing() {
+    let mut document = trouble("unreachable");
+    document
+        .as_object_mut()
+        .expect("the document is an object")
+        .remove("boardUrl");
+    let bar = Bar::showing(Shell::new(), &document);
+
+    assert!(bar.is_struck_out());
+    assert!(bar.opacity() < 0.5);
+    assert_eq!(bar.shell.bar().texts(), Vec::<&str>::new());
+    assert_eq!(bar.shell.tooltip(), "agent-board cannot be reached");
+    let runs = bar.shell.runs();
+    bar.mark.call("onRightClick");
+    assert_eq!(bar.shell.runs(), runs);
+}
+
+#[test]
 fn an_address_that_is_not_http_is_never_opened() {
     let mut document = answer(0, &[]);
     document["boardUrl"] = json!("file:///tmp/board.html");

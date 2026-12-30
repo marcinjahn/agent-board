@@ -3479,7 +3479,7 @@ one document, also when the board cannot be read:
 | Field           | What it is                                                                    |
 | --------------- | ----------------------------------------------------------------------------- |
 | `state`         | `ok`, `unreachable` or `older board`.                                         |
-| `boardUrl`      | The address of the board's page.                                              |
+| `boardUrl`      | The address of the board's page; missing where that address is not known.     |
 | `widgetVersion` | The version of the Noctalia plugin that this command carries.                 |
 | `reason`        | With `unreachable` only, why.                                                 |
 | `version`       | The version of the document's form, 1.                                        |
@@ -3494,14 +3494,17 @@ one document, also when the board cannot be read:
 | `url`           | Of a session, the address of the board's page at it.                          |
 
 `version`, `total` and `groups` are there with `ok` only. The `reason` is `nothing is listening`,
-`no answer in time`, `the board refused the request`, `the board answered with an error` or `the
-answer could not be read`.
+`no answer in time`, `the board refused the request`, `the board answered with an error`, `the
+answer could not be read` or `the board's address is not known`.
 
 | Exit code | `state`       | On standard error, without `--json`                 |
 | --------- | ------------- | --------------------------------------------------- |
 | 0         | `ok`          |                                                     |
 | 3         | `unreachable` | `The board cannot be reached: <reason>.`            |
 | 4         | `older board` | `The board is older than this command: restart it.` |
+
+Where the board's address is not known, as with an `AGENT_BOARD_PORT` that is no number, `--json`
+ends with 3, and the plain form with an error and exit code 1.
 
 The command asks the board with `GET /api/waiting`. That route is meant for a paired device or you
 and not for a session key, though like the page's poll it is not yet refused to anyone who can reach

@@ -57,6 +57,7 @@ const NO_ANSWER_IN_TIME: Missing = Missing::Unreachable("no answer in time");
 const REFUSED: Missing = Missing::Unreachable("the board refused the request");
 const ANSWERED_WITH_AN_ERROR: Missing = Missing::Unreachable("the board answered with an error");
 const UNREADABLE: Missing = Missing::Unreachable("the answer could not be read");
+const ADDRESS_UNKNOWN: Missing = Missing::Unreachable("the board's address is not known");
 
 impl Missing {
     fn of(error: &RequestError) -> Self {
@@ -94,10 +95,17 @@ impl Missing {
 ///
 /// # Errors
 ///
-/// Fails when the environment does not say where the board is. A board that gives no summary is no
-/// error here: it is printed, and told by the exit status.
+/// Fails only without `json`, when the environment does not say where the board is. A board that
+/// gives no summary is no error here: it is printed, and told by the exit status.
 pub fn run(json: bool) -> Result<ExitCode, Failure> {
-    let ctx = Context::from_env().map_err(|error| Failure::new(error.to_string()))?;
+    let ctx = match Context::from_env() {
+        Ok(ctx) => ctx,
+        Err(_) if json => {
+            println!("{}", Value::Object(document(None, Err(ADDRESS_UNKNOWN))));
+            return Ok(ExitCode::from(ADDRESS_UNKNOWN.code()));
+        }
+        Err(error) => return Err(Failure::new(error.to_string())),
+    };
     let board_url = format!("http://127.0.0.1:{}/", ctx.endpoint.port);
     let read = read(&Client::of_owner(&ctx));
     let code = read.as_ref().map_or_else(
@@ -105,7 +113,7 @@ pub fn run(json: bool) -> Result<ExitCode, Failure> {
         |_| ExitCode::SUCCESS,
     );
     if json {
-        println!("{}", Value::Object(document(&board_url, read)));
+        println!("{}", Value::Object(document(Some(&board_url), read)));
         return Ok(code);
     }
     match read {
@@ -129,7 +137,7 @@ fn read(client: &Client) -> Result<Answer, Missing> {
 }
 
 /// The document, in which what the command says stands whatever the answer holds.
-fn document(board_url: &str, read: Result<Answer, Missing>) -> Map<String, Value> {
+fn document(board_url: Option<&str>, read: Result<Answer, Missing>) -> Map<String, Value> {
     let state = match &read {
         Ok(_) => "ok",
         Err(Missing::Unreachable(_)) => "unreachable",
@@ -137,12 +145,16 @@ fn document(board_url: &str, read: Result<Answer, Missing>) -> Map<String, Value
     };
     let mut document = Map::new();
     document.insert("state".to_owned(), state.into());
-    document.insert("boardUrl".to_owned(), board_url.into());
+    if let Some(board_url) = board_url {
+        document.insert("boardUrl".to_owned(), board_url.into());
+    }
     document.insert("widgetVersion".to_owned(), board_noctalia::VERSION.into());
     match read {
         Ok(answer) => {
             for (name, mut value) in answer.fields {
-                if name == "groups" {
+                if name == "groups"
+                    && let Some(board_url) = board_url
+                {
                     add_urls(&mut value, board_url);
                 }
                 document.entry(name).or_insert(value);
