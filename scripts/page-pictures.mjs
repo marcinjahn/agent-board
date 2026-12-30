@@ -1885,6 +1885,8 @@ const WORK_PHASES_MOVED = [
    what scrolls by itself, the column of the desk or the pane of a phone, instead of its beginning.
    With a phone's arrangement the document is as long as the window, so a picture shows one window
    of the pane: its beginning, its end with `atEnd`, or with `scrolled` that share of the way down.
+   With `centred` it is instead scrolled until what that names stands in its middle, which holds at
+   any size.
    What a throwaway board cannot get into is told to the page alone: `added` is what `GET /api/board`
    answers besides (`starting`, and by session fields and items), `answers` what other addresses
    answer (a list is answered in turn, its last entry from then on, and `never` leaves a request
@@ -2796,12 +2798,12 @@ const FOLDS_SCENES = [
   foldsScene("finished-folds-prs", { steps: [OPEN_THE_CLOSED_PRS] }),
   foldsScene("finished-folds-two", {
     steps: [OPEN_THE_READ_REPORTS, OPEN_THE_FINISHED_ITEMS],
+    centred: "#finished-items-toggle",
   }),
   foldsScene("finished-folds-all", { steps: OPEN_ALL_THE_FOLDS }),
   foldsScene("finished-folds-all-middle", {
     steps: OPEN_ALL_THE_FOLDS,
-    atEnd: false,
-    scrolled: 0.7,
+    centred: "#read-reports-toggle",
   }),
   foldsScene("finished-folds-only-reports", {
     hash: "donations",
@@ -3595,10 +3597,14 @@ async function takePicture(browser, job) {
     // in its place. What scrolls by itself is not shown in full, so another part of it can be asked
     // for: of the column of the desk or the pane of a phone. Where an element does not scroll,
     // scrolling it does nothing.
+    const centred = job.scene.centred
+      ? await (await find(job.scene.centred)).elementHandle()
+      : null;
     await tab.evaluate(
-      ({ share, focused, standIn }) => {
+      ({ share, centred, focused, standIn }) => {
         if (!focused) document.activeElement?.blur();
         if (standIn) return;
+        if (centred) return centred.scrollIntoView({ block: "center" });
         for (const id of ["main-scroll", "page-pane"]) {
           const scroller = document.getElementById(id);
           scroller?.scrollTo(
@@ -3609,6 +3615,7 @@ async function takePicture(browser, job) {
       },
       {
         share: job.scene.atEnd ? 1 : (job.scene.scrolled ?? 0),
+        centred,
         focused: job.scene.focused,
         standIn: job.scene.standIn,
       },

@@ -347,6 +347,72 @@ for (const ended of [false, true])
     await expectOpen("read-reports", "finished-prs");
   });
 
+test("a fold's header that follows an open list has more room above it than below it", async ({
+  page,
+  sessions,
+}) => {
+  const { sid } = await sessions.add({
+    items: {
+      ...Object.fromEntries(
+        Array.from({ length: 7 }, (_, index) => [
+          `note-${index + 1}`,
+          {
+            kind: "report",
+            title: "A shelf note",
+            body: "All shelves are labelled.",
+            status: "done",
+          },
+        ]),
+      ),
+      "fine-table": { kind: "action", title: "Fines", status: "done" },
+      "fines-pr": {
+        kind: "pr",
+        title: "Count fines",
+        url: `${REPOSITORY}/pull/38`,
+        status: "done",
+      },
+    },
+  });
+  await page.goto(`/#${sid}`);
+  const headers = FOLDS.map(({ key }) => page.locator(`#${key}-toggle`));
+  const [reports, finished] = headers;
+  const reportRows = page.locator("#items-read-reports [data-item]");
+  const finishedRows = page.locator("#items-finished-items [data-item]");
+
+  await expect(reports).toHaveText("Read reports 7");
+  await expect(headers[2]).toBeVisible();
+  for (const [index, header] of headers.slice(1).entries())
+    expect((await rectangleOf(header)).top).toBeCloseTo(
+      (await rectangleOf(headers[index])).bottom,
+      1,
+    );
+
+  const expectRoomAboveFinishedItems = async () => {
+    const above = await rectangleOf(
+      page.locator("#items-read-reports").getByRole("list"),
+    );
+    const words = await rectangleOf(
+      page.locator("#items-finished-items-label"),
+    );
+    const below = await rectangleOf(
+      page.locator("#items-finished-items").getByRole("list"),
+    );
+    const ratio = (words.top - above.bottom) / (below.top - words.bottom);
+    expect(ratio).toBeGreaterThanOrEqual(1.5);
+    expect(ratio).toBeLessThanOrEqual(2);
+  };
+
+  await reports.click();
+  await finished.click();
+  await expect(reportRows).toHaveCount(5);
+  await expect(finishedRows).toHaveCount(1);
+  await expectRoomAboveFinishedItems();
+
+  await page.getByRole("button", { name: "Show 2 more" }).click();
+  await expect(reportRows).toHaveCount(7);
+  await expectRoomAboveFinishedItems();
+});
+
 test("the folds stay as they are while their session is selected, and are closed after another one was", async ({
   page,
   board,
