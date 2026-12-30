@@ -61,6 +61,7 @@ export default {
         "state": "paused",
         "words": "Paused"
       },
+      "takesMessages": true,
       "updatedAt": "2026-03-02T10:00:00.000Z"
     },
     {
@@ -81,6 +82,7 @@ export default {
       "silenced": {
         "since": "2026-03-02T10:00:00.000Z"
       },
+      "takesMessages": true,
       "updatedAt": "2026-03-02T10:00:00.000Z"
     }
   ],

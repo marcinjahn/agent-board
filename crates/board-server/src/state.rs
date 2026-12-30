@@ -28,6 +28,7 @@ use tokio_util::task::TaskTracker;
 use crate::activity::Activities;
 use crate::addresses::ListenStates;
 use crate::callers_record::CallersRecord;
+use crate::controllable::Refusal;
 use crate::directory_checks::DirectoryChecks;
 use crate::ending::Endings;
 use crate::error::{Error, chain};
@@ -53,6 +54,7 @@ use crate::resumed_starts::ResumedStarts;
 use crate::routes::Id;
 use crate::session_hosts::SessionHostTimings;
 use crate::session_keys::SessionKeys;
+use crate::session_messages::SessionMessages;
 use crate::session_runs::SessionRuns;
 use crate::start::StartTimings;
 use crate::starting::StartingSessions;
@@ -85,6 +87,8 @@ pub(crate) struct AppState {
     pub finishing_connections: FinishingConnections,
     pub size_arbiters: SizeArbiters,
     pub typed_deliveries: SessionRuns,
+    /// The messages of the message boxes. Changed only under the board-write lock.
+    pub messages: SessionMessages,
     /// The runs that tell the session hosts the session tags.
     pub tag_senders: SessionRuns,
     /// The starts that succeeded, from which the starting sessions are worked out.
@@ -167,6 +171,7 @@ impl AppState {
             finishing_connections: FinishingConnections::default(),
             size_arbiters: SizeArbiters::default(),
             typed_deliveries: SessionRuns::default(),
+            messages: SessionMessages::default(),
             tag_senders: SessionRuns::default(),
             starting: StartingSessions::default(),
             automatic_pr_listed: Notify::new(),
@@ -410,12 +415,23 @@ impl<'a> Locked<'a> {
         Ok(())
     }
 
-    /// Forgets what the events of a session told, whose board has been deleted, and removes what is
-    /// stored of it.
+    /// Forgets what the events of a session told, whose board has been deleted, and its messages,
+    /// and removes what is stored of it.
     pub fn session_deleted(&self, sid: &str) {
         self.app.activities.forget(sid);
         self.app.task_activities.remove(sid);
         self.app.resumed_starts.forget_failure(sid);
+        self.app.messages.forget(sid);
+    }
+
+    /// Fails the messages that still wait to be typed into a session whose program ended, so that
+    /// none is typed into a later one.
+    pub fn fail_unsent_messages(&self, sid: &str) {
+        let failed = self
+            .app
+            .messages
+            .fail_unsent(sid, &Refusal::Ended.to_string());
+        self.record(failed);
     }
 
     pub fn record(&self, events: PendingEvents) {
@@ -485,6 +501,18 @@ impl<'a> Locked<'a> {
             view.insert("images".to_owned(), Value::Bool(true));
         } else {
             view.remove("images");
+        }
+        if live {
+            let takes_messages = board.link().is_some_and(|link| link.takes_deliveries);
+            view.insert("takesMessages".to_owned(), Value::Bool(takes_messages));
+        } else {
+            view.shift_remove("takesMessages");
+        }
+        let messages = self.app.messages.shown(sid, self.at);
+        if messages.is_empty() {
+            view.shift_remove("messages");
+        } else {
+            view.insert("messages".to_owned(), serde_json::to_value(messages)?);
         }
         let window_notice = board
             .link()

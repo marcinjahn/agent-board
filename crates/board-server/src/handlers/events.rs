@@ -155,6 +155,7 @@ fn take_in(
             .activities()
             .report_wishes()
             .ended(sid.as_str(), event.at);
+        locked.fail_unsent_messages(sid.as_str());
     }
     if board.initiative_dir().is_some() {
         locked.task_activities().record(sid.as_str(), event);
@@ -191,6 +192,9 @@ fn take_in(
         Some(pull_request) => list(locked, &mut board, pull_request)?,
         None => false,
     };
+    // Recorded without a save, as the board has nothing of a message.
+    let arrived = locked.app().messages.confirm(sid.as_str(), &event.marks);
+    locked.record(arrived);
     let confirmed = confirm(locked, sid, &mut board, &event.marks)?;
     let paused = locked
         .activities()

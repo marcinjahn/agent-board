@@ -176,6 +176,8 @@ pub(crate) enum LockedRoute {
     PatchItem(Id, Id),
     SetUserInput(Id, Id),
     MarkDoneByAgent(Id, Id),
+    /// Takes a message the user wrote in the session's message box.
+    SendMessage(Id),
     SetArchived(Id),
     DismissWindowNotice(Id),
     Finish(Id),
@@ -266,6 +268,7 @@ impl Route {
             ("POST", ["sessions", sid, "items", item, "done"]) => {
                 LockedRoute::MarkDoneByAgent(Id::parse(sid)?, Id::parse(item)?)
             }
+            ("POST", ["sessions", sid, "messages"]) => LockedRoute::SendMessage(Id::parse(sid)?),
             ("POST", ["sessions", sid, "archived"]) => LockedRoute::SetArchived(Id::parse(sid)?),
             ("POST", ["sessions", sid, "window-notice"]) => {
                 LockedRoute::DismissWindowNotice(Id::parse(sid)?)
@@ -555,6 +558,7 @@ impl LockedRoute {
             Self::PatchItem(..) => "PATCH /api/sessions/<sid>/items/<item>",
             Self::SetUserInput(..) => "POST /api/sessions/<sid>/items/<item>/user",
             Self::MarkDoneByAgent(..) => "POST /api/sessions/<sid>/items/<item>/done",
+            Self::SendMessage(_) => "POST /api/sessions/<sid>/messages",
             Self::SetArchived(_) => "POST /api/sessions/<sid>/archived",
             Self::DismissWindowNotice(_) => "POST /api/sessions/<sid>/window-notice",
             Self::Finish(_) => "POST /api/sessions/<sid>/finished",
@@ -589,6 +593,7 @@ impl LockedRoute {
             | Self::SetDeploymentNote(sid, _) => Some(sid),
             Self::Item(..)
             | Self::SetUserInput(..)
+            | Self::SendMessage(_)
             | Self::DismissWindowNotice(_)
             | Self::SetSilenced(_)
             | Self::GetDeployRequest
@@ -598,10 +603,12 @@ impl LockedRoute {
         }
     }
 
-    /// The session that may have input due for typed delivery once the request is served.
+    /// The session that may have something due for typed delivery once the request is served.
     const fn may_make_due(&self) -> Option<&Id> {
         match self {
-            Self::SetUserInput(sid, _) | Self::MarkDoneByAgent(sid, _) => Some(sid),
+            Self::SetUserInput(sid, _) | Self::MarkDoneByAgent(sid, _) | Self::SendMessage(sid) => {
+                Some(sid)
+            }
             _ => None,
         }
     }
@@ -622,6 +629,7 @@ impl LockedRoute {
             Self::MarkDoneByAgent(sid, item) => {
                 handlers::items::mark_done_by_agent(locked, &sid, &item, input)
             }
+            Self::SendMessage(sid) => handlers::messages::send(locked, &sid, input),
             Self::GetDeployRequest => handlers::deploy::get(locked, input),
             Self::DeclareDeployments(sid) => handlers::deployments::declare(locked, &sid, input),
             Self::Deployments(sid) => handlers::deployments::list(locked, &sid),
@@ -736,6 +744,10 @@ mod tests {
         assert_eq!(
             parse(&Method::POST, "/api/sessions/s.1/silenced"),
             Some(Route::Locked(LockedRoute::SetSilenced(id("s.1"))))
+        );
+        assert_eq!(
+            parse(&Method::POST, "/api/sessions/s.1/messages"),
+            Some(Route::Locked(LockedRoute::SendMessage(id("s.1"))))
         );
         assert_eq!(
             parse(&Method::POST, "/api/sessions/s.1/tag"),
@@ -1014,6 +1026,7 @@ mod tests {
         for path in [
             "/api/pauses",
             "/api/sessions/s/events",
+            "/api/sessions/s/messages",
             "/api/sessions/s/pause",
             "/api/sessions/s/resume",
             "/api/sessions/s/silenced",

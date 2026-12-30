@@ -1,5 +1,5 @@
-//! The routes that start, pause, resume, silence and tag sessions and open windows for them: a
-//! session is refused there, and a caller without a credential is served.
+//! The routes that start, pause, resume, silence and tag sessions, send them the user's messages and
+//! open windows for them: a session is refused there, and a caller without a credential is served.
 
 #![allow(clippy::expect_used, reason = "a helper that fails fails its test")]
 
@@ -33,9 +33,10 @@ enum Action {
     PauseAll,
     Silence,
     Tag,
+    Message,
 }
 
-const ACTIONS: [Action; 7] = [
+const ACTIONS: [Action; 8] = [
     Action::ResumedStart,
     Action::Start,
     Action::Pause,
@@ -43,6 +44,7 @@ const ACTIONS: [Action; 7] = [
     Action::PauseAll,
     Action::Silence,
     Action::Tag,
+    Action::Message,
 ];
 
 /// A board on which each of the actions has something to do: an ended session that can be started
@@ -136,6 +138,10 @@ impl Sessions {
                 format!("/api/sessions/{WORKING}/tag"),
                 json!({"tag": SessionTag::Teal.word()}),
             ),
+            Action::Message => (
+                format!("/api/sessions/{WORKING}/messages"),
+                json!({"text": "Run the tests"}),
+            ),
         };
         self.post(&path, &body, secret)
     }
@@ -173,7 +179,7 @@ fn status_and_body(reply: &Reply) -> (StatusCode, Value) {
 }
 
 #[tokio::test]
-async fn a_sessions_key_is_refused_where_sessions_are_started_paused_silenced_and_tagged() {
+async fn a_sessions_key_is_refused_where_sessions_are_started_paused_tagged_and_written_to() {
     let sessions = Sessions::new();
     let board = &sessions.bench.desk.board;
     let own = Host::serve(&sessions.bench.desk.sockets(), "own");
@@ -199,6 +205,30 @@ async fn a_sessions_key_is_refused_where_sessions_are_started_paused_silenced_an
     assert_eq!(answers, expected);
     assert_eq!(sessions.bench.starts(), Vec::<String>::new());
     assert_eq!(sessions.boards(), before);
+    assert_eq!(board.events(), Vec::<Value>::new());
+}
+
+#[tokio::test]
+async fn a_sessions_key_sends_no_message_to_its_own_session_either() {
+    let sessions = Sessions::new();
+    let board = &sessions.bench.desk.board;
+    let own = Host::serve(&sessions.bench.desk.sockets(), "own");
+    let mut linked = board.read_board(WORKING);
+    linked["link"]["name"] = json!("own");
+    board.write_board("own", &linked);
+    let _lifeline = live(board, "own");
+    let path = "/api/sessions/own/messages";
+    let request = sessions.post(path, &json!({"text": "Hello"}), Some(own.key.expose()));
+
+    let reply = board.send(request).await;
+
+    assert_eq!(
+        status_and_body(&reply),
+        (
+            StatusCode::FORBIDDEN,
+            json!({"error": "this is not for a session"})
+        )
+    );
     assert_eq!(board.events(), Vec::<Value>::new());
 }
 
@@ -273,6 +303,7 @@ async fn a_caller_without_a_credential_is_served_there() {
             Action::PauseAll => assert_eq!(answer["asked"][0]["sid"], WORKING, "{answer}"),
             Action::Silence => assert!(answer["silenced"]["since"].is_string(), "{answer}"),
             Action::Tag => assert_eq!(answer["tag"], SessionTag::Teal.word(), "{answer}"),
+            Action::Message => assert!(answer["id"].is_string(), "{answer}"),
         }
     }
 

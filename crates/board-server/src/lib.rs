@@ -36,6 +36,7 @@ mod resumed_starts;
 mod routes;
 mod session_hosts;
 mod session_keys;
+mod session_messages;
 mod session_runs;
 mod start;
 mod starting;

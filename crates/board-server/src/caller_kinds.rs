@@ -254,6 +254,8 @@ impl LockedRoute {
     const fn row(&self) -> Row {
         match self {
             Self::SetUserInput(..) | Self::StartedSession(_) => Row::DEVICE,
+            // It is typed as the user's own words, which no agent may write.
+            Self::SendMessage(_) => Row::DEVICE.refusing_sessions(),
             Self::Session(_)
             | Self::PatchItem(..)
             | Self::MarkDoneByAgent(..)
@@ -458,7 +460,10 @@ mod tests {
                     (&get, "/api/sessions/s/initiative/phases/1/changes/file"),
                 ],
             ),
-            (Row::DEVICE.refusing_sessions(), &[(&post, "/api/start")]),
+            (
+                Row::DEVICE.refusing_sessions(),
+                &[(&post, "/api/start"), (&post, "/api/sessions/s/messages")],
+            ),
             (
                 Row::DEVICE_OR_OWNER.refusing_sessions(),
                 &[

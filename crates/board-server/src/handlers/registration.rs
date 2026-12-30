@@ -601,6 +601,8 @@ fn link(locked: &mut Locked<'_>, sid: &Id, host: &Host, again: bool) -> Result<L
     let mut released = Vec::new();
     if let Some(from) = former {
         locked.task_activities().hand_over(from, sid.as_str());
+        locked.fail_unsent_messages(from);
+        locked.app().messages.hand_over(from, sid.as_str());
         released.push(Released {
             session: from.to_owned(),
             board: release(locked, from, true),
@@ -687,6 +689,7 @@ pub(super) fn is_same_program(one: &Link, other: &Link) -> bool {
 fn release(locked: &Locked<'_>, sid: &str, deleting: bool) -> BoardFate {
     // The dialogs and the message its events told of went with the session.
     locked.activities().forget(sid);
+    locked.fail_unsent_messages(sid);
     let released = if deleting {
         locked.delete(sid)
     } else {

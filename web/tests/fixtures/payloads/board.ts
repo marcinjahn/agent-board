@@ -35,6 +35,7 @@ export default {
       "location": "host",
       "name": "audit",
       "needsYou": 0,
+      "takesMessages": false,
       "updatedAt": "2026-03-02T10:00:00.000Z"
     },
     {
@@ -267,6 +268,7 @@ export default {
       ],
       "name": "checkout",
       "needsYou": 1,
+      "takesMessages": false,
       "updatedAt": "2026-03-02T10:00:00.000Z",
       "views": [
         "initiative"
@@ -414,6 +416,7 @@ export default {
       ],
       "name": "login",
       "needsYou": 0,
+      "takesMessages": false,
       "updatedAt": "2026-03-02T10:00:00.000Z"
     },
     {
@@ -424,9 +427,21 @@ export default {
       "items": [],
       "live": true,
       "location": "host",
+      "messages": [
+        {
+          "id": "m0",
+          "state": "delivered"
+        },
+        {
+          "error": "typing it into the session failed",
+          "id": "m1",
+          "state": "failed"
+        }
+      ],
       "name": "payments",
       "needsYou": 0,
       "tag": "teal",
+      "takesMessages": true,
       "windowNotice": "This session's window has no workspace of its own, because the monitors are powered off; it will appear on the workspace a monitor shows when the monitors come on"
     },
     {
@@ -447,6 +462,7 @@ export default {
       "location": "host",
       "name": "reports",
       "needsYou": 0,
+      "takesMessages": false,
       "updatedAt": "2026-03-02T10:00:00.000Z"
     },
     {
@@ -502,6 +518,7 @@ export default {
       ],
       "name": "search",
       "needsYou": 0,
+      "takesMessages": false,
       "updatedAt": "2026-03-02T10:00:00.000Z",
       "views": [
         "initiative"

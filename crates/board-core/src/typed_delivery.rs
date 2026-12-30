@@ -28,7 +28,7 @@ use crate::board::{
     without,
 };
 use crate::delivery::{Applied, Seen, confirm_as_seen, reference};
-use crate::delivery_mark::mark;
+use crate::delivery_mark::{mark, without_marks};
 use crate::deployments;
 use crate::events::PendingEvent;
 use crate::json::to_compact_text;
@@ -176,12 +176,25 @@ fn hand_back_text(item_id: &str, item: &Item<&Fields>) -> Option<String> {
 /// The text of a value without the control characters that would end the paste it is typed as or
 /// act on the terminal.
 fn typed_text(value: &Value) -> String {
-    let text = value
-        .as_str()
-        .map_or_else(|| to_compact_text(value), str::to_owned);
+    value.as_str().map_or_else(
+        || without_control_characters(&to_compact_text(value)),
+        without_control_characters,
+    )
+}
+
+fn without_control_characters(text: &str) -> String {
     text.chars()
         .filter(|c| !c.is_control() || matches!(c, '\n' | '\t'))
         .collect()
+}
+
+/// What is typed for a message the user wrote in the message box of a session, with `mark` at the
+/// end. It does not begin as the answer to an item does, since the session is to answer it.
+#[must_use]
+pub fn user_message(text: &str, mark: &str) -> String {
+    // The filter first, as a control character inside a mark would hide it.
+    let text = without_marks(&without_control_characters(text));
+    format!("Message from the user, sent from the board (answer with a report): {text} {mark}")
 }
 
 fn one_line(text: &str) -> String {
@@ -966,6 +979,24 @@ mod tests {
             let message = message_of(&item);
             assert_eq!(message, format!("{expected} [[board:7d1f2c3e-12]]"));
             assert_eq!(find(&message).last(), Some(&mark(SID, 12)));
+        }
+    }
+
+    #[test]
+    fn a_message_of_the_user_holds_no_mark_but_its_own() {
+        let own = "[[board:7d1f2c3e-m0a1]]";
+        let begin = "Message from the user, sent from the board (answer with a report): ";
+        for (text, typed) in [
+            ("run the tests", "run the tests"),
+            ("two\n\n\tlines", "two\n\n\tlines"),
+            ("a\u{1b}[31m\u{7}b\r\u{9b}\u{7f}", "a[31mb"),
+            ("see [[board:ab-3]]", "see [[ board:ab-3]]"),
+            ("see [\u{1b}[board:ab-3]]", "see [[ board:ab-3]]"),
+        ] {
+            let message = user_message(text, own);
+
+            assert_eq!(message, format!("{begin}{typed} {own}"), "{text:?}");
+            assert_eq!(find(&message), [own], "{text:?}");
         }
     }
 

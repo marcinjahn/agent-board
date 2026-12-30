@@ -1,10 +1,10 @@
-//! Typed delivery: hands the user's hand-backs and deploy requests, and the messages of a pause, to
-//! a session by having its session host type them.
+//! Typed delivery: hands the user's hand-backs, deploy requests and messages, and the messages of a
+//! pause, to a session by having its session host type them.
 //!
-//! What is due and what is recorded of it is decided in [`board_core::typed_delivery`] and
-//! [`board_core::pause`]. Here is what carries it out: at most one run per session, which gives
-//! what is due one after the other, each over a connection of its own. Only an open dialog is
-//! looked for before, and it holds only the message of a pause or a resume.
+//! What is due and what is recorded of it is decided in [`board_core::typed_delivery`],
+//! [`board_core::pause`] and [`crate::session_messages`]. Here is what carries it out: at most one
+//! run per session, which gives what is due one after the other, each over a connection of its own.
+//! Only an open dialog is looked for before, and it holds only the message of a pause or a resume.
 //!
 //! The look through the boards for what is due also settles the pauses of sessions that are not
 //! live, as [`board_core::pause`] decides.
@@ -27,11 +27,15 @@ use crate::controllable::{self, Refusal};
 use crate::error::{Error, chain};
 use crate::prompt_turns::DeliveryTurn;
 use crate::routes::Id;
+use crate::session_messages::MessageId;
 use crate::session_runs::Place;
 use crate::state::{AppState, Locked};
 
 /// How often the boards are looked through for input that is due and pauses to settle.
 pub(crate) const SWEEP_INTERVAL: Duration = Duration::from_secs(15);
+
+/// Why a message failed whose sending broke off. It may have been typed all the same.
+const TYPING_FAILED: &str = "typing it into the session failed";
 
 /// How long a delivery waits for the session host.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -106,8 +110,8 @@ async fn look_through(app: &Arc<AppState>) {
 }
 
 /// Settles the pauses of the sessions that are not live, and answers which sessions have something
-/// to be typed. An archived one has only the message of its pause. A board that cannot be checked
-/// is logged and passed over.
+/// to be typed. An archived one has only the message of its pause and what the user wrote in its
+/// message box. A board that cannot be checked is logged and passed over.
 fn settle_and_find_due(locked: &mut Locked<'_>) -> Result<Vec<Id>, Error> {
     let mut sessions = Vec::new();
     for (sid, board) in locked.all_boards()? {
@@ -125,6 +129,17 @@ fn settle_and_find_due(locked: &mut Locked<'_>) -> Result<Vec<Id>, Error> {
         if to_type {
             sessions.extend(Id::parse(&sid));
             continue;
+        }
+        match has_message_to_type(locked, &sid) {
+            Ok(false) => {}
+            Ok(true) => {
+                sessions.extend(Id::parse(&sid));
+                continue;
+            }
+            Err(error) => tracing::error!(
+                "cannot settle the messages of session {sid}:\n{}",
+                chain(&error)
+            ),
         }
         if board.session().is_archived() {
             continue;
@@ -158,6 +173,19 @@ fn settle_pause(locked: &Locked<'_>, sid: &str, board: &mut Board) -> Result<(),
         locked.record(settled.events);
     }
     Ok(())
+}
+
+/// Whether a message of the message box waits to be typed into the session. Those of a session that
+/// is not live fail, as at the end of its program.
+fn has_message_to_type(locked: &Locked<'_>, sid: &str) -> Result<bool, StoreError> {
+    if locked.app().messages.next_unsent(sid).is_none() {
+        return Ok(false);
+    }
+    let is_live = locked.store().is_live(sid)?;
+    if !is_live {
+        locked.fail_unsent_messages(sid);
+    }
+    Ok(is_live)
 }
 
 /// The delivery of everything due to one session.
@@ -204,8 +232,11 @@ impl Run {
             Err(Refusal::Board(error)) => return Err(error),
             Err(refusal) => {
                 tracing::warn!("cannot type into session {}: {refusal}", self.sid);
-                self.with_board(move |locked, sid| record_undeliverable(locked, sid, &wanted))
-                    .await?;
+                let reason = refusal.to_string();
+                self.with_board(move |locked, sid| {
+                    record_undeliverable(locked, sid, &wanted, reason)
+                })
+                .await?;
                 return Ok(true);
             }
         };
@@ -252,12 +283,15 @@ enum Due {
     /// The pause message or the resume message, whichever the pause waits for.
     PauseMessage,
     Input(Input),
+    /// What the user wrote in the message box.
+    Message(MessageId),
 }
 
 /// What was recorded as sent.
 enum Sent {
     PauseMessage { mark: String },
     Input(Input),
+    Message(MessageId),
 }
 
 /// Whether the pause or resume message of the session is to be typed now: it is due, nothing
@@ -274,7 +308,7 @@ pub(crate) fn is_pause_message_to_type(
 }
 
 /// The first thing to type now, none once the server stops. The message of a pause goes ahead of
-/// the user's inputs, unless it is held.
+/// the user's inputs and messages, unless it is held. These go in the order the user gave them.
 fn next_due(locked: &mut Locked<'_>, sid: &Id) -> Result<Option<Due>, Error> {
     if locked.app().shutdown.is_cancelled() {
         return Ok(None);
@@ -287,7 +321,22 @@ fn next_due(locked: &mut Locked<'_>, sid: &Id) -> Result<Option<Due>, Error> {
     if is_pause_message_to_type(locked, sid.as_str(), &board)? {
         return Ok(Some(Due::PauseMessage));
     }
-    Ok(due(&board)?.into_iter().next().map(Due::Input))
+    let Some(waiting) = locked.app().messages.next_unsent(sid.as_str()) else {
+        return Ok(due(&board)?.into_iter().next().map(Due::Input));
+    };
+    let input_before = due(&board)
+        // The look through the boards reports that. No message is to wait for the board's repair.
+        .unwrap_or_default()
+        .into_iter()
+        .next()
+        .filter(|input| {
+            input
+                .reference
+                .is_some_and(|given| given <= waiting.accepted_after)
+        });
+    Ok(Some(
+        input_before.map_or(Due::Message(waiting.id), Due::Input),
+    ))
 }
 
 /// The first thing to type now with its message, recorded as sent.
@@ -295,8 +344,15 @@ fn take_next(locked: &mut Locked<'_>, sid: &Id) -> Result<Option<(Sent, String)>
     match next_due(locked, sid)? {
         Some(Due::PauseMessage) => take_pause_message(locked, sid),
         Some(Due::Input(input)) => take_input(locked, sid, input),
+        Some(Due::Message(id)) => Ok(take_message(locked, sid, id)),
         None => Ok(None),
     }
+}
+
+fn take_message(locked: &Locked<'_>, sid: &Id, id: MessageId) -> Option<(Sent, String)> {
+    let (text, sent) = locked.app().messages.take(sid.as_str(), &id, locked.at())?;
+    locked.record(sent);
+    Some((Sent::Message(id), text))
 }
 
 fn take_pause_message(locked: &mut Locked<'_>, sid: &Id) -> Result<Option<(Sent, String)>, Error> {
@@ -346,10 +402,20 @@ fn take_input(
     Ok(Some((Sent::Input(input), text)))
 }
 
-/// Records that `wanted`, which was not sent, cannot be, unless it is not due any more.
-fn record_undeliverable(locked: &mut Locked<'_>, sid: &Id, wanted: &Due) -> Result<(), Error> {
+/// Records that `wanted`, which was not sent, cannot be for `reason`, unless it is not due any more.
+fn record_undeliverable(
+    locked: &mut Locked<'_>,
+    sid: &Id,
+    wanted: &Due,
+    reason: String,
+) -> Result<(), Error> {
     let mut board = locked.load(sid)?;
     let events = match wanted {
+        Due::Message(id) => {
+            let failed = locked.app().messages.fail(sid.as_str(), id, reason);
+            locked.record(failed);
+            return Ok(());
+        }
         Due::PauseMessage => {
             let Some(mark) = pause_message_mark(locked, sid, &mut board)? else {
                 return Ok(());
@@ -383,6 +449,12 @@ fn record_failure(locked: &mut Locked<'_>, sid: &Id, sent: &Sent) -> Result<(), 
     let failed = match sent {
         Sent::PauseMessage { mark } => pause::typing_failed(&mut board, sid.as_str(), mark),
         Sent::Input(input) => record_failed(&mut board, sid.as_str(), input),
+        Sent::Message(id) => {
+            let reason = TYPING_FAILED.to_owned();
+            let failed = locked.app().messages.fail(sid.as_str(), id, reason);
+            locked.record(failed);
+            return Ok(());
+        }
     };
     if failed.changed {
         locked.save(sid.as_str(), &board)?;

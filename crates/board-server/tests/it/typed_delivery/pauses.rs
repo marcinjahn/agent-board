@@ -1144,6 +1144,79 @@ async fn a_held_message_is_dropped_by_the_users_own_prompt_and_by_a_restart() {
     }
 }
 
+/// `text` as it is typed from the message box, without its mark and the space before that.
+fn from_the_message_box(text: &str) -> String {
+    format!("Message from the user, sent from the board (answer with a report): {text}")
+}
+
+#[tokio::test]
+async fn a_message_from_the_message_box_ends_the_pause_and_no_resume_message_is_typed() {
+    let session = Session::paused().await;
+    let silenced = session.post("silenced", &json!({"silenced": true})).await;
+    assert_eq!(silenced.status, StatusCode::OK, "{}", silenced.text());
+
+    let reply = session.post("messages", &json!({"text": "carry on"})).await;
+
+    assert_eq!(reply.status, StatusCode::OK, "{}", reply.text());
+    assert_eq!(session.shown().await, Value::Null);
+    let message = from_the_message_box("carry on");
+    session.until_typed(&[PAUSE, &message]).await;
+    session.receive_last().await;
+    session.assert_typed_only(&[PAUSE, &message]).await;
+    assert_eq!(session.shown().await, Value::Null);
+    let view = session.desk.board.get("/api/sessions/s").await.json();
+    assert!(view["silenced"]["since"].is_string(), "{view}");
+}
+
+#[tokio::test]
+async fn a_message_from_the_message_box_drops_a_held_pause_or_resume_message() {
+    for action in ["pause", "resume"] {
+        let (session, before) = if action == "resume" {
+            (Session::paused().await, vec![PAUSE])
+        } else {
+            (Session::new().await, Vec::new())
+        };
+        session.open_question().await;
+        let body = if action == "pause" {
+            json!({"force": false})
+        } else {
+            json!({})
+        };
+        assert_eq!(session.press(action, &body).await["held"], true, "{action}");
+
+        let reply = session.post("messages", &json!({"text": "carry on"})).await;
+
+        assert_eq!(reply.status, StatusCode::OK, "{}", reply.text());
+        assert_eq!(session.shown().await, Value::Null, "{action}");
+        let message = from_the_message_box("carry on");
+        let expected = [before, vec![message.as_str()]].concat();
+        session.until_typed(&expected).await;
+        session.close_question().await;
+        session.assert_typed_only(&expected).await;
+    }
+}
+
+#[tokio::test]
+async fn a_pause_pressed_after_a_message_is_typed_before_it() {
+    let session = Session::new().await;
+    let served = session.desk.board.serve().await;
+    let mut page = session.desk.page(&served, "s").await;
+    page.frame("holdPrompt").await;
+    page.input("draft").await;
+    session.host.until_typed(&["draft"]).await;
+    let reply = session.post("messages", &json!({"text": "and then"})).await;
+    assert_eq!(reply.status, StatusCode::OK, "{}", reply.text());
+    session.pause(false).await;
+
+    page.frame("releasePrompt").await;
+
+    until("typed both", || session.host.typed().len() == 3).await;
+    assert_eq!(
+        without_marks(&session.host.typed()[1..]),
+        typed_as(&[PAUSE, &from_the_message_box("and then")])
+    );
+}
+
 #[tokio::test]
 async fn a_question_open_across_a_restart_of_the_server_holds_the_message_until_it_ends() {
     let mut session = Session::new().await;

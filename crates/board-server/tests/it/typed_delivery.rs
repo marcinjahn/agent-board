@@ -28,6 +28,7 @@ use tokio_tungstenite::tungstenite::Message as PageMessage;
 use tokio_tungstenite::tungstenite::client::IntoClientRequest;
 use tokio_tungstenite::{WebSocketStream, client_async};
 
+mod messages;
 mod pauses;
 
 const PROGRAM_PID: u32 = 48211;

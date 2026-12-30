@@ -275,6 +275,30 @@ async fn show_title(board: &Harness, sid: &str) {
     }
 }
 
+/// Has the session `payments`, whose session host closes every connection with what it was sent
+/// unread, fail to be given two messages, and tell all the same that the first one arrived.
+async fn send_messages(board: &Harness) {
+    let mut linked = linked("payments", "host", 4242, &json!({}), &json!({}));
+    linked["link"]["takesDeliveries"] = json!(true);
+    board.write_board("payments", &linked);
+    for number in 0..2 {
+        let text = json!({"text": "Use the new prices"});
+        answered(&board.post("/api/sessions/payments/messages", &text).await);
+        let shown = until(board, BOARD, |reply| {
+            session_of(reply, "payments")["messages"][number]["state"] == "failed"
+        })
+        .await;
+        if number == 0 {
+            let messages = &session_of(&shown, "payments")["messages"];
+            let id = messages[0]["id"].as_str().expect("an id");
+            let more = json!({"marks": [format!("[[board:payments-{id}]]")]});
+            Events::new(board, "payments", "payments")
+                .send("UserPromptSubmit", more)
+                .await;
+        }
+    }
+}
+
 /// Writes the board files whose content the sample shows.
 fn write_boards(board: &Harness, plan: &Path, no_plan: &Path) {
     let state = |state: &str, reason: &str| json!({"state": state, "reason": reason, "since": NOW});
@@ -307,7 +331,8 @@ fn write_boards(board: &Harness, plan: &Path, no_plan: &Path) {
     }
 
     let session = json!({"tag": SessionTag::Teal.word()});
-    let payments = linked("payments", "host", 4242, &session, &json!({}));
+    let mut payments = linked("payments", "host", 4242, &session, &json!({}));
+    payments["link"]["takesDeliveries"] = json!(true);
     board.write_board("payments", &payments);
 
     let session = json!({
@@ -346,6 +371,7 @@ async fn full_board() {
     open_dialogs(&mut Events::new(board, "checkout", "checkout")).await;
     ended_dialogs(&mut Events::new(board, "login", "login")).await;
     closed_dialog(&mut Events::new(board, "search", "search")).await;
+    send_messages(board).await;
 
     let plans = tempfile::tempdir().expect("a directory for the plans");
     let (plan, no_plan) = (plans.path().join("sign-in"), plans.path().join("empty"));
@@ -385,6 +411,11 @@ async fn full_board() {
         if session["id"] == "search" {
             replace(session, "/initiative/problem/since", NOW);
             replace(session, "/initiative/problem/readAt", NOW);
+        }
+        let messages = session["messages"].as_array().map_or(0, Vec::len);
+        for message in 0..messages {
+            let id = format!("m{message}");
+            replace(session, &format!("/messages/{message}/id"), &id);
         }
     }
     for started in 0..3 {
