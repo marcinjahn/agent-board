@@ -1,10 +1,9 @@
 //! Watching a terminal attach to a session that already runs.
 
-use std::collections::HashSet;
 use std::ffi::OsStr;
+use std::fs;
 use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
-use std::{fs, io};
 
 use board_core::procfs;
 use board_desktop::placement::{SessionWatch, Stopped};
@@ -13,89 +12,77 @@ use board_session_host::socket_dir::SessionName;
 /// The launcher's command that attaches the terminal it runs in to a session.
 pub(super) const ATTACH: &str = "attach";
 
-/// Watches for the viewers that attach to the session `name` after this was made. One that was
-/// attached before belongs to another window and is passed over.
-///
-/// A terminal the user attaches meanwhile, or one of another board with a session of the same name,
-/// looks the same. So every viewer found is taken in, and the window that is new tells which one is
-/// meant.
+/// The hidden option of [`ATTACH`] that takes the word of one opening of a window.
+pub(super) const OPENING: &str = "--opening";
+
+/// Watches for the viewer that one opening of a window started, which is told from every other
+/// viewer of the session by the opening's word.
 #[derive(Debug)]
 pub(super) struct AttachWatch {
     launcher: PathBuf,
     name: SessionName,
-    /// The viewers that ran before and those taken in since.
-    known: HashSet<u32>,
-    /// The ancestries of the viewers taken in, one after the other.
-    ancestry: Vec<u32>,
+    opening: String,
+    /// That of the viewer, once it was found.
+    ancestry: Option<Vec<u32>>,
 }
 
 impl AttachWatch {
-    /// # Errors
-    ///
-    /// Returns the I/O error when the processes that run already cannot be listed.
-    pub fn new(launcher: &Path, name: &SessionName) -> io::Result<Self> {
-        Ok(Self {
+    pub fn new(launcher: &Path, name: &SessionName, opening: String) -> Self {
+        Self {
             launcher: launcher.to_owned(),
             name: name.clone(),
-            known: viewers(launcher, name)?.into_iter().collect(),
-            ancestry: Vec::new(),
-        })
+            opening,
+            ancestry: None,
+        }
     }
 
-    fn take_in_new_viewers(&mut self) {
-        let viewers = viewers(&self.launcher, &self.name).unwrap_or_else(|error| {
-            tracing::debug!("cannot list the processes: {error}");
-            Vec::new()
-        });
-        for viewer in viewers {
-            if self.known.insert(viewer) {
-                self.ancestry
-                    .extend(procfs::self_and_ancestors(viewer, procfs::parent));
-            }
-        }
+    fn find_viewer(&self) -> Option<u32> {
+        let processes = procfs::processes()
+            .inspect_err(|error| tracing::debug!("cannot list the processes: {error}"))
+            .ok()?;
+        processes.into_iter().find(|pid| {
+            fs::read(format!("/proc/{pid}/cmdline")).is_ok_and(|command_line| {
+                is_viewer(&command_line, &self.launcher, &self.name, &self.opening)
+            })
+        })
     }
 }
 
 impl SessionWatch for AttachWatch {
-    /// That of the viewers, as the session host is not in the window that attaches to it.
+    /// That of the viewer, as the session host is not in the window that attaches to it.
     fn window_ancestry(&mut self) -> Result<Option<Vec<u32>>, Stopped> {
-        self.take_in_new_viewers();
-        Ok((!self.ancestry.is_empty()).then(|| self.ancestry.clone()))
+        if self.ancestry.is_none() {
+            self.ancestry = self
+                .find_viewer()
+                .map(|viewer| procfs::self_and_ancestors(viewer, procfs::parent));
+        }
+        Ok(self.ancestry.clone())
     }
 }
 
-/// The processes that attach to the session `name`.
-fn viewers(launcher: &Path, name: &SessionName) -> io::Result<Vec<u32>> {
-    Ok(procfs::processes()?
-        .into_iter()
-        .filter(|pid| {
-            fs::read(format!("/proc/{pid}/cmdline"))
-                .is_ok_and(|command_line| is_viewer(&command_line, launcher, name))
-        })
-        .collect())
-}
-
 /// Whether `command_line`, as `/proc` gives it, is that of the launcher's binary attaching to the
-/// session `name`.
+/// session `name` for the opening with the word `opening`.
 ///
 /// The launcher is a script that replaces itself with a binary of the same name in another
 /// directory, so only the name of the program is compared. A terminal or a shell that is told to
-/// run the launcher has more words than these three.
-fn is_viewer(command_line: &[u8], launcher: &Path, name: &SessionName) -> bool {
+/// run the launcher has more words than these five.
+fn is_viewer(command_line: &[u8], launcher: &Path, name: &SessionName, opening: &str) -> bool {
     let Some(words) = command_line.strip_suffix(b"\0") else {
         return false;
     };
     let words: Vec<&[u8]> = words.split(|byte| *byte == 0).collect();
-    let [program, command, session] = words[..] else {
+    let [program, command, option, word, session] = words[..] else {
         return false;
     };
     Path::new(OsStr::from_bytes(program)).file_name() == launcher.file_name()
         && command == ATTACH.as_bytes()
+        && option == OPENING.as_bytes()
+        && word == opening.as_bytes()
         && session == name.as_str().as_bytes()
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use std::os::unix::process::CommandExt;
     use std::process::{Child, Command, Stdio};
 
@@ -103,23 +90,29 @@ mod tests {
 
     const LAUNCHER: &str = "/checkout/bin/agent-board";
     const BINARY: &str = "/checkout/.bin/agent-board";
+    const WORD: &str = "0badc0de";
 
     /// A process with the words of a viewer, which ends when it is dropped.
-    struct Viewer(Child);
+    pub(in super::super) struct Viewer(Child);
 
     impl Viewer {
-        /// A shell called as the binary is, for which `attach` is a script in its directory that
-        /// waits for a line.
-        fn attached_to(name: &str, directory: &tempfile::TempDir) -> Self {
+        /// A shell called as the launcher's binary is, with `words` after it. The first of them is
+        /// [`ATTACH`], which for the shell is a script in its directory that waits for a line.
+        pub(in super::super) fn with_words(words: &[&str], directory: &tempfile::TempDir) -> Self {
             fs::write(directory.path().join(ATTACH), "read -r line\n").unwrap();
             let child = Command::new("/bin/sh")
                 .arg0(BINARY)
-                .args([ATTACH, name])
+                .args(words)
                 .current_dir(directory.path())
                 .stdin(Stdio::piped())
                 .spawn()
                 .unwrap();
             Self(child)
+        }
+
+        /// The one the board's opening with the word `opening` starts.
+        fn of_opening(opening: &str, name: &str, directory: &tempfile::TempDir) -> Self {
+            Self::with_words(&[ATTACH, OPENING, opening, name], directory)
         }
 
         fn pid(&self) -> u32 {
@@ -140,20 +133,25 @@ mod tests {
     }
 
     fn watch(name: &SessionName) -> AttachWatch {
-        AttachWatch::new(Path::new(LAUNCHER), name).unwrap()
+        AttachWatch::new(Path::new(LAUNCHER), name, WORD.to_owned())
     }
 
     #[test]
-    fn only_the_launcher_s_binary_attaching_to_the_session_is_its_viewer() {
-        let table: [(&[&str], bool); 9] = [
-            (&[BINARY, "attach", "work"], true),
-            (&[LAUNCHER, "attach", "work"], true),
-            (&["/bin/sh", LAUNCHER, "attach", "work"], false),
-            (&["term", "-e", LAUNCHER, "attach", "work"], false),
-            (&["/checkout/.bin/other", "attach", "work"], false),
-            (&[BINARY, "attach", "work-2"], false),
-            (&[BINARY, "launch", "work"], false),
-            (&[BINARY, "attach"], false),
+    fn only_the_launcher_s_binary_attaching_for_the_opening_is_its_viewer() {
+        let own = ["attach", "--opening", WORD, "work"];
+        let [attach, option, word, name] = own;
+        let table: [(&[&str], bool); 12] = [
+            (&[BINARY, attach, option, word, name], true),
+            (&[LAUNCHER, attach, option, word, name], true),
+            (&[BINARY, attach, option, "0ddba115", name], false),
+            (&[BINARY, attach, name], false),
+            (&[BINARY, attach, "--other", word, name], false),
+            (&["/bin/sh", LAUNCHER, attach, option, word, name], false),
+            (&["term", "-e", LAUNCHER, attach, option, word, name], false),
+            (&["/checkout/.bin/other", attach, option, word, name], false),
+            (&[BINARY, attach, option, word, "work-2"], false),
+            (&[BINARY, "launch", option, word, name], false),
+            (&[BINARY, attach, option, word], false),
             (&[], false),
         ];
 
@@ -163,7 +161,8 @@ mod tests {
                 is_viewer(
                     command_line.as_bytes(),
                     Path::new(LAUNCHER),
-                    &"work".parse().unwrap()
+                    &"work".parse().unwrap(),
+                    WORD
                 ),
                 is_one,
                 "{words:?}"
@@ -177,38 +176,24 @@ mod tests {
     }
 
     #[test]
-    fn the_ancestry_is_that_of_the_viewer_that_attached_since() {
+    fn the_ancestry_is_that_of_the_opening_s_viewer_among_others_of_the_session() {
         let directory = tempfile::tempdir().unwrap();
-        let name = unique_name("since");
-        let earlier = Viewer::attached_to(name.as_str(), &directory);
+        let name = unique_name("among");
         let mut watch = watch(&name);
-        assert_eq!(watch.window_ancestry(), Ok(None), "{}", earlier.pid());
-        let other = Viewer::attached_to(unique_name("other").as_str(), &directory);
-        assert_eq!(watch.window_ancestry(), Ok(None), "{}", other.pid());
+        let by_hand = Viewer::with_words(&[ATTACH, name.as_str()], &directory);
+        let another = Viewer::of_opening("0ddba115", name.as_str(), &directory);
+        assert_eq!(
+            watch.window_ancestry(),
+            Ok(None),
+            "{} {}",
+            by_hand.pid(),
+            another.pid()
+        );
 
-        let viewer = Viewer::attached_to(name.as_str(), &directory);
+        let viewer = Viewer::of_opening(WORD, name.as_str(), &directory);
         let ancestry = watch.window_ancestry().unwrap().unwrap();
 
         assert_eq!(ancestry[..2], [viewer.pid(), std::process::id()]);
-    }
-
-    #[test]
-    fn a_viewer_of_another_window_does_not_hide_the_one_that_attaches_after_it() {
-        let directory = tempfile::tempdir().unwrap();
-        let name = unique_name("both");
-        let mut watch = watch(&name);
-        let another = Viewer::attached_to(name.as_str(), &directory);
-        let first = watch.window_ancestry().unwrap().unwrap();
-        assert_eq!(first[0], another.pid());
-
-        let viewer = Viewer::attached_to(name.as_str(), &directory);
-        let ancestry = watch.window_ancestry().unwrap().unwrap();
-
-        assert!(ancestry.starts_with(&first), "{ancestry:?}");
-        assert_eq!(
-            ancestry[first.len()..][..2],
-            [viewer.pid(), std::process::id()]
-        );
     }
 
     #[test]
@@ -216,7 +201,7 @@ mod tests {
         let directory = tempfile::tempdir().unwrap();
         let name = unique_name("kept");
         let mut watch = watch(&name);
-        let viewer = Viewer::attached_to(name.as_str(), &directory);
+        let viewer = Viewer::of_opening(WORD, name.as_str(), &directory);
         let found = watch.window_ancestry();
         assert!(matches!(found, Ok(Some(_))), "{found:?}");
 

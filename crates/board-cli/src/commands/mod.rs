@@ -192,6 +192,10 @@ pub enum Command {
         term_width = 80
     )]
     Attach {
+        // Changes nothing in what `attach` does. It marks, in the process's command line, the
+        // attach that one opening of a window started, by which the board tells it apart.
+        #[arg(long, hide = true)]
+        opening: Option<String>,
         #[arg(help = help::SESSION_NAME_HELP)]
         name: String,
     },
@@ -1511,6 +1515,14 @@ The board:
         assert_eq!(
             parse_line(&["attach", "work"]).expect("a command"),
             Command::Attach {
+                opening: None,
+                name: "work".to_owned()
+            }
+        );
+        assert_eq!(
+            parse_line(&["attach", "--opening", "0badc0de", "work"]).expect("a command"),
+            Command::Attach {
+                opening: Some("0badc0de".to_owned()),
                 name: "work".to_owned()
             }
         );

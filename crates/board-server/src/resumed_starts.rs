@@ -88,6 +88,14 @@ pub(crate) fn can_be_a_conversation(sid: &str) -> bool {
     !sid.starts_with('-')
 }
 
+/// A word nobody can have or guess, which the launcher can be given as the value of an option.
+pub(crate) fn random_word() -> Result<String, getrandom::Error> {
+    let mut bytes = [0; 16];
+    getrandom::fill(&mut bytes)?;
+    // Not base64, which may begin with a hyphen and so look like an option to the launcher.
+    Ok(format!("{:032x}", u128::from_ne_bytes(bytes)))
+}
+
 /// What a resumed start is known by. Its launcher is given it and its session host tells it, so
 /// that a session started by hand is never taken for the one of the start.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
@@ -95,10 +103,7 @@ pub(crate) struct ResumedStartId(String);
 
 impl ResumedStartId {
     pub fn random() -> Result<Self, getrandom::Error> {
-        let mut bytes = [0; 16];
-        getrandom::fill(&mut bytes)?;
-        // Not base64, which may begin with a hyphen and so look like an option to the launcher.
-        Ok(Self(format!("{:032x}", u128::from_ne_bytes(bytes))))
+        random_word().map(Self)
     }
 
     pub fn as_str(&self) -> &str {

@@ -12,6 +12,7 @@ use board_session_host::error_file::ErrorReport;
 use tempfile::TempDir;
 use tokio_util::sync::CancellationToken;
 
+use super::attach_watch::tests::Viewer;
 use super::command::{CageMode, Given, StartLocation};
 use super::*;
 use crate::name_check::NameCheckSettings;
@@ -207,24 +208,28 @@ impl World {
         start_kind: Result<StartKind, WindowManagerFailure>,
         open: impl Fn(&mut dyn SessionWatch) -> Result<Opened, PlacementError> + Send + Sync + 'static,
     ) -> (WithWindow, Arc<Mutex<Vec<Asked>>>) {
-        let sockets = self.sockets();
-        sockets.ensure().unwrap();
         let asked = Arc::new(Mutex::new(Vec::new()));
         let placement = FakePlacement {
-            error_file: sockets.error_path(&self.name()),
+            error_file: self.sockets().error_path(&self.name()),
             asked: Arc::clone(&asked),
             open: Box::new(open),
             start_kind,
         };
-        let prepared = WithWindow {
+        (self.prepared_placing(Box::new(placement)), asked)
+    }
+
+    /// What a start with a window needs, with `placement` to open it.
+    fn prepared_placing(&self, placement: Box<dyn Placement>) -> WithWindow {
+        let sockets = self.sockets();
+        sockets.ensure().unwrap();
+        WithWindow {
             window_manager: WindowManager::Plain,
             launcher: PathBuf::from(LAUNCHER),
             sockets,
             environment: UserEnvironment::default(),
             terminal: TerminalCommand::new("term -e"),
-            placement: Box::new(placement),
-        };
-        (prepared, asked)
+            placement,
+        }
     }
 
     fn start(
@@ -801,15 +806,102 @@ fn a_window_for_a_running_session_attaches_to_it_on_the_session_output() {
         world.prepared_answering(Ok(StartKind::Ordinary), |_| Ok(on_new_workspace().into()));
 
     attach_in_window(&app, &prepared, &world.name()).unwrap();
+    attach_in_window(&app, &prepared, &world.name()).unwrap();
 
-    assert_eq!(
-        *asked.lock().unwrap(),
-        [Asked {
-            command: format!("term -e '{LAUNCHER}' 'attach' '{}'", world.name()),
-            session_output: Some("DP-3".to_owned()),
-            error_file: false,
-        }]
+    let before = format!("term -e '{LAUNCHER}' 'attach' '--opening' '");
+    let after = format!("' '{}'", world.name());
+    let words: Vec<String> = asked
+        .lock()
+        .unwrap()
+        .iter()
+        .map(|asked| {
+            assert_eq!(asked.session_output.as_deref(), Some("DP-3"));
+            asked
+                .command
+                .strip_prefix(&before)
+                .and_then(|rest| rest.strip_suffix(&after))
+                .unwrap_or_else(|| panic!("{}", asked.command))
+                .to_owned()
+        })
+        .collect();
+    assert_eq!(words.len(), 2);
+    assert!(
+        words
+            .iter()
+            .all(|word| word.len() == 32 && word.bytes().all(|byte| byte.is_ascii_hexdigit())),
+        "{words:?}"
     );
+    assert_ne!(words[0], words[1]);
+}
+
+/// The `plain` placement, during whose wait terminals attach to the session: one the user attaches
+/// by hand, one of another opening, and the one it is asked to open, if that one comes.
+struct PlainAmongOthers {
+    plain: PlainPlacement,
+    name: SessionName,
+    its_own_comes: bool,
+    directory: TempDir,
+    attached: Mutex<Vec<Viewer>>,
+}
+
+impl Placement for PlainAmongOthers {
+    fn open(
+        &self,
+        opening: &Opening<'_>,
+        watch: &mut dyn SessionWatch,
+    ) -> Result<Opened, PlacementError> {
+        let name = self.name.as_str();
+        let mut attached = self.attached.lock().unwrap();
+        attached.push(Viewer::with_words(&[ATTACH, name], &self.directory));
+        attached.push(Viewer::with_words(
+            &[ATTACH, OPENING, "0ddba115", name],
+            &self.directory,
+        ));
+        if self.its_own_comes {
+            // What the terminal would run after the launcher, none of whose words holds a space.
+            let words: Vec<&str> = opening
+                .command
+                .split(' ')
+                .skip_while(|word| !word.contains(LAUNCHER))
+                .skip(1)
+                .map(|word| word.trim_matches('\''))
+                .collect();
+            attached.push(Viewer::with_words(&words, &self.directory));
+        }
+        self.plain.open(opening, watch)
+    }
+
+    fn start_kind(&self, environment: &UserEnvironment) -> Result<StartKind, WindowManagerFailure> {
+        self.plain.start_kind(environment)
+    }
+}
+
+#[test]
+fn a_terminal_that_attaches_by_itself_is_not_taken_for_the_window() {
+    const NOT_OPENED: &str =
+        "the window did not open: no terminal attached to the session within 0.3 seconds";
+    for (its_own_comes, failure) in [(false, Some(NOT_OPENED)), (true, None)] {
+        let world = World::new();
+        world.server_program("systemd-run", "exit 0");
+        let prepared = world.prepared_placing(Box::new(PlainAmongOthers {
+            plain: PlainPlacement::new(
+                world.server_bin.path().join("systemd-run"),
+                short_timings().placement,
+            ),
+            name: world.name(),
+            its_own_comes,
+            directory: tempfile::tempdir().unwrap(),
+            attached: Mutex::default(),
+        }));
+
+        let opened = attach_in_window(&world.app(|_| {}), &prepared, &world.name());
+
+        assert_eq!(
+            opened.err().map(|failure| failure.to_string()).as_deref(),
+            failure,
+            "its own comes: {its_own_comes}"
+        );
+    }
 }
 
 #[test]

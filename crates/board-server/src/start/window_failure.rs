@@ -1,6 +1,5 @@
 //! Why no window could be opened for a session that runs, in the words the page shows.
 
-use std::io;
 use std::time::Duration;
 
 use board_desktop::placement::PlacementError;
@@ -14,8 +13,8 @@ pub(crate) enum WindowFailure {
     /// What a window needs is missing, which the start information words the same.
     #[error(transparent)]
     Unprepared(#[from] StartFailure),
-    #[error("the window did not open: the running processes cannot be listed: {0}")]
-    Processes(io::Error),
+    #[error("the window did not open: no random word for it could be made: {0}")]
+    Word(getrandom::Error),
     /// The placement failed before the window or the viewer in it was waited for.
     #[error("the window did not open: {0}")]
     Placement(StartFailure),

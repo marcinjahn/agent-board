@@ -28,12 +28,13 @@ use board_desktop::user_manager::{UserEnvironment, UserManagerError, find_progra
 use board_session_host::error_file;
 use board_session_host::socket_dir::{ClaimError, SessionName, SessionNaming, SocketDirectory};
 
-use self::attach_watch::{ATTACH, AttachWatch};
+use self::attach_watch::{ATTACH, AttachWatch, OPENING};
 use self::command::launcher_words;
 pub(crate) use self::failure::StartFailure;
 pub(crate) use self::request::{ResumedStartRequest, StartRequest};
 use self::watch::LauncherWatch;
 pub(crate) use self::window_failure::WindowFailure;
+use crate::resumed_starts::random_word;
 use crate::starting::HostIdentity;
 use crate::state::AppState;
 
@@ -443,12 +444,15 @@ fn attach_in_window(
     prepared: &WithWindow,
     name: &SessionName,
 ) -> Result<(), WindowFailure> {
+    let opening = random_word().map_err(WindowFailure::Word)?;
     let words = [
         prepared.launcher.to_string_lossy().into_owned(),
         ATTACH.to_owned(),
+        OPENING.to_owned(),
+        opening.clone(),
         name.to_string(),
     ];
-    let mut watch = AttachWatch::new(&prepared.launcher, name).map_err(WindowFailure::Processes)?;
+    let mut watch = AttachWatch::new(&prepared.launcher, name, opening);
     prepared
         .open(&words, &app.config.start, &mut watch)
         .map(|_| ())

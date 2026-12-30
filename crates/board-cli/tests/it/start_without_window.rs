@@ -299,9 +299,18 @@ fn a_window_for_a_running_session_attaches_to_it_and_gives_the_keyboard_back() {
 
     assert_eq!(ask_for_a_window(&starting), (200, json!({})));
 
+    let terminal = starting.terminal_words();
+    let opening = terminal.get(4).map_or("", String::as_str);
     assert_eq!(
-        starting.terminal_words(),
-        words(&["-e", path_arg(&starting.board.entry()), "attach", &name])
+        terminal,
+        words(&[
+            "-e",
+            path_arg(&starting.board.entry()),
+            "attach",
+            "--opening",
+            opening,
+            &name
+        ])
     );
     let (requests, _) = separate_spawn(&desktop.umbriel_requests());
     assert_eq!(requests, requests_of_a_window(&earlier));
