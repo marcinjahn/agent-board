@@ -6,6 +6,7 @@ import { useRef } from "preact/hooks";
 
 import { queueShown } from "../deploy-form.ts";
 import { acceptHub, startHub } from "../deploys-presses.ts";
+import { BEING_READ, hostReached, NOT_REACHED } from "../host-reached.ts";
 import { openEntry } from "../opened-deploy.ts";
 import type { DeployEntry, DeployHub, DeployOffer } from "../payloads.ts";
 import { keepPlace } from "../place.ts";
@@ -49,6 +50,7 @@ import {
   MoreRow,
   PlainRow,
 } from "./grouped-list.tsx";
+import { hostHeld } from "./host-held.ts";
 import { NoticeBox } from "./marks.tsx";
 import {
   FreeParagraph,
@@ -73,8 +75,7 @@ export function DeploysPlace(_: { timeLabels: number }) {
         {LayoutStore.arrangement.value !== "phone" && <h1>Deploys</h1>}
         {answer && <Hub hub={answer.hub} />}
       </header>
-      {/* The page itself says that its server does not answer. */}
-      {failed && !BoardStore.offline.value && (
+      {failed && (
         <NoticeBox tone="bad" id="deploys-failed">
           The deploys could not be read: {failed}
         </NoticeBox>
@@ -82,10 +83,16 @@ export function DeploysPlace(_: { timeLabels: number }) {
       {answer && queue ? (
         <Queue {...queue} toAccept={answer.hub.toAccept} />
       ) : (
-        !failed && <NoQueue>Reading the deploys…</NoQueue>
+        !failed && <NoQueue>{awaitedWords()}</NoQueue>
       )}
     </main>
   );
+}
+
+/* What a queue that was not read yet waits for. */
+function awaitedWords(): string {
+  if (hostReached()) return "Reading the deploys…";
+  return BoardStore.offline.value ? NOT_REACHED : BEING_READ;
 }
 
 /* What stands in place of the queue. */
@@ -112,6 +119,7 @@ function Hub({ hub }: { hub: DeployHub }) {
             id="deploys-start-hub"
             disabled={isHubPressed()}
             onClick={startHub}
+            {...hostHeld()}
           >
             Start a hub
           </button>
@@ -187,6 +195,7 @@ function AcceptRow({ session }: { session: HubToAccept }) {
           id="deploys-accept-hub"
           disabled={isHubPressed()}
           onClick={() => acceptHub(session.sid)}
+          {...hostHeld()}
         >
           Accept
         </button>

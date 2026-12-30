@@ -4393,22 +4393,28 @@
 
   .wrap[data-keyboard]
     :is(.control-input, .overview-foot[data-floating])
-    :is(.image-add, .message-close):active:not(:disabled) {
+    :is(.image-add, .message-close):active:not(:disabled, [aria-disabled="true"]) {
     background: var(--key-letter);
   }
 
   .wrap[data-keyboard]
     :is(.control-input, .overview-foot[data-floating])
-    :is(.image-add, .message-close):disabled {
+    :is(.image-add, .message-close):is(:disabled, [aria-disabled="true"]) {
     color: var(--key-ink-off);
   }
 
   /* A phone's keyboard shows a pressed key in the colour of the other kind. */
-  .wrap[data-keyboard] .control-input .key[data-kind="letter"]:active:not(:disabled) > .key-face {
+  .wrap[data-keyboard]
+    .control-input
+    .key[data-kind="letter"]:active:not(:disabled, [aria-disabled="true"])
+    > .key-face {
     background: var(--key-function);
   }
 
-  .wrap[data-keyboard] .control-input .key[data-kind="function"]:active:not(:disabled) > .key-face {
+  .wrap[data-keyboard]
+    .control-input
+    .key[data-kind="function"]:active:not(:disabled, [aria-disabled="true"])
+    > .key-face {
     background: var(--key-letter);
   }
 
@@ -4457,11 +4463,11 @@
     background: var(--key-function);
   }
 
-  .key:active:not(:disabled) > .key-face {
+  .key:active:not(:disabled, [aria-disabled="true"]) > .key-face {
     background: var(--key-pressed);
   }
 
-  .key:disabled {
+  .key:is(:disabled, [aria-disabled="true"]) {
     color: var(--key-ink-off);
     cursor: default;
   }
@@ -4480,7 +4486,7 @@
       border: 1px solid ButtonText;
     }
 
-    .key:disabled > .key-face {
+    .key:is(:disabled, [aria-disabled="true"]) > .key-face {
       border-color: GrayText;
     }
   }

@@ -856,6 +856,13 @@ with the script and the stylesheet it names.
   (`web/src/deploys-reading.ts`): as it comes on screen, with every read of the board (every 2 s),
   when the summary's stamp changes and after a press. A read overtaken by a later one changes
   nothing, and the last queue that was read stays on screen when a read fails.
+- The queue is not kept on the device. Over the kept board and while the host is away the place opens
+  all the same, but nobody reads: the first board that the host answers brings the queue, and the
+  sheet of the entry in the address opens with it. Until then the place says "The board is being
+  read." or "The host is not reached.". A read that failed because the host went away is no failure
+  of the queue, and is forgotten.
+- Meanwhile the buttons that send are held, also "Deploy" in the form and "Save note". What only
+  opens a sheet, asks or edits a note is not, so a text can be written before the host is back.
 - `stores/deploys.ts` has what the page knows of the deploys and what the user has open or typed
   there. `rules/deploys.ts` words and orders the queue; which entries wait for the user and what can
   be pressed on one are the server's to say. The page only chooses where a press is drawn: "Call off"

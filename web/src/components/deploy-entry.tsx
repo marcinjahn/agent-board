@@ -43,6 +43,7 @@ import {
   SessionButton,
   TimeLeft,
 } from "./deploy-parts.tsx";
+import { hostHeld } from "./host-held.ts";
 import { OutsideLink, SafeLink, Since } from "./row-parts.tsx";
 import { Sheet } from "./sheet.tsx";
 import { rowElement } from "./tracked-row.ts";
@@ -184,6 +185,7 @@ function Note({ entry }: { entry: DeployEntry }) {
           type="submit"
           class="btn primary"
           disabled={saving || !noteFits(draft)}
+          {...hostHeld()}
         >
           Save note
         </button>
@@ -366,6 +368,7 @@ function Lines({ entry }: { entry: DeployEntry }) {
             class="btn quiet"
             disabled={!!DeploysStore.pressing.value[pressKey(id, "resend")]}
             onClick={() => pressEntry(entry, "resend")}
+            {...hostHeld()}
           >
             Send again
           </button>

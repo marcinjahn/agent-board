@@ -24,6 +24,7 @@ import type {
 } from "../rules/deploys.ts";
 import { writeFragment } from "../rules/fragment.ts";
 import * as DeploysStore from "../stores/deploys.ts";
+import { hostHeld } from "./host-held.ts";
 import { FreeParagraph, RefusalLine, Since } from "./row-parts.tsx";
 
 export function ChipOf({ chip: [tone, text] }: { chip: Chip }) {
@@ -189,6 +190,7 @@ export function EntryPresses({
               type="button"
               class="btn quiet danger"
               onClick={() => go(asked.press)}
+              {...hostHeld()}
             >
               {asked.question}
             </button>
@@ -216,7 +218,7 @@ export function EntryPresses({
 }
 
 function PressButton({
-  words: { press, label },
+  words: { press, label, question },
   busy,
   onPress,
 }: {
@@ -224,12 +226,14 @@ function PressButton({
   busy: boolean;
   onPress: () => void;
 }) {
+  const sendsAtOnce = !question && press !== "deploy_again";
   return (
     <button
       type="button"
       class={press === "go_on" ? "btn primary" : "btn quiet"}
       disabled={busy}
       onClick={onPress}
+      {...(sendsAtOnce ? hostHeld() : {})}
     >
       {label}
     </button>

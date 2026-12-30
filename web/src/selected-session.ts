@@ -4,6 +4,7 @@
 
 import { hashTarget } from "./address.ts";
 import { readDeploys } from "./deploys-reading.ts";
+import { hostReached } from "./host-reached.ts";
 import { tellHistory } from "./page-history.ts";
 import { setNote } from "./page.tsx";
 import type { StartingSession, StartingSessionReply } from "./payloads.ts";
@@ -99,9 +100,7 @@ export function chooseSession(): void {
     selectSession(wanted.sid, wanted.place);
     return;
   }
-  const current = currentSession();
-  if (current && !current.archived) return;
-  if (DeploysStore.chosen.value && !phone) return;
+  if (staysOnScreen()) return;
   if (phone) {
     tellHistory({ what: "corrected", address: null });
     selectNone();
@@ -121,21 +120,34 @@ export function chooseSession(): void {
    address nor what is remembered. */
 export function chooseOnKeptBoard(): void {
   const wanted = hashTarget();
+  if (wanted?.sid === null) return selectDeploys(wanted.entry);
   if (wanted && (startingName(wanted.sid) || sessionOf(wanted.sid)))
     return selectSession(wanted.sid, wanted.place);
   if (LayoutStore.arrangement.value === "phone") return selectNone();
-  const current = currentSession();
-  if (current && !current.archived) return;
+  if (staysOnScreen()) return;
   const first = BoardStore.sessions.value.find(onBoard);
   if (first) selectSession(first.id, rememberedPlace(first.id));
   else selectNone();
 }
 
-/* A session that was chosen on the kept board and stays gets its address with the first read. */
+/* Whether what is on screen stays when the address names nothing that can be shown. */
+function staysOnScreen(): boolean {
+  const current = currentSession();
+  if (current && !current.archived) return true;
+  return DeploysStore.chosen.value && LayoutStore.arrangement.value !== "phone";
+}
+
+/* Gives what stays on screen its address, also what was chosen on the kept board once the first read
+   leaves it there. */
 export function addressWhatIsShown(): void {
+  if (addressShown()) return;
   const sid = SelectionStore.sid.value;
-  if (sid !== null && !addressShown())
-    correctAddress(sid, SelectionStore.place.value);
+  if (sid !== null) correctAddress(sid, SelectionStore.place.value);
+  else if (DeploysStore.chosen.value)
+    tellHistory({
+      what: "corrected",
+      address: { sid: null, entry: DeploysStore.opened.value },
+    });
 }
 
 /* Has the address name what is on screen instead of what it names now. */
@@ -170,7 +182,8 @@ export function selectSession(sid: string, place: Place): void {
   select(sid);
 }
 
-/* The deploys are no session, so none is selected beside them. */
+/* The deploys are no session, so none is selected beside them. While the host is not reached, the
+   queue is left to the next read of the board. */
 export function selectDeploys(entry: string | null): void {
   SelectionStore.place.value = "items";
   select(null);
@@ -179,7 +192,7 @@ export function selectDeploys(entry: string | null): void {
   DeploysStore.chosen.value = true;
   DeploysStore.deployedOpen.value = false;
   DeploysStore.deployedWhole.value = false;
-  readDeploys();
+  if (hostReached()) void readDeploys();
 }
 
 function leaveDeploys(): void {
@@ -243,15 +256,7 @@ export function showAddressed(): void {
   followSession(false);
   chooseSession();
   /* Beside the list, an empty address leaves what is on screen. */
-  const sid = SelectionStore.sid.value;
-  if (!hashTarget()) {
-    if (sid !== null) correctAddress(sid, SelectionStore.place.value);
-    else if (DeploysStore.chosen.value)
-      tellHistory({
-        what: "corrected",
-        address: { sid: null, entry: DeploysStore.opened.value },
-      });
-  }
+  if (!hashTarget()) addressWhatIsShown();
   redraw();
   followStarting(null);
 }

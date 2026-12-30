@@ -58,6 +58,8 @@ async function loaded() {
   vi.doMock("../../src/page.tsx", () => ({ makeRoomForSheet: () => {} }));
   const form = await import("../../src/deploy-form.ts");
   const store = await import("../../src/stores/deploys.ts");
+  const board = await import("../../src/stores/board.ts");
+  board.phase.value = "ready";
   store.answer.value = {
     stamp: "1",
     hub: { state: "none", needing: 0, canStart: false },
@@ -67,6 +69,7 @@ async function loaded() {
   return {
     form,
     store,
+    board,
     sent,
     answer: (body: object, status = 200) =>
       answer(new Response(JSON.stringify(body), { status })),
@@ -112,6 +115,39 @@ test("a note that is too long is not sent", async () => {
   assert.deepStrictEqual(form.queueShown()?.requested, []);
   assert.strictEqual(store.asking.value?.target.url, URL);
 });
+
+for (const [name, leave, back] of [
+  [
+    "while the host is away",
+    ({ board }) => (board.offline.value = true),
+    ({ board }) => (board.offline.value = false),
+  ],
+  [
+    "over the kept board",
+    ({ board }) => (board.phase.value = "kept"),
+    ({ board }) => (board.phase.value = "ready"),
+  ],
+] satisfies [
+  string,
+  (page: Awaited<ReturnType<typeof loaded>>) => unknown,
+  (page: Awaited<ReturnType<typeof loaded>>) => unknown,
+][])
+  test(`a request ${name} is not sent, shown or refused, and keeps its text`, async () => {
+    const page = await loaded();
+    const { form, store, sent } = page;
+    const queues: unknown[] = [];
+    form.askDeploy(TARGET);
+    form.changeRequestNote("after noon");
+    leave(page);
+    store.requests.subscribe((requests) => queues.push(requests));
+    await form.sendDeploy();
+    back(page);
+    assert.deepStrictEqual(sent, []);
+    assert.deepStrictEqual(queues, [{}]);
+    assert.deepStrictEqual(store.refusals.value, {});
+    assert.strictEqual(store.asking.value?.target.url, URL);
+    assert.strictEqual(store.requestDrafts.value[URL], "after noon");
+  });
 
 test("a refusal takes the entry back and leaves the form with its text", async () => {
   const { form, store, answer } = await loaded();

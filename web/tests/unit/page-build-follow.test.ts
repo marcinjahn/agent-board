@@ -1,12 +1,24 @@
 import assert from "node:assert";
 import { signal } from "@preact/signals";
+import type { VNode } from "preact";
 import { afterEach, beforeEach, test, vi } from "vitest";
 
-import type { Item, Session } from "../../src/payloads.ts";
+import type { DeployEntry, Item, Session } from "../../src/payloads.ts";
 import { KEEP_PAGE, keptPagePrefix } from "../../src/rules/page-build.ts";
 import type { SentMessage } from "../../src/rules/sent-messages.ts";
+import type * as Server from "../../src/server.ts";
 
 const PAGE = "https://mypc.tail1234.ts.net/a/";
+
+const MOCKED = [
+  "../../src/server.ts",
+  "../../src/stores/board.ts",
+  "../../src/board-reading.ts",
+  "../../src/deploys-reading.ts",
+  "../../src/page.tsx",
+  "../../src/terminal.ts",
+  "preact/hooks",
+];
 
 beforeEach(() => {
   vi.resetModules();
@@ -16,8 +28,7 @@ beforeEach(() => {
 afterEach(() => {
   vi.useRealTimers();
   vi.unstubAllGlobals();
-  vi.doUnmock("../../src/server.ts");
-  vi.doUnmock("../../src/stores/board.ts");
+  for (const module of MOCKED) vi.doUnmock(module);
 });
 
 class TextArea {
@@ -102,16 +113,19 @@ async function opened({
   const sessions = signal<Session[]>([]);
   const itemsBy = signal<Record<string, Item[]>>({});
 
-  vi.doMock("../../src/stores/board.ts", () => ({
+  vi.doMock("../../src/stores/board.ts", async (importOriginal) => ({
+    ...(await importOriginal<object>()),
+    phase: signal("ready"),
     offline,
     lastRead,
     sessions,
     itemsBy,
     starting: signal([]),
   }));
+  const server = await vi.importActual<typeof Server>("../../src/server.ts");
   vi.doMock("../../src/server.ts", () => ({
-    serverAddress: (path: string) => path,
-    writeUnderWay: () => state.writing,
+    ...server,
+    writeUnderWay: () => state.writing || server.writeUnderWay(),
     async request(path: string) {
       assert.strictEqual(path, "./");
       state.asked++;
@@ -275,9 +289,7 @@ function leaveMessage(
 ): void {
   listSession(run, session);
   run.Messages.sent.value = {
-    s1: [
-      { key: 1, text: "Go on", id: "m1", state, error: "", answeredAt: 1 },
-    ],
+    s1: [{ key: 1, text: "Go on", id: "m1", state, error: "", answeredAt: 1 }],
   };
 }
 
@@ -730,6 +742,125 @@ test("an open dialog holds the reload back until it is closed", async () => {
   assert.strictEqual(run.state.reloads, 0);
 
   dialog.open = false;
+  await readBoard(run);
+
+  assert.strictEqual(run.state.reloads, 1);
+});
+
+const DEPLOY: DeployEntry = {
+  url: "https://github.com/harbour/ferry-times/pull/12",
+  repo: "ferry-times",
+  number: 12,
+  title: "Show the winter timetable",
+  id: "7",
+  owner: "harbour",
+  order: 1,
+  state: "queued",
+  requestedBy: "owner",
+  requestedAt: "2026-03-04T10:00:00Z",
+  signals: [],
+  runs: [],
+  lines: [],
+  section: "waiting",
+  can: ["go_on", "note", "call_off", "resend"],
+};
+
+/* The deploys of a page that has read a board and the queue. A sheet is drawn by hand into a dialog of
+   its own: there is no document, and its effects run at once. */
+async function openedAtDeploys() {
+  vi.doMock("../../src/page.tsx", () => ({}));
+  vi.doMock("../../src/terminal.ts", () => ({}));
+  vi.doMock("../../src/board-reading.ts", () => ({ refresh: async () => {} }));
+  vi.doMock("../../src/deploys-reading.ts", () => ({
+    readDeploys: async () => {},
+  }));
+  vi.doMock("preact/hooks", async (importOriginal) => ({
+    ...(await importOriginal<object>()),
+    useRef: (current: unknown) => ({ current }),
+    useLayoutEffect: (effect: () => void) => effect(),
+  }));
+  const run = await opened();
+  const Store = await import("../../src/stores/deploys.ts");
+  Store.answer.value = {
+    stamp: "1",
+    hub: { state: "none", needing: 0, canStart: false },
+    entries: [DEPLOY],
+    offers: [],
+  };
+  vi.stubGlobal("matchMedia", () => ({ ...eventTarget(), matches: false }));
+  const { Sheet } = await import("../../src/components/sheet.tsx");
+
+  function sheetOf(draw: () => VNode<object>) {
+    const element = {
+      open: false,
+      isConnected: true,
+      showModal: () => (element.open = true),
+      close: () => (element.open = false),
+    };
+    const dialogRef = { current: element as unknown as HTMLDialogElement };
+    const redraw = () =>
+      Sheet({ ...(draw().props as Parameters<typeof Sheet>[0]), dialogRef });
+    redraw();
+    return redraw;
+  }
+
+  return { run, Store, sheetOf };
+}
+
+test("the open sheet of a deploy holds the reload back, and a draft of its note left in the closed one does not", async () => {
+  const { run, Store, sheetOf } = await openedAtDeploys();
+  const { DeployEntrySheet } =
+    await import("../../src/components/deploy-entry.tsx");
+  Store.opened.value = DEPLOY.id;
+  Store.noteDrafts.value = { [DEPLOY.id]: "after noon" };
+  const redraw = sheetOf(() => DeployEntrySheet({ timeLabels: 0 }));
+  run.Page.followPageBuild();
+  await settled();
+  await readBoard(run);
+  assert.strictEqual(run.state.reloads, 0);
+
+  Store.opened.value = null;
+  redraw();
+  await readBoard(run);
+
+  assert.deepStrictEqual(Store.noteDrafts.value, { [DEPLOY.id]: "after noon" });
+  assert.strictEqual(run.state.reloads, 1);
+});
+
+test("the open form of a deploy holds the reload back until it is closed", async () => {
+  const { run, Store, sheetOf } = await openedAtDeploys();
+  const { DeployForm } = await import("../../src/components/deploy-form.tsx");
+  Store.asking.value = { target: DEPLOY, about: DEPLOY.url };
+  const redraw = sheetOf(DeployForm);
+  run.Page.followPageBuild();
+  await settled();
+  await readBoard(run);
+  assert.strictEqual(run.state.reloads, 0);
+
+  Store.asking.value = null;
+  redraw();
+  await readBoard(run);
+
+  assert.strictEqual(run.state.reloads, 1);
+});
+
+test("a press on a deploy holds the reload back until the host has answered it", async () => {
+  const { run } = await openedAtDeploys();
+  const { pressEntry } = await import("../../src/deploys-presses.ts");
+  let answer!: (response: Response) => void;
+  const fetched = vi.fn(
+    () => new Promise<Response>((resolve) => (answer = resolve)),
+  );
+  vi.stubGlobal("fetch", fetched);
+  pressEntry(DEPLOY, "go_on");
+  assert.strictEqual(fetched.mock.calls.length, 1);
+  run.Page.followPageBuild();
+  await settled();
+  await readBoard(run);
+  assert.strictEqual(run.state.reloads, 0);
+
+  answer(new Response("{}"));
+  await settled();
   await readBoard(run);
 
   assert.strictEqual(run.state.reloads, 1);

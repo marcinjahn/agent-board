@@ -1,4 +1,9 @@
-import type { BrowserContext, Page } from "@playwright/test";
+import {
+  expect,
+  type BrowserContext,
+  type Locator,
+  type Page,
+} from "@playwright/test";
 
 import { expectBuild } from "./support/stand-in-host";
 
@@ -42,4 +47,10 @@ export async function openAgain(context: BrowserContext, address = "/") {
   const loads = countLoads(page);
   await page.goto(address);
   return { page, loads };
+}
+
+/** A control that writes takes no press while the host is not reached, and says why. */
+export async function expectHeld(control: Locator): Promise<void> {
+  await expect(control).toBeDisabled();
+  await expect(control).toHaveAccessibleDescription("The host is not reached.");
 }

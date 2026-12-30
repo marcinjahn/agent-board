@@ -3,6 +3,7 @@
 
 import { refresh } from "./board-reading.ts";
 import { readDeploys } from "./deploys-reading.ts";
+import { hostReached } from "./host-reached.ts";
 import type { DeployEntry } from "./payloads.ts";
 import { noteSent } from "./rules/deploys.ts";
 import type { EntryPress } from "./rules/deploys.ts";
@@ -27,7 +28,7 @@ export async function send(
   body: object,
   onAnswer?: (done: boolean) => void,
 ): Promise<boolean> {
-  if (DeploysStore.pressing.value[key]) return false;
+  if (!hostReached() || DeploysStore.pressing.value[key]) return false;
   put(DeploysStore.pressing, key, true);
   drop(DeploysStore.refusals, about);
   const refusal = await refusalOf(path, body);
@@ -77,6 +78,7 @@ function requestOf(
 }
 
 export function pressEntry(entry: DeployEntry, press: SentPress): void {
+  if (!hostReached()) return;
   DeploysStore.confirming.value = null;
   const { path, body } = requestOf(entry, press);
   void send(pressKey(entry.id, press), entry.id, path, body);

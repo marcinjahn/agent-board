@@ -1,4 +1,4 @@
-import type { Page, Route } from "@playwright/test";
+import type { BrowserContext, Page, Route } from "@playwright/test";
 
 import { BoardReplies, type BoardReply } from "./board-replies";
 import type {
@@ -70,6 +70,10 @@ export class DeployQueue {
   refusal = "";
   /** What keeps the server from starting a hub, or "". It queues a request all the same. */
   missing = "";
+  /** Whether the host is away: what the page asks or sends then counts, and gets no answer. */
+  away = false;
+  /** How often the page has asked for the queue. */
+  reads = 0;
   readonly sent: Sent[] = [];
   readonly #replies: BoardReplies;
 
@@ -77,19 +81,20 @@ export class DeployQueue {
     this.#replies = replies;
   }
 
-  /** `change` is for what else of the board's reply the scene changes. */
+  /** `change` is for what else of the board's reply the scene changes. A context is for a scene that
+      opens several pages, or one that asks while it opens. */
   static async of(
-    page: Page,
+    target: Page | BrowserContext,
     change: (reply: BoardReply) => void = () => {},
   ): Promise<DeployQueue> {
-    const replies = await BoardReplies.of(page);
+    const replies = await BoardReplies.of(target);
     const queue = new DeployQueue(replies);
     replies.change((reply) => {
       if (queue.known) reply.deploys = queue.#summary();
       else delete reply.deploys;
       change(reply);
     });
-    await page.route(/\/api\/deploy(s|-requests)(\/|\?|$)/, (route) =>
+    await target.route(/\/api\/deploy(s|-requests)(\/|\?|$)/, (route) =>
       queue.#answer(route),
     );
     return queue;
@@ -102,14 +107,17 @@ export class DeployQueue {
 
   async #answer(route: Route): Promise<void> {
     const request = route.request();
-    if (request.method() === "GET") {
+    const { pathname } = new URL(request.url());
+    const isRead = request.method() === "GET";
+    if (isRead) this.reads++;
+    else this.sent.push({ path: pathname, body: request.postDataJSON() });
+    if (this.away) return route.abort();
+    if (isRead) {
       await (this.unreadable
         ? route.fulfill({ status: 500, json: { error: this.unreadable } })
         : route.fulfill({ json: this.#reply() }));
       return;
     }
-    const { pathname } = new URL(request.url());
-    this.sent.push({ path: pathname, body: request.postDataJSON() });
     if (this.refusal)
       await route.fulfill({ status: 409, json: { error: this.refusal } });
     else if (this.missing && pathname === "/api/deploy-requests")

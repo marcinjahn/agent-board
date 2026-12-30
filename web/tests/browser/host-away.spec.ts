@@ -2,10 +2,11 @@
 
 import type { BrowserContext, Locator, Page } from "@playwright/test";
 
-import { changeSession, type BoardReply } from "./board-replies";
-import { leaveControl, openControl } from "./control-view";
-import { openAgain, openFirst } from "./kept-page";
+import { BoardReplies, changeSession } from "./board-replies";
+import { leaveControl, openControl, runUntil } from "./control-view";
+import { expectHeld, openAgain, openFirst } from "./kept-page";
 import { openItem, poll, rowOf } from "./overview";
+import { PhoneKeyboard } from "./phone-keyboard";
 import { rectangleOf } from "./support/geometry";
 import { expectBuild, type StandInHost } from "./support/stand-in-host";
 import { expect, testOnStandInHost as test } from "./support/test";
@@ -137,6 +138,9 @@ const minutesAgo = (minutes: number) =>
 const LONG_STOP =
   "Your turn: the last turn stopped on an error: the API had an error or was overloaded";
 
+/* The page's clock runs ahead of the board's, so near midnight the pause is told with its day. */
+const PAUSED_SINCE = /^Paused since (\d{1,2} [A-Z][a-z]+ )?\d{1,2}:\d\d$/;
+
 /** Sessions on a desk: what their header says over the kept board and after the first read. */
 const STATES = [
   {
@@ -173,8 +177,8 @@ const STATES = [
         pausedAt: minutesAgo(1),
       },
     }),
-    kept: /^Paused since \d+:\d\d$/,
-    read: /^Paused since \d+:\d\d$/,
+    kept: PAUSED_SINCE,
+    read: PAUSED_SINCE,
     isLong: false,
   },
   {
@@ -203,13 +207,8 @@ async function answerWith(
   sid: string,
   fields: Record<string, unknown>,
 ): Promise<void> {
-  await context.route(/\/api\/board(?:\?|$)/, async (route) => {
-    const response = await route.fetch().catch(() => null);
-    if (!response) return route.abort();
-    const reply = (await response.json()) as BoardReply;
-    changeSession(reply, sid, fields);
-    await route.fulfill({ response, json: reply });
-  });
+  const replies = await BoardReplies.of(context);
+  replies.change((reply) => changeSession(reply, sid, fields));
 }
 
 test("a phone says a pause under its bar without a running time until the first read, which moves nothing", async ({
@@ -647,18 +646,11 @@ test("a write is refused at once while the host is away, and works without a rel
   expect(loads()).toBe(1);
 });
 
-const NOT_REACHED = "The host is not reached.";
-
 const boxIn = (page: Page, place: "overview" | "control") =>
   page.locator(`.message-box[data-place="${place}"]`);
 
 const picturesIn = (page: Page, place: "overview" | "control") =>
   boxIn(page, place).getByRole("button", { name: "Add images" });
-
-async function expectHeld(control: Locator): Promise<void> {
-  await expect(control).toBeDisabled();
-  await expect(control).toHaveAccessibleDescription(NOT_REACHED);
-}
 
 /**
  * Stands in for the server's delivery of messages to a session, which delivers them all unless
@@ -667,17 +659,14 @@ async function expectHeld(control: Locator): Promise<void> {
 async function standInForDelivery(page: Page, sid: string) {
   const delivery = { texts: [] as string[], refusal: "" };
   const listed: { id: string; state: "delivered" }[] = [];
-  await page.route(/\/api\/board(?:\?|$)/, async (route) => {
-    const response = await route.fetch().catch(() => null);
-    if (!response) return route.abort();
-    const reply = (await response.json()) as BoardReply;
+  const replies = await BoardReplies.of(page);
+  replies.change((reply) =>
     changeSession(reply, sid, {
       takesMessages: true,
       images: true,
       messages: listed,
-    });
-    await route.fulfill({ response, json: reply });
-  });
+    }),
+  );
   await page.route("**/api/sessions/*/messages", async (route) => {
     const { text } = route.request().postDataJSON() as { text: string };
     const id = `m-${delivery.texts.push(text)}`;
@@ -771,6 +760,96 @@ test("a message that was not delivered stays as it is while the host is away, an
   await expect(line).toContainText("Delivered.");
   expect(delivery.texts).toEqual(Array(2).fill("Label shelf 3 first."));
 });
+
+/** The colours of a control, of which a key draws its ground and edge on its face. */
+const coloursOf = (control: Locator) =>
+  control.evaluate((button) => {
+    for (const transition of button.getAnimations()) transition.finish();
+    const face = getComputedStyle(button.querySelector(".key-face") ?? button);
+    return {
+      ink: getComputedStyle(button).color,
+      ground: face.backgroundColor,
+      edge: face.borderTopColor,
+    };
+  });
+
+async function coloursWhilePressed(page: Page, control: Locator) {
+  const { left, top, width, height } = await rectangleOf(control);
+  await page.mouse.move(left + width / 2, top + height / 2);
+  await page.mouse.down();
+  const pressed = await coloursOf(control);
+  await page.mouse.up();
+  return pressed;
+}
+
+for (const { where, keyboardOpen, forcedColors } of [
+  { where: "", keyboardOpen: false, forcedColors: "none" },
+  {
+    where: " while the on-screen keyboard is open",
+    keyboardOpen: true,
+    forcedColors: "none",
+  },
+  {
+    where: " with forced colours",
+    keyboardOpen: false,
+    forcedColors: "active",
+  },
+] as const)
+  test(`a held key and picture button look like disabled ones, also under a press${where}`, async ({
+    page,
+    host,
+    sessions,
+    terminal,
+    isMobile,
+  }) => {
+    test.skip(!isMobile, "a desk has no row of keys");
+    await page.emulateMedia({ forcedColors });
+    const keyboard = await PhoneKeyboard.of(page);
+    const { sid } = await sessions.add();
+    await standInForDelivery(page, sid);
+    await openControl(page, terminal, sid);
+    await boxIn(page, "control").locator(".message-text").tap();
+    if (keyboardOpen) {
+      await keyboard.leaves({ height: 440, top: 0 });
+      await expect(page.locator(".wrap")).toHaveAttribute(
+        "data-keyboard",
+        "session",
+      );
+    }
+    const key = (name: string) =>
+      page.locator("#key-row").getByRole("button", { name, exact: true });
+    const controls = {
+      "the Enter key": key("Enter"),
+      "the Up arrow key": key("Up arrow"),
+      // With forced colours the browser draws the border of this button, by the attribute it knows.
+      ...(forcedColors === "none" && {
+        "the picture button": picturesIn(page, "control"),
+      }),
+    };
+
+    host.stop();
+    await poll(page);
+    const held: Record<string, Awaited<ReturnType<typeof coloursOf>>> = {};
+    for (const [name, control] of Object.entries(controls)) {
+      await expectHeld(control);
+      held[name] = await coloursOf(control);
+      expect
+        .soft(await coloursWhilePressed(page, control), `${name} under a press`)
+        .toEqual(held[name]);
+    }
+
+    await terminal.close();
+    for (const [name, control] of Object.entries(controls)) {
+      await runUntil(page, `${name} is disabled`, () =>
+        control.evaluate((button: HTMLButtonElement) => button.disabled),
+      );
+      const disabled = await coloursOf(control);
+      // Forced colours draw the text of every button that is not disabled alike.
+      if (forcedColors === "active")
+        expect.soft(held[name].edge, name).toBe(disabled.edge);
+      else expect.soft(held[name], name).toEqual(disabled);
+    }
+  });
 
 test("the Overview's picture button opens Control while the host is away, where the button for pictures is held", async ({
   page,

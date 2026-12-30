@@ -715,6 +715,70 @@ test("the kept board has nothing asked of the host but the board", async () => {
     assert.ok(!page.log.includes(asked), asked);
 });
 
+const SUMMARY = { stamp: "1", waiting: 1, underWay: 0, offered: 0, calls: [] };
+const withDeploys = { ...twoSessions, deploys: SUMMARY };
+const QUEUE = {
+  stamp: "1",
+  hub: { state: "none", needing: 0, canStart: false },
+  entries: [],
+  offers: [],
+};
+
+const queueReads = (requests: { path: string }[]) =>
+  requests.filter(({ path }) => path.endsWith("api/deploys")).length;
+
+for (const [hash, entry] of [
+  ["#deploys", null],
+  ["#deploys/ferry-41", "ferry-41"],
+] as const)
+  for (const [name, board] of [
+    ["with a summary", withDeploys],
+    ["without one", twoSessions],
+  ] as const)
+    test(`a kept board ${name} stays at ${hash}, and the first read brings the queue once`, async () => {
+      const page = await onKeptBoard(board, hash);
+      const deploys = await import("../../src/stores/deploys.ts");
+      page.reading.startPolling();
+      assert.strictEqual(page.board.phase.value, "kept");
+      assert.ok(page.stored.has(KEPT_BOARD));
+      assert.strictEqual(deploys.chosen.value, true);
+
+      await page.requests[0]?.fail();
+      assert.strictEqual(queueReads(page.requests), 0);
+      assert.strictEqual(deploys.opened.value, entry);
+      assert.strictEqual(page.location.hash, hash);
+
+      page.reading.poll();
+      await page.requests[1]?.answer(board);
+      await settled();
+      assert.strictEqual(queueReads(page.requests), 1);
+      assert.strictEqual(page.location.hash, hash);
+      assert.strictEqual(page.pushState.mock.calls.length, 0);
+    });
+
+test("a queue stays while the host is away, and is read once with the first board after", async () => {
+  const page = await loaded("#deploys");
+  const deploys = await import("../../src/stores/deploys.ts");
+  page.reading.poll();
+  await page.requests[0]?.answer(withDeploys);
+  assert.strictEqual(queueReads(page.requests), 1);
+  await page.requests[1]?.answer(QUEUE);
+
+  page.reading.poll();
+  await page.requests[2]?.fail();
+  page.reading.poll();
+  await page.requests[3]?.fail();
+  assert.strictEqual(queueReads(page.requests), 1);
+  assert.deepStrictEqual(deploys.answer.value, QUEUE);
+
+  page.reading.poll();
+  await page.requests[4]?.answer({
+    ...withDeploys,
+    deploys: { ...SUMMARY, stamp: "2" },
+  });
+  assert.strictEqual(queueReads(page.requests), 2);
+});
+
 test("the kept board has no starting session looked up", async () => {
   const page = await onKeptBoard(twoSessions, "#starting:new");
   const { followStarting } = await import("../../src/selected-session.ts");

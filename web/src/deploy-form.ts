@@ -2,6 +2,7 @@
    an item, with the note for the hub. */
 
 import { REQUEST_PATH, send } from "./deploys-presses.ts";
+import { hostReached } from "./host-reached.ts";
 import { tellHistory } from "./page-history.ts";
 import { makeRoomForSheet } from "./page.tsx";
 import type { DeployEntry } from "./payloads.ts";
@@ -64,7 +65,7 @@ export function isAsked(url: string): boolean {
 /* The queue shows the entry at once, and has it no more when the server refuses it. */
 export async function sendDeploy(): Promise<void> {
   const asking = DeploysStore.asking.value;
-  if (!asking) return;
+  if (!asking || !hostReached()) return;
   const { target, about } = asking;
   const { url } = target;
   const text = DeploysStore.requestDrafts.value[url] ?? "";

@@ -8,6 +8,7 @@ import type { Arrangement } from "../../src/rules/page-layout.ts";
 beforeEach(() => vi.resetModules());
 afterEach(() => {
   vi.unstubAllGlobals();
+  vi.doUnmock("../../src/deploys-reading.ts");
   vi.doUnmock("../../src/page.tsx");
   vi.doUnmock("../../src/redraw.ts");
   vi.doUnmock("../../src/terminal.ts");
@@ -46,9 +47,17 @@ async function loaded(arrangement: Arrangement, hash = "") {
     showTerminalState: () => {},
     terminalConnection: () => null,
   }));
-  const { chooseSession, followSession, leaveLostPlace } =
-    await import("../../src/selected-session.ts");
+  const readDeploys = vi.fn(async () => {});
+  vi.doMock("../../src/deploys-reading.ts", () => ({ readDeploys }));
+  const {
+    addressWhatIsShown,
+    chooseOnKeptBoard,
+    chooseSession,
+    followSession,
+    leaveLostPlace,
+  } = await import("../../src/selected-session.ts");
   const Board = await import("../../src/stores/board.ts");
+  const Deploys = await import("../../src/stores/deploys.ts");
   const Layout = await import("../../src/stores/layout.ts");
   const Selection = await import("../../src/stores/selection.ts");
   Layout.arrangement.value = arrangement;
@@ -66,12 +75,17 @@ async function loaded(arrangement: Arrangement, hash = "") {
     hash: location.hash,
   });
   return {
+    addressWhatIsShown,
+    chooseOnKeptBoard,
     chooseSession,
     followSession,
     leaveLostPlace,
     onScreen,
     location,
+    stored,
+    readDeploys,
     Board,
+    Deploys,
     Selection,
   };
 }
@@ -137,6 +151,68 @@ describe("with the list beside the session", () => {
       hash: "#a",
     });
   });
+});
+
+describe("on the kept board", () => {
+  for (const arrangement of ["desk", "phone"] as const)
+    for (const [hash, entry] of [
+      ["#deploys", null],
+      ["#deploys/ferry-41", "ferry-41"],
+    ] as const)
+      test(`the address ${hash} shows the deploys on a ${arrangement} and reads no queue`, async () => {
+        const page = await loaded(arrangement, hash);
+        page.Board.phase.value = "kept";
+        const before = new Map(page.stored);
+        page.chooseOnKeptBoard();
+        assert.strictEqual(page.Deploys.chosen.value, true);
+        assert.strictEqual(page.Deploys.opened.value, entry);
+        assert.deepStrictEqual(page.onScreen(), {
+          sid: null,
+          place: "items",
+          hash,
+        });
+        assert.deepStrictEqual(page.stored, before);
+        assert.strictEqual(page.readDeploys.mock.calls.length, 0);
+      });
+
+  test("deploys on screen stay beside the list without an address, which the first read gives them", async () => {
+    const page = await loaded("desk", "#deploys");
+    page.Board.phase.value = "kept";
+    page.chooseOnKeptBoard();
+    page.location.hash = "";
+    page.chooseOnKeptBoard();
+    assert.strictEqual(page.Deploys.chosen.value, true);
+    assert.deepStrictEqual(page.onScreen(), LIST);
+
+    page.Board.phase.value = "ready";
+    page.chooseSession();
+    page.addressWhatIsShown();
+    assert.strictEqual(page.Deploys.chosen.value, true);
+    assert.strictEqual(page.location.hash, "#deploys");
+  });
+
+  test("on a phone an address without deploys leads from them to the list", async () => {
+    const page = await loaded("phone", "#deploys");
+    page.Board.phase.value = "kept";
+    page.chooseOnKeptBoard();
+    page.location.hash = "";
+    page.chooseOnKeptBoard();
+    assert.strictEqual(page.Deploys.chosen.value, false);
+  });
+});
+
+test("the queue is read as the deploys come on screen, but not while the host is away", async () => {
+  const page = await loaded("desk", "#deploys");
+  page.chooseSession();
+  assert.strictEqual(page.readDeploys.mock.calls.length, 1);
+
+  page.location.hash = "#a";
+  page.chooseSession();
+  page.Board.offline.value = true;
+  page.location.hash = "#deploys";
+  page.chooseSession();
+  assert.strictEqual(page.Deploys.chosen.value, true);
+  assert.strictEqual(page.readDeploys.mock.calls.length, 1);
 });
 
 describe("a place that the session does not have", () => {

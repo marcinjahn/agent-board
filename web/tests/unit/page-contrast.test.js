@@ -38,7 +38,7 @@ const INKS = {
   "mark-bad": ".hint.bad",
   "mark-turn": ".chip.merged, .chip.turn",
   "key-ink": ".key",
-  "key-ink-off": ".key:disabled",
+  "key-ink-off": '.key:is(:disabled, [aria-disabled="true"])',
   "keyboard-ink": `${KEYBOARD_LOOK} .field`,
   "keyboard-ink-off": `${KEYBOARD_LOOK} .field:disabled, ${KEYBOARD_LOOK} .field::placeholder`,
 };
@@ -121,7 +121,12 @@ const FUNCTION_AT_REST = keyFace(
 const KEY_LOOKS = {
   page: {
     atRest: [LETTER_AT_REST, FUNCTION_AT_REST],
-    pressed: [keyFace("key-pressed", ".key:active:not(:disabled) > .key-face")],
+    pressed: [
+      keyFace(
+        "key-pressed",
+        '.key:active:not(:disabled, [aria-disabled="true"]) > .key-face',
+      ),
+    ],
   },
   keyboard: {
     atRest: [
@@ -132,13 +137,16 @@ const KEY_LOOKS = {
     pressed: [
       keyFace(
         "key-function",
-        '.wrap[data-keyboard] .control-input .key[data-kind="letter"]:active:not(:disabled) > .key-face',
+        '.wrap[data-keyboard] .control-input .key[data-kind="letter"]:active:not(:disabled, [aria-disabled="true"]) > .key-face',
       ),
       keyFace(
         "key-letter",
-        '.wrap[data-keyboard] .control-input .key[data-kind="function"]:active:not(:disabled) > .key-face',
+        '.wrap[data-keyboard] .control-input .key[data-kind="function"]:active:not(:disabled, [aria-disabled="true"]) > .key-face',
       ),
-      keyFace("key-letter", `${KEYBOARD_BUTTON}:active:not(:disabled)`),
+      keyFace(
+        "key-letter",
+        `${KEYBOARD_BUTTON}:active:not(:disabled, [aria-disabled="true"])`,
+      ),
     ],
   },
 };

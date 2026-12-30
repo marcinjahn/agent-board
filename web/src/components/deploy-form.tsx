@@ -15,6 +15,7 @@ import { deployRef, noteFits } from "../rules/deploys.ts";
 import * as DeploysStore from "../stores/deploys.ts";
 import { deployRowId } from "./deploy-entry.tsx";
 import { DeployNoteField } from "./deploy-note-field.tsx";
+import { hostHeld } from "./host-held.ts";
 import { RefusalLine } from "./row-parts.tsx";
 import { Sheet } from "./sheet.tsx";
 import { rowElement } from "./tracked-row.ts";
@@ -66,6 +67,7 @@ export function DeployForm() {
               form={FORM_ID}
               class="btn primary"
               disabled={underWay || !noteFits(text)}
+              {...hostHeld()}
             >
               Deploy
             </button>
