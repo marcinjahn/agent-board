@@ -1,0 +1,381 @@
+import assert from "node:assert";
+import { test } from "vitest";
+
+import type {
+  UsageAccount,
+  UsageReply,
+  UsageTold,
+} from "../../src/payloads.ts";
+import type { Answered } from "../../src/rules/answered.ts";
+import {
+  isUsageReply,
+  shortForm,
+  usagePart,
+} from "../../src/rules/usage-accounts.ts";
+import off from "../fixtures/payloads/usage-off.ts";
+import told from "../fixtures/payloads/usage.ts";
+
+const NOW = Date.parse("2030-01-01T04:00:00Z");
+const MINUTE = 60_000;
+
+/* The words as they read, with every space a plain one. */
+const plain = (value: unknown): unknown =>
+  JSON.parse(JSON.stringify(value).replaceAll("\u00a0", " "));
+
+const inMinutes = (minutes: number) =>
+  new Date(NOW + minutes * MINUTE).toISOString();
+
+const row = (
+  label: string,
+  more: Partial<UsageAccount> = {},
+): UsageAccount => ({ label, status: "ok", ...more });
+
+const used = (
+  label: string,
+  percent: number,
+  more: Partial<UsageAccount> = {},
+) =>
+  row(label, {
+    fiveHour: { percent, resetsAt: inMinutes(134) },
+    ...more,
+  });
+
+const answered = (reply: Partial<UsageTold>): Answered<UsageReply> => ({
+  kind: "answered",
+  at: NOW,
+  reply: {
+    enabled: true,
+    state: "ok",
+    intervalMinutes: 5,
+    activeWithinMinutes: 20,
+    ...reply,
+  },
+});
+
+function partOf(reply: Partial<UsageTold>, now = NOW) {
+  return usagePart(answered(reply), now);
+}
+
+function accountsOf(reply: Partial<UsageTold>, now = NOW) {
+  const part = partOf(reply, now);
+  assert.ok(part.kind === "accounts", part.kind);
+  return part.accounts;
+}
+
+const only = (account: UsageAccount, now = NOW) =>
+  accountsOf({ accounts: [account] }, now)[0]!;
+
+const labels = (reply: Partial<UsageTold>, now = NOW) =>
+  accountsOf(reply, now).map(({ label }) => label);
+
+test("the server's answers are told apart from anything else", () => {
+  for (const reply of [told, off]) assert.ok(isUsageReply(reply));
+  for (const other of [null, "no", {}, { enabled: true }])
+    assert.ok(!isUsageReply(other));
+  assert.ok(!isUsageReply({ enabled: true, state: "ok", accounts: [{}] }));
+});
+
+test("nothing is shown before an answer, without the route or with usage off", () => {
+  const none: Answered<UsageReply>[] = [
+    { kind: "awaited" },
+    { kind: "absent" },
+    { kind: "answered", reply: off, at: NOW },
+  ];
+  for (const held of none)
+    assert.deepStrictEqual(usagePart(held, NOW), { kind: "nothing" });
+});
+
+test("a part without accounts is one quiet line, with its reason where there is one", () => {
+  const expected: [Partial<UsageTold>, string, string | null][] = [
+    [{ state: "no_reading_yet" }, "no usage reading yet", null],
+    [{ state: "no_accounts", accounts: [] }, "no accounts in cswap", null],
+    [{ state: "ok", accounts: [] }, "no accounts in cswap", null],
+    [
+      { state: "not_available", reason: "tool_not_found" },
+      "usage not available",
+      "cswap was not found",
+    ],
+    [
+      { state: "not_available", reason: "something_newer" },
+      "usage not available",
+      "the reading did not succeed",
+    ],
+    [
+      { state: "stale", reason: "no_recent_run" },
+      "no accounts in cswap",
+      "no reading ran lately",
+    ],
+    [{ state: "something_newer" }, "usage not available", null],
+  ];
+  for (const [reply, words, reason] of expected)
+    assert.deepStrictEqual(partOf(reply), { kind: "quiet", words, reason });
+});
+
+test("each reason of the server has its own words", () => {
+  const reasons = [
+    "tool_not_found",
+    "run_not_started",
+    "too_much_output",
+    "took_too_long",
+    "no_answer",
+    "unreadable_answer",
+    "tool_error",
+    "unsupported_version",
+    "run_under_way",
+    "no_recent_run",
+    "unknown",
+  ];
+  const said = reasons.map((reason) => {
+    const part = partOf({ state: "not_available", reason });
+    assert.ok(part.kind === "quiet");
+    return part.reason;
+  });
+  assert.strictEqual(new Set(said).size, reasons.length);
+});
+
+test("current readings stand first, by the higher of their windows, ties as the server has them", () => {
+  const accounts = [
+    used("north", 20),
+    used("south", 10, {
+      sevenDay: { percent: 90, resetsAt: inMinutes(3000) },
+    }),
+    used("harbour", 20),
+    row("pier-two"),
+  ];
+  assert.deepStrictEqual(labels({ accounts }), [
+    "south",
+    "north",
+    "harbour",
+    "pier-two",
+  ]);
+});
+
+test("then old and ended readings, then unreadable ones, and last those without limits", () => {
+  const accounts = [
+    row("key", { status: "api_key" }),
+    row("broken", { status: "error" }),
+    row("ended", { fiveHour: { ended: true } }),
+    used("signed-out", 99, { status: "sign_in_needed", active: true }),
+    used("old", 95, { status: "stale" }),
+    row("new", { status: "something_newer" }),
+    row("bare", { status: "no_credentials" }),
+    used("busy", 1),
+  ];
+  assert.deepStrictEqual(labels({ accounts }), [
+    "busy",
+    "ended",
+    "old",
+    "broken",
+    "new",
+    "key",
+    "signed-out",
+    "bare",
+  ]);
+});
+
+test("in a stale answer no reading is current, and being active moves nobody", () => {
+  const accounts = [
+    used("north", 10),
+    used("south", 80, { active: true }),
+    row("key", { status: "api_key" }),
+  ];
+  assert.deepStrictEqual(labels({ state: "stale", accounts }), [
+    "north",
+    "south",
+    "key",
+  ]);
+  const stale = accountsOf({ state: "stale", accounts });
+  assert.ok(stale.every(({ isOld }) => isOld));
+  assert.deepStrictEqual(labels({ accounts }), ["south", "north", "key"]);
+});
+
+test("a window that passes while the page is open ends, also for the order", () => {
+  const accounts = [
+    used("north", 90, {
+      fiveHour: { percent: 90, resetsAt: inMinutes(10) },
+    }),
+    used("south", 40),
+  ];
+  const later = NOW + 10 * MINUTE;
+  assert.deepStrictEqual(labels({ accounts }), ["north", "south"]);
+  assert.deepStrictEqual(labels({ accounts }, later), ["south", "north"]);
+  assert.deepStrictEqual(accountsOf({ accounts }, later)[1]!.fiveHour, {
+    kind: "ended",
+    words: "window ended",
+  });
+});
+
+test("a short form shows its places and counts the other accounts the server sent", () => {
+  const form = (count: number, places: number) => {
+    const accounts = Array.from({ length: count }, (_, index) =>
+      used("account-" + index, index),
+    );
+    const part = partOf({ accounts, accountsLeftOut: 3 });
+    if (part.kind !== "accounts") return null;
+    assert.strictEqual(part.leftOut, 3);
+    const { shown, more } = shortForm(part.accounts, places);
+    return [shown.length, more];
+  };
+  assert.strictEqual(form(0, 2), null);
+  assert.deepStrictEqual(form(1, 2), [1, 0]);
+  assert.deepStrictEqual(form(2, 1), [1, 1]);
+  assert.deepStrictEqual(form(8, 3), [3, 5]);
+});
+
+test("an account without limits is not the only one shown while another exists", () => {
+  const accounts = accountsOf({
+    accounts: [
+      row("key", { status: "api_key" }),
+      row("broken", { status: "unknown" }),
+    ],
+  });
+  assert.strictEqual(shortForm(accounts, 1).shown[0]!.label, "broken");
+});
+
+test("a window says its percentage, but 100 only when it is reached", () => {
+  const expected: [percent: number, text: string, share: number][] = [
+    [0, "0%", 0],
+    [12.5, "13%", 0.125],
+    [99.4, "99%", 0.994],
+    [99.9, "99%", 0.999],
+    [100, "100%", 1],
+    [130.6, "131%", 1],
+  ];
+  for (const [percent, text, share] of expected) {
+    const { fiveHour } = only(used("north", percent));
+    assert.ok(fiveHour?.kind === "current");
+    assert.strictEqual(fiveHour.percent, text);
+    assert.ok(Math.abs(fiveHour.share! - share) < 1e-9, `${percent}`);
+  }
+});
+
+test("a window without a percentage or a reset has no figure, bar or time", () => {
+  const { fiveHour, sevenDay } = only(row("north", { fiveHour: {} }));
+  assert.deepStrictEqual(fiveHour, {
+    kind: "current",
+    percent: null,
+    share: null,
+    timeLeft: null,
+  });
+  assert.strictEqual(sevenDay, null);
+});
+
+test("the time until a reset is rounded down, in a short and a long form", () => {
+  const expected: [minutes: number, short: string][] = [
+    [0.5, "under 1 min"],
+    [14.9, "14 min"],
+    [120, "2 h"],
+    [134, "2 h 14 min"],
+    [24 * 60 - 1, "23 h 59 min"],
+    [3 * 24 * 60 + 5 * 60 + 59, "3 d 5 h"],
+  ];
+  for (const [minutes, short] of expected) {
+    const window = { percent: 1, resetsAt: inMinutes(minutes) };
+    const { fiveHour } = only(row("north", { fiveHour: window }));
+    assert.ok(fiveHour?.kind === "current");
+    assert.deepStrictEqual(plain(fiveHour.timeLeft), {
+      short,
+      long: "resets in " + short,
+    });
+    assert.doesNotMatch(fiveHour.timeLeft!.long, / /);
+  }
+  const passed = { percent: 1, resetsAt: inMinutes(0) };
+  assert.strictEqual(
+    only(row("north", { fiveHour: passed })).fiveHour?.kind,
+    "ended",
+  );
+});
+
+test("an account whose limits cannot be shown has one line and nothing of an old reading", () => {
+  const expected: [status: string, line: string][] = [
+    ["sign_in_needed", "sign in again in cswap"],
+    ["no_credentials", "no credentials in cswap"],
+    ["api_key", "an API key has no limits"],
+    ["error", "could not be read"],
+    ["unknown", "could not be read"],
+  ];
+  for (const [status, line] of expected) {
+    const account = used("north", 50, { status, ageSeconds: 900 });
+    assert.deepStrictEqual(only(account), {
+      label: "north",
+      isOld: true,
+      fiveHour: null,
+      sevenDay: null,
+      line,
+      age: null,
+      activity: null,
+    });
+  }
+});
+
+test("a reading that is not current says its age, which grows with the page's clock", () => {
+  const old = used("north", 5, { status: "stale", ageSeconds: 26 * 60 });
+  assert.strictEqual(plain(only(old).age), "read 26 min ago");
+  assert.strictEqual(plain(only(old, NOW + 5 * MINUTE).age), "read 31 min ago");
+  assert.strictEqual(only(used("north", 5, { ageSeconds: 40 })).age, null);
+});
+
+const activityOf = (more: Partial<UsageAccount>, now = NOW) =>
+  plain(only(row("north", more), now).activity);
+
+test("an account is active until its last rise is too long ago, and then not known", () => {
+  const rose = { active: true, roseSecondsAgo: 4 * 60 };
+  const active = {
+    state: "active",
+    words: "active · use last rose 4 min ago",
+  };
+  assert.deepStrictEqual(activityOf(rose), active);
+  assert.strictEqual(
+    only(row("north", rose), NOW + 16 * MINUTE).activity?.state,
+    "active",
+  );
+  assert.deepStrictEqual(activityOf(rose, NOW + 16 * MINUTE + 1000), {
+    state: "not_known",
+    words: "not known yet",
+  });
+});
+
+test("an account that is not active says since when, and one not known says so", () => {
+  assert.deepStrictEqual(activityOf({ active: false }), {
+    state: "not_active",
+    words: "no rise in the last 20 min",
+  });
+  assert.deepStrictEqual(
+    activityOf({ active: false, roseSecondsAgo: 2 * 3600 }),
+    {
+      state: "not_active",
+      words: "no rise in the last 20 min · last rose 2 h ago",
+    },
+  );
+  assert.deepStrictEqual(activityOf({}), {
+    state: "not_known",
+    words: "not known yet",
+  });
+});
+
+test("a server that does not say how active is measured gets no words about it", () => {
+  const [account] = accountsOf({
+    activeWithinMinutes: undefined,
+    accounts: [row("north", { active: true, roseSecondsAgo: 1 })],
+  });
+  assert.strictEqual(account!.activity, null);
+});
+
+test("the server's own sample is drawn in the order of its readings", () => {
+  const part = usagePart({ kind: "answered", reply: told, at: NOW }, NOW);
+  assert.ok(part.kind === "accounts");
+  assert.deepStrictEqual(
+    part.accounts.map(({ label }) => label),
+    [
+      "south",
+      "north",
+      "pier-two",
+      "harbour",
+      "boathouse",
+      "lighthouse",
+      "breakwater",
+      "slipway",
+    ],
+  );
+  assert.strictEqual(part.leftOut, 2);
+});

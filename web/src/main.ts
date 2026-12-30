@@ -34,6 +34,7 @@ import { followTime } from "./passing-time.ts";
 import { followNotifications, openPush } from "./push.ts";
 import { followHolds, redraw, requestRedraw } from "./redraw.ts";
 import "./registered-views.ts";
+import { followResources } from "./resource-reading.ts";
 import { followMenu, followPane } from "./sheet-place.ts";
 import { followSight } from "./step-work.ts";
 import * as BoardStore from "./stores/board.ts";
@@ -109,6 +110,7 @@ NotificationStore.readSwitchFacts();
 openPush();
 startPolling();
 readAddresses();
+followResources();
 
 window.addEventListener("focus", function () {
   tellPageFocused(true);

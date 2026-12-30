@@ -20,7 +20,7 @@ use tokio::task::JoinHandle;
 
 use crate::common::{Harness, capture_logs, logged};
 
-const SHORT: Duration = Duration::from_millis(50);
+pub(crate) const SHORT: Duration = Duration::from_millis(50);
 /// Longer than any test, so that only the run at start happens.
 const ENDLESS: Duration = Duration::from_hours(1);
 const PATIENCE: Duration = Duration::from_secs(10);
@@ -32,12 +32,12 @@ const NOW: &str = "2030-01-01T04:00:00Z";
 /// A `systemd-run`, which runs one program at a time under a unit's name and keeps its arguments, a
 /// `systemctl` that knows the living unit, and a `cswap` whose answer a test can change and hold
 /// back.
-struct UserManager {
+pub(crate) struct UserManager {
     directory: TempDir,
 }
 
 impl UserManager {
-    fn new() -> Self {
+    pub(crate) fn new() -> Self {
         let directory = tempfile::tempdir().expect("a directory for the stand-ins");
         let manager = Self { directory };
         fs::create_dir(manager.path("units")).expect("a directory for the units");
@@ -94,11 +94,11 @@ fi
         self.directory.path().join(name)
     }
 
-    fn tool(&self) -> String {
+    pub(crate) fn tool(&self) -> String {
         text(&self.path(PATH_MARKER).join("cswap"))
     }
 
-    fn settings(&self) -> UsageRunSettings {
+    pub(crate) fn settings(&self) -> UsageRunSettings {
         UsageRunSettings {
             systemd_run: text(&self.path("systemd-run")),
             systemctl: text(&self.path("systemctl")),
@@ -115,7 +115,7 @@ fi
         fs::rename(part, self.path("answer")).expect("the answer in place");
     }
 
-    fn answers(&self, answer: &Value) {
+    pub(crate) fn answers(&self, answer: &Value) {
         self.runs_script(&format!("printf '%s' '{answer}'"));
     }
 
@@ -195,18 +195,18 @@ fn now() -> Timestamp {
 
 /// A clock that stands still until a test moves it.
 #[derive(Clone)]
-struct Clock(Arc<Mutex<Timestamp>>);
+pub(crate) struct Clock(Arc<Mutex<Timestamp>>);
 
 impl Clock {
-    fn new() -> Self {
+    pub(crate) fn new() -> Self {
         Self(Arc::new(Mutex::new(now())))
     }
 
-    fn time(&self) -> Timestamp {
+    pub(crate) fn time(&self) -> Timestamp {
         *self.0.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    fn move_to(&self, time: &str) {
+    pub(crate) fn move_to(&self, time: &str) {
         *self.0.lock().unwrap_or_else(PoisonError::into_inner) = time.parse().expect("a timestamp");
     }
 }
@@ -224,7 +224,7 @@ fn accounts(alias: &str) -> Value {
     })
 }
 
-async fn until(mut holds: impl FnMut() -> bool, what: &str) {
+pub(crate) async fn until(mut holds: impl FnMut() -> bool, what: &str) {
     let waiting = async {
         while !holds() {
             tokio::time::sleep(POLL).await;
@@ -237,8 +237,8 @@ async fn until(mut holds: impl FnMut() -> bool, what: &str) {
 }
 
 /// A board that reads the usage through a [`UserManager`].
-struct Reader {
-    board: Harness,
+pub(crate) struct Reader {
+    pub(crate) board: Harness,
     background: JoinHandle<()>,
 }
 
@@ -247,7 +247,7 @@ impl Reader {
         Self::start_with(manager.tool(), refresh, manager.settings())
     }
 
-    fn start_with(command: String, refresh: Duration, settings: UsageRunSettings) -> Self {
+    pub(crate) fn start_with(command: String, refresh: Duration, settings: UsageRunSettings) -> Self {
         let board = Harness::with_usage_runs(
             |config| {
                 config.usage.enabled = true;
@@ -260,7 +260,7 @@ impl Reader {
         Self { board, background }
     }
 
-    fn usage(&self) -> UsageSnapshot {
+    pub(crate) fn usage(&self) -> UsageSnapshot {
         usage(&self.board.app)
     }
 
@@ -274,7 +274,7 @@ impl Reader {
         Some(self.usage().failure?.to_string())
     }
 
-    async fn until_label(&self, label: &str) {
+    pub(crate) async fn until_label(&self, label: &str) {
         until(|| self.label().as_deref() == Some(label), label).await;
     }
 
@@ -283,7 +283,7 @@ impl Reader {
     }
 
     /// Stops the server, which must not wait for a run.
-    async fn stop(self) {
+    pub(crate) async fn stop(self) {
         self.board.app.shutdown().cancel();
         tokio::time::timeout(PATIENCE, self.background)
             .await

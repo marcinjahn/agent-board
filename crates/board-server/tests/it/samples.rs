@@ -10,12 +10,14 @@ mod addresses;
 mod board;
 mod deploys;
 mod initiative;
+mod machine;
 mod pausing;
 mod push;
 mod sessions;
 mod start;
 mod task_work;
 mod terminal;
+mod usage;
 
 use std::fs::{self, File};
 use std::path::{Path, PathBuf};

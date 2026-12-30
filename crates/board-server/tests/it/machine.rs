@@ -36,7 +36,7 @@ const NOW: &str = "2030-01-01T04:00:00Z";
 const NOW_WRITTEN: &str = "2030-01-01T04:00:00.000Z";
 
 /// A board that reads made-up files, which a test writes.
-struct Machine {
+pub(crate) struct Machine {
     files: TempDir,
     board: Harness,
     background: JoinHandle<()>,
@@ -50,7 +50,7 @@ impl Machine {
 
     /// As [`Self::start`], with the configuration that `configure` makes given the directory of
     /// the files, and the settings that `adjust` makes.
-    fn start_with(
+    pub(crate) fn start_with(
         configure: impl FnOnce(&mut Config, &Path),
         adjust: impl FnOnce(&mut MachineSettings),
         write: impl FnOnce(&Files),
@@ -88,7 +88,7 @@ impl Machine {
     }
 
     /// Asks until the answer is as `holds` says.
-    async fn until(&self, holds: impl Fn(&Value) -> bool, what: &str) -> Value {
+    pub(crate) async fn until(&self, holds: impl Fn(&Value) -> bool, what: &str) -> Value {
         let waiting = async {
             loop {
                 let answer = self.answer().await;
@@ -104,7 +104,7 @@ impl Machine {
     }
 
     /// The board of a session that runs for as long as the returned file is kept.
-    fn live_session(&self, sid: &str, name: &str, program: u32) -> File {
+    pub(crate) fn live_session(&self, sid: &str, name: &str, program: u32) -> File {
         self.board.write_board(
             sid,
             &json!({
@@ -124,7 +124,7 @@ impl Machine {
     }
 
     /// Answers as the session host `name` with the pid `session_host`, which runs `program`.
-    fn serve_session_host(
+    pub(crate) fn serve_session_host(
         &self,
         name: &str,
         location: SessionLocation,
@@ -159,7 +159,7 @@ impl Machine {
         });
     }
 
-    async fn stop(self) {
+    pub(crate) async fn stop(self) {
         self.board.app.shutdown().cancel();
         tokio::time::timeout(PATIENCE, self.background)
             .await
@@ -169,16 +169,16 @@ impl Machine {
 }
 
 /// The directory of the control sockets beside the made-up files of `directory`.
-fn sockets_in(directory: &Path) -> PathBuf {
+pub(crate) fn sockets_in(directory: &Path) -> PathBuf {
     let sockets = directory.join("sockets");
     fs::create_dir_all(&sockets).expect("a directory for the sockets");
     sockets
 }
 
-struct Files(PathBuf);
+pub(crate) struct Files(pub(crate) PathBuf);
 
 impl Files {
-    fn write(&self, name: &str, text: &str) {
+    pub(crate) fn write(&self, name: &str, text: &str) {
         // Renamed into place, so that no sample reads half a file.
         let part = self.0.join(format!("{name}.part"));
         let directory = part.parent().expect("a file in a directory");

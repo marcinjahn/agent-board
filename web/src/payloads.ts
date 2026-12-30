@@ -636,6 +636,76 @@ export type Address = {
   phoneLink?: true;
 };
 
+/* Of the usage of the subscriptions, `GET /api/usage`. */
+
+export type UsageReply = { enabled: false } | UsageTold;
+
+/** The answer while the usage is read. Without a reading it has no accounts. */
+export type UsageTold = {
+  enabled: true;
+  state: OrNewer<
+    "no_reading_yet" | "not_available" | "stale" | "no_accounts" | "ok"
+  >;
+  reason?: string;
+  intervalMinutes: number;
+  activeWithinMinutes?: number;
+  readSecondsAgo?: number;
+  accounts?: UsageAccount[];
+  accountsLeftOut?: number;
+};
+
+export type UsageAccount = {
+  label: string;
+  status: OrNewer<
+    | "ok"
+    | "stale"
+    | "error"
+    | "sign_in_needed"
+    | "no_credentials"
+    | "api_key"
+    | "unknown"
+  >;
+  reason?: string;
+  ageSeconds?: number;
+  active?: boolean;
+  roseSecondsAgo?: number;
+  fiveHour?: UsageWindow;
+  sevenDay?: UsageWindow;
+};
+
+export type UsageWindow =
+  { ended: true } | { ended?: never; percent?: number; resetsAt?: string };
+
+/* Of the machine's CPU and memory, `GET /api/machine`. */
+
+export type MeterState = OrNewer<"ok" | "measuring" | "not_available">;
+
+export type MachineReply = {
+  cpu: {
+    state: MeterState;
+    percent?: number;
+    history: { at: string; percent: number }[];
+  };
+  memory: {
+    state: MeterState;
+    usedBytes?: number;
+    totalBytes?: number;
+    history: { at: string; usedBytes: number }[];
+  };
+  sessions: {
+    state: MeterState;
+    list: MachineSession[];
+    other?: UsedResources;
+  };
+};
+
+export type MachineSession = UsedResources & {
+  sessionId: string;
+  state: OrNewer<"ok" | "measuring" | "cannot_be_read">;
+};
+
+export type UsedResources = { cpuPercent?: number; memoryBytes?: number };
+
 /* Of an image, `POST /api/sessions/{sid}/images`. */
 
 export type ImageMediaType =

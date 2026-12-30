@@ -6,6 +6,7 @@ import {
   clockOrDay,
   duration,
   lasting,
+  timeLeft,
   tookFor,
 } from "../../src/rules/time-ago.ts";
 
@@ -59,6 +60,20 @@ test("what a call took is said from a second on, in two units at most", () => {
     [3_905_000, "1 h 5 min"],
   ];
   for (const [ms, text] of expected) assert.strictEqual(tookFor(ms), text);
+});
+
+test("the time that is left is rounded down, in two units at most, without a place to break", () => {
+  const expected: [seconds: number, text: string][] = [
+    [-MINUTE, "under\u00a01\u00a0min"],
+    [59 * SECOND, "under\u00a01\u00a0min"],
+    [60 * SECOND, "1\u00a0min"],
+    [2 * HOUR + 59 * SECOND, "2\u00a0h"],
+    [2 * HOUR + 14 * MINUTE, "2\u00a0h\u00a014\u00a0min"],
+    [24 * HOUR + 59 * MINUTE, "1\u00a0d"],
+    [77 * HOUR, "3\u00a0d\u00a05\u00a0h"],
+  ];
+  for (const [seconds, text] of expected)
+    assert.strictEqual(timeLeft(seconds * 1000), text, `${seconds} s`);
 });
 
 test("a time of the same day is its time of day, of another its day alone, which does not break", () => {

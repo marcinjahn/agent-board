@@ -35,6 +35,7 @@
   | `ending.ts`           | ending a session: the confirmation, requests and each session's last failure    |
   | `images.ts`           | the images given to the shown session that are not in its prompt yet            |
   | `layout.ts`           | arrangement, keyboard, panes, handles, the open menu, settings and shortcuts    |
+  | `machine.ts`          | the CPU and memory of the server's machine, as the server last told them        |
   | `notifications.ts`    | the notification switches and the subscription to push notifications            |
   | `remembered.ts`       | what the browser remembers from one visit to the next, and its storage          |
   | `opened.ts`           | the row that is open by itself                                                  |
@@ -45,6 +46,7 @@
   | `step-work.ts`        | what the server has told of the work on the step whose sheet is open            |
   | `tap.ts`              | a tap on a notification: awaited, where it lands and the row it points at       |
   | `terminal.ts`         | the terminal of the open Control view and its connection                        |
+  | `usage.ts`            | the usage of the subscriptions, as the server last told it                      |
 
   `stores/keyed.ts` is no store: its `put()` and `drop()` change a signal that holds a record by
   key. Keep these rules:

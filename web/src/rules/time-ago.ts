@@ -13,10 +13,29 @@ const DAY = new Intl.DateTimeFormat("en-GB", {
 /* How long ago `iso` was, in words and rounded down; "" where it is no time. */
 export function ago(iso: string): string {
   const time = Date.parse(iso);
-  if (isNaN(time)) return "";
-  const minutes = Math.floor((Date.now() - time) / 60000);
+  return isNaN(time) ? "" : agoAfter(Date.now() - time);
+}
+
+/* As ago(), for something that was `ms` milliseconds ago. */
+export function agoAfter(ms: number): string {
+  const minutes = Math.floor(ms / 60000);
   if (minutes < 1) return "just" + NO_BREAK + "now";
   return inOneUnit(minutes) + NO_BREAK + "ago";
+}
+
+/* How long `ms` milliseconds still are, rounded down to the minute and in two units at most. */
+export function timeLeft(ms: number): string {
+  const minutes = Math.floor(ms / 60000);
+  if (minutes < 1) return unbroken("under 1 min");
+  const hours = Math.floor(minutes / 60);
+  if (hours < 1) return unbroken(minutes + " min");
+  if (hours < 24) return unbroken(inUnits(hours, "h", minutes % 60, "min"));
+  return unbroken(inUnits(Math.floor(hours / 24), "d", hours % 24, "h"));
+}
+
+/* `words` so that they stay on one line. */
+export function unbroken(words: string): string {
+  return words.replaceAll(" ", NO_BREAK);
 }
 
 /* For how long something has lasted that began at `iso`, rounded down, so that it never says more
