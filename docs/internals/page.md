@@ -210,11 +210,15 @@
   `BoardStore.phase` at "kept", until the first read: meanwhile no terminal opens, no details are
   asked for and nothing is marked as seen, and a tapped notification waits for the read. A copy that
   the device refuses leaves no older one behind, and one that cannot be read is deleted.
+- Over the kept board the terminal pane says "The board is being read.", and "The host is not
+  reached." only once the host is away. Pause all stands there from the start, held and without a
+  number until the server has said what can be done with the sessions; only a server without session
+  controls takes it away.
 - The host is away (`BoardStore.offline`) from the first read of the board that fails or stays
   unanswered for 10 s until the next one that succeeds. `rules/host-away.ts` has the words. A control
-  that writes asks `hostReached()` of `web/src/host-reached.ts`: without the host it is
-  `aria-disabled` with "The host is not reached." as its title, and nothing is queued for later. A new
-  control that writes does the same.
+  that writes asks `hostReached()` of `web/src/host-reached.ts`, which is false while the host is
+  away and before the first read: it is then `aria-disabled` with "The host is not reached." as its
+  title, and nothing is queued for later. A new control that writes does the same.
 - `web/src/session-controls.ts` asks `GET /api/session-controls` what can be done with each session.
   The answer costs the server more than the board does, so it follows a read of the board only when
   the board changed or 10 s have passed, and a press at once. A request without an answer is given up
@@ -532,6 +536,11 @@ What browsers do, as read on 2026-12-30:
   Control for images.
 - The draft of each session is in `stores/messages.ts`, shared by every box and moved when the
   session goes on under a new id. It and the messages sent are in memory only.
+- While the host is away nothing is sent and nothing is kept to be sent later: without
+  `hostReached()` neither sender sends, the text stays in its field and a failed message stays as it
+  is. "Send", "Send again" and the picture button of the Control view are held as every control that
+  writes is. What only opens something stays pressable, the Overview's picture button and "Open
+  Control" among them, as do "Copy" and "Discard".
 - `message-delivery.ts` sends, `sent-messages.ts` keeps each message until it is delivered or the
   user decides, and follows the board's `messages`; `rules/sent-messages.ts` says what each line
   reads and offers.
@@ -585,13 +594,14 @@ What browsers do, as read on 2026-12-30:
 
 - `session-follow.ts` holds the rule by which a page follows a session to
   its new `sid` after `/clear` or a resume: which `sid` the page wants, where `moved` (the top-level
-  object of `GET /api/board`, old `sid` to new `sid`) leads, whether a kept board without its link is
-  followed, and when to hold the terminal during the gap between the old session's end and the new
-  one's start. `terminalSwitch()` says what a replacing terminal takes over from the one on screen:
-  the focus, only if it was in that terminal, and whether the message box keeps what
-  it holds. `itemPlace()` finds the item a row's input is for, or says that its session or item is
-  gone; it never follows `moved`, since items stay under the old `sid`. The server only remembers the moves; the link stays in the board file, and
-  `moved` decides nothing but where a page looks.
+  object of `GET /api/board`, old `sid` to new `sid`) leads, whether the page also leaves an ended
+  session's board whose link has moved on, and when to hold the terminal during the gap between the
+  old session's end and the new one's start. `terminalSwitch()` says what a replacing terminal takes
+  over from the one on screen: the focus, only if it was in that terminal, and whether the message
+  box keeps what it holds. `itemPlace()` finds the item a row's input is for, or says that its
+  session or item is gone; it never follows `moved`, since items stay under the old `sid`. The server
+  only remembers the moves; the link stays in the board file, and `moved` decides nothing but where a
+  page looks.
 - `session-starting.ts` holds the rule for a starting session on screen,
   a session host the board server started through `POST /api/start` to which no live session is
   linked yet: on each poll, whether the page stays on the terminal, asks `GET /api/start/<name>`, follows the session to its `sid`, or reports that
@@ -761,9 +771,24 @@ with the script and the stylesheet it names.
   a 304. If they differ, it has the worker keep the host's build, unless that build already waits for
   its reload, and reloads, once for each build: `agent-board.reloaded-for` in `sessionStorage` holds
   the build it reloaded for, and a window that cannot store it is not reloaded. This also works
-  without a worker. `mayReload()` says what holds a
-  reload back; it is tried again after every read of the board. Whatever new part of the page holds
-  something the user would lose belongs into `reloadHolds()`.
+  without a worker.
+- **Asking the worker to keep.** The worker acknowledges the message at once and sends the result
+  when the keep is over, and the page waits 10 s in all. A worker that acknowledged and gives no
+  result in that time counts as a host that does not answer, as it may still be fetching: the page
+  does not reload, and a later comparison asks again. One that does not acknowledge is an older
+  worker and counts as none, so the page reloads, once for that build and under the usual holds. So
+  an open window also follows a host that is put back to an older version.
+- **What holds a reload back.** `mayReload()` says it, and it is tried again after every read of the
+  board: a page that is hidden, an open start form, sheet or menu, a write without an answer, a key in
+  the focused terminal less than 10 s ago, images being made ready or sent, and unsent text. Text in
+  the field with the focus, the terminal's apart, always holds. Other unsent text holds where
+  `holdsReload()` says that the user can still send it or that it is on its way: the draft of an
+  answer while its item is open and either not yet answered or in the form to change the answer; the
+  draft of a message, and one shown as failed, unconfirmed or of unknown outcome, while its session
+  still takes messages, from the board or through the terminal of its Control view; a message still
+  being sent; images not sent while their session's terminal is live. Other such text is lost when the
+  page takes up a new version. Whatever new part of the page holds something the user would lose
+  belongs into `reloadHolds()`.
 - **The way back.** An earlier `service-worker.js` without a `fetch` handler takes over when the host
   serves it, and the page is then the host's. It does not delete the caches.
 - **Deleting what the device holds.** `deleteKeptPage()` of `page-build.ts` deletes every cache of the

@@ -105,9 +105,9 @@ This repository holds the server and the tools that build and install it.
     secure address opens as an app of its own), `deploy-hub.user.js` (the userscript that adds a
     "Send to deploy-hub" button to GitHub pull requests), the favicon in plain and badged form as SVG
     with the rasters generated from it by `scripts/render-rasters` (the ICO that browsers request
-    unasked, the phone home-screen icon and the icons that the manifest names), `symbols.ttf` and `symbols-v2.ttf`, links to the fonts in
-    `vendor/nerd-fonts/` and `vendor/nerd-fonts-2/`, and `symbols-v2-licences.txt`, a link to the
-    licences of the second.
+    unasked, the phone home-screen icon and the icons that the manifest names), `symbols.ttf` and
+    `symbols-v2.ttf`, links to the fonts in `vendor/nerd-fonts/` and `vendor/nerd-fonts-2/`, and
+    `symbols-v2-licences.txt`, a link to the licences of the second.
   - `web/build/`: the two plugins of the page build (the development server, and further views for
     a test), the comment that puts a package's licence into the page, and the licence check of the
     page's packages.
@@ -543,10 +543,19 @@ moment later, and one that stays in sight all day follows an update within about
 replaces its kept page only when all files of the new one have arrived whole. The reload waits:
 
 - while the page is hidden;
-- while a text or an image is not sent: a draft of an answer, a message, a field you type in;
+- while the field you are in, other than the terminal, has text in it;
+- while you have a draft of an answer to an item that is open and has no answer yet, or whose form
+  to change the answer is open;
+- while a message for a session that can still take messages is a draft, or is shown as failed, not
+  confirmed or not known to have arrived, and while a message is being sent;
+- while images wait to be sent to a session whose terminal the Control view can still show, and
+  while images are being made ready or sent;
 - while the form of a new session, the settings, a menu or a sheet is open;
 - while something you pressed is being carried out;
 - for 10 seconds after a key in the terminal.
+
+Other text that you have not sent, such as a message for a session that takes none any more, is lost
+when the page takes up a new version.
 
 **The kept board.** The browser also keeps the last board it read, with the time of the reading, in
 its storage for the board's address, under `agent-board.kept-board.` and the page's path. It is the
@@ -560,7 +569,10 @@ read it, also without the board. Nothing else that the board answers is kept.
 seconds, a phone says "Reconnecting…", and a desk shows a note with the command that starts the board
 server. You can read what is there and go on writing, and drafts stay. Buttons that would change
 something are off, with "The host is not reached." as the reason, and nothing you press is sent
-later. All of it works again after the next read, without a reload.
+later. The same holds for the message box: nothing is sent and nothing is kept to be sent later, what
+you wrote stays in its field, and a message that failed stays as it is, with its "Send again" off.
+What only opens something, such as "Open Control", can still be pressed. All of it works again after
+the next read, without a reload.
 
 **At a plain `http` address** other than `localhost`, such as the local name, browsers allow no
 service worker. The page then does not open without the board, and there are no push notifications and
@@ -1802,18 +1814,19 @@ left where it is.
 
 An open page follows the move. At every board poll, on load and when the address changes, a page
 whose wanted `sid` (the one in the address, or else the one on screen) is gone from the board goes to
-the `sid` that `moved` leads to. A page whose wanted board was kept without the link (shown as ended)
-follows only if its terminal was on screen (the Control view, alone or in its pane of the
-side-by-side layout) or the address has the Control form (`#<sid>/control`); a page showing only the
-reading view of a kept board stays there, and that board stays reachable under its own address and
-among the ended sessions. The page follows a chain of moves and stops at a circle, at a `sid` that is
+the `sid` that `moved` leads to. Where the wanted `sid` is still on the board as an ended session,
+whose link has moved on, the page follows only if its terminal was on screen (the Control view, alone
+or in its pane of the side-by-side layout) or the address has the Control form (`#<sid>/control`); a
+page showing only the reading view of the ended session's board stays there, and that board stays
+reachable under its own address and among the ended sessions. The page follows a chain of moves and stops at a circle, at a `sid` that is
 not on the board and after 10 steps. It rewrites the address in the same form, carries the remembered
 view over to the new `sid` and leaves tabs that are not on screen alone. If the focus was in the
 terminal when the page replaced it with the new one, the focus goes into the new terminal; a focus
 anywhere else, such as the message box, is left where it is. Text in the message box stays in it.
 A page that was asleep for
 more than an hour, or was open across a restart of the server, finds no move and falls back as it
-always did: to the session on screen, then to the first live one, or it shows the kept board.
+always did: to the session on screen, then to the first live one, or it shows the ended session's
+board.
 
 Claude Code ends the old session before it starts the new one, so for a moment the old `sid` is not
 live and has no move yet. While the page's terminal connection for it is open and the server has not
