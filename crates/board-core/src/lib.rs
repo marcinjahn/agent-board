@@ -8,6 +8,7 @@ pub mod config;
 pub mod delivery;
 pub mod delivery_mark;
 pub mod deploy;
+pub mod deploy_queue;
 pub mod deployments;
 pub mod derived_state;
 pub mod dialog;

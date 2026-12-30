@@ -37,6 +37,9 @@ use crate::pull_request::PullRequest;
 /// How long a message may be on its way before it stands as unconfirmed.
 pub const CONFIRMED_WITHIN: Duration = Duration::from_secs(30);
 
+/// What the message of a deploy request says of its deployment.
+pub(crate) const DEPLOY_REQUESTED: &str = "deploy requested";
+
 const CLOSED_BY_USER: &str = "closed by the user";
 
 /// The fields of a delivery that tell of its typed message.
@@ -134,17 +137,18 @@ pub fn message(board: &Board, sid: &str, input: &Input) -> Result<Option<String>
     }
     let text = match input.kind {
         InputKind::HandBack => hand_back_text(&input.item, &item),
-        InputKind::Request => requested_pull(board, input).map(|pull| {
-            format!(
-                "Board: deploy requested: {} (deployment {})",
-                pull.url(),
-                input.item
-            )
-        }),
+        InputKind::Request => requested_pull(board, input)
+            .map(|pull| deployment_text(DEPLOY_REQUESTED, &pull.url(), &input.item)),
     };
     Ok(text
         .zip(input.reference)
         .map(|(text, reference)| format!("{text} {}", mark(sid, reference))))
+}
+
+/// What a message about one deployment says: `what`, which is fixed words, the address as the
+/// server parsed it and the deployment's id.
+pub(crate) fn deployment_text(what: &str, url: &str, id: &str) -> String {
+    format!("Board: {what}: {url} (deployment {id})")
 }
 
 /// What the message of a hand-back says.

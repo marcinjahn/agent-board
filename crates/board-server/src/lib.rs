@@ -8,6 +8,7 @@ mod caller_kinds;
 mod callers_record;
 pub mod cleanup;
 mod controllable;
+pub mod deploy_queue;
 mod directory_checks;
 mod ending;
 mod error;

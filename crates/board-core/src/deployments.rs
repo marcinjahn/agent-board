@@ -187,28 +187,47 @@ impl Address {
         }
     }
 
-    fn repository(&self) -> &str {
+    /// The id of the deployment in the deploy queue, which tells apart repositories of the same
+    /// name.
+    #[must_use]
+    pub fn entry_id(&self) -> String {
+        let (owner, repository) = (self.owner(), self.repository());
+        match self {
+            Self::PullRequest(pull) => format!("deploy-{owner}-{repository}-{}", pull.number()),
+            Self::WorkflowRun(run) => format!("deploy-{owner}-{repository}-run-{}", run.id()),
+        }
+    }
+
+    pub(crate) fn owner(&self) -> &str {
+        match self {
+            Self::PullRequest(pull) => pull.owner(),
+            Self::WorkflowRun(run) => run.owner(),
+        }
+    }
+
+    pub(crate) fn repository(&self) -> &str {
         match self {
             Self::PullRequest(pull) => pull.repository(),
             Self::WorkflowRun(run) => run.repository(),
         }
     }
 
-    fn number(&self) -> Option<u64> {
+    pub(crate) fn number(&self) -> Option<u64> {
         match self {
             Self::PullRequest(pull) => Some(pull.number()),
             Self::WorkflowRun(_) => None,
         }
     }
 
-    fn title(&self) -> String {
+    pub(crate) fn title(&self) -> String {
         match self {
             Self::PullRequest(pull) => pull_request_title(pull.repository(), pull.number()),
             Self::WorkflowRun(run) => format!("{} run {}", run.repository(), run.id()),
         }
     }
 
-    fn url(&self) -> String {
+    /// The URL in its normal form.
+    pub(crate) fn url(&self) -> String {
         match self {
             Self::PullRequest(pull) => pull.url(),
             Self::WorkflowRun(run) => run.url(),
@@ -374,30 +393,40 @@ pub fn run(
     row_id: &str,
     report: &RunReport<'_>,
 ) -> Result<Applied, DeploymentError> {
-    find_row(board, row_id)?;
+    let mut runs = stored_runs(&find_row(board, row_id)?).to_vec();
+    report_run(&mut runs, report)?;
+    change(board, write, row_id, |row| row.set("runs", runs))
+}
+
+/// Adds the reported run to `runs`, or updates the one of the same address.
+///
+/// # Errors
+///
+/// Returns [`DeploymentError::NotARun`] when the report's `url` is not that of a workflow run.
+pub(crate) fn report_run(
+    runs: &mut Vec<Value>,
+    report: &RunReport<'_>,
+) -> Result<(), DeploymentError> {
     let address = WorkflowRun::from_url(report.url).ok_or(DeploymentError::NotARun)?;
-    change(board, write, row_id, |row| {
-        let mut runs = stored_runs(row).to_vec();
-        let known = runs
-            .iter_mut()
-            .filter_map(Value::as_object_mut)
-            .find(|run| {
-                run.get("url")
-                    .and_then(Value::as_str)
-                    .and_then(WorkflowRun::from_url)
-                    .as_ref()
-                    == Some(&address)
-            });
-        if let Some(run) = known {
-            report.write_to(run);
-        } else {
-            let mut run = Fields::new();
-            run.insert("url".to_owned(), address.url().into());
-            report.write_to(&mut run);
-            runs.push(Value::Object(run));
-        }
-        row.set("runs", runs);
-    })
+    let known = runs
+        .iter_mut()
+        .filter_map(Value::as_object_mut)
+        .find(|run| {
+            run.get("url")
+                .and_then(Value::as_str)
+                .and_then(WorkflowRun::from_url)
+                .as_ref()
+                == Some(&address)
+        });
+    if let Some(run) = known {
+        report.write_to(run);
+    } else {
+        let mut run = Fields::new();
+        run.insert("url".to_owned(), address.url().into());
+        report.write_to(&mut run);
+        runs.push(Value::Object(run));
+    }
+    Ok(())
 }
 
 impl RunReport<'_> {
@@ -517,20 +546,47 @@ pub fn latest_row_of<'a>(
     boards: &'a [(String, Board)],
     pull: &PullRequest,
 ) -> Option<(&'a str, WaitedRow)> {
-    boards
-        .iter()
-        .flat_map(|(sid, board)| board.items().map(move |(_, item)| (sid.as_str(), item)))
-        .filter(|(_, item)| {
-            is_row(item) && item.url().and_then(PullRequest::from_url).as_ref() == Some(pull)
-        })
-        .max_by(|(one_sid, one), (other_sid, other)| {
-            (one.seq(), one.updated_at(), one_sid).cmp(&(
-                other.seq(),
-                other.updated_at(),
-                other_sid,
+    newest_row_of(boards, &Address::PullRequest(pull.clone()))
+        .map(|found| (found.sid, waited_row(&found.row)))
+}
+
+/// A row and where it is.
+pub(crate) struct FoundRow<'a> {
+    pub sid: &'a str,
+    pub board: &'a Board,
+    pub id: &'a str,
+    pub row: Item<&'a Fields>,
+}
+
+/// The rows of all boards.
+pub(crate) fn all_rows(boards: &[(String, Board)]) -> impl Iterator<Item = FoundRow<'_>> {
+    boards.iter().flat_map(|(sid, board)| {
+        board
+            .items()
+            .filter(|(_, item)| is_row(item))
+            .map(move |(id, row)| FoundRow {
+                sid,
+                board,
+                id,
+                row,
+            })
+    })
+}
+
+/// The row of the address that was written last: see [`latest_row_of`].
+pub(crate) fn newest_row_of<'a>(
+    boards: &'a [(String, Board)],
+    address: &Address,
+) -> Option<FoundRow<'a>> {
+    all_rows(boards)
+        .filter(|found| found.row.url().and_then(Address::from_url).as_ref() == Some(address))
+        .max_by(|one, other| {
+            (one.row.seq(), one.row.updated_at(), one.sid).cmp(&(
+                other.row.seq(),
+                other.row.updated_at(),
+                other.sid,
             ))
         })
-        .map(|(sid, item)| (sid, waited_row(&item)))
 }
 
 fn waited_row<F: Borrow<Fields>>(row: &Item<F>) -> WaitedRow {
@@ -540,14 +596,17 @@ fn waited_row<F: Borrow<Fields>>(row: &Item<F>) -> WaitedRow {
         deploy_state: text("deployState"),
         title: text("title"),
         note: text("note"),
-        runs: stored_runs(row)
-            .iter()
-            .filter_map(|run| run.get("url")?.as_str())
-            .map(|url| RunAddress {
-                url: url.to_owned(),
-            })
-            .collect(),
+        runs: run_addresses(stored_runs(row)),
     }
+}
+
+pub(crate) fn run_addresses(runs: &[Value]) -> Vec<RunAddress> {
+    runs.iter()
+        .filter_map(|run| run.get("url")?.as_str())
+        .map(|url| RunAddress {
+            url: url.to_owned(),
+        })
+        .collect()
 }
 
 fn is_row<F: Borrow<Fields>>(item: &Item<F>) -> bool {
@@ -580,7 +639,7 @@ pub(crate) fn is_row_of<F: Borrow<Fields>>(item: &Item<F>, address: &Address) ->
 
 /// Whether nothing is left to do for the row. An item write may close a row without a word on its
 /// state, or the other way round, so either tells.
-fn is_finished<F: Borrow<Fields>>(row: &Item<F>) -> bool {
+pub(crate) fn is_finished<F: Borrow<Fields>>(row: &Item<F>) -> bool {
     !row.is_open()
         || row
             .deploy_state()
@@ -588,17 +647,21 @@ fn is_finished<F: Borrow<Fields>>(row: &Item<F>) -> bool {
             .is_some_and(|state| state.status() != "open")
 }
 
-fn stored_runs<F: Borrow<Fields>>(row: &Item<F>) -> &[Value] {
+pub(crate) fn stored_runs<F: Borrow<Fields>>(row: &Item<F>) -> &[Value] {
     row.get("runs")
         .and_then(Value::as_array)
         .map_or(&[], Vec::as_slice)
 }
 
-fn has_ended(run: &Value) -> bool {
+pub(crate) fn has_ended(run: &Value) -> bool {
+    run_state(run).is_some_and(RunState::has_ended)
+}
+
+/// The state of a stored run, if it is one a session can write.
+pub(crate) fn run_state(run: &Value) -> Option<RunState> {
     run.get("state")
         .and_then(Value::as_str)
         .and_then(RunState::stored)
-        .is_some_and(RunState::has_ended)
 }
 
 fn set_state(row: &mut Item<&mut Fields>, state: RowState) {

@@ -38,6 +38,12 @@ impl WorkflowRun {
         })
     }
 
+    /// The owner of the repository, as it was written.
+    #[must_use]
+    pub fn owner(&self) -> &str {
+        &self.owner
+    }
+
     /// The name of the repository without its owner, as it was written.
     #[must_use]
     pub fn repository(&self) -> &str {

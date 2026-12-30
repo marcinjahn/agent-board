@@ -29,7 +29,7 @@ use crate::store::{Store, StoreError};
 use crate::time::{epoch_seconds, format_seconds};
 
 /// The deploy states that end a request.
-const DEPLOY_OVER: [&str; 3] = [
+pub(crate) const DEPLOY_OVER: [&str; 3] = [
     RowState::Succeeded.as_str(),
     RowState::Failed.as_str(),
     RowState::Cancelled.as_str(),
@@ -106,6 +106,24 @@ struct Pull {
     /// The URL in its normal form, whichever way the request wrote it.
     url: String,
     address: Address,
+}
+
+/// The pull request at `url`, if deploy requests are taken for its owner. `owners` are lowercased.
+///
+/// # Errors
+///
+/// Returns [`Refusal::NotAPullRequest`] or [`Refusal::ForeignOwner`].
+pub fn taken_pull(url: Option<&str>, owners: &BTreeSet<String>) -> Result<PullRequest, Refusal> {
+    let pull = url
+        .and_then(PullRequest::from_url)
+        .ok_or(Refusal::NotAPullRequest)?;
+    if owners.contains(&pull.owner().to_ascii_lowercase()) {
+        Ok(pull)
+    } else {
+        Err(Refusal::ForeignOwner {
+            owner: pull.owner().to_owned(),
+        })
+    }
 }
 
 /// The deploy requests of one state directory.
@@ -236,13 +254,7 @@ impl<'a, P: Fn(&str, &Board) -> bool> Deploys<'a, P> {
     }
 
     fn parse_pull(&self, url: Option<&str>) -> Result<Pull, Refusal> {
-        let address = url
-            .and_then(PullRequest::from_url)
-            .ok_or(Refusal::NotAPullRequest)?;
-        let owner = address.owner().to_owned();
-        if !self.owners.contains(&owner.to_ascii_lowercase()) {
-            return Err(Refusal::ForeignOwner { owner });
-        }
+        let address = taken_pull(url, self.owners)?;
         let (repo, number, url) = (
             address.repository().to_owned(),
             address.number(),
@@ -264,6 +276,12 @@ impl<'a, P: Fn(&str, &Board) -> bool> Deploys<'a, P> {
         session.accepts_deploy_requests()
             && !session.is_archived()
             && (self.is_reachable)(sid, board)
+    }
+
+    /// The session a new request goes to, if a deploy hub runs.
+    #[must_use]
+    pub fn hub_session<'b>(&self, boards: &'b [(String, Board)]) -> Option<&'b str> {
+        self.hub(boards).map(|index| boards[index].0.as_str())
     }
 
     /// The board a new request goes to: of those of the hubs, the one written to last.
