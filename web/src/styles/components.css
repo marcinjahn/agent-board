@@ -534,7 +534,8 @@
 
   /* In the gap on the left of its part. That of a part which begins a line is outside the box, which
      cuts it off, so that no line begins or ends with one. */
-  .line-part + .line-part::before {
+  .line-part + .line-part::before,
+  .line-part-time::before {
     content: "·";
     position: absolute;
     left: calc(-1 * var(--part-gap));
@@ -574,6 +575,34 @@
     overflow: hidden;
   }
 
+  /* A text and its time on lines that no other part shares. The box of the two is only as wide as
+     they are, so that the time of a short text is right behind it. */
+  .line-part.with-time {
+    display: flex;
+    flex: 0 0 100%;
+  }
+
+  .line-part.with-time > span {
+    display: flow-root;
+  }
+
+  /* The time floats at the end of the last line in sight, below a float as high as the lines above
+     that one, so that the limit of lines cuts words and never the time. The percentage counts
+     because the box is stretched in its flex line. */
+  .line-part.with-time > span::before {
+    content: "";
+    float: right;
+    height: calc(100% - var(--leading-line));
+  }
+
+  .line-part-time {
+    position: relative;
+    float: right;
+    clear: right;
+    margin-left: var(--part-gap);
+    white-space: nowrap;
+  }
+
   /* The line of a row of a plan may begin with a mark, beside which its parts wrap. */
   .grouped-row[data-step] .grouped-line-words {
     display: flex;
@@ -584,13 +613,14 @@
     flex: 1 1 auto;
   }
 
-  /* The bar of a phase in progress, a thin line as wide as the row's text. The fill has the whole
+  /* The bar of a phase in progress, a thin line under the row's text. It ends short of the column,
+     so that neither the outline of a row nor its hover tint touches it. The fill has the whole
      height, so the edge is painted as the last background, seen only where nothing is filled. */
   .grouped-row[data-step] .meter {
     --filled: calc(var(--share) * 100%);
     width: auto;
     height: var(--space-1);
-    margin: 2px 0;
+    margin: 2px var(--space-1) 2px 0;
     border-color: transparent;
     /* Anything done shows 2 px at least, and anything left to do leaves 2 px unfilled. */
     background:

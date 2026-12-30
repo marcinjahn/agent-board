@@ -761,6 +761,8 @@ test("a row of the plan is read whole in a narrow list, but for a free text, whi
 const LONG_CALL =
   "Compare the scans of every drawer in the reading room with the old cards, and note for each of them which titles, dates and shelf marks are missing now";
 const SHORT_CALL = "Count cards";
+/** Takes two lines of a task's row in a phone's window. */
+const TWO_LINE_CALL = "Run the head case thirty-two times";
 
 /** A task whose call has run for six minutes. */
 const runningTask = (id: string, call: string) => ({
@@ -783,7 +785,7 @@ const runningTask = (id: string, call: string) => ({
 const cappedText = (text: Locator) =>
   text.evaluate((element) => {
     const { top, bottom } = element.getBoundingClientRect();
-    const node = element.firstChild as Text;
+    const node = element.lastChild as Text;
     const broken = [...node.data.matchAll(/\S+/g)].filter((word) => {
       const range = document.createRange();
       range.setStart(node, word.index);
@@ -802,7 +804,27 @@ const cappedText = (text: Locator) =>
     };
   });
 
-test("what a task's call does takes two lines of its row at most, and how long it has run stands beside it", async ({
+/** Where a task's line has the last line in sight of its step's words, how long the step has lasted
+ * and how long the task has run. */
+const timePlaces = (row: Locator) =>
+  row.evaluate((element) => {
+    const box = element.querySelector(".line-part.with-time > :first-child")!;
+    const { bottom } = box.getBoundingClientRect();
+    const range = document.createRange();
+    range.selectNodeContents(box.lastChild!);
+    const lastLine = [...range.getClientRects()]
+      .filter((box) => box.bottom <= bottom + 1)
+      .at(-1)!;
+    const boxOf = (part: string) =>
+      element.querySelector(part)!.getBoundingClientRect().toJSON() as DOMRect;
+    return {
+      lastLine: lastLine.toJSON() as DOMRect,
+      stepTime: boxOf(".line-part-time"),
+      taskTime: boxOf(".line-part.with-time + .line-part"),
+    };
+  });
+
+test("what a task's call does takes two lines of its row at most, and how long it has lasted stands whole beside them, apart from the task's time", async ({
   page,
   sessions,
   isMobile,
@@ -821,7 +843,11 @@ test("what a task's call does takes two lines of its row at most, and how long i
       status: "in_progress",
       startedAt: minutesAgo(30),
       says: { text: `working: ${LONG_CALL}`, mark: "running", short: "" },
-      tasks: [runningTask("1", LONG_CALL), runningTask("2", SHORT_CALL)],
+      tasks: [
+        runningTask("1", LONG_CALL),
+        runningTask("2", SHORT_CALL),
+        runningTask("3", TWO_LINE_CALL),
+      ],
     },
   ];
   await page.route(PLAN_REQUEST, async (route) => {
@@ -832,7 +858,9 @@ test("what a task's call does takes two lines of its row at most, and how long i
   await openPlan(page, sid);
 
   const phase = stepRow(page, 1);
-  const [long, short] = [stepRow(page, 1, 1), stepRow(page, 1, 2)];
+  const [long, short, twoLines] = [1, 2, 3].map((task) =>
+    stepRow(page, 1, task),
+  );
   await expect(long).toContainText(LONG_CALL);
   /* `under` is the part of the phase's row below which its tasks begin, and `room` what a task's
      number and title have together: the number's column is measured in digits, so only the sum is
@@ -855,15 +883,43 @@ test("what a task's call does takes two lines of its row at most, and how long i
       expect.soft(ofLong.broken, "words cut by the limit").toEqual([]);
       const ofShort = await cappedText(short.locator(".line-part-capped"));
       expect.soft(ofShort.lines, "the lines of the short").toBeCloseTo(1, 1);
+      if (size.width === 375) {
+        const whole = await cappedText(twoLines.locator(".line-part-capped"));
+        expect.soft(whole.lines, "the lines of two").toBeCloseTo(2, 1);
+        expect.soft(whole.hasMore, "whether two lines have more").toBe(false);
+      }
 
-      for (const row of [long, short]) {
+      for (const row of [long, short, twoLines]) {
+        /* The time is drawn before the words, at whose end it floats. */
         await expect(row.locator(".line-part")).toHaveText([
-          /^(Compare|Count) /,
-          /^for\s6\smin$/,
-          /^started\s20\smin\sago$/,
+          /^for\s6\smin(Compare|Count|Run) /,
+          /^running for\s20\smin$/,
           "opus",
         ]);
-        await expect(row.locator(".line-part-capped")).not.toContainText("min");
+        await expect(row).toHaveAccessibleName(
+          /for\s6\smin, running for\s20\smin, opus/,
+        );
+        const { lastLine, stepTime, taskTime } = await timePlaces(row);
+        expect
+          .soft(
+            (stepTime.top + stepTime.bottom) / 2,
+            "the step's time is on the last line of its words",
+          )
+          .toBeCloseTo((lastLine.top + lastLine.bottom) / 2, -0.5);
+        expect
+          .soft(stepTime.left, "the step's time is behind its words")
+          .toBeGreaterThan(lastLine.right);
+        if (row === short)
+          expect
+            .soft(stepTime.left - lastLine.right, "from the last word")
+            .toBeLessThanOrEqual(13);
+        const { cutOff } = await inkOf(row.locator(".line-part-time"), row);
+        expect
+          .soft(cutOff, "the step's time is cut off")
+          .toBeLessThanOrEqual(0.5);
+        expect
+          .soft(taskTime.top, "the task's time begins below the step's")
+          .toBeGreaterThanOrEqual(stepTime.bottom - 0.5);
         await expectOnlyArrowAtEnd(row);
         const title = await rectangleOf(row.locator(".grouped-title"));
         const line = await rectangleOf(row.locator(".line-parts"));
@@ -1662,9 +1718,12 @@ const barOf = (page: Page, phase: number) =>
 /** How much taller a row of a phase in progress is for its bar, in px. */
 const BAR_GROWTH = 8;
 
+/** How far a bar ends before the column of text does, in px. */
+const BAR_CLEARANCE = 4;
+
 /** Every row in progress has a bar and no other row has one. A bar lies between its row's title and
- * line, from where the titles begin to where the column of text ends, the same on every row, and the
- * lines begin where those of rows without a bar do. */
+ * line, from where the titles begin to just before where the column of text ends, the same on every
+ * row, and the lines begin where those of rows without a bar do. */
 async function expectBarsAlike(page: Page): Promise<void> {
   expect(
     await section(page)
@@ -1727,7 +1786,10 @@ async function expectBarsAlike(page: Page): Promise<void> {
   );
   for (const place of places) {
     expect(place.fromTitle, "from the title's left edge").toBeCloseTo(0, 0);
-    expect(place.fromColumnEnd, "from the column's end").toBeCloseTo(0, 0);
+    expect(place.fromColumnEnd, "from the column's end").toBeCloseTo(
+      BAR_CLEARANCE,
+      0,
+    );
     expect(place.belowTitle, "between the title and a bar").toBeGreaterThan(0);
     expect(place.aboveLine, "between a bar and the line").toBeGreaterThan(0);
     expect(place.height, "the height of a bar").toBeCloseTo(4, 1);
@@ -1776,7 +1838,27 @@ async function drawnBar(bar: Locator) {
   }, png.toString("base64"));
 }
 
-test("every phase in progress has a bar of its done tasks, all bars as wide as the text and under each other", async ({
+/** How far a bar ends inside the row's tint, which fills the row, and inside the outline of the row
+ * when it is selected. */
+async function barClearance(page: Page, phase: number) {
+  const row = stepRow(page, phase);
+  await row.evaluate((button) =>
+    (button as HTMLElement).focus({ focusVisible: true }),
+  );
+  return row.evaluate((button) => {
+    const { right } = button.getBoundingClientRect();
+    const bar = button.querySelector(".meter")!.getBoundingClientRect();
+    const { outlineStyle, outlineOffset } = getComputedStyle(button);
+    return {
+      outlineStyle,
+      tint: right - bar.right,
+      /* The offset is negative: the inner edge of the outline is that far inside the row. */
+      outline: right + parseFloat(outlineOffset) - bar.right,
+    };
+  });
+}
+
+test("every phase in progress has a bar of its done tasks, all bars under each other and clear of a row's outline and tint", async ({
   page,
   sessions,
 }, { project }) => {
@@ -1830,6 +1912,13 @@ test("every phase in progress has a bar of its done tasks, all bars as wide as t
   await expect(section(page).getByRole("progressbar")).toHaveCount(0);
   await expect(row).toHaveAccessibleName(/3 of 7 tasks done/);
   expect((await row.ariaSnapshot()).match(/3 of 7/g)).toHaveLength(1);
+
+  for (const phase of [1, 2, 3, 4, 5, 6, 7]) {
+    const { outlineStyle, outline, tint } = await barClearance(page, phase);
+    expect(outlineStyle, "a selected row has an outline").toBe("solid");
+    expect(outline, "inside the outline").toBeGreaterThanOrEqual(2);
+    expect(tint, "inside the hover tint").toBeGreaterThanOrEqual(2);
+  }
 
   for (const phase of [1, 7]) {
     await stepRow(page, phase).hover();

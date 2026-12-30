@@ -1280,12 +1280,14 @@ only.
 
 The line of a phase says first how many of its tasks are done, then, while it is worked on, for how
 long, and in short what it is doing. A phase in progress has a thin bar of the share done between its
-title and its line, as wide as the title's column, so that the bars of the list stand under each
-other, and its count leaves out the word "tasks" (`9 of 16 · working for 2 h`); without tasks the bar
+title and its line. It ends a little short of the title's column, clear of the outline of a
+selected row, at the same place on every row, so that the bars of the list stand under each
+other. Its count leaves out the word "tasks" (`9 of 16 · working for 2 h`); without tasks the bar
 is empty and there is no count. A completed phase with
-nothing else to say says how long ago it finished. The line of a task says when it started or
-finished, such as `started 42 min ago` or `finished 2 h ago`, and that of a finished task also how
-long it ran (`ran 1 h 20 min`), as a sheet does: the time from start to finish on the clock, waits
+nothing else to say says how long ago it finished. The line of a task that is running says for how
+long (`running for 4 h`). That of another task says when it started or finished, such as
+`started 42 min ago` for one in progress that waits, or `finished 2 h ago`, and that of a finished
+task also how long it ran (`ran 1 h 20 min`), as a sheet does: the time from start to finish on the clock, waits
 included, rounded down to the minute. Only recorded times are shown: a task without both a start and
 a finish says nothing of how long it ran, and a completed phase whose row warns shows no finish.
 
@@ -1336,7 +1338,8 @@ Three limits:
 
 A task that is running also says what its agents do, such as `Run the parser tests · for 3 min`, `read 4
 files` or `nothing heard for 12 min`, and `waits for you: a permission in the terminal` while a
-permission dialog is open for them, which its phase then says too. The board tells which agents are a
+permission dialog is open for them, which its phase then says too. A time such as `for 3 min` is
+that of the step the agent is at now, and starts again with each step. The board tells which agents are a
 task's by the jj workspaces they enter or edit in; [docs/initiative-plan.md](docs/initiative-plan.md)
 says where those lie and what the server answers about a task's timeline and a phase's agents. A
 session launched before an update shows less until it is launched again.

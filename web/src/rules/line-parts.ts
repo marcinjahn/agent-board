@@ -13,6 +13,9 @@ export type LinePart = {
   /** When what `text` names happened; the time of day follows the text, or the day alone where that
       was another one. */
   clockAt?: string;
+  /** The time of `since` or `at` is a phrase of its own behind the text: the part takes lines of its
+      own, so that the time is read as that of the text alone, and no limit of lines cuts it. */
+  timeApart?: boolean;
   /** What is heard in place of `text`, where the drawn one leaves out what the eye does not need. */
   spoken?: string;
   tone?: "warn";
@@ -29,9 +32,15 @@ function partTime({ since, at, clockAt }: LinePart): string {
   return clockAt ? clockOrDay(clockAt, Date.now()) : "";
 }
 
-/* A time that is empty or cannot be read is left out, and the text stays. */
+/* The text of a part and, where the time stands apart from it, the time: one phrase or two. A time
+   that is empty or cannot be read is left out, and the text stays. */
+export function partPhrases(part: LinePart): string[] {
+  const words = [part.text, partTime(part)].filter(Boolean);
+  return part.timeApart ? words : [words.join(" ")];
+}
+
 export function partWords(part: LinePart): string {
-  return [part.text, partTime(part)].filter(Boolean).join(" ");
+  return partPhrases(part).join(", ");
 }
 
 /* The words of a part in two pieces: `held` is its time with the word before it, which stay on one

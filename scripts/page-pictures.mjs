@@ -1941,6 +1941,51 @@ const BOARDS = {
       initiative: { name: "card-index", phases: WORK_PHASES },
     },
   },
+  /* A task whose call still runs, described in more words than one line of a phone holds, beside
+     one whose agent is long silent. */
+  underway: {
+    shelving: {
+      title: "Card index migration",
+      events: [
+        ...agentInWorkspace(MOVER, MOVER_WORKSPACE, 41, "Move the records"),
+        stillRunning(
+          "head-case",
+          1,
+          "Run the head case thirty-two times",
+          "python -m pytest head_case.py --count 32",
+        ),
+        ...agentInWorkspace(
+          "b2c3d4e5f60718293",
+          "/srv/.jj-workspaces/lending-library/card-index-phase-1-task-3",
+          41,
+          "Check the totals",
+        ),
+      ],
+      turn: working(2, "Moving the records"),
+      initiative: {
+        name: "card-index",
+        phases: [
+          {
+            title: "Card index",
+            status: "in_progress",
+            startedAt: ago({ hours: 5 }),
+            tasks: [
+              task(1, "Scan the cards", "completed", {
+                startedAt: ago({ hours: 5 }),
+                completedAt: ago({ hours: 4 }),
+              }),
+              task(2, "Move the records", "in_progress", {
+                startedAt: ago({ hours: 4 }),
+              }),
+              task(3, "Check the totals", "in_progress", {
+                startedAt: ago({ hours: 4 }),
+              }),
+            ],
+          },
+        ],
+      },
+    },
+  },
   titled: {
     renewals: {
       title: LONG_SESSION_TITLE,
@@ -4128,6 +4173,15 @@ const SCENES = [
     hash: "shelving/initiative",
     ready: SESSION_SHOWN,
     steps: [{ unfold: true }],
+  },
+  {
+    name: "task-call-beside-idle",
+    board: "underway",
+    hash: "shelving/initiative",
+    ready: SESSION_SHOWN,
+    steps: [{ unfold: true }],
+    // Both tasks are in sight above a phone's bar of places.
+    centred: '[data-step$="/phase/1/task/3"]',
   },
   {
     name: "title-long",

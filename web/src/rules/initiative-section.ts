@@ -676,12 +676,17 @@ function phaseParts(phase: Phase): LinePart[] {
   return [{ text: text, spoken: count + " done", look: "whole" }, ...says];
 }
 
+/* For how long a task in progress has been running, and of one that is not running just now, such
+   as one that waits, when it started. */
 function startedPart(task: Task): LinePart | null {
   var started = isInProgress(task) ? readable(task.startedAt) : null;
-  return started ? { text: "started", at: started } : null;
+  if (!started) return null;
+  return stepMark(task).kind === "running"
+    ? { text: "running", since: started }
+    : { text: "started", at: started };
 }
 
-/* What is said of the task, then how long that has lasted where the server says since when. */
+/* What is said of the task, with how long that has lasted where the server says since when. */
 function taskSays(task: Task): LinePart[] {
   var mark = stepMark(task);
   var short = task.says && task.says.short;
@@ -690,7 +695,7 @@ function taskSays(task: Task): LinePart[] {
   /* What an agent calls its work is a text of any length. */
   if (isInProgress(task) && mark.kind === "running") words.look = "capped";
   return short && since
-    ? [words, { text: "", since: since, look: "whole" }]
+    ? [{ ...words, since: since, timeApart: true }]
     : [words];
 }
 

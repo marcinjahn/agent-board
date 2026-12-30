@@ -794,7 +794,11 @@ What browsers do, as read on 2026-12-30:
   the share of their tasks done; the rows' keys keep the file's order), the head (its count, figures
   and warning) and the rows, those of phases in progress with what their bar draws.
   `components/step-row.tsx` gives that bar to `ListRow` to stand between title and line, a child of
-  the column of text and so as wide as it on every row, with no width of its own.
+  the column of text with no width of its own: it ends the same little way short of the column on
+  every row, clear of the row's outline and hover tint. A part of a line with `timeApart`
+  (`line-parts.ts`), as what a task in progress does, is drawn on lines of its own, its time
+  floating at the end of the last line in sight, so that the limit of lines cuts words and never
+  the time.
   `initiative-step.ts` says what is told of one
   phase or task opened by itself, and makes its `reference`: the one line that names it to a session
   and the short form of it that the sheet's head shows (`StepHead` of `components/opened-step.tsx`,
